@@ -61,6 +61,9 @@ from ossie_studio.drafts.settle import (
     shelf_state,
 )
 from ossie_studio.drafts.store import (
+    COMMIT_MESSAGE_MAX,
+    clean_commit_message,
+    db_clear_commit_message,
     db_decision_agents,
     db_get_draft,
     db_list_objects,
@@ -304,8 +307,11 @@ async def publish_draft(
     branch_id: uuid.UUID,
     body: PublishBody,
 ) -> dict[str, object]:
-    if not body.comment.strip():
+    comment = clean_commit_message(body.comment)
+    if not comment.strip():
         raise ApiError("invalid_request", status_code=400, fields=["comment_required"])
+    if len(comment) > COMMIT_MESSAGE_MAX:
+        raise ApiError("invalid_request", status_code=400, fields=["comment_too_long"])
     pool: asyncpg.Pool = request.app.state.pool
     async with pool.acquire() as lock_conn:
         got = await lock_conn.fetchval(
@@ -315,7 +321,7 @@ async def publish_draft(
             raise ApiError("publish_in_progress", status_code=409)
         try:
             return await _publish_locked(
-                request, conn, crypto, workdir, user, space_id, branch_id, body.comment
+                request, conn, crypto, workdir, user, space_id, branch_id, comment
             )
         finally:
             await lock_conn.execute(
@@ -435,6 +441,8 @@ async def _publish_locked(
             comment=comment,
             commit_sha=sha,
         )
+        # La publication garde son commentaire ; la suivante repart d'un commentaire vide.
+        await db_clear_commit_message(conn, draft.id)
         if outcome != OUTCOME_MERGED:
             # Ce qui a été publié, pour la mise de côté et le retour au brouillon.
             await db_save_snapshot(conn, publication.id, objects)

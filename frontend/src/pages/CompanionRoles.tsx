@@ -8,6 +8,7 @@ import { BusyButton } from '../components/BusyButton'
 import { CreateButton } from '../components/CreatePanel'
 import { ErrorList } from '../components/ErrorList'
 import { useSession } from '../hooks'
+import { CompanionImportPanel } from './CompanionImportPanel'
 
 // Catalogue des rôles d'agent (epic « Compagnons — lot 2 », ticket 35bdf5ea ; Gael : « On
 // fait un catalogue de rôles qui sont dans l'application. Un utilisateur choisit un
@@ -29,6 +30,8 @@ export function CompanionRoles() {
   const [creating, setCreating] = useState(false)
   const [openId, setOpenId] = useState<string | null>(null)
   const [deletingId, setDeletingId] = useState<string | null>(null)
+  // Import depuis les TOC de la section « Import par URL ».
+  const [importing, setImporting] = useState(false)
   const [notice, setNotice] = useState('')
   const roles = catalog.data?.roles ?? []
   const opened = roles.find((r) => r.id === openId)
@@ -37,6 +40,7 @@ export function CompanionRoles() {
     setCreating(false)
     setOpenId(null)
     setDeletingId(null)
+    setImporting(false)
   }
   const done = async (text: string) => {
     close()
@@ -49,16 +53,31 @@ export function CompanionRoles() {
       <div className="panel-head">
         <h2 className="carto-detail-title">{title}</h2>
         {!readOnly && catalog.data ? (
-          <CreateButton
-            open={creating || opened !== undefined}
-            onOpen={() => {
-              close()
-              setNotice('')
-              setCreating(true)
-            }}
-          >
-            {t('companionRoleNew')}
-          </CreateButton>
+          <div className="actions">
+            {importing ? null : (
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  close()
+                  setNotice('')
+                  setImporting(true)
+                }}
+              >
+                {t('companionImportButton')}
+              </button>
+            )}
+            <CreateButton
+              open={creating || opened !== undefined}
+              onOpen={() => {
+                close()
+                setNotice('')
+                setCreating(true)
+              }}
+            >
+              {t('companionRoleNew')}
+            </CreateButton>
+          </div>
         ) : null}
       </div>
       <p className="muted small">{t('companionRolesIntro')}</p>
@@ -75,6 +94,20 @@ export function CompanionRoles() {
           limits={catalog.data.limits}
           readOnly={readOnly}
           onSaved={done}
+          onCancel={close}
+        />
+      ) : null}
+      {importing ? (
+        <CompanionImportPanel
+          kind="roles"
+          create={(c) =>
+            api.createCompanionRole({ label: c.name, description: c.description, instructions: c.instructions })
+          }
+          onDone={async (created, failed) => {
+            if (failed === 0) setImporting(false)
+            setNotice(created > 0 ? t('companionImportRolesDone', { count: created }) : '')
+            await queryClient.invalidateQueries({ queryKey: QUERY_KEY })
+          }}
           onCancel={close}
         />
       ) : null}

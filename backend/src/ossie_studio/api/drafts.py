@@ -33,7 +33,13 @@ from ossie_studio.drafts.archive import (
     write_draft_archive,
 )
 from ossie_studio.drafts.preparation import changed_upstream
-from ossie_studio.drafts.store import db_get_draft, db_list_objects
+from ossie_studio.drafts.store import (
+    COMMIT_MESSAGE_MAX,
+    clean_commit_message,
+    db_get_draft,
+    db_list_objects,
+    db_set_commit_message,
+)
 from ossie_studio.drafts.validation import blocking
 from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.errors import ApiError
@@ -60,9 +66,17 @@ async def my_draft(
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
 ) -> dict[str, object]:
+    limits = {"commit_message": COMMIT_MESSAGE_MAX}
     draft = await db_get_draft(conn, workdir.user_id, branch_id)
     if draft is None or draft.space_id != space_id:
-        return {"count": 0, "revision": 0, "changed_upstream_count": 0, "objects": []}
+        return {
+            "count": 0,
+            "revision": 0,
+            "changed_upstream_count": 0,
+            "objects": [],
+            "commit_message": "",
+            "limits": limits,
+        }
     branch = await db_get_branch(conn, branch_id)
     if branch is None or branch.space_id != space_id:
         raise ApiError("branch_not_found", status_code=404)
@@ -87,7 +101,38 @@ async def my_draft(
         "revision": draft.revision,
         "changed_upstream_count": sum(1 for i in items if i["changed_upstream"]),
         "objects": items,
+        "commit_message": draft.commit_message,
+        "limits": limits,
     }
+
+
+class CommitMessageBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    # La borne est vérifiée plus bas, pour un refus nommé et traduit.
+    message: str = ""
+
+
+@router.put("/commit-message")
+async def set_commit_message(
+    conn: ConnDep,
+    _: SpacesRead,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    body: CommitMessageBody,
+) -> dict[str, object]:
+    """Commentaire du commit de la prochaine publication, gardé avec le brouillon : la
+    page l'enregistre au fil de la saisie, l'agent le lit et l'écrit (même texte)."""
+    message = clean_commit_message(body.message)
+    if len(message) > COMMIT_MESSAGE_MAX:
+        raise ApiError("invalid_request", status_code=400, fields=["comment_too_long"])
+    draft = await db_get_draft(conn, workdir.user_id, branch_id)
+    if draft is None or draft.space_id != space_id:
+        raise ApiError("draft_empty", status_code=404)
+    saved = await db_set_commit_message(conn, workdir.user_id, branch_id, message)
+    if saved is None:
+        raise ApiError("draft_empty", status_code=404)
+    return {"commit_message": saved.commit_message}
 
 
 # Au-delà, l'archive en cours d'écriture passe de la mémoire à un fichier temporaire.

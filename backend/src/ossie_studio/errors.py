@@ -712,6 +712,22 @@ ERROR_CODES: tuple[str, ...] = (
     # Catalogue des rôles d'agent (epic « Compagnons — lot 2 », ticket 35bdf5ea).
     "companion_role_not_found",
     "companion_role_label_taken",
+    # Import des rôles et skills du compagnon depuis des dépôts (TOC lues par URL).
+    "companion_import_source_not_found",
+    "companion_import_source_taken",
+    "companion_import_unreachable",
+    "companion_import_forbidden",
+    "companion_import_timeout",
+    "companion_import_protected",
+    "companion_import_status",
+    "companion_import_redirects",
+    "companion_import_too_large",
+    "companion_import_bad_url",
+    "companion_import_toc_invalid",
+    "companion_import_toc_too_many",
+    "companion_import_file_invalid",
+    "companion_import_path_invalid",
+    "companion_import_language_missing",
     # MCP supplémentaires des compagnons (epic « Compagnons — lot 2 », ticket e1c4c9ae).
     "companion_mcp_not_found",
     "companion_mcp_label_required",

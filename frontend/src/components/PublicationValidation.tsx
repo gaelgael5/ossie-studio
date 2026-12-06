@@ -143,24 +143,24 @@ export function ValidationProgress({ state }: { state: PublicationState }) {
     { key: 'to_validate', count: counts.to_validate },
   ]
   return (
-    <section className="panel stack stack-tight pub-progress" aria-label={t('pubProgressLabel')}>
-      <div className="pub-progress-head">
-        <p className="pub-progress-title">
+    <section className="panel stack stack-tight publish-progress" aria-label={t('pubProgressLabel')}>
+      <div className="publish-progress-head">
+        <p className="publish-progress-title">
           {queue.state ? <span className="spinner" aria-hidden="true" /> : null}
           <strong>{title}</strong>
         </p>
         <span className="muted small">{lastPass(t, i18n.resolvedLanguage, state)}</span>
       </div>
       {state.last_pass.error ? <p className="text-danger small">{t('pubLastPassFailed')}</p> : null}
-      <div className="pub-bar" role="img" aria-label={t('pubBarLabel', counts)}>
+      <div className="publish-bar" role="img" aria-label={t('pubBarLabel', counts)}>
         {segments.map((s) =>
-          s.count > 0 ? <span key={s.key} className={`pub-bar-${s.key}`} style={{ width: width(s.count) }} /> : null,
+          s.count > 0 ? <span key={s.key} className={`publish-bar-${s.key}`} style={{ width: width(s.count) }} /> : null,
         )}
       </div>
-      <div className="pub-legend">
+      <div className="publish-legend">
         {segments.map((s) => (
-          <span key={s.key} className="pub-legend-item">
-            <span className={`pub-dot pub-bar-${s.key}`} aria-hidden="true" />
+          <span key={s.key} className="publish-legend-item">
+            <span className={`publish-dot publish-bar-${s.key}`} aria-hidden="true" />
             <strong>{s.count}</strong> {t(`pubLegend_${s.key}`, { count: s.count })}
           </span>
         ))}
@@ -209,11 +209,11 @@ export function ValidationSummary({ spaceId, branchId }: { spaceId: string; bran
 }
 
 const STATUS_CLASS: Record<PublicationFile['status'], string> = {
-  valid: 'pub-status-valid',
-  error: 'pub-status-error',
-  warning: 'pub-status-warning',
-  to_validate: 'pub-status-pending',
-  deleted: 'pub-status-pending',
+  valid: 'publish-status-valid',
+  error: 'publish-status-error',
+  warning: 'publish-status-warning',
+  to_validate: 'publish-status-pending',
+  deleted: 'publish-status-pending',
 }
 
 function FileRow({ file }: { file: PublicationFile }) {
@@ -231,7 +231,7 @@ function FileRow({ file }: { file: PublicationFile }) {
   const typePage = cartoTypePath(file)
   return (
     <Fragment>
-      <tr className={errors ? 'pub-row-error' : undefined}>
+      <tr className={errors ? 'publish-row-error' : undefined}>
         <td>
           {to ? (
             <Link to={to}>
@@ -240,44 +240,44 @@ function FileRow({ file }: { file: PublicationFile }) {
           ) : (
             <code>{file.path}</code>
           )}
-          {file.detected ? <span className="pill pub-detected">{t('pubDetected')}</span> : null}
+          {file.detected ? <span className="pill publish-detected">{t('pubDetected')}</span> : null}
         </td>
         <td className="mono small">{file.document_type ?? '—'}</td>
         <td>
-          <span className={file.draft ? 'pill' : 'pill pub-outside'}>
+          <span className={file.draft ? 'pill' : 'pill publish-outside'}>
             {file.draft ? t(`draftState_${file.draft}`) : t('pubOutsideDraft')}
           </span>
         </td>
         <td>
-          <span className={`pub-status ${STATUS_CLASS[file.status]}`}>{t(`pubStatus_${file.status}`)}</span>
+          <span className={`publish-status ${STATUS_CLASS[file.status]}`}>{t(`pubStatus_${file.status}`)}</span>
         </td>
         <td>
           {file.problems.length > 0 ? (
             <button
               type="button"
-              className="pub-tags"
+              className="publish-tags"
               aria-expanded={open}
               aria-label={t('pubShowProblems', { path: file.path })}
               onClick={() => setOpen((v) => !v)}
             >
               {file.problems.map((p, i) => (
-                <span key={`${p.rule}-${p.message_code}-${i}`} className={`pub-tag pub-tag-${p.level}`}>
+                <span key={`${p.rule}-${p.message_code}-${i}`} className={`publish-tag publish-tag-${p.level}`}>
                   {problemMessage(t, p)}
                 </span>
               ))}
             </button>
           ) : null}
           {file.problems.some((p) => p.published) ? (
-            <span className="pub-published-note">{t('pubAlreadyPublished')}</span>
+            <span className="publish-published-note">{t('pubAlreadyPublished')}</span>
           ) : null}
         </td>
       </tr>
       {open ? (
-        <tr className="pub-detail-row">
+        <tr className="publish-detail-row">
           <td colSpan={5}>
             <ul className="list-plain stack stack-tight">
               {file.problems.map((p, i) => (
-                <li key={`${p.rule}-${p.message_code}-${i}`} className={`pub-detail pub-detail-${p.level}`}>
+                <li key={`${p.rule}-${p.message_code}-${i}`} className={`publish-detail publish-detail-${p.level}`}>
                   <strong>{t(`validationLevel_${p.level}`)}</strong> — {problemMessage(t, p)}
                   {p.published ? <em> · {t('pubAlreadyPublished')}</em> : null}
                   {to ? (
@@ -318,7 +318,7 @@ export function PublicationFiles({
   const { t } = useTranslation()
   return (
     <div className="stack stack-tight">
-      <section className="panel pub-filters">
+      <section className="panel publish-filters">
         <span className="panel-label">{t('pubShow')}</span>
         <div className="curation-filters" role="group" aria-label={t('pubFiltersLabel')}>
           {FILTERS.map((f) => (
@@ -335,7 +335,7 @@ export function PublicationFiles({
         </div>
         <input
           type="search"
-          className="input pub-search"
+          className="input publish-search"
           placeholder={t('pubSearch')}
           aria-label={t('pubSearch')}
           value={query}
@@ -346,7 +346,7 @@ export function PublicationFiles({
         <div className="empty-note">{t('pubNoFile')}</div>
       ) : (
         <div className="panel table-wrap">
-          <table className="table pub-table">
+          <table className="table publish-table">
             <thead>
               <tr>
                 <th>{t('pubColFile')}</th>
