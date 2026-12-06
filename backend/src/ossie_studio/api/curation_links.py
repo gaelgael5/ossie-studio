@@ -19,12 +19,14 @@ from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict
 
 from ossie_studio.api.branches import space_credentials
-from ossie_studio.api.common import CurationWrite
+from ossie_studio.api.common import CurationAccess
 from ossie_studio.api.curation import WorkdirDep, _branch_slug, _check, _target
 from ossie_studio.api.governance_common import CryptoDep
+from ossie_studio.authz.kind_rights import ASSET, UPDATE
 from ossie_studio.deps import ConnDep
 from ossie_studio.domains.follow import follow_source
 from ossie_studio.errors import ApiError
+from ossie_studio.profiles.kind_guard import require_kind
 from ossie_studio.sources.asset_files import load_asset, write_asset
 from ossie_studio.sources.curation import AssetNotRetainedError
 from ossie_studio.sources.paths import safe_assets_path
@@ -61,7 +63,7 @@ async def _write(
     conn: ConnDep,
     crypto: CryptoDep,
     workdir: WorkdirDep,
-    user: CurationWrite,
+    user: CurationAccess,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     slug: str,
@@ -105,7 +107,7 @@ async def link_property(
     conn: ConnDep,
     crypto: CryptoDep,
     workdir: WorkdirDep,
-    user: CurationWrite,
+    user: CurationAccess,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     slug: str,
@@ -114,6 +116,7 @@ async def link_property(
     """Lier une propriété (et, pour une clé composée, les autres propriétés de
     la clé) à un référentiel de la branche, en une fois. Un groupe incomplet
     est refusé (`referentiel_link_incomplete`)."""
+    await require_kind(conn, user, space_id, ASSET, UPDATE)
 
     def change(root: Path, asset: dict[str, Any]) -> list[str]:
         target = read_targets(root).get(body.referentiel)
@@ -141,7 +144,7 @@ async def unlink_property(
     conn: ConnDep,
     crypto: CryptoDep,
     workdir: WorkdirDep,
-    user: CurationWrite,
+    user: CurationAccess,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     slug: str,
@@ -149,6 +152,7 @@ async def unlink_property(
     field: str,
 ) -> dict[str, object]:
     """Délier une propriété : tout son groupe est délié avec elle."""
+    await require_kind(conn, user, space_id, ASSET, UPDATE)
 
     def change(_root: Path, asset: dict[str, Any]) -> list[str]:
         return unlink(asset, field)

@@ -36,6 +36,7 @@ export function ModelsTab({
   models,
   objects,
   editable,
+  canDelete = editable,
   onTheme = null,
   onNew,
 }: {
@@ -43,7 +44,10 @@ export function ModelsTab({
   branchId: string
   models: CartoModelSummary[]
   objects: CartoObjectSummary[]
+  /** Créer (droits par genre, ticket 6aee9bd6). */
   editable: boolean
+  /** Supprimer : par défaut, comme `editable`. */
+  canDelete?: boolean
   /** « Ajouter dans un thème » (ticket c3b4d25d) ; null sans le droit d'écrire les thèmes. */
   onTheme?: ((reference: ThemeReference, title: string) => void) | null
   onNew: () => void
@@ -129,7 +133,7 @@ export function ModelsTab({
             key={m.slug}
             model={m}
             deleting={remove.isPending && remove.variables === m.slug}
-            onDelete={editable ? () => remove.mutate(m.slug) : null}
+            onDelete={canDelete ? () => remove.mutate(m.slug) : null}
             onTheme={onTheme ? () => onTheme({ type: 'carto_modele', id: m.slug }, m.name) : null}
             onExport={() => setExporting(m)}
           />

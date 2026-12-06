@@ -2,14 +2,14 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { api, sessionCapabilities } from '../apiClient'
+import { api } from '../apiClient'
 import type { DefinitionSummary, DomainDataset, DomainDetail, DomainField, DomainSummary } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { NoBranchNote } from '../components/NoBranchNote'
-import { useSession } from '../hooks'
+import { CREATE, DATASET, DELETE, DOMAIN, UPDATE, useKindRights } from '../kindRights'
 import { useWorkspace } from '../workspace'
 import { DomainLinks } from './DomainLinks'
 import { DomainMetrics } from './DomainMetrics'
@@ -135,8 +135,10 @@ function EditDomainDialog({
 
 function DomainList({ spaceId, branchId }: { spaceId: string; branchId: string }) {
   const { t } = useTranslation()
-  const session = useSession()
-  const canWrite = sessionCapabilities(session.data).includes('curation:write')
+  // Droits par genre (ticket 6aee9bd6) : sans réglage, `curation:write` comme avant.
+  const can = useKindRights(spaceId)
+  const canCreate = can(DOMAIN, CREATE)
+  const canWrite = can(DOMAIN, UPDATE)
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const [creating, setCreating] = useState(false)
@@ -171,7 +173,7 @@ function DomainList({ spaceId, branchId }: { spaceId: string; branchId: string }
           <h1 className="page-title">{t('domainsTitle')}</h1>
           <p className="page-sub">{t('domainsSubtitle')}</p>
         </div>
-        {canWrite ? (
+        {canCreate ? (
           <button type="button" className="btn btn-primary" onClick={() => setCreating(true)}>
             {t('domainNew')}
           </button>
@@ -345,6 +347,7 @@ function DomainGraph({ domain }: { domain: DomainDetail }) {
 function DatasetRows({
   datasets,
   canWrite,
+  canDelete,
   pending,
   onRemove,
   onEdit,
@@ -354,7 +357,9 @@ function DatasetRows({
   definitionsOf,
 }: {
   datasets: DomainDataset[]
+  /** « Modifier » sur Dataset (renommer un dérivé compris, ticket 6aee9bd6). */
   canWrite: boolean
+  canDelete: boolean
   pending: boolean
   onRemove: (name: string) => void
   /** Modifier un dataset manuel (un dérivé reste en lecture seule). */
@@ -437,7 +442,7 @@ function DatasetRows({
               {t('renameDataset')}
             </button>
           ) : null}
-          {canWrite ? (
+          {canDelete ? (
             <button
               type="button"
               className="btn btn-sm"
@@ -660,8 +665,12 @@ function AvailableFields({ dataset, canWrite, where }: { dataset: DomainDataset;
 
 function DomainScreen({ spaceId, branchId, name }: { spaceId: string; branchId: string; name: string }) {
   const { t } = useTranslation()
-  const session = useSession()
-  const canWrite = sessionCapabilities(session.data).includes('curation:write')
+  // Droits par genre (ticket 6aee9bd6) : le domaine (et ses relations, références,
+  // métriques : « modifier » le domaine) et ses datasets se règlent séparément.
+  const can = useKindRights(spaceId)
+  const canWrite = can(DOMAIN, UPDATE)
+  const canDeleteDomain = can(DOMAIN, DELETE)
+  const datasetRights = { create: can(DATASET, CREATE), update: can(DATASET, UPDATE), delete: can(DATASET, DELETE) }
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const [messages, setMessages] = useState<string[]>([])
@@ -723,7 +732,7 @@ function DomainScreen({ spaceId, branchId, name }: { spaceId: string; branchId: 
           <Link className="btn" to="/curation">
             {t('domainAddFromCuration')}
           </Link>
-          {canWrite && domain ? (
+          {datasetRights.create && domain ? (
             <button type="button" className="btn btn-primary" onClick={() => setManual('new')}>
               {t('manualNew')}
             </button>
@@ -733,7 +742,7 @@ function DomainScreen({ spaceId, branchId, name }: { spaceId: string; branchId: 
               {t('domainEdit')}
             </button>
           ) : null}
-          {canWrite ? (
+          {canDeleteDomain ? (
             <button type="button" className="btn" onClick={() => setConfirmDelete(true)}>
               {t('domainDelete')}
             </button>
@@ -796,14 +805,14 @@ function DomainScreen({ spaceId, branchId, name }: { spaceId: string; branchId: 
             {consultable.length > 0 ? (
               <section className="panel stack stack-tight">
                 <h3>{t('domainConsultableTitle', { count: consultable.length })}</h3>
-                <DatasetRows datasets={consultable} canWrite={canWrite} pending={remove.isPending} onRemove={remove.mutate} onEdit={setManual} onRename={setRenaming} where={{ spaceId, branchId, domain: name }} links={linksOf} definitionsOf={definitionsOf} />
+                <DatasetRows datasets={consultable} canWrite={datasetRights.update} canDelete={datasetRights.delete} pending={remove.isPending} onRemove={remove.mutate} onEdit={setManual} onRename={setRenaming} where={{ spaceId, branchId, domain: name }} links={linksOf} definitionsOf={definitionsOf} />
               </section>
             ) : null}
             {virtual.length > 0 ? (
               <section className="panel stack stack-tight">
                 <h3>{t('domainVirtualTitle', { count: virtual.length })}</h3>
                 <p className="muted small">{t('domainVirtualHint')}</p>
-                <DatasetRows datasets={virtual} canWrite={canWrite} pending={remove.isPending} onRemove={remove.mutate} onEdit={setManual} onRename={setRenaming} where={{ spaceId, branchId, domain: name }} links={linksOf} definitionsOf={definitionsOf} />
+                <DatasetRows datasets={virtual} canWrite={datasetRights.update} canDelete={datasetRights.delete} pending={remove.isPending} onRemove={remove.mutate} onEdit={setManual} onRename={setRenaming} where={{ spaceId, branchId, domain: name }} links={linksOf} definitionsOf={definitionsOf} />
               </section>
             ) : null}
             <DomainLinks spaceId={spaceId} branchId={branchId} domain={domain} canWrite={canWrite} />

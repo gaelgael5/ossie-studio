@@ -33,6 +33,8 @@ export function ProcessesTab({
   branchId,
   processes,
   editable,
+  canUpdate = editable,
+  canDelete = editable,
   onTheme = null,
   onNew,
   onImport,
@@ -41,7 +43,11 @@ export function ProcessesTab({
   spaceId: string
   branchId: string
   processes: CartoProcessSummary[]
+  /** Créer / importer (droits par genre, ticket 6aee9bd6). */
   editable: boolean
+  /** Rattacher (« modifier ») et supprimer : par défaut, comme `editable`. */
+  canUpdate?: boolean
+  canDelete?: boolean
   /** « Ajouter dans un thème » (ticket c3b4d25d) ; null sans le droit d'écrire les thèmes. */
   onTheme?: ((reference: ThemeReference, title: string) => void) | null
   onNew: () => void
@@ -133,9 +139,9 @@ export function ProcessesTab({
             process={p}
             accepting={accepting}
             deleting={remove.isPending && remove.variables === p.key}
-            onDelete={editable ? () => remove.mutate(p.key) : null}
+            onDelete={canDelete ? () => remove.mutate(p.key) : null}
             onTheme={onTheme ? () => onTheme({ type: 'processus', id: p.key }, p.name) : null}
-            onAttach={editable ? () => onAttach(p) : null}
+            onAttach={canUpdate ? () => onAttach(p) : null}
             onExport={() => setExporting(p)}
           />
         ))}

@@ -32,7 +32,18 @@ import { detailChoices } from '../cartographie/detailStandards'
 import { useAddToThemes } from '../themes/AddToThemesDialog'
 import { WikiHelp } from '../components/WikiHelp'
 import type { WikiTopic } from '../components/WikiHelp'
-import { CREATE, cartoKind, useKindRights } from '../kindRights'
+import {
+  CREATE,
+  DELETE,
+  DIAGRAM_ARCHIMATE,
+  DIAGRAM_BPMN,
+  DIAGRAM_DMN,
+  DIAGRAM_SEQUENCE,
+  UPDATE,
+  cartoKind,
+  diagramKind,
+  useKindRights,
+} from '../kindRights'
 
 // Écrans de la cartographie (epic « Cartographie — types et objets ») : Types
 // (ticket e7521e80, /cartographie/types), Objets (ticket 6f71bcba,
@@ -155,13 +166,30 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
     queryFn: () => api.listCartoSequences(spaceId, branchId),
     enabled: tab === 'sequences',
   })
-  const editable =
-    canWrite &&
-    !(list.data?.readonly ?? objects.data?.readonly ?? models.data?.readonly ?? processes.data?.readonly ?? false)
+  const writableBranch = !(
+    list.data?.readonly ??
+    objects.data?.readonly ??
+    models.data?.readonly ??
+    processes.data?.readonly ??
+    false
+  )
+  const editable = canWrite && writableBranch
   const types = list.data?.types ?? []
   // « Nouvel objet » (ticket e33f145d) : dès qu'un type d'objet de l'espace peut être créé,
   // même sans `cartographie:write` (réglage par type), et jamais sur la version publiée.
   const can = useKindRights(spaceId)
+  // Chaque type de diagramme se règle à part (ticket 6aee9bd6) : créer / importer, modifier
+  // (rattacher), supprimer ; sans réglage, `cartographie:write` comme avant. Hors des
+  // diagrammes eux-mêmes, un bouton sans droit reste masqué (décision de Gael).
+  const diagram = (type: string) => ({
+    create: writableBranch && can(diagramKind(type), CREATE),
+    update: writableBranch && can(diagramKind(type), UPDATE),
+    delete: writableBranch && can(diagramKind(type), DELETE),
+  })
+  const modelRights = diagram(DIAGRAM_ARCHIMATE)
+  const processRights = diagram(DIAGRAM_BPMN)
+  const decisionRights = diagram(DIAGRAM_DMN)
+  const sequenceRights = diagram(DIAGRAM_SEQUENCE)
   const relationArchimate = new Set((catalog.data?.types ?? []).filter((ty) => ty.kind === 'relation').map((ty) => ty.name))
   const canCreateObject =
     !(objects.data?.readonly ?? list.data?.readonly ?? false) &&
@@ -209,7 +237,7 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
             {t('cartoNewObject')}
           </Link>
         ) : null}
-        {editable && tab === 'processes' ? (
+        {processRights.create && tab === 'processes' ? (
           <div className="page-actions">
             <button type="button" className="btn" onClick={() => setProcessDialog('import')}>
               {t('cartoImportProcess')}
@@ -219,7 +247,7 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
             </button>
           </div>
         ) : null}
-        {editable && tab === 'decisions' ? (
+        {decisionRights.create && tab === 'decisions' ? (
           <div className="page-actions">
             <button type="button" className="btn" onClick={() => setDecisionDialog('import')}>
               {t('cartoImportDecision')}
@@ -229,7 +257,7 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
             </button>
           </div>
         ) : null}
-        {editable && tab === 'sequences' ? (
+        {sequenceRights.create && tab === 'sequences' ? (
           <div className="page-actions">
             {/* Import d'un fichier Mermaid ou PlantUML, ou d'un diagramme collecté dans raw. */}
             <button type="button" className="btn" onClick={() => setSequenceDialog('import')}>
@@ -240,7 +268,7 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
             </button>
           </div>
         ) : null}
-        {editable && tab === 'models' ? (
+        {modelRights.create && tab === 'models' ? (
           <button type="button" className="btn btn-primary" onClick={() => setNewModel(true)}>
             {t('cartoNewModel')}
           </button>
@@ -290,7 +318,8 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
           branchId={branchId}
           models={models.data.models}
           objects={objects.data.objects}
-          editable={editable}
+          editable={modelRights.create}
+          canDelete={modelRights.delete}
           onTheme={themes.open}
           onNew={() => setNewModel(true)}
         />
@@ -300,7 +329,9 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
           spaceId={spaceId}
           branchId={branchId}
           processes={processes.data.processes}
-          editable={editable}
+          editable={processRights.create}
+          canUpdate={processRights.update}
+          canDelete={processRights.delete}
           onTheme={themes.open}
           onNew={() => setProcessDialog('new')}
           onImport={() => setProcessDialog('import')}
@@ -312,7 +343,9 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
           spaceId={spaceId}
           branchId={branchId}
           decisions={decisions.data.decisions}
-          editable={editable}
+          editable={decisionRights.create}
+          canUpdate={decisionRights.update}
+          canDelete={decisionRights.delete}
           onTheme={themes.open}
           onNew={() => setDecisionDialog('new')}
           onImport={() => setDecisionDialog('import')}
@@ -324,7 +357,9 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
           spaceId={spaceId}
           branchId={branchId}
           sequences={sequences.data.sequences}
-          editable={editable}
+          editable={sequenceRights.create}
+          canUpdate={sequenceRights.update}
+          canDelete={sequenceRights.delete}
           onTheme={themes.open}
           onNew={() => setSequenceDialog('new')}
           onImport={() => setSequenceDialog('import')}

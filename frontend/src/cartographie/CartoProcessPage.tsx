@@ -4,13 +4,13 @@ import { useTranslation } from 'react-i18next'
 import { fileProblemLine } from './problemLine'
 import { Link, useParams } from 'react-router-dom'
 import { BackLink } from '../navigation/origin'
-import { api, sessionCapabilities } from '../apiClient'
+import { api } from '../apiClient'
 import type { CartoAttachAdmitted, CartoBpmnObject, CartoObjectSummary } from '../apiClient'
 import { ApiRequestError, errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { NoBranchNote } from '../components/NoBranchNote'
-import { useSession } from '../hooks'
+import { DIAGRAM_BPMN, UPDATE, diagramKind, useKindRights } from '../kindRights'
 import { useWorkspace } from '../workspace'
 import { UnsavedProvider, useSaveShortcut, useUnsaved } from '../referentiels/unsaved'
 import { cartoObjectPath } from './ObjectsTab'
@@ -77,8 +77,8 @@ function ProcessScreen({ spaceId, branchId, processKey }: { spaceId: string; bra
   const { t } = useTranslation()
   // La recherche du diagramme trouve aussi un objet par le nom d'un objet relié.
   const related = useRelatedNames(spaceId, branchId)
-  const session = useSession()
-  const canWrite = sessionCapabilities(session.data).includes('cartographie:write')
+  // « Modifier » sur Processus BPMN (ticket 6aee9bd6) ; sans réglage, `cartographie:write`.
+  const canWrite = useKindRights(spaceId)(diagramKind(DIAGRAM_BPMN), UPDATE)
   const queryClient = useQueryClient()
   const element = useRef<BpmnElement | null>(null)
   // La collaboration que le dessin désigne, si une a été posée depuis l'ouverture.

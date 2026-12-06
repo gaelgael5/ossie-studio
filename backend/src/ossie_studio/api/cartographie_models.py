@@ -22,9 +22,11 @@ from pydantic import BaseModel, ConfigDict, Field
 from ossie_studio.api.branches import WorkdirDep
 from ossie_studio.api.cartographie import api_error, cartographie_target, draft_states
 from ossie_studio.api.cartographie_objects import carto_history, dates_payload, relation_choices
-from ossie_studio.api.common import CartographieRead, CartographieWrite
+from ossie_studio.api.common import CartographieAccess, CartographieRead
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
 from ossie_studio.api.list_index import ListIndex
+from ossie_studio.authz.diagram_types import ARCHIMATE
+from ossie_studio.authz.kind_rights import CREATE, DELETE, UPDATE, diagram_kind
 from ossie_studio.cartographie.diagram import (
     MODELS_DIR,
     RULES_SUFFIX,
@@ -56,7 +58,7 @@ from ossie_studio.cartographie.space import Cartographie, read_cartographie
 from ossie_studio.cartographie.type_lock_rules import locked_ends, refuse_locked_ends
 from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
-from ossie_studio.profiles.kind_rights import load_kind_rights
+from ossie_studio.profiles.kind_guard import require_kind
 from ossie_studio.slugs import slugify
 from ossie_studio.spaces.workdir import WorkdirError
 
@@ -224,7 +226,7 @@ def _first_view(name: str, viewpoint: str) -> View:
 async def create_model(
     conn: ConnDep,
     crypto: CryptoDep,
-    user: CartographieWrite,
+    user: CartographieAccess,
     workdir: DraftWorkdirDep,
     manager: WorkdirDep,
     space_id: uuid.UUID,
@@ -234,6 +236,7 @@ async def create_model(
     """Crée un modèle et son graphique dans le brouillon, avec une première vue (son
     point de vue est facultatif). Un fichier de règles absent est créé vide : la
     règle par défaut suffit."""
+    await require_kind(conn, user, space_id, diagram_kind(ARCHIMATE), CREATE)
     slug, name = body.slug.strip(), body.label.strip()
     if not name:
         raise api_error(CartographieError("model_name_missing"))
@@ -304,7 +307,7 @@ def _refuse_locked_relation(root: Path, relation: CartoObject) -> None:
 async def save_model(
     conn: ConnDep,
     crypto: CryptoDep,
-    user: CartographieWrite,
+    user: CartographieAccess,
     workdir: DraftWorkdirDep,
     manager: WorkdirDep,
     space_id: uuid.UUID,
@@ -319,13 +322,15 @@ async def save_model(
     relation non permise) : rien n'est écrit, l'erreur nomme sa clé
     (« carto_model_relation_refused ») ; un objet modifié refusé de même
     (« carto_model_object_refused »)."""
+    # Le modèle est gardé par « modifier » sur Modèle ArchiMate (ticket 6aee9bd6, repli
+    # `cartographie:write`) ; les objets qu'il modifie et les relations qu'il crée suivent
+    # en plus le droit sur leur type (ticket e33f145d).
+    rights = await require_kind(conn, user, space_id, diagram_kind(ARCHIMATE), UPDATE)
     changes = [ObjectChange(o.ref, o.name, o.documentation, o.properties) for o in body.objets]
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
-    # Le modèle reste gardé par `cartographie:write` ; les objets qu'il modifie et les
-    # relations qu'il crée suivent en plus le droit sur leur type (ticket e33f145d).
     await require_drawing_rights(
         target,
-        await load_kind_rights(conn, user, space_id),
+        rights,
         [c.ref for c in changes],
         [str(r.get("type") or "") for r in body.nouvelles_relations if isinstance(r, dict)],
     )
@@ -363,7 +368,7 @@ async def save_model(
 async def delete_model(
     conn: ConnDep,
     crypto: CryptoDep,
-    user: CartographieWrite,
+    user: CartographieAccess,
     workdir: DraftWorkdirDep,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
@@ -371,6 +376,7 @@ async def delete_model(
 ) -> dict[str, object]:
     """Supprime le modèle et son graphique dans le brouillon ; jamais les objets, ni le
     fichier de règles."""
+    await require_kind(conn, user, space_id, diagram_kind(ARCHIMATE), DELETE)
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
     try:
         _none, revision = await target.write(

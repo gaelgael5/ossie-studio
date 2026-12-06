@@ -145,11 +145,17 @@ export interface KindRow {
   label: string
   /** Les espaces où le type existe (branche publiée). */
   spaces: string[]
+  /** Les actions qui ont un geste pour cette ligne (absent : toutes celles du genre). */
+  actions?: string[]
+  /** Le repli propre à la ligne, quand ce n'est pas celui du genre (ticket 6aee9bd6). */
+  fallback?: Record<string, string>
 }
 
-/** Les droits par genre de la personne sur un espace : `kinds[clé] ?? defaults[genre]`. */
+/** Les droits par genre de la personne sur un espace :
+ * `kinds[clé] ?? type_defaults[clé] ?? defaults[genre]`. */
 export interface KindRightsState {
   defaults: Record<string, string[]>
+  type_defaults?: Record<string, string[]>
   kinds: Record<string, string[]>
 }
 export interface CapabilityDomain {

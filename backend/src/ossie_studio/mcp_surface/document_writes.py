@@ -178,6 +178,7 @@ def _kind_check(
     if doc_type.kind_of is None:
         return None
     kind = doc_type.kind_of(root, identity)
+    action = doc_type.kind_action(action)
     return None if rights.allows(kind, action) else (kind, action)
 
 

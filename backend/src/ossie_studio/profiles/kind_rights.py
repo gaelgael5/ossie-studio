@@ -18,7 +18,17 @@ from typing import Any
 import asyncpg
 
 from ossie_studio.authz.catalog import SPACE_SCOPED
-from ossie_studio.authz.kind_rights import KindRights, ProfileGrant
+from ossie_studio.authz.diagram_types import DIAGRAM_TYPES
+from ossie_studio.authz.kind_rights import (
+    ASSET,
+    DATASET,
+    DIAGRAM,
+    DOMAIN,
+    GENRES,
+    KindRights,
+    ProfileGrant,
+    diagram_kind,
+)
 from ossie_studio.models import User
 
 _GLOBAL_ROWS = (
@@ -77,6 +87,34 @@ async def load_kind_rights(
     if space_id is not None:
         grants += [_space_grant(r) for r in await conn.fetch(_SPACE_ROWS, user.id, space_id)]
     return KindRights(tuple(grants))
+
+
+# Les lignes des genres non typés (ticket 6aee9bd6) : une seule ligne, la clé est le genre.
+_UNTYPED_LABELS = {DOMAIN: "Domaine", DATASET: "Dataset", ASSET: "Asset de curation"}
+
+
+def fixed_kind_rows() -> dict[str, list[dict[str, Any]]]:
+    """Les lignes de la grille qui ne dépendent pas des espaces : domaine, dataset, asset,
+    et un type de diagramme par entrée du registre `DIAGRAM_TYPES`, lu à chaque appel —
+    un type enregistré apparaît dans la grille sans toucher à l'écran (critère 7).
+    `actions` : celles qui ont un geste pour ce type ; `fallback` : son repli quand il
+    n'est pas celui du genre (l'écran montre ce que donnent les capacités)."""
+    rows: dict[str, list[dict[str, Any]]] = {
+        genre: [{"kind": genre, "label": label, "spaces": []}]
+        for genre, label in _UNTYPED_LABELS.items()
+    }
+    genre = GENRES[DIAGRAM]
+    rows[DIAGRAM] = [
+        {
+            "kind": diagram_kind(d.slug),
+            "label": d.label,
+            "spaces": [],
+            "actions": [a for a in genre.actions if a in d.actions],
+            "fallback": {a: d.capability for a in genre.actions},
+        }
+        for d in DIAGRAM_TYPES.values()
+    ]
+    return rows
 
 
 async def db_known_carto_types(conn: asyncpg.Connection) -> list[dict[str, Any]]:

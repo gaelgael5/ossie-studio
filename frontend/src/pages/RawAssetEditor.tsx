@@ -2,14 +2,14 @@ import { createContext, useContext, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { api, sessionCapabilities } from '../apiClient'
+import { api } from '../apiClient'
 import type { DomainAssetRef, DomainChange, RawObjectDetail } from '../apiClient'
 import { AddToDomainDialog } from '../components/AddToDomainDialog'
 import { DomainChangesNotice } from '../components/DomainChangesNotice'
 import { errorMessages } from '../errors'
 import { EnrichPanel } from '../components/EnrichPanel'
 import { ErrorList } from '../components/ErrorList'
-import { useSession } from '../hooks'
+import { ASSET, CREATE, DELETE, UPDATE, useKindRights } from '../kindRights'
 import { EyeIcon } from './RawPreview'
 
 // Gestion de l'asset depuis l'explorateur raw (demande de Gael, 22/11/2026) :
@@ -22,7 +22,9 @@ import { EyeIcon } from './RawPreview'
 // masquer le dernier champ exposé retire l'asset, donc demande confirmation.
 
 interface AssetEditor {
+  /** Créer l'asset (pas encore retenu) ou le modifier (retenu). */
   canWrite: boolean
+  canDelete: boolean
   retained: boolean
   pending: boolean
   create: () => void
@@ -54,8 +56,11 @@ export function AssetEditorProvider({
   children: ReactNode
 }) {
   const { t } = useTranslation()
-  const session = useSession()
-  const canWrite = sessionCapabilities(session.data).includes('curation:write')
+  // Droits par genre (ticket 6aee9bd6), comme le serveur : sur un objet pas encore retenu,
+  // l'œil et « Créer un asset » créent l'asset ; sur un asset retenu, ils le modifient.
+  const can = useKindRights(spaceId)
+  const canWrite = detail.exposure.retained ? can(ASSET, UPDATE) : can(ASSET, CREATE)
+  const canDelete = can(ASSET, DELETE)
   const queryClient = useQueryClient()
   const [messages, setMessages] = useState<string[]>([])
   const [confirming, setConfirming] = useState<'asset' | 'lastField' | null>(null)
@@ -124,6 +129,7 @@ export function AssetEditorProvider({
   const exposed = detail.fields.filter((f) => f.exposed).map((f) => f.name)
   const editor: AssetEditor = {
     canWrite,
+    canDelete,
     retained: detail.exposure.retained,
     pending: retain.isPending || drop.isPending || retainFamily.isPending,
     create: () => retain.mutate(null),
@@ -207,8 +213,9 @@ export function AssetButton() {
   const { t } = useTranslation()
   const editor = useContext(AssetEditorContext)
   const [choosing, setChoosing] = useState(false)
-  if (!editor?.canWrite) return null
+  if (!editor) return null
   if (!editor.retained) {
+    if (!editor.canWrite) return null
     // Sans enfant à ajouter, le bouton crée l'asset directement.
     if (editor.children.length === 0) {
       return (
@@ -273,15 +280,20 @@ export function AssetButton() {
       </span>
     )
   }
+  // Asset retenu : « Retirer » suit « supprimer » sur Asset (ticket 6aee9bd6). Sans aucun
+  // droit d'écriture, rien n'est montré, comme avant.
+  if (!editor.canWrite && !editor.canDelete) return null
   if (!editor.confirming) {
     return (
       <span className="raw-asset-actions">
         <Link className="btn btn-sm" to={editor.curationHref}>
           {t('rawOpenInCuration')}
         </Link>{' '}
-        <button type="button" className="btn btn-sm" onClick={() => editor.setConfirming('asset')}>
-          {t('rawRemoveAsset')}
-        </button>
+        {editor.canDelete ? (
+          <button type="button" className="btn btn-sm" onClick={() => editor.setConfirming('asset')}>
+            {t('rawRemoveAsset')}
+          </button>
+        ) : null}
       </span>
     )
   }

@@ -37,6 +37,8 @@ export function SequencesTab({
   branchId,
   sequences,
   editable,
+  canUpdate = editable,
+  canDelete = editable,
   onTheme = null,
   onNew,
   onImport,
@@ -45,7 +47,11 @@ export function SequencesTab({
   spaceId: string
   branchId: string
   sequences: CartoSequenceSummary[]
+  /** Créer / importer (droits par genre, ticket 6aee9bd6). */
   editable: boolean
+  /** Rattacher (« modifier ») et supprimer : par défaut, comme `editable`. */
+  canUpdate?: boolean
+  canDelete?: boolean
   /** « Ajouter dans un thème » (ticket c3b4d25d) ; null sans le droit d'écrire les thèmes. */
   onTheme?: ((reference: ThemeReference, title: string) => void) | null
   onNew: () => void
@@ -123,9 +129,9 @@ export function SequencesTab({
             sequence={s}
             accepting={accepting}
             deleting={remove.isPending && remove.variables === s.key}
-            onDelete={editable ? () => remove.mutate(s.key) : null}
+            onDelete={canDelete ? () => remove.mutate(s.key) : null}
             onTheme={onTheme ? () => onTheme({ type: 'sequence', id: s.key }, s.name) : null}
-            onAttach={editable ? () => onAttach(s) : null}
+            onAttach={canUpdate ? () => onAttach(s) : null}
             onExport={() => setExporting(s)}
           />
         ))}

@@ -3,7 +3,8 @@
 
 **Décision de conception, lue par le ticket 6aee9bd6** : le mécanisme est générique par
 « genre », pas propre à la cartographie. Un **genre** (`cartographie-objet`,
-`cartographie-relation`, plus tard `dataset`, `domaine`, `diagramme`…) déclare ici ses
+`cartographie-relation`, et depuis le ticket 6aee9bd6 `diagramme`, `domaine`, `dataset`,
+`asset`) déclare ici ses
 actions et, pour chacune, la capacité du catalogue qui la donne quand le profil ne dit
 rien de plus (le repli). Une **clé de genre** désigne ce que le profil règle :
 `<genre>:<type>` pour un genre qui a des types (`cartographie-objet:application`,
@@ -32,13 +33,26 @@ import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 
+from ossie_studio.authz.diagram_types import DIAGRAM_TYPES
+
 VIEW = "view"
 CREATE = "create"
 UPDATE = "update"
 DELETE = "delete"
+# Relire / valider et gérer les règles (ticket 6aee9bd6) : `curation:review` et
+# `curation:rules` se déclinent par genre (Gael, 06/12/2026). L'inventaire des routes ne
+# les trouve que sur les assets : la revue des changements d'une source décide de ses
+# assets, les règles de tri écartent le bruit avant d'en retenir.
+REVIEW = "review"
+RULES = "rules"
 
 CARTO_OBJECT = "cartographie-objet"
 CARTO_RELATION = "cartographie-relation"
+# Genres du ticket 6aee9bd6.
+DIAGRAM = "diagramme"
+DOMAIN = "domaine"
+DATASET = "dataset"
+ASSET = "asset"
 
 _SEPARATOR = ":"
 # Le type d'une clé : un slug (celui des fichiers de types de la cartographie).
@@ -54,6 +68,38 @@ class Genre:
     fallback: Mapping[str, str]
     # Le genre a-t-il des types (`<genre>:<type>`) ou se règle-t-il d'un bloc ?
     typed: bool = True
+    # Type → repli propre, quand un type ne suit pas le repli du genre : le diagramme de
+    # classes d'un domaine était gardé par `curation:write`, les autres diagrammes par
+    # `cartographie:write` (ticket 6aee9bd6). Un seul genre `diagramme` plutôt qu'un genre
+    # par capacité : la grille montre « chaque type de diagramme » au même endroit.
+    type_fallback: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
+
+    def fallback_for(self, kind: str) -> Mapping[str, str]:
+        _genre, _sep, type_slug = kind.partition(_SEPARATOR)
+        return self.type_fallback.get(type_slug, self.fallback)
+
+
+_WRITES = (CREATE, UPDATE, DELETE)
+
+
+def _writes_by(capability: str) -> dict[str, str]:
+    return {action: capability for action in _WRITES}
+
+
+def _diagram_genre() -> Genre:
+    """Pas de « voir » sur ces genres (ni diagrammes, ni domaine, dataset, asset) : Gael ne
+    l'a pas demandé, la lecture reste celle des capacités `read` (ticket 6aee9bd6)."""
+    default = "cartographie:write"
+    return Genre(
+        DIAGRAM,
+        _WRITES,
+        _writes_by(default),
+        type_fallback={
+            d.slug: _writes_by(d.capability)
+            for d in DIAGRAM_TYPES.values()
+            if d.capability != default
+        },
+    )
 
 
 # L'ordre fixe l'affichage. Pas de « voir » sur les relations (ticket e33f145d) : leur
@@ -80,6 +126,16 @@ GENRES: dict[str, Genre] = {
                 DELETE: "cartographie:write",
             },
         ),
+        _diagram_genre(),
+        Genre(DOMAIN, _WRITES, _writes_by("curation:write"), typed=False),
+        # Dataset manuel ou dérivé : le renommage d'un dérivé est une modification.
+        Genre(DATASET, _WRITES, _writes_by("curation:write"), typed=False),
+        Genre(
+            ASSET,
+            (*_WRITES, REVIEW, RULES),
+            {**_writes_by("curation:write"), REVIEW: "curation:review", RULES: "curation:rules"},
+            typed=False,
+        ),
     )
 }
 
@@ -91,6 +147,10 @@ def kind_key(genre: str, type_slug: str | None = None) -> str:
 def carto_kind(type_slug: str, is_relation: bool) -> str:
     """La clé d'un type de la cartographie : objet ou relation selon son type ArchiMate."""
     return kind_key(CARTO_RELATION if is_relation else CARTO_OBJECT, type_slug)
+
+
+def diagram_kind(type_slug: str) -> str:
+    return kind_key(DIAGRAM, type_slug)
 
 
 def genre_of(kind: str) -> str:
@@ -137,7 +197,7 @@ class ProfileGrant:
         if kind in self.kind_rights:
             return action in self.kind_rights[kind]
         genre = GENRES.get(genre_of(kind))
-        capability = genre.fallback.get(action) if genre else None
+        capability = genre.fallback_for(kind).get(action) if genre else None
         return capability is not None and capability in self.capabilities
 
 
@@ -176,22 +236,32 @@ class KindRights:
     def payload(self) -> dict[str, object]:
         """Pour l'écran : les actions permises par genre quand rien n'est nommé
         (`defaults`), et pour chaque clé nommée par un profil (`kinds`). L'écran décide
-        par `kinds[clé] ?? defaults[genre]`, la même règle que `allows`."""
+        par `kinds[clé] ?? type_defaults[clé] ?? defaults[genre]`, la même règle que
+        `allows`. `type_defaults` : le repli d'une clé dont le type a le sien (diagramme de
+        classes, `curation:write`) — `defaults[genre]` ne dirait pas vrai pour elle. Une clé
+        à part plutôt que dans `kinds`, qui reste « ce que les profils nomment »."""
         named = {k for g in self.grants if not g.is_admin for k in g.kind_rights}
         defaults = {
             genre.key: [a for a in genre.actions if self._default_allows(genre.key, a)]
             for genre in GENRES.values()
+        }
+        type_defaults = {
+            kind_key(genre.key, type_slug): [
+                a for a in genre.actions if self._default_allows(genre.key, a, type_slug)
+            ]
+            for genre in GENRES.values()
+            for type_slug in genre.type_fallback
         }
         kinds = {
             kind: [a for a in GENRES[genre_of(kind)].actions if self.allows(kind, a)]
             for kind in sorted(named)
             if genre_of(kind) in GENRES
         }
-        return {"defaults": defaults, "kinds": kinds}
+        return {"defaults": defaults, "type_defaults": type_defaults, "kinds": kinds}
 
-    def _default_allows(self, genre: str, action: str) -> bool:
+    def _default_allows(self, genre: str, action: str, type_slug: str | None = None) -> bool:
         # Une clé que personne ne nomme : le repli de chaque profil.
-        capability = GENRES[genre].fallback.get(action)
+        capability = GENRES[genre].fallback_for(kind_key(genre, type_slug)).get(action)
         return any(g.is_admin or capability in g.capabilities for g in self.grants)
 
 

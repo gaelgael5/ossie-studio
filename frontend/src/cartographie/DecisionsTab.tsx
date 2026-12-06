@@ -33,6 +33,8 @@ export function DecisionsTab({
   branchId,
   decisions,
   editable,
+  canUpdate = editable,
+  canDelete = editable,
   onTheme = null,
   onNew,
   onImport,
@@ -41,7 +43,11 @@ export function DecisionsTab({
   spaceId: string
   branchId: string
   decisions: CartoDecisionSummary[]
+  /** Créer / importer (droits par genre, ticket 6aee9bd6). */
   editable: boolean
+  /** Rattacher (« modifier ») et supprimer : par défaut, comme `editable`. */
+  canUpdate?: boolean
+  canDelete?: boolean
   /** « Ajouter dans un thème » (ticket c3b4d25d) ; null sans le droit d'écrire les thèmes. */
   onTheme?: ((reference: ThemeReference, title: string) => void) | null
   onNew: () => void
@@ -119,9 +125,9 @@ export function DecisionsTab({
             decision={d}
             accepting={accepting}
             deleting={remove.isPending && remove.variables === d.key}
-            onDelete={editable ? () => remove.mutate(d.key) : null}
+            onDelete={canDelete ? () => remove.mutate(d.key) : null}
             onTheme={onTheme ? () => onTheme({ type: 'decision', id: d.key }, d.name) : null}
-            onAttach={editable ? () => onAttach(d) : null}
+            onAttach={canUpdate ? () => onAttach(d) : null}
             onExport={() => setExporting(d)}
           />
         ))}
