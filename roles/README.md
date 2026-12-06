@@ -8,11 +8,13 @@ ceux du profil agent choisi par la personne, et le compagnon ne publie jamais.
 ## Organisation
 
 Un dossier par rôle, un sous-dossier par langue (`fr-fr`, `en-us`), et dans chacun un
-fichier `role.md` :
+fichier `role.md`, dans cet ordre :
 
-- l'en-tête (YAML) porte le **libellé** (`label`, 80 caractères au plus) et la
-  **description** (`description`, 300 caractères au plus) ;
-- le corps, en Markdown, porte les **consignes** (20 000 caractères au plus).
+- le titre `#` : le **libellé** (80 caractères au plus) ;
+- le titre `##` qui suit : la **description courte**, en une phrase (300 caractères au plus) ;
+- tout le reste : les **consignes**, en Markdown (20 000 caractères au plus). Leurs
+  sections commencent à `###`, pour que le premier `#` et le premier `##` restent le
+  libellé et la description.
 
 | Rôle | Dossier |
 |---|---|
@@ -20,7 +22,8 @@ fichier `role.md` :
 
 ## Utiliser un rôle
 
-Pas encore d'import : dans le back-office, créer un rôle et y recopier le libellé, la
-description et le corps du fichier `role.md` de la langue voulue. Les consignes sont lues
+Pas encore d'import : dans le back-office, créer un rôle et y recopier le titre `#`
+(Label), le titre `##` (Short description) et le reste du fichier (Instructions), sans
+les `#` des deux titres. Les consignes sont lues
 à l'ouverture de chaque session du compagnon : une session déjà ouverte garde les
 anciennes jusqu'à sa fermeture.
