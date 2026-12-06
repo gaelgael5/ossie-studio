@@ -19,7 +19,8 @@ Le backlog du projet vit dans docflow, workspace `ossie-studio`.
   l'identité, les droits, la configuration et ce qui se recalcule :
   [docs/regle-git-source-de-verite.md](docs/regle-git-source-de-verite.md).
 - **Livraison** : `docker compose` (PostgreSQL, backend, frontend) et
-  `dev-deploy.sh` idempotent.
+  `dev-deploy.sh` idempotent en dev/test ; les images publiées et la stack
+  d'installation [deploy/](deploy/README.md) ailleurs.
 
 ## Deux volumes mappés
 
@@ -95,6 +96,13 @@ GHCR utilise le jeton du dépôt. Docker Hub demande les secrets `DOCKERHUB_USER
 et `DOCKERHUB_TOKEN` (jeton d'accès Docker Hub en lecture/écriture), et en option la
 variable `DOCKERHUB_NAMESPACE` (organisation ; par défaut l'utilisateur). Le tag de
 release doit suivre la forme `vMAJEUR.MINEUR.CORRECTIF`.
+
+## Installation (images publiées)
+
+Hors dev/test, l'application s'installe à partir des images publiées, sans rien
+construire sur la machine : `deploy/compose.yaml`, fait pour une stack Komodo et
+utilisable avec `docker compose`. Variables, stack Komodo, première ouverture, mise à
+jour et sauvegarde : [deploy/README.md](deploy/README.md).
 
 ## Développement local (sans Docker)
 

@@ -11,6 +11,11 @@ COPY --from=ghcr.io/astral-sh/uv:0.11.32 /uv /usr/local/bin/uv
 # Utilisateur non privilégié : le backend ne tourne jamais en root (il ne doit
 # pas contourner un problème de droits sur un volume en passant root).
 RUN useradd --create-home --uid 1000 app
+# Les volumes de données existent dans l'image, à l'utilisateur `app` : un volume nommé
+# neuf monté dessus en reprend le propriétaire. Sans eux, Docker crée le point de montage
+# à root et le backend ne peut pas y écrire (stack d'installation, deploy/compose.yaml).
+RUN mkdir -p /volumes/work /volumes/sources /volumes/worktrees \
+    && chown -R app:app /volumes
 WORKDIR /app
 
 COPY pyproject.toml uv.lock ./
