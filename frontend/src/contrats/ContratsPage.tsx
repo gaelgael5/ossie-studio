@@ -9,7 +9,7 @@ import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { NoBranchNote } from '../components/NoBranchNote'
 import { useSession } from '../hooks'
-import { asciiLower } from '../slug'
+import { asciiLower, slugify } from '../slug'
 import { useWorkspace } from '../workspace'
 import { contratPath } from './paths'
 import { ownerLabel, useCartoObjectIndex } from './ContractOwnerSection'
@@ -163,13 +163,11 @@ function ContratCard({ contract, owners }: { contract: ContratSummary; owners: M
   )
 }
 
-/** La clé proposée d'après le nom : `CTR-<NOM>` (majuscules, chiffres, tirets). */
+/** La clé proposée d'après le nom : `CTR-<NOM>`, le slug du nom en majuscules (règle
+ * unique des slugs, bug e5f34151 : « Cœur » donne `CTR-COEUR`). Vide si le nom n'a ni
+ * lettre ni chiffre. */
 export function suggestedContratKey(name: string): string {
-  const slug = asciiLower(name)
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
+  const slug = slugify(name)
   return slug ? `CTR-${slug.toUpperCase()}` : ''
 }
 

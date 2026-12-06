@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { asciiLower, finalizeSlug, sanitizeSlugInput, slugify, SLUG_MAX_LENGTH } from './slug'
+import { asciiLower, finalizeSlug, sanitizeSlugInput, slugify, slugLetters, SLUG_MAX_LENGTH } from './slug'
 import slugCases from './slugCases.json'
 
 describe('slugify', () => {
@@ -70,6 +70,18 @@ describe('sanitizeSlugInput', () => {
     for (const [label, slug] of slugCases as [string, string][]) {
       expect(finalizeSlug(sanitizeSlugInput(label))).toBe(slug)
     }
+  })
+})
+
+describe('slugLetters', () => {
+  // Bug e5f34151 : la seule source du traitement des caractères, pour les formes dérivées
+  // (clé proposée d'un objet ou d'un contrat, nom technique d'une propriété).
+  it('applique les étapes 1 à 4, sans nettoyer les bords ni couper', () => {
+    expect(slugLetters(' Main d’œuvre ')).toBe('-main-d-oeuvre-')
+    expect(slugLetters('n² — ﬁche')).toBe('n2-fiche')
+    expect(slugLetters('’’')).toBe('-')
+    expect(slugLetters('')).toBe('')
+    expect(slugLetters('a'.repeat(200))).toBe('a'.repeat(200))
   })
 })
 

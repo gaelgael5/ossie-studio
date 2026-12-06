@@ -44,10 +44,19 @@ def slugify(label: str, *, fallback: str = "item") -> str:
 
     Un libellé sans caractère exploitable retombe sur `fallback`. Les mêmes cas sont
     vérifiés des deux côtés (`frontend/src/slugCases.json`)."""
+    slug = slug_letters(label).strip("-")[:SLUG_MAX_LENGTH].rstrip("-")
+    return slug or fallback
+
+
+def slug_letters(label: str) -> str:
+    """Étapes 1 à 4 de la règle de `slugify` : ce qu'un slug garde d'un libellé, tirets
+    de bord compris, sans coupe. Seule source du traitement des caractères côté serveur,
+    comme `slugLetters` de `frontend/src/slug.ts` côté écran : `slugify` l'appelle, et
+    le nom de propriété proposé pour une colonne d'import aussi (`property_name` de
+    `imports/columns.py`, à tirets bas)."""
     spelled = label.translate(_LETTERS)
     bare = _ACCENTS.sub("", unicodedata.normalize("NFKD", spelled))
-    slug = _NOT_SLUG.sub("-", bare.lower()).strip("-")[:SLUG_MAX_LENGTH].rstrip("-")
-    return slug or fallback
+    return _NOT_SLUG.sub("-", bare.lower())
 
 
 # Tables qui portent un slug unique (noms de code, jamais saisis : interpolation sûre).

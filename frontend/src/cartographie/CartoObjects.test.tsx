@@ -537,6 +537,22 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
     expect(key).toHaveValue('APP-MAIN')
   })
 
+  it('la clé proposée suit la règle unique des slugs (bug e5f34151)', async () => {
+    setup('/cartographie/objets/nouveau')
+    const user = userEvent.setup()
+    const name = await screen.findByLabelText(/^Nom/)
+    const key = screen.getByLabelText(/^Clé/)
+    await user.type(name, 'Cœur de métier')
+    expect(key).toHaveValue('COEUR-DE-METIER')
+    await user.clear(name)
+    await user.type(name, 'Main d’œuvre')
+    expect(key).toHaveValue('MAIN-D-OEUVRE')
+    // Aucun caractère exploitable : clé vide, à saisir.
+    await user.clear(name)
+    await user.type(name, '’’')
+    expect(key).toHaveValue('')
+  })
+
   it('propriété obligatoire vide : affichée, enregistrement refusé avec la propriété (critère 5)', async () => {
     setup('/cartographie/objets/application/APP-BOUTIQUE', { app: { responsable: 'Équipe' } })
     await screen.findByRole('heading', { name: 'Boutique en ligne' })

@@ -36,8 +36,13 @@ export function asciiLower(value: string): string {
 // « main-d-oeuvre »). Même table dans `backend/src/ossie_studio/slugs.py`.
 const LETTERS: Record<string, string> = { œ: 'oe', Œ: 'oe', æ: 'ae', Æ: 'ae', ß: 'ss' }
 
-/** Étapes 1 à 4 de la règle : ce qu'un slug garde d'un texte, tirets de bord compris. */
-function slugLetters(value: string): string {
+/**
+ * Étapes 1 à 4 de la règle : ce qu'un slug garde d'un texte, tirets de bord compris,
+ * sans coupe. Seule source du traitement des caractères : `slugify` et
+ * `sanitizeSlugInput` ici ; ailleurs, les clés proposées (`slugify` en majuscules) et le
+ * nom technique d'une propriété, à tirets bas (`technicalName`).
+ */
+export function slugLetters(value: string): string {
   return value
     .replace(/[œŒæÆß]/g, (letter) => LETTERS[letter])
     .normalize('NFKD')
