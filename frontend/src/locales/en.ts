@@ -3589,7 +3589,6 @@ export const en = {
     cartoDmnToolboxSearch: 'Search an object',
     cartoDmnToolboxEmpty: 'No object to place.',
     cartoDmnToolsLinked: 'Linked to the decision',
-    cartoDmnSearchNothing: 'No element of this diagram is attached to a cartography object: the search covers attached elements.',
     cartoDmnToolsOthers: 'Other objects of the space',
     cartoDmnToolsSpace: 'Objects of the space',
     cartoDmnPlace: 'Place {{name}} ({{element}})',

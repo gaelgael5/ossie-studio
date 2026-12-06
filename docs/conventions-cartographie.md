@@ -763,7 +763,8 @@ relation ArchiMate, un message sans texte —, que le composant ne sait nommer q
 clé, prend le libellé « source → cible » : on la trouve par le nom de ses extrémités, et sa
 clé reste son code. Dans une séquence, seul un participant montre un code (son alias
 Mermaid) : l'identifiant d'un message, d'une note ou d'un bloc est interne au composant, il
-n'est pas affiché.
+n'est pas affiché. De même dans une décision : un élément rattaché montre la clé de son
+objet ; l'identifiant DMN d'un élément non rattaché (un UUID) n'est pas affiché.
 
 **Objets liés.** Un objet d'un diagramme peut être lié à un objet de la cartographie : un
 élément BPMN ou DMN rattaché, le participant d'une séquence (ou un message, lié à une
@@ -783,7 +784,7 @@ ceux trouvés par le nom de l'objet lié ; les relations sans nom (trouvées par
 par « source → cible ») ; enfin ceux trouvés par le seul nom d'un objet relié.
 
 Chaque composant urban-* a ses propres `search`, `select` et `fit` (urban-archimate 0.6.0,
-urban-bpmn 0.4.0, urban-dmn 2.0.0, urban-sequence 2.0.0, urban-class 1.0.0), de formes
+urban-bpmn 0.4.0, urban-dmn 3.0.0, urban-sequence 2.0.0, urban-class 1.0.0), de formes
 voisines. L'application ne voit qu'un contrat commun, `DiagramNavigator`
 (`diagramNavigator.ts`) ; la traduction de chaque composant est à côté de ses types
 (`archimateNavigator`, `bpmnNavigator`, `dmnNavigator`, `sequenceNavigator`,
@@ -809,11 +810,11 @@ leur donne `related`.
 
 À savoir sur les composants :
 
-- urban-dmn (2.0.0) ne cherche et ne sélectionne que les éléments rattachés à un objet de
-  la cartographie (`#placedObjects` et `select` de `UrbanDmnElement.tsx` écartent un élément
-  sans `urban:reference`), à la différence d'urban-bpmn, qui donne à un élément non
-  rattaché son identifiant pour clé. Ossie n'y peut rien : `select` ne prend qu'une clé
-  d'objet. Un schéma sans aucun élément rattaché n'a rien à chercher, la fenêtre le dit ;
+- urban-dmn (3.0.0) cherche et sélectionne tous les éléments dessinés sur le schéma,
+  rattachés ou non à un objet de la cartographie, comme urban-bpmn : la clé d'un élément non
+  rattaché est son identifiant DMN, et chaque candidat du délégué `search` dit s'il est
+  rattaché (`rattache`). La 2.0.0 écartait les éléments non rattachés (ticket docflow
+  `urban-dmn` ce21a07f). Les liens et les annotations ne sont pas cherchés ;
 - urban-bpmn mesure encore mal sa zone juste après l'ouverture : `refreshCanvasSize`
   (`urbanBpmn.ts`) la lui fait relire avant une sélection, à retirer quand le composant le
   fera lui-même.
