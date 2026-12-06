@@ -4815,9 +4815,9 @@ urban-bpmn {
   width: 100%;
   height: 100%;
 }
-/* Raccord du composant urban-dmn (son contrat : variables --urban-dmn-*). Posées aussi
-   sur la racine : ses fenêtres flottantes sont rendues hors de l'élément. */
-:root,
+/* Raccord du composant urban-dmn (son contrat : variables --urban-dmn-*). Posées sur le
+   seul élément : depuis la 1.0.0 (éditeur maison, plus de KIE), aucune fenêtre flottante
+   n'est rendue hors de lui ; les poser aussi sur :root fuyait dans toute la page. */
 urban-dmn {
   --urban-dmn-font-family: var(--font-ui);
   --urban-dmn-font-family-mono: var(--mono);

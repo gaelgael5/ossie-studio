@@ -15,7 +15,7 @@ export const DMN_TAG = 'urban-dmn'
 /** L'événement émis après chaque modification du modèle (`CHANGE_EVENT`). */
 export const DMN_CHANGE_EVENT = 'urban-dmn-change'
 /** L'événement émis à chaque changement de la vue affichée, quelle qu'en soit l'origine
- * (méthode de l'hôte ou geste dans l'éditeur, « Back to Diagram »…) : `VIEW_EVENT` (0.1.1).
+ * (méthode de l'hôte ou geste dans l'éditeur, bouton « Retour au schéma »…) : `VIEW_EVENT`.
  * Il n'émet jamais `urban-dmn-change`. */
 export const DMN_VIEW_EVENT = 'urban-dmn-view'
 /** L'événement émis à chaque changement de la sélection du schéma (`SELECTION_EVENT`) :
@@ -40,9 +40,9 @@ export interface DmnAddOptions extends DmnObjectRef {
   position?: { x: number; y: number }
 }
 
-/** Ce que reçoit le délégué « attach » (`AttachContext`, 0.1.1) : la commande
- * « Rattacher » du composant, sur une Input Data ou une Knowledge Source existante — et,
- * depuis la 1.0.0, sur une décision ou un modèle de connaissance. */
+/** Ce que reçoit le délégué « attach » (`AttachContext`) : la commande « Rattacher » du
+ * composant, sur une Input Data, une Knowledge Source, une décision ou un modèle de
+ * connaissance existants (ces deux derniers depuis la 1.0.0). */
 export interface DmnAttachContext {
   elementId: string
   kind: DmnReferencedKind
@@ -60,7 +60,7 @@ export interface DmnReference extends DmnObjectRef {
   nom: string
 }
 
-/** Un élément sélectionné dans le schéma (`SelectedElement`, 0.3.0). */
+/** Un élément sélectionné dans le schéma (`SelectedElement`). */
 export interface DmnSelectedElement {
   elementId: string
   /** Nature DMN : decision, inputData, knowledgeSource, bkm… */
@@ -94,10 +94,10 @@ export interface DmnSummary {
   references: DmnReference[]
 }
 
-/** `getExportCapabilities` et `exportDiagram` (standard d'export urban-*, depuis 0.3.0) :
- * voir `urbanExport.ts` ; absentes d'une version plus ancienne. */
+/** `getExportCapabilities` et `exportDiagram` (standard d'export urban-*) : voir
+ * `urbanExport.ts`. */
 export interface DmnElement extends HTMLElement, StandardExport {
-  /** Lecture seule (0.1.1) : le même éditeur, verrouillé ; posé avant l'ajout à la page. */
+  /** Lecture seule : le même éditeur, verrouillé ; posé avant l'ajout à la page. */
   readOnly: boolean
   delegates: {
     resolveObjectName?: (ref: DmnObjectRef) => string | undefined
@@ -112,7 +112,7 @@ export interface DmnElement extends HTMLElement, StandardExport {
   getXml: () => string
   addReferencedNode: (options: DmnAddOptions) => string
   references: () => DmnReference[]
-  /** Les éléments sélectionnés du schéma (0.3.0). */
+  /** Les éléments sélectionnés du schéma. */
   readonly selection: DmnSelectedElement[]
   /** Lève une erreur si aucun modèle n'est ouvert. */
   getSummary: () => DmnSummary

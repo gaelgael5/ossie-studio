@@ -40,7 +40,7 @@ import { WikiHelp } from '../components/WikiHelp'
 // d'abord son objet détaillé (« Continuer sans » reste possible). Enregistrer contrôle le
 // XML rendu par le composant (comme tout fichier DMN) avant de l'écrire ; Ctrl+S, et une
 // garde en quittant l'écran. Sans le droit « Cartographie : modifier » : le même éditeur,
-// en lecture seule (urban-dmn 0.1.1, ticket 9bdd5298), sans boîte à outils, sans
+// en lecture seule (ticket 9bdd5298), sans boîte à outils, sans
 // enregistrement ni rattachement ; le sélecteur « Schéma / Table » reste. La commande
 // « Rattacher » de l'éditeur (une donnée d'entrée ou une source de connaissance déjà dans
 // le dessin, ticket 1112c0c0) ouvre la fenêtre de choix d'Ossie ; un objet non relié à

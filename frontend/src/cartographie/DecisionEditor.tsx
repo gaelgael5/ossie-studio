@@ -22,9 +22,9 @@ import type { DmnAttachContext, DmnElement, DmnHostObject, DmnSelectedElement, D
 // suit celui d'Ossie par le raccord `--urban-dmn-*` de styles.css. Le composant montre
 // soit le schéma, soit la table d'une décision (pas les deux côte à côte) : `view` passe
 // de l'un à l'autre. Le composant prévient de chaque changement de vue, même venu d'un
-// geste dans l'éditeur (« Back to Diagram », table ouverte depuis le schéma) : `onViewChange`
+// geste dans l'éditeur (« Retour au schéma », table ouverte depuis le schéma) : `onViewChange`
 // garde le sélecteur de la page d'accord (ticket 4087580f). Sans le droit d'écrire, il
-// s'ouvre en lecture seule (urban-dmn 0.1.1, ticket 9bdd5298) : on navigue, on ouvre la
+// s'ouvre en lecture seule (ticket 9bdd5298) : on navigue, on ouvre la
 // table, rien ne se modifie. `attach` fournit la commande « Rattacher » du composant
 // (ticket 1112c0c0) : sans lui, la commande n'existe pas. « Table » ouvre la table de la
 // décision sélectionnée, ou demande laquelle (ticket a82fa90f, voir `tableTarget`).
