@@ -15,7 +15,7 @@ vi.mock('./urbanDmn', async (importOriginal) => ({
 }))
 
 const XML = '<definitions id="DMN-REMISE"/>'
-// Ce que rend le composant : une décision dessinée en (160, 100), 180 × 80.
+// Ce que rend le composant : une décision dessinée.
 const SAVED_XML =
   '<definitions xmlns="https://www.omg.org/spec/DMN/20240513/MODEL/" ' +
   'xmlns:dmndi="https://www.omg.org/spec/DMN/20230324/DMNDI/" xmlns:dc="http://www.omg.org/spec/DMN/20180521/DC/" id="DMN-REMISE">' +
@@ -43,7 +43,10 @@ class FakeDmn extends HTMLElement {
   getXml() {
     return SAVED_XML
   }
+  /** Chaque appel à l'API, dans l'ordre (la table refermée avant la pose). */
+  calls: string[] = []
   addReferencedNode(options: DmnAddOptions) {
+    this.calls.push('addReferencedNode')
     this.added.push(options)
     this.dispatchEvent(new Event('urban-dmn-change'))
     return `_${this.added.length}`
@@ -74,12 +77,20 @@ class FakeDmn extends HTMLElement {
     this.showTable(opened)
     return Promise.resolve(opened)
   }
-  /** Ce qu'émet le vrai composant quand la sélection du schéma change. */
-  select(selection: DmnSelectedElement[]) {
+  /** Ce qu'émet le vrai composant quand l'utilisateur change la sélection du schéma. */
+  userSelects(selection: DmnSelectedElement[]) {
     this.selection = selection
     this.dispatchEvent(new CustomEvent('urban-dmn-selection', { detail: { selection } }))
   }
+  /** Les clés passées à `select` (sélection demandée par l'hôte). */
+  selected: string[] = []
+  select(cle: string) {
+    this.calls.push(`select ${cle}`)
+    this.selected.push(cle)
+    return true
+  }
   closeDecisionTable() {
+    this.calls.push('closeDecisionTable')
     this.showSchema()
   }
   // Ce que fait le vrai composant à chaque changement de vue (urban-dmn 0.1.1, `VIEW_EVENT`),
@@ -268,10 +279,10 @@ describe('Cartographie — ouvrir et enregistrer une décision (ticket 370d1409)
     expect(within(screen.getByRole('complementary', { name: 'Boîte à outils' })).getByText('Autres objets de l’espace')).toBeInTheDocument()
     const user = userEvent.setup()
     await user.click(within(linked).getByRole('button', { name: 'Poser Client (Donnée d’entrée)' }))
-    // Sous le dessin, pas par-dessus la décision.
-    expect(element.added).toEqual([
-      { cle: 'OBJ-CLIENT', type: 'document-metier', kind: 'inputData', nom: 'Client', position: { x: 160, y: 220 } },
-    ])
+    // Sans position : le composant pose au centre de la vue ; l'élément rendu est
+    // sélectionné (ticket b1b519cc).
+    expect(element.added).toEqual([{ cle: 'OBJ-CLIENT', type: 'document-metier', kind: 'inputData', nom: 'Client' }])
+    expect(element.calls).toEqual(['addReferencedNode', 'select _1'])
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
     expect(screen.getByText('modifié, non enregistré')).toBeInTheDocument()
   })
@@ -397,6 +408,9 @@ describe('Cartographie — sélecteur « Schéma / Table » d’accord avec l’
     await user.click(await screen.findByRole('button', { name: 'Poser Client (Donnée d’entrée)' }))
     await waitFor(() => expect(pressed('Schéma')).toBe('true'))
     expect(element.openedDecisionId).toBeUndefined()
+    // Refermée AVANT la pose : table ouverte, le composant n'a pas de centre de vue
+    // (ticket b1b519cc, critère 3).
+    expect(element.calls.slice(-3)).toEqual(['closeDecisionTable', 'addReferencedNode', 'select _1'])
   })
 })
 
@@ -552,7 +566,7 @@ describe('Cartographie — « Table » ouvre la décision sélectionnée (ticket
     FakeDmn.decisions = 2
     setup()
     const element = await readyEditor()
-    act(() => element.select([TARIF]))
+    act(() => element.userSelects([TARIF]))
     await userEvent.setup().click(screen.getByRole('button', { name: 'Table' }))
     await waitFor(() => expect(pressed('Table')).toBe('true'))
     expect(element.openedWith).toEqual(['Decision_T'])
@@ -577,14 +591,14 @@ describe('Cartographie — « Table » ouvre la décision sélectionnée (ticket
     expect(element.openCalls).toBe(0)
     expect(pressed('Schéma')).toBe('true')
     // Sélectionner une décision efface la consigne.
-    act(() => element.select([TARIF]))
+    act(() => element.userSelects([TARIF]))
     await waitFor(() => expect(screen.queryByText(/sélectionnez dans le schéma/)).not.toBeInTheDocument())
   })
 
   it('une Input Data sélectionnée compte comme aucune décision sélectionnée (critère 4)', async () => {
     setup()
     const element = await readyEditor()
-    act(() => element.select([INPUT]))
+    act(() => element.userSelects([INPUT]))
     await userEvent.setup().click(screen.getByRole('button', { name: 'Table' }))
     await waitFor(() => expect(pressed('Table')).toBe('true'))
     expect(element.openedWith).toEqual([undefined])
@@ -594,7 +608,7 @@ describe('Cartographie — « Table » ouvre la décision sélectionnée (ticket
     FakeDmn.decisions = 2
     setup()
     const element = await readyEditor()
-    act(() => element.select([INPUT, ELIGIBILITE]))
+    act(() => element.userSelects([INPUT, ELIGIBILITE]))
     await userEvent.setup().click(screen.getByRole('button', { name: 'Table' }))
     await waitFor(() => expect(element.openedDecisionId).toBe('Decision_E'))
     expect(element.openedWith).toEqual(['Decision_E'])
@@ -604,7 +618,7 @@ describe('Cartographie — « Table » ouvre la décision sélectionnée (ticket
     FakeDmn.decisions = 3
     setup()
     const element = await readyEditor()
-    act(() => element.select([ELIGIBILITE, INPUT, TARIF]))
+    act(() => element.userSelects([ELIGIBILITE, INPUT, TARIF]))
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'Table' }))
     const dialog = await screen.findByRole('dialog', { name: 'Quelle décision ouvrir ?' })
@@ -621,7 +635,7 @@ describe('Cartographie — « Table » ouvre la décision sélectionnée (ticket
     FakeDmn.decisions = 2
     setup()
     const element = await readyEditor()
-    act(() => element.select([ELIGIBILITE, TARIF]))
+    act(() => element.userSelects([ELIGIBILITE, TARIF]))
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'Table' }))
     const dialog = await screen.findByRole('dialog', { name: 'Quelle décision ouvrir ?' })
@@ -654,7 +668,7 @@ describe('Cartographie — « Table » ouvre la décision sélectionnée (ticket
     FakeDmn.decisions = 2
     setup()
     const element = await readyEditor()
-    act(() => element.select([decision('Decision_A', 'Tarif'), decision('Decision_B', 'Tarif')]))
+    act(() => element.userSelects([decision('Decision_A', 'Tarif'), decision('Decision_B', 'Tarif')]))
     await userEvent.setup().click(screen.getByRole('button', { name: 'Table' }))
     const dialog = await screen.findByRole('dialog', { name: 'Quelle décision ouvrir ?' })
     expect(within(dialog).getByText('Decision_A')).toBeInTheDocument()
@@ -665,7 +679,7 @@ describe('Cartographie — « Table » ouvre la décision sélectionnée (ticket
     FakeDmn.openFails = true
     setup()
     const element = await readyEditor()
-    act(() => element.select([TARIF]))
+    act(() => element.userSelects([TARIF]))
     await userEvent.setup().click(screen.getByRole('button', { name: 'Table' }))
     expect(await screen.findByText(/table introuvable/)).toBeInTheDocument()
     await waitFor(() => expect(pressed('Schéma')).toBe('true'))

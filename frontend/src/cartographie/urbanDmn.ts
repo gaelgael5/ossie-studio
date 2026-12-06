@@ -218,20 +218,3 @@ export function loadUrbanDmn(): Promise<void> {
   }
   return loading
 }
-
-/** Une place libre pour un objet posé, sous les formes du dessin (le composant pose
- * sinon chaque nouvel élément au même endroit, par-dessus les autres). */
-export function freePosition(xml: string): { x: number; y: number } {
-  const doc = new DOMParser().parseFromString(xml, 'application/xml')
-  const bounds = Array.from(doc.getElementsByTagNameNS('*', 'Bounds'))
-    .filter((b) => b.parentElement?.localName === 'DMNShape')
-    .map((b) => ({
-      x: Number(b.getAttribute('x') ?? 0),
-      y: Number(b.getAttribute('y') ?? 0),
-      height: Number(b.getAttribute('height') ?? 0),
-    }))
-  if (bounds.length === 0) return { x: 80, y: 80 }
-  const left = Math.min(...bounds.map((b) => b.x))
-  const bottom = Math.max(...bounds.map((b) => b.y + b.height))
-  return { x: left, y: bottom + 40 }
-}

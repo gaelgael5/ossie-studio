@@ -26,7 +26,6 @@ import { DECISIONS_TAB_PATH } from './DecisionsTab'
 import { AttachableTypes, detailChoices, useTypesAccepting } from './detailStandards'
 import { cartoObjectPath } from './ObjectsTab'
 import { RelateDialog } from './RelateDialog'
-import { freePosition } from './urbanDmn'
 import type { DmnAttachContext, DmnElement, DmnHostObject } from './urbanDmn'
 import { WikiHelp } from '../components/WikiHelp'
 
@@ -166,13 +165,16 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
     const editor = element.current
     if (!editor) return
     setView('schema')
-    let position: { x: number; y: number } | undefined
-    try {
-      position = freePosition(editor.getXml())
-    } catch {
-      position = undefined
-    }
-    editor.addReferencedNode({ cle: tool.cle, type: tool.type, kind: tool.element, nom: tool.nom, position })
+    // Sans `position`, le composant pose au centre de la partie visible du schéma (1.0.0,
+    // ticket b1b519cc) ; table ouverte, il n'y a pas de partie visible et il replie sur
+    // (80, 80). On referme donc la table ici, avant la pose : `setView` ne la referme qu'au
+    // rendu suivant, trop tard. Écarté : chercher une place libre côté Ossie (l'ancien calcul
+    // sous le dessin), qui lisait le XML DMN — l'hôte n'analyse pas le DMN.
+    if (editor.openedDecisionId !== undefined) editor.closeDecisionTable()
+    const id = editor.addReferencedNode({ cle: tool.cle, type: tool.type, kind: tool.element, nom: tool.nom })
+    // L'élément posé est mis en évidence, prêt à être déplacé s'il en recouvre un autre ;
+    // `select` l'amène aussi à l'écran si le centre calculé était approximatif.
+    editor.select(id)
     setDirty(true)
     warnIfMissing(tool)
   }
