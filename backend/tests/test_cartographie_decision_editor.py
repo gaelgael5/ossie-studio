@@ -231,10 +231,22 @@ def test_rattachables_d_une_source_de_connaissance(carto: Cartographie) -> None:
 
 def test_rattachables_sans_objet_detaille_ni_element_connu(carto: Cartographie) -> None:
     """Décision non rattachée : les mêmes objets, sans avertissement. Élément inconnu
-    (décision, BKM…) : rien à proposer."""
+    (service de décision, annotation…) : rien à proposer."""
     choices = decision_attach_choices(carto, None, "inputData")
     assert len(choices) == 8 and all("relation_manquante" not in c for c in choices)
-    assert decision_attach_choices(carto, "decision/DEC-REMISE", "decision") == []
+    assert decision_attach_choices(carto, "decision/DEC-REMISE", "decisionService") == []
+    assert decision_attach_choices(carto, "decision/DEC-REMISE", "textAnnotation") == []
+
+
+@pytest.mark.parametrize("element", ["decision", "bkm", "businessKnowledgeModel"])
+def test_rattachables_d_une_decision_ou_d_un_bkm(carto: Cartographie, element: str) -> None:
+    """Ticket 99d61588 : une décision ou un BKM se rattache comme une Input Data, à tous
+    les objets (pas les relations, pas l'objet détaillé) ; `bkm` est le nom du composant."""
+    choices = decision_attach_choices(carto, "decision/DEC-REMISE", element)
+    assert [c["nom"] for c in choices] == ALL_NAMES
+    admitted = decision_attach_types(carto, element)
+    assert admitted["tous"] is True
+    assert admitted["archimate"] == decision_attach_types(carto, "inputData")["archimate"]
 
 
 def test_types_admis_d_une_donnee_d_entree(carto: Cartographie) -> None:
@@ -253,7 +265,7 @@ def test_types_admis_d_une_donnee_d_entree(carto: Cartographie) -> None:
     ]
     assert "acces" not in [t["slug"] for t in admitted["types"]]
     assert "objet-donnees" in [t["slug"] for t in admitted["types"]]
-    assert decision_attach_types(carto, "decision") == {"archimate": [], "types": []}
+    assert decision_attach_types(carto, "decisionService") == {"archimate": [], "types": []}
 
 
 def test_le_xml_du_composant_est_du_dmn_1_6_lisible() -> None:
@@ -311,6 +323,12 @@ async def test_api_rattachables(space: ApiSpace) -> None:
     assert body["tous"] is True
     absent = await space.client.get(_url(space, "/DMN-ABSENTE/rattachables?element=inputData"))
     assert (absent.status_code, absent.json()["error"]) == (404, "carto_decision_not_found")
+    # Ticket 99d61588 : décision et BKM aussi ; une nature inconnue reste une liste vide.
+    for element in ("decision", "bkm"):
+        answer = await space.client.get(_url(space, f"/DMN-REMISE/rattachables?element={element}"))
+        assert [o["nom"] for o in answer.json()["objets"]] == ALL_NAMES, element
+    other = await space.client.get(_url(space, "/DMN-REMISE/rattachables?element=decisionService"))
+    assert other.json()["objets"] == []
 
 
 async def test_api_enregistrer_le_xml_reel_du_composant(space: ApiSpace) -> None:

@@ -22,14 +22,15 @@ Content — the DMN XML, **as text**:
   `urban`, the same as for BPMN):
   - on `definitions`: the **detailed object**, whose type declares `x-details: dmn` (or `dmn` in
     its list; optional: a decision may stay unattached);
-  - on an `inputData` or a `knowledgeSource`: any object of the map (not a relation). By
-    convention a constraint, a principle or a representation is a `knowledgeSource`, any other
-    object an `inputData`.
-  Sub-decisions, business knowledge models and decision services stay inside the file: no
-  attachment. Every referenced key must exist in the map.
+  - on an `inputData`, a `knowledgeSource`, a `decision` or a `businessKnowledgeModel`: any
+    object of the map (not a relation). By convention a constraint, a principle or a
+    representation is a `knowledgeSource`, any other object an `inputData`.
+  Decision services and text annotations stay inside the file: no attachment. Every referenced
+  key must exist in the map.
 - Refusals name the element in cause: `decision_not_dmn`, `decision_unreadable`,
   `decision_no_diagram`, `decision_reference_unknown`, `decision_detail_not_dmn`,
-  `decision_input_data_not_allowed`, `decision_knowledge_source_not_allowed`.
+  `decision_input_data_not_allowed`, `decision_knowledge_source_not_allowed`,
+  `decision_decision_not_allowed`, `decision_business_knowledge_model_not_allowed`.
 - Modify a decision with `patch_document` and XPath (`describe_standard xpath`): the prefixes
   `dmn:` and `dmndi:` designate the namespaces of the file's DMN version, even when the file
   writes the model without prefix.

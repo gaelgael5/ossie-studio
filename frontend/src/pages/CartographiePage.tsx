@@ -31,6 +31,7 @@ import { AttachSequenceDialog, ImportSequenceDialog, NewSequenceDialog } from '.
 import { detailChoices } from '../cartographie/detailStandards'
 import { useAddToThemes } from '../themes/AddToThemesDialog'
 import { WikiHelp } from '../components/WikiHelp'
+import { DMN_SETTINGS_PATH } from '../cartographie/DmnSettingsPage'
 import type { WikiTopic } from '../components/WikiHelp'
 import {
   CREATE,
@@ -232,6 +233,13 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
         </div>
         {/* L'aide de la liste affichée (ticket ba275df4). */}
         <WikiHelp topic={LIST_HELP[tab]} />
+        {/* Personnalisation des diagrammes DMN (ticket 78636c31) : pour qui administre la
+            configuration de la cartographie, comme l'écran des types. */}
+        {canWrite && tab === 'decisions' ? (
+          <Link to={DMN_SETTINGS_PATH} className="btn">
+            {t('dmnSettingsLink')}
+          </Link>
+        ) : null}
         {canCreateObject && objectsTab ? (
           <Link to={NEW_OBJECT_PATH} className="btn btn-primary">
             {t('cartoNewObject')}

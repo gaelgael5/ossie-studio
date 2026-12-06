@@ -16,17 +16,20 @@ FEEL reste du texte : jamais interprétée, jamais réécrite.
 espace de noms, contrat d'urban-dmn) :
 - sur `dmn:definitions` : l'**objet détaillé**, dont le type porte `x-details: dmn`
   (facultatif : un fichier importé peut être non rattaché) ;
-- sur une `inputData` ou une `knowledgeSource` : un objet de la cartographie d'un type
-  admis par `admitted_archimate` — aujourd'hui tout objet qui n'est pas une relation
-  (ticket 43d5f5f4, Gael le 05/12 : « par défaut tu mets tous les objets »).
-Les décisions secondaires, les modèles de connaissance (BKM) et les services de décision
-restent internes au fichier : aucun rattachement.
+- sur une `inputData`, une `knowledgeSource`, une `decision` ou un
+  `businessKnowledgeModel` : un objet de la cartographie d'un type admis par
+  `admitted_archimate` — aujourd'hui tout objet qui n'est pas une relation (ticket
+  43d5f5f4, Gael le 05/12 : « par défaut tu mets tous les objets »).
+Décision et modèle de connaissance (BKM) se rattachent depuis le ticket 99d61588 (Gael le
+05/12 : « quels objets de la carto sont acceptables […] sur une décision, sur un Business
+knowledge model ») ; ils restaient avant internes au fichier. Le service de décision et
+l'annotation le restent : aucun rattachement.
 
 Contrôles à la lecture (avec l'élément en cause) : XML illisible (entités refusées) ou
 qui n'est pas du DMN ; dessin absent ; `id` du document différent de la clé ; référence
 vers une clé inexistante ; objet détaillé dont le type ne porte pas `x-details: dmn` ;
-Input Data ou Knowledge Source rattachée à un objet d'un type non admis (une relation,
-tant qu'aucune configuration ne restreint).
+Input Data, Knowledge Source, décision ou BKM rattachés à un objet d'un type non admis
+(une relation, tant qu'aucune configuration ne restreint).
 """
 
 from __future__ import annotations
@@ -76,28 +79,30 @@ DMN_NAMESPACES = {
     "https://www.omg.org/spec/DMN/20240513/MODEL/": "1.6",
 }
 
-# Les éléments DMN qui se rattachent à un objet (nature `Reference.kind`).
-ATTACHABLE_KINDS = ("input_data", "knowledge_source")
+# Les éléments DMN qui se rattachent à un objet (nature `Reference.kind`) ; les mêmes que
+# les natures `ReferencedKind` du composant urban-dmn (1.0.0), qui y affiche « Rattacher ».
+ATTACHABLE_KINDS = ("input_data", "knowledge_source", "decision", "business_knowledge_model")
 
 
-def admitted_archimate(kind: str) -> frozenset[str] | None:
+def admitted_archimate(kind: str, space: Cartographie | None = None) -> frozenset[str] | None:
     """**Le** point d'entrée des types ArchiMate admis pour un élément DMN rattachable
-    (`input_data`, `knowledge_source`) : None veut dire « tous les objets » (pas les
-    relations). Ticket 43d5f5f4, Gael le 05/12 : « par défaut tu mets tous les objets ».
+    (`ATTACHABLE_KINDS`) : None veut dire « tous les objets » (pas les relations).
+    Ticket 43d5f5f4, Gael le 05/12 : « par défaut tu mets tous les objets ».
     L'ancienne table figée (objets métier/de données, contraintes/principes/
     représentations) laissait la boîte à outils vide dans une cartographie sans ces types.
-    L'écran « Personnalisation des diagrammes DMN » (ticket 78636c31) branchera ici sa
-    configuration : boîte à outils, fenêtre « Rattacher » et contrôle d'enregistrement
-    passent tous par cette fonction, pour qu'une restriction s'applique partout à la fois."""
+    L'écran « Personnalisation des diagrammes DMN » (ticket 78636c31) y est branché
+    (`space.dmn`, `dmn_settings.py`) : boîte à outils, fenêtre « Rattacher », grille de
+    propriétés et contrôle d'enregistrement passent tous par cette fonction, pour qu'une
+    restriction s'applique partout à la fois. Élément sans réglage : tous les objets."""
     if kind not in ATTACHABLE_KINDS:
         return frozenset()
-    return None
+    return space.dmn.admitted.get(kind) if space is not None else None
 
 
 def is_admitted(space: Cartographie, kind: str, target: str, cat: Catalog | None = None) -> bool:
     """L'objet `target` (`type/CLÉ`) peut-il être désigné par un élément de cette nature ?
     Une relation ne l'est jamais : elle n'est pas un objet qu'on pose dans un dessin."""
-    admitted = admitted_archimate(kind)
+    admitted = admitted_archimate(kind, space)
     archimate = space.archimate(target) or ""
     base = (cat or catalog()).get(archimate)
     if base is not None and base.is_relation:
@@ -110,6 +115,8 @@ _KINDS = {
     "definitions": "definitions",
     "inputData": "input_data",
     "knowledgeSource": "knowledge_source",
+    "decision": "decision",
+    "businessKnowledgeModel": "business_knowledge_model",
 }
 # Ce que compte une vignette (noms locaux DMN).
 _COUNTED = {
@@ -141,7 +148,8 @@ class Reference:
     """Un élément de la décision rattaché à un objet Ossie."""
 
     element: str  # id DMN de l'élément
-    kind: str  # definitions | input_data | knowledge_source | other
+    # definitions | input_data | knowledge_source | decision | business_knowledge_model | other
+    kind: str
     name: str  # nom porté par le XML (la source reste l'objet Ossie)
     key: str
     type: str = ""  # slug du type de l'espace, tel que l'extension le garde
