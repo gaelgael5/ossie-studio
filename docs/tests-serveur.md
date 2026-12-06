@@ -68,3 +68,85 @@ comptes-droits, publication-brouillon, socle.
   PostgreSQL doit passer en entier.
 - Un nouveau dossier de code qui doit lancer un bloc précis s'ajoute dans
   `CODE_BLOCKS` ; tant qu'il n'y est pas, un changement dedans lance tous les tests.
+
+## Les deux passes : une base construite une fois, puis une base neuve pour les tests tombés
+
+Toute commande ci-dessus (et `pytest` tout court, un bloc, un fichier ou un seul test
+`pytest tests/test_x.py::test_y`) fait les deux passes ; il n'y a rien à ajouter.
+
+**Première passe.** Les migrations sont jouées une seule fois, sur une **base modèle**
+(`otest_tpl_<empreinte>`). L'empreinte couvre les fichiers de migration et le code qui
+les joue : tant qu'ils ne changent pas, le modèle est gardé d'un lancement à l'autre
+(un test seul ne rejoue donc pas les migrations). Le lancement copie le modèle une fois
+dans une **base de travail**, et avant chaque test cette base est remise dans l'état
+exact d'une base qui vient d'être migrée :
+
+- les connexions laissées ouvertes par le test précédent sont coupées (transaction ou
+  verrou compris) ;
+- si le test précédent a touché au schéma (table supprimée, colonne ajoutée, transaction
+  préparée...), la base est jetée et recopiée du modèle ;
+- sinon toutes les tables sont vidées, les lignes posées par les migrations remises
+  telles quelles et les compteurs d'identifiants remis à leur valeur de départ.
+
+Aucune donnée ne passe d'un test à l'autre. L'application, elle, est toujours démarrée
+pour chaque test : elle trouve la base déjà migrée et n'a rien à rejouer. Chaque test
+garde ses propres dossiers (`tmp_path`). Un test qui n'utilise pas de base ne déclenche
+ni construction ni vidage.
+
+**Mise de côté.** Un test qui échoue à la première passe n'est pas compté comme un
+échec : il est mis de côté (lettre `R`, « mis de côté » dans le décompte) et la passe
+continue.
+
+**Deuxième passe.** À la fin, les tests mis de côté sont rejoués un par un, chacun avec
+une base toute neuve construite comme avant le changement (base vide, migrations jouées
+par l'application au démarrage). Si aucun test n'est tombé, elle n'est pas lancée, et le
+résultat le dit.
+
+**Résultat.** En fin de sortie, sous « Deux passes : résultat » :
+
+- le nombre de tests réussis à la première passe ;
+- **Réussis seulement à la deuxième passe**, nommés un par un avec l'erreur de la première
+  passe en une ligne. Ce ne sont pas des succès silencieux : un test qui revient souvent
+  ici est instable, ou dépend de ce que laisse un autre test. Pour en chercher la cause,
+  le relancer seul, puis avec `--base-neuve` ;
+- **Échoués aux deux passes** : eux seuls font échouer le lancement. L'erreur affichée
+  dans `FAILURES` est celle de la deuxième passe.
+
+Les trois listes complètes, avec l'erreur entière de la première passe de chaque test
+mis de côté, sont écrites dans `backend/.resultat-tests.txt` (ignoré par Git), réécrit à
+chaque lancement.
+
+Les tests qui ont besoin d'une base vide, non migrée (ceux qui jouent eux-mêmes des
+migrations, comme `test_migrate.py`), portent la marque `@pytest.mark.base_vierge` : ils
+reçoivent une base neuve aux deux passes.
+
+**L'ancien comportement** : `--base-neuve` donne une base neuve à chaque test du
+lancement, une seule passe (plus lent, mais sans aucune base réutilisée) :
+
+```
+backend/.venv/bin/python scripts/tests-serveur.py bloc mcp -- --base-neuve
+pytest tests/test_x.py::test_y --base-neuve
+```
+
+Avec `-x` ou `--maxfail`, seuls les échecs de la deuxième passe comptent : la première
+passe va toujours au bout.
+
+### Bases laissées derrière un lancement interrompu
+
+Les bases d'un lancement s'appellent `otest_<machine>_<processus>_...`. Au lancement
+suivant, celles d'un processus mort de la même machine sont supprimées d'elles-mêmes
+(Ctrl-C, arrêt brutal). Ne sont jamais supprimées d'elles-mêmes : les modèles
+`otest_tpl_...` d'anciennes migrations, les bases d'une autre machine ou d'un autre
+conteneur, et celles de l'ancien nommage (`test_<hasard>`, avant décembre 2026). Pour les
+supprimer à la main, **quand aucun lancement de tests ne tourne sur ce PostgreSQL** (les
+bancs des agents partagent le même) :
+
+```sql
+-- liste
+SELECT datname FROM pg_database WHERE datname LIKE 'otest\_%' OR datname ~ '^test_[0-9a-f]{32}$';
+-- suppression d'une base
+DROP DATABASE "<nom>" WITH (FORCE);
+```
+
+Supprimer un modèle `otest_tpl_...` est sans risque hors lancement : le suivant le
+reconstruit (quelques secondes).
