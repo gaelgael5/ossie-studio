@@ -46,6 +46,8 @@ from ossie_studio.domains.documents import (
     list_domains,
     write_domain,
 )
+from ossie_studio.governance.repo import read_certs
+from ossie_studio.governance.tags import normalize_tag_id
 from ossie_studio.parsers.conventions import SchemaReadError
 from ossie_studio.sources.asset_files import load_asset
 from ossie_studio.sources.paths import safe_assets_path
@@ -268,6 +270,16 @@ class AvailableField:
 class AssetState:
     state: str  # ok | orphan | missing
     available: list[AvailableField] = field(default_factory=list)
+    # Tags propres de l'asset (niveau objet, ticket c3439b15), sans celui de la
+    # certification : comme dans la Curation, il n'est pas un tag ordinaire.
+    tags: list[str] = field(default_factory=list)
+
+
+def _own_tags(asset: dict[str, Any], cert_tags: set[str]) -> list[str]:
+    raw = asset.get("x-tags")
+    if not isinstance(raw, list):
+        return []
+    return [str(t) for t in raw if normalize_tag_id(str(t)) not in cert_tags]
 
 
 def _available(ds: Dataset, asset: dict[str, Any]) -> list[AvailableField]:
@@ -286,6 +298,7 @@ def asset_states(root: Path, domain: Domain, raw: RawState) -> dict[str, AssetSt
     seule."""
     loaders: dict[str, Callable[[str], dict[str, Any] | None]] = {}
     out: dict[str, AssetState] = {}
+    cert_tags = {normalize_tag_id(c.tag) for c in read_certs(root) if c.tag}
     for ds in domain.datasets:
         if not ds.derived or ds.asset is None:
             continue
@@ -296,7 +309,7 @@ def asset_states(root: Path, domain: Domain, raw: RawState) -> dict[str, AssetSt
             out[ds.name] = AssetState(ASSET_MISSING)
             continue
         state = ASSET_OK if raw.has(source, path) else ASSET_ORPHAN
-        out[ds.name] = AssetState(state, _available(ds, asset))
+        out[ds.name] = AssetState(state, _available(ds, asset), _own_tags(asset, cert_tags))
     return out
 
 

@@ -139,6 +139,9 @@ const DETAIL = {
   governance: GOVERNANCE,
 }
 
+const EMPTY_ENRICHMENT = { path: '', title: '', object: { name: '', tags: [] }, fields: [] }
+let enrichment: unknown = EMPTY_ENRICHMENT
+
 function mockApi(
   capabilities: string[] = ['curation:read', 'curation:write'],
   assets = [SUMMARY, CLIENT],
@@ -169,7 +172,7 @@ function mockApi(
       } else if (method === 'PUT' && path.endsWith('/curation/enrich')) body = { ok: true, commit: 'draft:2' }
       else if (method === 'PUT' && path.endsWith('/curation/classify')) body = { ok: true, commit: 'draft:3' }
       else if (path.includes('/curation/enrichment'))
-        body = { path: '', title: '', object: { name: '', tags: [] }, fields: [] }
+        body = enrichment
       return Promise.resolve({
         ok: true,
         status: 200,
@@ -192,7 +195,10 @@ function renderPage(url = '/curation') {
   )
 }
 
-beforeEach(() => setCurrentWorkspace('s1', 'b1'))
+beforeEach(() => {
+  setCurrentWorkspace('s1', 'b1')
+  enrichment = EMPTY_ENRICHMENT
+})
 afterEach(() => vi.unstubAllGlobals())
 
 describe('CurationPage', () => {
@@ -499,5 +505,28 @@ describe('CurationPage', () => {
     renderPage('/curation?source=api-boutique&path=commande.schema.yaml')
     expect(await screen.findByRole('link', { name: 'Ventes' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Renommer le dataset/ })).not.toBeInTheDocument()
+  })
+
+  it('tags hérités du raw : à part des tags de l’asset, en lecture (ticket c3439b15)', async () => {
+    enrichment = {
+      ...EMPTY_ENRICHMENT,
+      object: { name: '', tags: ['propre'] },
+      raw_tags: [{ tag: 'technique/api', rule_name: 'Contrôleurs', via_title: 'ControllerBase' }],
+    }
+    mockApi()
+    renderPage('/curation?source=api-boutique&path=commande.schema.yaml&tab=governance')
+    const inherited = await screen.findByLabelText('Tags hérités du raw')
+    const tag = within(inherited).getByText('technique/api')
+    expect(tag).toHaveAttribute('title', 'Règle « Contrôleurs » — hérité de ControllerBase')
+    expect(within(inherited).queryByText('propre')).not.toBeInTheDocument()
+    expect(within(inherited).queryByRole('button')).not.toBeInTheDocument()
+    expect(screen.getByText('propre')).toBeInTheDocument()
+  })
+
+  it('sans tag hérité du raw : pas de rangée', async () => {
+    mockApi()
+    renderPage('/curation?source=api-boutique&path=commande.schema.yaml&tab=governance')
+    expect(await screen.findByText('Tags de l’asset')).toBeInTheDocument()
+    expect(screen.queryByText('Tags hérités du raw')).not.toBeInTheDocument()
   })
 })

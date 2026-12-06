@@ -1390,11 +1390,21 @@ export interface EnrichScope extends EnrichValues {
   readonly: Record<string, unknown>
 }
 
+/** Tag posé par une règle sur l'objet raw d'origine d'un asset (ticket c3439b15). */
+export interface RawRuleTag {
+  tag: string
+  rule_name: string
+  /** Titre de la classe mère dont il descend ; vide si l'objet satisfait la règle. */
+  via_title: string
+}
+
 export interface EnrichView {
   path: string
   title: string
   object: EnrichScope
   fields: EnrichScope[]
+  /** Tags hérités du raw, en lecture, à part de `object.tags` (ceux de l'asset). */
+  raw_tags?: RawRuleTag[]
 }
 
 export interface ReviewFieldChange {
@@ -1880,6 +1890,9 @@ export interface DomainDataset {
   asset_state?: 'ok' | 'orphan' | 'missing' | null
   /** Propriétés de l'asset que le dataset ne reprend pas : proposées, jamais ajoutées seules. */
   available_fields?: { name: string; datatype: string }[]
+  /** Dataset dérivé (ticket c3439b15) : tags propres de son asset, et tags hérités du raw. */
+  asset_tags?: string[]
+  raw_tags?: RawRuleTag[]
 }
 /** Effet d'une écriture d'asset sur un dataset dérivé d'un domaine (ticket f4cf2f77). */
 export interface DomainChange {

@@ -45,6 +45,8 @@ from ossie_studio.sources.curation_actions import (
     CurationTarget,
     domain_changes,
 )
+from ossie_studio.sources.explorer_service import ensure_index
+from ossie_studio.sources.explorer_tags import raw_rule_tags
 from ossie_studio.sources.manifest import ManifestError
 from ossie_studio.sources.paths import is_valid_source_slug, source_rel_dir
 from ossie_studio.sources.raw_reads import db_raw_docs, db_raw_schemas
@@ -294,11 +296,16 @@ async def get_source_enrichment(
             token,
             lambda wc: read_enrichment(wc, slug, path),
         )
+        if view is None:
+            raise ApiError("asset_not_retained", status_code=404, path=path)
+        explorer = await ensure_index(conn, workdir, space, branch_slug, username, token)
     except WorkdirError as exc:
         raise _workdir_error(exc) from None
-    if view is None:
-        raise ApiError("asset_not_retained", status_code=404, path=path)
-    return _enrich_payload(view)
+    # Tags posés par règles sur l'objet raw d'origine (ticket c3439b15) : à part de
+    # `object.tags` (ceux de l'asset), en lecture ; l'asset porte le nom de fichier
+    # de son objet raw. Pas de niveau propriété : les règles de tags ne visent que
+    # des objets.
+    return {**_enrich_payload(view), "raw_tags": raw_rule_tags(explorer.sources, slug, path)}
 
 
 def _target(

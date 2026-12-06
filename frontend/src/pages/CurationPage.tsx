@@ -27,6 +27,7 @@ import { useSession } from '../hooks'
 import { useWorkspace } from '../workspace'
 import { LinkReferentielDialog, ReferentielLinkCell, useLinkTargets } from '../curation/ReferentielLink'
 import { ReferentielValuesNote } from '../curation/ReferentielValuesNote'
+import { RawRuleTags } from '../curation/RawRuleTags'
 import { CitingDefinitions, useFieldDefinitions } from '../definitions/DefinitionData'
 import { IconButton } from '../components/IconButton'
 import { lazyChunk } from '../lazyChunk'
@@ -838,6 +839,7 @@ function GovernanceTab({
   })
   const fields = (view.data?.fields ?? []).filter((f) => f.tags.length > 0)
   const objectTags = view.data?.object.tags ?? []
+  const rawTags = view.data?.raw_tags ?? []
   return (
     <div className="curation-gov">
       <div className="panel stack">
@@ -856,6 +858,15 @@ function GovernanceTab({
             <p className="muted">{t('curationGovNone')}</p>
           )}
         </div>
+        {rawTags.length ? (
+          <div>
+            <h3>{t('curationGovRawTags')}</h3>
+            <p className="small muted">{t('curationGovRawTagsHint')}</p>
+            <div className="row" aria-label={t('curationGovRawTags')}>
+              <RawRuleTags tags={rawTags} />
+            </div>
+          </div>
+        ) : null}
         <div>
           <h3>{t('curationGovFields')}</h3>
           {fields.length ? (
