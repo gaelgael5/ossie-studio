@@ -3147,6 +3147,7 @@ export const en = {
     wikiHelpTitle_cartoSequences: 'Open the help on the list of sequences in the wiki (new tab)',
     wikiHelpTitle_cartoProcesses: 'Open the help on the list of processes in the wiki (new tab)',
     wikiHelpTitle_cartoDecisions: 'Open the help on the list of decisions in the wiki (new tab)',
+    wikiHelpTitle_domainMetrics: 'Open the help on domain metrics in the wiki (new tab)',
     cartoBackToModels: '← Models',
     cartoConnectTitle: 'Connect {{source}} and {{target}}',
     cartoConnectTitleShort: 'Connect',

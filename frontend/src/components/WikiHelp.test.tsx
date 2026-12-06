@@ -13,6 +13,8 @@ describe('Bouton Aide vers le wiki', () => {
     // Ticket 2557e78c : la liste des référentiels, puis la fiche d'un référentiel.
     ['referentiels', 'R%C3%A9f%C3%A9rentiels'],
     ['referentiel', 'Fiche-r%C3%A9f%C3%A9rentiel'],
+    // Bloc Métriques d'un domaine (Gael, 06/12/2026).
+    ['domainMetrics', 'Domaine-M%C3%A9triques'],
   ] as const)('%s : la page du wiki, dans un nouvel onglet', (topic, page) => {
     render(<WikiHelp topic={topic} />)
     const link = screen.getByRole('link', { name: 'Aide' })

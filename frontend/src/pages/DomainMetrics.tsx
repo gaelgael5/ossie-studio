@@ -6,6 +6,7 @@ import type { DomainDetail, DomainMetric } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
+import { WikiHelp } from '../components/WikiHelp'
 
 // Métriques de modèle d'un domaine (ticket 68acadff ; Gael, 29/11 : métriques de
 // modèle seulement). Une métrique : un nom, les datasets sur lesquels elle porte (un
@@ -151,6 +152,8 @@ export function DomainMetrics({
             {t('domainMetricNew')}
           </button>
         ) : null}
+        {/* À côté de « + Nouvelle métrique », visible aussi en lecture seule. */}
+        <WikiHelp topic="domainMetrics" className="btn btn-sm" />
       </div>
       <p className="muted small">{t('domainMetricsHint')}</p>
       {editing !== null ? (

@@ -263,6 +263,11 @@ describe('Domaines (tickets a7baaaa3, 36d35a88)', () => {
     const panel = await screen.findByRole('region', { name: 'Métriques (1)' })
     expect(panel).toHaveTextContent('nb_commandes')
     expect(panel).toHaveTextContent('sur Order')
+    // Le bouton Aide, à côté de « + Nouvelle métrique », mène à la page du wiki.
+    expect(within(panel).getByRole('link', { name: 'Aide' })).toHaveAttribute(
+      'href',
+      'https://github.com/gaelgael5/ossie-studio/wiki/Domaine-M%C3%A9triques',
+    )
     const user = userEvent.setup()
     await user.click(within(panel).getByRole('button', { name: '+ Nouvelle métrique' }))
     const form = screen.getByRole('form', { name: '+ Nouvelle métrique' })

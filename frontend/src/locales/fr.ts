@@ -3157,6 +3157,7 @@ export const fr = {
     wikiHelpTitle_cartoSequences: 'Ouvrir l’aide de la liste des séquences dans le wiki (nouvel onglet)',
     wikiHelpTitle_cartoProcesses: 'Ouvrir l’aide de la liste des processus dans le wiki (nouvel onglet)',
     wikiHelpTitle_cartoDecisions: 'Ouvrir l’aide de la liste des décisions dans le wiki (nouvel onglet)',
+    wikiHelpTitle_domainMetrics: 'Ouvrir l’aide des métriques d’un domaine dans le wiki (nouvel onglet)',
     cartoBackToModels: '← Modèles',
     cartoConnectTitle: 'Relier {{source}} et {{target}}',
     cartoConnectTitleShort: 'Relier',
