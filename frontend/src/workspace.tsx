@@ -89,7 +89,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     }
   }, [branches, viewed, branchId])
 
-  useEffect(() => writeStored('ossie.space', spaceId), [spaceId])
+  useEffect(() => {
+    writeStored('ossie.space', spaceId)
+  }, [spaceId])
   useEffect(() => {
     writeStored('ossie.branch', branchId)
     setCurrentWorkspace(spaceId, branchId)
