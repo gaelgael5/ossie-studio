@@ -41,6 +41,7 @@ from ossie_studio.parsers.conventions import (
     load_schema,
     schema_file,
 )
+from ossie_studio.parsers.enum_members import ENUM_MEMBERS_KEY, enum_member, literal_value
 from ossie_studio.parsers.py_entrypoints import (
     Decorator,
     Router,
@@ -184,7 +185,7 @@ class _Type:
     decorators: list[dict[str, Any]]
     total: bool = True
     members: list[_Member] = field(default_factory=list)
-    enum_members: list[str] = field(default_factory=list)
+    enum_members: list[dict[str, Any]] = field(default_factory=list)
     namespace: str = ""
     methods: list[_Func] = field(default_factory=list)
 
@@ -696,10 +697,10 @@ def _kind_of(bases: list[str], decorators: list[dict[str, Any]]) -> str:
     return "class"
 
 
-def _enum_members(src: bytes, body: Node | None) -> list[str]:
+def _enum_members(src: bytes, body: Node | None) -> list[dict[str, Any]]:
     if body is None:
         return []
-    members: list[str] = []
+    members: list[dict[str, Any]] = []
     for stmt in body.named_children:
         if stmt.type != "expression_statement" or not stmt.named_children:
             continue
@@ -712,8 +713,24 @@ def _enum_members(src: bytes, body: Node | None) -> list[str]:
         name = _text(src, left)
         if name.startswith("__") or assign.child_by_field_name("type") is not None:
             continue
-        members.append(name)
+        right = assign.child_by_field_name("right")
+        # `auto()` ou une expression restent en texte : on ne les évalue pas.
+        value = literal_value(_text(src, right)) if right is not None else None
+        members.append(enum_member(name, value, _attribute_docstring(src, stmt)))
     return members
+
+
+def _attribute_docstring(src: bytes, stmt: Node) -> str:
+    """La chaîne qui suit immédiatement une affectation (docstring d'attribut,
+    convention lue par Sphinx et les éditeurs) : la description du membre."""
+    following = stmt.next_named_sibling
+    if following is None or following.type != "expression_statement":
+        return ""
+    first = following.named_children[0] if following.named_children else None
+    if first is None or first.type != "string":
+        return ""
+    content = next((c for c in first.named_children if c.type == "string_content"), None)
+    return re.sub(r"\s+", " ", _text(src, content)).strip()
 
 
 def _members(src: bytes, body: Node | None) -> list[_Member]:
@@ -877,7 +894,9 @@ def _build_schema(info: _Type, *, total: bool, known: dict[str, str]) -> dict[st
     if info.decorators:
         schema["x-annotations"] = info.decorators
     if info.kind == "enum":
-        schema["enum"] = info.enum_members
+        schema["enum"] = [m["name"] for m in info.enum_members]
+        if info.enum_members:
+            schema[ENUM_MEMBERS_KEY] = info.enum_members
         return schema
 
     schema["type"] = "object"
@@ -911,7 +930,8 @@ class PythonParser:
     cible = CIBLE_RAW
     label = "Python"
     # 1.2 : méthodes, fonctions et points d'entrée (cartographie applicative).
-    version = f"1.2-ts{grammar_version('python')}"
+    # 1.3 : membres des enums (`x-enum-members`, ticket a972e813), relus une fois.
+    version = f"1.3-ts{grammar_version('python')}"
 
     def globs(self) -> list[str]:
         return list(_GLOBS)

@@ -720,3 +720,40 @@ def test_tri_rules_roundtrip(tmp_path: Path) -> None:
     # Le reste du manifeste est préservé.
     text = (tmp_path / "sources" / "api" / "manifest.yaml").read_text()
     assert "repository: o/r" in text and "parsers:" in text and "triage:" in text
+
+
+# --- Membres d'enum : suivent le brut (ticket a972e813) ------------------------
+
+_ENUM_RAW = {
+    "$id": "s.schema.yaml",
+    "title": "S",
+    "enum": ["A", "B"],
+    "x-kind": "enum",
+    "x-enum-members": [{"name": "A", "value": 1}, {"name": "B", "value": 5}],
+}
+
+
+def test_refresh_enum_membres_repris_du_brut_enrichissement_garde() -> None:
+    # Asset retenu avant la collecte des membres, puis enrichi : le rafraîchissement
+    # lui apporte les membres du brut sans toucher au travail humain.
+    asset = {
+        "$id": "s.schema.yaml",
+        "title": "S",
+        "enum": ["A", "B"],
+        "x-kind": "enum",
+        "x-origin": "raw/s.schema.yaml",
+        "x-businessName": "Statut",
+    }
+    out = refresh_asset(_ENUM_RAW, asset)
+    assert out["x-enum-members"] == _ENUM_RAW["x-enum-members"]
+    assert out["x-businessName"] == "Statut"
+    # Une valeur changée dans le code remplace l'ancienne, sans la garder figée.
+    stale = {**asset, "x-enum-members": [{"name": "A", "value": 0}]}
+    assert refresh_asset(_ENUM_RAW, stale)["x-enum-members"] == _ENUM_RAW["x-enum-members"]
+
+
+def test_retenir_enum_membres_du_brut_pas_de_l_asset_existant() -> None:
+    existing = {**_ENUM_RAW, "x-enum-members": [{"name": "A"}], "x-businessName": "Statut"}
+    out = build_asset(_ENUM_RAW, None, existing, "raw/s.schema.yaml")
+    assert out["x-enum-members"] == _ENUM_RAW["x-enum-members"]
+    assert out["x-businessName"] == "Statut"

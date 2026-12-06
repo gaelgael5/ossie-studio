@@ -422,6 +422,7 @@ def _dataset_payload(
         # son asset, et ceux que les règles posent sur l'objet raw de l'asset.
         "asset_tags": state.tags if state else [],
         "raw_tags": raw_tags or [],
+        "enum_members": state.enum_members if state else [],
     }
 
 

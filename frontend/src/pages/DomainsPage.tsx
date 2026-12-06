@@ -7,6 +7,7 @@ import type { DefinitionSummary, DomainDataset, DomainDetail, DomainField, Domai
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
+import { EnumMembersTable } from '../components/EnumMembersTable'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { NoBranchNote } from '../components/NoBranchNote'
 import { CREATE, DATASET, DELETE, DOMAIN, UPDATE, useKindRights } from '../kindRights'
@@ -416,7 +417,12 @@ function DatasetRows({
             {open.has(d.name) ? '▾' : '▸'} <strong>{d.name}</strong>
           </button>
           <span className="pill">{d.derived ? t('domainDerived') : t('domainManual')}</span>
-          <span className="muted small">{t('domainFieldCount', { count: d.fields.length })}</span>
+          <span className="muted small">
+            {/* Dataset d'une enum : ses valeurs plutôt que « 0 champ » (ticket a972e813). */}
+            {d.fields.length === 0 && (d.enum_members?.length ?? 0) > 0
+              ? t('domainEnumValueCount', { count: d.enum_members?.length ?? 0 })
+              : t('domainFieldCount', { count: d.fields.length })}
+          </span>
           {d.asset_state === 'orphan' ? (
             <span className="badge badge-warn" title={t('domainAssetOrphanHint')}>
               {t('domainAssetOrphan')}
@@ -546,9 +552,14 @@ function DatasetFields({ dataset, canWrite, where }: { dataset: DomainDataset; c
     <AvailableFields dataset={dataset} canWrite={canWrite} where={where} />
   ) : null
   if (dataset.fields.length === 0) {
+    const members = dataset.enum_members ?? []
     return (
       <div className="stack stack-tight">
-        <p className="muted small">{t('domainNoFields')}</p>
+        {members.length > 0 ? (
+          <EnumMembersTable members={members} label={t('enumMembersOf', { name: dataset.name })} />
+        ) : (
+          <p className="muted small">{t('domainNoFields')}</p>
+        )}
         {available}
       </div>
     )

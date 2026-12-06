@@ -49,6 +49,7 @@ from ossie_studio.domains.documents import (
 from ossie_studio.governance.repo import read_certs
 from ossie_studio.governance.tags import normalize_tag_id
 from ossie_studio.parsers.conventions import SchemaReadError
+from ossie_studio.parsers.enum_members import enum_members_of
 from ossie_studio.sources.asset_files import load_asset
 from ossie_studio.sources.paths import safe_assets_path
 from ossie_studio.sources.referentiel_links import link_of
@@ -273,6 +274,10 @@ class AssetState:
     # Tags propres de l'asset (niveau objet, ticket c3439b15), sans celui de la
     # certification : comme dans la Curation, il n'est pas un tag ordinaire.
     tags: list[str] = field(default_factory=list)
+    # Membres de l'enum de l'asset (ticket a972e813), lus à l'affichage : le
+    # modèle Ossie du dataset n'a pas où les ranger, et les recopier dans le
+    # domaine les ferait diverger de l'asset.
+    enum_members: list[dict[str, Any]] = field(default_factory=list)
 
 
 def _own_tags(asset: dict[str, Any], cert_tags: set[str]) -> list[str]:
@@ -309,7 +314,9 @@ def asset_states(root: Path, domain: Domain, raw: RawState) -> dict[str, AssetSt
             out[ds.name] = AssetState(ASSET_MISSING)
             continue
         state = ASSET_OK if raw.has(source, path) else ASSET_ORPHAN
-        out[ds.name] = AssetState(state, _available(ds, asset), _own_tags(asset, cert_tags))
+        out[ds.name] = AssetState(
+            state, _available(ds, asset), _own_tags(asset, cert_tags), enum_members_of(asset)
+        )
     return out
 
 

@@ -279,3 +279,30 @@ async def test_curation_retirer_un_champ_le_retire_du_dataset_et_le_signale(
 
     r = await sp.client.post(fields, json={"fields": ["montant"]})
     assert r.status_code == 409 and r.json()["error"] == "field_not_available"
+
+
+def test_dataset_d_une_enum_porte_les_membres_de_son_asset(tmp_path: Path) -> None:
+    # Ticket a972e813 : un dataset dérivé d'une enum n'a pas de champ ; l'état de son
+    # asset lui donne les membres à afficher, sans rien écrire dans le domaine.
+    statut = {
+        "$id": "statut.schema.yaml",
+        "title": "Statut",
+        "x-kind": "enum",
+        "enum": ["OUVERT", "FERME"],
+        "x-enum-members": [
+            {"name": "OUVERT", "value": 1, "description": "Ouvert"},
+            {"name": "FERME"},
+        ],
+    }
+    assets = tmp_path / "sources" / "app" / "assets"
+    assets.mkdir(parents=True)
+    write_asset(assets / "statut.schema.yaml", statut)
+    dataset = dataset_from_asset(("app", "statut.schema.yaml"), statut, "Statut")
+    assert dataset.fields == []
+    domain = Domain(name="ventes", datasets=[dataset])
+    write_domain(tmp_path, domain)
+    before = _domain_bytes(tmp_path)
+    raw = RawState(files={"app": {"statut.schema.yaml": "s"}})
+    states = asset_states(tmp_path, domain, raw)
+    assert states["Statut"].enum_members == statut["x-enum-members"]
+    assert _domain_bytes(tmp_path) == before

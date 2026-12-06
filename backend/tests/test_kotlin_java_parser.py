@@ -262,7 +262,7 @@ def test_fichier_invalide_tolere() -> None:
 
 def test_version_inclut_les_grammaires() -> None:
     version = KotlinJavaParser().version
-    assert version.startswith("1.2-java") and "-kt" in version
+    assert version.startswith("1.3-java") and "-kt" in version
 
 
 def test_paquet_comme_espace_de_noms() -> None:
@@ -270,3 +270,48 @@ def test_paquet_comme_espace_de_noms() -> None:
     assert java["com-acme-orders-order"]["x-namespace"] == "com.acme.orders"
     kt = _parse({"a.kt": "package com.acme.kt\ndata class Line(val id: Int)"})
     assert next(iter(kt.values()))["x-namespace"] == "com.acme.kt"
+
+
+# --- Membres des enums (ticket a972e813) --------------------------------------
+
+
+def test_java_enum_membres_valeur_du_constructeur_et_javadoc() -> None:
+    schemas = _java(
+        "public enum Statut {\n"
+        "  /** Brouillon non envoyé */ BROUILLON(0),\n"
+        "  ENVOYE(\"E\"),\n"
+        "  MIXTE(\"m\", 2),\n"
+        "  CALCULE(calcul()),\n"
+        "  NU;\n"
+        "  Statut(Object... a) {}\n"
+        "}\n"
+    )
+    statut = schemas["statut"]
+    assert statut["enum"] == ["BROUILLON", "ENVOYE", "MIXTE", "CALCULE", "NU"]
+    assert statut["x-enum-members"] == [
+        {"name": "BROUILLON", "value": 0, "description": "Brouillon non envoyé"},
+        {"name": "ENVOYE", "value": "E"},
+        # Plusieurs arguments : leur texte, sans les évaluer.
+        {"name": "MIXTE", "value": '"m", 2'},
+        # Un appel n'est pas une valeur « simple » : pas de valeur.
+        {"name": "CALCULE"},
+        {"name": "NU"},
+    ]
+
+
+def test_java_enum_sans_argument_membres_sans_value() -> None:
+    schemas = _java("public enum Color { RED, GREEN }\n")
+    assert schemas["color"]["x-enum-members"] == [{"name": "RED"}, {"name": "GREEN"}]
+
+
+def test_kotlin_enum_membres_valeur_et_kdoc() -> None:
+    schemas = _kotlin(
+        "enum class Niveau(val code: Int) {\n  /** Le plus bas */ BAS(1),\n  HAUT(-2)\n}\n"
+        "enum class Sens { NORD, SUD }\n"
+    )
+    assert schemas["niveau"]["enum"] == ["BAS", "HAUT"]
+    assert schemas["niveau"]["x-enum-members"] == [
+        {"name": "BAS", "value": 1, "description": "Le plus bas"},
+        {"name": "HAUT", "value": -2},
+    ]
+    assert schemas["sens"]["x-enum-members"] == [{"name": "NORD"}, {"name": "SUD"}]

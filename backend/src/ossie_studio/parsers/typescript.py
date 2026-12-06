@@ -40,6 +40,7 @@ from ossie_studio.parsers.conventions import (
     load_schema,
     schema_file,
 )
+from ossie_studio.parsers.enum_members import ENUM_MEMBERS_KEY, enum_member, literal_value
 from ossie_studio.parsers.treesitter import grammar_version, node_text
 from ossie_studio.parsers.treesitter import parse as ts_parse
 from ossie_studio.parsers.ts_entrypoints import (
@@ -150,6 +151,7 @@ class _Decl:
     bases: list[str]
     decorators: list[dict[str, Any]]
     enum_values: list[Any] = field(default_factory=list)
+    enum_members: list[dict[str, Any]] = field(default_factory=list)
     alias_ref: _TypeRef | None = None  # alias de type non objet (résolution inline)
     namespace: str = ""
     methods: list[_Func] = field(default_factory=list)
@@ -466,17 +468,39 @@ def _build_enum(src: bytes, node: Node, *, prefix: str, exported: bool) -> _Decl
     name = _text(src, node.child_by_field_name("name")) or "?"
     body = node.child_by_field_name("body")
     values: list[Any] = []
+    members: list[dict[str, Any]] = []
     counter = 0
     if body is not None:
         for member in body.named_children:
             if member.type == "property_identifier":
                 values.append(counter)
                 counter += 1
+                # Valeur implicite : présente dans `enum` (historique de ce parseur)
+                # mais pas dans le membre, qui ne dit que ce que le code écrit
+                # (règle commune des parseurs, ticket a972e813).
+                members.append(
+                    enum_member(
+                        _member_name(src, member), None, _comment_doc(src, member.prev_sibling)
+                    )
+                )
             elif member.type == "enum_assignment":
-                val = _literal_of(src, member.child_by_field_name("value"))
+                value_node = member.child_by_field_name("value")
+                val = _literal_of(src, value_node)
                 values.append(val)
                 if isinstance(val, int):
                     counter = val + 1
+                name_node = member.child_by_field_name("name")
+                # `-1` est une expression pour tree-sitter, rendue en texte par
+                # `_literal_of` : relue comme nombre pour le membre.
+                quoted = value_node is not None and value_node.type == "string"
+                written = literal_value(val) if isinstance(val, str) and not quoted else val
+                members.append(
+                    enum_member(
+                        _member_name(src, name_node) if name_node is not None else "?",
+                        written,
+                        _comment_doc(src, member.prev_sibling),
+                    )
+                )
     return _Decl(
         qualified=_qualify(prefix, name),
         name=name,
@@ -487,7 +511,15 @@ def _build_enum(src: bytes, node: Node, *, prefix: str, exported: bool) -> _Decl
         bases=[],
         decorators=[],
         enum_values=values,
+        enum_members=members,
     )
+
+
+def _member_name(src: bytes, node: Node) -> str:
+    """Nom d'un membre d'enum, sans les guillemets d'un nom écrit en chaîne
+    (`'en-cours' = 1`)."""
+    text = _text(src, node)
+    return text[1:-1] if len(text) >= 2 and text[0] == text[-1] and text[0] in "'\"" else text
 
 
 def _build_class(src: bytes, node: Node, *, prefix: str, exported: bool) -> _Decl:
@@ -1010,6 +1042,8 @@ def _build_schema(decl: _Decl, res: _Resolver) -> dict[str, Any]:
         schema["x-annotations"] = decl.decorators
     if decl.kind == "enum":
         schema["enum"] = decl.enum_values
+        if decl.enum_members:
+            schema[ENUM_MEMBERS_KEY] = decl.enum_members
         return schema
 
     schema["type"] = "object"
@@ -1050,7 +1084,8 @@ class TypeScriptParser:
     cible = CIBLE_RAW
     label = "TypeScript"
     # 1.2 : méthodes, fonctions et points d'entrée (cartographie applicative).
-    version = f"1.2-ts{grammar_version('typescript')}"
+    # 1.3 : membres des enums (`x-enum-members`, ticket a972e813), relus une fois.
+    version = f"1.3-ts{grammar_version('typescript')}"
 
     def globs(self) -> list[str]:
         return list(_GLOBS)

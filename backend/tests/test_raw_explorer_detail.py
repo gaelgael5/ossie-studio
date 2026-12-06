@@ -454,3 +454,32 @@ def test_historique_lisible() -> None:
     other = json.dumps({"properties": {"a": {"type": "string"}, "b": {"type": "string"}}})
     assert schema_changes(same, other) == []
     assert schema_changes(None, other) == [{"code": "created"}]
+
+
+
+def test_detail_enum_membres_nom_valeur_description() -> None:
+    # Ticket a972e813 : la fiche porte les membres ; un objet collecté avant n'en
+    # a pas, l'écran retombe alors sur `enum`.
+    schema = {
+        "$id": "app.s.schema.yaml",
+        "title": "S",
+        "x-kind": "enum",
+        "enum": ["A", "B"],
+        "x-enum-members": [
+            {"name": "A", "value": 0, "description": "Le premier"},
+            {"name": "B"},
+            {"value": 3},
+        ],
+    }
+    entries = _app_entries()
+    space = SpaceObjects([entries], "origin")
+    detail = object_detail(schema, "{}", _obj("app.s.schema.yaml", "S", "enum"), entries, space)
+    assert detail["enum"] == ["A", "B"]
+    # Un membre sans nom (asset édité à la main) est écarté plutôt que d'être affiché vide.
+    assert detail["enum_members"] == [
+        {"name": "A", "value": 0, "description": "Le premier"},
+        {"name": "B"},
+    ]
+    old = {k: v for k, v in schema.items() if k != "x-enum-members"}
+    obj = _obj("app.s.schema.yaml", "S", "enum")
+    assert object_detail(old, "{}", obj, entries, space)["enum_members"] == []

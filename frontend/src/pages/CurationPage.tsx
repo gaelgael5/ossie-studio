@@ -14,6 +14,7 @@ import type {
   DefinitionSummary,
 } from '../apiClient'
 import { ClassBadges } from '../components/ClassBadges'
+import { EnumMembersTable } from '../components/EnumMembersTable'
 import { CertificationBadge, CertificationPanel } from '../curation/Certification'
 import { REMOVAL_REFRESH, useCanRemoveClasses } from '../components/FieldRuleClasses'
 import { AddToDomainDialog } from '../components/AddToDomainDialog'
@@ -592,7 +593,15 @@ function AssetPanel({
       </div>
       <ErrorList messages={detail.error ? errorMessages(t, detail.error) : []} />
       {detail.isLoading ? <p className="muted">{t('loading')}</p> : null}
-      {data && tab === 'properties' ? (
+      {data && tab === 'properties' && data.properties.length === 0 && (data.enum_members?.length ?? 0) > 0 ? (
+        // Une enum n'a pas de propriété : ses valeurs en tiennent lieu (ticket a972e813).
+        <div className="panel">
+          <EnumMembersTable
+            members={data.enum_members ?? []}
+            label={t('enumMembersOf', { name: summary.title })}
+          />
+        </div>
+      ) : data && tab === 'properties' ? (
         <PropertiesTable
           properties={data.properties}
           canWrite={canWrite}

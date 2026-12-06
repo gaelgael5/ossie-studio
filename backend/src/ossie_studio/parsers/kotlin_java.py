@@ -32,6 +32,7 @@ from ossie_studio.parsers.base import (
     matches_globs,
 )
 from ossie_studio.parsers.conventions import dump_schema, schema_file
+from ossie_studio.parsers.enum_members import ENUM_MEMBERS_KEY, enum_member, literal_value
 from ossie_studio.parsers.jvm_entrypoints import Annotation, entry_point
 from ossie_studio.parsers.treesitter import grammar_version, node_text
 from ossie_studio.parsers.treesitter import parse as ts_parse
@@ -191,7 +192,7 @@ class _Type:
     bases: list[str]
     annotations: list[dict[str, Any]]
     members: list[_Member] = field(default_factory=list)
-    enum_members: list[str] = field(default_factory=list)
+    enum_members: list[dict[str, Any]] = field(default_factory=list)
     namespace: str = ""
     methods: list[_Method] = field(default_factory=list)
 
@@ -215,6 +216,60 @@ def _doc_comment(src: bytes, node: Node) -> str:
                     lines.append(line)
             return re.sub(r"\s+", " ", " ".join(lines)).strip()
     return ""
+
+
+# Arguments de constructeur d'une constante d'enum gardés comme valeur : des
+# littéraux seulement (le ticket : « si simples »). Un appel, un lambda ou une
+# référence à une autre constante ne disent pas une valeur, ils sont ignorés.
+_SIMPLE_ARGS = frozenset(
+    {
+        # Java
+        "decimal_integer_literal",
+        "hex_integer_literal",
+        "octal_integer_literal",
+        "binary_integer_literal",
+        "decimal_floating_point_literal",
+        "string_literal",
+        "character_literal",
+        "true",
+        "false",
+        # Kotlin
+        "number_literal",
+        "integer_literal",
+        "long_literal",
+        "hex_literal",
+        "bin_literal",
+        "real_literal",
+        "boolean_literal",
+    }
+)
+
+
+def _constructor_value(src: bytes, args: Node | None) -> int | float | str | None:
+    """Valeur d'une constante d'enum Java/Kotlin : son unique argument littéral
+    tel qu'écrit, ou, s'il y en a plusieurs, leur texte (`"r", 1`) — l'enum n'a
+    pas de valeur propre, ses arguments en tiennent lieu. None sans argument ou
+    si l'un d'eux n'est pas un simple littéral."""
+    if args is None:
+        return None
+    # Kotlin enveloppe chaque argument dans `value_argument`.
+    items = [
+        a.named_children[0] if a.type == "value_argument" and a.named_children else a
+        for a in args.named_children
+        if a.type not in ("comment", "line_comment", "block_comment")
+    ]
+    if not items or any(_unsigned(i).type not in _SIMPLE_ARGS for i in items):
+        return None
+    if len(items) == 1:
+        return literal_value(_text(src, items[0]))
+    return ", ".join(_text(src, i) for i in items)
+
+
+def _unsigned(node: Node) -> Node:
+    """`-1` : le littéral sous le signe."""
+    if node.type in ("unary_expression", "prefix_expression") and node.named_children:
+        return node.named_children[-1]
+    return node
 
 
 def _child_tokens(node: Node) -> set[str]:
@@ -699,7 +754,14 @@ def _java_build_type(src: bytes, node: Node, *, enclosing: str) -> _Type:
         body = node.child_by_field_name("body")
         if body is not None:
             info.enum_members = [
-                _text(src, c.child_by_field_name("name"))
+                enum_member(
+                    _text(src, c.child_by_field_name("name")),
+                    _constructor_value(
+                        src,
+                        next((a for a in c.named_children if a.type == "argument_list"), None),
+                    ),
+                    _doc_comment(src, c),
+                )
                 for c in body.named_children
                 if c.type == "enum_constant"
             ]
@@ -882,7 +944,14 @@ def _kotlin_build_type(src: bytes, node: Node, *, enclosing: str) -> _Type:
         body = next((c for c in node.named_children if c.type == "enum_class_body"), None)
         if body is not None:
             info.enum_members = [
-                _text(src, next((i for i in e.named_children if i.type == "identifier"), None))
+                enum_member(
+                    _text(src, next((i for i in e.named_children if i.type == "identifier"), None)),
+                    _constructor_value(
+                        src,
+                        next((a for a in e.named_children if a.type == "value_arguments"), None),
+                    ),
+                    _doc_comment(src, e),
+                )
                 for e in body.named_children
                 if e.type == "enum_entry"
             ]
@@ -1068,7 +1137,9 @@ def _build_schema(info: _Type, known: dict[str, str]) -> dict[str, Any]:
     if info.annotations:
         schema["x-annotations"] = info.annotations
     if info.kind == "enum":
-        schema["enum"] = info.enum_members
+        schema["enum"] = [m["name"] for m in info.enum_members]
+        if info.enum_members:
+            schema[ENUM_MEMBERS_KEY] = info.enum_members
         return schema
 
     schema["type"] = "object"
@@ -1145,7 +1216,8 @@ class KotlinJavaParser:
     cible = CIBLE_RAW
     label = "Kotlin / Java"
     # 1.2 : méthodes et points d'entrée dans `<clé>.extend.yaml` (cartographie).
-    version = f"1.2-java{grammar_version('java')}-kt{grammar_version('kotlin')}"
+    # 1.3 : membres des enums (`x-enum-members`, ticket a972e813), relus une fois.
+    version = f"1.3-java{grammar_version('java')}-kt{grammar_version('kotlin')}"
 
     def globs(self) -> list[str]:
         return list(_GLOBS)
