@@ -77,9 +77,11 @@ from ossie_studio.cartographie.space import (
     save_object_rules,
 )
 from ossie_studio.cartographie.type_lock_rules import (
-    locked_object,
+    locked_ends,
+    object_lock,
     refuse_creation,
     refuse_locked,
+    refuse_locked_ends,
     split_locked,
 )
 from ossie_studio.cartographie.value_history import history_page, uncommitted_entry
@@ -525,7 +527,7 @@ async def get_object(
         sequences = await target.read(lambda root: sequences_detailing(root, ref))
         citing = await target.read(lambda root: sequences_citing(root, ref))
         imported = await target.read(lambda root: imported_by_on_disk(root, type_slug, key))
-        locked = await target.read(lambda root: locked_object(root, type_slug, key))
+        lock = await target.read(lambda root: object_lock(root, type_slug, key))
         found = space.objects.get(ref)
         # Le fichier tel qu'il est stocké (ticket 7dc220a4 : l'onglet Résumé d'un type
         # affiche « pour le moment l'objet yaml »), pas une resérialisation.
@@ -542,8 +544,11 @@ async def get_object(
         **_detail(space, ref, dates, states, models, processes, decisions, sequences, citing),
         "yaml": text,
         "imported_by": imported,
-        # Objet importé que son type verrouille (ticket 77515264) : la fiche est en lecture.
-        "locked": locked,
+        # Objet verrouillé (ticket 77515264 : importé, par son type ; ticket fb3e6ee5 : par
+        # sa fiche, ou par une extrémité pour une relation) : la fiche est en lecture.
+        "locked": lock.locked,
+        # Ce qui le verrouille, pour le message au survol des boutons désactivés.
+        "lock": {**lock.payload(), "by": lock.by},
     }
 
 
@@ -621,6 +626,8 @@ async def create_object(
 def _created(root: Path, obj: CartoObject) -> CartoObject:
     # Création bloquée par le type (ticket 77515264) : refusée ici, pas pour un import.
     refuse_creation(root, obj.type)
+    # Une relation vers un objet verrouillé (ticket fb3e6ee5) : refusée, l'import excepté.
+    refuse_locked_ends(root, obj.ref, obj.source, obj.target)
     return save_object(root, obj, create=True)
 
 
@@ -773,7 +780,8 @@ async def save_object_route(
         current = read_cartographie(root).objects.get(ref)
         if current is None:
             raise CartographieError("object_not_found", status=404, key=ref)
-        # Objet importé verrouillé par son type (ticket 77515264) : lecture seule.
+        # Objet verrouillé (par son type, ticket 77515264 ; par sa fiche ou, pour une
+        # relation, par une extrémité, ticket fb3e6ee5) : lecture seule.
         refuse_locked(root, type_slug, key)
         existing = current[1]
         obj = CartoObject(
@@ -865,7 +873,8 @@ async def delete_objects_route(
 
 
 def _deleted(root: Path, type_slug: str, key: str, ref: str) -> None:
-    # Objet importé verrouillé par son type (ticket 77515264) : ne se supprime pas ici.
+    # Objet verrouillé (tickets 77515264 et fb3e6ee5) : ne se supprime pas ici ; une
+    # relation dont une extrémité est verrouillée non plus.
     refuse_locked(root, type_slug, key)
     delete_object(root, ref)
 
@@ -935,7 +944,11 @@ async def allowed_relation_types(
     source = object_ref(type_slug, key)
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
     try:
-        return relation_choices(await target.cartographie(), source, cible)
+        choices = relation_choices(await target.cartographie(), source, cible)
+        # Extrémités verrouillées (ticket fb3e6ee5) : « + Relier… » grise la création, avec
+        # la raison au survol, plutôt que de laisser le serveur la refuser après saisie.
+        ends = await target.read(lambda root: locked_ends(root, (source, cible)))
+        return {**choices, "verrouillees": list(ends)}
     except CartographieError as exc:
         raise api_error(exc) from None
     except WorkdirError as exc:

@@ -111,6 +111,11 @@ export function ConnectDialog({ spaceId, branchId, slug, source, target, placed,
   const schema = choice?.object_schema ?? null
   const missing = missingRequired(schema, properties)
   const ready = Boolean(choices && choice && shownKey && !keyError && shownName.trim() && missing.length === 0)
+  // Gael, 06/12/2026 (ticket fb3e6ee5) : le verrou ne fige pas l'objet dans le diagramme,
+  // mais créer une relation qui touche un objet verrouillé est grisé, avec la raison au
+  // survol (le serveur la refuserait en 403) ; reprendre une relation existante reste libre.
+  const lockedEnds = choices?.verrouillees ?? []
+  const lockedHint = lockedEnds.length > 0 ? t('cartoConnectLockedEnds', { ends: lockedEnds.join(', ') }) : undefined
   const problems: FieldProblems = new Map()
 
   const show = () => {
@@ -121,7 +126,7 @@ export function ConnectDialog({ spaceId, branchId, slug, source, target, placed,
     })
   }
   const create = () => {
-    if (!choices || !choice || !ready) return
+    if (!choices || !choice || !ready || lockedHint) return
     const data: Record<string, unknown> = {
       cle: shownKey,
       type: choice.slug,
@@ -263,7 +268,13 @@ export function ConnectDialog({ spaceId, branchId, slug, source, target, placed,
               ) : null}
               <p className="info-note small">{t('cartoConnectNewHint')}</p>
               <div className="row">
-                <button type="button" className="btn btn-primary" disabled={!ready} onClick={create}>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={!ready || Boolean(lockedHint)}
+                  title={lockedHint}
+                  onClick={create}
+                >
                   {t('cartoConnectCreate')}
                 </button>
               </div>

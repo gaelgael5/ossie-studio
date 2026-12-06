@@ -135,10 +135,15 @@ export function IconButton({
   label,
   plain,
   className,
+  tooltip,
   ...rest
-}: Props & Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children' | 'aria-label' | 'title'>) {
+}: Props & {
+  /** Infobulle qui remplace le libellé : la raison d'un bouton désactivé (objet verrouillé,
+   * ticket fb3e6ee5). Le libellé accessible reste `label`. */
+  tooltip?: string
+} & Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children' | 'aria-label' | 'title'>) {
   return (
-    <button type="button" {...rest} className={classes(icon, plain, className)} aria-label={label} title={label}>
+    <button type="button" {...rest} className={classes(icon, plain, className)} aria-label={label} title={tooltip ?? label}>
       <Icon name={icon} />
     </button>
   )

@@ -50,8 +50,9 @@ from ossie_studio.cartographie.diagram import (
 )
 from ossie_studio.cartographie.errors import CartographieError, problem_payload
 from ossie_studio.cartographie.history import FileDates
-from ossie_studio.cartographie.model import CARTO_DIR
+from ossie_studio.cartographie.model import CARTO_DIR, CartoObject
 from ossie_studio.cartographie.space import Cartographie, read_cartographie
+from ossie_studio.cartographie.type_lock_rules import locked_ends, refuse_locked_ends
 from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
 from ossie_studio.slugs import slugify
@@ -290,6 +291,13 @@ async def get_model(
     return _decorate(item, dates, await draft_states(conn, workdir, branch_id))
 
 
+def _refuse_locked_relation(root: Path, relation: CartoObject) -> None:
+    """Une relation tracée dans le diagramme vers un objet verrouillé (ticket fb3e6ee5) :
+    refusée comme sur la fiche ; poser, déplacer ou retirer l'objet d'une vue reste libre
+    (Gael, 06/12/2026 : « le diagram ne permet que de le pointer »)."""
+    refuse_locked_ends(root, relation.ref, relation.source, relation.target)
+
+
 @router.put("/{slug}")
 async def save_model(
     conn: ConnDep,
@@ -320,6 +328,7 @@ async def save_model(
             body.nouvelles_relations,
             changes=changes,
             prune=body.retirer_disparus,
+            refuse_relation=_refuse_locked_relation,
         )
         space = read_cartographie(root)
         return {
@@ -433,7 +442,14 @@ async def model_connect(
         # Les types de relation permis viennent avec (ticket 520e0dd8) : la fenêtre ne
         # fait plus l'appel `relations-permises`, qui relisait toute la cartographie.
         src, dst = choices["source"]["ref"], choices["cible"]["ref"]
-        return {**choices, "permises": relation_choices(space, src, dst)}
+        return {
+            **choices,
+            "permises": relation_choices(space, src, dst),
+            # Extrémités verrouillées (ticket fb3e6ee5) : la fenêtre grise la création
+            # d'une nouvelle relation, avec la raison au survol ; reprendre une relation
+            # existante (l'afficher dans la vue) reste permis.
+            "verrouillees": list(locked_ends(root, (src, dst))),
+        }
 
     return await _read_with_space(conn, crypto, workdir, space_id, branch_id, user, read)
 

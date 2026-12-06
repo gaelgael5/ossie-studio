@@ -19,11 +19,15 @@ export function ObjectTagsSection({
   branchId,
   objectRef,
   readOnly,
+  lockedHint = null,
 }: {
   spaceId: string
   branchId: string
   objectRef: CartoRef
+  /** Pas le droit d'écrire : ni retrait ni ajout affichés. */
   readOnly: boolean
+  /** Objet verrouillé (ticket fb3e6ee5) : retrait et ajout visibles, désactivés, raison au survol. */
+  lockedHint?: string | null
 }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
@@ -69,7 +73,8 @@ export function ObjectTagsSection({
                   type="button"
                   className="btn-link small"
                   aria-label={t('contratTagRemove', { tag: x.tag })}
-                  disabled={save.isPending}
+                  title={lockedHint ?? undefined}
+                  disabled={save.isPending || lockedHint !== null}
                   onClick={() => save.mutate(placed.filter((tag) => tag !== x.tag))}
                 >
                   ×
@@ -82,7 +87,14 @@ export function ObjectTagsSection({
       {!readOnly && current.data ? (
         choices.length > 0 ? (
           <div className="row">
-            <select className="select" aria-label={t('contratTagChoose')} value={adding} onChange={(e) => setAdding(e.target.value)}>
+            <select
+              className="select"
+              aria-label={t('contratTagChoose')}
+              value={adding}
+              disabled={lockedHint !== null}
+              title={lockedHint ?? undefined}
+              onChange={(e) => setAdding(e.target.value)}
+            >
               <option value="">{t('contratTagChooseNone')}</option>
               {choices.map((tag) => (
                 <option key={tag} value={tag}>
@@ -95,7 +107,8 @@ export function ObjectTagsSection({
               className="btn btn-sm"
               busy={save.isPending}
               busyText={t('refSaveBusy')}
-              disabled={!adding}
+              disabled={!adding || lockedHint !== null}
+              title={lockedHint ?? undefined}
               onClick={() => save.mutate([...placed, adding])}
             >
               {t('contratTagAdd')}

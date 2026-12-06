@@ -87,7 +87,7 @@ const CONNECT = {
   },
 }
 
-function setup() {
+function setup(locked: string[] = []) {
   const calls: string[] = []
   vi.stubGlobal(
     'fetch',
@@ -99,7 +99,7 @@ function setup() {
       else if (p === `${BASE}/modeles/flux`) body = SUMMARY
       else if (p === `${BASE}/modeles/flux/hydrate`) body = HYDRATED
       else if (p === `${BASE}/modeles/flux/outils`) body = { groupes: [] }
-      else if (p === `${BASE}/modeles/flux/relier`) body = CONNECT
+      else if (p === `${BASE}/modeles/flux/relier`) body = { ...CONNECT, verrouillees: locked }
       else if (p === `${BASE}/catalogue`) {
         body = { archimate: '3.2', layers: [], base: [], types: [{ name: 'Flow', kind: 'relation', label: 'Flux', layer: '', icon: '', attributes: [], verbs: { out: 'transmet à', in: 'reçoit de' } }] }
       }
@@ -206,6 +206,21 @@ describe('Diagramme d’un modèle avec urban-archimate 0.2.0', () => {
       { data: { cle: 'TRANSMET-A-PARCEL21', type: 'flux', nom: 'Transmet à Parcel21', source: 'APP-AMS-PUDO', cible: 'APP-PARCEL21' } },
     ])
     expect(result?.schemasType).toEqual([FLUX_SCHEMA])
+  })
+
+  it('relier vers un objet verrouillé : créer est grisé avec la raison, afficher une existante reste permis (fb3e6ee5)', async () => {
+    setup(['application/APP-PARCEL21'])
+    const diagram = await element()
+    const { answer } = await connect(diagram)
+    const dialog = screen.getByRole('dialog', { name: 'Relier' })
+    expect(await within(dialog).findByRole('radio', { name: /Flux/ })).toBeChecked()
+    const create = within(dialog).getByRole('button', { name: 'Créer la relation' })
+    expect(create).toBeDisabled()
+    expect(create).toHaveAttribute('title', expect.stringContaining('application/APP-PARCEL21'))
+    const user = userEvent.setup()
+    await user.click(within(dialog).getByRole('checkbox', { name: /Renvoie les statuts/ }))
+    await user.click(within(dialog).getByRole('button', { name: 'Afficher dans le diagramme' }))
+    expect((await answer)?.relations).toEqual([CONNECT.existantes[0].objet])
   })
 
   it('relier puis annuler : rien n’est posé (b7e31e48)', async () => {

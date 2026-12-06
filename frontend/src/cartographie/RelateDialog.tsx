@@ -184,6 +184,10 @@ export function RelateDialog({
   const schema = choice?.object_schema ?? null
   const missing = missingRequired(schema, properties)
   const ready = Boolean(target && choice && key && !keyError && name.trim() && missing.length === 0)
+  // Source ou cible verrouillée (ticket fb3e6ee5) : la création est grisée, raison au survol ;
+  // le serveur la refuserait de toute façon (403 `object_locked`).
+  const lockedEnds = allowed.data?.verrouillees ?? []
+  const lockedHint = lockedEnds.length > 0 ? t('cartoConnectLockedEnds', { ends: lockedEnds.join(', ') }) : undefined
   const create = useMutation({
     mutationFn: () =>
       api.createCartoObject(spaceId, branchId, {
@@ -224,7 +228,7 @@ export function RelateDialog({
         className="panel dialog-panel dialog-wide stack"
         onSubmit={(e) => {
           e.preventDefault()
-          if (ready) create.mutate()
+          if (ready && !lockedHint) create.mutate()
         }}
       >
         <div className="row dialog-head">
@@ -399,7 +403,14 @@ export function RelateDialog({
           <button type="button" className="btn" onClick={onClose}>
             {t('cancelEdit')}
           </button>
-          <BusyButton type="submit" className="btn btn-primary" busy={create.isPending} busyText={t('refSaveBusy')} disabled={!ready}>
+          <BusyButton
+            type="submit"
+            className="btn btn-primary"
+            busy={create.isPending}
+            busyText={t('refSaveBusy')}
+            disabled={!ready || Boolean(lockedHint)}
+            title={lockedHint}
+          >
             {t('cartoRelateCreate')}
           </BusyButton>
         </div>

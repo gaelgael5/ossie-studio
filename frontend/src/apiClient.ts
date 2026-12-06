@@ -2370,6 +2370,8 @@ export interface CartoConnectChoices {
   /** Les types de relation permis de la source vers la cible, comme `listRelationTypes`
    *  (ticket 520e0dd8 : un seul appel pour toute la fenêtre). */
   permises: { archimate: string[]; types: CartoRelationTypeChoice[] }
+  /** Extrémités verrouillées (ticket fb3e6ee5) : créer une relation est grisé, en reprendre une existante reste permis. */
+  verrouillees?: CartoRef[]
 }
 
 export interface CartoRelationTypeChoice {
@@ -2421,6 +2423,16 @@ export interface ConditionState {
   erreurs: Record<string, string>
 }
 
+/** Les verrous d'un objet (ticket fb3e6ee5) : sa fiche (`object`), son type (objet importé,
+ * `type`), et pour une relation ses extrémités verrouillées (`ends`). `by` : celui que la
+ * fiche cite (le type d'abord, la fiche ne pouvant pas le lever). */
+export interface CartoObjectLock {
+  object: boolean
+  type: boolean
+  ends: CartoRef[]
+  by: 'object' | 'type' | 'end' | null
+}
+
 export interface CartoObjectDetail {
   /** Les propriétés cachées par leur condition d'affichage (ticket b808461a). */
   conditions?: ConditionState
@@ -2444,8 +2456,10 @@ export interface CartoObjectDetail {
   yaml?: string | null
   /** Les imports qui ont créé l'objet (ticket 3a6ab906) ; vide : saisi à la main. */
   imported_by?: CartoImportedBy[]
-  /** Objet importé que son type verrouille (ticket 77515264) : la fiche est en lecture. */
+  /** Objet verrouillé (un verrou au moins, voir `lock`) : la fiche est en lecture. */
   locked?: boolean
+  /** Ce qui le verrouille (tickets 77515264 et fb3e6ee5), pour le message au survol. */
+  lock?: CartoObjectLock
   schema: Record<string, unknown> | null
   relations: { outgoing: CartoRelationSide[]; incoming: CartoRelationSide[] }
   dates: CartoDates | null
@@ -5669,7 +5683,8 @@ export const api = {
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/${cartoRefPath(source)}/cibles-permises`,
     ),
   listRelationTypes: (spaceId: string, branchId: string, source: CartoRef, target: CartoRef) =>
-    apiFetch<{ archimate: string[]; types: CartoRelationTypeChoice[] }>(
+    // `verrouillees` : extrémités verrouillées (ticket fb3e6ee5), la création est grisée.
+    apiFetch<{ archimate: string[]; types: CartoRelationTypeChoice[]; verrouillees?: CartoRef[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/${cartoRefPath(source)}/relations-permises?cible=${encodeURIComponent(target)}`,
     ),
   // Clé (unique dans son type) et type de l'espace : saisis à la création, figés ensuite.
@@ -5699,6 +5714,12 @@ export const api = {
     apiFetch<{ deleted: string; revision: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/${cartoRefPath(ref)}`,
       { method: 'DELETE' },
+    ),
+  // Ticket fb3e6ee5 : poser ou lever le verrou de fiche ; rend les verrous qui restent.
+  setCartoObjectLock: (spaceId: string, branchId: string, ref: CartoRef, locked: boolean) =>
+    apiFetch<{ locked: boolean; lock: CartoObjectLock; revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/${cartoRefPath(ref)}/verrou`,
+      { method: 'PUT', body: JSON.stringify({ locked }) },
     ),
   // Ticket 77a27410 : tags gouvernés d'un objet (vocabulaire de la Gouvernance).
   getCartoObjectTags: (spaceId: string, branchId: string, ref: CartoRef) =>

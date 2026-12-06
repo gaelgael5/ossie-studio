@@ -1289,6 +1289,21 @@ def keep_tags(obj: CartoObject, existing: CartoObject | None) -> CartoObject:
     return replace(obj, tags=existing.tags)
 
 
+def keep_lock(obj: CartoObject, existing: CartoObject | None) -> CartoObject:
+    """L'objet à écrire, avec le verrou de fiche déjà posé quand l'écriture ne le donne pas
+    (ticket fb3e6ee5). L'import et l'agent passent outre le verrou (Gael : « la procédure
+    d'import n'est pas impactée ») mais ne le lèvent pas : seule la route du verrou le
+    change. Sans cela, un import qui réécrit l'objet effacerait la clé `locked`."""
+    if obj.locked is not None or existing is None or existing.locked is None:
+        return obj
+    return replace(obj, locked=existing.locked)
+
+
+def keep_marks(obj: CartoObject, existing: CartoObject | None) -> CartoObject:
+    """Ce que la personne a posé sur l'objet hors de ses champs (tags, verrou), gardé."""
+    return keep_lock(keep_tags(obj, existing), existing)
+
+
 def save_object(
     root: Path, obj: CartoObject, *, create: bool, cat: Catalog | None = None
 ) -> CartoObject:
@@ -1311,7 +1326,7 @@ def save_object(
         raise CartographieError("object_key_taken", status=409, key=obj.key, type=obj.type)
     if not create and existing is None:
         raise CartographieError("object_not_found", status=404, key=obj.ref)
-    obj = keep_tags(obj, existing[1] if existing is not None else None)
+    obj = keep_marks(obj, existing[1] if existing is not None else None)
     problems = computed_problems + check_object(obj, path, space.types.get(obj.type), cat)
     obj, end_problems = _canonical_ends(space, obj, path)
     problems += end_problems
@@ -1415,7 +1430,7 @@ def _check_batch(
             continue
         path = object_path(obj.type, obj.key)
         existing = space.objects.get(obj.ref)
-        obj = keep_tags(obj, existing[1] if existing is not None else None)
+        obj = keep_marks(obj, existing[1] if existing is not None else None)
         if existing is not None and space.ends(existing[1]) != merged.ends(obj):
             problems.append(Problem(path, "relation_ends_frozen", obj.key, index=index))
             continue
