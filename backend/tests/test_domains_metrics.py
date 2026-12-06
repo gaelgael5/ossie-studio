@@ -1,6 +1,8 @@
 """Métriques de modèle d'un domaine (ticket docflow 68acadff ; option « modèle
-seul » décidée par Gael le 29/11/2026) : la métrique vit dans `SemanticModel.metrics`
-du document Ossie de ses datasets, ses datasets et son type dans le `.extend.yaml`."""
+seul » décidée par Gael le 29/11/2026) : la métrique est un objet `Metric` d'Ossie,
+au niveau du modèle. Depuis le ticket 8962ed8d, elle est rangée sous cette forme dans
+`<domaine>.domain.yaml` (`metrics`), ses datasets et son type à côté
+(`metric_extensions`) ; aucun fichier de dataset ne la porte."""
 
 from __future__ import annotations
 
@@ -16,6 +18,8 @@ from ossie_studio.domains.documents import (
     Domain,
     DomainError,
     DomainField,
+    _ossie_document,
+    _ossie_validator,
     domain_documents,
     read_domain,
     write_domain,
@@ -58,9 +62,9 @@ def test_metrique_sur_un_dataset_derive_au_niveau_du_modele() -> None:
         domain,
         MetricInput("ca_total", "SUM(Commande.montant)", ["Commande"], "Decimal", "Chiffre"),
     )
-    docs = domain_documents(domain)  # valide contre le schéma officiel 0.1.1
-    model = docs["ventes.ossie.yaml"]["semantic_model"][0]
-    assert model["metrics"] == [
+    docs = domain_documents(domain)  # chaque fichier validé contre son schéma
+    head = docs["ventes.domain.yaml"]
+    assert head["metrics"] == [
         {
             "name": "ca_total",
             "expression": {
@@ -70,12 +74,25 @@ def test_metrique_sur_un_dataset_derive_au_niveau_du_modele() -> None:
         }
     ]
     # Le type et les datasets restent hors du standard.
-    assert docs["ventes.extend.yaml"]["metrics"] == {
+    assert head["metric_extensions"] == {
         "ca_total": {"datasets": ["Commande"], "datatype": "Decimal"}
     }
-    # Le dataset dérivé n'a pas bougé.
+    # Le dataset dérivé n'a pas bougé, et aucun fichier de dataset ne porte la métrique.
     assert [f.name for f in domain.datasets[0].fields] == ["montant"]
-    assert "metrics" not in (docs["ventes.virtuel.ossie.yaml"]["semantic_model"][0])
+    for name in (
+        "ventes.commande.dataset.yaml",
+        "ventes.ligne.dataset.yaml",
+        "ventes.panier.vdataset.yaml",
+    ):
+        assert set(docs[name]["semantic_model"][0]) == {"name", "datasets"}
+    # Le document Ossie complet (ticket 02705240) la remet dans le modèle, valide
+    # contre le schéma officiel 0.1.1.
+    full = _ossie_document(domain, True)
+    assert full is not None
+    assert full["semantic_model"][0]["metrics"] == head["metrics"]
+    assert list(_ossie_validator().iter_errors(full)) == []
+    virtual = _ossie_document(domain, False)
+    assert virtual is not None and "metrics" not in virtual["semantic_model"][0]
 
 
 def test_metrique_sur_deux_datasets_consultables_ecrite_puis_relue(tmp_path: Path) -> None:

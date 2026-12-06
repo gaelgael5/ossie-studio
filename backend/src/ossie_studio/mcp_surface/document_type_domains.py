@@ -3,22 +3,27 @@ commune par type de document », ticket b4aeae83) : types de document `domaine`,
 `relation_dataset`, `reference_dataset`, et `metrique_dataset` (métrique de modèle,
 ticket 82701310).
 
-Un domaine `<nom>`, ce sont trois fichiers dans `domaines/` (`<nom>.ossie.yaml`,
-`<nom>.virtuel.ossie.yaml`, `<nom>.extend.yaml`). L'agent ne choisit jamais le
-fichier : chaque validateur lit le domaine, change la partie visée, et le réécrit par
-**la seule porte d'écriture des domaines** (`domains/documents.write_domain`), qui
-répartit les datasets entre les fichiers, vérifie le domaine entier (`check_domain`)
-et valide les documents Ossie contre le schéma officiel embarqué.
+Un domaine `<domaine>`, ce sont des fichiers de `domaines/` (ticket 8962ed8d) :
+`<domaine>.domain.yaml` (libellé, description, relations, métriques, références) et,
+par dataset, `<domaine>.<nom>.dataset.yaml` (consultable) ou
+`<domaine>.<nom>.vdataset.yaml` (virtuel) avec son `<domaine>.<nom>.extend.yaml`.
+L'agent ne choisit jamais le fichier : chaque validateur lit le domaine, change la
+partie visée, et le réécrit par **la seule porte d'écriture des domaines**
+(`domains/documents.write_domain`), qui range chaque dataset dans ses fichiers,
+vérifie le domaine entier (`check_domain`) et valide les documents Ossie contre le
+schéma officiel embarqué.
 
 « La priorité est bien de garder les standards non altérés » (Gael) : le contenu d'un
 dataset sépare la part **Ossie 0.1.1** (`ossie` : le dataset tel que le document
 Ossie l'écrit, validé contre le schéma officiel) de la part **extension** (`extension`
-: ce qui va dans le `.extend.yaml`). Ce que le service ne conserve pas
-(`ai_context`, `custom_extensions`, `dimension`, plusieurs dialectes) est refusé
-plutôt que perdu en silence.
+: ce qui sort de la norme). Sa nature, `extension.consultable`, n'est écrite dans
+aucun fichier : le service la lit dans le suffixe du fichier du dataset, et la rend
+ici. Ce que le service ne conserve pas (`ai_context`, `custom_extensions`,
+`dimension`, plusieurs dialectes) est refusé plutôt que perdu en silence.
 
-Plusieurs datasets (ou relations) partagent un fichier : leur version est celle de
-leur contenu, et leur taille est mesurée seule (comme une valeur de référentiel).
+Les relations, les références et les métriques d'un domaine partagent un fichier :
+leur version est celle de leur contenu, et leur taille est mesurée seule (comme une
+valeur de référentiel).
 """
 
 from __future__ import annotations
@@ -34,11 +39,9 @@ from jsonschema import Draft202012Validator
 from ossie_studio.doc_index.search import Snapshot
 from ossie_studio.domains.documents import (
     DIALECT,
+    DOMAIN_SCHEMA,
     DOMAINS_DIR,
     EXTEND_SCHEMA,
-    EXTEND_SUFFIX,
-    OSSIE_SUFFIX,
-    VIRTUAL_SUFFIX,
     AssetRef,
     Dataset,
     Domain,
@@ -47,10 +50,12 @@ from ossie_studio.domains.documents import (
     Metric,
     Reference,
     Relationship,
+    dataset_file,
     delete_domain,
+    domain_file,
+    extend_file,
     is_valid_domain_name,
     list_domains,
-    metric_consultable,
     read_domain,
     write_domain,
 )
@@ -79,12 +84,18 @@ _METRIC_KEYS = ("name", "expression", "description")
 # --- Chemins, calculés par les constantes du service ------------------------------------------
 
 
-def extend_path(domain: str) -> str:
-    return f"{DOMAINS_DIR}/{domain}{EXTEND_SUFFIX}"
+def domain_path(domain: str) -> str:
+    """`<domaine>.domain.yaml` : le domaine, ses relations, références et métriques."""
+    return f"{DOMAINS_DIR}/{domain_file(domain)}"
 
 
-def ossie_path(domain: str, consultable: bool) -> str:
-    return f"{DOMAINS_DIR}/{domain}{OSSIE_SUFFIX if consultable else VIRTUAL_SUFFIX}"
+def dataset_path(domain: str, ds: Dataset) -> str:
+    """Le document Ossie du dataset (`.dataset.yaml` ou `.vdataset.yaml`)."""
+    return f"{DOMAINS_DIR}/{dataset_file(domain, ds.name, ds.consultable)}"
+
+
+def dataset_extend_path(domain: str, ds: Dataset) -> str:
+    return f"{DOMAINS_DIR}/{extend_file(domain, ds.name)}"
 
 
 # --- Schémas (read_schema) --------------------------------------------------------------------
@@ -97,12 +108,22 @@ def _ossie_defs() -> dict[str, Any]:
 
 
 def _extend_part(name: str) -> dict[str, Any]:
-    properties: dict[str, Any] = EXTEND_SCHEMA["properties"]
+    """La part hors norme d'un dataset, d'une métrique, ou une référence : tirée des
+    schémas des fichiers du service (une seule définition)."""
     if name == "dataset":
-        part: dict[str, Any] = properties["datasets"]["additionalProperties"]
-        return part
+        # Le contenu d'un dataset dit sa nature (`consultable`) ; son fichier
+        # d'extension ne la porte pas (le suffixe du fichier du dataset la porte). La
+        # `version` du fichier n'est pas du contenu.
+        kept = {k: v for k, v in EXTEND_SCHEMA["properties"].items() if k != "version"}
+        return {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["consultable", "derived"],
+            "properties": {"consultable": {"type": "boolean"}, **kept},
+        }
+    properties: dict[str, Any] = DOMAIN_SCHEMA["properties"]
     if name == "metric":
-        metric: dict[str, Any] = properties["metrics"]["additionalProperties"]
+        metric: dict[str, Any] = properties["metric_extensions"]["additionalProperties"]
         return metric
     reference: dict[str, Any] = properties["references"]["items"]
     return reference
@@ -539,7 +560,7 @@ def _save(root: Path, domain: Domain, content: Any = None) -> None:
 
 class DomainStore:
     """Un domaine : son nom, son libellé, sa description. Il existe dès que son
-    `.extend.yaml` existe. Le supprimer demande qu'il n'ait plus de dataset (les
+    `.domain.yaml` existe. Le supprimer demande qu'il n'ait plus de dataset (les
     supprimer dans le même lot)."""
 
     def read(self, root: Path, location: Location) -> Document | None:
@@ -547,7 +568,7 @@ class DomainStore:
         if domain is None:
             return None
         doc = domain_document(domain)
-        return Document(doc, _version(doc), extend_path(domain.name))
+        return Document(doc, _version(doc), domain_path(domain.name))
 
     def write(self, root: Path, location: Location, content: Any, *, create: bool) -> list[str]:
         name = location.identity["name"]
@@ -574,8 +595,9 @@ class DomainStore:
 
 
 class DatasetStore:
-    """Un dataset : la part Ossie et la part extension. Le service le range dans le
-    document Ossie ou virtuel selon `extension.consultable` ; le changer le déplace."""
+    """Un dataset : la part Ossie et la part extension. Le service le range dans son
+    `.dataset.yaml` ou son `.vdataset.yaml` selon `extension.consultable` ; le changer
+    le déplace."""
 
     def read(self, root: Path, location: Location) -> Document | None:
         domain = read_domain(root, location.identity["domain"])
@@ -583,7 +605,7 @@ class DatasetStore:
         if domain is None or ds is None:
             return None
         doc = dataset_document(ds)
-        return Document(doc, _version(doc), ossie_path(domain.name, ds.consultable))
+        return Document(doc, _version(doc), dataset_path(domain.name, ds))
 
     def write(self, root: Path, location: Location, content: Any, *, create: bool) -> list[str]:
         domain = _domain_or_refuse(root, location.identity["domain"])
@@ -601,7 +623,8 @@ class DatasetStore:
 
 
 class RelationStore:
-    """Une relation Ossie (clé étrangère) entre deux datasets du même document."""
+    """Une relation Ossie (clé étrangère) entre deux datasets de même nature
+    (consultables tous deux, ou virtuels tous deux), dans `<domaine>.domain.yaml`."""
 
     def read(self, root: Path, location: Location) -> Document | None:
         domain = read_domain(root, location.identity["domain"])
@@ -610,11 +633,8 @@ class RelationStore:
         rel = next((r for r in domain.relationships if r.name == location.identity["name"]), None)
         if rel is None:
             return None
-        source = domain.dataset(rel.from_dataset)
         doc = relation_document(rel)
-        return Document(
-            doc, _version(doc), ossie_path(domain.name, bool(source and source.consultable))
-        )
+        return Document(doc, _version(doc), domain_path(domain.name))
 
     def write(self, root: Path, location: Location, content: Any, *, create: bool) -> list[str]:
         domain = _domain_or_refuse(root, location.identity["domain"])
@@ -631,8 +651,8 @@ class RelationStore:
 
 
 class ReferenceStore:
-    """Un lien d'objet entre deux datasets, sans colonne de clé : il vit dans
-    l'extension (Ossie 0.1.1 ne sait pas l'exprimer)."""
+    """Un lien d'objet entre deux datasets, sans colonne de clé : hors norme (Ossie
+    0.1.1 ne sait pas l'exprimer), il vit dans `<domaine>.domain.yaml`."""
 
     def read(self, root: Path, location: Location) -> Document | None:
         domain = read_domain(root, location.identity["domain"])
@@ -642,7 +662,7 @@ class ReferenceStore:
         if ref is None:
             return None
         doc = reference_document(ref)
-        return Document(doc, _version(doc), extend_path(domain.name))
+        return Document(doc, _version(doc), domain_path(domain.name))
 
     def write(self, root: Path, location: Location, content: Any, *, create: bool) -> list[str]:
         domain = _domain_or_refuse(root, location.identity["domain"])
@@ -659,9 +679,9 @@ class ReferenceStore:
 
 
 class MetricStore:
-    """Une métrique de modèle (ticket 82701310) : écrite dans le document Ossie de ses
-    datasets, ses datasets et son type dans l'extension. Les écritures passent par les
-    opérations de l'écran (`domains/metrics.py`) : une seule règle métier."""
+    """Une métrique de modèle (ticket 82701310) : écrite dans `<domaine>.domain.yaml`
+    sous sa forme Ossie, ses datasets et son type à côté d'elle. Les écritures passent
+    par les opérations de l'écran (`domains/metrics.py`) : une seule règle métier."""
 
     def read(self, root: Path, location: Location) -> Document | None:
         domain = read_domain(root, location.identity["domain"])
@@ -671,7 +691,7 @@ class MetricStore:
         if metric is None:
             return None
         doc = metric_document(metric)
-        return Document(doc, _version(doc), _metric_path(domain, metric))
+        return Document(doc, _version(doc), domain_path(domain.name))
 
     def write(self, root: Path, location: Location, content: Any, *, create: bool) -> list[str]:
         domain = _domain_or_refuse(root, location.identity["domain"])
@@ -693,11 +713,6 @@ class MetricStore:
         _save(root, domain)
 
 
-def _metric_path(domain: Domain, metric: Metric) -> str:
-    by_name = {d.name: d for d in domain.datasets}
-    return ossie_path(domain.name, metric_consultable(metric, by_name))
-
-
 # --- Emplacements -----------------------------------------------------------------------------
 
 
@@ -717,7 +732,7 @@ def _domain_name(doc_type: str, identity: Mapping[str, Any], field: str) -> str:
 
 def locate_domain(root: Path | None, identity: Mapping[str, Any]) -> Location:
     name = _domain_name("domaine", identity, "name")
-    return Location("domaine", {"name": name}, extend_path(name))
+    return Location("domaine", {"name": name}, domain_path(name))
 
 
 def _member_name(doc_type: str, identity: Mapping[str, Any]) -> str:
@@ -739,27 +754,31 @@ def locate_dataset(root: Path | None, identity: Mapping[str, Any]) -> Location:
     if root is not None:
         found = read_domain(root, domain)
         ds = found.dataset(name) if found else None
-        path = ossie_path(domain, ds.consultable) if ds else None
+        path = dataset_path(domain, ds) if ds else None
     return Location("dataset", {"domain": domain, "name": name}, path, (name,))
 
 
 def locate_relation(root: Path | None, identity: Mapping[str, Any]) -> Location:
     domain = _domain_name("relation_dataset", identity, "domain")
     name = _member_name("relation_dataset", identity)
-    return Location("relation_dataset", {"domain": domain, "name": name}, None, (name,))
+    return Location(
+        "relation_dataset", {"domain": domain, "name": name}, domain_path(domain), (name,)
+    )
 
 
 def locate_metric(root: Path | None, identity: Mapping[str, Any]) -> Location:
     domain = _domain_name("metrique_dataset", identity, "domain")
     name = _member_name("metrique_dataset", identity)
-    return Location("metrique_dataset", {"domain": domain, "name": name}, None, (name,))
+    return Location(
+        "metrique_dataset", {"domain": domain, "name": name}, domain_path(domain), (name,)
+    )
 
 
 def locate_reference(root: Path | None, identity: Mapping[str, Any]) -> Location:
     domain = _domain_name("reference_dataset", identity, "domain")
     name = _member_name("reference_dataset", identity)
     return Location(
-        "reference_dataset", {"domain": domain, "name": name}, extend_path(domain), (name,)
+        "reference_dataset", {"domain": domain, "name": name}, domain_path(domain), (name,)
     )
 
 
@@ -804,7 +823,7 @@ def _domain_items(found: list[Domain], query: ListQuery) -> list[Item]:
             Item(
                 {"name": domain.name},
                 domain.label or domain.name,
-                extend_path(domain.name),
+                domain_path(domain.name),
                 summary,
                 version=_version(doc),
             )
@@ -830,10 +849,10 @@ def _dataset_items(found: list[Domain], query: ListQuery) -> list[Item]:
                 Item(
                     {"domain": domain.name, "name": ds.name},
                     ds.name,
-                    ossie_path(domain.name, ds.consultable),
+                    dataset_path(domain.name, ds),
                     summary,
                     version=_version(doc),
-                    related=(extend_path(domain.name),),
+                    related=(dataset_extend_path(domain.name, ds),),
                 )
             )
     return out
@@ -844,14 +863,12 @@ def _relation_items(found: list[Domain], query: ListQuery) -> list[Item]:
     for domain in _domains(found, query, "domain"):
         for rel in domain.relationships:
             doc = relation_document(rel)
-            source = domain.dataset(rel.from_dataset)
-            path = ossie_path(domain.name, bool(source and source.consultable))
             summary = {k: v for k, v in doc.items() if k != "name"}
             out.append(
                 Item(
                     {"domain": domain.name, "name": rel.name},
                     rel.name,
-                    path,
+                    domain_path(domain.name),
                     summary,
                     version=_version(doc),
                 )
@@ -869,7 +886,7 @@ def _reference_items(found: list[Domain], query: ListQuery) -> list[Item]:
                 Item(
                     {"domain": domain.name, "name": ref.name},
                     ref.name,
-                    extend_path(domain.name),
+                    domain_path(domain.name),
                     summary,
                     version=_version(doc),
                 )
@@ -892,10 +909,9 @@ def _metric_items(found: list[Domain], query: ListQuery) -> list[Item]:
                 Item(
                     {"domain": domain.name, "name": metric.name},
                     metric.name,
-                    _metric_path(domain, metric),
+                    domain_path(domain.name),
                     summary,
                     version=_version(doc),
-                    related=(extend_path(domain.name),),
                 )
             )
     return out

@@ -108,7 +108,9 @@ def test_le_type_suit_la_description_reste(tmp_path: Path) -> None:
     assert followed.changes == [
         Change("ventes", "Order", "datatype", "montant", "Integer", "Float")
     ]
-    assert followed.paths == ["domaines/ventes.extend.yaml"]
+    # Seul le fichier du dataset touché change (ticket 8962ed8d) : le type est dans
+    # son extension.
+    assert followed.paths == ["domaines/ventes.order.extend.yaml"]
     domain = read_domain(tmp_path, "ventes")
     assert domain is not None
     montant = next(f for f in domain.datasets[0].fields if f.name == "montant")
@@ -134,6 +136,13 @@ def test_champ_retire_emporte_relations_references_et_cles(tmp_path: Path) -> No
         ("reference_removed", "Order_montant"),
         ("primary_key_removed", "id"),
     }
+    # Les fichiers du dataset, et celui du domaine (relation et référence retirées) ;
+    # ceux de l'autre dataset ne bougent pas.
+    assert followed.paths == [
+        "domaines/ventes.domain.yaml",
+        "domaines/ventes.order.dataset.yaml",
+        "domaines/ventes.order.extend.yaml",
+    ]
     domain = read_domain(tmp_path, "ventes")
     assert domain is not None
     order = domain.datasets[0]

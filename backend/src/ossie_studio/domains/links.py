@@ -4,8 +4,8 @@ docflow 65235f64 et 80bb56af, epic « Référentiels »).
 Gael, 24/11/2026 : « il faut que dans les assets & datasets on puisse faire en
 sorte qu'une propriété soit connectée sur un champ d'un référentiel. » Même lien
 que sur un asset (`{schema, property, group?}`, voir `sources/referentiel_links`),
-rangé sur le champ du dataset dans `domaines/<nom>.extend.yaml` : la spécification
-Ossie n'a pas cette notion, aucun document Ossie n'en porte trace.
+rangé sur le champ du dataset dans `domaines/<domaine>.<nom>.extend.yaml` : la
+spécification Ossie n'a pas cette notion, aucun document Ossie n'en porte trace.
 
 - **dataset dérivé** : le lien est **hérité** de l'asset, en lecture seule ; il le
   suit à chaque écriture de l'asset dans la Curation, dans le même enregistrement

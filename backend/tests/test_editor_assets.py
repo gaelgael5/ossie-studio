@@ -2,8 +2,8 @@
 (bug 6b5aa6d4, à la suite de 926b3dc1).
 
 Les composants des paquets PyPI (urban-archimate, urban-bpmn, urban-dmn, urban-sequence,
-urban-json-editor) sont servis par l'application à une adresse fixe, sans version dans le
-chemin (`/api/archimate/urban-archimate.js`). Le frontend y ajoute le repère de sa
+urban-class, urban-json-editor) sont servis par l'application à une adresse fixe, sans version
+dans le chemin (`/api/archimate/urban-archimate.js`). Le frontend y ajoute le repère de sa
 construction (`?v=…`, `assetBuild.ts`) ; ce repère ne change pas quand seul le backend monte
 un paquet, et les fichiers qu'un composant charge lui-même (`urban-dmn.css`,
 `jslt-paths.js`…) ne le portent pas. Ce qui garantit la reprise : `Cache-Control: no-cache`
@@ -21,6 +21,7 @@ from types import ModuleType
 import pytest
 import urban_archimate
 import urban_bpmn
+import urban_class
 import urban_dmn
 import urban_json_editor
 import urban_sequence
@@ -39,6 +40,7 @@ from ossie_studio.api.cartographie import (
 from ossie_studio.api.jslt_editor import JSLT_EDITOR_PATH
 from ossie_studio.app import create_app
 from ossie_studio.config import Settings
+from ossie_studio.diagram_text import CLASS_EDITOR_PATH
 
 # Préfixe, paquet, fichiers chargés par la page (module, feuille de style).
 EDITORS: dict[str, tuple[str, ModuleType, tuple[str, ...]]] = {
@@ -50,6 +52,7 @@ EDITORS: dict[str, tuple[str, ModuleType, tuple[str, ...]]] = {
         urban_sequence,
         ("urban-sequence.js", "urban-sequence.css"),
     ),
+    "urban-class": (CLASS_EDITOR_PATH, urban_class, ("urban-class.js", "urban-class.css")),
     "urban-json-editor": (
         JSLT_EDITOR_PATH,
         urban_json_editor,

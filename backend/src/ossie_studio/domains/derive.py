@@ -7,11 +7,12 @@ Gael, 23/11/2026 : « un asset donne un dataset ». Rien n'est saisi :
   qualifié, expression = colonne), virtuel sinon (`source: raw:<source>/<fichier>`,
   décision du 23/11 ; expression = nom de propriété) ;
 - **liens** entre datasets du domaine, tirés du graphe de références de
-  l'Explorateur raw : une **clé étrangère** SQL entre deux datasets du même
-  document Ossie devient une **relation** Ossie ; une **référence d'objet** (une
-  propriété de classe qui pointe vers une autre classe, sans colonne de clé)
-  devient une **référence** du `.extend.yaml` — Ossie 0.1.1 ne sait l'exprimer
-  qu'avec des colonnes de clé.
+  l'Explorateur raw : une **clé étrangère** SQL entre deux datasets de même
+  nature (consultables tous deux, ou virtuels tous deux) devient une **relation**
+  Ossie ; une **référence d'objet** (une propriété de classe qui pointe vers une
+  autre classe, sans colonne de clé) devient une **référence** de
+  `<domaine>.domain.yaml` — Ossie 0.1.1 ne sait l'exprimer qu'avec des colonnes
+  de clé.
 
 Fonctions pures : l'asset est la vue en mémoire (`sources/asset_files.py`).
 """
@@ -27,9 +28,11 @@ from ossie_studio.domains.documents import (
     AssetRef,
     Dataset,
     Domain,
+    DomainError,
     DomainField,
     Reference,
     Relationship,
+    dataset_slug,
 )
 from ossie_studio.parsers.conventions import schema_key
 from ossie_studio.sources.explorer_graph import ReferenceGraph
@@ -92,14 +95,35 @@ def _properties(asset: dict[str, Any]) -> dict[str, dict[str, Any]]:
 
 def dataset_name(asset: dict[str, Any], key: AssetKey, taken: set[str]) -> str:
     """Nom du dataset : le titre de l'asset ; suffixé par la source s'il est déjà
-    pris dans le domaine (deux `Commande` de deux sources)."""
+    pris dans le domaine (deux `Commande` de deux sources). « Pris » se juge au slug,
+    qui nomme les fichiers du dataset (ticket 8962ed8d) : `Commande` et `commande`
+    sont le même nom de fichier."""
     base = str(asset.get("title") or schema_key(key[1]) or key[1])
-    if base not in taken:
+    slugs = {dataset_slug(name): name for name in taken}
+    if dataset_slug(base) not in slugs:
         return base
-    candidate, n = f"{base}_{key[0]}", 2
-    while candidate in taken:
-        candidate, n = f"{base}_{key[0]}_{n}", n + 1
+    candidate, n = _suffixed(base, f"_{key[0]}"), 2
+    tried: set[str] = set()
+    while (slug := dataset_slug(candidate)) in slugs:
+        if slug in tried:
+            # Plus rien ne départage (une source au nom de 64 caractères) : refusé en
+            # nommant le dataset déjà présent, plutôt que de chercher sans fin.
+            raise DomainError("dataset_slug_taken", slugs[slug])
+        tried.add(slug)
+        candidate, n = _suffixed(base, f"_{key[0]}_{n}"), n + 1
     return candidate
+
+
+def _suffixed(base: str, suffix: str) -> str:
+    """`base` suivi de `suffix`. Un slug est coupé à 64 caractères (ticket e5f34151) :
+    après un titre très long, le suffixe tomberait hors du slug et ne départagerait
+    rien. Le titre est alors raccourci jusqu'à ce que le slug se termine par le
+    suffixe."""
+    end = dataset_slug(suffix)
+    head = base
+    while head and not dataset_slug(f"{head}{suffix}").endswith(end):
+        head = head[:-1]
+    return f"{head}{suffix}"
 
 
 def asset_properties(asset: dict[str, Any]) -> dict[str, dict[str, Any]]:

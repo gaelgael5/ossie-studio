@@ -1,6 +1,9 @@
 """Règle de publication des domaines (ticket 661efd1c) : assets référencés absents
 signalés en avertissement (choix « seulement le dire », bug 206d434c), domaine
-illisible en erreur ; fichiers illisibles hors sources lus par `parseable`."""
+illisible en erreur ; fichiers illisibles hors sources lus par `parseable`.
+
+Depuis le ticket 8962ed8d (un jeu de fichiers par dataset), chaque constat est rangé
+sur `<domaine>.domain.yaml` et son empreinte couvre tous les fichiers du domaine."""
 
 from __future__ import annotations
 
@@ -9,6 +12,7 @@ from pathlib import Path
 from ossie_studio.domains.documents import AssetRef, Dataset, Domain, DomainField, write_domain
 from ossie_studio.domains.rules import DomainRule
 from ossie_studio.drafts.validation import LoggedFinding, blocking, run_rules
+from ossie_studio.parsers.conventions import dump_schema, load_schema
 
 
 def _dataset(name: str) -> Dataset:
@@ -44,7 +48,7 @@ def test_assets_absents_un_avertissement_qui_les_nomme(tmp_path: Path) -> None:
     [finding] = DomainRule().check(tmp_path)
     assert (finding.level, finding.path, finding.message_code) == (
         "warning",
-        "domaines/pudo.extend.yaml",
+        "domaines/pudo.domain.yaml",
         "domain_assets_missing",
     )
     assert finding.args == {
@@ -75,17 +79,95 @@ def test_tous_les_assets_presents_rien(tmp_path: Path) -> None:
 
 def test_domaine_illisible_erreur_bloquante(tmp_path: Path) -> None:
     _domain(tmp_path)
-    (tmp_path / "domaines/pudo.extend.yaml").write_text("datasets: [pas un objet\n")
+    (tmp_path / "domaines/pudo.boxes.extend.yaml").write_text("fields: [pas un objet\n")
     findings = run_rules(tmp_path, [DomainRule()])
     assert [(f.level, f.message_code) for f in findings] == [("error", "domain_unreadable")]
     assert len(blocking([LoggedFinding(f) for f in findings])) == 1
+
+
+def _present_all(root: Path) -> None:
+    _domain(root)
+    for name in ("boxes", "site"):
+        _present(root, name)
+
+
+def test_fichier_de_dataset_refuse_la_regle_et_le_fichier_nommes(tmp_path: Path) -> None:
+    """Ticket 8962ed8d, critères 8 et 12 : la publication dit quelle règle et quel
+    fichier, et bloque."""
+    _present_all(tmp_path)
+    base = tmp_path / "domaines"
+    virtual = (base / "pudo.site.vdataset.yaml").read_text(encoding="utf-8")
+    (base / "pudo.site.dataset.yaml").write_text(virtual, encoding="utf-8")
+    [finding] = DomainRule().check(tmp_path)
+    assert (finding.level, finding.path, finding.message_code) == (
+        "error",
+        "domaines/pudo.domain.yaml",
+        "domain_unreadable",
+    )
+    assert finding.args == {
+        "domain": "pudo",
+        "code": "dataset_file_duplicate",
+        "detail": "pudo.site.dataset.yaml, pudo.site.vdataset.yaml",
+    }
+    (base / "pudo.site.dataset.yaml").unlink()
+    # Deux datasets dans un fichier de dataset.
+    doc = load_schema(virtual)
+    doc["semantic_model"][0]["datasets"].append({"name": "Autre", "source": "raw:colis/autre"})
+    (base / "pudo.site.vdataset.yaml").write_text(dump_schema(doc), encoding="utf-8")
+    [finding] = DomainRule().check(tmp_path)
+    assert finding.message_code == "domain_unreadable"
+    assert finding.args["code"] == "dataset_document_datasets"
+    assert finding.args["detail"].startswith("pudo.site.vdataset.yaml : ")
+
+
+def test_extension_sans_dataset_avertit_sans_bloquer(tmp_path: Path) -> None:
+    """Ticket 8962ed8d, critère 13."""
+    _present_all(tmp_path)
+    (tmp_path / "domaines/pudo.fantome.extend.yaml").write_text("version: 1\nderived: true\n")
+    [finding] = DomainRule().check(tmp_path)
+    assert (finding.level, finding.path, finding.message_code) == (
+        "warning",
+        "domaines/pudo.domain.yaml",
+        "domain_extend_orphans",
+    )
+    assert finding.args == {"domain": "pudo", "names": "pudo.fantome.extend.yaml"}
+    assert blocking([LoggedFinding(finding)]) == []
+
+
+def test_empreinte_suit_tous_les_fichiers_du_domaine_sauf_la_mise_en_page(tmp_path: Path) -> None:
+    """Une acceptation retombe quand un fichier de dataset change, pas quand une boîte
+    de diagramme bouge (`.class.yaml`, ticket 05744921)."""
+    _domain(tmp_path)
+    _present(tmp_path, "site")
+    [before] = DomainRule().check(tmp_path)
+    base = tmp_path / "domaines"
+    (base / "pudo.class.yaml").write_text("version: 1\n")
+    (base / "pudo.site.class.yaml").write_text("version: 1\n")
+    [same] = DomainRule().check(tmp_path)
+    assert same.fingerprint == before.fingerprint
+    site = base / "pudo.site.vdataset.yaml"
+    doc = load_schema(site.read_text(encoding="utf-8"))
+    doc["semantic_model"][0]["datasets"][0]["description"] = "Un site"
+    site.write_text(dump_schema(doc), encoding="utf-8")
+    [after] = DomainRule().check(tmp_path)
+    assert after.key == before.key and after.fingerprint != before.fingerprint
+
+
+def test_anciens_fichiers_sans_constat_de_domaine(tmp_path: Path) -> None:
+    """Ticket 8962ed8d, critère 14 : aucun domaine n'est lu à partir d'eux."""
+    base = tmp_path / "domaines"
+    base.mkdir()
+    (base / "ventes.ossie.yaml").write_text("version: '0.1.1'\nsemantic_model: 3\n")
+    (base / "ventes.virtuel.ossie.yaml").write_text("version: '0.1.1'\nsemantic_model: []\n")
+    (base / "ventes.extend.yaml").write_text("version: 1\nname: ventes\n")
+    assert DomainRule().check(tmp_path) == []
 
 
 def test_parseable_lit_cartographie_referentiels_domaines(tmp_path: Path) -> None:
     for rel in (
         "cartographie/objets/t/a.yaml",
         "referentiels/r/valeurs.json",
-        "domaines/x.extend.yaml",
+        "domaines/x.domain.yaml",
     ):
         target = tmp_path / rel
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -93,6 +175,6 @@ def test_parseable_lit_cartographie_referentiels_domaines(tmp_path: Path) -> Non
     parseable = [f.path for f in run_rules(tmp_path) if f.rule == "parseable"]
     assert sorted(parseable) == [
         "cartographie/objets/t/a.yaml",
-        "domaines/x.extend.yaml",
+        "domaines/x.domain.yaml",
         "referentiels/r/valeurs.json",
     ]

@@ -1,6 +1,7 @@
 """Dataset manuel d'un domaine (ticket docflow 1c68a20a) : créé et modifié à la
 main, consultable (source saisie) ou virtuel (`manuel:<domaine>/<dataset>`),
-types d'Ossie 0.3 dans le `.extend.yaml`, liens qui suivent les renommages."""
+types d'Ossie 0.3 dans le `.extend.yaml` du dataset, liens qui suivent les
+renommages."""
 
 from __future__ import annotations
 
@@ -167,6 +168,19 @@ async def _read(app: FastAPI, sp: ApiSpace, rel: str) -> str | None:
     return result
 
 
+async def _names(app: FastAPI, sp: ApiSpace) -> list[str]:
+    """Les fichiers de `domaines/` dans le brouillon."""
+    workdir = await admin_workdir(app, sp)
+
+    def names(root: Path) -> list[str]:
+        return sorted(f.name for f in (root / "domaines").iterdir())
+
+    result: list[str] = await workdir.read_branch(
+        uuid.UUID(sp.space_id), "work/principale", sp.url, "x", None, names
+    )
+    return result
+
+
 async def test_creer_consultable_puis_basculer_en_virtuel(sp: ApiSpace, app: FastAPI) -> None:
     api = f"{sp.base}/domains/expedition/datasets"
     r = await sp.client.post(api, json=_colis())
@@ -181,14 +195,14 @@ async def test_creer_consultable_puis_basculer_en_virtuel(sp: ApiSpace, app: Fas
     )
     assert [f["datatype"] for f in colis["fields"]] == ["Integer", "DateTimeTz", ""]
     # Rien n'est publié : le brouillon seul porte le dataset, document Ossie valide
-    # sans aucun type ; les types sont dans le `.extend.yaml`.
-    assert forge_read(sp, "domaines/expedition.ossie.yaml") is None
-    ossie = await _read(app, sp, "domaines/expedition.ossie.yaml")
+    # sans aucun type ; les types sont dans le `.extend.yaml` du dataset.
+    assert forge_read(sp, "domaines/expedition.colis.dataset.yaml") is None
+    ossie = await _read(app, sp, "domaines/expedition.colis.dataset.yaml")
     assert ossie is not None and "datatype" not in ossie
     _valid_ossie(ossie)
-    extend = load_schema(await _read(app, sp, "domaines/expedition.extend.yaml") or "")
-    assert extend["datasets"]["Colis"] == {
-        "consultable": True,
+    extend = load_schema(await _read(app, sp, "domaines/expedition.colis.extend.yaml") or "")
+    assert extend == {
+        "version": 1,
         "derived": False,
         "fields": {"id": {"datatype": "Integer"}, "cree_le": {"datatype": "DateTimeTz"}},
     }
@@ -210,8 +224,75 @@ async def test_creer_consultable_puis_basculer_en_virtuel(sp: ApiSpace, app: Fas
     detail = (await sp.client.get(f"{sp.base}/domains/expedition")).json()
     assert (detail["consultable"], detail["virtual"]) == (0, 1)
     assert detail["datasets"][0]["fields"][1]["expression"] == "cree_le"
-    assert await _read(app, sp, "domaines/expedition.ossie.yaml") is None
-    _valid_ossie(await _read(app, sp, "domaines/expedition.virtuel.ossie.yaml") or "")
+    # Le fichier change de suffixe avec la nature du dataset, dans la même écriture.
+    assert await _read(app, sp, "domaines/expedition.colis.dataset.yaml") is None
+    _valid_ossie(await _read(app, sp, "domaines/expedition.colis.vdataset.yaml") or "")
+    assert await _names(app, sp) == [
+        "expedition.colis.extend.yaml",
+        "expedition.colis.vdataset.yaml",
+        "expedition.domain.yaml",
+    ]
+
+
+async def test_nom_de_fichier_pris_vide_et_renommage(sp: ApiSpace, app: FastAPI) -> None:
+    """Ticket 8962ed8d, critères 5, 6 et 7 par l'API : deux noms de même slug, un nom
+    sans lettre ni chiffre, puis un renommage qui renomme les fichiers."""
+    api = f"{sp.base}/domains/expedition/datasets"
+    client_web = {
+        "name": "Client web",
+        "source": "crm.client",
+        "fields": [{"name": "id", "expression": "id"}],
+    }
+    assert (await sp.client.post(api, json=client_web)).status_code == 201
+    commande = {
+        "name": "Commande",
+        "source": "crm.commande",
+        "fields": [{"name": "client_id", "expression": "client_id"}],
+    }
+    assert (await sp.client.post(api, json=commande)).status_code == 201
+    before = await _names(app, sp)
+    assert before == [
+        "expedition.client-web.dataset.yaml",
+        "expedition.client-web.extend.yaml",
+        "expedition.commande.dataset.yaml",
+        "expedition.commande.extend.yaml",
+        "expedition.domain.yaml",
+    ]
+
+    # Critère 5 : le second est refusé, le message nomme le premier, rien n'est écrit.
+    taken = await sp.client.post(api, json={**client_web, "name": "client-web"})
+    assert (taken.status_code, taken.json()["error"]) == (409, "dataset_slug_taken")
+    assert taken.json()["error_args"]["detail"] == "Client web"
+    # Critère 6 : aucun nom de repli.
+    empty = await sp.client.post(api, json={**client_web, "name": "???"})
+    assert (empty.status_code, empty.json()["error"]) == (400, "dataset_slug_empty")
+    assert await _names(app, sp) == before
+
+    # Critère 7 : une relation vers « Client web », puis le renommage.
+    def add_relation(root: Path) -> None:
+        domain = read_domain(root, "expedition")
+        assert domain is not None
+        domain.relationships.append(
+            Relationship("commande_client", "Commande", "Client web", ["client_id"], ["id"])
+        )
+        write_domain(root, domain)
+
+    await _commit(app, sp, add_relation)
+    renamed = {**client_web, "name": "Client", "confirm": True}
+    renamed["fields"] = [{"name": "id", "expression": "id", "previous": "id"}]
+    done = await sp.client.put(f"{api}/Client web", json=renamed)
+    assert done.status_code == 200, done.text
+    assert await _names(app, sp) == [
+        "expedition.client.dataset.yaml",
+        "expedition.client.extend.yaml",
+        "expedition.commande.dataset.yaml",
+        "expedition.commande.extend.yaml",
+        "expedition.domain.yaml",
+    ]
+    detail = (await sp.client.get(f"{sp.base}/domains/expedition")).json()
+    assert [d["name"] for d in detail["datasets"]] == ["Client", "Commande"]
+    assert detail["relationships"][0]["to_dataset"] == "Client"
+    assert detail["warnings"] == []
 
 
 async def test_renommer_un_champ_lie_demande_confirmation(sp: ApiSpace, app: FastAPI) -> None:

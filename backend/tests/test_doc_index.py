@@ -96,15 +96,60 @@ def test_types_modeles_referentiels_domaines() -> None:
     assert ref.documents[0].fields == {"tags": ["entreprise"]}
     assert "referentiel:pays" in ref.keys
     assert index_file("referentiels/pays/valeurs.json", b"[]").keys[1] == "referentiel:pays"
-    ossie = index_file(
-        "domaines/ventes.ossie.yaml",
-        b"version: 0.1.1\nsemantic_model:\n- name: ventes\n  datasets:\n  - name: commandes\n"
-        b"  - name: clients\n  relationships:\n  - name: commande_client\n    from: commandes\n"
-        b"    to: clients\n",
+    # Un domaine (ticket 8962ed8d) : `<domaine>.domain.yaml` porte le domaine, ses
+    # relations, ses références et ses métriques, qui citent leurs datasets ; chaque
+    # dataset est dans son fichier et cite son domaine.
+    head = index_file(
+        "domaines/ventes.domain.yaml",
+        b"version: 1\nlabel: Ventes\nrelationships:\n- name: commande_client\n"
+        b"  from: Commandes\n  to: Clients\nreferences:\n- name: panier_client\n"
+        b"  from: Paniers\n  to: Clients\nmetrics:\n- name: nb\nmetric_extensions:\n"
+        b"  nb:\n    datasets: [Commandes]\n",
     )
-    assert [d.document_type for d in ossie.documents] == ["dataset", "dataset", "relation_dataset"]
-    # Une relation qui cite un dataset du même fichier n'en fait pas une dépendance.
-    assert "dataset:ventes/clients" in ossie.keys and ossie.refs == ["domaine:ventes"]
+    assert [(d.document_type, d.name) for d in head.documents] == [
+        ("domaine", "Ventes"),
+        ("relation_dataset", "commande_client"),
+        ("reference_dataset", "panier_client"),
+        ("metrique_dataset", "nb"),
+    ]
+    assert head.keys == [
+        "path:domaines/ventes.domain.yaml",
+        "domaine:ventes",
+        "relation_dataset:ventes/commande_client",
+        "reference_dataset:ventes/panier_client",
+        "metrique_dataset:ventes/nb",
+    ]
+    assert head.refs == [
+        "dataset:ventes/Commandes",
+        "dataset:ventes/Clients",
+        "dataset:ventes/Paniers",
+    ]
+    for name, title in (("clients.dataset", "Clients"), ("paniers.vdataset", "Paniers")):
+        dataset = index_file(
+            f"domaines/ventes.{name}.yaml",
+            f"version: 0.1.1\nsemantic_model:\n- name: ventes\n  datasets:\n"
+            f"  - name: {title}\n".encode(),
+        )
+        assert [(d.document_type, d.identity) for d in dataset.documents] == [
+            ("dataset", {"domain": "ventes", "name": title})
+        ]
+        assert f"dataset:ventes/{title}" in dataset.keys and dataset.refs == ["domaine:ventes"]
+    # Ni domaine ni dataset : l'extension d'un dataset, la mise en page d'un diagramme
+    # (`.class.yaml`, ticket 05744921) et les fichiers d'avant le ticket 8962ed8d.
+    for other in (
+        "domaines/ventes.clients.extend.yaml",
+        "domaines/ventes.class.yaml",
+        "domaines/ventes.clients.class.yaml",
+        "domaines/ventes.ossie.yaml",
+        "domaines/ventes.virtuel.ossie.yaml",
+        "domaines/ventes.extend.yaml",
+    ):
+        found = index_file(
+            other, b"version: 0.1.1\nsemantic_model:\n- name: ventes\n  datasets:\n  - name: c\n"
+        )
+        assert (found.documents, found.keys, found.refs) == ([], [f"path:{other}"], []), other
+    assert index_file("domaines/ventes.class.yaml", b"version: 1\n").facts is None
+    assert index_file("domaines/ventes.ossie.yaml", b"version: 1\n").facts is None
 
 
 def test_fichier_inconnu_ou_illisible() -> None:

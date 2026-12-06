@@ -1,9 +1,9 @@
 # Model metric (metrique_dataset)
 
 A **model metric** of a domain: a quantitative measure computed on one or more datasets of
-the same Ossie document (all consultable, or all virtual). A "dataset metric" is a model
-metric on a single dataset. Metrics can be written on derived datasets too: they do not
-change the dataset.
+the same nature (all consultable, or all virtual). A "dataset metric" is a model metric on a
+single dataset. Metrics can be written on derived datasets too: they do not change the
+dataset. Ossie keeps it in `<domain>.domain.yaml`.
 
 Identity: `domain` and `name` (unique in the domain). Frozen.
 
@@ -11,10 +11,10 @@ Content — two parts, like a dataset:
 - `ossie`: the Ossie 0.1.1 metric, official names: `name` (optional, must match the
   identity), `expression` (one `ANSI_SQL` dialect, required, not empty), `description`.
   Ossie-studio does not keep `ai_context` or `custom_extensions`.
-- `extension` (outside the standard, kept in `<domain>.extend.yaml`): `datasets` (at least
-  one dataset of the domain, all in the same document) and `datatype` (optional, one of the
-  Ossie-studio field types: String, Integer, Decimal, Float, Boolean, Date, Time, DateTime,
-  DateTimeTz, Opaque).
+- `extension` (outside the standard, kept beside the metric in `<domain>.domain.yaml`):
+  `datasets` (at least one dataset of the domain, all of the same nature) and `datatype`
+  (optional, one of the Ossie-studio field types: String, Integer, Decimal, Float, Boolean,
+  Date, Time, DateTime, DateTimeTz, Opaque).
 
 Refused (`write_content_invalid`): an empty expression (`$.ossie.expression`), a name already
 taken (`$.ossie.name`), an unknown type (`$.extension.datatype`), no dataset, a dataset that

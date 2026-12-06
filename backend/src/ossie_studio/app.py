@@ -8,6 +8,7 @@ import httpx
 import structlog
 import urban_archimate
 import urban_bpmn
+import urban_class
 import urban_dmn
 import urban_json_editor
 import urban_sequence
@@ -131,6 +132,7 @@ from ossie_studio.crypto import CryptoService
 from ossie_studio.db import create_pool
 from ossie_studio.db.migrate import run_migrations
 from ossie_studio.definitions import rules as _definition_rules  # noqa: F401 — règle de publication des définitions
+from ossie_studio.diagram_text import CLASS_EDITOR_PATH
 from ossie_studio.doc_index.passes import Validation
 from ossie_studio.domains import rules as _domain_rules  # noqa: F401 — règle de publication des domaines
 from ossie_studio.editor_assets import NoCacheAssets
@@ -376,6 +378,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Et celui des diagrammes de séquence (urban-sequence, epic « Cartographie — diagrammes
     # de séquence »).
     urban_sequence.mount(app, SEQUENCE_EDITOR_PATH)
+    # Et celui des diagrammes de classes et entité-relation (urban-class, epic dfd37035).
+    urban_class.mount(app, CLASS_EDITOR_PATH)
     app.include_router(api_sources_router)
     app.include_router(api_branch_watch_router)
     app.include_router(api_space_plugins_router)
@@ -430,6 +434,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             BPMN_EDITOR_PATH,
             DMN_EDITOR_PATH,
             SEQUENCE_EDITOR_PATH,
+            CLASS_EDITOR_PATH,
         ],
     )
     # Ajouté en dernier, donc le plus à l'extérieur : `/mcp` est aiguillé avant

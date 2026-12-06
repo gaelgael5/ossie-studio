@@ -88,13 +88,14 @@ async def test_dataset_derive_herite_du_lien_et_le_suit(sp: ApiSpace, app: FastA
     assert (pays["status"], pays["key_index"], pays["key_size"]) == ("ok", 1, 2)
     assert _field(detail, "montant")["referentiel"] is None
 
-    # Le lien est dans le `.extend.yaml` du domaine, jamais dans un document Ossie.
-    extend = load_schema(await _read(app, sp, "domaines/ventes.extend.yaml") or "")
-    assert extend["datasets"]["Order"]["fields"]["statut"]["referentiel"] == {
+    # Le lien est dans le `.extend.yaml` du dataset, jamais dans un document Ossie.
+    extend = load_schema(await _read(app, sp, "domaines/ventes.order.extend.yaml") or "")
+    assert extend["fields"]["statut"]["referentiel"] == {
         "schema": "referentiels/statuts-commande/modele.schema.yaml",
         "property": "code",
     }
-    virtual = await _read(app, sp, "domaines/ventes.virtuel.ossie.yaml") or ""
+    virtual = await _read(app, sp, "domaines/ventes.order.vdataset.yaml")
+    assert virtual is not None
     assert "referentiel" not in virtual and "statuts-commande" not in virtual
 
     # Délier sur l'asset : le lien disparaît du dataset dérivé dans le même geste.
@@ -102,8 +103,8 @@ async def test_dataset_derive_herite_du_lien_et_le_suit(sp: ApiSpace, app: FastA
     assert r.status_code == 200, r.text
     detail = (await sp.client.get(f"{api}/ventes")).json()
     assert _field(detail, "statut")["referentiel"] is None
-    extend = load_schema(await _read(app, sp, "domaines/ventes.extend.yaml") or "")
-    assert "referentiel" not in (extend["datasets"]["Order"]["fields"].get("statut") or {})
+    extend = load_schema(await _read(app, sp, "domaines/ventes.order.extend.yaml") or "")
+    assert "referentiel" not in (extend["fields"].get("statut") or {})
     # Le dataset dérivé reste en lecture seule : pas de modification manuelle.
     refused = await sp.client.put(
         f"{api}/ventes/datasets/Order", json={"name": "Order", "consultable": False}
@@ -152,10 +153,11 @@ async def test_dataset_manuel_lier_delier_renommer(sp: ApiSpace, app: FastAPI) -
         "ok",
         False,
     )
-    extend = load_schema(await _read(app, sp, "domaines/ventes.extend.yaml") or "")
-    group = extend["datasets"]["Tarif"]["fields"]["pays"]["referentiel"]["group"]
-    assert extend["datasets"]["Tarif"]["fields"]["canal"]["referentiel"]["group"] == group
-    assert "referentiel" not in (await _read(app, sp, "domaines/ventes.virtuel.ossie.yaml") or "")
+    extend = load_schema(await _read(app, sp, "domaines/ventes.tarif.extend.yaml") or "")
+    group = extend["fields"]["pays"]["referentiel"]["group"]
+    assert extend["fields"]["canal"]["referentiel"]["group"] == group
+    virtual = await _read(app, sp, "domaines/ventes.tarif.vdataset.yaml")
+    assert virtual is not None and "referentiel" not in virtual
 
     # Renommer un champ lié : son lien suit. Supprimer `canal` : le groupe devient partiel.
     edited = {
@@ -178,8 +180,8 @@ async def test_dataset_manuel_lier_delier_renommer(sp: ApiSpace, app: FastAPI) -
     # Délier : le lien disparaît du `.extend.yaml`.
     r = await sp.client.delete(link, params={"field": "code_statut"})
     assert r.status_code == 200, r.text
-    extend = load_schema(await _read(app, sp, "domaines/ventes.extend.yaml") or "")
-    assert "code_statut" not in (extend["datasets"]["Tarif"].get("fields") or {})
+    extend = load_schema(await _read(app, sp, "domaines/ventes.tarif.extend.yaml") or "")
+    assert "code_statut" not in (extend.get("fields") or {})
 
 
 async def test_lier_un_champ_de_dataset_derive_refuse(sp: ApiSpace) -> None:  # noqa: F811
