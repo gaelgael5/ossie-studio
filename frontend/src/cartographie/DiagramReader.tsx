@@ -17,6 +17,7 @@ import {
   sequenceOpening,
   sequenceServerReferences,
 } from './diagramQueries'
+import { useRelatedNames } from './relatedNames'
 import type { ArchimateDelegates } from './urbanArchimate'
 import type { BpmnDelegates } from './urbanBpmn'
 
@@ -28,6 +29,8 @@ import type { BpmnDelegates } from './urbanBpmn'
 // rendu propre à la Documentation —, alimentés par les mêmes lectures (`diagramQueries`) :
 // le contenu de la branche courante, noms des objets à jour. Rien ne s'enregistre ici :
 // pas de `useUnsaved`, donc ni indicateur « modifié » ni « quitter sans enregistrer ».
+// La recherche (Ctrl/Commande + F) y trouve aussi un objet par le nom d'un objet relié,
+// comme dans l'écran d'édition (`useRelatedNames`).
 // Aucun délégué : en lecture seule, les composants n'ont ni boîte à outils ni pose.
 
 /** Les types d'éléments d'un thème qui sont des diagrammes. Les diagrammes de classes et de
@@ -81,18 +84,20 @@ function ReadState({ loading, error }: { loading: boolean; error: unknown }) {
 function ModelReader({ spaceId, branchId, id }: ReaderProps) {
   const { t } = useTranslation()
   const hydrated = useQuery(cartoModelHydratedQuery(spaceId, branchId, id))
+  const related = useRelatedNames(spaceId, branchId)
   // Comme l'écran d'édition : les éléments disparus sont marqués pour le composant.
   const model = useMemo(() => (hydrated.data ? forEditor(hydrated.data, t) : undefined), [hydrated.data, t])
   return (
     <>
       <ReadState loading={hydrated.isLoading} error={hydrated.error} />
-      {model ? <ModelDiagram hydrated={model} delegates={NO_ARCHIMATE_DELEGATES} readOnly /> : null}
+      {model ? <ModelDiagram hydrated={model} delegates={NO_ARCHIMATE_DELEGATES} readOnly related={related} /> : null}
     </>
   )
 }
 
 function ProcessReader({ spaceId, branchId, id }: ReaderProps) {
   const content = useQuery(cartoProcessContentQuery(spaceId, branchId, id))
+  const related = useRelatedNames(spaceId, branchId)
   return (
     <>
       <ReadState loading={content.isLoading} error={content.error} />
@@ -102,6 +107,7 @@ function ProcessReader({ spaceId, branchId, id }: ReaderProps) {
           references={content.data.references}
           delegates={NO_BPMN_DELEGATES}
           readOnly
+          related={related}
         />
       ) : null}
     </>
@@ -110,6 +116,7 @@ function ProcessReader({ spaceId, branchId, id }: ReaderProps) {
 
 function DecisionReader({ spaceId, branchId, id }: ReaderProps) {
   const content = useQuery(cartoDecisionContentQuery(spaceId, branchId, id))
+  const related = useRelatedNames(spaceId, branchId)
   // Le composant ouvre la table d'une décision depuis le schéma ; `onViewChange` garde la
   // vue demandée d'accord avec celle qu'il affiche (sinon il la refermerait).
   const [view, setView] = useState<DecisionView>('schema')
@@ -122,6 +129,7 @@ function DecisionReader({ spaceId, branchId, id }: ReaderProps) {
           references={content.data.references}
           view={view}
           readOnly
+          related={related}
           onViewChange={setView}
         />
       ) : null}
@@ -131,12 +139,15 @@ function DecisionReader({ spaceId, branchId, id }: ReaderProps) {
 
 function SequenceReader({ spaceId, branchId, id }: ReaderProps) {
   const content = useQuery(cartoSequenceContentQuery(spaceId, branchId, id))
+  const related = useRelatedNames(spaceId, branchId)
   // Les noms à jour des objets liés, comme à l'ouverture dans l'écran d'édition.
   const opening = useMemo(() => sequenceOpening(content.data, sequenceServerReferences(content.data)), [content.data])
   return (
     <>
       <ReadState loading={content.isLoading} error={content.error} />
-      {content.data ? <SequenceEditor mermaid={content.data.mermaid} extend={opening} view="diagram" readOnly /> : null}
+      {content.data ? (
+        <SequenceEditor mermaid={content.data.mermaid} extend={opening} view="diagram" readOnly related={related} />
+      ) : null}
     </>
   )
 }

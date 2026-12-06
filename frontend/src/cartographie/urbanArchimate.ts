@@ -6,8 +6,8 @@
 
 import type { CartoDropResult, CartoToolGroup } from '../apiClient'
 import { withBuild } from '../assetBuild'
-import { linkedSearch } from '../diagramNavigator'
-import type { DiagramNavigator, LinkedSearch } from '../diagramNavigator'
+import { cartoObject, diagramMatch, linkedSearch } from '../diagramNavigator'
+import type { DiagramNavigator, LinkedSearch, RelatedNames } from '../diagramNavigator'
 import type { StandardExport } from './urbanExport'
 
 export const ARCHIMATE_ASSETS = '/api/archimate'
@@ -107,25 +107,29 @@ export interface ArchimateElement extends HTMLElement, StandardExport {
 
 /** La recherche d'un modèle étendue aux objets liés. Chaque objet du dessin est un objet
  * de la cartographie : il est aussi trouvé par son nom, quand la règle d'affichage du modèle
- * dessine autre chose que lui. */
-export function archimateLinkedSearch(): LinkedSearch<ArchimateSearchCandidate> {
-  return linkedSearch((c) => ({ key: c.cle, found: c.trouve, label: c.libelle, linked: [c.objet.nom] }))
+ * dessine autre chose que lui, et par le nom des objets que la cartographie lui relie
+ * (`related`), même absents du modèle. Une relation sans nom se lit « source → cible ». */
+export function archimateLinkedSearch(related?: RelatedNames): LinkedSearch<ArchimateSearchCandidate> {
+  return linkedSearch(
+    ({ cle, libelle, trouve, objet }) => ({
+      key: cle,
+      found: trouve,
+      label: libelle,
+      linked: [objet.nom],
+      object: cartoObject(objet.cle, objet.type),
+      ends: objet.source !== undefined || objet.cible !== undefined ? [objet.source, objet.cible] : undefined,
+    }),
+    related,
+  )
 }
 
-/** Recherche, sélection et cadrage d'un modèle, dans la forme commune aux diagrammes. La
- * clé de l'objet distingue deux objets de même nom. */
+/** Recherche, sélection et cadrage d'un modèle, dans la forme commune aux diagrammes. */
 export function archimateNavigator(
   element: ArchimateElement,
   linked?: LinkedSearch<ArchimateSearchCandidate>,
 ): DiagramNavigator {
   return {
-    search: async (text) =>
-      (await element.search(text)).map((m) => ({
-        id: m.cle,
-        label: m.libelle,
-        detail: m.cle === m.libelle ? undefined : m.cle,
-        linked: linked?.linkedName(m.cle, text),
-      })),
+    search: async (text) => (await element.search(text)).map((m) => diagramMatch(m.cle, m.libelle, text, linked)),
     select: (id) => element.select(id),
     fit: () => void element.fit(),
   }

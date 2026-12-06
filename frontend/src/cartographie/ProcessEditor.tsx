@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import type { CartoBpmnObject } from '../apiClient'
 import { DiagramFrame } from '../components/DiagramFrame'
 import { ErrorList } from '../components/ErrorList'
-import type { DiagramNavigator } from '../diagramNavigator'
+import type { DiagramNavigator, RelatedNames } from '../diagramNavigator'
 import { BPMN_TAG, bpmnLinkedSearch, bpmnNavigator, loadUrbanBpmn } from './urbanBpmn'
 import type { BpmnDelegates, BpmnElement } from './urbanBpmn'
 
@@ -15,7 +15,8 @@ import type { BpmnDelegates, BpmnElement } from './urbanBpmn'
 // Recherche d'un objet (Ctrl/Commande + F) et recadrage : `DiagramFrame`, commun à tous les
 // diagrammes. La recherche est confiée à Ossie (délégué `search`, urban-bpmn 0.4.0) : un
 // élément rattaché est aussi trouvé par le nom de son objet dans la cartographie
-// (`bpmnLinkedSearch`), même renommé dans le dessin.
+// (`bpmnLinkedSearch`), même renommé dans le dessin, et par le nom des objets que la
+// cartographie relie à cet objet (`related`). Un flux sans nom s'y lit « source → cible ».
 
 interface Props {
   xml: string
@@ -26,16 +27,19 @@ interface Props {
   onChanged?: () => void
   /** Une fois le processus chargé : l'élément, pour l'enregistrement. */
   onReady?: (element: BpmnElement) => void
+  /** De quoi lire les objets que la cartographie relie à ceux du diagramme : la recherche
+   *  les trouve aussi par leur nom (`useRelatedNames`). Absent : pas de recherche par là. */
+  related?: RelatedNames
 }
 
-export function ProcessEditor({ xml, references, delegates, readOnly, onChanged, onReady }: Props) {
+export function ProcessEditor({ xml, references, delegates, readOnly, onChanged, onReady, related }: Props) {
   const { t } = useTranslation()
   const host = useRef<HTMLDivElement | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [navigator, setNavigator] = useState<DiagramNavigator | null>(null)
   // Les rappels changent à chaque rendu : on garde les derniers sans recréer l'élément.
-  const latest = useRef({ delegates, onChanged, onReady })
-  latest.current = { delegates, onChanged, onReady }
+  const latest = useRef({ delegates, onChanged, onReady, related })
+  latest.current = { delegates, onChanged, onReady, related }
 
   useEffect(() => {
     let cancelled = false
@@ -50,7 +54,10 @@ export function ProcessEditor({ xml, references, delegates, readOnly, onChanged,
         // Le nom, dans la cartographie, des objets rattachés : ceux de l'ouverture, puis
         // ceux posés ou rattachés depuis (la clé d'un outil peut être `type/CLÉ`).
         const names = new Map(references.map((r) => [r.cle, r.nom]))
-        const linked = bpmnLinkedSearch((cle) => names.get(cle))
+        const linked = bpmnLinkedSearch(
+          (cle) => names.get(cle),
+          (objects) => latest.current.related?.(objects) ?? Promise.resolve({}),
+        )
         element.delegates = {
           toolbox: (context) => latest.current.delegates.toolbox?.(context) ?? Promise.resolve([]),
           drop: async (cle) => {

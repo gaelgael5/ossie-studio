@@ -5217,18 +5217,29 @@ urban-class {
 .diagram-search-option.active {
   background: var(--surface-muted);
 }
-.diagram-search-label {
+.diagram-search-main {
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.diagram-search-label {
   overflow-wrap: anywhere;
+}
+/* Sous le libellé : ce qui a fait trouver l'objet (« lié à … », « relié à … »). */
+.diagram-search-why {
+  overflow-wrap: anywhere;
+  font-size: 0.78rem;
+  color: var(--muted);
 }
 .diagram-search-mark {
   background: none;
   color: inherit;
   font-weight: 700;
 }
+/* À droite : le code de l'objet (sa clé). */
 .diagram-search-detail {
   flex: none;
-  max-width: 50%;
+  max-width: 45%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

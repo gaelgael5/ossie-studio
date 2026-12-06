@@ -8,8 +8,8 @@
 // `types/web-component/UrbanSequenceElement.d.ts`, `types/model/document.d.ts`).
 
 import { withBuild } from '../assetBuild'
-import { linkedSearch } from '../diagramNavigator'
-import type { DiagramNavigator, LinkedSearch } from '../diagramNavigator'
+import { cartoObject, diagramMatch, linkedSearch } from '../diagramNavigator'
+import type { DiagramNavigator, LinkedSearch, RelatedNames } from '../diagramNavigator'
 import type { StandardExport } from './urbanExport'
 
 export const SEQUENCE_ASSETS = '/api/sequence'
@@ -215,14 +215,21 @@ export interface SequenceElement extends HTMLElement, StandardExport {
 
 /** La recherche d'une séquence étendue aux objets liés : un participant est aussi trouvé
  * par le nom de l'objet qu'il représente, un message par celui de la relation qu'il porte
- * (`reference` de leur entrée d'annexe, nom remis à jour à l'ouverture). */
-export function sequenceLinkedSearch(): LinkedSearch<SequenceSearchCandidate> {
-  return linkedSearch((c) => ({
-    key: c.cle,
-    found: c.trouve,
-    label: c.libelle,
-    linked: [c.objet.extend?.reference?.nom],
-  }))
+ * (`reference` de leur entrée d'annexe, nom remis à jour à l'ouverture), et tous deux par le
+ * nom des objets que la cartographie relie à cet objet (`related`). Un message sans texte se
+ * lit « émetteur → destinataire ». */
+export function sequenceLinkedSearch(related?: RelatedNames): LinkedSearch<SequenceSearchCandidate> {
+  return linkedSearch(({ cle, libelle, trouve, objet }) => {
+    const reference = objet.extend?.reference
+    return {
+      key: cle,
+      found: trouve,
+      label: libelle,
+      linked: [reference?.nom],
+      object: cartoObject(reference?.cle, reference?.type),
+      ends: objet.kind === 'message' ? [objet.from, objet.to] : undefined,
+    }
+  }, related)
 }
 
 /** Recherche, sélection et cadrage d'une séquence, dans la forme commune aux diagrammes. */
@@ -231,12 +238,7 @@ export function sequenceNavigator(
   linked?: LinkedSearch<SequenceSearchCandidate>,
 ): DiagramNavigator {
   return {
-    search: async (text) =>
-      (await element.search(text)).map((m) => ({
-        id: m.cle,
-        label: m.libelle,
-        linked: linked?.linkedName(m.cle, text),
-      })),
+    search: async (text) => (await element.search(text)).map((m) => diagramMatch(m.cle, m.libelle, text, linked)),
     select: (id) => element.select(id),
     fit: () => element.fit(),
   }

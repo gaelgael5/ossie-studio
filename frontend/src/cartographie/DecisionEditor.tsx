@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import type { CartoDmnObject } from '../apiClient'
 import { DiagramFrame } from '../components/DiagramFrame'
 import { ErrorList } from '../components/ErrorList'
-import type { DiagramNavigator } from '../diagramNavigator'
+import type { DiagramNavigator, RelatedNames } from '../diagramNavigator'
 import { Dialog } from './DialogParts'
 import {
   DMN_CHANGE_EVENT,
@@ -33,7 +33,8 @@ import type { DmnAttachContext, DmnElement, DmnHostObject, DmnSelectedElement, D
 // recherche porte sur les objets de la cartographie posés sur le schéma : un élément qui
 // n'est rattaché à aucun objet n'est pas proposé (la fenêtre le dit quand il n'y en a
 // aucun). Elle est confiée à Ossie (délégué `search`) : un élément rattaché est aussi trouvé
-// par le nom de son objet dans la cartographie (`dmnLinkedSearch`), même renommé.
+// par le nom de son objet dans la cartographie (`dmnLinkedSearch`), même renommé, et par le
+// nom des objets que la cartographie relie à cet objet (`related`).
 
 export type DecisionView = 'schema' | 'table'
 
@@ -57,6 +58,9 @@ interface Props {
   /** « Table » demandée sans décision désignable : il faut en sélectionner une (`true`) ;
    * `false` dès que la sélection change ou qu'une table s'ouvre. */
   onSelectNeeded?: (needed: boolean) => void
+  /** De quoi lire les objets que la cartographie relie à ceux du diagramme : la recherche
+   *  les trouve aussi par leur nom (`useRelatedNames`). Absent : pas de recherche par là. */
+  related?: RelatedNames
 }
 
 /** Le nombre de décisions ; `getSummary` lève une erreur sans modèle ouvert. */
@@ -79,6 +83,7 @@ export function DecisionEditor({
   onReady,
   onDecisionCount,
   onSelectNeeded,
+  related,
 }: Props) {
   const { t } = useTranslation()
   const host = useRef<HTMLDivElement | null>(null)
@@ -89,8 +94,8 @@ export function DecisionEditor({
   // Plusieurs décisions sélectionnées : la question « laquelle ? » (critère 5).
   const [choosing, setChoosing] = useState<DmnSelectedElement[] | null>(null)
   // Les rappels changent à chaque rendu : on garde les derniers sans recréer l'élément.
-  const latest = useRef({ references, onChanged, onViewChange, attach, onReady, onDecisionCount, onSelectNeeded })
-  latest.current = { references, onChanged, onViewChange, attach, onReady, onDecisionCount, onSelectNeeded }
+  const latest = useRef({ references, onChanged, onViewChange, attach, onReady, onDecisionCount, onSelectNeeded, related })
+  latest.current = { references, onChanged, onViewChange, attach, onReady, onDecisionCount, onSelectNeeded, related }
 
   useEffect(() => {
     let cancelled = false
@@ -105,6 +110,7 @@ export function DecisionEditor({
         const attached = new Map<string, string>()
         const linked = dmnLinkedSearch(
           (cle) => latest.current.references.find((r) => r.cle === cle)?.nom ?? attached.get(cle),
+          (objects) => latest.current.related?.(objects) ?? Promise.resolve({}),
         )
         created.delegates = {
           resolveObjectName: (ref) => latest.current.references.find((r) => r.cle === ref.cle)?.nom,

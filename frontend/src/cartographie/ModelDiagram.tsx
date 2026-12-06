@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { DiagramFrame } from '../components/DiagramFrame'
 import { ErrorList } from '../components/ErrorList'
-import type { DiagramNavigator } from '../diagramNavigator'
+import type { DiagramNavigator, RelatedNames } from '../diagramNavigator'
 import { ARCHIMATE_TAG, archimateLinkedSearch, archimateNavigator, loadUrbanArchimate } from './urbanArchimate'
 import type { ArchimateDelegates, ArchimateElement } from './urbanArchimate'
 import type { DiagramSelection } from './ModelInspector'
@@ -19,7 +19,9 @@ import type { DiagramSelection } from './ModelInspector'
 // Recherche d'un objet (Ctrl/Commande + F) et recadrage : `DiagramFrame`, commun à tous les
 // diagrammes ; un objet posé dans une autre vue du modèle y est trouvé, sa vue s'ouvre. La
 // recherche est confiée à Ossie (délégué `search`, urban-archimate 0.6.0) : un objet est
-// aussi trouvé par son nom dans la cartographie (`archimateLinkedSearch`).
+// aussi trouvé par son nom dans la cartographie (`archimateLinkedSearch`), et par le nom des
+// objets que la cartographie lui relie, même absents du modèle (`related`). Une relation
+// sans nom s'y lit « source → cible ».
 
 interface Props {
   hydrated: Record<string, unknown>
@@ -34,16 +36,28 @@ interface Props {
   onDetached?: () => void
   /** L'élément ou la relation sélectionné (vide : rien de sélectionné). */
   onSelection?: (selection: DiagramSelection) => void
+  /** De quoi lire les objets que la cartographie relie à ceux du diagramme : la recherche
+   *  les trouve aussi par leur nom (`useRelatedNames`). Absent : pas de recherche par là. */
+  related?: RelatedNames
 }
 
-export function ModelDiagram({ hydrated, delegates, readOnly, onChanged, onReady, onDetached, onSelection }: Props) {
+export function ModelDiagram({
+  hydrated,
+  delegates,
+  readOnly,
+  onChanged,
+  onReady,
+  onDetached,
+  onSelection,
+  related,
+}: Props) {
   const { t } = useTranslation()
   const host = useRef<HTMLDivElement | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [navigator, setNavigator] = useState<DiagramNavigator | null>(null)
   // Les rappels changent à chaque rendu : on garde les derniers sans recréer l'élément.
-  const latest = useRef({ delegates, onChanged, onReady, onDetached, onSelection })
-  latest.current = { delegates, onChanged, onReady, onDetached, onSelection }
+  const latest = useRef({ delegates, onChanged, onReady, onDetached, onSelection, related })
+  latest.current = { delegates, onChanged, onReady, onDetached, onSelection, related }
 
   useEffect(() => {
     let cancelled = false
@@ -59,7 +73,7 @@ export function ModelDiagram({ hydrated, delegates, readOnly, onChanged, onReady
         // Gael : « dans la boîte à outils les catégories toujours collapsées ; si j'en ouvre
         // une la précédente se collapse » (ticket 8a216933, urban-archimate 0.2.2).
         element.toolboxAccordeon = true
-        const linked = archimateLinkedSearch()
+        const linked = archimateLinkedSearch((objects) => latest.current.related?.(objects) ?? Promise.resolve({}))
         element.delegates = {
           toolbox: (context) => latest.current.delegates.toolbox?.(context) ?? Promise.resolve([]),
           drop: (cle) => latest.current.delegates.drop!(cle),

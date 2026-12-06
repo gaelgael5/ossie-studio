@@ -4670,6 +4670,15 @@ export interface ImportTaggedLine {
 /** Ce que la page montre sans l'avoir enregistré (ticket c8cdafe4) : chaque champ
  * absent laisse l'import lire la valeur enregistrée. `example` : le fichier d'exemple
  * choisi mais pas encore déposé. */
+/** Un objet relié à un autre par une relation de la cartographie (recherche dans un
+ * diagramme) : `name` est son nom, ou sa clé s'il n'en a pas. */
+export interface CartoRelatedObject {
+  ref: CartoRef
+  key: string
+  name: string
+  type_title: string
+}
+
 /** Réponse de la suppression en masse d'objets (ticket b37d0fbe). */
 export interface CartoBulkDelete {
   deleted: string[]
@@ -5736,6 +5745,13 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ refs }),
     }),
+  /** Les objets qu'une relation attache à chacun des objets donnés, désignés comme un
+   * diagramme les garde (`type/CLÉ`, ou la clé seule) ; rien pour un objet introuvable. */
+  cartoRelatedObjects: (spaceId: string, branchId: string, refs: string[]) =>
+    apiFetch<{ related: Record<string, CartoRelatedObject[]> }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/relies`,
+      { method: 'POST', body: JSON.stringify({ refs }) },
+    ),
   listCartoModels: (spaceId: string, branchId: string) =>
     apiFetch<{ readonly: boolean; models: CartoModelSummary[]; rules: string[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/modeles`,

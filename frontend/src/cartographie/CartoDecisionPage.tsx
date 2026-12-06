@@ -18,6 +18,7 @@ import { AttachDialog } from './AttachDialog'
 import { DecisionEditor } from './DecisionEditor'
 import { DiagramExportDialog } from './DiagramExport'
 import { cartoDecisionContentQuery } from './diagramQueries'
+import { useRelatedNames } from './relatedNames'
 import type { DecisionView } from './DecisionEditor'
 import { DecisionToolbox } from './DecisionToolbox'
 import { DECISIONS_TAB_PATH } from './DecisionsTab'
@@ -78,6 +79,8 @@ type Picking = {
 
 function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; branchId: string; decisionKey: string }) {
   const { t } = useTranslation()
+  // La recherche du diagramme trouve aussi un objet par le nom d'un objet relié.
+  const related = useRelatedNames(spaceId, branchId)
   const session = useSession()
   const canWrite = sessionCapabilities(session.data).includes('cartographie:write')
   const queryClient = useQueryClient()
@@ -335,6 +338,7 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
                 references={content.data.references}
                 view={view}
                 readOnly={!editing}
+                related={related}
                 onChanged={editing ? () => setDirty(true) : undefined}
                 onViewChange={setView}
                 onDecisionCount={setDecisionCount}

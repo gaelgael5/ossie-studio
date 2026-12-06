@@ -16,8 +16,8 @@
 // d'Ossie ne l'ouvrent aujourd'hui qu'en lecture seule.
 
 import { withBuild } from './assetBuild'
-import { linkedSearch } from './diagramNavigator'
-import type { DiagramNavigator, LinkedSearch } from './diagramNavigator'
+import { cartoObject, diagramMatch, linkedSearch } from './diagramNavigator'
+import type { DiagramNavigator, LinkedSearch, RelatedNames } from './diagramNavigator'
 
 export const CLASS_ASSETS = '/api/class'
 export const CLASS_TAG = 'urban-class'
@@ -114,7 +114,7 @@ export interface ClassSearchCandidate {
   id: string
   label: string
   trouve: boolean
-  objet: { kind: string; id: string; label: string; extend?: ClassExtendEntry }
+  objet: { kind: string; id: string; label: string; from?: string; to?: string; extend?: ClassExtendEntry }
 }
 
 /** Les délégués de l'élément (`UrbanClassDelegates`, 1.0.0), lus au moment de servir. */
@@ -154,28 +154,27 @@ export interface UrbanClassElement extends HTMLElement {
 
 /** La recherche d'un diagramme de classes étendue aux objets liés : une boîte est aussi
  * trouvée par le nom de l'objet vers lequel elle pointe (`reference` de son entrée
- * d'annexe). */
-export function classLinkedSearch(): LinkedSearch<ClassSearchCandidate> {
-  return linkedSearch((c) => ({
-    key: c.id,
-    found: c.trouve,
-    label: c.label,
-    linked: [c.objet.extend?.reference?.nom],
-  }))
+ * d'annexe), et par le nom des objets que la cartographie relie à cet objet quand la page
+ * sait les donner (`related`). Une relation sans libellé se lit « source → cible ». */
+export function classLinkedSearch(related?: RelatedNames): LinkedSearch<ClassSearchCandidate> {
+  return linkedSearch(({ id, label, trouve, objet }) => {
+    const reference = objet.extend?.reference
+    return {
+      key: id,
+      found: trouve,
+      label,
+      linked: [reference?.nom],
+      object: cartoObject(reference?.cle, reference?.type),
+      ends: objet.from !== undefined || objet.to !== undefined ? [objet.from, objet.to] : undefined,
+    }
+  }, related)
 }
 
 /** Recherche, sélection et cadrage d'un diagramme de classes ou entité-relation, dans la
- * forme commune aux diagrammes. L'identifiant (nom Mermaid de la boîte) est montré quand il
- * diffère du libellé. */
+ * forme commune aux diagrammes. */
 export function classNavigator(element: UrbanClassElement, linked?: LinkedSearch<ClassSearchCandidate>): DiagramNavigator {
   return {
-    search: async (text) =>
-      (await element.search(text)).map((m) => ({
-        id: m.id,
-        label: m.label || m.id,
-        detail: m.id === m.label ? undefined : m.id,
-        linked: linked?.linkedName(m.id, text),
-      })),
+    search: async (text) => (await element.search(text)).map((m) => diagramMatch(m.id, m.label, text, linked)),
     select: (id) => element.select(id),
     fit: () => element.fit(),
   }

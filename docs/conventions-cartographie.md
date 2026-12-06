@@ -756,14 +756,29 @@ Le raccourci est laissé au navigateur quand le dessin n'est pas affiché (table
 décision, source d'une séquence : les deux outils sont alors inactifs), quand une fenêtre
 de l'application est ouverte, ou quand la saisie est dans un éditeur de code.
 
+**Libellé et code.** Chaque ligne proposée montre le libellé de l'objet et son code (sa clé
+dans le composant : la clé de l'objet de la cartographie, sinon l'identifiant de l'élément
+dans le diagramme), quand il diffère du libellé. Une relation sans nom — un flux BPMN, une
+relation ArchiMate, un message sans texte —, que le composant ne sait nommer que par sa
+clé, prend le libellé « source → cible » : on la trouve par le nom de ses extrémités, et sa
+clé reste son code.
+
 **Objets liés.** Un objet d'un diagramme peut être lié à un objet de la cartographie : un
 élément BPMN ou DMN rattaché, le participant d'une séquence (ou un message, lié à une
 relation), une boîte par référence d'un diagramme de classes, l'objet même d'un modèle
-ArchiMate. La recherche le trouve aussi par le nom de cet objet, et la ligne le dit
-(« lié à … ») : un participant « Boutique » lié à l'objet « Site marchand » est trouvé en
-tapant « site » ; une tâche rattachée, renommée dans le dessin, reste trouvée par le nom de
-son objet. Les objets que le composant trouve seul (par leur libellé) viennent d'abord,
-dans son ordre ; ceux trouvés par leur seul objet lié ensuite.
+ArchiMate. La recherche le trouve aussi :
+
+- par le nom de cet objet, et la ligne le dit (« lié à … ») : un participant « Boutique »
+  lié à l'objet « Site marchand » est trouvé en tapant « site » ; une tâche rattachée,
+  renommée dans le dessin, reste trouvée par le nom de son objet ;
+- par le nom d'un objet que la cartographie **relie** à cet objet par une relation, dans un
+  sens ou dans l'autre, qu'il soit dessiné ou non (« relié à … ») : taper « CRM » trouve la
+  tâche dont l'objet utilise l'application CRM. Pour une relation, ses deux extrémités
+  comptent aussi.
+
+L'ordre des résultats : les objets que le composant trouve par leur nom, dans son ordre ;
+ceux trouvés par le nom de l'objet lié ; les relations sans nom (trouvées par leur code ou
+par « source → cible ») ; enfin ceux trouvés par le seul nom d'un objet relié.
 
 Chaque composant urban-* a ses propres `search`, `select` et `fit` (urban-archimate 0.6.0,
 urban-bpmn 0.4.0, urban-dmn 2.0.0, urban-sequence 2.0.0, urban-class 1.0.0), de formes
@@ -776,15 +791,27 @@ rendre `DiagramFrame` à la place de sa zone de dessin.
 La recherche par l'objet lié passe par le délégué `search` de chaque composant : il reçoit
 le texte et tous les objets du diagramme (avec le verdict du composant, `trouve`, et leurs
 données), et rend les clés à garder. La règle est commune (`linkedSearch`, dans
-`diagramNavigator.ts`) ; chaque composant dit seulement où lire le nom de l'objet lié
-(`archimateLinkedSearch` : le nom de l'objet ; `bpmnLinkedSearch` et `dmnLinkedSearch` : le
-nom de l'objet rattaché, donné par Ossie ; `sequenceLinkedSearch` et `classLinkedSearch` :
-la `reference` de l'entrée d'annexe).
+`diagramNavigator.ts`) ; chaque composant dit seulement où lire, dans ses objets, le nom de
+l'objet lié, l'objet de la cartographie (`type/CLÉ`, ou la clé seule) et les extrémités
+d'une relation (`archimateLinkedSearch`, `bpmnLinkedSearch`, `dmnLinkedSearch`,
+`sequenceLinkedSearch`, `classLinkedSearch`).
+
+Les objets reliés viennent du serveur : `POST …/cartographie/objets/relies` reçoit les
+objets du diagramme (`refs`) et rend, pour chacun, les objets à une relation de distance
+(`cartographie/related.py`, lu dans l'index des documents ; droit `cartographie:read`). La
+page donne à son éditeur de quoi les demander (`useRelatedNames`, prop `related`) ; ils sont
+demandés une fois par diagramme ouvert, à l'ouverture de la fenêtre de recherche. Sans
+réponse du serveur, la recherche reste celle des noms du diagramme. Les diagrammes de
+classes n'ont pas encore d'objets de la cartographie derrière leurs boîtes : aucune page ne
+leur donne `related`.
 
 À savoir sur les composants :
 
-- urban-dmn (2.0.0) ne cherche que les éléments rattachés à un objet de la cartographie ;
-  un schéma sans aucun élément rattaché n'a rien à chercher, la fenêtre le dit ;
+- urban-dmn (2.0.0) ne cherche et ne sélectionne que les éléments rattachés à un objet de
+  la cartographie (`#placedObjects` et `select` de `UrbanDmnElement.tsx` écartent un élément
+  sans `urban:reference`), à la différence d'urban-bpmn, qui donne à un élément non
+  rattaché son identifiant pour clé. Ossie n'y peut rien : `select` ne prend qu'une clé
+  d'objet. Un schéma sans aucun élément rattaché n'a rien à chercher, la fenêtre le dit ;
 - urban-bpmn mesure encore mal sa zone juste après l'ouverture : `refreshCanvasSize`
   (`urbanBpmn.ts`) la lui fait relire avant une sélection, à retirer quand le composant le
   fera lui-même.

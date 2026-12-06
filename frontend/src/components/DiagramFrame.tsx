@@ -20,8 +20,9 @@ import { Icon } from './IconButton'
 // - « Rechercher » (ou Ctrl/Commande + F) ouvre la fenêtre : les objets dont le nom
 //   correspond au texte, au fil de la frappe ; ↑/↓ pour parcourir, Entrée ou un clic pour
 //   sélectionner l'objet dans le dessin (le composant l'amène à l'écran), Échap pour fermer.
-//   Un objet est aussi trouvé par le nom de l'objet de la cartographie auquel il est lié :
-//   la ligne le dit (« lié à … »).
+//   Chaque ligne montre le libellé de l'objet et son code (sa clé). Un objet est aussi
+//   trouvé par le nom de l'objet de la cartographie auquel il est lié (« lié à … »), ou d'un
+//   objet que la cartographie lui relie par une relation (« relié à … ») : la ligne le dit.
 // - « Recentrer » centre le dessin dans sa zone, à une taille lisible.
 // Tout passe par `DiagramNavigator` : le cadre ne connaît aucun composant.
 
@@ -164,6 +165,20 @@ function Highlighted({ label, query }: { label: string; query: string }) {
       <mark className="diagram-search-mark">{label.slice(range[0], range[1])}</mark>
       {label.slice(range[1])}
     </>
+  )
+}
+
+/** Ce qui a fait trouver l'objet quand ce n'est pas son libellé : l'objet de la cartographie
+ * auquel il est lié, sinon un objet que la cartographie lui relie. */
+function Reason({ match, query }: { match: DiagramMatch; query: string }) {
+  const { t } = useTranslation()
+  const name = match.linked ?? match.related
+  if (name === undefined) return null
+  return (
+    <span className="diagram-search-why">
+      {t(match.linked !== undefined ? 'diagramSearchLinked' : 'diagramSearchRelated')}{' '}
+      <Highlighted label={name} query={query} />
+    </span>
   )
 }
 
@@ -312,15 +327,16 @@ function DiagramSearch({
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => void pick(match)}
           >
-            <span className="diagram-search-label">
-              <Highlighted label={match.label} query={query} />
-            </span>
-            {match.linked ? (
-              <span className="diagram-search-detail">
-                {t('diagramSearchLinked')} <Highlighted label={match.linked} query={query} />
+            <span className="diagram-search-main">
+              <span className="diagram-search-label">
+                <Highlighted label={match.label} query={query} />
               </span>
-            ) : match.detail ? (
-              <span className="diagram-search-detail mono">{match.detail}</span>
+              <Reason match={match} query={query} />
+            </span>
+            {match.detail ? (
+              <span className="diagram-search-detail mono" title={t('diagramSearchCode')}>
+                {match.detail}
+              </span>
             ) : null}
           </li>
         ))}

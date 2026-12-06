@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { DiagramFrame } from '../components/DiagramFrame'
 import { ErrorList } from '../components/ErrorList'
-import type { DiagramNavigator } from '../diagramNavigator'
+import type { DiagramNavigator, RelatedNames } from '../diagramNavigator'
 import { blockNoteTextEditor } from './SequenceDescription'
 import {
   SEQUENCE_CHANGE_EVENT,
@@ -29,7 +29,8 @@ import type { SequenceElement, SequenceSelectDetail } from './urbanSequence'
 // un clic : le composant émet `urban-sequence-select`, la page montre ses propriétés. La
 // recherche est confiée à Ossie (délégué `search`, urban-sequence 2.0.0) : un participant
 // est aussi trouvé par le nom de l'objet lié, un message par celui de sa relation
-// (`sequenceLinkedSearch`).
+// (`sequenceLinkedSearch`), et tous deux par le nom des objets que la cartographie relie à
+// cet objet (`related`).
 
 export type SequenceView = 'diagram' | 'source'
 
@@ -46,9 +47,12 @@ interface Props {
   onSelect?: (detail: SequenceSelectDetail) => void
   /** Une fois la séquence ouverte : l'élément, pour la boîte à outils et l'enregistrement. */
   onReady?: (element: SequenceElement) => void
+  /** De quoi lire les objets que la cartographie relie à ceux du diagramme : la recherche
+   *  les trouve aussi par leur nom (`useRelatedNames`). Absent : pas de recherche par là. */
+  related?: RelatedNames
 }
 
-export function SequenceEditor({ mermaid, extend, view, readOnly = false, onChanged, onSelect, onReady }: Props) {
+export function SequenceEditor({ mermaid, extend, view, readOnly = false, onChanged, onSelect, onReady, related }: Props) {
   const { t } = useTranslation()
   const host = useRef<HTMLDivElement | null>(null)
   const element = useRef<SequenceElement | null>(null)
@@ -56,8 +60,8 @@ export function SequenceEditor({ mermaid, extend, view, readOnly = false, onChan
   const [opened, setOpened] = useState(0)
   const [navigator, setNavigator] = useState<DiagramNavigator | null>(null)
   // Les rappels changent à chaque rendu : on garde les derniers sans recréer l'élément.
-  const latest = useRef({ view, onChanged, onSelect, onReady })
-  latest.current = { view, onChanged, onSelect, onReady }
+  const latest = useRef({ view, onChanged, onSelect, onReady, related })
+  latest.current = { view, onChanged, onSelect, onReady, related }
 
   useEffect(() => {
     let cancelled = false
@@ -70,7 +74,7 @@ export function SequenceEditor({ mermaid, extend, view, readOnly = false, onChan
         created.readonly = readOnly
         created.toolbox = 'none'
         created.view = latest.current.view
-        const linked = sequenceLinkedSearch()
+        const linked = sequenceLinkedSearch((objects) => latest.current.related?.(objects) ?? Promise.resolve({}))
         created.delegates = { textEditor: blockNoteTextEditor, search: linked.delegate }
         created.addEventListener(SEQUENCE_CHANGE_EVENT, () => latest.current.onChanged?.())
         created.addEventListener(SEQUENCE_SELECT_EVENT, (event) => {

@@ -6,8 +6,8 @@
 
 import type { CartoDmnObject } from '../apiClient'
 import { withBuild } from '../assetBuild'
-import { accepted, linkedSearch } from '../diagramNavigator'
-import type { DiagramNavigator, LinkedSearch } from '../diagramNavigator'
+import { accepted, cartoObject, diagramMatch, linkedSearch } from '../diagramNavigator'
+import type { DiagramNavigator, LinkedSearch, RelatedNames } from '../diagramNavigator'
 import type { StandardExport } from './urbanExport'
 
 export const DMN_ASSETS = '/api/dmn'
@@ -129,28 +129,29 @@ export interface DmnElement extends HTMLElement, StandardExport {
 }
 
 /** La recherche d'une décision étendue aux objets liés : un élément rattaché est aussi
- * trouvé par le nom de son objet dans la cartographie. `nameOf` : ce nom, à jour (rien si
+ * trouvé par le nom de son objet dans la cartographie, et par le nom des objets que la
+ * cartographie relie à cet objet (`related`). `nameOf` : le nom de l'objet, à jour (rien si
  * l'hôte ne connaît pas l'objet : le nom que le composant a retenu sert alors). */
-export function dmnLinkedSearch(nameOf: (cle: string) => string | undefined): LinkedSearch<DmnSearchCandidate> {
-  return linkedSearch((c) => ({
-    key: c.cle,
-    found: c.trouve,
-    label: c.libelle,
-    linked: [nameOf(c.cle) ?? c.objet.nom],
-  }))
+export function dmnLinkedSearch(
+  nameOf: (cle: string) => string | undefined,
+  related?: RelatedNames,
+): LinkedSearch<DmnSearchCandidate> {
+  return linkedSearch(
+    ({ cle, libelle, trouve, objet }) => ({
+      key: cle,
+      found: trouve,
+      label: libelle,
+      linked: [nameOf(cle) ?? objet.nom],
+      object: cartoObject(cle, objet.type),
+    }),
+    related,
+  )
 }
 
-/** Recherche, sélection et cadrage d'une décision, dans la forme commune aux diagrammes. La
- * clé de l'objet distingue deux objets de même nom. */
+/** Recherche, sélection et cadrage d'une décision, dans la forme commune aux diagrammes. */
 export function dmnNavigator(element: DmnElement, linked?: LinkedSearch<DmnSearchCandidate>): DiagramNavigator {
   return {
-    search: async (text) =>
-      (await element.search(text)).map((m) => ({
-        id: m.cle,
-        label: m.libelle,
-        detail: m.cle === m.libelle ? undefined : m.cle,
-        linked: linked?.linkedName(m.cle, text),
-      })),
+    search: async (text) => (await element.search(text)).map((m) => diagramMatch(m.cle, m.libelle, text, linked)),
     select: (id) => element.select(id),
     fit: () => void accepted(() => element.fit()),
   }

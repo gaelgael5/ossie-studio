@@ -6,8 +6,8 @@
 
 import type { CartoBpmnObject, CartoToolGroup } from '../apiClient'
 import { withBuild } from '../assetBuild'
-import { linkedSearch } from '../diagramNavigator'
-import type { DiagramNavigator, LinkedSearch } from '../diagramNavigator'
+import { cartoObject, diagramMatch, linkedSearch } from '../diagramNavigator'
+import type { DiagramNavigator, LinkedSearch, RelatedNames } from '../diagramNavigator'
 import type { StandardExport } from './urbanExport'
 
 export const BPMN_ASSETS = '/api/bpmn'
@@ -84,23 +84,37 @@ function refreshCanvasSize(element: BpmnElement): void {
   }
 }
 
+/** Le type d'un élément que rien ne rattache à la cartographie : son type BPMN. */
+const BPMN_TYPE = 'bpmn:'
+
 /** La recherche d'un processus étendue aux objets liés. `nameOf` : le nom, dans la
  * cartographie, de l'objet de cette clé (rien pour un élément qui n'est rattaché à aucun
  * objet). Le composant applique ce nom à l'élément à l'ouverture ; renommé depuis dans le
- * dessin, l'élément reste trouvé par le nom de son objet. */
-export function bpmnLinkedSearch(nameOf: (cle: string) => string | undefined): LinkedSearch<BpmnSearchCandidate> {
-  return linkedSearch((c) => ({ key: c.cle, found: c.trouve, label: c.libelle, linked: [nameOf(c.cle)] }))
+ * dessin, l'élément reste trouvé par le nom de son objet, et par le nom des objets que la
+ * cartographie relie à cet objet (`related`). Un flux sans nom se lit « source → cible ». */
+export function bpmnLinkedSearch(
+  nameOf: (cle: string) => string | undefined,
+  related?: RelatedNames,
+): LinkedSearch<BpmnSearchCandidate> {
+  return linkedSearch(({ cle, libelle, trouve, objet }) => {
+    const name = nameOf(cle)
+    // Rattaché : le composant en garde le type de l'objet ; sinon l'hôte connaît sa clé.
+    const typed = !objet.type.startsWith(BPMN_TYPE)
+    return {
+      key: cle,
+      found: trouve,
+      label: libelle,
+      linked: [name],
+      object: typed ? cartoObject(cle, objet.type) : name !== undefined ? cartoObject(cle) : undefined,
+      ends: objet.source !== undefined || objet.cible !== undefined ? [objet.source, objet.cible] : undefined,
+    }
+  }, related)
 }
 
 /** Recherche, sélection et cadrage d'un processus, dans la forme commune aux diagrammes. */
 export function bpmnNavigator(element: BpmnElement, linked?: LinkedSearch<BpmnSearchCandidate>): DiagramNavigator {
   return {
-    search: async (text) =>
-      (await element.search(text)).map((m) => ({
-        id: m.cle,
-        label: m.libelle,
-        linked: linked?.linkedName(m.cle, text),
-      })),
+    search: async (text) => (await element.search(text)).map((m) => diagramMatch(m.cle, m.libelle, text, linked)),
     select: (id) => {
       refreshCanvasSize(element)
       return element.select(id)
