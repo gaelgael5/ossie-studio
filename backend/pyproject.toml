@@ -83,6 +83,10 @@ packages = ["src/ossie_studio"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
+# Blocs de tests (tests/blocks.py) : option --bloc ; le plugin doit être importable
+# avant les conftest, d'où pythonpath. Voir docs/tests-serveur.md.
+pythonpath = ["."]
+addopts = "-p tests.blocks_plugin"
 
 [tool.coverage.run]
 source = ["ossie_studio"]
