@@ -67,7 +67,9 @@ export function SplitPane({ id, defaultRatio = 0.5, left, right, className }: Pr
   const [dragging, setDragging] = useState(false)
 
   // L'utilisateur peut arriver après le premier rendu (session chargée) : relire.
-  useEffect(() => setStored(readWidth(key)), [key])
+  useEffect(() => {
+    setStored(readWidth(key))
+  }, [key])
 
   // Suivre la largeur du conteneur : une valeur retenue devenue trop grande pour la
   // fenêtre est ramenée dans les bornes, sans être réécrite.

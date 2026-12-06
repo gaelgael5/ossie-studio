@@ -11,6 +11,7 @@ import { ErrorList } from '../components/ErrorList'
 import { PageHeader, SettingsCrumb } from '../components/PageHeader'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { useSession } from '../hooks'
+import { CompanionImportSources } from './CompanionImportSources'
 import { CompanionRoles } from './CompanionRoles'
 import { CompanionSkills } from './CompanionSkills'
 import { CompanionMcpServers } from './CompanionMcpServers'
@@ -40,6 +41,8 @@ export function CompanionsPage() {
       <ErrorList messages={data.error ? errorMessages(t, data.error) : []} />
       <div className="page-body stack">
         {admin ? admin.companions.map((c) => <CompanionPanel key={c.id} companion={c} admin={admin} />) : null}
+        {/* Les TOC d'où importer rôles et skills (boutons « Importer » des deux sections suivantes). */}
+        <CompanionImportSources />
         {/* Catalogue des rôles d'agent (ticket 35bdf5ea) : sa propre lecture, ses propres erreurs. */}
         <CompanionRoles />
         <CompanionSkills />

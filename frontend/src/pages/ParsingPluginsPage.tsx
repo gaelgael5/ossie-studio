@@ -104,7 +104,9 @@ function ParamRow({
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const [value, setValue] = useState(param.value)
-  useEffect(() => setValue(param.value), [param.value])
+  useEffect(() => {
+    setValue(param.value)
+  }, [param.value])
 
   const save = useMutation({
     mutationFn: () => api.setPluginParam(pluginId, param.slug, value),

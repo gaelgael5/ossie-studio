@@ -130,7 +130,9 @@ export function ObjectsTab({
   const setSearch = (value: string) => setFilter('q', value)
   const setType = (value: string) => setFilter('type', value)
   const query = params.toString()
-  useEffect(() => rememberListQuery(query ? `?${query}` : ''), [query])
+  useEffect(() => {
+    rememberListQuery(query ? `?${query}` : '')
+  }, [query])
   const [initial] = useState(readView)
   const [sort, setSortState] = useState<Sort>(initial.sort)
   const [display, setDisplayState] = useState<Display>(initial.display)

@@ -9,6 +9,7 @@ import { CreateButton } from '../components/CreatePanel'
 import { ErrorList } from '../components/ErrorList'
 import { ValidationBadge } from '../companion/ValidationBadge'
 import { useSession } from '../hooks'
+import { CompanionImportPanel } from './CompanionImportPanel'
 
 // Catalogue des skills publiques (epic « Compagnons — lot 2 », ticket e79a0079 ; Gael :
 // « Il choisit parmi les publiques (il les coche), et peut faire des propositions à
@@ -33,6 +34,8 @@ export function CompanionSkills() {
   const [openId, setOpenId] = useState<string | null>(null)
   const [reviewId, setReviewId] = useState<string | null>(null)
   const [deletingId, setDeletingId] = useState<string | null>(null)
+  // Import depuis les TOC de la section « Import par URL ».
+  const [importing, setImporting] = useState(false)
   const [notice, setNotice] = useState('')
   // Refus d'une décision : gardé ici, pour rester lisible si la proposition a disparu.
   const [failure, setFailure] = useState<unknown>(null)
@@ -46,6 +49,7 @@ export function CompanionSkills() {
     setOpenId(null)
     setReviewId(null)
     setDeletingId(null)
+    setImporting(false)
   }
   const open = (action: () => void) => {
     close()
@@ -72,9 +76,16 @@ export function CompanionSkills() {
       <div className="panel-head">
         <h2 className="carto-detail-title">{title}</h2>
         {!readOnly && catalog.data ? (
-          <CreateButton open={creating || opened !== undefined} onOpen={() => open(() => setCreating(true))}>
-            {t('companionSkillNew')}
-          </CreateButton>
+          <div className="actions">
+            {importing ? null : (
+              <button type="button" className="btn" onClick={() => open(() => setImporting(true))}>
+                {t('companionImportButton')}
+              </button>
+            )}
+            <CreateButton open={creating || opened !== undefined} onOpen={() => open(() => setCreating(true))}>
+              {t('companionSkillNew')}
+            </CreateButton>
+          </div>
         ) : null}
       </div>
       <p className="muted small">{t('companionSkillsIntro')}</p>
@@ -122,6 +133,20 @@ export function CompanionSkills() {
             </table>
           </div>
         </div>
+      ) : null}
+      {importing ? (
+        <CompanionImportPanel
+          kind="skills"
+          create={(c) =>
+            api.createCompanionSkill({ name: c.name, description: c.description, instructions: c.instructions })
+          }
+          onDone={async (created, failed) => {
+            if (failed === 0) setImporting(false)
+            setNotice(created > 0 ? t('companionImportSkillsDone', { count: created }) : '')
+            await queryClient.invalidateQueries({ queryKey: QUERY_KEY })
+          }}
+          onCancel={close}
+        />
       ) : null}
       {catalog.data && reviewing ? (
         <ReviewPanel

@@ -90,7 +90,9 @@ function SettingRow({
   const scale = unit === 'bytes' ? KB : 1
   const shown = String(Math.round(setting.value / scale))
   const [value, setValue] = useState(shown)
-  useEffect(() => setValue(shown), [shown])
+  useEffect(() => {
+    setValue(shown)
+  }, [shown])
   const entered = Number(value)
   const valid =
     /^\d+$/.test(value.trim()) && entered * scale >= setting.minimum && entered * scale <= setting.maximum
@@ -198,7 +200,9 @@ function PublicUrlRow({
   const state = useQuery({ queryKey: ['public-url'], queryFn: api.getPublicUrl })
   const saved = state.data?.public_url ?? ''
   const [value, setValue] = useState(saved)
-  useEffect(() => setValue(saved), [saved])
+  useEffect(() => {
+    setValue(saved)
+  }, [saved])
   const save = useMutation({
     mutationFn: (next: string) => api.savePublicUrl(next.trim()),
     onSuccess: async (data, next) => {

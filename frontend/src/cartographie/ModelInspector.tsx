@@ -254,7 +254,9 @@ function ObjectSheets({
   // l'enregistrement jusqu'à sa correction (pas de remise à zéro au démontage).
   const report = useRef(onInvalid)
   report.current = onInvalid
-  useEffect(() => report.current(invalid), [invalid])
+  useEffect(() => {
+    report.current(invalid)
+  }, [invalid])
   const change = (next: ObjectEdit) => onEdit(sameEdit(next, saved) ? null : next)
 
   // Identité : clé et type figés, nom ; pour une relation, ses extrémités en lecture.
