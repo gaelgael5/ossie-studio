@@ -208,6 +208,9 @@ def _write_result(config: pytest.Config, passes: _Passes) -> None:
         lines += never_rerun
     if not passes.first_errors:
         lines += ["", "Deuxième passe non lancée : aucun test n'a échoué à la première passe."]
+    if passes.working is not None and passes.working.rebuilt_after:
+        lines += ["", "## Base de travail recopiée du modèle après ces tests"]
+        lines += passes.working.rebuilt_after
     if passes.first_errors:
         lines += ["", "## Erreurs de la première passe"]
         for nodeid, text in passes.first_errors.items():
@@ -240,6 +243,8 @@ def pytest_terminal_summary(
             f"Base de travail : vidée {passes.working.resets} fois, recopiée du modèle "
             f"{passes.working.rebuilt} fois (schéma modifié par un test, ou vidage impossible)"
         )
+        for holder in passes.working.rebuilt_after:
+            tr.write_line(f"  recopiée après {holder}")
     tr.write_line(f"Réussis à la première passe : {len(_first_passed(passes))}")
     if not passes.first_errors:
         tr.write_line("Deuxième passe non lancée : aucun test n'a échoué à la première passe.")

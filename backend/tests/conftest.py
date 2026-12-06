@@ -114,7 +114,9 @@ def _db_source(request: pytest.FixtureRequest) -> WorkingDatabase | BackgroundDr
 
 
 @pytest.fixture
-async def test_database(_db_source: WorkingDatabase | BackgroundDropper) -> AsyncIterator[str]:
+async def test_database(
+    request: pytest.FixtureRequest, _db_source: WorkingDatabase | BackgroundDropper
+) -> AsyncIterator[str]:
     """Base du test, dans l'état exact d'une base qui vient d'être migrée, ou vide.
 
     Première passe : la base de travail, vidée et remise à l'état du modèle (ticket
@@ -124,7 +126,7 @@ async def test_database(_db_source: WorkingDatabase | BackgroundDropper) -> Asyn
     elle est supprimée ensuite.
     """
     if isinstance(_db_source, WorkingDatabase):
-        yield await _db_source.acquire()
+        yield await _db_source.acquire(request.node.nodeid)
         return
     name = await create_database(None)
     try:

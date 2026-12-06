@@ -318,25 +318,34 @@ class WorkingDatabase:
         self._dirty = False
         self.resets = 0
         self.rebuilt = 0
+        # Qui avait la base avant chaque recopie, et pourquoi : affiché en fin de lancement.
+        self.rebuilt_after: list[str] = []
+        self._holder = ""
 
     async def _copy(self) -> None:
         self.name = await create_database(self.template)
         if self._state is None:
             self._state = await _read_state(self.name)
 
-    async def acquire(self) -> str:
-        """Rend le DSN d'une base dans l'état exact d'une base qui vient d'être migrée."""
+    async def acquire(self, holder: str = "") -> str:
+        """Rend le DSN d'une base dans l'état exact d'une base qui vient d'être migrée.
+
+        `holder` : le nom du test qui la reçoit, pour dire lequel a abîmé le schéma.
+        """
         if not self.name:
             await self._copy()
         elif self._dirty:
             try:
                 await self._reset()
                 self.resets += 1
-            except Exception:
+            except Exception as error:
                 await drop_database(self.name)
                 await self._copy()
                 self.rebuilt += 1
+                reason = "schéma modifié" if isinstance(error, _SchemaChangedError) else repr(error)
+                self.rebuilt_after.append(f"{self._holder} ({reason})")
         self._dirty = True
+        self._holder = holder
         return dsn_of(self.name)
 
     async def _reset(self) -> None:
