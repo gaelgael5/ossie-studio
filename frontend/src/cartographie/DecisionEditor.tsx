@@ -29,12 +29,11 @@ import type { DmnAttachContext, DmnElement, DmnHostObject, DmnSelectedElement, D
 // (ticket 1112c0c0) : sans lui, la commande n'existe pas. « Table » ouvre la table de la
 // décision sélectionnée, ou demande laquelle (ticket a82fa90f, voir `tableTarget`).
 // Recherche (Ctrl/Commande + F) et recadrage : `DiagramFrame`, commun à tous les diagrammes ;
-// inactifs tant que la table est affichée (le schéma est masqué). Depuis urban-dmn 2.0.0, la
-// recherche porte sur les objets de la cartographie posés sur le schéma : un élément qui
-// n'est rattaché à aucun objet n'est pas proposé (la fenêtre le dit quand il n'y en a
-// aucun). Elle est confiée à Ossie (délégué `search`) : un élément rattaché est aussi trouvé
-// par le nom de son objet dans la cartographie (`dmnLinkedSearch`), même renommé, et par le
-// nom des objets que la cartographie relie à cet objet (`related`).
+// inactifs tant que la table est affichée (le schéma est masqué). La recherche porte sur
+// tous les éléments dessinés sur le schéma, rattachés ou non à un objet de la cartographie
+// (urban-dmn 3.0.0). Elle est confiée à Ossie (délégué `search`) : un élément rattaché est
+// aussi trouvé par le nom de son objet dans la cartographie (`dmnLinkedSearch`), même
+// renommé, et par le nom des objets que la cartographie relie à cet objet (`related`).
 
 export type DecisionView = 'schema' | 'table'
 
@@ -195,7 +194,6 @@ export function DecisionEditor({
         hostRef={host}
         navigator={navigator}
         active={view === 'schema'}
-        nothingNote={t('cartoDmnSearchNothing')}
       />
       {choosing ? (
         <DecisionChoice

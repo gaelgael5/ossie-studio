@@ -69,13 +69,19 @@ export interface DmnSelectedElement {
   reference?: DmnObjectRef
 }
 
-/** Un objet proposé au délégué `search` (`SearchCandidate`) : un objet de la cartographie
- * posé sur le schéma. `objet` : la référence lue dans le fichier, et le nom que l'hôte a
- * donné en dernier pour elle (`referencedObjects` de `setXml`, `refreshReferencedNames`). */
+/** Un élément proposé au délégué `search` (`SearchCandidate`) : un élément dessiné sur le
+ * schéma, rattaché ou non à un objet de la cartographie (3.0.0). `cle` : la clé de l'objet
+ * pour un élément rattaché, sinon l'identifiant DMN de l'élément. `objet` : la référence lue
+ * dans le fichier, et le nom que l'hôte a donné en dernier pour elle (`referencedObjects` de
+ * `setXml`, `refreshReferencedNames`) ; pour un élément non rattaché, son identifiant et son
+ * nom seulement. */
 export interface DmnSearchCandidate {
   cle: string
   libelle: string
   trouve: boolean
+  /** Vrai quand l'élément porte une référence : `cle` est alors la clé d'un objet de la
+   *  cartographie. Ni la forme de la clé ni l'absence de `objet.type` ne le disent. */
+  rattache: boolean
   objet: { cle: string; type?: string; nom?: string }
 }
 
@@ -97,8 +103,9 @@ export interface DmnElement extends HTMLElement, StandardExport {
     resolveObjectName?: (ref: DmnObjectRef) => string | undefined
     /** Absent : pas de commande « Rattacher » (jamais en lecture seule). */
     attach?: (context: DmnAttachContext) => Promise<DmnHostObject | null>
-    /** La recherche confiée à l'hôte (2.0.0) : reçoit TOUS les objets posés sur le schéma,
-     * rend les clés à garder, dans l'ordre. Absent, le composant cherche seul. */
+    /** La recherche confiée à l'hôte (2.0.0) : reçoit TOUS les éléments dessinés sur le
+     * schéma, rattachés ou non (3.0.0), rend les clés à garder, dans l'ordre. Absent, le
+     * composant cherche seul. */
     search?: (texte: string, candidats: DmnSearchCandidate[]) => string[] | Promise<string[]>
   }
   setXml: (xml: string, options?: { referencedObjects?: ReadonlyArray<CartoDmnObject> }) => void
@@ -118,31 +125,37 @@ export interface DmnElement extends HTMLElement, StandardExport {
   /** Centre le schéma à un zoom lisible (1.0.0). Sans effet quand la table est affichée ;
    *  lève `aucun_modele` sans modèle ouvert. */
   fit: () => void
-  /** Les objets de la cartographie posés sur le schéma (éléments rattachés ; un élément
-   *  sans objet n'en fait pas partie) dont le libellé contient le texte, casse et accents
-   *  ignorés (2.0.0) ; un texte vide les liste tous, aucun modèle ouvert : liste vide. */
+  /** Les éléments dessinés sur le schéma (décisions, données d'entrée, modèles de
+   *  connaissance, sources d'autorité, services de décision), rattachés ou non (3.0.0), dont
+   *  le libellé contient le texte, casse et accents ignorés ; ni annotations ni liens. `cle` :
+   *  la clé de l'objet de la cartographie pour un élément rattaché, sinon l'identifiant DMN de
+   *  l'élément. Un texte vide les liste tous, aucun modèle ouvert : liste vide. */
   search: (texte: string) => Promise<{ cle: string; libelle: string }[]>
-  /** Sélectionne dans le schéma toutes les formes de cet objet et les amène à l'écran
-   *  (2.0.0) ; revient d'abord au schéma si une table est affichée. Émet
-   *  `urban-dmn-selection`. `false` : aucune forme ne porte cette clé. */
+  /** Sélectionne dans le schéma toutes les formes de l'objet de cette clé, ou, si aucune ne
+   *  la porte, celles de l'élément dont c'est l'identifiant DMN (3.0.0), et les amène à
+   *  l'écran ; revient d'abord au schéma si une table est affichée. Émet
+   *  `urban-dmn-selection`. `false` : aucun élément dessiné ne correspond. */
   select: (cle: string) => boolean
 }
 
 /** La recherche d'une décision étendue aux objets liés : un élément rattaché est aussi
  * trouvé par le nom de son objet dans la cartographie, et par le nom des objets que la
  * cartographie relie à cet objet (`related`). `nameOf` : le nom de l'objet, à jour (rien si
- * l'hôte ne connaît pas l'objet : le nom que le composant a retenu sert alors). */
+ * l'hôte ne connaît pas l'objet : le nom que le composant a retenu sert alors). Un élément
+ * non rattaché n'a pas d'objet derrière lui : il se trouve par son seul nom, et sa clé —
+ * l'identifiant DMN, interne au composant — n'est pas montrée comme code. */
 export function dmnLinkedSearch(
   nameOf: (cle: string) => string | undefined,
   related?: RelatedNames,
 ): LinkedSearch<DmnSearchCandidate> {
   return linkedSearch(
-    ({ cle, libelle, trouve, objet }) => ({
+    ({ cle, libelle, trouve, rattache, objet }) => ({
       key: cle,
       found: trouve,
       label: libelle,
-      linked: [nameOf(cle) ?? objet.nom],
-      object: cartoObject(cle, objet.type),
+      linked: rattache ? [nameOf(cle) ?? objet.nom] : [],
+      object: rattache ? cartoObject(cle, objet.type) : undefined,
+      internal: !rattache,
     }),
     related,
   )

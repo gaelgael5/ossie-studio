@@ -38,15 +38,12 @@ interface Props {
   /** Faux quand le dessin n'est pas ce qui est affiché (table d'une décision, texte Mermaid
    *  d'une séquence) : outils inactifs, raccourci laissé au navigateur. */
   active?: boolean
-  /** Ce que dit la fenêtre quand le diagramme n'a aucun objet à chercher, si le langage a
-   *  plus précis à dire que « aucun objet ». */
-  nothingNote?: string
 }
 
 /** Au-delà, la liste demande de préciser : on ne parcourt pas 300 lignes au clavier. */
 const SHOWN = 50
 
-export function DiagramFrame({ className, label, hostRef, navigator, active = true, nothingNote }: Props) {
+export function DiagramFrame({ className, label, hostRef, navigator, active = true }: Props) {
   const { t } = useTranslation()
   const frame = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
@@ -119,7 +116,6 @@ export function DiagramFrame({ className, label, hostRef, navigator, active = tr
           query={query}
           onQuery={setQuery}
           asked={asked}
-          nothingNote={nothingNote}
           keep={trigger}
           onClose={(refocus) => {
             setOpen(false)
@@ -188,7 +184,6 @@ function DiagramSearch({
   query,
   onQuery,
   asked,
-  nothingNote,
   keep,
   onClose,
 }: {
@@ -198,7 +193,6 @@ function DiagramSearch({
   onQuery: (query: string) => void
   /** Change quand la recherche est redemandée au clavier : le champ reprend le clavier. */
   asked: number
-  nothingNote?: string
   /** Le bouton qui ouvre la fenêtre : un clic dessus la referme lui-même. */
   keep: RefObject<HTMLElement | null>
   /** `refocus` : rendre le clavier au bouton (fermeture au clavier, sans objet choisi). */
@@ -343,7 +337,7 @@ function DiagramSearch({
       </ul>
       {matches === null ? null : matches.length === 0 ? (
         <p className="diagram-search-note muted" role="status">
-          {query.trim() === '' ? (nothingNote ?? t('diagramSearchNothing')) : t('diagramSearchEmpty')}
+          {query.trim() === '' ? t('diagramSearchNothing') : t('diagramSearchEmpty')}
         </p>
       ) : matches.length > SHOWN ? (
         <p className="diagram-search-note muted" role="status">
