@@ -556,6 +556,11 @@ input[type='radio'] {
   color: var(--danger);
   border-color: var(--danger);
 }
+/* Variante verte (actions des lignes d'un domaine, Gael, 06/12/2026) ; la corbeille
+   garde son survol rouge (`.btn-icon-danger`). */
+.btn-icon-primary {
+  color: var(--primary);
+}
 .btn-icon-plain {
   background: none;
   border: none;

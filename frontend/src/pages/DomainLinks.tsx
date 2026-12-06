@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
+import { IconButton } from '../components/IconButton'
 import { api } from '../apiClient'
 import type { DomainDetail, DomainRelationship } from '../apiClient'
 import { errorMessages } from '../errors'
@@ -186,6 +187,13 @@ export function DomainLinks({
       <ul className="list-plain small">
         {domain.relationships.map((r) => (
           <li key={r.name} className="row">
+            {/* Icônes vertes avant le libellé, comme les datasets (Gael, 06/12/2026). */}
+            {canWrite ? (
+              <>
+                <IconButton icon="edit" className="btn-icon-primary" label={t('domainRelEdit', { name: r.name })} onClick={() => setEditing(r)} />
+                <IconButton icon="delete" className="btn-icon-primary" label={t('domainRelDelete', { name: r.name })} onClick={() => dropRel.mutate(r.name)} />
+              </>
+            ) : null}
             <span>
               <strong>{r.name}</strong> ·{' '}
               {t('domainLinkRelationship', {
@@ -195,28 +203,16 @@ export function DomainLinks({
                 cardinality: 'n:1',
               })}
             </span>
-            {canWrite ? (
-              <>
-                <button type="button" className="btn btn-sm" onClick={() => setEditing(r)} aria-label={t('domainRelEdit', { name: r.name })}>
-                  {t('domainEdit')}
-                </button>
-                <button type="button" className="btn btn-sm" onClick={() => dropRel.mutate(r.name)} aria-label={t('domainRelDelete', { name: r.name })}>
-                  {t('domainRemove')}
-                </button>
-              </>
-            ) : null}
           </li>
         ))}
         {domain.references.map((r) => (
           <li key={r.name} className="row">
+            {canWrite ? (
+              <IconButton icon="delete" className="btn-icon-primary" label={t('domainRefDelete', { name: r.name })} onClick={() => dropRef.mutate(r.name)} />
+            ) : null}
             <span>
               {t('domainLinkReference', { from: r.from_dataset, field: r.field, to: r.to_dataset, cardinality: r.cardinality })}
             </span>
-            {canWrite ? (
-              <button type="button" className="btn btn-sm" onClick={() => dropRef.mutate(r.name)} aria-label={t('domainRefDelete', { name: r.name })}>
-                {t('domainRemove')}
-              </button>
-            ) : null}
           </li>
         ))}
       </ul>

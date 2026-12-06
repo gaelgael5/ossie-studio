@@ -388,6 +388,23 @@ function DatasetRows({
       {datasets.map((d) => (
         <li key={d.name} className="stack stack-tight">
           <div className="row">
+          {/* Actions en icônes vertes, avant le nom (Gael, 06/12/2026 : « les boutons
+              renommer et Retirer sont un peu gros »). */}
+          {canWrite && !d.derived ? (
+            <IconButton icon="edit" className="btn-icon-primary" label={t('manualEditNamed', { name: d.name })} onClick={() => onEdit(d)} />
+          ) : null}
+          {canWrite && d.derived ? (
+            <IconButton icon="edit" className="btn-icon-primary" label={t('renameDatasetNamed', { name: d.name })} onClick={() => onRename(d.name)} />
+          ) : null}
+          {canDelete ? (
+            <IconButton
+              icon="delete"
+              className="btn-icon-primary"
+              disabled={pending}
+              label={t('domainRemoveDataset', { name: d.name })}
+              onClick={() => (links(d.name) > 0 ? setConfirming(d.name) : onRemove(d.name))}
+            />
+          ) : null}
           <button
             type="button"
             className="btn-link"
@@ -421,37 +438,6 @@ function DatasetRows({
             >
               {t('domainSeeAsset')}
             </Link>
-          ) : null}
-          {canWrite && !d.derived ? (
-            <button
-              type="button"
-              className="btn btn-sm"
-              aria-label={t('manualEditNamed', { name: d.name })}
-              onClick={() => onEdit(d)}
-            >
-              {t('domainEdit')}
-            </button>
-          ) : null}
-          {canWrite && d.derived ? (
-            <button
-              type="button"
-              className="btn btn-sm"
-              aria-label={t('renameDatasetNamed', { name: d.name })}
-              onClick={() => onRename(d.name)}
-            >
-              {t('renameDataset')}
-            </button>
-          ) : null}
-          {canDelete ? (
-            <button
-              type="button"
-              className="btn btn-sm"
-              disabled={pending}
-              aria-label={t('domainRemoveDataset', { name: d.name })}
-              onClick={() => (links(d.name) > 0 ? setConfirming(d.name) : onRemove(d.name))}
-            >
-              {t('domainRemove')}
-            </button>
           ) : null}
           </div>
           {/* La description du dataset, reprise de son asset (Gael, 06/12/2026 : « je ne

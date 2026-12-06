@@ -6,6 +6,7 @@ import type { DomainDetail, DomainMetric } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
+import { IconButton } from '../components/IconButton'
 import { WikiHelp } from '../components/WikiHelp'
 
 // Métriques de modèle d'un domaine (ticket 68acadff ; Gael, 29/11 : métriques de
@@ -169,6 +170,12 @@ export function DomainMetrics({
       <ul className="list-plain small stack stack-tight">
         {metrics.map((m) => (
           <li key={m.name} className="row">
+            {canWrite ? (
+              <>
+                <IconButton icon="edit" className="btn-icon-primary" label={t('domainMetricEdit', { name: m.name })} onClick={() => setEditing(m)} />
+                <IconButton icon="delete" className="btn-icon-primary" label={t('domainMetricDelete', { name: m.name })} onClick={() => drop.mutate(m.name)} />
+              </>
+            ) : null}
             <span>
               <strong>{m.name}</strong>
               {m.datatype ? <span className="pill">{m.datatype}</span> : null}{' '}
@@ -176,16 +183,6 @@ export function DomainMetrics({
               <code>{m.expression}</code>
               {m.description ? <span className="muted"> · {m.description}</span> : null}
             </span>
-            {canWrite ? (
-              <>
-                <button type="button" className="btn btn-sm" onClick={() => setEditing(m)} aria-label={t('domainMetricEdit', { name: m.name })}>
-                  {t('domainEdit')}
-                </button>
-                <button type="button" className="btn btn-sm" onClick={() => drop.mutate(m.name)} aria-label={t('domainMetricDelete', { name: m.name })}>
-                  {t('domainRemove')}
-                </button>
-              </>
-            ) : null}
           </li>
         ))}
       </ul>
