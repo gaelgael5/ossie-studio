@@ -25,3 +25,6 @@ frontend/public/licences-interface.json
 # Déploiement (dev-deploy.sh)
 /logs/
 /.deploy-state/
+
+# Résultat des deux passes des tests du serveur (backend/tests/passes_plugin.py)
+/backend/.resultat-tests.txt

@@ -13,6 +13,10 @@ from ossie_studio.db.migrate import (
     run_migrations,
 )
 
+# Ces tests jouent leurs propres migrations sur une base vide : ils gardent une base
+# neuve, non migrée, même à la première passe (ticket 1d21cf28, critère 6).
+pytestmark = pytest.mark.base_vierge
+
 
 def _write(dir_: Path, name: str, sql: str) -> None:
     (dir_ / name).write_text(sql, encoding="utf-8")

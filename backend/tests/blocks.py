@@ -158,6 +158,7 @@ BLOCKS: dict[str, tuple[str, ...]] = {
         "test_migration_slug_accents.py",
         "test_slugs*.py",
         "test_blocks.py",
+        "test_db_passes.py",
     ),
 }
 
@@ -165,7 +166,7 @@ BLOCKS: dict[str, tuple[str, ...]] = {
 # fixture `test_database` (la détection par fixture ne les voit donc pas). Ils sont
 # classés avec leur bloc, jamais dans « sans-base ». Un nouveau fichier de ce genre
 # se repère en lançant « sans-base » sans PostgreSQL : il échoue (voir docs/tests-serveur.md).
-DB_WITHOUT_FIXTURE: tuple[str, ...] = ("test_postgres_catalog.py",)
+DB_WITHOUT_FIXTURE: tuple[str, ...] = ("test_postgres_catalog.py", "test_db_passes.py")
 
 # Dossier ou fichier de code (relatif à la racine du dépôt) -> bloc(s) à lancer quand
 # il change. Un chemin qui n'est PAS ici (app.py, db/, migrations, slugs.py, deps.py,

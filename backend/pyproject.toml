@@ -86,7 +86,9 @@ testpaths = ["tests"]
 # Blocs de tests (tests/blocks.py) : option --bloc ; le plugin doit être importable
 # avant les conftest, d'où pythonpath. Voir docs/tests-serveur.md.
 pythonpath = ["."]
-addopts = "-p tests.blocks_plugin"
+# Deux passes (tests/passes_plugin.py, base modèle copiée puis base neuve pour les
+# tests mis de côté) : ticket 1d21cf28.
+addopts = "-p tests.blocks_plugin -p tests.passes_plugin"
 
 [tool.coverage.run]
 source = ["ossie_studio"]
