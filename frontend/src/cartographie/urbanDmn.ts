@@ -6,6 +6,8 @@
 
 import type { CartoDmnObject } from '../apiClient'
 import { withBuild } from '../assetBuild'
+import { accepted } from '../diagramNavigator'
+import type { DiagramNavigator } from '../diagramNavigator'
 import type { StandardExport } from './urbanExport'
 
 export const DMN_ASSETS = '/api/dmn'
@@ -28,17 +30,22 @@ export interface DmnObjectRef {
   type?: string
 }
 
+/** Les natures DMN qui portent une référence vers un objet de l'hôte (`ReferencedKind`) :
+ * données d'entrée et sources d'autorité, puis décisions et modèles de connaissance (1.0.0). */
+export type DmnReferencedKind = 'inputData' | 'knowledgeSource' | 'decision' | 'bkm'
+
 export interface DmnAddOptions extends DmnObjectRef {
-  kind?: 'inputData' | 'knowledgeSource'
+  kind?: DmnReferencedKind
   nom?: string
   position?: { x: number; y: number }
 }
 
 /** Ce que reçoit le délégué « attach » (`AttachContext`, 0.1.1) : la commande
- * « Rattacher » du composant, sur une Input Data ou une Knowledge Source existante. */
+ * « Rattacher » du composant, sur une Input Data ou une Knowledge Source existante — et,
+ * depuis la 1.0.0, sur une décision ou un modèle de connaissance. */
 export interface DmnAttachContext {
   elementId: string
-  kind: 'inputData' | 'knowledgeSource'
+  kind: DmnReferencedKind
   /** La référence actuelle de l'élément, s'il en a une. */
   reference?: DmnObjectRef
 }
@@ -95,6 +102,34 @@ export interface DmnElement extends HTMLElement, StandardExport {
   readonly openedDecisionId: string | undefined
   readonly originalVersion: string | undefined
   readonly lastError: string | undefined
+  /** Centre le schéma à un zoom lisible (1.0.0). Sans effet quand la table est affichée ;
+   *  lève `aucun_modele` sans modèle ouvert. */
+  fit: () => void
+  /** Les éléments du schéma dont le nom contient le texte, casse et accents ignorés
+   *  (1.0.0) ; un texte vide les liste tous. `slug` : la clé de l'objet de la cartographie
+   *  auquel l'élément est rattaché, s'il l'est. Lève `aucun_modele`. */
+  search: (texte: string) => { slug?: string; label: string; elementId: string }[]
+  /** Sélectionne dans le schéma les éléments rattachés à cet objet, sinon l'élément de cet
+   *  identifiant (1.0.0). Émet `urban-dmn-selection`. Lève `element_inconnu`,
+   *  `element_sans_forme`, `aucun_modele`. */
+  select: (slugOrId: string) => void
+}
+
+/** Recherche, sélection et cadrage d'une décision, dans la forme commune aux diagrammes. La
+ * clé de l'objet rattaché distingue deux éléments de même nom. */
+export function dmnNavigator(element: DmnElement): DiagramNavigator {
+  return {
+    search: (text) => {
+      try {
+        return element.search(text).map((m) => ({ id: m.elementId, label: m.label || m.elementId, detail: m.slug }))
+      } catch {
+        // Aucun modèle ouvert : rien à trouver.
+        return []
+      }
+    },
+    select: (id) => accepted(() => element.select(id)),
+    fit: () => void accepted(() => element.fit()),
+  }
 }
 
 /** Ce que fait « Table » (ticket a82fa90f) : ouvrir une décision (sans id : la seule du

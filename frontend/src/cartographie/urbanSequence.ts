@@ -8,6 +8,8 @@
 // `types/web-component/UrbanSequenceElement.d.ts`, `types/model/document.d.ts`).
 
 import { withBuild } from '../assetBuild'
+import { accepted } from '../diagramNavigator'
+import type { DiagramNavigator } from '../diagramNavigator'
 import type { StandardExport } from './urbanExport'
 
 export const SEQUENCE_ASSETS = '/api/sequence'
@@ -181,11 +183,28 @@ export interface SequenceElement extends HTMLElement, StandardExport {
   /** Modifie l'entrée d'annexe du diagramme entier (le Mermaid ne change pas) ; émet
    * `urban-sequence-change` et s'annule comme toute modification. */
   updateDiagram: (patch: SequenceDiagramPatch) => void
-  select: (ids: string[]) => void
+  /** Sélectionne par programme : une liste d'identifiants, ou un seul (1.3.0 : un `slug`
+   *  rendu par `search`). Amène le premier élément à l'écran s'il est hors de vue. N'émet
+   *  pas `urban-sequence-select` ; lève `UNKNOWN_ID` pour un identifiant inconnu. */
+  select: (ids: string | string[]) => void
+  /** Les objets dont le nom correspond au texte, casse et accents ignorés (1.3.0) ; un
+   *  texte vide ne rend rien. `slug` : l'identifiant de l'item, que prend `select`. */
+  search: (text: string) => { slug: string; label: string }[]
+  /** Ajuste le zoom à la zone (1.3.0 : sans argument, le dessin entier, lisible et centré). */
+  fit: (mode?: 'fit' | 'width' | 'all') => void
   getSelection: () => SequenceItem[]
   /** SVG autonome du diagramme (contrat : exportSvg) : thème actif, styles intégrés, sans
    *  sélection ni repères d'édition (export, ticket d4cf683f). */
   exportSvg: () => Promise<string>
+}
+
+/** Recherche, sélection et cadrage d'une séquence, dans la forme commune aux diagrammes. */
+export function sequenceNavigator(element: SequenceElement): DiagramNavigator {
+  return {
+    search: (text) => element.search(text).map((m) => ({ id: m.slug, label: m.label })),
+    select: (id) => accepted(() => element.select(id)),
+    fit: () => element.fit(),
+  }
 }
 
 export interface PlantUmlWarning {

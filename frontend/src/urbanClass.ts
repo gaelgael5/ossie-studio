@@ -8,12 +8,15 @@
 // Constaté dans la version 0.2.0 : le composant dessine, place seul les boîtes, résout les
 // boîtes « par référence », laisse sélectionner et tracer un lien ; hors lecture seule, il
 // fait aussi déplacer, ajouter, renommer et retirer une boîte. Il n'applique pas
-// `structure="host"` (l'attribut est sans effet, `urban-class-request` n'est jamais émis),
-// ne convertit pas le PlantUML et ne suit pas le standard d'export urban-*
-// (`getExportCapabilities`) : rien de cela n'est déclaré ici. Les écrans d'Ossie ne
-// l'ouvrent aujourd'hui qu'en lecture seule.
+// `structure="host"` (l'attribut est sans effet, `urban-class-request` n'est jamais émis).
+// La 0.3.0 ajoute la recherche par nom (`search`), la conversion PlantUML et le standard
+// d'export urban-* (`getExportCapabilities`, `exportDiagram`) : seule la recherche est
+// déclarée ici, Ossie ne se sert pas encore du reste. Les écrans d'Ossie ne l'ouvrent
+// aujourd'hui qu'en lecture seule.
 
 import { withBuild } from './assetBuild'
+import { accepted } from './diagramNavigator'
+import type { DiagramNavigator } from './diagramNavigator'
 
 export const CLASS_ASSETS = '/api/class'
 export const CLASS_TAG = 'urban-class'
@@ -113,11 +116,63 @@ export interface UrbanClassElement extends HTMLElement {
   /** Le modèle affiché : chaque boîte avec sa place effective (rangée dans l'annexe, ou
    *  calculée par le composant). Lève `UNSUPPORTED_DIAGRAM` sans diagramme chargé. */
   getModel(): { genre: ClassGenre; boxes: { id: string; label: string; position: { x: number; y: number } }[] }
-  /** Sélectionne des éléments sans émettre `urban-class-select`. */
-  select(ids: string[]): void
+  /** Sélectionne des éléments (0.3.0 : une liste d'identifiants ou un seul) sans émettre
+   *  `urban-class-select` ; lève `UNKNOWN_ID` pour un identifiant inconnu. */
+  select(ids: string | string[]): void
+  /** Les éléments sélectionnés. */
+  getSelection(): ClassItem[]
+  /** Les éléments sélectionnables dont l'identifiant ou le libellé contient le texte, casse
+   *  et accents ignorés (0.3.0) ; un texte vide ne rend rien. */
+  search(text: string): { id: string; label: string }[]
+  /** Ajuste le zoom pour voir le dessin en entier (défaut) ou sur sa largeur, et le
+   *  recentre dans la zone visible. */
   fit(mode?: 'width' | 'all'): void
   /** Le dessin en SVG autonome. */
   exportSvg(): Promise<string>
+}
+
+/** Amène l'élément sélectionné dans la partie visible du dessin, s'il n'y est pas déjà.
+ * `select` d'urban-class 0.3.0 surligne l'élément sans faire défiler le dessin, à la
+ * différence des quatre autres composants urban-* : sur un grand diagramme, l'objet trouvé
+ * restait hors de l'écran. Le dessin est lu dans la racine d'ombre de l'élément
+ * (`data-selected`), faute de mieux dans le contrat ; seule la zone du dessin défile, pas
+ * la page. À retirer quand `select` amènera lui-même l'élément à l'écran. */
+function revealSelection(element: UrbanClassElement, tries = 5): void {
+  // Le composant redessine sa sélection après `select` : on attend l'image suivante.
+  requestAnimationFrame(() => {
+    const selected = element.shadowRoot?.querySelector('[data-selected="true"]')
+    if (!selected) {
+      if (tries > 1) revealSelection(element, tries - 1)
+      return
+    }
+    let scroller = selected.parentElement
+    while (scroller && !/auto|scroll/.test(getComputedStyle(scroller).overflow)) scroller = scroller.parentElement
+    if (!scroller) return
+    const box = selected.getBoundingClientRect()
+    const view = scroller.getBoundingClientRect()
+    const visible = box.left >= view.left && box.right <= view.right && box.top >= view.top && box.bottom <= view.bottom
+    if (visible) return
+    scroller.scrollBy({
+      left: box.left + box.width / 2 - (view.left + view.width / 2),
+      top: box.top + box.height / 2 - (view.top + view.height / 2),
+    })
+  })
+}
+
+/** Recherche, sélection et cadrage d'un diagramme de classes ou entité-relation, dans la
+ * forme commune aux diagrammes. L'identifiant dit à quelle boîte appartient un membre
+ * (`Commande#0`) : il est montré quand il diffère du libellé. */
+export function classNavigator(element: UrbanClassElement): DiagramNavigator {
+  return {
+    search: (text) =>
+      element.search(text).map((m) => ({ id: m.id, label: m.label || m.id, detail: m.id === m.label ? undefined : m.id })),
+    select: (id) => {
+      if (!accepted(() => element.select(id))) return false
+      revealSelection(element)
+      return true
+    },
+    fit: () => element.fit(),
+  }
 }
 
 function loadStylesheet(): void {

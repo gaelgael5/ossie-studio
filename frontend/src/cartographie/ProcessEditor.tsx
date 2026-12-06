@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { CartoBpmnObject } from '../apiClient'
+import { DiagramFrame } from '../components/DiagramFrame'
 import { ErrorList } from '../components/ErrorList'
-import { BPMN_TAG, loadUrbanBpmn } from './urbanBpmn'
+import type { DiagramNavigator } from '../diagramNavigator'
+import { BPMN_TAG, bpmnNavigator, loadUrbanBpmn } from './urbanBpmn'
 import type { BpmnDelegates, BpmnElement } from './urbanBpmn'
 
 // L'éditeur d'un processus (ticket 48335b93) : l'élément `<urban-bpmn>`, qui reçoit le
@@ -10,6 +12,8 @@ import type { BpmnDelegates, BpmnElement } from './urbanBpmn'
 // délégués d'Ossie (boîte à outils, pose, action d'un avertissement, rattacher un
 // élément). Son thème suit celui d'Ossie par le raccord `urban-bpmn { --ub-* }` de
 // styles.css. En lecture seule : on explore, on ne modifie pas.
+// Recherche d'un objet (Ctrl/Commande + F) et recadrage : `DiagramFrame`, commun à tous les
+// diagrammes.
 
 interface Props {
   xml: string
@@ -26,6 +30,7 @@ export function ProcessEditor({ xml, references, delegates, readOnly, onChanged,
   const { t } = useTranslation()
   const host = useRef<HTMLDivElement | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [navigator, setNavigator] = useState<DiagramNavigator | null>(null)
   // Les rappels changent à chaque rendu : on garde les derniers sans recréer l'élément.
   const latest = useRef({ delegates, onChanged, onReady })
   latest.current = { delegates, onChanged, onReady }
@@ -49,13 +54,16 @@ export function ProcessEditor({ xml, references, delegates, readOnly, onChanged,
         element.addEventListener('changed', () => latest.current.onChanged?.())
         container.replaceChildren(element)
         await element.loadXml(xml, { references })
-        if (!cancelled) latest.current.onReady?.(element)
+        if (cancelled) return
+        setNavigator(bpmnNavigator(element))
+        latest.current.onReady?.(element)
       })
       .catch((e: unknown) => {
         if (!cancelled) setError(e instanceof Error ? e.message : String(e))
       })
     return () => {
       cancelled = true
+      setNavigator(null)
       container?.replaceChildren()
     }
   }, [xml, references, readOnly])
@@ -63,7 +71,12 @@ export function ProcessEditor({ xml, references, delegates, readOnly, onChanged,
   return (
     <>
       <ErrorList messages={error ? [t('cartoProcessEditorError', { message: error })] : []} />
-      <div ref={host} className="carto-process-editor" aria-label={t('cartoProcessEditor')} role="region" />
+      <DiagramFrame
+        className="carto-process-editor"
+        label={t('cartoProcessEditor')}
+        hostRef={host}
+        navigator={navigator}
+      />
     </>
   )
 }

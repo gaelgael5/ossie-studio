@@ -6,6 +6,7 @@
 
 import type { CartoDropResult, CartoToolGroup } from '../apiClient'
 import { withBuild } from '../assetBuild'
+import type { DiagramNavigator } from '../diagramNavigator'
 import type { StandardExport } from './urbanExport'
 
 export const ARCHIMATE_ASSETS = '/api/archimate'
@@ -77,6 +78,27 @@ export interface ArchimateElement extends HTMLElement, StandardExport {
   /** La façade de l'éditeur ; `getDiagram()` rend le visualiseur diagram-js (export SVG,
    *  ticket aa46a2bf). Null tant que l'élément n'est pas dans la page. */
   editor: { getDiagram: () => { get: (service: string) => unknown } } | null
+  /** Centre le dessin de la vue courante à un zoom lisible (0.5.0) : le zoom appliqué, ou
+   *  `null` si rien n'a été cadré (aucun modèle, élément masqué). */
+  fit: (options?: { padding?: number; minZoom?: number; maxZoom?: number }) => number | null
+  /** Les objets (éléments et relations) posés dans les vues du modèle dont le libellé
+   *  contient le texte, casse et accents ignorés (0.5.0) ; un texte vide les liste tous. */
+  search: (texte: string) => { cle: string; libelle: string }[]
+  /** Sélectionne l'objet de cette clé et l'amène à l'écran (0.5.0) ; ouvre d'abord la
+   *  première vue qui le pose si la vue affichée ne le pose pas. Émet `selection`, comme
+   *  un clic. `false` : aucune vue ne le pose. */
+  select: (cle: string) => Promise<boolean>
+}
+
+/** Recherche, sélection et cadrage d'un modèle, dans la forme commune aux diagrammes. La
+ * clé de l'objet distingue deux objets de même nom. */
+export function archimateNavigator(element: ArchimateElement): DiagramNavigator {
+  return {
+    search: (text) =>
+      element.search(text).map((m) => ({ id: m.cle, label: m.libelle, detail: m.cle === m.libelle ? undefined : m.cle })),
+    select: (id) => element.select(id),
+    fit: () => void element.fit(),
+  }
 }
 
 /** Chargé une fois pour toute la page. */

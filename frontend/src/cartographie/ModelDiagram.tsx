@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { DiagramFrame } from '../components/DiagramFrame'
 import { ErrorList } from '../components/ErrorList'
-import { ARCHIMATE_TAG, loadUrbanArchimate } from './urbanArchimate'
+import type { DiagramNavigator } from '../diagramNavigator'
+import { ARCHIMATE_TAG, archimateNavigator, loadUrbanArchimate } from './urbanArchimate'
 import type { ArchimateDelegates, ArchimateElement } from './urbanArchimate'
 import type { DiagramSelection } from './ModelInspector'
 
@@ -14,6 +16,8 @@ import type { DiagramSelection } from './ModelInspector'
 // Bug 6b5aa6d4 : un modèle rechargé (après « Enregistrer ») recrée l'élément ; l'ancien,
 // retiré du document, ne répond plus (« composant non attaché au document »). `onDetached`
 // le signale dès son retrait, sans attendre l'`onReady` du suivant.
+// Recherche d'un objet (Ctrl/Commande + F) et recadrage : `DiagramFrame`, commun à tous les
+// diagrammes ; un objet posé dans une autre vue du modèle y est trouvé, sa vue s'ouvre.
 
 interface Props {
   hydrated: Record<string, unknown>
@@ -34,6 +38,7 @@ export function ModelDiagram({ hydrated, delegates, readOnly, onChanged, onReady
   const { t } = useTranslation()
   const host = useRef<HTMLDivElement | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [navigator, setNavigator] = useState<DiagramNavigator | null>(null)
   // Les rappels changent à chaque rendu : on garde les derniers sans recréer l'élément.
   const latest = useRef({ delegates, onChanged, onReady, onDetached, onSelection })
   latest.current = { delegates, onChanged, onReady, onDetached, onSelection }
@@ -68,13 +73,16 @@ export function ModelDiagram({ hydrated, delegates, readOnly, onChanged, onReady
         )
         container.replaceChildren(element)
         await element.loadModel(hydrated)
-        if (!cancelled) latest.current.onReady?.(element)
+        if (cancelled) return
+        setNavigator(archimateNavigator(element))
+        latest.current.onReady?.(element)
       })
       .catch((e: unknown) => {
         if (!cancelled) setError(e instanceof Error ? e.message : String(e))
       })
     return () => {
       cancelled = true
+      setNavigator(null)
       container?.replaceChildren()
       latest.current.onDetached?.()
     }
@@ -83,7 +91,7 @@ export function ModelDiagram({ hydrated, delegates, readOnly, onChanged, onReady
   return (
     <>
       <ErrorList messages={error ? [t('cartoDiagramError', { message: error })] : []} />
-      <div ref={host} className="carto-model-canvas" aria-label={t('cartoDiagram')} role="region" />
+      <DiagramFrame className="carto-model-canvas" label={t('cartoDiagram')} hostRef={host} navigator={navigator} />
     </>
   )
 }

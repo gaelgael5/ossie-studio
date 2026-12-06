@@ -412,7 +412,7 @@ tel qu'il est écrit : objets et relations retenus, vues, nœuds, connexions). L
 est un document à part (`carto_graphique`), jamais mêlé au modèle.
 
 **Le composant** est servi par l'application sous `/api/archimate`
-(`urban_archimate.mount`, paquet `urban-archimate==0.2.4`) : `urban-archimate.js` et
+(`urban_archimate.mount`, paquet `urban-archimate==0.5.0`) : `urban-archimate.js` et
 le schéma. Comme tous les composants embarqués (`/api/bpmn`, `/api/dmn`, `/api/sequence`,
 `/api/jslt-editor`), il est servi en `Cache-Control: no-cache` (`editor_assets.py`) et
 chargé avec le repère de construction du frontend (`?v=`, `assetBuild.ts`) : une montée
@@ -494,7 +494,7 @@ Code : `api/cartographie_processes.py` (routes sous
 
 ### L'éditeur d'un processus (feature 48335b93)
 
-Le composant `urban-bpmn` (paquet `urban-bpmn==0.1.2`) est servi par l'application sous
+Le composant `urban-bpmn` (paquet `urban-bpmn==0.3.0`) est servi par l'application sous
 `/api/bpmn` (`urban_bpmn.mount`). Code : `cartographie/process_tools.py`, routes dans
 `api/cartographie_processes.py`, front `CartoProcessPage.tsx`, `ProcessEditor.tsx`,
 `urbanBpmn.ts`.
@@ -655,7 +655,7 @@ de document, rattachement écrit dans le document, import possible non rattaché
 
 ### L'éditeur d'une séquence
 
-Le composant `urban-sequence` (paquet `urban-sequence==1.0.0`) est servi par l'application
+Le composant `urban-sequence` (paquet `urban-sequence==1.3.0`) est servi par l'application
 sous `/api/sequence` (`urban_sequence.mount`, sans cache comme les autres éditeurs). Routes
 sous `/api/spaces/{space}/branches/{branch}/cartographie/sequences` (`api/cartographie_sequences.py`) :
 
@@ -736,3 +736,36 @@ sous `/api/spaces/{space}/branches/{branch}/cartographie/sequences` (`api/cartog
   séquence affiche « Importée depuis raw : <source> / <chemin> » (lien « voir dans raw »
   avec `sources:read`) ;
 - **vignette** de la liste (`SequencePreview.tsx`) dessinée depuis l'aperçu du serveur.
+
+## Se repérer dans un diagramme : recherche et recadrage
+
+Tout diagramme affiché par l'application (modèle ArchiMate, processus BPMN, schéma d'une
+décision DMN, séquence, classes et entité-relation ; en édition comme en lecture seule, y
+compris dans la Documentation) porte la même barre d'outils, au-dessus du dessin
+(`components/DiagramFrame.tsx`) :
+
+- **Rechercher** (bouton, ou Ctrl + F / Commande + F) : une fenêtre de recherche s'ouvre
+  sur le diagramme, le champ actif. Les objets dont le nom correspond sont proposés au fil
+  de la saisie (casse et accents ignorés, 50 au plus) ; un clic, ou ↑ ↓ puis Entrée,
+  sélectionne l'objet dans le diagramme et l'amène à l'écran. Échap ferme la fenêtre ; le
+  texte saisi est repris à la réouverture ;
+- **Recentrer** : le dessin revient au milieu de sa zone, à une taille lisible (`fit` du
+  composant ; un très grand dessin n'est pas réduit sous son seuil de lisibilité).
+
+Le raccourci est laissé au navigateur quand le dessin n'est pas affiché (table d'une
+décision, source d'une séquence : les deux outils sont alors inactifs), quand une fenêtre
+de l'application est ouverte, ou quand la saisie est dans un éditeur de code.
+
+Chaque composant urban-* a ses propres `search`, `select` et `fit` (urban-archimate 0.5.0,
+urban-bpmn 0.3.0, urban-dmn 1.0.0, urban-sequence 1.3.0, urban-class 0.3.0), de formes
+différentes. L'application ne voit qu'un contrat commun, `DiagramNavigator`
+(`diagramNavigator.ts`) ; la traduction de chaque composant est à côté de ses types
+(`archimateNavigator`, `bpmnNavigator`, `dmnNavigator`, `sequenceNavigator`,
+`classNavigator`). Un nouveau type de diagramme n'a qu'à fournir son `DiagramNavigator` et
+rendre `DiagramFrame` à la place de sa zone de dessin.
+
+Trois raccords compensent un comportement du composant, à retirer quand il sera corrigé :
+`refreshCanvasSize` (`urbanBpmn.ts` : taille de la zone mal connue juste après l'ouverture),
+`revealSelection` (`urbanClass.ts` : `select` ne fait pas défiler le dessin), et la relance
+de `onSelect` après une sélection par la recherche pour les séquences et les classes (leur
+`select` n'émet pas d'événement).

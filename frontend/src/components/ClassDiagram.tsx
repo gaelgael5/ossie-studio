@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { DiagramFrame } from './DiagramFrame'
 import { ErrorList } from './ErrorList'
+import type { DiagramNavigator } from '../diagramNavigator'
 import {
   CLASS_CONNECT_EVENT,
   CLASS_ERROR_EVENT,
   CLASS_REFERENCE_UNRESOLVED,
   CLASS_SELECT_EVENT,
   CLASS_TAG,
+  classNavigator,
   loadUrbanClass,
 } from '../urbanClass'
 import type {
@@ -32,6 +35,9 @@ import type {
 //   (`preventDefault()` sur `urban-class-select`) et remontée à la page, qui affiche ses
 //   propres propriétés ; sinon le composant garde sa sélection à lui.
 // - Lecture seule (`readonly`) : on sélectionne, rien ne se modifie.
+// - Recherche d'un élément (Ctrl/Commande + F) et recadrage : `DiagramFrame`, commun à tous
+//   les diagrammes. Le composant ne prévient pas d'une sélection faite par programme :
+//   l'élément trouvé est remonté ici à la page (`onSelect`), comme un clic.
 // Le thème suit celui d'Ossie par le raccord `--urban-class-*` de styles.css.
 
 interface Props {
@@ -84,6 +90,7 @@ export function ClassDiagram({ mermaid, extend, version, label, readOnly = true,
   const element = useRef<UrbanClassElement | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [opened, setOpened] = useState(0)
+  const [navigator, setNavigator] = useState<DiagramNavigator | null>(null)
   const [unresolved, setUnresolved] = useState<Unresolved[]>([])
   // Les rappels changent à chaque rendu : on garde les derniers sans recréer l'élément.
   const latest = useRef({ resolver, onSelect, onConnect, onReady })
@@ -125,6 +132,15 @@ export function ClassDiagram({ mermaid, extend, version, label, readOnly = true,
         container.replaceChildren(created)
         element.current = created
         setOpened((n) => n + 1)
+        const base = classNavigator(created)
+        setNavigator({
+          ...base,
+          select: async (id) => {
+            if (!(await base.select(id))) return false
+            latest.current.onSelect?.(created.getSelection())
+            return true
+          },
+        })
       })
       .catch((e: unknown) => {
         if (!cancelled) setError(e instanceof Error ? e.message : String(e))
@@ -132,6 +148,7 @@ export function ClassDiagram({ mermaid, extend, version, label, readOnly = true,
     return () => {
       cancelled = true
       element.current = null
+      setNavigator(null)
       container?.replaceChildren()
     }
     // `t` ne change pas la façon de créer l'élément.
@@ -163,7 +180,7 @@ export function ClassDiagram({ mermaid, extend, version, label, readOnly = true,
           {t('classDiagramUnresolved', { count: unresolved.length, names: names.join(', ') })}
         </p>
       ) : null}
-      <div ref={host} className="class-diagram" aria-label={label} role="region" />
+      <DiagramFrame className="class-diagram" label={label} hostRef={host} navigator={navigator} />
     </>
   )
 }

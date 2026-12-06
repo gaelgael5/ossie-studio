@@ -1,9 +1,19 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { CartoDmnObject } from '../apiClient'
+import { DiagramFrame } from '../components/DiagramFrame'
 import { ErrorList } from '../components/ErrorList'
+import type { DiagramNavigator } from '../diagramNavigator'
 import { Dialog } from './DialogParts'
-import { DMN_CHANGE_EVENT, DMN_SELECTION_EVENT, DMN_TAG, DMN_VIEW_EVENT, loadUrbanDmn, tableTarget } from './urbanDmn'
+import {
+  DMN_CHANGE_EVENT,
+  DMN_SELECTION_EVENT,
+  DMN_TAG,
+  DMN_VIEW_EVENT,
+  dmnNavigator,
+  loadUrbanDmn,
+  tableTarget,
+} from './urbanDmn'
 import type { DmnAttachContext, DmnElement, DmnHostObject, DmnSelectedElement, DmnViewDetail } from './urbanDmn'
 
 // L'éditeur d'une décision (ticket 370d1409) : l'élément `<urban-dmn>`, qui reçoit le
@@ -17,6 +27,8 @@ import type { DmnAttachContext, DmnElement, DmnHostObject, DmnSelectedElement, D
 // table, rien ne se modifie. `attach` fournit la commande « Rattacher » du composant
 // (ticket 1112c0c0) : sans lui, la commande n'existe pas. « Table » ouvre la table de la
 // décision sélectionnée, ou demande laquelle (ticket a82fa90f, voir `tableTarget`).
+// Recherche d'un élément du schéma (Ctrl/Commande + F) et recadrage : `DiagramFrame`, commun
+// à tous les diagrammes ; inactifs tant que la table est affichée (le schéma est masqué).
 
 export type DecisionView = 'schema' | 'table'
 
@@ -68,6 +80,7 @@ export function DecisionEditor({
   const element = useRef<DmnElement | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [opened, setOpened] = useState(0)
+  const [navigator, setNavigator] = useState<DiagramNavigator | null>(null)
   // Plusieurs décisions sélectionnées : la question « laquelle ? » (critère 5).
   const [choosing, setChoosing] = useState<DmnSelectedElement[] | null>(null)
   // Les rappels changent à chaque rendu : on garde les derniers sans recréer l'élément.
@@ -107,6 +120,7 @@ export function DecisionEditor({
         }
         element.current = created
         setOpened((n) => n + 1)
+        setNavigator(dmnNavigator(created))
         latest.current.onDecisionCount?.(decisionCount(created))
         latest.current.onReady?.(created)
       })
@@ -116,6 +130,7 @@ export function DecisionEditor({
     return () => {
       cancelled = true
       element.current = null
+      setNavigator(null)
       container?.replaceChildren()
     }
   }, [xml, references, readOnly])
@@ -151,7 +166,13 @@ export function DecisionEditor({
   return (
     <>
       <ErrorList messages={error ? [t('cartoDecisionEditorError', { message: error })] : []} />
-      <div ref={host} className="carto-decision-editor" aria-label={t('cartoDecisionEditor')} role="region" />
+      <DiagramFrame
+        className="carto-decision-editor"
+        label={t('cartoDecisionEditor')}
+        hostRef={host}
+        navigator={navigator}
+        active={view === 'schema'}
+      />
       {choosing ? (
         <DecisionChoice
           decisions={choosing}
