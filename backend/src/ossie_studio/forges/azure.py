@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import base64
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 import httpx
 
@@ -19,6 +19,7 @@ from ossie_studio.forges.base import (
     PullRequest,
     WriteCheck,
     pr_error,
+    repo_path,
 )
 
 _API_VERSION = "7.0"
@@ -208,6 +209,21 @@ class AzureDevOpsStrategy:
         # full_name d'un dépôt Azure = "projet/depot" → .../projet/_git/depot
         project, _, name = repo.partition("/")
         return f"{base_url.rstrip('/')}/{project}/_git/{name or project}"
+
+    def repo_name(self, base_url: str, repo_url: str) -> str:
+        # L'adresse d'un dépôt Azure est « <organisation>/<projet>/_git/<dépôt> » (ou
+        # « <organisation>/_git/<dépôt> » quand le projet porte le nom du dépôt), son nom
+        # pour l'API « projet/dépôt ». Le chemin brut « projet/_git/dépôt » faisait viser à
+        # l'API un dépôt nommé « _git/… » : 404 à l'ouverture de la PR de publication.
+        # Les segments sont décodés (« Mon%20Projet ») : _repo_api les réencode.
+        path = repo_path(base_url, repo_url)
+        segments = path.split("/")
+        if "_git" not in segments:
+            return unquote(path)
+        at = segments.index("_git")
+        name = segments[at + 1] if at + 1 < len(segments) else ""
+        project = segments[at - 1] if at > 0 else name
+        return f"{unquote(project)}/{unquote(name)}"
 
     def form_spec(self) -> ForgeFormSpec:
         # Pas de défaut : l'URL de l'organisation (https://dev.azure.com/<org>)

@@ -32,7 +32,7 @@ from ossie_studio.branch_watch.store import (
 from ossie_studio.connections.service import db_get_connection, db_get_connection_by_slug
 from ossie_studio.crypto import CryptoService, DecryptionFailedError
 from ossie_studio.errors import ApiError
-from ossie_studio.forges.base import ForgeError, commits_behind, repo_path
+from ossie_studio.forges.base import ForgeError, commits_behind
 from ossie_studio.forges.registry import get_strategy, is_known_forge
 from ossie_studio.models import Connection, User
 from ossie_studio.profiles.service import load_capabilities
@@ -135,9 +135,8 @@ class TargetError(Exception):
 
 
 def _repository(forge: str, base_url: str, repo_url: str) -> str:
-    path = repo_path(base_url, repo_url)
-    # Azure DevOps : l'adresse d'un dépôt est « projet/_git/dépôt », son nom « projet/dépôt ».
-    return path.replace("/_git/", "/") if forge == "azure_devops" else path
+    # Le nom du dépôt pour l'API, selon la forge (Azure DevOps : « projet/dépôt »).
+    return get_strategy(forge).repo_name(base_url, repo_url)
 
 
 async def space_target(
