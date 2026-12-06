@@ -4,7 +4,7 @@ import type { CartoBpmnObject } from '../apiClient'
 import { DiagramFrame } from '../components/DiagramFrame'
 import { ErrorList } from '../components/ErrorList'
 import type { DiagramNavigator } from '../diagramNavigator'
-import { BPMN_TAG, bpmnNavigator, loadUrbanBpmn } from './urbanBpmn'
+import { BPMN_TAG, bpmnLinkedSearch, bpmnNavigator, loadUrbanBpmn } from './urbanBpmn'
 import type { BpmnDelegates, BpmnElement } from './urbanBpmn'
 
 // L'éditeur d'un processus (ticket 48335b93) : l'élément `<urban-bpmn>`, qui reçoit le
@@ -13,7 +13,9 @@ import type { BpmnDelegates, BpmnElement } from './urbanBpmn'
 // élément). Son thème suit celui d'Ossie par le raccord `urban-bpmn { --ub-* }` de
 // styles.css. En lecture seule : on explore, on ne modifie pas.
 // Recherche d'un objet (Ctrl/Commande + F) et recadrage : `DiagramFrame`, commun à tous les
-// diagrammes.
+// diagrammes. La recherche est confiée à Ossie (délégué `search`, urban-bpmn 0.4.0) : un
+// élément rattaché est aussi trouvé par le nom de son objet dans la cartographie
+// (`bpmnLinkedSearch`), même renommé dans le dessin.
 
 interface Props {
   xml: string
@@ -45,17 +47,31 @@ export function ProcessEditor({ xml, references, delegates, readOnly, onChanged,
         const element = document.createElement(BPMN_TAG) as BpmnElement
         // Avant l'ajout au document : le mode est lu à la création de l'éditeur.
         element.readOnly = readOnly
+        // Le nom, dans la cartographie, des objets rattachés : ceux de l'ouverture, puis
+        // ceux posés ou rattachés depuis (la clé d'un outil peut être `type/CLÉ`).
+        const names = new Map(references.map((r) => [r.cle, r.nom]))
+        const linked = bpmnLinkedSearch((cle) => names.get(cle))
         element.delegates = {
           toolbox: (context) => latest.current.delegates.toolbox?.(context) ?? Promise.resolve([]),
-          drop: (cle) => latest.current.delegates.drop!(cle),
+          drop: async (cle) => {
+            const dropped = await latest.current.delegates.drop!(cle)
+            names.set(cle.slice(cle.lastIndexOf('/') + 1), dropped.nom)
+            for (const member of dropped.membres ?? []) names.set(member.cle, member.nom)
+            return dropped
+          },
           action: (cle, action) => latest.current.delegates.action?.(cle, action),
-          attach: (context) => latest.current.delegates.attach?.(context) ?? Promise.resolve(null),
+          attach: async (context) => {
+            const chosen = (await latest.current.delegates.attach?.(context)) ?? null
+            if (chosen) names.set(chosen.cle, chosen.nom)
+            return chosen
+          },
+          search: linked.delegate,
         }
         element.addEventListener('changed', () => latest.current.onChanged?.())
         container.replaceChildren(element)
         await element.loadXml(xml, { references })
         if (cancelled) return
-        setNavigator(bpmnNavigator(element))
+        setNavigator(bpmnNavigator(element, linked))
         latest.current.onReady?.(element)
       })
       .catch((e: unknown) => {

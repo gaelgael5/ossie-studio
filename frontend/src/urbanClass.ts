@@ -11,12 +11,13 @@
 // `structure="host"` (l'attribut est sans effet, `urban-class-request` n'est jamais émis).
 // La 0.3.0 ajoute la recherche par nom (`search`), la conversion PlantUML et le standard
 // d'export urban-* (`getExportCapabilities`, `exportDiagram`) : seule la recherche est
-// déclarée ici, Ossie ne se sert pas encore du reste. Les écrans d'Ossie ne l'ouvrent
-// aujourd'hui qu'en lecture seule.
+// déclarée ici, Ossie ne se sert pas encore du reste. La 1.0.0 réunit les délégués dans
+// `delegates` et confie la recherche à l'hôte s'il le veut (`delegates.search`). Les écrans
+// d'Ossie ne l'ouvrent aujourd'hui qu'en lecture seule.
 
 import { withBuild } from './assetBuild'
-import { accepted } from './diagramNavigator'
-import type { DiagramNavigator } from './diagramNavigator'
+import { linkedSearch } from './diagramNavigator'
+import type { DiagramNavigator, LinkedSearch } from './diagramNavigator'
 
 export const CLASS_ASSETS = '/api/class'
 export const CLASS_TAG = 'urban-class'
@@ -107,23 +108,43 @@ export interface ClassErrorDetail {
  * commentaire). Une promesse rejetée donne l'avertissement `REFERENCE_UNRESOLVED`. */
 export type ClassSchemaResolver = (reference: ClassReference) => Promise<unknown>
 
+/** Un objet proposé au délégué `search` (`SearchCandidate`) : une boîte ou une relation,
+ * telle que `getModel()` la rend, avec son entrée d'annexe (dont `reference`, l'objet lié). */
+export interface ClassSearchCandidate {
+  id: string
+  label: string
+  trouve: boolean
+  objet: { kind: string; id: string; label: string; extend?: ClassExtendEntry }
+}
+
+/** Les délégués de l'élément (`UrbanClassDelegates`, 1.0.0), lus au moment de servir. */
+export interface ClassDelegates {
+  schemaResolver?: ClassSchemaResolver
+  /** La recherche confiée à l'hôte : reçoit TOUS les objets du diagramme, rend les
+   * identifiants à garder, dans l'ordre. Absent, le composant cherche seul. */
+  search?: (texte: string, candidats: ClassSearchCandidate[]) => string[] | Promise<string[]>
+}
+
 /** Ce qu'Ossie utilise de l'élément `<urban-class>`. */
 export interface UrbanClassElement extends HTMLElement {
   readonly: boolean
+  /** Tous les délégués d'un coup (1.0.0) ; `schemaResolver` en est un raccourci. */
+  delegates: ClassDelegates
   schemaResolver: ClassSchemaResolver | null
   setSource(source: ClassSource): void
   getSource(): { mermaid: string; extend: ClassExtend }
   /** Le modèle affiché : chaque boîte avec sa place effective (rangée dans l'annexe, ou
    *  calculée par le composant). Lève `UNSUPPORTED_DIAGRAM` sans diagramme chargé. */
   getModel(): { genre: ClassGenre; boxes: { id: string; label: string; position: { x: number; y: number } }[] }
-  /** Sélectionne des éléments (0.3.0 : une liste d'identifiants ou un seul) sans émettre
-   *  `urban-class-select` ; lève `UNKNOWN_ID` pour un identifiant inconnu. */
-  select(ids: string | string[]): void
+  /** Sélectionne des éléments (1.0.0) : un identifiant ou une liste. Sélectionne comme un
+   *  clic — émet `urban-class-select` — et amène la sélection à l'écran. `false`, sans rien
+   *  changer : identifiant inconnu, ou aucun diagramme chargé. */
+  select(ids: string | string[]): boolean
   /** Les éléments sélectionnés. */
   getSelection(): ClassItem[]
-  /** Les éléments sélectionnables dont l'identifiant ou le libellé contient le texte, casse
-   *  et accents ignorés (0.3.0) ; un texte vide ne rend rien. */
-  search(text: string): { id: string; label: string }[]
+  /** Les boîtes et les relations dont le libellé contient le texte, casse et accents ignorés
+   *  (1.0.0) ; un texte vide les liste toutes. Les membres d'une boîte n'en font plus partie. */
+  search(texte: string): Promise<{ id: string; label: string }[]>
   /** Ajuste le zoom pour voir le dessin en entier (défaut) ou sur sa largeur, et le
    *  recentre dans la zone visible. */
   fit(mode?: 'width' | 'all'): void
@@ -131,46 +152,31 @@ export interface UrbanClassElement extends HTMLElement {
   exportSvg(): Promise<string>
 }
 
-/** Amène l'élément sélectionné dans la partie visible du dessin, s'il n'y est pas déjà.
- * `select` d'urban-class 0.3.0 surligne l'élément sans faire défiler le dessin, à la
- * différence des quatre autres composants urban-* : sur un grand diagramme, l'objet trouvé
- * restait hors de l'écran. Le dessin est lu dans la racine d'ombre de l'élément
- * (`data-selected`), faute de mieux dans le contrat ; seule la zone du dessin défile, pas
- * la page. À retirer quand `select` amènera lui-même l'élément à l'écran. */
-function revealSelection(element: UrbanClassElement, tries = 5): void {
-  // Le composant redessine sa sélection après `select` : on attend l'image suivante.
-  requestAnimationFrame(() => {
-    const selected = element.shadowRoot?.querySelector('[data-selected="true"]')
-    if (!selected) {
-      if (tries > 1) revealSelection(element, tries - 1)
-      return
-    }
-    let scroller = selected.parentElement
-    while (scroller && !/auto|scroll/.test(getComputedStyle(scroller).overflow)) scroller = scroller.parentElement
-    if (!scroller) return
-    const box = selected.getBoundingClientRect()
-    const view = scroller.getBoundingClientRect()
-    const visible = box.left >= view.left && box.right <= view.right && box.top >= view.top && box.bottom <= view.bottom
-    if (visible) return
-    scroller.scrollBy({
-      left: box.left + box.width / 2 - (view.left + view.width / 2),
-      top: box.top + box.height / 2 - (view.top + view.height / 2),
-    })
-  })
+/** La recherche d'un diagramme de classes étendue aux objets liés : une boîte est aussi
+ * trouvée par le nom de l'objet vers lequel elle pointe (`reference` de son entrée
+ * d'annexe). */
+export function classLinkedSearch(): LinkedSearch<ClassSearchCandidate> {
+  return linkedSearch((c) => ({
+    key: c.id,
+    found: c.trouve,
+    label: c.label,
+    linked: [c.objet.extend?.reference?.nom],
+  }))
 }
 
 /** Recherche, sélection et cadrage d'un diagramme de classes ou entité-relation, dans la
- * forme commune aux diagrammes. L'identifiant dit à quelle boîte appartient un membre
- * (`Commande#0`) : il est montré quand il diffère du libellé. */
-export function classNavigator(element: UrbanClassElement): DiagramNavigator {
+ * forme commune aux diagrammes. L'identifiant (nom Mermaid de la boîte) est montré quand il
+ * diffère du libellé. */
+export function classNavigator(element: UrbanClassElement, linked?: LinkedSearch<ClassSearchCandidate>): DiagramNavigator {
   return {
-    search: (text) =>
-      element.search(text).map((m) => ({ id: m.id, label: m.label || m.id, detail: m.id === m.label ? undefined : m.id })),
-    select: (id) => {
-      if (!accepted(() => element.select(id))) return false
-      revealSelection(element)
-      return true
-    },
+    search: async (text) =>
+      (await element.search(text)).map((m) => ({
+        id: m.id,
+        label: m.label || m.id,
+        detail: m.id === m.label ? undefined : m.id,
+        linked: linked?.linkedName(m.id, text),
+      })),
+    select: (id) => element.select(id),
     fit: () => element.fit(),
   }
 }

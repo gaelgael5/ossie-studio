@@ -6,7 +6,8 @@
 
 import type { CartoDropResult, CartoToolGroup } from '../apiClient'
 import { withBuild } from '../assetBuild'
-import type { DiagramNavigator } from '../diagramNavigator'
+import { linkedSearch } from '../diagramNavigator'
+import type { DiagramNavigator, LinkedSearch } from '../diagramNavigator'
 import type { StandardExport } from './urbanExport'
 
 export const ARCHIMATE_ASSETS = '/api/archimate'
@@ -49,6 +50,19 @@ export interface ArchimateDelegates {
   /** Fourni, le composant n'ouvre plus son panneau de nouvelle relation : Ossie ouvre sa
    * fenêtre « Relier » (ticket b7e31e48). `null` annule le geste. */
   connect?: (cleSource: string, cleCible: string) => Promise<ConnectResult | null>
+  /** La recherche confiée à l'hôte (0.6.0) : reçoit TOUS les objets posés dans les vues,
+   * rend les clés à garder, dans l'ordre. Absent, le composant cherche seul. */
+  search?: (texte: string, candidats: ArchimateSearchCandidate[]) => string[] | Promise<string[]>
+}
+
+/** Un objet proposé au délégué `search` (`SearchCandidate`) : sa clé, son libellé dessiné,
+ * le verdict du composant (`trouve` : le libellé contient le texte) et ses données
+ * vivantes (`CartographyObject` ; une relation porte `source` et `cible`). */
+export interface ArchimateSearchCandidate {
+  cle: string
+  libelle: string
+  trouve: boolean
+  objet: { cle: string; type: string; nom?: string; source?: string; cible?: string }
 }
 
 /** Ce que rend l'enregistrement : ce que l'hôte écrit (ticket c3dd045c). */
@@ -82,20 +96,36 @@ export interface ArchimateElement extends HTMLElement, StandardExport {
    *  `null` si rien n'a été cadré (aucun modèle, élément masqué). */
   fit: (options?: { padding?: number; minZoom?: number; maxZoom?: number }) => number | null
   /** Les objets (éléments et relations) posés dans les vues du modèle dont le libellé
-   *  contient le texte, casse et accents ignorés (0.5.0) ; un texte vide les liste tous. */
-  search: (texte: string) => { cle: string; libelle: string }[]
+   *  contient le texte, casse et accents ignorés ; un texte vide les liste tous. Depuis la
+   *  0.6.0 : une promesse, et le délégué `search` de l'hôte choisit le résultat. */
+  search: (texte: string) => Promise<{ cle: string; libelle: string }[]>
   /** Sélectionne l'objet de cette clé et l'amène à l'écran (0.5.0) ; ouvre d'abord la
    *  première vue qui le pose si la vue affichée ne le pose pas. Émet `selection`, comme
    *  un clic. `false` : aucune vue ne le pose. */
   select: (cle: string) => Promise<boolean>
 }
 
+/** La recherche d'un modèle étendue aux objets liés. Chaque objet du dessin est un objet
+ * de la cartographie : il est aussi trouvé par son nom, quand la règle d'affichage du modèle
+ * dessine autre chose que lui. */
+export function archimateLinkedSearch(): LinkedSearch<ArchimateSearchCandidate> {
+  return linkedSearch((c) => ({ key: c.cle, found: c.trouve, label: c.libelle, linked: [c.objet.nom] }))
+}
+
 /** Recherche, sélection et cadrage d'un modèle, dans la forme commune aux diagrammes. La
  * clé de l'objet distingue deux objets de même nom. */
-export function archimateNavigator(element: ArchimateElement): DiagramNavigator {
+export function archimateNavigator(
+  element: ArchimateElement,
+  linked?: LinkedSearch<ArchimateSearchCandidate>,
+): DiagramNavigator {
   return {
-    search: (text) =>
-      element.search(text).map((m) => ({ id: m.cle, label: m.libelle, detail: m.cle === m.libelle ? undefined : m.cle })),
+    search: async (text) =>
+      (await element.search(text)).map((m) => ({
+        id: m.cle,
+        label: m.libelle,
+        detail: m.cle === m.libelle ? undefined : m.cle,
+        linked: linked?.linkedName(m.cle, text),
+      })),
     select: (id) => element.select(id),
     fit: () => void element.fit(),
   }

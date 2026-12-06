@@ -9,6 +9,7 @@ import {
   SEQUENCE_SELECT_EVENT,
   SEQUENCE_TAG,
   loadUrbanSequence,
+  sequenceLinkedSearch,
   sequenceNavigator,
 } from './urbanSequence'
 import type { SequenceElement, SequenceSelectDetail } from './urbanSequence'
@@ -24,8 +25,11 @@ import type { SequenceElement, SequenceSelectDetail } from './urbanSequence'
 // droit d'écrire, il s'ouvre en lecture seule (`readonly`) : on sélectionne, rien ne se
 // modifie.
 // Recherche d'un élément (Ctrl/Commande + F) et recadrage : `DiagramFrame`, commun à tous
-// les diagrammes ; inactifs sur le texte Mermaid. Le composant ne prévient pas d'une
-// sélection faite par programme : l'élément trouvé est remonté ici à la page, comme un clic.
+// les diagrammes ; inactifs sur le texte Mermaid. L'élément trouvé est sélectionné comme par
+// un clic : le composant émet `urban-sequence-select`, la page montre ses propriétés. La
+// recherche est confiée à Ossie (délégué `search`, urban-sequence 2.0.0) : un participant
+// est aussi trouvé par le nom de l'objet lié, un message par celui de sa relation
+// (`sequenceLinkedSearch`).
 
 export type SequenceView = 'diagram' | 'source'
 
@@ -66,7 +70,8 @@ export function SequenceEditor({ mermaid, extend, view, readOnly = false, onChan
         created.readonly = readOnly
         created.toolbox = 'none'
         created.view = latest.current.view
-        created.delegates = { textEditor: blockNoteTextEditor }
+        const linked = sequenceLinkedSearch()
+        created.delegates = { textEditor: blockNoteTextEditor, search: linked.delegate }
         created.addEventListener(SEQUENCE_CHANGE_EVENT, () => latest.current.onChanged?.())
         created.addEventListener(SEQUENCE_SELECT_EVENT, (event) => {
           // Pas de fenêtre intégrée : le panneau de propriétés d'Ossie prend le relais.
@@ -85,18 +90,7 @@ export function SequenceEditor({ mermaid, extend, view, readOnly = false, onChan
         }
         element.current = created
         setOpened((n) => n + 1)
-        const base = sequenceNavigator(created)
-        setNavigator({
-          ...base,
-          select: async (id) => {
-            if (!(await base.select(id))) return false
-            latest.current.onSelect?.({
-              items: created.getSelection(),
-              apply: (item, patch) => created.update(item, patch),
-            })
-            return true
-          },
-        })
+        setNavigator(sequenceNavigator(created, linked))
         latest.current.onReady?.(created)
       })
       .catch((e: unknown) => {

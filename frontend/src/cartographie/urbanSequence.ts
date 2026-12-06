@@ -8,8 +8,8 @@
 // `types/web-component/UrbanSequenceElement.d.ts`, `types/model/document.d.ts`).
 
 import { withBuild } from '../assetBuild'
-import { accepted } from '../diagramNavigator'
-import type { DiagramNavigator } from '../diagramNavigator'
+import { linkedSearch } from '../diagramNavigator'
+import type { DiagramNavigator, LinkedSearch } from '../diagramNavigator'
 import type { StandardExport } from './urbanExport'
 
 export const SEQUENCE_ASSETS = '/api/sequence'
@@ -158,6 +158,15 @@ export type SequenceTextEditor = (
   options: { value: string; onChange: (value: string) => void; item: SequenceItem },
 ) => () => void
 
+/** Un objet proposé au délégué `search` (`SearchCandidate`) : `objet` est l'item tel que
+ * `getModel()` le rend, avec son entrée d'annexe (dont `reference`, l'objet lié). */
+export interface SequenceSearchCandidate {
+  cle: string
+  libelle: string
+  trouve: boolean
+  objet: SequenceItem
+}
+
 /** `getExportCapabilities` et `exportDiagram` (standard d'export urban-*, depuis 1.2.0) :
  * voir `urbanExport.ts` ; absentes d'une version plus ancienne. */
 export interface SequenceElement extends HTMLElement, StandardExport {
@@ -165,7 +174,12 @@ export interface SequenceElement extends HTMLElement, StandardExport {
   /** `none` masque la boîte à outils intégrée (Ossie affiche la sienne). */
   toolbox: 'default' | 'none'
   view: 'diagram' | 'source'
-  delegates: { textEditor?: SequenceTextEditor }
+  delegates: {
+    textEditor?: SequenceTextEditor
+    /** La recherche confiée à l'hôte (2.0.0) : reçoit TOUS les objets du diagramme, rend
+     * les clés à garder, dans l'ordre. Absent, le composant cherche seul. */
+    search?: (texte: string, candidats: SequenceSearchCandidate[]) => string[] | Promise<string[]>
+  }
   setSource: (source: { mermaid: string; extend?: SequenceExtend | Record<string, unknown> | string | null }) => void
   getSource: () => SequenceSource
   getModel: () => SequenceModel
@@ -183,13 +197,14 @@ export interface SequenceElement extends HTMLElement, StandardExport {
   /** Modifie l'entrée d'annexe du diagramme entier (le Mermaid ne change pas) ; émet
    * `urban-sequence-change` et s'annule comme toute modification. */
   updateDiagram: (patch: SequenceDiagramPatch) => void
-  /** Sélectionne par programme : une liste d'identifiants, ou un seul (1.3.0 : un `slug`
-   *  rendu par `search`). Amène le premier élément à l'écran s'il est hors de vue. N'émet
-   *  pas `urban-sequence-select` ; lève `UNKNOWN_ID` pour un identifiant inconnu. */
-  select: (ids: string | string[]) => void
-  /** Les objets dont le nom correspond au texte, casse et accents ignorés (1.3.0) ; un
-   *  texte vide ne rend rien. `slug` : l'identifiant de l'item, que prend `select`. */
-  search: (text: string) => { slug: string; label: string }[]
+  /** Sélectionne par programme (2.0.0) : une clé rendue par `search`, ou une liste ; amène
+   *  la sélection à l'écran et émet `urban-sequence-select`, comme un clic. `false`, sans
+   *  rien changer : une clé ne désigne aucun objet. */
+  select: (keys: string | string[]) => boolean
+  /** Les objets du diagramme (participants, messages, notes, blocs) dont le libellé contient
+   *  le texte, casse et accents ignorés (2.0.0) ; un texte vide les liste tous. `cle` :
+   *  l'identifiant de l'item, que prend `select`. */
+  search: (text: string) => Promise<{ cle: string; libelle: string }[]>
   /** Ajuste le zoom à la zone (1.3.0 : sans argument, le dessin entier, lisible et centré). */
   fit: (mode?: 'fit' | 'width' | 'all') => void
   getSelection: () => SequenceItem[]
@@ -198,11 +213,31 @@ export interface SequenceElement extends HTMLElement, StandardExport {
   exportSvg: () => Promise<string>
 }
 
+/** La recherche d'une séquence étendue aux objets liés : un participant est aussi trouvé
+ * par le nom de l'objet qu'il représente, un message par celui de la relation qu'il porte
+ * (`reference` de leur entrée d'annexe, nom remis à jour à l'ouverture). */
+export function sequenceLinkedSearch(): LinkedSearch<SequenceSearchCandidate> {
+  return linkedSearch((c) => ({
+    key: c.cle,
+    found: c.trouve,
+    label: c.libelle,
+    linked: [c.objet.extend?.reference?.nom],
+  }))
+}
+
 /** Recherche, sélection et cadrage d'une séquence, dans la forme commune aux diagrammes. */
-export function sequenceNavigator(element: SequenceElement): DiagramNavigator {
+export function sequenceNavigator(
+  element: SequenceElement,
+  linked?: LinkedSearch<SequenceSearchCandidate>,
+): DiagramNavigator {
   return {
-    search: (text) => element.search(text).map((m) => ({ id: m.slug, label: m.label })),
-    select: (id) => accepted(() => element.select(id)),
+    search: async (text) =>
+      (await element.search(text)).map((m) => ({
+        id: m.cle,
+        label: m.libelle,
+        linked: linked?.linkedName(m.cle, text),
+      })),
+    select: (id) => element.select(id),
     fit: () => element.fit(),
   }
 }

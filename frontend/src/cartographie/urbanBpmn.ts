@@ -6,7 +6,8 @@
 
 import type { CartoBpmnObject, CartoToolGroup } from '../apiClient'
 import { withBuild } from '../assetBuild'
-import type { DiagramNavigator } from '../diagramNavigator'
+import { linkedSearch } from '../diagramNavigator'
+import type { DiagramNavigator, LinkedSearch } from '../diagramNavigator'
 import type { StandardExport } from './urbanExport'
 
 export const BPMN_ASSETS = '/api/bpmn'
@@ -28,6 +29,19 @@ export interface BpmnDelegates {
   drop?: (cle: string) => Promise<BpmnDropResult>
   action?: (cle: string, action: string) => Promise<void> | void
   attach?: (context: { elementId: string; type: string; cle?: string }) => Promise<CartoBpmnObject | null>
+  /** La recherche confiée à l'hôte (0.4.0) : reçoit TOUS les objets posés dans les vues,
+   * rend les clés à garder, dans l'ordre. Absent, le composant cherche seul. */
+  search?: (texte: string, candidats: BpmnSearchCandidate[]) => string[] | Promise<string[]>
+}
+
+/** Un objet proposé au délégué `search` (`SearchCandidate`). `cle` : la clé de l'objet de
+ * la cartographie auquel l'élément est rattaché, sinon l'identifiant de l'élément BPMN.
+ * `objet.type` : le type de l'objet rattaché, sinon le type BPMN (`bpmn:Task`). */
+export interface BpmnSearchCandidate {
+  cle: string
+  libelle: string
+  trouve: boolean
+  objet: { cle: string; type: string; nom?: string; source?: string; cible?: string }
 }
 
 /** `getExportCapabilities` et `exportDiagram` (standard d'export urban-*, depuis 0.2.0) :
@@ -42,21 +56,25 @@ export interface BpmnElement extends HTMLElement, StandardExport {
   /** Centre le dessin à un zoom lisible (0.3.0) : le zoom appliqué, ou `null` si l'élément
    *  n'est pas affiché. */
   fit: (options?: { minZoom?: number; maxZoom?: number; padding?: number }) => number | null
-  /** Les objets nommés dont le nom correspond au texte, casse et accents ignorés (0.3.0) ;
-   *  un texte vide ne rend rien. `slug` : l'identifiant de l'élément, que prend `select`. */
-  search: (text: string) => { slug: string; label: string }[]
-  /** Sélectionne l'objet et l'amène à l'écran (0.3.0) ; `null` vide la sélection. Émet
-   *  `selection`, comme un clic. `false` : identifiant inconnu. */
-  select: (slug: string | null) => boolean
+  /** Les objets (éléments et relations) posés dans les vues du processus dont le libellé
+   *  contient le texte, casse et accents ignorés (0.4.0) ; un texte vide les liste tous.
+   *  `cle` : la clé de l'objet de la cartographie auquel l'élément est rattaché, sinon
+   *  l'identifiant de l'élément BPMN ; c'est ce que prend `select`. */
+  search: (texte: string) => Promise<{ cle: string; libelle: string }[]>
+  /** Sélectionne l'objet de cette clé et l'amène à l'écran (0.4.0) ; ouvre d'abord la vue
+   *  qui le pose (sous-processus replié). Émet `selection`, comme un clic. `false` : aucune
+   *  vue ne le pose. */
+  select: (cle: string) => Promise<boolean>
   /** La façade de l'éditeur ; `getDiagram()` rend le modeleur bpmn-js. Null tant que
    *  l'élément n'est pas dans la page. */
   editor: { getDiagram: () => { get: (service: string) => unknown } | null } | null
 }
 
-/** Redit au dessin la taille de sa zone. urban-bpmn 0.3.0 la mesure avant d'avoir posé sa
- * boîte à outils : tant que rien ne la lui fait relire, `select` amène l'objet 200 px trop
- * à droite — hors de la zone visible quand il est au bord. `canvas.resized()` est l'appel
- * prévu par diagram-js ; à retirer quand le composant le fera lui-même. */
+/** Redit au dessin la taille de sa zone. urban-bpmn (0.3.0, encore en 0.4.0) la mesure avant
+ * d'avoir posé sa boîte à outils : tant que rien ne la lui fait relire, `select` amène
+ * l'objet 200 px trop à droite — hors de la zone visible quand il est au bord.
+ * `canvas.resized()` est l'appel prévu par diagram-js ; à retirer quand le composant le
+ * fera lui-même. */
 function refreshCanvasSize(element: BpmnElement): void {
   try {
     const canvas = element.editor?.getDiagram()?.get('canvas') as { resized?: () => void } | undefined
@@ -66,10 +84,23 @@ function refreshCanvasSize(element: BpmnElement): void {
   }
 }
 
+/** La recherche d'un processus étendue aux objets liés. `nameOf` : le nom, dans la
+ * cartographie, de l'objet de cette clé (rien pour un élément qui n'est rattaché à aucun
+ * objet). Le composant applique ce nom à l'élément à l'ouverture ; renommé depuis dans le
+ * dessin, l'élément reste trouvé par le nom de son objet. */
+export function bpmnLinkedSearch(nameOf: (cle: string) => string | undefined): LinkedSearch<BpmnSearchCandidate> {
+  return linkedSearch((c) => ({ key: c.cle, found: c.trouve, label: c.libelle, linked: [nameOf(c.cle)] }))
+}
+
 /** Recherche, sélection et cadrage d'un processus, dans la forme commune aux diagrammes. */
-export function bpmnNavigator(element: BpmnElement): DiagramNavigator {
+export function bpmnNavigator(element: BpmnElement, linked?: LinkedSearch<BpmnSearchCandidate>): DiagramNavigator {
   return {
-    search: (text) => element.search(text).map((m) => ({ id: m.slug, label: m.label })),
+    search: async (text) =>
+      (await element.search(text)).map((m) => ({
+        id: m.cle,
+        label: m.libelle,
+        linked: linked?.linkedName(m.cle, text),
+      })),
     select: (id) => {
       refreshCanvasSize(element)
       return element.select(id)

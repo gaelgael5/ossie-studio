@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent, RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { DiagramMatch, DiagramNavigator } from '../diagramNavigator'
@@ -20,6 +20,8 @@ import { Icon } from './IconButton'
 // - « Rechercher » (ou Ctrl/Commande + F) ouvre la fenêtre : les objets dont le nom
 //   correspond au texte, au fil de la frappe ; ↑/↓ pour parcourir, Entrée ou un clic pour
 //   sélectionner l'objet dans le dessin (le composant l'amène à l'écran), Échap pour fermer.
+//   Un objet est aussi trouvé par le nom de l'objet de la cartographie auquel il est lié :
+//   la ligne le dit (« lié à … »).
 // - « Recentrer » centre le dessin dans sa zone, à une taille lisible.
 // Tout passe par `DiagramNavigator` : le cadre ne connaît aucun composant.
 
@@ -35,12 +37,15 @@ interface Props {
   /** Faux quand le dessin n'est pas ce qui est affiché (table d'une décision, texte Mermaid
    *  d'une séquence) : outils inactifs, raccourci laissé au navigateur. */
   active?: boolean
+  /** Ce que dit la fenêtre quand le diagramme n'a aucun objet à chercher, si le langage a
+   *  plus précis à dire que « aucun objet ». */
+  nothingNote?: string
 }
 
 /** Au-delà, la liste demande de préciser : on ne parcourt pas 300 lignes au clavier. */
 const SHOWN = 50
 
-export function DiagramFrame({ className, label, hostRef, navigator, active = true }: Props) {
+export function DiagramFrame({ className, label, hostRef, navigator, active = true, nothingNote }: Props) {
   const { t } = useTranslation()
   const frame = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
@@ -113,6 +118,7 @@ export function DiagramFrame({ className, label, hostRef, navigator, active = tr
           query={query}
           onQuery={setQuery}
           asked={asked}
+          nothingNote={nothingNote}
           keep={trigger}
           onClose={(refocus) => {
             setOpen(false)
@@ -167,6 +173,7 @@ function DiagramSearch({
   query,
   onQuery,
   asked,
+  nothingNote,
   keep,
   onClose,
 }: {
@@ -176,6 +183,7 @@ function DiagramSearch({
   onQuery: (query: string) => void
   /** Change quand la recherche est redemandée au clavier : le champ reprend le clavier. */
   asked: number
+  nothingNote?: string
   /** Le bouton qui ouvre la fenêtre : un clic dessus la referme lui-même. */
   keep: RefObject<HTMLElement | null>
   /** `refocus` : rendre le clavier au bouton (fermeture au clavier, sans objet choisi). */
@@ -189,14 +197,23 @@ function DiagramSearch({
   // L'objet choisi n'est plus dans le diagramme (retiré entre la recherche et le clic).
   const [gone, setGone] = useState(false)
 
-  const matches = useMemo<DiagramMatch[]>(() => {
-    try {
-      return navigator.search(query.trim())
-    } catch {
-      return []
+  // `null` : la première réponse n'est pas encore arrivée (rien à dire sur le résultat).
+  const [matches, setMatches] = useState<DiagramMatch[] | null>(null)
+  // La recherche est une promesse : seule la réponse au dernier texte saisi est gardée. Une
+  // recherche refusée (délégué en échec, diagramme retiré) ne trouve rien.
+  useEffect(() => {
+    let stale = false
+    navigator
+      .search(query.trim())
+      .catch((): DiagramMatch[] => [])
+      .then((found) => {
+        if (!stale) setMatches(found)
+      })
+    return () => {
+      stale = true
     }
   }, [navigator, query])
-  const shown = matches.slice(0, SHOWN)
+  const shown = (matches ?? []).slice(0, SHOWN)
   const current = Math.min(active, Math.max(shown.length - 1, 0))
 
   // À l'ouverture, et à chaque Ctrl/Commande + F : le clavier dans le champ, le dernier
@@ -298,13 +315,19 @@ function DiagramSearch({
             <span className="diagram-search-label">
               <Highlighted label={match.label} query={query} />
             </span>
-            {match.detail ? <span className="diagram-search-detail mono">{match.detail}</span> : null}
+            {match.linked ? (
+              <span className="diagram-search-detail">
+                {t('diagramSearchLinked')} <Highlighted label={match.linked} query={query} />
+              </span>
+            ) : match.detail ? (
+              <span className="diagram-search-detail mono">{match.detail}</span>
+            ) : null}
           </li>
         ))}
       </ul>
-      {matches.length === 0 ? (
+      {matches === null ? null : matches.length === 0 ? (
         <p className="diagram-search-note muted" role="status">
-          {query.trim() === '' ? t('diagramSearchHint') : t('diagramSearchEmpty')}
+          {query.trim() === '' ? (nothingNote ?? t('diagramSearchNothing')) : t('diagramSearchEmpty')}
         </p>
       ) : matches.length > SHOWN ? (
         <p className="diagram-search-note muted" role="status">

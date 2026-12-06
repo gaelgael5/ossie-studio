@@ -10,6 +10,7 @@ import {
   DMN_SELECTION_EVENT,
   DMN_TAG,
   DMN_VIEW_EVENT,
+  dmnLinkedSearch,
   dmnNavigator,
   loadUrbanDmn,
   tableTarget,
@@ -27,8 +28,12 @@ import type { DmnAttachContext, DmnElement, DmnHostObject, DmnSelectedElement, D
 // table, rien ne se modifie. `attach` fournit la commande « Rattacher » du composant
 // (ticket 1112c0c0) : sans lui, la commande n'existe pas. « Table » ouvre la table de la
 // décision sélectionnée, ou demande laquelle (ticket a82fa90f, voir `tableTarget`).
-// Recherche d'un élément du schéma (Ctrl/Commande + F) et recadrage : `DiagramFrame`, commun
-// à tous les diagrammes ; inactifs tant que la table est affichée (le schéma est masqué).
+// Recherche (Ctrl/Commande + F) et recadrage : `DiagramFrame`, commun à tous les diagrammes ;
+// inactifs tant que la table est affichée (le schéma est masqué). Depuis urban-dmn 2.0.0, la
+// recherche porte sur les objets de la cartographie posés sur le schéma : un élément qui
+// n'est rattaché à aucun objet n'est pas proposé (la fenêtre le dit quand il n'y en a
+// aucun). Elle est confiée à Ossie (délégué `search`) : un élément rattaché est aussi trouvé
+// par le nom de son objet dans la cartographie (`dmnLinkedSearch`), même renommé.
 
 export type DecisionView = 'schema' | 'table'
 
@@ -96,11 +101,23 @@ export function DecisionEditor({
         if (cancelled || !container) return
         const created = document.createElement(DMN_TAG) as DmnElement
         created.readOnly = readOnly
+        // Le nom, dans la cartographie, des objets rattachés depuis l'ouverture.
+        const attached = new Map<string, string>()
+        const linked = dmnLinkedSearch(
+          (cle) => latest.current.references.find((r) => r.cle === cle)?.nom ?? attached.get(cle),
+        )
         created.delegates = {
           resolveObjectName: (ref) => latest.current.references.find((r) => r.cle === ref.cle)?.nom,
           ...(latest.current.attach
-            ? { attach: (context: DmnAttachContext) => latest.current.attach?.(context) ?? Promise.resolve(null) }
+            ? {
+                attach: async (context: DmnAttachContext) => {
+                  const chosen = (await latest.current.attach?.(context)) ?? null
+                  if (chosen) attached.set(chosen.cle, chosen.nom)
+                  return chosen
+                },
+              }
             : {}),
+          search: linked.delegate,
         }
         created.addEventListener(DMN_CHANGE_EVENT, () => {
           latest.current.onChanged?.()
@@ -120,7 +137,7 @@ export function DecisionEditor({
         }
         element.current = created
         setOpened((n) => n + 1)
-        setNavigator(dmnNavigator(created))
+        setNavigator(dmnNavigator(created, linked))
         latest.current.onDecisionCount?.(decisionCount(created))
         latest.current.onReady?.(created)
       })
@@ -172,6 +189,7 @@ export function DecisionEditor({
         hostRef={host}
         navigator={navigator}
         active={view === 'schema'}
+        nothingNote={t('cartoDmnSearchNothing')}
       />
       {choosing ? (
         <DecisionChoice

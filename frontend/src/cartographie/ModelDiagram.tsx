@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { DiagramFrame } from '../components/DiagramFrame'
 import { ErrorList } from '../components/ErrorList'
 import type { DiagramNavigator } from '../diagramNavigator'
-import { ARCHIMATE_TAG, archimateNavigator, loadUrbanArchimate } from './urbanArchimate'
+import { ARCHIMATE_TAG, archimateLinkedSearch, archimateNavigator, loadUrbanArchimate } from './urbanArchimate'
 import type { ArchimateDelegates, ArchimateElement } from './urbanArchimate'
 import type { DiagramSelection } from './ModelInspector'
 
@@ -17,7 +17,9 @@ import type { DiagramSelection } from './ModelInspector'
 // retiré du document, ne répond plus (« composant non attaché au document »). `onDetached`
 // le signale dès son retrait, sans attendre l'`onReady` du suivant.
 // Recherche d'un objet (Ctrl/Commande + F) et recadrage : `DiagramFrame`, commun à tous les
-// diagrammes ; un objet posé dans une autre vue du modèle y est trouvé, sa vue s'ouvre.
+// diagrammes ; un objet posé dans une autre vue du modèle y est trouvé, sa vue s'ouvre. La
+// recherche est confiée à Ossie (délégué `search`, urban-archimate 0.6.0) : un objet est
+// aussi trouvé par son nom dans la cartographie (`archimateLinkedSearch`).
 
 interface Props {
   hydrated: Record<string, unknown>
@@ -57,6 +59,7 @@ export function ModelDiagram({ hydrated, delegates, readOnly, onChanged, onReady
         // Gael : « dans la boîte à outils les catégories toujours collapsées ; si j'en ouvre
         // une la précédente se collapse » (ticket 8a216933, urban-archimate 0.2.2).
         element.toolboxAccordeon = true
+        const linked = archimateLinkedSearch()
         element.delegates = {
           toolbox: (context) => latest.current.delegates.toolbox?.(context) ?? Promise.resolve([]),
           drop: (cle) => latest.current.delegates.drop!(cle),
@@ -66,6 +69,7 @@ export function ModelDiagram({ hydrated, delegates, readOnly, onChanged, onReady
           ...(latest.current.delegates.connect
             ? { connect: (source: string, target: string) => latest.current.delegates.connect!(source, target) }
             : {}),
+          search: linked.delegate,
         }
         element.addEventListener('changed', () => latest.current.onChanged?.())
         element.addEventListener('selection', (event) =>
@@ -74,7 +78,7 @@ export function ModelDiagram({ hydrated, delegates, readOnly, onChanged, onReady
         container.replaceChildren(element)
         await element.loadModel(hydrated)
         if (cancelled) return
-        setNavigator(archimateNavigator(element))
+        setNavigator(archimateNavigator(element, linked))
         latest.current.onReady?.(element)
       })
       .catch((e: unknown) => {

@@ -412,7 +412,7 @@ tel qu'il est écrit : objets et relations retenus, vues, nœuds, connexions). L
 est un document à part (`carto_graphique`), jamais mêlé au modèle.
 
 **Le composant** est servi par l'application sous `/api/archimate`
-(`urban_archimate.mount`, paquet `urban-archimate==0.5.0`) : `urban-archimate.js` et
+(`urban_archimate.mount`, paquet `urban-archimate==0.6.0`) : `urban-archimate.js` et
 le schéma. Comme tous les composants embarqués (`/api/bpmn`, `/api/dmn`, `/api/sequence`,
 `/api/jslt-editor`), il est servi en `Cache-Control: no-cache` (`editor_assets.py`) et
 chargé avec le repère de construction du frontend (`?v=`, `assetBuild.ts`) : une montée
@@ -494,7 +494,7 @@ Code : `api/cartographie_processes.py` (routes sous
 
 ### L'éditeur d'un processus (feature 48335b93)
 
-Le composant `urban-bpmn` (paquet `urban-bpmn==0.3.0`) est servi par l'application sous
+Le composant `urban-bpmn` (paquet `urban-bpmn==0.4.0`) est servi par l'application sous
 `/api/bpmn` (`urban_bpmn.mount`). Code : `cartographie/process_tools.py`, routes dans
 `api/cartographie_processes.py`, front `CartoProcessPage.tsx`, `ProcessEditor.tsx`,
 `urbanBpmn.ts`.
@@ -655,7 +655,7 @@ de document, rattachement écrit dans le document, import possible non rattaché
 
 ### L'éditeur d'une séquence
 
-Le composant `urban-sequence` (paquet `urban-sequence==1.3.0`) est servi par l'application
+Le composant `urban-sequence` (paquet `urban-sequence==2.0.0`) est servi par l'application
 sous `/api/sequence` (`urban_sequence.mount`, sans cache comme les autres éditeurs). Routes
 sous `/api/spaces/{space}/branches/{branch}/cartographie/sequences` (`api/cartographie_sequences.py`) :
 
@@ -756,16 +756,35 @@ Le raccourci est laissé au navigateur quand le dessin n'est pas affiché (table
 décision, source d'une séquence : les deux outils sont alors inactifs), quand une fenêtre
 de l'application est ouverte, ou quand la saisie est dans un éditeur de code.
 
-Chaque composant urban-* a ses propres `search`, `select` et `fit` (urban-archimate 0.5.0,
-urban-bpmn 0.3.0, urban-dmn 1.0.0, urban-sequence 1.3.0, urban-class 0.3.0), de formes
-différentes. L'application ne voit qu'un contrat commun, `DiagramNavigator`
+**Objets liés.** Un objet d'un diagramme peut être lié à un objet de la cartographie : un
+élément BPMN ou DMN rattaché, le participant d'une séquence (ou un message, lié à une
+relation), une boîte par référence d'un diagramme de classes, l'objet même d'un modèle
+ArchiMate. La recherche le trouve aussi par le nom de cet objet, et la ligne le dit
+(« lié à … ») : un participant « Boutique » lié à l'objet « Site marchand » est trouvé en
+tapant « site » ; une tâche rattachée, renommée dans le dessin, reste trouvée par le nom de
+son objet. Les objets que le composant trouve seul (par leur libellé) viennent d'abord,
+dans son ordre ; ceux trouvés par leur seul objet lié ensuite.
+
+Chaque composant urban-* a ses propres `search`, `select` et `fit` (urban-archimate 0.6.0,
+urban-bpmn 0.4.0, urban-dmn 2.0.0, urban-sequence 2.0.0, urban-class 1.0.0), de formes
+voisines. L'application ne voit qu'un contrat commun, `DiagramNavigator`
 (`diagramNavigator.ts`) ; la traduction de chaque composant est à côté de ses types
 (`archimateNavigator`, `bpmnNavigator`, `dmnNavigator`, `sequenceNavigator`,
 `classNavigator`). Un nouveau type de diagramme n'a qu'à fournir son `DiagramNavigator` et
 rendre `DiagramFrame` à la place de sa zone de dessin.
 
-Trois raccords compensent un comportement du composant, à retirer quand il sera corrigé :
-`refreshCanvasSize` (`urbanBpmn.ts` : taille de la zone mal connue juste après l'ouverture),
-`revealSelection` (`urbanClass.ts` : `select` ne fait pas défiler le dessin), et la relance
-de `onSelect` après une sélection par la recherche pour les séquences et les classes (leur
-`select` n'émet pas d'événement).
+La recherche par l'objet lié passe par le délégué `search` de chaque composant : il reçoit
+le texte et tous les objets du diagramme (avec le verdict du composant, `trouve`, et leurs
+données), et rend les clés à garder. La règle est commune (`linkedSearch`, dans
+`diagramNavigator.ts`) ; chaque composant dit seulement où lire le nom de l'objet lié
+(`archimateLinkedSearch` : le nom de l'objet ; `bpmnLinkedSearch` et `dmnLinkedSearch` : le
+nom de l'objet rattaché, donné par Ossie ; `sequenceLinkedSearch` et `classLinkedSearch` :
+la `reference` de l'entrée d'annexe).
+
+À savoir sur les composants :
+
+- urban-dmn (2.0.0) ne cherche que les éléments rattachés à un objet de la cartographie ;
+  un schéma sans aucun élément rattaché n'a rien à chercher, la fenêtre le dit ;
+- urban-bpmn mesure encore mal sa zone juste après l'ouverture : `refreshCanvasSize`
+  (`urbanBpmn.ts`) la lui fait relire avant une sélection, à retirer quand le composant le
+  fera lui-même.

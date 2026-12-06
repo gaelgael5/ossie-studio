@@ -6,8 +6,8 @@
 
 import type { CartoDmnObject } from '../apiClient'
 import { withBuild } from '../assetBuild'
-import { accepted } from '../diagramNavigator'
-import type { DiagramNavigator } from '../diagramNavigator'
+import { accepted, linkedSearch } from '../diagramNavigator'
+import type { DiagramNavigator, LinkedSearch } from '../diagramNavigator'
 import type { StandardExport } from './urbanExport'
 
 export const DMN_ASSETS = '/api/dmn'
@@ -69,6 +69,16 @@ export interface DmnSelectedElement {
   reference?: DmnObjectRef
 }
 
+/** Un objet proposé au délégué `search` (`SearchCandidate`) : un objet de la cartographie
+ * posé sur le schéma. `objet` : la référence lue dans le fichier, et le nom que l'hôte a
+ * donné en dernier pour elle (`referencedObjects` de `setXml`, `refreshReferencedNames`). */
+export interface DmnSearchCandidate {
+  cle: string
+  libelle: string
+  trouve: boolean
+  objet: { cle: string; type?: string; nom?: string }
+}
+
 /** Le résumé du modèle ouvert (`UrbanDmnSummary`) : des compteurs, pas la liste des éléments. */
 export interface DmnSummary {
   decisions: number
@@ -87,6 +97,9 @@ export interface DmnElement extends HTMLElement, StandardExport {
     resolveObjectName?: (ref: DmnObjectRef) => string | undefined
     /** Absent : pas de commande « Rattacher » (jamais en lecture seule). */
     attach?: (context: DmnAttachContext) => Promise<DmnHostObject | null>
+    /** La recherche confiée à l'hôte (2.0.0) : reçoit TOUS les objets posés sur le schéma,
+     * rend les clés à garder, dans l'ordre. Absent, le composant cherche seul. */
+    search?: (texte: string, candidats: DmnSearchCandidate[]) => string[] | Promise<string[]>
   }
   setXml: (xml: string, options?: { referencedObjects?: ReadonlyArray<CartoDmnObject> }) => void
   getXml: () => string
@@ -105,29 +118,40 @@ export interface DmnElement extends HTMLElement, StandardExport {
   /** Centre le schéma à un zoom lisible (1.0.0). Sans effet quand la table est affichée ;
    *  lève `aucun_modele` sans modèle ouvert. */
   fit: () => void
-  /** Les éléments du schéma dont le nom contient le texte, casse et accents ignorés
-   *  (1.0.0) ; un texte vide les liste tous. `slug` : la clé de l'objet de la cartographie
-   *  auquel l'élément est rattaché, s'il l'est. Lève `aucun_modele`. */
-  search: (texte: string) => { slug?: string; label: string; elementId: string }[]
-  /** Sélectionne dans le schéma les éléments rattachés à cet objet, sinon l'élément de cet
-   *  identifiant (1.0.0). Émet `urban-dmn-selection`. Lève `element_inconnu`,
-   *  `element_sans_forme`, `aucun_modele`. */
-  select: (slugOrId: string) => void
+  /** Les objets de la cartographie posés sur le schéma (éléments rattachés ; un élément
+   *  sans objet n'en fait pas partie) dont le libellé contient le texte, casse et accents
+   *  ignorés (2.0.0) ; un texte vide les liste tous, aucun modèle ouvert : liste vide. */
+  search: (texte: string) => Promise<{ cle: string; libelle: string }[]>
+  /** Sélectionne dans le schéma toutes les formes de cet objet et les amène à l'écran
+   *  (2.0.0) ; revient d'abord au schéma si une table est affichée. Émet
+   *  `urban-dmn-selection`. `false` : aucune forme ne porte cette clé. */
+  select: (cle: string) => boolean
+}
+
+/** La recherche d'une décision étendue aux objets liés : un élément rattaché est aussi
+ * trouvé par le nom de son objet dans la cartographie. `nameOf` : ce nom, à jour (rien si
+ * l'hôte ne connaît pas l'objet : le nom que le composant a retenu sert alors). */
+export function dmnLinkedSearch(nameOf: (cle: string) => string | undefined): LinkedSearch<DmnSearchCandidate> {
+  return linkedSearch((c) => ({
+    key: c.cle,
+    found: c.trouve,
+    label: c.libelle,
+    linked: [nameOf(c.cle) ?? c.objet.nom],
+  }))
 }
 
 /** Recherche, sélection et cadrage d'une décision, dans la forme commune aux diagrammes. La
- * clé de l'objet rattaché distingue deux éléments de même nom. */
-export function dmnNavigator(element: DmnElement): DiagramNavigator {
+ * clé de l'objet distingue deux objets de même nom. */
+export function dmnNavigator(element: DmnElement, linked?: LinkedSearch<DmnSearchCandidate>): DiagramNavigator {
   return {
-    search: (text) => {
-      try {
-        return element.search(text).map((m) => ({ id: m.elementId, label: m.label || m.elementId, detail: m.slug }))
-      } catch {
-        // Aucun modèle ouvert : rien à trouver.
-        return []
-      }
-    },
-    select: (id) => accepted(() => element.select(id)),
+    search: async (text) =>
+      (await element.search(text)).map((m) => ({
+        id: m.cle,
+        label: m.libelle,
+        detail: m.cle === m.libelle ? undefined : m.cle,
+        linked: linked?.linkedName(m.cle, text),
+      })),
+    select: (id) => element.select(id),
     fit: () => void accepted(() => element.fit()),
   }
 }
