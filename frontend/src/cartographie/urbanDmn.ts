@@ -116,6 +116,9 @@ export interface DmnElement extends HTMLElement, StandardExport {
   readonly selection: DmnSelectedElement[]
   /** Lève une erreur si aucun modèle n'est ouvert. */
   getSummary: () => DmnSummary
+  /** Les décisions du modèle courant, enregistré ou non (1.0.0) ; lève `aucun_modele` sans
+   *  modèle ouvert. */
+  decisions: () => DmnDecisionEntry[]
   refreshReferencedNames: (objects: ReadonlyArray<CartoDmnObject>) => number
   openDecisionTable: (nodeId?: string) => Promise<string>
   closeDecisionTable: () => void
@@ -170,32 +173,48 @@ export function dmnNavigator(element: DmnElement, linked?: LinkedSearch<DmnSearc
   }
 }
 
-/** Ce que fait « Table » (ticket a82fa90f) : ouvrir une décision (sans id : la seule du
- * modèle, ou nombre inconnu), demander laquelle parmi celles sélectionnées, demander d'en
- * sélectionner une, ou rien (aucune décision). */
+/** Une décision du modèle (`DecisionEntry`, 1.0.0) : dessinée ou non, dans l'ordre du
+ * modèle ; `elementId` va tel quel à `openDecisionTable`. */
+export interface DmnDecisionEntry {
+  elementId: string
+  nom: string
+  /** Vrai quand son expression est une table de décision. */
+  aTable: boolean
+}
+
+/** Ce que fait « Table » (tickets a82fa90f et f797b23c) : ouvrir une décision (sans id :
+ * liste illisible), demander laquelle (`among` : parmi celles sélectionnées, ou parmi toutes
+ * celles du modèle), ou rien (aucune décision). */
 export type DmnTableTarget =
   | { kind: 'open'; decisionId?: string }
-  | { kind: 'choose'; decisions: DmnSelectedElement[] }
-  | { kind: 'select' }
+  | { kind: 'choose'; among: 'selection' | 'model'; decisions: DmnDecisionEntry[] }
   | { kind: 'none' }
 
-/** `decisionCount` : nombre de décisions du modèle, `null` s'il n'a pas pu être lu. */
-export function tableTarget(selection: ReadonlyArray<DmnSelectedElement>, decisionCount: number | null): DmnTableTarget {
+/** `decisions` : les décisions du modèle (`decisions()`), `null` si elles n'ont pas pu être
+ * lues. */
+export function tableTarget(
+  selection: ReadonlyArray<DmnSelectedElement>,
+  decisions: ReadonlyArray<DmnDecisionEntry> | null,
+): DmnTableTarget {
   // Une Input Data (ou tout autre élément) sélectionnée compte comme « aucune décision
-  // sélectionnée » ; une sélection multiple ne garde que ses décisions (critères 4 et 5).
+  // sélectionnée » ; une sélection multiple ne garde que ses décisions.
   const selected = selection.filter((e) => e.nature === 'decision')
   if (selected.length === 1) return { kind: 'open', decisionId: selected[0]!.elementId }
-  if (selected.length > 1) return { kind: 'choose', decisions: selected }
-  if (decisionCount === 0) return { kind: 'none' }
-  // Sans id, le composant ouvre la première décision du modèle : c'est la bonne quand il
-  // n'y en a qu'une. Nombre illisible : repli sur ce comportement, celui d'avant le ticket.
-  if (decisionCount === null || decisionCount === 1) return { kind: 'open' }
-  // Plusieurs décisions, aucune sélectionnée : le ticket voudrait la liste de toutes les
-  // décisions, mais le contrat 0.3.0 n'en donne que le nombre (`getSummary`) et la sélection.
-  // Écarté : lire le XML côté Ossie (l'hôte ne parse pas le DMN, règle du composant). On
-  // demande donc de sélectionner la décision dans le schéma, plutôt que d'ouvrir au hasard
-  // la première — c'est ce hasard qui a montré à Gael une table sans rapport avec son dessin.
-  return { kind: 'select' }
+  if (selected.length > 1) {
+    const entry = (e: DmnSelectedElement): DmnDecisionEntry =>
+      decisions?.find((d) => d.elementId === e.elementId) ?? { elementId: e.elementId, nom: e.nom, aTable: true }
+    return { kind: 'choose', among: 'selection', decisions: selected.map(entry) }
+  }
+  // Liste illisible (`decisions()` a levé) : repli VOLONTAIRE sur l'ouverture sans id, où le
+  // composant prend la première décision — le comportement d'avant ces tickets, plutôt
+  // qu'une erreur qui bloquerait le bouton (critère 6 du ticket f797b23c).
+  if (decisions === null) return { kind: 'open' }
+  if (decisions.length === 0) return { kind: 'none' }
+  if (decisions.length === 1) return { kind: 'open', decisionId: decisions[0]!.elementId }
+  // Plusieurs décisions, aucune sélectionnée : toutes sont proposées, celles sans table
+  // comprises (le composant offre alors d'en créer une). Écarté : lire le XML côté Ossie
+  // pour les lister — l'hôte n'analyse pas le DMN ; `decisions()` (1.0.0) les donne.
+  return { kind: 'choose', among: 'model', decisions: [...decisions] }
 }
 
 /** Chargé une fois pour toute la page. */

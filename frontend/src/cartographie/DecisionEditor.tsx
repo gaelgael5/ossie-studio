@@ -7,7 +7,6 @@ import type { DiagramNavigator, RelatedNames } from '../diagramNavigator'
 import { Dialog } from './DialogParts'
 import {
   DMN_CHANGE_EVENT,
-  DMN_SELECTION_EVENT,
   DMN_TAG,
   DMN_VIEW_EVENT,
   dmnLinkedSearch,
@@ -15,7 +14,7 @@ import {
   loadUrbanDmn,
   tableTarget,
 } from './urbanDmn'
-import type { DmnAttachContext, DmnElement, DmnHostObject, DmnSelectedElement, DmnViewDetail } from './urbanDmn'
+import type { DmnAttachContext, DmnDecisionEntry, DmnElement, DmnHostObject, DmnViewDetail } from './urbanDmn'
 
 // L'éditeur d'une décision (ticket 370d1409) : l'élément `<urban-dmn>`, qui reçoit le
 // XML tel quel et les objets référencés avec leur nom à jour (il les applique). Son thème
@@ -27,7 +26,8 @@ import type { DmnAttachContext, DmnElement, DmnHostObject, DmnSelectedElement, D
 // s'ouvre en lecture seule (ticket 9bdd5298) : on navigue, on ouvre la
 // table, rien ne se modifie. `attach` fournit la commande « Rattacher » du composant
 // (ticket 1112c0c0) : sans lui, la commande n'existe pas. « Table » ouvre la table de la
-// décision sélectionnée, ou demande laquelle (ticket a82fa90f, voir `tableTarget`).
+// décision sélectionnée, ou demande laquelle — parmi celles sélectionnées, ou parmi toutes
+// celles du modèle quand aucune ne l'est (tickets a82fa90f et f797b23c, voir `tableTarget`).
 // Recherche (Ctrl/Commande + F) et recadrage : `DiagramFrame`, commun à tous les diagrammes ;
 // inactifs tant que la table est affichée (le schéma est masqué). La recherche porte sur
 // tous les éléments dessinés sur le schéma, rattachés ou non à un objet de la cartographie
@@ -54,22 +54,28 @@ interface Props {
   /** Le nombre de décisions du modèle, à l'ouverture et après chaque modification ;
    * `null` s'il n'a pas pu être lu. */
   onDecisionCount?: (count: number | null) => void
-  /** « Table » demandée sans décision désignable : il faut en sélectionner une (`true`) ;
-   * `false` dès que la sélection change ou qu'une table s'ouvre. */
-  onSelectNeeded?: (needed: boolean) => void
   /** De quoi lire les objets que la cartographie relie à ceux du diagramme : la recherche
    *  les trouve aussi par leur nom (`useRelatedNames`). Absent : pas de recherche par là. */
   related?: RelatedNames
 }
 
-/** Le nombre de décisions ; `getSummary` lève une erreur sans modèle ouvert. */
-function decisionCount(element: DmnElement): number | null {
+/** Les décisions du modèle ; `null` quand `decisions()` lève (aucun modèle ouvert…) : on
+ * retombe alors sur l'ouverture sans id, jamais sur une exception (ticket f797b23c). */
+function readDecisions(element: DmnElement): DmnDecisionEntry[] | null {
   try {
-    return element.getSummary().decisions
+    return element.decisions()
   } catch {
     return null
   }
 }
+
+function decisionCount(element: DmnElement): number | null {
+  return readDecisions(element)?.length ?? null
+}
+
+/** La question « laquelle ? » : parmi les décisions sélectionnées, ou parmi toutes celles
+ * du modèle quand aucune n'est sélectionnée. */
+type Choosing = { among: 'selection' | 'model'; decisions: DmnDecisionEntry[] }
 
 export function DecisionEditor({
   xml,
@@ -81,7 +87,6 @@ export function DecisionEditor({
   attach,
   onReady,
   onDecisionCount,
-  onSelectNeeded,
   related,
 }: Props) {
   const { t } = useTranslation()
@@ -90,11 +95,11 @@ export function DecisionEditor({
   const [error, setError] = useState<string | null>(null)
   const [opened, setOpened] = useState(0)
   const [navigator, setNavigator] = useState<DiagramNavigator | null>(null)
-  // Plusieurs décisions sélectionnées : la question « laquelle ? » (critère 5).
-  const [choosing, setChoosing] = useState<DmnSelectedElement[] | null>(null)
+  // La question « laquelle ? » (plusieurs décisions sélectionnées, ou aucune parmi plusieurs).
+  const [choosing, setChoosing] = useState<Choosing | null>(null)
   // Les rappels changent à chaque rendu : on garde les derniers sans recréer l'élément.
-  const latest = useRef({ references, onChanged, onViewChange, attach, onReady, onDecisionCount, onSelectNeeded, related })
-  latest.current = { references, onChanged, onViewChange, attach, onReady, onDecisionCount, onSelectNeeded, related }
+  const latest = useRef({ references, onChanged, onViewChange, attach, onReady, onDecisionCount, related })
+  latest.current = { references, onChanged, onViewChange, attach, onReady, onDecisionCount, related }
 
   useEffect(() => {
     let cancelled = false
@@ -130,10 +135,8 @@ export function DecisionEditor({
         })
         created.addEventListener(DMN_VIEW_EVENT, (event) => {
           const detail = (event as CustomEvent<DmnViewDetail>).detail
-          if (detail?.vue === 'table') latest.current.onSelectNeeded?.(false)
           if (detail?.vue === 'schema' || detail?.vue === 'table') latest.current.onViewChange?.(detail.vue)
         })
-        created.addEventListener(DMN_SELECTION_EVENT, () => latest.current.onSelectNeeded?.(false))
         container.replaceChildren(created)
         created.setXml(xml, { referencedObjects: references })
         if (created.lastError) {
@@ -170,7 +173,7 @@ export function DecisionEditor({
     const current = element.current
     if (!current || opened === 0) return
     if (view === 'table' && current.openedDecisionId === undefined) {
-      const target = tableTarget(current.selection ?? [], decisionCount(current))
+      const target = tableTarget(current.selection ?? [], readDecisions(current))
       if (target.kind === 'open') {
         openTable(current, target.decisionId, failed.current)
         return
@@ -178,8 +181,7 @@ export function DecisionEditor({
       // Tant qu'aucune table n'est ouverte, le sélecteur dit « Schéma » : c'est ce qui est
       // affiché. L'ouverture choisie le fera passer sur « Table » par `urban-dmn-view`.
       latest.current.onViewChange?.('schema')
-      if (target.kind === 'choose') setChoosing(target.decisions)
-      else if (target.kind === 'select') latest.current.onSelectNeeded?.(true)
+      if (target.kind === 'choose') setChoosing({ among: target.among, decisions: target.decisions })
     } else if (view === 'schema' && current.openedDecisionId !== undefined) {
       current.closeDecisionTable()
     }
@@ -197,7 +199,8 @@ export function DecisionEditor({
       />
       {choosing ? (
         <DecisionChoice
-          decisions={choosing}
+          among={choosing.among}
+          decisions={choosing.decisions}
           onChoose={(decisionId) => {
             setChoosing(null)
             if (element.current) openTable(element.current, decisionId, failed.current)
@@ -213,21 +216,24 @@ function openTable(element: DmnElement, decisionId: string | undefined, fail: (m
   element.openDecisionTable(decisionId).catch((e: unknown) => fail(e instanceof Error ? e.message : String(e)))
 }
 
-/** « Quelle décision ? » : les décisions sélectionnées, par nom ; l'id en second libellé
- * distingue deux décisions de même nom (critère 7). Annuler laisse le schéma. */
+/** « Quelle décision ? » : les décisions proposées, par nom ; l'id en second libellé
+ * distingue deux décisions de même nom. Une décision sans table est proposée quand même
+ * (le composant offre d'en créer une), avec un repère. Annuler laisse le schéma. */
 function DecisionChoice({
+  among,
   decisions,
   onChoose,
   onCancel,
 }: {
-  decisions: DmnSelectedElement[]
+  among: 'selection' | 'model'
+  decisions: DmnDecisionEntry[]
   onChoose: (decisionId: string) => void
   onCancel: () => void
 }) {
   const { t } = useTranslation()
   return (
     <Dialog title={t('cartoDmnTableChoose')} onClose={onCancel}>
-      <p className="muted">{t('cartoDmnTableChooseHint')}</p>
+      <p className="muted">{t(among === 'model' ? 'cartoDmnTableChooseHintModel' : 'cartoDmnTableChooseHint')}</p>
       <ul className="carto-dmn-tools">
         {decisions.map((d) => (
           <li key={d.elementId}>
@@ -235,6 +241,7 @@ function DecisionChoice({
               <span className="carto-dmn-tool-text">
                 <span className="carto-dmn-tool-name">{d.nom || d.elementId}</span>
                 <span className="carto-dmn-tool-element mono">{d.elementId}</span>
+                {d.aTable ? null : <span className="muted small">{t('cartoDmnTableNone')}</span>}
               </span>
             </button>
           </li>

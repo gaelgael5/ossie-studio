@@ -57,13 +57,24 @@ class FakeDmn extends HTMLElement {
   refreshReferencedNames() {
     return 0
   }
-  /** Le nombre de décisions que rend `getSummary` (posé avant l'ouverture de la page). */
+  /** Le nombre de décisions du modèle (posé avant l'ouverture de la page). */
   static decisions = 1
+  /** `decisions()` lève (modèle illisible, ticket f797b23c critère 6). */
+  static decisionsFail = false
   /** L'ouverture d'une table échoue (critère 8 du ticket a82fa90f). */
   static openFails = false
   selection: DmnSelectedElement[] = []
   getSummary() {
     return { decisions: FakeDmn.decisions, donneesEntree: 0, sourcesAutorite: 0, bkm: 0, references: [] }
+  }
+  /** `Decision_1`…`Decision_n`, « Décision 1 »… ; la deuxième n'a pas encore de table. */
+  decisions() {
+    if (FakeDmn.decisionsFail) throw new Error('aucun_modele')
+    return Array.from({ length: FakeDmn.decisions }, (_, i) => ({
+      elementId: `Decision_${i + 1}`,
+      nom: `Décision ${i + 1}`,
+      aTable: i !== 1,
+    }))
   }
   openCalls = 0
   /** L'id passé à chaque `openDecisionTable` (`undefined` : la première décision). */
@@ -247,6 +258,7 @@ function setup(options: { capabilities?: string[]; detail?: boolean; saveRefused
 afterEach(() => {
   vi.unstubAllGlobals()
   FakeDmn.decisions = 1
+  FakeDmn.decisionsFail = false
   FakeDmn.openFails = false
 })
 
@@ -578,21 +590,51 @@ describe('Cartographie — « Table » ouvre la décision sélectionnée (ticket
     const element = await readyEditor()
     await userEvent.setup().click(screen.getByRole('button', { name: 'Table' }))
     await waitFor(() => expect(pressed('Table')).toBe('true'))
-    expect(element.openedWith).toEqual([undefined])
+    expect(element.openedWith).toEqual(['Decision_1'])
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
-  it('deux décisions, rien de sélectionné : on demande de sélectionner la décision dans le schéma (critère 3, adapté)', async () => {
+  it('trois décisions, une Input Data sélectionnée : toutes les décisions sont proposées ; choisir ouvre sa table (ticket f797b23c, critère 1)', async () => {
+    FakeDmn.decisions = 3
+    setup()
+    const element = await readyEditor()
+    act(() => element.userSelects([INPUT]))
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Table' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Quelle décision ouvrir ?' })
+    expect(within(dialog).getByText(/Le modèle contient plusieurs décisions/)).toBeInTheDocument()
+    expect(pressed('Schéma')).toBe('true')
+    expect(element.openCalls).toBe(0)
+    const names = within(dialog).getAllByRole('listitem').map((li) => li.textContent)
+    // La deuxième n'a pas encore de table : proposée quand même, avec un repère (critère 5).
+    expect(names).toEqual(['Décision 1Decision_1', 'Décision 2Decision_2sans table', 'Décision 3Decision_3'])
+    await user.click(within(dialog).getByRole('button', { name: /Décision 3/ }))
+    await waitFor(() => expect(pressed('Table')).toBe('true'))
+    expect(element.openedWith).toEqual(['Decision_3'])
+  })
+
+  it('plusieurs décisions, rien de sélectionné : annuler laisse le schéma (ticket f797b23c, critère 3)', async () => {
     FakeDmn.decisions = 2
     setup()
     const element = await readyEditor()
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Table' }))
-    expect(await screen.findByRole('status')).toHaveTextContent('sélectionnez dans le schéma')
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Table' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Quelle décision ouvrir ?' })
+    await user.click(within(dialog).getByRole('button', { name: 'Annuler' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(element.openCalls).toBe(0)
     expect(pressed('Schéma')).toBe('true')
-    // Sélectionner une décision efface la consigne.
-    act(() => element.userSelects([TARIF]))
-    await waitFor(() => expect(screen.queryByText(/sélectionnez dans le schéma/)).not.toBeInTheDocument())
+  })
+
+  it('décisions illisibles : repli sur l’ouverture sans id, sans erreur (ticket f797b23c, critère 6)', async () => {
+    FakeDmn.decisions = 2
+    setup()
+    const element = await readyEditor()
+    FakeDmn.decisionsFail = true
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Table' }))
+    await waitFor(() => expect(pressed('Table')).toBe('true'))
+    expect(element.openedWith).toEqual([undefined])
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
   it('une Input Data sélectionnée compte comme aucune décision sélectionnée (critère 4)', async () => {
@@ -601,7 +643,7 @@ describe('Cartographie — « Table » ouvre la décision sélectionnée (ticket
     act(() => element.userSelects([INPUT]))
     await userEvent.setup().click(screen.getByRole('button', { name: 'Table' }))
     await waitFor(() => expect(pressed('Table')).toBe('true'))
-    expect(element.openedWith).toEqual([undefined])
+    expect(element.openedWith).toEqual(['Decision_1'])
   })
 
   it('sélection multiple avec une seule décision : sa table (critère 5)', async () => {
