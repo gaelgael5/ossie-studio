@@ -26,6 +26,16 @@ module.exports = {
         message:
           "Effet sans accolades : sa valeur serait prise pour la fonction de nettoyage. Écrire useEffect(() => { … }, deps).",
       },
+      // Les listes anti-pub françaises masquent les classes « pub-… » (`.pub-bottom` cachait
+      // le bouton Publier) : un nom de classe ne commence jamais par « pub- » ni « pub_ ».
+      {
+        selector: "JSXAttribute[name.name='className'] Literal[value=/(^|\\s)pub[-_]/]",
+        message: "Classe « pub-… » : masquée par les bloqueurs de publicité. Préfixer par « publish- ».",
+      },
+      {
+        selector: "JSXAttribute[name.name='className'] TemplateElement[value.raw=/(^|\\s)pub[-_]/]",
+        message: "Classe « pub-… » : masquée par les bloqueurs de publicité. Préfixer par « publish- ».",
+      },
     ],
   },
   overrides: [

@@ -414,7 +414,7 @@ export function PublishPage() {
             <CredentialBlock spaceId={spaceId} />
           </div>
         ) : null}
-        <div className="pub-bottom">
+        <div className="publish-bottom">
         <form
           className="panel panel-form stack"
           onSubmit={(e) => {
@@ -435,8 +435,8 @@ export function PublishPage() {
             />
           </div>
           {reasons.length > 0 ? (
-            <div className="pub-blocked">
-              <p className="pub-blocked-title">{t('publishBlocked')}</p>
+            <div className="publish-blocked">
+              <p className="publish-blocked-title">{t('publishBlocked')}</p>
               <ul className="list-plain stack stack-tight" aria-label={t('publishBlocked')}>
                 {reasons.map((r) => (
                   <li key={r}>{reasonText(t, r, readiness.data)}</li>
@@ -454,7 +454,7 @@ export function PublishPage() {
             </button>
           </div>
         </form>
-        <aside className="panel stack stack-tight pub-golden-rule">
+        <aside className="panel stack stack-tight publish-golden-rule">
           <h2 className="section-title">{t('publishGoldenRuleTitle')}</h2>
           <p>{t('publishGoldenRule')}</p>
           <p className="muted">{t('publishGoldenRuleTypes')}</p>

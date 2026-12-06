@@ -196,7 +196,7 @@ function ReviewPanel({
           {t('reviewHeader', { author: publication.author, branch: publication.branch, base })}
         </span>
       </div>
-      <div className={review.golden.ok ? 'banner' : 'pub-blocked'} role="status">
+      <div className={review.golden.ok ? 'banner' : 'publish-blocked'} role="status">
         {review.golden.ok ? (
           t('reviewGoldenOk')
         ) : (
@@ -315,7 +315,7 @@ export function PublicationQueue({
   const first = data.items[0]
   const blocked = data.review ? [] : data.review_blocked
   return (
-    <div className={data.review ? 'pub-review-layout' : undefined}>
+    <div className={data.review ? 'publish-review-layout' : undefined}>
       <section className="stack stack-tight" aria-label={t('queueTitle', { base: data.base })}>
         <h2 className="section-title">{t('queueTitle', { base: data.base })}</h2>
         <ErrorList messages={messages} />
