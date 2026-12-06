@@ -14,6 +14,7 @@ import { FoldedProperties, missingRequired } from './FoldedProperties'
 import type { Props } from './FoldedProperties'
 import { NEW_OBJECT_PATH, cartoObjectPath } from './ObjectsTab'
 import { IconButton } from '../components/IconButton'
+import { CREATE, cartoKind, gestureState, useKindRights } from '../kindRights'
 
 // Fenêtre « Nouvelle relation » (ticket b58a0a13, maquette « popup Nouvelle
 // relation ») : depuis un objet ou une relation (la source), choisir la cible (un
@@ -154,14 +155,20 @@ export function RelateDialog({
     propose(target, next)
   }
 
+  // Droit « créer » par type de relation (ticket e33f145d) : un type interdit reste affiché,
+  // grisé avec la raison au survol, et n'est jamais choisi d'office.
+  const can = useKindRights(spaceId)
+  const gesture = (ty: CartoRelationTypeChoice) => gestureState(t, { allowed: can(cartoKind(ty.slug, true), CREATE) })
   // Le type demandé, choisi d'office une fois les types permis connus.
   const latestChoose = useRef(chooseType)
   latestChoose.current = chooseType
+  const latestGesture = useRef(gesture)
+  latestGesture.current = gesture
   const preset = useRef(false)
   useEffect(() => {
     if (preset.current || !initialArchimate) return
     const found = allowed.data?.types.find((ty) => ty.archimate === initialArchimate)
-    if (found) {
+    if (found && !latestGesture.current(found).disabled) {
       preset.current = true
       latestChoose.current(found)
     }
@@ -171,7 +178,7 @@ export function RelateDialog({
   // proposés suivent. Rejoué à chaque cible (les types permis changent avec elle).
   useEffect(() => {
     const types = allowed.data?.types ?? []
-    if (target && !choice && types.length === 1) latestChoose.current(types[0])
+    if (target && !choice && types.length === 1 && !latestGesture.current(types[0]).disabled) latestChoose.current(types[0])
   }, [allowed.data, target, choice])
 
   // La clé suit le nom tant qu'elle n'a pas été saisie (le nom proposé l'entraîne aussi).
@@ -179,7 +186,7 @@ export function RelateDialog({
   const keyError = !key ? null : !KEY_FORMAT.test(key) ? t('cartoKeyFormat') : taken.has(key) ? t('cartoKeyTaken') : null
   const schema = choice?.object_schema ?? null
   const missing = missingRequired(schema, properties)
-  const ready = Boolean(target && choice && key && !keyError && name.trim() && missing.length === 0)
+  const ready = Boolean(target && choice && !gesture(choice).disabled && key && !keyError && name.trim() && missing.length === 0)
   const create = useMutation({
     mutationFn: () =>
       api.createCartoObject(spaceId, branchId, {
@@ -318,9 +325,20 @@ export function RelateDialog({
             <div className="stack" role="radiogroup" aria-label={t('cartoRelateStepType')}>
               {(allowed.data?.types ?? []).map((ty) => {
                 const info = byName.get(ty.archimate)
+                const state = gesture(ty)
                 return (
-                  <label key={ty.slug} className={`carto-choice${choice?.slug === ty.slug ? ' active' : ''}`}>
-                    <input type="radio" name="carto-relation-type" checked={choice?.slug === ty.slug} onChange={() => chooseType(ty)} />
+                  <label
+                    key={ty.slug}
+                    className={`carto-choice${choice?.slug === ty.slug ? ' active' : ''}${state.disabled ? ' disabled' : ''}`}
+                    title={state.reason ?? undefined}
+                  >
+                    <input
+                      type="radio"
+                      name="carto-relation-type"
+                      checked={choice?.slug === ty.slug}
+                      disabled={state.disabled}
+                      onChange={() => chooseType(ty)}
+                    />
                     <span>
                       <strong>{ty.title}</strong>
                       <span className="muted small carto-choice-def">

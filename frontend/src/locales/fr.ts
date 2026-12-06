@@ -2212,6 +2212,7 @@ export const fr = {
       level_order_invalid: 'L’ordre doit contenir chaque niveau du schéma une seule fois.',
       profile_name_required: 'Le nom du profil est obligatoire.',
       capability_unknown: 'Une capacité inconnue a été fournie.',
+      kind_rights_invalid: 'Un droit par type est mal formé.',
     },
 
     // Shell d'application et pages Gouvernance (maquettes du 18/11/2026).
@@ -6987,6 +6988,7 @@ export const fr = {
         'Le serveur n’a pas rendu de réponse lisible (statut {{status}}), sans doute parce qu’il n’a pas répondu à temps. L’opération a pu aboutir : vérifiez avant de recommencer.',
       server_unreachable: 'Le serveur n’a pas pu être joint (coupure réseau). L’opération a pu aboutir : vérifiez avant de recommencer.',
       forbidden: 'Accès refusé.',
+      kind_forbidden: 'Votre profil ne permet pas cette action ({{action}}) sur ce type ({{kind}}).',
       unauthenticated: 'Vous devez être connecté.',
       not_found: 'Introuvable.',
       invalid_request: 'Requête invalide.',

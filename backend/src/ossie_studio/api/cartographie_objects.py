@@ -29,9 +29,10 @@ from ossie_studio.api.cartographie import (
     cartographie_target,
     draft_states,
 )
-from ossie_studio.api.common import CartographieRead, CartographieWrite
+from ossie_studio.api.common import CartographieAccess, CartographieRead
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
 from ossie_studio.api.list_index import ListIndex
+from ossie_studio.authz.kind_rights import CARTO_OBJECT, CREATE, DELETE, UPDATE, KindRights
 from ossie_studio.cartographie.bulk import LOCKED, BulkResult, delete_where_possible
 from ossie_studio.cartographie.catalog import catalog
 from ossie_studio.cartographie.categories import TypeCategories, cleaned
@@ -68,6 +69,7 @@ from ossie_studio.cartographie.presentations import (
 )
 from ossie_studio.cartographie.process import processes_detailing
 from ossie_studio.cartographie.referentiel_links import object_links
+from ossie_studio.cartographie.rights import carto_kinds, refusal, require_carto_action
 from ossie_studio.cartographie.sequence import sequences_citing, sequences_detailing
 from ossie_studio.cartographie.service import CartographieTarget
 from ossie_studio.cartographie.space import (
@@ -88,6 +90,7 @@ from ossie_studio.deps import ConnDep
 from ossie_studio.doc_index import search
 from ossie_studio.doc_index.store import ViewKey
 from ossie_studio.errors import ApiError
+from ossie_studio.profiles.kind_rights import load_kind_rights
 from ossie_studio.property_conditions import conditions_payload, record_of
 from ossie_studio.spaces.branch_service import db_get_branch
 from ossie_studio.spaces.workdir import WorkdirError, WorkdirManager
@@ -103,6 +106,8 @@ _OBJECTS_INDEX: ListIndex[list[dict[str, Any]]] = ListIndex()
 
 # Un lot de l'onglet Résumé : tous les objets d'un type (quelques centaines au plus).
 MAX_BULK_DELETE = 5000
+# Raison d'un objet gardé par la suppression en masse : pas le droit sur son type.
+FORBIDDEN = "forbidden"
 
 
 class ObjectBody(BaseModel):
@@ -584,7 +589,7 @@ async def _write_and_read(
 async def create_object(
     conn: ConnDep,
     crypto: CryptoDep,
-    user: CartographieWrite,
+    user: CartographieAccess,
     workdir: DraftWorkdirDep,
     manager: WorkdirDep,
     space_id: uuid.UUID,
@@ -604,6 +609,9 @@ async def create_object(
         target=body.target,
     )
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
+    # Droit « créer » sur le type de l'objet ou de la relation (ticket e33f145d).
+    rights = await load_kind_rights(conn, user, space_id)
+    await require_carto_action(target, rights, obj.type, CREATE)
     intent = f"crée l'objet {obj.ref}"
     return await _write_and_read(
         conn,
@@ -724,7 +732,7 @@ async def get_object_rules(
 async def save_object_rules_route(
     conn: ConnDep,
     crypto: CryptoDep,
-    user: CartographieWrite,
+    user: CartographieAccess,
     workdir: DraftWorkdirDep,
     manager: WorkdirDep,
     space_id: uuid.UUID,
@@ -738,6 +746,9 @@ async def save_object_rules_route(
     ref = object_ref(type_slug, key)
     rules = [Computed(c.property, c.template, c.mode) for c in body.computed]
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
+    await require_carto_action(
+        target, await load_kind_rights(conn, user, space_id), type_slug, UPDATE
+    )
     return await _write_and_read(
         conn,
         crypto,
@@ -755,7 +766,7 @@ async def save_object_rules_route(
 async def save_object_route(
     conn: ConnDep,
     crypto: CryptoDep,
-    user: CartographieWrite,
+    user: CartographieAccess,
     workdir: DraftWorkdirDep,
     manager: WorkdirDep,
     space_id: uuid.UUID,
@@ -788,6 +799,9 @@ async def save_object_route(
         return save_object(root, obj, create=False)
 
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
+    await require_carto_action(
+        target, await load_kind_rights(conn, user, space_id), type_slug, UPDATE
+    )
     return await _write_and_read(
         conn, crypto, target, manager, space_id, branch_id, f"modifie l'objet {ref}", ref, write
     )
@@ -797,7 +811,7 @@ async def save_object_route(
 async def delete_object_route(
     conn: ConnDep,
     crypto: CryptoDep,
-    user: CartographieWrite,
+    user: CartographieAccess,
     workdir: DraftWorkdirDep,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
@@ -809,6 +823,9 @@ async def delete_object_route(
     (« carto_object_in_use », avec les relations)."""
     ref = object_ref(type_slug, key)
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
+    await require_carto_action(
+        target, await load_kind_rights(conn, user, space_id), type_slug, DELETE
+    )
     try:
         # Qui l'utilise : recherche inverse dans l'index (ticket 06171fd3), sans lire
         # toute la cartographie. La suppression revérifie sur les fichiers.
@@ -836,7 +853,7 @@ async def delete_objects_route(
     body: BulkDeleteBody,
     conn: ConnDep,
     crypto: CryptoDep,
-    user: CartographieWrite,
+    user: CartographieAccess,
     workdir: DraftWorkdirDep,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
@@ -847,14 +864,22 @@ async def delete_objects_route(
     introuvables (`not_found`) restent et sont rendus avec ce qui les retient (`by`).
     Une relation supprimée dans le même lot ne retient rien."""
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
-    try:
-        result, revision = await target.write(
-            f"supprime {len(body.refs)} objet(s)", lambda root: _bulk_delete(root, body.refs)
-        )
-    except CartographieError as exc:
-        raise api_error(exc) from None
-    except WorkdirError as exc:
-        raise ApiError(exc.code, status_code=502) from None
+    rights = await load_kind_rights(conn, user, space_id)
+    allowed, forbidden = await _deletable(target, rights, body.refs)
+    result, revision = BulkResult(), None
+    if allowed:
+        try:
+            result, revision = await target.write(
+                f"supprime {len(allowed)} objet(s)", lambda root: _bulk_delete(root, allowed)
+            )
+        except CartographieError as exc:
+            raise api_error(exc) from None
+        except WorkdirError as exc:
+            raise ApiError(exc.code, status_code=502) from None
+    # Sans droit « supprimer » sur leur type (ticket e33f145d) : gardés, comme un objet
+    # retenu par un modèle, plutôt que de refuser tout le lot pour quelques-uns.
+    for ref in forbidden:
+        result.kept[ref] = (FORBIDDEN, [])
     return {
         "deleted": result.deleted,
         "kept": [
@@ -862,6 +887,26 @@ async def delete_objects_route(
         ],
         "revision": revision,
     }
+
+
+async def _deletable(
+    target: CartographieTarget, rights: KindRights, refs: list[str]
+) -> tuple[list[str], list[str]]:
+    """Les refs que la personne peut supprimer, et les autres (droit par type)."""
+    types = {ref: split_ref(ref)[0] or "" for ref in refs}
+    kinds = await carto_kinds(target, rights, {t for t in types.values() if t})
+    allowed: list[str] = []
+    forbidden: list[str] = []
+    # Une ref sans type (clé seule, forme d'avant) : le genre « objet » sans type, qui suit
+    # les capacités ; la suppression la dira introuvable si elle n'existe pas.
+    kind_of = {ref: kinds.get(types[ref]) or CARTO_OBJECT for ref in refs}
+    for ref in refs:
+        (allowed if rights.allows(kind_of[ref], DELETE) else forbidden).append(ref)
+    if forbidden and not allowed and not any(rights.names(k) for k in kind_of.values()):
+        # Aucun réglage par type en jeu : le refus d'avant, en bloc (profil sans droit
+        # d'écrire), plutôt qu'une liste d'objets « gardés ».
+        raise refusal(rights, "", DELETE)
+    return allowed, forbidden
 
 
 def _deleted(root: Path, type_slug: str, key: str, ref: str) -> None:

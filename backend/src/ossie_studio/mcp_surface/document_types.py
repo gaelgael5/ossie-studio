@@ -33,6 +33,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 
+from ossie_studio.authz.kind_rights import carto_kind
 from ossie_studio.cartographie.decision import DECISIONS_DIR, decision_path
 from ossie_studio.cartographie.diagram import (
     MODELS_DIR,
@@ -43,6 +44,7 @@ from ossie_studio.cartographie.diagram import (
 )
 from ossie_studio.cartographie.model import is_valid_key, object_path, type_path
 from ossie_studio.cartographie.process import PROCESSES_DIR, process_path
+from ossie_studio.cartographie.rights import is_relation_type
 from ossie_studio.cartographie.sequence import SEQUENCES_DIR, sequence_path
 from ossie_studio.cartographie.space import read_cartographie
 from ossie_studio.contrats.format import CONTRATS_DIR
@@ -169,6 +171,11 @@ class DocumentType:
     # Le document vit dans raw, en base (ticket 69c297b7) : read_document le lit par ce
     # lecteur, jamais dans le dépôt ; une identité partielle se complète par la liste.
     raw_reader: RawReader | None = None
+    # La clé de genre du document pour les droits par genre (ticket e33f145d,
+    # `authz/kind_rights.py`), contrôlée à chaque écriture comme l'API le fait : None, le
+    # type de document ne se règle pas par genre. Le ticket 6aee9bd6 y branche les autres
+    # genres (dataset, domaine, diagrammes) sans toucher à `document_writes`.
+    kind_of: Callable[[Path, Mapping[str, Any]], str] | None = None
 
     def locate(
         self, root: Path | None, identity: Mapping[str, Any], path: str | None = None
@@ -264,6 +271,12 @@ def _ids(identity: Mapping[str, Any], *names: str) -> dict[str, Any]:
 def _carto_type(root: Path | None, identity: Mapping[str, Any]) -> Location:
     slug = _slug("carto_type", "slug", identity)
     return Location("carto_type", _ids(identity, "slug"), type_path(slug))
+
+
+def _carto_objet_kind(root: Path, identity: Mapping[str, Any]) -> str:
+    """Objet ou relation selon le type ArchiMate du type de l'objet (ticket e33f145d)."""
+    slug = str(identity.get("type") or "")
+    return carto_kind(slug, is_relation_type(root, slug))
 
 
 def _carto_objet(root: Path | None, identity: Mapping[str, Any]) -> Location:
@@ -582,6 +595,7 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
         frozen=("$.source", "$.cible"),
         typed_by="type",
         schema_document_type="carto_type",
+        kind_of=_carto_objet_kind,
     ),
     DocumentType(
         name="carto_modele",

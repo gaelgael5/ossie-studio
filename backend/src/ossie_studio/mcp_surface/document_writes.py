@@ -38,6 +38,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ossie_studio.app_settings.service import document_max_bytes
 from ossie_studio.authz.catalog import SPACE_SCOPED
+from ossie_studio.authz.kind_rights import CREATE, DELETE, UPDATE, KindRights
 from ossie_studio.cartographie.space import read_cartographie
 from ossie_studio.doc_index.queue import WRITE_BATCH, request_pass
 from ossie_studio.doc_index.store import ViewKey
@@ -56,6 +57,7 @@ from ossie_studio.mcp_surface.write_errors import (
     jsonpath,
     translate,
 )
+from ossie_studio.profiles.kind_rights import load_kind_rights
 from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.spaces.workdir import WorkdirError
 
@@ -147,8 +149,43 @@ class PatchDocumentArgs(BranchArgs):
 # --- Droits -----------------------------------------------------------------------------
 
 
+async def _kind_rights(ctx: PrimitiveContext, space_id: Any) -> KindRights:
+    """Les droits par genre de la personne sur l'espace visé (ticket e33f145d)."""
+    if ctx.user is None:  # `_open` refusera : aucune écriture sans personne
+        return KindRights()
+    return await load_kind_rights(ctx.conn, ctx.user, space_id)
+
+
+# Ce que fait une étape de `write_documents`, en action des droits par genre.
+_STEP_ACTIONS = {"created": CREATE, "replaced": UPDATE, "deleted": DELETE}
+
+
+def _kind_refusal(where: str, doc_type: DocumentType, kind: str, action: str) -> Refusal:
+    return Refusal(
+        where,
+        "kind_forbidden",
+        f"Le profil de la personne ne permet pas l'action « {action} » sur « {kind} » "
+        f"(document « {doc_type.label} ») : tout le lot est refusé.",
+        extra={"kind": kind, "action": action},
+    )
+
+
+def _kind_check(
+    root: Path, doc_type: DocumentType, identity: dict[str, Any], action: str, rights: KindRights
+) -> tuple[str, str] | None:
+    """(clé, action) refusée par les droits par genre, ou None. Mêmes contrôles que l'API
+    (« Le MCP applique les mêmes contrôles que l'API », ticket e33f145d)."""
+    if doc_type.kind_of is None:
+        return None
+    kind = doc_type.kind_of(root, identity)
+    return None if rights.allows(kind, action) else (kind, action)
+
+
 async def _capability_refusals(
-    ctx: PrimitiveContext, space_id: Any, entries: list[tuple[str, str]]
+    ctx: PrimitiveContext,
+    space_id: Any,
+    entries: list[tuple[str, str]],
+    rights: KindRights | None = None,
 ) -> dict[str, Refusal]:
     """Les entrées (chemin dans la requête, type de document) dont le type est inconnu ou dont la
     personne n'a pas la capacité (celle de l'écran, sur l'espace visé)."""
@@ -176,6 +213,11 @@ async def _capability_refusals(
             out[base] = refusal
             continue
         caps = scoped if doc_type.capability in SPACE_SCOPED else unscoped
+        if doc_type.kind_of is not None and rights is not None and rights.any_named():
+            # Un réglage par genre peut donner l'écriture d'un type sans la capacité
+            # (ticket e33f145d) : le contrôle se fait document par document (`_kind_check`),
+            # dont le repli est cette même capacité. Sans réglage, le refus d'avant.
+            continue
         if doc_type.capability not in caps:
             out[base] = Refusal(
                 jsonpath(base, "document_type"),
@@ -333,7 +375,7 @@ def _duplicates(args: WriteDocumentsArgs, skipped: set[int]) -> list[Refusal]:
     return out
 
 
-def _play(root: Path, index: int, doc: DocumentArg, limit: int) -> _Step:
+def _play(root: Path, index: int, doc: DocumentArg, limit: int, rights: KindRights) -> _Step:
     """Prépare et joue un document : emplacement, état actuel, version, puis le
     validateur. Lève _StepRefused (refus de forme ou de version) ou un refus de
     service (DOMAIN_ERRORS)."""
@@ -346,6 +388,10 @@ def _play(root: Path, index: int, doc: DocumentArg, limit: int) -> _Step:
     if step is None:
         raise _StepRefused(refusals)
     step.index = index
+    action = _STEP_ACTIONS.get(step.action)
+    denied = _kind_check(root, doc_type, location.identity, action, rights) if action else None
+    if denied is not None:
+        raise _StepRefused([_kind_refusal(base, doc_type, *denied)], final=True)
     if step.action == "deleted":
         doc_type.store.delete(root, location)
     elif step.action != "unchanged":
@@ -413,7 +459,9 @@ def _decide(
     return _Step(0, doc_type, location, doc.content, "replaced", [])
 
 
-def _apply(root: Path, args: WriteDocumentsArgs, skipped: set[int], limit: int) -> list[_Step]:
+def _apply(
+    root: Path, args: WriteDocumentsArgs, skipped: set[int], limit: int, rights: KindRights
+) -> list[_Step]:
     """Joue les documents ; rejoue les refusés tant qu'un passage en fait aboutir un
     (ordre libre dans la liste : une relation avant l'objet qu'elle vise, une valeur
     avant le modèle de son référentiel). Ce qui reste refusé est traduit, et rien
@@ -427,7 +475,7 @@ def _apply(root: Path, args: WriteDocumentsArgs, skipped: set[int], limit: int) 
         still: list[int] = []
         for i in pending:
             try:
-                done[i] = _play(root, i, args.documents[i], limit)
+                done[i] = _play(root, i, args.documents[i], limit, rights)
             except _StepRefused as exc:
                 failures[i] = exc
                 if exc.final:
@@ -490,7 +538,8 @@ def _standard(type_name: str) -> str:
 
 async def write_documents(ctx: PrimitiveContext, args: WriteDocumentsArgs) -> dict[str, Any]:
     entries = [(f"$.documents[{i}]", d.document_type) for i, d in enumerate(args.documents)]
-    forbidden = await _capability_refusals(ctx, args.space_id, entries)
+    rights = await _kind_rights(ctx, args.space_id)
+    forbidden = await _capability_refusals(ctx, args.space_id, entries, rights)
     limit = await document_max_bytes(ctx.conn, ctx.state.settings)
     bv = await _open(ctx, args)
     skipped = {i for i, (base, _k) in enumerate(entries) if base in forbidden}
@@ -503,7 +552,7 @@ async def write_documents(ctx: PrimitiveContext, args: WriteDocumentsArgs) -> di
             refusals += _internal_refusals(root, args, skipped)
         if refusals:
             raise Refused(sorted(refusals, key=lambda r: _order(r.path)))
-        steps = _apply(root, args, skipped, limit)
+        steps = _apply(root, args, skipped, limit, rights)
         documents = []
         warnings = []
         for step in steps:
@@ -597,7 +646,8 @@ def _operation_refusals(doc_type: DocumentType, args: PatchDocumentArgs) -> list
 
 
 async def patch_document(ctx: PrimitiveContext, args: PatchDocumentArgs) -> dict[str, Any]:
-    forbidden = await _capability_refusals(ctx, args.space_id, [("$", args.document_type)])
+    rights = await _kind_rights(ctx, args.space_id)
+    forbidden = await _capability_refusals(ctx, args.space_id, [("$", args.document_type)], rights)
     if forbidden:
         raise PrimitiveError(
             "write_refused",
@@ -625,6 +675,9 @@ async def patch_document(ctx: PrimitiveContext, args: PatchDocumentArgs) -> dict
             raise Refused([_not_found("$.identity", doc_type, location)])
         if args.version != current.version:
             raise Refused([_stale("$.version", args.version, current.version)])
+        denied = _kind_check(root, doc_type, location.identity, UPDATE, rights)
+        if denied is not None:
+            raise Refused([_kind_refusal("$", doc_type, *denied)])
         refusals = _operation_refusals(doc_type, args)
         if refusals:
             raise Refused(refusals)

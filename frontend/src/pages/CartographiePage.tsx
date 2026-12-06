@@ -32,6 +32,7 @@ import { detailChoices } from '../cartographie/detailStandards'
 import { useAddToThemes } from '../themes/AddToThemesDialog'
 import { WikiHelp } from '../components/WikiHelp'
 import type { WikiTopic } from '../components/WikiHelp'
+import { CREATE, cartoKind, useKindRights } from '../kindRights'
 
 // Écrans de la cartographie (epic « Cartographie — types et objets ») : Types
 // (ticket e7521e80, /cartographie/types), Objets (ticket 6f71bcba,
@@ -158,6 +159,13 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
     canWrite &&
     !(list.data?.readonly ?? objects.data?.readonly ?? models.data?.readonly ?? processes.data?.readonly ?? false)
   const types = list.data?.types ?? []
+  // « Nouvel objet » (ticket e33f145d) : dès qu'un type d'objet de l'espace peut être créé,
+  // même sans `cartographie:write` (réglage par type), et jamais sur la version publiée.
+  const can = useKindRights(spaceId)
+  const relationArchimate = new Set((catalog.data?.types ?? []).filter((ty) => ty.kind === 'relation').map((ty) => ty.name))
+  const canCreateObject =
+    !(objects.data?.readonly ?? list.data?.readonly ?? false) &&
+    types.some((ty) => !relationArchimate.has(ty.archimate) && can(cartoKind(ty.slug, false), CREATE))
   const errors = [catalog.error, list.error, objects.error, models.error, processes.error, decisions.error, sequences.error].flatMap(
     (e) => (e ? errorMessages(t, e) : []),
   )
@@ -196,7 +204,7 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
         </div>
         {/* L'aide de la liste affichée (ticket ba275df4). */}
         <WikiHelp topic={LIST_HELP[tab]} />
-        {editable && objectsTab ? (
+        {canCreateObject && objectsTab ? (
           <Link to={NEW_OBJECT_PATH} className="btn btn-primary">
             {t('cartoNewObject')}
           </Link>

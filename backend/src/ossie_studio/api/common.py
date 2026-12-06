@@ -107,6 +107,14 @@ ReferentielsRead = Annotated[User, Depends(require_capability("referentiels:read
 ReferentielsWrite = Annotated[User, Depends(require_capability("referentiels:write"))]
 CartographieRead = Annotated[User, Depends(require_capability("cartographie:read"))]
 CartographieWrite = Annotated[User, Depends(require_capability("cartographie:write"))]
+# Écritures d'objets et de relations (ticket e33f145d) : l'une des deux capacités suffit à
+# entrer, la route contrôle ensuite l'action sur le type (`cartographie/rights.py`). Le
+# réglage par type peut donner « modifier Application » à un profil qui n'a que
+# `cartographie:read` ; sans réglage, le repli de création/modification/suppression reste
+# `cartographie:write`, et rien ne change.
+CartographieAccess = Annotated[
+    User, Depends(require_any_capability("cartographie:read", "cartographie:write"))
+]
 ContratsRead = Annotated[User, Depends(require_capability("contrats:read"))]
 ContratsWrite = Annotated[User, Depends(require_capability("contrats:write"))]
 DefinitionsRead = Annotated[User, Depends(require_capability("definitions:read"))]

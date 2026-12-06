@@ -2205,6 +2205,7 @@ export const en = {
       level_order_invalid: 'The order must contain each level of the scheme exactly once.',
       profile_name_required: 'The profile name is required.',
       capability_unknown: 'An unknown capability was provided.',
+      kind_rights_invalid: 'A per-type right is malformed.',
     },
 
     // Application shell and Governance pages (mockups 2026-11-18).
@@ -6971,6 +6972,7 @@ export const en = {
         'The server did not return a readable response (status {{status}}), probably because it did not answer in time. The operation may have succeeded: check before trying again.',
       server_unreachable: 'The server could not be reached (network failure). The operation may have succeeded: check before trying again.',
       forbidden: 'Access denied.',
+      kind_forbidden: 'Your profile does not allow this action ({{action}}) on this type ({{kind}}).',
       unauthenticated: 'You must be signed in.',
       not_found: 'Not found.',
       invalid_request: 'Invalid request.',

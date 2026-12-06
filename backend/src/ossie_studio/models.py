@@ -1,10 +1,18 @@
 from __future__ import annotations
 
+import json
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 
 import asyncpg
+
+
+def _kind_rights(value: object) -> dict[str, list[str]]:
+    # jsonb sans codec : asyncpg le rend en texte.
+    data = json.loads(value) if isinstance(value, str) else value
+    return {str(k): list(v) for k, v in data.items()} if isinstance(data, dict) else {}
+
 
 ROLE_ADMIN = "admin"
 ROLE_USER = "user"
@@ -56,6 +64,8 @@ class Profile:
     created_at: datetime
     updated_at: datetime
     slug: str = ""
+    # Droits par genre (ticket e33f145d, migration 0082) : `authz/kind_rights.py`.
+    kind_rights: dict[str, list[str]] = field(default_factory=dict)
 
     @classmethod
     def from_row(cls, row: asyncpg.Record) -> Profile:
@@ -69,6 +79,7 @@ class Profile:
             created_at=row["created_at"],
             updated_at=row["updated_at"],
             slug=row["slug"] if "slug" in row else "",
+            kind_rights=_kind_rights(row["kind_rights"]) if "kind_rights" in row else {},
         )
 
 

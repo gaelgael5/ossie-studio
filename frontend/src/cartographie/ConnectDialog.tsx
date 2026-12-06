@@ -12,6 +12,7 @@ import { FoldedProperties, missingRequired } from './FoldedProperties'
 import type { Props } from './FoldedProperties'
 import { keyFromName } from './RelateDialog'
 import type { ConnectResult } from './urbanArchimate'
+import { CREATE, cartoKind, gestureState, useKindRights } from '../kindRights'
 
 // La fenêtre « Relier » du diagramme d'un modèle (ticket b7e31e48, Gael : « avant de partir
 // sur la création je voudrais qu'il propose de créer ou de reprendre une relation
@@ -75,9 +76,14 @@ export function ConnectDialog({ spaceId, branchId, slug, source, target, placed,
     staleTime: Infinity,
   })
   const choices = choicesQuery.data
-  // Un seul type de relation permis : coché d'office (Gael, 01/12), une fois.
+  // Droit « créer » sur chaque type de relation (ticket e33f145d) : un type interdit reste
+  // affiché, grisé avec la raison au survol (Gael, 06/12/2026 : griser, pas masquer).
+  const can = useKindRights(spaceId)
+  const gesture = (ty: CartoRelationTypeChoice) => gestureState(t, { allowed: can(cartoKind(ty.slug, true), CREATE) })
+  // Un seul type de relation permis : coché d'office (Gael, 01/12), une fois — s'il peut
+  // être créé.
   const [defaulted, setDefaulted] = useState(false)
-  if (!defaulted && !choice && choices && choices.permises.types.length === 1) {
+  if (!defaulted && !choice && choices && choices.permises.types.length === 1 && !gesture(choices.permises.types[0]).disabled) {
     setDefaulted(true)
     setChoice(choices.permises.types[0])
   }
@@ -110,7 +116,9 @@ export function ConnectDialog({ spaceId, branchId, slug, source, target, placed,
         : null
   const schema = choice?.object_schema ?? null
   const missing = missingRequired(schema, properties)
-  const ready = Boolean(choices && choice && shownKey && !keyError && shownName.trim() && missing.length === 0)
+  const ready = Boolean(
+    choices && choice && !gesture(choice).disabled && shownKey && !keyError && shownName.trim() && missing.length === 0,
+  )
   const problems: FieldProblems = new Map()
 
   const show = () => {
@@ -202,12 +210,19 @@ export function ConnectDialog({ spaceId, branchId, slug, source, target, placed,
                   un seul appel, une seule lecture de la cartographie côté serveur. */}
               {choices && choices.permises.types.length === 0 ? <p className="empty-note">{t('cartoRelateNone')}</p> : null}
               <div className="stack" role="radiogroup" aria-label={t('cartoRelateStepType')}>
-                {(choices?.permises.types ?? []).map((ty) => (
-                  <label key={ty.slug} className={`carto-choice${choice?.slug === ty.slug ? ' active' : ''}`}>
+                {(choices?.permises.types ?? []).map((ty) => {
+                  const state = gesture(ty)
+                  return (
+                  <label
+                    key={ty.slug}
+                    className={`carto-choice${choice?.slug === ty.slug ? ' active' : ''}${state.disabled ? ' disabled' : ''}`}
+                    title={state.reason ?? undefined}
+                  >
                     <input
                       type="radio"
                       name="carto-connect-type"
                       checked={choice?.slug === ty.slug}
+                      disabled={state.disabled}
                       onChange={() => {
                         setChoice(ty)
                         setProperties({})
@@ -219,7 +234,8 @@ export function ConnectDialog({ spaceId, branchId, slug, source, target, placed,
                       <span className="muted small carto-choice-def">{ty.definition || byName.get(ty.archimate)?.definition}</span>
                     </span>
                   </label>
-                ))}
+                  )
+                })}
               </div>
               <div className="field">
                 <label className="field-label" htmlFor="carto-connect-name">
