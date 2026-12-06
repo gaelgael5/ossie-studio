@@ -14,6 +14,7 @@ import { FoldedProperties, missingRequired } from './FoldedProperties'
 import type { Props } from './FoldedProperties'
 import { NEW_OBJECT_PATH, cartoObjectPath } from './ObjectsTab'
 import { IconButton } from '../components/IconButton'
+import { CREATE, cartoKind, gestureState, useKindRights } from '../kindRights'
 
 // Fenêtre « Nouvelle relation » (ticket b58a0a13, maquette « popup Nouvelle
 // relation ») : depuis un objet ou une relation (la source), choisir la cible (un
@@ -47,8 +48,12 @@ export function relateNewObjectPath(source: string): string {
 }
 
 /** La clé proposée depuis le nom (règle commune des créations, bug 59039146 : « le
- * label génère le slug ») : son slug en majuscules, libre dans le type de la relation.
- * Avant, elle venait des clés des deux extrémités, sans lien avec le nom. */
+ * label génère le slug ») : son slug en majuscules, libre dans le type de la relation
+ * (suffixe -2, -3… si elle est prise). Vide si le nom n'a ni lettre ni chiffre : la
+ * personne la saisit alors elle-même. Avant, elle venait des clés des deux extrémités,
+ * sans lien avec le nom. La même fonction sert à la création d'un objet
+ * (`CartoObjectPage`, ticket 62a8c315), qui avait la sienne avec une autre règle
+ * (bug e5f34151 : « Cœur de métier » donnait `C-UR-DE-METIER`). */
 export function keyFromName(name: string, taken: Set<string>): string {
   const base = slugify(name).toUpperCase()
   if (!base || !taken.has(base)) return base
@@ -154,14 +159,20 @@ export function RelateDialog({
     propose(target, next)
   }
 
+  // Droit « créer » par type de relation (ticket e33f145d) : un type interdit reste affiché,
+  // grisé avec la raison au survol, et n'est jamais choisi d'office.
+  const can = useKindRights(spaceId)
+  const gesture = (ty: CartoRelationTypeChoice) => gestureState(t, { allowed: can(cartoKind(ty.slug, true), CREATE) })
   // Le type demandé, choisi d'office une fois les types permis connus.
   const latestChoose = useRef(chooseType)
   latestChoose.current = chooseType
+  const latestGesture = useRef(gesture)
+  latestGesture.current = gesture
   const preset = useRef(false)
   useEffect(() => {
     if (preset.current || !initialArchimate) return
     const found = allowed.data?.types.find((ty) => ty.archimate === initialArchimate)
-    if (found) {
+    if (found && !latestGesture.current(found).disabled) {
       preset.current = true
       latestChoose.current(found)
     }
@@ -171,7 +182,7 @@ export function RelateDialog({
   // proposés suivent. Rejoué à chaque cible (les types permis changent avec elle).
   useEffect(() => {
     const types = allowed.data?.types ?? []
-    if (target && !choice && types.length === 1) latestChoose.current(types[0])
+    if (target && !choice && types.length === 1 && !latestGesture.current(types[0]).disabled) latestChoose.current(types[0])
   }, [allowed.data, target, choice])
 
   // La clé suit le nom tant qu'elle n'a pas été saisie (le nom proposé l'entraîne aussi).
@@ -179,7 +190,13 @@ export function RelateDialog({
   const keyError = !key ? null : !KEY_FORMAT.test(key) ? t('cartoKeyFormat') : taken.has(key) ? t('cartoKeyTaken') : null
   const schema = choice?.object_schema ?? null
   const missing = missingRequired(schema, properties)
-  const ready = Boolean(target && choice && key && !keyError && name.trim() && missing.length === 0)
+  const ready = Boolean(target && choice && !gesture(choice).disabled && key && !keyError && name.trim() && missing.length === 0)
+  // Source ou cible verrouillée (ticket fb3e6ee5) : la création est grisée, raison au survol ;
+  // le serveur la refuserait de toute façon (403 `object_locked`).
+  const lockedEnds = allowed.data?.verrouillees ?? []
+  const lockedHint = lockedEnds.length > 0 ? t('cartoConnectLockedEnds', { ends: lockedEnds.join(', ') }) : undefined
+  // Les deux raisons de griser « Créer », combinées (ticket e33f145d) : verrou, puis droit.
+  const createGesture = gestureState(t, { allowed: !choice || !gesture(choice).disabled, locked: lockedHint })
   const create = useMutation({
     mutationFn: () =>
       api.createCartoObject(spaceId, branchId, {
@@ -220,7 +237,7 @@ export function RelateDialog({
         className="panel dialog-panel dialog-wide stack"
         onSubmit={(e) => {
           e.preventDefault()
-          if (ready) create.mutate()
+          if (ready && !createGesture.disabled) create.mutate()
         }}
       >
         <div className="row dialog-head">
@@ -318,9 +335,20 @@ export function RelateDialog({
             <div className="stack" role="radiogroup" aria-label={t('cartoRelateStepType')}>
               {(allowed.data?.types ?? []).map((ty) => {
                 const info = byName.get(ty.archimate)
+                const state = gesture(ty)
                 return (
-                  <label key={ty.slug} className={`carto-choice${choice?.slug === ty.slug ? ' active' : ''}`}>
-                    <input type="radio" name="carto-relation-type" checked={choice?.slug === ty.slug} onChange={() => chooseType(ty)} />
+                  <label
+                    key={ty.slug}
+                    className={`carto-choice${choice?.slug === ty.slug ? ' active' : ''}${state.disabled ? ' disabled' : ''}`}
+                    title={state.reason ?? undefined}
+                  >
+                    <input
+                      type="radio"
+                      name="carto-relation-type"
+                      checked={choice?.slug === ty.slug}
+                      disabled={state.disabled}
+                      onChange={() => chooseType(ty)}
+                    />
                     <span>
                       <strong>{ty.title}</strong>
                       <span className="muted small carto-choice-def">
@@ -395,7 +423,14 @@ export function RelateDialog({
           <button type="button" className="btn" onClick={onClose}>
             {t('cancelEdit')}
           </button>
-          <BusyButton type="submit" className="btn btn-primary" busy={create.isPending} busyText={t('refSaveBusy')} disabled={!ready}>
+          <BusyButton
+            type="submit"
+            className="btn btn-primary"
+            busy={create.isPending}
+            busyText={t('refSaveBusy')}
+            disabled={!ready || createGesture.disabled}
+            title={createGesture.reason ?? undefined}
+          >
             {t('cartoRelateCreate')}
           </BusyButton>
         </div>

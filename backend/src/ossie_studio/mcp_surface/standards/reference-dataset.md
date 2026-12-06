@@ -2,7 +2,7 @@
 
 An **object link** between two datasets, without key columns: a property of one object that
 points to another object (a code class holding another one, for instance). Ossie 0.1.1 cannot
-express it as a relationship: it lives in the extension (`<domain>.extend.yaml`).
+express it as a relationship: it is outside the standard, kept in `<domain>.domain.yaml`.
 
 Identity: `domain` and `name` (unique in the domain). Frozen.
 

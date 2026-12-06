@@ -18,12 +18,26 @@ const ROLE: CartoAttachAdmitted = {
   ],
 }
 
-function setup(choices: CartoBpmnObject[], admitted: CartoAttachAdmitted, after: CartoBpmnObject[] = choices, status = 201) {
+function setup(
+  choices: CartoBpmnObject[],
+  admitted: CartoAttachAdmitted,
+  after: CartoBpmnObject[] = choices,
+  status = 201,
+  kindRights: unknown = {},
+) {
   const posts: unknown[] = []
   vi.stubGlobal(
     'fetch',
-    vi.fn((_path: string, init?: RequestInit) => {
+    vi.fn((path: string, init?: RequestInit) => {
       if (init?.method === 'POST') posts.push(JSON.parse(String(init.body)))
+      // Droit « créer » par type (ticket e33f145d) : sans réglage, il suit la session.
+      if (path === '/api/session') {
+        const session = { authenticated: true, capabilities: ['cartographie:read', 'cartographie:write'] }
+        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(session)) })
+      }
+      if (path === '/api/spaces/S/kind-rights') {
+        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(kindRights)) })
+      }
       const body = status >= 400 ? { error: 'carto_object_exists', error_args: { key: 'X' } } : {}
       return Promise.resolve({ ok: status < 400, status, text: () => Promise.resolve(JSON.stringify(body)) })
     }),
@@ -62,6 +76,16 @@ describe('Fenêtre « Rattacher »', () => {
     expect(within(dialog).getByRole('button', { name: 'Rattacher' })).toBeDisabled()
   })
 
+  it('sans droit « créer » sur les types admis : « + Nouveau » est grisé avec la raison (e33f145d)', async () => {
+    setup([], ROLE, [], 201, {
+      defaults: { 'cartographie-objet': ['view', 'create'] },
+      kinds: { 'cartographie-objet:role': ['view'], 'cartographie-objet:role-externe': [] },
+    })
+    const button = screen.getByRole('button', { name: '+ Nouveau : Rôle métier' })
+    await waitFor(() => expect(button).toBeDisabled())
+    expect(button).toHaveAttribute('title', 'Votre profil ne permet pas de créer ce type.')
+  })
+
   it('« + Nouveau » : le nom d’abord, la clé en découle ; l’objet créé est aussitôt rattaché', async () => {
     const made = { cle: 'SERVICE-DES-VENTES', nom: 'Service des ventes', type: 'role-externe' }
     const { posts, onChoose, reload } = setup([], ROLE, [made])
@@ -93,5 +117,17 @@ describe('Fenêtre « Rattacher »', () => {
     expect(screen.getByText(/Aucun type de la cartographie ne repose encore sur Rôle métier/)).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Voir les types' })).toHaveAttribute('href', '/cartographie/types')
     expect(screen.queryByRole('button', { name: /Nouveau/ })).not.toBeInTheDocument()
+  })
+
+  it('DMN sans restriction (ticket 43d5f5f4) : « n’importe quel objet », sans énumérer les types', () => {
+    setup([{ cle: 'APP-CRM', nom: 'CRM', type: 'application' }], {
+      archimate: [{ name: 'ApplicationComponent', label: 'Composant applicatif' }],
+      types: [{ slug: 'application', title: 'Application', archimate: 'ApplicationComponent' }],
+      tous: true,
+    })
+    const dialog = screen.getByRole('dialog', { name: 'Rattacher l’élément à un objet' })
+    expect(dialog).toHaveTextContent('Cet élément se rattache à n’importe quel objet de la cartographie.')
+    expect(within(dialog).getByRole('option', { name: /CRM/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '+ Nouveau : Application' })).toBeInTheDocument()
   })
 })

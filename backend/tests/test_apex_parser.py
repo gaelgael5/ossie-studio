@@ -215,7 +215,7 @@ def test_manifeste_technique() -> None:
     collect(raw, REPO)
     manifest = parse_tech_manifest(raw.files[INDEX])
     assert manifest.parsers == {"apex": ApexParser().version}
-    assert ApexParser().version == f"1.0-ts{grammar_version('apex')}"
+    assert ApexParser().version == f"1.1-ts{grammar_version('apex')}"
     assert sorted(manifest.entries) == sorted(APEX_CLASSES)
     entry = manifest.entries[SERVICE]
     assert entry.checksum == checksum(APEX_CLASSES[SERVICE])
@@ -659,6 +659,7 @@ def test_enumeration_et_interface() -> None:
         "$id": "couleur.schema.yaml",
         "title": "Couleur",
         "enum": ["ROUGE", "Vert", "bleu"],
+        "x-enum-members": [{"name": "ROUGE"}, {"name": "Vert"}, {"name": "bleu"}],
         "x-kind": "enum",
         "x-language": "apex",
         "x-visibility": "public",
@@ -993,3 +994,14 @@ async def test_collecteur_depot_salesforce_objets_et_classes(
     after = await _stored(collector, space)
     changed = sorted(name for name in after if after[name] != stored.get(name))
     assert changed == ["facturecontroller-demande.schema.yaml", INDEX]
+
+
+def test_enum_membre_documente_sans_valeur() -> None:
+    # Ticket a972e813 : Apex n'admet pas de valeur, le nom et l'ApexDoc sont collectés.
+    code = "public enum Etat { /** Facture ouverte */ OUVERT, FERME }"
+    schema = parse(code, f"{FOLDER}/Etat.cls")["etat"]
+    assert schema["enum"] == ["OUVERT", "FERME"]
+    assert schema["x-enum-members"] == [
+        {"name": "OUVERT", "description": "Facture ouverte"},
+        {"name": "FERME"},
+    ]

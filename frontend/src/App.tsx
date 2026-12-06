@@ -51,6 +51,7 @@ import { ReferentielsPage } from './pages/ReferentielsPage'
 import { SourceDetailPage } from './pages/SourceDetailPage'
 import { ParsingPluginsPage } from './pages/ParsingPluginsPage'
 import { WorkspaceProvider } from './workspace'
+import { Toaster } from './components/Toast'
 import { ProfilesPage } from './pages/ProfilesPage'
 import { TeamsPage } from './pages/TeamsPage'
 import { UsersPage } from './pages/UsersPage'
@@ -84,6 +85,7 @@ export function App() {
   return (
     <WorkspaceProvider>
       <AppRoutes />
+      <Toaster />
     </WorkspaceProvider>
   )
 }

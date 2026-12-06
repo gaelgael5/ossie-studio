@@ -12,6 +12,7 @@ import { ErrorList } from '../components/ErrorList'
 import { NoBranchNote } from '../components/NoBranchNote'
 import { WikiHelp } from '../components/WikiHelp'
 import { useSession } from '../hooks'
+import { DIAGRAM_SEQUENCE, UPDATE, diagramKind, useKindRights, useKindRightsReady } from '../kindRights'
 import { useWorkspace } from '../workspace'
 import { UnsavedProvider, useSaveShortcut, useUnsaved } from '../referentiels/unsaved'
 import { longDate } from './dates'
@@ -28,11 +29,12 @@ import {
   foundReferences,
   referencesOf,
   targetOf,
-  withCurrentNames,
   withReference,
 } from './SequenceLinks'
 import { SequenceToolbox } from './SequenceToolbox'
-import { DiagramExportDialog, renderSequenceSvg } from './DiagramExport'
+import { DiagramExportDialog } from './DiagramExport'
+import { cartoSequenceContentQuery, sequenceOpening, sequenceServerReferences } from './diagramQueries'
+import { useRelatedNames } from './relatedNames'
 import { SEQUENCES_TAB_PATH, SEQUENCE_INVALIDATED } from './SequencesTab'
 import { participantAlias, sequenceErrorOf } from './urbanSequence'
 import type {
@@ -99,8 +101,13 @@ const EMPTY_MODEL: SequenceModel = { autonumber: false, participants: [], items:
 
 function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; branchId: string; sequenceKey: string }) {
   const { t } = useTranslation()
+  // La recherche du diagramme trouve aussi un objet par le nom d'un objet relié.
+  const related = useRelatedNames(spaceId, branchId)
   const session = useSession()
-  const canWrite = sessionCapabilities(session.data).includes('cartographie:write')
+  // « Modifier » sur Diagramme de séquence (ticket 6aee9bd6) ; sans réglage,
+  // `cartographie:write`.
+  const canWrite = useKindRights(spaceId)(diagramKind(DIAGRAM_SEQUENCE), UPDATE)
+  const rightsReady = useKindRightsReady(spaceId)
   const canReadRaw = sessionCapabilities(session.data).includes('sources:read')
   const queryClient = useQueryClient()
   const navigate = useNavigate()
@@ -124,32 +131,21 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
   const data = sequence.data
   const detail = data?.detail_of ?? null
   // L'éditeur s'ouvre pour tous ; il ne modifie que pour qui a le droit d'écrire. Le droit
-  // n'est connu qu'avec la session : sans l'attendre, l'éditeur serait monté en lecture
-  // seule, puis recréé.
-  const showEditor = session.data !== undefined && data !== undefined
+  // n'est connu qu'avec la session et les droits par genre : sans les attendre, l'éditeur
+  // serait monté en lecture seule, puis recréé.
+  const showEditor = session.data !== undefined && rightsReady && data !== undefined
   const editing = canWrite && showEditor
-  const content = useQuery({
-    // Hors de la clé de la séquence : un rattachement ou un enregistrement ne recharge pas
-    // l'éditeur dans le dos de la personne (il garde le modèle en cours).
-    queryKey: ['carto-sequence-contenu', spaceId, branchId, sequenceKey],
-    queryFn: () => api.cartoSequenceContent(spaceId, branchId, sequenceKey),
-    enabled: showEditor,
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
-  })
+  // Hors de la clé de la séquence : un rattachement ou un enregistrement ne recharge pas
+  // l'éditeur dans le dos de la personne (lecture partagée avec le volet de la
+  // Documentation, ticket 47ee3580).
+  const content = useQuery({ ...cartoSequenceContentQuery(spaceId, branchId, sequenceKey), enabled: showEditor })
   // Les références trouvées par le serveur (noms à jour, introuvables) : objets liés au
   // diagramme et liens des participants et des messages (ticket 481c0dc1). L'annexe ouverte
   // avec ces noms : l'éditeur les applique (la source du nom est l'objet Ossie), le marqueur
   // du composant les montre.
-  const current = useMemo(
-    () => [...(content.data?.diagram_references ?? []), ...(content.data?.item_references ?? [])],
-    [content.data],
-  )
+  const current = useMemo(() => sequenceServerReferences(content.data), [content.data])
   const found = useMemo(() => foundReferences(current), [current])
-  const opening = useMemo(
-    () => (content.data ? withCurrentNames(content.data.extend, current) : null),
-    [content.data, current],
-  )
+  const opening = useMemo(() => sequenceOpening(content.data, current), [content.data, current])
   const tools = useQuery({
     queryKey: [...summaryKey, 'outils'],
     queryFn: () => api.getCartoSequenceToolbox(spaceId, branchId, sequenceKey),
@@ -463,6 +459,7 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
                         extend={opening}
                         view={view}
                         readOnly={!editing}
+                        related={related}
                         onChanged={() => {
                           if (editing) setDirty(true)
                           refresh()
@@ -559,7 +556,6 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
           kind="sequences"
           diagramKey={sequenceKey}
           name={name}
-          renderSvg={renderSequenceSvg}
           onClose={() => setExporting(false)}
         />
       ) : null}

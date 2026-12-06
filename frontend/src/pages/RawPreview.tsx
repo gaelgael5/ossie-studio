@@ -26,6 +26,7 @@ import type {
 } from '../apiClient'
 import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
+import { EnumMembersTable } from '../components/EnumMembersTable'
 import { CodeViewer } from '../components/CodeViewer'
 import { FieldRuleClasses, RemovedFieldClasses } from '../components/FieldRuleClasses'
 
@@ -639,7 +640,16 @@ function Summary({
 
       <TagsSection detail={detail} slug={slug} onOpen={onOpen} />
 
-      {detail.enum.length > 0 ? (
+      {(detail.enum_members?.length ?? 0) > 0 ? (
+        <section>
+          <h3 className="panel-label">{t('rawEnumValues')}</h3>
+          <EnumMembersTable
+            members={detail.enum_members ?? []}
+            label={t('enumMembersOf', { name: detail.title })}
+          />
+        </section>
+      ) : detail.enum.length > 0 ? (
+        // Objet collecté avant les membres détaillés (ticket a972e813) : les noms seuls.
         <section>
           <h3 className="panel-label">{t('rawEnumValues')}</h3>
           <p className="mono">{detail.enum.join(' · ')}</p>

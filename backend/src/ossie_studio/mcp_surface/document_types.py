@@ -33,6 +33,18 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 
+from ossie_studio.authz.diagram_types import ARCHIMATE, BPMN, DMN, SEQUENCE
+from ossie_studio.authz.kind_rights import (
+    ASSET,
+    CREATE,
+    DATASET,
+    DELETE,
+    DOMAIN,
+    RULES,
+    UPDATE,
+    carto_kind,
+    diagram_kind,
+)
 from ossie_studio.cartographie.decision import DECISIONS_DIR, decision_path
 from ossie_studio.cartographie.diagram import (
     MODELS_DIR,
@@ -43,6 +55,7 @@ from ossie_studio.cartographie.diagram import (
 )
 from ossie_studio.cartographie.model import is_valid_key, object_path, type_path
 from ossie_studio.cartographie.process import PROCESSES_DIR, process_path
+from ossie_studio.cartographie.rights import is_relation_type
 from ossie_studio.cartographie.sequence import SEQUENCES_DIR, sequence_path
 from ossie_studio.cartographie.space import read_cartographie
 from ossie_studio.contrats.format import CONTRATS_DIR
@@ -169,6 +182,19 @@ class DocumentType:
     # Le document vit dans raw, en base (ticket 69c297b7) : read_document le lit par ce
     # lecteur, jamais dans le dépôt ; une identité partielle se complète par la liste.
     raw_reader: RawReader | None = None
+    # La clé de genre du document pour les droits par genre (ticket e33f145d,
+    # `authz/kind_rights.py`), contrôlée à chaque écriture comme l'API le fait : None, le
+    # type de document ne se règle pas par genre. Le ticket 6aee9bd6 y branche les autres
+    # genres (dataset, domaine, diagrammes) sans toucher à `document_writes`.
+    kind_of: Callable[[Path, Mapping[str, Any]], str] | None = None
+    # L'action contrôlée pour chaque geste du lot (créer / remplacer / supprimer), quand
+    # ce n'est pas le même mot (ticket 6aee9bd6) : une relation de datasets, une référence
+    # ou une métrique sont des parties du domaine (« modifier » sur Domaine, comme à
+    # l'écran), les règles de tri se gèrent par « gérer les règles » sur Asset.
+    kind_actions: Mapping[str, str] | None = None
+
+    def kind_action(self, action: str) -> str:
+        return (self.kind_actions or {}).get(action, action)
 
     def locate(
         self, root: Path | None, identity: Mapping[str, Any], path: str | None = None
@@ -264,6 +290,22 @@ def _ids(identity: Mapping[str, Any], *names: str) -> dict[str, Any]:
 def _carto_type(root: Path | None, identity: Mapping[str, Any]) -> Location:
     slug = _slug("carto_type", "slug", identity)
     return Location("carto_type", _ids(identity, "slug"), type_path(slug))
+
+
+def _carto_objet_kind(root: Path, identity: Mapping[str, Any]) -> str:
+    """Objet ou relation selon le type ArchiMate du type de l'objet (ticket e33f145d)."""
+    slug = str(identity.get("type") or "")
+    return carto_kind(slug, is_relation_type(root, slug))
+
+
+def _fixed_kind(kind: str) -> Callable[[Path, Mapping[str, Any]], str]:
+    """Un genre qui ne dépend pas du document (domaine, dataset, type de diagramme…)."""
+    return lambda _root, _identity: kind
+
+
+# Tout geste sur une partie d'un document se contrôle comme une seule action sur lui.
+_AS_UPDATE = {CREATE: UPDATE, DELETE: UPDATE}
+_AS_RULES = {CREATE: RULES, UPDATE: RULES, DELETE: RULES}
 
 
 def _carto_objet(root: Path | None, identity: Mapping[str, Any]) -> Location:
@@ -582,6 +624,7 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
         frozen=("$.source", "$.cible"),
         typed_by="type",
         schema_document_type="carto_type",
+        kind_of=_carto_objet_kind,
     ),
     DocumentType(
         name="carto_modele",
@@ -595,6 +638,7 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
         capability="cartographie:write",
         read_capability="cartographie:read",
         locator=_diagram_file("carto_modele", diagram_path),
+        kind_of=_fixed_kind(diagram_kind(ARCHIMATE)),
         store=stores.CartoModelStore(),
         lister=lists.carto_models,
         index_lister=lists.carto_models_indexed,
@@ -614,6 +658,9 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
         capability="cartographie:write",
         read_capability="cartographie:read",
         locator=_diagram_file("carto_graphique", graphic_path),
+        # Le dessin fait partie du modèle : l'écrire, c'est modifier le modèle.
+        kind_of=_fixed_kind(diagram_kind(ARCHIMATE)),
+        kind_actions=_AS_UPDATE,
         store=stores.CartoGraphicStore(),
         lister=lists.carto_graphics,
         index_lister=lists.carto_graphics_indexed,
@@ -652,6 +699,7 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
         capability="cartographie:write",
         read_capability="cartographie:read",
         locator=_processus,
+        kind_of=_fixed_kind(diagram_kind(BPMN)),
         store=stores.ProcessStore(),
         lister=lists.processes,
         index_lister=lists.processes_indexed,
@@ -672,6 +720,7 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
         capability="cartographie:write",
         read_capability="cartographie:read",
         locator=_decision,
+        kind_of=_fixed_kind(diagram_kind(DMN)),
         store=stores.DecisionStore(),
         lister=lists.decisions,
         index_lister=lists.decisions_indexed,
@@ -698,6 +747,7 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
         capability="cartographie:write",
         read_capability="cartographie:read",
         locator=_sequence,
+        kind_of=_fixed_kind(diagram_kind(SEQUENCE)),
         store=stores.SequenceStore(),
         lister=lists.sequences,
         index_lister=lists.sequences_indexed,
@@ -904,6 +954,8 @@ DOCUMENT_TYPES = (
         capability="curation:rules",
         read_capability="curation:rules",
         locator=_tri_rules,
+        kind_of=_fixed_kind(ASSET),
+        kind_actions=_AS_RULES,
         store=stores.TriRulesStore(),
         lister=lists.tri_rules,
         index_lister=lists.tri_rules_indexed,
@@ -959,6 +1011,7 @@ DOCUMENT_TYPES = (
         capability="curation:write",
         read_capability="curation:read",
         locator=domains.locate_domain,
+        kind_of=_fixed_kind(DOMAIN),
         store=domains.DomainStore(),
         lister=domains.domain_items,
         index_lister=domains.domain_items_indexed,
@@ -976,7 +1029,10 @@ DOCUMENT_TYPES = (
         ),
         description=(
             "A dataset of a domain: its Ossie 0.1.1 part (as the Ossie document writes it) "
-            "and its extension part. Ossie stores it in the right file."
+            "and its extension part. Ossie stores it in the right file. The name is its "
+            "identity: a write never renames a dataset (another name is another dataset, and "
+            "its links are not carried over). Renaming, links following, is done from the "
+            "domain screen."
         ),
         label="dataset",
         identity=(_DOMAIN_FIELD, _MEMBER_NAME),
@@ -985,6 +1041,7 @@ DOCUMENT_TYPES = (
         capability="curation:write",
         read_capability="curation:read",
         locator=domains.locate_dataset,
+        kind_of=_fixed_kind(DATASET),
         store=domains.DatasetStore(),
         lister=domains.dataset_items,
         index_lister=domains.dataset_items_indexed,
@@ -1005,6 +1062,8 @@ DOCUMENT_TYPES = (
         capability="curation:write",
         read_capability="curation:read",
         locator=domains.locate_relation,
+        kind_of=_fixed_kind(DOMAIN),
+        kind_actions=_AS_UPDATE,
         store=domains.RelationStore(),
         lister=domains.relation_items,
         index_lister=domains.relation_items_indexed,
@@ -1026,6 +1085,8 @@ DOCUMENT_TYPES = (
         capability="curation:write",
         read_capability="curation:read",
         locator=domains.locate_reference,
+        kind_of=_fixed_kind(DOMAIN),
+        kind_actions=_AS_UPDATE,
         store=domains.ReferenceStore(),
         lister=domains.reference_items,
         index_lister=domains.reference_items_indexed,
@@ -1047,6 +1108,8 @@ DOCUMENT_TYPES = (
         capability="curation:write",
         read_capability="curation:read",
         locator=domains.locate_metric,
+        kind_of=_fixed_kind(DOMAIN),
+        kind_actions=_AS_UPDATE,
         store=domains.MetricStore(),
         lister=domains.metric_items,
         index_lister=domains.metric_items_indexed,

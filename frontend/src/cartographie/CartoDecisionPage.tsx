@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useParams } from 'react-router-dom'
 import { BackLink } from '../navigation/origin'
-import { api, sessionCapabilities } from '../apiClient'
+import { api } from '../apiClient'
 import type { CartoAttachAdmitted, CartoDmnMissing, CartoDmnTool, CartoObjectSummary, CartoProblem } from '../apiClient'
 import { ApiRequestError, errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
@@ -11,11 +11,15 @@ import { ErrorList } from '../components/ErrorList'
 import { IconButton } from '../components/IconButton'
 import { NoBranchNote } from '../components/NoBranchNote'
 import { useSession } from '../hooks'
+import { DIAGRAM_DMN, UPDATE, diagramKind, useKindRights, useKindRightsReady } from '../kindRights'
 import { useWorkspace } from '../workspace'
 import { UnsavedProvider, useSaveShortcut, useUnsaved } from '../referentiels/unsaved'
 import { AttachDecisionDialog, AttachDecisionPrompt } from './DecisionDialogs'
 import { AttachDialog } from './AttachDialog'
 import { DecisionEditor } from './DecisionEditor'
+import { DiagramExportDialog } from './DiagramExport'
+import { cartoDecisionContentQuery } from './diagramQueries'
+import { useRelatedNames } from './relatedNames'
 import type { DecisionView } from './DecisionEditor'
 import { DecisionToolbox } from './DecisionToolbox'
 import { DECISIONS_TAB_PATH } from './DecisionsTab'
@@ -76,14 +80,24 @@ type Picking = {
 
 function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; branchId: string; decisionKey: string }) {
   const { t } = useTranslation()
+  // La recherche du diagramme trouve aussi un objet par le nom d'un objet relié.
+  const related = useRelatedNames(spaceId, branchId)
   const session = useSession()
-  const canWrite = sessionCapabilities(session.data).includes('cartographie:write')
+  // « Modifier » sur Décision DMN (ticket 6aee9bd6) ; sans réglage, `cartographie:write`.
+  const canWrite = useKindRights(spaceId)(diagramKind(DIAGRAM_DMN), UPDATE)
+  const rightsReady = useKindRightsReady(spaceId)
   const queryClient = useQueryClient()
   const element = useRef<DmnElement | null>(null)
   const [dirty, setDirty] = useState(false)
   const [continued, setContinued] = useState(false)
   const [attaching, setAttaching] = useState(false)
+  const [exporting, setExporting] = useState(false)
   const [view, setView] = useState<DecisionView>('schema')
+  // « Table » (ticket a82fa90f) : sans décision dans le modèle, le bouton est désactivé ;
+  // `null` = nombre inconnu, le bouton reste actif. `selectNeeded` : plusieurs décisions et
+  // aucune sélectionnée, on demande d'en sélectionner une dans le schéma.
+  const [decisionCount, setDecisionCount] = useState<number | null>(null)
+  const [selectNeeded, setSelectNeeded] = useState(false)
   const [warnings, setWarnings] = useState<Warning[]>([])
   const [relating, setRelating] = useState<Relating | null>(null)
   const [picking, setPicking] = useState<Picking | null>(null)
@@ -98,17 +112,13 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
   const detail = data?.detail_of ?? null
   const asking = canWrite && data !== undefined && !detail && !continued
   // L'éditeur s'ouvre pour tous ; il ne modifie que pour qui a le droit d'écrire. Le droit
-  // n'est connu qu'avec la session : sans l'attendre, l'éditeur serait monté en lecture
-  // seule, puis recréé.
-  const showEditor = session.data !== undefined && data !== undefined && !asking
+  // n'est connu qu'avec la session et les droits par genre : sans les attendre, l'éditeur
+  // serait monté en lecture seule, puis recréé.
+  const showEditor = session.data !== undefined && rightsReady && data !== undefined && !asking
   const editing = canWrite && showEditor
-  const content = useQuery({
-    queryKey: [...summaryKey, 'contenu'],
-    queryFn: () => api.getCartoDecisionContent(spaceId, branchId, decisionKey),
-    enabled: showEditor,
-    // L'éditeur garde le modèle en cours : on ne le recharge pas dans son dos.
-    refetchOnWindowFocus: false,
-  })
+  // L'éditeur garde le modèle en cours : on ne le recharge pas dans son dos (lecture
+  // partagée avec le volet de la Documentation, ticket 47ee3580).
+  const content = useQuery({ ...cartoDecisionContentQuery(spaceId, branchId, decisionKey), enabled: showEditor })
   const toolbox = useQuery({
     queryKey: [...summaryKey, 'outils'],
     queryFn: () => api.getCartoDecisionToolbox(spaceId, branchId, decisionKey),
@@ -176,7 +186,7 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
     async (context: DmnAttachContext): Promise<DmnHostObject | null> => {
       const answer = await api.listCartoDecisionAttachable(spaceId, branchId, decisionKey, context.kind)
       const chosen = await new Promise<CartoDmnTool | null>((resolve) =>
-        setPicking({ choices: answer.objets, admitted: { archimate: answer.archimate ?? [], types: answer.types ?? [] },
+        setPicking({ choices: answer.objets, admitted: { archimate: answer.archimate ?? [], types: answer.types ?? [], tous: answer.tous },
           element: context.kind, current: context.reference?.cle, resolve }),
       )
       if (!chosen) return null
@@ -223,6 +233,11 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
         <div className="page-actions">
           {dirty ? <span className="carto-changed">{t('cartoModelChanged')}</span> : null}
           <WikiHelp topic="dmn" />
+          {/* Export (ticket 13c856d1 ; Gael, 05/12/2026 : « ok ») : ce qui est enregistré, pas les
+              modifications en cours ; produit par le composant urban-dmn. La lecture suffit. */}
+          <button type="button" className="btn" title={dirty ? t('exportSavedOnly') : undefined} onClick={() => setExporting(true)}>
+            {t('exportMenu')}
+          </button>
           {/* Ouvert depuis un autre écran (thème, Documentation) : le retour y ramène. */}
           <BackLink to={DECISIONS_TAB_PATH}>{t('cartoBackToDecisions')}</BackLink>
           {canWrite && data && !asking ? (
@@ -277,18 +292,28 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
         <>
           <div className="carto-dmn-bar">
             <div className="curation-filters" role="group" aria-label={t('cartoDmnView')}>
-              {(['schema', 'table'] as const).map((v) => (
-                <button
-                  key={v}
-                  type="button"
-                  className={`curation-chip${view === v ? ' active' : ''}`}
-                  aria-pressed={view === v}
-                  onClick={() => setView(v)}
-                >
-                  {t(`cartoDmnView_${v}`)}
-                </button>
-              ))}
+              {(['schema', 'table'] as const).map((v) => {
+                const noDecision = v === 'table' && decisionCount === 0
+                return (
+                  <button
+                    key={v}
+                    type="button"
+                    className={`curation-chip${view === v ? ' active' : ''}`}
+                    aria-pressed={view === v}
+                    disabled={noDecision}
+                    title={noDecision ? t('cartoDmnTableNoDecision') : undefined}
+                    onClick={() => setView(v)}
+                  >
+                    {t(`cartoDmnView_${v}`)}
+                  </button>
+                )
+              })}
             </div>
+            {selectNeeded ? (
+              <span className="carto-model-warn" role="status">
+                {t('cartoDmnTableSelectDecision')}
+              </span>
+            ) : null}
             {editing && data?.version && data.version !== '1.6' ? (
               <span className="muted small">{t('cartoDmnSavedAs16', { version: data.version })}</span>
             ) : null}
@@ -316,8 +341,11 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
                 references={content.data.references}
                 view={view}
                 readOnly={!editing}
+                related={related}
                 onChanged={editing ? () => setDirty(true) : undefined}
                 onViewChange={setView}
+                onDecisionCount={setDecisionCount}
+                onSelectNeeded={setSelectNeeded}
                 attach={editing ? attach : undefined}
                 onReady={(opened) => {
                   element.current = opened
@@ -329,6 +357,16 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
             ) : null}
           </div>
         </>
+      ) : null}
+      {exporting ? (
+        <DiagramExportDialog
+          spaceId={spaceId}
+          branchId={branchId}
+          kind="decisions"
+          diagramKey={decisionKey}
+          name={data?.name ?? decisionKey}
+          onClose={() => setExporting(false)}
+        />
       ) : null}
       {attaching && data ? (
         <AttachDecisionDialog

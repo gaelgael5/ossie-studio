@@ -47,6 +47,7 @@ from ossie_studio.parsers.csharp_entrypoints import (
     literal,
     template_of,
 )
+from ossie_studio.parsers.enum_members import ENUM_MEMBERS_KEY, enum_member, literal_value
 from ossie_studio.parsers.treesitter import grammar_version, node_text
 from ossie_studio.parsers.treesitter import parse as ts_parse
 
@@ -179,7 +180,7 @@ class _Type:
     bases: list[str]
     attributes: list[dict[str, Any]]
     members: list[_Member] = field(default_factory=list)
-    enum_members: list[str] = field(default_factory=list)
+    enum_members: list[dict[str, Any]] = field(default_factory=list)
     namespace: str = ""
     usings: list[str] = field(default_factory=list)
     methods: list[_Method] = field(default_factory=list)
@@ -429,7 +430,7 @@ def _build_type(src: bytes, node: Node, *, namespace: str, enclosing: str) -> _T
         body = node.child_by_field_name("body")
         if body is not None:
             info.enum_members = [
-                _text(src, m.child_by_field_name("name"))
+                _enum_member(src, m)
                 for m in body.named_children
                 if m.type == "enum_member_declaration"
             ]
@@ -438,6 +439,26 @@ def _build_type(src: bytes, node: Node, *, namespace: str, enclosing: str) -> _T
         info.methods = _methods(src, node, info)
         _entry_points(info)
     return info
+
+
+def _enum_member(src: bytes, node: Node) -> dict[str, Any]:
+    """Un membre d'enum : la valeur telle qu'écrite (`= 1`, `= 1 << 2` en texte
+    pour une enum `[Flags]`), jamais la valeur implicite que le compilateur
+    donnerait ; la description de son `/// <summary>`, à défaut de son
+    attribut `[Description("…")]`, courant dans les enums affichées."""
+    value_node = node.child_by_field_name("value")
+    value = literal_value(_text(src, value_node)) if value_node is not None else None
+    attributes, _, _ = _attributes(src, node)
+    described = next(
+        (
+            literal_value(a["arguments"][0])
+            for a in attributes
+            if a["nom"].rsplit(".", 1)[-1] == "Description" and a["arguments"]
+        ),
+        "",
+    )
+    doc = _doc_comment(src, node) or str(described)
+    return enum_member(_text(src, node.child_by_field_name("name")), value, doc)
 
 
 def _simple_base(src: bytes, node: Node) -> str:
@@ -902,7 +923,9 @@ def _build_schema(info: _Type, known: dict[str, str]) -> dict[str, Any]:
     if info.attributes:
         schema["x-annotations"] = info.attributes
     if info.kind == "enum":
-        schema["enum"] = info.enum_members
+        schema["enum"] = [m["name"] for m in info.enum_members]
+        if info.enum_members:
+            schema[ENUM_MEMBERS_KEY] = info.enum_members
         return schema
 
     schema["type"] = "object"
@@ -935,7 +958,9 @@ class CSharpParser:
     cible = CIBLE_RAW
     label = "C#"
     # 1.4 : méthodes et points d'entrée (ticket f1cc03c4) — tout est relu une fois.
-    version = f"1.4-ts{grammar_version('csharp')}"
+    # 1.5 : membres des enums (`x-enum-members`, ticket a972e813) ; le changement de
+    # version fait relire les fichiers déjà collectés, sans migration à la main.
+    version = f"1.5-ts{grammar_version('csharp')}"
 
     def globs(self) -> list[str]:
         return list(_GLOBS)

@@ -59,9 +59,16 @@ VENTES = Domain(
 async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
     api_space = await make_api_space(client, app, tmp_path)
     files = _domain_files(tmp_path, VENTES)
-    files["domaines/stock.extend.yaml"] = "label: [ouvert\n"  # illisible
-    files["domaines/rh.extend.yaml"] = "version: 1\nlabel: RH\ndatasets:\n  Orphelin: {}\n"
-    files["domaines/rh.ossie.yaml"] = "version: '0.1.1'\nsemantic_model: 3\n"  # invalide
+    files["domaines/stock.domain.yaml"] = "label: [ouvert\n"  # illisible
+    files["domaines/rh.domain.yaml"] = "version: 1\nlabel: RH\n"
+    files["domaines/rh.paie.extend.yaml"] = "version: 1\nderived: false\n"  # sans dataset
+    files["domaines/rh.conge.dataset.yaml"] = "version: '0.1.1'\nsemantic_model: 3\n"  # invalide
+    # D'avant le ticket 8962ed8d : ignorés, aucun domaine « ancien » listé (critère 14).
+    files["domaines/ancien.ossie.yaml"] = "version: '0.1.1'\nsemantic_model: 3\n"
+    files["domaines/ancien.extend.yaml"] = "version: 1\nname: ancien\n"
+    # Mise en page d'un diagramme (ticket 05744921) : ni domaine ni dataset.
+    files["domaines/croquis.class.yaml"] = "version: 1\n"
+    files["domaines/ventes.commandes.class.yaml"] = "version: 1\n"
     forge_edit(api_space, files)
     async with app.state.pool.acquire() as conn:
         lecture = await conn.fetchval("SELECT id FROM agent_profiles WHERE slug = 'lecture'")
@@ -160,7 +167,7 @@ async def test_les_listes_rendent_ce_qu_on_attend(app: FastAPI, space: ApiSpace)
     by_name = {d["identity"]["name"]: d for d in domains["documents"]}
     assert set(by_name) == {"rh", "stock", "ventes"}
     assert by_name["stock"]["warnings"][0].startswith("document_unreadable")
-    assert by_name["rh"]["warnings"][0].startswith(("extend_invalid", "ossie_invalid"))
+    assert by_name["rh"]["warnings"][0].startswith("ossie_invalid:rh.conge.dataset.yaml")
     assert by_name["ventes"]["datasets"] == 3
     error, datasets = await _call(app, {**ids, "document_type": "dataset"})
     assert {d["identity"]["name"] for d in datasets["documents"]} == {

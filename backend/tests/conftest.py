@@ -1,8 +1,7 @@
 from __future__ import annotations
 
-import os
-import uuid
-from collections.abc import AsyncIterator
+import time
+from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 
 import asyncpg
@@ -13,18 +12,22 @@ from httpx import ASGITransport, AsyncClient
 
 from ossie_studio.app import create_app
 from ossie_studio.config import Settings
+from tests.databases import (
+    BackgroundDropper,
+    WorkingDatabase,
+    create_database,
+    drop_leftovers,
+    dsn_of,
+    ensure_template,
+    run_isolated,
+)
+from tests.passes_plugin import state, wants_fresh_database
 
 TEST_SESSION_SECRET = "0123456789abcdef0123456789abcdef"
 TEST_MASTER_KEY = "aa" * 32
 OTHER_MASTER_KEY = "bb" * 32
 ADMIN_EMAIL = "gael@example.org"
 ADMIN_PASSWORD = "mot-de-passe-solide"
-
-# Base d'admin pour créer/supprimer les bases jetables. Surchargée par
-# l'environnement sur une machine de test ; défaut = Postgres local de dev.
-ADMIN_DSN = os.environ.get(
-    "OSSIE_TEST_ADMIN_DSN", "postgresql://ossie:ossie@127.0.0.1:5432/postgres"
-)
 
 
 def _volumes(tmp_path: Path) -> tuple[Path, Path]:
@@ -53,22 +56,83 @@ def make_settings(tmp_path: Path, database_url: str, master_key: str = TEST_MAST
     )
 
 
-@pytest.fixture
-async def test_database() -> AsyncIterator[str]:
-    """Crée une base jetable, la rend, puis la supprime après le test."""
-    dbname = f"test_{uuid.uuid4().hex}"
-    admin = await asyncpg.connect(ADMIN_DSN)
-    await admin.execute(f'CREATE DATABASE "{dbname}"')
-    await admin.close()
-    base = ADMIN_DSN.rsplit("/", 1)[0]
+@pytest.fixture(scope="session")
+def _db_leftovers_dropped() -> None:
+    """Une fois par lancement, au premier test qui a besoin d'une base (jamais sinon) :
+    supprime les bases laissées par un lancement interrompu (critère 12)."""
+    run_isolated(drop_leftovers())
+
+
+@pytest.fixture(scope="session")
+def migrated_template(request: pytest.FixtureRequest, _db_leftovers_dropped: None) -> str:
+    """La base modèle migrée, construite au plus une fois (ticket 1d21cf28).
+
+    Demandée seulement par le premier test qui veut une base : un lancement de tests
+    sans base ne construit rien (critère 14).
+    """
+    started = time.monotonic()
+    name, built = run_isolated(ensure_template())
+    passes = state(request.config)
+    passes.template = name
+    passes.template_built_seconds = time.monotonic() - started if built else None
+    return name
+
+
+@pytest.fixture(scope="session")
+def _db_working(
+    request: pytest.FixtureRequest, migrated_template: str
+) -> Iterator[WorkingDatabase]:
+    """La base de travail de la première passe : copiée une fois, vidée avant chaque test."""
+    working = WorkingDatabase(migrated_template)
+    state(request.config).working = working
     try:
-        yield f"{base}/{dbname}"
+        yield working
     finally:
-        admin = await asyncpg.connect(ADMIN_DSN)
-        # FORCE déconnecte les sessions restantes au moment du drop, sans avoir
-        # à terminer des backends que le rôle de test ne peut pas tuer.
-        await admin.execute(f'DROP DATABASE IF EXISTS "{dbname}" WITH (FORCE)')
-        await admin.close()
+        run_isolated(working.close())
+
+
+@pytest.fixture(scope="session")
+def _db_dropper() -> Iterator[BackgroundDropper]:
+    dropper = BackgroundDropper()
+    try:
+        yield dropper
+    finally:
+        dropper.close()
+
+
+@pytest.fixture
+def _db_source(request: pytest.FixtureRequest) -> WorkingDatabase | BackgroundDropper:
+    """D'où vient la base de ce test : la base de travail, ou une base neuve comme avant.
+
+    Fixture synchrone à part : la construction du modèle ne doit pas se faire dans la
+    boucle d'événements d'une fixture asynchrone.
+    """
+    if wants_fresh_database(request):
+        request.getfixturevalue("_db_leftovers_dropped")
+        return request.getfixturevalue("_db_dropper")  # type: ignore[no-any-return]
+    return request.getfixturevalue("_db_working")  # type: ignore[no-any-return]
+
+
+@pytest.fixture
+async def test_database(
+    request: pytest.FixtureRequest, _db_source: WorkingDatabase | BackgroundDropper
+) -> AsyncIterator[str]:
+    """Base du test, dans l'état exact d'une base qui vient d'être migrée, ou vide.
+
+    Première passe : la base de travail, vidée et remise à l'état du modèle (ticket
+    1d21cf28) ; l'application la trouve migrée et n'a rien à rejouer. Base neuve
+    (deuxième passe, ``--base-neuve``, marque ``base_vierge``) : base vide créée pour ce
+    seul test, où l'application joue toutes les migrations à son démarrage, comme avant ;
+    elle est supprimée ensuite.
+    """
+    if isinstance(_db_source, WorkingDatabase):
+        yield await _db_source.acquire(request.node.nodeid)
+        return
+    name = await create_database(None)
+    try:
+        yield dsn_of(name)
+    finally:
+        _db_source.submit(name)
 
 
 @pytest.fixture
@@ -79,7 +143,13 @@ def settings(tmp_path: Path, test_database: str) -> Settings:
 @pytest.fixture
 async def app(settings: Settings) -> AsyncIterator[FastAPI]:
     application = create_app(settings)
-    async with LifespanManager(application):
+    # Délai de démarrage porté à 60 s (défaut de LifespanManager : 5 s). Le démarrage rejoue
+    # les 81 migrations sur la base neuve : ~1,8 s machine calme, ~3,7 s sous 8 démarrages
+    # concurrents, et au-delà de 5 s quand la machine est très chargée — d'où des « ERROR at
+    # setup » (CancelledError puis TimeoutError) au hasard de la suite (bug cc3a0304). Le
+    # délai était trop court pour une opération normalement lente ; il reste borné pour
+    # qu'un démarrage vraiment bloqué échoue encore au lieu de figer la suite.
+    async with LifespanManager(application, startup_timeout=60):
         yield application
 
 

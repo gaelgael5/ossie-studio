@@ -4,12 +4,12 @@ import { useTranslation } from 'react-i18next'
 import { fileProblemLine } from './problemLine'
 import { Link, useParams } from 'react-router-dom'
 import { BackLink } from '../navigation/origin'
-import { api, sessionCapabilities } from '../apiClient'
+import { api } from '../apiClient'
 import { ApiRequestError, errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { NoBranchNote } from '../components/NoBranchNote'
-import { useSession } from '../hooks'
+import { DIAGRAM_ARCHIMATE, UPDATE, diagramKind, useKindRights } from '../kindRights'
 import { useWorkspace } from '../workspace'
 import { UnsavedProvider, useSaveShortcut, useUnsaved } from '../referentiels/unsaved'
 import { ModelDiagram } from './ModelDiagram'
@@ -21,8 +21,9 @@ import type { ArchimateDelegates, ArchimateElement, ConnectResult } from './urba
 import { ConnectDialog } from './ConnectDialog'
 import { WikiHelp } from '../components/WikiHelp'
 import { VanishedBanner, forEditor, vanishedOf, vanishedOfError } from './VanishedItems'
-import { ExportDialog } from './ExportDialog'
-import { modelExportLoader } from './svgExport'
+import { DiagramExportDialog } from './DiagramExport'
+import { cartoModelHydratedQuery } from './diagramQueries'
+import { useRelatedNames } from './relatedNames'
 
 // Page d'un modèle de la cartographie (on y arrive par « Ouvrir », ticket 5a05c7bb) :
 // le diagramme occupe la page (ticket f5421cc7). Ossie lit le modèle et le passe
@@ -62,8 +63,10 @@ export function CartoModelPage() {
 
 function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: string; slug: string }) {
   const { t } = useTranslation()
-  const session = useSession()
-  const canWrite = sessionCapabilities(session.data).includes('cartographie:write')
+  // La recherche du diagramme trouve aussi un objet par le nom d'un objet relié.
+  const related = useRelatedNames(spaceId, branchId)
+  // « Modifier » sur Modèle ArchiMate (ticket 6aee9bd6) ; sans réglage, `cartographie:write`.
+  const canWrite = useKindRights(spaceId)(diagramKind(DIAGRAM_ARCHIMATE), UPDATE)
   const queryClient = useQueryClient()
   const element = useRef<ArchimateElement | null>(null)
   const [dirty, setDirty] = useState(false)
@@ -107,12 +110,9 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
     queryKey: ['carto-model', spaceId, branchId, slug],
     queryFn: () => api.getCartoModel(spaceId, branchId, slug),
   })
-  const hydrated = useQuery({
-    queryKey: ['carto-model-hydrated', spaceId, branchId, slug],
-    queryFn: () => api.getCartoModelHydrated(spaceId, branchId, slug),
-    // Le composant garde le dessin en cours : on ne le recharge pas dans son dos.
-    refetchOnWindowFocus: false,
-  })
+  // Le composant garde le dessin en cours : on ne le recharge pas dans son dos (lecture
+  // partagée avec le volet de la Documentation, ticket 47ee3580).
+  const hydrated = useQuery(cartoModelHydratedQuery(spaceId, branchId, slug))
   // Le composant désigne un objet par sa clé seule (celle des nœuds) ; l'API par
   // `type/CLÉ` (ticket 421832ee). Un modèle ne retient pas deux objets de même clé :
   // ses documents (et les objets posés depuis l'ouverture) donnent le type.
@@ -285,11 +285,12 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
         </div>
       </div>
       {exporting ? (
-        <ExportDialog
-          title={t('exportModelTitle', { name: data?.name ?? slug })}
-          queryKey={['carto-model', spaceId, branchId, slug]}
-          loadFormats={() => api.cartoModelExportFormats(spaceId, branchId)}
-          loadExport={modelExportLoader(spaceId, branchId, slug)}
+        <DiagramExportDialog
+          spaceId={spaceId}
+          branchId={branchId}
+          kind="modeles"
+          diagramKey={slug}
+          name={data?.name ?? slug}
           onClose={() => setExporting(false)}
         />
       ) : null}
@@ -328,6 +329,7 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
               hydrated={editorModel}
               delegates={delegates}
               readOnly={!canWrite}
+              related={related}
               onChanged={() => {
                 setDirty(true)
                 if (refreshOnChange.current) {

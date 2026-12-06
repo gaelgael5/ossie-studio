@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { CartoDecisionPage } from './CartoDecisionPage'
-import type { DmnAddOptions } from './urbanDmn'
+import type { DmnAddOptions, DmnSelectedElement } from './urbanDmn'
 
 vi.mock('../workspace', () => ({ useWorkspace: () => ({ spaceId: 's1', branchId: 'b1' }) }))
 // Le vrai composant est servi par le backend : ici, un élément de remplacement qui garde
@@ -54,11 +54,30 @@ class FakeDmn extends HTMLElement {
   refreshReferencedNames() {
     return 0
   }
+  /** Le nombre de décisions que rend `getSummary` (posé avant l'ouverture de la page). */
+  static decisions = 1
+  /** L'ouverture d'une table échoue (critère 8 du ticket a82fa90f). */
+  static openFails = false
+  selection: DmnSelectedElement[] = []
+  getSummary() {
+    return { decisions: FakeDmn.decisions, donneesEntree: 0, sourcesAutorite: 0, bkm: 0, references: [] }
+  }
   openCalls = 0
-  openDecisionTable() {
+  /** L'id passé à chaque `openDecisionTable` (`undefined` : la première décision). */
+  openedWith: (string | undefined)[] = []
+  openDecisionTable(nodeId?: string) {
     this.openCalls += 1
-    this.showTable('Decision_1')
-    return Promise.resolve('Decision_1')
+    this.openedWith.push(nodeId)
+    if (FakeDmn.openFails) return Promise.reject(new Error('table introuvable'))
+    // Sans id, le vrai composant ouvre la première décision du modèle.
+    const opened = nodeId ?? 'Decision_1'
+    this.showTable(opened)
+    return Promise.resolve(opened)
+  }
+  /** Ce qu'émet le vrai composant quand la sélection du schéma change. */
+  select(selection: DmnSelectedElement[]) {
+    this.selection = selection
+    this.dispatchEvent(new CustomEvent('urban-dmn-selection', { detail: { selection } }))
   }
   closeDecisionTable() {
     this.showSchema()
@@ -72,6 +91,27 @@ class FakeDmn extends HTMLElement {
   showSchema() {
     this.openedDecisionId = undefined
     this.dispatchEvent(new CustomEvent('urban-dmn-view', { detail: { vue: 'schema' } }))
+  }
+  // Le standard d'export urban-* (urban-dmn 0.3.0, ticket 13c856d1) : ce que le composant
+  // annonce, et ce que chaque élément a produit.
+  static exports: { element: FakeDmn; format: string }[] = []
+  getExportCapabilities() {
+    const one = (id: string, genre: string, version: string, output = 'text') => ({
+      id, label: id, mediaType: '', extension: id, output, scope: 'document', options: [],
+      genres: [{ id: genre, label: genre }], versions: [{ id: version, label: version }],
+    })
+    return Promise.resolve({
+      standard: '1',
+      component: { name: 'urban-dmn', version: '0.3.0' },
+      formats: [one('svg', 'drd', '1.1'), one('png', 'drd', '1.2', 'binary'), one('dmn', 'decision', '1.6')],
+    })
+  }
+  exportDiagram(request: { format: string }) {
+    FakeDmn.exports.push({ element: this, format: request.format })
+    return Promise.resolve({
+      format: request.format, genre: 'drd', version: '1.1', mediaType: 'image/svg+xml', filename: `remise.${request.format}`,
+      content: '<svg xmlns="http://www.w3.org/2000/svg"/>', counts: { exported: { element: 1 }, skipped: {} }, warnings: [],
+    })
   }
 }
 
@@ -142,6 +182,7 @@ function setup(options: { capabilities?: string[]; detail?: boolean; saveRefused
   const capabilities = options.capabilities ?? ['cartographie:read', 'cartographie:write']
   let detail = options.detail ?? true
   FakeDmn.last = null
+  FakeDmn.exports = []
   vi.stubGlobal(
     'fetch',
     vi.fn((path: string, init?: RequestInit) => {
@@ -194,6 +235,8 @@ function setup(options: { capabilities?: string[]; detail?: boolean; saveRefused
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  FakeDmn.decisions = 1
+  FakeDmn.openFails = false
 })
 
 async function editor(): Promise<FakeDmn> {
@@ -453,6 +496,26 @@ describe('Cartographie — décision en lecture seule (ticket 9bdd5298)', () => 
     expect(screen.queryByRole('button', { name: 'Rattacher…' })).not.toBeInTheDocument()
   })
 
+  it('« Exporter… » : ouvert à qui peut lire ; le fichier vient du composant, pas de l’éditeur affiché (ticket 13c856d1)', async () => {
+    setup({ capabilities: READER })
+    const shown = await editor()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Exporter…' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Exporter la décision « Remise »' })
+    // Le fichier porte la clé de la décision, pas le nom que propose le composant (`remise.svg`).
+    expect(await within(dialog).findByRole('button', { name: 'Télécharger dmn-remise.svg' })).toBeInTheDocument()
+    expect(within(within(dialog).getByLabelText('Format')).getAllByRole('option').map((o) => o.textContent)).toEqual(['SVG', 'PNG', 'DMN (XML)'])
+    // Un élément à part, chargé avec le fichier enregistré et jamais mis dans la page :
+    // l'éditeur affiché n'est pas touché.
+    expect(FakeDmn.exports.map((e) => e.format)).toEqual(['svg'])
+    expect(FakeDmn.exports[0].element).not.toBe(shown)
+    expect(FakeDmn.exports[0].element.opened).toEqual({ xml: XML, referencedObjects: REFERENCES })
+    expect(FakeDmn.exports[0].element.readOnlyAtConnect).toBeNull()
+    expect(FakeDmn.last).toBe(shown)
+    await user.click(within(dialog).getAllByRole('button', { name: 'Fermer' })[0])
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
   it('décision non rattachée : pas de proposition, l’éditeur s’ouvre directement (critère 2)', async () => {
     setup({ capabilities: READER, detail: false })
     const element = await editor()
@@ -473,7 +536,139 @@ describe('Cartographie — décision en lecture seule (ticket 9bdd5298)', () => 
   it('jamais « modifié, non enregistré » (critère 4)', async () => {
     setup({ capabilities: READER })
     const element = await editor()
-    element.dispatchEvent(new Event('urban-dmn-change'))
+    act(() => element.dispatchEvent(new Event('urban-dmn-change')))
     await waitFor(() => expect(screen.queryByText('modifié, non enregistré')).not.toBeInTheDocument())
+  })
+})
+
+describe('Cartographie — « Table » ouvre la décision sélectionnée (ticket a82fa90f)', () => {
+  const pressed = (name: string) => screen.getByRole('button', { name }).getAttribute('aria-pressed')
+  const decision = (elementId: string, nom: string): DmnSelectedElement => ({ elementId, nature: 'decision', nom })
+  const ELIGIBILITE = decision('Decision_E', 'Éligibilité')
+  const TARIF = decision('Decision_T', 'Tarif')
+  const INPUT = { elementId: 'InputData_1', nature: 'inputData', nom: 'Client' }
+
+  it('« Tarif » sélectionnée parmi deux décisions : sa table s’ouvre (critère 1)', async () => {
+    FakeDmn.decisions = 2
+    setup()
+    const element = await readyEditor()
+    act(() => element.select([TARIF]))
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Table' }))
+    await waitFor(() => expect(pressed('Table')).toBe('true'))
+    expect(element.openedWith).toEqual(['Decision_T'])
+    expect(element.openedDecisionId).toBe('Decision_T')
+  })
+
+  it('une seule décision, rien de sélectionné : sa table s’ouvre sans question (critère 2)', async () => {
+    setup()
+    const element = await readyEditor()
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Table' }))
+    await waitFor(() => expect(pressed('Table')).toBe('true'))
+    expect(element.openedWith).toEqual([undefined])
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('deux décisions, rien de sélectionné : on demande de sélectionner la décision dans le schéma (critère 3, adapté)', async () => {
+    FakeDmn.decisions = 2
+    setup()
+    const element = await readyEditor()
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Table' }))
+    expect(await screen.findByRole('status')).toHaveTextContent('sélectionnez dans le schéma')
+    expect(element.openCalls).toBe(0)
+    expect(pressed('Schéma')).toBe('true')
+    // Sélectionner une décision efface la consigne.
+    act(() => element.select([TARIF]))
+    await waitFor(() => expect(screen.queryByText(/sélectionnez dans le schéma/)).not.toBeInTheDocument())
+  })
+
+  it('une Input Data sélectionnée compte comme aucune décision sélectionnée (critère 4)', async () => {
+    setup()
+    const element = await readyEditor()
+    act(() => element.select([INPUT]))
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Table' }))
+    await waitFor(() => expect(pressed('Table')).toBe('true'))
+    expect(element.openedWith).toEqual([undefined])
+  })
+
+  it('sélection multiple avec une seule décision : sa table (critère 5)', async () => {
+    FakeDmn.decisions = 2
+    setup()
+    const element = await readyEditor()
+    act(() => element.select([INPUT, ELIGIBILITE]))
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Table' }))
+    await waitFor(() => expect(element.openedDecisionId).toBe('Decision_E'))
+    expect(element.openedWith).toEqual(['Decision_E'])
+  })
+
+  it('plusieurs décisions sélectionnées : la liste ne propose qu’elles ; choisir ouvre sa table (critères 3 et 5)', async () => {
+    FakeDmn.decisions = 3
+    setup()
+    const element = await readyEditor()
+    act(() => element.select([ELIGIBILITE, INPUT, TARIF]))
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Table' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Quelle décision ouvrir ?' })
+    expect(pressed('Schéma')).toBe('true')
+    const names = within(dialog).getAllByRole('listitem').map((li) => li.textContent)
+    expect(names).toEqual(['ÉligibilitéDecision_E', 'TarifDecision_T'])
+    await user.click(within(dialog).getByRole('button', { name: /Éligibilité/ }))
+    await waitFor(() => expect(pressed('Table')).toBe('true'))
+    expect(element.openedWith).toEqual(['Decision_E'])
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('annuler la question laisse le schéma affiché (critère 3)', async () => {
+    FakeDmn.decisions = 2
+    setup()
+    const element = await readyEditor()
+    act(() => element.select([ELIGIBILITE, TARIF]))
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Table' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Quelle décision ouvrir ?' })
+    await user.click(within(dialog).getByRole('button', { name: 'Annuler' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(element.openCalls).toBe(0)
+    expect(pressed('Schéma')).toBe('true')
+  })
+
+  it('aucune décision dans le modèle : « Table » désactivé, l’infobulle dit pourquoi (critère 6)', async () => {
+    FakeDmn.decisions = 0
+    setup()
+    await readyEditor()
+    const table = screen.getByRole('button', { name: 'Table' })
+    expect(table).toBeDisabled()
+    expect(table).toHaveAttribute('title', 'Le modèle ne contient aucune décision : il n’y a pas de table à ouvrir.')
+  })
+
+  it('le nombre de décisions suit les modifications du modèle (critère 6)', async () => {
+    FakeDmn.decisions = 0
+    setup()
+    const element = await readyEditor()
+    expect(screen.getByRole('button', { name: 'Table' })).toBeDisabled()
+    FakeDmn.decisions = 1
+    act(() => element.dispatchEvent(new Event('urban-dmn-change')))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Table' })).toBeEnabled())
+  })
+
+  it('deux décisions de même nom : la liste les distingue par leur id (critère 7)', async () => {
+    FakeDmn.decisions = 2
+    setup()
+    const element = await readyEditor()
+    act(() => element.select([decision('Decision_A', 'Tarif'), decision('Decision_B', 'Tarif')]))
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Table' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Quelle décision ouvrir ?' })
+    expect(within(dialog).getByText('Decision_A')).toBeInTheDocument()
+    expect(within(dialog).getByText('Decision_B')).toBeInTheDocument()
+  })
+
+  it('erreur du composant à l’ouverture : message affiché, le schéma reste (critère 8)', async () => {
+    FakeDmn.openFails = true
+    setup()
+    const element = await readyEditor()
+    act(() => element.select([TARIF]))
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Table' }))
+    expect(await screen.findByText(/table introuvable/)).toBeInTheDocument()
+    await waitFor(() => expect(pressed('Schéma')).toBe('true'))
+    expect(element.openedDecisionId).toBeUndefined()
   })
 })

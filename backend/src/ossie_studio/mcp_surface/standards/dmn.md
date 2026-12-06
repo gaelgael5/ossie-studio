@@ -22,9 +22,9 @@ Content — the DMN XML, **as text**:
   `urban`, the same as for BPMN):
   - on `definitions`: the **detailed object**, whose type declares `x-details: dmn` (or `dmn` in
     its list; optional: a decision may stay unattached);
-  - on an `inputData`: a business object or a data object (`BusinessObject`, `DataObject`);
-  - on a `knowledgeSource`: a constraint, a principle or a representation (`Constraint`,
-    `Principle`, `Representation`).
+  - on an `inputData` or a `knowledgeSource`: any object of the map (not a relation). By
+    convention a constraint, a principle or a representation is a `knowledgeSource`, any other
+    object an `inputData`.
   Sub-decisions, business knowledge models and decision services stay inside the file: no
   attachment. Every referenced key must exist in the map.
 - Refusals name the element in cause: `decision_not_dmn`, `decision_unreadable`,

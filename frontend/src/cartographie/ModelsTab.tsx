@@ -10,8 +10,7 @@ import { ErrorList } from '../components/ErrorList'
 import { asciiLower } from '../slug'
 import { shortDate } from './dates'
 import { ModelPreview } from './ModelPreview'
-import { ExportDialog } from './ExportDialog'
-import { modelExportLoader } from './svgExport'
+import { DiagramExportDialog } from './DiagramExport'
 
 // Onglet Modèles de la Cartographie (ticket 5a05c7bb, maquette validée par Gael le
 // 26 novembre) : les modèles en vignettes, avec l'aperçu de leur première vue, une
@@ -37,6 +36,7 @@ export function ModelsTab({
   models,
   objects,
   editable,
+  canDelete = editable,
   onTheme = null,
   onNew,
 }: {
@@ -44,7 +44,10 @@ export function ModelsTab({
   branchId: string
   models: CartoModelSummary[]
   objects: CartoObjectSummary[]
+  /** Créer (droits par genre, ticket 6aee9bd6). */
   editable: boolean
+  /** Supprimer : par défaut, comme `editable`. */
+  canDelete?: boolean
   /** « Ajouter dans un thème » (ticket c3b4d25d) ; null sans le droit d'écrire les thèmes. */
   onTheme?: ((reference: ThemeReference, title: string) => void) | null
   onNew: () => void
@@ -113,11 +116,12 @@ export function ModelsTab({
       </div>
       <ErrorList messages={remove.error ? errorMessages(t, remove.error) : []} />
       {exporting ? (
-        <ExportDialog
-          title={t('exportModelTitle', { name: exporting.name })}
-          queryKey={['carto-model', spaceId, branchId, exporting.slug]}
-          loadFormats={() => api.cartoModelExportFormats(spaceId, branchId)}
-          loadExport={modelExportLoader(spaceId, branchId, exporting.slug)}
+        <DiagramExportDialog
+          spaceId={spaceId}
+          branchId={branchId}
+          kind="modeles"
+          diagramKey={exporting.slug}
+          name={exporting.name}
           onClose={() => setExporting(null)}
         />
       ) : null}
@@ -129,7 +133,7 @@ export function ModelsTab({
             key={m.slug}
             model={m}
             deleting={remove.isPending && remove.variables === m.slug}
-            onDelete={editable ? () => remove.mutate(m.slug) : null}
+            onDelete={canDelete ? () => remove.mutate(m.slug) : null}
             onTheme={onTheme ? () => onTheme({ type: 'carto_modele', id: m.slug }, m.name) : null}
             onExport={() => setExporting(m)}
           />

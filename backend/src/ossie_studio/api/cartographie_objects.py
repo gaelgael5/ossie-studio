@@ -29,9 +29,10 @@ from ossie_studio.api.cartographie import (
     cartographie_target,
     draft_states,
 )
-from ossie_studio.api.common import CartographieRead, CartographieWrite
+from ossie_studio.api.common import CartographieAccess, CartographieRead
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
 from ossie_studio.api.list_index import ListIndex
+from ossie_studio.authz.kind_rights import CARTO_OBJECT, CREATE, DELETE, UPDATE, KindRights
 from ossie_studio.cartographie.bulk import LOCKED, BulkResult, delete_where_possible
 from ossie_studio.cartographie.catalog import catalog
 from ossie_studio.cartographie.categories import TypeCategories, cleaned
@@ -68,6 +69,7 @@ from ossie_studio.cartographie.presentations import (
 )
 from ossie_studio.cartographie.process import processes_detailing
 from ossie_studio.cartographie.referentiel_links import object_links
+from ossie_studio.cartographie.rights import carto_kinds, refusal, require_carto_action
 from ossie_studio.cartographie.sequence import sequences_citing, sequences_detailing
 from ossie_studio.cartographie.service import CartographieTarget
 from ossie_studio.cartographie.space import (
@@ -77,17 +79,27 @@ from ossie_studio.cartographie.space import (
     save_object_rules,
 )
 from ossie_studio.cartographie.type_lock_rules import (
-    locked_object,
+    locked_ends,
+    object_lock,
     refuse_creation,
     refuse_locked,
+    refuse_locked_ends,
     split_locked,
 )
 from ossie_studio.cartographie.value_history import history_page, uncommitted_entry
 from ossie_studio.cartographie.view_data import object_views
+from ossie_studio.cartographie.visibility import (
+    CartoVisibility,
+    items_lookup,
+    mark_detail,
+    space_lookup,
+    visible_items,
+)
 from ossie_studio.deps import ConnDep
 from ossie_studio.doc_index import search
 from ossie_studio.doc_index.store import ViewKey
 from ossie_studio.errors import ApiError
+from ossie_studio.profiles.kind_rights import load_kind_rights
 from ossie_studio.property_conditions import conditions_payload, record_of
 from ossie_studio.spaces.branch_service import db_get_branch
 from ossie_studio.spaces.workdir import WorkdirError, WorkdirManager
@@ -103,6 +115,8 @@ _OBJECTS_INDEX: ListIndex[list[dict[str, Any]]] = ListIndex()
 
 # Un lot de l'onglet Résumé : tous les objets d'un type (quelques centaines au plus).
 MAX_BULK_DELETE = 5000
+# Raison d'un objet gardé par la suppression en masse : pas le droit sur son type.
+FORBIDDEN = "forbidden"
 
 
 class ObjectBody(BaseModel):
@@ -483,7 +497,11 @@ async def list_objects(
     except WorkdirError as exc:
         raise ApiError(exc.code, status_code=502) from None
     states = await draft_states(conn, workdir, branch_id)
-    return {"readonly": False, "objects": [_with_state(i, states) for i in items]}
+    # Après le cache, partagé quels que soient les droits (ticket 11e4a372) : un profil
+    # modifié prend effet sans attendre que la cartographie change.
+    rights = await load_kind_rights(conn, user, space_id)
+    shown = visible_items(items, CartoVisibility(rights, items_lookup(items)))
+    return {"readonly": False, "objects": [_with_state(i, states) for i in shown]}
 
 
 async def _imported(
@@ -517,15 +535,21 @@ async def get_object(
     relations sortantes et entrantes, ses dates."""
     ref = object_ref(type_slug, key)
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
+    rights = await load_kind_rights(conn, user, space_id)
     try:
         space = await target.cartographie()
+        visibility = CartoVisibility(rights, space_lookup(space))
+        # Refusée avant toute autre lecture : rien du contenu de la fiche ne sort (un objet
+        # inconnu garde son 404, rendu plus bas).
+        if ref in space.objects:
+            visibility.require(ref)
         models = await target.read(lambda root: models_retaining(root, ref))
         processes = await target.read(lambda root: processes_detailing(root, ref))
         decisions = await target.read(lambda root: decisions_detailing(root, ref))
         sequences = await target.read(lambda root: sequences_detailing(root, ref))
         citing = await target.read(lambda root: sequences_citing(root, ref))
         imported = await target.read(lambda root: imported_by_on_disk(root, type_slug, key))
-        locked = await target.read(lambda root: locked_object(root, type_slug, key))
+        lock = await target.read(lambda root: object_lock(root, type_slug, key))
         found = space.objects.get(ref)
         # Le fichier tel qu'il est stocké (ticket 7dc220a4 : l'onglet Résumé d'un type
         # affiche « pour le moment l'objet yaml »), pas une resérialisation.
@@ -538,12 +562,16 @@ async def get_object(
         raise ApiError(exc.code, status_code=502) from None
     dates = await carto_history(conn, crypto, manager, space_id, branch_id)
     states = await draft_states(conn, workdir, branch_id)
+    detail = _detail(space, ref, dates, states, models, processes, decisions, sequences, citing)
     return {
-        **_detail(space, ref, dates, states, models, processes, decisions, sequences, citing),
+        **mark_detail(detail, visibility),
         "yaml": text,
         "imported_by": imported,
-        # Objet importé que son type verrouille (ticket 77515264) : la fiche est en lecture.
-        "locked": locked,
+        # Objet verrouillé (ticket 77515264 : importé, par son type ; ticket fb3e6ee5 : par
+        # sa fiche, ou par une extrémité pour une relation) : la fiche est en lecture.
+        "locked": lock.locked,
+        # Ce qui le verrouille, pour le message au survol des boutons désactivés.
+        "lock": {**lock.payload(), "by": lock.by},
     }
 
 
@@ -584,7 +612,7 @@ async def _write_and_read(
 async def create_object(
     conn: ConnDep,
     crypto: CryptoDep,
-    user: CartographieWrite,
+    user: CartographieAccess,
     workdir: DraftWorkdirDep,
     manager: WorkdirDep,
     space_id: uuid.UUID,
@@ -604,6 +632,9 @@ async def create_object(
         target=body.target,
     )
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
+    # Droit « créer » sur le type de l'objet ou de la relation (ticket e33f145d).
+    rights = await load_kind_rights(conn, user, space_id)
+    await require_carto_action(target, rights, obj.type, CREATE)
     intent = f"crée l'objet {obj.ref}"
     return await _write_and_read(
         conn,
@@ -621,6 +652,8 @@ async def create_object(
 def _created(root: Path, obj: CartoObject) -> CartoObject:
     # Création bloquée par le type (ticket 77515264) : refusée ici, pas pour un import.
     refuse_creation(root, obj.type)
+    # Une relation vers un objet verrouillé (ticket fb3e6ee5) : refusée, l'import excepté.
+    refuse_locked_ends(root, obj.ref, obj.source, obj.target)
     return save_object(root, obj, create=True)
 
 
@@ -657,6 +690,9 @@ async def get_object_history(
         found = space.objects.get(ref)
         if found is None:
             raise ApiError("carto_object_not_found", status_code=404, key=ref)
+        # L'historique rend les valeurs de la fiche : même refus qu'elle (ticket 11e4a372).
+        rights = await load_kind_rights(conn, user, space_id)
+        CartoVisibility(rights, space_lookup(space)).require(ref)
         path = found[0]
         current = await target.read(lambda root: _stored_text(root, path))
     except WorkdirError as exc:
@@ -708,6 +744,9 @@ async def get_object_rules(
     found = space.objects.get(ref)
     if found is None:
         raise ApiError("carto_object_not_found", status_code=404, key=ref)
+    # Le panneau d'une relation, lu depuis la fiche : même refus qu'elle (ticket 11e4a372).
+    rights = await load_kind_rights(conn, user, space_id)
+    CartoVisibility(rights, space_lookup(space)).require(ref)
     obj = found[1]
     props = [p for p in space.type_properties(obj.type) if p not in BASE_FIELDS]
     return {
@@ -724,7 +763,7 @@ async def get_object_rules(
 async def save_object_rules_route(
     conn: ConnDep,
     crypto: CryptoDep,
-    user: CartographieWrite,
+    user: CartographieAccess,
     workdir: DraftWorkdirDep,
     manager: WorkdirDep,
     space_id: uuid.UUID,
@@ -738,6 +777,9 @@ async def save_object_rules_route(
     ref = object_ref(type_slug, key)
     rules = [Computed(c.property, c.template, c.mode) for c in body.computed]
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
+    await require_carto_action(
+        target, await load_kind_rights(conn, user, space_id), type_slug, UPDATE
+    )
     return await _write_and_read(
         conn,
         crypto,
@@ -755,7 +797,7 @@ async def save_object_rules_route(
 async def save_object_route(
     conn: ConnDep,
     crypto: CryptoDep,
-    user: CartographieWrite,
+    user: CartographieAccess,
     workdir: DraftWorkdirDep,
     manager: WorkdirDep,
     space_id: uuid.UUID,
@@ -773,7 +815,8 @@ async def save_object_route(
         current = read_cartographie(root).objects.get(ref)
         if current is None:
             raise CartographieError("object_not_found", status=404, key=ref)
-        # Objet importé verrouillé par son type (ticket 77515264) : lecture seule.
+        # Objet verrouillé (par son type, ticket 77515264 ; par sa fiche ou, pour une
+        # relation, par une extrémité, ticket fb3e6ee5) : lecture seule.
         refuse_locked(root, type_slug, key)
         existing = current[1]
         obj = CartoObject(
@@ -788,6 +831,9 @@ async def save_object_route(
         return save_object(root, obj, create=False)
 
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
+    await require_carto_action(
+        target, await load_kind_rights(conn, user, space_id), type_slug, UPDATE
+    )
     return await _write_and_read(
         conn, crypto, target, manager, space_id, branch_id, f"modifie l'objet {ref}", ref, write
     )
@@ -797,7 +843,7 @@ async def save_object_route(
 async def delete_object_route(
     conn: ConnDep,
     crypto: CryptoDep,
-    user: CartographieWrite,
+    user: CartographieAccess,
     workdir: DraftWorkdirDep,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
@@ -809,6 +855,9 @@ async def delete_object_route(
     (« carto_object_in_use », avec les relations)."""
     ref = object_ref(type_slug, key)
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
+    await require_carto_action(
+        target, await load_kind_rights(conn, user, space_id), type_slug, DELETE
+    )
     try:
         # Qui l'utilise : recherche inverse dans l'index (ticket 06171fd3), sans lire
         # toute la cartographie. La suppression revérifie sur les fichiers.
@@ -836,7 +885,7 @@ async def delete_objects_route(
     body: BulkDeleteBody,
     conn: ConnDep,
     crypto: CryptoDep,
-    user: CartographieWrite,
+    user: CartographieAccess,
     workdir: DraftWorkdirDep,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
@@ -847,14 +896,22 @@ async def delete_objects_route(
     introuvables (`not_found`) restent et sont rendus avec ce qui les retient (`by`).
     Une relation supprimée dans le même lot ne retient rien."""
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
-    try:
-        result, revision = await target.write(
-            f"supprime {len(body.refs)} objet(s)", lambda root: _bulk_delete(root, body.refs)
-        )
-    except CartographieError as exc:
-        raise api_error(exc) from None
-    except WorkdirError as exc:
-        raise ApiError(exc.code, status_code=502) from None
+    rights = await load_kind_rights(conn, user, space_id)
+    allowed, forbidden = await _deletable(target, rights, body.refs)
+    result, revision = BulkResult(), None
+    if allowed:
+        try:
+            result, revision = await target.write(
+                f"supprime {len(allowed)} objet(s)", lambda root: _bulk_delete(root, allowed)
+            )
+        except CartographieError as exc:
+            raise api_error(exc) from None
+        except WorkdirError as exc:
+            raise ApiError(exc.code, status_code=502) from None
+    # Sans droit « supprimer » sur leur type (ticket e33f145d) : gardés, comme un objet
+    # retenu par un modèle, plutôt que de refuser tout le lot pour quelques-uns.
+    for ref in forbidden:
+        result.kept[ref] = (FORBIDDEN, [])
     return {
         "deleted": result.deleted,
         "kept": [
@@ -864,8 +921,29 @@ async def delete_objects_route(
     }
 
 
+async def _deletable(
+    target: CartographieTarget, rights: KindRights, refs: list[str]
+) -> tuple[list[str], list[str]]:
+    """Les refs que la personne peut supprimer, et les autres (droit par type)."""
+    types = {ref: split_ref(ref)[0] or "" for ref in refs}
+    kinds = await carto_kinds(target, rights, {t for t in types.values() if t})
+    allowed: list[str] = []
+    forbidden: list[str] = []
+    # Une ref sans type (clé seule, forme d'avant) : le genre « objet » sans type, qui suit
+    # les capacités ; la suppression la dira introuvable si elle n'existe pas.
+    kind_of = {ref: kinds.get(types[ref]) or CARTO_OBJECT for ref in refs}
+    for ref in refs:
+        (allowed if rights.allows(kind_of[ref], DELETE) else forbidden).append(ref)
+    if forbidden and not allowed and not any(rights.names(k) for k in kind_of.values()):
+        # Aucun réglage par type en jeu : le refus d'avant, en bloc (profil sans droit
+        # d'écrire), plutôt qu'une liste d'objets « gardés ».
+        raise refusal(rights, "", DELETE)
+    return allowed, forbidden
+
+
 def _deleted(root: Path, type_slug: str, key: str, ref: str) -> None:
-    # Objet importé verrouillé par son type (ticket 77515264) : ne se supprime pas ici.
+    # Objet verrouillé (tickets 77515264 et fb3e6ee5) : ne se supprime pas ici ; une
+    # relation dont une extrémité est verrouillée non plus.
     refuse_locked(root, type_slug, key)
     delete_object(root, ref)
 
@@ -935,7 +1013,11 @@ async def allowed_relation_types(
     source = object_ref(type_slug, key)
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
     try:
-        return relation_choices(await target.cartographie(), source, cible)
+        choices = relation_choices(await target.cartographie(), source, cible)
+        # Extrémités verrouillées (ticket fb3e6ee5) : « + Relier… » grise la création, avec
+        # la raison au survol, plutôt que de laisser le serveur la refuser après saisie.
+        ends = await target.read(lambda root: locked_ends(root, (source, cible)))
+        return {**choices, "verrouillees": list(ends)}
     except CartographieError as exc:
         raise api_error(exc) from None
     except WorkdirError as exc:

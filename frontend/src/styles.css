@@ -556,6 +556,11 @@ input[type='radio'] {
   color: var(--danger);
   border-color: var(--danger);
 }
+/* Variante verte (actions des lignes d'un domaine, Gael, 06/12/2026) ; la corbeille
+   garde son survol rouge (`.btn-icon-danger`). */
+.btn-icon-primary {
+  color: var(--primary);
+}
 .btn-icon-plain {
   background: none;
   border: none;
@@ -5011,9 +5016,14 @@ urban-dmn {
   background: var(--panel);
   overflow: auto;
 }
+/* L'élément a la hauteur de sa zone, pas celle de son dessin : c'est lui qui fait défiler
+   (sa barre de zoom reste en place), et son cadrage comme sa mise à l'écran d'un élément
+   trouvé se règlent sur la partie visible. Avec `min-height`, il grandissait avec le dessin
+   et la zone défilait à sa place : `fit` et `select` (urban-sequence 1.3.0) n'avaient plus
+   de partie visible à viser. */
 .carto-seq-editor urban-sequence {
   display: block;
-  min-height: 100%;
+  height: 100%;
 }
 .carto-sequence-page .carto-dmn-toolbox {
   max-height: none;
@@ -5098,6 +5108,153 @@ urban-sequence {
   /* Barres d'activation (urban-sequence 1.2.0). */
   --urban-sequence-activation-background: var(--chip-bg);
   --urban-sequence-activation-border: var(--primary);
+}
+/* Raccord du composant urban-class (ticket docflow d06d6ace) : les neuf variables
+   --urban-class-* que lit le paquet (les mêmes en 0.1.0 et en 0.2.0), mêmes correspondances
+   que pour urban-sequence. */
+urban-class {
+  --urban-class-font-family: var(--font-ui);
+  --urban-class-font-family-mono: var(--mono);
+  --urban-class-text: var(--text);
+  --urban-class-muted: var(--muted);
+  --urban-class-accent: var(--primary);
+  --urban-class-surface: var(--panel);
+  --urban-class-border: var(--border-strong);
+  --urban-class-note-background: var(--warn-bg);
+  --urban-class-note-border: var(--warn-border);
+}
+/* Zone d'un diagramme `<urban-class>` (composant ClassDiagram) : l'élément occupe la zone,
+   qui a une hauteur à elle — le composant fait défiler son dessin à l'intérieur. */
+.class-diagram {
+  height: 68vh;
+  min-height: 420px;
+  isolation: isolate;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--panel);
+  overflow: hidden;
+}
+.class-diagram urban-class {
+  display: block;
+  height: 100%;
+}
+/* Cadre commun à tous les diagrammes (composant DiagramFrame) : il porte la classe de la
+   zone (taille, bordure), une fine barre d'outils — « Rechercher » et « Recentrer » — puis
+   la zone où l'éditeur monte son élément. Les outils ont leur barre plutôt que d'être posés
+   sur le dessin : chaque composant urban-* occupe déjà ses coins, différents de l'un à
+   l'autre. */
+.diagram-frame {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+.diagram-frame-bar {
+  flex: none;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel);
+}
+.diagram-frame-tool {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  font-weight: 500;
+}
+.diagram-frame-kbd {
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 0 4px;
+  background: var(--bg);
+}
+/* La zone de l'élément : ses calques restent sous la fenêtre de recherche (`isolation`),
+   et c'est elle qui défile quand le composant dépasse — la barre d'outils reste en place. */
+.diagram-frame-host {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  position: relative;
+  isolation: isolate;
+  overflow: auto;
+}
+/* La fenêtre de recherche : sous la barre, à droite, par-dessus le dessin. */
+.diagram-search {
+  position: absolute;
+  z-index: 5;
+  top: 40px;
+  right: 8px;
+  width: min(380px, calc(100% - 16px));
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  background: var(--panel);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+.diagram-search-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 240px;
+  overflow-y: auto;
+}
+.diagram-search-list:empty {
+  display: none;
+}
+.diagram-search-option {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.diagram-search-option.active {
+  background: var(--surface-muted);
+}
+.diagram-search-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.diagram-search-label {
+  overflow-wrap: anywhere;
+}
+/* Sous le libellé : ce qui a fait trouver l'objet (« lié à … », « relié à … »). */
+.diagram-search-why {
+  overflow-wrap: anywhere;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+.diagram-search-mark {
+  background: none;
+  color: inherit;
+  font-weight: 700;
+}
+/* À droite : le code de l'objet (sa clé). */
+.diagram-search-detail {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+.diagram-search-note {
+  margin: 0;
+  padding: 2px 8px;
+  font-size: 0.85rem;
 }
 /* Aperçu d'une séquence sur sa vignette : mêmes traits que les aperçus BPMN et DMN. */
 .carto-seq-preview-box {
@@ -8110,6 +8267,15 @@ body.split-dragging {
   min-height: 420px;
   max-height: calc(100vh - 260px);
 }
+/* Un diagramme d'un thème lu dans le volet (ticket 47ee3580) : les éditeurs gardent leur
+   cadre, à la hauteur du volet plutôt qu'à celle de leur écran d'édition. */
+.doc-pane-diagram .carto-model-canvas,
+.doc-pane-diagram .carto-process-editor,
+.doc-pane-diagram .carto-decision-editor,
+.doc-pane-diagram .carto-seq-editor {
+  height: calc(100vh - 280px);
+  min-height: 420px;
+}
 .doc-link-card {
   gap: 8px;
 }
@@ -8575,4 +8741,25 @@ a.theme-row-label:hover {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+}
+
+/* Toast (ticket 11e4a372) : message bref en bas d'écran, au-dessus des panneaux. */
+.toaster {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+.toast {
+  background: var(--nav-bg);
+  color: var(--nav-fg-active);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 10px 16px;
+  font-family: var(--font-ui);
 }

@@ -39,7 +39,15 @@ const MANUAL = {
 function setup(
   url: string,
   domains: unknown[] = [],
-  options: { detail?: unknown; impactsOnce?: boolean; capabilities?: string[]; definitions?: unknown[] } = {},
+  options: {
+    detail?: unknown
+    impactsOnce?: boolean
+    capabilities?: string[]
+    definitions?: unknown[]
+    impacts?: unknown[]
+    /** Refus du serveur à chaque écriture d'un dataset (droits, verrou). */
+    refusal?: { status: number; error: string; error_args: Record<string, unknown> }
+  } = {},
 ) {
   let impacts = options.impactsOnce ?? false
   const calls: { method: string; path: string; body?: string }[] = []
@@ -52,12 +60,15 @@ function setup(
       let status = method === 'DELETE' ? 204 : 200
       if (path.startsWith(`${BASE}/expedition/datasets`) && !path.includes('/referentiel-link') && method !== 'DELETE') {
         const sent = JSON.parse(String(init?.body))
-        if (impacts && !sent.confirm) {
+        if (options.refusal) {
+          status = options.refusal.status
+          body = { error: options.refusal.error, error_args: options.refusal.error_args }
+        } else if (impacts && !sent.confirm) {
           impacts = false
           status = 409
           body = {
             error: 'dataset_change_impacts',
-            error_args: { impacts: [{ kind: 'relationship', name: 'sac_tarif', effect: 'follows' }] },
+            error_args: { impacts: options.impacts ?? [{ kind: 'relationship', name: 'sac_tarif', effect: 'follows' }] },
           }
         } else body = { dataset: { ...MANUAL, ...sent }, impacts: [] }
       } else if (path.endsWith('/curation-assets/referentiels')) {
@@ -246,12 +257,55 @@ describe('Domaines (tickets a7baaaa3, 36d35a88)', () => {
     expect(JSON.parse(sent.body!)).toEqual({ fields: ['total'] })
   })
 
+  it('dataset dérivé : tags de l’asset et tags hérités du raw, distingués (ticket c3439b15)', async () => {
+    const order = {
+      ...DETAIL.datasets[0],
+      asset_tags: ['propre'],
+      raw_tags: [{ tag: 'technique/api', rule_name: 'Contrôleurs', via_title: '' }],
+    }
+    setup('/domaines/expedition', [], { detail: { ...DETAIL, datasets: [order, DETAIL.datasets[1]] } })
+    const row = await screen.findByLabelText('Tags de Order')
+    expect(row).toHaveTextContent('Tags de l’asset :propre')
+    expect(row).toHaveTextContent('hérités du raw :technique/api')
+    expect(within(row).getByText('technique/api')).toHaveClass('raw-tag', 'inherited')
+    expect(within(row).getByText('propre')).not.toHaveClass('inherited')
+    expect(within(row).getByText('technique/api')).toHaveAttribute('title', 'Règle « Contrôleurs »')
+    // Sans tag, aucune rangée.
+    expect(screen.queryByLabelText('Tags de Customer')).not.toBeInTheDocument()
+  })
+
+  it('dataset dérivé d’une enum : ses valeurs (nom, valeur, description) au lieu de « 0 champ » (ticket a972e813)', async () => {
+    const statut = {
+      ...DETAIL.datasets[1],
+      name: 'Statut',
+      enum_members: [
+        { name: 'Unknown', value: 0, description: 'Inconnu' },
+        { name: 'Temp', value: 1 },
+        { name: 'Backup' },
+      ],
+    }
+    setup('/domaines/expedition', [], { detail: { ...DETAIL, datasets: [DETAIL.datasets[0], statut] } })
+    expect(await screen.findByText('3 valeurs')).toBeInTheDocument()
+    expect(screen.queryByText('0 champ')).not.toBeInTheDocument()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Champs de Statut' }))
+    const table = screen.getByRole('table', { name: 'Valeurs de Statut' })
+    const rows = within(table).getAllByRole('row').map((r) => r.textContent)
+    expect(rows).toEqual(['NomValeurDescription', 'Unknown0Inconnu', 'Temp1—', 'Backup——'])
+    expect(screen.queryByText('Aucun champ.')).not.toBeInTheDocument()
+  })
+
   it('métriques de modèle : liste, création sur un dataset dérivé (ticket 68acadff)', async () => {
     const metrics = [{ name: 'nb_commandes', expression: 'COUNT(*)', datasets: ['Order'], datatype: 'Integer', description: '' }]
     const calls = setup('/domaines/expedition', [], { detail: { ...DETAIL, metrics } })
     const panel = await screen.findByRole('region', { name: 'Métriques (1)' })
     expect(panel).toHaveTextContent('nb_commandes')
     expect(panel).toHaveTextContent('sur Order')
+    // Le bouton Aide, à côté de « + Nouvelle métrique », mène à la page du wiki.
+    expect(within(panel).getByRole('link', { name: 'Aide' })).toHaveAttribute(
+      'href',
+      'https://github.com/gaelgael5/ossie-studio/wiki/Domaine-M%C3%A9triques',
+    )
     const user = userEvent.setup()
     await user.click(within(panel).getByRole('button', { name: '+ Nouvelle métrique' }))
     const form = screen.getByRole('form', { name: '+ Nouvelle métrique' })
@@ -372,7 +426,9 @@ describe('Domaines (tickets a7baaaa3, 36d35a88)', () => {
     await user.type(name, 'ident')
     await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
     expect(await screen.findByText('Relation « sac_tarif » : suit le renommage')).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Enregistrer quand même' }))
+    // Un seul bouton de confirmation : celui de la fenêtre (Gael, 06/12/2026).
+    expect(screen.queryByRole('button', { name: 'Enregistrer quand même' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: "Confirmer l'enregistrement" }))
     await waitFor(() => expect(calls.filter((c) => c.method === 'PUT')).toHaveLength(2))
     const [first, second] = calls.filter((c) => c.method === 'PUT').map((c) => JSON.parse(c.body!))
     expect(calls.find((c) => c.method === 'PUT')!.path).toBe(`${BASE}/expedition/datasets/Tarif`)
@@ -380,5 +436,87 @@ describe('Domaines (tickets a7baaaa3, 36d35a88)', () => {
     // La clé primaire suit le champ renommé.
     expect([first.primary_key, first.confirm, second.confirm]).toEqual([['ident'], false, true])
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
+  // Ticket a35376b9 : renommer un dataset dérivé, seul le nom est envoyé.
+  const RENAME_IMPACTS = [
+    { kind: 'reference', name: 'Order_customer', effect: 'follows' },
+    { kind: 'definition', name: 'commande', effect: 'follows' },
+    { kind: 'carto_object', name: 'flux/FLX-1', effect: 'follows' },
+  ]
+
+  it('dataset dérivé : renommer montre les impacts ; changer le nom les retire sans rien écrire', async () => {
+    const detail = { ...DETAIL, datasets: [...DETAIL.datasets, MANUAL] }
+    const calls = setup('/domaines/expedition', [], { detail, impactsOnce: true, impacts: RENAME_IMPACTS })
+    const user = userEvent.setup()
+    // Le renommage est proposé aux dérivés ; le manuel se renomme par « Modifier ».
+    await user.click(await screen.findByRole('button', { name: 'Renommer le dataset Order' }))
+    expect(screen.queryByRole('button', { name: 'Renommer le dataset Tarif' })).not.toBeInTheDocument()
+    const dialog = screen.getByRole('dialog', { name: 'Renommer le dataset Order' })
+    const input = within(dialog).getByLabelText('Nouveau nom')
+    expect(input).toHaveValue('Order')
+    await user.clear(input)
+    await user.type(input, 'Commande')
+    await user.click(within(dialog).getByRole('button', { name: 'Renommer' }))
+    const banner = await screen.findByRole('alertdialog', { name: /touche des liens/ })
+    expect(banner).toHaveTextContent('Référence « Order_customer » : suit le renommage')
+    expect(banner).toHaveTextContent('Définition du glossaire « commande » : suit le renommage')
+    expect(banner).toHaveTextContent('Objet de cartographie « flux/FLX-1 » : suit le renommage')
+    expect(within(banner).queryByRole('button')).not.toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Confirmer le renommage' })).toBeEnabled()
+    await user.type(input, 's')
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Renommer' })).toBeEnabled()
+    const puts = calls.filter((c) => c.method === 'PUT')
+    expect(puts).toHaveLength(1)
+    expect(puts[0].path).toBe(`${BASE}/expedition/datasets/Order`)
+    expect(JSON.parse(puts[0].body!)).toEqual({ name: 'Commande', confirm: false })
+  })
+
+  it('dataset dérivé : confirmer le renommage envoie `confirm` et ferme', async () => {
+    const calls = setup('/domaines/expedition', [], { impactsOnce: true, impacts: RENAME_IMPACTS })
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Renommer le dataset Order' }))
+    const input = screen.getByLabelText('Nouveau nom')
+    await user.clear(input)
+    await user.type(input, 'Commande')
+    await user.click(screen.getByRole('button', { name: 'Renommer' }))
+    await user.click(await screen.findByRole('button', { name: 'Confirmer le renommage' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    const bodies = calls.filter((c) => c.method === 'PUT').map((c) => JSON.parse(c.body!))
+    expect(bodies).toEqual([
+      { name: 'Commande', confirm: false },
+      { name: 'Commande', confirm: true },
+    ])
+  })
+
+  // Corrections de Gael (05/12/2026) : citations hors des droits de la personne.
+  it('dataset dérivé : renommage refusé faute de droits, impacts bloquants sans confirmation', async () => {
+    const refusal = {
+      status: 403,
+      error: 'dataset_rename_forbidden',
+      error_args: {
+        definitions: 0,
+        carto_objects: 3,
+        impacts: [
+          { kind: 'definition', name: 'commande', effect: 'follows' },
+          { kind: 'carto_object', name: '', effect: 'forbidden', count: 3 },
+        ],
+      },
+    }
+    const calls = setup('/domaines/expedition', [], { refusal })
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Renommer le dataset Order' }))
+    const input = screen.getByLabelText('Nouveau nom')
+    await user.clear(input)
+    await user.type(input, 'Commande')
+    await user.click(screen.getByRole('button', { name: 'Renommer' }))
+    expect(await screen.findByText(/Demandez ce renommage à une personne qui a le droit/)).toBeInTheDocument()
+    const banner = screen.getByRole('alertdialog', { name: /Renommage impossible/ })
+    expect(banner).toHaveTextContent('Objet de cartographie : 3 élément(s) que vous ne pouvez pas consulter')
+    expect(within(banner).queryByRole('button')).not.toBeInTheDocument()
+    // Bloqué : le bouton principal ne peut pas confirmer.
+    expect(screen.getByRole('button', { name: 'Renommer' })).toBeDisabled()
+    expect(calls.filter((c) => c.method === 'PUT')).toHaveLength(1)
   })
 })

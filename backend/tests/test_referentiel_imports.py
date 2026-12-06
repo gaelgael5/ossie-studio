@@ -420,6 +420,51 @@ async def test_ajouter_une_colonne_au_modele_du_referentiel(space: ApiSpace) -> 
     assert (added.json()["property"], added.json()["type"]) == ("delai_jours", "integer")
 
 
+async def test_nom_selon_la_regle_unique_et_propriete_nommee_a_l_ancienne(
+    space: ApiSpace,
+) -> None:
+    """Bug e5f34151 (Gael, 6 décembre 2026) : la propriété ajoutée depuis une colonne
+    porte le nom de la règle unique (`coeur_de_metier`) ; une propriété créée avant
+    sous l'ancien nom (`main_d_uvre`) reste rapprochée de sa colonne et n'est pas
+    renommée."""
+    legacy = {**MODEL, "properties": {**MODEL["properties"], "main_d_uvre": {"type": "string"}}}
+    forge_edit(
+        space,
+        {
+            model_path("delais"): dump_model(legacy),
+            values_path("delais"): dump_values(legacy, VALUES),
+        },
+    )
+    base = f"{space.base}/referentiels/delais/imports"
+    body = {"label": "OE", "slug": "oe", "format": "csv"}
+    assert (await space.client.post(base, json=body)).status_code == 201
+    csv = "Pays;Mode;Main d'œuvre;Cœur de métier\nFR;site;2 h;oui\n"
+    await space.client.put(
+        f"{base}/oe/exemple", files={"file": ("c.csv", csv.encode(), "text/csv")}
+    )
+    preview = (await space.client.post(f"{base}/oe/apercu")).json()
+    assert [(r["column"], r["property"], r["proposed"]) for r in preview["comparison"]] == [
+        ("Pays", "pays", "pays"),
+        ("Mode", "mode", "mode"),
+        ("Main d'œuvre", "main_d_uvre", "main_d_oeuvre"),
+        ("Cœur de métier", None, "coeur_de_metier"),
+    ]
+    added = await space.client.post(f"{base}/oe/proprietes", json={"column": "Cœur de métier"})
+    assert added.status_code == 200, added.text
+    assert (added.json()["property"], added.json()["type"]) == ("coeur_de_metier", "string")
+    again = (await space.client.post(f"{base}/oe/apercu")).json()
+    assert again["properties"] == ["pays", "mode", "delai", "main_d_uvre", "coeur_de_metier"]
+    assert {r["column"]: r["property"] for r in again["comparison"]} == {
+        "Pays": "pays",
+        "Mode": "mode",
+        "Main d'œuvre": "main_d_uvre",
+        "Cœur de métier": "coeur_de_metier",
+    }
+    resolved = (await space.client.post(f"{base}/oe/resoudre")).json()["template"]
+    assert '"main_d_uvre": $["Main d\'œuvre"]' in resolved
+    assert '"coeur_de_metier": $["Cœur de métier"]' in resolved
+
+
 async def test_resoudre_le_template_du_referentiel(space: ApiSpace) -> None:
     """Ticket 0598c41b, critère 1 : le modèle `delais` et le CSV `Pays;Mode;Delai`."""
     base = f"{space.base}/referentiels/delais/imports"

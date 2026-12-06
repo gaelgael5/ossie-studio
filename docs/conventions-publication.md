@@ -203,7 +203,7 @@ l'archive à `POST …/draft/archive`, après confirmation.
   | `referentiels/…` | `referentiels:write`, plus `referentiels:internal_write` pour un référentiel interne (dans la vue de la personne ou par le modèle de l'archive) |
   | `governance/…` | `governance:write` |
   | `contrats/…` | `contrats:write` |
-  | `domaines/…` | `curation:write` |
+  | `domaines/…` (`<domaine>.domain.yaml` et, par dataset, `<domaine>.<nom>.dataset.yaml` ou `.vdataset.yaml`, `<domaine>.<nom>.extend.yaml` ; mises en page `.class.yaml`) | `curation:write` |
   | `sources/<s>/manifest.yaml` | `sources:declare` |
   | `sources/<s>/assets/…`, `sources/<s>/…/*.extend.yaml` | `curation:write` |
   | autre `sources/<s>/…` (ce que la collecte descend) | `sources:collect` |

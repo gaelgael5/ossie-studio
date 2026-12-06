@@ -5,6 +5,10 @@ enum:
 - EMISE
 - PAYEE
 title: StatutFacture
+x-enum-members:
+- name: BROUILLON
+- name: EMISE
+- name: PAYEE
 x-kind: enum
 x-language: apex
 x-visibility: public

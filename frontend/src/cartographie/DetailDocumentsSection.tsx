@@ -46,12 +46,15 @@ export function DetailDocumentsSection({
   objectRef,
   attached,
   readOnly,
+  lockedHint = null,
 }: {
   kind: DetailKind
   objectRef: string
   /** Les clés des documents qui détaillent l'objet (fiche de l'objet). */
   attached: string[]
   readOnly: boolean
+  /** Objet verrouillé (ticket fb3e6ee5) : boutons visibles, désactivés, raison au survol. */
+  lockedHint?: string | null
 }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
@@ -92,10 +95,22 @@ export function DetailDocumentsSection({
       ) : null}
       {!readOnly && mode === 'idle' ? (
         <div className="row">
-          <button type="button" className="btn btn-sm btn-primary" onClick={() => setMode('new')}>
+          <button
+            type="button"
+            className="btn btn-sm btn-primary"
+            disabled={lockedHint !== null}
+            title={lockedHint ?? undefined}
+            onClick={() => setMode('new')}
+          >
             {t('cartoDetailNew')}
           </button>
-          <button type="button" className="btn btn-sm" onClick={() => setMode('attach')}>
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={lockedHint !== null}
+            title={lockedHint ?? undefined}
+            onClick={() => setMode('attach')}
+          >
             {t('cartoDetailAttachExisting')}
           </button>
         </div>

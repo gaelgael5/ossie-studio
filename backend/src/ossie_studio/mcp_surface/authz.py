@@ -13,9 +13,11 @@ import asyncpg
 from ossie_studio.agent_profiles.service import load_agent_primitives
 from ossie_studio.auth.service import db_get_user_by_id
 from ossie_studio.authz.catalog import SPACE_SCOPED
+from ossie_studio.authz.kind_rights import KindRights
 from ossie_studio.mcp_surface.caller import McpCaller
 from ossie_studio.mcp_surface.catalog import BY_ID, PERSON_ONLY, PUBLISHING
 from ossie_studio.models import User
+from ossie_studio.profiles.kind_rights import load_kind_rights
 from ossie_studio.profiles.service import load_capabilities, load_capabilities_by_space
 
 
@@ -49,7 +51,34 @@ async def allowed_primitives(conn: asyncpg.Connection, caller: McpCaller) -> set
     if user is None:
         return set()
     caps = await capabilities_anywhere(conn, user)
-    return {p for p in primitives if BY_ID[p].capability in caps}
+    allowed = {p for p in primitives if BY_ID[p].capability in caps}
+    kinded = {p for p in primitives - allowed if BY_ID[p].kind is not None}
+    if kinded:
+        # Un réglage par genre peut donner l'action sans la capacité (ticket 6aee9bd6) :
+        # la primitive est proposée si un contexte de la personne la permet ; l'appel
+        # sur un espace précis est revérifié par `authorize`.
+        contexts = await kind_rights_anywhere(conn, user)
+        allowed |= {p for p in kinded if any(r.allows(*_kind(p)) for r in contexts)}
+    return allowed
+
+
+def _kind(primitive_id: str) -> tuple[str, str]:
+    kind = BY_ID[primitive_id].kind
+    assert kind is not None
+    return kind
+
+
+async def kind_rights_anywhere(conn: asyncpg.Connection, user: User) -> list[KindRights]:
+    """Les droits par genre de la personne hors espace et dans chaque espace où l'une de
+    ses équipes est rattachée."""
+    space_ids = await conn.fetch(
+        "SELECT DISTINCT stp.space_id FROM space_team_profiles stp "
+        "JOIN user_teams ut ON ut.team_id = stp.team_id WHERE ut.user_id = $1",
+        user.id,
+    )
+    contexts = [await load_kind_rights(conn, user, None)]
+    contexts += [await load_kind_rights(conn, user, r["space_id"]) for r in space_ids]
+    return contexts
 
 
 async def authorize(
@@ -65,8 +94,15 @@ async def authorize(
     comme dans l'IHM. Une clé d'API voit tous les espaces."""
     if primitive_id not in await allowed_primitives(conn, caller):
         return False
-    capability = BY_ID[primitive_id].capability
+    primitive = BY_ID[primitive_id]
+    capability = primitive.capability
     if caller.user_id is None or space_id is None or capability not in SPACE_SCOPED:
         return True
     user = await caller_user(conn, caller)
-    return user is not None and capability in await load_capabilities(conn, user, space_id)
+    if user is None:
+        return False
+    if primitive.kind is not None:
+        # Même décision que la route de l'écran équivalent (`require_kind`) : le repli du
+        # genre est `capability`, un profil sans réglage décide donc comme avant.
+        return (await load_kind_rights(conn, user, space_id)).allows(*primitive.kind)
+    return capability in await load_capabilities(conn, user, space_id)

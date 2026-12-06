@@ -27,6 +27,7 @@ from ossie_studio.parsers.conventions import (
     SchemaReadError,
     is_schema_name,
 )
+from ossie_studio.parsers.enum_members import ENUM_MEMBERS_KEY
 from ossie_studio.roundtrip import write_document
 from ossie_studio.sources.asset_files import (
     HUMAN_KEYS,
@@ -52,6 +53,14 @@ from ossie_studio.sources.tri import (
 )
 
 ORIGIN_KEY = "x-origin"
+
+# Clés `x-` du parseur qui **suivent le brut** à la rétention et au
+# rafraîchissement, au lieu d'être gardées telles quelles comme les autres :
+# les membres d'une enum (ticket a972e813) sont la structure de l'objet, pas un
+# enrichissement. Sans cette exception, un asset retenu avant la collecte des
+# membres ne les recevrait jamais, et une valeur changée dans le code resterait
+# figée dans l'asset.
+RAW_OWNED_KEYS = frozenset({ENUM_MEMBERS_KEY})
 
 # Liste **fermée** des clés `x-` d'enrichissement humain (libellé → clé). Toute
 # autre clé (standard ou venue du parseur) est en lecture seule (voir le document
@@ -280,7 +289,7 @@ def build_asset(
     # Enrichissement d'objet déjà posé (clés x-, sauf x-origin qu'on régénère).
     if existing:
         for key, value in existing.items():
-            if key.startswith("x-") and key != ORIGIN_KEY:
+            if key.startswith("x-") and key != ORIGIN_KEY and key not in RAW_OWNED_KEYS:
                 asset[key] = value
     asset[ORIGIN_KEY] = origin
 
@@ -495,10 +504,10 @@ def refresh_asset(raw: dict[str, Any], asset: dict[str, Any]) -> dict[str, Any]:
     refreshed = {
         k: v
         for k, v in raw.items()
-        if not k.startswith("x-") and k not in ("properties", "required")
+        if (not k.startswith("x-") or k in RAW_OWNED_KEYS) and k not in ("properties", "required")
     }
     for key, value in asset.items():  # x- de l'asset (dont x-origin) conservés
-        if key.startswith("x-"):
+        if key.startswith("x-") and key not in RAW_OWNED_KEYS:
             refreshed[key] = value
 
     asset_props = asset.get("properties")

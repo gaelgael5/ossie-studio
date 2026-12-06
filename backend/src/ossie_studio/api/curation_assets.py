@@ -25,6 +25,7 @@ from ossie_studio.errors import ApiError
 from ossie_studio.governance.classification_resolve import classify, scheme_payload
 from ossie_studio.governance.repo import Cert, Scheme, read_certs
 from ossie_studio.governance.usage import certification_of
+from ossie_studio.parsers.enum_members import enum_members_of
 from ossie_studio.sources.asset_files import extend_name
 from ossie_studio.sources.curation import is_schema_file
 from ossie_studio.sources.curation_assets import (
@@ -252,6 +253,9 @@ async def get_curation_asset(
         "source_description": view.source_description,
         "business_name": view.business_name,
         "properties": [asdict(p) for p in view.properties],
+        # Membres d'une enum (ticket a972e813) : l'enum n'a pas de propriété, ses
+        # valeurs sont ce que la Curation montre à la place.
+        "enum_members": enum_members_of(asset),
         "governance": _classification_payload(asset, schemes, rule_values(graph, (source, path))),
         **_certification(asset, certs),
         "certifications": [_cert_choice(c) for c in sorted(certs, key=lambda c: c.rank)],

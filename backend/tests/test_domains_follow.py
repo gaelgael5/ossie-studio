@@ -108,7 +108,9 @@ def test_le_type_suit_la_description_reste(tmp_path: Path) -> None:
     assert followed.changes == [
         Change("ventes", "Order", "datatype", "montant", "Integer", "Float")
     ]
-    assert followed.paths == ["domaines/ventes.extend.yaml"]
+    # Seul le fichier du dataset touché change (ticket 8962ed8d) : le type est dans
+    # son extension.
+    assert followed.paths == ["domaines/ventes.order.extend.yaml"]
     domain = read_domain(tmp_path, "ventes")
     assert domain is not None
     montant = next(f for f in domain.datasets[0].fields if f.name == "montant")
@@ -134,6 +136,13 @@ def test_champ_retire_emporte_relations_references_et_cles(tmp_path: Path) -> No
         ("reference_removed", "Order_montant"),
         ("primary_key_removed", "id"),
     }
+    # Les fichiers du dataset, et celui du domaine (relation et référence retirées) ;
+    # ceux de l'autre dataset ne bougent pas.
+    assert followed.paths == [
+        "domaines/ventes.domain.yaml",
+        "domaines/ventes.order.dataset.yaml",
+        "domaines/ventes.order.extend.yaml",
+    ]
     domain = read_domain(tmp_path, "ventes")
     assert domain is not None
     order = domain.datasets[0]
@@ -147,10 +156,37 @@ def test_champ_retire_emporte_relations_references_et_cles(tmp_path: Path) -> No
 def test_suivi_sans_changement_n_ecrit_rien(tmp_path: Path) -> None:
     _space(tmp_path)
     before = _domain_bytes(tmp_path)
-    _edit_asset(tmp_path, "order.schema.yaml", lambda a: a.update({"x-description": "Commandes"}))
+    # Une écriture de l'asset qui ne touche rien de ce que le dataset reprend (la
+    # description, elle, suit depuis le 06/12/2026 : test suivant).
+    _edit_asset(tmp_path, "order.schema.yaml", lambda a: a.update({"x-owner": "ventes"}))
     followed = follow_source(tmp_path, "app")
     assert followed.changes == [] and followed.paths == []
     assert _domain_bytes(tmp_path) == before
+
+
+def test_descriptions_et_libelle_suivent_l_asset(tmp_path: Path) -> None:
+    # Gael, 06/12/2026 : « je ne vois pas les descriptions dans l'objet dataset ».
+    _space(tmp_path)
+
+    def describe(asset: dict[str, Any]) -> None:
+        asset["x-description"] = "Commandes du site"
+        asset["properties"]["montant"]["x-description"] = "Montant toutes taxes"
+        asset["properties"]["montant"]["x-businessName"] = "Montant"
+        asset["properties"]["id"]["description"] = "Identifiant"
+
+    _edit_asset(tmp_path, "order.schema.yaml", describe)
+    followed = follow_source(tmp_path, "app")
+    # Une modification écrite, pas un effet signalé.
+    assert followed.changes == [] and followed.paths
+    domain = read_domain(tmp_path, "ventes")
+    assert domain is not None
+    order = domain.datasets[0]
+    fields = {f.name: (f.description, f.label) for f in order.fields}
+    assert order.description == "Commandes du site"
+    assert fields["montant"] == ("Montant toutes taxes", "Montant")
+    assert fields["id"][0] == "Identifiant"
+    # Rejouer ne réécrit rien.
+    assert follow_source(tmp_path, "app").paths == []
 
 
 def test_asset_orphelin_ou_retire_signale_rien_supprime(tmp_path: Path) -> None:
@@ -243,3 +279,30 @@ async def test_curation_retirer_un_champ_le_retire_du_dataset_et_le_signale(
 
     r = await sp.client.post(fields, json={"fields": ["montant"]})
     assert r.status_code == 409 and r.json()["error"] == "field_not_available"
+
+
+def test_dataset_d_une_enum_porte_les_membres_de_son_asset(tmp_path: Path) -> None:
+    # Ticket a972e813 : un dataset dérivé d'une enum n'a pas de champ ; l'état de son
+    # asset lui donne les membres à afficher, sans rien écrire dans le domaine.
+    statut = {
+        "$id": "statut.schema.yaml",
+        "title": "Statut",
+        "x-kind": "enum",
+        "enum": ["OUVERT", "FERME"],
+        "x-enum-members": [
+            {"name": "OUVERT", "value": 1, "description": "Ouvert"},
+            {"name": "FERME"},
+        ],
+    }
+    assets = tmp_path / "sources" / "app" / "assets"
+    assets.mkdir(parents=True)
+    write_asset(assets / "statut.schema.yaml", statut)
+    dataset = dataset_from_asset(("app", "statut.schema.yaml"), statut, "Statut")
+    assert dataset.fields == []
+    domain = Domain(name="ventes", datasets=[dataset])
+    write_domain(tmp_path, domain)
+    before = _domain_bytes(tmp_path)
+    raw = RawState(files={"app": {"statut.schema.yaml": "s"}})
+    states = asset_states(tmp_path, domain, raw)
+    assert states["Statut"].enum_members == statut["x-enum-members"]
+    assert _domain_bytes(tmp_path) == before

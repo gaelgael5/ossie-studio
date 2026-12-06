@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { api } from '../apiClient'
 import type { RawDiagramDetail, RawDiagramItem } from '../apiClient'
 import { errorMessages } from '../errors'
+import { ClassDiagram } from '../components/ClassDiagram'
 import { ErrorList } from '../components/ErrorList'
 import { CodeViewer } from '../components/CodeViewer'
 import { renderErrorMessage, renderMermaid } from '../components/mermaidRender'
@@ -13,8 +14,30 @@ import { renderErrorMessage, renderMermaid } from '../components/mermaidRender'
 // bibliothèque déjà utilisée par l'éditeur Markdown). PlantUML : le rendu attend le
 // lecteur interne (étude 9b17aa42, non validée) ; la vue montre le texte source et
 // « rendu à venir ». Aucun appel vers un serveur de rendu, jamais.
+//
+// Un diagramme Mermaid de classes ou entité-relation (genres `class` et `er`, ticket
+// docflow 9cd9eff0) est dessiné par le composant `<urban-class>`, en lecture seule. Un
+// diagramme mal formé garde le chemin d'avant : sa cause en tête, et ce que Mermaid en dit.
+// Un diagramme de classes PlantUML garde « rendu à venir » : le composant (0.2.0) ne
+// convertit pas le PlantUML.
 
 const STALE_MS = 30_000
+
+/** Les genres que dessine `<urban-class>`. */
+const CLASS_KINDS: ReadonlySet<string> = new Set(['class', 'er'])
+
+/** Le texte Mermaid sans son bloc `---` de configuration (titre, thème) : le composant
+ * lit un `classDiagram` ou un `erDiagram` nu. Les lignes du bloc restent, vides — les
+ * numéros de ligne ne bougent pas. Même règle que le serveur (`parsers/mermaid.py`) : le
+ * bloc est la première ligne non vide `---`, jusqu'à la ligne `---` suivante. */
+export function withoutFrontMatter(text: string): string {
+  const lines = text.split('\n')
+  const first = lines.findIndex((line) => line.trim() !== '')
+  if (first === -1 || lines[first].trim() !== '---') return text
+  const end = lines.findIndex((line, index) => index > first && line.trim() === '---')
+  if (end === -1) return text
+  return lines.map((line, index) => (index <= end ? '' : line)).join('\n')
+}
 
 /** Chemin d'une copie de diagramme sous `raw/diagrams/` : `<fichier>/<n>.<puml|mmd>`. */
 const COPY_PATH = /.\/[1-9][0-9]*\.(puml|mmd)$/
@@ -200,6 +223,13 @@ export function RawDiagramPage({
           </div>
           {tab === 'source' ? (
             <CodeViewer value={data.text} label={data.title || path} maxHeight={760} />
+          ) : data.format === 'mermaid' && CLASS_KINDS.has(data.kind) && !data.error ? (
+            <ClassDiagram
+              mermaid={withoutFrontMatter(data.text)}
+              extend={null}
+              label={t('rawDiagram.classRender', { name: data.title || diagramName(data) })}
+              readOnly
+            />
           ) : data.format === 'mermaid' ? (
             <MermaidDiagram source={data.text} />
           ) : (

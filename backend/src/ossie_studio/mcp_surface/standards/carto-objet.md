@@ -36,6 +36,11 @@ Content — the object's file, keys in this order:
 An object used by a relationship or kept by a model cannot be deleted: delete the relationships in
 the same batch, or remove it from the models first.
 
+The file may also hold `tags` (governed tags) and `locked: true` (the lock a person sets on the
+object's page). Both are set on the object's page only: they are not accepted in `content`, and a
+write keeps them as they are. Like an import, a write is **not** refused on a locked object, and
+leaves it locked.
+
 ```yaml example
 - document_type: carto_objet
   identity: {type: role, key: ROL-PREPARATEUR}

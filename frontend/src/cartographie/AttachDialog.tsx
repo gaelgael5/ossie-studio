@@ -10,6 +10,7 @@ import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { Dialog } from './DialogParts'
 import { keyFromName } from './RelateDialog'
+import { CREATE, cartoKind, gestureState, useKindRights } from '../kindRights'
 
 // La fenêtre « Rattacher l'élément à un objet » des éditeurs BPMN et DMN (ticket
 // 3a4044cb, Gael : « il faudrait plutôt une fenêtre dans laquelle on voit la liste de
@@ -52,13 +53,20 @@ export function AttachDialog<T extends Choice>({
   const [search, setSearch] = useState('')
   const [chosen, setChosen] = useState(current ?? '')
   const [creating, setCreating] = useState(false)
-  const [type, setType] = useState(admitted.types[0]?.slug ?? '')
+  // Droit « créer » par type (ticket e33f145d) : un type interdit reste proposé, grisé
+  // avec la raison au survol (Gael, 06/12/2026 : dans les diagrammes, griser, pas masquer).
+  const can = useKindRights(spaceId)
+  const creatable = (slug: string) => can(cartoKind(slug, false), CREATE)
+  const newGesture = gestureState(t, { allowed: admitted.types.some((ty) => creatable(ty.slug)) })
+  const [type, setType] = useState((admitted.types.find((ty) => creatable(ty.slug)) ?? admitted.types[0])?.slug ?? '')
   const [name, setName] = useState('')
   const [typedKey, setTypedKey] = useState<string | null>(null)
   const needle = asciiLower(search.trim())
   const matches = (c: Choice) => !needle || asciiLower(`${c.nom} ${c.cle}`).includes(needle)
   const picked = choices.find((c) => c.cle === chosen)
-  const kinds = admitted.archimate.map((a) => a.label).join(t('cartoAttachOr'))
+  // Tous les objets admis (DMN, ticket 43d5f5f4) : la liste de tous les types ArchiMate
+  // ferait une phrase illisible, on dit « n'importe quel objet ».
+  const kinds = admitted.tous ? t('cartoAttachAnyKind') : admitted.archimate.map((a) => a.label).join(t('cartoAttachOr'))
   const archimateLabel = (name: string) => admitted.archimate.find((a) => a.name === name)?.label ?? name
   // La clé est unique dans son type : celles déjà prises par les objets de ce type.
   const taken = new Set(choices.filter((c) => c.type === type).map((c) => c.cle))
@@ -100,8 +108,10 @@ export function AttachDialog<T extends Choice>({
   )
   return (
     <Dialog title={t('cartoBpmnAttachTitle')} onClose={onCancel}>
-      <p className="muted">{kinds ? t('cartoAttachExpects', { kinds }) : t('cartoBpmnAttachNone')}</p>
-      {kinds && admitted.types.length === 0 ? (
+      <p className="muted">
+        {admitted.tous ? t('cartoAttachExpectsAny') : kinds ? t('cartoAttachExpects', { kinds }) : t('cartoBpmnAttachNone')}
+      </p>
+      {kinds && !admitted.tous && admitted.types.length === 0 ? (
         <p className="carto-model-warn">
           {t('cartoAttachNoType', { kinds })} <Link to="/cartographie/types">{t('cartoAttachTypesLink')}</Link>
         </p>
@@ -150,7 +160,7 @@ export function AttachDialog<T extends Choice>({
                 {t('cartoAttachNewType')}
                 <select className="select" value={type} onChange={(e) => setType(e.target.value)}>
                   {admitted.types.map((ty) => (
-                    <option key={ty.slug} value={ty.slug}>
+                    <option key={ty.slug} value={ty.slug} disabled={!creatable(ty.slug)}>
                       {`${ty.title} (${archimateLabel(ty.archimate)})`}
                     </option>
                   ))}
@@ -182,7 +192,7 @@ export function AttachDialog<T extends Choice>({
                 className="btn btn-primary"
                 busy={create.isPending}
                 busyText={t('cartoAttachNewBusy')}
-                disabled={!name.trim() || !key || Boolean(keyError) || !type}
+                disabled={!name.trim() || !key || Boolean(keyError) || !type || !creatable(type)}
                 onClick={() => create.mutate()}
               >
                 {t('cartoAttachNewConfirm')}
@@ -191,7 +201,13 @@ export function AttachDialog<T extends Choice>({
           </section>
         ) : (
           <div className="row">
-            <button type="button" className="btn btn-sm" onClick={() => setCreating(true)}>
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={newGesture.disabled}
+              title={newGesture.reason ?? undefined}
+              onClick={() => setCreating(true)}
+            >
               {t('cartoAttachNew', { kind: admitted.types.length === 1 ? admitted.types[0].title : kinds })}
             </button>
           </div>

@@ -123,9 +123,40 @@ export interface ProfileItem {
   slug: string
   description: string
   capabilities: string[]
+  /** Droits par genre (ticket e33f145d) : `{clé: [actions]}`, clé `cartographie-objet:application`… */
+  kind_rights?: Record<string, string[]>
   is_admin: boolean
   is_default: boolean
   user_count: number
+}
+
+/** Un genre réglable par type dans un profil (ticket e33f145d) et ses actions, dans l'ordre. */
+export interface KindGenre {
+  genre: string
+  actions: string[]
+  typed: boolean
+  /** Action → capacité qui la donne quand le profil ne règle pas la clé. */
+  fallback: Record<string, string>
+}
+
+/** Une ligne de la grille : une clé réglable (`cartographie-objet:application`). */
+export interface KindRow {
+  kind: string
+  label: string
+  /** Les espaces où le type existe (branche publiée). */
+  spaces: string[]
+  /** Les actions qui ont un geste pour cette ligne (absent : toutes celles du genre). */
+  actions?: string[]
+  /** Le repli propre à la ligne, quand ce n'est pas celui du genre (ticket 6aee9bd6). */
+  fallback?: Record<string, string>
+}
+
+/** Les droits par genre de la personne sur un espace :
+ * `kinds[clé] ?? type_defaults[clé] ?? defaults[genre]`. */
+export interface KindRightsState {
+  defaults: Record<string, string[]>
+  type_defaults?: Record<string, string[]>
+  kinds: Record<string, string[]>
 }
 export interface CapabilityDomain {
   domain: string
@@ -1013,6 +1044,14 @@ export interface RawObjectChanges {
   changes: RawHistoryChange[]
 }
 
+/** Membre d'une énumération collecté par un parseur de code (ticket a972e813).
+ * `value` absente : le code n'en écrit pas (jamais déduite). */
+export interface EnumMember {
+  name: string
+  value?: string | number | boolean | null
+  description?: string
+}
+
 export interface RawObjectDetail {
   file: string
   title: string
@@ -1033,6 +1072,8 @@ export interface RawObjectDetail {
   tag_dependents: Record<string, number>
   description: string
   enum: string[]
+  /** Membres détaillés ; vide pour un objet collecté avant le ticket a972e813. */
+  enum_members?: EnumMember[]
   fields: {
     name: string
     type: RawFieldType
@@ -1102,6 +1143,28 @@ export interface RawGraph {
   truncated: boolean
   nodes: RawGraphNode[]
   edges: RawGraphEdge[]
+}
+
+/** Une classe du diagramme de classes d'un objet raw : `id` est son nom dans le texte Mermaid
+ * (l'identifiant de la boîte dans le composant `<urban-class>`), `slug` et `file` désignent
+ * l'objet raw qu'elle montre (vides pour un type externe non collecté). */
+export interface RawClassDiagramClass {
+  id: string
+  slug: string
+  file: string
+  title: string
+  external: boolean
+}
+
+/** Diagramme de classes d'un objet raw et de son voisinage (ticket docflow 3e4c5040) : le
+ * texte `classDiagram` généré par le serveur depuis l'index, jamais stocké. `center` : la
+ * classe de l'objet ouvert ; `truncated` : plafond de la vue graphe atteint. */
+export interface RawClassDiagram {
+  mermaid: string
+  center: string
+  depth: number
+  truncated: boolean
+  classes: RawClassDiagramClass[]
 }
 
 export interface RawSearchResult extends RawObjectItem {
@@ -1328,6 +1391,8 @@ export interface CurationAssetDetail extends CurationAssetSummary {
   source_description?: string
   business_name: string
   properties: CurationAssetProperty[]
+  /** Membres d'une enum (ticket a972e813), à la place des propriétés qu'elle n'a pas. */
+  enum_members?: EnumMember[]
   governance: AssetGovernance
 }
 
@@ -1343,11 +1408,21 @@ export interface EnrichScope extends EnrichValues {
   readonly: Record<string, unknown>
 }
 
+/** Tag posé par une règle sur l'objet raw d'origine d'un asset (ticket c3439b15). */
+export interface RawRuleTag {
+  tag: string
+  rule_name: string
+  /** Titre de la classe mère dont il descend ; vide si l'objet satisfait la règle. */
+  via_title: string
+}
+
 export interface EnrichView {
   path: string
   title: string
   object: EnrichScope
   fields: EnrichScope[]
+  /** Tags hérités du raw, en lecture, à part de `object.tags` (ceux de l'asset). */
+  raw_tags?: RawRuleTag[]
 }
 
 export interface ReviewFieldChange {
@@ -1805,6 +1880,8 @@ export type FoundDiagram = {
 export interface DomainAssetRef {
   source: string
   path: string
+  /** Nom du dataset dérivé dans ce domaine (résumé des domaines, ticket a35376b9). */
+  dataset?: string
 }
 export interface DomainField {
   name: string
@@ -1831,6 +1908,11 @@ export interface DomainDataset {
   asset_state?: 'ok' | 'orphan' | 'missing' | null
   /** Propriétés de l'asset que le dataset ne reprend pas : proposées, jamais ajoutées seules. */
   available_fields?: { name: string; datatype: string }[]
+  /** Dataset dérivé (ticket c3439b15) : tags propres de son asset, et tags hérités du raw. */
+  asset_tags?: string[]
+  raw_tags?: RawRuleTag[]
+  /** Dataset dérivé d'une enum (ticket a972e813) : les membres de son asset. */
+  enum_members?: EnumMember[]
 }
 /** Effet d'une écriture d'asset sur un dataset dérivé d'un domaine (ticket f4cf2f77). */
 export interface DomainChange {
@@ -1868,10 +1950,17 @@ export interface ManualDatasetBody {
   confirm?: boolean
 }
 export interface DomainImpact {
-  /** `metric` : une métrique de modèle suit le renommage du dataset (ticket 68acadff). */
-  kind: 'relationship' | 'reference' | 'metric'
+  /** `metric` : une métrique de modèle suit le renommage du dataset (ticket 68acadff).
+   * `definition` (clé) et `carto_object` (`type/CLÉ`) : citations hors du domaine qui
+   * suivent le renommage (ticket a35376b9). */
+  kind: 'relationship' | 'reference' | 'metric' | 'definition' | 'carto_object'
+  /** Vide quand `count` est présent : citation que la personne ne peut pas lire. */
   name: string
-  effect: 'follows' | 'removed'
+  /** `forbidden` (pas le droit de la modifier) et `locked` (objet importé verrouillé) :
+   * bloquants, le renommage est refusé (corrections du 05/12/2026). */
+  effect: 'follows' | 'removed' | 'forbidden' | 'locked'
+  /** Nombre de citations regroupées, sans leurs identifiants (droit de lecture absent). */
+  count?: number
 }
 export interface DomainSummary {
   /** Slug : nom des fichiers et du modèle Ossie. */
@@ -1890,6 +1979,17 @@ export interface DomainRelationship {
   to_dataset: string
   from_columns: string[]
   to_columns: string[]
+}
+/** Diagramme entité-relation d'un domaine (ticket docflow ca36a0b8) : le texte `erDiagram`
+ * généré par le serveur depuis le domaine, jamais stocké, et ce qui relie le dessin au
+ * domaine — `entities[].id` et `relations[].id` sont les identifiants des boîtes et des
+ * relations dans le composant `<urban-class>`. `skipped` : relationships non dessinées (un
+ * de leurs datasets n'est plus dans le domaine). */
+export interface DomainDiagram {
+  mermaid: string
+  entities: { id: string; dataset: string; consultable: boolean }[]
+  relations: { id: string; relationship: string }[]
+  skipped: string[]
 }
 export interface DomainReference {
   name: string
@@ -2228,6 +2328,8 @@ export interface CartoObjectSummary {
   /** Dates et auteurs d'après les commits publiés ; null : seulement dans le brouillon. */
   dates: CartoDates | null
   state: 'created' | 'modified' | null
+  /** Sa fiche peut-elle être ouverte (droit « voir » sur son type, ticket 11e4a372) ? Absent : serveur d'avant. */
+  viewable?: boolean
 }
 
 /** Une propriété proposée en colonne ou en filtre de la vue Objets (ticket 7cbf87be) :
@@ -2280,10 +2382,14 @@ export interface CartoRelationSide {
     /** Son type et ses propriétés (présentation en chevrons, tickets f827943f, 2db5c355). */
     type?: string | null
     properties?: Record<string, unknown>
+    /** Sa fiche peut-elle être ouverte (ticket 11e4a372) ? Absent : serveur d'avant. */
+    viewable?: boolean
   }
 }
 
 export interface CartoEnd {
+  /** Sa fiche peut-elle être ouverte (ticket 11e4a372) ? Absent : serveur d'avant. */
+  viewable?: boolean
   key: string | null
   ref: CartoRef | null
   name: string | null
@@ -2328,6 +2434,8 @@ export interface CartoConnectChoices {
   /** Les types de relation permis de la source vers la cible, comme `listRelationTypes`
    *  (ticket 520e0dd8 : un seul appel pour toute la fenêtre). */
   permises: { archimate: string[]; types: CartoRelationTypeChoice[] }
+  /** Extrémités verrouillées (ticket fb3e6ee5) : créer une relation est grisé, en reprendre une existante reste permis. */
+  verrouillees?: CartoRef[]
 }
 
 export interface CartoRelationTypeChoice {
@@ -2379,6 +2487,16 @@ export interface ConditionState {
   erreurs: Record<string, string>
 }
 
+/** Les verrous d'un objet (ticket fb3e6ee5) : sa fiche (`object`), son type (objet importé,
+ * `type`), et pour une relation ses extrémités verrouillées (`ends`). `by` : celui que la
+ * fiche cite (le type d'abord, la fiche ne pouvant pas le lever). */
+export interface CartoObjectLock {
+  object: boolean
+  type: boolean
+  ends: CartoRef[]
+  by: 'object' | 'type' | 'end' | null
+}
+
 export interface CartoObjectDetail {
   /** Les propriétés cachées par leur condition d'affichage (ticket b808461a). */
   conditions?: ConditionState
@@ -2402,8 +2520,10 @@ export interface CartoObjectDetail {
   yaml?: string | null
   /** Les imports qui ont créé l'objet (ticket 3a6ab906) ; vide : saisi à la main. */
   imported_by?: CartoImportedBy[]
-  /** Objet importé que son type verrouille (ticket 77515264) : la fiche est en lecture. */
+  /** Objet verrouillé (un verrou au moins, voir `lock`) : la fiche est en lecture. */
   locked?: boolean
+  /** Ce qui le verrouille (tickets 77515264 et fb3e6ee5), pour le message au survol. */
+  lock?: CartoObjectLock
   schema: Record<string, unknown> | null
   relations: { outgoing: CartoRelationSide[]; incoming: CartoRelationSide[] }
   dates: CartoDates | null
@@ -3356,6 +3476,15 @@ export interface DiagramExport {
   nodes: number
   connections: number
   skipped: Record<string, number>
+  /** Présent quand le fichier est produit par le composant lui-même (standard d'export des
+   * composants urban-*, ticket 13c856d1) : ses compteurs par catégorie remplacent `nodes` et
+   * `connections`, et un contenu binaire (PNG) est dans `bytes` — `text` est alors vide. */
+  component?: {
+    mediaType: string
+    bytes?: Uint8Array
+    exported: Record<string, number>
+    warnings: { code: string; message: string }[]
+  }
 }
 
 export interface MailServerBody {
@@ -3377,6 +3506,8 @@ export interface CartoBpmnObject {
 export interface CartoAttachAdmitted {
   archimate: { name: string; label: string }[]
   types: { slug: string; title: string; archimate: string }[]
+  /** Tous les objets de la cartographie sont admis (DMN sans restriction, ticket 43d5f5f4). */
+  tous?: boolean
 }
 
 /** La relation qui manque à un objet posé (l'écran en fait la phrase et l'action). */
@@ -4603,6 +4734,15 @@ export interface ImportTaggedLine {
 /** Ce que la page montre sans l'avoir enregistré (ticket c8cdafe4) : chaque champ
  * absent laisse l'import lire la valeur enregistrée. `example` : le fichier d'exemple
  * choisi mais pas encore déposé. */
+/** Un objet relié à un autre par une relation de la cartographie (recherche dans un
+ * diagramme) : `name` est son nom, ou sa clé s'il n'en a pas. */
+export interface CartoRelatedObject {
+  ref: CartoRef
+  key: string
+  name: string
+  type_title: string
+}
+
 /** Réponse de la suppression en masse d'objets (ticket b37d0fbe). */
 export interface CartoBulkDelete {
   deleted: string[]
@@ -5235,6 +5375,17 @@ export const api = {
     apiFetch<RawGraph>(
       `/api/spaces/${spaceId}/branches/${branchId}/raw-explorer/${slug}/graph?mode=${mode}&depth=${depth}&file=${encodeURIComponent(file)}`,
     ),
+  getRawClassDiagram: (
+    spaceId: string,
+    branchId: string,
+    slug: string,
+    mode: RawExplorerMode,
+    file: string,
+    depth: number,
+  ) =>
+    apiFetch<RawClassDiagram>(
+      `/api/spaces/${spaceId}/branches/${branchId}/raw-explorer/${slug}/class-diagram?mode=${mode}&depth=${depth}&file=${encodeURIComponent(file)}`,
+    ),
   getRawDocument: (spaceId: string, branchId: string, slug: string, mode: RawExplorerMode, path: string) =>
     apiFetch<RawDocumentDetail>(
       `/api/spaces/${spaceId}/branches/${branchId}/raw-explorer/${slug}/document?mode=${mode}&path=${encodeURIComponent(path)}`,
@@ -5605,7 +5756,8 @@ export const api = {
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/${cartoRefPath(source)}/cibles-permises`,
     ),
   listRelationTypes: (spaceId: string, branchId: string, source: CartoRef, target: CartoRef) =>
-    apiFetch<{ archimate: string[]; types: CartoRelationTypeChoice[] }>(
+    // `verrouillees` : extrémités verrouillées (ticket fb3e6ee5), la création est grisée.
+    apiFetch<{ archimate: string[]; types: CartoRelationTypeChoice[]; verrouillees?: CartoRef[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/${cartoRefPath(source)}/relations-permises?cible=${encodeURIComponent(target)}`,
     ),
   // Clé (unique dans son type) et type de l'espace : saisis à la création, figés ensuite.
@@ -5636,6 +5788,12 @@ export const api = {
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/${cartoRefPath(ref)}`,
       { method: 'DELETE' },
     ),
+  // Ticket fb3e6ee5 : poser ou lever le verrou de fiche ; rend les verrous qui restent.
+  setCartoObjectLock: (spaceId: string, branchId: string, ref: CartoRef, locked: boolean) =>
+    apiFetch<{ locked: boolean; lock: CartoObjectLock; revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/${cartoRefPath(ref)}/verrou`,
+      { method: 'PUT', body: JSON.stringify({ locked }) },
+    ),
   // Ticket 77a27410 : tags gouvernés d'un objet (vocabulaire de la Gouvernance).
   getCartoObjectTags: (spaceId: string, branchId: string, ref: CartoRef) =>
     apiFetch<CartoObjectTags>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/${cartoRefPath(ref)}/tags`),
@@ -5651,6 +5809,13 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ refs }),
     }),
+  /** Les objets qu'une relation attache à chacun des objets donnés, désignés comme un
+   * diagramme les garde (`type/CLÉ`, ou la clé seule) ; rien pour un objet introuvable. */
+  cartoRelatedObjects: (spaceId: string, branchId: string, refs: string[]) =>
+    apiFetch<{ related: Record<string, CartoRelatedObject[]> }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/relies`,
+      { method: 'POST', body: JSON.stringify({ refs }) },
+    ),
   listCartoModels: (spaceId: string, branchId: string) =>
     apiFetch<{ readonly: boolean; models: CartoModelSummary[]; rules: string[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/modeles`,
@@ -6405,6 +6570,10 @@ export const api = {
     apiFetch<DomainDetail>(
       `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}`,
     ),
+  getDomainDiagram: (spaceId: string, branchId: string, name: string) =>
+    apiFetch<DomainDiagram>(
+      `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}/diagram`,
+    ),
   createDomain: (
     spaceId: string,
     branchId: string,
@@ -6490,6 +6659,19 @@ export const api = {
         current === null ? '' : `/${encodeURIComponent(current)}`
       }`,
       { method: current === null ? 'POST' : 'PUT', body: JSON.stringify(body) },
+    ),
+  /** Renommer un dataset dérivé (ticket a35376b9 ; un manuel passe par `saveManualDataset`) : le corps ne porte que le nom,
+   * le serveur fait suivre les liens et répond 409 `dataset_change_impacts` sans `confirm`. */
+  renameDomainDataset: (
+    spaceId: string,
+    branchId: string,
+    name: string,
+    dataset: string,
+    body: { name: string; confirm: boolean },
+  ) =>
+    apiFetch<{ dataset: DomainDataset; impacts: DomainImpact[] }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}/datasets/${encodeURIComponent(dataset)}`,
+      { method: 'PUT', body: JSON.stringify(body) },
     ),
   /** Lier des champs d'un dataset manuel (ticket 80bb56af), mêmes règles que pour un asset. */
   linkDomainField: (
@@ -6838,11 +7020,28 @@ export const api = {
 
   listProfiles: () =>
     apiFetch<{ profiles: ProfileItem[]; catalog: CapabilityDomain[] }>('/api/profiles'),
-  createProfile: (body: { name: string; slug: string; description: string; capabilities: string[] }) =>
+  /** Les types proposés par la grille des droits par type (ticket e33f145d). */
+  listProfileKinds: () =>
+    apiFetch<{ genres: (KindGenre & { kinds: KindRow[] })[] }>('/api/profiles/kinds'),
+  /** Les droits par genre de la personne connectée sur un espace (ticket e33f145d). */
+  getKindRights: (spaceId: string) => apiFetch<KindRightsState>(`/api/spaces/${spaceId}/kind-rights`),
+  createProfile: (body: {
+    name: string
+    slug: string
+    description: string
+    capabilities: string[]
+    kind_rights?: Record<string, string[]>
+  }) =>
     apiFetch<ProfileItem>('/api/profiles', { method: 'POST', body: JSON.stringify(body) }),
   updateProfile: (
     id: string,
-    body: { name: string; slug?: string; description: string; capabilities: string[] },
+    body: {
+      name: string
+      slug?: string
+      description: string
+      capabilities: string[]
+      kind_rights?: Record<string, string[]>
+    },
   ) =>
     apiFetch<ProfileItem>(`/api/profiles/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
   duplicateProfile: (id: string) =>

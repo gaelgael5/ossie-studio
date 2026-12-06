@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import type { CartoObjectDetail, CartoObjectPresentation, CartoPresentation, CartoRelationSide } from '../apiClient'
 import { cartoObjectPath } from './ObjectsTab'
+import { useFicheGuard } from './ficheAccess'
 import { MarkdownView } from '../components/MarkdownView'
 
 // Présentation des objets reliés en chevrons dans la fiche d'un objet (ticket 2db5c355,
@@ -122,6 +123,9 @@ export interface RelatedItem {
   ref?: string | null
   exists?: boolean
   documentation?: string | null
+  /** Sa fiche peut-elle être ouverte (ticket 11e4a372) ? Absent : rien ne l'interdit ici,
+   * la fiche le rattrape. */
+  viewable?: boolean
 }
 
 /** La documentation de l'objet choisi (un chevron, une ligne de tableau, un nœud d'arbre),
@@ -129,12 +133,13 @@ export interface RelatedItem {
  * tout élément d'une mise en forme est cliquable et montre au moins sa description). */
 export function RelatedDoc({ item }: { item: RelatedItem }) {
   const { t } = useTranslation()
+  const fiche = useFicheGuard()
   return (
     <div className="carto-chevron-doc" role="region" aria-label={t('cartoChevronDocOf', { name: item.name ?? item.key ?? '' })}>
       <div className="row carto-section-head">
         <strong>{item.name ?? item.key}</strong>
         {item.exists && item.ref ? (
-          <Link to={cartoObjectPath(item.ref)} className="link-strong small">
+          <Link to={cartoObjectPath(item.ref)} className="link-strong small" onClick={fiche.guard({ viewable: item.viewable })}>
             {t('cartoChevronOpen')}
           </Link>
         ) : null}

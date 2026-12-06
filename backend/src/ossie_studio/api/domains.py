@@ -10,7 +10,7 @@ Curation : lire demande `curation:read`, modifier `curation:write`. Toutes les
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import asdict
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -20,16 +20,25 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field
 
 from ossie_studio.api.branches import space_credentials
-from ossie_studio.api.common import CurationRead, CurationWrite
+from ossie_studio.api.cartographie import api_error as carto_api_error
+from ossie_studio.api.common import CurationAccess, CurationRead
+from ossie_studio.authz.diagram_types import CLASSES
+from ossie_studio.authz.kind_rights import CREATE, DATASET, DELETE, DOMAIN, UPDATE, diagram_kind
+from ossie_studio.cartographie.errors import CartographieError
 from ossie_studio.crypto import CryptoService
 from ossie_studio.deps import ConnDep, get_crypto, get_draft_workdir
+from ossie_studio.diagram_text import position_of
+from ossie_studio.domains.citation_rights import CitationRights, RenameRefused, check_citations
+from ossie_studio.domains.citations import Citations, file_find_citations, file_write_citations
 from ossie_studio.domains.derive import AddPlan, Link, apply_plan, plan_add, remove_dataset
+from ossie_studio.domains.diagram import DomainDiagram, domain_diagram
 from ossie_studio.domains.documents import (
     DATATYPES,
     Dataset,
     Domain,
     DomainError,
     DomainField,
+    Layout,
     Reference,
     Relationship,
     delete_domain,
@@ -37,19 +46,30 @@ from ossie_studio.domains.documents import (
     list_domain_names,
     list_domains,
     read_domain,
+    read_layout,
     write_domain,
+    write_layout,
 )
-from ossie_studio.domains.follow import AssetState, add_fields, asset_states, read_asset
+from ossie_studio.domains.follow import (
+    ASSET_MISSING,
+    AssetState,
+    add_fields,
+    asset_states,
+    read_asset,
+)
 from ossie_studio.domains.links import field_link_views, link_manual_field, unlink_manual_field
 from ossie_studio.domains.manual import DatasetInput, FieldInput, Impact, save_manual_dataset
 from ossie_studio.domains.metrics import MetricInput, delete_metric, save_metric
 from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.errors import ApiError
 from ossie_studio.models import GitSpace
+from ossie_studio.profiles.kind_guard import kind_refusal, require_kind
+from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.sources.curation_assets import read_assets
 from ossie_studio.sources.explorer import DEFAULT_MODE
 from ossie_studio.sources.explorer_graph import ReferenceGraph
-from ossie_studio.sources.explorer_service import ensure_index, reference_graph
+from ossie_studio.sources.explorer_service import ExplorerIndex, ensure_index, reference_graph
+from ossie_studio.sources.explorer_tags import raw_rule_tags
 from ossie_studio.sources.raw_reads import db_raw_state
 from ossie_studio.sources.referentiel_links import LinkRefusedError, LinkTarget, read_targets
 from ossie_studio.spaces.branch_service import db_get_branch
@@ -87,8 +107,8 @@ class RelationshipBody(BaseModel):
 
 
 class ReferenceBody(BaseModel):
-    """Référence d'objet (`.extend.yaml`) : un champ de `from_dataset` qui pointe
-    vers un objet de `to_dataset`."""
+    """Référence d'objet (hors norme Ossie, dans `<domaine>.domain.yaml`) : un champ de
+    `from_dataset` qui pointe vers un objet de `to_dataset`."""
 
     model_config = ConfigDict(extra="forbid")
     name: str = Field(min_length=1, max_length=120)
@@ -201,6 +221,26 @@ class FieldLinkBody(BaseModel):
     replace: str | None = None
 
 
+class LayoutBody(BaseModel):
+    """Mise en page du diagramme d'un domaine (ticket 05744921), sous l'une de ces deux
+    formes, jamais les deux : `positions` — par nom de dataset, `{x, y}` — ou `extend` —
+    l'annexe rendue par le composant `<urban-class>` (`getSource().extend`), dont seules
+    les positions des boîtes du diagramme sont gardées. Les valeurs sont laissées libres
+    ici : `write_layout` les vérifie, pour un refus au code stable."""
+
+    model_config = ConfigDict(extra="forbid")
+    positions: dict[str, Any] | None = None
+    extend: dict[str, Any] | None = None
+
+
+class DatasetLayoutBody(BaseModel):
+    """Mise en page du diagramme consultable depuis un dataset : `positions`, par nom de
+    dataset. L'annexe du composant n'est pas acceptée ici (voir la route)."""
+
+    model_config = ConfigDict(extra="forbid")
+    positions: dict[str, Any]
+
+
 class _Ctx:
     def __init__(
         self,
@@ -278,6 +318,23 @@ def _domain_error(exc: DomainError) -> ApiError:
         "metric_dataset_missing": 400,
         "metric_cross_document": 400,
         "metric_not_found": 404,
+        # Fichiers d'un domaine, un jeu par dataset (ticket 8962ed8d) : le slug du nom
+        # d'un dataset nomme ses fichiers ; puis les règles d'un fichier de dataset
+        # écrit à la main, refusé à la lecture.
+        "dataset_slug_taken": 409,
+        "dataset_slug_empty": 400,
+        "dataset_file_duplicate": 400,
+        "dataset_document_models": 400,
+        "dataset_document_model_name": 400,
+        "dataset_document_links": 400,
+        "dataset_document_datasets": 400,
+        "dataset_document_file_name": 400,
+        # Mise en page des diagrammes (ticket 05744921) : une position qui n'est pas
+        # `{x, y}` en nombres finis, une demande sans positions exploitables, un
+        # fichier `.class.yaml` écrit à la main qui porte autre chose que des positions.
+        "diagram_position_invalid": 400,
+        "diagram_layout_invalid": 400,
+        "class_document_invalid": 400,
     }
     code = exc.code if exc.code in known else "domain_invalid"
     return ApiError(code, status_code=known.get(exc.code, 400), detail=exc.detail)
@@ -288,6 +345,10 @@ class _NotFound(Exception):
 
 
 class _Taken(Exception):
+    pass
+
+
+class _DomainCreateRefused(Exception):
     pass
 
 
@@ -331,6 +392,7 @@ def _dataset_payload(
     ds: Dataset,
     targets: Mapping[str, LinkTarget] | None = None,
     state: AssetState | None = None,
+    raw_tags: list[dict[str, str]] | None = None,
 ) -> dict[str, object]:
     """`targets` (référentiels de la vue) : donné, chaque champ lié porte l'état de
     son lien (tickets 65235f64, 80bb56af) ; sinon le lien brut seulement.
@@ -356,6 +418,11 @@ def _dataset_payload(
         "unique_keys": ds.unique_keys,
         "asset_state": state.state if state else None,
         "available_fields": [asdict(a) for a in state.available] if state else [],
+        # Tags du dataset dérivé (ticket c3439b15), en lecture et distingués : ceux de
+        # son asset, et ceux que les règles posent sur l'objet raw de l'asset.
+        "asset_tags": state.tags if state else [],
+        "raw_tags": raw_tags or [],
+        "enum_members": state.enum_members if state else [],
     }
 
 
@@ -368,7 +435,9 @@ def _summary(domain: Domain) -> dict[str, object]:
         "virtual": sum(1 for d in domain.datasets if not d.consultable),
         "metric_count": len(domain.metrics),
         # Appartenance des assets, pour la Curation (« dans les domaines … »).
-        "assets": [asdict(d.asset) for d in domain.datasets if d.asset],
+        # `dataset` : son nom dans ce domaine, pour le renommer depuis la Curation
+        # (ticket a35376b9) ; deux domaines peuvent nommer différemment le même asset.
+        "assets": [{**asdict(d.asset), "dataset": d.name} for d in domain.datasets if d.asset],
         "warnings": domain.warnings,
     }
 
@@ -377,11 +446,23 @@ def _detail(
     domain: Domain,
     targets: Mapping[str, LinkTarget] | None = None,
     states: Mapping[str, AssetState] | None = None,
+    explorer: ExplorerIndex | None = None,
 ) -> dict[str, object]:
     found = states or {}
+
+    def raw_tags(ds: Dataset) -> list[dict[str, str]]:
+        # Un asset retiré (« missing ») ne donne rien au dataset : ni ses tags ni
+        # ceux de son objet raw, comme pour ses champs disponibles.
+        state = found.get(ds.name)
+        if explorer is None or ds.asset is None or state is None or state.state == ASSET_MISSING:
+            return []
+        return raw_rule_tags(explorer.sources, ds.asset.source, ds.asset.path)
+
     return {
         **_summary(domain),
-        "datasets": [_dataset_payload(d, targets, found.get(d.name)) for d in domain.datasets],
+        "datasets": [
+            _dataset_payload(d, targets, found.get(d.name), raw_tags(d)) for d in domain.datasets
+        ],
         "relationships": [asdict(r) for r in domain.relationships],
         "references": [asdict(r) for r in domain.references],
         "metrics": [asdict(m) for m in domain.metrics],
@@ -429,11 +510,12 @@ async def create_branch_domain(
     conn: ConnDep,
     crypto: CryptoDep,
     workdir: WorkdirDep,
-    user: CurationWrite,
+    user: CurationAccess,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     body: DomainCreate,
 ) -> dict[str, object]:
+    await require_kind(conn, user, space_id, DOMAIN, CREATE)
     name = body.name.strip()
     if not is_valid_domain_name(name):
         raise ApiError("domain_name_invalid", status_code=400, detail=name)
@@ -473,11 +555,44 @@ async def get_branch_domain(
 
     try:
         domain, targets, states = await ctx.read(read)
+        # L'index de l'Explorateur porte les tags posés par règles (ticket c3439b15) ;
+        # relu, pas recalculé, quand rien n'a bougé.
+        explorer = await ensure_index(
+            conn, ctx.workdir, ctx.space, ctx.ref, ctx.username, ctx.token
+        )
     except _NotFound:
         raise ApiError("domain_not_found", status_code=404, name=name) from None
     except DomainError as exc:
         raise _domain_error(exc) from None
-    return _detail(domain, targets, states)
+    except WorkdirError as exc:
+        raise _workdir_error(exc) from None
+    return _detail(domain, targets, states, explorer)
+
+
+@router.get("/{name}/diagram")
+async def get_domain_diagram(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    workdir: WorkdirDep,
+    _: CurationRead,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    name: str,
+) -> dict[str, object]:
+    """Le diagramme entité-relation du domaine, pour le composant `<urban-class>` (ticket
+    docflow ca36a0b8) : son texte Mermaid, généré depuis le domaine tel qu'il est lu ici
+    et jamais stocké, et ce qui relie chaque boîte et chaque relation du diagramme au
+    dataset et à la relationship qu'elles montrent. Mêmes droits que la lecture du
+    domaine. La mise en page n'est pas dans cette réponse : elle se lit et s'écrit par
+    `/diagram/layout` (ticket 05744921)."""
+    ctx, _ref = await _ctx(conn, crypto, workdir, space_id, branch_id)
+    try:
+        domain: Domain = await ctx.read(lambda root: _read_or_raise(root, name))
+    except _NotFound:
+        raise ApiError("domain_not_found", status_code=404, name=name) from None
+    except DomainError as exc:
+        raise _domain_error(exc) from None
+    return domain_diagram(domain).payload()
 
 
 @router.patch("/{name}")
@@ -485,12 +600,13 @@ async def edit_branch_domain(
     conn: ConnDep,
     crypto: CryptoDep,
     workdir: WorkdirDep,
-    user: CurationWrite,
+    user: CurationAccess,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     name: str,
     body: DomainEdit,
 ) -> dict[str, object]:
+    await require_kind(conn, user, space_id, DOMAIN, UPDATE)
     ctx, _ref = await _ctx(conn, crypto, workdir, space_id, branch_id)
     edited: list[Domain] = []
 
@@ -516,11 +632,12 @@ async def delete_branch_domain(
     conn: ConnDep,
     crypto: CryptoDep,
     workdir: WorkdirDep,
-    user: CurationWrite,
+    user: CurationAccess,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     name: str,
 ) -> None:
+    await require_kind(conn, user, space_id, DOMAIN, DELETE)
     ctx, _ref = await _ctx(conn, crypto, workdir, space_id, branch_id)
 
     def write(root: Path) -> None:
@@ -539,7 +656,7 @@ async def remove_domain_dataset(
     conn: ConnDep,
     crypto: CryptoDep,
     workdir: WorkdirDep,
-    user: CurationWrite,
+    user: CurationAccess,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     name: str,
@@ -547,6 +664,7 @@ async def remove_domain_dataset(
 ) -> None:
     """Retire un dataset du domaine (ses relations et références avec lui) ;
     l'asset reste retenu dans la Curation."""
+    await require_kind(conn, user, space_id, DATASET, DELETE)
     ctx, _ref = await _ctx(conn, crypto, workdir, space_id, branch_id)
 
     def write(root: Path) -> None:
@@ -563,33 +681,80 @@ async def remove_domain_dataset(
         raise _domain_error(exc) from None
 
 
-def _impacts(impacts: list[Impact]) -> list[dict[str, str]]:
-    return [asdict(i) for i in impacts]
+def _impacts(impacts: list[Impact]) -> list[dict[str, object]]:
+    # `count` n'est porté que par un impact anonymisé (citation que la personne ne
+    # peut pas lire) : absent ailleurs, la forme des autres impacts ne change pas.
+    return [{k: v for k, v in asdict(i).items() if k != "count" or v is not None} for i in impacts]
+
+
+# Ce qu'un renommage seul envoie : tout autre champ présent porte une structure.
+_RENAME_ONLY = frozenset({"name", "confirm"})
 
 
 async def _save_manual(
-    ctx: _Ctx, user_email: str, name: str, body: ManualDatasetBody, current: str | None
+    ctx: _Ctx,
+    user_email: str,
+    name: str,
+    body: ManualDatasetBody,
+    current: str | None,
+    rights: CitationRights | None = None,
 ) -> dict[str, object]:
+    """`rights` : ce que la personne peut lire et écrire hors du domaine (glossaire,
+    cartographie), à fournir pour une modification, qui peut renommer le dataset."""
     result: dict[str, object] = {}
+    # Champs présents dans la requête, pas leurs valeurs : `consultable` vaut vrai par
+    # défaut, un renommage seul ne doit pas être lu comme une structure envoyée.
+    structure = bool(body.model_fields_set - _RENAME_ONLY)
 
     def write(root: Path) -> None:
         domain = _read_or_raise(root, name)
-        dataset, impacts = save_manual_dataset(domain, body.as_input(), current)
-        if impacts and not body.confirm:
+        dataset, impacts = save_manual_dataset(
+            domain, body.as_input(), current, structure=structure
+        )
+        # Hors du domaine (ticket a35376b9, critère 7) : définitions et objets de
+        # cartographie qui citent le dataset suivent, listés dans la même confirmation,
+        # si la personne a le droit de les écrire et qu'aucun n'est verrouillé :
+        # sinon refus avant toute écriture, confirmé ou non (`check_citations`).
+        citations = (
+            file_find_citations(root, name, current, dataset.name)
+            if current is not None
+            else Citations()
+        )
+        outside: list[Impact] = []
+        if citations:
+            if rights is None:
+                raise RuntimeError("droits hors du domaine non fournis pour une modification")
+            outside = check_citations(citations, rights, impacts)
+        if (impacts or outside) and not body.confirm:
             # Rien n'est écrit : l'écran montre ce qui sera touché (critère 7).
-            raise _NeedsConfirm(impacts)
+            raise _NeedsConfirm(impacts + outside)
         write_domain(root, domain)
-        result.update(dataset=_dataset_payload(dataset), impacts=_impacts(impacts))
+        # Après le domaine : la contrainte de domaine d'un objet cité vérifie que le
+        # nouveau nom y existe. Un refus annule tout l'enregistrement.
+        file_write_citations(root, citations)
+        result.update(dataset=_dataset_payload(dataset), impacts=_impacts(impacts + outside))
 
     verb = "créer" if current is None else "modifier"
+    intent = f"domaine {name} : {verb} le dataset manuel {body.name}"
+    if current is not None and not structure:
+        intent = f"domaine {name} : renommer le dataset {current} en {body.name.strip()}"
     try:
-        await ctx.write(user_email, f"domaine {name} : {verb} le dataset manuel {body.name}", write)
+        await ctx.write(user_email, intent, write)
     except _NotFound:
         raise ApiError("domain_not_found", status_code=404, name=name) from None
     except _NeedsConfirm as exc:
         raise ApiError(
             "dataset_change_impacts", status_code=409, impacts=_impacts(exc.impacts)
         ) from None
+    except RenameRefused as exc:
+        log.info("domain_dataset_rename_refused", name=name, code=exc.code, author=user_email)
+        status = 403 if exc.code == "dataset_rename_forbidden" else 409
+        raise ApiError(
+            exc.code, status_code=status, impacts=_impacts(exc.impacts), **exc.details
+        ) from None
+    except CartographieError as exc:
+        # Un objet cité refusé par les règles de la fiche objet : rien n'est écrit.
+        raise carto_api_error(exc) from None
     except DomainError as exc:
         raise _domain_error(exc) from None
     log.info("domain_manual_dataset_saved", name=name, dataset=body.name, author=user_email)
@@ -601,13 +766,14 @@ async def create_manual_dataset(
     conn: ConnDep,
     crypto: CryptoDep,
     workdir: WorkdirDep,
-    user: CurationWrite,
+    user: CurationAccess,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     name: str,
     body: ManualDatasetBody,
 ) -> dict[str, object]:
     """Crée un dataset à la main, sans lien avec raw (ticket 1c68a20a)."""
+    await require_kind(conn, user, space_id, DATASET, CREATE)
     ctx, _ref = await _ctx(conn, crypto, workdir, space_id, branch_id)
     return await _save_manual(ctx, user.email, name, body, None)
 
@@ -617,16 +783,25 @@ async def edit_manual_dataset(
     conn: ConnDep,
     crypto: CryptoDep,
     workdir: WorkdirDep,
-    user: CurationWrite,
+    user: CurationAccess,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     name: str,
     dataset: str,
     body: ManualDatasetBody,
 ) -> dict[str, object]:
-    """Modifie un dataset manuel ; un dataset dérivé est refusé (lecture seule)."""
+    """Modifie un dataset manuel. Un dataset dérivé ne peut qu'être renommé (ticket
+    a35376b9) : le corps ne porte alors que `name` (et `confirm`) ; toute structure
+    envoyée pour lui est refusée (`dataset_derived_readonly`)."""
+    # Renommer un dérivé est « modifier » sur Dataset (ticket 6aee9bd6) ; ce droit
+    # s'ajoute aux contrôles des citations ci-dessous (`definitions:write`,
+    # `cartographie:write`, objets verrouillés), il ne les remplace pas (critère 6).
+    await require_kind(conn, user, space_id, DATASET, UPDATE)
     ctx, _ref = await _ctx(conn, crypto, workdir, space_id, branch_id)
-    return await _save_manual(ctx, user.email, name, body, dataset)
+    # Droits relus dans l'espace, comme les gardes d'API : ceux du glossaire et de la
+    # cartographie décident si les citations hors du domaine peuvent suivre.
+    rights = CitationRights.of(await load_capabilities(conn, user, space_id))
+    return await _save_manual(ctx, user.email, name, body, dataset, rights)
 
 
 @router.post("/{name}/datasets/{dataset}/fields")
@@ -634,7 +809,7 @@ async def add_derived_dataset_fields(
     conn: ConnDep,
     crypto: CryptoDep,
     workdir: WorkdirDep,
-    user: CurationWrite,
+    user: CurationAccess,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     name: str,
@@ -643,6 +818,7 @@ async def add_derived_dataset_fields(
 ) -> dict[str, object]:
     """Reprend dans un dataset dérivé des champs que son asset a gagnés (ticket
     f4cf2f77) : l'écran du domaine les propose, ils ne sont jamais ajoutés seuls."""
+    await require_kind(conn, user, space_id, DATASET, UPDATE)
     ctx, _ref = await _ctx(conn, crypto, workdir, space_id, branch_id)
     added: list[str] = []
 
@@ -722,7 +898,7 @@ async def add_domain_assets(
     conn: ConnDep,
     crypto: CryptoDep,
     workdir: WorkdirDep,
-    user: CurationWrite,
+    user: CurationAccess,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     name: str,
@@ -730,11 +906,17 @@ async def add_domain_assets(
 ) -> dict[str, object]:
     """Regroupe des assets dans le domaine : un dataset par asset, et les liens
     acceptés. Un asset déjà présent n'est pas dupliqué."""
+    rights = await require_kind(conn, user, space_id, DATASET, CREATE)
     ctx, _ref = await _ctx(conn, crypto, workdir, space_id, branch_id)
     graph = await _graph(conn, ctx, branch_id)
     result: dict[str, object] = {}
 
     def write(root: Path) -> None:
+        # `create` fait naître le domaine s'il n'existe pas : c'est alors aussi « ajouter »
+        # sur Domaine (ticket 6aee9bd6), sinon ce chemin contournerait ce droit. Contrôlé
+        # dans l'écriture, seul endroit où l'on sait si le domaine existe.
+        if body.create and read_domain(root, name) is None and not rights.allows(DOMAIN, CREATE):
+            raise _DomainCreateRefused(name)
         domain, plan = _plan(root, name, body, graph)
         apply_plan(domain, plan, set(body.links) if body.links is not None else None)
         write_domain(root, domain)
@@ -742,6 +924,8 @@ async def add_domain_assets(
 
     try:
         commit = await ctx.write(user.email, f"domaine {name} : regrouper des assets", write)
+    except _DomainCreateRefused:
+        raise kind_refusal(rights, DOMAIN, CREATE) from None
     except _NotFound:
         raise ApiError("domain_not_found", status_code=404, name=name) from None
     except _NotRetained as exc:
@@ -778,7 +962,7 @@ async def link_manual_dataset_field(
     conn: ConnDep,
     crypto: CryptoDep,
     workdir: WorkdirDep,
-    user: CurationWrite,
+    user: CurationAccess,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     name: str,
@@ -787,6 +971,7 @@ async def link_manual_dataset_field(
 ) -> dict[str, object]:
     """Lier un champ d'un dataset manuel à une propriété de référentiel (ticket
     80bb56af), mêmes règles que dans la Curation ; refusé sur un dataset dérivé."""
+    await require_kind(conn, user, space_id, DATASET, UPDATE)
     ctx, _ref = await _ctx(conn, crypto, workdir, space_id, branch_id)
 
     def change(root: Path, domain: Domain) -> list[str]:
@@ -807,7 +992,7 @@ async def unlink_manual_dataset_field(
     conn: ConnDep,
     crypto: CryptoDep,
     workdir: WorkdirDep,
-    user: CurationWrite,
+    user: CurationAccess,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     name: str,
@@ -815,6 +1000,7 @@ async def unlink_manual_dataset_field(
     field: str,
 ) -> dict[str, object]:
     """Délier un champ d'un dataset manuel : tout son groupe est délié avec lui."""
+    await require_kind(conn, user, space_id, DATASET, UPDATE)
     ctx, _ref = await _ctx(conn, crypto, workdir, space_id, branch_id)
     fields = await _change_links(
         ctx, user.email, name, f"délier {dataset}.{field}",
@@ -829,6 +1015,9 @@ async def unlink_manual_dataset_field(
 # pour les datasets dérivés. La déduction automatique se fait au regroupement
 # (ticket 36d35a88) ; ici, seulement ce que la personne demande. Supprimer une
 # relation déduite la retire : elle n'est reproposée qu'au prochain regroupement.
+# Droits par genre (ticket 6aee9bd6) : relations, références et métriques sont des parties
+# du modèle, pas des objets réglables à part ; les ajouter, changer ou retirer est
+# « modifier » sur Domaine.
 
 
 async def _change_domain(
@@ -883,12 +1072,14 @@ async def create_relationship(
     conn: ConnDep,
     crypto: CryptoDep,
     workdir: WorkdirDep,
-    user: CurationWrite,
+    user: CurationAccess,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     name: str,
     body: RelationshipBody,
 ) -> dict[str, object]:
+    await require_kind(conn, user, space_id, DOMAIN, UPDATE)
+
     def change(domain: Domain) -> None:
         domain.relationships.append(_relationship(body))
 
@@ -903,7 +1094,7 @@ async def save_relationship(
     conn: ConnDep,
     crypto: CryptoDep,
     workdir: WorkdirDep,
-    user: CurationWrite,
+    user: CurationAccess,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     name: str,
@@ -911,6 +1102,7 @@ async def save_relationship(
     body: RelationshipBody,
 ) -> dict[str, object]:
     """Modifier une relation (son nom compris)."""
+    await require_kind(conn, user, space_id, DOMAIN, UPDATE)
 
     def change(domain: Domain) -> None:
         index = _index(domain.relationships, relationship, "relationship_not_found")
@@ -927,12 +1119,14 @@ async def delete_relationship(
     conn: ConnDep,
     crypto: CryptoDep,
     workdir: WorkdirDep,
-    user: CurationWrite,
+    user: CurationAccess,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     name: str,
     relationship: str,
 ) -> dict[str, object]:
+    await require_kind(conn, user, space_id, DOMAIN, UPDATE)
+
     def change(domain: Domain) -> None:
         domain.relationships.pop(
             _index(domain.relationships, relationship, "relationship_not_found")
@@ -949,13 +1143,14 @@ async def create_reference(
     conn: ConnDep,
     crypto: CryptoDep,
     workdir: WorkdirDep,
-    user: CurationWrite,
+    user: CurationAccess,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     name: str,
     body: ReferenceBody,
 ) -> dict[str, object]:
     """Recréer une référence d'objet (après l'avoir supprimée)."""
+    await require_kind(conn, user, space_id, DOMAIN, UPDATE)
 
     def change(domain: Domain) -> None:
         domain.references.append(
@@ -980,12 +1175,14 @@ async def delete_reference(
     conn: ConnDep,
     crypto: CryptoDep,
     workdir: WorkdirDep,
-    user: CurationWrite,
+    user: CurationAccess,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     name: str,
     reference: str,
 ) -> dict[str, object]:
+    await require_kind(conn, user, space_id, DOMAIN, UPDATE)
+
     def change(domain: Domain) -> None:
         domain.references.pop(_index(domain.references, reference, "reference_not_found"))
 
@@ -1005,12 +1202,14 @@ async def create_metric(
     conn: ConnDep,
     crypto: CryptoDep,
     workdir: WorkdirDep,
-    user: CurationWrite,
+    user: CurationAccess,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     name: str,
     body: MetricBody,
 ) -> dict[str, object]:
+    await require_kind(conn, user, space_id, DOMAIN, UPDATE)
+
     def change(domain: Domain) -> None:
         save_metric(domain, body.as_input())
 
@@ -1025,13 +1224,15 @@ async def save_domain_metric(
     conn: ConnDep,
     crypto: CryptoDep,
     workdir: WorkdirDep,
-    user: CurationWrite,
+    user: CurationAccess,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     name: str,
     metric: str,
     body: MetricBody,
 ) -> dict[str, object]:
+    await require_kind(conn, user, space_id, DOMAIN, UPDATE)
+
     def change(domain: Domain) -> None:
         save_metric(domain, body.as_input(), metric)
 
@@ -1046,12 +1247,14 @@ async def delete_domain_metric(
     conn: ConnDep,
     crypto: CryptoDep,
     workdir: WorkdirDep,
-    user: CurationWrite,
+    user: CurationAccess,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     name: str,
     metric: str,
 ) -> dict[str, object]:
+    await require_kind(conn, user, space_id, DOMAIN, UPDATE)
+
     def change(domain: Domain) -> None:
         delete_metric(domain, metric)
 
@@ -1059,3 +1262,169 @@ async def delete_domain_metric(
         conn, crypto, workdir, user, space_id, branch_id, name,
         f"supprime la métrique {metric}", change,
     )  # fmt: skip
+
+
+# --- Mise en page des diagrammes (ticket 05744921) ------------------------------
+#
+# Le texte d'un diagramme est généré à chaque ouverture et n'est jamais rangé ; seule sa
+# mise en page l'est, dans `domaines/<domaine>.class.yaml` (domaine entier) et
+# `domaines/<domaine>.<nom>.class.yaml` (diagramme consultable depuis un dataset), par
+# `domains/documents.py`. Une écriture est une modification du brouillon comme une autre.
+#
+# Epic dfd37035, « Attention pour la mise en page » : aucun écran n'alimente ces routes
+# tant que le placement des boîtes par référence n'est pas corrigé dans le composant.
+
+
+async def _layout_result[T](call: Awaitable[T], name: str) -> T:
+    try:
+        return await call
+    except _NotFound:
+        raise ApiError("domain_not_found", status_code=404, name=name) from None
+    except DomainError as exc:
+        raise _domain_error(exc) from None
+
+
+def _sent_positions(body: LayoutBody, diagram: DomainDiagram) -> Mapping[str, Any]:
+    """Les positions par nom de dataset que porte la demande. De l'annexe du composant, on
+    ne garde que la position des boîtes du diagramme (`layout_positions`) ; une position
+    présente mais invalide y est refusée, pas ignorée, et une annexe sans `items` n'efface
+    pas la mise en page."""
+    if (body.positions is None) == (body.extend is None):
+        raise DomainError("diagram_layout_invalid")
+    if body.positions is not None:
+        return body.positions
+    items = (body.extend or {}).get("items")
+    if not isinstance(items, Mapping):
+        raise DomainError("diagram_layout_invalid")
+    for dataset, box in diagram.ids().items():
+        entry = items.get(box)
+        if not isinstance(entry, Mapping) or "position" not in entry:
+            continue
+        if position_of(entry["position"]) is None:
+            raise DomainError("diagram_position_invalid", dataset)
+    return diagram.positions(body.extend)
+
+
+def _domain_layout_payload(layout: Layout, diagram: DomainDiagram) -> dict[str, object]:
+    """`positions` : par nom de dataset, telles qu'elles sont rangées. `extend` : les
+    mêmes, dans l'annexe à donner au composant avec le texte du diagramme
+    (`layout_extend`), par identifiant de boîte. `ignored` : les noms laissés de côté
+    parce qu'ils ne sont pas des datasets du domaine."""
+    return {
+        "positions": layout.positions,
+        "extend": diagram.extend(layout.positions),
+        "ignored": layout.ignored,
+    }
+
+
+@router.get("/{name}/diagram/layout")
+async def get_domain_diagram_layout(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    workdir: WorkdirDep,
+    _: CurationRead,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    name: str,
+) -> dict[str, object]:
+    """La mise en page rangée pour le diagramme du domaine entier
+    (`domaines/<domaine>.class.yaml`). Fichier absent : aucune position, sans erreur."""
+    ctx, _ref = await _ctx(conn, crypto, workdir, space_id, branch_id)
+
+    def read(root: Path) -> tuple[Domain, Layout]:
+        domain = _read_or_raise(root, name)
+        return domain, read_layout(root, domain)
+
+    domain, layout = await _layout_result(ctx.read(read), name)
+    return _domain_layout_payload(layout, domain_diagram(domain))
+
+
+@router.put("/{name}/diagram/layout")
+async def put_domain_diagram_layout(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    workdir: WorkdirDep,
+    user: CurationAccess,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    name: str,
+    body: LayoutBody,
+) -> dict[str, object]:
+    """Range la mise en page du diagramme du domaine entier : elle remplace celle qui
+    était rangée. Seul `domaines/<domaine>.class.yaml` change ; sans position, il est
+    supprimé. Une valeur invalide est refusée (`diagram_position_invalid`) sans rien
+    écrire."""
+    # Le diagramme de classes est généré depuis le domaine (ni créé ni supprimé à part) :
+    # sa mise en page est son seul geste d'écriture, « modifier » (ticket 6aee9bd6).
+    await require_kind(conn, user, space_id, diagram_kind(CLASSES), UPDATE)
+    ctx, _ref = await _ctx(conn, crypto, workdir, space_id, branch_id)
+    done: list[tuple[Domain, Layout]] = []
+
+    def write(root: Path) -> None:
+        domain = _read_or_raise(root, name)
+        positions = _sent_positions(body, domain_diagram(domain))
+        done.append((domain, write_layout(root, domain, positions)))
+
+    message = f"domaine {name} : mise en page du diagramme"
+    await _layout_result(ctx.write(user.email, message, write), name)
+    domain, layout = done[0]
+    log.info("domain_layout_written", name=name, boxes=len(layout.positions), author=user.email)
+    return _domain_layout_payload(layout, domain_diagram(domain))
+
+
+def _dataset_layout_payload(layout: Layout) -> dict[str, object]:
+    return {"positions": layout.positions, "ignored": layout.ignored}
+
+
+@router.get("/{name}/datasets/{dataset}/diagram/layout")
+async def get_dataset_diagram_layout(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    workdir: WorkdirDep,
+    _: CurationRead,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    name: str,
+    dataset: str,
+) -> dict[str, object]:
+    """La mise en page rangée pour le diagramme consultable depuis ce dataset
+    (`domaines/<domaine>.<nom>.class.yaml`), par nom de dataset. Fichier absent : aucune
+    position. Un dataset qui n'est pas dans le domaine : `dataset_not_found`.
+
+    Pas d'annexe du composant ici : les identifiants de boîte appartiennent au texte d'un
+    diagramme, et celui d'un dataset n'est pas encore généré (ticket 947f7416)."""
+    ctx, _ref = await _ctx(conn, crypto, workdir, space_id, branch_id)
+
+    def read(root: Path) -> Layout:
+        return read_layout(root, _read_or_raise(root, name), dataset)
+
+    return _dataset_layout_payload(await _layout_result(ctx.read(read), name))
+
+
+@router.put("/{name}/datasets/{dataset}/diagram/layout")
+async def put_dataset_diagram_layout(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    workdir: WorkdirDep,
+    user: CurationAccess,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    name: str,
+    dataset: str,
+    body: DatasetLayoutBody,
+) -> dict[str, object]:
+    """Range la mise en page du diagramme consultable depuis ce dataset. Seul
+    `domaines/<domaine>.<nom>.class.yaml` change : la mise en page du domaine entier et
+    celles des autres datasets ne sont pas touchées."""
+    await require_kind(conn, user, space_id, diagram_kind(CLASSES), UPDATE)
+    ctx, _ref = await _ctx(conn, crypto, workdir, space_id, branch_id)
+    done: list[Layout] = []
+
+    def write(root: Path) -> None:
+        domain = _read_or_raise(root, name)
+        done.append(write_layout(root, domain, body.positions, dataset))
+
+    message = f"domaine {name} : mise en page du diagramme de {dataset}"
+    await _layout_result(ctx.write(user.email, message, write), name)
+    log.info("dataset_layout_written", name=name, dataset=dataset, author=user.email)
+    return _dataset_layout_payload(done[0])

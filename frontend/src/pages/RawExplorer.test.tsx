@@ -970,6 +970,29 @@ describe('RawExplorer', () => {
     expect(JSON.parse(sent.body!)).toEqual({ path: 'order.schema.yaml', fields: ['customer'] })
   })
 
+  it('enum : la fiche montre nom, valeur et description de chaque membre (ticket a972e813)', async () => {
+    DETAIL_OVERRIDE.value = {
+      title: 'SeuilTypeEnum',
+      kind: 'enum',
+      fields: [],
+      enum: ['Unknown', 'Temp'],
+      enum_members: [{ name: 'Unknown', value: 0, description: 'Inconnu' }, { name: 'Temp', value: 1 }],
+    }
+    mockApi()
+    renderExplorer('/sources?tab=raw&source=app&path=src%2FDomain&sel=order.schema.yaml')
+    const table = await screen.findByRole('table', { name: 'Valeurs de SeuilTypeEnum' })
+    const rows = within(table).getAllByRole('row').map((r) => r.textContent)
+    expect(rows).toEqual(['NomValeurDescription', 'Unknown0Inconnu', 'Temp1—'])
+  })
+
+  it('enum collectée avant les membres : les noms seuls, comme avant (ticket a972e813)', async () => {
+    DETAIL_OVERRIDE.value = { title: 'Ancienne', kind: 'enum', fields: [], enum: ['A', 'B'], enum_members: [] }
+    mockApi()
+    renderExplorer('/sources?tab=raw&source=app&path=src%2FDomain&sel=order.schema.yaml')
+    expect(await screen.findByText('A · B')).toBeInTheDocument()
+    expect(screen.queryByRole('table', { name: 'Valeurs de Ancienne' })).not.toBeInTheDocument()
+  })
+
   it('objet non retenu : « Créer un asset » retient tous les champs', async () => {
     SESSION_CAPS.value = ['curation:write']
     DETAIL_OVERRIDE.value = { exposure: { retained: false, exposed: 0, hidden: 3, missing: [] } }

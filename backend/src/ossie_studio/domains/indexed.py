@@ -2,15 +2,18 @@
 (3/6) »).
 
 Les listes `domaine`, `dataset`, `relation_dataset` et `reference_dataset` montrent
-presque tout le contenu d'un domaine (ses documents Ossie et son `.extend.yaml`) :
-l'index en garde le contenu lu, comme pour les valeurs d'un référentiel (Gael, ticket
-c854ad1e : « oui » aux contenus entiers dans l'index, pour un seul index).
+presque tout le contenu d'un domaine (son `.domain.yaml`, ses documents Ossie et leurs
+`.extend.yaml`) : l'index en garde le contenu lu, comme pour les valeurs d'un
+référentiel (Gael, ticket c854ad1e : « oui » aux contenus entiers dans l'index, pour un
+seul index).
 
-**Faits** (`file_facts`) : pour chaque fichier d'un domaine (`<nom>.extend.yaml`,
-`<nom>.ossie.yaml`, `<nom>.virtuel.ossie.yaml`), le document lu, ou le motif de
-l'échec de lecture. **Domaines reconstruits** (`IndexedDomains`) : `domain_from`
-assemble le domaine depuis ces documents, exactement comme `read_domain` depuis les
-fichiers (mêmes validations, même ordre, mêmes erreurs).
+**Faits** (`file_facts`) : pour chaque fichier d'un domaine (`<domaine>.domain.yaml`,
+`<domaine>.<nom>.dataset.yaml`, `<domaine>.<nom>.vdataset.yaml`,
+`<domaine>.<nom>.extend.yaml` — ticket 8962ed8d), le document lu, ou le motif de
+l'échec de lecture. Un fichier de mise en page d'un diagramme (`.class.yaml`) n'est ni
+un domaine ni un dataset : aucun fait. **Domaines reconstruits** (`IndexedDomains`) :
+`domain_from` assemble le domaine depuis ces documents, exactement comme `read_domain`
+depuis les fichiers (mêmes validations, même ordre, mêmes erreurs).
 """
 
 from __future__ import annotations
@@ -19,20 +22,17 @@ from collections.abc import Mapping
 from typing import Any
 
 from ossie_studio.domains.documents import (
+    CLASS_KIND,
     DOMAINS_DIR,
-    EXTEND_SUFFIX,
-    MISSING,
-    OSSIE_SUFFIX,
-    VIRTUAL_SUFFIX,
     Domain,
     DomainError,
     domain_from,
+    domain_names,
     domains_of,
     is_valid_domain_name,
+    parse_file_name,
 )
 from ossie_studio.parsers.conventions import SchemaReadError, load_schema
-
-_SUFFIXES = (VIRTUAL_SUFFIX, OSSIE_SUFFIX, EXTEND_SUFFIX)
 
 
 def file_facts(path: str, data: bytes) -> dict[str, Any] | None:
@@ -40,7 +40,8 @@ def file_facts(path: str, data: bytes) -> dict[str, Any] | None:
     parts = path.split("/")
     if len(parts) != 2 or parts[0] != DOMAINS_DIR:
         return None
-    if not any(parts[1].endswith(suffix) for suffix in _SUFFIXES):
+    file = parse_file_name(parts[1])
+    if file is None or file.kind == CLASS_KIND:
         return None
     try:
         doc = load_schema(data.decode("utf-8"))
@@ -63,29 +64,21 @@ class IndexedDomains:
         }
 
     def names(self) -> list[str]:
-        """Comme `list_domain_names` : les domaines au nom valide qui ont une extension."""
-        return sorted(
-            name[: -len(EXTEND_SUFFIX)]
-            for name in self._files
-            if name.endswith(EXTEND_SUFFIX) and is_valid_domain_name(name[: -len(EXTEND_SUFFIX)])
-        )
+        """Comme `list_domain_names` : les domaines qui ont leur `.domain.yaml`."""
+        return domain_names(self._files)
 
     def read(self, name: str) -> Domain | None:
         """Comme `read_domain(root, name)`, depuis l'index."""
         if not is_valid_domain_name(name):
             return None
 
-        def load(suffix: str) -> Any:
-            file = f"{name}{suffix}"
-            found = self._files.get(file)
-            if found is None:
-                return MISSING
-            facts = (found[1] or {}).get("domain_file") or {}
+        def load(file: str) -> Any:
+            facts = (self._files[file][1] or {}).get("domain_file") or {}
             if not facts.get("ok"):
                 raise DomainError("document_unreadable", f"{file} : {facts.get('error')}")
             return facts.get("doc")
 
-        return domain_from(name, load)
+        return domain_from(name, self._files, load)
 
     def domains(self) -> list[Domain]:
         """Comme `list_domains(root)`, depuis l'index."""

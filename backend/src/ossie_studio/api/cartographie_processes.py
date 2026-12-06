@@ -21,9 +21,11 @@ from pydantic import BaseModel, ConfigDict
 from ossie_studio.api.branches import WorkdirDep
 from ossie_studio.api.cartographie import api_error, cartographie_target, draft_states
 from ossie_studio.api.cartographie_objects import carto_history, dates_payload
-from ossie_studio.api.common import CartographieRead, CartographieWrite
+from ossie_studio.api.common import CartographieAccess, CartographieRead
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
 from ossie_studio.api.list_index import ListIndex
+from ossie_studio.authz.diagram_types import BPMN
+from ossie_studio.authz.kind_rights import CREATE, DELETE, UPDATE, diagram_kind
 from ossie_studio.cartographie.errors import CartographieError, problem_payload
 from ossie_studio.cartographie.model import CARTO_DIR, split_ref
 from ossie_studio.cartographie.process import (
@@ -52,9 +54,11 @@ from ossie_studio.cartographie.process_tools import (
     process_toolbox,
 )
 from ossie_studio.cartographie.space import Cartographie, read_cartographie
+from ossie_studio.cartographie.type_lock_rules import refuse_locked_detail
 from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
 from ossie_studio.models import User
+from ossie_studio.profiles.kind_guard import require_kind
 from ossie_studio.slugs import slugify
 from ossie_studio.spaces.workdir import WorkdirError
 
@@ -206,7 +210,7 @@ def _checked(content: str) -> str:
 async def check_import(
     conn: ConnDep,
     crypto: CryptoDep,
-    user: CartographieWrite,
+    user: CartographieAccess,
     workdir: DraftWorkdirDep,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
@@ -215,6 +219,7 @@ async def check_import(
     """Les vérifications d'un fichier BPMN avant import (rien n'est écrit) : XML BPMN
     2.0 lisible, dessin présent, nombres, éléments rattachés, aperçu, nom et clé
     proposés."""
+    await require_kind(conn, user, space_id, diagram_kind(BPMN), CREATE)
     stem = body.filename.rsplit("/", 1)[-1].rsplit(".", 1)[0]
     try:
         process = parse_process(_checked(body.content))
@@ -289,11 +294,18 @@ def _detail(root: Path, designation: str | None) -> tuple[str | None, str]:
     return key, type_slug or ""
 
 
+def _guard_detail(root: Path, current: str | None, detail: str | None) -> None:
+    """Rattacher un document à un objet verrouillé, ou l'en détacher, est refusé (ticket
+    fb3e6ee5) : la section « Détail » de la fiche verrouillée changerait. `current` : l'objet
+    détaillé aujourd'hui (`type/CLÉ`, None : aucun) ; `detail` : celui demandé."""
+    refuse_locked_detail(root, current, read_cartographie(root).resolve(detail))
+
+
 @router.post("", status_code=201)
 async def create_process(
     conn: ConnDep,
     crypto: CryptoDep,
-    user: CartographieWrite,
+    user: CartographieAccess,
     workdir: DraftWorkdirDep,
     manager: WorkdirDep,
     space_id: uuid.UUID,
@@ -302,16 +314,19 @@ async def create_process(
 ) -> dict[str, object]:
     """Crée un processus : un fichier BPMN avec un événement de début, rattaché (ou
     non) au processus métier dont il est le détail."""
+    await require_kind(conn, user, space_id, diagram_kind(BPMN), CREATE)
     key, name = body.key.strip(), body.name.strip()
     if not name:
         raise api_error(CartographieError("process_name_missing"))
     detail = (body.detail_of or "").strip() or None
+
+    def write(root: Path) -> None:
+        _guard_detail(root, None, detail)
+        save_process(root, key, new_process_xml(key, name, *_detail(root, detail)), create=True)
+
     return await _write(
         conn, crypto, workdir, manager, space_id, branch_id, user,
-        f"crée le processus {key}", key,
-        lambda root: save_process(
-            root, key, new_process_xml(key, name, *_detail(root, detail)), create=True
-        ),
+        f"crée le processus {key}", key, write,
     )  # fmt: skip
 
 
@@ -319,7 +334,7 @@ async def create_process(
 async def import_process(
     conn: ConnDep,
     crypto: CryptoDep,
-    user: CartographieWrite,
+    user: CartographieAccess,
     workdir: DraftWorkdirDep,
     manager: WorkdirDep,
     space_id: uuid.UUID,
@@ -330,6 +345,7 @@ async def import_process(
     identifiants, dessin), seuls l'`id` du document (la clé), le nom (s'il est changé)
     et le rattachement au processus métier sont retouchés. Un fichier illisible ou sans
     dessin est refusé ; rien n'est écrit."""
+    await require_kind(conn, user, space_id, diagram_kind(BPMN), CREATE)
     key, name = body.key.strip(), body.name.strip()
     detail = (body.detail_of or "").strip() or None
 
@@ -515,7 +531,7 @@ async def process_attach_choices(
 async def save_process_route(
     conn: ConnDep,
     crypto: CryptoDep,
-    user: CartographieWrite,
+    user: CartographieAccess,
     workdir: DraftWorkdirDep,
     manager: WorkdirDep,
     space_id: uuid.UUID,
@@ -526,6 +542,7 @@ async def save_process_route(
     """Enregistre ce que rend l'éditeur : le XML tel quel, après contrôle (BPMN lisible,
     dessin, références vers des clés existantes et du bon type) ; refusé sinon, rien
     n'est écrit."""
+    await require_kind(conn, user, space_id, diagram_kind(BPMN), UPDATE)
 
     def write(root: Path) -> None:
         save_process(root, key, _checked(body.content), create=False)
@@ -540,7 +557,7 @@ async def save_process_route(
 async def attach_process(
     conn: ConnDep,
     crypto: CryptoDep,
-    user: CartographieWrite,
+    user: CartographieAccess,
     workdir: DraftWorkdirDep,
     manager: WorkdirDep,
     space_id: uuid.UUID,
@@ -550,11 +567,13 @@ async def attach_process(
 ) -> dict[str, object]:
     """Rattache le processus au processus métier dont il est le détail (vide : retire
     le rattachement). Seule la référence change dans le fichier."""
+    await require_kind(conn, user, space_id, diagram_kind(BPMN), UPDATE)
     detail = (body.detail_of or "").strip() or None
 
     def write(root: Path) -> None:
         read_process(root, key)  # le processus doit exister
         text = (root / process_path(key)).read_text(encoding="utf-8")
+        _guard_detail(root, parse_process(text).detail_in(read_cartographie(root)), detail)
         text = with_detail(text, *_detail(root, detail))
         save_process(root, key, text, create=False)
 
@@ -568,13 +587,14 @@ async def attach_process(
 async def delete_process_route(
     conn: ConnDep,
     crypto: CryptoDep,
-    user: CartographieWrite,
+    user: CartographieAccess,
     workdir: DraftWorkdirDep,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     key: str,
 ) -> dict[str, object]:
     """Supprime le fichier du processus dans le brouillon ; jamais les objets rattachés."""
+    await require_kind(conn, user, space_id, diagram_kind(BPMN), DELETE)
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
     try:
         _none, revision = await target.write(

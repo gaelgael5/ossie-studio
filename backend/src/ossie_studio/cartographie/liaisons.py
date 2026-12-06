@@ -26,6 +26,7 @@ une relation « plus permise » est celle que la lecture de la cartographie sign
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from ossie_studio.cartographie.catalog import Catalog, catalog
@@ -78,7 +79,10 @@ def _end(space: Cartographie, ref: str) -> dict[str, Any]:
 
 
 def _linked(
-    space: Cartographie, axis: list[CartoType], relation_slugs: list[str]
+    space: Cartographie,
+    axis: list[CartoType],
+    relation_slugs: list[str],
+    visible: Callable[[str], bool],
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Les relations existantes rangées par couple et par type, et celles hors matrice."""
     axis_slugs = {t.slug for t in axis}
@@ -87,7 +91,9 @@ def _linked(
     cells: dict[tuple[str, str], dict[str, list[dict[str, Any]]]] = {}
     outside: list[dict[str, Any]] = []
     for _ref, (path, obj) in space.objects.items():
-        if obj.type not in relation_order:
+        # Ticket 11e4a372 : une relation dont la personne ne voit aucune extrémité n'est
+        # dans aucune liste de relations.
+        if obj.type not in relation_order or not visible(obj.ref):
             continue
         source, target = space.ends(obj)
         if source is None or target is None:
@@ -133,13 +139,17 @@ def _linked(
     return linked, by_names(outside)
 
 
-def liaisons(space: Cartographie, cat: Catalog | None = None) -> dict[str, Any]:
+def liaisons(
+    space: Cartographie,
+    cat: Catalog | None = None,
+    visible: Callable[[str], bool] = lambda _ref: True,
+) -> dict[str, Any]:
     """Ce que montre la page « Liaisons » : les axes, les relations ArchiMate (lettre et
     types de l'espace qui les spécialisent), les couples permis et les couples reliés."""
     cat = cat or catalog()
     axis = _axis(space, cat)
     relation_slugs = space.relation_type_slugs(cat)
-    linked, outside = _linked(space, axis, relation_slugs)
+    linked, outside = _linked(space, axis, relation_slugs, visible)
     return {
         "types": [
             {

@@ -2,7 +2,11 @@
 
 Gael, 23/11/2026 : un domaine = un modèle sémantique Ossie 0.1.1 ; « un asset
 donne un dataset » ; `source` virtuel = `raw:<source>/<fichier>` ; tout ce qui
-sort de la norme dans `<nom>.extend.yaml`.
+sort de la norme hors des documents Ossie.
+
+Depuis le ticket 8962ed8d, un jeu de fichiers par dataset et un
+`<domaine>.domain.yaml` : les critères de ce rangement sont dans
+`tests/test_domain_files.py`.
 """
 
 from __future__ import annotations
@@ -88,9 +92,14 @@ def test_domaine_consultable_valide_et_sans_donnee_studio(tmp_path: Path) -> Non
         ],
     )
     texts = render_domain(domain)
-    assert texts["ventes.virtuel.ossie.yaml"] is None
-    ossie = texts["ventes.ossie.yaml"]
-    assert ossie is not None
+    assert sorted(texts) == [
+        "ventes.customers.dataset.yaml",
+        "ventes.customers.extend.yaml",
+        "ventes.domain.yaml",
+        "ventes.orders.dataset.yaml",
+        "ventes.orders.extend.yaml",
+    ]
+    ossie = texts["ventes.orders.dataset.yaml"]
     _valid_ossie(ossie)
     doc = load_schema(ossie)
     model = doc["semantic_model"][0]
@@ -100,12 +109,19 @@ def test_domaine_consultable_valide_et_sans_donnee_studio(tmp_path: Path) -> Non
     # Aucune donnée propre à Ossie-studio dans le document Ossie.
     for word in ("asset", "datatype", "consultable", "derived", "custom_extensions"):
         assert word not in ossie
-    extend = load_schema(texts["ventes.extend.yaml"] or "")
-    assert extend["datasets"]["orders"]["asset"] == {
-        "source": "db",
-        "path": "dbo.orders.schema.yaml",
-    }
-    assert extend["datasets"]["orders"]["fields"]["id"] == {"datatype": "Integer", "property": "id"}
+    extend = load_schema(texts["ventes.orders.extend.yaml"])
+    assert extend["asset"] == {"source": "db", "path": "dbo.orders.schema.yaml"}
+    assert extend["fields"]["id"] == {"datatype": "Integer", "property": "id"}
+    # La relation est au niveau du domaine, sous les noms de la norme.
+    assert load_schema(texts["ventes.domain.yaml"])["relationships"] == [
+        {
+            "name": "orders_customer_id",
+            "from": "orders",
+            "to": "customers",
+            "from_columns": ["customer_id"],
+            "to_columns": ["id"],
+        }
+    ]
 
 
 def test_domaine_virtuel_source_raw_et_references(tmp_path: Path) -> None:
@@ -135,10 +151,13 @@ def test_domaine_virtuel_source_raw_et_references(tmp_path: Path) -> None:
     write_domain(tmp_path, domain)
     base = tmp_path / "domaines"
     assert sorted(p.name for p in base.iterdir()) == [
-        "expedition.extend.yaml",
-        "expedition.virtuel.ossie.yaml",
+        "expedition.adresse.extend.yaml",
+        "expedition.adresse.vdataset.yaml",
+        "expedition.colis.extend.yaml",
+        "expedition.colis.vdataset.yaml",
+        "expedition.domain.yaml",
     ]
-    virtual = (base / "expedition.virtuel.ossie.yaml").read_text(encoding="utf-8")
+    virtual = (base / "expedition.colis.vdataset.yaml").read_text(encoding="utf-8")
     _valid_ossie(virtual)
     assert "raw:colis-21/colis.schema.yaml" in virtual
     again = read_domain(tmp_path, "expedition")
@@ -152,7 +171,7 @@ def test_domaine_virtuel_source_raw_et_references(tmp_path: Path) -> None:
     assert {p.name: p.read_bytes() for p in base.iterdir()} == before
 
 
-def test_libelle_dans_extend_jamais_dans_ossie(tmp_path: Path) -> None:
+def test_libelle_dans_domain_yaml_jamais_dans_ossie(tmp_path: Path) -> None:
     # Bug 668d0c75 : libellé libre + slug ; le libellé est hors norme Ossie.
     domain = Domain(
         name="point-relais",
@@ -160,16 +179,16 @@ def test_libelle_dans_extend_jamais_dans_ossie(tmp_path: Path) -> None:
         datasets=[Dataset("A", "raw:s/a", False, True)],
     )
     texts = render_domain(domain)
-    assert "Point relais PUDO" not in (texts["point-relais.virtuel.ossie.yaml"] or "")
-    assert load_schema(texts["point-relais.extend.yaml"] or "")["label"] == "Point relais PUDO"
+    assert "Point relais PUDO" not in texts["point-relais.a.vdataset.yaml"]
+    assert load_schema(texts["point-relais.domain.yaml"])["label"] == "Point relais PUDO"
     write_domain(tmp_path, domain)
     again = read_domain(tmp_path, "point-relais")
     assert again is not None and again.label == "Point relais PUDO"
 
 
-def test_domaine_vide_seul_extend(tmp_path: Path) -> None:
+def test_domaine_vide_seul_domain_yaml(tmp_path: Path) -> None:
     write_domain(tmp_path, Domain(name="vide"))
-    assert [p.name for p in (tmp_path / "domaines").iterdir()] == ["vide.extend.yaml"]
+    assert [p.name for p in (tmp_path / "domaines").iterdir()] == ["vide.domain.yaml"]
     assert read_domain(tmp_path, "vide") == Domain(name="vide")
 
 
@@ -207,7 +226,7 @@ def test_refus_nom_invalide_doublon_et_relation_entre_documents() -> None:
 
 def test_document_ossie_invalide_refuse_a_la_lecture(tmp_path: Path) -> None:
     write_domain(tmp_path, Domain(name="d", datasets=[Dataset("A", "raw:s/a", False, True)]))
-    bad = tmp_path / "domaines" / "d.virtuel.ossie.yaml"
+    bad = tmp_path / "domaines" / "d.a.vdataset.yaml"
     doc = load_schema(bad.read_text(encoding="utf-8"))
     del doc["semantic_model"][0]["datasets"][0]["source"]
     bad.write_text(dump_schema(doc), encoding="utf-8")
@@ -218,12 +237,11 @@ def test_document_ossie_invalide_refuse_a_la_lecture(tmp_path: Path) -> None:
 
 def test_entree_extend_orpheline_signalee(tmp_path: Path) -> None:
     write_domain(tmp_path, Domain(name="d", datasets=[Dataset("A", "raw:s/a", False, True)]))
-    ext = tmp_path / "domaines" / "d.extend.yaml"
-    doc = load_schema(ext.read_text(encoding="utf-8"))
-    doc["datasets"]["Fantome"] = {"consultable": False, "derived": True}
-    ext.write_text(dump_schema(doc), encoding="utf-8")
+    ext = tmp_path / "domaines" / "d.fantome.extend.yaml"
+    ext.write_text(dump_schema({"version": 1, "derived": True}), encoding="utf-8")
     domain = read_domain(tmp_path, "d")
-    assert domain is not None and domain.warnings == ["extend_orphan_dataset:Fantome"]
+    assert domain is not None
+    assert domain.warnings == ["extend_orphan_dataset:d.fantome.extend.yaml"]
 
 
 def test_type_hors_liste_dans_extend_signale_a_la_lecture(tmp_path: Path) -> None:
@@ -235,11 +253,11 @@ def test_type_hors_liste_dans_extend_signale_a_la_lecture(tmp_path: Path) -> Non
         tmp_path, Domain(name="d", datasets=[Dataset("A", "t.a", True, True, fields=[field])])
     )
     base = tmp_path / "domaines"
-    assert "datatype" not in (base / "d.ossie.yaml").read_text(encoding="utf-8")
-    ext = base / "d.extend.yaml"
+    assert "datatype" not in (base / "d.a.dataset.yaml").read_text(encoding="utf-8")
+    ext = base / "d.a.extend.yaml"
     assert "DateTimeTz" in ext.read_text(encoding="utf-8")
     doc = load_schema(ext.read_text(encoding="utf-8"))
-    doc["datasets"]["A"]["fields"]["cree_le"]["datatype"] = "Timestamp"
+    doc["fields"]["cree_le"]["datatype"] = "Timestamp"
     ext.write_text(dump_schema(doc), encoding="utf-8")
     with pytest.raises(DomainError) as exc:
         read_domain(tmp_path, "d")
@@ -334,7 +352,9 @@ def test_cle_etrangere_donne_une_relation_ossie() -> None:
     assert domain.relationships == [
         Relationship("orders_customer_id", "orders", "customers", ["customer_id"], ["id"])
     ]
-    _valid_ossie(render_domain(domain)["ventes.ossie.yaml"] or "")
+    for name, text in render_domain(domain).items():
+        if name.endswith(".dataset.yaml"):
+            _valid_ossie(text)
 
 
 def test_lien_decoche_non_ecrit_et_asset_deja_present_non_duplique() -> None:
@@ -414,7 +434,8 @@ async def test_creer_regrouper_ouvrir_retirer_supprimer(sp: ApiSpace) -> None:
     assert order["source"] == "raw:app/order.schema.yaml" and order["derived"] is True
     assert detail["references"][0]["field"] == "customer"
     listing = (await sp.client.get(api)).json()["domains"]
-    assert {"source": "app", "path": "order.schema.yaml"} in listing[0]["assets"]
+    order_ref = {"source": "app", "path": "order.schema.yaml", "dataset": "Order"}
+    assert order_ref in listing[0]["assets"]
 
     # Le même ajout ne duplique rien.
     again = (await sp.client.post(f"{api}/expedition/preview", json=body)).json()

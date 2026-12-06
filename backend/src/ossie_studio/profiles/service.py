@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import uuid
 
 import asyncpg
@@ -131,15 +132,17 @@ async def db_create_profile(
     description: str,
     capabilities: list[str],
     slug: str | None = None,
+    kind_rights: dict[str, list[str]] | None = None,
 ) -> Profile:
     try:
         row = await conn.fetchrow(
-            "INSERT INTO profiles (name, description, capabilities, slug) "
-            "VALUES ($1, $2, $3, coalesce($4, gen_random_uuid()::text)) RETURNING *",
+            "INSERT INTO profiles (name, description, capabilities, slug, kind_rights) "
+            "VALUES ($1, $2, $3, coalesce($4, gen_random_uuid()::text), $5::jsonb) RETURNING *",
             name,
             description,
             capabilities,
             slug,
+            json.dumps(kind_rights or {}),
         )
     except asyncpg.UniqueViolationError as exc:
         if exc.constraint_name == "uq_profile_slug":
@@ -154,15 +157,17 @@ async def db_update_profile(
     name: str,
     description: str,
     capabilities: list[str],
+    kind_rights: dict[str, list[str]] | None = None,
 ) -> Profile:
     try:
         row = await conn.fetchrow(
             "UPDATE profiles SET name = $2, description = $3, capabilities = $4, "
-            "updated_at = now() WHERE id = $1 RETURNING *",
+            "kind_rights = $5::jsonb, updated_at = now() WHERE id = $1 RETURNING *",
             profile_id,
             name,
             description,
             capabilities,
+            json.dumps(kind_rights or {}),
         )
     except asyncpg.UniqueViolationError as exc:
         raise ProfileNameTakenError(name) from exc

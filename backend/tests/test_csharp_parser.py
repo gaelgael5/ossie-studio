@@ -184,7 +184,7 @@ def test_fichier_sans_type_ne_produit_rien() -> None:
 
 
 def test_version_inclut_la_grammaire() -> None:
-    assert CSharpParser().version.startswith("1.4-ts")
+    assert CSharpParser().version.startswith("1.5-ts")
 
 
 def test_namespace_d_origine() -> None:
@@ -240,3 +240,50 @@ def test_usings_du_fichier_et_du_namespace() -> None:
         "  public class C { public int A {get;set;} }\n}\n"
     )
     assert schemas["colis-api-c"]["x-usings"] == ["System", "Colis.Shipment", "Colis.Model"]
+
+
+# --- Membres des enums (ticket a972e813) --------------------------------------
+
+
+def test_enum_valeurs_explicites_seuil_type() -> None:
+    # Critère 1 : l'exemple réel de colis-21 ; `enum` reste la liste des noms.
+    schemas = _parse(
+        "namespace Colis; public enum SeuilTypeEnum"
+        " { Unknown = 0, Temp = 1, Backup = 2, Contract = 3 }"
+    )
+    schema = schemas["colis-seuiltypeenum"]
+    assert schema["enum"] == ["Unknown", "Temp", "Backup", "Contract"]
+    assert schema["x-enum-members"] == [
+        {"name": "Unknown", "value": 0},
+        {"name": "Temp", "value": 1},
+        {"name": "Backup", "value": 2},
+        {"name": "Contract", "value": 3},
+    ]
+
+
+def test_enum_sans_valeurs_explicites_membres_sans_value() -> None:
+    # Critère 2 : la valeur implicite n'est pas inventée.
+    schema = _parse("namespace App; public enum S { A, B, C }")["app-s"]
+    assert schema["x-enum-members"] == [{"name": "A"}, {"name": "B"}, {"name": "C"}]
+
+
+def test_enum_membre_documente_et_flags_en_texte() -> None:
+    # Critère 3 : `/// <summary>` ; `[Flags]` : une expression ou un hexadécimal
+    # restent tels qu'écrits ; `[Description]` sert à défaut de commentaire.
+    schemas = _parse(
+        "namespace App; [Flags] public enum Droits {\n"
+        "  /// <summary>Aucun droit.</summary>\n"
+        "  Aucun = 0,\n"
+        '  [Description("Lecture seule")] Lire = 1 << 0,\n'
+        "  Ecrire = 0x02,\n"
+        "  Tout = Lire | Ecrire,\n"
+        "  Neg = -1\n"
+        "}"
+    )
+    assert schemas["app-droits"]["x-enum-members"] == [
+        {"name": "Aucun", "value": 0, "description": "Aucun droit."},
+        {"name": "Lire", "value": "1 << 0", "description": "Lecture seule"},
+        {"name": "Ecrire", "value": "0x02"},
+        {"name": "Tout", "value": "Lire | Ecrire"},
+        {"name": "Neg", "value": -1},
+    ]

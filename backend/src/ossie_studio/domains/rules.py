@@ -8,9 +8,11 @@ ce que l'on pousse soit cohérent. »
 Les contrôles existaient (`read_domain`, `check_domain`) mais ne servaient qu'à
 l'écriture d'un domaine ; ils passent dans le journal de validation :
 
-- document Ossie ou `.extend.yaml` invalide, incohérence interne (relation vers un
-  dataset ou une colonne absente…) : **erreur** — un domaine faux ne se publie pas ;
-- entrée orpheline du `.extend.yaml` : **avertissement** ;
+- fichier du domaine invalide (`.domain.yaml`, document Ossie d'un dataset, son
+  `.extend.yaml`), incohérence interne (relation vers un dataset ou une colonne
+  absente…) : **erreur** — un domaine faux ne se publie pas ;
+- `.extend.yaml` sans son dataset, entrée orpheline du `.domain.yaml` :
+  **avertissement** ;
 - asset référencé par un dataset et absent de `sources/<source>/assets/` :
   **avertissement**, jamais un blocage — choix de Gael (bug 206d434c : « seulement
   le dire »). Le message dit comment résoudre ;
@@ -24,6 +26,11 @@ l'écriture d'un domaine ; ils passent dans le journal de validation :
 Une ligne par domaine et par nature : les éléments en cause sont listés dans les
 arguments. Le niveau suit les types `domaine`, `dataset`, `relation_dataset` et
 `reference_dataset`, qui déclarent cette règle (ticket d7139b17).
+
+Chaque constat est rangé sur `<domaine>.domain.yaml` (le domaine existe par lui) ; son
+empreinte couvre **tous** les fichiers du domaine, hors mise en page des diagrammes
+(ticket 8962ed8d : un jeu de fichiers par dataset), pour qu'un avertissement accepté
+retombe dès que l'un d'eux change.
 """
 
 from __future__ import annotations
@@ -34,22 +41,35 @@ from typing import TYPE_CHECKING
 
 from ossie_studio.domains.documents import (
     DOMAINS_DIR,
-    EXTEND_SUFFIX,
     DomainError,
     check_domain,
+    domain_file,
+    domain_file_names,
     list_domains,
 )
 from ossie_studio.domains.links import field_link_views
-from ossie_studio.drafts.validation import VALIDATION_RULES, Finding, _digest
+from ossie_studio.drafts.validation import VALIDATION_RULES, Finding
 from ossie_studio.sources.paths import ASSETS_DIR, SOURCES_DIR
 from ossie_studio.sources.referentiel_links import OK, read_targets
 
 if TYPE_CHECKING:
     from ossie_studio.sources.raw_reads import RawState
 
-# Préfixes des avertissements de lecture (`Domain.warnings`) qui sont des
-# entrées orphelines du `.extend.yaml`, et non une invalidité du document.
+# Préfixes des avertissements de lecture (`Domain.warnings`) qui sont des éléments
+# orphelins (un `.extend.yaml` sans son dataset, une référence ou une extension de
+# métrique sans son objet), et non une invalidité du domaine.
 _ORPHANS = ("extend_orphan_dataset", "extend_orphan_reference", "extend_orphan_metric")
+
+
+def domain_digest(view: Path, name: str) -> str:
+    """Empreinte de tous les fichiers du domaine (noms et contenus), hors mise en page
+    des diagrammes : déplacer une boîte ne fait pas retomber une acceptation."""
+    digest = hashlib.sha256()
+    for file in domain_file_names(view, name, layouts=False):
+        digest.update(file.encode())
+        digest.update(b"\0")
+        digest.update(hashlib.sha256((view / DOMAINS_DIR / file).read_bytes()).digest())
+    return digest.hexdigest()
 
 
 class DomainRule:
@@ -71,8 +91,8 @@ class DomainRule:
         out: list[Finding] = []
         targets = read_targets(view)
         for domain in list_domains(view):
-            rel = f"{DOMAINS_DIR}/{domain.name}{EXTEND_SUFFIX}"
-            digest = _digest(view / rel)
+            rel = f"{DOMAINS_DIR}/{domain_file(domain.name)}"
+            digest = domain_digest(view, domain.name)
             orphans = [w.split(":", 1)[1] for w in domain.warnings if w.startswith(_ORPHANS)]
             invalid = [w for w in domain.warnings if not w.startswith(_ORPHANS)]
             if invalid:

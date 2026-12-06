@@ -55,3 +55,20 @@ async def test_reglage_reserve_a_la_capacite(client: AsyncClient, app: FastAPI) 
             "/api/parsing/plugins/markdown/parameters/taille_max_ko", json={"value": "100"}
         )
     assert r.status_code == 403
+
+
+# --- Valeur d'un membre d'enum, telle qu'écrite (ticket a972e813) --------------
+
+
+def test_valeur_de_membre_litteraux_et_expressions_en_texte() -> None:
+    from ossie_studio.parsers.enum_members import enum_members_of, literal_value
+
+    written = ("3", "-1", "1_000L", "2.5", "'a'", '"b"')
+    assert [literal_value(v) for v in written] == [3, -1, 1000, 2.5, "a", "b"]
+    # Ni évaluées ni converties : hexadécimal, expression, appel, octal ambigu.
+    kept = ("0x10", "1 << 2", "auto()", "010")
+    assert [literal_value(v) for v in kept] == list(kept)
+    # Lecture d'un schéma : forme invalide ignorée, valeur vide retirée.
+    assert enum_members_of({"x-enum-members": "abc"}) == []
+    members = [{"name": "A", "value": ""}, 3, {"name": ""}]
+    assert enum_members_of({"x-enum-members": members}) == [{"name": "A"}]

@@ -4,13 +4,13 @@ import { useTranslation } from 'react-i18next'
 import { fileProblemLine } from './problemLine'
 import { Link, useParams } from 'react-router-dom'
 import { BackLink } from '../navigation/origin'
-import { api, sessionCapabilities } from '../apiClient'
+import { api } from '../apiClient'
 import type { CartoAttachAdmitted, CartoBpmnObject, CartoObjectSummary } from '../apiClient'
 import { ApiRequestError, errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { NoBranchNote } from '../components/NoBranchNote'
-import { useSession } from '../hooks'
+import { DIAGRAM_BPMN, UPDATE, diagramKind, useKindRights } from '../kindRights'
 import { useWorkspace } from '../workspace'
 import { UnsavedProvider, useSaveShortcut, useUnsaved } from '../referentiels/unsaved'
 import { cartoObjectPath } from './ObjectsTab'
@@ -20,7 +20,9 @@ import { ProcessEditor } from './ProcessEditor'
 import { PROCESSES_TAB_PATH } from './ProcessesTab'
 import { AttachableTypes, detailChoices, useTypesAccepting } from './detailStandards'
 import { RelateDialog } from './RelateDialog'
-import { DiagramExportDialog, renderProcessSvg } from './DiagramExport'
+import { DiagramExportDialog } from './DiagramExport'
+import { cartoProcessContentQuery } from './diagramQueries'
+import { useRelatedNames } from './relatedNames'
 import type { BpmnDelegates, BpmnElement } from './urbanBpmn'
 import { WikiHelp } from '../components/WikiHelp'
 
@@ -73,8 +75,10 @@ type Picking = {
 
 function ProcessScreen({ spaceId, branchId, processKey }: { spaceId: string; branchId: string; processKey: string }) {
   const { t } = useTranslation()
-  const session = useSession()
-  const canWrite = sessionCapabilities(session.data).includes('cartographie:write')
+  // La recherche du diagramme trouve aussi un objet par le nom d'un objet relié.
+  const related = useRelatedNames(spaceId, branchId)
+  // « Modifier » sur Processus BPMN (ticket 6aee9bd6) ; sans réglage, `cartographie:write`.
+  const canWrite = useKindRights(spaceId)(diagramKind(DIAGRAM_BPMN), UPDATE)
   const queryClient = useQueryClient()
   const element = useRef<BpmnElement | null>(null)
   // La collaboration que le dessin désigne, si une a été posée depuis l'ouverture.
@@ -89,12 +93,9 @@ function ProcessScreen({ spaceId, branchId, processKey }: { spaceId: string; bra
     queryKey: ['carto-process', spaceId, branchId, processKey],
     queryFn: () => api.getCartoProcess(spaceId, branchId, processKey),
   })
-  const content = useQuery({
-    queryKey: ['carto-process', spaceId, branchId, processKey, 'contenu'],
-    queryFn: () => api.getCartoProcessContent(spaceId, branchId, processKey),
-    // L'éditeur garde le dessin en cours : on ne le recharge pas dans son dos.
-    refetchOnWindowFocus: false,
-  })
+  // L'éditeur garde le dessin en cours : on ne le recharge pas dans son dos (lecture
+  // partagée avec le volet de la Documentation, ticket 47ee3580).
+  const content = useQuery(cartoProcessContentQuery(spaceId, branchId, processKey))
   const objects = useQuery({
     queryKey: ['carto-objects', spaceId, branchId],
     queryFn: () => api.listCartoObjects(spaceId, branchId),
@@ -267,6 +268,7 @@ function ProcessScreen({ spaceId, branchId, processKey }: { spaceId: string; bra
           references={content.data.references}
           delegates={delegates}
           readOnly={!canWrite}
+          related={related}
           onChanged={() => setDirty(true)}
           onReady={(ready) => {
             element.current = ready
@@ -322,7 +324,6 @@ function ProcessScreen({ spaceId, branchId, processKey }: { spaceId: string; bra
           kind="processus"
           diagramKey={processKey}
           name={data?.name ?? processKey}
-          renderSvg={renderProcessSvg}
           onClose={() => setExporting(false)}
         />
       ) : null}

@@ -57,6 +57,7 @@ from ossie_studio.cartographie.catalog import Catalog, catalog
 from ossie_studio.cartographie.errors import CartographieError, Problem
 from ossie_studio.cartographie.model import (
     CARTO_DIR,
+    LOCKED_KEY,
     CartoObject,
     object_path,
     split_ref,
@@ -1099,6 +1100,8 @@ def model_document(space: Cartographie, obj: CartoObject) -> dict[str, Any]:
     # l'enregistrement : le composant ne rend pas les objets, seulement le modèle et les
     # nouvelles relations.
     doc.pop("tags", None)
+    # Le verrou de fiche (ticket fb3e6ee5) aussi : clé inconnue du contrat du composant.
+    doc.pop(LOCKED_KEY, None)
     for field_name, value in (("source", obj.source), ("cible", obj.target)):
         end = space.find(value)
         if field_name in doc and end is not None:
@@ -1400,6 +1403,7 @@ def save_drawing(
     cat: Catalog | None = None,
     changes: list[ObjectChange] | None = None,
     prune: bool = False,
+    refuse_relation: Callable[[Path, CartoObject], None] | None = None,
 ) -> tuple[list[str], list[Problem]]:
     """Enregistre ce que rend le composant : les nouvelles relations tracées (chacune
     créée comme tout objet : clé unique, schéma du type, relation permise), puis le
@@ -1416,7 +1420,11 @@ def save_drawing(
 
     `prune` : retirer d'abord les éléments disparus de la cartographie (bouton
     « Retirer les éléments disparus », ticket c152f66b) ; sans lui, un modèle qui en
-    cite est refusé (« model_invalid ») avec leur liste en `disparus`."""
+    cite est refusé (« model_invalid ») avec leur liste en `disparus`.
+
+    `refuse_relation` : le refus des verrous d'objet (ticket fb3e6ee5), passé par la route.
+    Il vit dans `type_lock_rules`, qui lit la provenance des imports, laquelle importe ce
+    module : l'importer ici ferait un cycle d'imports."""
     cat = cat or catalog()
     path = diagram_path(slug)
     if not is_valid_slug(slug) or not (root / path).is_file():
@@ -1440,6 +1448,11 @@ def save_drawing(
             target=refs.get(relation.target or "", relation.target),
         )
         try:
+            # Gael, 06/12/2026 (ticket fb3e6ee5) : le verrou ne fige pas l'objet dans un
+            # diagramme (le poser, le déplacer, le retirer d'une vue restent libres), mais
+            # une relation créée vers un objet verrouillé est refusée, comme sur la fiche.
+            if refuse_relation is not None:
+                refuse_relation(root, relation)
             relation = save_object(root, relation, create=True, cat=cat)
         except CartographieError as exc:
             raise CartographieError(

@@ -11,12 +11,15 @@ ee2949c2). Socle commun : `parsers/diagrams.py`.
   pie, séquence…).
 - **Éléments nommés** : participants d'une séquence lus par le parseur du paquet
   `urban-sequence` (`urban_sequence.parse`, le même qui lit les séquences de la
-  cartographie) ; nœuds d'un flowchart (leur libellé), classes, états, entités, éléments
-  C4. Rien pour un gantt, un camembert, une carte mentale.
+  cartographie) ; classes d'un `classDiagram` et entités d'un `erDiagram` lues par le
+  parseur du paquet `urban-class` (`urban_class.parse`, celui du composant qui les
+  dessine — ticket docflow 9cd9eff0) ; nœuds d'un flowchart (leur libellé), états,
+  éléments C4. Rien pour un gantt, un camembert, une carte mentale.
 - **Syntaxe invalide** (signalée `syntax`, avec la ligne) : en-tête inconnu, bloc `---`
   non fermé, séquence que `urban_sequence` refuse (bloc sans `end`…), `subgraph` sans
-  `end`, accolades non équilibrées (classes, états, entités). Le reste de la syntaxe est
-  vérifié par Mermaid au rendu, dans le navigateur, qui affiche l'erreur.
+  `end`, accolades non équilibrées (classes, états, entités), diagramme de classes ou
+  entité-relation que `urban_class` refuse. Le reste de la syntaxe est vérifié au rendu,
+  dans le navigateur, qui affiche l'erreur.
 """
 
 from __future__ import annotations
@@ -24,12 +27,15 @@ from __future__ import annotations
 import re
 from typing import Any
 
+import urban_class
 import urban_sequence
 import yaml
 
 from ossie_studio.parsers.diagrams import (
     CAUSE_SYNTAX,
     FORMAT_MERMAID,
+    KIND_CLASS,
+    KIND_ER,
     KIND_OTHER,
     KIND_SEQUENCE,
     Diagram,
@@ -41,7 +47,7 @@ from ossie_studio.parsers.diagrams import (
 )
 
 MERMAID_PARSER_ID = "mermaid"
-MERMAID_PARSER_VERSION = "1.0"
+MERMAID_PARSER_VERSION = "1.1"
 _SUFFIXES = (".mmd", ".mermaid")
 _GLOBS = ("**/*.mmd", "**/*.mermaid")
 
@@ -50,11 +56,11 @@ _HEADERS = {
     "sequencediagram": KIND_SEQUENCE,
     "flowchart": "flowchart",
     "graph": "flowchart",
-    "classdiagram": "class",
-    "classdiagram-v2": "class",
+    "classdiagram": KIND_CLASS,
+    "classdiagram-v2": KIND_CLASS,
     "statediagram": "state",
     "statediagram-v2": "state",
-    "erdiagram": "er",
+    "erdiagram": KIND_ER,
     "gantt": "gantt",
     "pie": "pie",
     "journey": "journey",
@@ -99,21 +105,13 @@ _FLOW_KEYWORDS = {
     "flowchart", "graph", "accTitle", "accDescr",
 }  # fmt: skip
 _FLOW_ID = re.compile(r"^[A-Za-z0-9_][\w-]*$")
-# Classes : déclarations et extrémités des relations.
-_CLASS_DECL = re.compile(r"^\s*class\s+(?P<name>[\w.`-]+)")
-_CLASS_REL = re.compile(
-    r'^\s*(?P<a>[\w.`-]+)\s*(?:"[^"]*"\s*)?'
-    r"(?:<\|--|\*--|o--|-->|--\*|--o|--\|>|\.\.>|\.\.\|>|<\.\.|<\|\.\.|<--|--|\.\.)"
-    r'\s*(?:"[^"]*"\s*)?(?P<b>[\w.`-]+)'
-)
 # États : déclarations et transitions (hors `[*]`).
 _STATE_DECL = re.compile(r'^\s*state\s+(?:"(?P<label>[^"]*)"\s+as\s+)?(?P<name>[\w.-]+)')
 _STATE_ARROW = re.compile(r"^\s*(?P<a>[\w.-]+|\[\*\])\s*-->\s*(?P<b>[\w.-]+|\[\*\])")
-# Entités : relations et blocs d'attributs.
+# Entités : une relation, dont les cardinalités (`||--o{`) portent des accolades.
 _ER_REL = re.compile(
     r'^\s*(?P<a>[\w-]+|"[^"]+")\s*[|o}{]{1,2}(?:--|\.\.)[|o}{]{1,2}\s*(?P<b>[\w-]+|"[^"]+")'
 )
-_ER_BLOCK = re.compile(r'^\s*(?P<name>[\w-]+|"[^"]+")\s*(?:\[[^\]]*\])?\s*\{')
 _C4_LABEL = re.compile(r'^\s*\w+\(\s*(?P<alias>[\w.]+)\s*,\s*"(?P<label>[^"]*)"')
 
 
@@ -241,6 +239,33 @@ def _flowchart(body: list[tuple[int, str]]) -> tuple[str, ...]:
     return dedup([labels[n] for n in order])
 
 
+def _boxes(kind: str, body: list[tuple[int, str]], text: str, front_end: int) -> tuple[str, ...]:
+    """Les classes d'un `classDiagram` ou les entités d'un `erDiagram`, lues par
+    `urban_class.parse` — le parseur du composant `<urban-class>` qui dessine ces
+    diagrammes : ce que la recherche trouve est ce que l'écran montre. Pour chaque boîte,
+    son libellé, puis son identifiant s'il diffère (`class Client["Client final"]`). Le
+    bloc `---` est blanchi (ses lignes restent, vides) : les numéros de ligne d'une erreur
+    sont ceux du fichier."""
+    if kind == KIND_ER:
+        # Les cardinalités d'une relation (`||--o{`) ne sont pas des blocs.
+        _check_braces([(n, line) for n, line in body if _ER_REL.match(line) is None])
+    else:
+        _check_braces(body)
+    lines = text.split("\n")
+    blanked = "\n".join([""] * front_end + lines[front_end:])
+    try:
+        model = urban_class.parse(blanked)
+    except urban_class.UrbanClassError as exc:
+        where = f"line {exc.line}: " if exc.line else ""
+        raise _Syntax(f"{where}{exc.message}") from None
+    names: list[str] = []
+    for box in model.get("boxes") or ():
+        if isinstance(box, dict):
+            ident = str(box.get("id") or "")
+            names += [str(box.get("label") or ident), ident]
+    return dedup([name for name in names if name])
+
+
 def _check_braces(body: list[tuple[int, str]]) -> None:
     numbers = [n for n, _ in body]
     problem = unbalanced([line for _, line in body])
@@ -255,14 +280,6 @@ def _elements(kind: str, body: list[tuple[int, str]]) -> tuple[str, ...]:
     names: list[str] = []
     if kind == "flowchart":
         return _flowchart(body)
-    if kind == "class":
-        _check_braces(body)
-        for line in lines:
-            if (found := _CLASS_DECL.match(line)) is not None:
-                names.append(found["name"].strip("`"))
-            elif (found := _CLASS_REL.match(line)) is not None:
-                names += [found["a"].strip("`"), found["b"].strip("`")]
-        return dedup([n.split("~", 1)[0] for n in names])
     if kind == "state":
         _check_braces(body)
         for line in lines:
@@ -270,15 +287,6 @@ def _elements(kind: str, body: list[tuple[int, str]]) -> tuple[str, ...]:
                 names.append(found["label"] or found["name"])
             elif (found := _STATE_ARROW.match(line)) is not None:
                 names += [n for n in (found["a"], found["b"]) if n != "[*]"]
-        return dedup(names)
-    if kind == "er":
-        # Les cardinalités d'une relation (`||--o{`) ne sont pas des blocs.
-        _check_braces([(n, line) for n, line in body if _ER_REL.match(line) is None])
-        for line in lines:
-            if (found := _ER_REL.match(line)) is not None:
-                names += [unquote(found["a"]), unquote(found["b"])]
-            elif (found := _ER_BLOCK.match(line)) is not None:
-                names.append(unquote(found["name"]))
         return dedup(names)
     if kind == "c4":
         return dedup([(f["label"] or f["alias"]) for line in lines if (f := _C4_LABEL.match(line))])
@@ -314,9 +322,12 @@ def read_mermaid(path: str, text: str) -> list[Diagram]:
         kind = _kind(header, index)
         body = _body(lines, index)
         participants = _sequence(text, front_end) if kind == KIND_SEQUENCE else ()
-        elements = (
-            tuple(p.label for p in participants) if kind == KIND_SEQUENCE else _elements(kind, body)
-        )
+        if kind == KIND_SEQUENCE:
+            elements: tuple[str, ...] = tuple(p.label for p in participants)
+        elif kind in (KIND_CLASS, KIND_ER):
+            elements = _boxes(kind, body, text, front_end)
+        else:
+            elements = _elements(kind, body)
     except _Syntax as exc:
         return [
             Diagram(

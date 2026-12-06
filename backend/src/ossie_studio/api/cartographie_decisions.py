@@ -22,9 +22,11 @@ from pydantic import BaseModel, ConfigDict
 from ossie_studio.api.branches import WorkdirDep
 from ossie_studio.api.cartographie import api_error, cartographie_target, draft_states
 from ossie_studio.api.cartographie_objects import carto_history, dates_payload
-from ossie_studio.api.common import CartographieRead, CartographieWrite
+from ossie_studio.api.common import CartographieAccess, CartographieRead
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
 from ossie_studio.api.list_index import ListIndex
+from ossie_studio.authz.diagram_types import DMN
+from ossie_studio.authz.kind_rights import CREATE, DELETE, UPDATE, diagram_kind
 from ossie_studio.cartographie.decision import (
     DECISIONS_DIR,
     DecisionRead,
@@ -50,9 +52,11 @@ from ossie_studio.cartographie.decision_tools import (
 from ossie_studio.cartographie.errors import CartographieError, problem_payload
 from ossie_studio.cartographie.model import CARTO_DIR, split_ref
 from ossie_studio.cartographie.space import Cartographie, read_cartographie
+from ossie_studio.cartographie.type_lock_rules import refuse_locked_detail
 from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
 from ossie_studio.models import User
+from ossie_studio.profiles.kind_guard import require_kind
 from ossie_studio.slugs import slugify
 from ossie_studio.spaces.workdir import WorkdirError
 
@@ -192,7 +196,7 @@ def suggested_key(name: str) -> str:
 async def check_import(
     conn: ConnDep,
     crypto: CryptoDep,
-    user: CartographieWrite,
+    user: CartographieAccess,
     workdir: DraftWorkdirDep,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
@@ -200,6 +204,7 @@ async def check_import(
 ) -> dict[str, object]:
     """Les vérifications d'un fichier DMN avant import (rien n'est écrit) : XML DMN
     lisible, dessin présent, nombres, aperçu, nom et clé proposés."""
+    await require_kind(conn, user, space_id, diagram_kind(DMN), CREATE)
     stem = body.filename.rsplit("/", 1)[-1].rsplit(".", 1)[0]
     try:
         decision = parse_decision(_checked(body.content))
@@ -272,11 +277,18 @@ def _detail(root: Path, designation: str | None) -> tuple[str | None, str]:
     return key, type_slug or ""
 
 
+def _guard_detail(root: Path, current: str | None, detail: str | None) -> None:
+    """Rattacher un document à un objet verrouillé, ou l'en détacher, est refusé (ticket
+    fb3e6ee5) : la section « Détail » de la fiche verrouillée changerait. `current` : l'objet
+    détaillé aujourd'hui (`type/CLÉ`, None : aucun) ; `detail` : celui demandé."""
+    refuse_locked_detail(root, current, read_cartographie(root).resolve(detail))
+
+
 @router.post("", status_code=201)
 async def create_decision(
     conn: ConnDep,
     crypto: CryptoDep,
-    user: CartographieWrite,
+    user: CartographieAccess,
     workdir: DraftWorkdirDep,
     manager: WorkdirDep,
     space_id: uuid.UUID,
@@ -285,16 +297,19 @@ async def create_decision(
 ) -> dict[str, object]:
     """Crée une décision : un fichier DMN minimal et dessiné, avec une décision portant
     le nom saisi, rattaché (ou non) à l'objet qu'il détaille."""
+    await require_kind(conn, user, space_id, diagram_kind(DMN), CREATE)
     key, name = body.key.strip(), body.name.strip()
     if not name:
         raise api_error(CartographieError("decision_name_missing"))
     detail = (body.detail_of or "").strip() or None
+
+    def write(root: Path) -> None:
+        _guard_detail(root, None, detail)
+        save_decision(root, key, new_decision_xml(key, name, *_detail(root, detail)), create=True)
+
     return await _write(
         conn, crypto, workdir, manager, space_id, branch_id, user,
-        f"crée la décision {key}", key,
-        lambda root: save_decision(
-            root, key, new_decision_xml(key, name, *_detail(root, detail)), create=True
-        ),
+        f"crée la décision {key}", key, write,
     )  # fmt: skip
 
 
@@ -302,7 +317,7 @@ async def create_decision(
 async def import_decision(
     conn: ConnDep,
     crypto: CryptoDep,
-    user: CartographieWrite,
+    user: CartographieAccess,
     workdir: DraftWorkdirDep,
     manager: WorkdirDep,
     space_id: uuid.UUID,
@@ -312,6 +327,7 @@ async def import_decision(
     """Importe un fichier DMN produit par un autre outil : gardé tel quel, seuls l'`id`
     du document (la clé), le nom (s'il est changé) et le rattachement à l'objet détaillé
     sont retouchés. Un fichier illisible ou sans dessin est refusé ; rien n'est écrit."""
+    await require_kind(conn, user, space_id, diagram_kind(DMN), CREATE)
     key, name = body.key.strip(), body.name.strip()
     detail = (body.detail_of or "").strip() or None
 
@@ -465,7 +481,7 @@ async def decision_attachables(
 async def save_decision_route(
     conn: ConnDep,
     crypto: CryptoDep,
-    user: CartographieWrite,
+    user: CartographieAccess,
     workdir: DraftWorkdirDep,
     manager: WorkdirDep,
     space_id: uuid.UUID,
@@ -476,6 +492,7 @@ async def save_decision_route(
     """Enregistre ce que rend l'éditeur : le XML tel quel, après le contrôle de tout
     fichier DMN (lisible, dessin, références vers des clés existantes et du bon type) ;
     refusé sinon, rien n'est écrit."""
+    await require_kind(conn, user, space_id, diagram_kind(DMN), UPDATE)
 
     def write(root: Path) -> None:
         save_decision(root, key, _checked(body.content), create=False)
@@ -490,7 +507,7 @@ async def save_decision_route(
 async def attach_decision(
     conn: ConnDep,
     crypto: CryptoDep,
-    user: CartographieWrite,
+    user: CartographieAccess,
     workdir: DraftWorkdirDep,
     manager: WorkdirDep,
     space_id: uuid.UUID,
@@ -500,11 +517,13 @@ async def attach_decision(
 ) -> dict[str, object]:
     """Rattache la décision à l'objet qu'elle détaille (vide : retire le rattachement).
     Seule la référence change dans le fichier."""
+    await require_kind(conn, user, space_id, diagram_kind(DMN), UPDATE)
     detail = (body.detail_of or "").strip() or None
 
     def write(root: Path) -> None:
         read_decision(root, key)  # la décision doit exister
         text = (root / decision_path(key)).read_text(encoding="utf-8")
+        _guard_detail(root, parse_decision(text).detail_in(read_cartographie(root)), detail)
         text = with_detail(text, *_detail(root, detail))
         save_decision(root, key, text, create=False)
 
@@ -518,7 +537,7 @@ async def attach_decision(
 async def delete_decision_route(
     conn: ConnDep,
     crypto: CryptoDep,
-    user: CartographieWrite,
+    user: CartographieAccess,
     workdir: DraftWorkdirDep,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
@@ -526,6 +545,7 @@ async def delete_decision_route(
 ) -> dict[str, object]:
     """Supprime le fichier de la décision dans le brouillon ; jamais les objets
     rattachés."""
+    await require_kind(conn, user, space_id, diagram_kind(DMN), DELETE)
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
     try:
         _none, revision = await target.write(

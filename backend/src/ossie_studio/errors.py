@@ -203,6 +203,10 @@ ERROR_CODES: tuple[str, ...] = (
     "dataset_derived_readonly",
     "dataset_not_found",
     "dataset_change_impacts",
+    # Renommage d'un dataset cité hors du domaine (ticket a35376b9, corrections du
+    # 05/12/2026) : citations hors des droits de la personne, objet importé verrouillé.
+    "dataset_rename_forbidden",
+    "dataset_rename_locked",
     # Champs disponibles d'un dataset dérivé (ticket f4cf2f77).
     "dataset_not_derived",
     "field_not_available",
@@ -220,6 +224,19 @@ ERROR_CODES: tuple[str, ...] = (
     "metric_dataset_missing",
     "metric_cross_document",
     "metric_not_found",
+    # Fichiers d'un domaine, un jeu par dataset (ticket 8962ed8d).
+    "dataset_slug_taken",
+    "dataset_slug_empty",
+    "dataset_file_duplicate",
+    "dataset_document_models",
+    "dataset_document_model_name",
+    "dataset_document_links",
+    "dataset_document_datasets",
+    "dataset_document_file_name",
+    # Mise en page des diagrammes d'un domaine (ticket 05744921).
+    "diagram_position_invalid",
+    "diagram_layout_invalid",
+    "class_document_invalid",
     "review_branch_behind",
     "review_stale",
     "draft_path_invalid",
@@ -730,6 +747,9 @@ ERROR_CODES: tuple[str, ...] = (
     "companion_mcp_oauth_failed",
     # Surveillance des branches (ticket ccb505f1) : intervalle sous le minimum.
     "watch_interval_too_short",
+    # Droits par genre (ticket e33f145d) : l'action n'est pas permise sur ce type par le
+    # réglage d'un profil (`kind` : `cartographie-objet:application`…, `action`).
+    "kind_forbidden",
 )
 
 

@@ -6,8 +6,13 @@ Un dataset dérivé est en lecture seule : sa structure vient de son asset. Gael
 changements du brut, « Rafraîchir un asset ») ; ce module couvre le passage
 asset → dataset dérivé, sans refaire de comparaison avec raw :
 
-- un champ de l'asset change de type → le `datatype` du champ suit ; sa
-  description et son libellé restent ;
+- un champ de l'asset change de type → le `datatype` du champ suit ;
+- la description et le libellé d'un champ, et la description du dataset, suivent
+  ceux de l'asset (Gael, 06/12/2026 : « je ne vois pas les descriptions dans
+  l'objet dataset »). Un dataset dérivé ne s'édite pas : ses textes ne pouvaient
+  venir que de l'asset, et une description rédigée dans la Curation après l'ajout
+  au domaine n'y arrivait jamais. Comme le lien de référentiel, c'est une
+  modification écrite, pas un effet signalé ;
 - un champ retiré de l'asset → le champ disparaît du dataset, avec les relations,
   les références et les clés qui le citent ; chaque effet est rendu (`Change`)
   pour être signalé ;
@@ -33,17 +38,18 @@ from typing import TYPE_CHECKING, Any
 from ossie_studio.domains.derive import asset_properties, datatype_of, field_from_property
 from ossie_studio.domains.documents import (
     DOMAINS_DIR,
-    EXTEND_SUFFIX,
-    OSSIE_SUFFIX,
-    VIRTUAL_SUFFIX,
     AssetRef,
     Dataset,
     Domain,
     DomainError,
+    domain_file_names,
     list_domains,
     write_domain,
 )
+from ossie_studio.governance.repo import read_certs
+from ossie_studio.governance.tags import normalize_tag_id
 from ossie_studio.parsers.conventions import SchemaReadError
+from ossie_studio.parsers.enum_members import enum_members_of
 from ossie_studio.sources.asset_files import load_asset
 from ossie_studio.sources.paths import safe_assets_path
 from ossie_studio.sources.referentiel_links import link_of
@@ -130,6 +136,12 @@ def _drop_links(domain: Domain, ds: Dataset, removed: set[str]) -> list[Change]:
     return changes
 
 
+def _text(node: dict[str, Any], *keys: str) -> str:
+    """Le premier texte non vide de `node` parmi `keys`, comme à la dérivation
+    (`derive.field_from_property`, `derive.dataset_from_asset`)."""
+    return next((str(node[k]) for k in keys if node.get(k)), "")
+
+
 def follow_asset(domain: Domain, key: AssetRef, asset: dict[str, Any]) -> tuple[bool, list[Change]]:
     """Fait suivre à chaque dataset dérivé de l'asset `key` la structure de
     l'asset. Rend (domaine modifié, effets à signaler) ; un lien de référentiel
@@ -140,6 +152,10 @@ def follow_asset(domain: Domain, key: AssetRef, asset: dict[str, Any]) -> tuple[
     for ds in domain.datasets:
         if not ds.derived or ds.asset != key:
             continue
+        description = _text(asset, "x-description", "description")
+        if description != ds.description:
+            ds.description = description
+            changed = True
         kept = []
         removed: set[str] = set()
         for f in ds.fields:
@@ -152,6 +168,10 @@ def follow_asset(domain: Domain, key: AssetRef, asset: dict[str, Any]) -> tuple[
             if datatype != f.datatype:
                 changes.append(Change(domain.name, ds.name, DATATYPE, f.name, f.datatype, datatype))
                 f.datatype = datatype
+            texts = (_text(prop, "x-description", "description"), _text(prop, "x-businessName"))
+            if texts != (f.description, f.label):
+                f.description, f.label = texts
+                changed = True
             link = link_of(prop)
             if link != f.referentiel:
                 f.referentiel = link
@@ -163,13 +183,13 @@ def follow_asset(domain: Domain, key: AssetRef, asset: dict[str, Any]) -> tuple[
     return changed or bool(changes), changes
 
 
-def _domain_files(root: Path, name: str) -> dict[str, bytes | None]:
+def _domain_files(root: Path, name: str) -> dict[str, bytes]:
+    """Le contenu de chaque fichier du domaine, par chemin du dépôt."""
     base = root / DOMAINS_DIR
-    out: dict[str, bytes | None] = {}
-    for suffix in (OSSIE_SUFFIX, VIRTUAL_SUFFIX, EXTEND_SUFFIX):
-        file = base / f"{name}{suffix}"
-        out[f"{DOMAINS_DIR}/{name}{suffix}"] = file.read_bytes() if file.is_file() else None
-    return out
+    return {
+        f"{DOMAINS_DIR}/{file}": (base / file).read_bytes()
+        for file in domain_file_names(root, name)
+    }
 
 
 def _asset_loader(root: Path, source: str) -> Callable[[str], dict[str, Any] | None]:
@@ -227,7 +247,11 @@ def follow_source(root: Path, source: str) -> Followed:
         except DomainError:
             continue
         after = _domain_files(root, domain.name)
-        out.paths.extend(p for p in before if before[p] != after[p])
+        # Un jeu de fichiers par dataset (ticket 8962ed8d) : seuls ceux du dataset
+        # qui suit changent ; un fichier apparu ou disparu compte aussi.
+        out.paths.extend(
+            p for p in sorted(before.keys() | after.keys()) if before.get(p) != after.get(p)
+        )
         out.changes.extend(changes)
     return out
 
@@ -247,6 +271,20 @@ class AvailableField:
 class AssetState:
     state: str  # ok | orphan | missing
     available: list[AvailableField] = field(default_factory=list)
+    # Tags propres de l'asset (niveau objet, ticket c3439b15), sans celui de la
+    # certification : comme dans la Curation, il n'est pas un tag ordinaire.
+    tags: list[str] = field(default_factory=list)
+    # Membres de l'enum de l'asset (ticket a972e813), lus à l'affichage : le
+    # modèle Ossie du dataset n'a pas où les ranger, et les recopier dans le
+    # domaine les ferait diverger de l'asset.
+    enum_members: list[dict[str, Any]] = field(default_factory=list)
+
+
+def _own_tags(asset: dict[str, Any], cert_tags: set[str]) -> list[str]:
+    raw = asset.get("x-tags")
+    if not isinstance(raw, list):
+        return []
+    return [str(t) for t in raw if normalize_tag_id(str(t)) not in cert_tags]
 
 
 def _available(ds: Dataset, asset: dict[str, Any]) -> list[AvailableField]:
@@ -265,6 +303,7 @@ def asset_states(root: Path, domain: Domain, raw: RawState) -> dict[str, AssetSt
     seule."""
     loaders: dict[str, Callable[[str], dict[str, Any] | None]] = {}
     out: dict[str, AssetState] = {}
+    cert_tags = {normalize_tag_id(c.tag) for c in read_certs(root) if c.tag}
     for ds in domain.datasets:
         if not ds.derived or ds.asset is None:
             continue
@@ -275,7 +314,9 @@ def asset_states(root: Path, domain: Domain, raw: RawState) -> dict[str, AssetSt
             out[ds.name] = AssetState(ASSET_MISSING)
             continue
         state = ASSET_OK if raw.has(source, path) else ASSET_ORPHAN
-        out[ds.name] = AssetState(state, _available(ds, asset))
+        out[ds.name] = AssetState(
+            state, _available(ds, asset), _own_tags(asset, cert_tags), enum_members_of(asset)
+        )
     return out
 
 

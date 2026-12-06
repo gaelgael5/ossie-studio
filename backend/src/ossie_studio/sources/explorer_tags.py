@@ -218,3 +218,25 @@ def dependents_losing(sources: Iterable[SourceEntries], obj_key: str, tag: str) 
                 break
             current, steps = via.get(current), steps + 1
     return count
+
+
+def raw_rule_tags(sources: Iterable[SourceEntries], slug: str, file: str) -> list[dict[str, str]]:
+    """Les tags que les règles posent sur l'objet raw `slug`/`file`, tels que l'index
+    de l'Explorateur les a calculés (ticket c3439b15) : ce que la Curation et le
+    dataset dérivé montrent « hérités du raw », en lecture.
+
+    Lus dans l'index plutôt que recalculés : une seconde application des règles
+    pourrait diverger de l'Explorateur (transmission par classe mère, retraits).
+    Jamais recopiés dans l'asset : une règle changée se voit à l'affichage suivant.
+    Objet raw disparu (asset orphelin) : liste vide, sans erreur."""
+    for entries in sources:
+        if entries.slug != slug:
+            continue
+        obj = next((o for o in entries.objects if o.file == file), None)
+        if obj is None:
+            return []
+        return [
+            {"tag": t.tag, "rule_name": t.rule_name, "via_title": t.via_title}
+            for t in sorted(obj.tags, key=lambda t: t.tag)
+        ]
+    return []

@@ -14,18 +14,22 @@ import type {
   DefinitionSummary,
 } from '../apiClient'
 import { ClassBadges } from '../components/ClassBadges'
+import { EnumMembersTable } from '../components/EnumMembersTable'
 import { CertificationBadge, CertificationPanel } from '../curation/Certification'
 import { REMOVAL_REFRESH, useCanRemoveClasses } from '../components/FieldRuleClasses'
 import { AddToDomainDialog } from '../components/AddToDomainDialog'
+import { AssetDomains, type AssetDomain } from '../curation/AssetDomains'
 import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { OrphanAssetsNotice } from '../components/OrphanAssetsNotice'
 import { NoBranchNote } from '../components/NoBranchNote'
 import type { MarkdownEditorHandle } from '../components/MarkdownEditor'
 import { useSession } from '../hooks'
+import { ASSET, CREATE, DATASET, UPDATE, useKindRights } from '../kindRights'
 import { useWorkspace } from '../workspace'
 import { LinkReferentielDialog, ReferentielLinkCell, useLinkTargets } from '../curation/ReferentielLink'
 import { ReferentielValuesNote } from '../curation/ReferentielValuesNote'
+import { RawRuleTags } from '../curation/RawRuleTags'
 import { CitingDefinitions, useFieldDefinitions } from '../definitions/DefinitionData'
 import { IconButton } from '../components/IconButton'
 import { lazyChunk } from '../lazyChunk'
@@ -154,8 +158,18 @@ function CurationScreen({ spaceId, branchId }: { spaceId: string; branchId: stri
     }
     return out
   }, [domainList.data])
-  const session = useSession()
-  const canWrite = sessionCapabilities(session.data).includes('curation:write')
+  // Nom du dataset dérivé d'un asset dans chaque domaine (clé « domaine|source/fichier »),
+  // pour le renommer depuis la fiche (ticket a35376b9).
+  const datasetIn = useMemo(() => {
+    const out = new Map<string, string>()
+    for (const d of domainList.data?.domains ?? []) {
+      for (const a of d.assets) if (a.dataset) out.set(`${d.name}|${a.source}/${a.path}`, a.dataset)
+    }
+    return out
+  }, [domainList.data])
+  // Cocher des assets sert à les regrouper dans un domaine : un dataset par asset, donc
+  // « ajouter » sur Dataset (ticket 6aee9bd6).
+  const canWrite = useKindRights(spaceId)(DATASET, CREATE)
   // Assets qu'un domaine référence mais qui ne sont plus retenus (bug 206d434c,
   // Gael : « on ne voit plus les assets, même quand je sélectionne un domaine »).
   // Cause rencontrée : la source supprimée puis redéclarée efface ses assets, et
@@ -436,6 +450,7 @@ function CurationScreen({ spaceId, branchId }: { spaceId: string; branchId: stri
             domains={(memberOf.get(`${current.source}/${current.path}`) ?? []).map((d) => ({
               name: d,
               label: domainLabels.get(d) ?? d,
+              dataset: datasetIn.get(`${d}|${current.source}/${current.path}`),
             }))}
             tab={(params.get('tab') as Tab | null) ?? 'properties'}
             onTab={(tab) => update({ tab: tab === 'properties' ? null : tab })}
@@ -469,11 +484,16 @@ function AssetPanel({
   onTab: (tab: Tab) => void
   onOpen: (source: string, path: string) => void
   schemes: ClassScheme[]
-  domains: { name: string; label: string }[]
+  domains: AssetDomain[]
 }) {
   const { t } = useTranslation()
-  const session = useSession()
-  const canWrite = sessionCapabilities(session.data).includes('curation:write')
+  // Droits par genre (ticket 6aee9bd6) : rédiger, classer, lier = « modifier » l'asset ;
+  // regrouper dans un domaine = « ajouter » un dataset ; renommer le dataset dérivé =
+  // « modifier » le dataset.
+  const can = useKindRights(spaceId)
+  const canWrite = can(ASSET, UPDATE)
+  const canGroup = can(DATASET, CREATE)
+  const canRenameDataset = can(DATASET, UPDATE)
   const [grouping, setGrouping] = useState(false)
   const detail = useQuery({
     queryKey: ['curationAsset', spaceId, branchId, summary.source, summary.path],
@@ -535,19 +555,9 @@ function AssetPanel({
               <span className="text-warn"> · {t('linkIssues', { count: summary.referentiel_issues })}</span>
             ) : null}
           </p>
-          {domains.length > 0 ? (
-            <p className="small">
-              {t('domainMemberOf')}{' '}
-              {domains.map((d, i) => (
-                <span key={d.name}>
-                  {i > 0 ? ', ' : ''}
-                  <Link to={`/domaines/${encodeURIComponent(d.name)}`}>{d.label}</Link>
-                </span>
-              ))}
-            </p>
-          ) : null}
+          <AssetDomains spaceId={spaceId} branchId={branchId} domains={domains} canWrite={canRenameDataset} />
         </div>
-        {canWrite ? (
+        {canGroup ? (
           <button type="button" className="btn" onClick={() => setGrouping(true)}>
             {t('domainAddWithRefs')}
           </button>
@@ -583,7 +593,15 @@ function AssetPanel({
       </div>
       <ErrorList messages={detail.error ? errorMessages(t, detail.error) : []} />
       {detail.isLoading ? <p className="muted">{t('loading')}</p> : null}
-      {data && tab === 'properties' ? (
+      {data && tab === 'properties' && data.properties.length === 0 && (data.enum_members?.length ?? 0) > 0 ? (
+        // Une enum n'a pas de propriété : ses valeurs en tiennent lieu (ticket a972e813).
+        <div className="panel">
+          <EnumMembersTable
+            members={data.enum_members ?? []}
+            label={t('enumMembersOf', { name: summary.title })}
+          />
+        </div>
+      ) : data && tab === 'properties' ? (
         <PropertiesTable
           properties={data.properties}
           canWrite={canWrite}
@@ -837,6 +855,7 @@ function GovernanceTab({
   })
   const fields = (view.data?.fields ?? []).filter((f) => f.tags.length > 0)
   const objectTags = view.data?.object.tags ?? []
+  const rawTags = view.data?.raw_tags ?? []
   return (
     <div className="curation-gov">
       <div className="panel stack">
@@ -855,6 +874,15 @@ function GovernanceTab({
             <p className="muted">{t('curationGovNone')}</p>
           )}
         </div>
+        {rawTags.length ? (
+          <div>
+            <h3>{t('curationGovRawTags')}</h3>
+            <p className="small muted">{t('curationGovRawTagsHint')}</p>
+            <div className="row" aria-label={t('curationGovRawTags')}>
+              <RawRuleTags tags={rawTags} />
+            </div>
+          </div>
+        ) : null}
         <div>
           <h3>{t('curationGovFields')}</h3>
           {fields.length ? (

@@ -29,6 +29,9 @@ export const WIKI_PAGES = {
   cartoSequences: 'Cartographie-Séquences',
   cartoProcesses: 'Cartographie-Processus',
   cartoDecisions: 'Cartographie-Décisions',
+  // Bloc Métriques de la page d'un domaine (Gael, 06/12/2026 : « A coté du bouton
+  // Métrique, ajoute un bouton Aide »).
+  domainMetrics: 'Domaine-Métriques',
 } as const
 
 export type WikiTopic = keyof typeof WIKI_PAGES

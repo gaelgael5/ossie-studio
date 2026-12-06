@@ -1,8 +1,9 @@
 # Dataset relationship (relation_dataset)
 
 An **Ossie 0.1.1 relationship**: a foreign key from the columns of one dataset (the "many"
-side) to the columns of another. Both datasets are consultable, or both virtual (they live in the
-same Ossie document). Each column must be a declared field of its dataset.
+side) to the columns of another. Both datasets are consultable, or both virtual (a relationship
+between a consultable and a virtual dataset is refused). Each column must be a declared field of
+its dataset. Ossie keeps it in `<domain>.domain.yaml`, with the official names.
 
 Identity: `domain` and `name` (unique in the domain). Frozen.
 

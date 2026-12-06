@@ -14,6 +14,7 @@ import { NoBranchNote } from '../components/NoBranchNote'
 import { DirectoryIcon, ThemeLocalIcon } from '../documentation/NatureIcon'
 import { ApiRequestError, errorMessages, translateError } from '../errors'
 import { useSession } from '../hooks'
+import { useKindRights } from '../kindRights'
 import { lazyChunk } from '../lazyChunk'
 import { OriginBack, useHere, withOrigin } from '../navigation/origin'
 import { useSaveShortcut, useUnsaved } from '../referentiels/unsaved'
@@ -91,6 +92,7 @@ function ThemeScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
   const { t } = useTranslation()
   const navigate = useNavigate()
   const capabilities = sessionCapabilities(useSession().data)
+  const can = useKindRights(spaceId)
   const editable = capabilities.includes('themes:write')
   const [view, setView] = useThemeView()
   const [dialog, setDialog] = useState<Dialog | null>(null)
@@ -160,7 +162,7 @@ function ThemeScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
   ) : null
   const create = editable ? (
     <CreateMenu
-      kinds={creatableKinds(capabilities)}
+      kinds={creatableKinds(capabilities, can)}
       onChoose={(kind: CreateKind) => {
         attach.reset()
         // La création d'un objet est un écran (sa fiche dépend du type) : il s'ouvre, crée

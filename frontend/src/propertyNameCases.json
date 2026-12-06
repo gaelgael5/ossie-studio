@@ -1,0 +1,41 @@
+{
+  "sameName": [
+    ["Main d'œuvre", "main_d_oeuvre"],
+    ["Main d’œuvre", "main_d_oeuvre"],
+    ["Cœur de métier", "coeur_de_metier"],
+    ["Cœur", "coeur"],
+    ["ŒUVRE", "oeuvre"],
+    ["Œuvre d'art", "oeuvre_d_art"],
+    ["Ex æquo", "ex_aequo"],
+    ["Æther", "aether"],
+    ["Straße", "strasse"],
+    ["n² total", "n2_total"],
+    ["ﬁche", "fiche"],
+    ["aдb", "a_b"],
+    ["Délai (jours)", "delai_jours"],
+    ["Date de début", "date_de_debut"],
+    ["date_de_debut", "date_de_debut"],
+    ["Été / Hiver", "ete_hiver"],
+    ["PAYS", "pays"],
+    ["Client web", "client_web"],
+    ["Clé GitHub (prod) — équipe", "cle_github_prod_equipe"],
+    ["  --Forge   Data!!  ", "forge_data"],
+    ["Référence_Produit.v2", "reference_produit_v2"],
+    ["Commande n° 12", "commande_n_12"],
+    ["__a__b__", "a_b"],
+    [
+      "Référentiel des clients et des fournisseurs de la région Europe du Nord",
+      "referentiel_des_clients_et_des_fournisseurs_de_la_region_europe_du_nord"
+    ]
+  ],
+  "formatDiffers": [
+    ["", "colonne", ""],
+    ["???", "colonne", ""],
+    ["’’", "colonne", ""],
+    ["Привет мир", "colonne", ""],
+    ["123", "c_123", ""],
+    ["2026", "c_2026", ""],
+    ["2e adresse", "c_2e_adresse", "e_adresse"],
+    ["2e étage -", "c_2e_etage", "e_etage"]
+  ]
+}

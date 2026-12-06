@@ -10,6 +10,7 @@ import { ErrorList } from '../components/ErrorList'
 import { asciiLower } from '../slug'
 import { shortDate } from './dates'
 import { DecisionPreview } from './DecisionPreview'
+import { DiagramExportDialog } from './DiagramExport'
 import { cartoObjectPath } from './ObjectsTab'
 import { AttachableTypes, useTypesAccepting } from './detailStandards'
 
@@ -32,6 +33,8 @@ export function DecisionsTab({
   branchId,
   decisions,
   editable,
+  canUpdate = editable,
+  canDelete = editable,
   onTheme = null,
   onNew,
   onImport,
@@ -40,7 +43,11 @@ export function DecisionsTab({
   spaceId: string
   branchId: string
   decisions: CartoDecisionSummary[]
+  /** Créer / importer (droits par genre, ticket 6aee9bd6). */
   editable: boolean
+  /** Rattacher (« modifier ») et supprimer : par défaut, comme `editable`. */
+  canUpdate?: boolean
+  canDelete?: boolean
   /** « Ajouter dans un thème » (ticket c3b4d25d) ; null sans le droit d'écrire les thèmes. */
   onTheme?: ((reference: ThemeReference, title: string) => void) | null
   onNew: () => void
@@ -51,6 +58,7 @@ export function DecisionsTab({
   const queryClient = useQueryClient()
   const [search, setSearch] = useState('')
   const [attachment, setAttachment] = useState<Attachment>('all')
+  const [exporting, setExporting] = useState<CartoDecisionSummary | null>(null)
   const remove = useMutation({
     mutationFn: (key: string) => api.deleteCartoDecision(spaceId, branchId, key),
     onSuccess: async () => {
@@ -98,6 +106,16 @@ export function DecisionsTab({
         </div>
       </div>
       <ErrorList messages={remove.error ? errorMessages(t, remove.error) : []} />
+      {exporting ? (
+        <DiagramExportDialog
+          spaceId={spaceId}
+          branchId={branchId}
+          kind="decisions"
+          diagramKey={exporting.key}
+          name={exporting.name}
+          onClose={() => setExporting(null)}
+        />
+      ) : null}
       {decisions.length > 0 && shown.length === 0 ? <p className="empty-note">{t('cartoDecisionsNone')}</p> : null}
       {decisions.length === 0 && !editable ? <p className="empty-note">{t('cartoDecisionsEmpty')}</p> : null}
       <div className="carto-grid carto-model-grid">
@@ -107,9 +125,10 @@ export function DecisionsTab({
             decision={d}
             accepting={accepting}
             deleting={remove.isPending && remove.variables === d.key}
-            onDelete={editable ? () => remove.mutate(d.key) : null}
+            onDelete={canDelete ? () => remove.mutate(d.key) : null}
             onTheme={onTheme ? () => onTheme({ type: 'decision', id: d.key }, d.name) : null}
-            onAttach={editable ? () => onAttach(d) : null}
+            onAttach={canUpdate ? () => onAttach(d) : null}
+            onExport={() => setExporting(d)}
           />
         ))}
         {editable ? (
@@ -134,6 +153,7 @@ function DecisionCard({
   onDelete,
   onTheme,
   onAttach,
+  onExport,
 }: {
   decision: CartoDecisionSummary
   accepting: CartoTypeSummary[] | undefined
@@ -141,6 +161,9 @@ function DecisionCard({
   onDelete: (() => void) | null
   onTheme: (() => void) | null
   onAttach: (() => void) | null
+  /** « Exporter… » (ticket 13c856d1 ; Gael, 05/12/2026) : toujours au menu, comme pour les
+   * modèles, les séquences et les processus — l'export n'écrit rien. */
+  onExport: () => void
 }) {
   const { t, i18n } = useTranslation()
   const [menu, setMenu] = useState<'closed' | 'open' | 'confirm'>('closed')
@@ -197,25 +220,34 @@ function DecisionCard({
           <span className="mono muted small carto-model-author">{dates?.updated_by ?? ''}</span>
         )}
         <span className="carto-model-actions">
-          {onDelete || onTheme ? (
-            <button
-              type="button"
-              className="btn btn-sm"
-              aria-label={t('cartoDecisionMenu')}
-              aria-expanded={menu !== 'closed'}
-              onClick={() => setMenu(menu === 'closed' ? 'open' : 'closed')}
-            >
-              {'…'}
-            </button>
-          ) : null}
+          <button
+            type="button"
+            className="btn btn-sm"
+            aria-label={t('cartoDecisionMenu')}
+            aria-expanded={menu !== 'closed'}
+            onClick={() => setMenu(menu === 'closed' ? 'open' : 'closed')}
+          >
+            {'…'}
+          </button>
           <Link to={cartoDecisionPath(decision.key)} className="btn btn-sm btn-primary">
             {t('cartoModelOpen')}
           </Link>
         </span>
-        {(onDelete || onTheme) && menu !== 'closed' ? (
+        {menu !== 'closed' ? (
           <div className="carto-model-menu" role="menu">
             {menu === 'open' ? (
               <>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="btn btn-sm"
+                  onClick={() => {
+                    setMenu('closed')
+                    onExport()
+                  }}
+                >
+                  {t('exportMenu')}
+                </button>
                 {onTheme ? (
                   <button
                     type="button"

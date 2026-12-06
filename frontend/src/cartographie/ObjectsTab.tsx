@@ -11,6 +11,7 @@ import { ColumnCell, ColumnsMenu, DisplayIcons, FilterChips, FilterEditor, choic
 import { type Condition, asCondition, compareColumn, filterObjects, prune, rawValue } from './objectFilters'
 import { ImportedBadge } from './ImportedBadge'
 import { ObjectTagBadges } from './ObjectTagsSection'
+import { ficheTargetOf, useFicheGuard } from './ficheAccess'
 
 // Onglet Objets de la Cartographie (ticket 6f71bcba) : les objets de l'espace en
 // vignettes, hors relations par défaut, avec une barre de filtre (nom ou clé, type
@@ -437,6 +438,12 @@ function ObjectTable({
 }) {
   const { t, i18n } = useTranslation()
   const navigate = useNavigate()
+  // Objet affiché mais fiche refusée sans droit « voir » (ticket 11e4a372) : toast, pas de
+  // navigation.
+  const fiche = useFicheGuard()
+  const open = (o: CartoObjectSummary) => {
+    if (fiche.attempt(ficheTargetOf(o))) navigate(cartoObjectPath(o.ref))
+  }
   if (objects.length === 0) return null
   return (
     <div className="table-wrap">
@@ -464,14 +471,20 @@ function ObjectTable({
               key={o.ref}
               className="row-clickable"
               tabIndex={0}
-              onClick={() => navigate(cartoObjectPath(o.ref))}
+              onClick={() => open(o)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && e.target === e.currentTarget) navigate(cartoObjectPath(o.ref))
+                if (e.key === 'Enter' && e.target === e.currentTarget) open(o)
               }}
             >
               <td className="mono">{o.key}</td>
               <td>
-                <Link to={cartoObjectPath(o.ref)} onClick={(e) => e.stopPropagation()}>
+                <Link
+                  to={cartoObjectPath(o.ref)}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    fiche.guard(ficheTargetOf(o))(e)
+                  }}
+                >
                   {o.name}
                 </Link>
                 {o.state === 'created' ? <span className="badge carto-badge-new">{t('cartoNew')}</span> : null}
@@ -518,6 +531,7 @@ function ObjectCard({
   onRelate: (() => void) | null
 }) {
   const { t, i18n } = useTranslation()
+  const fiche = useFicheGuard()
   const dates = object.dates
   const when = dates
     ? dates.created_at === dates.updated_at
@@ -527,7 +541,12 @@ function ObjectCard({
   return (
     // Toute la vignette ouvre la fiche (lien étendu) ; « Relier… » apparaît au survol.
     <article className="carto-card carto-card-link carto-object-card">
-      <Link to={cartoObjectPath(object.ref)} className="carto-card-cover" aria-label={object.name} />
+      <Link
+        to={cartoObjectPath(object.ref)}
+        className="carto-card-cover"
+        aria-label={object.name}
+        onClick={fiche.guard(ficheTargetOf(object))}
+      />
       <div className="carto-object-head">
         <span className="carto-icon-tile">{icon ? <ArchimateIcon svg={icon} /> : null}</span>
         <span className="mono muted small">{object.type_title}</span>

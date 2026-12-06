@@ -28,9 +28,11 @@ from pydantic import BaseModel, ConfigDict
 from ossie_studio.api.branches import WorkdirDep
 from ossie_studio.api.cartographie import api_error, cartographie_target, draft_states
 from ossie_studio.api.cartographie_objects import carto_history, dates_payload
-from ossie_studio.api.common import CartographieRead, CartographieWrite
+from ossie_studio.api.common import CartographieAccess, CartographieRead
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
 from ossie_studio.api.list_index import ListIndex
+from ossie_studio.authz.diagram_types import SEQUENCE
+from ossie_studio.authz.kind_rights import CREATE, DELETE, UPDATE, diagram_kind
 from ossie_studio.cartographie.catalog import catalog
 from ossie_studio.cartographie.errors import CartographieError, problem_payload
 from ossie_studio.cartographie.model import CARTO_DIR
@@ -40,6 +42,7 @@ from ossie_studio.cartographie.sequence import (
     NAME_KEY,
     ORIGIN_KEY,
     SEQUENCES_DIR,
+    Sequence,
     SequenceRead,
     annex_path,
     delete_sequence,
@@ -59,9 +62,11 @@ from ossie_studio.cartographie.sequence import (
     with_references,
 )
 from ossie_studio.cartographie.space import Cartographie, read_cartographie
+from ossie_studio.cartographie.type_lock_rules import refuse_locked_detail
 from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
 from ossie_studio.models import User
+from ossie_studio.profiles.kind_guard import require_kind
 from ossie_studio.slugs import slugify
 from ossie_studio.sources.diagrams import diagram_file
 from ossie_studio.spaces.workdir import WorkdirError
@@ -234,12 +239,16 @@ def suggested_key(name: str) -> str:
 
 @router.post("/verifier")
 async def check_import(
-    user: CartographieWrite,
+    conn: ConnDep,
+    user: CartographieAccess,
+    space_id: uuid.UUID,
     body: CheckBody,
 ) -> dict[str, object]:
     """Les vérifications d'un fichier Mermaid avant import (rien n'est écrit) : un
     `sequenceDiagram`, de taille raisonnable ; nom (celui donné, sinon celui du fichier)
     et clé proposés."""
+    # Vérifier prépare une création : même droit que l'import (ticket 6aee9bd6).
+    await require_kind(conn, user, space_id, diagram_kind(SEQUENCE), CREATE)
     stem = body.filename.rsplit("/", 1)[-1].rsplit(".", 1)[0]
     try:
         read_model(_checked(body.content))
@@ -287,11 +296,18 @@ def _designation(root: Path, given: str | None) -> str | None:
     return read_cartographie(root).resolve(given) or given
 
 
+def _guard_detail(root: Path, current: str | None, detail: str | None) -> None:
+    """Rattacher un document à un objet verrouillé, ou l'en détacher, est refusé (ticket
+    fb3e6ee5) : la section « Détail » de la fiche verrouillée changerait. `current` : l'objet
+    détaillé aujourd'hui (`type/CLÉ`, None : aucun) ; `detail` : celui demandé."""
+    refuse_locked_detail(root, current, read_cartographie(root).resolve(detail))
+
+
 @router.post("", status_code=201)
 async def create_sequence(
     conn: ConnDep,
     crypto: CryptoDep,
-    user: CartographieWrite,
+    user: CartographieAccess,
     workdir: DraftWorkdirDep,
     manager: WorkdirDep,
     space_id: uuid.UUID,
@@ -300,17 +316,20 @@ async def create_sequence(
 ) -> dict[str, object]:
     """Crée une séquence : un `sequenceDiagram` vide et son annexe (nom, rattachement
     éventuel à l'objet qu'elle détaille)."""
+    await require_kind(conn, user, space_id, diagram_kind(SEQUENCE), CREATE)
     key, name = body.key.strip(), body.name.strip()
     if not name:
         raise api_error(CartographieError("sequence_name_missing"))
     detail = (body.detail_of or "").strip() or None
+
+    def write(root: Path) -> None:
+        _guard_detail(root, None, detail)
+        annex = new_annex(name, _designation(root, detail))
+        save_sequence(root, key, new_sequence_mermaid(), annex, create=True)
+
     return await _write(
         conn, crypto, workdir, manager, space_id, branch_id, user,
-        f"crée la séquence {key}", key,
-        lambda root: save_sequence(
-            root, key, new_sequence_mermaid(), new_annex(name, _designation(root, detail)),
-            create=True,
-        ),
+        f"crée la séquence {key}", key, write,
     )  # fmt: skip
 
 
@@ -331,7 +350,7 @@ def _origin(given: OriginBody | None) -> tuple[str, str] | None:
 async def import_sequence(
     conn: ConnDep,
     crypto: CryptoDep,
-    user: CartographieWrite,
+    user: CartographieAccess,
     workdir: DraftWorkdirDep,
     manager: WorkdirDep,
     space_id: uuid.UUID,
@@ -342,6 +361,7 @@ async def import_sequence(
     le rattachement vont dans l'annexe, et l'origine d'un diagramme choisi dans raw (une
     copie : la séquence ne suit pas le diagramme). Un fichier qui n'est pas un
     `sequenceDiagram` est refusé ; rien n'est écrit."""
+    await require_kind(conn, user, space_id, diagram_kind(SEQUENCE), CREATE)
     key, name = body.key.strip(), body.name.strip()
     if not name:
         raise api_error(CartographieError("sequence_name_missing"))
@@ -531,7 +551,7 @@ async def sequence_tools(
 async def save_sequence_route(
     conn: ConnDep,
     crypto: CryptoDep,
-    user: CartographieWrite,
+    user: CartographieAccess,
     workdir: DraftWorkdirDep,
     manager: WorkdirDep,
     space_id: uuid.UUID,
@@ -547,6 +567,7 @@ async def save_sequence_route(
     lié introuvable n'empêche pas l'écriture (ticket d5c307a2). Les liens des items
     (`reference`) aussi ; une ancienne clé `objet` ou `flux` est convertie, et un lien
     cassé déjà écrit dans le fichier n'empêche pas l'écriture (ticket 481c0dc1)."""
+    await require_kind(conn, user, space_id, diagram_kind(SEQUENCE), UPDATE)
 
     def write(root: Path) -> None:
         extend = body.extend
@@ -567,7 +588,7 @@ async def save_sequence_route(
 async def attach_sequence(
     conn: ConnDep,
     crypto: CryptoDep,
-    user: CartographieWrite,
+    user: CartographieAccess,
     workdir: DraftWorkdirDep,
     manager: WorkdirDep,
     space_id: uuid.UUID,
@@ -577,12 +598,16 @@ async def attach_sequence(
 ) -> dict[str, object]:
     """Rattache la séquence à l'objet qu'elle détaille (vide : retire le rattachement).
     Seule cette ligne de l'annexe change ; le Mermaid n'est pas touché."""
+    await require_kind(conn, user, space_id, diagram_kind(SEQUENCE), UPDATE)
     detail = (body.detail_of or "").strip() or None
 
     def write(root: Path) -> None:
         read_sequence(root, key)  # la séquence doit exister
         mermaid = (root / sequence_path(key)).read_text(encoding="utf-8")
-        annex = with_detail(read_annex(root, key), _designation(root, detail))
+        current = read_annex(root, key)
+        before = Sequence("", current).detail_in(read_cartographie(root))
+        _guard_detail(root, before, detail)
+        annex = with_detail(current, _designation(root, detail))
         save_sequence(root, key, mermaid, annex, create=False)
 
     return await _write(
@@ -595,7 +620,7 @@ async def attach_sequence(
 async def delete_sequence_route(
     conn: ConnDep,
     crypto: CryptoDep,
-    user: CartographieWrite,
+    user: CartographieAccess,
     workdir: DraftWorkdirDep,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
@@ -603,6 +628,7 @@ async def delete_sequence_route(
 ) -> dict[str, object]:
     """Supprime la séquence (Mermaid et annexe) dans le brouillon ; jamais les objets
     cités."""
+    await require_kind(conn, user, space_id, diagram_kind(SEQUENCE), DELETE)
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
     try:
         _none, revision = await target.write(

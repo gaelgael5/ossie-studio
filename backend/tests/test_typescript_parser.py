@@ -198,10 +198,35 @@ def test_fichier_sans_type_ne_produit_rien() -> None:
 
 
 def test_version_inclut_la_grammaire() -> None:
-    assert TypeScriptParser().version.startswith("1.2-ts")
+    assert TypeScriptParser().version.startswith("1.3-ts")
 
 
 def test_module_comme_espace_de_noms() -> None:
     schemas = _parse("export interface Order { id: number }", path="src/api/order.ts")
     ns = next(iter(schemas.values()))["x-namespace"]
     assert ns and "order" in ns
+
+
+# --- Membres des enums (ticket a972e813) --------------------------------------
+
+
+def test_enum_numerique_membres_valeur_ecrite_seulement() -> None:
+    schemas = _parse("export enum Color {\n  /** Rouge vif */ Red,\n  Green = 2,\n  Blue\n}\n")
+    color = schemas["a-color"]
+    # `enum` garde son sens historique (valeurs, implicites comprises).
+    assert color["enum"] == [0, 2, 3]
+    assert color["x-enum-members"] == [
+        {"name": "Red", "description": "Rouge vif"},
+        {"name": "Green", "value": 2},
+        {"name": "Blue"},
+    ]
+
+
+def test_enum_chaine_membres() -> None:
+    schemas = _parse("export enum E { A = 'a', /** Le B */ B = \"b\", C = -1, D = 1 << 2 }\n")
+    assert schemas["a-e"]["x-enum-members"] == [
+        {"name": "A", "value": "a"},
+        {"name": "B", "value": "b", "description": "Le B"},
+        {"name": "C", "value": -1},
+        {"name": "D", "value": "1 << 2"},
+    ]

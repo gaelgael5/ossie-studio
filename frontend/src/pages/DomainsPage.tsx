@@ -2,20 +2,23 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { api, sessionCapabilities } from '../apiClient'
+import { api } from '../apiClient'
 import type { DefinitionSummary, DomainDataset, DomainDetail, DomainField, DomainSummary } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
+import { EnumMembersTable } from '../components/EnumMembersTable'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { NoBranchNote } from '../components/NoBranchNote'
-import { useSession } from '../hooks'
+import { CREATE, DATASET, DELETE, DOMAIN, UPDATE, useKindRights } from '../kindRights'
 import { useWorkspace } from '../workspace'
 import { DomainLinks } from './DomainLinks'
 import { DomainMetrics } from './DomainMetrics'
 import { ManualDatasetDialog } from './ManualDatasetDialog'
+import { RenameDatasetDialog } from './RenameDatasetDialog'
 import { LinkReferentielDialog, ReferentielLinkCell } from '../curation/ReferentielLink'
 import type { LinkableProperty } from '../curation/ReferentielLink'
+import { RawRuleTags } from '../curation/RawRuleTags'
 import { IconButton } from '../components/IconButton'
 import { CitingDefinitions, useDatasetDefinitions } from '../definitions/DefinitionData'
 
@@ -48,7 +51,8 @@ export function DomainsPage() {
 
 // « Éditer » un domaine (ticket 82fc14f6). Gael, 24/11/2026 : « Ajoute un bouton
 // éditer pour pouvoir modifier le label et la description. » Le slug est montré
-// mais pas modifiable : il nomme les fichiers domaines/<slug>.* et le modèle Ossie.
+// mais pas modifiable : il nomme les fichiers du domaine (domaines/<slug>.domain.yaml,
+// domaines/<slug>.<dataset>.dataset.yaml…) et le modèle Ossie.
 function EditDomainDialog({
   spaceId,
   branchId,
@@ -133,8 +137,10 @@ function EditDomainDialog({
 
 function DomainList({ spaceId, branchId }: { spaceId: string; branchId: string }) {
   const { t } = useTranslation()
-  const session = useSession()
-  const canWrite = sessionCapabilities(session.data).includes('curation:write')
+  // Droits par genre (ticket 6aee9bd6) : sans réglage, `curation:write` comme avant.
+  const can = useKindRights(spaceId)
+  const canCreate = can(DOMAIN, CREATE)
+  const canWrite = can(DOMAIN, UPDATE)
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const [creating, setCreating] = useState(false)
@@ -169,7 +175,7 @@ function DomainList({ spaceId, branchId }: { spaceId: string; branchId: string }
           <h1 className="page-title">{t('domainsTitle')}</h1>
           <p className="page-sub">{t('domainsSubtitle')}</p>
         </div>
-        {canWrite ? (
+        {canCreate ? (
           <button type="button" className="btn btn-primary" onClick={() => setCreating(true)}>
             {t('domainNew')}
           </button>
@@ -343,19 +349,25 @@ function DomainGraph({ domain }: { domain: DomainDetail }) {
 function DatasetRows({
   datasets,
   canWrite,
+  canDelete,
   pending,
   onRemove,
   onEdit,
+  onRename,
   where,
   links,
   definitionsOf,
 }: {
   datasets: DomainDataset[]
+  /** « Modifier » sur Dataset (renommer un dérivé compris, ticket 6aee9bd6). */
   canWrite: boolean
+  canDelete: boolean
   pending: boolean
   onRemove: (name: string) => void
   /** Modifier un dataset manuel (un dérivé reste en lecture seule). */
   onEdit: (dataset: DomainDataset) => void
+  /** Renommer un dataset dérivé : seul son nom change, ses liens suivent (ticket a35376b9). */
+  onRename: (dataset: string) => void
   where: FieldsWhere
   /** Nombre de relations et références d'un dataset : retirer le dataset les
    * retire aussi, l'écran le dit avant de confirmer (ticket 4e856094). */
@@ -378,6 +390,23 @@ function DatasetRows({
       {datasets.map((d) => (
         <li key={d.name} className="stack stack-tight">
           <div className="row">
+          {/* Actions en icônes vertes, avant le nom (Gael, 06/12/2026 : « les boutons
+              renommer et Retirer sont un peu gros »). */}
+          {canWrite && !d.derived ? (
+            <IconButton icon="edit" className="btn-icon-primary" label={t('manualEditNamed', { name: d.name })} onClick={() => onEdit(d)} />
+          ) : null}
+          {canWrite && d.derived ? (
+            <IconButton icon="edit" className="btn-icon-primary" label={t('renameDatasetNamed', { name: d.name })} onClick={() => onRename(d.name)} />
+          ) : null}
+          {canDelete ? (
+            <IconButton
+              icon="delete"
+              className="btn-icon-primary"
+              disabled={pending}
+              label={t('domainRemoveDataset', { name: d.name })}
+              onClick={() => (links(d.name) > 0 ? setConfirming(d.name) : onRemove(d.name))}
+            />
+          ) : null}
           <button
             type="button"
             className="btn-link"
@@ -388,7 +417,12 @@ function DatasetRows({
             {open.has(d.name) ? '▾' : '▸'} <strong>{d.name}</strong>
           </button>
           <span className="pill">{d.derived ? t('domainDerived') : t('domainManual')}</span>
-          <span className="muted small">{t('domainFieldCount', { count: d.fields.length })}</span>
+          <span className="muted small">
+            {/* Dataset d'une enum : ses valeurs plutôt que « 0 champ » (ticket a972e813). */}
+            {d.fields.length === 0 && (d.enum_members?.length ?? 0) > 0
+              ? t('domainEnumValueCount', { count: d.enum_members?.length ?? 0 })
+              : t('domainFieldCount', { count: d.fields.length })}
+          </span>
           {d.asset_state === 'orphan' ? (
             <span className="badge badge-warn" title={t('domainAssetOrphanHint')}>
               {t('domainAssetOrphan')}
@@ -412,29 +446,12 @@ function DatasetRows({
               {t('domainSeeAsset')}
             </Link>
           ) : null}
-          {canWrite && !d.derived ? (
-            <button
-              type="button"
-              className="btn btn-sm"
-              aria-label={t('manualEditNamed', { name: d.name })}
-              onClick={() => onEdit(d)}
-            >
-              {t('domainEdit')}
-            </button>
-          ) : null}
-          {canWrite ? (
-            <button
-              type="button"
-              className="btn btn-sm"
-              disabled={pending}
-              aria-label={t('domainRemoveDataset', { name: d.name })}
-              onClick={() => (links(d.name) > 0 ? setConfirming(d.name) : onRemove(d.name))}
-            >
-              {t('domainRemove')}
-            </button>
-          ) : null}
           </div>
+          {/* La description du dataset, reprise de son asset (Gael, 06/12/2026 : « je ne
+              vois pas les descriptions dans l'objet dataset »). */}
+          {d.description ? <p className="muted small">{d.description}</p> : null}
           <CitingDefinitions definitions={definitionsOf(d.name)} />
+          <DatasetTags dataset={d} />
           {confirming === d.name ? (
             <div className="banner row" role="alertdialog" aria-label={t('domainRemoveDataset', { name: d.name })}>
               <span>{t('domainRemoveWithLinks', { name: d.name, count: links(d.name) })}</span>
@@ -457,6 +474,30 @@ function DatasetRows({
         </li>
       ))}
     </ul>
+  )
+}
+
+/**
+ * Tags d'un dataset dérivé (ticket c3439b15), en lecture : ceux de son asset, puis
+ * ceux que les règles posent sur l'objet raw de l'asset, distingués. Rien n'est
+ * écrit dans le dataset : ils se gèrent dans la Curation et l'Explorateur raw.
+ */
+function DatasetTags({ dataset }: { dataset: DomainDataset }) {
+  const { t } = useTranslation()
+  const own = dataset.asset_tags ?? []
+  const raw = dataset.raw_tags ?? []
+  if (own.length === 0 && raw.length === 0) return null
+  return (
+    <div className="row small" aria-label={t('domainTagsOf', { name: dataset.name })}>
+      {own.length ? <span className="muted">{t('domainAssetTags')}</span> : null}
+      {own.map((tag) => (
+        <span key={tag} className="badge">
+          {tag}
+        </span>
+      ))}
+      {raw.length ? <span className="muted">{t('domainRawTags')}</span> : null}
+      <RawRuleTags tags={raw} />
+    </div>
   )
 }
 
@@ -511,9 +552,14 @@ function DatasetFields({ dataset, canWrite, where }: { dataset: DomainDataset; c
     <AvailableFields dataset={dataset} canWrite={canWrite} where={where} />
   ) : null
   if (dataset.fields.length === 0) {
+    const members = dataset.enum_members ?? []
     return (
       <div className="stack stack-tight">
-        <p className="muted small">{t('domainNoFields')}</p>
+        {members.length > 0 ? (
+          <EnumMembersTable members={members} label={t('enumMembersOf', { name: dataset.name })} />
+        ) : (
+          <p className="muted small">{t('domainNoFields')}</p>
+        )}
         {available}
       </div>
     )
@@ -525,6 +571,7 @@ function DatasetFields({ dataset, canWrite, where }: { dataset: DomainDataset; c
           <tr>
             <th>{t('manualFieldName')}</th>
             <th>{t('manualFieldType')}</th>
+            <th>{t('domainDescription')}</th>
             <th>{t('domainReferentiel')}</th>
           </tr>
         </thead>
@@ -533,6 +580,8 @@ function DatasetFields({ dataset, canWrite, where }: { dataset: DomainDataset; c
             <tr key={f.name}>
               <td className="mono">{f.name}</td>
               <td>{f.datatype || <span className="muted">—</span>}</td>
+              {/* La description du champ, reprise de l'asset (Gael, 06/12/2026). */}
+              <td>{f.description || <span className="muted">—</span>}</td>
               <td>
                 {editable ? (
                   <ReferentielLinkCell
@@ -639,8 +688,12 @@ function AvailableFields({ dataset, canWrite, where }: { dataset: DomainDataset;
 
 function DomainScreen({ spaceId, branchId, name }: { spaceId: string; branchId: string; name: string }) {
   const { t } = useTranslation()
-  const session = useSession()
-  const canWrite = sessionCapabilities(session.data).includes('curation:write')
+  // Droits par genre (ticket 6aee9bd6) : le domaine (et ses relations, références,
+  // métriques : « modifier » le domaine) et ses datasets se règlent séparément.
+  const can = useKindRights(spaceId)
+  const canWrite = can(DOMAIN, UPDATE)
+  const canDeleteDomain = can(DOMAIN, DELETE)
+  const datasetRights = { create: can(DATASET, CREATE), update: can(DATASET, UPDATE), delete: can(DATASET, DELETE) }
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const [messages, setMessages] = useState<string[]>([])
@@ -648,6 +701,8 @@ function DomainScreen({ spaceId, branchId, name }: { spaceId: string; branchId: 
   const [editing, setEditing] = useState(false)
   // Dataset manuel : `null` fermé, `'new'` création, sinon le dataset modifié.
   const [manual, setManual] = useState<DomainDataset | 'new' | null>(null)
+  // Dataset dérivé en cours de renommage (ticket a35376b9).
+  const [renaming, setRenaming] = useState<string | null>(null)
   const detail = useQuery({
     queryKey: ['domain', spaceId, branchId, name],
     queryFn: () => api.getDomain(spaceId, branchId, name),
@@ -700,7 +755,7 @@ function DomainScreen({ spaceId, branchId, name }: { spaceId: string; branchId: 
           <Link className="btn" to="/curation">
             {t('domainAddFromCuration')}
           </Link>
-          {canWrite && domain ? (
+          {datasetRights.create && domain ? (
             <button type="button" className="btn btn-primary" onClick={() => setManual('new')}>
               {t('manualNew')}
             </button>
@@ -710,7 +765,7 @@ function DomainScreen({ spaceId, branchId, name }: { spaceId: string; branchId: 
               {t('domainEdit')}
             </button>
           ) : null}
-          {canWrite ? (
+          {canDeleteDomain ? (
             <button type="button" className="btn" onClick={() => setConfirmDelete(true)}>
               {t('domainDelete')}
             </button>
@@ -741,6 +796,15 @@ function DomainScreen({ spaceId, branchId, name }: { spaceId: string; branchId: 
           onClose={() => setManual(null)}
         />
       ) : null}
+      {renaming ? (
+        <RenameDatasetDialog
+          spaceId={spaceId}
+          branchId={branchId}
+          domain={name}
+          dataset={renaming}
+          onClose={() => setRenaming(null)}
+        />
+      ) : null}
       {confirmDelete ? (
         <div className="banner row" role="alertdialog" aria-label={t('domainDelete')}>
           <span>{t('domainDeleteConfirm', { name })}</span>
@@ -764,14 +828,14 @@ function DomainScreen({ spaceId, branchId, name }: { spaceId: string; branchId: 
             {consultable.length > 0 ? (
               <section className="panel stack stack-tight">
                 <h3>{t('domainConsultableTitle', { count: consultable.length })}</h3>
-                <DatasetRows datasets={consultable} canWrite={canWrite} pending={remove.isPending} onRemove={remove.mutate} onEdit={setManual} where={{ spaceId, branchId, domain: name }} links={linksOf} definitionsOf={definitionsOf} />
+                <DatasetRows datasets={consultable} canWrite={datasetRights.update} canDelete={datasetRights.delete} pending={remove.isPending} onRemove={remove.mutate} onEdit={setManual} onRename={setRenaming} where={{ spaceId, branchId, domain: name }} links={linksOf} definitionsOf={definitionsOf} />
               </section>
             ) : null}
             {virtual.length > 0 ? (
               <section className="panel stack stack-tight">
                 <h3>{t('domainVirtualTitle', { count: virtual.length })}</h3>
                 <p className="muted small">{t('domainVirtualHint')}</p>
-                <DatasetRows datasets={virtual} canWrite={canWrite} pending={remove.isPending} onRemove={remove.mutate} onEdit={setManual} where={{ spaceId, branchId, domain: name }} links={linksOf} definitionsOf={definitionsOf} />
+                <DatasetRows datasets={virtual} canWrite={datasetRights.update} canDelete={datasetRights.delete} pending={remove.isPending} onRemove={remove.mutate} onEdit={setManual} onRename={setRenaming} where={{ spaceId, branchId, domain: name }} links={linksOf} definitionsOf={definitionsOf} />
               </section>
             ) : null}
             <DomainLinks spaceId={spaceId} branchId={branchId} domain={domain} canWrite={canWrite} />

@@ -23,10 +23,26 @@ export type IconName =
   | 'upload'
   | 'history'
   | 'expand'
+  | 'search'
+  | 'center'
 
 const PATHS: Record<IconName, ReactNode> = {
   // Agrandir à toute la surface (zoom d'un bloc du treemap, ticket c35f924c) : quatre coins.
   expand: <path d="M3.5 7.5v-4h4M15.5 7.5v-4h-4M3.5 11.5v4h4M15.5 11.5v4h-4" />,
+  // Outils d'un diagramme (DiagramFrame) : chercher un objet (une loupe), recadrer le
+  // dessin (les quatre coins et un point au milieu).
+  search: (
+    <>
+      <circle cx="8.5" cy="8.5" r="5" />
+      <path d="M12.2 12.2l3.8 3.8" />
+    </>
+  ),
+  center: (
+    <>
+      <path d="M3.5 7.5v-4h4M15.5 7.5v-4h-4M3.5 11.5v4h4M15.5 11.5v4h-4" />
+      <circle cx="9.5" cy="9.5" r="1.4" />
+    </>
+  ),
   edit: (
     <>
       <path d="M3 13.5V16h2.5L14 7.5 11.5 5 3 13.5z" />
@@ -119,10 +135,15 @@ export function IconButton({
   label,
   plain,
   className,
+  tooltip,
   ...rest
-}: Props & Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children' | 'aria-label' | 'title'>) {
+}: Props & {
+  /** Infobulle qui remplace le libellé : la raison d'un bouton désactivé (objet verrouillé,
+   * ticket fb3e6ee5). Le libellé accessible reste `label`. */
+  tooltip?: string
+} & Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children' | 'aria-label' | 'title'>) {
   return (
-    <button type="button" {...rest} className={classes(icon, plain, className)} aria-label={label} title={label}>
+    <button type="button" {...rest} className={classes(icon, plain, className)} aria-label={label} title={tooltip ?? label}>
       <Icon name={icon} />
     </button>
   )

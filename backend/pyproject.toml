@@ -41,10 +41,11 @@ dependencies = [
     "urban-json==0.9.0",
     "urban-json-editor==0.4.0",
     "snowflake-connector-python>=3.12",
-    "urban-archimate==0.3.0",
-    "urban-bpmn==0.2.0",
-    "urban-dmn==0.3.0",  # éditeur des décisions DMN, ticket 370d1409
-    "urban-sequence==1.2.0",  # éditeur et parseur des diagrammes de séquence
+    "urban-archimate==0.6.0",
+    "urban-bpmn==0.4.0",
+    "urban-dmn==3.0.0",  # éditeur des décisions DMN, ticket 370d1409
+    "urban-sequence==2.0.0",  # éditeur et parseur des diagrammes de séquence
+    "urban-class==1.0.0",  # diagrammes de classes et entité-relation, epic dfd37035
     "openpyxl==3.1.5",
     "lxml>=5.3",  # schéma BPMN 2.0 (XSD) et XPath sur un fichier gardé tel quel
     "graphql-core==3.2.6",  # lecture des contrats GraphQL (SDL et introspection), ticket e98c93a1
@@ -82,6 +83,12 @@ packages = ["src/ossie_studio"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
+# Blocs de tests (tests/blocks.py) : option --bloc ; le plugin doit être importable
+# avant les conftest, d'où pythonpath. Voir docs/tests-serveur.md.
+pythonpath = ["."]
+# Deux passes (tests/passes_plugin.py, base modèle copiée puis base neuve pour les
+# tests mis de côté) : ticket 1d21cf28.
+addopts = "-p tests.blocks_plugin -p tests.passes_plugin"
 
 [tool.coverage.run]
 source = ["ossie_studio"]
@@ -116,6 +123,7 @@ module = [
     "urban_bpmn",
     "urban_dmn",
     "urban_sequence",
+    "urban_class",
     "urban_http",
     "openpyxl",
     "openpyxl.*",

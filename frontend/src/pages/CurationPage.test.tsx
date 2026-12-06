@@ -139,6 +139,15 @@ const DETAIL = {
   governance: GOVERNANCE,
 }
 
+const EMPTY_ENRICHMENT = { path: '', title: '', object: { name: '', tags: [] }, fields: [] }
+let enrichment: unknown = EMPTY_ENRICHMENT
+// Enum retenue (ticket a972e813) : pas de propriété, des valeurs.
+const STATUT = { ...SUMMARY, path: 'statut.schema.yaml', title: 'Statut', kind: 'enum', property_count: 0 }
+const STATUT_MEMBERS = [
+  { name: 'Unknown', value: 0, description: 'Inconnu' },
+  { name: 'Temp', value: 1 },
+]
+
 function mockApi(
   capabilities: string[] = ['curation:read', 'curation:write'],
   assets = [SUMMARY, CLIENT],
@@ -165,11 +174,13 @@ function mockApi(
       else if (path.startsWith(`${BASE}/curation-assets/asset`)) {
         body = path.includes('client.schema.yaml')
           ? { ...DETAIL, ...CLIENT, properties: [] }
-          : DETAIL
+          : path.includes('statut.schema.yaml')
+            ? { ...DETAIL, ...STATUT, properties: [], enum_members: STATUT_MEMBERS }
+            : DETAIL
       } else if (method === 'PUT' && path.endsWith('/curation/enrich')) body = { ok: true, commit: 'draft:2' }
       else if (method === 'PUT' && path.endsWith('/curation/classify')) body = { ok: true, commit: 'draft:3' }
       else if (path.includes('/curation/enrichment'))
-        body = { path: '', title: '', object: { name: '', tags: [] }, fields: [] }
+        body = enrichment
       return Promise.resolve({
         ok: true,
         status: 200,
@@ -192,7 +203,10 @@ function renderPage(url = '/curation') {
   )
 }
 
-beforeEach(() => setCurrentWorkspace('s1', 'b1'))
+beforeEach(() => {
+  setCurrentWorkspace('s1', 'b1')
+  enrichment = EMPTY_ENRICHMENT
+})
 afterEach(() => vi.unstubAllGlobals())
 
 describe('CurationPage', () => {
@@ -241,6 +255,15 @@ describe('CurationPage', () => {
     // Une référence vers un asset retenu le sélectionne.
     await user.click(within(table).getByRole('button', { name: '→ Client' }))
     expect(await screen.findByRole('heading', { name: 'Client' })).toBeInTheDocument()
+  })
+
+  it('enum retenue : ses valeurs (nom, valeur, description) à la place des propriétés (ticket a972e813)', async () => {
+    mockApi(undefined, [SUMMARY, STATUT])
+    renderPage('/curation?source=api-boutique&path=statut.schema.yaml')
+    const table = await screen.findByRole('table', { name: 'Valeurs de Statut' })
+    const rows = within(table).getAllByRole('row').map((r) => r.textContent)
+    expect(rows).toEqual(['NomValeurDescription', 'Unknown0Inconnu', 'Temp1—'])
+    expect(screen.queryByText('Aucune propriété retenue.')).not.toBeInTheDocument()
   })
 
   it('les définitions qui citent un champ, avec `definitions:read` (ticket 68678a0d)', async () => {
@@ -465,5 +488,62 @@ describe('CurationPage', () => {
     await user.selectOptions(screen.getByRole('combobox', { name: 'Filtrer par niveau de classification' }), 'classification/Interne')
     expect(screen.getByText('Commande')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^C?Client/ })).not.toBeInTheDocument()
+  })
+
+  it('renommer le dataset dérivé dans chaque domaine où l’asset est utilisé (ticket a35376b9)', async () => {
+    const domain = (name: string, label: string, dataset: string) => ({
+      name, label, description: '', consultable: 1, virtual: 0, warnings: [],
+      assets: [{ source: 'api-boutique', path: 'commande.schema.yaml', dataset }],
+    })  // prettier-ignore
+    const calls = mockApi(undefined, undefined, [
+      domain('ventes', 'Ventes', 'Commande'),
+      domain('achats', 'Achats', 'Commande_api'),
+    ])
+    const user = userEvent.setup()
+    renderPage('/curation?source=api-boutique&path=commande.schema.yaml')
+    // Chaque domaine garde son propre nom de dataset.
+    expect(await screen.findByRole('button', { name: 'Renommer le dataset Commande dans le domaine Ventes' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Renommer le dataset Commande_api dans le domaine Achats' }))
+    const input = screen.getByLabelText('Nouveau nom')
+    await user.clear(input)
+    await user.type(input, 'Achat')
+    await user.click(screen.getByRole('button', { name: 'Renommer' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
+    const put = calls.find((c) => c.method === 'PUT')!
+    expect(put.path).toBe(`${BASE}/domains/achats/datasets/Commande_api`)
+    expect(JSON.parse(put.body!)).toEqual({ name: 'Achat', confirm: false })
+  })
+
+  it('sans `curation:write` : pas de renommage proposé', async () => {
+    mockApi(['curation:read'], undefined, [
+      { name: 'ventes', label: 'Ventes', description: '', consultable: 1, virtual: 0, warnings: [],
+        assets: [{ source: 'api-boutique', path: 'commande.schema.yaml', dataset: 'Commande' }] },
+    ])  // prettier-ignore
+    renderPage('/curation?source=api-boutique&path=commande.schema.yaml')
+    expect(await screen.findByRole('link', { name: 'Ventes' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Renommer le dataset/ })).not.toBeInTheDocument()
+  })
+
+  it('tags hérités du raw : à part des tags de l’asset, en lecture (ticket c3439b15)', async () => {
+    enrichment = {
+      ...EMPTY_ENRICHMENT,
+      object: { name: '', tags: ['propre'] },
+      raw_tags: [{ tag: 'technique/api', rule_name: 'Contrôleurs', via_title: 'ControllerBase' }],
+    }
+    mockApi()
+    renderPage('/curation?source=api-boutique&path=commande.schema.yaml&tab=governance')
+    const inherited = await screen.findByLabelText('Tags hérités du raw')
+    const tag = within(inherited).getByText('technique/api')
+    expect(tag).toHaveAttribute('title', 'Règle « Contrôleurs » — hérité de ControllerBase')
+    expect(within(inherited).queryByText('propre')).not.toBeInTheDocument()
+    expect(within(inherited).queryByRole('button')).not.toBeInTheDocument()
+    expect(screen.getByText('propre')).toBeInTheDocument()
+  })
+
+  it('sans tag hérité du raw : pas de rangée', async () => {
+    mockApi()
+    renderPage('/curation?source=api-boutique&path=commande.schema.yaml&tab=governance')
+    expect(await screen.findByText('Tags de l’asset')).toBeInTheDocument()
+    expect(screen.queryByText('Tags hérités du raw')).not.toBeInTheDocument()
   })
 })

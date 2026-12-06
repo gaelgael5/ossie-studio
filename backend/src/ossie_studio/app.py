@@ -8,6 +8,7 @@ import httpx
 import structlog
 import urban_archimate
 import urban_bpmn
+import urban_class
 import urban_dmn
 import urban_json_editor
 import urban_sequence
@@ -38,6 +39,10 @@ from ossie_studio.api.cartographie_model_export import (
 from ossie_studio.api.cartographie_models import router as api_cartographie_models_router
 from ossie_studio.api.cartographie_object_columns import (
     router as api_cartographie_object_columns_router,
+)
+from ossie_studio.api.cartographie_object_lock import router as api_cartographie_object_lock_router
+from ossie_studio.api.cartographie_object_related import (
+    router as api_cartographie_object_related_router,
 )
 from ossie_studio.api.cartographie_object_tags import router as api_cartographie_object_tags_router
 from ossie_studio.api.cartographie_objects import router as api_cartographie_objects_router
@@ -83,6 +88,7 @@ from ossie_studio.api.governance import router as api_governance_router
 from ossie_studio.api.import_contracts import router as api_import_contracts_router
 from ossie_studio.api.jslt_editor import JSLT_EDITOR_PATH
 from ossie_studio.api.jslt_editor import router as api_jslt_editor_router
+from ossie_studio.api.kind_rights import router as api_kind_rights_router
 from ossie_studio.api.leftover_raw import router as api_leftover_raw_router
 from ossie_studio.api.licences import router as api_licences_router
 from ossie_studio.api.mail import router as api_mail_router
@@ -131,6 +137,7 @@ from ossie_studio.crypto import CryptoService
 from ossie_studio.db import create_pool
 from ossie_studio.db.migrate import run_migrations
 from ossie_studio.definitions import rules as _definition_rules  # noqa: F401 — règle de publication des définitions
+from ossie_studio.diagram_text import CLASS_EDITOR_PATH
 from ossie_studio.doc_index.passes import Validation
 from ossie_studio.domains import rules as _domain_rules  # noqa: F401 — règle de publication des domaines
 from ossie_studio.editor_assets import NoCacheAssets
@@ -338,6 +345,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_cartographie_router)
     app.include_router(api_cartographie_objects_router)
     app.include_router(api_cartographie_object_tags_router)
+    app.include_router(api_cartographie_object_related_router)
+    app.include_router(api_cartographie_object_lock_router)
     app.include_router(api_cartographie_sequence_export_router)
     app.include_router(api_cartographie_process_export_router)
     app.include_router(api_cartographie_object_columns_router)
@@ -376,6 +385,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Et celui des diagrammes de séquence (urban-sequence, epic « Cartographie — diagrammes
     # de séquence »).
     urban_sequence.mount(app, SEQUENCE_EDITOR_PATH)
+    # Et celui des diagrammes de classes et entité-relation (urban-class, epic dfd37035).
+    urban_class.mount(app, CLASS_EDITOR_PATH)
     app.include_router(api_sources_router)
     app.include_router(api_branch_watch_router)
     app.include_router(api_space_plugins_router)
@@ -400,6 +411,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_welcome_router)
     app.include_router(api_teams_router)
     app.include_router(api_space_teams_router)
+    app.include_router(api_kind_rights_router)
     app.include_router(api_credentials_router)
     app.include_router(api_drafts_router)
     app.include_router(api_draft_revert_router)
@@ -430,6 +442,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             BPMN_EDITOR_PATH,
             DMN_EDITOR_PATH,
             SEQUENCE_EDITOR_PATH,
+            CLASS_EDITOR_PATH,
         ],
     )
     # Ajouté en dernier, donc le plus à l'extérieur : `/mcp` est aiguillé avant

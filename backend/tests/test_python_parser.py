@@ -236,9 +236,29 @@ def test_fichier_sans_classe_ne_produit_rien() -> None:
 
 
 def test_version_inclut_la_grammaire() -> None:
-    assert PythonParser().version.startswith("1.2-ts")
+    assert PythonParser().version.startswith("1.3-ts")
 
 
 def test_module_comme_espace_de_noms() -> None:
     schemas = _parse("class Order:\n    id: int\n", path="app/models/order.py")
     assert next(iter(schemas.values()))["x-namespace"] == "app.models.order"
+
+
+
+def test_enum_membres_valeur_et_docstring_d_attribut() -> None:
+    # Ticket a972e813 : la valeur telle qu'écrite (`auto()` en texte), la chaîne
+    # qui suit l'affectation comme description.
+    schemas = _parse(
+        "from enum import Enum, auto\n"
+        "class S(Enum):\n"
+        "    A = 1\n"
+        '    """Le premier."""\n'
+        "    B = 'b'\n"
+        "    C = auto()\n"
+    )
+    assert schemas["a-s"]["enum"] == ["A", "B", "C"]
+    assert schemas["a-s"]["x-enum-members"] == [
+        {"name": "A", "value": 1, "description": "Le premier."},
+        {"name": "B", "value": "b"},
+        {"name": "C", "value": "auto()"},
+    ]

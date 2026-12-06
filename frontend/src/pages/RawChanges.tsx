@@ -1,13 +1,13 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { api, sessionCapabilities } from '../apiClient'
+import { api } from '../apiClient'
 import type { DomainChange, RawHistoryChange, ReviewObjectItem, ReviewResult } from '../apiClient'
 import { errorMessages } from '../errors'
 import { formatDateTime } from '../format'
 import { DomainChangesNotice } from '../components/DomainChangesNotice'
 import { ErrorList } from '../components/ErrorList'
-import { useSession } from '../hooks'
+import { ASSET, REVIEW, useKindRights } from '../kindRights'
 
 // Onglet « Changements » de l'aperçu, en deux temps :
 // 1. ce que la dernière collecte a changé dans l'objet, raw en base comparé à la
@@ -167,8 +167,8 @@ function ReviewChanges({
   file: string
 }) {
   const { t } = useTranslation()
-  const session = useSession()
-  const canDecide = sessionCapabilities(session.data).includes('curation:review')
+  // « Relire / valider » sur Asset (ticket 6aee9bd6) ; sans réglage, `curation:review`.
+  const canDecide = useKindRights(spaceId)(ASSET, REVIEW)
   const queryClient = useQueryClient()
   const { review, item } = useObjectChanges(spaceId, branchId, slug, file)
   const [checked, setChecked] = useState<Record<string, boolean>>({})

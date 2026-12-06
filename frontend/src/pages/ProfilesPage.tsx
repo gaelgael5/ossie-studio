@@ -9,6 +9,8 @@ import { ErrorList } from '../components/ErrorList'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { CreateButton, CreatePanel } from '../components/CreatePanel'
 import { PageHeader, SettingsCrumb } from '../components/PageHeader'
+import { ProfileKindRights } from './ProfileKindRights'
+import type { KindRightsValue } from './ProfileKindRights'
 
 export function ProfilesPage() {
   const { t } = useTranslation()
@@ -24,9 +26,16 @@ export function ProfilesPage() {
   const pair = useLabelSlug()
   const [description, setDescription] = useState('')
   const [selected, setSelected] = useState<Set<string>>(new Set())
+  // Droits par type (ticket e33f145d) : envoyés avec le profil.
+  const [kindRights, setKindRights] = useState<KindRightsValue>({})
 
   const profiles = useQuery({ queryKey: ['profiles'], queryFn: api.listProfiles })
-  const invalidate = () => queryClient.invalidateQueries({ queryKey: ['profiles'] })
+  // Les droits par genre de la personne connectée en dépendent (son équipe peut porter ce profil).
+  const invalidate = () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['profiles'] }),
+      queryClient.invalidateQueries({ queryKey: ['kind-rights'] }),
+    ])
   const onError = (err: unknown) => setMessages(errorMessages(t, err))
   const reset = () => {
     setCreating(false)
@@ -34,9 +43,16 @@ export function ProfilesPage() {
     pair.reset()
     setDescription('')
     setSelected(new Set())
+    setKindRights({})
   }
 
-  const body = () => ({ name: pair.label, slug: pair.finalSlug, description, capabilities: [...selected] })
+  const body = () => ({
+    name: pair.label,
+    slug: pair.finalSlug,
+    description,
+    capabilities: [...selected],
+    kind_rights: kindRights,
+  })
   const create = useMutation({
     mutationFn: () => api.createProfile(body()),
     onSuccess: async () => {
@@ -75,6 +91,7 @@ export function ProfilesPage() {
     pair.load(profile.name, profile.slug)
     setDescription(profile.description)
     setSelected(new Set(profile.capabilities))
+    setKindRights(profile.kind_rights ?? {})
   }
   const toggle = (capability: string) =>
     setSelected((prev) => {
@@ -157,6 +174,8 @@ export function ProfilesPage() {
                   </div>
                 </fieldset>
               ))}
+
+              <ProfileKindRights value={kindRights} capabilities={selected} onChange={setKindRights} />
 
               <div className="actions">
                 <button type="submit" className="btn btn-primary" disabled={create.isPending || update.isPending}>
