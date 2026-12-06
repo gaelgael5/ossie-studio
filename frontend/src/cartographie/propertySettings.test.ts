@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { applySettings, propertySchemaOf, settingsOf, technicalNames } from './propertySettings'
+import { applySettings, propertySchemaOf, settingsOf, technicalName, technicalNames } from './propertySettings'
 
 // Réglages d'une propriété dans l'Inspecteur d'un type (ticket 053d7451).
 const CATS = { categories: [{ slug: 'planning', label: 'Planning' }], properties: { debut: 'planning' } }
@@ -87,5 +87,46 @@ describe('technicalNames (bug 95ff4e41)', () => {
   it('un modèle déjà conforme est rendu tel quel', () => {
     const model = { properties: { nom: { type: 'string' } } }
     expect(technicalNames(model)).toBe(model)
+  })
+
+  it('« Main d’œuvre » devient `main_d_oeuvre` ; un nom déjà technique ne bouge pas (bug e5f34151)', () => {
+    const model = { properties: { main_d_uvre: { type: 'string' }, 'Main d’œuvre': { type: 'string' } } }
+    const next = technicalNames(model)
+    expect(Object.keys(next.properties as object)).toEqual(['main_d_uvre', 'main_d_oeuvre'])
+    expect((next.properties as Record<string, Record<string, unknown>>).main_d_oeuvre.title).toBe('Main d’œuvre')
+  })
+})
+
+// Bug e5f34151 (Gael, 06/12/2026) : les caractères suivent la règle unique des slugs ;
+// le format reste celui d'un nom de propriété (tirets bas, commence par une lettre).
+describe('technicalName (bug e5f34151)', () => {
+  it('écrit œ, æ et ß en toutes lettres', () => {
+    expect(technicalName('Cœur de métier')).toBe('coeur_de_metier')
+    expect(technicalName('Ex æquo')).toBe('ex_aequo')
+    expect(technicalName('Straße')).toBe('strasse')
+  })
+
+  it('sépare sur l’apostrophe, droite ou typographique', () => {
+    expect(technicalName("Main d'œuvre")).toBe('main_d_oeuvre')
+    expect(technicalName('Main d’œuvre')).toBe('main_d_oeuvre')
+  })
+
+  it('décompose comme un slug : « ² » → « 2 », « ﬁ » → « fi »', () => {
+    expect(technicalName('n² total')).toBe('n2_total')
+    expect(technicalName('ﬁche')).toBe('fiche')
+  })
+
+  it('reste vide pour un nom vide ou sans caractère exploitable', () => {
+    expect(technicalName('')).toBe('')
+    expect(technicalName('’’')).toBe('')
+    expect(technicalName('???')).toBe('')
+    expect(technicalName('123')).toBe('')
+  })
+
+  it('garde son format : tirets bas, première lettre, aucune coupe', () => {
+    expect(technicalName('Date de début')).toBe('date_de_debut')
+    expect(technicalName('date_de_debut')).toBe('date_de_debut')
+    expect(technicalName('2e étage -')).toBe('e_etage')
+    expect(technicalName('a'.repeat(200))).toBe('a'.repeat(200))
   })
 })

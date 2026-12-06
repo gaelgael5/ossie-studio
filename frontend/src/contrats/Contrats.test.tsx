@@ -231,6 +231,21 @@ describe('Espace Contrats — liste (ticket 872a2cd7)', () => {
     expect(suggestedContratKey('Écritures comptables')).toBe('CTR-ECRITURES-COMPTABLES')
     expect(suggestedContratKey('  ')).toBe('')
   })
+
+  it('clé proposée : règle unique des slugs (bug e5f34151)', () => {
+    expect(suggestedContratKey('Cœur')).toBe('CTR-COEUR')
+    expect(suggestedContratKey('Cœur de métier')).toBe('CTR-COEUR-DE-METIER')
+    expect(suggestedContratKey('Ex æquo')).toBe('CTR-EX-AEQUO')
+    // L'apostrophe, droite ou typographique, sépare.
+    expect(suggestedContratKey("Main d'œuvre")).toBe('CTR-MAIN-D-OEUVRE')
+    expect(suggestedContratKey('Main d’œuvre')).toBe('CTR-MAIN-D-OEUVRE')
+    // Nom vide ou sans caractère exploitable : pas de clé, pas de préfixe seul.
+    expect(suggestedContratKey('')).toBe('')
+    expect(suggestedContratKey('???')).toBe('')
+    expect(suggestedContratKey('’’')).toBe('')
+    // Le nom est coupé à la longueur d'un slug, le préfixe s'y ajoute.
+    expect(suggestedContratKey('a'.repeat(200))).toBe(`CTR-${'A'.repeat(64)}`)
+  })
 })
 
 describe('Espace Contrats — fiche (ticket 872a2cd7)', () => {

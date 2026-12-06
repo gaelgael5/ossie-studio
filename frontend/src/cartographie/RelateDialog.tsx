@@ -47,8 +47,12 @@ export function relateNewObjectPath(source: string): string {
 }
 
 /** La clé proposée depuis le nom (règle commune des créations, bug 59039146 : « le
- * label génère le slug ») : son slug en majuscules, libre dans le type de la relation.
- * Avant, elle venait des clés des deux extrémités, sans lien avec le nom. */
+ * label génère le slug ») : son slug en majuscules, libre dans le type de la relation
+ * (suffixe -2, -3… si elle est prise). Vide si le nom n'a ni lettre ni chiffre : la
+ * personne la saisit alors elle-même. Avant, elle venait des clés des deux extrémités,
+ * sans lien avec le nom. La même fonction sert à la création d'un objet
+ * (`CartoObjectPage`, ticket 62a8c315), qui avait la sienne avec une autre règle
+ * (bug e5f34151 : « Cœur de métier » donnait `C-UR-DE-METIER`). */
 export function keyFromName(name: string, taken: Set<string>): string {
   const base = slugify(name).toUpperCase()
   if (!base || !taken.has(base)) return base

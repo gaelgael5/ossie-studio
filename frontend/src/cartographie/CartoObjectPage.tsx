@@ -49,7 +49,7 @@ import type { DetailKind } from './DetailDocumentsSection'
 import { cartoProcessPath } from './ProcessesTab'
 import { cartoObjectPath, objectsListPath } from './ObjectsTab'
 import { RelationTypeDiagram, relationTypesOf } from './RelationTypeDiagram'
-import { RelateDialog } from './RelateDialog'
+import { RelateDialog, keyFromName } from './RelateDialog'
 import type { RelateSource } from './RelateDialog'
 import { IconButton } from '../components/IconButton'
 import { RelationChevrons, withoutPresented } from './RelationChevrons'
@@ -86,20 +86,6 @@ const FIELD_CODES: Record<string, string> = {
   property_required: 'value_required',
   property_unknown: 'value_unknown_property',
   property_invalid: 'other',
-}
-
-/** Clé proposée à partir du nom (ticket 62a8c315) : majuscules sans accents,
- * tirets à la place du reste ; suffixe -2, -3… si elle est déjà prise. Vide si
- * le nom n'a ni lettre ni chiffre (la personne la saisit alors elle-même). */
-export function keyFromName(name: string, taken: Set<string>): string {
-  const base = asciiLower(name)
-    .toUpperCase()
-    .replace(/[^A-Z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-  if (!base || !taken.has(base)) return base
-  let n = 2
-  while (taken.has(`${base}-${n}`)) n += 1
-  return `${base}-${n}`
 }
 
 function same(a: unknown, b: unknown): boolean {
