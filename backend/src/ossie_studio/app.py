@@ -62,6 +62,7 @@ from ossie_studio.api.classification_rules import (
 )
 from ossie_studio.api.classification_rules import router as api_classification_rules_router
 from ossie_studio.api.classifications import router as api_classifications_router
+from ossie_studio.api.companion_imports import router as api_companion_imports_router
 from ossie_studio.api.companion_mcp import router as api_companion_mcp_router
 from ossie_studio.api.companion_roles import router as api_companion_roles_router
 from ossie_studio.api.companion_skills import router as api_companion_skills_router
@@ -427,6 +428,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_companions_admin_router)
     app.include_router(api_companion_roles_router)
     app.include_router(api_companion_skills_router)
+    app.include_router(api_companion_imports_router)
     # MCP supplémentaires des compagnons : back-office et page de chacun (ticket e1c4c9ae).
     app.include_router(api_companion_mcp_router)
     app.include_router(api_companions_me_router)
