@@ -5792,6 +5792,11 @@ export const en = {
         'Rendering to come: PlantUML diagrams will be drawn by an internal reader, still under study. Here is their source text.',
       tabRender: 'Rendering',
       classRender: 'Diagram “{{name}}”',
+      plantumlConvertFailed:
+        'The diagram cannot be drawn: the component could not convert this PlantUML. Here are the cause and the source text.',
+      plantumlWarnings_one: 'The conversion left out {{count}} construct, missing from the drawing:',
+      plantumlWarnings_other: 'The conversion left out {{count}} constructs, missing from the drawing:',
+      plantumlWarning: 'line {{line}}: {{message}}',
       tabSource: 'Source text',
       from: 'copy of {{source}}',
       kindLabel: 'Kind',

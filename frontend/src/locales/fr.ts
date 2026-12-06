@@ -5804,6 +5804,11 @@ export const fr = {
         'Rendu à venir : les diagrammes PlantUML seront dessinés par un lecteur interne, encore à l’étude. Voici leur texte source.',
       tabRender: 'Rendu',
       classRender: 'Diagramme « {{name}} »',
+      plantumlConvertFailed:
+        'Le diagramme ne se dessine pas : le composant n’a pas pu convertir ce PlantUML. Voici sa cause et son texte source.',
+      plantumlWarnings_one: 'La conversion a laissé de côté {{count}} construction, absente du dessin :',
+      plantumlWarnings_other: 'La conversion a laissé de côté {{count}} constructions, absentes du dessin :',
+      plantumlWarning: 'ligne {{line}} : {{message}}',
       tabSource: 'Texte source',
       from: 'copie de {{source}}',
       kindLabel: 'Genre',

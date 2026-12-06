@@ -10,10 +10,16 @@
 // fait aussi déplacer, ajouter, renommer et retirer une boîte. Il n'applique pas
 // `structure="host"` (l'attribut est sans effet, `urban-class-request` n'est jamais émis).
 // La 0.3.0 ajoute la recherche par nom (`search`), la conversion PlantUML et le standard
-// d'export urban-* (`getExportCapabilities`, `exportDiagram`) : seule la recherche est
-// déclarée ici, Ossie ne se sert pas encore du reste. La 1.0.0 réunit les délégués dans
-// `delegates` et confie la recherche à l'hôte s'il le veut (`delegates.search`). Les écrans
-// d'Ossie ne l'ouvrent aujourd'hui qu'en lecture seule.
+// d'export urban-* (`getExportCapabilities`, `exportDiagram`). La 1.0.0 réunit les délégués
+// dans `delegates` et confie la recherche à l'hôte s'il le veut (`delegates.search`). Les
+// écrans d'Ossie ne l'ouvrent aujourd'hui qu'en lecture seule.
+//
+// Conversion PlantUML (ticket docflow bdc64705) : Ossie appelle `fromPlantUml`, la fonction
+// pure que le module exporte (contrat : import_export.import_plantuml), puis donne le
+// Mermaid obtenu à l'élément par `setSource`. Écarté : la méthode `importPlantUml` de
+// l'élément, qui fait la même conversion mais la traite comme une modification — elle
+// lève `READONLY` sur un élément en lecture seule (mesuré en 1.0.0) et vide l'annexe.
+// Aucune conversion n'est écrite dans Ossie (décision de Gael du 5 décembre 2026).
 
 import { withBuild } from './assetBuild'
 import { cartoObject, diagramMatch, linkedSearch } from './diagramNavigator'
@@ -189,17 +195,42 @@ function loadStylesheet(): void {
   document.head.appendChild(link)
 }
 
-let loading: Promise<void> | null = null
+/** Avertissement de la conversion PlantUML (`PlantUmlWarning`) : une construction que le
+ * composant n'a pas convertie, avec sa ligne dans le texte PlantUML donné. */
+export interface ClassPlantUmlWarning {
+  code: string
+  message: string
+  line: number
+}
 
-/** Charge une fois le module et la feuille du composant ; résolu quand `<urban-class>` est
- * déclaré. Un échec n'est pas retenu : l'appel suivant réessaie. */
-export function loadUrbanClass(): Promise<void> {
+/** Ce que rend la conversion PlantUML (`FromPlantUmlResult`). */
+export interface ClassPlantUmlResult {
+  mermaid: string
+  warnings: ClassPlantUmlWarning[]
+}
+
+/** Erreur levée par le composant (`UrbanClassError`) : la conversion d'un PlantUML illisible
+ * (`PLANTUML_PARSE_ERROR`, avec la ligne) ou d'un autre genre (`UNSUPPORTED_DIAGRAM`). */
+export interface ClassComponentError extends Error {
+  code?: string
+  line?: number
+}
+
+/** Ce qu'Ossie utilise du module ES du composant, en plus de l'élément qu'il déclare. */
+interface UrbanClassModule {
+  fromPlantUml(text: string): ClassPlantUmlResult
+}
+
+let loading: Promise<UrbanClassModule> | null = null
+
+function loadModule(): Promise<UrbanClassModule> {
   if (loading === null) {
     loadStylesheet()
     const url = withBuild(`${CLASS_ASSETS}/urban-class.js`)
-    loading = (import(/* @vite-ignore */ url) as Promise<unknown>)
-      .then(async () => {
+    loading = (import(/* @vite-ignore */ url) as Promise<UrbanClassModule>)
+      .then(async (module) => {
         await customElements.whenDefined(CLASS_TAG)
+        return module
       })
       .catch(() => {
         loading = null
@@ -207,4 +238,18 @@ export function loadUrbanClass(): Promise<void> {
       })
   }
   return loading
+}
+
+/** Charge une fois le module et la feuille du composant ; résolu quand `<urban-class>` est
+ * déclaré. Un échec n'est pas retenu : l'appel suivant réessaie. */
+export async function loadUrbanClass(): Promise<void> {
+  await loadModule()
+}
+
+/** Convertit un diagramme de classes PlantUML en Mermaid, par le composant
+ * (`fromPlantUml`). Rejette avec l'erreur du composant (`code`, `line`) si le texte est
+ * illisible ou d'un autre genre ; le texte donné n'est jamais modifié. */
+export async function convertPlantUml(text: string): Promise<ClassPlantUmlResult> {
+  const module = await loadModule()
+  return module.fromPlantUml(text)
 }
