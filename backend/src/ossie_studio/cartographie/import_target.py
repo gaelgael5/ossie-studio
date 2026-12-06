@@ -43,7 +43,13 @@ from ossie_studio.cartographie.catalog import Catalog, catalog
 from ossie_studio.cartographie.constraints import TYPE, Constraint, text_of
 from ossie_studio.cartographie.diagram import models_by_document
 from ossie_studio.cartographie.import_diagnosis import diagnose_endpoints
-from ossie_studio.cartographie.model import CartoObject, is_empty, object_path, object_ref
+from ossie_studio.cartographie.model import (
+    LOCKED_KEY,
+    CartoObject,
+    is_empty,
+    object_path,
+    object_ref,
+)
 from ossie_studio.cartographie.referentiel_links import KeyIndex, absent_values, shown
 from ossie_studio.cartographie.space import Cartographie, constraint_index, delete_objects
 from ossie_studio.imports.target import ItemProblem
@@ -72,6 +78,9 @@ def _document(obj: CartoObject, space: Cartographie) -> dict[str, Any]:
     # l'écriture (`space.keep_tags`) : hors de la comparaison, sinon tout objet tagué
     # serait compté « modifié », avec ses tags annoncés retirés.
     doc.pop("tags", None)
+    # Le verrou de fiche (ticket fb3e6ee5) ne vient pas non plus d'un import et est gardé à
+    # l'écriture (`space.keep_lock`) : même raison.
+    doc.pop(LOCKED_KEY, None)
     for end in ("source", "cible"):
         if isinstance(doc.get(end), str):
             doc[end] = space.resolve(doc[end]) or doc[end]

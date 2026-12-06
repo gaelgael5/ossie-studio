@@ -52,6 +52,7 @@ from ossie_studio.cartographie.process_tools import (
     process_toolbox,
 )
 from ossie_studio.cartographie.space import Cartographie, read_cartographie
+from ossie_studio.cartographie.type_lock_rules import refuse_locked_detail
 from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
 from ossie_studio.models import User
@@ -289,6 +290,13 @@ def _detail(root: Path, designation: str | None) -> tuple[str | None, str]:
     return key, type_slug or ""
 
 
+def _guard_detail(root: Path, current: str | None, detail: str | None) -> None:
+    """Rattacher un document à un objet verrouillé, ou l'en détacher, est refusé (ticket
+    fb3e6ee5) : la section « Détail » de la fiche verrouillée changerait. `current` : l'objet
+    détaillé aujourd'hui (`type/CLÉ`, None : aucun) ; `detail` : celui demandé."""
+    refuse_locked_detail(root, current, read_cartographie(root).resolve(detail))
+
+
 @router.post("", status_code=201)
 async def create_process(
     conn: ConnDep,
@@ -306,12 +314,14 @@ async def create_process(
     if not name:
         raise api_error(CartographieError("process_name_missing"))
     detail = (body.detail_of or "").strip() or None
+
+    def write(root: Path) -> None:
+        _guard_detail(root, None, detail)
+        save_process(root, key, new_process_xml(key, name, *_detail(root, detail)), create=True)
+
     return await _write(
         conn, crypto, workdir, manager, space_id, branch_id, user,
-        f"crée le processus {key}", key,
-        lambda root: save_process(
-            root, key, new_process_xml(key, name, *_detail(root, detail)), create=True
-        ),
+        f"crée le processus {key}", key, write,
     )  # fmt: skip
 
 
@@ -555,6 +565,7 @@ async def attach_process(
     def write(root: Path) -> None:
         read_process(root, key)  # le processus doit exister
         text = (root / process_path(key)).read_text(encoding="utf-8")
+        _guard_detail(root, parse_process(text).detail_in(read_cartographie(root)), detail)
         text = with_detail(text, *_detail(root, detail))
         save_process(root, key, text, create=False)
 
