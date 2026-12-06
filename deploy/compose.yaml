@@ -1,0 +1,78 @@
+# Stack d'installation d'Ossie-studio : les images publiées par la CI (README, « Images
+# publiées »). Rien ne se construit sur la machine, et les données vivent dans des volumes
+# nommés : la stack ne dépend d'aucun chemin du disque. Faite pour une stack Komodo,
+# utilisable telle quelle avec `docker compose`. Mode d'emploi : deploy/README.md.
+#
+# Seul le frontend est publié (OSSIE_PORT) : il sert l'interface et relaie /api, /auth et
+# /mcp au backend. La base et le backend ne sont joignables que depuis la stack.
+
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-ossie}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD manquant - openssl rand -hex 24}
+      POSTGRES_DB: ${POSTGRES_DB:-ossie_studio}
+    volumes:
+      - dbdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ossie} -d ${POSTGRES_DB:-ossie_studio}"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    image: ghcr.io/gaelgael5/ossie-studio-backend:${OSSIE_VERSION:-latest}
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-ossie}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-ossie_studio}
+      WORK_VOLUME_PATH: /volumes/work
+      SOURCES_VOLUME_PATH: /volumes/sources
+      WORKTREES_VOLUME_PATH: /volumes/worktrees
+      SESSION_SECRET: ${SESSION_SECRET:?SESSION_SECRET manquant - openssl rand -hex 32}
+      SECRETS_MASTER_KEY: ${SECRETS_MASTER_KEY:?SECRETS_MASTER_KEY manquant - openssl rand -hex 32}
+      # Pas de valeur par défaut : `true` derrière HTTPS, `false` en HTTP simple. Avec
+      # `true` en HTTP simple, le navigateur ne renvoie pas le cookie : on ne reste pas connecté.
+      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:?SESSION_COOKIE_SECURE manquant - true derrière HTTPS, false sinon}
+      # L'adresse à laquelle les personnes ouvrent l'application : elle sert à calculer
+      # l'adresse de retour de la connexion OIDC.
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
+    volumes:
+      - work:/volumes/work
+      - sources:/volumes/sources
+      - worktrees:/volumes/worktrees
+    # /api/health n'est vert que si la base répond, le schéma est à la dernière migration
+    # (appliquée au démarrage) et les volumes sont inscriptibles.
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=4)"
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+
+  frontend:
+    image: ghcr.io/gaelgael5/ossie-studio-frontend:${OSSIE_VERSION:-latest}
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "${OSSIE_PORT:-8080}:80"
+
+volumes:
+  # La base : identité, droits, configuration. À sauvegarder.
+  dbdata:
+  # Copies de travail des espaces Git. À sauvegarder : les commits non publiés n'existent que là.
+  work:
+  # Code descendu des sources : tout se re-descend.
+  sources:
+  # Espaces temporaires : vidé à chaque démarrage du backend.
+  worktrees:
