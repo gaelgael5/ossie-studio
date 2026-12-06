@@ -9,6 +9,8 @@ Règle complète : docs/tests-serveur.md. Commandes (depuis n'importe où dans l
                                                    les blocs touchés depuis `dev`, + sans-base
     scripts/tests-serveur.py tout                  la suite complète (avant une fusion vers main)
 
+Les tests passent en parallèle sur N lanceurs (`--lanceurs N`, avant la commande ;
+par défaut le nombre de cœurs de la machine, 1 = un seul processus, sans parallèle).
 Les arguments après `--` sont transmis à pytest (ex. `-x`, `--durations=20`). Le
 script se lance avec l'interpréteur du venv du serveur (celui qui a pytest) :
 `backend/.venv/bin/python scripts/tests-serveur.py ...`, ou `PYTEST_PYTHON=...`.
@@ -40,10 +42,25 @@ def _load_blocks():  # type: ignore[no-untyped-def]
 blocks = _load_blocks()
 
 
+# Réglé par `--lanceurs` dans main() ; lu par run_pytest.
+WORKERS = 1
+
+
+def default_workers() -> int:
+    """Un lanceur par cœur (ticket 131ead21) : la machine de test en a 4. Les cœurs
+    réellement attribués au processus (conteneur, `taskset`) plutôt que ceux de l'hôte."""
+    return len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1
+
+
 def run_pytest(names: list[str] | None, extra: list[str]) -> int:
     """names=None : suite complète. Sinon, un `--bloc` par nom."""
     python = os.environ.get("PYTEST_PYTHON", sys.executable)
     cmd = [python, "-m", "pytest", "-q", "-p", "no:cacheprovider"]
+    if WORKERS > 1:
+        # worksteal : un lanceur qui a fini sa part reprend des tests à un autre. Les
+        # durées des fichiers vont de quelques secondes à plusieurs minutes ; un partage
+        # fixé d'avance laisserait des cœurs inoccupés à la fin.
+        cmd += ["-n", str(WORKERS), "--dist", "worksteal"]
     for n in names or []:
         cmd += ["--bloc", n]
     cmd += extra
@@ -123,6 +140,13 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawTextHelpFormatter
     )
+    parser.add_argument(
+        "--lanceurs",
+        type=int,
+        default=default_workers(),
+        metavar="N",
+        help="nombre de lanceurs en parallèle (défaut : nombre de cœurs ; 1 = sans parallèle)",
+    )
     sub = parser.add_subparsers(dest="cmd", required=True)
     sub.add_parser("liste", help="liste les blocs").set_defaults(fn=cmd_liste)
     p = sub.add_parser("bloc", help="lance des blocs par leur nom")
@@ -136,6 +160,10 @@ def main() -> int:
         fn=lambda *_: run_pytest(None, extra)
     )
     args = parser.parse_args(argv)
+    if args.lanceurs < 1:
+        parser.error("--lanceurs : au moins 1")
+    global WORKERS
+    WORKERS = args.lanceurs
     return int(args.fn(args, extra))
 
 

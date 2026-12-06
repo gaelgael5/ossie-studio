@@ -90,8 +90,12 @@ function Conversation() {
   const live = companion?.live ?? null
   const liveLength = live ? replyText(live).length + live.tools.length : 0
   const count = companion?.messages.length ?? 0
-  // Suivre la réponse qui s'écrit, et le dernier message à l'ouverture.
-  useEffect(() => end.current?.scrollIntoView?.({ block: 'end' }), [liveLength, count])
+  // Suivre la réponse qui s'écrit, et le dernier message à l'ouverture. Corps entre
+  // accolades : les navigateurs récents font rendre une promesse à scrollIntoView, que
+  // React prendrait pour la fonction de nettoyage et appellerait (« u is not a function »).
+  useEffect(() => {
+    end.current?.scrollIntoView?.({ block: 'end' })
+  }, [liveLength, count])
   if (!companion?.companion) return null
   const max = companion.companion.max_chars
   const tooLong = draft.length > max

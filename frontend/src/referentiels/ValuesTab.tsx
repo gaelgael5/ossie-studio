@@ -145,7 +145,9 @@ export function ValuesTab({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [checked, loaded.data, spaceId, branchId, name])
 
-  useEffect(() => onErrorCount(problemCount), [problemCount, onErrorCount])
+  useEffect(() => {
+    onErrorCount(problemCount)
+  }, [problemCount, onErrorCount])
 
   const save = useMutation({
     mutationFn: () =>

@@ -134,7 +134,9 @@ export function CompanionProvider({ email, children }: { email: string; children
   const [prefs, setPrefs] = useState<Prefs>(() => readPrefs(email))
   const [selection, setSelection] = useState<SelectedObject | null>(null)
   const [live, setLive] = useState<LiveReply | null>(null)
-  useEffect(() => setPrefs(readPrefs(email)), [email])
+  useEffect(() => {
+    setPrefs(readPrefs(email))
+  }, [email])
   const update = useCallback(
     (patch: Partial<Prefs>) =>
       setPrefs((p) => {

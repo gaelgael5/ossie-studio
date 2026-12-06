@@ -321,9 +321,13 @@ class WorkingDatabase:
         # Qui avait la base avant chaque recopie, et pourquoi : affiché en fin de lancement.
         self.rebuilt_after: list[str] = []
         self._holder = ""
+        # Toutes les bases de travail de ce lancement (une, plus une par recopie) : gardées
+        # après close() pour le résultat, qui montre qu'aucun lanceur n'a celle d'un autre.
+        self.copies: list[str] = []
 
     async def _copy(self) -> None:
         self.name = await create_database(self.template)
+        self.copies.append(self.name)
         if self._state is None:
             self._state = await _read_state(self.name)
 

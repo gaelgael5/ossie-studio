@@ -34,7 +34,7 @@ _INI = """\
 [pytest]
 asyncio_mode = auto
 asyncio_default_fixture_loop_scope = function
-addopts = -p tests.passes_plugin
+addopts = -p tests.passes_plugin -p tests.parallel_plugin
 """
 
 
@@ -307,3 +307,91 @@ async def test_bases_d_un_lancement_interrompu_supprimees_les_autres_gardees() -
     finally:
         for name in (dead, alive, other_host):
             await drop_database(name)
+
+
+# --- Passage en parallèle (ticket 131ead21) ---------------------------------------
+
+_PER_WORKER_TESTS = """
+import os
+import pathlib
+
+import asyncpg
+import pytest
+
+from tests.conftest import bootstrap_admin
+
+
+@pytest.mark.parametrize("n", range(8))
+async def test_note_sa_base(n, client, test_database):
+    # Chaque test crée le premier administrateur : il ne réussit que sur une base vide,
+    # donc seulement si aucun autre test n'y écrit en même temps.
+    await bootstrap_admin(client)
+    conn = await asyncpg.connect(test_database)
+    try:
+        name = await conn.fetchval("SELECT current_database()")
+    finally:
+        await conn.close()
+    worker = os.environ["PYTEST_XDIST_WORKER"]
+    marks = pathlib.Path(os.environ["MARK_DIR"]) / "bases"
+    with marks.open("a", encoding="utf-8") as out:
+        out.write(f"{worker} {name}\\n")
+"""
+
+
+def test_en_parallele_chaque_lanceur_a_sa_propre_base(tmp_path: Path) -> None:
+    # Critère 3 : deux lanceurs n'écrivent jamais dans la même base.
+    run = _run(tmp_path, _PER_WORKER_TESTS, "-n", "2", "--dist", "load")
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert "8 passed" in run.stdout
+    assert "Deuxième passe non lancée" in run.stdout
+    by_worker: dict[str, set[str]] = {}
+    for line in (tmp_path / "bases").read_text(encoding="utf-8").splitlines():
+        worker, name = line.split()
+        by_worker.setdefault(worker, set()).add(name)
+    assert sorted(by_worker) == ["gw0", "gw1"], by_worker
+    # Une base de travail par lanceur, gardée tout le lancement, jamais celle de l'autre.
+    assert all(len(names) == 1 for names in by_worker.values()), by_worker
+    assert by_worker["gw0"].isdisjoint(by_worker["gw1"]), by_worker
+    summary = _summary(run.stdout)
+    assert "2 lanceurs, une base de travail chacun" in summary
+    for names in by_worker.values():
+        assert next(iter(names)) in summary
+
+
+_RESCUED_IN_PARALLEL = (
+    _EMPTY_DB_TEST
+    + """
+import os
+import pathlib
+
+def test_fait_tomber_son_lanceur():
+    marque = pathlib.Path(os.environ["MARK_DIR"]) / "deja-tombe"
+    if not marque.exists():
+        marque.write_text("1")
+        os._exit(1)  # le lanceur meurt en plein test
+
+def test_sans_base():
+    assert True
+"""
+)
+
+
+def test_en_parallele_la_deuxieme_passe_est_faite_par_le_chef_d_orchestre(
+    tmp_path: Path,
+) -> None:
+    # Critère 7 en parallèle : les tests tombés dans un lanceur (échec, ou lanceur mort)
+    # sont rejoués après les lanceurs, avec une base neuve, et nommés dans le résultat.
+    run = _run(tmp_path, _RESCUED_IN_PARALLEL, "-n", "2")
+    assert run.returncode == 0, run.stdout + run.stderr
+    summary = _summary(run.stdout)
+    assert "Réussis seulement à la deuxième passe (2)" in summary
+    assert "test_interne.py::test_base_vide_au_depart" in summary
+    assert "test_interne.py::test_fait_tomber_son_lanceur" in summary
+    assert "base déjà migrée" in summary  # l'erreur de la 1re passe, en une ligne
+    assert "Réussis à la première passe : 1" in summary
+    result = (tmp_path / RESULT_FILE).read_text(encoding="utf-8")
+    rescued = result.split("## Réussis seulement à la deuxième passe (2)", 1)[1]
+    assert sorted(rescued.split("##", 1)[0].split()) == [
+        "test_interne.py::test_base_vide_au_depart",
+        "test_interne.py::test_fait_tomber_son_lanceur",
+    ]
