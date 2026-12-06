@@ -6,6 +6,7 @@ import { loadUrbanBpmn } from './cartographie/urbanBpmn'
 import { loadUrbanDmn } from './cartographie/urbanDmn'
 import { loadUrbanSequence } from './cartographie/urbanSequence'
 import JsltEditor from './imports/JsltEditor'
+import { loadUrbanClass } from './urbanClass'
 
 // Les composants d'édition servis par le backend (bugs 926b3dc1, 6b5aa6d4) : chaque fichier
 // que la page leur demande porte le repère de construction du frontend. Le backend les
@@ -35,6 +36,11 @@ describe('Composants d’édition : le repère de construction dans l’adresse'
     // Le module n'existe pas sous Vitest : l'import échoue, la feuille est déjà posée.
     await expect(loadUrbanSequence()).rejects.toThrow('urban-sequence introuvable')
     expect(head('link[data-urban-sequence]')).toBe(withBuild('/api/sequence/urban-sequence.css'))
+  })
+
+  it('urban-class : la feuille de style (le module est importé à la même adresse)', async () => {
+    await expect(loadUrbanClass()).rejects.toThrow('urban-class introuvable')
+    expect(head('link[data-urban-class]')).toBe(withBuild('/api/class/urban-class.css'))
   })
 
   it('éditeur JSLT (urban-json-editor) : le module et la feuille de style', () => {

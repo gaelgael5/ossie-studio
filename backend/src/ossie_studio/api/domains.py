@@ -10,7 +10,7 @@ Curation : lire demande `curation:read`, modifier `curation:write`. Toutes les
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import asdict
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -25,16 +25,18 @@ from ossie_studio.api.common import CurationRead, CurationWrite
 from ossie_studio.cartographie.errors import CartographieError
 from ossie_studio.crypto import CryptoService
 from ossie_studio.deps import ConnDep, get_crypto, get_draft_workdir
+from ossie_studio.diagram_text import position_of
 from ossie_studio.domains.citation_rights import CitationRights, RenameRefused, check_citations
 from ossie_studio.domains.citations import Citations, file_find_citations, file_write_citations
 from ossie_studio.domains.derive import AddPlan, Link, apply_plan, plan_add, remove_dataset
-from ossie_studio.domains.diagram import domain_diagram
+from ossie_studio.domains.diagram import DomainDiagram, domain_diagram
 from ossie_studio.domains.documents import (
     DATATYPES,
     Dataset,
     Domain,
     DomainError,
     DomainField,
+    Layout,
     Reference,
     Relationship,
     delete_domain,
@@ -42,7 +44,9 @@ from ossie_studio.domains.documents import (
     list_domain_names,
     list_domains,
     read_domain,
+    read_layout,
     write_domain,
+    write_layout,
 )
 from ossie_studio.domains.follow import AssetState, add_fields, asset_states, read_asset
 from ossie_studio.domains.links import field_link_views, link_manual_field, unlink_manual_field
@@ -93,8 +97,8 @@ class RelationshipBody(BaseModel):
 
 
 class ReferenceBody(BaseModel):
-    """Référence d'objet (`.extend.yaml`) : un champ de `from_dataset` qui pointe
-    vers un objet de `to_dataset`."""
+    """Référence d'objet (hors norme Ossie, dans `<domaine>.domain.yaml`) : un champ de
+    `from_dataset` qui pointe vers un objet de `to_dataset`."""
 
     model_config = ConfigDict(extra="forbid")
     name: str = Field(min_length=1, max_length=120)
@@ -207,6 +211,26 @@ class FieldLinkBody(BaseModel):
     replace: str | None = None
 
 
+class LayoutBody(BaseModel):
+    """Mise en page du diagramme d'un domaine (ticket 05744921), sous l'une de ces deux
+    formes, jamais les deux : `positions` — par nom de dataset, `{x, y}` — ou `extend` —
+    l'annexe rendue par le composant `<urban-class>` (`getSource().extend`), dont seules
+    les positions des boîtes du diagramme sont gardées. Les valeurs sont laissées libres
+    ici : `write_layout` les vérifie, pour un refus au code stable."""
+
+    model_config = ConfigDict(extra="forbid")
+    positions: dict[str, Any] | None = None
+    extend: dict[str, Any] | None = None
+
+
+class DatasetLayoutBody(BaseModel):
+    """Mise en page du diagramme consultable depuis un dataset : `positions`, par nom de
+    dataset. L'annexe du composant n'est pas acceptée ici (voir la route)."""
+
+    model_config = ConfigDict(extra="forbid")
+    positions: dict[str, Any]
+
+
 class _Ctx:
     def __init__(
         self,
@@ -284,6 +308,23 @@ def _domain_error(exc: DomainError) -> ApiError:
         "metric_dataset_missing": 400,
         "metric_cross_document": 400,
         "metric_not_found": 404,
+        # Fichiers d'un domaine, un jeu par dataset (ticket 8962ed8d) : le slug du nom
+        # d'un dataset nomme ses fichiers ; puis les règles d'un fichier de dataset
+        # écrit à la main, refusé à la lecture.
+        "dataset_slug_taken": 409,
+        "dataset_slug_empty": 400,
+        "dataset_file_duplicate": 400,
+        "dataset_document_models": 400,
+        "dataset_document_model_name": 400,
+        "dataset_document_links": 400,
+        "dataset_document_datasets": 400,
+        "dataset_document_file_name": 400,
+        # Mise en page des diagrammes (ticket 05744921) : une position qui n'est pas
+        # `{x, y}` en nombres finis, une demande sans positions exploitables, un
+        # fichier `.class.yaml` écrit à la main qui porte autre chose que des positions.
+        "diagram_position_invalid": 400,
+        "diagram_layout_invalid": 400,
+        "class_document_invalid": 400,
     }
     code = exc.code if exc.code in known else "domain_invalid"
     return ApiError(code, status_code=known.get(exc.code, 400), detail=exc.detail)
@@ -502,8 +543,8 @@ async def get_domain_diagram(
     docflow ca36a0b8) : son texte Mermaid, généré depuis le domaine tel qu'il est lu ici
     et jamais stocké, et ce qui relie chaque boîte et chaque relation du diagramme au
     dataset et à la relationship qu'elles montrent. Mêmes droits que la lecture du
-    domaine. La mise en page n'est pas encore servie : son rangement attend la décision de
-    Gael (fiche du ticket)."""
+    domaine. La mise en page n'est pas dans cette réponse : elle se lit et s'écrit par
+    `/diagram/layout` (ticket 05744921)."""
     ctx, _ref = await _ctx(conn, crypto, workdir, space_id, branch_id)
     try:
         domain: Domain = await ctx.read(lambda root: _read_or_raise(root, name))
@@ -1145,3 +1186,165 @@ async def delete_domain_metric(
         conn, crypto, workdir, user, space_id, branch_id, name,
         f"supprime la métrique {metric}", change,
     )  # fmt: skip
+
+
+# --- Mise en page des diagrammes (ticket 05744921) ------------------------------
+#
+# Le texte d'un diagramme est généré à chaque ouverture et n'est jamais rangé ; seule sa
+# mise en page l'est, dans `domaines/<domaine>.class.yaml` (domaine entier) et
+# `domaines/<domaine>.<nom>.class.yaml` (diagramme consultable depuis un dataset), par
+# `domains/documents.py`. Une écriture est une modification du brouillon comme une autre.
+#
+# Epic dfd37035, « Attention pour la mise en page » : aucun écran n'alimente ces routes
+# tant que le placement des boîtes par référence n'est pas corrigé dans le composant.
+
+
+async def _layout_result[T](call: Awaitable[T], name: str) -> T:
+    try:
+        return await call
+    except _NotFound:
+        raise ApiError("domain_not_found", status_code=404, name=name) from None
+    except DomainError as exc:
+        raise _domain_error(exc) from None
+
+
+def _sent_positions(body: LayoutBody, diagram: DomainDiagram) -> Mapping[str, Any]:
+    """Les positions par nom de dataset que porte la demande. De l'annexe du composant, on
+    ne garde que la position des boîtes du diagramme (`layout_positions`) ; une position
+    présente mais invalide y est refusée, pas ignorée, et une annexe sans `items` n'efface
+    pas la mise en page."""
+    if (body.positions is None) == (body.extend is None):
+        raise DomainError("diagram_layout_invalid")
+    if body.positions is not None:
+        return body.positions
+    items = (body.extend or {}).get("items")
+    if not isinstance(items, Mapping):
+        raise DomainError("diagram_layout_invalid")
+    for dataset, box in diagram.ids().items():
+        entry = items.get(box)
+        if not isinstance(entry, Mapping) or "position" not in entry:
+            continue
+        if position_of(entry["position"]) is None:
+            raise DomainError("diagram_position_invalid", dataset)
+    return diagram.positions(body.extend)
+
+
+def _domain_layout_payload(layout: Layout, diagram: DomainDiagram) -> dict[str, object]:
+    """`positions` : par nom de dataset, telles qu'elles sont rangées. `extend` : les
+    mêmes, dans l'annexe à donner au composant avec le texte du diagramme
+    (`layout_extend`), par identifiant de boîte. `ignored` : les noms laissés de côté
+    parce qu'ils ne sont pas des datasets du domaine."""
+    return {
+        "positions": layout.positions,
+        "extend": diagram.extend(layout.positions),
+        "ignored": layout.ignored,
+    }
+
+
+@router.get("/{name}/diagram/layout")
+async def get_domain_diagram_layout(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    workdir: WorkdirDep,
+    _: CurationRead,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    name: str,
+) -> dict[str, object]:
+    """La mise en page rangée pour le diagramme du domaine entier
+    (`domaines/<domaine>.class.yaml`). Fichier absent : aucune position, sans erreur."""
+    ctx, _ref = await _ctx(conn, crypto, workdir, space_id, branch_id)
+
+    def read(root: Path) -> tuple[Domain, Layout]:
+        domain = _read_or_raise(root, name)
+        return domain, read_layout(root, domain)
+
+    domain, layout = await _layout_result(ctx.read(read), name)
+    return _domain_layout_payload(layout, domain_diagram(domain))
+
+
+@router.put("/{name}/diagram/layout")
+async def put_domain_diagram_layout(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    workdir: WorkdirDep,
+    user: CurationWrite,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    name: str,
+    body: LayoutBody,
+) -> dict[str, object]:
+    """Range la mise en page du diagramme du domaine entier : elle remplace celle qui
+    était rangée. Seul `domaines/<domaine>.class.yaml` change ; sans position, il est
+    supprimé. Une valeur invalide est refusée (`diagram_position_invalid`) sans rien
+    écrire."""
+    ctx, _ref = await _ctx(conn, crypto, workdir, space_id, branch_id)
+    done: list[tuple[Domain, Layout]] = []
+
+    def write(root: Path) -> None:
+        domain = _read_or_raise(root, name)
+        positions = _sent_positions(body, domain_diagram(domain))
+        done.append((domain, write_layout(root, domain, positions)))
+
+    message = f"domaine {name} : mise en page du diagramme"
+    await _layout_result(ctx.write(user.email, message, write), name)
+    domain, layout = done[0]
+    log.info("domain_layout_written", name=name, boxes=len(layout.positions), author=user.email)
+    return _domain_layout_payload(layout, domain_diagram(domain))
+
+
+def _dataset_layout_payload(layout: Layout) -> dict[str, object]:
+    return {"positions": layout.positions, "ignored": layout.ignored}
+
+
+@router.get("/{name}/datasets/{dataset}/diagram/layout")
+async def get_dataset_diagram_layout(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    workdir: WorkdirDep,
+    _: CurationRead,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    name: str,
+    dataset: str,
+) -> dict[str, object]:
+    """La mise en page rangée pour le diagramme consultable depuis ce dataset
+    (`domaines/<domaine>.<nom>.class.yaml`), par nom de dataset. Fichier absent : aucune
+    position. Un dataset qui n'est pas dans le domaine : `dataset_not_found`.
+
+    Pas d'annexe du composant ici : les identifiants de boîte appartiennent au texte d'un
+    diagramme, et celui d'un dataset n'est pas encore généré (ticket 947f7416)."""
+    ctx, _ref = await _ctx(conn, crypto, workdir, space_id, branch_id)
+
+    def read(root: Path) -> Layout:
+        return read_layout(root, _read_or_raise(root, name), dataset)
+
+    return _dataset_layout_payload(await _layout_result(ctx.read(read), name))
+
+
+@router.put("/{name}/datasets/{dataset}/diagram/layout")
+async def put_dataset_diagram_layout(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    workdir: WorkdirDep,
+    user: CurationWrite,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    name: str,
+    dataset: str,
+    body: DatasetLayoutBody,
+) -> dict[str, object]:
+    """Range la mise en page du diagramme consultable depuis ce dataset. Seul
+    `domaines/<domaine>.<nom>.class.yaml` change : la mise en page du domaine entier et
+    celles des autres datasets ne sont pas touchées."""
+    ctx, _ref = await _ctx(conn, crypto, workdir, space_id, branch_id)
+    done: list[Layout] = []
+
+    def write(root: Path) -> None:
+        domain = _read_or_raise(root, name)
+        done.append(write_layout(root, domain, body.positions, dataset))
+
+    message = f"domaine {name} : mise en page du diagramme de {dataset}"
+    await _layout_result(ctx.write(user.email, message, write), name)
+    log.info("dataset_layout_written", name=name, dataset=dataset, author=user.email)
+    return _dataset_layout_payload(done[0])

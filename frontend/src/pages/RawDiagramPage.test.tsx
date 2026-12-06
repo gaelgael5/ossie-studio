@@ -1,9 +1,10 @@
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { RawDiagramPage, diagramName, isDiagramSelection } from './RawDiagramPage'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { RawDiagramPage, diagramName, isDiagramSelection, withoutFrontMatter } from './RawDiagramPage'
 import { renderMermaid } from '../components/mermaidRender'
+import type { ClassSource } from '../urbanClass'
 
 // Mermaid ne se dessine pas sous jsdom : la doublure rend un SVG témoin, ou l'erreur
 // de syntaxe que Mermaid lèverait.
@@ -11,6 +12,60 @@ vi.mock('../components/mermaidRender', () => ({
   renderMermaid: vi.fn(),
   renderErrorMessage: (err: unknown) => (err instanceof Error ? err.message : String(err)),
 }))
+// Le composant `<urban-class>` vient du serveur : ici, un élément qui note ce qu'on lui
+// donne. Son dessin se vérifie dans un navigateur.
+vi.mock('../urbanClass', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../urbanClass')>()),
+  loadUrbanClass: () => Promise.resolve(),
+}))
+
+class FakeClass extends HTMLElement {
+  readonly = false
+  schemaResolver: unknown = null
+  sources: ClassSource[] = []
+  setSource(source: ClassSource) {
+    this.sources.push(source)
+  }
+}
+
+beforeAll(() => {
+  customElements.define('urban-class', FakeClass)
+})
+
+/** L'élément `<urban-class>` une fois qu'il a reçu son diagramme. */
+async function drawn(): Promise<FakeClass> {
+  let element: FakeClass | null = null
+  await waitFor(() => {
+    element = document.querySelector<FakeClass>('urban-class')
+    expect(element?.sources.length).toBeGreaterThan(0)
+  })
+  return element as unknown as FakeClass
+}
+
+const CLASSES = `---
+title: Modèle de commande
+---
+classDiagram
+  class Commande {
+    +int numero
+  }
+  Commande --> Client
+`
+const ENTITIES = 'erDiagram\n  CLIENT ||--o{ COMMANDE : passe\n'
+
+const CLASS_DIAGRAM = {
+  path: 'docs/modele.mmd/1.mmd',
+  origin: 'docs/modele.mmd',
+  block: 1,
+  format: 'mermaid',
+  kind: 'class',
+  title: 'Modèle de commande',
+  elements: ['Commande', 'Client'],
+  participants: [],
+  error: '',
+  error_detail: '',
+  text: CLASSES,
+}
 
 const SEQUENCE = `---
 title: Commande
@@ -133,5 +188,65 @@ describe('RawDiagramPage', () => {
     expect(renderMermaid).not.toHaveBeenCalled()
     // Seul l'API de l'application est appelée : jamais plantuml.com, kroki…
     expect(calls.every((url) => url.startsWith('/api/'))).toBe(true)
+    // Un diagramme de classes PlantUML n'est pas donné au composant : il ne le convertit pas.
+    expect(document.querySelector('urban-class')).toBeNull()
+  })
+})
+
+describe('RawDiagramPage : diagrammes de classes et entité-relation (ticket 9cd9eff0)', () => {
+  it('le bloc `---` de configuration est blanchi, les numéros de ligne gardés', () => {
+    expect(withoutFrontMatter(CLASSES)).toBe('\n\n\nclassDiagram\n  class Commande {\n    +int numero\n  }\n  Commande --> Client\n')
+    expect(withoutFrontMatter('\n---\ntitle: X\n---\nerDiagram\n')).toBe('\n\n\n\nerDiagram\n')
+    // Sans bloc, ou avec un bloc jamais fermé : le texte tel quel.
+    expect(withoutFrontMatter(ENTITIES)).toBe(ENTITIES)
+    expect(withoutFrontMatter('---\ntitle: X\nclassDiagram\n')).toBe('---\ntitle: X\nclassDiagram\n')
+  })
+
+  it('un classDiagram Mermaid est dessiné par <urban-class>, en lecture seule, sans annexe', async () => {
+    const user = userEvent.setup()
+    setup(CLASS_DIAGRAM)
+    const element = await drawn()
+    expect(element.readonly).toBe(true)
+    expect(element.sources).toEqual([{ mermaid: withoutFrontMatter(CLASSES), extend: null }])
+    expect(screen.getByRole('region', { name: 'Diagramme « Modèle de commande »' })).toContainElement(element)
+    expect(renderMermaid).not.toHaveBeenCalled()
+    expect(screen.getByText('Classes')).toBeInTheDocument()
+    const elements = screen.getByRole('list', { name: 'Éléments nommés du diagramme' })
+    expect(within(elements).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Commande', 'Client'])
+    // Le texte source reste entier, bloc `---` compris.
+    await user.click(screen.getByRole('tab', { name: 'Texte source' }))
+    expect(screen.getByText(/title: Modèle de commande/)).toBeInTheDocument()
+    expect(document.querySelector('urban-class')).toBeNull()
+  })
+
+  it('un erDiagram Mermaid est dessiné par le même composant', async () => {
+    setup({ ...CLASS_DIAGRAM, path: 'docs/donnees.mmd/1.mmd', origin: 'docs/donnees.mmd', kind: 'er', title: '', elements: ['CLIENT', 'COMMANDE'], text: ENTITIES })
+    const element = await drawn()
+    expect(element.readonly).toBe(true)
+    expect(element.sources).toEqual([{ mermaid: ENTITIES, extend: null }])
+    expect(screen.getByRole('region', { name: 'Diagramme « donnees.mmd »' })).toContainElement(element)
+    expect(screen.getByText('Entités-relations')).toBeInTheDocument()
+    expect(renderMermaid).not.toHaveBeenCalled()
+  })
+
+  it('un diagramme de classes mal formé garde son erreur et le chemin d’avant, sans le composant', async () => {
+    vi.mocked(renderMermaid).mockImplementation(() => Promise.reject(new Error('Parse error on line 4')))
+    const user = userEvent.setup()
+    const broken = 'classDiagram\n  class Cassee {\n    +int x\n'
+    setup({ ...CLASS_DIAGRAM, title: '', elements: [], error: 'syntax', error_detail: 'line 2: unclosed "{"', text: broken })
+    expect(await screen.findByText(/Diagramme mal formé/)).toBeInTheDocument()
+    expect(screen.getByText('line 2: unclosed "{"')).toBeInTheDocument()
+    const alert = await screen.findByRole('alert')
+    expect(within(alert).getByText('Parse error on line 4')).toBeInTheDocument()
+    expect(document.querySelector('urban-class')).toBeNull()
+    await user.click(screen.getByRole('tab', { name: 'Texte source' }))
+    expect(screen.getByText(/class Cassee/)).toBeInTheDocument()
+  })
+
+  it('une séquence ou un autre genre Mermaid garde le rendu Mermaid', async () => {
+    vi.mocked(renderMermaid).mockResolvedValue('<svg data-testid="rendu"></svg>')
+    setup({ ...CLASS_DIAGRAM, kind: 'flowchart', text: 'flowchart TD\n  A --> B\n' })
+    expect(await screen.findByTestId('rendu')).toBeInTheDocument()
+    expect(document.querySelector('urban-class')).toBeNull()
   })
 })

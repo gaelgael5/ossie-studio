@@ -52,7 +52,7 @@ def test_niveau_selon_le_type_de_document() -> None:
     assert level_for("parseable", "error", "cartographie/imports/a/f.yaml", []) == "error"
     # Le niveau déclaré est le plus haut : un avertissement reste un avertissement.
     assert (
-        level_for("domain", "warning", "domaines/d.extend.yaml", [{"document_type": "domaine"}])
+        level_for("domain", "warning", "domaines/d.domain.yaml", [{"document_type": "domaine"}])
         == "warning"
     )
 

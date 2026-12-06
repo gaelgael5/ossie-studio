@@ -6,16 +6,22 @@ Gael, 19/11/2026 : « Deux types de dataset. Les datasets qui dérivent d'un raw
 ordinaire, `derived: false` et sans asset : aucun format nouveau.
 
 - **consultable** (décision du 24/11 : on garde oui / non) : `source` saisi (table,
-  vue ou requête SQL), le dataset va dans `<nom>.ossie.yaml` ; sinon virtuel, dans
-  `<nom>.virtuel.ossie.yaml`, avec `source: manuel:<domaine>/<dataset>` écrit ici.
+  vue ou requête SQL), le dataset va dans `<domaine>.<nom>.dataset.yaml` ; sinon
+  virtuel, dans `<domaine>.<nom>.vdataset.yaml`, avec
+  `source: manuel:<domaine>/<dataset>` écrit ici.
 - un champ d'un dataset virtuel a pour expression son nom (rien à saisir) ;
 - le type d'un champ est facultatif et pris dans `DATATYPES` (Ossie 0.3), dans le
-  `.extend.yaml` ;
+  `.extend.yaml` du dataset ;
 - renommer un champ ou le dataset fait suivre relations, références et clés ;
   supprimer un champ retire les liens qui l'utilisent. Ces effets sont d'abord
-  listés (`impacts`) : l'écran les montre avant de confirmer.
+  listés (`impacts`) : l'écran les montre avant de confirmer ;
 - un dataset **dérivé** ne se modifie pas ici, sauf son nom (ticket a35376b9) :
-  même suivi des liens, même confirmation (`_rename_derived`).
+  même suivi des liens, même confirmation (`_rename_derived`) ;
+- le slug du nom nomme les fichiers du dataset (ticket 8962ed8d) : un nom dont le
+  slug est déjà celui d'un autre dataset du domaine est refusé, en nommant cet
+  autre dataset ;
+- renommer le dataset est noté dans le domaine (`Domain.rename_dataset`) : à
+  l'écriture, les mises en page des diagrammes le suivent (ticket 05744921).
 
 Fonctions pures, appelées par l'API dans le brouillon de la personne.
 """
@@ -31,6 +37,7 @@ from ossie_studio.domains.documents import (
     DomainError,
     DomainField,
     check_domain,
+    dataset_slug,
 )
 
 MANUAL_SOURCE_PREFIX = "manuel:"
@@ -211,6 +218,23 @@ def _apply(
     return impacts
 
 
+def _refuse_slug_taken(domain: Domain, old: Dataset | None, name: str) -> None:
+    """Le slug du nom nomme les fichiers (ticket 8962ed8d) : « Client web » puis
+    « client-web » se disputeraient les mêmes. Refusé en nommant le dataset déjà
+    présent ; un nom identique reste le refus `dataset_name_taken`."""
+    slug = dataset_slug(name)
+    holder = next(
+        (
+            d
+            for d in domain.datasets
+            if d is not old and d.name != name and dataset_slug(d.name) == slug
+        ),
+        None,
+    )
+    if slug and holder is not None:
+        raise DomainError("dataset_slug_taken", holder.name)
+
+
 def _rename_derived(domain: Domain, old: Dataset, raw_name: str) -> tuple[Dataset, list[Impact]]:
     """Renomme un dataset dérivé (ticket a35376b9) : seul son nom change. L'asset, le
     lien `asset {source, path}`, la `source` Ossie et les champs restent ceux de
@@ -224,9 +248,12 @@ def _rename_derived(domain: Domain, old: Dataset, raw_name: str) -> tuple[Datase
     if domain.dataset(new.name) is not None:
         # Avant `_apply` : un refus ne laisse aucun lien déjà réécrit en mémoire.
         raise DomainError("dataset_name_taken", new.name)
+    _refuse_slug_taken(domain, old, new.name)
     impacts = _apply(domain, old.name, new, {}, set())
     domain.datasets[domain.datasets.index(old)] = new
     check_domain(domain)
+    # Comme un dataset manuel : ses mises en page de diagramme le suivent (05744921).
+    domain.rename_dataset(old.name, new.name)
     return new, impacts
 
 
@@ -253,6 +280,7 @@ def save_manual_dataset(
                 raise DomainError("dataset_derived_readonly", current)
             return _rename_derived(domain, old, data.name)
     new = _build(domain, data)
+    _refuse_slug_taken(domain, old, new.name)
     if old is not None:
         # Le lien de référentiel d'un champ le suit quand il est renommé ; un champ
         # supprimé l'emporte, et son groupe de clé composée devient partiel, signalé
@@ -269,4 +297,8 @@ def save_manual_dataset(
     else:
         domain.datasets[domain.datasets.index(old)] = new
     check_domain(domain)
+    if current is not None:
+        # Les mises en page des diagrammes suivent le nouveau nom à l'écriture du
+        # domaine (ticket 05744921).
+        domain.rename_dataset(current, new.name)
     return new, impacts

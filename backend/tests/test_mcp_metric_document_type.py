@@ -47,23 +47,27 @@ async def test_ecrire_lire_lister_supprimer(app: FastAPI, space: ApiSpace) -> No
     error, body = await _write(app, space, DOMAIN, CLIENT, COMMANDE, CA)
     assert not error, body
     files = await _files(app, space)
-    model = yaml.safe_load(files["ventes.ossie.yaml"])["semantic_model"][0]
-    # Le document Ossie garde la forme standard ; datasets et type dans l'extension.
-    assert model["metrics"] == [
+    head = yaml.safe_load(files["ventes.domain.yaml"])
+    # La métrique garde la forme standard d'Ossie, dans `ventes.domain.yaml` (ticket
+    # 8962ed8d) ; ses datasets et son type à côté.
+    assert head["metrics"] == [
         {
             "name": "ca",
             "expression": {"dialects": [{"dialect": "ANSI_SQL", "expression": "SUM(commande.id)"}]},
             "description": "Métrique ca.",
         }
     ]
-    extend = yaml.safe_load(files["ventes.extend.yaml"])
-    assert extend["metrics"] == {"ca": {"datasets": ["commande", "client"], "datatype": "Decimal"}}
+    assert head["metric_extensions"] == {
+        "ca": {"datasets": ["commande", "client"], "datatype": "Decimal"}
+    }
+    for file in ("ventes.client.dataset.yaml", "ventes.commande.dataset.yaml"):
+        assert "metrics" not in yaml.safe_load(files[file])["semantic_model"][0]
 
     error, listed = await _call(
         app, space, "list_documents", document_type="metrique_dataset", branch="draft"
     )
     [item] = listed["documents"]
-    assert item["path"] == "domaines/ventes.ossie.yaml"
+    assert item["path"] == "domaines/ventes.domain.yaml"
     assert (item["datasets"], item["datatype"]) == (["commande", "client"], "Decimal")
     error, read = await _call(
         app, space, "read_document", document_type="metrique_dataset",
@@ -93,7 +97,8 @@ async def test_ecrire_lire_lister_supprimer(app: FastAPI, space: ApiSpace) -> No
         documents=[{**same, "version": read["version"], "delete": True}],
     )  # fmt: skip
     assert not error, body
-    assert "metrics" not in yaml.safe_load((await _files(app, space))["ventes.extend.yaml"])
+    head = yaml.safe_load((await _files(app, space))["ventes.domain.yaml"])
+    assert "metrics" not in head and "metric_extensions" not in head
 
 
 async def test_memes_refus_que_l_ecran(app: FastAPI, space: ApiSpace) -> None:  # noqa: F811
@@ -129,11 +134,14 @@ def _indexed(root: Path, rel: str) -> Any:
 
 def test_index_range_la_metrique_et_la_relie_a_ses_datasets(tmp_path: Path) -> None:
     write_domain(tmp_path, VENTES)
-    ossie = _indexed(tmp_path, "domaines/ventes.ossie.yaml")
-    extend = _indexed(tmp_path, "domaines/ventes.extend.yaml")
-    assert doc_key("metrique_dataset", "ventes", "nb_commandes") in ossie.keys
-    assert doc_key("dataset", "ventes", "Commandes") in extend.refs
+    head = _indexed(tmp_path, "domaines/ventes.domain.yaml")
+    assert doc_key("metrique_dataset", "ventes", "nb_commandes") in head.keys
+    assert doc_key("dataset", "ventes", "Commandes") in head.refs
+    # Le dataset cité porte cette clé, dans son propre fichier.
+    dataset = _indexed(tmp_path, "domaines/ventes.commandes.dataset.yaml")
+    assert doc_key("dataset", "ventes", "Commandes") in dataset.keys
+    assert not any(k.startswith("metrique_dataset") for k in dataset.keys)
     # Domaine sans métrique : rien de plus dans l'index.
     write_domain(tmp_path, Domain(name="vide", datasets=VENTES.datasets[:1]))
-    empty = _indexed(tmp_path, "domaines/vide.ossie.yaml")
+    empty = _indexed(tmp_path, "domaines/vide.domain.yaml")
     assert not any(k.startswith("metrique_dataset") for k in empty.keys)

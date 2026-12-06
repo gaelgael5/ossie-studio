@@ -128,7 +128,8 @@ def missing_objects(root: Path, refs: tuple[str, ...]) -> list[str]:
 
 @dataclass(frozen=True)
 class DatasetRef:
-    """Un dataset de domaine : `domaines/<domaine>.*.yaml`, dataset `dataset`."""
+    """Un dataset de domaine : le dataset nommé `dataset` du domaine `domaine` (ses
+    fichiers : `domaines/<domaine>.<slug du nom>.*.yaml`)."""
 
     domain: str
     dataset: str

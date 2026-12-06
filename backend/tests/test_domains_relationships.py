@@ -1,5 +1,8 @@
 """Relations et références d'un domaine à la main (ticket 4e856094) : créer,
-modifier, supprimer ; clés composées ; refus nommés ; document Ossie valide."""
+modifier, supprimer ; clés composées ; refus nommés ; document Ossie valide.
+
+Depuis le ticket 8962ed8d, les relations sont rangées dans `<domaine>.domain.yaml`,
+sous les noms de la norme Ossie."""
 
 from __future__ import annotations
 
@@ -11,6 +14,8 @@ import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient
 
+from ossie_studio.domains.documents import _ossie_document, read_domain
+from ossie_studio.parsers.conventions import dump_schema, load_schema
 from ossie_studio.sources.explorer import clear_caches
 from tests.space_fixture import ApiSpace, admin_workdir, make_api_space
 from tests.test_domains import _valid_ossie
@@ -47,16 +52,21 @@ async def sp(client: AsyncClient, app: FastAPI, tmp_path: Path) -> ApiSpace:
     return space
 
 
-async def _ossie(app: FastAPI, sp: ApiSpace) -> str:
+async def _ossie(app: FastAPI, sp: ApiSpace) -> tuple[dict[str, Any], str]:
+    """`expedition.domain.yaml` du brouillon, et le document Ossie complet des datasets
+    consultables assemblé à partir de ses fichiers."""
     workdir = await admin_workdir(app, sp)
 
-    def read(root: Path) -> str:
-        return (root / "domaines/expedition.ossie.yaml").read_text(encoding="utf-8")
+    def read(root: Path) -> tuple[dict[str, Any], str]:
+        head = load_schema((root / "domaines/expedition.domain.yaml").read_text(encoding="utf-8"))
+        domain = read_domain(root, "expedition")
+        assert domain is not None
+        return head, dump_schema(_ossie_document(domain, True))
 
-    text: str = await workdir.read_branch(
+    found: tuple[dict[str, Any], str] = await workdir.read_branch(
         uuid.UUID(sp.space_id), "work/principale", sp.url, "x", None, read
     )
-    return text
+    return found
 
 
 def _api(sp: ApiSpace, rest: str = "") -> str:
@@ -64,7 +74,7 @@ def _api(sp: ApiSpace, rest: str = "") -> str:
 
 
 async def test_relation_simple_et_composee(app: FastAPI, sp: ApiSpace) -> None:
-    """Critère 1 : écrites dans le document Ossie, valides au schéma 0.1.1."""
+    """Critère 1 : écrites sous la forme Ossie, valides au schéma 0.1.1."""
     simple = {
         "name": "colis_commande",
         "from_dataset": "Colis",
@@ -85,7 +95,23 @@ async def test_relation_simple_et_composee(app: FastAPI, sp: ApiSpace) -> None:
     assert r.status_code == 201, r.text
     names = [rel["name"] for rel in r.json()["relationships"]]
     assert names == ["colis_commande", "colis_tarif"]
-    text = await _ossie(app, sp)
+    head, text = await _ossie(app, sp)
+    assert head["relationships"] == [
+        {
+            "name": "colis_commande",
+            "from": "Colis",
+            "to": "Commande",
+            "from_columns": ["commande_id"],
+            "to_columns": ["id"],
+        },
+        {
+            "name": "colis_tarif",
+            "from": "Colis",
+            "to": "Tarif",
+            "from_columns": ["pays", "mode"],
+            "to_columns": ["pays", "mode"],
+        },
+    ]
     _valid_ossie(text)
     assert "colis_tarif" in text and "commande_id" in text
     taken = await sp.client.post(_api(sp, "/relationships"), json=simple)

@@ -29,6 +29,10 @@ import unicodedata
 from collections.abc import Iterable, Mapping
 from typing import Any
 
+# Assets du composant `<urban-class>` (sous /api : seul préfixe relayé par le nginx du
+# front ; jamais par un CDN), comme ceux des autres composants urban-*.
+CLASS_EDITOR_PATH = "/api/class"
+
 INDENT = "  "
 EXTEND_VERSION = 1
 # Identifiant d'une relation ou d'une note (contrat : `<préfixe>-<4 à 8 caractères base36>`).

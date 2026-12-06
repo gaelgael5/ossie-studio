@@ -115,27 +115,41 @@ RELATION = {
 
 
 async def test_creer_un_domaine_en_un_lot(app: FastAPI, space: ApiSpace) -> None:
-    """Critère 1 : un seul write_documents (ordre libre) ; les trois fichiers sont
-    écrits ; le document Ossie passe le schéma officiel et ne porte rien de hors norme.
-    Une relation entre un consultable et un virtuel reste refusée par le service
-    (question 4 de l'epic des domaines)."""
+    """Critère 1 : un seul write_documents (ordre libre) ; les fichiers du domaine sont
+    écrits (un jeu par dataset et `ventes.domain.yaml`, ticket 8962ed8d) ; chaque
+    document Ossie passe le schéma officiel et ne porte rien de hors norme. Une relation
+    entre un consultable et un virtuel reste refusée par le service (question 4 de
+    l'epic des domaines)."""
     error, body = await _write(app, space, RELATION, PANIER, CLIENT, COMMANDE, DOMAIN)
     assert not error, body
     files = await _files(app, space)
-    assert set(files) == {"ventes.ossie.yaml", "ventes.virtuel.ossie.yaml", "ventes.extend.yaml"}
-    ossie = yaml.safe_load(files["ventes.ossie.yaml"])
-    _check(_ossie_validator(), ossie, "ossie_invalid")  # le schéma officiel
-    [model] = ossie["semantic_model"]
-    assert [d["name"] for d in model["datasets"]] == ["client", "commande"]
-    assert model["relationships"][0]["name"] == "commande-client"
-    text = files["ventes.ossie.yaml"]
-    for foreign in ("consultable", "derived", "datatype", "label: Ventes"):
-        assert foreign not in text, foreign
-    virtual = yaml.safe_load(files["ventes.virtuel.ossie.yaml"])
-    assert [d["name"] for d in virtual["semantic_model"][0]["datasets"]] == ["panier"]
-    extend = yaml.safe_load(files["ventes.extend.yaml"])
-    assert extend["label"] == "Ventes"
-    assert extend["datasets"]["client"]["fields"] == {"nom": {"datatype": "String"}}
+    assert set(files) == {
+        "ventes.domain.yaml",
+        "ventes.client.dataset.yaml",
+        "ventes.client.extend.yaml",
+        "ventes.commande.dataset.yaml",
+        "ventes.commande.extend.yaml",
+        "ventes.panier.vdataset.yaml",
+        "ventes.panier.extend.yaml",
+    }
+    for file, name in (
+        ("ventes.client.dataset.yaml", "client"),
+        ("ventes.commande.dataset.yaml", "commande"),
+        ("ventes.panier.vdataset.yaml", "panier"),
+    ):
+        ossie = yaml.safe_load(files[file])
+        _check(_ossie_validator(), ossie, "ossie_invalid", file)  # le schéma officiel
+        [model] = ossie["semantic_model"]
+        assert set(model) == {"name", "datasets"} and model["name"] == "ventes"
+        assert [d["name"] for d in model["datasets"]] == [name]
+        for foreign in ("consultable", "derived", "datatype", "label: Ventes"):
+            assert foreign not in files[file], (file, foreign)
+    head = yaml.safe_load(files["ventes.domain.yaml"])
+    assert head["label"] == "Ventes"
+    assert head["relationships"][0]["name"] == "commande-client"
+    assert head["datasets"] == ["client", "commande", "panier"]
+    extend = yaml.safe_load(files["ventes.client.extend.yaml"])
+    assert extend == {"version": 1, "derived": False, "fields": {"nom": {"datatype": "String"}}}
     crossed = {
         **RELATION,
         "identity": {"domain": "ventes", "name": "panier-client"},
@@ -163,7 +177,7 @@ async def test_passer_un_dataset_en_non_consultable_le_deplace(
         identity=CLIENT["identity"],
         branch="draft",
     )
-    assert read["path"] == "domaines/ventes.ossie.yaml"
+    assert read["path"] == "domaines/ventes.client.dataset.yaml"
     error, body = await _call(
         app,
         space,
@@ -174,14 +188,18 @@ async def test_passer_un_dataset_en_non_consultable_le_deplace(
         operations=[{"op": "set", "path": "$.extension.consultable", "value": False}],
     )
     assert not error, body
-    assert body["document"]["path"] == "domaines/ventes.virtuel.ossie.yaml"
+    assert body["document"]["path"] == "domaines/ventes.client.vdataset.yaml"
     files = await _files(app, space)
-    assert "ventes.ossie.yaml" not in files
-    names = [
-        d["name"]
-        for d in yaml.safe_load(files["ventes.virtuel.ossie.yaml"])["semantic_model"][0]["datasets"]
+    # Le fichier du dataset change de suffixe ; son extension ne bouge pas de nom.
+    assert sorted(files) == [
+        "ventes.client.extend.yaml",
+        "ventes.client.vdataset.yaml",
+        "ventes.domain.yaml",
+        "ventes.panier.extend.yaml",
+        "ventes.panier.vdataset.yaml",
     ]
-    assert sorted(names) == ["client", "panier"]
+    moved = yaml.safe_load(files["ventes.client.vdataset.yaml"])
+    assert [d["name"] for d in moved["semantic_model"][0]["datasets"]] == ["client"]
 
 
 async def test_supprimer_un_dataset_cite(app: FastAPI, space: ApiSpace) -> None:
@@ -249,8 +267,8 @@ async def test_lister_lire_et_schema(app: FastAPI, space: ApiSpace) -> None:
         branch="draft",
     )
     by_name = {d["identity"]["name"]: d for d in listed["documents"]}
-    assert by_name["client"]["path"] == "domaines/ventes.ossie.yaml"
-    assert by_name["panier"]["path"] == "domaines/ventes.virtuel.ossie.yaml"
+    assert by_name["client"]["path"] == "domaines/ventes.client.dataset.yaml"
+    assert by_name["panier"]["path"] == "domaines/ventes.panier.vdataset.yaml"
     assert by_name["client"]["consultable"] is True and by_name["client"]["fields"] == 2
     error, read = await _call(
         app,
@@ -271,7 +289,7 @@ async def test_lister_lire_et_schema(app: FastAPI, space: ApiSpace) -> None:
     assert not error, schema
     assert schema["schema"]["properties"]["ossie"] == {"$ref": "#/$defs/Dataset"}
     assert "Dataset" in schema["schema"]["$defs"]
-    error, body = await _write(app, space, {**CLIENT, "path": "domaines/autre.ossie.yaml"})
+    error, body = await _write(app, space, {**CLIENT, "path": "domaines/ventes.autre.dataset.yaml"})
     assert error and body["errors"][0]["code"] == "write_path_forbidden"
 
 

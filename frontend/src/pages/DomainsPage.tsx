@@ -49,7 +49,8 @@ export function DomainsPage() {
 
 // « Éditer » un domaine (ticket 82fc14f6). Gael, 24/11/2026 : « Ajoute un bouton
 // éditer pour pouvoir modifier le label et la description. » Le slug est montré
-// mais pas modifiable : il nomme les fichiers domaines/<slug>.* et le modèle Ossie.
+// mais pas modifiable : il nomme les fichiers du domaine (domaines/<slug>.domain.yaml,
+// domaines/<slug>.<dataset>.dataset.yaml…) et le modèle Ossie.
 function EditDomainDialog({
   spaceId,
   branchId,

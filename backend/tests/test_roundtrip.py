@@ -225,21 +225,35 @@ def test_referentiel_valeurs_ordre_garde_nouvelle_valeur_a_sa_place(tmp_path: Pa
 # --- Lot b : domaines, assets, gouvernance, imports (14bb8eb8) ---------------------
 
 
-def test_domaine_extend_commente_garde_ses_commentaires(tmp_path: Path) -> None:
+def test_domaine_commente_garde_ses_commentaires(tmp_path: Path) -> None:
+    """Les fichiers d'un domaine (ticket 8962ed8d : `<domaine>.domain.yaml` et un jeu de
+    fichiers par dataset) s'écrivent en aller-retour."""
     from dataclasses import replace
 
-    from ossie_studio.domains.documents import Domain, read_domain, write_domain
+    from ossie_studio.domains.documents import Dataset, Domain, read_domain, write_domain
 
-    write_domain(tmp_path, Domain(name="pudo", label="Pudo"))
-    extend = tmp_path / "domaines/pudo.extend.yaml"
-    before = "# domaine relu en comité\n" + extend.read_text()
-    extend.write_text(before)
+    site = Dataset("Site", "pudo.site", True, False, description="Un site.")
+    write_domain(tmp_path, Domain(name="pudo", label="Pudo", datasets=[site]))
+    head = tmp_path / "domaines/pudo.domain.yaml"
+    before = "# domaine relu en comité\n" + head.read_text()
+    head.write_text(before)
+    dataset = tmp_path / "domaines/pudo.site.dataset.yaml"
+    dataset_before = "# dataset relu en comité\n" + dataset.read_text()
+    dataset.write_text(dataset_before)
+    extend = tmp_path / "domaines/pudo.site.extend.yaml"
+    extend_before = "# rien à dire\n" + extend.read_text()
+    extend.write_text(extend_before)
     domain = read_domain(tmp_path, "pudo")
     assert domain is not None
+    domain.datasets[0].description = "Un site de retrait."
     write_domain(tmp_path, replace(domain, label="Pudo au colis"))
-    after = extend.read_text()
+    after = head.read_text()
     assert after.startswith("# domaine relu en comité\n")
     assert [line for line in _changed(before, after) if "label" not in line] == []
+    dataset_after = dataset.read_text()
+    assert dataset_after.startswith("# dataset relu en comité\n")
+    assert [ln for ln in _changed(dataset_before, dataset_after) if "description" not in ln] == []
+    assert extend.read_text() == extend_before  # rien n'y change : pas réécrit
 
 
 def test_asset_extend_ne_change_que_la_description(tmp_path: Path) -> None:

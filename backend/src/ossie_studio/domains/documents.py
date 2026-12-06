@@ -1,22 +1,51 @@
-"""Documents d'un domaine (ticket docflow bfae2d97).
+"""Fichiers d'un domaine (tickets docflow bfae2d97 puis 8962ed8d).
 
-Gael, 23/11/2026 : un **domaine** = un **modèle sémantique Ossie**. Pour un
-domaine `<nom>`, dans `domaines/` à la racine du dépôt de l'espace :
+Gael, 23/11/2026 : un **domaine** = un **modèle sémantique Ossie**. Gael, 05/12/2026 :
+un jeu de fichiers **par dataset**, tous nommés d'après le domaine. Pour un domaine
+`<domaine>`, dans `domaines/` à la racine du dépôt de l'espace, à plat :
 
 | Fichier | Contenu |
 |---|---|
-| `<nom>.ossie.yaml` | datasets consultables (table, vue), relations, métriques — Ossie 0.1.1 |
-| `<nom>.virtuel.ossie.yaml` | datasets non consultables (classe de code, contrat…) — même forme |
-| `<nom>.extend.yaml` | ce qui sort de la norme (asset, consultable, dérivé, types, références, |
-| | datasets et type des métriques) |
+| `<domaine>.domain.yaml` | le domaine : libellé, description, ordre des datasets, |
+| | relations, métriques (avec leurs datasets et leur type), références. Toujours |
+| | écrit ; le domaine existe dès que ce fichier existe |
+| `<domaine>.<nom>.dataset.yaml` | **un** dataset consultable (table, vue) — document |
+| | Ossie 0.1.1 standard : un seul modèle, nommé comme le domaine, ce seul dataset |
+| `<domaine>.<nom>.vdataset.yaml` | **un** dataset non consultable (classe de code, |
+| | contrat…) — même forme |
+| `<domaine>.<nom>.extend.yaml` | ce qui sort de la norme pour ce dataset (asset, |
+| | dérivé ; par champ : propriété d'origine, type, lien de référentiel) |
+| `<domaine>.class.yaml` | la mise en page du diagramme du domaine entier (ticket |
+| | 05744921) : la position de chaque boîte, par le nom de son dataset. Rien d'autre |
+| `<domaine>.<nom>.class.yaml` | la mise en page du diagramme consultable depuis ce |
+| | dataset — même forme. Écrit seulement s'il y a au moins une position |
 
-« La priorité est bien de garder les standards non altérés » (Gael) : aucune
-donnée propre à Ossie-studio dans un document Ossie, pas de `custom_extensions`.
-Chaque document Ossie est validé contre le JSON Schema officiel embarqué
+`<domaine>` est le slug du domaine ; `<nom>` est le slug du nom du dataset
+(`slugs.slugify` : 64 caractères au plus), le vrai nom restant dans le fichier (`name`).
+Un slug ne contient jamais de point : un nom de fichier se découpe donc sans
+ambiguïté. Deux datasets d'un domaine n'ont jamais le même slug, même si l'un est
+consultable et l'autre virtuel.
+La nature d'un dataset (consultable ou virtuel) est portée par le suffixe de son
+fichier, et par lui seul.
+
+« La priorité est bien de garder les standards non altérés » (Gael) : aucune donnée
+propre à Ossie-studio dans un `.dataset.yaml` ou un `.vdataset.yaml`, pas de
+`custom_extensions`. Chacun est validé contre le JSON Schema officiel embarqué
 (`schemas/osi-schema-0.1.1.json`) avant d'être écrit, et à la lecture.
 
-Le domaine existe dès que son `.extend.yaml` existe : Ossie exige au moins un
-dataset par document, un domaine vide n'a donc aucun document Ossie.
+`<domaine>.domain.yaml` n'est pas un document Ossie (la norme exige au moins un
+dataset par modèle) : il a son propre schéma (`DOMAIN_SCHEMA`). Les relations et les
+métriques y gardent les clés de la norme, pour que le document Ossie complet d'un
+domaine s'assemble sans transformation (`_ossie_document`, ticket 02705240).
+
+Les fichiers d'avant le ticket 8962ed8d (`<nom>.ossie.yaml`, `<nom>.virtuel.ossie.yaml`,
+`<nom>.extend.yaml` au niveau du domaine) ne sont plus ni lus ni écrits.
+
+Un fichier de mise en page n'est ni un domaine ni un dataset : le domaine se lit sans
+lui. Le texte d'un diagramme est généré à chaque ouverture (`domains/diagram.py`) et
+n'est jamais rangé ; seule la mise en page l'est (`read_layout`, `write_layout`). Elle
+suit les datasets à chaque écriture du domaine : un dataset retiré ou renommé emporte
+ou renomme ses positions et son fichier, et la suppression du domaine les emporte tous.
 
 Ce module est la **seule** porte d'écriture des fichiers d'un domaine.
 """
@@ -25,7 +54,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
@@ -33,21 +62,32 @@ from typing import Any
 
 from jsonschema import Draft202012Validator
 
+from ossie_studio.diagram_text import position_of
 from ossie_studio.parsers.conventions import SchemaReadError, dump_schema, load_schema
 from ossie_studio.roundtrip import write_document
+from ossie_studio.slugs import slugify
 
 DOMAINS_DIR = "domaines"
 OSSIE_VERSION = "0.1.1"
-OSSIE_SUFFIX = ".ossie.yaml"
-VIRTUAL_SUFFIX = ".virtuel.ossie.yaml"
-EXTEND_SUFFIX = ".extend.yaml"
+# Genre d'un fichier de domaine : l'avant-dernière partie de son nom.
+DOMAIN_KIND = "domain"
+DATASET_KIND = "dataset"
+VIRTUAL_KIND = "vdataset"
+EXTEND_KIND = "extend"
+CLASS_KIND = "class"
+DOMAIN_VERSION = 1
 EXTEND_VERSION = 1
+CLASS_VERSION = 1
 # Dialecte des expressions : le nom de la colonne (consultable) ou de la
 # propriété (virtuel) ; Ossie exige au moins une expression par champ.
 DIALECT = "ANSI_SQL"
 
 _NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 _SCHEMA_FILE = Path(__file__).parent / "schemas" / "osi-schema-0.1.1.json"
+_YAML = "yaml"
+# Genres des fichiers propres à un dataset, et genres au niveau du domaine.
+_DATASET_KINDS = frozenset({DATASET_KIND, VIRTUAL_KIND, EXTEND_KIND, CLASS_KIND})
+_DOMAIN_KINDS = frozenset({DOMAIN_KIND, CLASS_KIND})
 
 
 class DomainError(ValueError):
@@ -61,6 +101,81 @@ class DomainError(ValueError):
 
 def is_valid_domain_name(name: str) -> bool:
     return bool(name) and len(name) <= 64 and bool(_NAME.match(name))
+
+
+# --- Noms de fichiers -----------------------------------------------------------
+
+
+def dataset_slug(name: str) -> str:
+    """Le `<nom>` des fichiers d'un dataset : le slug de son nom (64 caractères au
+    plus, ticket e5f34151 : deux noms longs qui ne diffèrent qu'après la coupe ont le
+    même), vide si le nom n'a ni lettre ni chiffre exploitable (refusé par
+    `check_domain`, jamais remplacé par un nom de repli)."""
+    return slugify(name, fallback="")
+
+
+def domain_file(domain: str) -> str:
+    return f"{domain}.{DOMAIN_KIND}.{_YAML}"
+
+
+def dataset_file(domain: str, dataset: str, consultable: bool) -> str:
+    """Le fichier du dataset nommé `dataset` : sa nature est dans le suffixe."""
+    kind = DATASET_KIND if consultable else VIRTUAL_KIND
+    return f"{domain}.{dataset_slug(dataset)}.{kind}.{_YAML}"
+
+
+def extend_file(domain: str, dataset: str) -> str:
+    return f"{domain}.{dataset_slug(dataset)}.{EXTEND_KIND}.{_YAML}"
+
+
+def layout_file(domain: str, dataset: str | None = None) -> str:
+    """Le fichier de mise en page du diagramme du domaine entier, ou de celui qu'on
+    consulte depuis le dataset nommé `dataset` : le même `<nom>` que ses autres fichiers."""
+    if dataset is None:
+        return f"{domain}.{CLASS_KIND}.{_YAML}"
+    return f"{domain}.{dataset_slug(dataset)}.{CLASS_KIND}.{_YAML}"
+
+
+@dataclass(frozen=True, order=True)
+class DomainFile:
+    """Un fichier de `domaines/` reconnu par son nom."""
+
+    name: str  # nom du fichier
+    domain: str
+    kind: str  # domain | dataset | vdataset | extend | class
+    dataset: str = ""  # slug du dataset ; vide pour un fichier au niveau du domaine
+
+
+def parse_file_name(name: str) -> DomainFile | None:
+    """Le fichier de domaine que désigne ce nom de fichier, None pour tout autre nom
+    (dont les fichiers d'avant le ticket 8962ed8d, ignorés). Un slug ne contient pas
+    de point : `<domaine>.<genre>.yaml` ou `<domaine>.<nom>.<genre>.yaml`."""
+    parts = name.split(".")
+    if parts[-1] != _YAML or not is_valid_domain_name(parts[0]):
+        return None
+    if len(parts) == 3 and parts[1] in _DOMAIN_KINDS:
+        return DomainFile(name, parts[0], parts[1])
+    if len(parts) == 4 and parts[2] in _DATASET_KINDS and _NAME.match(parts[1]):
+        return DomainFile(name, parts[0], parts[2], parts[1])
+    return None
+
+
+def domain_files(names: Iterable[str], domain: str) -> list[DomainFile]:
+    """Les fichiers du domaine parmi ces noms de fichiers de `domaines/`, triés par
+    nom. Le domaine `ventes` n'a aucun fichier du domaine `ventes-b2b`."""
+    found = (parse_file_name(name) for name in names)
+    return sorted(f for f in found if f is not None and f.domain == domain)
+
+
+def _directory(root: Path) -> list[str]:
+    base = root / DOMAINS_DIR
+    return [f.name for f in base.iterdir() if f.is_file()] if base.is_dir() else []
+
+
+def domain_file_names(root: Path, name: str, *, layouts: bool = True) -> list[str]:
+    """Les noms des fichiers du domaine présents dans la copie `root`, triés ; sans les
+    mises en page de diagrammes (`.class.yaml`) si `layouts` est faux."""
+    return [f.name for f in domain_files(_directory(root), name) if layouts or f.kind != CLASS_KIND]
 
 
 # --- Modèle en mémoire ----------------------------------------------------------
@@ -116,7 +231,7 @@ class Relationship:
 class Reference:
     """Lien d'objet entre deux datasets (une propriété qui pointe vers un autre
     objet), sans colonne de clé : inexprimable en relation Ossie 0.1.1, il vit
-    dans le `.extend.yaml`."""
+    dans `<domaine>.domain.yaml`."""
 
     name: str
     from_dataset: str
@@ -129,36 +244,64 @@ class Reference:
 @dataclass
 class Metric:
     """Métrique de modèle Ossie (ticket 68acadff ; option « modèle seul » décidée par
-    Gael le 29/11/2026). Le document Ossie garde la forme standard (`name`,
-    `expression`, `description`) ; les datasets sur lesquels elle porte et son type
-    sont des extensions, dans le `.extend.yaml`. Elle est écrite dans le document de
-    ses datasets (consultable ou virtuel)."""
+    Gael le 29/11/2026). Elle garde la forme standard (`name`, `expression`,
+    `description`) dans `<domaine>.domain.yaml` ; les datasets sur lesquels elle porte
+    et son type sont des extensions, à côté d'elle dans le même fichier."""
 
     name: str
     expression: str
     datasets: list[str] = field(default_factory=list)  # extension
     datatype: str = ""  # extension, parmi `DATATYPES`
     description: str = ""
-    # Document où elle est lue, quand ses datasets ne le disent pas (métrique écrite à
-    # la main sans entrée d'extension).
+    # Nature de ses datasets (tous consultables, ou tous virtuels) : le document Ossie
+    # complet où elle va (`_ossie_document`). Consultable quand ses datasets ne le
+    # disent pas (métrique écrite à la main sans entrée d'extension).
     consultable: bool = True
 
 
 @dataclass
 class Domain:
-    name: str  # slug : nom des fichiers et `name` du modèle Ossie
+    name: str  # slug : préfixe des fichiers et `name` du modèle Ossie
     description: str = ""
     # Libellé libre saisi à l'écran (règle libellé + slug de l'application) ;
-    # hors norme Ossie, donc dans le `.extend.yaml`. Vide : on affiche le slug.
+    # hors norme Ossie, dans `<domaine>.domain.yaml`. Vide : on affiche le slug.
     label: str = ""
     datasets: list[Dataset] = field(default_factory=list)
     relationships: list[Relationship] = field(default_factory=list)
     references: list[Reference] = field(default_factory=list)
     metrics: list[Metric] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)  # lecture : incohérences signalées
+    # Datasets renommés depuis la lecture (ancien nom → nouveau nom, `rename_dataset`) :
+    # la prochaine écriture du domaine fait suivre leurs mises en page, puis vide cette
+    # table. Une consigne d'écriture, pas un contenu du domaine : hors comparaison.
+    renames: dict[str, str] = field(default_factory=dict, compare=False, repr=False)
 
     def dataset(self, name: str) -> Dataset | None:
         return next((d for d in self.datasets if d.name == name), None)
+
+    def rename_dataset(self, old: str, new: str) -> None:
+        """Note que le dataset `old` s'appelle désormais `new`, pour que ses mises en page
+        le suivent à l'écriture (ticket 05744921). Deux renommages à la suite n'en font
+        qu'un : le nom d'origine mène au dernier nom."""
+        if old == new:
+            return
+        origin = next((first for first, last in self.renames.items() if last == old), old)
+        self.renames[origin] = new
+        if origin == new:
+            del self.renames[origin]
+
+
+Position = dict[str, float | int]
+
+
+@dataclass
+class Layout:
+    """La mise en page d'un diagramme : la position `{x, y}` de chaque boîte, par le nom
+    de son dataset (coin haut-gauche, en px à 100 %, comme dans l'annexe du composant).
+    `ignored` : les noms qui ne sont pas des datasets du domaine, laissés de côté."""
+
+    positions: dict[str, Position] = field(default_factory=dict)
+    ignored: list[str] = field(default_factory=list)
 
 
 # --- Schémas --------------------------------------------------------------------
@@ -174,9 +317,9 @@ _STR = {"type": "string"}
 # Types de champ d'Ossie-studio (ticket 9bfa21d7, Gael, 24/11/2026) : EXACTEMENT
 # `$defs/DataType` d'Ossie 0.3 (`core-spec/ossie-schema.json`, apache/ossie),
 # mêmes noms, même ordre. Ossie 0.1.1, celle qu'on écrit, n'a pas de type de
-# champ : il vit dans `<nom>.extend.yaml`, et passera dans le document Ossie sans
-# conversion le jour où l'on adopte la 0.3. Seule liste du code : ne pas en
-# écrire une seconde, ni y ajouter un type absent d'Ossie 0.3.
+# champ : il vit dans le `.extend.yaml` du dataset, et passera dans le document
+# Ossie sans conversion le jour où l'on adopte la 0.3. Seule liste du code : ne pas
+# en écrire une seconde, ni y ajouter un type absent d'Ossie 0.3.
 DATATYPES: tuple[str, ...] = (
     "String",
     "Integer",
@@ -191,53 +334,105 @@ DATATYPES: tuple[str, ...] = (
 )
 _STR_LIST = {"type": "array", "items": _STR}
 
+# `<domaine>.<nom>.extend.yaml` : ce qui sort de la norme pour UN dataset. Sa nature
+# (consultable ou virtuel) n'y est pas : le suffixe de son fichier la porte.
 EXTEND_SCHEMA: dict[str, Any] = {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "title": "Ossie-studio — extension d'un domaine",
+    "title": "Ossie-studio — extension d'un dataset de domaine",
     "type": "object",
-    "required": ["version", "name"],
+    "required": ["version", "derived"],
     "additionalProperties": False,
     "properties": {
         "version": {"const": EXTEND_VERSION},
-        "name": _STR,
-        "label": _STR,
-        "description": _STR,
-        "datasets": {
+        "derived": {"type": "boolean"},
+        "asset": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["source", "path"],
+            "properties": {"source": _STR, "path": _STR},
+        },
+        "fields": {
             "type": "object",
             "additionalProperties": {
                 "type": "object",
                 "additionalProperties": False,
-                "required": ["consultable", "derived"],
                 "properties": {
-                    "consultable": {"type": "boolean"},
-                    "derived": {"type": "boolean"},
-                    "asset": {
+                    "property": _STR,
+                    "datatype": {"enum": list(DATATYPES)},
+                    "referentiel": {
                         "type": "object",
                         "additionalProperties": False,
-                        "required": ["source", "path"],
-                        "properties": {"source": _STR, "path": _STR},
-                    },
-                    "fields": {
-                        "type": "object",
-                        "additionalProperties": {
-                            "type": "object",
-                            "additionalProperties": False,
-                            "properties": {
-                                "property": _STR,
-                                "datatype": {"enum": list(DATATYPES)},
-                                "referentiel": {
-                                    "type": "object",
-                                    "additionalProperties": False,
-                                    "required": ["schema", "property"],
-                                    "properties": {"schema": _STR, "property": _STR, "group": _STR},
-                                },
-                            },
-                        },
+                        "required": ["schema", "property"],
+                        "properties": {"schema": _STR, "property": _STR, "group": _STR},
                     },
                 },
             },
         },
+    },
+}
+
+_EXPRESSION = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["dialects"],
+    "properties": {
+        "dialects": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["dialect", "expression"],
+                "properties": {"dialect": _STR, "expression": _STR},
+            },
+        }
+    },
+}
+
+# `<domaine>.domain.yaml` : ce qui est au niveau du domaine. `relationships` et
+# `metrics` ont les clés de la norme Ossie 0.1.1 (celles que le service conserve) ;
+# le reste est propre à Ossie-studio.
+DOMAIN_SCHEMA: dict[str, Any] = {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "Ossie-studio — domaine",
+    "type": "object",
+    "required": ["version"],
+    "additionalProperties": False,
+    "properties": {
+        "version": {"const": DOMAIN_VERSION},
+        "label": _STR,
+        "description": _STR,
+        # Ordre d'affichage des datasets, par leur nom. Les fichiers de datasets font
+        # foi sur leur existence : un nom sans fichier est ignoré, un dataset absent
+        # de la liste vient après les autres.
+        "datasets": _STR_LIST,
+        "relationships": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["name", "from", "to", "from_columns", "to_columns"],
+                "properties": {
+                    "name": _STR,
+                    "from": _STR,
+                    "to": _STR,
+                    "from_columns": _STR_LIST,
+                    "to_columns": _STR_LIST,
+                },
+            },
+        },
         "metrics": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["name", "expression"],
+                "properties": {"name": _STR, "expression": _EXPRESSION, "description": _STR},
+            },
+        },
+        # Hors norme : par nom de métrique, les datasets sur lesquels elle porte et
+        # son type.
+        "metric_extensions": {
             "type": "object",
             "additionalProperties": {
                 "type": "object",
@@ -265,16 +460,53 @@ EXTEND_SCHEMA: dict[str, Any] = {
 }
 
 
+_NUMBER = {"type": "number"}
+
+# `<domaine>.class.yaml` et `<domaine>.<nom>.class.yaml` : la mise en page d'un diagramme
+# (ticket 05744921). Seulement ce que la personne a rangé elle-même : la position de
+# chaque boîte, par le nom de son dataset. Rien de ce que le domaine sait déjà — ni texte
+# du diagramme, ni colonnes, ni relations : toute autre clé est refusée.
+CLASS_SCHEMA: dict[str, Any] = {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "Ossie-studio — mise en page d'un diagramme de domaine",
+    "type": "object",
+    "required": ["version", "positions"],
+    "additionalProperties": False,
+    "properties": {
+        "version": {"const": CLASS_VERSION},
+        "positions": {
+            "type": "object",
+            "additionalProperties": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["x", "y"],
+                "properties": {"x": _NUMBER, "y": _NUMBER},
+            },
+        },
+    },
+}
+
+
 @cache
 def _extend_validator() -> Draft202012Validator:
     return Draft202012Validator(EXTEND_SCHEMA)
 
 
-def _check(validator: Draft202012Validator, doc: Any, code: str) -> None:
+@cache
+def _class_validator() -> Draft202012Validator:
+    return Draft202012Validator(CLASS_SCHEMA)
+
+
+@cache
+def _domain_validator() -> Draft202012Validator:
+    return Draft202012Validator(DOMAIN_SCHEMA)
+
+
+def _check(validator: Draft202012Validator, doc: Any, code: str, file: str) -> None:
     error = next(iter(sorted(validator.iter_errors(doc), key=lambda e: list(e.path))), None)
     if error is not None:
         where = "/".join(str(p) for p in error.absolute_path) or "(racine)"
-        raise DomainError(code, f"{where} : {error.message}")
+        raise DomainError(code, f"{file} : {where} : {error.message}")
 
 
 # --- Écriture -------------------------------------------------------------------
@@ -306,8 +538,8 @@ def _ossie_field(f: DomainField) -> dict[str, Any]:
 
 
 def metric_consultable(metric: Metric, datasets: dict[str, Dataset]) -> bool:
-    """Le document d'une métrique : celui de ses datasets (vérifiés par `check_domain`),
-    sinon celui où elle a été lue."""
+    """La nature des datasets d'une métrique (vérifiés par `check_domain`), sinon celle
+    qu'elle porte."""
     kinds = {datasets[d].consultable for d in metric.datasets if d in datasets}
     return kinds.pop() if len(kinds) == 1 else metric.consultable
 
@@ -322,7 +554,21 @@ def _ossie_metric(m: Metric) -> dict[str, Any]:
     return out
 
 
+def _ossie_relationship(r: Relationship) -> dict[str, Any]:
+    return {
+        "name": r.name,
+        "from": r.from_dataset,
+        "to": r.to_dataset,
+        "from_columns": list(r.from_columns),
+        "to_columns": list(r.to_columns),
+    }
+
+
 def _ossie_document(domain: Domain, consultable: bool) -> dict[str, Any] | None:
+    """Le document Ossie **complet** du domaine pour une nature de datasets : tous ses
+    datasets consultables (ou virtuels), leurs relations et leurs métriques. Il n'est
+    plus écrit dans `domaines/` (ticket 8962ed8d) ; gardé pour le document servi à la
+    demande (ticket 02705240). None : aucun dataset de cette nature."""
     datasets = [d for d in domain.datasets if d.consultable == consultable]
     if not datasets:
         return None
@@ -336,57 +582,68 @@ def _ossie_document(domain: Domain, consultable: bool) -> dict[str, Any] | None:
     if domain.description:
         model["description"] = domain.description
     if relations:
-        model["relationships"] = [
-            {
-                "name": r.name,
-                "from": r.from_dataset,
-                "to": r.to_dataset,
-                "from_columns": list(r.from_columns),
-                "to_columns": list(r.to_columns),
-            }
-            for r in relations
-        ]
+        model["relationships"] = [_ossie_relationship(r) for r in relations]
     if metrics:
         model["metrics"] = [_ossie_metric(m) for m in metrics]
     return {"version": OSSIE_VERSION, "semantic_model": [model]}
 
 
-def _extend_document(domain: Domain) -> dict[str, Any]:
-    datasets: dict[str, Any] = {}
-    for ds in domain.datasets:
-        entry: dict[str, Any] = {"consultable": ds.consultable, "derived": ds.derived}
-        if ds.asset is not None:
-            entry["asset"] = {"source": ds.asset.source, "path": ds.asset.path}
-        fields = {
-            f.name: {
-                k: v
-                for k, v in (
-                    ("property", f.property),
-                    ("datatype", f.datatype),
-                    ("referentiel", f.referentiel),
-                )
-                if v
-            }
-            for f in ds.fields
-            if f.property or f.datatype or f.referentiel
+def _dataset_document(domain: Domain, ds: Dataset) -> dict[str, Any]:
+    """Le document Ossie d'un seul dataset : un modèle nommé comme le domaine, ce seul
+    dataset, ni relation ni métrique (elles sont dans `<domaine>.domain.yaml`)."""
+    return {
+        "version": OSSIE_VERSION,
+        "semantic_model": [{"name": domain.name, "datasets": [_ossie_dataset(ds)]}],
+    }
+
+
+def _extend_document(ds: Dataset) -> dict[str, Any]:
+    doc: dict[str, Any] = {"version": EXTEND_VERSION, "derived": ds.derived}
+    if ds.asset is not None:
+        doc["asset"] = {"source": ds.asset.source, "path": ds.asset.path}
+    fields = {
+        f.name: {
+            k: v
+            for k, v in (
+                ("property", f.property),
+                ("datatype", f.datatype),
+                ("referentiel", f.referentiel),
+            )
+            if v
         }
-        if fields:
-            entry["fields"] = fields
-        datasets[ds.name] = entry
-    doc: dict[str, Any] = {"version": EXTEND_VERSION, "name": domain.name}
+        for f in ds.fields
+        if f.property or f.datatype or f.referentiel
+    }
+    if fields:
+        doc["fields"] = fields
+    return doc
+
+
+def _ordered(datasets: list[Dataset]) -> list[Dataset]:
+    """Ordre des datasets d'un domaine : les consultables, puis les virtuels, chacun
+    dans son ordre. C'est l'ordre écrit, et celui que la lecture rend."""
+    return sorted(datasets, key=lambda d: not d.consultable)
+
+
+def _domain_document(domain: Domain) -> dict[str, Any]:
+    doc: dict[str, Any] = {"version": DOMAIN_VERSION}
     if domain.label:
         doc["label"] = domain.label
     if domain.description:
         doc["description"] = domain.description
-    if datasets:
-        doc["datasets"] = datasets
-    metrics = {
+    if domain.datasets:
+        doc["datasets"] = [d.name for d in _ordered(domain.datasets)]
+    if domain.relationships:
+        doc["relationships"] = [_ossie_relationship(r) for r in domain.relationships]
+    if domain.metrics:
+        doc["metrics"] = [_ossie_metric(m) for m in domain.metrics]
+    extensions = {
         m.name: {k: v for k, v in (("datasets", list(m.datasets)), ("datatype", m.datatype)) if v}
         for m in domain.metrics
         if m.datasets or m.datatype
     }
-    if metrics:
-        doc["metrics"] = metrics
+    if extensions:
+        doc["metric_extensions"] = extensions
     if domain.references:
         doc["references"] = [
             {
@@ -406,23 +663,43 @@ def _extend_document(domain: Domain) -> dict[str, Any]:
     return doc
 
 
+def _check_dataset_names(domain: Domain) -> None:
+    """Chaque dataset a un nom unique, et un slug non vide que nul autre ne porte : ses
+    fichiers s'appellent `<domaine>.<slug>.*` (ticket 8962ed8d)."""
+    names = [d.name for d in domain.datasets]
+    duplicate = next((n for n in names if names.count(n) > 1), None)
+    if duplicate:
+        raise DomainError("dataset_name_taken", duplicate)
+    holders: dict[str, str] = {}
+    for ds in domain.datasets:
+        slug = dataset_slug(ds.name)
+        if not slug:
+            # Aucune lettre latine ni chiffre (« ??? », un nom d'un autre alphabet) :
+            # refusé, sans nom de repli. Le nom d'un dataset dérivé vient du titre de
+            # son asset : le message dit lequel (Gael, 05/12/2026).
+            asset = f" (asset {ds.asset.source}/{ds.asset.path})" if ds.asset else ""
+            raise DomainError("dataset_slug_empty", f"{ds.name}{asset}")
+        if slug in holders:
+            # Le message nomme le dataset déjà présent.
+            raise DomainError("dataset_slug_taken", holders[slug])
+        holders[slug] = ds.name
+
+
 def check_domain(domain: Domain) -> None:
     """Cohérence interne avant écriture : noms uniques, liens vers des datasets
     et des champs existants. Lève DomainError."""
     if not is_valid_domain_name(domain.name):
         raise DomainError("domain_name_invalid", domain.name)
-    names = [d.name for d in domain.datasets]
-    duplicate = next((n for n in names if names.count(n) > 1), None)
-    if duplicate:
-        raise DomainError("dataset_name_taken", duplicate)
+    _check_dataset_names(domain)
     by_name = {d.name: d for d in domain.datasets}
     for r in domain.relationships:
         src, dst = by_name.get(r.from_dataset), by_name.get(r.to_dataset)
         if src is None or dst is None:
             raise DomainError("relationship_dataset_missing", r.name)
         if src.consultable != dst.consultable:
-            # Question ouverte 4 de l'epic : un consultable et un virtuel ne sont
-            # pas dans le même document Ossie ; pas de relation entre eux.
+            # Question ouverte 4 de l'epic, refus gardé par Gael le 05/12/2026 : un
+            # consultable et un virtuel ne sont pas dans le même document Ossie
+            # complet ; pas de relation entre eux.
             raise DomainError("relationship_cross_document", r.name)
         if len(r.from_columns) != len(r.to_columns) or not r.from_columns:
             raise DomainError("relationship_columns_mismatch", r.name)
@@ -446,7 +723,7 @@ def check_domain(domain: Domain) -> None:
 
 def _check_metrics(domain: Domain, by_name: dict[str, Dataset]) -> None:
     """Métriques de modèle (ticket 68acadff) : nom unique, expression non vide, type
-    connu, datasets existants et tous dans le même document Ossie."""
+    connu, datasets existants et tous de la même nature."""
     names = [m.name for m in domain.metrics]
     duplicate = next((n for n in names if names.count(n) > 1), None)
     if duplicate:
@@ -463,60 +740,69 @@ def _check_metrics(domain: Domain, by_name: dict[str, Dataset]) -> None:
             raise DomainError("metric_dataset_missing", f"{m.name}.{missing}")
         if len({by_name[d].consultable for d in m.datasets}) > 1:
             # Comme une relation : un consultable et un virtuel ne sont pas dans le
-            # même document Ossie.
+            # même document Ossie complet.
             raise DomainError("metric_cross_document", m.name)
 
 
-def domain_documents(domain: Domain) -> dict[str, dict[str, Any] | None]:
-    """Document de chaque fichier du domaine (None : fichier à supprimer), validé.
-    Clés : noms de fichiers relatifs à `domaines/`. Le document Ossie et le
-    `.extend.yaml` restent deux fichiers distincts : jamais fusionnés sur disque."""
+def domain_documents(domain: Domain) -> dict[str, dict[str, Any]]:
+    """Le document de chaque fichier du domaine, validé. Clés : noms de fichiers
+    relatifs à `domaines/`. Un fichier de dataset absent d'ici n'a plus lieu d'être :
+    `write_domain` le supprime."""
     check_domain(domain)
-    out: dict[str, dict[str, Any] | None] = {}
-    for suffix, consultable in ((OSSIE_SUFFIX, True), (VIRTUAL_SUFFIX, False)):
-        doc = _ossie_document(domain, consultable)
-        if doc is not None:
-            _check(_ossie_validator(), doc, "ossie_invalid")
-        out[f"{domain.name}{suffix}"] = doc
-    extend = _extend_document(domain)
-    _check(_extend_validator(), extend, "extend_invalid")
-    out[f"{domain.name}{EXTEND_SUFFIX}"] = extend
+    out: dict[str, dict[str, Any]] = {}
+    head = _domain_document(domain)
+    _check(_domain_validator(), head, "domain_document_invalid", domain_file(domain.name))
+    out[domain_file(domain.name)] = head
+    for ds in _ordered(domain.datasets):
+        file = dataset_file(domain.name, ds.name, ds.consultable)
+        doc = _dataset_document(domain, ds)
+        _check(_ossie_validator(), doc, "ossie_invalid", file)
+        out[file] = doc
+        file = extend_file(domain.name, ds.name)
+        extend = _extend_document(ds)
+        _check(_extend_validator(), extend, "extend_invalid", file)
+        out[file] = extend
     return out
 
 
-def render_domain(domain: Domain) -> dict[str, str | None]:
-    """Texte neuf de chaque fichier du domaine (None : fichier à supprimer)."""
-    return {
-        name: dump_schema(doc) if doc is not None else None
-        for name, doc in domain_documents(domain).items()
-    }
+def render_domain(domain: Domain) -> dict[str, str]:
+    """Texte neuf de chaque fichier du domaine."""
+    return {name: dump_schema(doc) for name, doc in domain_documents(domain).items()}
+
+
+# Fichiers qu'une écriture du domaine retire quand le modèle ne les produit plus : ceux
+# d'un dataset retiré, renommé ou qui a changé de nature, et une extension orpheline.
+_WRITTEN_KINDS = frozenset({DATASET_KIND, VIRTUAL_KIND, EXTEND_KIND})
 
 
 def write_domain(root: Path, domain: Domain) -> None:
-    """Écrit les fichiers du domaine dans la copie `root` (le brouillon)."""
+    """Écrit les fichiers du domaine dans la copie `root` (le brouillon). Tout est
+    vérifié avant la première écriture : un domaine refusé ne touche aucun fichier."""
     documents = domain_documents(domain)
     base = root / DOMAINS_DIR
     base.mkdir(parents=True, exist_ok=True)
+    files = domain_files(_directory(root), domain.name)
+    for file in files:
+        if file.kind in _WRITTEN_KINDS and file.name not in documents:
+            (base / file.name).unlink()
     for name, doc in documents.items():
-        target = base / name
-        if doc is None:
-            target.unlink(missing_ok=True)
-        else:
-            # Aller-retour (14bb8eb8) : seules les lignes changées bougent.
-            write_document(target, doc, dump_schema)
+        # Aller-retour (14bb8eb8) : seules les lignes changées bougent.
+        write_document(base / name, doc, dump_schema)
+    _follow_layouts(base, files, domain)
 
 
 def delete_domain(root: Path, name: str) -> bool:
+    """Supprime tous les fichiers du domaine (diagrammes compris) ; False s'il
+    n'existe pas. Les fichiers d'un autre domaine ne sont pas touchés."""
     if not is_valid_domain_name(name):
         return False
     base = root / DOMAINS_DIR
-    found = False
-    for suffix in (OSSIE_SUFFIX, VIRTUAL_SUFFIX, EXTEND_SUFFIX):
-        target = base / f"{name}{suffix}"
-        if target.is_file():
-            target.unlink()
-            found = True
-    return found
+    files = domain_files(_directory(root), name)
+    if not any(f.kind == DOMAIN_KIND for f in files):
+        return False
+    for file in files:
+        (base / file.name).unlink()
+    return True
 
 
 # --- Lecture --------------------------------------------------------------------
@@ -535,121 +821,152 @@ def _expression(raw: dict[str, Any]) -> str:
     return str(first.get("expression", ""))
 
 
+def domain_names(files: Iterable[str]) -> list[str]:
+    """Les domaines de ces noms de fichiers de `domaines/` : un domaine existe dès que
+    son `<domaine>.domain.yaml` existe."""
+    found = (parse_file_name(name) for name in files)
+    return sorted(f.domain for f in found if f is not None and f.kind == DOMAIN_KIND)
+
+
 def list_domain_names(root: Path) -> list[str]:
-    base = root / DOMAINS_DIR
-    if not base.is_dir():
-        return []
-    return sorted(
-        f.name[: -len(EXTEND_SUFFIX)]
-        for f in base.iterdir()
-        if f.is_file()
-        and f.name.endswith(EXTEND_SUFFIX)
-        and is_valid_domain_name(f.name[: -len(EXTEND_SUFFIX)])
-    )
+    return domain_names(_directory(root))
 
 
 def read_domain(root: Path, name: str) -> Domain | None:
-    """Domaine lu dans la copie `root`, None s'il n'existe pas. Un document Ossie
-    invalide lève DomainError (avec la règle en cause) ; une entrée d'extension
-    orpheline est signalée dans `warnings`, pas refusée."""
+    """Domaine lu dans la copie `root`, None s'il n'existe pas. Un fichier invalide
+    lève DomainError (avec la règle en cause) ; une extension sans dataset est
+    signalée dans `warnings`, pas refusée."""
     if not is_valid_domain_name(name):
         return None
     base = root / DOMAINS_DIR
-
-    def load(suffix: str) -> Any:
-        file = base / f"{name}{suffix}"
-        return _load(file) if file.is_file() else MISSING
-
-    return domain_from(name, load)
+    return domain_from(name, _directory(root), lambda file: _load(base / file))
 
 
-# Un fichier du domaine absent (distinct d'un document vide).
-MISSING: Any = object()
+def _read_dataset(domain: str, file: DomainFile, doc: Any, ext: dict[str, Any]) -> Dataset:
+    """Le dataset d'un `.dataset.yaml` ou `.vdataset.yaml` : un document Ossie valide,
+    un seul modèle nommé comme le domaine, un seul dataset dont le slug est celui du
+    nom du fichier, ni relation ni métrique. Chaque règle a son code."""
+    _check(_ossie_validator(), doc, "ossie_invalid", file.name)
+    models = doc["semantic_model"]
+    if len(models) != 1:
+        raise DomainError("dataset_document_models", f"{file.name} : {len(models)}")
+    model = models[0]
+    if model["name"] != domain:
+        raise DomainError("dataset_document_model_name", f"{file.name} : {model['name']}")
+    for key in ("relationships", "metrics"):
+        if model.get(key):
+            raise DomainError("dataset_document_links", f"{file.name} : {key}")
+    if len(model["datasets"]) != 1:
+        raise DomainError("dataset_document_datasets", f"{file.name} : {len(model['datasets'])}")
+    raw = model["datasets"][0]
+    if dataset_slug(raw["name"]) != file.dataset:
+        raise DomainError("dataset_document_file_name", f"{file.name} : {raw['name']}")
+    ext_fields: dict[str, Any] = ext.get("fields") or {}
+    asset = ext.get("asset")
+    return Dataset(
+        name=raw["name"],
+        source=raw["source"],
+        consultable=file.kind == DATASET_KIND,
+        derived=bool(ext.get("derived", False)),
+        asset=AssetRef(asset["source"], asset["path"]) if asset else None,
+        description=str(raw.get("description") or ""),
+        fields=[
+            DomainField(
+                name=f["name"],
+                expression=_expression(f),
+                description=str(f.get("description") or ""),
+                label=str(f.get("label") or ""),
+                datatype=str((ext_fields.get(f["name"]) or {}).get("datatype", "")),
+                property=str((ext_fields.get(f["name"]) or {}).get("property", "")),
+                referentiel=(ext_fields.get(f["name"]) or {}).get("referentiel"),
+            )
+            for f in raw.get("fields") or []
+        ],
+        primary_key=list(raw.get("primary_key") or []),
+        unique_keys=[list(k) for k in raw.get("unique_keys") or []],
+    )
 
 
-def domain_from(name: str, load: Callable[[str], Any]) -> Domain | None:
-    """Le domaine `name`, depuis ses fichiers lus par `load(suffixe)` (le document, ou
-    `MISSING` si le fichier manque ; lève DomainError « document_unreadable » s'il est
-    illisible). Les fichiers ou l'index des documents (ticket fc5bb3b4) : même règle."""
-    extend = load(EXTEND_SUFFIX)
-    if extend is MISSING:
+def _read_datasets(
+    name: str, files: list[DomainFile], order: list[str], load: Callable[[str], Any]
+) -> tuple[list[Dataset], list[str]]:
+    """Les datasets du domaine, dans l'ordre (`_ordered`, puis celui de
+    `<domaine>.domain.yaml`, puis le nom du fichier), et les avertissements."""
+    holders: dict[str, DomainFile] = {}
+    for file in files:
+        if file.kind not in (DATASET_KIND, VIRTUAL_KIND):
+            continue
+        other = holders.get(file.dataset)
+        if other is not None:
+            # Écrits à la main : garder l'un effacerait l'autre à l'écriture suivante.
+            raise DomainError("dataset_file_duplicate", f"{other.name}, {file.name}")
+        holders[file.dataset] = file
+    extends = {f.dataset: f for f in files if f.kind == EXTEND_KIND}
+    rank = {dataset: index for index, dataset in enumerate(order)}
+    found: list[tuple[int, str, Dataset]] = []
+    for slug, file in holders.items():
+        ext: dict[str, Any] = {}
+        if slug in extends:
+            ext = load(extends[slug].name)
+            _check(_extend_validator(), ext, "extend_invalid", extends[slug].name)
+        ds = _read_dataset(name, file, load(file.name), ext)
+        found.append((rank.get(ds.name, len(rank)), slug, ds))
+    found.sort(key=lambda item: item[:2])
+    warnings = [
+        f"extend_orphan_dataset:{extends[slug].name}"
+        for slug in sorted(set(extends) - set(holders))
+    ]
+    return _ordered([ds for _, _, ds in found]), warnings
+
+
+def domain_from(name: str, files: Iterable[str], load: Callable[[str], Any]) -> Domain | None:
+    """Le domaine `name`, depuis les fichiers posés dans `domaines/` (`files` : leurs
+    noms) lus par `load(nom du fichier)` (le document ; lève DomainError
+    « document_unreadable » s'il est illisible). None si `<domaine>.domain.yaml`
+    manque. Les fichiers ou l'index des documents (ticket fc5bb3b4) : même règle."""
+    mine = domain_files(files, name)
+    head_file = domain_file(name)
+    if not any(f.name == head_file for f in mine):
         return None
-    _check(_extend_validator(), extend, "extend_invalid")
+    head = load(head_file)
+    _check(_domain_validator(), head, "domain_document_invalid", head_file)
     domain = Domain(
         name=name,
-        description=str(extend.get("description") or ""),
-        label=str(extend.get("label") or ""),
+        description=str(head.get("description") or ""),
+        label=str(head.get("label") or ""),
     )
-    ext_datasets: dict[str, Any] = extend.get("datasets") or {}
-    ext_metrics: dict[str, Any] = extend.get("metrics") or {}
-    seen: set[str] = set()
+    domain.datasets, domain.warnings = _read_datasets(
+        name, mine, list(head.get("datasets") or []), load
+    )
+    by_name = {d.name: d for d in domain.datasets}
+    for rel in head.get("relationships") or []:
+        domain.relationships.append(
+            Relationship(
+                name=rel["name"],
+                from_dataset=rel["from"],
+                to_dataset=rel["to"],
+                from_columns=list(rel["from_columns"]),
+                to_columns=list(rel["to_columns"]),
+            )
+        )
+    extensions: dict[str, Any] = head.get("metric_extensions") or {}
     seen_metrics: set[str] = set()
-    for suffix, consultable in ((OSSIE_SUFFIX, True), (VIRTUAL_SUFFIX, False)):
-        doc = load(suffix)
-        if doc is MISSING:
-            continue
-        _check(_ossie_validator(), doc, "ossie_invalid")
-        for model in doc.get("semantic_model") or []:
-            if not domain.description and model.get("description"):
-                domain.description = str(model["description"])
-            for raw in model.get("datasets") or []:
-                ext = ext_datasets.get(raw["name"]) or {}
-                ext_fields: dict[str, Any] = ext.get("fields") or {}
-                asset = ext.get("asset")
-                domain.datasets.append(
-                    Dataset(
-                        name=raw["name"],
-                        source=raw["source"],
-                        consultable=bool(ext.get("consultable", consultable)),
-                        derived=bool(ext.get("derived", False)),
-                        asset=AssetRef(asset["source"], asset["path"]) if asset else None,
-                        description=str(raw.get("description") or ""),
-                        fields=[
-                            DomainField(
-                                name=f["name"],
-                                expression=_expression(f),
-                                description=str(f.get("description") or ""),
-                                label=str(f.get("label") or ""),
-                                datatype=str((ext_fields.get(f["name"]) or {}).get("datatype", "")),
-                                property=str((ext_fields.get(f["name"]) or {}).get("property", "")),
-                                referentiel=(ext_fields.get(f["name"]) or {}).get("referentiel"),
-                            )
-                            for f in raw.get("fields") or []
-                        ],
-                        primary_key=list(raw.get("primary_key") or []),
-                        unique_keys=[list(k) for k in raw.get("unique_keys") or []],
-                    )
-                )
-                seen.add(raw["name"])
-            for raw in model.get("metrics") or []:
-                ext = ext_metrics.get(raw["name"]) or {}
-                domain.metrics.append(
-                    Metric(
-                        name=raw["name"],
-                        expression=_expression(raw),
-                        datasets=list(ext.get("datasets") or []),
-                        datatype=str(ext.get("datatype") or ""),
-                        description=str(raw.get("description") or ""),
-                        consultable=consultable,
-                    )
-                )
-                seen_metrics.add(raw["name"])
-            for rel in model.get("relationships") or []:
-                domain.relationships.append(
-                    Relationship(
-                        name=rel["name"],
-                        from_dataset=rel["from"],
-                        to_dataset=rel["to"],
-                        from_columns=list(rel["from_columns"]),
-                        to_columns=list(rel["to_columns"]),
-                    )
-                )
-    for orphan in sorted(set(ext_datasets) - seen):
-        domain.warnings.append(f"extend_orphan_dataset:{orphan}")
-    for orphan in sorted(set(ext_metrics) - seen_metrics):
+    for raw in head.get("metrics") or []:
+        ext = extensions.get(raw["name"]) or {}
+        metric = Metric(
+            name=raw["name"],
+            expression=_expression(raw),
+            datasets=list(ext.get("datasets") or []),
+            datatype=str(ext.get("datatype") or ""),
+            description=str(raw.get("description") or ""),
+        )
+        metric.consultable = metric_consultable(metric, by_name)
+        domain.metrics.append(metric)
+        seen_metrics.add(metric.name)
+    for orphan in sorted(set(extensions) - seen_metrics):
         domain.warnings.append(f"extend_orphan_metric:{orphan}")
-    for ref in extend.get("references") or []:
-        if ref["from"] not in seen or ref["to"] not in seen:
+    for ref in head.get("references") or []:
+        if ref["from"] not in by_name or ref["to"] not in by_name:
             domain.warnings.append(f"extend_orphan_reference:{ref['name']}")
             continue
         domain.references.append(
@@ -663,6 +980,130 @@ def domain_from(name: str, load: Callable[[str], Any]) -> Domain | None:
             )
         )
     return domain
+
+
+# --- Mise en page des diagrammes (ticket 05744921) ------------------------------
+
+
+def _layout_positions(file: Path) -> dict[str, Position] | None:
+    """Les positions rangées dans ce fichier de mise en page, None s'il n'existe pas.
+    Un fichier invalide lève DomainError : `document_unreadable` s'il ne se lit pas,
+    `class_document_invalid` (avec la règle en cause) s'il porte autre chose que des
+    positions."""
+    if not file.is_file():
+        return None
+    doc = _load(file)
+    _check(_class_validator(), doc, "class_document_invalid", file.name)
+    found: dict[str, Position] = {}
+    for name, value in doc["positions"].items():
+        position = position_of(value)
+        if position is None:
+            # `.inf` et `.nan` sont des nombres pour YAML et pour le schéma.
+            detail = f"{file.name} : positions/{name} : nombre non fini"
+            raise DomainError("class_document_invalid", detail)
+        found[str(name)] = position
+    return found
+
+
+def _store_layout(file: Path, positions: Mapping[str, Position]) -> None:
+    """Écrit ces positions dans ce fichier de mise en page ; aucune position : aucun
+    fichier (il est supprimé s'il existait)."""
+    if not positions:
+        file.unlink(missing_ok=True)
+        return
+    doc = {"version": CLASS_VERSION, "positions": {n: dict(p) for n, p in positions.items()}}
+    _check(_class_validator(), doc, "class_document_invalid", file.name)
+    write_document(file, doc, dump_schema)
+
+
+def _layout(domain: Domain, found: Mapping[str, Position]) -> Layout:
+    """Ces positions, triées entre celles des datasets du domaine (dans son ordre) et
+    les autres, mises de côté."""
+    known = [d.name for d in domain.datasets]
+    return Layout(
+        positions={name: found[name] for name in known if name in found},
+        ignored=sorted(name for name in found if name not in known),
+    )
+
+
+def _layout_target(domain: Domain, dataset: str | None) -> str:
+    """Le fichier de la mise en page demandée ; le diagramme d'un dataset qui n'est pas
+    dans le domaine n'existe pas (`dataset_not_found`)."""
+    if dataset is not None and domain.dataset(dataset) is None:
+        raise DomainError("dataset_not_found", dataset)
+    return layout_file(domain.name, dataset)
+
+
+def read_layout(root: Path, domain: Domain, dataset: str | None = None) -> Layout:
+    """La mise en page rangée pour le diagramme du domaine entier, ou pour celui du
+    dataset `dataset`, dans la copie `root`. Fichier absent : aucune position, sans
+    erreur. La position d'un dataset inconnu (fichier écrit à la main) est ignorée et
+    signalée (`ignored`). Un fichier invalide lève DomainError."""
+    file = root / DOMAINS_DIR / _layout_target(domain, dataset)
+    return _layout(domain, _layout_positions(file) or {})
+
+
+def write_layout(
+    root: Path, domain: Domain, positions: Mapping[str, Any], dataset: str | None = None
+) -> Layout:
+    """Range la mise en page du diagramme du domaine entier, ou de celui du dataset
+    `dataset` : ces positions remplacent celles qui étaient rangées. Aucun autre fichier
+    du domaine n'est touché. Aucune position : le fichier est supprimé. Tout est vérifié
+    avant d'écrire : une valeur qui n'est pas `{x, y}` en nombres finis est refusée
+    (`diagram_position_invalid`, avec le nom du dataset) et rien n'est écrit. La position
+    d'un dataset inconnu n'est pas gardée ; elle est rendue dans `ignored`."""
+    target = _layout_target(domain, dataset)
+    found: dict[str, Position] = {}
+    for name, value in positions.items():
+        position = position_of(value)
+        if position is None:
+            raise DomainError("diagram_position_invalid", str(name))
+        found[str(name)] = position
+    layout = _layout(domain, found)
+    _store_layout(root / DOMAINS_DIR / target, layout.positions)
+    return layout
+
+
+def _follow_layouts(base: Path, files: list[DomainFile], domain: Domain) -> None:
+    """Les mises en page suivent les datasets du domaine qu'on vient d'écrire (`files` :
+    ses fichiers d'avant l'écriture). Dans chaque fichier, la position d'un dataset
+    renommé prend son nouveau nom, celle d'un dataset qui n'est plus dans le domaine est
+    retirée (un fichier resté sans position disparaît). Le fichier d'un dataset renommé
+    est renommé, celui d'un dataset retiré ou inconnu est supprimé. Un fichier illisible
+    ou invalide n'est pas réécrit et ne bloque pas l'écriture du domaine : il suit
+    seulement son dataset."""
+    renames, domain.renames = domain.renames, {}
+    known = {d.name for d in domain.datasets}
+    slugs = {dataset_slug(name) for name in known}
+    moved = {dataset_slug(old): new for old, new in renames.items() if new in known}
+    layouts = [file for file in files if file.kind == CLASS_KIND]
+    # Tout est lu avant d'écrire : deux datasets renommés dans la même écriture peuvent
+    # échanger leurs noms de fichiers. Un fichier qui suit son dataset passe après ceux
+    # qui restent en place : il l'emporte sur un fichier orphelin qui portait déjà ce nom.
+    after: dict[Path, dict[str, Position] | bytes] = {}
+    for file in sorted(layouts, key=lambda f: f.dataset in moved):
+        source = target = base / file.name
+        if file.dataset in moved:
+            target = base / layout_file(domain.name, moved[file.dataset])
+        elif file.dataset and file.dataset not in slugs:
+            source.unlink()
+            continue
+        try:
+            positions = _layout_positions(source) or {}
+        except DomainError:
+            if target != source:
+                after[target] = source.read_bytes()
+                source.unlink()
+            continue
+        if target != source:
+            source.unlink()
+        named = {renames.get(name, name): position for name, position in positions.items()}
+        after[target] = {name: p for name, p in named.items() if name in known}
+    for target, content in after.items():
+        if isinstance(content, bytes):
+            target.write_bytes(content)
+        else:
+            _store_layout(target, content)
 
 
 def list_domains(root: Path) -> list[Domain]:

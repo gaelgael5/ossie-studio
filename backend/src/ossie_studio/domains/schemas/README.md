@@ -6,5 +6,9 @@
   https://github.com/apache/ossie (seule étiquette publiée au 23/11/2026).
   Épinglé ici : aucune validation ne le télécharge à l'exécution. Ne pas le
   modifier ; une nouvelle version d'Ossie arrive par un nouveau fichier.
-- Le schéma du document `<nom>.extend.yaml` (propre à Ossie-studio) est dans
-  `domains/documents.py` (`EXTEND_SCHEMA`).
+  Chaque `<domaine>.<nom>.dataset.yaml` et `<domaine>.<nom>.vdataset.yaml` est
+  validé contre lui.
+- Les schémas des fichiers propres à Ossie-studio sont dans `domains/documents.py` :
+  `DOMAIN_SCHEMA` pour `<domaine>.domain.yaml` (qui n'est pas un document Ossie : la
+  norme exige au moins un dataset par modèle), `EXTEND_SCHEMA` pour
+  `<domaine>.<nom>.extend.yaml`.
