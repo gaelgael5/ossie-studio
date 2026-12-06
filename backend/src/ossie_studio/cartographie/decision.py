@@ -99,6 +99,11 @@ def admitted_archimate(kind: str, space: Cartographie | None = None) -> frozense
     return space.dmn.admitted.get(kind) if space is not None else None
 
 
+def _is_relation(space: Cartographie, target: str, cat: Catalog | None = None) -> bool:
+    base = (cat or catalog()).get(space.archimate(target) or "")
+    return base is not None and base.is_relation
+
+
 def is_admitted(space: Cartographie, kind: str, target: str, cat: Catalog | None = None) -> bool:
     """L'objet `target` (`type/CLÉ`) peut-il être désigné par un élément de cette nature ?
     Une relation ne l'est jamais : elle n'est pas un objet qu'on pose dans un dessin."""
@@ -334,8 +339,17 @@ def check_decision(decision: Decision, path: str, key: str, space: Cartographie)
         if ref.kind == "definitions" and DMN not in space.details(target):
             add("decision_detail_not_dmn", ref.key, ref.element)
         if ref.kind in ATTACHABLE_KINDS and not is_admitted(space, ref.kind, target):
-            add(f"decision_{ref.kind}_not_allowed", ref.key, ref.element)
+            # Une relation n'est jamais posée : refus (`_not_allowed`). Un objet que seul le
+            # réglage « Personnalisation des diagrammes DMN » n'admet plus : avertissement
+            # (`_not_admitted`), l'enregistrement passe (Gael, 06/12/2026, « oui » à
+            # « enregistrer quand même, avec un avertissement »).
+            code = "not_allowed" if _is_relation(space, target) else "not_admitted"
+            add(f"decision_{ref.kind}_{code}", ref.key, ref.element)
     return problems
+
+
+# Avertissements : signalés à la lecture, ils ne refusent pas l'enregistrement.
+WARNING_CODES = frozenset(f"decision_{kind}_not_admitted" for kind in ATTACHABLE_KINDS)
 
 
 @dataclass
@@ -445,7 +459,8 @@ def save_decision(root: Path, key: str, text: str, *, create: bool) -> list[Prob
     """Écrit une décision (création, import ou enregistrement de l'éditeur) : le texte
     tel quel, l'`id` du document aligné sur la clé. Refus nommés (rien n'est écrit) :
     clé invalide, décision déjà présente ou absente, XML illisible ou pas du DMN, dessin
-    absent, référence vers une clé inexistante ou d'un type non prévu."""
+    absent, référence vers une clé inexistante ou vers une relation. Un objet que le
+    réglage DMN n'admet plus n'est qu'un avertissement (`WARNING_CODES`), relu ensuite."""
     if not is_valid_key(key):
         raise CartographieError("decision_key_invalid", key=key)
     path = decision_path(key)
@@ -457,8 +472,9 @@ def save_decision(root: Path, key: str, text: str, *, create: bool) -> list[Prob
     parse_decision(text)  # illisible ou pas du DMN : refusé avec le message de l'analyseur
     text = with_definitions_id(text, key)
     problems = check_decision(parse_decision(text), path, key, read_cartographie(root))
-    if problems:
-        raise CartographieError("decision_invalid", problems=problems, key=key)
+    blocking = [p for p in problems if p.code not in WARNING_CODES]
+    if blocking:
+        raise CartographieError("decision_invalid", problems=blocking, key=key)
     (root / DECISIONS_DIR).mkdir(parents=True, exist_ok=True)
     (root / path).write_text(text, encoding="utf-8")
     return []

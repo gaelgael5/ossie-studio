@@ -30,7 +30,10 @@ Content — the DMN XML, **as text**:
 - Refusals name the element in cause: `decision_not_dmn`, `decision_unreadable`,
   `decision_no_diagram`, `decision_reference_unknown`, `decision_detail_not_dmn`,
   `decision_input_data_not_allowed`, `decision_knowledge_source_not_allowed`,
-  `decision_decision_not_allowed`, `decision_business_knowledge_model_not_allowed`.
+  `decision_decision_not_allowed`, `decision_business_knowledge_model_not_allowed` (the element
+  points to a relation). An object whose type the DMN customisation no longer admits is only a
+  warning (`decision_<kind>_not_admitted`): the decision is saved and the warning is reported
+  when it is read.
 - Modify a decision with `patch_document` and XPath (`describe_standard xpath`): the prefixes
   `dmn:` and `dmndi:` designate the namespaces of the file's DMN version, even when the file
   writes the model without prefix.

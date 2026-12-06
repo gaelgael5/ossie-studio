@@ -12,7 +12,14 @@ import yaml
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
-from ossie_studio.cartographie.decision import check_decision, new_decision_xml, parse_decision
+from ossie_studio.cartographie.decision import (
+    check_decision,
+    decision_path,
+    new_decision_xml,
+    parse_decision,
+    read_decision,
+    save_decision,
+)
 from ossie_studio.cartographie.decision_tools import (
     decision_attach_choices,
     decision_attach_types,
@@ -80,7 +87,22 @@ def test_input_data_restreinte_aux_objets_metier(tmp_path: Path) -> None:
     decision = parse_decision(SAVED.replace('cle="OBJ-CLIENT" type="document-metier"',
                                             'cle="DAT-TARIF" type="objet-donnees"'))  # fmt: skip
     codes = {p.code for p in check_decision(decision, "d.dmn", decision.id, space)}
-    assert "decision_input_data_not_allowed" in codes
+    # Avertissement, pas refus (Gael, 06/12/2026) : l'enregistrement passe.
+    assert "decision_input_data_not_admitted" in codes
+    assert "decision_input_data_not_allowed" not in codes
+
+
+def test_type_plus_admis_enregistre_avec_avertissement(tmp_path: Path) -> None:
+    """Gael, 06/12/2026 (« oui » à « enregistrer quand même, avec un avertissement ») : une
+    décision qui désigne un type que le réglage n'admet plus s'enregistre ; l'avertissement
+    reste signalé à la relecture."""
+    root = _root(tmp_path, "admis:\n  input_data: [BusinessObject]\n")
+    text = SAVED.replace('cle="OBJ-CLIENT" type="document-metier"',
+                         'cle="DAT-TARIF" type="objet-donnees"')  # fmt: skip
+    key = parse_decision(text).id
+    save_decision(root, key, text, create=not (root / decision_path(key)).is_file())
+    codes = {p.code for p in read_decision(root, key).problems}
+    assert "decision_input_data_not_admitted" in codes
 
 
 @pytest.mark.parametrize(
