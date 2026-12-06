@@ -11,7 +11,9 @@
 // Libellé et code. Chaque objet trouvé a un libellé et un code (sa clé dans le composant).
 // Gael : « ils doivent au moins avoir une clef → code et un label ». Une relation sans nom
 // (un flux BPMN, une relation ArchiMate…), que le composant libelle de sa seule clé, prend
-// ici le libellé « source → cible » ; on la trouve par lui, et sa clé reste son code.
+// ici le libellé « source → cible » ; on la trouve par lui, et sa clé reste son code. Une clé
+// qui n'est qu'un identifiant interne au composant (message, note ou bloc d'une séquence)
+// n'est pas montrée : ce n'est le code de rien pour la personne.
 //
 // Objets liés. Un objet d'un diagramme peut être lié à un objet de la cartographie : un
 // élément BPMN ou DMN rattaché, le participant d'une séquence, la boîte d'un diagramme de
@@ -28,8 +30,8 @@ export interface DiagramMatch {
   id: string
   /** Son nom, tel que le diagramme le montre. */
   label: string
-  /** Son code : sa clé dans le composant, quand elle diffère du libellé. Distingue deux
-   *  objets de même nom. */
+  /** Son code : sa clé dans le composant, quand elle diffère du libellé et n'est pas un
+   *  identifiant interne. Distingue deux objets de même nom. */
   detail?: string
   /** Le nom de l'objet lié qui correspond au texte cherché, quand il y en a un : c'est par
    *  lui que l'objet a été trouvé si son propre nom ne correspond pas. */
@@ -86,6 +88,9 @@ export interface SearchCandidate {
   object?: string
   /** Pour une relation : les clés, dans le composant, de sa source et de sa cible. */
   ends?: [string | undefined, string | undefined]
+  /** Vrai quand sa clé n'est qu'un identifiant interne au composant : elle n'est pas montrée
+   *  comme code. */
+  internal?: boolean
 }
 
 /** Comment un diagramme désigne un objet de la cartographie : `type/CLÉ` quand il en garde le
@@ -103,6 +108,8 @@ export type RelatedNames = (objects: string[]) => Promise<Record<string, string[
 export interface MatchInfo {
   /** Le libellé donné à une relation sans nom (« source → cible »). */
   label?: string
+  /** Voir `SearchCandidate.internal`. */
+  internal?: boolean
   /** Voir `DiagramMatch.linked`. */
   linked?: string
   /** Voir `DiagramMatch.related`. */
@@ -123,7 +130,8 @@ export interface LinkedSearch<C> {
 export function diagramMatch<C>(key: string, label: string, text: string, linked?: LinkedSearch<C>): DiagramMatch {
   const info = linked?.describe(key, text) ?? {}
   const shown = info.label ?? (label || key)
-  return { id: key, label: shown, detail: key === shown ? undefined : key, linked: info.linked, related: info.related }
+  const code = info.internal || key === shown ? undefined : key
+  return { id: key, label: shown, detail: code, linked: info.linked, related: info.related }
 }
 
 /** L'ordre alphabétique des composants : celui du français, les nombres par leur valeur. */
@@ -140,6 +148,7 @@ interface Known {
   renamed: boolean
   linked: string[]
   object?: string
+  internal: boolean
 }
 
 /** Étend la recherche d'un composant. Dans l'ordre :
@@ -189,7 +198,14 @@ export function linkedSearch<C>(read: (candidate: C) => SearchCandidate, related
         const own = searchForm(label)
         // Un nom lié égal au libellé n'apprend rien : il n'est ni cherché ni montré.
         const others = c.linked.filter((name): name is string => !!name && searchForm(name) !== own)
-        return [c.key, { label, renamed: unnamed, linked: [...new Set(others)], object: c.object }]
+        const known: Known = {
+          label,
+          renamed: unnamed,
+          linked: [...new Set(others)],
+          object: c.object,
+          internal: c.internal === true,
+        }
+        return [c.key, known]
       }),
     )
   }
@@ -198,7 +214,10 @@ export function linkedSearch<C>(read: (candidate: C) => SearchCandidate, related
     names?.find((name) => searchForm(name).includes(wanted))
   const describe = (known: Known | undefined, wanted: string): MatchInfo => {
     if (!known) return {}
-    const info: MatchInfo = known.renamed ? { label: known.label } : {}
+    const info: MatchInfo = {
+      ...(known.renamed ? { label: known.label } : {}),
+      ...(known.internal ? { internal: true } : {}),
+    }
     if (wanted === '') return info
     const linked = matching(known.linked, wanted)
     if (linked !== undefined) return { ...info, linked }

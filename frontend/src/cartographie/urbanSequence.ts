@@ -217,7 +217,9 @@ export interface SequenceElement extends HTMLElement, StandardExport {
  * par le nom de l'objet qu'il représente, un message par celui de la relation qu'il porte
  * (`reference` de leur entrée d'annexe, nom remis à jour à l'ouverture), et tous deux par le
  * nom des objets que la cartographie relie à cet objet (`related`). Un message sans texte se
- * lit « émetteur → destinataire ». */
+ * lit « émetteur → destinataire ». Seul un participant a un code, son alias Mermaid :
+ * l'identifiant d'un message, d'une note ou d'un bloc est interne au composant (Gael : « on
+ * le cache »). */
 export function sequenceLinkedSearch(related?: RelatedNames): LinkedSearch<SequenceSearchCandidate> {
   return linkedSearch(({ cle, libelle, trouve, objet }) => {
     const reference = objet.extend?.reference
@@ -228,6 +230,7 @@ export function sequenceLinkedSearch(related?: RelatedNames): LinkedSearch<Seque
       linked: [reference?.nom],
       object: cartoObject(reference?.cle, reference?.type),
       ends: objet.kind === 'message' ? [objet.from, objet.to] : undefined,
+      internal: objet.kind !== 'participant',
     }
   }, related)
 }

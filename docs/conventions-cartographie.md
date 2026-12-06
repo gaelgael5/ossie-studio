@@ -761,7 +761,9 @@ dans le composant : la clé de l'objet de la cartographie, sinon l'identifiant d
 dans le diagramme), quand il diffère du libellé. Une relation sans nom — un flux BPMN, une
 relation ArchiMate, un message sans texte —, que le composant ne sait nommer que par sa
 clé, prend le libellé « source → cible » : on la trouve par le nom de ses extrémités, et sa
-clé reste son code.
+clé reste son code. Dans une séquence, seul un participant montre un code (son alias
+Mermaid) : l'identifiant d'un message, d'une note ou d'un bloc est interne au composant, il
+n'est pas affiché.
 
 **Objets liés.** Un objet d'un diagramme peut être lié à un objet de la cartographie : un
 élément BPMN ou DMN rattaché, le participant d'une séquence (ou un message, lié à une
