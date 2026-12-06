@@ -8,12 +8,16 @@
 // Constaté dans la version 0.2.0 : le composant dessine, place seul les boîtes, résout les
 // boîtes « par référence », laisse sélectionner et tracer un lien ; hors lecture seule, il
 // fait aussi déplacer, ajouter, renommer et retirer une boîte. Il n'applique pas
-// `structure="host"` (l'attribut est sans effet, `urban-class-request` n'est jamais émis),
-// ne convertit pas le PlantUML et ne suit pas le standard d'export urban-*
-// (`getExportCapabilities`) : rien de cela n'est déclaré ici. Les écrans d'Ossie ne
-// l'ouvrent aujourd'hui qu'en lecture seule.
+// `structure="host"` (l'attribut est sans effet, `urban-class-request` n'est jamais émis).
+// La 0.3.0 ajoute la recherche par nom (`search`), la conversion PlantUML et le standard
+// d'export urban-* (`getExportCapabilities`, `exportDiagram`) : seule la recherche est
+// déclarée ici, Ossie ne se sert pas encore du reste. La 1.0.0 réunit les délégués dans
+// `delegates` et confie la recherche à l'hôte s'il le veut (`delegates.search`). Les écrans
+// d'Ossie ne l'ouvrent aujourd'hui qu'en lecture seule.
 
 import { withBuild } from './assetBuild'
+import { cartoObject, diagramMatch, linkedSearch } from './diagramNavigator'
+import type { DiagramNavigator, LinkedSearch, RelatedNames } from './diagramNavigator'
 
 export const CLASS_ASSETS = '/api/class'
 export const CLASS_TAG = 'urban-class'
@@ -104,20 +108,76 @@ export interface ClassErrorDetail {
  * commentaire). Une promesse rejetée donne l'avertissement `REFERENCE_UNRESOLVED`. */
 export type ClassSchemaResolver = (reference: ClassReference) => Promise<unknown>
 
+/** Un objet proposé au délégué `search` (`SearchCandidate`) : une boîte ou une relation,
+ * telle que `getModel()` la rend, avec son entrée d'annexe (dont `reference`, l'objet lié). */
+export interface ClassSearchCandidate {
+  id: string
+  label: string
+  trouve: boolean
+  objet: { kind: string; id: string; label: string; from?: string; to?: string; extend?: ClassExtendEntry }
+}
+
+/** Les délégués de l'élément (`UrbanClassDelegates`, 1.0.0), lus au moment de servir. */
+export interface ClassDelegates {
+  schemaResolver?: ClassSchemaResolver
+  /** La recherche confiée à l'hôte : reçoit TOUS les objets du diagramme, rend les
+   * identifiants à garder, dans l'ordre. Absent, le composant cherche seul. */
+  search?: (texte: string, candidats: ClassSearchCandidate[]) => string[] | Promise<string[]>
+}
+
 /** Ce qu'Ossie utilise de l'élément `<urban-class>`. */
 export interface UrbanClassElement extends HTMLElement {
   readonly: boolean
+  /** Tous les délégués d'un coup (1.0.0) ; `schemaResolver` en est un raccourci. */
+  delegates: ClassDelegates
   schemaResolver: ClassSchemaResolver | null
   setSource(source: ClassSource): void
   getSource(): { mermaid: string; extend: ClassExtend }
   /** Le modèle affiché : chaque boîte avec sa place effective (rangée dans l'annexe, ou
    *  calculée par le composant). Lève `UNSUPPORTED_DIAGRAM` sans diagramme chargé. */
   getModel(): { genre: ClassGenre; boxes: { id: string; label: string; position: { x: number; y: number } }[] }
-  /** Sélectionne des éléments sans émettre `urban-class-select`. */
-  select(ids: string[]): void
+  /** Sélectionne des éléments (1.0.0) : un identifiant ou une liste. Sélectionne comme un
+   *  clic — émet `urban-class-select` — et amène la sélection à l'écran. `false`, sans rien
+   *  changer : identifiant inconnu, ou aucun diagramme chargé. */
+  select(ids: string | string[]): boolean
+  /** Les éléments sélectionnés. */
+  getSelection(): ClassItem[]
+  /** Les boîtes et les relations dont le libellé contient le texte, casse et accents ignorés
+   *  (1.0.0) ; un texte vide les liste toutes. Les membres d'une boîte n'en font plus partie. */
+  search(texte: string): Promise<{ id: string; label: string }[]>
+  /** Ajuste le zoom pour voir le dessin en entier (défaut) ou sur sa largeur, et le
+   *  recentre dans la zone visible. */
   fit(mode?: 'width' | 'all'): void
   /** Le dessin en SVG autonome. */
   exportSvg(): Promise<string>
+}
+
+/** La recherche d'un diagramme de classes étendue aux objets liés : une boîte est aussi
+ * trouvée par le nom de l'objet vers lequel elle pointe (`reference` de son entrée
+ * d'annexe), et par le nom des objets que la cartographie relie à cet objet quand la page
+ * sait les donner (`related`). Une relation sans libellé se lit « source → cible ». */
+export function classLinkedSearch(related?: RelatedNames): LinkedSearch<ClassSearchCandidate> {
+  return linkedSearch(({ id, label, trouve, objet }) => {
+    const reference = objet.extend?.reference
+    return {
+      key: id,
+      found: trouve,
+      label,
+      linked: [reference?.nom],
+      object: cartoObject(reference?.cle, reference?.type),
+      ends: objet.from !== undefined || objet.to !== undefined ? [objet.from, objet.to] : undefined,
+    }
+  }, related)
+}
+
+/** Recherche, sélection et cadrage d'un diagramme de classes ou entité-relation, dans la
+ * forme commune aux diagrammes. */
+export function classNavigator(element: UrbanClassElement, linked?: LinkedSearch<ClassSearchCandidate>): DiagramNavigator {
+  return {
+    search: async (text) => (await element.search(text)).map((m) => diagramMatch(m.id, m.label, text, linked)),
+    select: (id) => element.select(id),
+    fit: () => element.fit(),
+  }
 }
 
 function loadStylesheet(): void {

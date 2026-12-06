@@ -1,9 +1,20 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { CartoDmnObject } from '../apiClient'
+import { DiagramFrame } from '../components/DiagramFrame'
 import { ErrorList } from '../components/ErrorList'
+import type { DiagramNavigator, RelatedNames } from '../diagramNavigator'
 import { Dialog } from './DialogParts'
-import { DMN_CHANGE_EVENT, DMN_SELECTION_EVENT, DMN_TAG, DMN_VIEW_EVENT, loadUrbanDmn, tableTarget } from './urbanDmn'
+import {
+  DMN_CHANGE_EVENT,
+  DMN_SELECTION_EVENT,
+  DMN_TAG,
+  DMN_VIEW_EVENT,
+  dmnLinkedSearch,
+  dmnNavigator,
+  loadUrbanDmn,
+  tableTarget,
+} from './urbanDmn'
 import type { DmnAttachContext, DmnElement, DmnHostObject, DmnSelectedElement, DmnViewDetail } from './urbanDmn'
 
 // L'éditeur d'une décision (ticket 370d1409) : l'élément `<urban-dmn>`, qui reçoit le
@@ -17,6 +28,13 @@ import type { DmnAttachContext, DmnElement, DmnHostObject, DmnSelectedElement, D
 // table, rien ne se modifie. `attach` fournit la commande « Rattacher » du composant
 // (ticket 1112c0c0) : sans lui, la commande n'existe pas. « Table » ouvre la table de la
 // décision sélectionnée, ou demande laquelle (ticket a82fa90f, voir `tableTarget`).
+// Recherche (Ctrl/Commande + F) et recadrage : `DiagramFrame`, commun à tous les diagrammes ;
+// inactifs tant que la table est affichée (le schéma est masqué). Depuis urban-dmn 2.0.0, la
+// recherche porte sur les objets de la cartographie posés sur le schéma : un élément qui
+// n'est rattaché à aucun objet n'est pas proposé (la fenêtre le dit quand il n'y en a
+// aucun). Elle est confiée à Ossie (délégué `search`) : un élément rattaché est aussi trouvé
+// par le nom de son objet dans la cartographie (`dmnLinkedSearch`), même renommé, et par le
+// nom des objets que la cartographie relie à cet objet (`related`).
 
 export type DecisionView = 'schema' | 'table'
 
@@ -40,6 +58,9 @@ interface Props {
   /** « Table » demandée sans décision désignable : il faut en sélectionner une (`true`) ;
    * `false` dès que la sélection change ou qu'une table s'ouvre. */
   onSelectNeeded?: (needed: boolean) => void
+  /** De quoi lire les objets que la cartographie relie à ceux du diagramme : la recherche
+   *  les trouve aussi par leur nom (`useRelatedNames`). Absent : pas de recherche par là. */
+  related?: RelatedNames
 }
 
 /** Le nombre de décisions ; `getSummary` lève une erreur sans modèle ouvert. */
@@ -62,17 +83,19 @@ export function DecisionEditor({
   onReady,
   onDecisionCount,
   onSelectNeeded,
+  related,
 }: Props) {
   const { t } = useTranslation()
   const host = useRef<HTMLDivElement | null>(null)
   const element = useRef<DmnElement | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [opened, setOpened] = useState(0)
+  const [navigator, setNavigator] = useState<DiagramNavigator | null>(null)
   // Plusieurs décisions sélectionnées : la question « laquelle ? » (critère 5).
   const [choosing, setChoosing] = useState<DmnSelectedElement[] | null>(null)
   // Les rappels changent à chaque rendu : on garde les derniers sans recréer l'élément.
-  const latest = useRef({ references, onChanged, onViewChange, attach, onReady, onDecisionCount, onSelectNeeded })
-  latest.current = { references, onChanged, onViewChange, attach, onReady, onDecisionCount, onSelectNeeded }
+  const latest = useRef({ references, onChanged, onViewChange, attach, onReady, onDecisionCount, onSelectNeeded, related })
+  latest.current = { references, onChanged, onViewChange, attach, onReady, onDecisionCount, onSelectNeeded, related }
 
   useEffect(() => {
     let cancelled = false
@@ -83,11 +106,24 @@ export function DecisionEditor({
         if (cancelled || !container) return
         const created = document.createElement(DMN_TAG) as DmnElement
         created.readOnly = readOnly
+        // Le nom, dans la cartographie, des objets rattachés depuis l'ouverture.
+        const attached = new Map<string, string>()
+        const linked = dmnLinkedSearch(
+          (cle) => latest.current.references.find((r) => r.cle === cle)?.nom ?? attached.get(cle),
+          (objects) => latest.current.related?.(objects) ?? Promise.resolve({}),
+        )
         created.delegates = {
           resolveObjectName: (ref) => latest.current.references.find((r) => r.cle === ref.cle)?.nom,
           ...(latest.current.attach
-            ? { attach: (context: DmnAttachContext) => latest.current.attach?.(context) ?? Promise.resolve(null) }
+            ? {
+                attach: async (context: DmnAttachContext) => {
+                  const chosen = (await latest.current.attach?.(context)) ?? null
+                  if (chosen) attached.set(chosen.cle, chosen.nom)
+                  return chosen
+                },
+              }
             : {}),
+          search: linked.delegate,
         }
         created.addEventListener(DMN_CHANGE_EVENT, () => {
           latest.current.onChanged?.()
@@ -107,6 +143,7 @@ export function DecisionEditor({
         }
         element.current = created
         setOpened((n) => n + 1)
+        setNavigator(dmnNavigator(created, linked))
         latest.current.onDecisionCount?.(decisionCount(created))
         latest.current.onReady?.(created)
       })
@@ -116,6 +153,7 @@ export function DecisionEditor({
     return () => {
       cancelled = true
       element.current = null
+      setNavigator(null)
       container?.replaceChildren()
     }
   }, [xml, references, readOnly])
@@ -151,7 +189,14 @@ export function DecisionEditor({
   return (
     <>
       <ErrorList messages={error ? [t('cartoDecisionEditorError', { message: error })] : []} />
-      <div ref={host} className="carto-decision-editor" aria-label={t('cartoDecisionEditor')} role="region" />
+      <DiagramFrame
+        className="carto-decision-editor"
+        label={t('cartoDecisionEditor')}
+        hostRef={host}
+        navigator={navigator}
+        active={view === 'schema'}
+        nothingNote={t('cartoDmnSearchNothing')}
+      />
       {choosing ? (
         <DecisionChoice
           decisions={choosing}

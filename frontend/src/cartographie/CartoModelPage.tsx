@@ -23,6 +23,7 @@ import { WikiHelp } from '../components/WikiHelp'
 import { VanishedBanner, forEditor, vanishedOf, vanishedOfError } from './VanishedItems'
 import { DiagramExportDialog } from './DiagramExport'
 import { cartoModelHydratedQuery } from './diagramQueries'
+import { useRelatedNames } from './relatedNames'
 
 // Page d'un modèle de la cartographie (on y arrive par « Ouvrir », ticket 5a05c7bb) :
 // le diagramme occupe la page (ticket f5421cc7). Ossie lit le modèle et le passe
@@ -62,6 +63,8 @@ export function CartoModelPage() {
 
 function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: string; slug: string }) {
   const { t } = useTranslation()
+  // La recherche du diagramme trouve aussi un objet par le nom d'un objet relié.
+  const related = useRelatedNames(spaceId, branchId)
   const session = useSession()
   const canWrite = sessionCapabilities(session.data).includes('cartographie:write')
   const queryClient = useQueryClient()
@@ -326,6 +329,7 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
               hydrated={editorModel}
               delegates={delegates}
               readOnly={!canWrite}
+              related={related}
               onChanged={() => {
                 setDirty(true)
                 if (refreshOnChange.current) {

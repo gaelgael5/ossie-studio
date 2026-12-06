@@ -6,6 +6,8 @@
 
 import type { CartoDmnObject } from '../apiClient'
 import { withBuild } from '../assetBuild'
+import { accepted, cartoObject, diagramMatch, linkedSearch } from '../diagramNavigator'
+import type { DiagramNavigator, LinkedSearch, RelatedNames } from '../diagramNavigator'
 import type { StandardExport } from './urbanExport'
 
 export const DMN_ASSETS = '/api/dmn'
@@ -28,17 +30,22 @@ export interface DmnObjectRef {
   type?: string
 }
 
+/** Les natures DMN qui portent une référence vers un objet de l'hôte (`ReferencedKind`) :
+ * données d'entrée et sources d'autorité, puis décisions et modèles de connaissance (1.0.0). */
+export type DmnReferencedKind = 'inputData' | 'knowledgeSource' | 'decision' | 'bkm'
+
 export interface DmnAddOptions extends DmnObjectRef {
-  kind?: 'inputData' | 'knowledgeSource'
+  kind?: DmnReferencedKind
   nom?: string
   position?: { x: number; y: number }
 }
 
 /** Ce que reçoit le délégué « attach » (`AttachContext`, 0.1.1) : la commande
- * « Rattacher » du composant, sur une Input Data ou une Knowledge Source existante. */
+ * « Rattacher » du composant, sur une Input Data ou une Knowledge Source existante — et,
+ * depuis la 1.0.0, sur une décision ou un modèle de connaissance. */
 export interface DmnAttachContext {
   elementId: string
-  kind: 'inputData' | 'knowledgeSource'
+  kind: DmnReferencedKind
   /** La référence actuelle de l'élément, s'il en a une. */
   reference?: DmnObjectRef
 }
@@ -62,6 +69,16 @@ export interface DmnSelectedElement {
   reference?: DmnObjectRef
 }
 
+/** Un objet proposé au délégué `search` (`SearchCandidate`) : un objet de la cartographie
+ * posé sur le schéma. `objet` : la référence lue dans le fichier, et le nom que l'hôte a
+ * donné en dernier pour elle (`referencedObjects` de `setXml`, `refreshReferencedNames`). */
+export interface DmnSearchCandidate {
+  cle: string
+  libelle: string
+  trouve: boolean
+  objet: { cle: string; type?: string; nom?: string }
+}
+
 /** Le résumé du modèle ouvert (`UrbanDmnSummary`) : des compteurs, pas la liste des éléments. */
 export interface DmnSummary {
   decisions: number
@@ -80,6 +97,9 @@ export interface DmnElement extends HTMLElement, StandardExport {
     resolveObjectName?: (ref: DmnObjectRef) => string | undefined
     /** Absent : pas de commande « Rattacher » (jamais en lecture seule). */
     attach?: (context: DmnAttachContext) => Promise<DmnHostObject | null>
+    /** La recherche confiée à l'hôte (2.0.0) : reçoit TOUS les objets posés sur le schéma,
+     * rend les clés à garder, dans l'ordre. Absent, le composant cherche seul. */
+    search?: (texte: string, candidats: DmnSearchCandidate[]) => string[] | Promise<string[]>
   }
   setXml: (xml: string, options?: { referencedObjects?: ReadonlyArray<CartoDmnObject> }) => void
   getXml: () => string
@@ -95,6 +115,46 @@ export interface DmnElement extends HTMLElement, StandardExport {
   readonly openedDecisionId: string | undefined
   readonly originalVersion: string | undefined
   readonly lastError: string | undefined
+  /** Centre le schéma à un zoom lisible (1.0.0). Sans effet quand la table est affichée ;
+   *  lève `aucun_modele` sans modèle ouvert. */
+  fit: () => void
+  /** Les objets de la cartographie posés sur le schéma (éléments rattachés ; un élément
+   *  sans objet n'en fait pas partie) dont le libellé contient le texte, casse et accents
+   *  ignorés (2.0.0) ; un texte vide les liste tous, aucun modèle ouvert : liste vide. */
+  search: (texte: string) => Promise<{ cle: string; libelle: string }[]>
+  /** Sélectionne dans le schéma toutes les formes de cet objet et les amène à l'écran
+   *  (2.0.0) ; revient d'abord au schéma si une table est affichée. Émet
+   *  `urban-dmn-selection`. `false` : aucune forme ne porte cette clé. */
+  select: (cle: string) => boolean
+}
+
+/** La recherche d'une décision étendue aux objets liés : un élément rattaché est aussi
+ * trouvé par le nom de son objet dans la cartographie, et par le nom des objets que la
+ * cartographie relie à cet objet (`related`). `nameOf` : le nom de l'objet, à jour (rien si
+ * l'hôte ne connaît pas l'objet : le nom que le composant a retenu sert alors). */
+export function dmnLinkedSearch(
+  nameOf: (cle: string) => string | undefined,
+  related?: RelatedNames,
+): LinkedSearch<DmnSearchCandidate> {
+  return linkedSearch(
+    ({ cle, libelle, trouve, objet }) => ({
+      key: cle,
+      found: trouve,
+      label: libelle,
+      linked: [nameOf(cle) ?? objet.nom],
+      object: cartoObject(cle, objet.type),
+    }),
+    related,
+  )
+}
+
+/** Recherche, sélection et cadrage d'une décision, dans la forme commune aux diagrammes. */
+export function dmnNavigator(element: DmnElement, linked?: LinkedSearch<DmnSearchCandidate>): DiagramNavigator {
+  return {
+    search: async (text) => (await element.search(text)).map((m) => diagramMatch(m.cle, m.libelle, text, linked)),
+    select: (id) => element.select(id),
+    fit: () => void accepted(() => element.fit()),
+  }
 }
 
 /** Ce que fait « Table » (ticket a82fa90f) : ouvrir une décision (sans id : la seule du

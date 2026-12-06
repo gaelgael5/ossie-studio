@@ -22,6 +22,7 @@ import { AttachableTypes, detailChoices, useTypesAccepting } from './detailStand
 import { RelateDialog } from './RelateDialog'
 import { DiagramExportDialog } from './DiagramExport'
 import { cartoProcessContentQuery } from './diagramQueries'
+import { useRelatedNames } from './relatedNames'
 import type { BpmnDelegates, BpmnElement } from './urbanBpmn'
 import { WikiHelp } from '../components/WikiHelp'
 
@@ -74,6 +75,8 @@ type Picking = {
 
 function ProcessScreen({ spaceId, branchId, processKey }: { spaceId: string; branchId: string; processKey: string }) {
   const { t } = useTranslation()
+  // La recherche du diagramme trouve aussi un objet par le nom d'un objet relié.
+  const related = useRelatedNames(spaceId, branchId)
   const session = useSession()
   const canWrite = sessionCapabilities(session.data).includes('cartographie:write')
   const queryClient = useQueryClient()
@@ -265,6 +268,7 @@ function ProcessScreen({ spaceId, branchId, processKey }: { spaceId: string; bra
           references={content.data.references}
           delegates={delegates}
           readOnly={!canWrite}
+          related={related}
           onChanged={() => setDirty(true)}
           onReady={(ready) => {
             element.current = ready

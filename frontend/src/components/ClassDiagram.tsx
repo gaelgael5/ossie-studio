@@ -1,12 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { DiagramFrame } from './DiagramFrame'
 import { ErrorList } from './ErrorList'
+import type { DiagramNavigator } from '../diagramNavigator'
 import {
   CLASS_CONNECT_EVENT,
   CLASS_ERROR_EVENT,
   CLASS_REFERENCE_UNRESOLVED,
   CLASS_SELECT_EVENT,
   CLASS_TAG,
+  classLinkedSearch,
+  classNavigator,
   loadUrbanClass,
 } from '../urbanClass'
 import type {
@@ -32,6 +36,11 @@ import type {
 //   (`preventDefault()` sur `urban-class-select`) et remontée à la page, qui affiche ses
 //   propres propriétés ; sinon le composant garde sa sélection à lui.
 // - Lecture seule (`readonly`) : on sélectionne, rien ne se modifie.
+// - Recherche d'une boîte ou d'une relation (Ctrl/Commande + F) et recadrage :
+//   `DiagramFrame`, commun à tous les diagrammes. L'élément trouvé est sélectionné comme
+//   par un clic (`urban-class-select`). La recherche est confiée à Ossie (délégué `search`,
+//   urban-class 1.0.0) : une boîte par référence est aussi trouvée par le nom de l'objet
+//   vers lequel elle pointe (`classLinkedSearch`).
 // Le thème suit celui d'Ossie par le raccord `--urban-class-*` de styles.css.
 
 interface Props {
@@ -84,6 +93,7 @@ export function ClassDiagram({ mermaid, extend, version, label, readOnly = true,
   const element = useRef<UrbanClassElement | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [opened, setOpened] = useState(0)
+  const [navigator, setNavigator] = useState<DiagramNavigator | null>(null)
   const [unresolved, setUnresolved] = useState<Unresolved[]>([])
   // Les rappels changent à chaque rendu : on garde les derniers sans recréer l'élément.
   const latest = useRef({ resolver, onSelect, onConnect, onReady })
@@ -103,6 +113,9 @@ export function ClassDiagram({ mermaid, extend, version, label, readOnly = true,
           const resolve = latest.current.resolver
           return resolve ? resolve(reference) : Promise.reject(new Error(t('classDiagramNoResolver')))
         }
+        // `delegates` réunit les délégués (1.0.0) : la recherche s'ajoute au précédent.
+        const linked = classLinkedSearch()
+        created.delegates = { ...created.delegates, search: linked.delegate }
         created.addEventListener(CLASS_SELECT_EVENT, (event) => {
           const onSelect = latest.current.onSelect
           if (!onSelect) return
@@ -125,6 +138,7 @@ export function ClassDiagram({ mermaid, extend, version, label, readOnly = true,
         container.replaceChildren(created)
         element.current = created
         setOpened((n) => n + 1)
+        setNavigator(classNavigator(created, linked))
       })
       .catch((e: unknown) => {
         if (!cancelled) setError(e instanceof Error ? e.message : String(e))
@@ -132,6 +146,7 @@ export function ClassDiagram({ mermaid, extend, version, label, readOnly = true,
     return () => {
       cancelled = true
       element.current = null
+      setNavigator(null)
       container?.replaceChildren()
     }
     // `t` ne change pas la façon de créer l'élément.
@@ -163,7 +178,7 @@ export function ClassDiagram({ mermaid, extend, version, label, readOnly = true,
           {t('classDiagramUnresolved', { count: unresolved.length, names: names.join(', ') })}
         </p>
       ) : null}
-      <div ref={host} className="class-diagram" aria-label={label} role="region" />
+      <DiagramFrame className="class-diagram" label={label} hostRef={host} navigator={navigator} />
     </>
   )
 }

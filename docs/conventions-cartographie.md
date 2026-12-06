@@ -412,7 +412,7 @@ tel qu'il est écrit : objets et relations retenus, vues, nœuds, connexions). L
 est un document à part (`carto_graphique`), jamais mêlé au modèle.
 
 **Le composant** est servi par l'application sous `/api/archimate`
-(`urban_archimate.mount`, paquet `urban-archimate==0.2.4`) : `urban-archimate.js` et
+(`urban_archimate.mount`, paquet `urban-archimate==0.6.0`) : `urban-archimate.js` et
 le schéma. Comme tous les composants embarqués (`/api/bpmn`, `/api/dmn`, `/api/sequence`,
 `/api/jslt-editor`), il est servi en `Cache-Control: no-cache` (`editor_assets.py`) et
 chargé avec le repère de construction du frontend (`?v=`, `assetBuild.ts`) : une montée
@@ -494,7 +494,7 @@ Code : `api/cartographie_processes.py` (routes sous
 
 ### L'éditeur d'un processus (feature 48335b93)
 
-Le composant `urban-bpmn` (paquet `urban-bpmn==0.1.2`) est servi par l'application sous
+Le composant `urban-bpmn` (paquet `urban-bpmn==0.4.0`) est servi par l'application sous
 `/api/bpmn` (`urban_bpmn.mount`). Code : `cartographie/process_tools.py`, routes dans
 `api/cartographie_processes.py`, front `CartoProcessPage.tsx`, `ProcessEditor.tsx`,
 `urbanBpmn.ts`.
@@ -655,7 +655,7 @@ de document, rattachement écrit dans le document, import possible non rattaché
 
 ### L'éditeur d'une séquence
 
-Le composant `urban-sequence` (paquet `urban-sequence==1.0.0`) est servi par l'application
+Le composant `urban-sequence` (paquet `urban-sequence==2.0.0`) est servi par l'application
 sous `/api/sequence` (`urban_sequence.mount`, sans cache comme les autres éditeurs). Routes
 sous `/api/spaces/{space}/branches/{branch}/cartographie/sequences` (`api/cartographie_sequences.py`) :
 
@@ -736,3 +736,84 @@ sous `/api/spaces/{space}/branches/{branch}/cartographie/sequences` (`api/cartog
   séquence affiche « Importée depuis raw : <source> / <chemin> » (lien « voir dans raw »
   avec `sources:read`) ;
 - **vignette** de la liste (`SequencePreview.tsx`) dessinée depuis l'aperçu du serveur.
+
+## Se repérer dans un diagramme : recherche et recadrage
+
+Tout diagramme affiché par l'application (modèle ArchiMate, processus BPMN, schéma d'une
+décision DMN, séquence, classes et entité-relation ; en édition comme en lecture seule, y
+compris dans la Documentation) porte la même barre d'outils, au-dessus du dessin
+(`components/DiagramFrame.tsx`) :
+
+- **Rechercher** (bouton, ou Ctrl + F / Commande + F) : une fenêtre de recherche s'ouvre
+  sur le diagramme, le champ actif. Les objets dont le nom correspond sont proposés au fil
+  de la saisie (casse et accents ignorés, 50 au plus) ; un clic, ou ↑ ↓ puis Entrée,
+  sélectionne l'objet dans le diagramme et l'amène à l'écran. Échap ferme la fenêtre ; le
+  texte saisi est repris à la réouverture ;
+- **Recentrer** : le dessin revient au milieu de sa zone, à une taille lisible (`fit` du
+  composant ; un très grand dessin n'est pas réduit sous son seuil de lisibilité).
+
+Le raccourci est laissé au navigateur quand le dessin n'est pas affiché (table d'une
+décision, source d'une séquence : les deux outils sont alors inactifs), quand une fenêtre
+de l'application est ouverte, ou quand la saisie est dans un éditeur de code.
+
+**Libellé et code.** Chaque ligne proposée montre le libellé de l'objet et son code (sa clé
+dans le composant : la clé de l'objet de la cartographie, sinon l'identifiant de l'élément
+dans le diagramme), quand il diffère du libellé. Une relation sans nom — un flux BPMN, une
+relation ArchiMate, un message sans texte —, que le composant ne sait nommer que par sa
+clé, prend le libellé « source → cible » : on la trouve par le nom de ses extrémités, et sa
+clé reste son code. Dans une séquence, seul un participant montre un code (son alias
+Mermaid) : l'identifiant d'un message, d'une note ou d'un bloc est interne au composant, il
+n'est pas affiché.
+
+**Objets liés.** Un objet d'un diagramme peut être lié à un objet de la cartographie : un
+élément BPMN ou DMN rattaché, le participant d'une séquence (ou un message, lié à une
+relation), une boîte par référence d'un diagramme de classes, l'objet même d'un modèle
+ArchiMate. La recherche le trouve aussi :
+
+- par le nom de cet objet, et la ligne le dit (« lié à … ») : un participant « Boutique »
+  lié à l'objet « Site marchand » est trouvé en tapant « site » ; une tâche rattachée,
+  renommée dans le dessin, reste trouvée par le nom de son objet ;
+- par le nom d'un objet que la cartographie **relie** à cet objet par une relation, dans un
+  sens ou dans l'autre, qu'il soit dessiné ou non (« relié à … ») : taper « CRM » trouve la
+  tâche dont l'objet utilise l'application CRM. Pour une relation, ses deux extrémités
+  comptent aussi.
+
+L'ordre des résultats : les objets que le composant trouve par leur nom, dans son ordre ;
+ceux trouvés par le nom de l'objet lié ; les relations sans nom (trouvées par leur code ou
+par « source → cible ») ; enfin ceux trouvés par le seul nom d'un objet relié.
+
+Chaque composant urban-* a ses propres `search`, `select` et `fit` (urban-archimate 0.6.0,
+urban-bpmn 0.4.0, urban-dmn 2.0.0, urban-sequence 2.0.0, urban-class 1.0.0), de formes
+voisines. L'application ne voit qu'un contrat commun, `DiagramNavigator`
+(`diagramNavigator.ts`) ; la traduction de chaque composant est à côté de ses types
+(`archimateNavigator`, `bpmnNavigator`, `dmnNavigator`, `sequenceNavigator`,
+`classNavigator`). Un nouveau type de diagramme n'a qu'à fournir son `DiagramNavigator` et
+rendre `DiagramFrame` à la place de sa zone de dessin.
+
+La recherche par l'objet lié passe par le délégué `search` de chaque composant : il reçoit
+le texte et tous les objets du diagramme (avec le verdict du composant, `trouve`, et leurs
+données), et rend les clés à garder. La règle est commune (`linkedSearch`, dans
+`diagramNavigator.ts`) ; chaque composant dit seulement où lire, dans ses objets, le nom de
+l'objet lié, l'objet de la cartographie (`type/CLÉ`, ou la clé seule) et les extrémités
+d'une relation (`archimateLinkedSearch`, `bpmnLinkedSearch`, `dmnLinkedSearch`,
+`sequenceLinkedSearch`, `classLinkedSearch`).
+
+Les objets reliés viennent du serveur : `POST …/cartographie/objets/relies` reçoit les
+objets du diagramme (`refs`) et rend, pour chacun, les objets à une relation de distance
+(`cartographie/related.py`, lu dans l'index des documents ; droit `cartographie:read`). La
+page donne à son éditeur de quoi les demander (`useRelatedNames`, prop `related`) ; ils sont
+demandés une fois par diagramme ouvert, à l'ouverture de la fenêtre de recherche. Sans
+réponse du serveur, la recherche reste celle des noms du diagramme. Les diagrammes de
+classes n'ont pas encore d'objets de la cartographie derrière leurs boîtes : aucune page ne
+leur donne `related`.
+
+À savoir sur les composants :
+
+- urban-dmn (2.0.0) ne cherche et ne sélectionne que les éléments rattachés à un objet de
+  la cartographie (`#placedObjects` et `select` de `UrbanDmnElement.tsx` écartent un élément
+  sans `urban:reference`), à la différence d'urban-bpmn, qui donne à un élément non
+  rattaché son identifiant pour clé. Ossie n'y peut rien : `select` ne prend qu'une clé
+  d'objet. Un schéma sans aucun élément rattaché n'a rien à chercher, la fenêtre le dit ;
+- urban-bpmn mesure encore mal sa zone juste après l'ouverture : `refreshCanvasSize`
+  (`urbanBpmn.ts`) la lui fait relire avant une sélection, à retirer quand le composant le
+  fera lui-même.
