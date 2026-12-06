@@ -3618,7 +3618,6 @@ export const fr = {
     cartoDmnToolboxSearch: 'Chercher un objet',
     cartoDmnToolboxEmpty: 'Aucun objet à poser.',
     cartoDmnToolsLinked: 'Liés à la décision',
-    cartoDmnSearchNothing: 'Aucun élément de ce schéma n’est rattaché à un objet de la cartographie : la recherche porte sur les éléments rattachés.',
     cartoDmnToolsOthers: 'Autres objets de l’espace',
     cartoDmnToolsSpace: 'Objets de l’espace',
     cartoDmnPlace: 'Poser {{name}} ({{element}})',

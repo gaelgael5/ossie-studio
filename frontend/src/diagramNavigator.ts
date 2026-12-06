@@ -1,7 +1,7 @@
 // Se repérer dans un diagramme, quel que soit son langage (ArchiMate, BPMN, DMN, séquence,
 // classes et entité-relation) : chercher un objet par son nom, le sélectionner, recadrer le
 // dessin. Chaque composant urban-* a ses propres `search`, `select` et `fit` (urban-archimate
-// 0.6.0, urban-bpmn 0.4.0, urban-dmn 2.0.0, urban-sequence 2.0.0 et urban-class 1.0.0), avec
+// 0.6.0, urban-bpmn 0.4.0, urban-dmn 3.0.0, urban-sequence 2.0.0 et urban-class 1.0.0), avec
 // des formes qui diffèrent encore un peu : identifiant nommé `cle` ou `id`, libellé nommé
 // `libelle` ou `label` ; sélection qui rend un booléen ou une promesse.
 // Les écrans ne voient que la forme commune ci-dessous ; la traduction de chaque composant
