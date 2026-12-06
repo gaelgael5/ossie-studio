@@ -16,6 +16,16 @@ fichier `role.md`, dans cet ordre :
   sections commencent à `###`, pour que le premier `#` et le premier `##` restent le
   libellé et la description.
 
+Les skills suivent le même principe dans `skills/` : un dossier par skill, un
+sous-dossier par langue, et dans chacun un fichier `skill.md` :
+
+- le titre `#` : le **nom** de la skill, en minuscules et tirets (`framing`, 64
+  caractères au plus) ;
+- le titre `##` qui suit : la **description**, sur une ligne (1 024 caractères au plus).
+  Le compagnon ne voit qu'elle pour décider de charger la skill : elle dit ce que fait
+  la skill **et quand s'en servir** ;
+- tout le reste : les **consignes** (20 000 caractères au plus), sections à `###`.
+
 La liste des rôles et skills, avec leurs fichiers par langue, est dans
 [`toc.yml`](toc.yml) : c'est elle qui fait foi.
 
