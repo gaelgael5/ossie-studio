@@ -5689,20 +5689,23 @@ body.split-dragging {
 }
 
 /* ---------- Page de publication : validation en direct (ticket 48618517) ---------- */
-.pub-progress-head {
+/* Préfixe « publish- », jamais « pub- » : les listes anti-pub françaises (Liste FR, que
+   reprennent uBlock Origin, AdBlock, AdGuard) masquent les éléments de classe
+   `.pub-bottom`, `.pub-top`, `.pub-300x250`… « pub-bottom » cachait le bouton Publier. */
+.publish-progress-head {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: baseline;
   gap: 8px 16px;
 }
-.pub-progress-title {
+.publish-progress-title {
   display: flex;
   align-items: center;
   gap: 10px;
   margin: 0;
 }
-.pub-bar {
+.publish-bar {
   display: flex;
   height: 10px;
   border-radius: 999px;
@@ -5710,62 +5713,62 @@ body.split-dragging {
   background: var(--bg);
   border: 1px solid var(--border);
 }
-.pub-bar > span {
+.publish-bar > span {
   display: block;
   height: 100%;
 }
-.pub-bar-valid {
+.publish-bar-valid {
   background: var(--primary);
 }
-.pub-bar-error {
+.publish-bar-error {
   background: var(--danger);
 }
-.pub-bar-warning {
+.publish-bar-warning {
   background: #d9a514;
 }
-.pub-bar-to_validate {
+.publish-bar-to_validate {
   background: var(--border-strong);
 }
-.pub-legend {
+.publish-legend {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   gap: 6px 20px;
 }
-.pub-legend-item {
+.publish-legend-item {
   display: inline-flex;
   align-items: baseline;
   gap: 6px;
 }
-.pub-dot {
+.publish-dot {
   display: inline-block;
   width: 10px;
   height: 10px;
   border-radius: 2px;
 }
-.pub-filters {
+.publish-filters {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 10px 14px;
 }
-.pub-search {
+.publish-search {
   margin-left: auto;
   max-width: 320px;
 }
-.pub-table code {
+.publish-table code {
   word-break: break-all;
 }
-.pub-row-error td {
+.publish-row-error td {
   background: var(--danger-bg);
 }
-.pub-outside {
+.publish-outside {
   border-style: dashed;
 }
-.pub-detected {
+.publish-detected {
   margin-left: 8px;
 }
-.pub-status {
+.publish-status {
   display: inline-block;
   border-radius: var(--radius-sm);
   padding: 1px 8px;
@@ -5774,24 +5777,24 @@ body.split-dragging {
   font-weight: 700;
   white-space: nowrap;
 }
-.pub-status-valid {
+.publish-status-valid {
   background: var(--success-bg);
   color: var(--success);
 }
-.pub-status-error {
+.publish-status-error {
   background: var(--panel);
   color: var(--danger-fg);
   border: 1px solid var(--danger);
 }
-.pub-status-warning {
+.publish-status-warning {
   background: var(--warn-bg);
   color: var(--warn-fg);
 }
-.pub-status-pending {
+.publish-status-pending {
   color: var(--muted);
   border: 1px dashed var(--border-strong);
 }
-.pub-tags {
+.publish-tags {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
@@ -5802,76 +5805,76 @@ body.split-dragging {
   text-align: left;
   cursor: pointer;
 }
-.pub-tag {
+.publish-tag {
   border-radius: 999px;
   padding: 1px 10px;
   font-size: 0.85rem;
   border: 1px solid;
 }
-.pub-tag-error {
+.publish-tag-error {
   background: var(--danger-bg);
   color: var(--danger-fg);
   border-color: var(--danger);
 }
-.pub-tag-warning {
+.publish-tag-warning {
   background: var(--warn-bg);
   color: var(--warn-fg);
   border-color: var(--warn-fg);
 }
-.pub-published-note {
+.publish-published-note {
   display: block;
   margin-top: 4px;
   font-size: 0.85rem;
   font-weight: 600;
   color: var(--primary);
 }
-.pub-detail-row td {
+.publish-detail-row td {
   background: var(--danger-bg);
 }
-.pub-detail {
+.publish-detail {
   background: var(--panel);
   border-left: 3px solid var(--danger);
   padding: 8px 12px;
 }
-.pub-detail-warning {
+.publish-detail-warning {
   border-left-color: var(--warn-fg);
 }
-.pub-bottom {
+.publish-bottom {
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
   gap: 16px;
   align-items: start;
 }
 @media (max-width: 900px) {
-  .pub-bottom {
+  .publish-bottom {
     grid-template-columns: minmax(0, 1fr);
   }
 }
-.pub-blocked {
+.publish-blocked {
   background: var(--danger-bg);
   color: var(--danger-fg);
   border: 1px solid var(--danger);
   border-radius: var(--radius-sm);
   padding: 10px 14px;
 }
-.pub-blocked-title {
+.publish-blocked-title {
   margin: 0 0 6px;
   font-weight: 700;
 }
-.pub-golden-rule .section-title {
+.publish-golden-rule .section-title {
   margin: 0;
 }
 
 /* File des publications et traitement (ticket 64a91c1c) : la file à gauche, le
    traitement à droite ; différence ligne à ligne d'un fichier. */
-.pub-review-layout {
+.publish-review-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
   gap: 16px;
   align-items: start;
 }
 @media (max-width: 900px) {
-  .pub-review-layout {
+  .publish-review-layout {
     grid-template-columns: minmax(0, 1fr);
   }
 }

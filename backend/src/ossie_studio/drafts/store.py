@@ -22,6 +22,9 @@ log = structlog.get_logger(__name__)
 # Au-delà, un objet n'est pas stocké : refus nommé plutôt qu'une base qui enfle.
 DRAFT_OBJECT_MAX_BYTES = 20 * 1024 * 1024
 
+# Longueur maximale du commentaire du commit (contrainte ck_draft_commit_message).
+COMMIT_MESSAGE_MAX = 5000
+
 
 class DraftPathError(Exception):
     """Chemin hors du dépôt (absolu, `..`, `.git/`)."""
@@ -66,6 +69,8 @@ class Draft:
     base_commit: str
     revision: int
     updated_at: datetime
+    # Commentaire du commit de la prochaine publication (page de publication ou agent).
+    commit_message: str = ""
 
     @classmethod
     def from_row(cls, row: asyncpg.Record) -> Draft:
@@ -77,6 +82,7 @@ class Draft:
             base_commit=row["base_commit"],
             revision=row["revision"],
             updated_at=row["updated_at"],
+            commit_message=row["commit_message"],
         )
 
 
@@ -293,6 +299,45 @@ async def db_rebase_object(
 
 async def db_delete_draft(conn: asyncpg.Connection, draft_id: uuid.UUID) -> None:
     await conn.execute("DELETE FROM drafts WHERE id = $1", draft_id)
+
+
+def clean_commit_message(message: str) -> str:
+    """Fins de ligne à la Unix ; le texte reste tel que saisi (la publication l'élague)."""
+    return message.replace("\r\n", "\n").replace("\r", "\n")
+
+
+async def db_set_commit_message(
+    conn: asyncpg.Connection, user_id: uuid.UUID, branch_id: uuid.UUID, message: str
+) -> Draft | None:
+    """Remplace le commentaire du commit du brouillon. None : pas de brouillon (rien à
+    publier, donc pas de commentaire). Ni la révision ni la date ne bougent : le contenu
+    à publier, lui, n'a pas changé."""
+    row = await conn.fetchrow(
+        "UPDATE drafts SET commit_message = $3 WHERE user_id = $1 AND branch_id = $2 RETURNING *",
+        user_id,
+        branch_id,
+        message,
+    )
+    return Draft.from_row(row) if row is not None else None
+
+
+async def db_clear_commit_message(conn: asyncpg.Connection, draft_id: uuid.UUID) -> None:
+    """Après une publication : elle garde son commentaire, le brouillon repart à vide."""
+    await conn.execute("UPDATE drafts SET commit_message = '' WHERE id = $1", draft_id)
+
+
+async def db_restore_commit_message(
+    conn: asyncpg.Connection, user_id: uuid.UUID, branch_id: uuid.UUID, message: str
+) -> None:
+    """Le contenu d'une publication refusée, fermée ou retirée revient au brouillon : son
+    commentaire aussi, sauf si la personne en a déjà écrit un autre depuis."""
+    await conn.execute(
+        "UPDATE drafts SET commit_message = $3 "
+        "WHERE user_id = $1 AND branch_id = $2 AND commit_message = ''",
+        user_id,
+        branch_id,
+        clean_commit_message(message)[:COMMIT_MESSAGE_MAX],
+    )
 
 
 async def db_decisions(conn: asyncpg.Connection, draft_id: uuid.UUID, kind: str) -> dict[str, str]:

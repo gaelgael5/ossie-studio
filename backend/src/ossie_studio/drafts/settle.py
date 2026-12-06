@@ -58,7 +58,12 @@ from ossie_studio.drafts.shelf import (
     plan_returned,
     plan_shelve,
 )
-from ossie_studio.drafts.store import DraftObject, db_get_draft, db_list_objects
+from ossie_studio.drafts.store import (
+    DraftObject,
+    db_get_draft,
+    db_list_objects,
+    db_restore_commit_message,
+)
 from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.errors import ApiError
 from ossie_studio.forges.base import PR_CLOSED, PR_MERGED, ForgeError, repo_path
@@ -219,6 +224,10 @@ async def settle_returned(
         access.space_id, access.slug, access.repo_url, access.read_username, access.read_token, plan
     )
     if settled:
+        # Le contenu revient au brouillon avec son commentaire de commit.
+        await db_restore_commit_message(
+            conn, publication.user_id, access.branch_id, publication.comment
+        )
         await _passes(conn, access, publication.user_id)
         await end_review(state, conn, access, publication.id)
         log.info("publication_settled", publication=str(publication.id), status=status)

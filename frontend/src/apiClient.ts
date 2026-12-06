@@ -385,6 +385,9 @@ export interface DraftSummary {
   revision: number
   changed_upstream_count: number
   objects: DraftObjectItem[]
+  /** Commentaire du commit de la prochaine publication (page ou agent). */
+  commit_message: string
+  limits: { commit_message: number }
 }
 
 export interface SpaceTeam {
@@ -6897,6 +6900,12 @@ export const api = {
     apiFetch<DraftChanges>(`/api/spaces/${spaceId}/branches/${branchId}/raw-explorer/changes`),
   myDraft: (spaceId: string, branchId: string) =>
     apiFetch<DraftSummary>(`/api/spaces/${spaceId}/branches/${branchId}/draft`),
+  /** Enregistre le commentaire du commit, gardé avec le brouillon (404 draft_empty sans brouillon). */
+  setCommitMessage: (spaceId: string, branchId: string, message: string) =>
+    apiFetch<{ commit_message: string }>(`/api/spaces/${spaceId}/branches/${branchId}/draft/commit-message`, {
+      method: 'PUT',
+      body: JSON.stringify({ message }),
+    }),
   /** Sauvegarde de mon brouillon en zip : un lien de téléchargement, comme un fichier. */
   draftArchiveUrl: (spaceId: string, branchId: string) =>
     `/api/spaces/${spaceId}/branches/${branchId}/draft/archive`,

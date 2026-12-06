@@ -187,6 +187,32 @@ CATALOG: tuple[Primitive, ...] = (
         ),
         person_only=True,
     ),
+    Primitive(
+        id="get_commit_message",
+        domain="drafts",
+        access="read",
+        capability="spaces:read",
+        description=(
+            "Read the commit message of the user's next publication on a branch, as shown on "
+            "the publication page (empty if none yet; has_draft false when there is nothing to "
+            "publish). Only when acting for a user."
+        ),
+        person_only=True,
+    ),
+    Primitive(
+        id="set_commit_message",
+        domain="drafts",
+        access="write",
+        capability="spaces:read",
+        description=(
+            "Write the commit message of the user's next publication on a branch: replaces the "
+            "whole text (first line = title, blank line, details). The user sees it on the "
+            "publication page and can change it before publishing; you never publish. Needs a "
+            "draft with changes. Kept with the draft; reset once published."
+        ),
+        person_only=True,
+        idempotent=True,
+    ),
     # --- Lire un schéma, quel que soit son domaine (ticket 06ef8679)
     Primitive(
         id="read_schema",

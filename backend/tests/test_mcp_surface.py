@@ -340,6 +340,7 @@ async def test_primitives_du_brouillon_pour_une_personne_seulement(app: FastAPI)
         "get_merge_conflicts",
         "list_impacts",
         "get_validation_log",
+        "get_commit_message",
     }
     assert {p for p in PERSON_ONLY if p in READ_PRIMITIVES} == draft_reads | {"get_collect_status"}
     assert not PERSON_ONLY & set(await _tool_names(app, KEY_TOKEN))

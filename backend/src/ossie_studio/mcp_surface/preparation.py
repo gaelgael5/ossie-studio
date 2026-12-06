@@ -1,5 +1,5 @@
 """Primitives de préparation de la publication : conflits avec le publié,
-impacts, journal de validation.
+impacts, journal de validation, commentaire du commit.
 
 Même service que l'écran et la publication (`drafts/preparation.py`), mêmes
 refus nommés. Réservées à un agent connecté pour une personne : il n'y a de
@@ -25,7 +25,12 @@ from ossie_studio.doc_index.state import DEFAULT_LIMIT, MAX_LIMIT
 from ossie_studio.doc_index.store import ViewKey
 from ossie_studio.drafts import preparation
 from ossie_studio.drafts.merge import MISSING, ObjectMerge
-from ossie_studio.drafts.store import db_get_draft
+from ossie_studio.drafts.store import (
+    COMMIT_MESSAGE_MAX,
+    clean_commit_message,
+    db_get_draft,
+    db_set_commit_message,
+)
 from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.errors import ApiError
 from ossie_studio.mcp_surface.branch import BranchArgs, branch_of
@@ -84,6 +89,16 @@ class ValidationLogArgs(BranchArgs):
 
 class ImpactArgs(BranchArgs):
     path: str = Field(description="The impacted object (from list_impacts).")
+
+
+class CommitMessageArgs(BranchArgs):
+    message: str = Field(
+        max_length=COMMIT_MESSAGE_MAX,
+        description=(
+            "The whole commit message (replaces the current one): first line = title of the "
+            "publication, then a blank line and the details. An empty text clears it."
+        ),
+    )
 
 
 # --- Mécanique commune ------------------------------------------------------------------
@@ -236,6 +251,36 @@ async def verify_impact(ctx: PrimitiveContext, args: ImpactArgs) -> dict[str, An
         )
     )
     return {"view": "draft", "path": args.path, "verified": True}
+
+
+# --- Commentaire du commit ------------------------------------------------------------------
+
+
+async def get_commit_message(ctx: PrimitiveContext, args: BranchArgs) -> dict[str, Any]:
+    """Le commentaire du commit de la prochaine publication, tel que la page le montre."""
+    workdir, branch = await _workdir(ctx, args)
+    draft = await db_get_draft(ctx.conn, workdir.user_id, branch.id)
+    has_draft = draft is not None and draft.space_id == branch.space_id
+    return {
+        "view": "draft",
+        "has_draft": has_draft,
+        "message": draft.commit_message if draft is not None and has_draft else "",
+        "max_length": COMMIT_MESSAGE_MAX,
+    }
+
+
+async def set_commit_message(ctx: PrimitiveContext, args: CommitMessageArgs) -> dict[str, Any]:
+    """Remplace le commentaire du commit ; la personne le relit sur la page avant de publier.
+    Sans brouillon, rien à publier : refus nommé."""
+    workdir, branch = await _workdir(ctx, args)
+    if not await _has_draft(ctx, workdir, branch):
+        raise PrimitiveError("draft_empty")
+    saved = await db_set_commit_message(
+        ctx.conn, workdir.user_id, branch.id, clean_commit_message(args.message)
+    )
+    if saved is None:
+        raise PrimitiveError("draft_empty")
+    return {"view": "draft", "message": saved.commit_message}
 
 
 # --- Journal de validation ------------------------------------------------------------------
