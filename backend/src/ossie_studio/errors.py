@@ -203,6 +203,10 @@ ERROR_CODES: tuple[str, ...] = (
     "dataset_derived_readonly",
     "dataset_not_found",
     "dataset_change_impacts",
+    # Renommage d'un dataset cité hors du domaine (ticket a35376b9, corrections du
+    # 05/12/2026) : citations hors des droits de la personne, objet importé verrouillé.
+    "dataset_rename_forbidden",
+    "dataset_rename_locked",
     # Champs disponibles d'un dataset dérivé (ticket f4cf2f77).
     "dataset_not_derived",
     "field_not_available",

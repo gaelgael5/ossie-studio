@@ -441,6 +441,8 @@
   "dataset_derived_readonly",
   "dataset_not_found",
   "dataset_change_impacts",
+  "dataset_rename_forbidden",
+  "dataset_rename_locked",
   "dataset_not_derived",
   "field_not_available",
   "tag_in_use",

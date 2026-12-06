@@ -39,7 +39,15 @@ const MANUAL = {
 function setup(
   url: string,
   domains: unknown[] = [],
-  options: { detail?: unknown; impactsOnce?: boolean; capabilities?: string[]; definitions?: unknown[] } = {},
+  options: {
+    detail?: unknown
+    impactsOnce?: boolean
+    capabilities?: string[]
+    definitions?: unknown[]
+    impacts?: unknown[]
+    /** Refus du serveur à chaque écriture d'un dataset (droits, verrou). */
+    refusal?: { status: number; error: string; error_args: Record<string, unknown> }
+  } = {},
 ) {
   let impacts = options.impactsOnce ?? false
   const calls: { method: string; path: string; body?: string }[] = []
@@ -52,12 +60,15 @@ function setup(
       let status = method === 'DELETE' ? 204 : 200
       if (path.startsWith(`${BASE}/expedition/datasets`) && !path.includes('/referentiel-link') && method !== 'DELETE') {
         const sent = JSON.parse(String(init?.body))
-        if (impacts && !sent.confirm) {
+        if (options.refusal) {
+          status = options.refusal.status
+          body = { error: options.refusal.error, error_args: options.refusal.error_args }
+        } else if (impacts && !sent.confirm) {
           impacts = false
           status = 409
           body = {
             error: 'dataset_change_impacts',
-            error_args: { impacts: [{ kind: 'relationship', name: 'sac_tarif', effect: 'follows' }] },
+            error_args: { impacts: options.impacts ?? [{ kind: 'relationship', name: 'sac_tarif', effect: 'follows' }] },
           }
         } else body = { dataset: { ...MANUAL, ...sent }, impacts: [] }
       } else if (path.endsWith('/curation-assets/referentiels')) {
@@ -380,5 +391,82 @@ describe('Domaines (tickets a7baaaa3, 36d35a88)', () => {
     // La clé primaire suit le champ renommé.
     expect([first.primary_key, first.confirm, second.confirm]).toEqual([['ident'], false, true])
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
+  // Ticket a35376b9 : renommer un dataset dérivé, seul le nom est envoyé.
+  const RENAME_IMPACTS = [
+    { kind: 'reference', name: 'Order_customer', effect: 'follows' },
+    { kind: 'definition', name: 'commande', effect: 'follows' },
+    { kind: 'carto_object', name: 'flux/FLX-1', effect: 'follows' },
+  ]
+
+  it('dataset dérivé : renommer montre les impacts ; annuler n’écrit rien', async () => {
+    const detail = { ...DETAIL, datasets: [...DETAIL.datasets, MANUAL] }
+    const calls = setup('/domaines/expedition', [], { detail, impactsOnce: true, impacts: RENAME_IMPACTS })
+    const user = userEvent.setup()
+    // Le renommage est proposé aux dérivés ; le manuel se renomme par « Modifier ».
+    await user.click(await screen.findByRole('button', { name: 'Renommer le dataset Order' }))
+    expect(screen.queryByRole('button', { name: 'Renommer le dataset Tarif' })).not.toBeInTheDocument()
+    const dialog = screen.getByRole('dialog', { name: 'Renommer le dataset Order' })
+    const input = within(dialog).getByLabelText('Nouveau nom')
+    expect(input).toHaveValue('Order')
+    await user.clear(input)
+    await user.type(input, 'Commande')
+    await user.click(within(dialog).getByRole('button', { name: 'Renommer' }))
+    const banner = await screen.findByRole('alertdialog', { name: /touche des liens/ })
+    expect(banner).toHaveTextContent('Référence « Order_customer » : suit le renommage')
+    expect(banner).toHaveTextContent('Définition du glossaire « commande » : suit le renommage')
+    expect(banner).toHaveTextContent('Objet de cartographie « flux/FLX-1 » : suit le renommage')
+    await user.click(within(banner).getByRole('button', { name: 'Annuler' }))
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    const puts = calls.filter((c) => c.method === 'PUT')
+    expect(puts).toHaveLength(1)
+    expect(puts[0].path).toBe(`${BASE}/expedition/datasets/Order`)
+    expect(JSON.parse(puts[0].body!)).toEqual({ name: 'Commande', confirm: false })
+  })
+
+  it('dataset dérivé : confirmer le renommage envoie `confirm` et ferme', async () => {
+    const calls = setup('/domaines/expedition', [], { impactsOnce: true, impacts: RENAME_IMPACTS })
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Renommer le dataset Order' }))
+    const input = screen.getByLabelText('Nouveau nom')
+    await user.clear(input)
+    await user.type(input, 'Commande')
+    await user.click(screen.getByRole('button', { name: 'Renommer' }))
+    await user.click(await screen.findByRole('button', { name: 'Enregistrer quand même' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    const bodies = calls.filter((c) => c.method === 'PUT').map((c) => JSON.parse(c.body!))
+    expect(bodies).toEqual([
+      { name: 'Commande', confirm: false },
+      { name: 'Commande', confirm: true },
+    ])
+  })
+
+  // Corrections de Gael (05/12/2026) : citations hors des droits de la personne.
+  it('dataset dérivé : renommage refusé faute de droits, impacts bloquants sans confirmation', async () => {
+    const refusal = {
+      status: 403,
+      error: 'dataset_rename_forbidden',
+      error_args: {
+        definitions: 0,
+        carto_objects: 3,
+        impacts: [
+          { kind: 'definition', name: 'commande', effect: 'follows' },
+          { kind: 'carto_object', name: '', effect: 'forbidden', count: 3 },
+        ],
+      },
+    }
+    const calls = setup('/domaines/expedition', [], { refusal })
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Renommer le dataset Order' }))
+    const input = screen.getByLabelText('Nouveau nom')
+    await user.clear(input)
+    await user.type(input, 'Commande')
+    await user.click(screen.getByRole('button', { name: 'Renommer' }))
+    expect(await screen.findByText(/Demandez ce renommage à une personne qui a le droit/)).toBeInTheDocument()
+    const banner = screen.getByRole('alertdialog', { name: /Renommage impossible/ })
+    expect(banner).toHaveTextContent('Objet de cartographie : 3 élément(s) que vous ne pouvez pas consulter')
+    expect(within(banner).queryByRole('button', { name: 'Enregistrer quand même' })).not.toBeInTheDocument()
+    expect(calls.filter((c) => c.method === 'PUT')).toHaveLength(1)
   })
 })

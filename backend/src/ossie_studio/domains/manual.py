@@ -15,6 +15,8 @@ ordinaire, `derived: false` et sans asset : aucun format nouveau.
 - renommer un champ ou le dataset fait suivre relations, références et clés ;
   supprimer un champ retire les liens qui l'utilisent. Ces effets sont d'abord
   listés (`impacts`) : l'écran les montre avant de confirmer ;
+- un dataset **dérivé** ne se modifie pas ici, sauf son nom (ticket a35376b9) :
+  même suivi des liens, même confirmation (`_rename_derived`) ;
 - le slug du nom nomme les fichiers du dataset (ticket 8962ed8d) : un nom dont le
   slug est déjà celui d'un autre dataset du domaine est refusé, en nommant cet
   autre dataset ;
@@ -26,7 +28,7 @@ Fonctions pures, appelées par l'API dans le brouillon de la personne.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from ossie_studio.domains.documents import (
     DATATYPES,
@@ -73,18 +75,27 @@ class DatasetInput:
 @dataclass(frozen=True)
 class Impact:
     """Un lien du domaine touché par la modification : `follows` (renommage
-    suivi) ou `removed` (le champ ou le dataset qu'il utilise disparaît)."""
+    suivi) ou `removed` (le champ ou le dataset qu'il utilise disparaît). Hors du
+    domaine (`citation_rights`) : `forbidden` ou `locked`, bloquants, et `count` au
+    lieu d'un nom quand la personne ne peut pas lire ce qui est cité."""
 
-    kind: str  # relationship | reference | metric
+    kind: str  # relationship | reference | metric | definition | carto_object
     name: str
-    effect: str  # follows | removed
+    effect: str  # follows | removed | forbidden | locked
+    count: int | None = None
 
 
-def _build(domain: Domain, data: DatasetInput) -> Dataset:
-    name = data.name.strip()
+def _valid_name(raw: str) -> str:
+    """Le nom d'un dataset, manuel ou dérivé (même règle pour les deux)."""
+    name = raw.strip()
     if not name or "/" in name:
         # « / » sépare domaine et dataset dans `manuel:<domaine>/<dataset>`.
         raise DomainError("dataset_name_invalid", name)
+    return name
+
+
+def _build(domain: Domain, data: DatasetInput) -> Dataset:
+    name = _valid_name(data.name)
     source = data.source.strip()
     if data.consultable and not source:
         raise DomainError("dataset_source_required", name)
@@ -207,37 +218,69 @@ def _apply(
     return impacts
 
 
+def _refuse_slug_taken(domain: Domain, old: Dataset | None, name: str) -> None:
+    """Le slug du nom nomme les fichiers (ticket 8962ed8d) : « Client web » puis
+    « client-web » se disputeraient les mêmes. Refusé en nommant le dataset déjà
+    présent ; un nom identique reste le refus `dataset_name_taken`."""
+    slug = dataset_slug(name)
+    holder = next(
+        (
+            d
+            for d in domain.datasets
+            if d is not old and d.name != name and dataset_slug(d.name) == slug
+        ),
+        None,
+    )
+    if slug and holder is not None:
+        raise DomainError("dataset_slug_taken", holder.name)
+
+
+def _rename_derived(domain: Domain, old: Dataset, raw_name: str) -> tuple[Dataset, list[Impact]]:
+    """Renomme un dataset dérivé (ticket a35376b9) : seul son nom change. L'asset, le
+    lien `asset {source, path}`, la `source` Ossie et les champs restent ceux de
+    l'asset ; le suivi de l'asset (`domains.follow`) retrouve le dataset par ce lien,
+    jamais par son nom, et un ajout d'asset le reconnaît de même (`derive.plan_add`) :
+    il n'est pas recréé sous l'ancien nom. Les liens suivent par `_apply`, le même
+    mécanisme que pour un dataset manuel (le ticket interdit d'en écrire un second)."""
+    new = replace(old, name=_valid_name(raw_name))
+    if new.name == old.name:
+        return old, []
+    if domain.dataset(new.name) is not None:
+        # Avant `_apply` : un refus ne laisse aucun lien déjà réécrit en mémoire.
+        raise DomainError("dataset_name_taken", new.name)
+    _refuse_slug_taken(domain, old, new.name)
+    impacts = _apply(domain, old.name, new, {}, set())
+    domain.datasets[domain.datasets.index(old)] = new
+    check_domain(domain)
+    # Comme un dataset manuel : ses mises en page de diagramme le suivent (05744921).
+    domain.rename_dataset(old.name, new.name)
+    return new, impacts
+
+
 def save_manual_dataset(
-    domain: Domain, data: DatasetInput, current: str | None = None
+    domain: Domain, data: DatasetInput, current: str | None = None, *, structure: bool = True
 ) -> tuple[Dataset, list[Impact]]:
     """Crée (`current` None) ou remplace le dataset manuel `current` dans
     `domain`, liens suivis ; rend le dataset et les liens touchés. Le domaine est
     vérifié en entier (`check_domain`) : un passage consultable ↔ virtuel qui
-    laisserait une relation entre deux documents est refusé en la nommant."""
+    laisserait une relation entre deux documents est refusé en la nommant.
+
+    `structure` faux : l'appel ne porte que le nom. C'est la seule modification
+    admise d'un dataset dérivé (renommage, ticket a35376b9) ; un appel qui porte
+    une structure pour un dataset dérivé reste refusé, car elle vient de l'asset."""
     old: Dataset | None = None
     if current is not None:
         old = domain.dataset(current)
         if old is None:
             raise DomainError("dataset_not_found", current)
         if old.derived:
-            # Interdit par le ticket : un dataset dérivé reste en lecture seule.
-            raise DomainError("dataset_derived_readonly", current)
+            if structure:
+                # Refus plutôt qu'oubli silencieux des autres valeurs envoyées : la
+                # structure d'un dataset dérivé ne se modifie que par son asset.
+                raise DomainError("dataset_derived_readonly", current)
+            return _rename_derived(domain, old, data.name)
     new = _build(domain, data)
-    # Le slug du nom nomme les fichiers (ticket 8962ed8d) : « Client web » puis
-    # « client-web » se disputeraient les mêmes. Refusé ici pour nommer le dataset
-    # déjà présent, quel que soit son rang dans le domaine ; un nom identique reste
-    # le refus `dataset_name_taken` de `check_domain`.
-    slug = dataset_slug(new.name)
-    holder = next(
-        (
-            d
-            for d in domain.datasets
-            if d is not old and d.name != new.name and dataset_slug(d.name) == slug
-        ),
-        None,
-    )
-    if slug and holder is not None:
-        raise DomainError("dataset_slug_taken", holder.name)
+    _refuse_slug_taken(domain, old, new.name)
     if old is not None:
         # Le lien de référentiel d'un champ le suit quand il est renommé ; un champ
         # supprimé l'emporte, et son groupe de clé composée devient partiel, signalé

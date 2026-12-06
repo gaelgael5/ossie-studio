@@ -7,6 +7,7 @@ import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { ApiRequestError, errorMessages } from '../errors'
 import { IconButton } from '../components/IconButton'
+import { DatasetImpacts, impactsOfError } from './DatasetImpacts'
 
 // Dataset manuel d'un domaine (ticket docflow 1c68a20a). Gael, 19/11/2026 : « Deux
 // types de dataset. Les datasets qui dérivent d'un raw [...] et ceux que l'on
@@ -106,16 +107,17 @@ export function ManualDatasetDialog({
       api.saveManualDataset(spaceId, branchId, domain, dataset?.name ?? null, body(confirm)),
     onSuccess: async () => {
       await Promise.all(
-        ['domain', 'domains', 'draft', 'draftChanges'].map((key) =>
+        // `definitions` : un renommage fait suivre les citations du glossaire.
+        ['domain', 'domains', 'draft', 'draftChanges', 'definitions'].map((key) =>
           queryClient.invalidateQueries({ queryKey: [key] }),
         ),
       )
       onClose()
     },
     onError: (err) => {
-      if (err instanceof ApiRequestError && err.body.error === 'dataset_change_impacts') {
-        setImpacts((err.body.error_args?.impacts as DomainImpact[] | undefined) ?? [])
-      }
+      // Confirmation à donner, ou refus (droits, verrou) avec les citations bloquantes.
+      const found = impactsOfError(err)
+      if (found) setImpacts(found)
     },
   })
   const conflict = save.error instanceof ApiRequestError && save.error.body.error === 'dataset_change_impacts'
@@ -315,39 +317,12 @@ export function ManualDatasetDialog({
           </div>
         </fieldset>
         {impacts ? (
-          <div className="banner stack stack-tight" role="alertdialog" aria-label={t('manualImpactsTitle')}>
-            <strong>{t('manualImpactsTitle')}</strong>
-            <ul className="list-plain small">
-              {impacts.map((i) => (
-                <li key={`${i.kind}-${i.name}`}>
-                  {t(i.effect === 'follows' ? 'manualImpactFollows' : 'manualImpactRemoved', {
-                    kind: t(
-                      i.kind === 'relationship'
-                        ? 'manualKindRelationship'
-                        : i.kind === 'metric'
-                          ? 'manualKindMetric'
-                          : 'manualKindReference',
-                    ),
-                    name: i.name,
-                  })}
-                </li>
-              ))}
-            </ul>
-            <div className="row">
-              <button type="button" className="btn btn-sm" onClick={() => setImpacts(null)}>
-                {t('cancelEdit')}
-              </button>
-              <BusyButton
-                type="button"
-                className="btn btn-sm btn-primary"
-                busy={save.isPending}
-                busyText={t('domainEditBusy')}
-                onClick={() => save.mutate(true)}
-              >
-                {t('manualImpactsConfirm')}
-              </BusyButton>
-            </div>
-          </div>
+          <DatasetImpacts
+            impacts={impacts}
+            busy={save.isPending}
+            onCancel={() => setImpacts(null)}
+            onConfirm={() => save.mutate(true)}
+          />
         ) : null}
         <div className="row modal-foot">
           <button type="button" className="btn" onClick={onClose}>

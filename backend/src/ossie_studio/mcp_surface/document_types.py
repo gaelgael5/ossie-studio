@@ -976,7 +976,10 @@ DOCUMENT_TYPES = (
         ),
         description=(
             "A dataset of a domain: its Ossie 0.1.1 part (as the Ossie document writes it) "
-            "and its extension part. Ossie stores it in the right file."
+            "and its extension part. Ossie stores it in the right file. The name is its "
+            "identity: a write never renames a dataset (another name is another dataset, and "
+            "its links are not carried over). Renaming, links following, is done from the "
+            "domain screen."
         ),
         label="dataset",
         identity=(_DOMAIN_FIELD, _MEMBER_NAME),
