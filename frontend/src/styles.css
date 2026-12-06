@@ -8763,3 +8763,14 @@ a.theme-row-label:hover {
   padding: 10px 16px;
   font-family: var(--font-ui);
 }
+
+/* Import des rôles et skills du compagnon : une URL longue se coupe, le texte d'une
+   entrée garde ses retours à la ligne et défile au-delà d'une hauteur. */
+.companion-import-url {
+  word-break: break-all;
+}
+.companion-import-text {
+  white-space: pre-wrap;
+  max-height: 320px;
+  margin-top: 6px;
+}

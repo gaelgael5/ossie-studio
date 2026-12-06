@@ -3092,6 +3092,59 @@ export interface CompanionSkillsAdmin {
   limits: { name: number; description: number; instructions: number; reason: number }
 }
 
+/** Une source d'import des rôles et skills du compagnon : l'URL d'une table des matières
+ * (`toc.yml`) sur un dépôt, et la langue des fichiers à y lire. */
+export interface CompanionImportSource {
+  id: string
+  url: string
+  /** Langue des fichiers lus dans la TOC : « fr-fr », « en-us »… */
+  language: string
+  created_at: string
+}
+
+export interface CompanionImportSourceInput {
+  url: string
+  language: string
+}
+
+export interface CompanionImportSources {
+  sources: CompanionImportSource[]
+  /** Langues proposées à la saisie. */
+  languages: string[]
+  /** Longueur maximale de l'URL, en caractères. */
+  limits: { url: number }
+}
+
+/** Ce qui empêche de lire une source ou une entrée : un code d'erreur et son détail. */
+export interface CompanionImportProblem {
+  code: string
+  detail: string
+}
+
+/** Une entrée d'une TOC, lue dans la langue de sa source et prête à être créée. */
+export interface CompanionImportCandidate {
+  source_id: string
+  /** Le nom de son dossier dans la TOC. */
+  entry: string
+  file_url: string
+  /** Libellé d'un rôle, nom d'une skill. */
+  name: string
+  description: string
+  instructions: string
+  /** Le nom existe déjà au catalogue : grisée, elle ne s'importe pas. */
+  exists: boolean
+  /** Ce que la saisie refuserait (clés `fields.<code>`). */
+  fields: string[]
+  problem: CompanionImportProblem | null
+  importable: boolean
+}
+
+/** Toutes les sources lues, et leurs entrées d'une sorte (rôles ou skills). */
+export interface CompanionImportReading {
+  sources: (CompanionImportSource & { problem: CompanionImportProblem | null })[]
+  candidates: CompanionImportCandidate[]
+}
+
 export interface CompanionSkillDecision {
   accepted: boolean
   revision: number
@@ -4968,6 +5021,19 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(body),
     }),
+  // Import des rôles et skills depuis des dépôts : les TOC à lire, puis leur lecture.
+  getCompanionImportSources: () => apiFetch<CompanionImportSources>('/api/admin/companion-import/sources'),
+  addCompanionImportSource: (body: CompanionImportSourceInput) =>
+    apiFetch<CompanionImportSource>('/api/admin/companion-import/sources', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  deleteCompanionImportSource: (id: string) =>
+    apiFetch<{ ok: boolean }>(`/api/admin/companion-import/sources/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  readCompanionImport: (kind: 'roles' | 'skills') =>
+    apiFetch<CompanionImportReading>(`/api/admin/companion-import/${kind}`),
   deleteCompanionSkill: (id: string) =>
     apiFetch<{ ok: boolean; users: number }>(`/api/admin/companion-skills/${encodeURIComponent(id)}`, {
       method: 'DELETE',
