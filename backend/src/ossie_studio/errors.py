@@ -416,6 +416,7 @@ ERROR_CODES: tuple[str, ...] = (
     "carto_decision_not_found",
     "carto_decision_exists",
     "carto_decision_invalid",
+    "carto_dmn_settings_invalid",
     "carto_decision_key_invalid",
     "carto_decision_unreadable",
     "carto_decision_not_dmn",

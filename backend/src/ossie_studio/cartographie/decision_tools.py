@@ -75,6 +75,26 @@ def element_of(archimate: str | None) -> str:
     return KNOWLEDGE_SOURCE if archimate in _KNOWLEDGE_SOURCE_TYPES else INPUT_DATA
 
 
+# L'ordre dans lequel la boîte à outils cherche un élément qui admet l'objet, après sa
+# nature par défaut (`element_of`). Nommés comme le contrat d'urban-dmn (`kind`).
+_TOOL_ORDER = (INPUT_DATA, KNOWLEDGE_SOURCE, "decision", "bkm")
+
+
+def tool_element(space: Cartographie, ref: str, cat: Catalog | None = None) -> str | None:
+    """L'élément DMN que crée la pose de l'objet depuis la boîte à outils (ticket
+    78636c31, critère 5) : sa nature par défaut si la personnalisation l'y admet, sinon le
+    premier élément qui l'admet dans l'ordre Input Data, Knowledge Source, décision, BKM ;
+    None si aucun ne l'admet (l'objet n'est pas proposé). Règle écrite dans l'aide de
+    l'écran de personnalisation. Écarté : demander la nature à chaque pose, un clic de plus
+    pour le cas courant ; « Rattacher » sur un élément déjà posé reste le moyen de choisir
+    une autre nature."""
+    conventional = element_of(space.archimate(ref))
+    for element in (conventional, *(e for e in _TOOL_ORDER if e != conventional)):
+        if is_admitted(space, _KINDS[element], ref, cat):
+            return element
+    return None
+
+
 @dataclass(frozen=True)
 class Link:
     """Une relation qui relie l'objet posé à l'objet détaillé : son type ArchiMate et le
@@ -156,7 +176,9 @@ def missing_relation(space: Cartographie, detail: str, ref: str) -> dict[str, An
     }
 
 
-def _tool(space: Cartographie, ref: str, detail: str | None, cat: Catalog) -> dict[str, Any]:
+def _tool(
+    space: Cartographie, ref: str, detail: str | None, cat: Catalog, element: str | None = None
+) -> dict[str, Any]:
     obj = space.objects[ref][1]
     archimate = space.archimate(ref)
     ctype = space.types.get(obj.type)
@@ -166,7 +188,7 @@ def _tool(space: Cartographie, ref: str, detail: str | None, cat: Catalog) -> di
         "nom": obj.name or obj.key,
         "type": obj.type,
         "ref": obj.ref,
-        "element": element_of(archimate),
+        "element": element or element_of(archimate),
         "icone": base.icon() if base else "",
         "description": f"{obj.key} · {ctype.title if ctype else obj.type}",
     }
@@ -196,28 +218,28 @@ def decision_toolbox(
 ) -> list[dict[str, Any]]:
     """La boîte à outils de l'éditeur DMN : « Liés à la décision » d'abord, puis les autres
     objets de l'espace. Chaque objet y est proposé pour la nature que lui donne
-    `element_of`, s'il est admis pour elle. Sans objet détaillé (ou s'il n'existe plus) :
-    un seul groupe, tout l'espace, sans avertissement. Les libellés des groupes sont
+    `tool_element` (sa nature par défaut, sinon le premier élément qui l'admet). Sans
+    objet détaillé (ou s'il n'existe plus) : un seul groupe, tout l'espace, sans
+    avertissement. Les libellés des groupes sont
     traduits par l'écran."""
     cat = cat or catalog()
-    candidates = [
-        r
-        for r in space.objects
-        if is_admitted(space, _KINDS[element_of(space.archimate(r))], r, cat)
-    ]
+    elements = {r: tool_element(space, r, cat) for r in space.objects}
+    candidates = [r for r, element in elements.items() if element is not None]
     detail = space.resolve(detail_of)
     # L'objet détaillé lui-même n'est pas une donnée de sa propre décision : tous les objets
     # étant admis, il serait sinon proposé en tête des « autres ».
     refs = _sorted(space, [r for r in candidates if r != detail])
     if detail is None:
-        tools = [_tool(space, r, None, cat) for r in refs]
+        tools = [_tool(space, r, None, cat, elements[r]) for r in refs]
         return [{"id": SPACE_GROUP, "outils": tools}] if tools else []
     groups = []
     linked = [r for r in refs if is_linked(space, detail, r)]
     others = [r for r in refs if r not in linked]
     for group, chosen in ((LINKED_GROUP, linked), (OTHERS_GROUP, others)):
         if chosen:
-            groups.append({"id": group, "outils": [_tool(space, r, detail, cat) for r in chosen]})
+            groups.append(
+                {"id": group, "outils": [_tool(space, r, detail, cat, elements[r]) for r in chosen]}
+            )
     return groups
 
 
@@ -236,7 +258,7 @@ def decision_attach_types(
     kind = _KINDS.get(element)
     if kind is None:
         return admitted_types(space, (), cat)
-    admitted = admitted_archimate(kind)
+    admitted = admitted_archimate(kind, space)
     if admitted is not None:
         return admitted_types(space, tuple(sorted(admitted, key=_rank_archimate)), cat)
     names = {
@@ -271,3 +293,16 @@ def decision_attach_choices(
         return ((obj.name or obj.key).casefold(), obj.key)
 
     return [_tool(space, r, detail, cat) for r in sorted(refs, key=name)]
+
+
+def dmn_type_styles(space: Cartographie) -> dict[str, dict[str, str]]:
+    """Le style des formes par slug de type de l'espace (ticket 78636c31) : celui réglé pour
+    son type ArchiMate. Rendu à l'éditeur, qui le passe au composant par `resolveNodeStyle`
+    à la pose et réapplique le motif de trait (non enregistré dans le fichier) à
+    l'ouverture."""
+    out: dict[str, dict[str, str]] = {}
+    for slug, ctype in space.types.items():
+        style = space.dmn.styles.get(ctype.archimate)
+        if style is not None:
+            out[slug] = style.payload()
+    return out

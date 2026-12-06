@@ -339,6 +339,7 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
               <DecisionEditor
                 xml={content.data.content}
                 references={content.data.references}
+                styles={content.data.styles}
                 view={view}
                 readOnly={!editing}
                 related={related}

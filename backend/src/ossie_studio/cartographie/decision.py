@@ -84,24 +84,25 @@ DMN_NAMESPACES = {
 ATTACHABLE_KINDS = ("input_data", "knowledge_source", "decision", "business_knowledge_model")
 
 
-def admitted_archimate(kind: str) -> frozenset[str] | None:
+def admitted_archimate(kind: str, space: Cartographie | None = None) -> frozenset[str] | None:
     """**Le** point d'entrée des types ArchiMate admis pour un élément DMN rattachable
     (`ATTACHABLE_KINDS`) : None veut dire « tous les objets » (pas les relations).
     Ticket 43d5f5f4, Gael le 05/12 : « par défaut tu mets tous les objets ».
     L'ancienne table figée (objets métier/de données, contraintes/principes/
     représentations) laissait la boîte à outils vide dans une cartographie sans ces types.
-    L'écran « Personnalisation des diagrammes DMN » (ticket 78636c31) branchera ici sa
-    configuration : boîte à outils, fenêtre « Rattacher » et contrôle d'enregistrement
-    passent tous par cette fonction, pour qu'une restriction s'applique partout à la fois."""
+    L'écran « Personnalisation des diagrammes DMN » (ticket 78636c31) y est branché
+    (`space.dmn`, `dmn_settings.py`) : boîte à outils, fenêtre « Rattacher », grille de
+    propriétés et contrôle d'enregistrement passent tous par cette fonction, pour qu'une
+    restriction s'applique partout à la fois. Élément sans réglage : tous les objets."""
     if kind not in ATTACHABLE_KINDS:
         return frozenset()
-    return None
+    return space.dmn.admitted.get(kind) if space is not None else None
 
 
 def is_admitted(space: Cartographie, kind: str, target: str, cat: Catalog | None = None) -> bool:
     """L'objet `target` (`type/CLÉ`) peut-il être désigné par un élément de cette nature ?
     Une relation ne l'est jamais : elle n'est pas un objet qu'on pose dans un dessin."""
-    admitted = admitted_archimate(kind)
+    admitted = admitted_archimate(kind, space)
     archimate = space.archimate(target) or ""
     base = (cat or catalog()).get(archimate)
     if base is not None and base.is_relation:

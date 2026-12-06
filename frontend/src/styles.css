@@ -8774,3 +8774,9 @@ a.theme-row-label:hover {
   padding: 10px 16px;
   font-family: var(--font-ui);
 }
+
+/* Écran « Personnalisation des diagrammes DMN » (ticket 78636c31) : les tableaux défilent
+   seuls sur un écran étroit. */
+.dmn-settings-scroll {
+  overflow-x: auto;
+}

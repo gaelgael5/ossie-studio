@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { CartoDmnObject } from '../apiClient'
+import type { CartoDmnObject, DmnShapeStyle } from '../apiClient'
 import { DiagramFrame } from '../components/DiagramFrame'
 import { ErrorList } from '../components/ErrorList'
 import type { DiagramNavigator, RelatedNames } from '../diagramNavigator'
@@ -13,6 +13,7 @@ import {
   dmnLinkedSearch,
   dmnNavigator,
   loadUrbanDmn,
+  nodeStyleOf,
   tableTarget,
 } from './urbanDmn'
 import type { DmnAttachContext, DmnDecisionEntry, DmnElement, DmnHostObject, DmnSelectedElement, DmnViewDetail } from './urbanDmn'
@@ -57,6 +58,8 @@ interface Props {
   onDecisionCount?: (count: number | null) => void
   /** À chaque changement de la sélection du schéma (la grille de propriétés s'en nourrit). */
   onSelection?: (selection: DmnSelectedElement[]) => void
+  /** Le style des formes par slug de type de l'espace (personnalisation, ticket 78636c31). */
+  styles?: Record<string, DmnShapeStyle>
   /** De quoi lire les objets que la cartographie relie à ceux du diagramme : la recherche
    *  les trouve aussi par leur nom (`useRelatedNames`). Absent : pas de recherche par là. */
   related?: RelatedNames
@@ -91,6 +94,7 @@ export function DecisionEditor({
   onReady,
   onDecisionCount,
   onSelection,
+  styles,
   related,
 }: Props) {
   const { t } = useTranslation()
@@ -102,8 +106,8 @@ export function DecisionEditor({
   // La question « laquelle ? » (plusieurs décisions sélectionnées, ou aucune parmi plusieurs).
   const [choosing, setChoosing] = useState<Choosing | null>(null)
   // Les rappels changent à chaque rendu : on garde les derniers sans recréer l'élément.
-  const latest = useRef({ references, onChanged, onViewChange, attach, onReady, onDecisionCount, onSelection, related })
-  latest.current = { references, onChanged, onViewChange, attach, onReady, onDecisionCount, onSelection, related }
+  const latest = useRef({ references, onChanged, onViewChange, attach, onReady, onDecisionCount, onSelection, styles, related })
+  latest.current = { references, onChanged, onViewChange, attach, onReady, onDecisionCount, onSelection, styles, related }
 
   useEffect(() => {
     let cancelled = false
@@ -122,6 +126,8 @@ export function DecisionEditor({
         )
         created.delegates = {
           resolveObjectName: (ref) => latest.current.references.find((r) => r.cle === ref.cle)?.nom,
+          // Le style réglé pour le type de l'objet, à la création de l'élément (ticket 78636c31).
+          resolveNodeStyle: (ref) => nodeStyleOf(latest.current.styles?.[ref.type ?? '']),
           ...(latest.current.attach
             ? {
                 attach: async (context: DmnAttachContext) => {
@@ -151,6 +157,7 @@ export function DecisionEditor({
           setError(created.lastError)
           return
         }
+        if (!readOnly) applyPatterns(created, latest.current.styles)
         element.current = created
         setOpened((n) => n + 1)
         setNavigator(dmnNavigator(created, linked))
@@ -218,6 +225,24 @@ export function DecisionEditor({
       ) : null}
     </>
   )
+}
+
+/** Réapplique le motif de trait réglé par type aux éléments rattachés : il n'est pas écrit
+ * dans le fichier DMN (présentation seulement, contrat d'urban-dmn), seules les couleurs y
+ * voyagent. N'appelle que le motif, sans couleur : rien ne change dans le modèle, donc pas de
+ * « modifié » à l'ouverture. Pas en lecture seule : le composant y refuse `setNodeStyle`
+ * (défaut signalé pour urban-dmn) ; un élément sans forme est ignoré. */
+function applyPatterns(element: DmnElement, styles: Record<string, DmnShapeStyle> | undefined) {
+  if (!styles) return
+  for (const ref of element.references()) {
+    const motif = styles[ref.type ?? '']?.motif
+    if (!motif) continue
+    try {
+      element.setNodeStyle(ref.elementId, { traitStyle: motif })
+    } catch {
+      // Élément rattaché sans forme dessinée : pas de trait à styler.
+    }
+  }
 }
 
 function openTable(element: DmnElement, decisionId: string | undefined, fail: (message: string) => void) {

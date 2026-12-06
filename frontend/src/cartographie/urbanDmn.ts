@@ -121,6 +121,25 @@ export interface DmnPropertyChoices {
   langagesExpression: { libelle: string; uri: string }[]
 }
 
+/** Le style d'une forme (`UrbanDmnNodeStyle`). */
+export interface DmnNodeStyle {
+  fond?: string
+  trait?: string
+  police?: string
+  traitStyle?: 'solid' | 'dashed' | 'dotted'
+}
+
+/** Le style du composant pour un style réglé dans Ossie (`motif` → `traitStyle`). */
+export function nodeStyleOf(style: { fond?: string; trait?: string; police?: string; motif?: DmnNodeStyle['traitStyle'] } | undefined): DmnNodeStyle | undefined {
+  if (!style) return undefined
+  const out: DmnNodeStyle = {}
+  if (style.fond) out.fond = style.fond
+  if (style.trait) out.trait = style.trait
+  if (style.police) out.police = style.police
+  if (style.motif) out.traitStyle = style.motif
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
 /** Le résumé du modèle ouvert (`UrbanDmnSummary`) : des compteurs, pas la liste des éléments. */
 export interface DmnSummary {
   decisions: number
@@ -137,6 +156,8 @@ export interface DmnElement extends HTMLElement, StandardExport {
   readOnly: boolean
   delegates: {
     resolveObjectName?: (ref: DmnObjectRef) => string | undefined
+    /** Le style d'un élément rattaché à sa création (`UrbanDmnNodeStyle`), par type. */
+    resolveNodeStyle?: (ref: DmnObjectRef & { kind: DmnReferencedKind }) => DmnNodeStyle | undefined
     /** Absent : pas de commande « Rattacher » (jamais en lecture seule). */
     attach?: (context: DmnAttachContext) => Promise<DmnHostObject | null>
     /** La recherche confiée à l'hôte (2.0.0) : reçoit TOUS les éléments dessinés sur le
@@ -160,6 +181,9 @@ export interface DmnElement extends HTMLElement, StandardExport {
   getModelProperties: () => DmnModelProperties
   setModelProperties: (patch: Partial<Pick<DmnModelProperties, 'nom' | 'description' | 'langageExpression' | 'espaceDeNoms'>>) => boolean
   getPropertyChoices: () => DmnPropertyChoices
+  /** Fusionne le style d'une forme : couleurs écrites dans le fichier, motif de trait en
+   *  présentation seulement. Lève sans forme dessinée, et en lecture seule. */
+  setNodeStyle: (elementId: string, style: DmnNodeStyle) => void
   /** Pose (ou remplace) la référence d'un élément existant et le renomme si `nom` est donné. */
   setElementReference: (elementId: string, objet: DmnObjectRef & { nom?: string }) => void
   /** Les décisions du modèle courant, enregistré ou non (1.0.0) ; lève `aucun_modele` sans

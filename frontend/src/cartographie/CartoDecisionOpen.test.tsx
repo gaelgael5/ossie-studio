@@ -15,6 +15,8 @@ vi.mock('./urbanDmn', async (importOriginal) => ({
 }))
 
 const XML = '<definitions id="DMN-REMISE"/>'
+// Le style des formes par type de l'espace, rendu avec le contenu (ticket 78636c31).
+let STYLES: Record<string, unknown> = {}
 // Ce que rend le composant : une décision dessinée.
 const SAVED_XML =
   '<definitions xmlns="https://www.omg.org/spec/DMN/20240513/MODEL/" ' +
@@ -51,8 +53,15 @@ class FakeDmn extends HTMLElement {
     this.dispatchEvent(new Event('urban-dmn-change'))
     return `_${this.added.length}`
   }
+  /** Les références que rend `references()` (posées avant l'ouverture). */
+  static refs: { elementId: string; cle: string; type: string; nom: string }[] = []
   references() {
-    return []
+    return FakeDmn.refs
+  }
+  /** Chaque `setNodeStyle` (ticket 78636c31). */
+  styled: [string, unknown][] = []
+  setNodeStyle(elementId: string, style: unknown) {
+    this.styled.push([elementId, style])
   }
   refreshReferencedNames() {
     return 0
@@ -245,7 +254,7 @@ function setup(options: { capabilities?: string[]; detail?: boolean; saveRefused
         detail = true
         body = { ...summary(true), revision: 'draft:2' }
       } else if (p === `${BASE}/decisions/DMN-REMISE`) body = summary(detail)
-      else if (p === `${BASE}/decisions/DMN-REMISE/contenu`) body = { key: 'DMN-REMISE', content: XML, references: REFERENCES }
+      else if (p === `${BASE}/decisions/DMN-REMISE/contenu`) body = { key: 'DMN-REMISE', content: XML, references: REFERENCES, styles: STYLES }
       else if (p === `${BASE}/decisions/DMN-REMISE/outils`) body = detail ? TOOLS : { detail_of: null, groupes: [] }
       else if (p === `${BASE}/decisions/DMN-REMISE/rattachables`) {
         // Triés par nom, comme le serveur ; Panier n'est pas relié à l'objet détaillé.
@@ -271,6 +280,8 @@ afterEach(() => {
   vi.unstubAllGlobals()
   FakeDmn.decisions = 1
   FakeDmn.decisionsFail = false
+  FakeDmn.refs = []
+  STYLES = {}
   FakeDmn.openFails = false
 })
 
@@ -584,6 +595,29 @@ describe('Cartographie — décision en lecture seule (ticket 9bdd5298)', () => 
     const element = await editor()
     act(() => element.dispatchEvent(new Event('urban-dmn-change')))
     await waitFor(() => expect(screen.queryByText('modifié, non enregistré')).not.toBeInTheDocument())
+  })
+})
+
+describe('Cartographie — style des formes réglé par type (ticket 78636c31)', () => {
+  it('à la pose, le composant reçoit le style du type ; à l’ouverture, le motif de trait est réappliqué', async () => {
+    STYLES = { 'document-metier': { fond: '#fff4cc', trait: '#c9a400', motif: 'dashed' } }
+    FakeDmn.refs = [
+      { elementId: 'Input_1', cle: 'OBJ-CLIENT', type: 'document-metier', nom: 'Client' },
+      { elementId: 'Know_1', cle: 'PRI-REGLE', type: 'principe', nom: 'Règle' },
+    ]
+    setup()
+    const element = await readyEditor()
+    type Resolve = (ref: { cle: string; type?: string; kind: string }) => unknown
+    const resolve = element.delegates.resolveNodeStyle as Resolve
+    expect(resolve({ cle: 'OBJ-CLIENT', type: 'document-metier', kind: 'inputData' })).toEqual({
+      fond: '#fff4cc',
+      trait: '#c9a400',
+      traitStyle: 'dashed',
+    })
+    expect(resolve({ cle: 'PRI-REGLE', type: 'principe', kind: 'knowledgeSource' })).toBeUndefined()
+    // Seul le motif (pas les couleurs, déjà dans le fichier) : rien ne devient « modifié ».
+    expect(element.styled).toEqual([['Input_1', { traitStyle: 'dashed' }]])
+    expect(screen.queryByText('modifié, non enregistré')).not.toBeInTheDocument()
   })
 })
 
