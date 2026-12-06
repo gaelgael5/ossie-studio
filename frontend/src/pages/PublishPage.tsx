@@ -23,6 +23,7 @@ import { ImpactsSection } from '../components/ImpactsSection'
 import { MergeDialog } from '../components/MergeDialog'
 import { PageHeader } from '../components/PageHeader'
 import { PublicationQueue } from '../components/PublicationQueue'
+import { useCommitMessage } from './useCommitMessage'
 import {
   PublicationFiles,
   ValidationProgress,
@@ -189,7 +190,6 @@ export function PublishPage() {
   const { t } = useTranslation()
   const { spaceId = '', branchId = '' } = useParams()
   const queryClient = useQueryClient()
-  const [comment, setComment] = useState('')
   const [opened, setOpened] = useState<string | null>(null)
   const [messages, setMessages] = useState<string[]>([])
   const [result, setResult] = useState<PublishResult | null>(null)
@@ -197,6 +197,7 @@ export function PublishPage() {
   const [filter, setFilter] = useState<PublicationFilter>('problems')
   const [query, setQuery] = useState('')
   const draft = useQuery({ queryKey: ['draft', spaceId, branchId], queryFn: () => api.myDraft(spaceId, branchId) })
+  const comment = useCommitMessage(spaceId, branchId, draft.data)
   const state = usePublicationState(spaceId, branchId, filter, query)
   const stamp = stateStamp(state.data)
   const readiness = useQuery({
@@ -219,16 +220,17 @@ export function PublishPage() {
     }
   }, [spaceId, branchId, queryClient])
   const publish = useMutation({
-    mutationFn: () => api.publishDraft(spaceId, branchId, comment.trim()),
+    mutationFn: () => api.publishDraft(spaceId, branchId, comment.text.trim()),
     onSuccess: async (res) => {
       setMessages([])
-      setComment('')
+      comment.reset()
       setResult(res)
       await queryClient.invalidateQueries()
     },
     onError: async (err) => {
       setResult(null)
       setMessages(errorMessages(t, err))
+      await comment.flush()
       await queryClient.invalidateQueries({ queryKey: ['readiness', spaceId, branchId] })
     },
   })
@@ -420,6 +422,7 @@ export function PublishPage() {
           onSubmit={(e) => {
             e.preventDefault()
             setMessages([])
+            comment.hold()
             publish.mutate()
           }}
         >
@@ -430,9 +433,16 @@ export function PublishPage() {
             <textarea
               id="publish-comment"
               className="textarea"
-              value={comment}
-              onChange={(e) => setComment(e.target.value)}
+              rows={4}
+              value={comment.text}
+              maxLength={comment.max}
+              aria-describedby="publish-comment-hint"
+              onChange={(e) => comment.change(e.target.value)}
             />
+            <span id="publish-comment-hint" className="field-hint">
+              {t('publishCommentHint')}
+            </span>
+            <ErrorList messages={comment.error ? errorMessages(t, comment.error) : []} />
           </div>
           {reasons.length > 0 ? (
             <div className="publish-blocked">
@@ -448,7 +458,7 @@ export function PublishPage() {
             <button
               type="submit"
               className="btn btn-primary"
-              disabled={reasons.length > 0 || !comment.trim() || publish.isPending}
+              disabled={reasons.length > 0 || !comment.text.trim() || publish.isPending}
             >
               {t('publishButton')}
             </button>
