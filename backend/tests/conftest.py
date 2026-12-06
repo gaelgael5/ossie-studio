@@ -141,7 +141,13 @@ def settings(tmp_path: Path, test_database: str) -> Settings:
 @pytest.fixture
 async def app(settings: Settings) -> AsyncIterator[FastAPI]:
     application = create_app(settings)
-    async with LifespanManager(application):
+    # Délai de démarrage porté à 60 s (défaut de LifespanManager : 5 s). Le démarrage rejoue
+    # les 81 migrations sur la base neuve : ~1,8 s machine calme, ~3,7 s sous 8 démarrages
+    # concurrents, et au-delà de 5 s quand la machine est très chargée — d'où des « ERROR at
+    # setup » (CancelledError puis TimeoutError) au hasard de la suite (bug cc3a0304). Le
+    # délai était trop court pour une opération normalement lente ; il reste borné pour
+    # qu'un démarrage vraiment bloqué échoue encore au lieu de figer la suite.
+    async with LifespanManager(application, startup_timeout=60):
         yield application
 
 
