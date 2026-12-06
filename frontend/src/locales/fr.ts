@@ -2019,6 +2019,7 @@ export const fr = {
     kindRightsOrphans: "Réglages dont le type n'existe plus dans aucun espace publié : ils sont ignorés.",
     kindRightsOrphanRemove: 'Retirer',
     kindGestureNoRight: "Votre profil ne permet pas de créer ce type.",
+    cartoFicheForbidden: "Vous n'avez pas les droits",
     kindGenre: {
       'cartographie-objet': "Cartographie : types d'objet",
       'cartographie-relation': 'Cartographie : types de relation',

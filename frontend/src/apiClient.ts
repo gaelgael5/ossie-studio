@@ -2295,6 +2295,8 @@ export interface CartoObjectSummary {
   /** Dates et auteurs d'après les commits publiés ; null : seulement dans le brouillon. */
   dates: CartoDates | null
   state: 'created' | 'modified' | null
+  /** Sa fiche peut-elle être ouverte (droit « voir » sur son type, ticket 11e4a372) ? Absent : serveur d'avant. */
+  viewable?: boolean
 }
 
 /** Une propriété proposée en colonne ou en filtre de la vue Objets (ticket 7cbf87be) :
@@ -2347,10 +2349,14 @@ export interface CartoRelationSide {
     /** Son type et ses propriétés (présentation en chevrons, tickets f827943f, 2db5c355). */
     type?: string | null
     properties?: Record<string, unknown>
+    /** Sa fiche peut-elle être ouverte (ticket 11e4a372) ? Absent : serveur d'avant. */
+    viewable?: boolean
   }
 }
 
 export interface CartoEnd {
+  /** Sa fiche peut-elle être ouverte (ticket 11e4a372) ? Absent : serveur d'avant. */
+  viewable?: boolean
   key: string | null
   ref: CartoRef | null
   name: string | null

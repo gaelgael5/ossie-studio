@@ -150,6 +150,8 @@ async def test_fiche_avec_relations(space: ApiSpace) -> None:
         # Son type et ses propriétés : présentation en chevrons (tickets f827943f, 2db5c355).
         "type": "document-metier",
         "properties": {},
+        # Sa fiche peut s'ouvrir (ticket 11e4a372 ; sans réglage par type, toujours vrai).
+        "viewable": True,
     }
     target = (await space.client.get(_url(space, "/document-metier/OBJ-COMMANDE"))).json()
     assert [r["key"] for r in target["relations"]["incoming"]] == ["REL-ECRIT-COMMANDE"]

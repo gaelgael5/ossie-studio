@@ -18,8 +18,10 @@ from ossie_studio.api.cartographie import cartographie_target
 from ossie_studio.api.common import CartographieRead
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
 from ossie_studio.cartographie.liaisons import liaisons
+from ossie_studio.cartographie.visibility import CartoVisibility, space_lookup
 from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
+from ossie_studio.profiles.kind_rights import load_kind_rights
 from ossie_studio.spaces.workdir import WorkdirError
 
 router = APIRouter(prefix="/api/spaces/{space_id}/branches/{branch_id}/cartographie")
@@ -38,8 +40,10 @@ async def get_liaisons(
     types de relation de l'espace qui les spécialisent, les couples que les règles
     permettent et les relations existantes par couple (vue de la personne)."""
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
+    rights = await load_kind_rights(conn, user, space_id)
     try:
         space = await target.cartographie()
     except WorkdirError as exc:
         raise ApiError(exc.code, status_code=502) from None
-    return liaisons(space)
+    visibility = CartoVisibility(rights, space_lookup(space))
+    return liaisons(space, visible=visibility.ref)

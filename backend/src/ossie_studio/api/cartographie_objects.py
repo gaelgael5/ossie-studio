@@ -88,6 +88,13 @@ from ossie_studio.cartographie.type_lock_rules import (
 )
 from ossie_studio.cartographie.value_history import history_page, uncommitted_entry
 from ossie_studio.cartographie.view_data import object_views
+from ossie_studio.cartographie.visibility import (
+    CartoVisibility,
+    items_lookup,
+    mark_detail,
+    space_lookup,
+    visible_items,
+)
 from ossie_studio.deps import ConnDep
 from ossie_studio.doc_index import search
 from ossie_studio.doc_index.store import ViewKey
@@ -490,7 +497,11 @@ async def list_objects(
     except WorkdirError as exc:
         raise ApiError(exc.code, status_code=502) from None
     states = await draft_states(conn, workdir, branch_id)
-    return {"readonly": False, "objects": [_with_state(i, states) for i in items]}
+    # Après le cache, partagé quels que soient les droits (ticket 11e4a372) : un profil
+    # modifié prend effet sans attendre que la cartographie change.
+    rights = await load_kind_rights(conn, user, space_id)
+    shown = visible_items(items, CartoVisibility(rights, items_lookup(items)))
+    return {"readonly": False, "objects": [_with_state(i, states) for i in shown]}
 
 
 async def _imported(
@@ -524,8 +535,14 @@ async def get_object(
     relations sortantes et entrantes, ses dates."""
     ref = object_ref(type_slug, key)
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
+    rights = await load_kind_rights(conn, user, space_id)
     try:
         space = await target.cartographie()
+        visibility = CartoVisibility(rights, space_lookup(space))
+        # Refusée avant toute autre lecture : rien du contenu de la fiche ne sort (un objet
+        # inconnu garde son 404, rendu plus bas).
+        if ref in space.objects:
+            visibility.require(ref)
         models = await target.read(lambda root: models_retaining(root, ref))
         processes = await target.read(lambda root: processes_detailing(root, ref))
         decisions = await target.read(lambda root: decisions_detailing(root, ref))
@@ -545,8 +562,9 @@ async def get_object(
         raise ApiError(exc.code, status_code=502) from None
     dates = await carto_history(conn, crypto, manager, space_id, branch_id)
     states = await draft_states(conn, workdir, branch_id)
+    detail = _detail(space, ref, dates, states, models, processes, decisions, sequences, citing)
     return {
-        **_detail(space, ref, dates, states, models, processes, decisions, sequences, citing),
+        **mark_detail(detail, visibility),
         "yaml": text,
         "imported_by": imported,
         # Objet verrouillé (ticket 77515264 : importé, par son type ; ticket fb3e6ee5 : par
@@ -672,6 +690,9 @@ async def get_object_history(
         found = space.objects.get(ref)
         if found is None:
             raise ApiError("carto_object_not_found", status_code=404, key=ref)
+        # L'historique rend les valeurs de la fiche : même refus qu'elle (ticket 11e4a372).
+        rights = await load_kind_rights(conn, user, space_id)
+        CartoVisibility(rights, space_lookup(space)).require(ref)
         path = found[0]
         current = await target.read(lambda root: _stored_text(root, path))
     except WorkdirError as exc:
@@ -723,6 +744,9 @@ async def get_object_rules(
     found = space.objects.get(ref)
     if found is None:
         raise ApiError("carto_object_not_found", status_code=404, key=ref)
+    # Le panneau d'une relation, lu depuis la fiche : même refus qu'elle (ticket 11e4a372).
+    rights = await load_kind_rights(conn, user, space_id)
+    CartoVisibility(rights, space_lookup(space)).require(ref)
     obj = found[1]
     props = [p for p in space.type_properties(obj.type) if p not in BASE_FIELDS]
     return {

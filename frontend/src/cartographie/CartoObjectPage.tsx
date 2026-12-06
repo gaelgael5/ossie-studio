@@ -47,7 +47,8 @@ import { SEQUENCE_INVALIDATED, cartoSequencePath } from './SequencesTab'
 import { DetailDocumentsSection } from './DetailDocumentsSection'
 import type { DetailKind } from './DetailDocumentsSection'
 import { cartoProcessPath } from './ProcessesTab'
-import { cartoObjectPath, objectsListPath } from './ObjectsTab'
+import { OBJECTS_PATH, cartoObjectPath, objectsListPath } from './ObjectsTab'
+import { isFicheForbidden, useFicheGuard, useFicheRefused } from './ficheAccess'
 import { RelationTypeDiagram, relationTypesOf } from './RelationTypeDiagram'
 import { RelateDialog, keyFromName } from './RelateDialog'
 import type { RelateSource } from './RelateDialog'
@@ -136,9 +137,16 @@ function ObjectScreen({ spaceId, branchId, objectRef }: { spaceId: string; branc
     queryKey: ['carto-object', spaceId, branchId, objectRef],
     queryFn: () => api.getCartoObject(spaceId, branchId, objectRef),
     enabled: !isNew,
+    // Un refus de droit ne change pas en réessayant : le toast part sans les secondes
+    // d'attente des nouvelles tentatives par défaut.
+    retry: (count, error) => !isFicheForbidden(error) && count < 3,
   })
-  const errors = [catalog.error, types.error, objects.error, detail.error].flatMap((e) => (e ? errorMessages(t, e) : []))
-  const ready = catalog.data && types.data && objects.data && (isNew || detail.data)
+  const forbidden = isFicheForbidden(detail.error)
+  useRefusedFicheExit(forbidden, objectRef)
+  const errors = [catalog.error, types.error, objects.error, forbidden ? null : detail.error].flatMap((e) =>
+    e ? errorMessages(t, e) : [],
+  )
+  const ready =catalog.data && types.data && objects.data && (isNew || detail.data)
   // Droits par type (ticket e33f145d) : créer, modifier, supprimer suivent le type de
   // l'objet (ou de la relation) ; sans réglage par type, c'est `cartographie:write`.
   const can = useKindRights(spaceId)
@@ -154,6 +162,8 @@ function ObjectScreen({ spaceId, branchId, objectRef }: { spaceId: string; branc
     ? spaceTypes.some((ty) => !relationArchimate.has(ty.archimate) && rights.canCreateType(ty.slug))
     : kind !== '' && can(kind, UPDATE)
   const canWrite = writable
+  // Fiche refusée (ticket 11e4a372) : rien n'est rendu, l'effet ci-dessus repart aussitôt.
+  if (forbidden) return <main className="stack" />
   return (
     <main className="stack">
       <ErrorList messages={errors} />
@@ -184,6 +194,24 @@ function ObjectScreen({ spaceId, branchId, objectRef }: { spaceId: string; branc
       ) : null}
     </main>
   )
+}
+
+/** Fiche refusée par le serveur (ticket 11e4a372) : toast, puis retour à l'écran d'où l'on
+ * vient ; ouverte par une adresse directe (aucun écran avant dans l'application), la liste
+ * du type. Une seule fois par fiche (`done`) : un double effet de développement reviendrait
+ * sinon deux pas en arrière. */
+function useRefusedFicheExit(forbidden: boolean, objectRef: string) {
+  const navigate = useNavigate()
+  const location = useLocation()
+  const refused = useFicheRefused()
+  const done = useRef(false)
+  useEffect(() => {
+    if (!forbidden || done.current) return
+    done.current = true
+    refused()
+    if (location.key !== 'default') navigate(-1)
+    else navigate(`${OBJECTS_PATH}?type=${encodeURIComponent(objectRef.split('/')[0] ?? '')}`, { replace: true })
+  }, [forbidden, objectRef, navigate, location.key, refused])
 }
 
 /** Ce que les droits par type permettent sur la fiche (ticket e33f145d). */
@@ -870,6 +898,8 @@ function relateSource(detail: CartoObjectDetail): RelateSource {
  * ouvre la fiche de l'objet. */
 function RelationBand({ catalog, detail, properties }: { catalog: CartoCatalog; detail: CartoObjectDetail; properties: Props }) {
   const { t } = useTranslation()
+  // Une extrémité non visible reste nommée, sa fiche est refusée (ticket 11e4a372).
+  const fiche = useFicheGuard()
   const info = catalog.types.find((ty) => ty.name === detail.archimate)
   const label = (values: Props) => {
     for (const a of info?.attributes ?? []) {
@@ -894,7 +924,7 @@ function RelationBand({ catalog, detail, properties }: { catalog: CartoCatalog; 
               <div className="carto-end-text">
                 <span className="carto-filter-label">{t(`cartoEnd_${end}`)}</span>
                 {e.exists && e.ref ? (
-                  <Link to={cartoObjectPath(e.ref)} className="link-strong">
+                  <Link to={cartoObjectPath(e.ref)} className="link-strong" onClick={fiche.guard({ viewable: e.viewable })}>
                     {e.name}
                   </Link>
                 ) : (

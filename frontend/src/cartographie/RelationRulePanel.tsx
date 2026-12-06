@@ -9,6 +9,7 @@ import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { ComputedField, sameComputed } from './ComputedField'
 import { cartoObjectPath } from './ObjectsTab'
+import { useFicheGuard } from './ficheAccess'
 
 // Le panneau de droite d'une relation, sur la fiche d'un objet (ticket 12892431, Gael :
 // « pour chaque objet cible pouvoir ajouter une règle. l'objet cible devient cliquable
@@ -36,6 +37,7 @@ export function RelationRulePanel({
   onClose: () => void
 }) {
   const { t } = useTranslation()
+  const fiche = useFicheGuard()
   const queryClient = useQueryClient()
   const rules = useQuery({
     queryKey: ['carto-object-rules', spaceId, branchId, relation.ref],
@@ -75,7 +77,13 @@ export function RelationRulePanel({
           {t('cartoRelRuleOpenRelation')}
         </Link>
         {relation.other.exists && relation.other.ref ? (
-          <Link to={cartoObjectPath(relation.other.ref)} className="link-strong small">
+          // Objet d'en face non visible : la relation se montre, sa fiche à lui est refusée
+          // par un toast (ticket 11e4a372, critère 3).
+          <Link
+            to={cartoObjectPath(relation.other.ref)}
+            className="link-strong small"
+            onClick={fiche.guard({ viewable: relation.other.viewable })}
+          >
             {t('cartoRelRuleOpenTarget', { name: relation.other.name })}
           </Link>
         ) : null}

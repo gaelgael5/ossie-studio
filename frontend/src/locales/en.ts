@@ -2013,6 +2013,7 @@ export const en = {
     kindRightsOrphans: 'Settings whose type no longer exists in any published space: they are ignored.',
     kindRightsOrphanRemove: 'Remove',
     kindGestureNoRight: 'Your profile does not allow creating this type.',
+    cartoFicheForbidden: 'You do not have the rights',
     kindGenre: {
       'cartographie-objet': 'Map: object types',
       'cartographie-relation': 'Map: relationship types',
