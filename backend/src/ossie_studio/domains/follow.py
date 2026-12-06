@@ -6,8 +6,13 @@ Un dataset dérivé est en lecture seule : sa structure vient de son asset. Gael
 changements du brut, « Rafraîchir un asset ») ; ce module couvre le passage
 asset → dataset dérivé, sans refaire de comparaison avec raw :
 
-- un champ de l'asset change de type → le `datatype` du champ suit ; sa
-  description et son libellé restent ;
+- un champ de l'asset change de type → le `datatype` du champ suit ;
+- la description et le libellé d'un champ, et la description du dataset, suivent
+  ceux de l'asset (Gael, 06/12/2026 : « je ne vois pas les descriptions dans
+  l'objet dataset »). Un dataset dérivé ne s'édite pas : ses textes ne pouvaient
+  venir que de l'asset, et une description rédigée dans la Curation après l'ajout
+  au domaine n'y arrivait jamais. Comme le lien de référentiel, c'est une
+  modification écrite, pas un effet signalé ;
 - un champ retiré de l'asset → le champ disparaît du dataset, avec les relations,
   les références et les clés qui le citent ; chaque effet est rendu (`Change`)
   pour être signalé ;
@@ -128,6 +133,12 @@ def _drop_links(domain: Domain, ds: Dataset, removed: set[str]) -> list[Change]:
     return changes
 
 
+def _text(node: dict[str, Any], *keys: str) -> str:
+    """Le premier texte non vide de `node` parmi `keys`, comme à la dérivation
+    (`derive.field_from_property`, `derive.dataset_from_asset`)."""
+    return next((str(node[k]) for k in keys if node.get(k)), "")
+
+
 def follow_asset(domain: Domain, key: AssetRef, asset: dict[str, Any]) -> tuple[bool, list[Change]]:
     """Fait suivre à chaque dataset dérivé de l'asset `key` la structure de
     l'asset. Rend (domaine modifié, effets à signaler) ; un lien de référentiel
@@ -138,6 +149,10 @@ def follow_asset(domain: Domain, key: AssetRef, asset: dict[str, Any]) -> tuple[
     for ds in domain.datasets:
         if not ds.derived or ds.asset != key:
             continue
+        description = _text(asset, "x-description", "description")
+        if description != ds.description:
+            ds.description = description
+            changed = True
         kept = []
         removed: set[str] = set()
         for f in ds.fields:
@@ -150,6 +165,10 @@ def follow_asset(domain: Domain, key: AssetRef, asset: dict[str, Any]) -> tuple[
             if datatype != f.datatype:
                 changes.append(Change(domain.name, ds.name, DATATYPE, f.name, f.datatype, datatype))
                 f.datatype = datatype
+            texts = (_text(prop, "x-description", "description"), _text(prop, "x-businessName"))
+            if texts != (f.description, f.label):
+                f.description, f.label = texts
+                changed = True
             link = link_of(prop)
             if link != f.referentiel:
                 f.referentiel = link

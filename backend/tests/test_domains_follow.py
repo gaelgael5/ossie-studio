@@ -156,10 +156,37 @@ def test_champ_retire_emporte_relations_references_et_cles(tmp_path: Path) -> No
 def test_suivi_sans_changement_n_ecrit_rien(tmp_path: Path) -> None:
     _space(tmp_path)
     before = _domain_bytes(tmp_path)
-    _edit_asset(tmp_path, "order.schema.yaml", lambda a: a.update({"x-description": "Commandes"}))
+    # Une écriture de l'asset qui ne touche rien de ce que le dataset reprend (la
+    # description, elle, suit depuis le 06/12/2026 : test suivant).
+    _edit_asset(tmp_path, "order.schema.yaml", lambda a: a.update({"x-owner": "ventes"}))
     followed = follow_source(tmp_path, "app")
     assert followed.changes == [] and followed.paths == []
     assert _domain_bytes(tmp_path) == before
+
+
+def test_descriptions_et_libelle_suivent_l_asset(tmp_path: Path) -> None:
+    # Gael, 06/12/2026 : « je ne vois pas les descriptions dans l'objet dataset ».
+    _space(tmp_path)
+
+    def describe(asset: dict[str, Any]) -> None:
+        asset["x-description"] = "Commandes du site"
+        asset["properties"]["montant"]["x-description"] = "Montant toutes taxes"
+        asset["properties"]["montant"]["x-businessName"] = "Montant"
+        asset["properties"]["id"]["description"] = "Identifiant"
+
+    _edit_asset(tmp_path, "order.schema.yaml", describe)
+    followed = follow_source(tmp_path, "app")
+    # Une modification écrite, pas un effet signalé.
+    assert followed.changes == [] and followed.paths
+    domain = read_domain(tmp_path, "ventes")
+    assert domain is not None
+    order = domain.datasets[0]
+    fields = {f.name: (f.description, f.label) for f in order.fields}
+    assert order.description == "Commandes du site"
+    assert fields["montant"] == ("Montant toutes taxes", "Montant")
+    assert fields["id"][0] == "Identifiant"
+    # Rejouer ne réécrit rien.
+    assert follow_source(tmp_path, "app").paths == []
 
 
 def test_asset_orphelin_ou_retire_signale_rien_supprime(tmp_path: Path) -> None:

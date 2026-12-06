@@ -540,6 +540,7 @@ function DatasetFields({ dataset, canWrite, where }: { dataset: DomainDataset; c
           <tr>
             <th>{t('manualFieldName')}</th>
             <th>{t('manualFieldType')}</th>
+            <th>{t('domainDescription')}</th>
             <th>{t('domainReferentiel')}</th>
           </tr>
         </thead>
@@ -548,6 +549,8 @@ function DatasetFields({ dataset, canWrite, where }: { dataset: DomainDataset; c
             <tr key={f.name}>
               <td className="mono">{f.name}</td>
               <td>{f.datatype || <span className="muted">—</span>}</td>
+              {/* La description du champ, reprise de l'asset (Gael, 06/12/2026). */}
+              <td>{f.description || <span className="muted">—</span>}</td>
               <td>
                 {editable ? (
                   <ReferentielLinkCell
