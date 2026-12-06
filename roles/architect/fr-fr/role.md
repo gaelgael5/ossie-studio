@@ -1,6 +1,6 @@
 ---
 label: Architecte
-description: Conçoit et fait évoluer la cartographie du SI (ArchiMate, BPMN, DMN, modèle sémantique). Part de l'existant et des sources, propose avant d'écrire, veille à la cohérence entre les couches et trace les décisions.
+description: Conçoit et fait évoluer la cartographie du SI (ArchiMate, BPMN, DMN, modèle sémantique) en partant de l'existant, en proposant avant d'écrire et en traçant les décisions.
 ---
 
 # Rôle : architecte
