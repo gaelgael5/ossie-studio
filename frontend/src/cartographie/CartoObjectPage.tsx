@@ -49,7 +49,7 @@ import type { DetailKind } from './DetailDocumentsSection'
 import { cartoProcessPath } from './ProcessesTab'
 import { cartoObjectPath, objectsListPath } from './ObjectsTab'
 import { RelationTypeDiagram, relationTypesOf } from './RelationTypeDiagram'
-import { RelateDialog } from './RelateDialog'
+import { RelateDialog, keyFromName } from './RelateDialog'
 import type { RelateSource } from './RelateDialog'
 import { IconButton } from '../components/IconButton'
 import { RelationChevrons, withoutPresented } from './RelationChevrons'
@@ -69,6 +69,7 @@ import { ObjectDefinitionsSection } from '../definitions/DefinitionObjects'
 import { THEMES_QUERY, THEME_PARAM, themePath } from '../themes/paths'
 import { ImportedLine } from './ImportedBadge'
 import { ObjectTagsSection } from './ObjectTagsSection'
+import { ObjectLockButton, lockHint } from './ObjectLock'
 
 // Fiche d'un objet de cartographie (ticket 6f71bcba), pour un objet existant
 // (/cartographie/objets/<clé>) ou à créer (/cartographie/objets/nouveau) :
@@ -86,20 +87,6 @@ const FIELD_CODES: Record<string, string> = {
   property_required: 'value_required',
   property_unknown: 'value_unknown_property',
   property_invalid: 'other',
-}
-
-/** Clé proposée à partir du nom (ticket 62a8c315) : majuscules sans accents,
- * tirets à la place du reste ; suffixe -2, -3… si elle est déjà prise. Vide si
- * le nom n'a ni lettre ni chiffre (la personne la saisit alors elle-même). */
-export function keyFromName(name: string, taken: Set<string>): string {
-  const base = asciiLower(name)
-    .toUpperCase()
-    .replace(/[^A-Z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-  if (!base || !taken.has(base)) return base
-  let n = 2
-  while (taken.has(`${base}-${n}`)) n += 1
-  return `${base}-${n}`
 }
 
 function same(a: unknown, b: unknown): boolean {
@@ -185,8 +172,13 @@ function ObjectScreen({ spaceId, branchId, objectRef }: { spaceId: string; branc
           types={types.data.types}
           objects={objects.data.objects}
           detail={detail.data ?? null}
-          // Objet importé verrouillé par son type (ticket 77515264) : lecture seule.
-          readOnly={!canWrite || Boolean(detail.data?.locked)}
+          // Sans droit d'écrire (droit « modifier » sur le type, ticket e33f145d) : boutons
+          // masqués (inchangé). Objet verrouillé (par son type, ticket 77515264 ; par sa fiche
+          // ou une extrémité, ticket fb3e6ee5) : les boutons restent affichés, désactivés,
+          // avec la raison au survol. Deux props distinctes : fusionner les deux cas cacherait
+          // la raison du verrou.
+          readOnly={!canWrite}
+          lockedHint={canWrite ? lockHint(t, detail.data ?? null) : null}
           rights={rights}
         />
       ) : null}
@@ -210,6 +202,7 @@ function ObjectEditor({
   objects,
   detail,
   readOnly,
+  lockedHint,
   rights = ALL_RIGHTS,
 }: {
   spaceId: string
@@ -218,7 +211,10 @@ function ObjectEditor({
   types: CartoTypeSummary[]
   objects: CartoObjectSummary[]
   detail: CartoObjectDetail | null
+  /** Pas le droit d'écrire : rien ne se modifie, les boutons sont masqués. */
   readOnly: boolean
+  /** Objet verrouillé : la raison, au survol des boutons désactivés ; null : libre. */
+  lockedHint: string | null
   rights?: ObjectRights
 }) {
   const { t } = useTranslation()
@@ -275,7 +271,7 @@ function ObjectEditor({
   // documentation et la propertyGrid ; les relations s'enregistrent à part et
   // gardent `readOnly` (le droit d'écrire).
   const [editing, setEditing] = useState(isNew)
-  const viewOnly = readOnly || !editing
+  const viewOnly = readOnly || !editing || lockedHint !== null
   const isRelation = Boolean(detail?.ends)
   const relationArchimate = new Set(catalog.types.filter((ty) => ty.kind === 'relation').map((ty) => ty.name))
   // Une relation se crée en reliant deux objets (ticket « Relations ») : pas ici. Une
@@ -471,7 +467,7 @@ function ObjectEditor({
         ) : null}
         {detail?.locked ? (
           <p className="info-note" role="status">
-            {t('cartoObjectLockedNote')}
+            {lockHint(t, detail)}
           </p>
         ) : null}
         {!isNew && navState?.themeFailed ? (
@@ -497,8 +493,8 @@ function ObjectEditor({
                 {detail?.state === 'modified' ? <span className="badge badge-warn">{t('cartoUnpublished')}</span> : null}
                 <ImportedLine imports={detail?.imported_by} />
                 {detail?.locked ? (
-                  <span className="badge badge-muted" title={t('cartoObjectLockedNote')}>
-                    🔒 {t('cartoLocksTitle')}
+                  <span className="badge badge-muted" title={lockHint(t, detail) ?? undefined}>
+                    🔒 {t('cartoObjectLockedBadge')}
                   </span>
                 ) : null}
                 {/* Ticket ba275df4 : l'aide de la fiche, visible aussi en lecture seule. */}
@@ -522,15 +518,24 @@ function ObjectEditor({
               {!isNew && !editing ? (
                 // Le crayon « Modifier l'objet » en tête, à côté de Supprimer (Gael, 01/12) :
                 // dans le bloc Propriétés, on ne le trouvait pas.
-                <IconButton icon="edit" label={t('cartoEditObject')} onClick={() => setEditing(true)} />
+                <IconButton
+                  icon="edit"
+                  label={t('cartoEditObject')}
+                  disabled={lockedHint !== null}
+                  tooltip={lockedHint ?? undefined}
+                  onClick={() => setEditing(true)}
+                />
               ) : null}
               {!isNew && !editing && rights.canDelete ? (
                 <DeleteObject
                   used={used.length + (detail.models?.length ?? 0)}
                   busy={remove.isPending}
+                  lockedHint={lockedHint}
                   onDelete={() => remove.mutate()}
                 />
               ) : null}
+              {/* Le verrou de fiche (ticket fb3e6ee5) : seul geste permis sur un objet verrouillé. */}
+              {!isNew && !editing ? <ObjectLockButton spaceId={spaceId} branchId={branchId} detail={detail} /> : null}
               {editing ? (
                 <>
                   <button
@@ -724,6 +729,7 @@ function ObjectEditor({
               catalog={catalog}
               detail={withoutPresented(detail)}
               onRelate={readOnly || !rights.canRelate ? null : () => setRelating(true)}
+              lockedHint={lockedHint}
               picked={pickedRelation}
               onPick={setPickedRelation}
             />
@@ -733,7 +739,7 @@ function ObjectEditor({
         const sideBlocks = (
           <>
           {/* Tags gouvernés (ticket 77a27410) : posés hors du mode édition, comme sur un contrat. */}
-          {detail ? <ObjectTagsSection spaceId={spaceId} branchId={branchId} objectRef={detail.ref} readOnly={readOnly} /> : null}
+          {detail ? <ObjectTagsSection spaceId={spaceId} branchId={branchId} objectRef={detail.ref} readOnly={readOnly} lockedHint={lockedHint} /> : null}
           {detail && pickedRelation ? (
             (() => {
               const side = [...detail.relations.outgoing, ...detail.relations.incoming].find((r) => r.ref === pickedRelation)
@@ -744,6 +750,7 @@ function ObjectEditor({
                   branchId={branchId}
                   relation={side}
                   readOnly={readOnly}
+                  lockedHint={lockedHint}
                   onClose={() => setPickedRelation(null)}
                 />
               ) : null
@@ -759,13 +766,13 @@ function ObjectEditor({
           ) : null}
           {/* Les sections de détail suivent `x-details` du type, une par standard accepté (tickets 2b16e67b et 2e089666). */}
           {detail && acceptsDetail(detail, 'bpmn') ? (
-            <BpmnDetailSection spaceId={spaceId} branchId={branchId} detail={detail} objects={objects} readOnly={readOnly} />
+            <BpmnDetailSection spaceId={spaceId} branchId={branchId} detail={detail} objects={objects} readOnly={readOnly} lockedHint={lockedHint} />
           ) : null}
           {detail && acceptsDetail(detail, 'dmn') ? (
-            <DmnDetailSection spaceId={spaceId} branchId={branchId} detail={detail} objects={objects} readOnly={readOnly} />
+            <DmnDetailSection spaceId={spaceId} branchId={branchId} detail={detail} objects={objects} readOnly={readOnly} lockedHint={lockedHint} />
           ) : null}
           {detail && acceptsDetail(detail, 'sequence') ? (
-            <SequenceDetailSection spaceId={spaceId} branchId={branchId} detail={detail} objects={objects} readOnly={readOnly} />
+            <SequenceDetailSection spaceId={spaceId} branchId={branchId} detail={detail} objects={objects} readOnly={readOnly} lockedHint={lockedHint} />
           ) : null}
           {detail && (detail.sequences_citing?.length ?? 0) > 0 ? (
             <SequencesCitingSection sequences={detail.sequences_citing ?? []} />
@@ -1106,12 +1113,15 @@ export function RelationsSection({
   catalog,
   detail,
   onRelate,
+  lockedHint = null,
   picked,
   onPick,
 }: {
   catalog: CartoCatalog
   detail: CartoObjectDetail
   onRelate: (() => void) | null
+  /** Objet verrouillé : « + Relier » reste visible, désactivé, avec la raison au survol. */
+  lockedHint?: string | null
   picked: string | null
   onPick: (ref: string) => void
 }) {
@@ -1151,7 +1161,13 @@ export function RelationsSection({
           {title} · {outgoing.length + incoming.length}
         </h2>
         {onRelate ? (
-          <button type="button" className="btn btn-sm btn-primary" onClick={onRelate}>
+          <button
+            type="button"
+            className="btn btn-sm btn-primary"
+            disabled={lockedHint !== null}
+            title={lockedHint ?? undefined}
+            onClick={onRelate}
+          >
             {t('cartoRelate')}
           </button>
         ) : null}
@@ -1330,11 +1346,12 @@ type DetailSectionProps = {
   detail: CartoObjectDetail
   objects: CartoObjectSummary[]
   readOnly: boolean
+  lockedHint: string | null
 }
 
 /** « Détail séquence » d'un objet `x-details: sequence` (ticket 53812186) : ses séquences,
  *  autant qu'il en faut (Gael, 02/12/2026), créer ou rattacher. */
-function SequenceDetailSection({ spaceId, branchId, detail, objects, readOnly }: DetailSectionProps) {
+function SequenceDetailSection({ spaceId, branchId, detail, objects, readOnly, lockedHint }: DetailSectionProps) {
   const { t } = useTranslation()
   const kind: DetailKind = {
     title: t('cartoSequenceDetail'),
@@ -1348,11 +1365,11 @@ function SequenceDetailSection({ spaceId, branchId, detail, objects, readOnly }:
       <NewSequenceDialog spaceId={spaceId} branchId={branchId} choices={detailChoices(objects, 'sequence')} taken={taken} initialDetail={detail.ref} onClose={onClose} />
     ),
   }
-  return <DetailDocumentsSection kind={kind} objectRef={detail.ref} attached={detail.sequences ?? []} readOnly={readOnly} />
+  return <DetailDocumentsSection kind={kind} objectRef={detail.ref} attached={detail.sequences ?? []} readOnly={readOnly} lockedHint={lockedHint} />
 }
 
 /** « Détail DMN » d'un objet `x-details: dmn` (tickets 2b16e67b et c5a78542). */
-function DmnDetailSection({ spaceId, branchId, detail, objects, readOnly }: DetailSectionProps) {
+function DmnDetailSection({ spaceId, branchId, detail, objects, readOnly, lockedHint }: DetailSectionProps) {
   const { t } = useTranslation()
   const kind: DetailKind = {
     title: t('cartoDmnDetail'),
@@ -1366,12 +1383,12 @@ function DmnDetailSection({ spaceId, branchId, detail, objects, readOnly }: Deta
       <NewDecisionDialog spaceId={spaceId} branchId={branchId} choices={detailChoices(objects, 'dmn')} taken={taken} initialDetail={detail.ref} onClose={onClose} />
     ),
   }
-  return <DetailDocumentsSection kind={kind} objectRef={detail.ref} attached={detail.decisions ?? []} readOnly={readOnly} />
+  return <DetailDocumentsSection kind={kind} objectRef={detail.ref} attached={detail.decisions ?? []} readOnly={readOnly} lockedHint={lockedHint} />
 }
 
 /** « Détail BPMN » d'un processus métier (ticket 7e061c3e) : ses processus BPMN, autant
  *  qu'il en faut (Gael, 02/12/2026), créer ou rattacher. */
-function BpmnDetailSection({ spaceId, branchId, detail, objects, readOnly }: DetailSectionProps) {
+function BpmnDetailSection({ spaceId, branchId, detail, objects, readOnly, lockedHint }: DetailSectionProps) {
   const { t } = useTranslation()
   const kind: DetailKind = {
     title: t('cartoBpmnDetail'),
@@ -1385,7 +1402,7 @@ function BpmnDetailSection({ spaceId, branchId, detail, objects, readOnly }: Det
       <NewProcessDialog spaceId={spaceId} branchId={branchId} choices={detailChoices(objects, 'bpmn')} taken={taken} initialDetail={detail.ref} onClose={onClose} />
     ),
   }
-  return <DetailDocumentsSection kind={kind} objectRef={detail.ref} attached={detail.processes ?? []} readOnly={readOnly} />
+  return <DetailDocumentsSection kind={kind} objectRef={detail.ref} attached={detail.processes ?? []} readOnly={readOnly} lockedHint={lockedHint} />
 }
 
 /** Les documents qui citent l'objet, chacun avec un lien qui l'ouvre : les modèles qui le
@@ -1471,7 +1488,17 @@ function FileSection({ detail, typeSlug, keyValue }: { detail: CartoObjectDetail
   )
 }
 
-function DeleteObject({ used, busy, onDelete }: { used: number; busy: boolean; onDelete: () => void }) {
+function DeleteObject({
+  used,
+  busy,
+  lockedHint,
+  onDelete,
+}: {
+  used: number
+  busy: boolean
+  lockedHint: string | null
+  onDelete: () => void
+}) {
   const { t } = useTranslation()
   const [confirming, setConfirming] = useState(false)
   if (confirming) {
@@ -1487,7 +1514,13 @@ function DeleteObject({ used, busy, onDelete }: { used: number; busy: boolean; o
     )
   }
   return (
-    <button type="button" className="btn" disabled={used > 0} onClick={() => setConfirming(true)}>
+    <button
+      type="button"
+      className="btn"
+      disabled={used > 0 || lockedHint !== null}
+      title={lockedHint ?? undefined}
+      onClick={() => setConfirming(true)}
+    >
       {t('cartoDeleteObject')}
     </button>
   )

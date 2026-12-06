@@ -1,6 +1,6 @@
 import type { CartoCategories } from '../apiClient'
 import type { RefModel } from '../referentiels/modelRules'
-import { asciiLower } from '../slug'
+import { slugLetters } from '../slug'
 import { type Schema, controlOf, isEmpty, itemsOf } from '../propertyGrid/controls'
 
 // Les réglages d'une propriété ajoutée d'un type de cartographie, tels que l'Inspecteur
@@ -22,10 +22,15 @@ export const STRING_FORMATS = ['date', 'date-time', 'svg-path']
 export const PROPERTY_NAME = '^[a-z][a-z0-9_]*$'
 
 /** La forme technique d'un nom saisi : « Date de début » → `date_de_debut` ; vide si
- *  rien n'en reste qui commence par une lettre (« 123 »). */
+ *  rien n'en reste qui commence par une lettre (« 123 »). Les caractères suivent la
+ *  règle des slugs (bug e5f34151 : « Main d'œuvre » → `main_d_oeuvre`), avec des tirets
+ *  bas à la place des tirets et sans coupe. Le serveur nomme de la même façon la
+ *  propriété ajoutée depuis une colonne d'import (`property_name`), sauf quand le nom
+ *  est vide ou ne commence pas par une lettre : les mêmes cas sont vérifiés des deux
+ *  côtés (`propertyNameCases.json`). */
 export function technicalName(label: string): string {
-  return asciiLower(label)
-    .replace(/[^a-z0-9]+/g, '_')
+  return slugLetters(label)
+    .replace(/-/g, '_')
     .replace(/^[^a-z]+/, '')
     .replace(/_+$/, '')
 }

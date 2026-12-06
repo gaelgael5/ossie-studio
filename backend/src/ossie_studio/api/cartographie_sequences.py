@@ -40,6 +40,7 @@ from ossie_studio.cartographie.sequence import (
     NAME_KEY,
     ORIGIN_KEY,
     SEQUENCES_DIR,
+    Sequence,
     SequenceRead,
     annex_path,
     delete_sequence,
@@ -59,6 +60,7 @@ from ossie_studio.cartographie.sequence import (
     with_references,
 )
 from ossie_studio.cartographie.space import Cartographie, read_cartographie
+from ossie_studio.cartographie.type_lock_rules import refuse_locked_detail
 from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
 from ossie_studio.models import User
@@ -287,6 +289,13 @@ def _designation(root: Path, given: str | None) -> str | None:
     return read_cartographie(root).resolve(given) or given
 
 
+def _guard_detail(root: Path, current: str | None, detail: str | None) -> None:
+    """Rattacher un document à un objet verrouillé, ou l'en détacher, est refusé (ticket
+    fb3e6ee5) : la section « Détail » de la fiche verrouillée changerait. `current` : l'objet
+    détaillé aujourd'hui (`type/CLÉ`, None : aucun) ; `detail` : celui demandé."""
+    refuse_locked_detail(root, current, read_cartographie(root).resolve(detail))
+
+
 @router.post("", status_code=201)
 async def create_sequence(
     conn: ConnDep,
@@ -304,13 +313,15 @@ async def create_sequence(
     if not name:
         raise api_error(CartographieError("sequence_name_missing"))
     detail = (body.detail_of or "").strip() or None
+
+    def write(root: Path) -> None:
+        _guard_detail(root, None, detail)
+        annex = new_annex(name, _designation(root, detail))
+        save_sequence(root, key, new_sequence_mermaid(), annex, create=True)
+
     return await _write(
         conn, crypto, workdir, manager, space_id, branch_id, user,
-        f"crée la séquence {key}", key,
-        lambda root: save_sequence(
-            root, key, new_sequence_mermaid(), new_annex(name, _designation(root, detail)),
-            create=True,
-        ),
+        f"crée la séquence {key}", key, write,
     )  # fmt: skip
 
 
@@ -582,7 +593,10 @@ async def attach_sequence(
     def write(root: Path) -> None:
         read_sequence(root, key)  # la séquence doit exister
         mermaid = (root / sequence_path(key)).read_text(encoding="utf-8")
-        annex = with_detail(read_annex(root, key), _designation(root, detail))
+        current = read_annex(root, key)
+        before = Sequence("", current).detail_in(read_cartographie(root))
+        _guard_detail(root, before, detail)
+        annex = with_detail(current, _designation(root, detail))
         save_sequence(root, key, mermaid, annex, create=False)
 
     return await _write(

@@ -18,12 +18,26 @@ const ROLE: CartoAttachAdmitted = {
   ],
 }
 
-function setup(choices: CartoBpmnObject[], admitted: CartoAttachAdmitted, after: CartoBpmnObject[] = choices, status = 201) {
+function setup(
+  choices: CartoBpmnObject[],
+  admitted: CartoAttachAdmitted,
+  after: CartoBpmnObject[] = choices,
+  status = 201,
+  kindRights: unknown = {},
+) {
   const posts: unknown[] = []
   vi.stubGlobal(
     'fetch',
-    vi.fn((_path: string, init?: RequestInit) => {
+    vi.fn((path: string, init?: RequestInit) => {
       if (init?.method === 'POST') posts.push(JSON.parse(String(init.body)))
+      // Droit « créer » par type (ticket e33f145d) : sans réglage, il suit la session.
+      if (path === '/api/session') {
+        const session = { authenticated: true, capabilities: ['cartographie:read', 'cartographie:write'] }
+        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(session)) })
+      }
+      if (path === '/api/spaces/S/kind-rights') {
+        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(kindRights)) })
+      }
       const body = status >= 400 ? { error: 'carto_object_exists', error_args: { key: 'X' } } : {}
       return Promise.resolve({ ok: status < 400, status, text: () => Promise.resolve(JSON.stringify(body)) })
     }),
@@ -60,6 +74,16 @@ describe('Fenêtre « Rattacher »', () => {
     expect(group).toHaveTextContent('Rôle métier · 0 objet')
     expect(group).toHaveTextContent('Aucun objet de ce type pour l’instant.')
     expect(within(dialog).getByRole('button', { name: 'Rattacher' })).toBeDisabled()
+  })
+
+  it('sans droit « créer » sur les types admis : « + Nouveau » est grisé avec la raison (e33f145d)', async () => {
+    setup([], ROLE, [], 201, {
+      defaults: { 'cartographie-objet': ['view', 'create'] },
+      kinds: { 'cartographie-objet:role': ['view'], 'cartographie-objet:role-externe': [] },
+    })
+    const button = screen.getByRole('button', { name: '+ Nouveau : Rôle métier' })
+    await waitFor(() => expect(button).toBeDisabled())
+    expect(button).toHaveAttribute('title', 'Votre profil ne permet pas de créer ce type.')
   })
 
   it('« + Nouveau » : le nom d’abord, la clé en découle ; l’objet créé est aussitôt rattaché', async () => {

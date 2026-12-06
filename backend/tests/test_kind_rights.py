@@ -150,5 +150,8 @@ async def test_copie_garde_le_reglage(admin: AsyncClient) -> None:
 
 async def test_types_proposes_vide_sans_index(admin: AsyncClient) -> None:
     body = (await admin.get("/api/profiles/kinds")).json()
-    assert body["carto_types"] == []
     assert [g["genre"] for g in body["genres"]] == [CARTO_OBJECT, CARTO_RELATION]
+    assert all(g["kinds"] == [] for g in body["genres"])
+    relation = body["genres"][1]
+    assert relation["actions"] == [CREATE, UPDATE, DELETE]
+    assert relation["fallback"][CREATE] == "cartographie:write"

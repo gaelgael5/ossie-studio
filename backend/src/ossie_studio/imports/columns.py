@@ -8,25 +8,74 @@ Correspondance par nom normalisé (sans casse ni accents, le reste ramené à `_
 « Délai (jours) » ↔ `delai_jours`. Le même nom normalisé sert de nom à la
 propriété ajoutée : il est valide pour les deux cibles (référentiel, type de
 cartographie : minuscules, chiffres, `_`, commence par une lettre).
+
+Les caractères du nom suivent la règle unique des slugs (Gael, 6 décembre 2026, bug
+e5f34151) : « Main d'œuvre » ↔ `main_d_oeuvre`, comme le nom technique que l'écran
+propose dans l'éditeur d'un type (`technicalName`, dans
+`frontend/src/cartographie/propertySettings.ts`). Les mêmes cas sont vérifiés des
+deux côtés (`frontend/src/propertyNameCases.json`). La correspondance garde un repli
+sur le nom d'avant (`legacy_property_name`) : une propriété `main_d_uvre` déjà créée
+reste rapprochée de sa colonne.
 """
 
 from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Callable
 from typing import Any
+
+from ossie_studio.slugs import slug_letters
 
 _INT = re.compile(r"^[+-]?\d+$")
 _NUMBER = re.compile(r"^[+-]?(\d+[.,]\d*|\d*[.,]\d+)$")
 
 
 def property_name(column: str) -> str:
+    """Le nom de propriété d'un libellé de colonne. Les caractères sont ceux d'un slug
+    (`slugs.slug_letters`, seule source de la règle côté serveur), avec des tirets bas
+    à la place des tirets et sans coupe. Le format est celui d'ici : `colonne` si rien
+    n'est exploitable, préfixe `c_` si le nom ne commence pas par une lettre."""
+    return _as_property(slug_letters(column).replace("-", "_"))
+
+
+def legacy_property_name(column: str) -> str:
+    """Le nom selon la règle d'avant le 6 décembre 2026, où « œ », « æ » et « ß »
+    disparaissaient : « Main d'œuvre » → `main_d_uvre`. Gardée pour une seule chose,
+    le repli de la correspondance par nom (`_by_name`) : une propriété créée sous
+    l'ancien nom n'est pas renommée, et sa colonne doit continuer à la trouver. Ne
+    nomme aucune nouvelle propriété."""
     decomposed = unicodedata.normalize("NFKD", column)
     ascii_only = "".join(c for c in decomposed if not unicodedata.combining(c)).lower()
-    name = re.sub(r"[^a-z0-9]+", "_", ascii_only).strip("_")
+    return _as_property(re.sub(r"[^a-z0-9]+", "_", ascii_only))
+
+
+def _as_property(raw: str) -> str:
+    name = raw.strip("_")
     if not name:
         return "colonne"
     return name if name[0].isalpha() else f"c_{name}"
+
+
+def _by_name(properties: list[str]) -> Callable[[str], str | None]:
+    """La correspondance par nom : la propriété qui porte le nom de la colonne selon la
+    règle unique ; si aucune ne le porte, celle qui le porte selon l'ancienne règle
+    (le repli). Les deux présentes (`main_d_oeuvre` et `main_d_uvre`) : le nouveau nom
+    gagne."""
+    current = {property_name(p): p for p in properties}
+    legacy = {legacy_property_name(p): p for p in properties}
+
+    def find(column: str) -> str | None:
+        name = property_name(column)
+        before = legacy.get(legacy_property_name(column))
+        # Plusieurs propriétés peuvent porter le nouveau nom (`coeur` et « Cœur » dans
+        # le modèle d'un référentiel) : celle que la colonne trouvait déjà reste la sienne.
+        if before is not None and property_name(before) == name:
+            return before
+        found = current.get(name)
+        return found if found is not None else before
+
+    return find
 
 
 def infer_type(values: list[Any]) -> str:
@@ -62,13 +111,13 @@ def effective_mapping(
     une propriété disparue du modèle est ignoré (retour à la correspondance par nom)."""
     chosen = {c: p for c, p in (chosen or {}).items() if p == "" or p in properties}
     taken = {p for p in chosen.values() if p}
-    by_name = {property_name(p): p for p in properties}
+    by_name = _by_name(properties)
     out: dict[str, str | None] = {}
     for column in columns:
         if column in chosen:
             out[column] = chosen[column] or None
         else:
-            auto = by_name.get(property_name(column))
+            auto = by_name(column)
             out[column] = auto if auto not in taken else None
     return out
 
@@ -115,8 +164,8 @@ def rename_template_keys(template: str, renames: dict[str, str]) -> str:
 
 
 def auto_property(column: str, properties: list[str]) -> str | None:
-    """La correspondance par nom normalisé seule (sans les choix)."""
-    return {property_name(p): p for p in properties}.get(property_name(column))
+    """La correspondance par nom normalisé seule (sans les choix), repli compris."""
+    return _by_name(properties)(column)
 
 
 def compare(

@@ -106,6 +106,8 @@ _KEY = re.compile(r"^[A-Z0-9]+(?:-[A-Z0-9]+)*$")
 _END = re.compile(r"^(?:[a-z0-9]+(?:-[a-z0-9]+)*/)?[A-Z0-9]+(?:-[A-Z0-9]+)*$")
 REF_SEPARATOR = "/"
 _PROPERTY_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
+# Clé du verrou de fiche dans le fichier d'un objet (ticket fb3e6ee5).
+LOCKED_KEY = "locked"
 
 
 def is_valid_key(key: str) -> bool:
@@ -372,6 +374,8 @@ def object_document_schema(ctype: CartoType, base: ArchimateType | None) -> dict
     # Tags gouvernés (ticket 77a27410) : leur appartenance au vocabulaire de la Gouvernance
     # est vérifiée par la route qui les pose (`object_tags`), pas par ce schéma.
     properties["tags"] = {"type": "array", "items": {"type": "string"}, "uniqueItems": True}
+    # Verrou de fiche (ticket fb3e6ee5) : posé ou levé par sa route (`object_lock`).
+    properties[LOCKED_KEY] = {"type": "boolean"}
     return {
         "title": ctype.title,
         ARCHIMATE_KEY: ctype.archimate,
@@ -399,6 +403,10 @@ class CartoObject:
     # écritures (`space.save_object`, `save_objects`) gardent alors les tags déjà posés : un
     # import qui met à jour un objet ne doit pas effacer ceux posés à la main.
     tags: tuple[str, ...] | None = None
+    # Verrou posé sur la fiche (ticket fb3e6ee5, clé `locked` du fichier). None : la clé est
+    # absente, ou l'écriture ne le donne pas — gardé alors comme les tags (`space.keep_marks`) :
+    # un import qui met à jour un objet verrouillé le laisse verrouillé (critère 6).
+    locked: bool | None = None
 
     @property
     def ref(self) -> str:
@@ -425,6 +433,9 @@ class CartoObject:
         # la clé, jamais `tags: []`).
         if self.tags:
             doc["tags"] = list(self.tags)
+        # Déverrouillé = clé absente, jamais `locked: false` (même logique que les tags).
+        if self.locked:
+            doc[LOCKED_KEY] = True
         return doc
 
 
@@ -456,6 +467,9 @@ def parse_object(text: str) -> CartoObject:
         source=str(source) if source is not None else None,
         target=str(target) if target is not None else None,
         tags=_parse_tags(data.get("tags")),
+        # Seul `true` verrouille : une valeur écrite à la main autrement (« oui », 1) se lit
+        # comme absente plutôt que de rendre l'objet illisible.
+        locked=True if data.get(LOCKED_KEY) is True else None,
     )
 
 

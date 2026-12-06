@@ -23,12 +23,16 @@ export function RelationRulePanel({
   branchId,
   relation,
   readOnly,
+  lockedHint = null,
   onClose,
 }: {
   spaceId: string
   branchId: string
   relation: CartoRelationSide
   readOnly: boolean
+  /** Objet de la fiche verrouillé (ticket fb3e6ee5) : ses relations aussi ; boutons visibles,
+   * désactivés, raison au survol. */
+  lockedHint?: string | null
   onClose: () => void
 }) {
   const { t } = useTranslation()
@@ -87,7 +91,7 @@ export function RelationRulePanel({
               inherited={inherited.get(property)}
               value={current.find((c) => c.property === property)}
               saved={saved.find((c) => c.property === property)}
-              readOnly={readOnly}
+              readOnly={readOnly || lockedHint !== null}
               onChange={(next) => setDraft([...current.filter((c) => c.property !== property), ...(next ? [next] : [])])}
             />
           ))}
@@ -96,7 +100,13 @@ export function RelationRulePanel({
       <ErrorList messages={save.error ? errorMessages(t, save.error) : []} />
       {!readOnly ? (
         <div className="row">
-          <button type="button" className="btn btn-sm" disabled={!dirty} onClick={() => setDraft(null)}>
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={!dirty || lockedHint !== null}
+            title={lockedHint ?? undefined}
+            onClick={() => setDraft(null)}
+          >
             {t('refCancel')}
           </button>
           <BusyButton
@@ -104,7 +114,8 @@ export function RelationRulePanel({
             className="btn btn-sm btn-primary"
             busy={save.isPending}
             busyText={t('refSaveBusy')}
-            disabled={!dirty}
+            disabled={!dirty || lockedHint !== null}
+            title={lockedHint ?? undefined}
             onClick={() => save.mutate()}
           >
             {t('cartoRelRuleSave')}

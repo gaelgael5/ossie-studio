@@ -136,7 +136,11 @@ function setup(
     refuse?: 'objet' | 'theme'
     /** Verrous (ticket 77515264) : APP-BOUTIQUE verrouillé, création bloquée sur « application ». */
     locked?: boolean
+    /** Ce qui verrouille APP-BOUTIQUE (ticket fb3e6ee5) : fiche, type ou extrémité. */
+    lock?: { object: boolean; type: boolean; ends: string[]; by: 'object' | 'type' | 'end' | null }
     creationBlocked?: boolean
+    /** Droits par type de la personne sur l'espace (ticket e33f145d) ; absent : la session. */
+    kindRights?: { defaults: Record<string, string[]>; kinds: Record<string, string[]> }
   } = {},
 ) {
   const calls: Call[] = []
@@ -146,6 +150,7 @@ function setup(
     categories: options.categories ?? { categories: [], properties: {} },
     computed: options.computed ?? [],
     locked: options.locked ?? false,
+    lock: options.lock,
   }
   vi.stubGlobal(
     'fetch',
@@ -159,6 +164,7 @@ function setup(
         body = { error, error_args: {}, detail: error }
       }
       if (path === '/api/session') body = { authenticated: true, capabilities }
+      else if (path === '/api/spaces/s1/kind-rights') body = options.kindRights ?? {}
       else if (options.refuse === 'objet' && path === `${BASE}/objets` && method === 'POST') refused('draft_conflict')
       else if (options.refuse === 'theme' && path.startsWith(THEMES) && method === 'POST') refused('draft_conflict')
       else if (path === `${THEMES}parcours-client`) body = { slug: 'parcours-client', label: 'Parcours client' }
@@ -205,7 +211,14 @@ function setup(
         const kept = Object.fromEntries(Object.entries(sent.properties).filter(([, v]) => v !== '' && v !== undefined && v !== null))
         app = { ...app, name: sent.name, documentation: sent.documentation, properties: kept }
         body = { ...app, revision: 'draft:2' }
-      } else if (path === `${BASE}/objets/application/APP-BOUTIQUE`) body = app
+      } else if (path === `${BASE}/objets/application/APP-BOUTIQUE/verrou` && method === 'PUT') {
+        const { locked } = JSON.parse(String(init?.body)) as { locked: boolean }
+        const lock = { object: locked, type: false, ends: [], by: locked ? ('object' as const) : null }
+        app = { ...app, locked, lock }
+        body = { locked, lock, revision: 'draft:4' }
+      } else if (path === `${BASE}/objets/application/APP-BOUTIQUE/tags`)
+        body = { tags: [{ tag: 'metier/vente', known: true }], vocabulary: ['metier/vente', 'metier/achat'] }
+      else if (path === `${BASE}/objets/application/APP-BOUTIQUE`) body = app
       else if (path === `${BASE}/objets/processus-de-vente/PRC-PRISE-COMMANDE`) body = PRISE
       else if (path === `${BASE}/objets/processus-de-vente/DEC-DETAILLEE`) body = { ...PRISE, key: 'DEC-DETAILLEE', ref: 'processus-de-vente/DEC-DETAILLEE', name: 'Remise détaillée', details: ['dmn'], relations: { outgoing: [], incoming: [] }, processes: [], decisions: ['DMN-REMISE'] }
       else if (path === `${BASE}/objets/processus-de-vente/INT-COMMANDE`) body = { ...PRISE, key: 'INT-COMMANDE', ref: 'processus-de-vente/INT-COMMANDE', name: 'Passage de commande', archimate: 'ApplicationInteraction', details: ['sequence'], relations: { outgoing: [], incoming: [] }, processes: [] }
@@ -273,13 +286,78 @@ async function startEditing() {
   await userEvent.setup().click(await screen.findByRole('button', { name: 'Modifier l’objet' }))
 }
 
-describe('Cartographie — verrous du type (ticket 77515264)', () => {
-  it('objet importé verrouillé : fiche en lecture seule, sans Modifier ni Supprimer, raison affichée', async () => {
-    setup('/cartographie/objets/application/APP-BOUTIQUE', { locked: true })
+describe('Cartographie — verrous du type (ticket 77515264) et de la fiche (ticket fb3e6ee5)', () => {
+  const TYPE_NOTE = 'Objet importé, verrouillé par son type : seul son import le modifie.'
+  const OBJECT_NOTE = 'Objet verrouillé sur sa fiche : levez le verrou pour le modifier.'
+
+  it('objet importé verrouillé par son type : Modifier et Supprimer affichés, désactivés, raison au survol', async () => {
+    setup('/cartographie/objets/application/APP-BOUTIQUE', { locked: true, lock: { object: false, type: true, ends: [], by: 'type' } })
     await screen.findByRole('heading', { name: 'Boutique en ligne' })
-    expect(screen.getByText('Objet importé, verrouillé par son type : seul son import le modifie.')).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent(TYPE_NOTE)
+    const edit = screen.getByRole('button', { name: 'Modifier l’objet' })
+    expect(edit).toBeDisabled()
+    expect(edit).toHaveAttribute('title', TYPE_NOTE)
+    const remove = screen.getByRole('button', { name: /^Supprimer/ })
+    expect(remove).toBeDisabled()
+    expect(remove).toHaveAttribute('title', TYPE_NOTE)
+  })
+
+  it('verrou de fiche : modifier, supprimer, relier, tags et détail désactivés avec le message ; lever le verrou', async () => {
+    const calls = setup('/cartographie/objets/application/APP-BOUTIQUE', {
+      locked: true,
+      lock: { object: true, type: false, ends: [], by: 'object' },
+    })
+    await screen.findByRole('heading', { name: 'Boutique en ligne' })
+    for (const name of ['Modifier l’objet', /^Supprimer/, /Relier/]) {
+      const button = screen.getByRole('button', { name })
+      expect(button).toBeDisabled()
+      expect(button).toHaveAttribute('title', OBJECT_NOTE)
+    }
+    const removeTag = await screen.findByRole('button', { name: /metier\/vente/ })
+    expect(removeTag).toBeDisabled()
+    expect(removeTag).toHaveAttribute('title', OBJECT_NOTE)
+    expect(screen.getByRole('combobox', { name: 'Tag à ajouter' })).toBeDisabled()
+    const unlock = screen.getByRole('button', { name: /Déverrouiller/ })
+    expect(unlock).toBeEnabled()
+    await userEvent.setup().click(unlock)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Modifier l’objet' })).toBeEnabled())
+    const sent = calls.find((c) => c.method === 'PUT' && c.path.endsWith('/verrou'))
+    expect(JSON.parse(sent?.body ?? '{}')).toEqual({ locked: false })
+    expect(screen.getByRole('button', { name: /Relier/ })).not.toHaveAttribute('title')
+  })
+
+  it('poser le verrou depuis une fiche libre', async () => {
+    const calls = setup('/cartographie/objets/application/APP-BOUTIQUE')
+    await userEvent.setup().click(await screen.findByRole('button', { name: /^🔒 Verrouiller/ }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Modifier l’objet' })).toBeDisabled())
+    expect(calls.some((c) => c.method === 'PUT' && c.path.endsWith('/verrou') && c.body === '{"locked":true}')).toBe(true)
+  })
+
+  it('en lecture seule, un objet verrouillé ne montre aucun bouton (inchangé)', async () => {
+    setup('/cartographie/objets/application/APP-BOUTIQUE', {
+      capabilities: ['cartographie:read'],
+      locked: true,
+      lock: { object: true, type: false, ends: [], by: 'object' },
+    })
+    await screen.findByRole('heading', { name: 'Boutique en ligne' })
     expect(screen.queryByRole('button', { name: 'Modifier l’objet' })).toBeNull()
     expect(screen.queryByRole('button', { name: /^Supprimer/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Verrouiller|Déverrouiller/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Relier/ })).toBeNull()
+  })
+
+  it('« voir + modifier » sur Application seulement : modifier oui, supprimer non, même en lecteur (e33f145d)', async () => {
+    setup('/cartographie/objets/application/APP-BOUTIQUE', {
+      capabilities: ['cartographie:read'],
+      kindRights: {
+        defaults: { 'cartographie-objet': ['view'], 'cartographie-relation': [] },
+        kinds: { 'cartographie-objet:application': ['view', 'update'] },
+      },
+    })
+    expect(await screen.findByRole('button', { name: 'Modifier l’objet' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Supprimer/ })).toBeNull()
+    // Aucun type de relation ne peut être créé : pas de « Relier ».
+    expect(screen.queryByRole('button', { name: /Relier/ })).toBeNull()
   })
 
   it('création bloquée sur le type : la fiche de création le dit et « Créer » reste inactif', async () => {
@@ -474,6 +552,22 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
     await user.type(key, 'APP-MAIN')
     await user.type(name, ' Colis 21')
     expect(key).toHaveValue('APP-MAIN')
+  })
+
+  it('la clé proposée suit la règle unique des slugs (bug e5f34151)', async () => {
+    setup('/cartographie/objets/nouveau')
+    const user = userEvent.setup()
+    const name = await screen.findByLabelText(/^Nom/)
+    const key = screen.getByLabelText(/^Clé/)
+    await user.type(name, 'Cœur de métier')
+    expect(key).toHaveValue('COEUR-DE-METIER')
+    await user.clear(name)
+    await user.type(name, 'Main d’œuvre')
+    expect(key).toHaveValue('MAIN-D-OEUVRE')
+    // Aucun caractère exploitable : clé vide, à saisir.
+    await user.clear(name)
+    await user.type(name, '’’')
+    expect(key).toHaveValue('')
   })
 
   it('propriété obligatoire vide : affichée, enregistrement refusé avec la propriété (critère 5)', async () => {

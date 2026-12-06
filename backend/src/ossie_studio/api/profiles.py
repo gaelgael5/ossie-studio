@@ -10,11 +10,15 @@ from ossie_studio.api.common import ProfilesRead, ProfilesWrite
 from ossie_studio.audit.service import CREATED, DELETED, UPDATED, audited
 from ossie_studio.authz.catalog import ALL_CAPABILITIES, catalog_payload, is_known_capability
 from ossie_studio.authz.kind_rights import (
+    GENRES,
     KindRightsInvalidError,
     audit_lines,
+    carto_kind,
     clean_kind_rights,
+    genre_of,
     genres_payload,
 )
+from ossie_studio.cartographie.catalog import catalog
 from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
 from ossie_studio.models import Profile
@@ -74,6 +78,14 @@ def _clean_capabilities(capabilities: list[str]) -> list[str]:
     return sorted(set(capabilities))
 
 
+def _audit_detail(caps: list[str], kinds: dict[str, list[str]]) -> dict[str, object]:
+    # Sans réglage par type, la ligne d'audit reste celle d'avant le ticket e33f145d.
+    detail: dict[str, object] = {"capabilities": sorted(caps)}
+    if kinds:
+        detail["kind_rights"] = audit_lines(kinds)
+    return detail
+
+
 def _payload(profile: Profile, user_count: int) -> dict[str, object]:
     # Le profil administrateur a toutes les capacités (calculées), cases cochées
     # et verrouillées côté écran.
@@ -104,10 +116,19 @@ async def list_profiles(conn: ConnDep, _: ProfilesRead) -> dict[str, object]:
 
 @router.get("/kinds")
 async def list_profile_kinds(conn: ConnDep, _: ProfilesRead) -> dict[str, object]:
-    """Les types que la grille des droits par genre propose (ticket e33f145d) : ceux des
-    branches publiées de tous les espaces, lus dans l'index. Un réglage dont le type n'y
-    est plus est signalé orphelin par l'écran, jamais refusé ni effacé."""
-    return {"genres": genres_payload(), "carto_types": await db_known_carto_types(conn)}
+    """Les lignes de la grille des droits par genre (ticket e33f145d), par genre : chaque
+    clé réglable, son libellé et les espaces où elle existe. Pour la cartographie, les
+    types des branches publiées de tous les espaces, lus dans l'index ; un réglage dont le
+    type n'y est plus est signalé orphelin par l'écran, jamais refusé ni effacé. Le ticket
+    6aee9bd6 ajoute ici les lignes de ses genres (`kinds` par genre), sans toucher à l'écran."""
+    rows: dict[str, list[dict[str, object]]] = {g: [] for g in GENRES}
+    for item in await db_known_carto_types(conn):
+        base = catalog().get(str(item["archimate"]))
+        kind = carto_kind(str(item["slug"]), base is not None and base.is_relation)
+        rows[genre_of(kind)].append(
+            {"kind": kind, "label": item["title"], "spaces": item["spaces"]}
+        )
+    return {"genres": [{**g, "kinds": rows[str(g["genre"])]} for g in genres_payload()]}
 
 
 @router.post("", status_code=201)
@@ -130,7 +151,7 @@ async def create_profile(
             user,
             CREATED,
             "profile",
-            detail={"capabilities": sorted(caps), "kind_rights": audit_lines(kinds)},
+            detail=_audit_detail(caps, kinds),
         ) as entry:
             profile = await db_create_profile(
                 conn, name, body.description.strip(), caps, slug, kinds
@@ -194,7 +215,7 @@ async def update_profile(
     caps = _clean_capabilities(body.capabilities)
     cleaned = _clean_kind_rights(body.kind_rights)
     kinds = source.kind_rights if cleaned is None else cleaned
-    detail = {"capabilities": sorted(caps), "kind_rights": audit_lines(kinds)}
+    detail = _audit_detail(caps, kinds)
     try:
         async with audited(conn, user, UPDATED, "profile", profile_id, name, detail):
             profile = await db_update_profile(

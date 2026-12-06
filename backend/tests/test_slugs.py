@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 
-from ossie_studio.slugs import SLUG_MAX_LENGTH, is_valid_slug, slugify
+from ossie_studio.slugs import SLUG_MAX_LENGTH, is_valid_slug, slug_letters, slugify
 
 _CASES: list[list[str]] = json.loads(
     (Path(__file__).resolve().parents[2] / "frontend" / "src" / "slugCases.json").read_text(
@@ -87,3 +87,12 @@ def test_un_caractere_non_reconnu_separe_il_n_est_pas_supprime() -> None:
     assert slugify("100€HT") == "100-ht"
     # Une suite de caractères non reconnus ne donne qu'un tiret.
     assert slugify("a — д … b") == "a-b"
+
+
+def test_slug_letters_les_etapes_1_a_4_sans_nettoyage_des_bords_ni_coupe() -> None:
+    """La seule source du traitement des caractères côté serveur (bug e5f34151) :
+    `slugify` l'appelle, le nom de propriété d'une colonne d'import aussi."""
+    assert slug_letters("  Main d\u2019œuvre !") == "-main-d-oeuvre-"
+    assert slug_letters("Straße n² ﬁche") == "strasse-n2-fiche"
+    assert slug_letters("") == "" and slug_letters("???") == "-"
+    assert slug_letters("a" * 200) == "a" * 200

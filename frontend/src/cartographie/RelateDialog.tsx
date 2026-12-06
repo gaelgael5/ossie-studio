@@ -48,8 +48,12 @@ export function relateNewObjectPath(source: string): string {
 }
 
 /** La clé proposée depuis le nom (règle commune des créations, bug 59039146 : « le
- * label génère le slug ») : son slug en majuscules, libre dans le type de la relation.
- * Avant, elle venait des clés des deux extrémités, sans lien avec le nom. */
+ * label génère le slug ») : son slug en majuscules, libre dans le type de la relation
+ * (suffixe -2, -3… si elle est prise). Vide si le nom n'a ni lettre ni chiffre : la
+ * personne la saisit alors elle-même. Avant, elle venait des clés des deux extrémités,
+ * sans lien avec le nom. La même fonction sert à la création d'un objet
+ * (`CartoObjectPage`, ticket 62a8c315), qui avait la sienne avec une autre règle
+ * (bug e5f34151 : « Cœur de métier » donnait `C-UR-DE-METIER`). */
 export function keyFromName(name: string, taken: Set<string>): string {
   const base = slugify(name).toUpperCase()
   if (!base || !taken.has(base)) return base
@@ -187,6 +191,12 @@ export function RelateDialog({
   const schema = choice?.object_schema ?? null
   const missing = missingRequired(schema, properties)
   const ready = Boolean(target && choice && !gesture(choice).disabled && key && !keyError && name.trim() && missing.length === 0)
+  // Source ou cible verrouillée (ticket fb3e6ee5) : la création est grisée, raison au survol ;
+  // le serveur la refuserait de toute façon (403 `object_locked`).
+  const lockedEnds = allowed.data?.verrouillees ?? []
+  const lockedHint = lockedEnds.length > 0 ? t('cartoConnectLockedEnds', { ends: lockedEnds.join(', ') }) : undefined
+  // Les deux raisons de griser « Créer », combinées (ticket e33f145d) : verrou, puis droit.
+  const createGesture = gestureState(t, { allowed: !choice || !gesture(choice).disabled, locked: lockedHint })
   const create = useMutation({
     mutationFn: () =>
       api.createCartoObject(spaceId, branchId, {
@@ -227,7 +237,7 @@ export function RelateDialog({
         className="panel dialog-panel dialog-wide stack"
         onSubmit={(e) => {
           e.preventDefault()
-          if (ready) create.mutate()
+          if (ready && !createGesture.disabled) create.mutate()
         }}
       >
         <div className="row dialog-head">
@@ -413,7 +423,14 @@ export function RelateDialog({
           <button type="button" className="btn" onClick={onClose}>
             {t('cancelEdit')}
           </button>
-          <BusyButton type="submit" className="btn btn-primary" busy={create.isPending} busyText={t('refSaveBusy')} disabled={!ready}>
+          <BusyButton
+            type="submit"
+            className="btn btn-primary"
+            busy={create.isPending}
+            busyText={t('refSaveBusy')}
+            disabled={!ready || createGesture.disabled}
+            title={createGesture.reason ?? undefined}
+          >
             {t('cartoRelateCreate')}
           </BusyButton>
         </div>

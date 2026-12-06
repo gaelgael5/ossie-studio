@@ -202,5 +202,14 @@ def audit_lines(kind_rights: Mapping[str, Iterable[str]]) -> list[str]:
 
 
 def genres_payload() -> list[dict[str, object]]:
-    """Les genres et leurs actions, pour la grille de l'écran des profils."""
-    return [{"genre": g.key, "actions": list(g.actions), "typed": g.typed} for g in GENRES.values()]
+    """Les genres, leurs actions (propres à chaque genre) et leur repli, pour la grille de
+    l'écran des profils : elle ne connaît aucune action ni aucun genre en dur."""
+    return [
+        {
+            "genre": g.key,
+            "actions": list(g.actions),
+            "typed": g.typed,
+            "fallback": dict(g.fallback),
+        }
+        for g in GENRES.values()
+    ]
