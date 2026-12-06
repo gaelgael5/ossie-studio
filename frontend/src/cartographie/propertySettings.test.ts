@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { applySettings, propertySchemaOf, settingsOf, technicalName, technicalNames } from './propertySettings'
+import propertyNameCases from '../propertyNameCases.json'
+import { PROPERTY_NAME, applySettings, propertySchemaOf, settingsOf, technicalName, technicalNames } from './propertySettings'
 
 // Réglages d'une propriété dans l'Inspecteur d'un type (ticket 053d7451).
 const CATS = { categories: [{ slug: 'planning', label: 'Planning' }], properties: { debut: 'planning' } }
@@ -129,4 +130,25 @@ describe('technicalName (bug e5f34151)', () => {
     expect(technicalName('2e étage -')).toBe('e_etage')
     expect(technicalName('a'.repeat(200))).toBe('a'.repeat(200))
   })
+})
+
+// Le serveur nomme de la même façon la propriété ajoutée depuis une colonne d'import
+// (`property_name`, `backend/src/ossie_studio/imports/columns.py`). La liste des cas est
+// partagée : `backend/tests/test_import_property_names.py` la lit aussi.
+describe('technicalName et le nom de propriété du serveur (bug e5f34151)', () => {
+  it.each(propertyNameCases.sameName as [string, string][])('« %s » donne « %s », comme côté serveur', (label, name) => {
+    expect(technicalName(label)).toBe(name)
+    expect(name).toMatch(new RegExp(PROPERTY_NAME))
+  })
+
+  // Chaque côté garde son format quand le nom est vide ou ne commence pas par une
+  // lettre : `colonne` ou le préfixe `c_` côté serveur ; ici un nom vide, ou sans ses
+  // premiers chiffres.
+  it.each(propertyNameCases.formatDiffers as [string, string, string][])(
+    '« %s » : « %s » côté serveur, « %s » ici',
+    (label, server, screen) => {
+      expect(technicalName(label)).toBe(screen)
+      expect(screen).not.toBe(server)
+    },
+  )
 })

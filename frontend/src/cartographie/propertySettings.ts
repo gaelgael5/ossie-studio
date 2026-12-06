@@ -24,7 +24,10 @@ export const PROPERTY_NAME = '^[a-z][a-z0-9_]*$'
 /** La forme technique d'un nom saisi : « Date de début » → `date_de_debut` ; vide si
  *  rien n'en reste qui commence par une lettre (« 123 »). Les caractères suivent la
  *  règle des slugs (bug e5f34151 : « Main d'œuvre » → `main_d_oeuvre`), avec des tirets
- *  bas à la place des tirets et sans coupe. */
+ *  bas à la place des tirets et sans coupe. Le serveur nomme de la même façon la
+ *  propriété ajoutée depuis une colonne d'import (`property_name`), sauf quand le nom
+ *  est vide ou ne commence pas par une lettre : les mêmes cas sont vérifiés des deux
+ *  côtés (`propertyNameCases.json`). */
 export function technicalName(label: string): string {
   return slugLetters(label)
     .replace(/-/g, '_')
