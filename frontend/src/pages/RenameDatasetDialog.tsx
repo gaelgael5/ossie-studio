@@ -7,7 +7,7 @@ import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { IconButton } from '../components/IconButton'
 import { ApiRequestError, errorMessages } from '../errors'
-import { DatasetImpacts, impactsOfError } from './DatasetImpacts'
+import { confirmable, DatasetImpacts, impactsOfError } from './DatasetImpacts'
 
 // Renommer un dataset dérivé dans un domaine (ticket docflow a35376b9). Gael : « garder
 // la liaison dans le modèle qui est dans le domaine », « uniquement dans le dataset ».
@@ -58,6 +58,11 @@ export function RenameDatasetDialog({
         className="panel dialog-panel stack"
         onSubmit={(e) => {
           e.preventDefault()
+          // Liens touchés déjà montrés : le bouton principal confirme (Gael, 06/12/2026).
+          if (confirmable(impacts)) {
+            save.mutate(true)
+            return
+          }
           setImpacts(null)
           save.mutate(false)
         }}
@@ -84,12 +89,7 @@ export function RenameDatasetDialog({
           <span className="field-hint">{t('renameDatasetHint')}</span>
         </div>
         {impacts ? (
-          <DatasetImpacts
-            impacts={impacts}
-            busy={save.isPending}
-            onCancel={() => setImpacts(null)}
-            onConfirm={() => save.mutate(true)}
-          />
+          <DatasetImpacts impacts={impacts} />
         ) : null}
         <div className="row modal-foot">
           <button type="button" className="btn" onClick={onClose}>
@@ -98,11 +98,11 @@ export function RenameDatasetDialog({
           <BusyButton
             type="submit"
             className="btn btn-primary"
-            busy={save.isPending && !impacts}
+            busy={save.isPending}
             busyText={t('domainEditBusy')}
-            disabled={!name.trim() || impacts !== null}
+            disabled={!name.trim() || (impacts !== null && !confirmable(impacts))}
           >
-            {t('renameDatasetSubmit')}
+            {confirmable(impacts) ? t('renameDatasetConfirm') : t('renameDatasetSubmit')}
           </BusyButton>
         </div>
       </form>

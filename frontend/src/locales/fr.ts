@@ -5363,7 +5363,8 @@ export const fr = {
     manualKindMetric: 'Métrique',
     manualKindDefinition: 'Définition du glossaire',
     manualKindCartoObject: 'Objet de cartographie',
-    manualImpactsConfirm: 'Enregistrer quand même',
+    manualImpactsConfirm: "Confirmer l'enregistrement",
+    manualImpactsConfirmHint: 'Confirmez avec le bouton en bas de la fenêtre, ou changez la saisie.',
     manualImpactsBlockedTitle: 'Renommage impossible : des éléments qui citent ce dataset bloquent',
     manualImpactNamed: '{{kind}} « {{name}} » : {{effect}}',
     manualImpactCount: '{{kind}} : {{count}} élément(s) que vous ne pouvez pas consulter — {{effect}}',
@@ -5380,6 +5381,7 @@ export const fr = {
     renameDatasetHint:
       'Seul le nom du dataset change dans ce domaine : l’asset, ses champs et les autres domaines ne sont pas touchés. Les liens qui le désignent suivent.',
     renameDatasetSubmit: 'Renommer',
+    renameDatasetConfirm: 'Confirmer le renommage',
     domainRelNew: '+ Nouvelle relation',
     domainRelEdit: 'Modifier la relation {{name}}',
     domainRelDelete: 'Supprimer la relation {{name}}',

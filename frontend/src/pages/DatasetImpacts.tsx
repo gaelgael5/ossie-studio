@@ -1,6 +1,5 @@
 import { useTranslation } from 'react-i18next'
 import type { DomainImpact } from '../apiClient'
-import { BusyButton } from '../components/BusyButton'
 import { ApiRequestError } from '../errors'
 
 // Liens touchés par la modification d'un dataset, renvoyés par le serveur (409
@@ -11,7 +10,12 @@ import { ApiRequestError } from '../errors'
 // pas le droit de modifier (`forbidden`) ou un objet importé verrouillé (`locked`)
 // refuse le renommage (`dataset_rename_forbidden` / `dataset_rename_locked`). Les
 // impacts sont alors montrés avec ces citations marquées bloquantes, sans bouton
-// « Enregistrer quand même » : le serveur refuserait de nouveau, confirmé ou non.
+// confirmation : le serveur refuserait de nouveau, confirmé ou non.
+//
+// Gael, 06/12/2026 : « je ne comprends pas l'interet de ce bouton vue qu'il y a le
+// bouton renommer ». La liste n'a plus ses propres boutons : la confirmation se donne
+// par le bouton principal de la fenêtre, dont le libellé devient « Confirmer… », et
+// changer la saisie retire la liste (`confirmable`, `isBlocking`).
 
 const KIND_KEYS: Record<DomainImpact['kind'], string> = {
   relationship: 'manualKindRelationship',
@@ -41,6 +45,11 @@ export function isBlocking(impact: DomainImpact): boolean {
   return impact.effect === 'forbidden' || impact.effect === 'locked'
 }
 
+/** Vrai si les impacts montrés peuvent être confirmés (aucune citation bloquante). */
+export function confirmable(impacts: DomainImpact[] | null): boolean {
+  return impacts !== null && !impacts.some(isBlocking)
+}
+
 function ImpactLine({ impact }: { impact: DomainImpact }) {
   const { t } = useTranslation()
   const kind = t(KIND_KEYS[impact.kind] ?? 'manualKindReference')
@@ -53,17 +62,7 @@ function ImpactLine({ impact }: { impact: DomainImpact }) {
   return <>{t('manualImpactNamed', { kind, name: impact.name, effect: t(EFFECT_KEYS[impact.effect]) })}</>
 }
 
-export function DatasetImpacts({
-  impacts,
-  busy,
-  onCancel,
-  onConfirm,
-}: {
-  impacts: DomainImpact[]
-  busy: boolean
-  onCancel: () => void
-  onConfirm: () => void
-}) {
+export function DatasetImpacts({ impacts }: { impacts: DomainImpact[] }) {
   const { t } = useTranslation()
   const blocked = impacts.some(isBlocking)
   const title = t(blocked ? 'manualImpactsBlockedTitle' : 'manualImpactsTitle')
@@ -82,22 +81,7 @@ export function DatasetImpacts({
           </li>
         ))}
       </ul>
-      <div className="row">
-        <button type="button" className="btn btn-sm" onClick={onCancel}>
-          {t('cancelEdit')}
-        </button>
-        {blocked ? null : (
-          <BusyButton
-            type="button"
-            className="btn btn-sm btn-primary"
-            busy={busy}
-            busyText={t('domainEditBusy')}
-            onClick={onConfirm}
-          >
-            {t('manualImpactsConfirm')}
-          </BusyButton>
-        )}
-      </div>
+      {blocked ? null : <span className="small muted">{t('manualImpactsConfirmHint')}</span>}
     </div>
   )
 }

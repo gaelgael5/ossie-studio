@@ -5351,7 +5351,8 @@ export const en = {
     manualKindMetric: 'Metric',
     manualKindDefinition: 'Glossary definition',
     manualKindCartoObject: 'Map object',
-    manualImpactsConfirm: 'Save anyway',
+    manualImpactsConfirm: 'Confirm save',
+    manualImpactsConfirmHint: 'Confirm with the button at the bottom of the window, or change your input.',
     manualImpactsBlockedTitle: 'Rename impossible: some items that cite this dataset are blocking',
     manualImpactNamed: '{{kind}} “{{name}}”: {{effect}}',
     manualImpactCount: '{{kind}}: {{count}} item(s) you cannot view — {{effect}}',
@@ -5368,6 +5369,7 @@ export const en = {
     renameDatasetHint:
       'Only the dataset name changes in this domain: the asset, its fields and other domains are untouched. Links that point to it follow.',
     renameDatasetSubmit: 'Rename',
+    renameDatasetConfirm: 'Confirm rename',
     domainRelNew: '+ New relationship',
     domainRelEdit: 'Edit relationship {{name}}',
     domainRelDelete: 'Delete relationship {{name}}',

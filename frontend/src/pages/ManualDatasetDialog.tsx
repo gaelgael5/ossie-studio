@@ -7,7 +7,7 @@ import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { ApiRequestError, errorMessages } from '../errors'
 import { IconButton } from '../components/IconButton'
-import { DatasetImpacts, impactsOfError } from './DatasetImpacts'
+import { confirmable, DatasetImpacts, impactsOfError } from './DatasetImpacts'
 
 // Dataset manuel d'un domaine (ticket docflow 1c68a20a). Gael, 19/11/2026 : « Deux
 // types de dataset. Les datasets qui dérivent d'un raw [...] et ceux que l'on
@@ -83,7 +83,10 @@ export function ManualDatasetDialog({
     ),
   )
   // Liens touchés, renvoyés par le serveur avant d'écrire (critère 7).
-  const [impacts, setImpacts] = useState<DomainImpact[] | null>(null)
+  // Les liens touchés valent pour la saisie qui les a produits : toute modification de
+  // la saisie les retire, pour que le bouton principal ne confirme jamais une liste
+  // périmée (il confirme depuis le 06/12/2026, Gael).
+  const [shown, setShown] = useState<{ impacts: DomainImpact[]; sent: string } | null>(null)
 
   const names = (ids: Set<number>) => rows.filter((r) => ids.has(r.id)).map((r) => r.name.trim())
   const body = (confirm: boolean): ManualDatasetBody => ({
@@ -117,9 +120,10 @@ export function ManualDatasetDialog({
     onError: (err) => {
       // Confirmation à donner, ou refus (droits, verrou) avec les citations bloquantes.
       const found = impactsOfError(err)
-      if (found) setImpacts(found)
+      if (found) setShown({ impacts: found, sent: JSON.stringify(body(false)) })
     },
   })
+  const impacts = shown && shown.sent === JSON.stringify(body(false)) ? shown.impacts : null
   const conflict = save.error instanceof ApiRequestError && save.error.body.error === 'dataset_change_impacts'
 
   const update = (id: number, patch: Partial<Row>) =>
@@ -150,7 +154,12 @@ export function ManualDatasetDialog({
         className="panel dialog-panel dialog-wide stack"
         onSubmit={(e) => {
           e.preventDefault()
-          setImpacts(null)
+          // Liens touchés déjà montrés : le bouton principal confirme (Gael, 06/12/2026).
+          if (confirmable(impacts)) {
+            save.mutate(true)
+            return
+          }
+          setShown(null)
           save.mutate(false)
         }}
       >
@@ -317,12 +326,7 @@ export function ManualDatasetDialog({
           </div>
         </fieldset>
         {impacts ? (
-          <DatasetImpacts
-            impacts={impacts}
-            busy={save.isPending}
-            onCancel={() => setImpacts(null)}
-            onConfirm={() => save.mutate(true)}
-          />
+          <DatasetImpacts impacts={impacts} />
         ) : null}
         <div className="row modal-foot">
           <button type="button" className="btn" onClick={onClose}>
@@ -331,11 +335,11 @@ export function ManualDatasetDialog({
           <BusyButton
             type="submit"
             className="btn btn-primary"
-            busy={save.isPending && !impacts}
+            busy={save.isPending}
             busyText={t('domainEditBusy')}
-            disabled={!name.trim() || impacts !== null}
+            disabled={!name.trim() || (impacts !== null && !confirmable(impacts))}
           >
-            {dataset ? t('save') : t('manualCreate')}
+            {confirmable(impacts) ? t('manualImpactsConfirm') : dataset ? t('save') : t('manualCreate')}
           </BusyButton>
         </div>
       </form>
