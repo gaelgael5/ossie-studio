@@ -31,6 +31,12 @@ from ossie_studio.api.common import ContratsRead, ContratsWrite
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
 from ossie_studio.cartographie.service import CartographieTarget
 from ossie_studio.cartographie.space import read_cartographie
+from ossie_studio.contrats.domains import (
+    domain_label,
+    ensure_domain_file,
+    list_domains,
+    resolve_create_domain,
+)
 from ossie_studio.contrats.format import (
     CONTRATS_DIR,
     FORMAT_OPENAPI,
@@ -41,7 +47,6 @@ from ossie_studio.contrats.format import (
     add_document,
     check_contract,
     check_deposit,
-    contract_domains,
     converted_deposit,
     delete_contract,
     deposit_version,
@@ -98,6 +103,7 @@ _STATUS = {
     "contract_document_not_found": 404,
     "contract_key_duplicate": 409,
     "contract_document_duplicate": 409,
+    "contract_domain_taken": 409,
     "contract_version_taken": 409,
     "contract_version_already_exposed": 409,
 }
@@ -115,6 +121,12 @@ class CreateBody(BaseModel):
 class DomainBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     domain: str
+
+
+class NewDomainBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    # Le libellé saisi (Gael, 07/12/2026) ; le domaine est son slug.
+    label: str
 
 
 class RenameBody(BaseModel):
@@ -293,6 +305,8 @@ def _summary(
         "name": contract.name,
         "format": contract.format,
         "domain": contract.domain,
+        # Le libellé du domaine (son fichier `contrats/<domaine>.yaml`, sinon le slug).
+        "domain_label": domain_label(root, contract.domain),
         "path": manifest_path(contract.domain, contract.key),
         "versions_deposited": sum(1 for v in versions if v["origin"] == "deposited"),
         "versions_raw": sum(1 for v in versions if v["origin"] == "raw"),
@@ -466,7 +480,8 @@ async def list_contracts(
         ]
         known = set(found.paths.values())
         orphans = [p.payload() for p in found.problems if p.path not in known]
-        return {"contracts": items, "problems": orphans, "domains": contract_domains(root)}
+        domains = [d.payload() for d in list_domains(root, found.contracts)]
+        return {"contracts": items, "problems": orphans, "domains": domains}
 
     payload = await _read(conn, crypto, workdir, space_id, branch_id, user, read)
     states = await _states(conn, workdir, branch_id)
@@ -474,7 +489,8 @@ async def list_contracts(
         "contracts": [_with_state(i, states) for i in payload["contracts"]],
         "problems": payload["problems"],
         "formats": list(FORMATS),
-        # Les domaines des contrats présents (07/12/2026) : propositions de saisie et filtre.
+        # Les domaines (Gael, 07/12/2026) : décrits par un fichier ou utilisés par un
+        # contrat, avec leur libellé et leur nombre de contrats ; l'écran les montre.
         "domains": payload["domains"],
     }
 
@@ -552,6 +568,7 @@ async def expose_contract_version(
             problems = save_contract(root, created, create=True)
             if problems:
                 raise _problems_error(problems)
+            ensure_domain_file(root, created.domain, body.domain)
         contract = _require(root, key)
         expose_version(root, raw, contract, body.version.strip(), body.source, body.path)
 
@@ -583,11 +600,38 @@ async def create_contract(
         problems = save_contract(root, contract, create=True)
         if problems:
             raise _problems_error(problems)
+        ensure_domain_file(root, contract.domain, body.domain)
 
     return await _write(
         conn, crypto, workdir, space_id, branch_id, user,
         f"crée le contrat {contract.key}", contract.key, write,
     )  # fmt: skip
+
+
+@router.post("/domaines", status_code=201)
+async def create_domain(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: ContratsWrite,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    body: NewDomainBody,
+) -> dict[str, object]:
+    """Crée un domaine vide (Gael, 07/12/2026 : bouton « Nouveau domaine ») : son fichier
+    `contrats/<domaine>.yaml` porte le libellé saisi."""
+    target = await _target(conn, crypto, workdir, space_id, branch_id, user)
+    slug = domain_slug(body.label)
+    try:
+        created, revision = await target.write(
+            f"crée le domaine de contrats {slug or body.label}",
+            lambda root: resolve_create_domain(root, body.label),
+        )
+    except ContractError as exc:
+        raise _error(exc) from None
+    except WorkdirError as exc:
+        raise ApiError(exc.code, status_code=502) from None
+    return {"domain": created.payload(), "revision": revision}
 
 
 @router.get("/{key}")
@@ -683,6 +727,7 @@ async def move_contract_route(
 
     def write(root: Path, _raw: RawContracts) -> None:
         move_contract(root, key, domain)
+        ensure_domain_file(root, domain, body.domain)
 
     return await _write(
         conn, crypto, workdir, space_id, branch_id, user,

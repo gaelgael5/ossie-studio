@@ -29,6 +29,7 @@ from typing import Any
 import yaml
 
 from ossie_studio.cartographie.model import is_valid_key
+from ossie_studio.contrats.domains import ensure_domain_file
 from ossie_studio.contrats.format import (
     Contract,
     ContractError,
@@ -302,6 +303,8 @@ class ContratStore:
             raise _refusal(ContractError("contract_domain_invalid", str(label or "")), "$.domaine")
         if current is not None and current.domain != domain:
             move_contract(root, contract.key, domain)
+        # Un domaine nouveau garde le libellé donné par l'agent, comme à l'écran (07/12/2026).
+        ensure_domain_file(root, domain, label)
         return replace(contract, domain=domain)
 
     def read(self, root: Path, location: Location) -> Document | None:

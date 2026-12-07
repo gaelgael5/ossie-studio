@@ -501,6 +501,8 @@ ERROR_CODES: tuple[str, ...] = (
     # le nom à plat ne correspond pas à son domaine et à sa clé.
     "contract_domain_invalid",
     "contract_file_mismatch",
+    # Domaine déjà décrit ou utilisé, à la création d'un domaine (Gael, 07/12/2026).
+    "contract_domain_taken",
     "contract_document_duplicate",
     "contract_version_already_exposed",
     "contract_tag_invalid",

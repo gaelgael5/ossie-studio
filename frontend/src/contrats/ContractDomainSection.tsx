@@ -6,12 +6,13 @@ import type { ContratDetail } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
-import { slugify } from '../slug'
 
-// Domaine d'un contrat (Gael, 07/12/2026) : un libellé libre propre aux contrats, sans lien
-// avec les domaines des modèles, obligatoire. Il préfixe le nom des fichiers du contrat
-// (`contrats/<domaine>.<clé>.*`, comme les datasets) : le changer renomme tous ses fichiers,
-// d'où la confirmation avant d'enregistrer.
+// Domaine d'un contrat (Gael, 07/12/2026) : « Quand on rentre dans un contrat on voit le
+// domaine sous forme de liste déroulante. On peut choisir un autre domaine. Dans ce cas à
+// l'enregistrement le contrat change de domaine. » La fiche n'a pas de bouton Enregistrer
+// commun (chaque section enregistre la sienne, comme le propriétaire) : un autre choix fait
+// paraître « Enregistrer » ici, et le déplacement part à ce clic, pas à la sélection. Le
+// domaine préfixe le nom des fichiers (`contrats/<domaine>.<clé>.*`) : le changer les renomme.
 
 export function ContractDomainSection({
   spaceId,
@@ -26,96 +27,65 @@ export function ContractDomainSection({
 }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  // null : pas en cours de changement ; sinon le libellé saisi.
-  const [editing, setEditing] = useState<string | null>(null)
-  const [confirming, setConfirming] = useState(false)
-  // Les domaines présents, proposés à la saisie : la liste des contrats les donne (même cache).
+  const [chosen, setChosen] = useState(contract.domain)
+  // Les domaines de l'espace : la liste des contrats les donne (même cache que l'écran Contrats).
   const list = useQuery({
     queryKey: ['contrats', spaceId, branchId],
     queryFn: () => api.listContrats(spaceId, branchId),
-    enabled: editing !== null,
   })
-  const next = slugify(editing ?? '')
+  const domains = list.data?.domains ?? []
+  // Le domaine courant figure toujours, même avant que la liste soit lue.
+  const options = domains.some((d) => d.slug === contract.domain)
+    ? domains
+    : [{ slug: contract.domain, label: contract.domain_label ?? contract.domain, contracts: 1 }, ...domains]
   const save = useMutation({
-    mutationFn: () => api.moveContrat(spaceId, branchId, contract.key, next),
+    mutationFn: () => api.moveContrat(spaceId, branchId, contract.key, chosen),
     onSuccess: async (saved) => {
-      setEditing(null)
-      setConfirming(false)
       queryClient.setQueryData(['contrat', spaceId, branchId, contract.key], saved)
+      // L'ancien domaine ne liste plus le contrat, le nouveau oui : tout se relit.
       await Promise.all(['contrats', 'draft', 'draftChanges'].map((key) => queryClient.invalidateQueries({ queryKey: [key] })))
     },
   })
-  const close = () => {
-    setEditing(null)
-    setConfirming(false)
-    save.reset()
-  }
+  const dirty = chosen !== contract.domain
   return (
     <section className="panel stack stack-tight" aria-label={t('contratDomain')}>
       <h2 className="panel-label">{t('contratDomain')}</h2>
-      {editing === null ? (
-        <div className="row">
-          <span className="badge">{contract.domain}</span>
-          {editable ? (
-            <button type="button" className="btn btn-sm" onClick={() => setEditing(contract.domain)}>
-              {t('contratDomainChange')}
-            </button>
-          ) : null}
-        </div>
-      ) : (
-        <form
-          className="stack stack-tight"
-          onSubmit={(e) => {
-            e.preventDefault()
-            if (next && next !== contract.domain) setConfirming(true)
+      <div className="row">
+        <select
+          className="input"
+          aria-label={t('contratDomain')}
+          value={chosen}
+          disabled={!editable || save.isPending}
+          onChange={(e) => {
+            setChosen(e.target.value)
+            save.reset()
           }}
         >
-          <div className="row">
-            <input
-              className="input"
-              aria-label={t('contratDomainNew')}
-              list="contrat-domain-change"
-              value={editing}
-              onChange={(e) => {
-                setEditing(e.target.value)
-                setConfirming(false)
-              }}
-              autoFocus
-            />
-            <datalist id="contrat-domain-change">
-              {(list.data?.domains ?? []).map((d) => (
-                <option key={d} value={d} />
-              ))}
-            </datalist>
-            {!confirming ? (
-              <button type="submit" className="btn btn-sm" disabled={!next || next === contract.domain}>
-                {t('contratDomainMove')}
-              </button>
-            ) : null}
-            <button type="button" className="btn btn-sm" onClick={close}>
+          {options.map((d) => (
+            <option key={d.slug} value={d.slug}>
+              {d.label}
+            </option>
+          ))}
+        </select>
+        {editable && dirty ? (
+          <>
+            <BusyButton
+              type="button"
+              className="btn btn-sm btn-primary"
+              busy={save.isPending}
+              busyText={t('refSaveBusy')}
+              onClick={() => save.mutate()}
+            >
+              {t('refSave')}
+            </BusyButton>
+            <button type="button" className="btn btn-sm" disabled={save.isPending} onClick={() => setChosen(contract.domain)}>
               {t('cancelEdit')}
             </button>
-          </div>
-          <span className="muted small">
-            {next ? t('contratDomainHelp', { domain: next }) : t('contratDomainRequired')}
-          </span>
-          {confirming ? (
-            <div className="row" role="alert">
-              <span>{t('contratDomainConfirm', { from: contract.domain, to: next })}</span>
-              <BusyButton
-                type="button"
-                className="btn btn-primary btn-sm"
-                busy={save.isPending}
-                busyText={t('contratSaving')}
-                onClick={() => save.mutate()}
-              >
-                {t('contratDomainConfirmButton')}
-              </BusyButton>
-            </div>
-          ) : null}
-          <ErrorList messages={save.error ? errorMessages(t, save.error) : []} />
-        </form>
-      )}
+          </>
+        ) : null}
+      </div>
+      {editable && dirty ? <span className="muted small">{t('contratDomainMoveHint')}</span> : null}
+      <ErrorList messages={save.error ? errorMessages(t, save.error) : []} />
     </section>
   )
 }

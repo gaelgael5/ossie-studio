@@ -117,6 +117,13 @@ const RAW_PICKUP = {
 function setup(options: { capabilities?: string[]; at?: string; analysis?: Record<string, unknown> } = {}) {
   const calls: { method: string; path: string; body?: string }[] = []
   const capabilities = options.capabilities ?? ['contrats:read', 'contrats:write']
+  // État des contrats (domaine compris) : un changement de domaine est relu par la liste.
+  const contracts = LIST.map((c) => ({ ...c }))
+  const domains = () =>
+    [
+      { slug: 'logistique', label: 'Logistique' },
+      { slug: 'ventes', label: 'Ventes' },
+    ].map((d) => ({ ...d, contracts: contracts.filter((c) => c.domain === d.slug).length }))
   vi.stubGlobal(
     'fetch',
     vi.fn((path: string, init?: RequestInit) => {
@@ -125,10 +132,14 @@ function setup(options: { capabilities?: string[]; at?: string; analysis?: Recor
       let body: unknown = {}
       if (path === '/api/session') body = { authenticated: true, capabilities }
       else if (path === BASE && method === 'GET') {
-        body = { contracts: LIST, problems: [], formats: ['openapi', 'graphql', 'wsdl'], domains: ['logistique', 'ventes'] }
+        body = { contracts, problems: [], formats: ['openapi', 'graphql', 'wsdl'], domains: domains() }
+      } else if (path === `${BASE}/domaines` && method === 'POST') {
+        const req = JSON.parse(String(init?.body)) as { label: string }
+        body = { domain: { slug: req.label.toLowerCase().replace(/\s+/g, '-'), label: req.label, contracts: 0 }, revision: 'r' }
       } else if (path === `${BASE}/CTR-COMMANDES/domaine` && method === 'PUT') {
         const req = JSON.parse(String(init?.body)) as { domain: string }
-        body = { ...DETAIL, domain: req.domain, path: `contrats/${req.domain}.ctr-commandes.contrat.yaml` }
+        contracts.find((c) => c.key === 'CTR-COMMANDES')!.domain = req.domain
+        body = { ...DETAIL, domain: req.domain, domain_label: 'Logistique', path: `contrats/${req.domain}.ctr-commandes.contrat.yaml` }
       }
       else if (path === BASE && method === 'POST') {
         const req = JSON.parse(String(init?.body)) as { key: string; name: string; format: string }
@@ -158,6 +169,7 @@ function setup(options: { capabilities?: string[]; at?: string; analysis?: Recor
       <MemoryRouter initialEntries={[options.at ?? '/contrats']}>
         <Routes>
           <Route path="/contrats" element={<ContratsPage />} />
+          <Route path="/contrats/domaines/:domain" element={<ContratsPage />} />
           <Route path="/contrats/:key" element={<ContratPage />} />
         </Routes>
       </MemoryRouter>
@@ -176,9 +188,9 @@ function card(name: string): HTMLElement {
 
 describe('Espace Contrats — liste (ticket 872a2cd7)', () => {
   it('les contrats en vignettes : clé, format, versions, documents, versions signalées', async () => {
-    setup()
+    setup({ at: '/contrats/domaines/ventes' })
     await screen.findByRole('link', { name: 'API Commandes' })
-    expect(screen.getByRole('heading', { level: 1, name: 'Contrats' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Ventes' })).toBeInTheDocument()
     const commandes = card('API Commandes')
     expect(within(commandes).getByText('CTR-COMMANDES')).toBeInTheDocument()
     expect(within(commandes).getByText('OpenAPI')).toBeInTheDocument()
@@ -188,9 +200,21 @@ describe('Espace Contrats — liste (ticket 872a2cd7)', () => {
     expect(within(commandes).getByText('1 version signalée')).toBeInTheDocument()
   })
 
-  it('filtre par format et par recherche', async () => {
-    setup()
+  it('filtre par format et par recherche (dans un domaine)', async () => {
+    setup({ at: '/contrats/domaines/ventes' })
     await screen.findByRole('link', { name: 'API Commandes' })
+    await userEvent.click(screen.getByRole('button', { name: 'WSDL' }))
+    expect(screen.queryByRole('link', { name: 'API Commandes' })).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Service SOAP' })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Tous' }))
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Rechercher un contrat' }), 'commandes')
+    expect(screen.getByRole('link', { name: 'API Commandes' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Service SOAP' })).not.toBeInTheDocument()
+  })
+
+  it('racine filtrée : arborescence des domaines et des contrats qui correspondent', async () => {
+    setup()
+    await screen.findByRole('link', { name: 'Ventes' })
     await userEvent.click(screen.getByRole('button', { name: 'GraphQL' }))
     expect(screen.queryByRole('link', { name: 'API Commandes' })).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Colis' })).toBeInTheDocument()
@@ -198,20 +222,30 @@ describe('Espace Contrats — liste (ticket 872a2cd7)', () => {
     await userEvent.type(screen.getByRole('searchbox', { name: 'Rechercher un contrat' }), 'soap')
     expect(screen.getByRole('link', { name: 'Service SOAP' })).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'Colis' })).not.toBeInTheDocument()
+    // Le domaine en en-tête, ses contrats correspondants dessous ; l'autre domaine disparaît.
+    expect(within(screen.getByRole('region', { name: 'Ventes' })).getByRole('link', { name: 'Service SOAP' })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Logistique' })).not.toBeInTheDocument()
+    // Le libellé d'un domaine correspond : le domaine et ses contrats.
+    await userEvent.clear(screen.getByRole('searchbox', { name: 'Rechercher un contrat' }))
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Rechercher un contrat' }), 'logis')
+    expect(within(screen.getByRole('region', { name: 'Logistique' })).getByRole('link', { name: 'Colis' })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Ventes' })).not.toBeInTheDocument()
+    // Recherche vidée : retour aux vignettes de domaines.
+    await userEvent.clear(screen.getByRole('searchbox', { name: 'Rechercher un contrat' }))
+    expect(screen.getByRole('link', { name: 'Ventes' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Colis' })).not.toBeInTheDocument()
   })
 
-  it('créer un contrat : clé proposée depuis le nom, format choisi', async () => {
-    const calls = setup()
+  it('créer un contrat dans le domaine ouvert : clé proposée depuis le nom, format choisi', async () => {
+    const calls = setup({ at: '/contrats/domaines/ventes-en-ligne' })
     await userEvent.click(await screen.findByRole('button', { name: '+ Nouveau contrat' }))
     const dialog = screen.getByRole('dialog', { name: 'Nouveau contrat' })
+    // Le domaine est celui qu'on a ouvert (07/12/2026) : plus à saisir.
+    expect(within(dialog).queryByLabelText('Domaine')).not.toBeInTheDocument()
     await userEvent.type(within(dialog).getByLabelText('Nom'), 'API Facturation')
     expect(within(dialog).getByLabelText('Clé')).toHaveValue('CTR-API-FACTURATION')
     await userEvent.selectOptions(within(dialog).getByLabelText('Format'), 'wsdl')
-    // Domaine obligatoire (07/12/2026) : saisi librement, envoyé slugifié.
     const create = within(dialog).getByRole('button', { name: 'Créer le contrat' })
-    expect(create).toBeDisabled()
-    await userEvent.type(within(dialog).getByLabelText('Domaine'), 'Ventes en ligne')
-    expect(within(dialog).getByText(/Rangé dans le domaine « ventes-en-ligne »/)).toBeInTheDocument()
     await userEvent.click(create)
     await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === BASE)).toBe(true))
     const post = calls.find((c) => c.method === 'POST' && c.path === BASE)!
@@ -224,22 +258,21 @@ describe('Espace Contrats — liste (ticket 872a2cd7)', () => {
   })
 
   it('créer un contrat au format Avro (ticket a4aa2865)', async () => {
-    const calls = setup()
+    const calls = setup({ at: '/contrats/domaines/evenements' })
     await userEvent.click(await screen.findByRole('button', { name: '+ Nouveau contrat' }))
     const dialog = screen.getByRole('dialog', { name: 'Nouveau contrat' })
     await userEvent.type(within(dialog).getByLabelText('Nom'), 'Évènements commandes')
     const format = within(dialog).getByLabelText('Format')
     expect(within(format).getByRole('option', { name: 'Avro' })).toBeInTheDocument()
     await userEvent.selectOptions(format, 'avro')
-    await userEvent.type(within(dialog).getByLabelText('Domaine'), 'evenements')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Créer le contrat' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === BASE)).toBe(true))
     const post = calls.find((c) => c.method === 'POST' && c.path === BASE)!
-    expect(JSON.parse(post.body!)).toMatchObject({ name: 'Évènements commandes', format: 'avro' })
+    expect(JSON.parse(post.body!)).toMatchObject({ name: 'Évènements commandes', format: 'avro', domain: 'evenements' })
   })
 
   it('sans « Contrats : modifier », pas de création', async () => {
-    setup({ capabilities: ['contrats:read'] })
+    setup({ capabilities: ['contrats:read'], at: '/contrats/domaines/ventes' })
     await screen.findByRole('link', { name: 'API Commandes' })
     expect(screen.queryByRole('button', { name: '+ Nouveau contrat' })).not.toBeInTheDocument()
   })
@@ -416,52 +449,62 @@ describe('Espace Contrats — fiche (ticket 872a2cd7)', () => {
 // Domaines des contrats (Gael, 07/12/2026) : propres aux contrats, obligatoires, affichés
 // sur la vignette et la fiche, filtrés en pastilles, changés depuis la fiche avec confirmation.
 describe('Espace Contrats — domaines (07/12/2026)', () => {
-  it('vignettes avec leur domaine, filtre par domaine', async () => {
+  it('racine : les domaines en vignettes ; on entre dans un domaine et on y retrouve ses contrats', async () => {
     setup()
-    await screen.findByRole('link', { name: 'API Commandes' })
-    const domains = screen.getByRole('group', { name: 'Domaine' })
-    expect(within(domains).getAllByRole('button').map((b) => b.textContent)).toEqual(['Tous les domaines', 'logistique', 'ventes'])
-    await userEvent.click(within(domains).getByRole('button', { name: 'logistique' }))
-    expect(screen.getByRole('link', { name: 'Colis' })).toBeInTheDocument()
-    expect(screen.queryByRole('link', { name: 'API Commandes' })).not.toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Colis' }).closest('article')).toHaveTextContent('logistique')
-    await userEvent.click(within(domains).getByRole('button', { name: 'Tous les domaines' }))
+    const ventes = await screen.findByRole('link', { name: 'Ventes' })
+    expect(card('Ventes')).toHaveTextContent('2 contrats')
+    expect(card('Logistique')).toHaveTextContent('1 contrat')
+    // Pas de contrat ni de « + Nouveau contrat » à la racine.
+    expect(screen.queryByRole('link', { name: 'Colis' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '+ Nouveau contrat' })).not.toBeInTheDocument()
+    await userEvent.click(ventes)
+    expect(await screen.findByRole('heading', { level: 1, name: 'Ventes' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'API Commandes' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Colis' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '+ Nouveau contrat' })).toBeInTheDocument()
   })
 
-  it('le domaine filtré est proposé à la création', async () => {
-    setup()
-    await screen.findByRole('link', { name: 'API Commandes' })
-    await userEvent.click(within(screen.getByRole('group', { name: 'Domaine' })).getByRole('button', { name: 'logistique' }))
-    await userEvent.click(screen.getByRole('button', { name: '+ Nouveau contrat' }))
-    const dialog = screen.getByRole('dialog', { name: 'Nouveau contrat' })
-    expect(within(dialog).getByLabelText('Domaine')).toHaveValue('logistique')
+  it('« + Nouveau domaine » en haut à droite : libellé, slug, puis le domaine s’ouvre', async () => {
+    const calls = setup()
+    await userEvent.click(await screen.findByRole('button', { name: '+ Nouveau domaine' }))
+    const dialog = screen.getByRole('dialog', { name: 'Nouveau domaine' })
+    await userEvent.type(within(dialog).getByLabelText('Libellé du domaine'), 'Paiement client')
+    expect(within(dialog).getByText(/Domaine « paiement-client »/)).toBeInTheDocument()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Créer le domaine' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === `${BASE}/domaines`)).toBe(true))
+    expect(JSON.parse(calls.find((c) => c.path === `${BASE}/domaines`)!.body!)).toEqual({ label: 'Paiement client' })
+    expect(await screen.findByRole('heading', { level: 1, name: 'paiement-client' })).toBeInTheDocument()
   })
 
-  it('changer de domaine depuis la fiche : confirmé, puis envoyé slugifié', async () => {
+  it('fiche : le domaine en liste déroulante, changé à l’enregistrement ; l’ancien domaine ne le liste plus', async () => {
     const calls = setup({ at: '/contrats/CTR-COMMANDES' })
     await screen.findByRole('heading', { level: 1, name: 'API Commandes' })
     const section = screen.getByRole('region', { name: 'Domaine' })
-    expect(within(section).getByText('ventes')).toBeInTheDocument()
-    await userEvent.click(within(section).getByRole('button', { name: 'Changer de domaine' }))
-    const input = within(section).getByLabelText('Nouveau domaine')
-    await userEvent.clear(input)
-    await userEvent.type(input, 'Logistique Nord')
-    await userEvent.click(within(section).getByRole('button', { name: 'Ranger ici' }))
-    expect(within(section).getByRole('alert')).toHaveTextContent('« logistique-nord » au lieu de « ventes »')
+    const select = within(section).getByRole('combobox', { name: 'Domaine' })
+    await waitFor(() => expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual(['Logistique', 'Ventes']))
+    expect(select).toHaveValue('ventes')
+    await userEvent.selectOptions(select, 'logistique')
+    // Rien ne part à la sélection : à l'enregistrement seulement.
     expect(calls.some((c) => c.method === 'PUT')).toBe(false)
-    await userEvent.click(within(section).getByRole('button', { name: 'Confirmer' }))
+    await userEvent.click(within(section).getByRole('button', { name: 'Enregistrer' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.path.endsWith('/domaine'))).toBe(true))
-    const put = calls.find((c) => c.method === 'PUT' && c.path.endsWith('/domaine'))!
-    expect(JSON.parse(put.body!)).toEqual({ domain: 'logistique-nord' })
-    expect(await within(section).findByText('logistique-nord')).toBeInTheDocument()
+    expect(JSON.parse(calls.find((c) => c.method === 'PUT')!.body!)).toEqual({ domain: 'logistique' })
+    await waitFor(() => expect(within(section).queryByRole('button', { name: 'Enregistrer' })).not.toBeInTheDocument())
+    // Retour à l'ancien domaine : le contrat n'y est plus ; il est dans le nouveau.
+    await userEvent.click(screen.getByRole('link', { name: 'Contrats' }))
+    await userEvent.click(await screen.findByRole('link', { name: 'Ventes' }))
+    expect(await screen.findByRole('link', { name: 'Service SOAP' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'API Commandes' })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('link', { name: 'Contrats' }))
+    await userEvent.click(await screen.findByRole('link', { name: 'Logistique' }))
+    expect(await screen.findByRole('link', { name: 'API Commandes' })).toBeInTheDocument()
   })
 
   it('sans « Contrats : modifier » : domaine affiché, pas de changement', async () => {
     setup({ at: '/contrats/CTR-COMMANDES', capabilities: ['contrats:read'] })
     await screen.findByRole('heading', { level: 1, name: 'API Commandes' })
     const section = screen.getByRole('region', { name: 'Domaine' })
-    expect(within(section).getByText('ventes')).toBeInTheDocument()
-    expect(within(section).queryByRole('button', { name: 'Changer de domaine' })).not.toBeInTheDocument()
+    expect(within(section).getByRole('combobox', { name: 'Domaine' })).toBeDisabled()
+    expect(within(section).queryByRole('button', { name: 'Enregistrer' })).not.toBeInTheDocument()
   })
 })

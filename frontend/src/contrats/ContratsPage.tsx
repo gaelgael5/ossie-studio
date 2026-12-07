@@ -1,31 +1,34 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, sessionCapabilities } from '../apiClient'
-import type { CartoObjectSummary, ContratFormat, ContratSummary } from '../apiClient'
+import type { CartoObjectSummary, ContratDomain, ContratFormat, ContratSummary } from '../apiClient'
 import { errorMessages, translateError } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { NoBranchNote } from '../components/NoBranchNote'
+import { PageHeader } from '../components/PageHeader'
 import { useSession } from '../hooks'
 import { asciiLower, slugify } from '../slug'
 import { useWorkspace } from '../workspace'
-import { contratPath } from './paths'
+import { CONTRATS_PATH, contratDomainPath, contratPath } from './paths'
 import { ownerLabel, useCartoObjectIndex } from './ContractOwnerSection'
 
 // Espace Contrats (epic « Contrats — espace Contrats et formats GraphQL / WSDL », ticket
 // 872a2cd7). Gael : « l'upload des contrats doit se faire dans ce nouvel espace
 // Contrats ». Les contrats en vignettes, sur le modèle de l'écran Objets de la
 // Cartographie : nom, clé, format, versions (déposées / marquées depuis raw), documents,
-// versions signalées. Filtres : recherche, format, domaine. « + Nouveau contrat » : clé, nom,
-// format, domaine (Gael, 07/12/2026 : domaines propres aux contrats, obligatoires).
+// versions signalées. Filtres : recherche, format. Rangés par domaine (Gael, 07/12/2026 :
+// domaines propres aux contrats, obligatoires) ; « + Nouveau contrat » dans un domaine.
 
 export const CONTRAT_FORMATS: ContratFormat[] = ['openapi', 'graphql', 'wsdl', 'avro']
 
 export function ContratsPage() {
   const { t } = useTranslation()
   const ws = useWorkspace()
+  // Un domaine ouvert (`/contrats/domaines/<slug>`, Gael, 07/12/2026) ; sinon la racine.
+  const { domain = '' } = useParams()
   if (!ws.spaceId || !ws.branchId) {
     return (
       <main>
@@ -33,40 +36,73 @@ export function ContratsPage() {
       </main>
     )
   }
-  return <ContratsScreen spaceId={ws.spaceId} branchId={ws.branchId} />
+  return <ContratsScreen key={domain} spaceId={ws.spaceId} branchId={ws.branchId} domain={domain} />
 }
 
-function ContratsScreen({ spaceId, branchId }: { spaceId: string; branchId: string }) {
+const byName = (a: ContratSummary, b: ContratSummary) =>
+  a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.key.localeCompare(b.key)
+
+// Gael, 07/12/2026 : « les domaines doivent apparaître sur l'écran. on peut rentrer dans un
+// domaine et retrouver le bouton nouveau contrat. quand on est dans la barre de filtre pour
+// chercher un contrat la liste filtrée laisse apparaître l'arborescence et les contrats qui
+// matchent avec le domaine. » Racine : les domaines en vignettes, « + Nouveau domaine » en
+// haut à droite ; un filtre (texte ou format) passe en arborescence domaine › contrats.
+// Dans un domaine : ses contrats et « + Nouveau contrat », qui y crée.
+function ContratsScreen({ spaceId, branchId, domain }: { spaceId: string; branchId: string; domain: string }) {
   const { t } = useTranslation()
   const session = useSession()
   const editable = sessionCapabilities(session.data).includes('contrats:write')
   const [search, setSearch] = useState('')
   const [format, setFormat] = useState<ContratFormat | 'all'>('all')
-  // Filtre par domaine (07/12/2026), en pastilles comme les formats ; '' : tous.
-  const [domain, setDomain] = useState('')
   const [creating, setCreating] = useState(false)
+  const [creatingDomain, setCreatingDomain] = useState(false)
   const list = useQuery({
     queryKey: ['contrats', spaceId, branchId],
     queryFn: () => api.listContrats(spaceId, branchId),
   })
   const contracts = list.data?.contracts ?? []
   const domains = list.data?.domains ?? []
+  const current = domain ? (domains.find((d) => d.slug === domain) ?? { slug: domain, label: domain, contracts: 0 }) : null
   // Le propriétaire de chaque contrat, nommé d'après les objets de la cartographie (ticket 1ec36a9e).
   const owners = useCartoObjectIndex(spaceId, branchId).index
   const needle = asciiLower(search.trim())
-  const shown = contracts
-    .filter((c) => !needle || asciiLower(`${c.name} ${c.key}`).includes(needle))
-    .filter((c) => format === 'all' || c.format === format)
-    .filter((c) => !domain || c.domain === domain)
-    .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.key.localeCompare(b.key))
+  const matches = (c: ContratSummary) =>
+    (!needle || asciiLower(`${c.name} ${c.key}`).includes(needle)) && (format === 'all' || c.format === format)
+  const filtering = needle !== '' || format !== 'all'
+  const inDomain = current ? contracts.filter((c) => c.domain === current.slug && matches(c)).sort(byName) : []
+  // Arborescence (racine filtrée) : un domaine paraît s'il a des contrats qui correspondent,
+  // ou si son libellé correspond (tous ses contrats du format choisi, alors).
+  const tree = domains
+    .map((d) => {
+      const labelHit = needle !== '' && asciiLower(d.label).includes(needle)
+      const items = contracts
+        .filter((c) => c.domain === d.slug && (labelHit ? format === 'all' || c.format === format : matches(c)))
+        .sort(byName)
+      return { domain: d, items, show: items.length > 0 || (labelHit && format === 'all') }
+    })
+    .filter((n) => n.show)
   return (
     <main>
-      <div className="row page-head">
-        <h1 className="page-title">{t('contratsTitle')}</h1>
-      </div>
-      <p className="muted">{t('contratsIntro')}</p>
+      <PageHeader
+        breadcrumb={
+          current ? (
+            <>
+              <Link to={CONTRATS_PATH}>{t('contratsTitle')}</Link> › {current.label}
+            </>
+          ) : undefined
+        }
+        title={current ? current.label : t('contratsTitle')}
+        subtitle={current ? undefined : t('contratsIntro')}
+        actions={
+          !current && editable ? (
+            <button type="button" className="btn btn-primary" onClick={() => setCreatingDomain(true)}>
+              {t('contratsDomainNewButton')}
+            </button>
+          ) : undefined
+        }
+      />
       <ErrorList messages={list.error ? errorMessages(t, list.error) : []} />
-      {(list.data?.problems ?? []).length > 0 ? (
+      {!current && (list.data?.problems ?? []).length > 0 ? (
         <ul className="carto-model-warn">
           {list.data!.problems.map((p) => (
             <li key={`${p.path}-${p.code}`}>
@@ -98,52 +134,127 @@ function ContratsScreen({ spaceId, branchId }: { spaceId: string; branchId: stri
               </button>
             ))}
           </div>
-          <span className="carto-object-count">{t('contratsCount', { count: contracts.length })}</span>
+          <span className="carto-object-count">
+            {current
+              ? t('contratsCount', { count: contracts.filter((c) => c.domain === current.slug).length })
+              : t('contratsDomainsCount', { count: domains.length })}
+          </span>
         </div>
-        {domains.length > 0 ? (
-          <div className="carto-filter-row">
-            <div className="carto-filter-group" role="group" aria-label={t('contratDomain')}>
-              {['', ...domains].map((value) => (
-                <button
-                  key={value || 'all'}
-                  type="button"
-                  className={`curation-chip${domain === value ? ' active' : ''}`}
-                  aria-pressed={domain === value}
-                  onClick={() => setDomain(value)}
-                >
-                  {value || t('contratsAllDomains')}
+      </div>
+      {current ? (
+        <>
+          {filtering && inDomain.length === 0 ? <p className="empty-note">{t('contratsNone')}</p> : null}
+          <div className="carto-grid">
+            {inDomain.map((c) => (
+              <ContratCard key={c.key} contract={c} owners={owners} />
+            ))}
+            {editable ? (
+              <div className="carto-card carto-card-add">
+                <button type="button" className="carto-add-link" onClick={() => setCreating(true)}>
+                  {t('contratNew')}
                 </button>
-              ))}
-            </div>
+              </div>
+            ) : null}
           </div>
-        ) : null}
-      </div>
-      {contracts.length > 0 && shown.length === 0 ? <p className="empty-note">{t('contratsNone')}</p> : null}
-      {list.isSuccess && contracts.length === 0 && !editable ? (
-        <p className="empty-note">{t('contratsEmpty')}</p>
+        </>
+      ) : filtering ? (
+        tree.length === 0 ? (
+          <p className="empty-note">{t('contratsNone')}</p>
+        ) : (
+          <div className="stack contrats-tree">
+            {tree.map(({ domain: d, items }) => (
+              <section key={d.slug} className="stack stack-tight" aria-label={d.label}>
+                <h2 className="contrats-tree-domain">
+                  <Link to={contratDomainPath(d.slug)}>{d.label}</Link>
+                  <span className="muted small"> · {t('contratsCount', { count: items.length })}</span>
+                </h2>
+                {items.length > 0 ? (
+                  <div className="carto-grid">
+                    {items.map((c) => (
+                      <ContratCard key={c.key} contract={c} owners={owners} />
+                    ))}
+                  </div>
+                ) : null}
+              </section>
+            ))}
+          </div>
+        )
+      ) : (
+        <>
+          {list.isSuccess && domains.length === 0 ? (
+            <p className="empty-note">{editable ? t('contratsDomainsEmpty') : t('contratsEmpty')}</p>
+          ) : null}
+          <div className="carto-grid">
+            {domains.map((d) => (
+              <article key={d.slug} className="carto-card carto-card-link">
+                <Link to={contratDomainPath(d.slug)} className="carto-card-cover" aria-label={d.label} />
+                <h2 className="carto-card-title">{d.label}</h2>
+                <span className="pill carto-key">{d.slug}</span>
+                <span className="carto-prop-chip">{t('contratsCount', { count: d.contracts })}</span>
+              </article>
+            ))}
+          </div>
+        </>
+      )}
+      {creating && current ? (
+        <CreateContratDialog spaceId={spaceId} branchId={branchId} domain={current} onClose={() => setCreating(false)} />
       ) : null}
-      <div className="carto-grid">
-        {shown.map((c) => (
-          <ContratCard key={c.key} contract={c} owners={owners} />
-        ))}
-        {editable ? (
-          <div className="carto-card carto-card-add">
-            <button type="button" className="carto-add-link" onClick={() => setCreating(true)}>
-              {t('contratNew')}
-            </button>
-          </div>
-        ) : null}
-      </div>
-      {creating ? (
-        <CreateContratDialog
-          spaceId={spaceId}
-          branchId={branchId}
-          domains={domains}
-          initialDomain={domain}
-          onClose={() => setCreating(false)}
-        />
+      {creatingDomain ? (
+        <CreateDomainDialog spaceId={spaceId} branchId={branchId} onClose={() => setCreatingDomain(false)} />
       ) : null}
     </main>
+  )
+}
+
+/** « + Nouveau domaine » (Gael, 07/12/2026) : un libellé ; le domaine est son slug. */
+function CreateDomainDialog({ spaceId, branchId, onClose }: { spaceId: string; branchId: string; onClose: () => void }) {
+  const { t } = useTranslation()
+  const navigate = useNavigate()
+  const queryClient = useQueryClient()
+  const [label, setLabel] = useState('')
+  const slug = slugify(label)
+  const create = useMutation({
+    mutationFn: () => api.createContratDomain(spaceId, branchId, label.trim()),
+    onSuccess: async ({ domain }) => {
+      await Promise.all(['contrats', 'draft', 'draftChanges'].map((k) => queryClient.invalidateQueries({ queryKey: [k] })))
+      navigate(contratDomainPath(domain.slug))
+    },
+  })
+  return (
+    <div className="modal-backdrop">
+      <form
+        role="dialog"
+        aria-modal="true"
+        aria-label={t('contratsDomainNewTitle')}
+        className="panel modal-panel stack"
+        onSubmit={(e) => {
+          e.preventDefault()
+          create.mutate()
+        }}
+      >
+        <h2>{t('contratsDomainNewTitle')}</h2>
+        <label className="field">
+          <span>{t('contratsDomainLabel')}</span>
+          <input
+            className="input"
+            aria-label={t('contratsDomainLabel')}
+            value={label}
+            onChange={(e) => setLabel(e.target.value)}
+            autoFocus
+          />
+          <span className="muted small">{slug ? t('contratsDomainSlugHelp', { slug }) : t('contratDomainRequired')}</span>
+        </label>
+        <ErrorList messages={create.error ? errorMessages(t, create.error) : []} />
+        <div className="row modal-foot">
+          <button type="button" className="btn" onClick={onClose}>
+            {t('cancelEdit')}
+          </button>
+          <BusyButton type="submit" className="btn btn-primary" busy={create.isPending} busyText={t('contratCreating')} disabled={!slug}>
+            {t('contratsDomainCreate')}
+          </BusyButton>
+        </div>
+      </form>
+    </div>
   )
 }
 
@@ -160,11 +271,6 @@ function ContratCard({ contract, owners }: { contract: ContratSummary; owners: M
       <div className="row">
         <span className="pill carto-key">{contract.key}</span>
         <span className="badge">{t(`contratFormatLabel.${contract.format}`)}</span>
-        {contract.domain ? (
-          <span className="badge" title={t('contratDomain')}>
-            {contract.domain}
-          </span>
-        ) : null}
       </div>
       <div className="carto-chips">
         <span className="carto-prop-chip">{t('contratVersionsDeposited', { count: contract.versions_deposited })}</span>
@@ -209,16 +315,13 @@ export function suggestedContratKey(name: string): string {
 function CreateContratDialog({
   spaceId,
   branchId,
-  domains,
-  initialDomain,
+  domain,
   onClose,
 }: {
   spaceId: string
   branchId: string
-  /** Les domaines déjà présents, proposés à la saisie. */
-  domains: string[]
-  /** Le domaine filtré dans la liste : proposé d'office. */
-  initialDomain: string
+  /** Le domaine ouvert, où le contrat est créé (Gael, 07/12/2026 : imposé, plus à saisir). */
+  domain: ContratDomain
   onClose: () => void
 }) {
   const { t } = useTranslation()
@@ -228,13 +331,10 @@ function CreateContratDialog({
   const [key, setKey] = useState('')
   const [keyTouched, setKeyTouched] = useState(false)
   const [format, setFormat] = useState<ContratFormat>('openapi')
-  // Domaine obligatoire, saisi librement : le serveur le slugifie comme ici (même règle).
-  const [domain, setDomain] = useState(initialDomain)
-  const domainSlug = slugify(domain)
   const shownKey = keyTouched ? key : suggestedContratKey(name)
   const create = useMutation({
     mutationFn: () =>
-      api.createContrat(spaceId, branchId, { key: shownKey.trim(), name: name.trim(), format, domain: domainSlug }),
+      api.createContrat(spaceId, branchId, { key: shownKey.trim(), name: name.trim(), format, domain: domain.slug }),
     onSuccess: async (created) => {
       await Promise.all(['contrats', 'draft', 'draftChanges'].map((k) => queryClient.invalidateQueries({ queryKey: [k] })))
       navigate(contratPath(created.key))
@@ -280,24 +380,7 @@ function CreateContratDialog({
             ))}
           </select>
         </label>
-        <label className="field">
-          <span>{t('contratDomain')}</span>
-          <input
-            className="input"
-            aria-label={t('contratDomain')}
-            list="contrat-domains"
-            value={domain}
-            onChange={(e) => setDomain(e.target.value)}
-          />
-          <datalist id="contrat-domains">
-            {domains.map((d) => (
-              <option key={d} value={d} />
-            ))}
-          </datalist>
-          <span className="muted small">
-            {domainSlug ? t('contratDomainHelp', { domain: domainSlug }) : t('contratDomainRequired')}
-          </span>
-        </label>
+        <p className="muted small">{t('contratsCreateInDomain', { domain: domain.label })}</p>
         <ErrorList messages={create.error ? errorMessages(t, create.error) : []} />
         <div className="row modal-foot">
           <button type="button" className="btn" onClick={onClose}>
@@ -308,7 +391,7 @@ function CreateContratDialog({
             className="btn btn-primary"
             busy={create.isPending}
             busyText={t('contratCreating')}
-            disabled={!name.trim() || !shownKey.trim() || !domainSlug}
+            disabled={!name.trim() || !shownKey.trim()}
           >
             {t('contratCreate')}
           </BusyButton>

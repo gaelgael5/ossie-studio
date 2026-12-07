@@ -27,7 +27,11 @@ def _manifest(key: str, name: str) -> str:
 
 @pytest.fixture
 async def sp(client: AsyncClient, app: FastAPI, tmp_path: Path) -> ApiSpace:
-    return await make_api_space(client, app, tmp_path)
+    space = await make_api_space(client, app, tmp_path)
+    # Le domaine « ventes » est déjà publié (07/12/2026) : créer un contrat n'écrit alors que
+    # le contrat, et ces tests suivent le brouillon d'un seul fichier.
+    forge_edit(space, {"contrats/ventes.yaml": "libelle: Ventes\n"})
+    return space
 
 
 async def _declare(sp: ApiSpace, key: str = "CTR-X") -> None:
