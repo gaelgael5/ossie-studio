@@ -43,6 +43,8 @@ export function settingsSectionPath(section: string): string {
  * utilisateur ajoute un bloc À propos et tu mets les deux éléments dedans »).
  */
 export const ABOUT_NAV: NavItem[] = [
+  // Origine de l'image et lien GitHub (Gael, 07/12/2026) : ouverte à tous.
+  { key: 'navAboutApp', to: '/a-propos', prefix: '/a-propos' },
   { key: 'navHistory', to: '/historique', capability: 'audit:read', prefix: '/historique' },
   // Licences des composants embarqués (ticket d66ecb98) : ouverte à tous.
   { key: 'navLicences', to: '/licences', prefix: '/licences' },

@@ -64,6 +64,14 @@ jobs:
             exit 1
           fi
 
+      # Page « À propos » : la branche (ou le tag d'une release, la branche source d'une
+      # PR), le commit et la date de construction, écrits dans l'image du backend.
+      - name: Origine de l'image
+        id: origin
+        run: |
+          echo "branch=${{ github.head_ref || github.ref_name }}" >> "$GITHUB_OUTPUT"
+          echo "date=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+
       - uses: docker/setup-buildx-action@v3
 
       - name: Connexion au registre GitHub
@@ -114,6 +122,10 @@ jobs:
             ${{ steps.ghcr.outputs.tags }}
             ${{ steps.hub.outputs.tags }}
           labels: ${{ steps.ghcr.outputs.labels }}
+          build-args: |
+            BUILD_BRANCH=${{ steps.origin.outputs.branch }}
+            BUILD_COMMIT=${{ github.event.pull_request.head.sha || github.sha }}
+            BUILD_DATE=${{ steps.origin.outputs.date }}
           # Cache des couches par image : sans lui, chaque livraison refait npm ci / uv sync.
           cache-from: type=gha,scope=${{ matrix.component }}
           cache-to: type=gha,mode=max,scope=${{ matrix.component }}

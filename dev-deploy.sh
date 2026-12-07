@@ -191,6 +191,12 @@ step 5 "construction des images"
 # La construction se fait depuis la copie du dépôt : c'est elle qui valide que
 # l'image se bâtit (fichier non versionné, dépendance manquante…). Un échec
 # ici est un défaut du dépôt, pas de la machine. Jamais d'image réutilisée.
+# Page « À propos » : la branche, le commit et l'heure du build, lus dans la copie du
+# dépôt (docker-compose.yml les passe en arguments de build au backend).
+BUILD_BRANCH="$(git -C "${APP_DIR}" rev-parse --abbrev-ref HEAD)"
+BUILD_COMMIT="$(git -C "${APP_DIR}" rev-parse HEAD)"
+BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+export BUILD_BRANCH BUILD_COMMIT BUILD_DATE
 compose build
 
 step 6 "arrêt de la stack précédente, puis contrôle des ports"

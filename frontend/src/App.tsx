@@ -8,6 +8,7 @@ import { sessionCapabilities } from './apiClient'
 import { SetupPage } from './pages/SetupPage'
 import { LoginPage } from './pages/LoginPage'
 import { LicencesPage } from './pages/LicencesPage'
+import { AboutPage } from './pages/AboutPage'
 import { ForgotPasswordPage, ResetPasswordPage, SignupConfirmPage, SignupPage } from './pages/AccountPages'
 import { HomePage } from './pages/HomePage'
 import { WelcomeGate } from './pages/WelcomePage'
@@ -134,6 +135,8 @@ function AppRoutes() {
         <Route path="/status" element={<StatusPage />} />
         {/* Licences des composants embarqués (ticket d66ecb98) : publique, comme les licences elles-mêmes. */}
         <Route path="/licences" element={<LicencesPage />} />
+        {/* À propos (Gael, 07/12/2026) : publique, comme les Licences. */}
+        <Route path="/a-propos" element={<AboutPage />} />
         {/* Écrans d'avant la connexion (epic Inscription) : ouverts sans session. */}
         <Route path="/inscription" element={<SignupPage />} />
         <Route path="/inscription/confirmer" element={<SignupConfirmPage />} />

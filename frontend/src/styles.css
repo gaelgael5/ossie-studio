@@ -9131,3 +9131,18 @@ a.theme-row-label:hover {
 .dmn-settings-scroll {
   overflow-x: auto;
 }
+
+/* Page « À propos » : libellés à gauche, valeurs à droite. */
+.about-list {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 10px 20px;
+  margin: 0;
+}
+.about-list dt {
+  color: var(--muted);
+}
+.about-list dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}

@@ -3005,6 +3005,15 @@ export interface CompanionRolesAdmin {
 }
 
 /** Un compagnon accepté, proposé à la personne connectée. */
+/** Page « À propos » : l'origine de l'image du serveur (vide hors image). */
+export interface AboutInfo {
+  branch: string
+  commit: string
+  /** Date de construction de l'image, ISO 8601 UTC. */
+  built_at: string
+  repository_url: string
+}
+
 export interface CompanionAvailable {
   id: string
   label: string
@@ -4965,6 +4974,7 @@ const secretValueBody = (value: string, username?: string) =>
 
 export const api = {
   getLicences: () => apiFetch<{ server: LicenceFile | null }>('/api/licences'),
+  getAbout: () => apiFetch<AboutInfo>('/api/about'),
   // Fichier statique produit au build de l'image de l'interface, servi à côté du bundle.
   // Absent (développement) : le serveur de dev renvoie la page de l'application, illisible
   // en JSON — la page dit alors que la liste n'est pas produite ici.
