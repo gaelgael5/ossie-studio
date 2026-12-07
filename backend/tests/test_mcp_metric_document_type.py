@@ -64,14 +64,14 @@ async def test_ecrire_lire_lister_supprimer(app: FastAPI, space: ApiSpace) -> No
         assert "metrics" not in yaml.safe_load(files[file])["semantic_model"][0]
 
     error, listed = await _call(
-        app, space, "list_documents", document_type="metrique_dataset", branch="draft"
+        app, space, "list_documents", document_type="metrique_dataset", view="draft"
     )
     [item] = listed["documents"]
     assert item["path"] == "domaines/ventes.domain.yaml"
     assert (item["datasets"], item["datatype"]) == (["commande", "client"], "Decimal")
     error, read = await _call(
         app, space, "read_document", document_type="metrique_dataset",
-        identity=CA["identity"], branch="draft",
+        identity=CA["identity"], view="draft",
     )  # fmt: skip
     assert read["content"]["ossie"]["name"] == "ca"
     assert read["content"]["extension"] == {

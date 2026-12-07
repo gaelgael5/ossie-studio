@@ -196,7 +196,7 @@ async def test_meme_liste_sans_lire_les_fichiers(
 ) -> None:
     """Critères 1 et 2 : la même réponse qu'avec la lecture des fichiers (problèmes des
     modèles compris), sans lire aucun fichier de la cartographie."""
-    args = {"space_id": space.space_id, "branch_id": space.branch_id}
+    args = {"space": space.space_id}
     args.update(document_type=document_type, **extra)
     with monkeypatch.context() as files:
         _from_files(files)
@@ -210,7 +210,7 @@ async def test_meme_liste_sans_lire_les_fichiers(
 async def test_les_listes_rendent_ce_qu_on_attend(app: FastAPI, space: ApiSpace) -> None:
     """Critère 5 et non-vacuité : problèmes calculés contre toute la cartographie, fichiers
     illisibles listés comme avant."""
-    ids = {"space_id": space.space_id, "branch_id": space.branch_id}
+    ids = {"space": space.space_id}
 
     async def listed(document_type: str) -> dict[str, dict[str, Any]]:
         error, found = await _call(app, KEY, {**ids, "document_type": document_type})
@@ -240,10 +240,9 @@ async def test_regles_enregistrees_visibles_tout_de_suite(app: FastAPI, space: A
     sans passe de validation."""
     await draft_write(app, space, "cartographie/regles/nouvelles.rules.yaml", {"lang": "fr"})
     args = {
-        "space_id": space.space_id,
-        "branch_id": space.branch_id,
+        "space": space.space_id,
         "document_type": "carto_regles",
-        "branch": "draft",
+        "view": "draft",
         "identity": {"slug": "nouvelles"},
     }
     error, found = await _call(app, AGENT, args)
@@ -256,7 +255,7 @@ async def test_processus_ajoute_hors_application(app: FastAPI, space: ApiSpace) 
     """Critère 4 : un processus ajouté par un commit extérieur apparaît à la lecture
     suivante."""
     forge_edit(space, {"cartographie/processus/prc-neuf.bpmn": new_process_xml("PRC-NEUF", "N")})
-    ids = {"space_id": space.space_id, "branch_id": space.branch_id}
+    ids = {"space": space.space_id}
     error, found = await _call(app, KEY, {**ids, "document_type": "processus"})
     assert not error and "PRC-NEUF" in {d["identity"]["key"] for d in found["documents"]}
 

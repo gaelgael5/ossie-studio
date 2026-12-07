@@ -93,9 +93,7 @@ async def _readiness(space: ApiSpace) -> dict[str, Any]:
 
 
 async def _mcp(app: FastAPI, name: str, space: ApiSpace, **extra: Any) -> dict[str, Any]:
-    result = await call_tool(
-        app, AGENT, name, {"space_id": space.space_id, "branch_id": space.branch_id, **extra}
-    )
+    result = await call_tool(app, AGENT, name, {"space": space.space_id, **extra})
     assert not result.is_error, result.content[0].text
     data: dict[str, Any] = result.structured_content
     return data

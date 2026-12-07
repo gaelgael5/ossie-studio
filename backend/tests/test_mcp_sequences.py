@@ -84,7 +84,7 @@ async def test_un_agent_ecrit_lit_modifie_et_liste_une_sequence(
 
     error, read = await _call(
         app, "read_document", seq_space, document_type="sequence",
-        identity={"key": "SEQ-COMMANDE"}, branch="draft",
+        identity={"key": "SEQ-COMMANDE"}, view="draft",
     )  # fmt: skip
     assert not error, read
     assert read["content"] == {"mermaid": MERMAID, "extend": EXTEND}
@@ -99,13 +99,13 @@ async def test_un_agent_ecrit_lit_modifie_et_liste_une_sequence(
     assert (await _draft(app, seq_space, written["path"])) == MERMAID.encode()
     error, again = await _call(
         app, "read_document", seq_space, document_type="sequence",
-        identity={"key": "SEQ-COMMANDE"}, branch="draft",
+        identity={"key": "SEQ-COMMANDE"}, view="draft",
     )  # fmt: skip
     assert not error and again["version"] != read["version"]
 
     error, listed = await _call(
         app, "list_documents", seq_space, document_type="sequence",
-        filters={"detail_of": "INT-COMMANDE"}, branch="draft",
+        filters={"detail_of": "INT-COMMANDE"}, view="draft",
     )  # fmt: skip
     assert not error, listed
     assert [d["identity"]["key"] for d in listed["documents"]] == ["SEQ-COMMANDE"]
@@ -161,7 +161,7 @@ async def test_anciennes_cles_objet_et_flux(app: FastAPI, seq_space: ApiSpace) -
     assert annex is not None and b"objet:" not in annex and b"flux:" not in annex
     error, read = await _call(
         app, "read_document", seq_space, document_type="sequence",
-        identity={"key": "SEQ-OLD"}, branch="draft",
+        identity={"key": "SEQ-OLD"}, view="draft",
     )  # fmt: skip
     assert not error, read
     assert read["content"]["extend"]["items"] == {
@@ -181,7 +181,7 @@ async def test_anciennes_cles_objet_et_flux(app: FastAPI, seq_space: ApiSpace) -
     )
     error, read = await _call(
         app, "read_document", seq_space, document_type="sequence",
-        identity={"key": "SEQ-LEGACY"}, branch="draft",
+        identity={"key": "SEQ-LEGACY"}, view="draft",
     )  # fmt: skip
     assert not error, read
     assert read["content"]["extend"] == {
@@ -193,7 +193,7 @@ async def test_anciennes_cles_objet_et_flux(app: FastAPI, seq_space: ApiSpace) -
     stored = await _draft(app, seq_space, "cartographie/sequences/seq-legacy.extend.yaml")
     assert stored is not None and b"objet: application/APP-BOUTIQUE" in stored
     error, listed = await _call(
-        app, "list_documents", seq_space, document_type="sequence", branch="draft",
+        app, "list_documents", seq_space, document_type="sequence", view="draft",
     )  # fmt: skip
     assert not error, listed
     keys = {d["identity"]["key"]: d for d in listed["documents"]}

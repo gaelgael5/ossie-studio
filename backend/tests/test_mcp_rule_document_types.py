@@ -41,7 +41,7 @@ async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
 
 
 async def _call(app: FastAPI, space: ApiSpace, tool: str, **args: Any) -> tuple[bool, Any]:
-    ids = {"space_id": space.space_id, "branch_id": space.branch_id}
+    ids = {"space": space.space_id}
     result = await call_tool(app, AGENT, tool, {**ids, **args})
     if result.is_error:
         return True, json.loads(result.content[0].text)
@@ -79,10 +79,10 @@ async def test_regle_de_tag_ecrite_validee_et_tags_crees(app: FastAPI, space: Ap
         "read_document",
         document_type="regle_tag",
         identity={"id": "controleurs"},
-        branch="draft",
+        view="draft",
     )
     assert not error and read["content"]["when"] == {"inherits": ["ControllerBase"]}
-    error, tags = await _call(app, space, "list_documents", document_type="tag", branch="draft")
+    error, tags = await _call(app, space, "list_documents", document_type="tag", view="draft")
     assert "technique/service" in {t["identity"]["id"] for t in tags["documents"]}
     bad = {**RULE, "when": {"inconnue": ["x"]}}
     error, body = await _write(
@@ -138,7 +138,7 @@ async def test_regles_natives_listees_et_desactivees(app: FastAPI, space: ApiSpa
         {"document_type": "regle_tag", "identity": {"id": "controleurs"}, "content": RULE},
     )
     error, listed = await _call(
-        app, space, "list_documents", document_type="regle_tag", branch="draft"
+        app, space, "list_documents", document_type="regle_tag", view="draft"
     )
     by_id = {d["identity"]["id"]: d for d in listed["documents"]}
     assert by_id[native.id]["native"] is True and by_id[native.id]["enabled"] is True
@@ -150,7 +150,7 @@ async def test_regles_natives_listees_et_desactivees(app: FastAPI, space: ApiSpa
         "read_document",
         document_type="regle_tag",
         identity={"id": native.id},
-        branch="draft",
+        view="draft",
     )
     assert read["version"] == by_id[native.id]["version"]
     disabled = {**read["content"], "enabled": False}
@@ -167,7 +167,7 @@ async def test_regles_natives_listees_et_desactivees(app: FastAPI, space: ApiSpa
     assert not error, body
     assert body["documents"][0]["path"] == "governance/tag-rules-builtin.yaml"
     error, listed = await _call(
-        app, space, "list_documents", document_type="regle_tag", branch="draft"
+        app, space, "list_documents", document_type="regle_tag", view="draft"
     )
     state = next(d for d in listed["documents"] if d["identity"]["id"] == native.id)
     assert state["enabled"] is False
@@ -177,7 +177,7 @@ async def test_regles_natives_listees_et_desactivees(app: FastAPI, space: ApiSpa
         "read_document",
         document_type="regle_tag",
         identity={"id": native.id},
-        branch="draft",
+        view="draft",
     )
     changed = {**read["content"], "name": "Autre nom"}
     error, body = await _write(

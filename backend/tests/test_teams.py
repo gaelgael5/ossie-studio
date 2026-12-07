@@ -23,6 +23,7 @@ from tests.conftest import bootstrap_admin, create_plain_user, login
 
 # --- Espion de journalisation (déterministe, indépendant de la config structlog)
 
+
 class _LogSpy:
     def __init__(self) -> None:
         self.events: list[tuple[str, dict[str, object]]] = []
@@ -41,6 +42,7 @@ class _LogSpy:
 
 
 # --- Lecture du claim (même point d'adaptation, forme « chaîne » en plus) -----
+
 
 def test_extract_memberships_trois_formes() -> None:
     assert extract_memberships("equipe-data") == ["equipe-data"]  # chaîne simple
@@ -64,6 +66,7 @@ def test_slugify() -> None:
 
 
 # --- Helpers DB --------------------------------------------------------------
+
 
 async def _connector(app: FastAPI) -> uuid.UUID:
     async with app.state.pool.acquire() as conn:
@@ -100,7 +103,9 @@ async def _seed_membership(
     async with app.state.pool.acquire() as conn:
         await conn.execute(
             "INSERT INTO user_teams (user_id, team_id, origin) VALUES ($1, $2, $3)",
-            user_id, team_id, origin,
+            user_id,
+            team_id,
+            origin,
         )
 
 
@@ -122,6 +127,7 @@ async def _team_ids(app: FastAPI, user_id: uuid.UUID) -> set[uuid.UUID]:
 
 
 # --- Attribution OIDC à la connexion (une seule équipe OIDC, ce ticket) -------
+
 
 async def test_claim_designe_et_cree_equipe(app: FastAPI) -> None:
     # Le claim porte `equipe-data`, l'équipe est créée (origine OIDC), rattachée.
@@ -225,9 +231,7 @@ async def test_claim_absent_ou_inattendu_conserve(
     assert "oidc_team_claim_unexpected_shape" in spy.names()
 
 
-async def test_synchro_journalisee(
-    app: FastAPI, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_synchro_journalisee(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
     # La synchro OIDC journalise la personne et le nombre d'équipes.
     spy = _LogSpy()
     monkeypatch.setattr("ossie_studio.teams.service.log", spy)
@@ -260,6 +264,7 @@ async def test_equipe_ne_change_aucun_droit(app: FastAPI) -> None:
 
 # --- API connecteur (claim) --------------------------------------------------
 
+
 @pytest.fixture
 async def admin(client: AsyncClient) -> AsyncClient:
     await bootstrap_admin(client)
@@ -268,9 +273,7 @@ async def admin(client: AsyncClient) -> AsyncClient:
 
 async def test_api_team_claim_et_liste_des_equipes(admin: AsyncClient, app: FastAPI) -> None:
     cid = await _connector(app)
-    r = await admin.put(
-        f"/api/oidc/connectors/{cid}/team-claim", json={"team_claim": "department"}
-    )
+    r = await admin.put(f"/api/oidc/connectors/{cid}/team-claim", json={"team_claim": "department"})
     assert r.status_code == 200
     async with app.state.pool.acquire() as conn:
         await db_get_or_create_team_by_name(
@@ -326,7 +329,8 @@ async def test_manuel_conserve_puis_retrait_laisse_l_oidc(app: FastAPI) -> None:
         await db_add_user_team(conn, user, manuelle.id)
         await apply_team_mapping(conn, cid, "dep", {"dep": "equipe-claim"}, user)
     assert await _memberships(app, user) == [
-        ("equipe-claim", "oidc"), ("equipe-manuelle", "manual")
+        ("equipe-claim", "oidc"),
+        ("equipe-manuelle", "manual"),
     ]
 
     async with app.state.pool.acquire() as conn:
@@ -352,9 +356,7 @@ async def test_api_ajouter_filtrer_et_retirer(admin: AsyncClient, app: FastAPI) 
     assert (await admin.post(f"/api/users/{user}/teams", json={"team_id": data})).status_code == 200
     assert (await admin.post(f"/api/users/{user}/teams", json={"team_id": ops})).status_code == 200
 
-    me = next(
-        u for u in (await admin.get("/api/users")).json()["users"] if u["id"] == str(user)
-    )
+    me = next(u for u in (await admin.get("/api/users")).json()["users"] if u["id"] == str(user))
     assert sorted(t["name"] for t in me["teams"]) == ["Data", "Ops"]
     assert all(t["origin"] == "manual" for t in me["teams"])
 
@@ -364,9 +366,7 @@ async def test_api_ajouter_filtrer_et_retirer(admin: AsyncClient, app: FastAPI) 
 
     # Retirer Data : Ops reste.
     assert (await admin.delete(f"/api/users/{user}/teams/{data}")).status_code == 200
-    me = next(
-        u for u in (await admin.get("/api/users")).json()["users"] if u["id"] == str(user)
-    )
+    me = next(u for u in (await admin.get("/api/users")).json()["users"] if u["id"] == str(user))
     assert [t["name"] for t in me["teams"]] == ["Ops"]
 
 
@@ -391,9 +391,7 @@ async def test_api_equipe_reserve_a_users_write(client: AsyncClient, app: FastAP
     assert (
         await client.post(f"/api/users/{user}/teams", json={"team_id": str(uuid.uuid4())})
     ).status_code == 403
-    assert (
-        await client.delete(f"/api/users/{user}/teams/{uuid.uuid4()}")
-    ).status_code == 403
+    assert (await client.delete(f"/api/users/{user}/teams/{uuid.uuid4()}")).status_code == 403
 
 
 # ===== Une équipe porte un profil ; capacités = union ========================
@@ -405,7 +403,9 @@ async def _profile(
     async with app.state.pool.acquire() as conn:
         value = await conn.fetchval(
             "INSERT INTO profiles (name, capabilities, is_admin) VALUES ($1, $2, $3) RETURNING id",
-            name, caps, is_admin,
+            name,
+            caps,
+            is_admin,
         )
     assert isinstance(value, uuid.UUID)
     return value
@@ -498,9 +498,7 @@ async def test_set_team_profile_idempotent(app: FastAPI) -> None:
     assert current == pid
 
 
-async def test_api_set_profil_reserve_a_profiles_write(
-    admin: AsyncClient, app: FastAPI
-) -> None:
+async def test_api_set_profil_reserve_a_profiles_write(admin: AsyncClient, app: FastAPI) -> None:
     # Critère 5 : associer un profil à une équipe exige le droit FORT (profiles:write),
     # pas la simple gestion des utilisateurs.
     # (`admin` partage la session de `client` : on agit d'abord en admin, puis on

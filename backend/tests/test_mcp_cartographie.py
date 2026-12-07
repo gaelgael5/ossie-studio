@@ -84,9 +84,7 @@ async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
 async def _call(
     app: FastAPI, token: str, tool: str, space: ApiSpace, **args: Any
 ) -> tuple[bool, dict[str, Any]]:
-    result = await call_tool(
-        app, token, tool, {"space_id": space.space_id, "branch_id": space.branch_id, **args}
-    )
+    result = await call_tool(app, token, tool, {"space": space.space_id, **args})
     if result.is_error:
         return True, json.loads(result.content[0].text)
     data: dict[str, Any] = result.structured_content
@@ -252,7 +250,7 @@ async def test_vue_brouillon_et_vue_publiee(app: FastAPI, space: ApiSpace) -> No
         {"cle": "APP-CRM", "type": "application", "nom": "CRM"},
     )
     by_type = {"type": "application"}
-    draft = await _list(app, space, "carto_objet", AGENT, identity=by_type, branch="draft")
+    draft = await _list(app, space, "carto_objet", AGENT, identity=by_type, view="draft")
     assert draft["view"] == "draft"
     crm = next(o for o in draft["documents"] if o["identity"]["key"] == "APP-CRM")
     assert crm["unpublished"] is True
@@ -261,13 +259,13 @@ async def test_vue_brouillon_et_vue_publiee(app: FastAPI, space: ApiSpace) -> No
     published = await _list(app, space, "carto_objet", AGENT, identity=by_type)
     assert _keys(published) == ["APP-BOUTIQUE"]
     refused = await _refused(
-        app, KEY, "list_documents", space, document_type="carto_type", branch="draft"
+        app, KEY, "list_documents", space, document_type="carto_type", view="draft"
     )
     assert refused["error"] == "draft_requires_person"
     other = await _refused(
-        app, AGENT, "list_documents", space, document_type="carto_type", branch="main"
+        app, AGENT, "list_documents", space, document_type="carto_type", view="main"
     )
-    assert other["error"] == "branch_unsupported"
+    assert other["error"] == "view_unsupported"
 
 
 async def test_genre_ou_filtre_inconnu(app: FastAPI, space: ApiSpace) -> None:
@@ -451,10 +449,10 @@ async def test_objet_du_brouillon_selon_branch(app: FastAPI, space: ApiSpace) ->
         space,
         document_type="carto_objet",
         identity=crm,
-        branch="draft",
+        view="draft",
     )
     assert draft["unpublished"] is True and draft["view"] == "draft" and draft["version"]
     other = await _refused(
-        app, AGENT, "read_document", space, document_type="carto_objet", identity=crm, branch="main"
+        app, AGENT, "read_document", space, document_type="carto_objet", identity=crm, view="main"
     )
-    assert other["error"] == "branch_unsupported"
+    assert other["error"] == "view_unsupported"

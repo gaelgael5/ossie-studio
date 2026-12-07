@@ -93,7 +93,7 @@ from ossie_studio.mcp_surface import raw_documents
 from ossie_studio.mcp_surface.branch import (
     BranchArgs,
     BranchView,
-    check_branch,
+    check_view,
     open_branch,
     open_view,
 )
@@ -425,7 +425,7 @@ async def _open(ctx: PrimitiveContext, args: ReadSchemaArgs, target: Target) -> 
     base = await db_get_base(ctx.conn, args.space_id)
     if base is None:
         raise PrimitiveError("schema_not_found", path=target.path)
-    return await open_view(ctx, args.space_id, base.id, with_draft=check_branch(args.branch))
+    return await open_view(ctx, args.space_id, base.id, with_draft=check_view(args.view))
 
 
 def _code_schema(args: ReadSchemaArgs) -> dict[str, Any] | None:

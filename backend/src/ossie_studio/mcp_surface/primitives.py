@@ -17,7 +17,7 @@ from ossie_studio.mcp_surface import (
     writes,
 )
 from ossie_studio.mcp_surface import preparation as prep
-from ossie_studio.mcp_surface.branch import BranchArgs, BranchParam, SourceArgs
+from ossie_studio.mcp_surface.branch import BranchArgs, SourceArgs, ViewParam
 from ossie_studio.mcp_surface.core import (
     Implementation,
     PrimitiveContext,
@@ -27,7 +27,7 @@ from ossie_studio.mcp_surface.core import (
 __all__ = ["IMPLEMENTATIONS", "PrimitiveContext", "PrimitiveError"]
 
 IMPLEMENTATIONS: Mapping[str, Implementation] = {
-    "list_spaces": Implementation(BranchParam, reads.list_spaces),
+    "list_spaces": Implementation(ViewParam, reads.list_spaces),
     "list_versions": Implementation(BranchArgs, reads.list_versions),
     "get_my_draft": Implementation(BranchArgs, reads.get_my_draft),
     "get_publish_readiness": Implementation(BranchArgs, reads.get_publish_readiness),

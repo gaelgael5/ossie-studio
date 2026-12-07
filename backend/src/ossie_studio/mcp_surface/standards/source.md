@@ -31,5 +31,5 @@ Reading:
 
 - `list_documents(document_type: source)`: each source with `label`, `type`, `connection`,
   `parameters`, `ok` (and `error`), and `unpublished_changes` (files of the user's draft not
-  yet published under the source, with `branch: draft`). Filter: `filters: {type: snowflake}`;
+  yet published under the source, with `view: draft`). Filter: `filters: {type: snowflake}`;
 - `read_document(document_type: source, identity: {source})`: the manifest, its path and its version.

@@ -135,7 +135,7 @@ async def test_meme_liste_sans_lire_les_fichiers(
 ) -> None:
     """Critères 1 et 2 : la même réponse qu'avec la lecture des fichiers (refus nommés
     compris), sans lire aucun fichier des sources."""
-    args = {"space_id": space.space_id, "branch_id": space.branch_id}
+    args = {"space": space.space_id}
     args.update(document_type=document_type, **extra)
     with monkeypatch.context() as files:
         _from_files(files)
@@ -148,7 +148,7 @@ async def test_meme_liste_sans_lire_les_fichiers(
 
 async def test_les_listes_rendent_ce_qu_on_attend(app: FastAPI, space: ApiSpace) -> None:
     """La comparaison porte sur des listes non vides : erreurs de manifeste."""
-    ids = {"space_id": space.space_id, "branch_id": space.branch_id}
+    ids = {"space": space.space_id}
     error, sources = await _call(app, KEY, {**ids, "document_type": "source"})
     assert not error
     by_slug = {d["identity"]["source"]: d for d in sources["documents"]}
@@ -169,10 +169,9 @@ async def test_source_enregistree_visible_tout_de_suite(app: FastAPI, space: Api
         {"note": "pas un manifeste : la liste n'en tient pas compte"},
     )
     args = {
-        "space_id": space.space_id,
-        "branch_id": space.branch_id,
+        "space": space.space_id,
         "document_type": "source",
-        "branch": "draft",
+        "view": "draft",
         "identity": {"source": "api"},
     }
     error, found = await _call(app, AGENT, args)

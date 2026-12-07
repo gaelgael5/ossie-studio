@@ -417,9 +417,7 @@ async def _agent(app: FastAPI) -> None:
 
 
 async def _tool(app: FastAPI, space: ApiSpace, tool: str, **args: Any) -> tuple[bool, Any]:
-    result = await call_tool(
-        app, AGENT, tool, {"space_id": space.space_id, "branch_id": space.branch_id, **args}
-    )
+    result = await call_tool(app, AGENT, tool, {"space": space.space_id, **args})
     body = result.structured_content if not result.is_error else json.loads(result.content[0].text)
     return result.is_error, body
 
@@ -442,7 +440,7 @@ async def test_agent_refuse_une_valeur_absente(app: FastAPI, space: ApiSpace) ->
     error, body = await _tool(app, space, "write_documents", message="m", documents=[entry])
     assert not error, body
     error, schema = await _tool(
-        app, space, "read_schema", document_type="carto_objet", type="application", branch="draft"
+        app, space, "read_schema", document_type="carto_objet", type="application", view="draft"
     )
     assert not error, schema
     pays = schema["schema"]["properties"]["proprietes"]["properties"]["pays"]

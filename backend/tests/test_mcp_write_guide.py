@@ -259,7 +259,7 @@ async def _call(app: FastAPI, tool: str, args: dict[str, Any]) -> dict[str, Any]
 async def test_aide_dans_les_erreurs_de_format(app: FastAPI, space: ApiSpace) -> None:
     """Critères 4 et 5 : write_documents, read_schema, list_documents ; un genre inconnu
     renvoie vers list_document_types."""
-    ids = {"space_id": space.space_id, "branch_id": space.branch_id}
+    ids = {"space": space.space_id}
     malformed = await _call(app, "write_documents", {**ids, "message": "x", "documents": [{}]})
     assert malformed["error"] == "invalid_arguments"
     assert malformed["aide"] == {"primitive": "list_document_types"}
@@ -283,14 +283,15 @@ async def test_aide_dans_les_erreurs_de_format(app: FastAPI, space: ApiSpace) ->
     assert stray["aide"] == {"primitive": "list_document_types"}
     standard = await _call(app, "describe_standard", {"standard": "inconnu"})
     assert standard["error"] == "standard_unknown" and "carto-objet" in standard["expected"]
-    branch = await _call(app, "list_document_types", {"branch": "main"})
-    assert branch["aide"] == {"primitive": "describe_standard", "standard": "writing-rules"}
+    view = await _call(app, "list_document_types", {"view": "main"})
+    assert view["error"] == "view_unsupported"
+    assert view["aide"] == {"primitive": "describe_standard", "standard": "writing-rules"}
 
 
 async def test_document_type_remplace_genre(app: FastAPI, space: ApiSpace) -> None:
     """Ticket b90fcc85 : `genre` n'est plus un paramètre (aucun alias) ;
     `list_write_kinds` devient `list_document_types`, et les profils agents suivent."""
-    ids = {"space_id": space.space_id, "branch_id": space.branch_id}
+    ids = {"space": space.space_id}
     old = {"genre": "carto_objet", "identity": {}, "content": {}}
     refused = await _call(app, "write_documents", {**ids, "message": "x", "documents": [old]})
     assert refused["error"] == "invalid_arguments"

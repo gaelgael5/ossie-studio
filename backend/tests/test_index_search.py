@@ -85,9 +85,7 @@ async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
 async def _call(
     app: FastAPI, token: str, tool: str, space: ApiSpace, **args: Any
 ) -> tuple[bool, dict[str, Any]]:
-    result = await call_tool(
-        app, token, tool, {"space_id": space.space_id, "branch_id": space.branch_id, **args}
-    )
+    result = await call_tool(app, token, tool, {"space": space.space_id, **args})
     if result.is_error:
         return True, json.loads(result.content[0].text)
     data: dict[str, Any] = result.structured_content
@@ -190,14 +188,14 @@ async def test_suppression_refusee_relations_de_l_index(
 async def test_objet_enregistre_visible_tout_de_suite(app: FastAPI, space: ApiSpace) -> None:
     """Critère 3 : un objet enregistré à l'instant apparaît dans list_documents
     immédiatement, avant toute passe de validation."""
-    await _list(app, space, AGENT, document_type="carto_objet", branch="draft")
+    await _list(app, space, AGENT, document_type="carto_objet", view="draft")
     created = await space.client.post(
         f"{space.base}/cartographie/objets",
         json={"type": "application", "key": "APP-03", "name": "Fidélité"},
     )
     assert created.status_code == 201, created.text
     found = await _list(
-        app, space, AGENT, document_type="carto_objet", branch="draft", search="fidélité"
+        app, space, AGENT, document_type="carto_objet", view="draft", search="fidélité"
     )
     assert [d["identity"]["key"] for d in found["documents"]] == ["APP-03"]
     assert found["documents"][0]["unpublished"] is True

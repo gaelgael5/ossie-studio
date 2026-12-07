@@ -80,13 +80,12 @@ def test_table_complete() -> None:
 def test_contrainte_et_description_fichiers_separes() -> None:
     files = {
         "db/db.sqlproj": _PROJ,
-        "db/Commande.sql":
-            "CREATE TABLE ventes.Commande ([Id] INT NOT NULL, [ClientId] INT NOT NULL);",
+        "db/Commande.sql": "CREATE TABLE ventes.Commande ([Id] INT NOT NULL, [ClientId] INT NOT NULL);",
         "db/fk.sql": "ALTER TABLE ventes.Commande ADD CONSTRAINT fk FOREIGN KEY ([ClientId]) "
-                     "REFERENCES ventes.Client([Id]);",
+        "REFERENCES ventes.Client([Id]);",
         "db/desc.sql": "EXEC sp_addextendedproperty @name=N'MS_Description', "
-                       "@value=N'Les commandes', @level0type=N'SCHEMA', @level0name=N'ventes', "
-                       "@level1type=N'TABLE', @level1name=N'Commande';",
+        "@value=N'Les commandes', @level0type=N'SCHEMA', @level0name=N'ventes', "
+        "@level1type=N'TABLE', @level1name=N'Commande';",
     }
     s = _schemas(_run(files))["ventes-commande.schema.yaml"]
     assert s["description"] == "Les commandes"
@@ -97,7 +96,7 @@ def test_vue_derivee_et_calculee() -> None:
     files = {
         "db/db.sqlproj": _PROJ,
         "db/V.sql": "CREATE VIEW ventes.Vue AS SELECT c.[Id], c.[Ref] AS R, c.[Prix]*2 AS D "
-                    "FROM ventes.Commande c;",
+        "FROM ventes.Commande c;",
     }
     s = _schemas(_run(files))["ventes-vue.schema.yaml"]
     assert s["x-kind"] == "view"
@@ -157,15 +156,17 @@ def test_colonne_json_dbo_et_insensible_casse() -> None:
 
 
 def test_json_schema_draft07_converti() -> None:
-    draft = json.dumps({
-        "$schema": "http://json-schema.org/draft-07/schema#",
-        "type": "object",
-        "definitions": {"l": {"type": "object"}},
-        "properties": {
-            "items": {"type": "array", "items": {"$ref": "#/definitions/l"}},
-            "ext": {"$ref": "autre.schema.yaml#/X"},
-        },
-    })
+    draft = json.dumps(
+        {
+            "$schema": "http://json-schema.org/draft-07/schema#",
+            "type": "object",
+            "definitions": {"l": {"type": "object"}},
+            "properties": {
+                "items": {"type": "array", "items": {"$ref": "#/definitions/l"}},
+                "ext": {"$ref": "autre.schema.yaml#/X"},
+            },
+        }
+    )
     files = {
         "db/db.sqlproj": _PROJ,
         "db/T.sql": "CREATE TABLE dbo.T ([d] NVARCHAR(MAX) NULL);",
@@ -181,8 +182,8 @@ def test_signalements() -> None:
     files = {
         "db/db.sqlproj": _PROJ,
         "db/T.sql": "CREATE TABLE dbo.T ([n] INT NOT NULL, [d] NVARCHAR(MAX) NULL);",
-        "db/dbo.T.d.schema.json": '{"type":"object"}',        # ok
-        "db/dbo.T.n.schema.json": '{"type":"object"}',        # colonne non chaîne
+        "db/dbo.T.d.schema.json": '{"type":"object"}',  # ok
+        "db/dbo.T.n.schema.json": '{"type":"object"}',  # colonne non chaîne
         "db/dbo.Absente.c.schema.json": '{"type":"object"}',  # orphelin
     }
     result = _run(files)
@@ -219,8 +220,8 @@ def test_json_invalide_signale() -> None:
 def test_sqlproj_exclusions_et_ancien_format() -> None:
     sdk = {
         "db/db.sqlproj": '<Project Sdk="Microsoft.Build.Sql"><ItemGroup>'
-                         '<Build Remove="Retire.sql" /><None Include="Donnees.sql" />'
-                         "</ItemGroup></Project>",
+        '<Build Remove="Retire.sql" /><None Include="Donnees.sql" />'
+        "</ItemGroup></Project>",
         "db/Gardee.sql": "CREATE TABLE dbo.Gardee ([x] INT NOT NULL);",
         "db/Retire.sql": "CREATE TABLE dbo.Retiree ([x] INT NOT NULL);",
         "db/Donnees.sql": "CREATE TABLE dbo.Donnees ([x] INT NOT NULL);",
@@ -230,8 +231,7 @@ def test_sqlproj_exclusions_et_ancien_format() -> None:
     assert "dbo-retiree.schema.yaml" not in schemas and "dbo-donnees.schema.yaml" not in schemas
 
     old = {
-        "db/db.sqlproj":
-            '<Project><ItemGroup><Build Include="Incluse.sql" /></ItemGroup></Project>',
+        "db/db.sqlproj": '<Project><ItemGroup><Build Include="Incluse.sql" /></ItemGroup></Project>',
         "db/Incluse.sql": "CREATE TABLE dbo.Incluse ([x] INT NOT NULL);",
         "db/Ignoree.sql": "CREATE TABLE dbo.Ignoree ([x] INT NOT NULL);",
     }
@@ -269,16 +269,20 @@ def test_incrementalite() -> None:
 
 
 def test_sortie_deterministe() -> None:
-    files = {"db/db.sqlproj": _PROJ,
-             "db/T.sql": "CREATE TABLE dbo.T ([x] INT NOT NULL, [y] NVARCHAR(10) NULL);"}
+    files = {
+        "db/db.sqlproj": _PROJ,
+        "db/T.sql": "CREATE TABLE dbo.T ([x] INT NOT NULL, [y] NVARCHAR(10) NULL);",
+    }
     a = {w.path: w.content for w in _run(files).writes}
     b = {w.path: w.content for w in _run(files).writes}
     assert a == b
 
 
 def test_ordre_non_reconnu_signale() -> None:
-    files = {"db/db.sqlproj": _PROJ,
-             "db/bad.sql": "CREATE TABLE dbo.Ok ([x] INT NOT NULL);\nGO\nTHIS IS NOT SQL;"}
+    files = {
+        "db/db.sqlproj": _PROJ,
+        "db/bad.sql": "CREATE TABLE dbo.Ok ([x] INT NOT NULL);\nGO\nTHIS IS NOT SQL;",
+    }
     result = _run(files)
     assert any(e.source == "db/bad.sql" for e in result.errors)
 

@@ -12,8 +12,12 @@ from ossie_studio.spaces.railmap import (
 
 def _c(sha: str, parents: tuple[str, ...], ts: int) -> CommitInput:
     return CommitInput(
-        sha=sha, parents=parents, author="a", date=f"2026-01-{ts:02d}T00:00:00Z",
-        timestamp=ts, subject=f"commit {sha}",
+        sha=sha,
+        parents=parents,
+        author="a",
+        date=f"2026-01-{ts:02d}T00:00:00Z",
+        timestamp=ts,
+        subject=f"commit {sha}",
     )
 
 

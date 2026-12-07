@@ -155,14 +155,27 @@ def test_catalogue_et_implementations_concordent() -> None:
     assert len({p.id for p in CATALOG}) == len(CATALOG)
 
 
-def test_toutes_les_primitives_declarent_branch() -> None:
-    """Ticket aa19569b : `branch` sur chaque primitive, annoncé au client MCP."""
+def test_toutes_les_primitives_declarent_view() -> None:
+    """Ticket aa19569b : la version (`view`, alors nommée `branch`) sur chaque primitive,
+    annoncée au client MCP."""
     sans = [
         pid
         for pid, impl in IMPLEMENTATIONS.items()
-        if "branch" not in impl.args_model.model_json_schema().get("properties", {})
+        if "view" not in impl.args_model.model_json_schema().get("properties", {})
     ]
     assert sans == []
+
+
+def test_espace_et_branche_designes_par_leur_nom() -> None:
+    """7 décembre 2026 : `space` (slug ou identifiant) et `branch` (nom, facultatif)
+    remplacent `space_id` et `branch_id` partout ; plus aucun UUID à recopier."""
+    for pid, impl in IMPLEMENTATIONS.items():
+        schema = impl.args_model.model_json_schema()
+        properties = schema.get("properties", {})
+        assert not {"space_id", "branch_id"} & set(properties), pid
+        if "space" in properties:
+            assert "space" in schema.get("required", []), pid
+            assert "branch" in properties and "branch" not in schema.get("required", []), pid
 
 
 async def test_profil_lecture_livre_avec_toutes_les_lectures(app: FastAPI) -> None:
@@ -241,9 +254,8 @@ async def test_cle_liste_les_outils_et_appelle_list_spaces(app: FastAPI) -> None
     assert not result.is_error
     spaces = result.structured_content["spaces"]
     assert [s["id"] for s in spaces] == [str(space_id)]
-    assert spaces[0]["branches"] == [
-        {"id": spaces[0]["branches"][0]["id"], "name": "work/principale", "kind": "base"}
-    ]
+    # Plus d'identifiant de branche : on la désigne par son nom, la base par défaut.
+    assert spaces[0]["branches"] == [{"name": "work/principale", "kind": "base"}]
 
 
 async def test_appelant_sans_primitive_voit_une_liste_vide(app: FastAPI) -> None:

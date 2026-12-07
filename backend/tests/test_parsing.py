@@ -40,9 +40,7 @@ async def test_plugin_ou_parametre_inconnu(client: AsyncClient) -> None:
         await client.put("/api/parsing/plugins/zzz/parameters/x", json={"value": "1"})
     ).status_code == 404
     assert (
-        await client.put(
-            "/api/parsing/plugins/markdown/parameters/zzz", json={"value": "1"}
-        )
+        await client.put("/api/parsing/plugins/markdown/parameters/zzz", json={"value": "1"})
     ).status_code == 404
 
 

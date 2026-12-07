@@ -36,6 +36,7 @@ async def _connection(app: FastAPI, secret_slug: str, label: str) -> None:
 
 # --- Décompte et suppression --------------------------------------------------
 
+
 async def test_decompte_et_liste_des_usages(app: FastAPI) -> None:
     await _secret(app, "s-partage")
     await _connection(app, "s-partage", "Alpha")
@@ -93,6 +94,7 @@ async def test_usage_apparu_pendant_la_suppression_bloque(app: FastAPI) -> None:
 
 
 # --- API ----------------------------------------------------------------------
+
 
 @pytest.fixture
 async def admin(client: AsyncClient) -> AsyncClient:

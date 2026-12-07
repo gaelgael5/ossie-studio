@@ -268,7 +268,7 @@ async def test_mcp_meme_lecture_que_l_api(
     _publish(space, VALUES)
     reader = await _key(app, client, sorted(READS))
     assert READS <= set(await tool_names(app, reader))
-    ids = {"space_id": space.space_id, "branch_id": space.branch_id}
+    ids = {"space": space.space_id}
 
     async def mcp(tool: str, **args: Any) -> dict[str, Any]:
         result = await call_tool(app, reader, tool, {**ids, **args})
@@ -365,8 +365,7 @@ async def test_mcp_profil_sans_acces_ne_voit_rien(
         other,
         "list_documents",
         {
-            "space_id": space.space_id,
-            "branch_id": space.branch_id,
+            "space": space.space_id,
             "document_type": "referentiel_modele",
         },
     )

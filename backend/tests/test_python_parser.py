@@ -120,10 +120,7 @@ def test_typeddict_total_true_notrequired() -> None:
 
 def test_namedtuple() -> None:
     schemas = _parse(
-        "from typing import NamedTuple\n"
-        "class N(NamedTuple):\n"
-        "    a: int\n"
-        "    b: str = 'x'\n"
+        "from typing import NamedTuple\nclass N(NamedTuple):\n    a: int\n    b: str = 'x'\n"
     )
     n = schemas["a-n"]
     assert n["x-kind"] == "namedtuple"
@@ -131,10 +128,7 @@ def test_namedtuple() -> None:
 
 
 def test_heritage_allof_sans_aplatir() -> None:
-    schemas = _parse(
-        "class Base:\n    id: int\n"
-        "class Fille(Base):\n    nom: str\n"
-    )
+    schemas = _parse("class Base:\n    id: int\nclass Fille(Base):\n    nom: str\n")
     fille = schemas["a-fille"]
     assert fille["allOf"] == [{"$ref": "a-base.schema.yaml"}]
     assert set(fille["properties"]) == {"nom"}
@@ -148,8 +142,7 @@ def test_base_de_cadre_ne_donne_pas_de_parent() -> None:
 
 def test_reference_resolue_vs_externe() -> None:
     schemas = _parse(
-        "class Ligne:\n    n: int\n"
-        "class Commande:\n    ligne: Ligne\n    autre: Autre\n"
+        "class Ligne:\n    n: int\nclass Commande:\n    ligne: Ligne\n    autre: Autre\n"
     )
     props = schemas["a-commande"]["properties"]
     assert props["ligne"]["$ref"] == "a-ligne.schema.yaml"
@@ -158,20 +151,13 @@ def test_reference_resolue_vs_externe() -> None:
 
 def test_annotation_en_chaine_resolue() -> None:
     schemas = _parse(
-        "from __future__ import annotations\n"
-        "class Autre:\n    n: int\n"
-        "class C:\n    o: 'Autre'\n"
+        "from __future__ import annotations\nclass Autre:\n    n: int\nclass C:\n    o: 'Autre'\n"
     )
     assert schemas["a-c"]["properties"]["o"]["$ref"] == "a-autre.schema.yaml"
 
 
 def test_collections_et_dictionnaire() -> None:
-    schemas = _parse(
-        "class C:\n"
-        "    l: list[int]\n"
-        "    s: set[str]\n"
-        "    m: dict[str, int]\n"
-    )
+    schemas = _parse("class C:\n    l: list[int]\n    s: set[str]\n    m: dict[str, int]\n")
     props = schemas["a-c"]["properties"]
     assert props["l"]["type"] == "array" and props["l"]["items"]["type"] == "integer"
     assert props["s"]["type"] == "array"
@@ -223,9 +209,7 @@ def test_module_dans_la_cle() -> None:
 
 def test_fichier_invalide_lit_les_classes_lisibles() -> None:
     # tree-sitter est tolérant : les types lisibles sortent malgré une erreur.
-    objects = PythonParser().parse(
-        {"a.py": b"class Good:\n    a: int\n\nclass Bad(:\n    pass\n"}
-    )
+    objects = PythonParser().parse({"a.py": b"class Good:\n    a: int\n\nclass Bad(:\n    pass\n"})
     keys = {o.key for o in objects}
     assert "a-good" in keys
 
@@ -242,7 +226,6 @@ def test_version_inclut_la_grammaire() -> None:
 def test_module_comme_espace_de_noms() -> None:
     schemas = _parse("class Order:\n    id: int\n", path="app/models/order.py")
     assert next(iter(schemas.values()))["x-namespace"] == "app.models.order"
-
 
 
 def test_enum_membres_valeur_et_docstring_d_attribut() -> None:

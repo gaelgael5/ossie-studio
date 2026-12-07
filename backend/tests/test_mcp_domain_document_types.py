@@ -46,7 +46,7 @@ async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
 
 
 async def _call(app: FastAPI, space: ApiSpace, tool: str, **args: Any) -> tuple[bool, Any]:
-    ids = {"space_id": space.space_id, "branch_id": space.branch_id}
+    ids = {"space": space.space_id}
     result = await call_tool(app, AGENT, tool, {**ids, **args})
     if result.is_error:
         return True, json.loads(result.content[0].text)
@@ -175,7 +175,7 @@ async def test_passer_un_dataset_en_non_consultable_le_deplace(
         "read_document",
         document_type="dataset",
         identity=CLIENT["identity"],
-        branch="draft",
+        view="draft",
     )
     assert read["path"] == "domaines/ventes.client.dataset.yaml"
     error, body = await _call(
@@ -213,7 +213,7 @@ async def test_supprimer_un_dataset_cite(app: FastAPI, space: ApiSpace) -> None:
             "read_document",
             document_type=doc["document_type"],
             identity=doc["identity"],
-            branch="draft",
+            view="draft",
         )
         versions[doc["document_type"]] = read["version"]
     delete_client = {
@@ -238,7 +238,7 @@ async def test_supprimer_un_dataset_cite(app: FastAPI, space: ApiSpace) -> None:
         "list_documents",
         document_type="dataset",
         identity={"domain": "ventes"},
-        branch="draft",
+        view="draft",
     )
     assert [d["identity"]["name"] for d in listed["documents"]] == ["commande"]
 
@@ -264,7 +264,7 @@ async def test_lister_lire_et_schema(app: FastAPI, space: ApiSpace) -> None:
         "list_documents",
         document_type="dataset",
         identity={"domain": "ventes"},
-        branch="draft",
+        view="draft",
     )
     by_name = {d["identity"]["name"]: d for d in listed["documents"]}
     assert by_name["client"]["path"] == "domaines/ventes.client.dataset.yaml"
@@ -276,12 +276,12 @@ async def test_lister_lire_et_schema(app: FastAPI, space: ApiSpace) -> None:
         "read_document",
         document_type="dataset",
         identity=CLIENT["identity"],
-        branch="draft",
+        view="draft",
     )
     assert read["content"] == CLIENT["content"]
     assert read["version"] == by_name["client"]["version"]
     error, domains = await _call(
-        app, space, "list_documents", document_type="domaine", branch="draft"
+        app, space, "list_documents", document_type="domaine", view="draft"
     )
     [domain] = domains["documents"]
     assert (domain["name"], domain["datasets"]) == ("Ventes", 2)

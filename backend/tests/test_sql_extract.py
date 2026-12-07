@@ -18,8 +18,12 @@ def _col(
     name: str, fragment: dict, *, required: bool, position: int, default=None, desc=""
 ) -> CatalogColumn:
     return CatalogColumn(
-        name=name, schema=fragment, required=required, position=position,
-        default=default, description=desc,
+        name=name,
+        schema=fragment,
+        required=required,
+        position=position,
+        default=default,
+        description=desc,
     )
 
 
@@ -30,12 +34,26 @@ def test_table_colonnes_et_obligatoires() -> None:
         kind="table",
         description="Un client.",
         columns=(
-            _col("id", {"type": "string", "format": "uuid", "x-db-type": "uuid"},
-                 required=True, position=1),
-            _col("nom", {"type": "string", "maxLength": 50, "x-db-type": "character varying(50)"},
-                 required=True, position=2, desc="Nom complet."),
-            _col("age", {"type": "integer", "format": "int32", "x-db-type": "integer"},
-                 required=False, position=3, default=None),
+            _col(
+                "id",
+                {"type": "string", "format": "uuid", "x-db-type": "uuid"},
+                required=True,
+                position=1,
+            ),
+            _col(
+                "nom",
+                {"type": "string", "maxLength": 50, "x-db-type": "character varying(50)"},
+                required=True,
+                position=2,
+                desc="Nom complet.",
+            ),
+            _col(
+                "age",
+                {"type": "integer", "format": "int32", "x-db-type": "integer"},
+                required=False,
+                position=3,
+                default=None,
+            ),
         ),
         primary_key=("id",),
     )
@@ -54,10 +72,17 @@ def test_table_colonnes_et_obligatoires() -> None:
 
 def test_valeur_par_defaut_et_enum() -> None:
     obj = CatalogObject(
-        schema="app", name="t", kind="table",
+        schema="app",
+        name="t",
+        kind="table",
         columns=(
-            _col("etat", {"enum": ["actif", "inactif"], "x-db-type": "statut"},
-                 required=True, position=1, default="'actif'::statut"),
+            _col(
+                "etat",
+                {"enum": ["actif", "inactif"], "x-db-type": "statut"},
+                required=True,
+                position=1,
+                default="'actif'::statut",
+            ),
         ),
     )
     schema = _extract(obj)
@@ -68,7 +93,9 @@ def test_valeur_par_defaut_et_enum() -> None:
 
 def test_clefs_etrangeres_sur_la_colonne() -> None:
     obj = CatalogObject(
-        schema="app", name="commande", kind="table",
+        schema="app",
+        name="commande",
+        kind="table",
         columns=(
             _col("id", {"type": "integer", "x-db-type": "bigint"}, required=True, position=1),
             _col("client_id", {"type": "string", "format": "uuid"}, required=True, position=2),
@@ -77,26 +104,34 @@ def test_clefs_etrangeres_sur_la_colonne() -> None:
         unique_keys=(("id",),),
         foreign_keys=(
             CatalogForeignKey(
-                columns=("client_id",), ref_schema="app", ref_object="client",
+                columns=("client_id",),
+                ref_schema="app",
+                ref_object="client",
                 ref_columns=("id",),
             ),
         ),
     )
     schema = _extract(obj)
     assert schema["properties"]["client_id"]["x-references"] == {
-        "table": "app.client", "column": "id",
+        "table": "app.client",
+        "column": "id",
     }
     assert schema["x-unique-keys"] == [["id"]]
 
 
 def test_fk_non_appliquee() -> None:
     obj = CatalogObject(
-        schema="app", name="t", kind="table",
+        schema="app",
+        name="t",
+        kind="table",
         columns=(_col("ref_id", {"type": "integer"}, required=False, position=1),),
         foreign_keys=(
             CatalogForeignKey(
-                columns=("ref_id",), ref_schema="app", ref_object="autre",
-                ref_columns=("id",), enforced=False,
+                columns=("ref_id",),
+                ref_schema="app",
+                ref_object="autre",
+                ref_columns=("id",),
+                enforced=False,
             ),
         ),
     )
@@ -106,7 +141,9 @@ def test_fk_non_appliquee() -> None:
 
 def test_vue_depend_de() -> None:
     obj = CatalogObject(
-        schema="app", name="v", kind="view",
+        schema="app",
+        name="v",
+        kind="view",
         columns=(_col("id", {"type": "integer"}, required=False, position=1),),
         depends_on=("app.commande",),
     )
@@ -117,7 +154,9 @@ def test_vue_depend_de() -> None:
 
 def test_extra_au_niveau_objet() -> None:
     obj = CatalogObject(
-        schema="app", name="v", kind="view",
+        schema="app",
+        name="v",
+        kind="view",
         columns=(_col("id", {"type": "integer"}, required=False, position=1),),
         extra={"x-indexed": True},
     )
@@ -127,7 +166,9 @@ def test_extra_au_niveau_objet() -> None:
 
 def test_source_deterministe_et_structure_seule() -> None:
     obj = CatalogObject(
-        schema="app", name="t", kind="table",
+        schema="app",
+        name="t",
+        kind="table",
         columns=(_col("id", {"type": "integer"}, required=True, position=1),),
     )
     # Deux sérialisations du même objet → mêmes octets (checksum stable).

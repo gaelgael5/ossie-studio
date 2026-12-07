@@ -169,7 +169,7 @@ async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
 
 
 def _args(space: ApiSpace, **extra: Any) -> dict[str, Any]:
-    return {"space_id": space.space_id, "branch_id": space.branch_id, "source": "boutique", **extra}
+    return {"space": space.space_id, "source": "boutique", **extra}
 
 
 async def _ok(app: FastAPI, token: str, tool: str, args: dict[str, Any]) -> dict[str, Any]:
@@ -190,7 +190,7 @@ async def _error(app: FastAPI, tool: str, args: dict[str, Any]) -> str:
 
 
 def _raw(space: ApiSpace, source: str = "boutique", **filters: Any) -> dict[str, Any]:
-    ids = {"space_id": space.space_id, "branch_id": space.branch_id}
+    ids = {"space": space.space_id}
     return {
         **ids,
         "document_type": "schema_raw",
@@ -277,7 +277,7 @@ async def test_list_modules_retiree(app: FastAPI, space: ApiSpace) -> None:
 
 
 def _entries(space: ApiSpace, **filters: Any) -> dict[str, Any]:
-    ids = {"space_id": space.space_id, "branch_id": space.branch_id}
+    ids = {"space": space.space_id}
     return {
         **ids,
         "document_type": "point_entree",
@@ -290,8 +290,8 @@ async def test_un_module_en_quatre_lectures(app: FastAPI, space: ApiSpace) -> No
     """Tout ce que rendait get_module : le module, ses objets, ses fonctions libres,
     ses points d'entrée."""
     name = schema_file(module_key(PROJECTS["Api"]))
-    draft = {"branch": "draft"}
-    ids = {"space_id": space.space_id, "branch_id": space.branch_id, **draft}
+    draft = {"view": "draft"}
+    ids = {"space": space.space_id, **draft}
     identity = {"source": "boutique", "name": name}
     module = await _ok(
         app, AGENT, "read_document", {**ids, "document_type": "schema_raw", "identity": identity}
@@ -315,7 +315,7 @@ async def test_un_module_en_quatre_lectures(app: FastAPI, space: ApiSpace) -> No
 
 
 def _ext(space: ApiSpace, name: str) -> dict[str, Any]:
-    ids = {"space_id": space.space_id, "branch_id": space.branch_id}
+    ids = {"space": space.space_id}
     identity = {"source": "boutique", "name": name}
     return {**ids, "document_type": "extension_raw", "identity": identity}
 
@@ -376,7 +376,7 @@ async def test_une_extension_ne_s_ecrit_pas(app: FastAPI, space: ApiSpace) -> No
         "identity": {"source": "boutique", "name": "commande.schema.yaml"},
         "content": {"methods": []},
     }
-    ids = {"space_id": space.space_id, "branch_id": space.branch_id}
+    ids = {"space": space.space_id}
     result = await call_tool(
         app, "writer", "write_documents", {**ids, "message": "x", "documents": [document]}
     )
@@ -435,7 +435,7 @@ async def test_lire_un_point_d_entree(app: FastAPI, space: ApiSpace) -> None:
         "method": "Lire",
         "endpoint": "GET /api/commandes/{id}",
     }
-    ids = {"space_id": space.space_id, "branch_id": space.branch_id}
+    ids = {"space": space.space_id}
     read = await _ok(
         app,
         KEY,
@@ -526,7 +526,7 @@ async def test_raw_ne_depend_pas_du_brouillon(app: FastAPI, space: ApiSpace) -> 
         nature="console",
     )
     await draft_write(app, space, f"{RAW}/{by_hand['$id']}", by_hand)
-    draft_args = {**_raw(space, kind="module"), "branch": "draft"}
+    draft_args = {**_raw(space, kind="module"), "view": "draft"}
     draft = await _ok(app, AGENT, "list_documents", draft_args)
     published = await _ok(app, KEY, "list_documents", _raw(space, kind="module"))
     assert draft["documents"] == published["documents"]
