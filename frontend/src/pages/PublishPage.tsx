@@ -85,10 +85,12 @@ function PublishOutcome({ result }: { result: PublishResult }) {
 function PendingPublicationPanel({
   publication,
   onWithdraw,
+  onMerge,
   busy,
 }: {
   publication: PendingPublication
   onWithdraw: () => void
+  onMerge: () => void
   busy: boolean
 }) {
   const { t, i18n } = useTranslation()
@@ -104,7 +106,15 @@ function PendingPublicationPanel({
         </a>
       ) : null}
       <p className="muted small">{t('publishPendingFrozen')}</p>
-      <div>
+      <div className="row">
+        {/* « Fusionner maintenant » (Gael, 07/12/2026 : « fais en sorte que Ossie repropose
+            la publication ») : la fusion de la PR est redemandée à la forge, qui applique
+            ses règles (contournement des politiques autorisé ou non). */}
+        {publication.outcome === 'pr' && publication.pr_id ? (
+          <button type="button" className="btn btn-primary" disabled={busy} onClick={onMerge}>
+            {t('mergeNowButton')}
+          </button>
+        ) : null}
         <button
           type="button"
           className="btn"
@@ -237,7 +247,11 @@ export function PublishPage() {
 
   // Mettre de côté, rappeler, retirer (ticket e1825225) : tout se relit ensuite.
   const shelfAction = useMutation({
-    mutationFn: async (action: 'shelve' | 'recall' | 'withdraw') => {
+    mutationFn: async (action: 'shelve' | 'recall' | 'withdraw' | 'merge') => {
+      if (action === 'merge') {
+        const res = await api.mergePublication(spaceId, branchId)
+        return [res.result === 'merged' ? t('mergeNowDone') : t('mergeNowRefused', { reason: res.reason ?? '' })]
+      }
       if (action === 'shelve') {
         const res = await api.shelveDraft(spaceId, branchId)
         return [t('shelfDone', { count: res.shelved })]
@@ -350,6 +364,7 @@ export function PublishPage() {
           <PendingPublicationPanel
             publication={readiness.data.pending_publication}
             onWithdraw={() => shelfAction.mutate('withdraw')}
+            onMerge={() => shelfAction.mutate('merge')}
             busy={shelfAction.isPending}
           />
         ) : null}

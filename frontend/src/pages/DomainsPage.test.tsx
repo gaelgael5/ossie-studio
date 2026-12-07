@@ -177,6 +177,22 @@ describe('Domaines (tickets a7baaaa3, 36d35a88)', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   })
 
+  it('supprimer le domaine revient tout de suite à la liste, sans relire la fiche supprimée', async () => {
+    const domains = [{ name: 'expedition', label: 'Expédition', description: '', consultable: 0, virtual: 2, assets: [], warnings: [] }]
+    const calls = setup('/domaines/expedition', domains)
+    const user = userEvent.setup()
+    await screen.findByRole('heading', { name: 'Expédition' })
+    await user.click(screen.getByRole('button', { name: 'Supprimer le domaine' }))
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Supprimer le domaine' }))
+    expect(await screen.findByRole('heading', { name: 'Domaines' })).toBeInTheDocument()
+    const deleted = calls.findIndex((c) => c.method === 'DELETE' && c.path === `${BASE}/expedition`)
+    expect(deleted).toBeGreaterThanOrEqual(0)
+    // La fiche supprimée n'est plus demandée ; la liste, si.
+    const after = calls.slice(deleted + 1)
+    expect(after.some((c) => c.method === 'GET' && c.path === `${BASE}/expedition`)).toBe(false)
+    await waitFor(() => expect(calls.slice(deleted + 1).some((c) => c.method === 'GET' && c.path === BASE)).toBe(true))
+  })
+
   it('écran du domaine : datasets virtuels, liens, retrait d’un dataset', async () => {
     const calls = setup('/domaines/expedition')
     expect(await screen.findByText('Datasets virtuels (2)')).toBeInTheDocument()

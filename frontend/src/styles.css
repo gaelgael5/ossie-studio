@@ -8067,10 +8067,12 @@ body.split-dragging {
   border: 1px solid var(--border);
   border-top-left-radius: 4px;
 }
-.companion-assistant > :first-child {
+.companion-assistant > :first-child,
+.companion-assistant .md > :first-child {
   margin-top: 0;
 }
-.companion-assistant > :last-child {
+.companion-assistant > :last-child,
+.companion-assistant .md > :last-child {
   margin-bottom: 0;
 }
 .companion-meta {
@@ -8209,8 +8211,10 @@ body.split-dragging {
   color: var(--text);
   background: transparent;
   padding: 6px 4px;
+  min-height: calc(1.4em + 12px);
   max-height: 220px;
   line-height: 1.4;
+  overflow-y: hidden;
 }
 .companion-attach {
   flex: 0 0 auto;
