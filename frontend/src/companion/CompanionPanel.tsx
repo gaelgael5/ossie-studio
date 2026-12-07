@@ -1,17 +1,23 @@
-import { type FormEvent, type KeyboardEvent, useEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
-import type { CompanionMessage } from '../apiClient'
+import type { CompanionAttachmentInfo, CompanionMessage } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
+import { CopyButton } from '../components/CopyButton'
 import { ErrorList } from '../components/ErrorList'
 import { SafeMarkdown } from '../components/SafeMarkdown'
+import { CompanionComposer, formatSize } from './CompanionComposer'
+import { RobotBubble } from './CompanionToggle'
 import { type LiveReply, replyText, useCompanion } from './CompanionProvider'
 import { WriteConfirmation } from './WriteConfirmation'
 
 // Contenu du volet (ticket 39c6c26c) : la conversation stockée, la réponse en cours
 // rendue en Markdown au fil de l'eau, les appels d'outils en forme compacte, la
-// saisie, et « Nouvelle conversation » (avec confirmation).
+// saisie, et « Nouvelle conversation » (avec confirmation). Rendu de messagerie depuis
+// le 07/12/2026 (Gael : « rends-le un peu plus convivial ») : avatar du compagnon,
+// heure des messages, copie d'une réponse, accueil avec questions pour démarrer, et
+// fichiers joints (CompanionComposer).
 
 export function CompanionPanel() {
   const { t } = useTranslation()
@@ -22,7 +28,15 @@ export function CompanionPanel() {
   return (
     <div className="companion-panel">
       <header className="companion-head">
-        <h2 className="companion-title">{label}</h2>
+        <span className="companion-avatar companion-avatar-head" aria-hidden="true">
+          <RobotBubble className="companion-avatar-robot" />
+        </span>
+        <div className="companion-title-block">
+          <h2 className="companion-title">{label}</h2>
+          <span className={`companion-status${companion.sending ? ' companion-status-busy' : ''}`}>
+            {t(companion.sending ? 'companionStatusBusy' : linked ? 'companionStatusReady' : 'companionStatusNotLinked')}
+          </span>
+        </div>
         {linked ? (
           <button
             type="button"
@@ -97,26 +111,11 @@ function Conversation() {
     end.current?.scrollIntoView?.({ block: 'end' })
   }, [liveLength, count])
   if (!companion?.companion) return null
-  const max = companion.companion.max_chars
-  const tooLong = draft.length > max
-  const canSend = draft.trim().length > 0 && !tooLong && !companion.sending
-  const submit = (e?: FormEvent) => {
-    e?.preventDefault()
-    if (!canSend) return
-    companion.send(draft)
-    setDraft('')
-  }
-  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    // Entrée envoie, Maj+Entrée va à la ligne (comme dans une messagerie).
-    if (e.key === 'Enter' && !e.shiftKey) submit(e)
-  }
   return (
     <>
       <div className="companion-messages" aria-live="polite">
         {companion.loading ? <p className="muted small">{t('loading')}</p> : null}
-        {!companion.loading && count === 0 && !live ? (
-          <p className="muted small companion-empty">{t('companionEmpty')}</p>
-        ) : null}
+        {!companion.loading && count === 0 && !live ? <Welcome onPick={setDraft} /> : null}
         {companion.messages.map((m) => (
           <StoredBubble key={m.id} message={m} />
         ))}
@@ -124,32 +123,32 @@ function Conversation() {
         <div ref={end} />
       </div>
       <ErrorList messages={companion.sendError ? errorMessages(t, companion.sendError) : []} />
-      <form className="companion-input" onSubmit={submit}>
-        <textarea
-          className="textarea"
-          aria-label={t('companionInput')}
-          placeholder={t('companionInputPlaceholder')}
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={onKeyDown}
-          rows={3}
-        />
-        <div className="row companion-input-row">
-          <span className={`small ${tooLong ? 'text-danger' : 'muted'}`}>
-            {tooLong ? t('companionTooLong', { max }) : t('companionCount', { count: draft.length, max })}
-          </span>
-          <BusyButton
-            type="submit"
-            className="btn btn-primary"
-            busy={companion.sending}
-            busyText={t('companionSending')}
-            disabled={!canSend}
-          >
-            {t('companionSend')}
-          </BusyButton>
-        </div>
-      </form>
+      <CompanionComposer draft={draft} setDraft={setDraft} />
     </>
+  )
+}
+
+/** Conversation vide : un accueil et quelques questions pour démarrer, qui remplissent
+ * la saisie sans l'envoyer (la personne peut la compléter). */
+const SUGGESTIONS = ['companionSuggestScreen', 'companionSuggestDraft', 'companionSuggestFile'] as const
+
+function Welcome({ onPick }: { onPick: (text: string) => void }) {
+  const { t } = useTranslation()
+  return (
+    <div className="companion-welcome">
+      <span className="companion-welcome-icon">
+        <RobotBubble className="companion-welcome-robot" />
+      </span>
+      <p className="companion-welcome-title">{t('companionWelcome')}</p>
+      <p className="muted small">{t('companionEmpty')}</p>
+      <div className="companion-suggestions">
+        {SUGGESTIONS.map((key) => (
+          <button key={key} type="button" className="companion-suggestion" onClick={() => onPick(t(key))}>
+            {t(key)}
+          </button>
+        ))}
+      </div>
+    </div>
   )
 }
 
@@ -170,15 +169,69 @@ function Tools({ tools }: { tools: { tool: string; success?: boolean }[] }) {
   )
 }
 
+function Files({ files }: { files?: CompanionAttachmentInfo[] }) {
+  const { t } = useTranslation()
+  if (!files || files.length === 0) return null
+  return (
+    <ul className="companion-files companion-files-sent" aria-label={t('companionAttachedFiles')}>
+      {files.map((f) => (
+        <li key={f.name} className="companion-file">
+          <span className="companion-file-name">{f.name}</span>
+          <span className="companion-file-size">{formatSize(f.size)}</span>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function time(iso?: string): string {
+  if (!iso) return ''
+  const date = new Date(iso)
+  return Number.isNaN(date.getTime()) ? '' : date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+}
+
+function UserBubble({ text, files, at }: { text: string; files?: CompanionAttachmentInfo[]; at?: string }) {
+  return (
+    <div className="companion-row companion-row-user">
+      <div className="companion-bubble companion-user">
+        <Files files={files} />
+        {text ? <div className="companion-user-text">{text}</div> : null}
+      </div>
+      {at ? <span className="companion-time">{time(at)}</span> : null}
+    </div>
+  )
+}
+
+function AssistantRow({ children, copy, at }: { children: ReactNode; copy?: string; at?: string }) {
+  return (
+    <div className="companion-row companion-row-assistant">
+      <span className="companion-avatar" aria-hidden="true">
+        <RobotBubble className="companion-avatar-robot" />
+      </span>
+      <div className="companion-row-body">
+        <div className="companion-bubble companion-assistant">{children}</div>
+        {copy || at ? (
+          <div className="companion-meta">
+            {at ? <span className="companion-time">{time(at)}</span> : null}
+            {copy ? <CopyButton text={copy} /> : null}
+          </div>
+        ) : null}
+      </div>
+    </div>
+  )
+}
+
 function StoredBubble({ message }: { message: CompanionMessage }) {
   const { t } = useTranslation()
-  if (message.role === 'user') return <div className="companion-bubble companion-user">{message.content}</div>
+  if (message.role === 'user') {
+    return <UserBubble text={message.content} files={message.attachments} at={message.created_at} />
+  }
   return (
-    <div className="companion-bubble companion-assistant">
+    <AssistantRow copy={message.content || undefined} at={message.created_at}>
       <Tools tools={message.tools} />
       {message.content ? <SafeMarkdown markdown={message.content} /> : null}
       {message.error ? <p className="text-danger small">{t(`errors.${message.error}`)}</p> : null}
-    </div>
+    </AssistantRow>
   )
 }
 
@@ -187,15 +240,23 @@ function LiveBubbles({ live }: { live: LiveReply }) {
   const text = replyText(live)
   return (
     <>
-      <div className="companion-bubble companion-user">{live.prompt}</div>
-      <div className="companion-bubble companion-assistant">
+      <UserBubble text={live.prompt} files={live.attachments} />
+      <AssistantRow>
         <Tools tools={live.tools} />
         {live.confirmations.map((request) => (
           <WriteConfirmation key={request.id} request={request} />
         ))}
-        {text ? <SafeMarkdown markdown={text} /> : <span className="spinner" aria-label={t('companionThinking')} />}
+        {text ? (
+          <SafeMarkdown markdown={text} />
+        ) : (
+          <span className="companion-typing" role="status" aria-label={t('companionThinking')}>
+            <span />
+            <span />
+            <span />
+          </span>
+        )}
         {live.error ? <p className="text-danger small">{t(`errors.${live.error}`)}</p> : null}
-      </div>
+      </AssistantRow>
     </>
   )
 }

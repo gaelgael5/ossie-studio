@@ -22,6 +22,8 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from ossie_studio.api.common import CurrentUser
+from ossie_studio.app_settings.service import COMPANION_ATTACHMENT_MAX_BYTES, value_of
+from ossie_studio.companions import attachments as attached
 from ossie_studio.companions import errors as companion_errors
 from ossie_studio.companions.catalog import BY_ID, CATALOG
 from ossie_studio.companions.conversation import (
@@ -35,7 +37,7 @@ from ossie_studio.companions.errors import CompanionError
 from ossie_studio.companions.runtime import CompanionEvent
 from ossie_studio.companions.sessions import CompanionSessions
 from ossie_studio.companions.settings import db_list_accepted
-from ossie_studio.deps import ConnDep
+from ossie_studio.deps import ConnDep, get_settings
 from ossie_studio.errors import ApiError
 from ossie_studio.mcp_surface.guard import resource_url
 
@@ -78,6 +80,8 @@ class MessageIn(BaseModel):
     # Bornes vérifiées dans la route, pour un refus nommé (jamais une troncature).
     text: str
     context: MessageContext | None = None
+    # Fichiers texte joints, lus par le navigateur (demande de Gael du 07/12/2026).
+    attachments: list[attached.Attachment] = Field(default_factory=list)
 
 
 def _sessions(request: Request) -> CompanionSessions:
@@ -91,13 +95,36 @@ def _companion_or_404(companion_id: str) -> None:
 
 
 def _prompt(body: MessageIn) -> str:
-    """Le message tel que le compagnon le reçoit : précédé du contexte d'écran."""
+    """Le message tel que le compagnon le reçoit : précédé du contexte d'écran, puis des
+    fichiers joints."""
+    files = attached.prompt_block(body.attachments)
     if body.context is None:
-        return body.text
+        return files + body.text
     where = f"screen {body.context.screen}"
     if body.context.object is not None:
         where += f"; selected {body.context.object.type} {body.context.object.key}"
-    return f"[Ossie-studio context: {where}]\n\n{body.text}"
+    return f"[Ossie-studio context: {where}]\n\n{files}{body.text}"
+
+
+async def _attachment_max_bytes(conn: ConnDep, request: Request) -> int:
+    return await value_of(conn, await get_settings(request), COMPANION_ATTACHMENT_MAX_BYTES)
+
+
+def _check_message(body: MessageIn, max_bytes: int) -> None:
+    """Refus nommés, jamais une troncature. Un message peut n'être que des fichiers."""
+    if not body.text.strip() and not body.attachments:
+        raise ApiError("invalid_request", status_code=400, fields=[attached.EMPTY])
+    if len(body.text) > MAX_PROMPT_CHARS:
+        raise ApiError("invalid_request", status_code=400, fields=["companion_message_too_long"])
+    refused = attached.check(body.attachments, max_bytes)
+    if refused is not None:
+        raise ApiError(
+            "invalid_request",
+            status_code=400,
+            fields=[refused],
+            max_kb=max_bytes // 1024,
+            max_files=attached.MAX_ATTACHMENTS,
+        )
 
 
 async def _relay(
@@ -127,7 +154,9 @@ async def _relay(
 
 
 @router.get("")
-async def list_available(conn: ConnDep, user: CurrentUser) -> list[dict[str, Any]]:
+async def list_available(
+    conn: ConnDep, request: Request, user: CurrentUser
+) -> list[dict[str, Any]]:
     """Les compagnons acceptés sur l'application, et si la personne y est reliée.
     Vide : le bouton du volet n'apparaît pas (ticket b4ebfb45)."""
     accepted = await db_list_accepted(conn)
@@ -139,8 +168,16 @@ async def list_available(conn: ConnDep, user: CurrentUser) -> list[dict[str, Any
             user.id,
         )
     }
+    max_bytes = await _attachment_max_bytes(conn, request)
     return [
-        {"id": c.id, "label": c.label, "linked": c.id in linked, "max_chars": MAX_PROMPT_CHARS}
+        {
+            "id": c.id,
+            "label": c.label,
+            "linked": c.id in linked,
+            "max_chars": MAX_PROMPT_CHARS,
+            "max_attachment_bytes": max_bytes,
+            "max_attachments": attached.MAX_ATTACHMENTS,
+        }
         for c in CATALOG
         if c.id in accepted
     ]
@@ -168,10 +205,7 @@ async def clear_conversation(
 async def send_message(
     companion_id: str, body: MessageIn, conn: ConnDep, request: Request, user: CurrentUser
 ) -> StreamingResponse:
-    if not body.text.strip():
-        raise ApiError("invalid_request", status_code=400, fields=["companion_message_empty"])
-    if len(body.text) > MAX_PROMPT_CHARS:
-        raise ApiError("invalid_request", status_code=400, fields=["companion_message_too_long"])
+    _check_message(body, await _attachment_max_bytes(conn, request))
     history = await db_list_messages(conn, user.id, companion_id)
     try:
         events = await _sessions(request).stream(
@@ -180,7 +214,14 @@ async def send_message(
     except CompanionError as exc:
         raise ApiError(exc.code, status_code=_STATUS[exc.code]) from exc
     # Stocké tel que tapé (sans le contexte), une fois le tour accepté.
-    await db_add_message(conn, user.id, companion_id, "user", body.text)
+    await db_add_message(
+        conn,
+        user.id,
+        companion_id,
+        "user",
+        body.text,
+        attachments=attached.summary(body.attachments),
+    )
     return StreamingResponse(
         _relay(request, user.id, companion_id, events),
         media_type="text/event-stream",
