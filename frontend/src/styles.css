@@ -8231,7 +8231,33 @@ body.split-dragging {
 }
 .companion-send {
   flex: 0 0 auto;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
   border-radius: 8px;
+  background: var(--primary);
+  color: var(--primary-fg);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.companion-send:hover:not(:disabled) {
+  background: var(--primary-hover);
+}
+.companion-send:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.companion-send:disabled {
+  background: var(--surface-muted);
+  color: var(--muted);
+  cursor: default;
+}
+.companion-send .spinner {
+  width: 14px;
+  height: 14px;
 }
 .companion-input-row {
   display: flex;
