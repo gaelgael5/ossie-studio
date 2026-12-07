@@ -18,7 +18,7 @@ from tests.space_fixture import ApiSpace, forge_edit, make_api_space
 
 # Un objet que l'écran écrit sans réseau : un contrat de l'espace Contrats (la source
 # `openapi` qui servait ici a quitté les Sources, ticket e3ea0336).
-MANIFEST = "contrats/ctr-x/contrat.yaml"
+MANIFEST = "contrats/ventes.ctr-x.contrat.yaml"
 
 
 def _manifest(key: str, name: str) -> str:
@@ -31,7 +31,7 @@ async def sp(client: AsyncClient, app: FastAPI, tmp_path: Path) -> ApiSpace:
 
 
 async def _declare(sp: ApiSpace, key: str = "CTR-X") -> None:
-    body = {"key": key, "name": key, "format": "openapi"}
+    body = {"key": key, "name": key, "format": "openapi", "domain": "ventes"}
     response = await sp.client.post(f"{sp.base}/contrats", json=body)
     assert response.status_code == 201, response.text
 
@@ -76,10 +76,10 @@ async def test_meme_objet_publie_par_un_autre_signale(sp: ApiSpace) -> None:
 
 
 async def test_suppression_cote_publie_signalee(sp: ApiSpace) -> None:
-    forge_edit(sp, {"contrats/ctr-y/contrat.yaml": _manifest("CTR-Y", "Y")})
+    forge_edit(sp, {"contrats/ventes.ctr-y.contrat.yaml": _manifest("CTR-Y", "Y")})
     put = await sp.client.patch(f"{sp.base}/contrats/CTR-Y", json={"name": "Y modifié"})
     assert put.status_code == 200, put.text
-    forge_edit(sp, {"contrats/ctr-y/contrat.yaml": None})
+    forge_edit(sp, {"contrats/ventes.ctr-y.contrat.yaml": None})
     draft = await _draft(sp)
     assert draft["objects"][0]["state"] == "modified"  # type: ignore[index]
     assert draft["objects"][0]["changed_upstream"] is True  # type: ignore[index]
@@ -136,8 +136,8 @@ async def test_archive_suppression_et_modification(sp: ApiSpace) -> None:
     forge_edit(
         sp,
         {
-            "contrats/ctr-y/contrat.yaml": _manifest("CTR-Y", "Y"),
-            "contrats/ctr-z/contrat.yaml": _manifest("CTR-Z", "Z"),
+            "contrats/ventes.ctr-y.contrat.yaml": _manifest("CTR-Y", "Y"),
+            "contrats/ventes.ctr-z.contrat.yaml": _manifest("CTR-Z", "Z"),
         },
     )
     put = await sp.client.patch(f"{sp.base}/contrats/CTR-Y", json={"name": "Y modifié"})
@@ -146,11 +146,11 @@ async def test_archive_suppression_et_modification(sp: ApiSpace) -> None:
     assert deleted.status_code == 204, deleted.text
     manifest, files = _archive((await sp.client.get(f"{sp.base}/draft/archive")).content)
     states = {o["path"]: o["state"] for o in manifest["objects"]}
-    assert states["contrats/ctr-y/contrat.yaml"] == "modified"
-    assert states["contrats/ctr-z/contrat.yaml"] == "deleted"
+    assert states["contrats/ventes.ctr-y.contrat.yaml"] == "modified"
+    assert states["contrats/ventes.ctr-z.contrat.yaml"] == "deleted"
     # Un objet supprimé n'a pas de fichier : il n'est que dans le manifeste.
-    assert "fichiers/contrats/ctr-z/contrat.yaml" not in files
-    assert b"Y modifi" in files["fichiers/contrats/ctr-y/contrat.yaml"]
+    assert "fichiers/contrats/ventes.ctr-z.contrat.yaml" not in files
+    assert b"Y modifi" in files["fichiers/contrats/ventes.ctr-y.contrat.yaml"]
     modified = next(o for o in manifest["objects"] if o["state"] == "modified")
     assert modified["base_blob"]
 
@@ -239,18 +239,18 @@ async def test_restaurer_garde_le_reste_du_brouillon(sp: ApiSpace) -> None:
     response = await _restore(sp, saved)
     assert response.status_code == 200, response.text
     paths = [o["path"] for o in (await _draft(sp))["objects"]]  # type: ignore[union-attr]
-    assert paths == ["contrats/ctr-w/contrat.yaml", MANIFEST]
+    assert paths == ["contrats/ventes.ctr-w.contrat.yaml", MANIFEST]
 
 
 async def test_restaurer_base_changee_signalee(sp: ApiSpace) -> None:
-    forge_edit(sp, {"contrats/ctr-y/contrat.yaml": _manifest("CTR-Y", "Y")})
+    forge_edit(sp, {"contrats/ventes.ctr-y.contrat.yaml": _manifest("CTR-Y", "Y")})
     put = await sp.client.patch(f"{sp.base}/contrats/CTR-Y", json={"name": "Y modifié"})
     assert put.status_code == 200, put.text
     saved = await _backup(sp)
-    forge_edit(sp, {"contrats/ctr-y/contrat.yaml": _manifest("CTR-Y", "Y publié ailleurs")})
+    forge_edit(sp, {"contrats/ventes.ctr-y.contrat.yaml": _manifest("CTR-Y", "Y publié ailleurs")})
     response = await _restore(sp, saved)
     assert response.status_code == 200, response.text
-    assert response.json()["changed_upstream"] == ["contrats/ctr-y/contrat.yaml"]
+    assert response.json()["changed_upstream"] == ["contrats/ventes.ctr-y.contrat.yaml"]
     assert (await _draft(sp))["changed_upstream_count"] == 1
 
 

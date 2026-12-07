@@ -14,6 +14,7 @@ from ossie_studio.contrats.format import (
     ContractError,
     ContractVersion,
     check_contract,
+    contract_file,
     deposit_version,
     dump_contract,
     parse_contract,
@@ -68,14 +69,17 @@ schemas:
 
 
 def _write(root: Path, rel: str, text: str) -> None:
-    target = root / "contrats/ctr-a" / rel
+    """Écrit le fichier à plat de CTR-A (domaine « ventes ») d'un chemin interne."""
+    target = root / contract_file("ventes", "CTR-A", rel)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(text, encoding="utf-8")
 
 
 @pytest.fixture
 def root(tmp_path: Path) -> Path:
-    save_contract(tmp_path, Contract(key="CTR-A", name="A", format="openapi"), create=True)
+    save_contract(
+        tmp_path, Contract(key="CTR-A", name="A", format="openapi", domain="ventes"), create=True
+    )
     deposit_version(tmp_path, "CTR-A", "v1", "openapi.yaml", _OPENAPI.encode())
     return tmp_path
 
@@ -134,10 +138,10 @@ def test_supprimer_un_schema_supprime_son_repertoire_rien_d_autre(root: Path) ->
         add_schema(root, "CTR-A", OperationSchema(key, key, "POST /messages", "json-schema"), None)
         deposit_schema_version(root, "CTR-A", key, "1.0", "s.json", json.dumps(_SCHEMA).encode())
     remove_schema(root, "CTR-A", "aa")
-    base = root / "contrats/ctr-a"
-    assert not (base / "schemas/aa").exists()
-    assert (base / "schemas/bb/1.0.json").is_file()
-    assert (base / "versions/v1.yaml").is_file()
+    base = root / "contrats"
+    assert not (base / "ventes.ctr-a.aa.1.0.schema.json").exists()
+    assert (base / "ventes.ctr-a.bb.1.0.schema.json").is_file()
+    assert (base / "ventes.ctr-a.v1.version.yaml").is_file()
     contract = read_contract(root, "CTR-A")
     assert contract is not None and [s.key for s in contract.schemas] == ["bb"]
 
@@ -188,7 +192,7 @@ def test_depot_d_un_json_schema_invalide_refuse_rien_n_est_ecrit(root: Path) -> 
     with pytest.raises(ContractError) as error:
         deposit_schema_version(root, "CTR-A", "x", "1.0", "s.json", b'{"type": 12}')
     assert error.value.code == "contract_schema_content_invalid"
-    assert not (root / "contrats/ctr-a/schemas/x").exists()
+    assert not list((root / "contrats").glob("ventes.ctr-a.x.*"))
 
 
 def test_version_par_url_gardee_au_remplacement_puis_retrait(root: Path) -> None:
@@ -204,9 +208,9 @@ def test_version_par_url_gardee_au_remplacement_puis_retrait(root: Path) -> None
     assert contract is not None
     [version] = contract.schemas[0].versions
     assert (version.file, version.url) == ("schemas/x/1.0.yaml", "https://e.test/s.json")
-    assert not (root / "contrats/ctr-a/schemas/x/1.0.json").exists()
+    assert not (root / "contrats/ventes.ctr-a.x.1.0.schema.json").exists()
     remove_schema_version(root, "CTR-A", "x", "1.0")
-    assert not (root / "contrats/ctr-a/schemas/x/1.0.yaml").exists()
+    assert not (root / "contrats/ventes.ctr-a.x.1.0.schema.yaml").exists()
 
 
 def test_update_schema_nom_et_reconnaissance_seulement(root: Path) -> None:
@@ -263,7 +267,7 @@ def test_contrat_sans_schemas_reecrit_a_l_identique() -> None:
 def test_url_sur_une_version_marquee_depuis_raw_refusee(tmp_path: Path) -> None:
     contract = Contract("CTR-A", "A", "openapi", versions=(
         ContractVersion("v1", source="depot", path="a.yaml", url="https://e.test/a"),
-    ))  # fmt: skip
+    ), domain="ventes")  # fmt: skip
     assert "contract_version_origin_invalid" in [p.code for p in check_contract(tmp_path, contract)]
 
 

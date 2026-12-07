@@ -147,7 +147,7 @@ def test_manifeste_et_fichiers_qui_ne_sont_pas_des_documents() -> None:
         found = index_file(path, b"# X\n")
         assert (found.documents, found.facts, found.keys) == ([], None, [f"path:{path}"]), path
     # Hors de `documentation/`, rien de l'espace Documentation.
-    assert file_facts("contrats/ctr-a/documents/guide.md", b"# X\n") is None
+    assert file_facts("contrats/ventes.ctr-a.guide.document.md", b"# X\n") is None
     assert INDEXER_VERSION >= 22
 
 

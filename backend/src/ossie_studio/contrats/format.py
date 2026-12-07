@@ -16,15 +16,27 @@ Décisions de Gael :
   raw, suivis et non éditables ici ;
 - **un fichier déposé ne produit rien dans raw** (règle provisoire) : il vit sous
   `contrats/`, qu'aucune collecte ne lit ;
-- **un répertoire par type de document**, chemin déduit de la clé.
+- **un domaine par contrat**, propre aux contrats (Gael, 07/12/2026 : libellé libre,
+  sans lien avec les domaines des modèles), **obligatoire** ; les fichiers sont nommés
+  **à plat comme les datasets**, préfixés par le domaine et la clé.
 
 ```
-contrats/<clé en minuscules>/
-  contrat.yaml
-  versions/<version>.<ext>        ← fichiers déposés, tels quels
-  versions/swagger2/<version>.<ext> ← Swagger 2.0 reçu, quand la version en est convertie
-  documents/<clé du document>.md  ← documents rédigés
+contrats/<domaine>.<clé>.contrat.yaml
+contrats/<domaine>.<clé>.<version>.version.<ext>       ← fichiers déposés, tels quels
+contrats/<domaine>.<clé>.<version>.swagger2.<ext>      ← Swagger 2.0 reçu, quand converti
+contrats/<domaine>.<clé>.<document>.document.md        ← documents rédigés
+contrats/<domaine>.<clé>.<schéma>.<version>.schema.<ext> ← schémas complémentaires
 ```
+
+`<clé>` est en minuscules. Ni un domaine (slug) ni une clé ne contiennent de point :
+`<domaine>.<clé>.` se découpe sans ambiguïté. Un nom de version peut en contenir, d'où
+le suffixe de nature avant l'extension : deux fichiers d'un contrat ne se confondent
+jamais. Le domaine est porté par le nom de fichier seul (comme la nature d'un dataset) ;
+la clé reste unique parmi tous les contrats, les références par clé restent valables.
+Le manifeste garde des chemins **internes** (`versions/v1.yaml`, `documents/x.md`…),
+traduits en noms à plat par `contract_file` : changer de domaine renomme les fichiers
+sans réécrire le manifeste. L'ancien rangement en répertoire (`contrats/<clé>/`) n'est
+plus lu (aucun contrat existant à reprendre, Gael, 07/12/2026).
 
 Les contrôles se font à la lecture, chacun avec la clé en cause ; une version ou un
 document marqué depuis raw dont la cible a disparu est **signalé, pas supprimé**.
@@ -39,7 +51,6 @@ la vue. Un chemin de contenu garde sa forme (`sources/<source>/raw/<copie>`) :
 from __future__ import annotations
 
 import re
-import shutil
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -49,12 +60,18 @@ import yaml
 
 from ossie_studio.cartographie.model import is_valid_key
 from ossie_studio.contrats.raw import RawContracts, raw_path, split_raw_path
+from ossie_studio.contrats.schema_model import (
+    SCHEMAS_DIR,
+    OperationSchema,
+    parse_schemas,
+    schema_problems,
+)
 from ossie_studio.contrats.schema_model import SIGNALED as SCHEMA_SIGNALED
-from ossie_studio.contrats.schema_model import OperationSchema, parse_schemas, schema_problems
 from ossie_studio.parsers import avro, graphql, openapi, swagger2, wsdl
 from ossie_studio.parsers.markdown import DOCS_DIR
 from ossie_studio.problems import Problem
 from ossie_studio.referentiels.model import dump_model
+from ossie_studio.slugs import slugify
 from ossie_studio.sources.paths import MANIFEST_FILENAME, SOURCES_DIR, is_valid_source_slug
 
 CONTRATS_DIR = "contrats"
@@ -86,6 +103,17 @@ _EXTENSIONS: dict[str, dict[str, str]] = {
 _VERSION_NAME = re.compile(r"^[a-z0-9]+(?:[.-][a-z0-9]+)*$")
 # Clé d'un document : minuscules, chiffres et tirets simples.
 _DOCUMENT_KEY = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+# Domaine d'un contrat : un slug (`slugs.slugify`), jamais de point (il préfixe les noms).
+_DOMAIN = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+# Suffixes de nature des fichiers à plat (voir l'en-tête).
+MANIFEST_SUFFIX = "contrat.yaml"
+VERSION_SUFFIX = "version"
+ORIGINAL_SUFFIX = "swagger2"
+DOCUMENT_NATURE = "document"
+SCHEMA_SUFFIX = "schema"
+# Un chemin interne de forme inconnue (manifeste retouché à la main) ne désigne aucun
+# fichier : ce nom, sans barre oblique, n'existe jamais et ne sort pas de `contrats/`.
+_NOWHERE = "!inconnu"
 
 
 # --- Modèle -------------------------------------------------------------------------------
@@ -171,6 +199,10 @@ class Contract:
     # Schémas complémentaires rattachés à une opération (ticket 937bfcea,
     # `contrats/schema_model.py`).
     schemas: tuple[OperationSchema, ...] = ()
+    # Le domaine (Gael, 07/12/2026) : lu dans le nom du manifeste, jamais écrit dedans
+    # (`mapping`) ; vide pour un contrat qui n'est pas encore rangé. En dernier : les
+    # contrats se construisent aussi par position.
+    domain: str = ""
 
     def mapping(self) -> dict[str, Any]:
         out: dict[str, Any] = {"cle": self.key, "nom": self.name, "format": self.format}
@@ -205,23 +237,107 @@ class ContractError(Exception):
         self.detail = detail
 
 
-# --- Chemins (toujours déduits de la clé, jamais choisis) --------------------------------
+# --- Chemins (toujours déduits du domaine et de la clé, jamais choisis) -----------------
 
 
-def contract_dir(key: str) -> str:
-    return f"{CONTRATS_DIR}/{key.lower()}"
+def is_valid_domain(domain: str) -> bool:
+    return bool(_DOMAIN.fullmatch(domain))
 
 
-def manifest_path(key: str) -> str:
-    return f"{contract_dir(key)}/{MANIFEST_NAME}"
+def domain_slug(label: str) -> str:
+    """Le domaine d'un libellé saisi (Gael, 07/12/2026 : libellé libre, slugifié) ; vide
+    si le libellé n'a rien d'exploitable — le domaine est obligatoire, l'appelant refuse."""
+    return slugify(label.strip(), fallback="")
 
 
-def document_path(key: str, document_key: str) -> str:
-    return f"{contract_dir(key)}/{DOCUMENTS_DIR}/{document_key}{DOCUMENT_SUFFIX}"
+def contract_prefix(domain: str, key: str) -> str:
+    """Le préfixe commun à tous les fichiers d'un contrat : `contrats/<domaine>.<clé>`."""
+    return f"{CONTRATS_DIR}/{domain}.{key.lower()}"
+
+
+def _flat_name(inner: str) -> str:
+    """Le nom à plat (après `<domaine>.<clé>.`) d'un chemin interne du manifeste."""
+    parts = inner.split("/")
+    if parts == [MANIFEST_NAME]:
+        return MANIFEST_SUFFIX
+    stem, dot, ext = parts[-1].rpartition(".")
+    if not dot or not stem or not ext:
+        return _NOWHERE
+    if len(parts) == 2 and parts[0] == VERSIONS_DIR:
+        return f"{stem}.{VERSION_SUFFIX}.{ext}"
+    if len(parts) == 3 and parts[:2] == [VERSIONS_DIR, ORIGINALS_DIR]:
+        return f"{stem}.{ORIGINAL_SUFFIX}.{ext}"
+    if len(parts) == 2 and parts[0] == DOCUMENTS_DIR and f".{ext}" == DOCUMENT_SUFFIX:
+        return f"{stem}.{DOCUMENT_NATURE}.{ext}"
+    if len(parts) == 3 and parts[0] == SCHEMAS_DIR:
+        return f"{parts[1]}.{stem}.{SCHEMA_SUFFIX}.{ext}"
+    return _NOWHERE
+
+
+def contract_file(domain: str, key: str, inner: str) -> str:
+    """Le fichier à plat (relatif à la racine) d'un chemin interne du manifeste
+    (`contrat.yaml`, `versions/…`, `versions/swagger2/…`, `documents/…`, `schemas/…`)."""
+    return f"{contract_prefix(domain, key)}.{_flat_name(inner)}"
+
+
+def contract_path(contract: Contract, inner: str) -> str:
+    return contract_file(contract.domain, contract.key, inner)
+
+
+def manifest_path(domain: str, key: str) -> str:
+    return contract_file(domain, key, MANIFEST_NAME)
+
+
+def document_path(domain: str, key: str, document_key: str) -> str:
+    return contract_file(domain, key, f"{DOCUMENTS_DIR}/{document_key}{DOCUMENT_SUFFIX}")
+
+
+def split_contract_file(rel: str) -> tuple[str, str] | None:
+    """Le domaine et la clé (en minuscules) d'un fichier de contrat à plat, ou None pour
+    un chemin qui n'en est pas un."""
+    parts = rel.split("/")
+    if len(parts) != 2 or parts[0] != CONTRATS_DIR:
+        return None
+    pieces = parts[1].split(".")
+    if len(pieces) < 3 or not is_valid_domain(pieces[0]) or not _DOMAIN.fullmatch(pieces[1]):
+        return None
+    return pieces[0], pieces[1]
+
+
+def is_manifest_file(rel: str) -> bool:
+    found = split_contract_file(rel)
+    return found is not None and rel == manifest_path(*found)
+
+
+def find_manifest(root: Path, key: str) -> str | None:
+    """Le manifeste du contrat de cette clé, quel que soit son domaine, ou None."""
+    if not is_valid_key(key):
+        return None
+    base = root / CONTRATS_DIR
+    if not base.is_dir():
+        return None
+    for found in sorted(base.glob(f"*.{key.lower()}.{MANIFEST_SUFFIX}")):
+        rel = f"{CONTRATS_DIR}/{found.name}"
+        if found.is_file() and is_manifest_file(rel):
+            return rel
+    return None
+
+
+def contract_files(root: Path, domain: str, key: str) -> list[str]:
+    """Tous les fichiers d'un contrat (préfixe `<domaine>.<clé>.`), triés."""
+    base = root / CONTRATS_DIR
+    if not base.is_dir():
+        return []
+    prefix = f"{domain}.{key.lower()}."
+    return sorted(
+        f"{CONTRATS_DIR}/{f.name}"
+        for f in base.iterdir()
+        if f.is_file() and f.name.startswith(prefix)
+    )
 
 
 def version_file(name: str, extension: str) -> str:
-    """Le fichier d'une version déposée, relatif au répertoire du contrat."""
+    """Le chemin interne d'une version déposée (traduit par `contract_file`)."""
     return f"{VERSIONS_DIR}/{name}.{extension}"
 
 
@@ -244,7 +360,7 @@ def _expected_files(fmt: str, name: str) -> set[str]:
 
 
 def original_file(name: str, extension: str) -> str:
-    """Le Swagger 2.0 reçu d'une version convertie, relatif au répertoire du contrat."""
+    """Le chemin interne du Swagger 2.0 reçu d'une version convertie."""
     return f"{VERSIONS_DIR}/{ORIGINALS_DIR}/{name}.{extension}"
 
 
@@ -385,7 +501,7 @@ def version_content_path(
     """Le fichier qui porte le contenu d'une version : le fichier déposé, ou la copie
     tenue dans raw ; None s'il manque."""
     if version.deposited:
-        rel = f"{contract_dir(contract.key)}/{version.file}"
+        rel = contract_path(contract, version.file)
         return rel if (root / rel).is_file() else None
     return raw_contract_path(root, raw, contract.format, version.source, version.path)
 
@@ -394,14 +510,14 @@ def original_path(contract: Contract, version: ContractVersion) -> str | None:
     """Le Swagger 2.0 reçu d'une version convertie (relatif à la racine), None sinon."""
     if not version.original:
         return None
-    return f"{contract_dir(contract.key)}/{version.original}"
+    return contract_path(contract, version.original)
 
 
 def document_content_path(
     root: Path, raw: RawContracts | None, contract: Contract, document: ContractDocument
 ) -> str | None:
     if document.written:
-        rel = document_path(contract.key, document.key)
+        rel = document_path(contract.domain, contract.key, document.key)
         return rel if (root / rel).is_file() else None
     return raw_document_path(root, raw, document.source, document.path)
 
@@ -625,14 +741,13 @@ def _version_problems(
         return [problem("contract_version_origin_invalid")]
     if version.original and (
         version.original not in _expected_originals(contract.format, version.name)
-        or not (root / contract_dir(contract.key) / version.original).is_file()
+        or not (root / contract_path(contract, version.original)).is_file()
     ):
         return [problem("contract_version_file_invalid", version.original)]
     if version.deposited:
         if version.file not in _expected_files(contract.format, version.name):
             return [problem("contract_version_file_invalid", version.file)]
-        rel = f"{contract_dir(contract.key)}/{version.file}"
-        target = root / rel
+        target = root / contract_path(contract, version.file)
         if not target.is_file():
             return [problem("contract_version_file_missing")]
         if detect_format(version.file, target.read_bytes()) != contract.format:
@@ -670,7 +785,7 @@ def _document_problems(
     if not document.written and not (document.source and document.path):
         out.append(problem("contract_document_origin_invalid"))
     elif document.written:
-        if not (root / document_path(contract.key, document.key)).is_file():
+        if not (root / document_path(contract.domain, contract.key, document.key)).is_file():
             out.append(problem("contract_document_file_missing"))
     elif raw is not None and raw_document_path(root, raw, document.source, document.path) is None:
         out.append(problem("contract_document_raw_missing", document.path))
@@ -684,10 +799,12 @@ def check_contract(
     la clé en cause ; ceux qui dépendent des autres contrats (clé en double) sont vus
     par `read_contracts`. Sans `raw`, les cibles marquées depuis raw ne sont pas
     vérifiées (inconnues ici) : seule l'existence de leur source l'est."""
-    path = path or manifest_path(contract.key)
+    path = path or manifest_path(contract.domain, contract.key)
     problems: list[Problem] = []
     if not is_valid_key(contract.key):
         problems.append(Problem(path, "contract_key_invalid", contract.key))
+    if not is_valid_domain(contract.domain):
+        problems.append(Problem(path, "contract_domain_invalid", contract.domain or contract.key))
     if not contract.name.strip():
         problems.append(Problem(path, "contract_name_missing", contract.key))
     if contract.format not in FORMATS:
@@ -716,7 +833,7 @@ def check_contract(
     if contract.schemas:
         problems.extend(
             schema_problems(
-                root / contract_dir(contract.key),
+                lambda inner: root / contract_path(contract, inner),
                 path,
                 contract.schemas,
                 verifiable_operations(root, raw, contract),
@@ -761,15 +878,23 @@ class ContractsRead:
 
 
 def contract_manifests(root: Path) -> list[str]:
-    """Les `contrat.yaml` de l'espace (chemins relatifs), triés."""
+    """Les manifestes `<domaine>.<clé>.contrat.yaml` de l'espace (chemins relatifs), triés."""
     base = root / CONTRATS_DIR
     if not base.is_dir():
         return []
     return sorted(
-        f"{CONTRATS_DIR}/{d.name}/{MANIFEST_NAME}"
-        for d in base.iterdir()
-        if d.is_dir() and (d / MANIFEST_NAME).is_file()
+        rel
+        for f in base.iterdir()
+        if f.is_file() and is_manifest_file(rel := f"{CONTRATS_DIR}/{f.name}")
     )
+
+
+def read_manifest(root: Path, path: str) -> Contract:
+    """Le contrat d'un manifeste, avec le domaine lu dans son nom. Lève comme
+    `parse_contract` (et OSError, UnicodeDecodeError)."""
+    contract = parse_contract((root / path).read_text(encoding="utf-8"))
+    found = split_contract_file(path)
+    return replace(contract, domain=found[0] if found else "")
 
 
 def read_contracts(root: Path, raw: RawContracts | None = None) -> ContractsRead:
@@ -780,7 +905,7 @@ def read_contracts(root: Path, raw: RawContracts | None = None) -> ContractsRead
     by_key: dict[str, str] = {}
     for path in contract_manifests(root):
         try:
-            contract = parse_contract((root / path).read_text(encoding="utf-8"))
+            contract = read_manifest(root, path)
         except (OSError, UnicodeDecodeError) as exc:
             out.problems.append(Problem(path, "contract_unreadable", str(exc)))
             continue
@@ -791,8 +916,8 @@ def read_contracts(root: Path, raw: RawContracts | None = None) -> ContractsRead
         if contract.key in by_key:
             out.problems.append(Problem(path, "contract_key_duplicate", contract.key))
             continue
-        if is_valid_key(contract.key) and path != manifest_path(contract.key):
-            out.problems.append(Problem(path, "contract_dir_mismatch", contract.key))
+        if is_valid_key(contract.key) and path != manifest_path(contract.domain, contract.key):
+            out.problems.append(Problem(path, "contract_file_mismatch", contract.key))
         by_key[contract.key] = path
         out.contracts.append(contract)
         out.paths[contract.key] = path
@@ -806,7 +931,7 @@ def load_contracts(root: Path) -> dict[str, Contract]:
     out: dict[str, Contract] = {}
     for path in contract_manifests(root):
         try:
-            contract = parse_contract((root / path).read_text(encoding="utf-8"))
+            contract = read_manifest(root, path)
         except (OSError, UnicodeDecodeError, ContractError):
             continue
         out.setdefault(contract.key, contract)
@@ -814,10 +939,15 @@ def load_contracts(root: Path) -> dict[str, Contract]:
 
 
 def read_contract(root: Path, key: str) -> Contract | None:
-    target = root / manifest_path(key)
-    if not is_valid_key(key) or not target.is_file():
-        return None
-    return parse_contract(target.read_text(encoding="utf-8"))
+    """Le contrat de cette clé, quel que soit son domaine (lu dans le nom du manifeste)."""
+    path = find_manifest(root, key)
+    return read_manifest(root, path) if path is not None else None
+
+
+def contract_domains(root: Path) -> list[str]:
+    """Les domaines des contrats présents, triés : il n'y a pas d'autre liste des
+    domaines (Gael, 07/12/2026), un domaine existe dès qu'un contrat y est rangé."""
+    return sorted({found[0] for p in contract_manifests(root) if (found := split_contract_file(p))})
 
 
 # --- Écritures (déterministes, dans la copie de travail du brouillon) ---------------------
@@ -837,9 +967,9 @@ def _unlink_version_file(root: Path, contract: Contract, version: ContractVersio
     que son nom désigne (un manifeste modifié à la main ne fait rien supprimer
     ailleurs)."""
     if version.file in _expected_files(contract.format, version.name):
-        (root / contract_dir(contract.key) / version.file).unlink(missing_ok=True)
+        (root / contract_path(contract, version.file)).unlink(missing_ok=True)
     if version.original in _expected_originals(contract.format, version.name):
-        (root / contract_dir(contract.key) / version.original).unlink(missing_ok=True)
+        (root / contract_path(contract, version.original)).unlink(missing_ok=True)
 
 
 def _blocking(problems: list[Problem]) -> list[Problem]:
@@ -852,14 +982,16 @@ def _blocking(problems: list[Problem]) -> list[Problem]:
 
 
 def save_contract(root: Path, contract: Contract, *, create: bool) -> list[Problem]:
-    """Écrit le `contrat.yaml`. Refuse (problèmes rendus, rien d'écrit) un contrat mal
-    formé, une clé déjà prise à la création, ou une clé changée (elle est figée : le
-    manifeste se réécrit toujours à l'emplacement que sa clé désigne)."""
-    path = manifest_path(contract.key)
-    exists = (root / path).is_file()
-    if create and exists:
+    """Écrit le manifeste. Refuse (problèmes rendus, rien d'écrit) un contrat mal formé,
+    une clé déjà prise à la création — dans n'importe quel domaine : la clé reste unique
+    parmi tous les contrats —, ou une clé changée (figée : le manifeste se réécrit
+    toujours à l'emplacement que son domaine et sa clé désignent). Le domaine change par
+    `move_contract`, jamais ici."""
+    path = manifest_path(contract.domain, contract.key)
+    existing = find_manifest(root, contract.key)
+    if create and existing is not None:
         return [Problem(path, "contract_key_duplicate", contract.key)]
-    if not create and not exists:
+    if not create and existing != path:
         return [Problem(path, "contract_not_found", contract.key)]
     problems = _blocking(check_contract(root, contract, path))
     if problems:
@@ -922,10 +1054,10 @@ def deposit_version(
     if existing is None:
         versions.append(version)
     updated = replace(contract, versions=tuple(versions))
-    _write(root, f"{contract_dir(key)}/{version.file}", received.content)
+    _write(root, contract_path(contract, version.file), received.content)
     if received.original is not None:
-        _write(root, f"{contract_dir(key)}/{version.original}", received.original)
-    _write(root, manifest_path(key), dump_contract(updated))
+        _write(root, contract_path(contract, version.original), received.original)
+    _write(root, contract_path(contract, MANIFEST_NAME), dump_contract(updated))
     return updated, existing is not None
 
 
@@ -956,7 +1088,10 @@ def expose_version(
     problems = _blocking(check_contract(root, updated, raw=raw))
     if problems:
         raise ContractError(problems[0].code, problems[0].detail)
-    _write(root, manifest_path(contract.key), dump_contract(updated))
+    if find_manifest(root, contract.key) not in (None, contract_path(contract, MANIFEST_NAME)):
+        # Le contrat existe déjà dans un autre domaine : la clé est unique (07/12/2026).
+        raise ContractError("contract_key_duplicate", contract.key)
+    _write(root, contract_path(contract, MANIFEST_NAME), dump_contract(updated))
     return updated
 
 
@@ -1047,7 +1182,7 @@ def remove_version(root: Path, key: str, name: str) -> Contract:
             replace(d, version="") if d.version == name else d for d in contract.documents
         ),
     )
-    _write(root, manifest_path(key), dump_contract(updated))
+    _write(root, contract_path(contract, MANIFEST_NAME), dump_contract(updated))
     return updated
 
 
@@ -1066,7 +1201,9 @@ def add_document(root: Path, raw: RawContracts, key: str, document: ContractDocu
     problems = [
         p
         for p in _blocking(
-            _document_problems(root, raw, updated, manifest_path(key), rank, document)
+            _document_problems(
+                root, raw, updated, contract_path(contract, MANIFEST_NAME), rank, document
+            )
         )
         if p.code != "contract_document_file_missing"
     ]
@@ -1077,9 +1214,10 @@ def add_document(root: Path, raw: RawContracts, key: str, document: ContractDocu
         and raw_document_path(root, raw, document.source, document.path) is None
     ):
         raise ContractError("contract_document_raw_missing", document.path)
-    if document.written and not (root / document_path(key, document.key)).is_file():
-        _write(root, document_path(key, document.key), "")
-    _write(root, manifest_path(key), dump_contract(updated))
+    written = document_path(contract.domain, contract.key, document.key)
+    if document.written and not (root / written).is_file():
+        _write(root, written, "")
+    _write(root, contract_path(contract, MANIFEST_NAME), dump_contract(updated))
     return updated
 
 
@@ -1093,11 +1231,11 @@ def remove_document(root: Path, key: str, document_key: str) -> Contract:
     if document is None:
         raise ContractError("contract_document_not_found", document_key)
     if document.written and is_valid_document_key(document_key):
-        (root / document_path(key, document_key)).unlink(missing_ok=True)
+        (root / document_path(contract.domain, contract.key, document_key)).unlink(missing_ok=True)
     updated = replace(
         contract, documents=tuple(d for d in contract.documents if d.key != document_key)
     )
-    _write(root, manifest_path(key), dump_contract(updated))
+    _write(root, contract_path(contract, MANIFEST_NAME), dump_contract(updated))
     return updated
 
 
@@ -1114,12 +1252,34 @@ def save_document_text(root: Path, key: str, document_key: str, text: str) -> No
         raise ContractError("contract_document_not_written", document_key)
     if not is_valid_document_key(document_key):
         raise ContractError("contract_document_key_invalid", document_key)
-    _write(root, document_path(key, document_key), text)
+    _write(root, document_path(contract.domain, contract.key, document_key), text)
 
 
 def delete_contract(root: Path, key: str) -> None:
-    """Supprime le répertoire du contrat, jamais ce qui est dans raw."""
-    target = root / contract_dir(key)
-    if not is_valid_key(key) or not target.is_dir():
+    """Supprime tous les fichiers du contrat (préfixe `<domaine>.<clé>.`), jamais ce qui
+    est dans raw."""
+    contract = read_contract(root, key)
+    if contract is None:
         raise ContractError("contract_not_found", key)
-    shutil.rmtree(target)
+    for rel in contract_files(root, contract.domain, contract.key):
+        (root / rel).unlink()
+
+
+def move_contract(root: Path, key: str, domain: str) -> Contract:
+    """Range le contrat dans un autre domaine (Gael, 07/12/2026 : le domaine se change
+    après la création) : chacun de ses fichiers est renommé, le manifeste n'est pas
+    réécrit (ses chemins sont internes). Lève ContractError : contrat introuvable,
+    domaine invalide. Même domaine : rien ne change."""
+    contract = read_contract(root, key)
+    if contract is None:
+        raise ContractError("contract_not_found", key)
+    if not is_valid_domain(domain):
+        raise ContractError("contract_domain_invalid", domain)
+    if domain == contract.domain:
+        return contract
+    old = f"{contract.domain}.{contract.key.lower()}."
+    new = f"{domain}.{contract.key.lower()}."
+    for rel in contract_files(root, contract.domain, contract.key):
+        name = rel.split("/", 1)[1]
+        (root / rel).rename(root / CONTRATS_DIR / f"{new}{name[len(old) :]}")
+    return replace(contract, domain=domain)

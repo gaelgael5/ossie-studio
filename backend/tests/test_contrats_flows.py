@@ -54,9 +54,9 @@ _FILES = {
     "cartographie/objets/application/app-commandes.yaml": (
         "cle: APP-COMMANDES\ntype: application\nnom: Gestion des commandes\n"
     ),
-    "contrats/ctr-commandes/contrat.yaml": _CONTRACT,
-    "contrats/ctr-commandes/versions/v1.yaml": _V1,
-    "contrats/ctr-commandes/versions/v2.yaml": _V2,
+    "contrats/ventes.ctr-commandes.contrat.yaml": _CONTRACT,
+    "contrats/ventes.ctr-commandes.v1.version.yaml": _V1,
+    "contrats/ventes.ctr-commandes.v2.version.yaml": _V2,
 }
 _REFS = [{"contrat": "CTR-COMMANDES", "operation": "POST /commandes"}, {"contrat": "CTR-COMMANDES"}]
 
@@ -103,11 +103,11 @@ def test_reference_cassee_signalee_quand_le_contrat_change(tmp_path: Path) -> No
     root = tmp_path / "espace"
     _write(root, {**_FILES, "cartographie/objets/flux/rel-envoie.yaml": _flow(_REFS)})
     assert _flow_problems(root) == []
-    (root / "contrats/ctr-commandes/contrat.yaml").write_text(
+    (root / "contrats/ventes.ctr-commandes.contrat.yaml").write_text(
         _CONTRACT.replace("- version: v1\n  fichier: versions/v1.yaml\n", ""), encoding="utf-8"
     )
     assert _flow_problems(root) == [("flow_operation_unknown", "CTR-COMMANDES · POST /commandes")]
-    (root / "contrats/ctr-commandes/contrat.yaml").unlink()
+    (root / "contrats/ventes.ctr-commandes.contrat.yaml").unlink()
     assert ("flow_contract_unknown", "CTR-COMMANDES") in _flow_problems(root)
 
 
@@ -174,7 +174,11 @@ _GET = [{"contrat": "CTR-COMMANDES", "operation": "GET /commandes/{id}"}]
 def _marked_files() -> dict[str, str]:
     """La v2 marquée depuis raw : la vue ne porte que le manifeste de la source."""
     files = {k: v for k, v in _FILES.items() if not k.endswith("v2.yaml")}
-    return {**files, **source_manifest("depot"), "contrats/ctr-commandes/contrat.yaml": _MARKED}
+    return {
+        **files,
+        **source_manifest("depot"),
+        "contrats/ventes.ctr-commandes.contrat.yaml": _MARKED,
+    }
 
 
 def _raw(content: str) -> RawContracts:
@@ -205,7 +209,7 @@ def test_operation_d_une_version_marquee_verifiee_en_base(tmp_path: Path) -> Non
 async def test_flux_vers_une_version_marquee_suit_la_base(app: FastAPI, space: ApiSpace) -> None:
     """La fiche du contrat et celle du flux vérifient l'opération sur l'objet en base, et
     suivent la recollecte."""
-    forge_edit(space, {**_marked_files(), "contrats/ctr-commandes/versions/v2.yaml": None})
+    forge_edit(space, {**_marked_files(), "contrats/ventes.ctr-commandes.v2.version.yaml": None})
     await store_source_raw(
         app, space.space_id, "depot", raw_copies({"api/openapi.yaml": ("openapi", _V2)})
     )

@@ -12,6 +12,7 @@ la vue ne porte que le manifeste de la source, jamais de fichier sous
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path, PurePosixPath
 
 import pytest
@@ -24,15 +25,18 @@ from ossie_studio.contrats.format import (
     add_document,
     check_deposit,
     clean_version_name,
-    contract_dir,
+    contract_domains,
+    contract_file,
     delete_contract,
     deposit_version,
     detect_format,
     dump_contract,
+    move_contract,
     next_version_name,
     parse_contract,
     propose_version,
     read_content,
+    read_contract,
     read_contracts,
     remove_document,
     remove_version,
@@ -79,6 +83,7 @@ _COMMANDES = Contract(
     key="CTR-COMMANDES",
     name="API Commandes",
     format="openapi",
+    domain="ventes",
     versions=(
         ContractVersion("v1", file="versions/v1.yaml"),
         ContractVersion("v2", source="depot-commandes", path="api/v2/openapi.yaml"),
@@ -130,14 +135,17 @@ def _space(tmp_path: Path) -> Path:
     """Un contrat complet : v1 déposée, v2 marquée depuis Git, trois documents."""
     root = tmp_path / "espace"
     _source(root, "depot-commandes")
-    base = root / contract_dir("CTR-COMMANDES")
-    (base / "versions").mkdir(parents=True)
-    (base / "versions" / "v1.yaml").write_text(_OPENAPI_V1, encoding="utf-8")
-    (base / "documents").mkdir()
+    (root / "contrats").mkdir(parents=True)
+    _at(root, "versions/v1.yaml").write_text(_OPENAPI_V1, encoding="utf-8")
     for key in ("fonctionnel", "migration-v2"):
-        (base / "documents" / f"{key}.md").write_text(f"# {key}\n", encoding="utf-8")
-    (base / "contrat.yaml").write_text(dump_contract(_COMMANDES), encoding="utf-8")
+        _at(root, f"documents/{key}.md").write_text(f"# {key}\n", encoding="utf-8")
+    _at(root, "contrat.yaml").write_text(dump_contract(_COMMANDES), encoding="utf-8")
     return root
+
+
+def _at(root: Path, inner: str) -> Path:
+    """Le fichier à plat de CTR-COMMANDES (domaine « ventes ») d'un chemin interne."""
+    return root / contract_file("ventes", "CTR-COMMANDES", inner)
 
 
 def _codes(root: Path, raw: RawContracts | None = None) -> list[tuple[str, str]]:
@@ -156,7 +164,7 @@ def test_contrat_depose_et_marque_se_lit_sans_erreur(tmp_path: Path) -> None:
     assert read.contracts == [_COMMANDES]
     v1, v2 = _COMMANDES.versions
     assert version_content_path(root, raw, _COMMANDES, v1) == (
-        "contrats/ctr-commandes/versions/v1.yaml"
+        "contrats/ventes.ctr-commandes.v1.version.yaml"
     )
     # La v2 se lit dans la copie que la collecte tient en base ; son chemin garde la
     # forme `sources/<source>/raw/…`, et son contenu est celui de l'objet en base.
@@ -174,7 +182,9 @@ def test_manifeste_tel_que_decrit_par_le_ticket() -> None:
     text = dump_contract(_COMMANDES)
     assert text.startswith("cle: CTR-COMMANDES\nnom: API Commandes\nformat: openapi\n")
     assert "- version: v2\n  source: depot-commandes\n  chemin: api/v2/openapi.yaml\n" in text
-    assert parse_contract(text) == _COMMANDES
+    # Le domaine n'est pas dans le manifeste : il est dans le nom du fichier (07/12/2026).
+    assert "ventes" not in text
+    assert parse_contract(text) == replace(_COMMANDES, domain="")
 
 
 def test_cible_git_disparue_signalee_le_contrat_reste(tmp_path: Path) -> None:
@@ -202,20 +212,20 @@ def test_cible_git_disparue_signalee_le_contrat_reste(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("edit", "expected"),
     [
-        (lambda b: (b / "versions/v1.yaml").unlink(), ("contract_version_file_missing", "v1")),
+        (lambda r: _at(r, "versions/v1.yaml").unlink(), ("contract_version_file_missing", "v1")),
         (
-            lambda b: (b / "versions/v1.yaml").write_text(_WSDL11, encoding="utf-8"),
+            lambda r: _at(r, "versions/v1.yaml").write_text(_WSDL11, encoding="utf-8"),
             ("contract_version_format_mismatch", "v1"),
         ),
         (
-            lambda b: (b / "documents/fonctionnel.md").unlink(),
+            lambda r: _at(r, "documents/fonctionnel.md").unlink(),
             ("contract_document_file_missing", "fonctionnel"),
         ),
     ],
 )
 def test_controles_des_fichiers(tmp_path: Path, edit, expected) -> None:  # type: ignore[no-untyped-def]
     root = _space(tmp_path)
-    edit(root / contract_dir("CTR-COMMANDES"))
+    edit(root)
     assert _codes(root) == [expected]
 
 
@@ -232,7 +242,7 @@ def test_controles_du_manifeste(tmp_path: Path) -> None:
         ),
         documents=(ContractDocument("notes", "Notes", version="v9"),),
     )
-    path = root / contract_dir("CTR-COMMANDES") / "contrat.yaml"
+    path = _at(root, "contrat.yaml")
     path.write_text(dump_contract(bad), encoding="utf-8")
     assert _codes(root) == [
         ("contract_version_name_invalid", "V1!"),
@@ -249,9 +259,8 @@ def test_controles_du_manifeste(tmp_path: Path) -> None:
 
 def test_deux_contrats_de_meme_cle(tmp_path: Path) -> None:
     root = _space(tmp_path)
-    other = root / "contrats" / "copie"
-    other.mkdir()
-    (other / "contrat.yaml").write_text(
+    # La même clé rangée dans un autre domaine : un seul contrat lu (la clé est unique).
+    (root / "contrats" / "achats.ctr-commandes.contrat.yaml").write_text(
         "cle: CTR-COMMANDES\nnom: Copie\nformat: openapi\n", encoding="utf-8"
     )
     assert ("contract_key_duplicate", "CTR-COMMANDES") in _codes(root)
@@ -264,13 +273,13 @@ def test_deux_contrats_de_meme_cle(tmp_path: Path) -> None:
 def test_creer_deposer_rediger_retirer(tmp_path: Path) -> None:
     root = tmp_path / "espace"
     root.mkdir()
-    created = Contract("CTR-COLIS", "API Colis", "graphql")
+    created = Contract("CTR-COLIS", "API Colis", "graphql", domain="ventes")
     assert save_contract(root, created, create=True) == []
     assert [p.code for p in save_contract(root, created, create=True)] == ["contract_key_duplicate"]
     updated, replaced = deposit_version(root, "CTR-COLIS", "v1", "schema.graphql", _SDL.encode())
     assert not replaced
     assert updated.versions == (ContractVersion("v1", file="versions/v1.graphql"),)
-    assert (root / "contrats/ctr-colis/versions/v1.graphql").read_text("utf-8") == _SDL
+    assert (root / "contrats/ventes.ctr-colis.v1.version.graphql").read_text("utf-8") == _SDL
     # Un fichier déposé ne produit rien dans raw : aucune source n'est touchée.
     assert not (root / "sources").exists()
     _, replaced = deposit_version(root, "CTR-COLIS", "v1", "schema.graphql", _SDL.encode())
@@ -282,29 +291,31 @@ def test_creer_deposer_rediger_retirer(tmp_path: Path) -> None:
         add_document(root, RawContracts(), "CTR-COLIS", ContractDocument("auth", "Encore"))
     assert exc.value.code == "contract_document_duplicate"
     # Ajouté, un document rédigé a son fichier (vide), pour être rédigé ensuite.
-    assert (root / "contrats/ctr-colis/documents/faq.md").read_text("utf-8") == ""
+    assert (root / "contrats/ventes.ctr-colis.faq.document.md").read_text("utf-8") == ""
     save_document_text(root, "CTR-COLIS", "auth", "# Authentification\n")
-    assert (root / "contrats/ctr-colis/documents/auth.md").read_text("utf-8") == (
+    assert (root / "contrats/ventes.ctr-colis.auth.document.md").read_text("utf-8") == (
         "# Authentification\n"
     )
     assert read_contracts(root).problems == []
     assert len(read_contracts(root).contracts[0].documents) == 4  # sans limite
 
     remove_document(root, "CTR-COLIS", "faq")
-    assert not (root / "contrats/ctr-colis/documents/faq.md").exists()
+    assert not (root / "contrats/ventes.ctr-colis.faq.document.md").exists()
     after = remove_version(root, "CTR-COLIS", "v1")
     assert after.versions == ()
-    assert not (root / "contrats/ctr-colis/versions/v1.graphql").exists()
+    assert not (root / "contrats/ventes.ctr-colis.v1.version.graphql").exists()
     delete_contract(root, "CTR-COLIS")
-    assert not (root / "contrats/ctr-colis").exists()
+    assert list((root / "contrats").iterdir()) == []
 
 
 def test_deposer_un_autre_format_refuse(tmp_path: Path) -> None:
     """Critère 4 : un WSDL dans un contrat `openapi` est refusé, rien n'est écrit."""
     root = tmp_path / "espace"
     root.mkdir()
-    assert save_contract(root, Contract("CTR-A", "A", "openapi"), create=True) == []
-    before = (root / "contrats/ctr-a/contrat.yaml").read_bytes()
+    assert (
+        save_contract(root, Contract("CTR-A", "A", "openapi", domain="ventes"), create=True) == []
+    )
+    before = (root / "contrats/ventes.ctr-a.contrat.yaml").read_bytes()
     with pytest.raises(ContractError) as exc:
         deposit_version(root, "CTR-A", "v1", "service.wsdl", _WSDL11.encode())
     # Le détail dit le format reconnu ; vide si le fichier n'est pas un contrat reconnu.
@@ -312,8 +323,8 @@ def test_deposer_un_autre_format_refuse(tmp_path: Path) -> None:
     with pytest.raises(ContractError) as exc:
         deposit_version(root, "CTR-A", "v1", "service.yaml", _WSDL11.encode())
     assert (exc.value.code, exc.value.detail) == ("contract_version_format_mismatch", "")
-    assert not (root / "contrats/ctr-a/versions").exists()
-    assert (root / "contrats/ctr-a/contrat.yaml").read_bytes() == before
+    assert [f.name for f in (root / "contrats").iterdir()] == ["ventes.ctr-a.contrat.yaml"]
+    assert (root / "contrats/ventes.ctr-a.contrat.yaml").read_bytes() == before
 
 
 def test_formats_reconnus_au_depot() -> None:
@@ -332,9 +343,12 @@ def test_deux_ecritures_identiques_memes_octets(tmp_path: Path) -> None:
     first, second = tmp_path / "a", tmp_path / "b"
     for root in (first, second):
         root.mkdir()
-        assert save_contract(root, Contract("CTR-A", "A", "openapi"), create=True) == []
+        assert (
+            save_contract(root, Contract("CTR-A", "A", "openapi", domain="ventes"), create=True)
+            == []
+        )
         deposit_version(root, "CTR-A", "v1", "v1.yaml", _OPENAPI_V1.encode())
-    for rel in ("contrats/ctr-a/contrat.yaml", "contrats/ctr-a/versions/v1.yaml"):
+    for rel in ("contrats/ventes.ctr-a.contrat.yaml", "contrats/ventes.ctr-a.v1.version.yaml"):
         assert (first / rel).read_bytes() == (second / rel).read_bytes()
     assert dump_contract(_COMMANDES) == dump_contract(parse_contract(dump_contract(_COMMANDES)))
 
@@ -390,6 +404,7 @@ async def test_la_version_git_suit_la_collecte(
         "API Commandes",
         "openapi",
         (ContractVersion("v2", source="api", path="api/v2/openapi.yaml"),),
+        domain="ventes",
     )
     soap = Contract(
         "CTR-SOAP", "SOAP", "wsdl", (ContractVersion("v1", source="api", path="soap/c.wsdl"),)
@@ -415,7 +430,7 @@ async def test_la_version_git_suit_la_collecte(
     assert save_contract(root, contract, create=True) == []
     assert "version: 1.0.0" in await content(contract)
     assert await content(soap) == _WSDL11
-    manifest = (root / "contrats/ctr-commandes/contrat.yaml").read_bytes()
+    manifest = (root / "contrats/ventes.ctr-commandes.contrat.yaml").read_bytes()
 
     (work / "api/v2/openapi.yaml").write_text(_OPENAPI_V1.replace("1.0.0", "1.1.0"), "utf-8")
     _push(work)
@@ -427,7 +442,7 @@ async def test_la_version_git_suit_la_collecte(
     assert read_contracts(root, raw).problems == []
     # Aucune écriture dans `contrats/` ; rien de `contrats/` dans raw ; aucun fichier
     # raw dans la vue lue.
-    assert (root / "contrats/ctr-commandes/contrat.yaml").read_bytes() == manifest
+    assert (root / "contrats/ventes.ctr-commandes.contrat.yaml").read_bytes() == manifest
     assert not any("contrats" in PurePosixPath(o.path).parts for o in objects)
     assert not (root / "sources/api/raw").exists()
 
@@ -489,3 +504,64 @@ def test_version_suivante() -> None:
     assert next_version_name(versions("beta")) == "v1"
     assert clean_version_name("  ") == ""
     assert clean_version_name("V2.0") == "v2.0"
+
+
+# --- domaines (Gael, 07/12/2026) ------------------------------------------------------
+
+
+def test_fichiers_a_plat_prefixes_par_le_domaine() -> None:
+    """Nommage à plat comme les datasets ; le suffixe de nature évite toute collision,
+    même avec un nom de version qui contient des points."""
+
+    def at(inner: str) -> str:
+        return contract_file("ventes", "CTR-A", inner)
+
+    assert at("contrat.yaml") == "contrats/ventes.ctr-a.contrat.yaml"
+    assert at("versions/1.2.0.yaml") == "contrats/ventes.ctr-a.1.2.0.version.yaml"
+    assert at("versions/swagger2/1.2.0.json") == "contrats/ventes.ctr-a.1.2.0.swagger2.json"
+    assert at("documents/guide.md") == "contrats/ventes.ctr-a.guide.document.md"
+    assert at("schemas/evt/1.0.json") == "contrats/ventes.ctr-a.evt.1.0.schema.json"
+    # Une version nommée comme un suffixe ne se confond pas avec l'original converti.
+    assert at("versions/1.0.swagger2.yaml") != at("versions/swagger2/1.0.yaml")
+    # Un chemin interne de forme inconnue ne désigne aucun fichier, et reste sous contrats/.
+    assert "/" not in at("../../etc/passwd").removeprefix("contrats/")
+
+
+def test_domaine_obligatoire(tmp_path: Path) -> None:
+    root = tmp_path / "espace"
+    root.mkdir()
+    problems = save_contract(root, Contract("CTR-A", "A", "openapi"), create=True)
+    assert [(p.code, p.detail) for p in problems] == [("contract_domain_invalid", "CTR-A")]
+    assert not (root / "contrats").exists()
+
+
+def test_changer_de_domaine_renomme_les_fichiers(tmp_path: Path) -> None:
+    root = _space(tmp_path)
+    before = sorted(f.name for f in (root / "contrats").iterdir())
+    moved = move_contract(root, "CTR-COMMANDES", "logistique")
+    assert moved.domain == "logistique"
+    after = sorted(f.name for f in (root / "contrats").iterdir())
+    assert after == [n.replace("ventes.", "logistique.", 1) for n in before]
+    # Le manifeste n'est pas réécrit : seul son nom change.
+    assert read_contract(root, "CTR-COMMANDES") == moved
+    assert read_contracts(root, _raw()).problems == []
+    assert contract_domains(root) == ["logistique"]
+    with pytest.raises(ContractError) as exc:
+        move_contract(root, "CTR-COMMANDES", "Pas Un Slug")
+    assert exc.value.code == "contract_domain_invalid"
+    # Même domaine : rien ne change.
+    assert move_contract(root, "CTR-COMMANDES", "logistique") == moved
+
+
+def test_liste_des_domaines_et_cle_unique(tmp_path: Path) -> None:
+    root = tmp_path / "espace"
+    root.mkdir()
+    for key, domain in (("CTR-A", "ventes"), ("CTR-B", "logistique"), ("CTR-C", "ventes")):
+        assert save_contract(root, Contract(key, key, "openapi", domain=domain), create=True) == []
+    assert contract_domains(root) == ["logistique", "ventes"]
+    # La clé reste unique parmi tous les contrats, quel que soit le domaine.
+    taken = save_contract(root, Contract("CTR-A", "A", "openapi", domain="achats"), create=True)
+    assert [p.code for p in taken] == ["contract_key_duplicate"]
+    assert read_contract(root, "CTR-B") == Contract(
+        "CTR-B", "CTR-B", "openapi", domain="logistique"
+    )

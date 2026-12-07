@@ -105,7 +105,7 @@ async def test_ajouter_un_schema_et_une_version_puis_les_relire(
     doc = {"document_type": "contrat_schema_version", "identity": identity, "content": _SCHEMA}
     error, body = await _call(app, "write_documents", space, message="m", documents=[doc])
     assert not error, body
-    path = "contrats/ctr-commandes/schemas/commande-creee/1.0.json"
+    path = "contrats/ventes.ctr-commandes.commande-creee.1.0.schema.json"
     assert (await _draft(app, space, path)) == _SCHEMA.encode()
     assert (await _read(app, space, "contrat_schema_version", identity))["content"] == _SCHEMA
     manifest = (await _read(app, space, "contrat", {"key": "CTR-COMMANDES"}))["content"]
@@ -151,7 +151,7 @@ async def test_version_par_url_protegee_refusee_rien_n_est_ecrit(
         app, "deposit_contract_from_url", space, contrat="CTR-COMMANDES", version="v2", url=URL
     )
     assert error and body["error"] == "contract_url_protected", body
-    assert (await _draft(app, space, "contrats/ctr-commandes/versions/v2.json")) is None
+    assert (await _draft(app, space, "contrats/ventes.ctr-commandes.v2.version.json")) is None
 
 
 async def test_version_par_url_lue_directement(
@@ -166,7 +166,7 @@ async def test_version_par_url_lue_directement(
     )
     assert not error, body
     assert (
-        await _draft(app, space, "contrats/ctr-commandes/versions/v2.json")
+        await _draft(app, space, "contrats/ventes.ctr-commandes.v2.version.json")
     ) == _OPENAPI.encode()
     manifest = (await _read(app, space, "contrat", {"key": "CTR-COMMANDES"}))["content"]
     [_v1, v2] = manifest["versions"]

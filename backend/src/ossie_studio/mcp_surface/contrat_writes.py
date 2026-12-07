@@ -4,7 +4,8 @@
 Gael, 30/11 : « ce n'est pas un retrait, c'est un déplacement » ; « les MCP restent,
 juste ça bouge l'endroit où ça les stocke ». Les actions `deposit_contract` et
 `remove_contract` gardent leur nom : elles écrivent désormais dans l'espace Contrats
-(`contrats/<clé>/versions/`), avec le même validateur que l'écran (`contrats.format`),
+(`contrats/<domaine>.<clé>.<version>.version.<ext>` depuis le 07/12/2026), avec le même
+validateur que l'écran (`contrats.format`),
 au lieu du répertoire `contrats/` d'une source. Un fichier déposé ne produit rien dans
 raw. L'agent ne remplace jamais une version existante : il la retire d'abord (geste
 destructif, confirmé par le client), puis la redépose.
@@ -20,7 +21,7 @@ from pydantic import Field
 
 from ossie_studio.contrats.format import (
     ContractError,
-    contract_dir,
+    contract_path,
     default_filename,
     deposit_version,
     read_contract,
@@ -116,7 +117,7 @@ async def deposit_contract(ctx: PrimitiveContext, args: DepositContractArgs) -> 
             root, key, name, filename, args.content.encode("utf-8")
         )
         version = written.version(name)
-        file = f"{contract_dir(key)}/{version.file}" if version is not None else ""
+        file = contract_path(written, version.file) if version is not None else ""
         return {"contract": {"key": key, "version": name, "format": written.format, "file": file}}
 
     return await _write(ctx, args, f"dépose la version {name} du contrat {key}", deposit)

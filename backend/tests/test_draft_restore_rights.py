@@ -26,7 +26,7 @@ from ossie_studio.drafts.store import DraftObject
         ("cartographie/objets/app/a.yaml", "cartographie:write"),
         ("referentiels/pays/valeurs.json", "referentiels:write"),
         ("governance/tags/pii.yaml", "governance:write"),
-        ("contrats/ctr-x/contrat.yaml", "contrats:write"),
+        ("contrats/ventes.ctr-x.contrat.yaml", "contrats:write"),
         ("domaines/ventes.domain.yaml", "curation:write"),
         ("domaines/ventes.client-web.dataset.yaml", "curation:write"),
         ("domaines/ventes.client-web.extend.yaml", "curation:write"),
@@ -74,7 +74,7 @@ def _obj(path: str, content: bytes | None = b"x: 1\n") -> DraftObject:
 
 def test_chemins_interdits_sans_la_capacite() -> None:
     archived = [
-        _obj("contrats/ctr-x/contrat.yaml"),
+        _obj("contrats/ventes.ctr-x.contrat.yaml"),
         _obj("governance/tags/pii.yaml"),
         _obj("README.md"),
     ]

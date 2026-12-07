@@ -79,7 +79,7 @@ async def _write(app: FastAPI, space: ApiSpace, documents: list[dict[str, Any]])
 
 
 def _contrat(key: str, fmt: str = "openapi", **extra: Any) -> dict[str, Any]:
-    content = {"cle": key, "nom": f"API {key}", "format": fmt, **extra}
+    content = {"domaine": "ventes", "cle": key, "nom": f"API {key}", "format": fmt, **extra}
     return {"document_type": "contrat", "identity": {"key": key}, "content": content}
 
 
@@ -92,8 +92,8 @@ async def test_creer_deposer_rediger(app: FastAPI, space: ApiSpace) -> None:
         app, "deposit_contract", space, contrat="CTR-COMMANDES", version="v1", content=_OPENAPI
     )
     assert not error, deposited
-    assert deposited["contract"]["file"] == "contrats/ctr-commandes/versions/v1.yaml"
-    assert "contrats/ctr-commandes/versions/v1.yaml" in deposited["changed_paths"]
+    assert deposited["contract"]["file"] == "contrats/ventes.ctr-commandes.v1.version.yaml"
+    assert "contrats/ventes.ctr-commandes.v1.version.yaml" in deposited["changed_paths"]
     with_doc = _contrat(
         "CTR-COMMANDES",
         versions=[{"version": "v1", "fichier": "versions/v1.yaml"}],
@@ -127,7 +127,7 @@ async def test_creer_deposer_rediger(app: FastAPI, space: ApiSpace) -> None:
         ],
     )
     assert not error, body
-    path = "contrats/ctr-commandes/documents/fonctionnel.md"
+    path = "contrats/ventes.ctr-commandes.fonctionnel.document.md"
     assert (await _draft(app, space, path)) == text.encode()
     # Relu par les primitives communes.
     error, read = await _call(
@@ -149,7 +149,7 @@ async def test_creer_deposer_rediger(app: FastAPI, space: ApiSpace) -> None:
         app, "remove_contract", space, contrat="CTR-COMMANDES", version="v1"
     )
     assert not error, removed
-    assert (await _draft(app, space, "contrats/ctr-commandes/versions/v1.yaml")) is None
+    assert (await _draft(app, space, "contrats/ventes.ctr-commandes.v1.version.yaml")) is None
 
 
 async def test_version_marquee_depuis_raw(app: FastAPI, space: ApiSpace) -> None:
@@ -161,7 +161,7 @@ async def test_version_marquee_depuis_raw(app: FastAPI, space: ApiSpace) -> None
     )
     error, body = await _write(app, space, [exposed])
     assert not error, body
-    assert (await _draft(app, space, "contrats/ctr-commandes/versions/v2.yaml")) is None
+    assert (await _draft(app, space, "contrats/ventes.ctr-commandes.v2.version.yaml")) is None
     error, read = await _call(
         app, "read_document", space, document_type="contrat_version",
         identity={"key": "CTR-COMMANDES", "version": "v2"}, view="draft",
@@ -180,7 +180,7 @@ async def test_version_marquee_depuis_raw(app: FastAPI, space: ApiSpace) -> None
         assert error, body
         assert body["errors"][0]["code"] == code
         assert body["errors"][0]["aide"] == STANDARD
-    assert (await _draft(app, space, "contrats/ctr-autre/contrat.yaml")) is None
+    assert (await _draft(app, space, "contrats/ventes.ctr-autre.contrat.yaml")) is None
     # Retirer la version marquée (à sa version en base) : elle quitte le contrat, sans
     # qu'aucun contenu raw ait à être lu pendant l'écriture.
     error, body = await _write(
@@ -196,7 +196,7 @@ async def test_version_marquee_depuis_raw(app: FastAPI, space: ApiSpace) -> None
         ],
     )
     assert not error, body
-    manifest = await _draft(app, space, "contrats/ctr-commandes/contrat.yaml")
+    manifest = await _draft(app, space, "contrats/ventes.ctr-commandes.contrat.yaml")
     assert manifest is not None and b"depot" not in manifest
 
 
@@ -315,5 +315,30 @@ async def test_l_exemple_du_standard_passe_en_un_appel(app: FastAPI, space: ApiS
     [(_nature, text)] = write_guide.examples("contrat")
     error, body = await _write(app, space, yaml.safe_load(text))
     assert not error, body
-    assert (await _draft(app, space, "contrats/ctr-commandes/versions/v1.yaml")) is not None
-    assert (await _draft(app, space, "contrats/ctr-commandes/documents/fonctionnel.md")) == b""
+    assert (await _draft(app, space, "contrats/ventes.ctr-commandes.v1.version.yaml")) is not None
+    assert (
+        await _draft(app, space, "contrats/ventes.ctr-commandes.fonctionnel.document.md")
+    ) == b""
+
+
+async def test_domaine_obligatoire_relu_et_change(app: FastAPI, space: ApiSpace) -> None:
+    """Domaines (Gael, 07/12/2026) : `domaine` est obligatoire à la création, rendu à la
+    lecture (il vient du nom du fichier) ; un autre domaine range le contrat ailleurs."""
+    sans = _contrat("CTR-A")
+    del sans["content"]["domaine"]
+    error, body = await _write(app, space, [sans])
+    assert error and body["errors"][0]["code"] == "contract_domain_invalid", body
+    error, body = await _write(app, space, [_contrat("CTR-A")])
+    assert not error, body
+    error, read = await _call(
+        app, "read_document", space, document_type="contrat", identity={"key": "CTR-A"},
+        view="draft",
+    )  # fmt: skip
+    assert not error, read
+    assert read["content"]["domaine"] == "ventes"
+    moved = {**read["content"], "domaine": "Logistique"}
+    doc = {"document_type": "contrat", "identity": {"key": "CTR-A"}, "content": moved}
+    error, body = await _write(app, space, [{**doc, "version": read["version"]}])
+    assert not error, body
+    assert (await _draft(app, space, "contrats/logistique.ctr-a.contrat.yaml")) is not None
+    assert (await _draft(app, space, "contrats/ventes.ctr-a.contrat.yaml")) is None

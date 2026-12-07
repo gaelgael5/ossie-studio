@@ -51,7 +51,9 @@ async def _draft_paths(space: ApiSpace) -> set[str]:
 
 
 async def _create(space: ApiSpace, key: str, fmt: str) -> None:
-    created = await space.client.post(_url(space), json={"key": key, "name": key, "format": fmt})
+    created = await space.client.post(
+        _url(space), json={"key": key, "name": key, "format": fmt, "domain": "ventes"}
+    )
     assert created.status_code == 201, created.text
 
 
@@ -77,7 +79,7 @@ async def test_creer_et_deposer_une_version_openapi(space: ApiSpace) -> None:
     [version] = deposited.json()["versions"]
     assert (version["name"], version["origin"], version["available"]) == ("v1", "deposited", True)
     paths = await _draft_paths(space)
-    assert "contrats/ctr-commandes/versions/v1.yaml" in paths
+    assert "contrats/ventes.ctr-commandes.v1.version.yaml" in paths
     assert not any(p.startswith("sources/") for p in paths)
 
     shown = (await space.client.get(_url(space, "/CTR-COMMANDES/versions/v1"))).json()
@@ -159,8 +161,8 @@ async def test_deposer_un_swagger2_le_convertit_et_garde_l_original(space: ApiSp
     )
     paths = await _draft_paths(space)
     assert {
-        "contrats/ctr-colis/versions/3.0.1.yaml",
-        "contrats/ctr-colis/versions/swagger2/3.0.1.yaml",
+        "contrats/ventes.ctr-colis.3.0.1.version.yaml",
+        "contrats/ventes.ctr-colis.3.0.1.swagger2.yaml",
     } <= paths
     read = (await space.client.get(_url(space, "/CTR-COLIS/versions/3.0.1"))).json()
     assert read["text"].startswith("openapi: 3.0.3")
@@ -224,7 +226,7 @@ async def test_documents_rediges_sans_limite(space: ApiSpace) -> None:
     ]
     read = (await space.client.get(_url(space, "/CTR-COMMANDES/documents/authentification"))).json()
     assert (read["text"], read["editable"], read["origin"]) == (text, True, "written")
-    assert "contrats/ctr-commandes/documents/authentification.md" in await _draft_paths(space)
+    assert "contrats/ventes.ctr-commandes.authentification.document.md" in await _draft_paths(space)
     duplicate = await space.client.post(
         _url(space, "/CTR-COMMANDES/documents"), json={"key": "quotas", "subject": "Encore"}
     )
@@ -239,7 +241,7 @@ async def test_document_marque_depuis_raw_en_lecture_seule(app: FastAPI, space: 
         space,
         {
             "sources/depot/manifest.yaml": "slug: depot\ntype: git\n",
-            "contrats/ctr-a/contrat.yaml": (
+            "contrats/ventes.ctr-a.contrat.yaml": (
                 "cle: CTR-A\nnom: A\nformat: openapi\ndocuments:\n"
                 "- cle: readme\n  sujet: README\n  source: depot\n  chemin: docs/README.md\n"
             ),
@@ -268,7 +270,8 @@ async def test_renommer_et_supprimer(space: ApiSpace) -> None:
     assert (await space.client.delete(_url(space, "/CTR-A"))).status_code == 204
     assert (await space.client.get(_url(space, "/CTR-A"))).status_code == 404
     duplicate_key = await space.client.post(
-        _url(space), json={"key": "mauvaise clé", "name": "X", "format": "openapi"}
+        _url(space),
+        json={"key": "mauvaise clé", "name": "X", "format": "openapi", "domain": "ventes"},
     )
     assert (duplicate_key.status_code, duplicate_key.json()["error"]) == (
         422,
@@ -301,13 +304,15 @@ async def test_droits(app: FastAPI, space: ApiSpace) -> None:
     """Ticket 68127c0e, critères 1 et 2 (côté serveur) : `contrats:read` seul lit ;
     sans `contrats:read`, l'API refuse."""
     await _create(space, "CTR-A", "openapi")
-    forge_edit(space, {"contrats/ctr-a/contrat.yaml": "cle: CTR-A\nnom: A\nformat: openapi\n"})
+    forge_edit(
+        space, {"contrats/ventes.ctr-a.contrat.yaml": "cle: CTR-A\nnom: A\nformat: openapi\n"}
+    )
     reader = await _as(app, "ana@example.org", ["spaces:read", "contrats:read"])
     try:
         assert (await reader.get(_url(space))).status_code == 200
         assert (await reader.get(_url(space, "/CTR-A"))).status_code == 200
         created = await reader.post(
-            _url(space), json={"key": "CTR-B", "name": "B", "format": "wsdl"}
+            _url(space), json={"key": "CTR-B", "name": "B", "format": "wsdl", "domain": "ventes"}
         )
         assert created.status_code == 403
         deposit = await reader.put(_url(space, "/CTR-A/versions/v1"), json={"content": _OPENAPI})
@@ -321,3 +326,37 @@ async def test_droits(app: FastAPI, space: ApiSpace) -> None:
         assert (await outsider.get(_url(space, "/CTR-A"))).status_code == 403
     finally:
         await outsider.aclose()
+
+
+# --- domaines (Gael, 07/12/2026) ------------------------------------------------------
+
+
+async def test_domaine_obligatoire_slugifie_et_change(space: ApiSpace) -> None:
+    """Le domaine est obligatoire à la création, saisi librement puis slugifié ; le changer
+    renomme les fichiers du contrat ; la liste donne les domaines présents."""
+    for empty in ("", "  ", "!!"):
+        refused = await space.client.post(
+            _url(space), json={"key": "CTR-A", "name": "A", "format": "openapi", "domain": empty}
+        )
+        assert (refused.status_code, refused.json()["error"]) == (422, "contract_domain_invalid")
+    created = await space.client.post(
+        _url(space),
+        json={"key": "CTR-A", "name": "A", "format": "openapi", "domain": "Ventes en ligne"},
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["domain"] == "ventes-en-ligne"
+    assert created.json()["path"] == "contrats/ventes-en-ligne.ctr-a.contrat.yaml"
+    moved = await space.client.put(_url(space, "/CTR-A/domaine"), json={"domain": "Logistique"})
+    assert moved.status_code == 200, moved.text
+    assert (moved.json()["domain"], moved.json()["path"]) == (
+        "logistique",
+        "contrats/logistique.ctr-a.contrat.yaml",
+    )
+    paths = await _draft_paths(space)
+    assert "contrats/logistique.ctr-a.contrat.yaml" in paths
+    assert "contrats/ventes-en-ligne.ctr-a.contrat.yaml" not in paths
+    listed = (await space.client.get(_url(space))).json()
+    assert listed["domains"] == ["logistique"]
+    assert [c["domain"] for c in listed["contracts"]] == ["logistique"]
+    refused = await space.client.put(_url(space, "/CTR-A/domaine"), json={"domain": ""})
+    assert (refused.status_code, refused.json()["error"]) == (422, "contract_domain_invalid")

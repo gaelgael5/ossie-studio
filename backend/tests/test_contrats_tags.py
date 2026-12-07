@@ -25,7 +25,7 @@ async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
     forge_edit(
         built,
         {
-            "contrats/ctr-a/contrat.yaml": _MANIFEST,
+            "contrats/ventes.ctr-a.contrat.yaml": _MANIFEST,
             "governance/tags/donnees/personnelles.yaml": "id: donnees/personnelles\n",
             "governance/tags/technique/api.yaml": "id: technique/api\n",
         },
@@ -39,7 +39,7 @@ def _url(space: ApiSpace, rest: str = "") -> str:
 
 async def _in_draft(space: ApiSpace) -> bool:
     draft = (await space.client.get(f"{space.base}/draft")).json()
-    return "contrats/ctr-a/contrat.yaml" in {o["path"] for o in draft["objects"]}
+    return "contrats/ventes.ctr-a.contrat.yaml" in {o["path"] for o in draft["objects"]}
 
 
 async def test_poser_et_retirer_des_tags(space: ApiSpace) -> None:
@@ -74,7 +74,7 @@ async def test_tag_refuse_avec_la_valeur(space: ApiSpace, tag: str, code: str, d
 
 
 async def test_tag_sorti_du_vocabulaire_signale_pas_supprime(space: ApiSpace) -> None:
-    forge_edit(space, {"contrats/ctr-a/contrat.yaml": _MANIFEST + "tags:\n- ancien/tag\n"})
+    forge_edit(space, {"contrats/ventes.ctr-a.contrat.yaml": _MANIFEST + "tags:\n- ancien/tag\n"})
     detail = (await space.client.get(_url(space))).json()
     assert detail["tags"] == [{"tag": "ancien/tag", "known": False}]
 
@@ -95,7 +95,9 @@ def test_format_tags_aller_retour_et_contrat_d_avant() -> None:
     text = dump_contract(contract)
     assert yaml.safe_load(text)["tags"] == ["technique/api"]
     assert parse_contract(text) == contract
-    assert "tags" not in yaml.safe_load(dump_contract(Contract("CTR-A", "A", "openapi")))
+    assert "tags" not in yaml.safe_load(
+        dump_contract(Contract("CTR-A", "A", "openapi", domain="ventes"))
+    )
     # Une clé mal formée ne rend pas le contrat illisible.
     assert parse_contract(_MANIFEST + "tags: oui\n").tags == ()
 
@@ -131,6 +133,7 @@ def test_tags_herites_des_objets_du_fichier_de_chaque_version() -> None:
             ContractVersion(name="v2", source="depot", path="api/b.yaml"),
             ContractVersion(name="v3", file="versions/v3.yaml"),
         ),
+        domain="ventes",
     )
     sources = {
         "depot": _entries(

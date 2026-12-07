@@ -1158,7 +1158,9 @@ DOCUMENT_TYPES = (
         validation=(_READABLE,),
         description=(
             "A contract of the Contracts space (an API and its versions, one format: openapi, "
-            "graphql, wsdl or avro): its manifest — name, format, versions (deposited file, or a "
+            "graphql, wsdl or avro), filed in a domain: 'domaine' (a free label, slugified; "
+            "required when creating; another domain on update moves the contract, its files "
+            "are renamed). Its manifest — name, format, versions (deposited file, or a "
             "contract found in a Git source: 'source' + 'chemin', nothing is copied) and the "
             "list of its documents (key, subject, optional version; written here, or a "
             "collected markdown: 'source' + 'chemin'), and its additional schemas ('schemas': "

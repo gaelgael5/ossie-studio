@@ -506,7 +506,7 @@ noms : `list_sequences` ne lit pas de sous-dossier ni d'autre extension).
 ## Termes du glossaire dans l'index : « Employé dans » (ticket c56a976a)
 
 - **Faits** (`definitions/matching.py`, `glossary_text`) : le texte utile d'un document
-  rédigé d'un contrat (`contrats/<dossier>/documents/<clé>.md`, `contrats/indexed.py`) et
+  rédigé d'un contrat (`contrats/<domaine>.<clé>.<document>.document.md`, `contrats/indexed.py`) et
   de la description d'un objet de la cartographie (`cartographie/objets/<type>/<fichier>.yaml`,
   `cartographie/indexed.py`) : le Markdown sans le code (blocs et extraits) ni les liens,
   découpé par bloc (titres compris). Rien pour un fichier illisible ou sans texte.

@@ -46,10 +46,10 @@ def test_operations_par_format() -> None:
 
 def _space(tmp_path: Path) -> tuple[Path, Contract]:
     root = tmp_path / "espace"
-    base = root / "contrats/ctr-commandes"
-    (base / "versions").mkdir(parents=True)
-    (base / "versions/v1.yaml").write_text(_V1, encoding="utf-8")
-    (base / "versions/v2.yaml").write_text(_V2, encoding="utf-8")
+    base = root / "contrats"
+    base.mkdir(parents=True)
+    (base / "ventes.ctr-commandes.v1.version.yaml").write_text(_V1, encoding="utf-8")
+    (base / "ventes.ctr-commandes.v2.version.yaml").write_text(_V2, encoding="utf-8")
     contract = Contract(
         "CTR-COMMANDES",
         "Commandes",
@@ -58,8 +58,9 @@ def _space(tmp_path: Path) -> tuple[Path, Contract]:
             ContractVersion("v1", file="versions/v1.yaml"),
             ContractVersion("v2", file="versions/v2.yaml"),
         ),
+        domain="ventes",
     )
-    (base / "contrat.yaml").write_text(dump_contract(contract), encoding="utf-8")
+    (base / "ventes.ctr-commandes.contrat.yaml").write_text(dump_contract(contract), "utf-8")
     return root, contract
 
 
@@ -93,7 +94,7 @@ def test_references_cassees(tmp_path: Path) -> None:
         ("CTR-INCONNU", "", "flow_contract_unknown"),
     ]
     # Retirer la seule version qui portait POST /commandes : la référence casse.
-    (root / "contrats/ctr-commandes/versions/v1.yaml").unlink()
+    (root / "contrats/ventes.ctr-commandes.v1.version.yaml").unlink()
     assert [b.operation for b in ContractIndex(root, None).broken(refs[:1])] == ["POST /commandes"]
 
 
@@ -105,9 +106,10 @@ def _raw_space(tmp_path: Path) -> Path:
         contract.name,
         contract.format,
         (contract.versions[0], ContractVersion("v2", source="depot", path="api/openapi.yaml")),
+        domain="ventes",
     )
-    (root / "contrats/ctr-commandes/versions/v2.yaml").unlink()
-    (root / "contrats/ctr-commandes/contrat.yaml").write_text(dump_contract(marked), "utf-8")
+    (root / "contrats/ventes.ctr-commandes.v2.version.yaml").unlink()
+    (root / "contrats/ventes.ctr-commandes.contrat.yaml").write_text(dump_contract(marked), "utf-8")
     for rel, content in source_manifest("depot").items():
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
         (root / rel).write_text(content, encoding="utf-8")
