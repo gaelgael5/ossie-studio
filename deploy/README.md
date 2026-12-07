@@ -11,6 +11,9 @@ quand l'agent Komodo (Periphery) tourne lui-même dans un conteneur.
 | `backend` | `ghcr.io/gaelgael5/ossie-studio-backend` | depuis la stack seulement |
 | `db` | `postgres:16` | depuis la stack seulement |
 
+Facultatifs : `litellm` et `litellm-db`, la passerelle LiteLLM, qui ne démarrent que si on
+l'active ([Passerelle LiteLLM](#passerelle-litellm-facultative)).
+
 Le frontend sert l'interface et relaie `/api`, `/auth` et `/mcp` au backend : c'est la
 seule porte d'entrée. Il répond en HTTP ; le HTTPS se fait devant lui, par le relais de
 la machine (reverse proxy).
@@ -30,6 +33,9 @@ obligatoires, la stack refuse de démarrer sans elles :
 Facultatives : `PUBLIC_BASE_URL` (l'adresse à laquelle les personnes ouvrent
 l'application ; nécessaire à la connexion OIDC), `OSSIE_PORT`, `OSSIE_VERSION`
 (`latest` par défaut ; `sha-<commit>` ou `1.2.3` pour figer une version).
+
+La passerelle LiteLLM a ses propres variables, obligatoires seulement quand on l'active :
+voir [Activer la passerelle](#activer-la-passerelle).
 
 ## Stack Komodo
 
@@ -92,6 +98,7 @@ sain (`/api/health`) que si le schéma est à jour et les volumes inscriptibles.
 | `work` | copies de travail des espaces Git | oui : les commits non publiés n'existent que là |
 | `sources` | code descendu des sources | non : tout se re-descend |
 | `worktrees` | espaces temporaires | non : vidé à chaque démarrage |
+| `litellm-dbdata` | la base de la passerelle LiteLLM, si elle est activée | oui ([voir plus bas](#sauvegarder-la-passerelle)) |
 
 Avec `SECRETS_MASTER_KEY`, sans laquelle la sauvegarde de la base ne suffit pas.
 
@@ -102,3 +109,227 @@ cp stack.env.example .env   # puis renseigner les valeurs
 docker compose up -d
 docker compose ps           # backend « healthy » : l'application répond sur OSSIE_PORT
 ```
+
+## Passerelle LiteLLM (facultative)
+
+LiteLLM est une passerelle vers les plateformes de modèles : Amazon Bedrock, Google
+Vertex AI, Azure AI Foundry et d'autres. Les accès à ces plateformes se règlent dans la
+console de LiteLLM, jamais dans Ossie : Ossie ne connaît que l'adresse de la passerelle et
+une clé. Une installation qui n'en a pas besoin ne l'active pas, et rien ne change pour
+elle.
+
+| Service | Image | Joignable |
+|---|---|---|
+| `litellm` | `ghcr.io/berriai/litellm`, version figée | par le backend d'Ossie à `http://litellm:4000` ; console et API sur le port `LITELLM_PORT` de la machine (4000 par défaut) |
+| `litellm-db` | `postgres:16` | par `litellm` seulement |
+
+La base de la passerelle est sur un réseau à part, où il n'y a qu'elle et LiteLLM : le
+backend d'Ossie ne la joint pas, et LiteLLM ne joint ni la base ni le frontend d'Ossie.
+
+La console (`/ui`) et l'API de la passerelle sont servies par le même serveur : publier la
+console publie aussi l'API. Chaque requête à l'API exige une clé. Pour n'ouvrir le port
+qu'à la machine : `LITELLM_PORT=127.0.0.1:4000`, puis un tunnel SSH ou le relais HTTPS de
+la machine (nécessaire de toute façon pour le SSO).
+
+### Activer la passerelle
+
+Ajouter aux variables de la stack :
+
+| Variable | Valeur |
+|---|---|
+| `COMPOSE_PROFILES` | `litellm` : c'est ce qui active la passerelle |
+| `LITELLM_MASTER_KEY` | `echo "sk-$(openssl rand -hex 32)"` — la clé d'administration de la passerelle (API et console) |
+| `LITELLM_SALT_KEY` | `echo "sk-$(openssl rand -hex 32)"`, une autre valeur — chiffre les identifiants des plateformes rangés dans sa base. **Ne jamais la changer après le premier démarrage** : les identifiants déjà enregistrés deviendraient illisibles |
+| `LITELLM_POSTGRES_PASSWORD` | `openssl rand -hex 24` |
+
+Facultative : `LITELLM_PORT` (4000 par défaut).
+
+Ces trois secrets ne sont obligatoires qu'avec `COMPOSE_PROFILES=litellm` ; s'il en manque
+un, la stack refuse de démarrer et dit lequel et comment le produire. Activer par
+`COMPOSE_PROFILES`, pas par `docker compose --profile litellm` : sans `COMPOSE_PROFILES`,
+ces vérifications ne se font pas.
+
+Dans Komodo, ajouter au champ Environment de la stack (les secrets en variables secrètes,
+comme ceux d'Ossie) :
+
+```
+COMPOSE_PROFILES = litellm
+LITELLM_MASTER_KEY = [[OSSIE_LITELLM_MASTER_KEY]]
+LITELLM_SALT_KEY = [[OSSIE_LITELLM_SALT_KEY]]
+LITELLM_POSTGRES_PASSWORD = [[OSSIE_LITELLM_POSTGRES_PASSWORD]]
+```
+
+Komodo écrit ce champ dans le fichier `.env` de la stack et le passe par `--env-file` aux
+commandes `docker compose config`, `pull` et `up` : `COMPOSE_PROFILES` y est lu comme dans
+un `.env` ordinaire. Le champ Extra Args ne convient pas : Komodo le place après `up -d`, où
+`--profile` n'est pas accepté.
+
+Sans Komodo, les mêmes variables dans le `.env` (section « Passerelle LiteLLM » de
+`stack.env.example`), puis :
+
+```bash
+docker compose up -d
+docker compose ps           # litellm « healthy » : la console répond sur LITELLM_PORT
+```
+
+Au premier démarrage, LiteLLM crée ses tables. Il n'est déclaré sain
+(`/health/readiness`) que s'il répond et joint sa base.
+
+Pour arrêter la passerelle plus tard, retirer la ligne `COMPOSE_PROFILES` ne suffit pas :
+les conteneurs déjà lancés continuent. Dans Komodo, Destroy puis Deploy ; sans Komodo,
+`docker compose rm -sf litellm litellm-db` avant de retirer la ligne. Le volume
+`litellm-dbdata` reste.
+
+### Première connexion à la console
+
+Ouvrir `http://<machine>:<LITELLM_PORT>/ui`. Identifiant `admin`, mot de passe : la valeur
+de `LITELLM_MASTER_KEY`.
+
+Cet identifiant est partagé : tous ceux qui le connaissent sont administrateurs, sous le
+même nom, et rien ne dit qui a fait quoi. Il sert à démarrer ; ensuite, brancher le SSO.
+
+### Brancher la console sur le fournisseur d'identité (SSO OIDC)
+
+1. Chez le fournisseur d'identité, créer un client OIDC (application web) avec l'adresse
+   de retour `https://<adresse de la console>/sso/callback`. La console doit être
+   joignable en HTTPS, par le relais de la machine.
+2. Dans la console : Admin Settings › SSO Settings › Configure SSO. SSO Provider :
+   « Generic SSO » (ou « Okta / Auth0 SSO », « Microsoft SSO », « Google SSO »).
+   Renseigner Generic Client ID, Generic Client Secret, Authorization Endpoint, Token
+   Endpoint et Userinfo Endpoint (ils figurent dans le document de découverte du
+   fournisseur, `/.well-known/openid-configuration`), Scopes `openid profile email`, et
+   Proxy Base URL : l'adresse publique de la console, sans `/ui`. Ces réglages sont rangés
+   dans la base, chiffrés avec `LITELLM_SALT_KEY` : aucune variable à ajouter.
+3. Vérifier que chaque administrateur se connecte par le SSO.
+
+Le SSO de LiteLLM est gratuit jusqu'à 5 utilisateurs ; au-delà, il faut une licence
+payante de LiteLLM. Sans SSO, tout le monde partage l'identifiant `admin`, sans trace de
+qui fait quoi. Une fois chaque administrateur entré par le SSO, LiteLLM permet de couper
+cet identifiant partagé (réglage `disable_env_credential_login`, voir sa documentation) ;
+l'API garde la clé maîtresse.
+
+### Déclarer un modèle
+
+Dans la console : Model Management › Add Model. Choisir la plateforme (Provider),
+l'identifiant du modèle chez elle, et le nom sous lequel la passerelle le présente (Public
+Model Name) : c'est ce nom qu'Ossie verra. Les modèles sont rangés dans la base de la
+passerelle (`STORE_MODEL_IN_DB`) : aucun fichier à modifier, et ils restent après un
+redémarrage.
+
+Les identifiants de la plateforme, au choix :
+
+- saisis dans la console, dans le formulaire, ou une fois pour toutes dans l'onglet LLM
+  Credentials puis choisis dans Existing Credentials. Ils sont rangés dans la base,
+  chiffrés avec `LITELLM_SALT_KEY` ;
+- lus dans une variable de la stack : écrire dans le champ `os.environ/NOM_DE_LA_VARIABLE`.
+  La stack transmet à LiteLLM, quand elles sont renseignées, `AWS_ACCESS_KEY_ID`,
+  `AWS_SECRET_ACCESS_KEY`, `VERTEXAI_CREDENTIALS` et `AZURE_AI_API_KEY`. Ce sont des
+  secrets : variables secrètes de Komodo.
+
+Jamais dans un fichier versionné.
+
+| Plateforme | Modèle (exemple) | Autres champs |
+|---|---|---|
+| Amazon Bedrock | `bedrock/eu.anthropic.claude-sonnet-5` | région AWS (ex. `eu-west-3`) ; clé d'accès et secret, ou `os.environ/AWS_ACCESS_KEY_ID` et `os.environ/AWS_SECRET_ACCESS_KEY` |
+| Google Vertex AI | `vertex_ai/gemini-…` | Vertex Project, Vertex Location (ex. `europe-west1`) ; Vertex Credentials : le JSON du compte de service, téléversé dans la console, ou `os.environ/VERTEXAI_CREDENTIALS` (la variable contient le JSON sur une ligne : `jq -c . compte.json`) |
+| Azure AI Foundry (Claude) | `azure_ai/claude-…` (le nom du déploiement) | API Base `https://<ressource>.services.ai.azure.com/anthropic` ; la clé, ou `os.environ/AZURE_AI_API_KEY` |
+
+Sur Bedrock, le préfixe de l'identifiant fixe où la requête est traitée : `eu.` la garde
+dans les régions européennes d'AWS, `global.` peut l'envoyer dans n'importe quelle région.
+Les identifiants exacts, et les préfixes proposés pour chaque modèle, sont sur sa fiche
+dans la console AWS.
+
+### Créer la clé d'Ossie
+
+Dans la console : Virtual Keys › Create New Key.
+
+- Un nom : `ossie`.
+- Models : seulement les modèles qu'Ossie doit proposer. La passerelle ne présente alors
+  que ceux-là sur `/v1/models`, et refuse les autres.
+- Default Customer Budget : le budget par personne (section suivante).
+
+La clé (`sk-…`) ne s'affiche qu'une fois : la copier dans les connexions d'Ossie. Ne jamais
+donner la clé maîtresse à Ossie. Pour vérifier, depuis le conteneur du backend (remplacer
+`CLE_OSSIE`) :
+
+```bash
+docker compose exec backend python -c "import urllib.request as u; print(u.urlopen(u.Request('http://litellm:4000/v1/models', headers={'Authorization': 'Bearer CLE_OSSIE'})).read().decode())"
+```
+
+### Plafonner la dépense par personne
+
+Ossie enverra, avec chaque requête, l'en-tête `x-litellm-customer-id` portant
+l'identifiant de la personne. LiteLLM en fait un « customer » et compte la dépense de
+chacun à part.
+
+1. Access Control › Budgets › Create Budget : un Budget ID (ex. `par-personne`), un
+   plafond (Max Budget, en dollars) et sa période (Reset period, ex. 30 jours).
+2. Sur la clé d'Ossie : Default Customer Budget = `par-personne`. Chaque personne qui n'a
+   pas de budget à elle reçoit celui-ci dès sa première requête, et sa dépense est
+   comptée séparément.
+3. Pour une personne qui doit avoir un autre plafond : lui donner son propre budget, par
+   l'API de LiteLLM (`/customer/new` ou `/customer/update` avec `budget_id`, clé
+   maîtresse). Son budget passe avant celui de la clé.
+
+Plafond atteint : LiteLLM refuse les requêtes de cette personne jusqu'à la fin de la
+période.
+
+### Brancher Ossie (Réglages › Compagnons)
+
+L'écran des connexions de modèles d'Ossie est en cours de réalisation (autre ticket). On y
+créera deux connexions vers la passerelle, une par protocole :
+
+| | Modèles Claude | Gemini, GPT… |
+|---|---|---|
+| Libellé | ex. « LiteLLM – Claude » | ex. « LiteLLM – Gemini, GPT » |
+| Protocole | `anthropic` | `openai` |
+| Adresse | `http://litellm:4000` | `http://litellm:4000` |
+| Clé partagée | la clé d'Ossie | la même |
+| Modèles autorisés | les modèles Claude déclarés dans la passerelle | les autres |
+| En-tête d'identité | `x-litellm-customer-id` | `x-litellm-customer-id` |
+
+`http://litellm:4000` est l'adresse de la passerelle à l'intérieur de la stack, pas le
+port publié.
+
+### Sauvegarder la passerelle
+
+Le volume `litellm-dbdata` contient les modèles, les clés, les budgets, les identifiants
+chiffrés et les dépenses. À sauvegarder avec `LITELLM_SALT_KEY`, sans laquelle les
+identifiants de la sauvegarde ne se relisent plus, et `LITELLM_MASTER_KEY`. Une copie à
+chaud :
+
+```bash
+docker compose exec -T litellm-db pg_dump -U litellm litellm > litellm-$(date +%F).sql
+```
+
+### Monter de version
+
+La version est figée dans `compose.yaml`, avec son empreinte
+(`ghcr.io/berriai/litellm:v<version>@sha256:<empreinte>`). LiteLLM a été compromis deux fois
+en 2026, avec vol d'identifiants : `1.82.7` et `1.82.8` sur PyPI le 24 mars, puis `1.107.0`
+le 21 octobre, sur PyPI et en images Docker publiées sous `v1.107.0`, `latest`,
+`main-latest` et `main-stable`. D'où : jamais `latest` ni `main-…`, et une montée de
+version se lit avant de se faire.
+
+1. Lire les notes de chaque version entre l'actuelle et la cible :
+   <https://github.com/BerriAI/litellm/releases>. Seulement une version publiée, pas une
+   `-rc`, `-dev` ou `-nightly`.
+2. Lire les avis de sécurité : <https://github.com/BerriAI/litellm/security/advisories>.
+   La version cible doit figurer parmi les versions corrigées (Patched versions) de chaque
+   avis qui la concerne ; si un avis la touche sans correction, attendre.
+3. Relever l'empreinte : `docker buildx imagetools inspect ghcr.io/berriai/litellm:v<version>`
+   (ligne `Digest`).
+4. Vérifier la signature de l'image :
+
+   ```bash
+   cosign verify \
+     --certificate-identity https://github.com/BerriAI/project-releaser/.github/workflows/release.yml@refs/heads/main \
+     --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+     ghcr.io/berriai/litellm@sha256:<empreinte>
+   ```
+
+5. Sauvegarder la base de la passerelle : LiteLLM applique ses migrations à son démarrage.
+6. Changer la ligne `image:` du service `litellm` (version et empreinte), par une pull
+   request comme tout changement du dépôt, puis redéployer la stack.
+
+`LITELLM_SALT_KEY` ne change pas à la montée de version.
