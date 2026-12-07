@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RawDiagramPage, diagramName, isDiagramSelection, withoutFrontMatter } from './RawDiagramPage'
 import { renderMermaid } from '../components/mermaidRender'
+import { convertPlantUml } from '../urbanClass'
 import type { ClassSource } from '../urbanClass'
 
 // Mermaid ne se dessine pas sous jsdom : la doublure rend un SVG témoin, ou l'erreur
@@ -13,10 +14,12 @@ vi.mock('../components/mermaidRender', () => ({
   renderErrorMessage: (err: unknown) => (err instanceof Error ? err.message : String(err)),
 }))
 // Le composant `<urban-class>` vient du serveur : ici, un élément qui note ce qu'on lui
-// donne. Son dessin se vérifie dans un navigateur.
+// donne, et une conversion PlantUML doublée (celle du composant se vérifie dans un
+// navigateur, comme son dessin).
 vi.mock('../urbanClass', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../urbanClass')>()),
   loadUrbanClass: () => Promise.resolve(),
+  convertPlantUml: vi.fn(),
 }))
 
 class FakeClass extends HTMLElement {
@@ -129,6 +132,7 @@ function setup(payload: unknown) {
 // Accolades : une fonction rendue par beforeEach serait appelée comme nettoyage.
 beforeEach(() => {
   vi.mocked(renderMermaid).mockReset()
+  vi.mocked(convertPlantUml).mockReset()
 })
 afterEach(() => vi.unstubAllGlobals())
 
@@ -177,8 +181,8 @@ describe('RawDiagramPage', () => {
     expect(screen.getByText(/sequenceDiagram/)).toBeInTheDocument()
   })
 
-  it('PlantUML : texte source et « rendu à venir », aucun rendu ni appel extérieur', async () => {
-    const { calls } = setup(PLANTUML)
+  it('PlantUML d’un autre genre : texte source et « rendu à venir », aucun rendu ni appel extérieur', async () => {
+    const { calls } = setup({ ...PLANTUML, kind: 'component' })
     expect(await screen.findByRole('heading', { name: 'flux.puml #2' })).toBeInTheDocument()
     expect(screen.getByRole('note')).toHaveTextContent(/Rendu à venir/)
     expect(screen.getByText(/interface Payable/)).toBeInTheDocument()
@@ -188,7 +192,7 @@ describe('RawDiagramPage', () => {
     expect(renderMermaid).not.toHaveBeenCalled()
     // Seul l'API de l'application est appelée : jamais plantuml.com, kroki…
     expect(calls.every((url) => url.startsWith('/api/'))).toBe(true)
-    // Un diagramme de classes PlantUML n'est pas donné au composant : il ne le convertit pas.
+    expect(convertPlantUml).not.toHaveBeenCalled()
     expect(document.querySelector('urban-class')).toBeNull()
   })
 })
@@ -247,6 +251,78 @@ describe('RawDiagramPage : diagrammes de classes et entité-relation (ticket 9cd
     vi.mocked(renderMermaid).mockResolvedValue('<svg data-testid="rendu"></svg>')
     setup({ ...CLASS_DIAGRAM, kind: 'flowchart', text: 'flowchart TD\n  A --> B\n' })
     expect(await screen.findByTestId('rendu')).toBeInTheDocument()
+    expect(document.querySelector('urban-class')).toBeNull()
+  })
+})
+
+describe('RawDiagramPage : diagrammes de classes PlantUML (ticket bdc64705)', () => {
+  const CONVERTED = 'classDiagram\n  class Commande\n  class Payable {\n    <<interface>>\n  }\n'
+
+  it('converti par le composant puis dessiné par <urban-class>, en lecture seule ; le texte source reste le PlantUML', async () => {
+    vi.mocked(convertPlantUml).mockResolvedValue({ mermaid: CONVERTED, warnings: [] })
+    const user = userEvent.setup()
+    const { calls } = setup(PLANTUML)
+    const element = await drawn()
+    expect(convertPlantUml).toHaveBeenCalledWith(PLANTUML.text)
+    expect(element.readonly).toBe(true)
+    expect(element.sources).toEqual([{ mermaid: CONVERTED, extend: null }])
+    expect(screen.getByRole('region', { name: 'Diagramme « flux.puml #2 »' })).toContainElement(element)
+    expect(screen.queryByText(/Rendu à venir/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expect(screen.getByText('Classes')).toBeInTheDocument()
+    expect(calls.every((url) => url.startsWith('/api/'))).toBe(true)
+    await user.click(screen.getByRole('tab', { name: 'Texte source' }))
+    expect(screen.getByText(/@startuml/)).toBeInTheDocument()
+    expect(screen.queryByText(/classDiagram/)).not.toBeInTheDocument()
+  })
+
+  it('les avertissements de la conversion sont dits au-dessus du dessin, avec leur ligne', async () => {
+    vi.mocked(convertPlantUml).mockResolvedValue({
+      mermaid: CONVERTED,
+      warnings: [
+        { code: 'PLANTUML_UNSUPPORTED', message: 'ligne 2 non convertie (skinparam)', line: 2 },
+        { code: 'PLANTUML_UNSUPPORTED', message: 'ligne 9 non convertie (initialiseur « = 0 » retiré)', line: 9 },
+      ],
+    })
+    setup(PLANTUML)
+    const element = await drawn()
+    const status = screen.getByRole('status')
+    expect(status).toHaveTextContent('La conversion a laissé de côté 2 constructions, absentes du dessin :')
+    expect(within(status).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+      'ligne 2 : ligne 2 non convertie (skinparam)',
+      'ligne 9 : ligne 9 non convertie (initialiseur « = 0 » retiré)',
+    ])
+    // Le dessin montre ce qui a été converti.
+    expect(element.sources).toEqual([{ mermaid: CONVERTED, extend: null }])
+    expect(status.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('une conversion impossible dit sa cause et montre le texte source, sans créer <urban-class>', async () => {
+    const error = Object.assign(new Error('bloc de classe ouvert ligne 2 jamais fermé (« } » manquant)'), {
+      code: 'PLANTUML_PARSE_ERROR',
+      line: 2,
+    })
+    vi.mocked(convertPlantUml).mockRejectedValue(error)
+    setup(PLANTUML)
+    const alert = await screen.findByRole('alert')
+    expect(within(alert).getByText(/le composant n’a pas pu convertir ce PlantUML/)).toBeInTheDocument()
+    expect(within(alert).getByText('line 2: bloc de classe ouvert ligne 2 jamais fermé (« } » manquant)')).toBeInTheDocument()
+    expect(within(alert).getByText(/interface Payable/)).toBeInTheDocument()
+    expect(document.querySelector('urban-class')).toBeNull()
+  })
+
+  it('les entités PlantUML gardent « rendu à venir »', async () => {
+    setup({ ...PLANTUML, kind: 'er', text: '@startuml\nentity Client {\n}\n@enduml\n' })
+    expect(await screen.findByRole('note')).toHaveTextContent(/Rendu à venir/)
+    expect(convertPlantUml).not.toHaveBeenCalled()
+    expect(document.querySelector('urban-class')).toBeNull()
+  })
+
+  it('un diagramme de classes dont le bloc ne se ferme pas garde le chemin d’avant', async () => {
+    setup({ ...PLANTUML, error: 'diagram_unclosed', error_detail: 'line 1: @startuml without @enduml' })
+    expect(await screen.findByRole('note')).toHaveTextContent(/Rendu à venir/)
+    expect(screen.getByText('line 1: @startuml without @enduml')).toBeInTheDocument()
+    expect(convertPlantUml).not.toHaveBeenCalled()
     expect(document.querySelector('urban-class')).toBeNull()
   })
 })

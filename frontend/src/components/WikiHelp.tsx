@@ -29,6 +29,8 @@ export const WIKI_PAGES = {
   cartoSequences: 'Cartographie-Séquences',
   cartoProcesses: 'Cartographie-Processus',
   cartoDecisions: 'Cartographie-Décisions',
+  // Écran « Personnalisation des diagrammes DMN » (ticket 78636c31).
+  dmnSettings: 'Cartographie-Personnalisation-DMN',
   // Bloc Métriques de la page d'un domaine (Gael, 06/12/2026 : « A coté du bouton
   // Métrique, ajoute un bouton Aide »).
   domainMetrics: 'Domaine-Métriques',
