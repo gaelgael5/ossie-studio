@@ -1236,3 +1236,51 @@ test('« Mes secrets » : sans session, la page renvoie à la connexion (ticket 
   expect(await screen.findByText('Connexion')).toBeInTheDocument()
   expect(screen.queryByRole('heading', { name: 'Mes secrets' })).not.toBeInTheDocument()
 })
+
+// En-tête (Gael, 07/12/2026) : plus de choix de branche, l'application suit la branche
+// regardée de l'espace, même si une autre est mémorisée localement ; le nombre de
+// modifications reste affiché sur les pages hors branche (ici « Mes secrets »).
+test('en-tête : sans choix de branche, suit la branche regardée et compte le brouillon partout', async () => {
+  await i18n.changeLanguage('fr')
+  localStorage.setItem('ossie.space', 's1')
+  localStorage.setItem('ossie.branch', 'b1')
+  mockFetch({
+    '/api/session': {
+      body: {
+        bootstrap_required: false,
+        authenticated: true,
+        user: { email: 'gael@example.org', role: 'admin' },
+        capabilities: ADMIN_CAPS,
+      },
+    },
+    '/api/spaces': {
+      body: {
+        spaces: [
+          {
+            id: 's1', name: 'test', slug: 'test', connection_id: 'c1', repo_url: 'https://github.com/a/b.git',
+            last_probe_status: 'valid', last_probe_at: null, created_at: '2026-01-01T00:00:00Z',
+          },
+        ],
+      },
+    },
+    '/api/spaces/s1/branches': {
+      body: {
+        branches: [
+          { id: 'b1', label: 'Principale', slug: 'principale', kind: 'base', git_ref: 'work/principale' },
+          { id: 'b2', label: 'Fille', slug: 'fille', kind: 'child', git_ref: 'work/fille' },
+        ],
+        viewed_branch_id: 'b2',
+      },
+    },
+    '/api/spaces/s1/branches/b2/draft': { body: { count: 3, revision: 1, objects: [] } },
+    '/api/me/secrets': { body: { secrets: [] } },
+  })
+  try {
+    renderAt('/mes-secrets')
+    expect(await screen.findByLabelText('3 objet(s) à publier')).toBeInTheDocument()
+    expect(screen.queryByRole('combobox', { name: 'Branche' })).not.toBeInTheDocument()
+    expect(localStorage.getItem('ossie.branch')).toBe('b2')
+  } finally {
+    localStorage.clear()
+  }
+})

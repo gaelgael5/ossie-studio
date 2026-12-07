@@ -199,6 +199,9 @@ function recallNotes(t: Translate, res: RecallResult): string[] {
 export function PublishPage() {
   const { t } = useTranslation()
   const { spaceId = '', branchId = '' } = useParams()
+  // Même clé que le contexte d'espace : la liste est partagée, pas relue.
+  const branchList = useQuery({ queryKey: ['branches', spaceId], queryFn: () => api.listBranches(spaceId), retry: false })
+  const branches = branchList.data?.branches ?? []
   const queryClient = useQueryClient()
   const [opened, setOpened] = useState<string | null>(null)
   const [messages, setMessages] = useState<string[]>([])
@@ -302,6 +305,8 @@ export function PublishPage() {
   const conflicts = new Set(readiness.data?.conflicts ?? [])
   const objects = draft.data?.objects ?? []
   const credentialIssue = reasons.includes('credential_missing') || reasons.includes('credential_not_valid')
+  // La branche n'est plus dans l'en-tête (Gael, 07/12/2026) : elle se lit ici, où elle compte.
+  const branchLabel = branches.find((b) => b.id === branchId)?.label
 
   return (
     <main>
@@ -312,7 +317,25 @@ export function PublishPage() {
           </>
         }
         title={t('publishTitle')}
-        subtitle={t('publishIntro')}
+        subtitle={
+          <>
+            {t('publishIntro')}
+            {branchLabel ? (
+              <>
+                <br />
+                <span className="publish-branch">
+                  {t('publishBranchLabel')} <strong>{branchLabel}</strong>
+                  {branches.length > 1 ? (
+                    <>
+                      {' · '}
+                      <Link to={`/spaces/${spaceId}`}>{t('publishBranchChange')}</Link>
+                    </>
+                  ) : null}
+                </span>
+              </>
+            ) : null}
+          </>
+        }
         actions={
           <>
             {objects.length > 0 ? (

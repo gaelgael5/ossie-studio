@@ -81,12 +81,14 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     }
   }, [authenticated, spaces, spaceId])
 
-  // Défaut de branche : la branche regardée côté serveur, sinon la première.
+  // La branche regardée côté serveur fait foi, dès qu'elle change : sans sélecteur dans
+  // l'en-tête (Gael, 07/12/2026), on la règle dans la fiche de l'espace, et la mémoire
+  // locale ne doit pas la masquer. Sans branche regardée valide : la mémorisée, sinon la première.
   useEffect(() => {
-    if (branches.length > 0 && (!branchId || !branches.some((b) => b.id === branchId))) {
-      const preferred = viewed && branches.some((b) => b.id === viewed) ? viewed : branches[0].id
-      setBranchId(preferred)
-    }
+    if (branches.length === 0) return
+    const valid = (id: string | null) => !!id && branches.some((b) => b.id === id)
+    const preferred = valid(viewed) ? viewed : valid(branchId) ? branchId : branches[0].id
+    if (preferred !== branchId) setBranchId(preferred)
   }, [branches, viewed, branchId])
 
   useEffect(() => {
