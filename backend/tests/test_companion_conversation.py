@@ -240,3 +240,26 @@ def test_la_reprise_cite_les_fichiers_joints_sans_leur_contenu() -> None:
         1, "user", "résume", [], None, datetime.now(UTC), [{"name": "a.csv", "size": 3}]
     )
     assert "(attached files, content no longer available: a.csv)" in replay_prefix([message])
+
+
+async def test_les_messages_anterieurs_aux_fichiers_joints_se_relisent(
+    app: FastAPI, fake_runtime: FakeRuntime
+) -> None:
+    """Régression du 07/12/2026 : un message écrit avant la migration 0085 a la valeur
+    par défaut de la colonne (une liste jsonb, pas un texte) ; la conversation doit
+    rester lisible et accepter un nouveau message."""
+    await _accept(app)
+    ana = await _ready(app, "ana@example.org", ["spaces:read"])
+    async with app.state.pool.acquire() as conn:
+        user_id = await conn.fetchval("SELECT id FROM users WHERE email = 'ana@example.org'")
+        await conn.execute(
+            "INSERT INTO companion_messages (user_id, companion_id, role, content) "
+            "VALUES ($1, $2, 'user', 'ancien message')",
+            user_id,
+            GITHUB_COPILOT,
+        )
+    response = await ana.get(CONVERSATION)
+    assert response.status_code == 200
+    [old] = response.json()["messages"]
+    assert (old["content"], old["tools"], old["attachments"]) == ("ancien message", [], [])
+    assert (await ana.post(MESSAGES, json={"text": "et maintenant ?"})).status_code == 200

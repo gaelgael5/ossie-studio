@@ -46,6 +46,18 @@ class StoredMessage:
         }
 
 
+def _json_list(value: object) -> list[dict[str, object]]:
+    """Une colonne jsonb lue en liste. Le pool décode déjà le jsonb : une valeur écrite
+    par `db_add_message` (texte JSON passé au codec) revient en texte à relire, mais une
+    valeur posée par la base elle-même revient déjà en liste — c'est le cas de la valeur
+    par défaut `[]` des messages antérieurs à la migration 0085, sur laquelle
+    `json.loads` plantait (conversation impossible à ouvrir, 07/12/2026)."""
+    decoded = json.loads(value) if isinstance(value, str | bytes) else value
+    if not isinstance(decoded, list):
+        raise ValueError("companion_messages : colonne jsonb qui n'est pas une liste")
+    return decoded
+
+
 async def db_list_messages(
     conn: asyncpg.Connection, user_id: uuid.UUID, companion_id: str
 ) -> list[StoredMessage]:
@@ -60,10 +72,10 @@ async def db_list_messages(
             r["id"],
             r["role"],
             r["content"],
-            json.loads(r["tools"]),
+            _json_list(r["tools"]),
             r["error"],
             r["created_at"],
-            json.loads(r["attachments"]),
+            _json_list(r["attachments"]),
         )
         for r in rows
     ]
