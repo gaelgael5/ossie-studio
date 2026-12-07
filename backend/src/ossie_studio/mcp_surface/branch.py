@@ -34,7 +34,7 @@ from ossie_studio.errors import ApiError
 from ossie_studio.mcp_surface.core import PrimitiveContext, PrimitiveError
 from ossie_studio.models import GitSpace, SpaceBranch
 from ossie_studio.sources.paths import is_valid_source_slug, source_rel_dir
-from ossie_studio.spaces.branch_service import db_get_branch
+from ossie_studio.spaces.branch_service import db_get_branch, db_list_branches
 from ossie_studio.spaces.workdir import WorkdirError
 
 _T = TypeVar("_T")
@@ -152,7 +152,17 @@ async def branch_of(
         raise PrimitiveError(exc.code) from None
     branch = await db_get_branch(ctx.conn, branch_id)
     if branch is None or branch.space_id != space_id:
-        raise PrimitiveError("branch_not_found")
+        # Les branches de l'espace accompagnent le refus : un agent qui a mal recopié
+        # l'identifiant (cas du 07/12/2026 : set_commit_message refusé juste après un
+        # get_commit_message réussi) se corrige sans relire list_spaces.
+        branches = await db_list_branches(ctx.conn, space_id)
+        raise PrimitiveError(
+            "branch_not_found",
+            space_id=str(space_id),
+            branch_id=str(branch_id),
+            branches=[{"branch_id": str(b.id), "name": b.git_ref} for b in branches],
+            hint="Use a branch_id of this space, exactly as list_spaces gives it.",
+        )
     return space, branch, username, token
 
 
