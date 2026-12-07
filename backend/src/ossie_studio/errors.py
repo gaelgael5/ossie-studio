@@ -713,6 +713,13 @@ ERROR_CODES: tuple[str, ...] = (
     # Catalogue des rôles d'agent (epic « Compagnons — lot 2 », ticket 35bdf5ea).
     "companion_role_not_found",
     "companion_role_label_taken",
+    # Connexions de modèles (epic « Compagnons — lot 3 », ticket 4c851115).
+    "companion_connection_not_found",
+    "companion_connection_label_taken",
+    "companion_connection_key_refused",
+    "companion_connection_unreachable",
+    "companion_connection_timeout",
+    "companion_connection_models_unavailable",
     # Import des rôles et skills du compagnon depuis des dépôts (TOC lues par URL).
     "companion_import_source_not_found",
     "companion_import_source_taken",

@@ -5,6 +5,12 @@
 #
 # Seul le frontend est publié (OSSIE_PORT) : il sert l'interface et relaie /api, /auth et
 # /mcp au backend. La base et le backend ne sont joignables que depuis la stack.
+#
+# Facultatif : la passerelle LiteLLM (services litellm et litellm-db, profil « litellm »),
+# par laquelle Ossie atteint Bedrock, Vertex, Foundry… Elle ne démarre qu'avec
+# COMPOSE_PROFILES=litellm dans les variables de la stack. Sans cette ligne, aucun conteneur
+# de plus et aucune variable obligatoire de plus. Mode d'emploi : deploy/README.md,
+# « Passerelle LiteLLM ».
 
 services:
   db:
@@ -45,6 +51,11 @@ services:
       - work:/volumes/work
       - sources:/volumes/sources
       - worktrees:/volumes/worktrees
+    # default : la base et le frontend. litellm : la passerelle, à http://litellm:4000 (si
+    # elle n'est pas activée, le backend est seul sur ce réseau).
+    networks:
+      - default
+      - litellm
     # /api/health n'est vert que si la base répond, le schéma est à la dernière migration
     # (appliquée au démarrage) et les volumes sont inscriptibles.
     healthcheck:
@@ -67,6 +78,84 @@ services:
     ports:
       - "${OSSIE_PORT:-8080}:80"
 
+  # --- Passerelle LiteLLM (facultative) -----------------------------------------------------
+  # Ne démarre qu'avec COMPOSE_PROFILES=litellm. Compose lit les variables de tout le fichier,
+  # même celles d'un profil inactif : un simple ${VAR:?…} rendrait ces variables obligatoires
+  # pour tout le monde. ${COMPOSE_PROFILES:+${VAR:?…}} ne vérifie VAR que si COMPOSE_PROFILES
+  # est renseigné. D'où : activer par COMPOSE_PROFILES, pas par `--profile litellm` seul.
+  litellm:
+    # Version figée avec son empreinte, jamais latest ni main-stable : des images piégées
+    # ont été publiées sous ces noms le 21 octobre 2026. Monter de version : README.
+    image: ghcr.io/berriai/litellm:v1.112.2@sha256:3c608333c550304e7fbfa2bcfc0cb9d6a901bba99d9b797d0ea1e3dcb268ed6f
+    profiles: [litellm]
+    restart: unless-stopped
+    depends_on:
+      litellm-db:
+        condition: service_healthy
+    environment:
+      # Clé d'administration de la passerelle (API et console). Commence par sk-.
+      LITELLM_MASTER_KEY: ${COMPOSE_PROFILES:+${LITELLM_MASTER_KEY:?LITELLM_MASTER_KEY manquant - sk- suivi de openssl rand -hex 32}}
+      # Chiffre les identifiants des plateformes rangés dans la base. Ne JAMAIS la changer
+      # après le premier démarrage : les identifiants enregistrés deviendraient illisibles.
+      LITELLM_SALT_KEY: ${COMPOSE_PROFILES:+${LITELLM_SALT_KEY:?LITELLM_SALT_KEY manquant - sk- suivi de openssl rand -hex 32, puis ne plus jamais la changer}}
+      DATABASE_URL: postgresql://litellm:${LITELLM_POSTGRES_PASSWORD:-}@litellm-db:5432/litellm
+      # Les modèles se déclarent dans la console et sont rangés dans la base : aucun fichier.
+      STORE_MODEL_IN_DB: "True"
+      # Identifiants des plateformes, pour qui préfère des variables à la saisie dans la
+      # console. Transmis seulement s'ils sont renseignés (README, « Déclarer un modèle »).
+      AWS_ACCESS_KEY_ID:
+      AWS_SECRET_ACCESS_KEY:
+      VERTEXAI_CREDENTIALS:
+      AZURE_AI_API_KEY:
+    # La console (/ui) et l'API de la passerelle sont servies par le même serveur, sur le
+    # même port. Toute requête à l'API exige une clé.
+    ports:
+      - "${LITELLM_PORT:-4000}:4000"
+    # litellm : le backend d'Ossie la joint. litellm-db : sa base. Ni la base ni le frontend
+    # d'Ossie ne lui sont joignables.
+    networks:
+      - litellm
+      - litellm-db
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # /health/readiness n'est vert que si la passerelle répond et joint sa base.
+    healthcheck:
+      test:
+        - CMD
+        - python3
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4000/health/readiness', timeout=4)"
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+
+  litellm-db:
+    image: postgres:16
+    profiles: [litellm]
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: litellm
+      POSTGRES_PASSWORD: ${COMPOSE_PROFILES:+${LITELLM_POSTGRES_PASSWORD:?LITELLM_POSTGRES_PASSWORD manquant - openssl rand -hex 24}}
+      POSTGRES_DB: litellm
+    volumes:
+      - litellm-dbdata:/var/lib/postgresql/data
+    # Sur son seul réseau : seule la passerelle la joint.
+    networks:
+      - litellm-db
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U litellm -d litellm"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+networks:
+  # Le backend d'Ossie et la passerelle.
+  litellm:
+  # La passerelle et sa base, rien d'autre ; pas d'accès à l'extérieur.
+  litellm-db:
+    internal: true
+
 volumes:
   # La base : identité, droits, configuration. À sauvegarder.
   dbdata:
@@ -76,3 +165,6 @@ volumes:
   sources:
   # Espaces temporaires : vidé à chaque démarrage du backend.
   worktrees:
+  # La base de la passerelle : modèles, clés, budgets, identifiants chiffrés. À sauvegarder,
+  # avec LITELLM_SALT_KEY.
+  litellm-dbdata:

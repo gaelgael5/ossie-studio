@@ -59,6 +59,11 @@ PERSONAL_CATEGORIES += ("mcp_token",)
 SECRET_CATEGORIES["salesforce"] = "Salesforce (secret client)"
 SECRET_CATEGORIES["salesforce-token"] = "Salesforce (jeton de connexion utilisateur)"
 
+# Connexions de modèles des compagnons (ticket 4c851115) : la clé commune d'une
+# connexion, saisie par l'administrateur sur l'écran des connexions, rangée par le
+# serveur comme secret sans propriétaire et non partagé, supprimée avec la connexion.
+SECRET_CATEGORIES["companion_connection_key"] = "Clé commune d'une connexion de modèles"
+
 USER_TOKEN = "user_token"  # noqa: S105 — nom d'une forme de saisie, pas un secret
 
 # Forme de saisie de la valeur, par catégorie. « masked » : un champ texte
