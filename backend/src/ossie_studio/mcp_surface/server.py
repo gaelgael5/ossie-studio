@@ -38,7 +38,14 @@ from starlette.applications import Starlette
 from ossie_studio import read_timing
 from ossie_studio.contrats.raw import db_raw_scope
 from ossie_studio.mcp_surface.authz import allowed_primitives, authorize, caller_user
-from ossie_studio.mcp_surface.branch import check_branch
+from ossie_studio.mcp_surface.branch import (
+    BranchArgs,
+    Target,
+    check_view,
+    find_branch,
+    find_space,
+    renamed_parameter,
+)
 from ossie_studio.mcp_surface.caller import McpCaller, current_caller
 from ossie_studio.mcp_surface.catalog import BY_ID, CATALOG, Primitive
 from ossie_studio.mcp_surface.core import PrimitiveContext, PrimitiveError
@@ -49,10 +56,11 @@ log = structlog.get_logger(__name__)
 
 _INSTRUCTIONS = (
     "Ossie-studio builds a semantic layer from data sources versioned in Git spaces. "
-    "Start with list_spaces to find a space and a branch, then use their ids with the other "
-    "tools. Reads show the published content by default; pass branch='draft' to also see the "
-    "unpublished draft of the user you act for (items marked unpublished are not validated "
-    "yet). Writes always go to that user's draft."
+    "Start with list_spaces, then name the space by its slug in 'space' with the other tools; "
+    "omit 'branch' to work on the base branch of the space (the usual case). Reads show the "
+    "published content by default; pass view='draft' to also see the unpublished draft of the "
+    "user you act for (items marked unpublished are not validated yet). Writes always go to "
+    "that user's draft."
 )
 
 
@@ -154,30 +162,38 @@ def build_session_manager(app: Starlette) -> StreamableHTTPSessionManager:
             # Droits avant arguments : une primitive refusée ne révèle rien de plus.
             if not await authorize(conn, caller, name):
                 return _refusal("primitive_forbidden", primitive=name)
+            renamed = renamed_parameter(arguments)
+            if renamed is not None:
+                return _primitive_refusal(name, "parameter_renamed", renamed)
             try:
                 args = implementation.args_model.model_validate(arguments)
             except ValidationError as exc:
                 fields = sorted({".".join(str(p) for p in err["loc"]) for err in exc.errors()})
                 return _primitive_refusal(name, "invalid_arguments", {"fields": fields})
-            # `branch` contrôlé ici pour toutes les primitives, y compris celles
-            # qui ne lisent que le brouillon (get_my_draft, préparation) et ne
-            # passent pas par open_branch : une valeur inconnue est refusée partout.
-            try:
-                check_branch(getattr(args, "branch", None))
-            except PrimitiveError as exc:
-                return _primitive_refusal(name, exc.code, exc.detail)
-            space_id = getattr(args, "space_id", None)
-            if isinstance(space_id, uuid.UUID) and not await authorize(
-                conn, caller, name, space_id
-            ):
-                return _refusal("primitive_forbidden", primitive=name, space_id=str(space_id))
             ctx = PrimitiveContext(
                 conn=conn, caller=caller, user=await caller_user(conn, caller), state=app.state
             )
+            space_id: uuid.UUID | None = None
+            try:
+                # `view` contrôlé ici pour toutes les primitives, y compris celles qui ne
+                # lisent que le brouillon (get_my_draft, préparation) et ne passent pas par
+                # open_branch : une valeur inconnue est refusée partout.
+                check_view(getattr(args, "view", None), write=BY_ID[name].access == "write")
+                if isinstance(args, BranchArgs):
+                    # L'espace, puis les droits sur lui, puis sa branche : les branches
+                    # d'un espace interdit ne sont jamais citées dans un refus.
+                    space = await find_space(conn, ctx.user, args.space)
+                    if not await authorize(conn, caller, name, space.id):
+                        return _refusal("primitive_forbidden", primitive=name, space=space.slug)
+                    branch = await find_branch(conn, space, args.branch)
+                    args.aimed_at(Target(space.id, branch.id))
+                    space_id = space.id
+            except PrimitiveError as exc:
+                return _primitive_refusal(name, exc.code, exc.detail)
             # Le raw de l'espace en base (ticket fe9b62bd) : ce que les types de document
             # de l'espace Contrats et la cartographie (relations Flux → contrats) en lisent.
             scope: AbstractAsyncContextManager[object] = (
-                db_raw_scope(conn, space_id) if isinstance(space_id, uuid.UUID) else nullcontext()
+                db_raw_scope(conn, space_id) if space_id is not None else nullcontext()
             )
             try:
                 async with scope:

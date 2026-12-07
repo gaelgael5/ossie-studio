@@ -87,7 +87,7 @@ async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
 
 
 def _ids(space: ApiSpace, **extra: Any) -> dict[str, Any]:
-    return {"space_id": space.space_id, "branch_id": space.branch_id, **extra}
+    return {"space": space.space_id, **extra}
 
 
 async def _call(
@@ -139,7 +139,7 @@ async def _read(
     app: FastAPI, space: ApiSpace, kind: str, identity: dict[str, Any]
 ) -> dict[str, Any]:
     error, body = await _call(
-        app, space, "read_document", document_type=kind, identity=identity, branch="draft"
+        app, space, "read_document", document_type=kind, identity=identity, view="draft"
     )
     assert not error, body
     return body
@@ -196,14 +196,14 @@ async def test_tag_creer_modifier_supprimer(app: FastAPI, space: ApiSpace) -> No
     assert not error, relinked
     assert not (await _read(app, space, "tag", TAG))["content"].get("links")
 
-    draft = await _listed(app, space, "tag", branch="draft")
+    draft = await _listed(app, space, "tag", view="draft")
     assert [t["identity"] for t in draft] == [TAG] and draft[0]["unpublished"] is True
     assert await _listed(app, space, "tag") == []
 
     version = (await _read(app, space, "tag", TAG))["version"]
     deleted = await _write(app, space, [_delete("tag", TAG, version)])
     assert deleted["documents"][0]["action"] == "deleted"
-    assert await _listed(app, space, "tag", branch="draft") == []
+    assert await _listed(app, space, "tag", view="draft") == []
 
 
 async def test_classification_et_niveaux(app: FastAPI, space: ApiSpace) -> None:
@@ -290,7 +290,7 @@ async def test_classification_et_niveaux(app: FastAPI, space: ApiSpace) -> None:
         app, space, "classification", SCHEME, [{"op": "remove", "path": "$.levels[0]"}]
     )
     assert not error, body
-    [listed] = await _listed(app, space, "classification", branch="draft")
+    [listed] = await _listed(app, space, "classification", view="draft")
     assert [lv["name"] for lv in listed["levels"]] == ["Interne", "Public"]
     assert listed["description"] == "Niveau" and listed["multi_value"] is True
     assert listed["unpublished"] is True
@@ -298,7 +298,7 @@ async def test_classification_et_niveaux(app: FastAPI, space: ApiSpace) -> None:
     # Supprimer la classification.
     version = (await _read(app, space, "classification", SCHEME))["version"]
     await _write(app, space, [_delete("classification", SCHEME, version)])
-    assert await _listed(app, space, "classification", branch="draft") == []
+    assert await _listed(app, space, "classification", view="draft") == []
 
 
 async def test_certification_creer_modifier_supprimer(app: FastAPI, space: ApiSpace) -> None:
@@ -328,12 +328,12 @@ async def test_certification_creer_modifier_supprimer(app: FastAPI, space: ApiSp
     cert = (await _read(app, space, "certification", CERT))["content"]
     assert (cert["rank"], cert["name"], cert["slug"]) == (2, "Or", "or")
     assert cert["description"] == "Qualité la plus élevée"
-    draft = await _listed(app, space, "certification", branch="draft")
+    draft = await _listed(app, space, "certification", view="draft")
     assert [c["name"] for c in draft] == ["Or"] and draft[0]["unpublished"] is True
     assert await _listed(app, space, "certification") == []
     version = (await _read(app, space, "certification", CERT))["version"]
     await _write(app, space, [_delete("certification", CERT, version)])
-    assert await _listed(app, space, "certification", branch="draft") == []
+    assert await _listed(app, space, "certification", view="draft") == []
 
 
 # --- Refus nommés, rien d'écrit -----------------------------------------------------------
@@ -381,12 +381,12 @@ async def test_refus_nommes_sans_ecriture(app: FastAPI, space: ApiSpace) -> None
         _ids(
             space,
             message="x",
-            branch="main",
+            view="main",
             documents=[{"document_type": "tag", "identity": {"id": "autre"}, "content": {}}],
         ),
     )
     refusal = json.loads(other_branch.content[0].text)
-    assert refusal["error"] == "branch_unsupported" and refusal["accepted"] == ["draft"]
+    assert refusal["error"] == "view_unsupported" and refusal["accepted"] == ["draft"]
     patches = [
         (level({"name": "Public", "short_name": "PUB2"}), "level_name_taken"),
         (level({"name": "Autre", "short_name": "PUB"}), "level_short_name_taken"),
@@ -554,5 +554,5 @@ async def test_ecran_refuse_un_ordre_de_niveaux_avec_doublon(
         json={"name": "Public", "short_name": "PUB", "label": "Ouvert"},
     )
     assert response.status_code == 200
-    [scheme] = await _listed(app, space, "classification", branch="draft")
+    [scheme] = await _listed(app, space, "classification", view="draft")
     assert scheme["levels"][0]["label"] == "Ouvert"

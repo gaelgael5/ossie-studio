@@ -67,7 +67,7 @@ async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
 
 
 async def _call(app: FastAPI, tool: str, space: ApiSpace, **args: Any) -> tuple[bool, Any]:
-    ids = {"space_id": space.space_id, "branch_id": space.branch_id}
+    ids = {"space": space.space_id}
     result = await call_tool(app, AGENT, tool, {**ids, **args})
     if result.is_error:
         return True, json.loads(result.content[0].text)
@@ -101,7 +101,7 @@ async def test_creer_deposer_rediger(app: FastAPI, space: ApiSpace) -> None:
     )
     error, current = await _call(
         app, "read_document", space, document_type="contrat",
-        identity={"key": "CTR-COMMANDES"}, branch="draft",
+        identity={"key": "CTR-COMMANDES"}, view="draft",
     )  # fmt: skip
     assert not error, current
     error, body = await _write(app, space, [{**with_doc, "version": current["version"]}])
@@ -110,7 +110,7 @@ async def test_creer_deposer_rediger(app: FastAPI, space: ApiSpace) -> None:
     doc_id = {"key": "CTR-COMMANDES", "document": "fonctionnel"}
     error, empty = await _call(
         app, "read_document", space, document_type="contrat_document", identity=doc_id,
-        branch="draft",
+        view="draft",
     )  # fmt: skip
     assert not error and empty["content"] == ""
     text = "# Fonctionnel\n\nL'API prend les commandes.\n"
@@ -132,12 +132,10 @@ async def test_creer_deposer_rediger(app: FastAPI, space: ApiSpace) -> None:
     # Relu par les primitives communes.
     error, read = await _call(
         app, "read_document", space, document_type="contrat_version",
-        identity={"key": "CTR-COMMANDES", "version": "v1"}, branch="draft",
+        identity={"key": "CTR-COMMANDES", "version": "v1"}, view="draft",
     )  # fmt: skip
     assert not error and read["content"] == _OPENAPI
-    error, listed = await _call(
-        app, "list_documents", space, document_type="contrat", branch="draft"
-    )
+    error, listed = await _call(app, "list_documents", space, document_type="contrat", view="draft")
     assert not error, listed
     [found] = listed["documents"]
     assert found["identity"] == {"key": "CTR-COMMANDES"}
@@ -166,7 +164,7 @@ async def test_version_marquee_depuis_raw(app: FastAPI, space: ApiSpace) -> None
     assert (await _draft(app, space, "contrats/ctr-commandes/versions/v2.yaml")) is None
     error, read = await _call(
         app, "read_document", space, document_type="contrat_version",
-        identity={"key": "CTR-COMMANDES", "version": "v2"}, branch="draft",
+        identity={"key": "CTR-COMMANDES", "version": "v2"}, view="draft",
     )  # fmt: skip
     # Le contenu de l'objet en base ; sa version, son empreinte en base.
     assert not error and read["content"] == _OPENAPI
@@ -215,7 +213,7 @@ async def test_document_marque_depuis_raw_ne_s_ecrit_pas(app: FastAPI, space: Ap
     doc_id = {"key": "CTR-A", "document": "readme"}
     error, read = await _call(
         app, "read_document", space, document_type="contrat_document", identity=doc_id,
-        branch="draft",
+        view="draft",
     )  # fmt: skip
     assert not error and read["content"] == "# Dépôt\n"
     error, body = await _write(
@@ -250,7 +248,7 @@ async def test_document_marque_depuis_raw_liste_comme_il_se_lit(
     error, body = await _write(app, space, [marked])
     assert not error, body
     doc_id = {"key": "CTR-A", "document": "readme"}
-    args = {"document_type": "contrat_document", "identity": doc_id, "branch": "draft"}
+    args = {"document_type": "contrat_document", "identity": doc_id, "view": "draft"}
     error, read = await _call(app, "read_document", space, **args)
     assert not error, read
     await draft_write(app, space, read["path"], "# Recopié par la collecte\n")
@@ -290,7 +288,7 @@ async def test_un_autre_format_refuse(
     )
     assert error and body["errors"][0]["code"] == "contract_version_format_mismatch"
     error, versions = await _call(
-        app, "list_documents", space, document_type="contrat_version", branch="draft"
+        app, "list_documents", space, document_type="contrat_version", view="draft"
     )
     assert not error and versions["documents"] == []
 

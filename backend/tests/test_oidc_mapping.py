@@ -16,6 +16,7 @@ from tests.conftest import bootstrap_admin
 
 # --- Lecture du claim (point d'adaptation isolé) -----------------------------
 
+
 def test_extract_roles_des_deux_formes() -> None:
     assert extract_roles(["ossie-admins", "dev"]) == ["ossie-admins", "dev"]  # Keycloak
     assert extract_roles({"ossie-admins": {}, "dev": {}}) == ["ossie-admins", "dev"]  # Zitadel
@@ -37,6 +38,7 @@ def test_roles_from_claims() -> None:
 
 
 # --- Helpers DB --------------------------------------------------------------
+
 
 async def _connector(app: FastAPI) -> uuid.UUID:
     async with app.state.pool.acquire() as conn:
@@ -88,6 +90,7 @@ async def _user_profile(app: FastAPI, user_id: uuid.UUID) -> uuid.UUID | None:
 
 # --- Résolution et application ----------------------------------------------
 
+
 async def test_ordre_premiere_correspondance_gagne(app: FastAPI) -> None:
     cid = await _connector(app)
     p1 = await _profile(app, "P1")
@@ -132,6 +135,7 @@ async def test_anti_verrouillage_dernier_admin(app: FastAPI) -> None:
 
 
 # --- API ---------------------------------------------------------------------
+
 
 @pytest.fixture
 async def admin(client: AsyncClient) -> AsyncClient:

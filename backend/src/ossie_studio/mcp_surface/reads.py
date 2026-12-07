@@ -28,13 +28,14 @@ from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.errors import ApiError
 from ossie_studio.mcp_surface.branch import (
     BranchArgs,
-    BranchParam,
     BranchView,
     ObjectArgs,
     SourceArgs,
+    ViewParam,
     branch_of,
     open_branch,
     source_dir,
+    visible_spaces,
 )
 from ossie_studio.mcp_surface.core import PrimitiveContext, PrimitiveError
 from ossie_studio.models import SpaceBranch, User
@@ -50,7 +51,6 @@ from ossie_studio.sources.curation import (
 from ossie_studio.sources.curation_actions import CurationTarget
 from ossie_studio.sources.paths import ASSETS_DIR
 from ossie_studio.spaces.branch_service import db_list_branches
-from ossie_studio.spaces.service import db_list_spaces, list_visible_spaces
 from ossie_studio.spaces.workdir import WorkdirError
 
 
@@ -86,12 +86,10 @@ def curation_target(bv: BranchView) -> CurationTarget:
 # --- Se repérer -----------------------------------------------------------------------
 
 
-async def list_spaces(ctx: PrimitiveContext, _args: BranchParam) -> dict[str, Any]:
-    # Clé d'API : tous les espaces. Connexion OAuth : ceux que la personne voit.
-    if ctx.user is None:
-        spaces = await db_list_spaces(ctx.conn)
-    else:
-        spaces = await list_visible_spaces(ctx.conn, ctx.user)
+async def list_spaces(ctx: PrimitiveContext, _args: ViewParam) -> dict[str, Any]:
+    # Clé d'API : tous les espaces. Connexion OAuth : ceux que la personne voit. Les
+    # mêmes que ceux que `space` désigne (branch.find_space).
+    spaces = await visible_spaces(ctx.conn, ctx.user)
     out: list[dict[str, Any]] = []
     for space in spaces:
         branches = await db_list_branches(ctx.conn, space.id)
@@ -100,9 +98,8 @@ async def list_spaces(ctx: PrimitiveContext, _args: BranchParam) -> dict[str, An
                 "id": str(space.id),
                 "name": space.name,
                 "slug": space.slug,
-                "branches": [
-                    {"id": str(b.id), "name": b.git_ref, "kind": b.kind} for b in branches
-                ],
+                # La branche de base d'abord (kind `base`) : celle qu'on prend sans `branch`.
+                "branches": [{"name": b.git_ref, "kind": b.kind} for b in branches],
             }
         )
     return {"spaces": out}

@@ -117,7 +117,7 @@ async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
 async def _call(
     app: FastAPI, tool: str, space: ApiSpace, token: str = AGENT, **args: Any
 ) -> tuple[bool, Any]:
-    ids = {"space_id": space.space_id, "branch_id": space.branch_id}
+    ids = {"space": space.space_id}
     result = await call_tool(app, token, tool, {**ids, **args})
     if result.is_error:
         return True, json.loads(result.content[0].text)
@@ -132,9 +132,9 @@ async def _list(app: FastAPI, space: ApiSpace, **args: Any) -> list[dict[str, An
 
 
 async def _read(
-    app: FastAPI, space: ApiSpace, path: str, branch: str | None = "draft"
+    app: FastAPI, space: ApiSpace, path: str, view: str | None = "draft"
 ) -> dict[str, Any]:
-    """Un document, lu avec le brouillon de la personne (`branch` None : la version
+    """Un document, lu avec le brouillon de la personne (`view` None : la version
     publiée)."""
     error, body = await _call(
         app,
@@ -142,7 +142,7 @@ async def _read(
         space,
         document_type="documentation",
         identity={"path": path},
-        **({"branch": branch} if branch else {}),
+        **({"view": view} if view else {}),
     )
     assert not error, body
     found: dict[str, Any] = body
@@ -255,7 +255,7 @@ async def test_un_agent_liste_l_arborescence_et_lit_un_document(
     )
     assert all(d["version"] and "unpublished" not in d for d in listed)
     # Lire : le contenu dit la nature ; la version est celle de la liste.
-    read = await _read(app, space, "architecture/guide", branch=None)
+    read = await _read(app, space, "architecture/guide", view=None)
     assert read["content"] == {
         "nature": "local",
         "title": "Guide d'architecture",
@@ -320,7 +320,7 @@ async def test_un_agent_cree_un_document_local_et_un_lien_dans_le_brouillon(
         "lisez-moi",
         "site",
     ]
-    draft = {d["identity"]["path"]: d for d in await _list(app, space, branch="draft")}
+    draft = {d["identity"]["path"]: d for d in await _list(app, space, view="draft")}
     assert list(draft) == [
         "architecture/guide",
         "architecture/portail",
@@ -429,7 +429,7 @@ async def test_refus_nommes_a_l_ecriture(app: FastAPI, space: ApiSpace) -> None:
         app, space, "site", site["version"], [{"op": "set", "path": "$.nature", "value": "local"}]
     )
     assert error and body["errors"][0]["code"] == "write_field_frozen", body
-    assert [d["identity"]["path"] for d in await _list(app, space, branch="draft")] == [
+    assert [d["identity"]["path"] for d in await _list(app, space, view="draft")] == [
         "architecture/guide",
         "lisez-moi",
         "site",

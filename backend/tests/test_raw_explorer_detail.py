@@ -456,7 +456,6 @@ def test_historique_lisible() -> None:
     assert schema_changes(None, other) == [{"code": "created"}]
 
 
-
 def test_detail_enum_membres_nom_valeur_description() -> None:
     # Ticket a972e813 : la fiche porte les membres ; un objet collecté avant n'en
     # a pas, l'écran retombe alors sur `enum`.

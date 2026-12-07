@@ -70,7 +70,7 @@ async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
 
 
 def _ids(space: ApiSpace, **extra: Any) -> dict[str, Any]:
-    return {"space_id": space.space_id, "branch_id": space.branch_id, **extra}
+    return {"space": space.space_id, **extra}
 
 
 async def _ok(app: FastAPI, token: str, args: dict[str, Any]) -> dict[str, Any]:

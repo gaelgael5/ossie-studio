@@ -85,9 +85,23 @@ déploiement ; l'écran disparaît ensuite.
 
 ## Mettre à jour
 
-Un push sur `main` publie de nouvelles images `latest`. Dans Komodo : tirer les images
-puis redéployer la stack (`poll_for_updates` prévient qu'une image plus récente existe,
-`auto_update` redéploie seul). Le backend applique les migrations de la base à son démarrage, et n'est déclaré
+Un push sur `main` publie de nouvelles images `latest`. Le workflow « Images Docker »
+redéploie alors la stack tout seul, une fois les deux images publiées, s'il connaît son
+webhook :
+
+1. Dans Komodo, stack › Config › Webhooks : saisir un **Webhook Secret** (une valeur
+   longue et aléatoire, par exemple `openssl rand -hex 32`) et copier la **Webhook URL -
+   Deploy**.
+2. Dans GitHub, Settings › Secrets and variables › Actions :
+   - onglet *Variables* : `KOMODO_DEPLOY_WEBHOOK_URL` = l'URL copiée ;
+   - onglet *Secrets* : `KOMODO_WEBHOOK_SECRET` = le même secret.
+
+Ne pas déclarer ce webhook dans les réglages du dépôt GitHub : il partirait au push, avant
+que les images existent, et Komodo redéploierait l'ancienne `latest`. Sans la variable ni
+le secret, le workflow ne redéploie rien ; dans Komodo, tirer alors les images puis
+redéployer à la main (`poll_for_updates` prévient qu'une image plus récente existe).
+
+Le backend applique les migrations de la base à son démarrage, et n'est déclaré
 sain (`/api/health`) que si le schéma est à jour et les volumes inscriptibles.
 
 ## Sauvegarder

@@ -5,13 +5,36 @@ from ossie_studio.parsers.conventions import load_schema, validate_schema
 from ossie_studio.sources.sql_extract import SqlExtractor, object_to_source, source_key
 
 
-def _col(schema, table, name, data_type, position, *, nullable="YES", max_len=None,
-         precision=None, scale=None, default=None, comment="", computed=None, identity=False):
+def _col(
+    schema,
+    table,
+    name,
+    data_type,
+    position,
+    *,
+    nullable="YES",
+    max_len=None,
+    precision=None,
+    scale=None,
+    default=None,
+    comment="",
+    computed=None,
+    identity=False,
+):
     return {
-        "schema": schema, "table": table, "name": name, "position": position,
-        "is_nullable": nullable, "default": default, "data_type": data_type,
-        "max_len": max_len, "precision": precision, "scale": scale, "comment": comment,
-        "computed": computed, "identity": identity,
+        "schema": schema,
+        "table": table,
+        "name": name,
+        "position": position,
+        "is_nullable": nullable,
+        "default": default,
+        "data_type": data_type,
+        "max_len": max_len,
+        "precision": precision,
+        "scale": scale,
+        "comment": comment,
+        "computed": computed,
+        "identity": identity,
     }
 
 
@@ -33,9 +56,14 @@ def test_types_sqlserver() -> None:
         _col("dbo", "T", "blob", "varbinary", 10),
         _col("dbo", "T", "doc", "xml", 11),
     ]
-    frags = {c.name: c.schema for c in build_catalog(
-        tables=[{"schema": "dbo", "name": "T", "kind": "table"}], columns=cols
-    ).objects[0].columns}
+    frags = {
+        c.name: c.schema
+        for c in build_catalog(
+            tables=[{"schema": "dbo", "name": "T", "kind": "table"}], columns=cols
+        )
+        .objects[0]
+        .columns
+    }
     assert frags["nom"]["maxLength"] == 50
     assert "maxLength" not in frags["libre"]  # varchar(max) : pas de limite
     assert frags["libre"]["x-db-type"] == "varchar(max)"
@@ -47,7 +75,9 @@ def test_types_sqlserver() -> None:
     assert frags["ident"]["format"] == "uuid"
     assert frags["moment"]["format"] == "date-time"
     assert frags["blob"] == {
-        "type": "string", "contentEncoding": "base64", "x-db-type": "varbinary",
+        "type": "string",
+        "contentEncoding": "base64",
+        "x-db-type": "varbinary",
     }
     assert frags["doc"]["type"] == "string"
 
@@ -57,9 +87,14 @@ def test_colonne_calculee_et_identite() -> None:
         _col("dbo", "T", "id", "int", 1, nullable="NO", identity=True),
         _col("dbo", "T", "total", "int", 2, computed="([a]+[b])"),
     ]
-    frags = {c.name: c.schema for c in build_catalog(
-        tables=[{"schema": "dbo", "name": "T", "kind": "table"}], columns=cols
-    ).objects[0].columns}
+    frags = {
+        c.name: c.schema
+        for c in build_catalog(
+            tables=[{"schema": "dbo", "name": "T", "kind": "table"}], columns=cols
+        )
+        .objects[0]
+        .columns
+    }
     assert frags["id"]["x-identity"] is True
     assert frags["total"]["x-computed"] == "([a]+[b])"
 
@@ -89,8 +124,18 @@ def test_clefs_appliquees() -> None:
         _col("dbo", "cmd", "client_id", "int", 2, nullable="NO"),
     ]
     pk = [{"schema": "dbo", "table": "cmd", "column": "id", "seq": 1, "constraint": "pk"}]
-    fk = [{"schema": "dbo", "table": "cmd", "column": "client_id", "ref_schema": "dbo",
-           "ref_table": "client", "ref_column": "id", "seq": 1, "fk_name": "fk"}]
+    fk = [
+        {
+            "schema": "dbo",
+            "table": "cmd",
+            "column": "client_id",
+            "ref_schema": "dbo",
+            "ref_table": "client",
+            "ref_column": "id",
+            "seq": 1,
+            "fk_name": "fk",
+        }
+    ]
     obj = build_catalog(tables=tables, columns=cols, primary_keys=pk, foreign_keys=fk).objects[0]
     assert obj.primary_key == ("id",)
     assert obj.foreign_keys[0].enforced is True
@@ -106,8 +151,18 @@ def test_pipeline_complet_passe_le_validateur() -> None:
         _col("dbo", "cmd", "client_id", "int", 3, nullable="NO"),
     ]
     pk = [{"schema": "dbo", "table": "cmd", "column": "id", "seq": 1, "constraint": "pk"}]
-    fk = [{"schema": "dbo", "table": "cmd", "column": "client_id", "ref_schema": "dbo",
-           "ref_table": "client", "ref_column": "id", "seq": 1, "fk_name": "fk"}]
+    fk = [
+        {
+            "schema": "dbo",
+            "table": "cmd",
+            "column": "client_id",
+            "ref_schema": "dbo",
+            "ref_table": "client",
+            "ref_column": "id",
+            "seq": 1,
+            "fk_name": "fk",
+        }
+    ]
     read = build_catalog(tables=tables, columns=cols, primary_keys=pk, foreign_keys=fk)
     files = {source_key(o): object_to_source(o) for o in read.objects}
     schema = load_schema(SqlExtractor("sqlserver").parse(files)[0].schema)
@@ -115,7 +170,8 @@ def test_pipeline_complet_passe_le_validateur() -> None:
     assert schema["x-kind"] == "table"
     assert schema["properties"]["id"]["x-identity"] is True
     assert schema["properties"]["client_id"]["x-references"] == {
-        "table": "dbo.client", "column": "id",
+        "table": "dbo.client",
+        "column": "id",
     }
     assert schema["x-primary-key"] == ["id"]
 

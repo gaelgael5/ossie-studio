@@ -244,9 +244,7 @@ def test_30_nullable_avec_ref_devient_anyof() -> None:
 def test_30_example_devient_examples() -> None:
     raw = _doc(
         openapi="3.0.3",
-        components={
-            "schemas": {"Commande": {"type": "string", "example": "ABC"}}
-        },
+        components={"schemas": {"Commande": {"type": "string", "example": "ABC"}}},
     )
     schema = _schema_of(OpenApiParser(), "v1.yaml", raw, "v1-2-1-0-commande")
     assert schema["examples"] == ["ABC"]
@@ -257,9 +255,7 @@ def test_30_exclusive_minimum_booleen_devient_numerique() -> None:
     raw = _doc(
         openapi="3.0.3",
         components={
-            "schemas": {
-                "Commande": {"type": "integer", "minimum": 5, "exclusiveMinimum": True}
-            }
+            "schemas": {"Commande": {"type": "integer", "minimum": 5, "exclusiveMinimum": True}}
         },
     )
     schema = _schema_of(OpenApiParser(), "v1.yaml", raw, "v1-2-1-0-commande")
@@ -269,9 +265,7 @@ def test_30_exclusive_minimum_booleen_devient_numerique() -> None:
 
 def test_31_type_tableau_inchange() -> None:
     raw = _doc(
-        components={
-            "schemas": {"Commande": {"type": ["string", "null"], "example": "x"}}
-        },
+        components={"schemas": {"Commande": {"type": ["string", "null"], "example": "x"}}},
     )
     schema = _schema_of(OpenApiParser(), "v1.yaml", raw, "v1-2-1-0-commande")
     # 3.1 : type tableau gardé ; example (OpenAPI) normalisé en examples (standard).

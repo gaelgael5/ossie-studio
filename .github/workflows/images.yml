@@ -15,6 +15,14 @@
 # Hub, droit lecture/écriture), et en option la variable DOCKERHUB_NAMESPACE
 # (organisation ; par défaut l'utilisateur). Sans eux, une release échoue en le disant.
 # Les machines de test construisent toujours depuis `dev` par dev-deploy.sh.
+#
+# Redéploiement Komodo (job `deploy`) : une fois les deux images publiées depuis main,
+# le workflow appelle le webhook « Deploy » de la stack Komodo, signé comme un webhook
+# GitHub. Un webhook GitHub ordinaire partirait au push, avant que les images existent :
+# Komodo redéploierait l'ancienne `latest`. À régler dans Settings › Secrets and
+# variables › Actions : la variable KOMODO_DEPLOY_WEBHOOK_URL (l'URL « Webhook URL -
+# Deploy » de la stack) et le secret KOMODO_WEBHOOK_SECRET (le « Webhook Secret » de la
+# stack, ou à défaut le secret global de Komodo). Sans eux, rien n'est appelé.
 name: Images Docker
 
 on:
@@ -129,3 +137,31 @@ jobs:
           # Cache des couches par image : sans lui, chaque livraison refait npm ci / uv sync.
           cache-from: type=gha,scope=${{ matrix.component }}
           cache-to: type=gha,mode=max,scope=${{ matrix.component }}
+
+  # Redéploie la stack Komodo une fois les deux images publiées depuis main (voir l'en-tête).
+  # `needs: image` attend les deux images : si l'une échoue, rien n'est redéployé.
+  deploy:
+    name: Redéployer sur Komodo
+    needs: image
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Appeler le webhook de la stack
+        env:
+          WEBHOOK_URL: ${{ vars.KOMODO_DEPLOY_WEBHOOK_URL }}
+          WEBHOOK_SECRET: ${{ secrets.KOMODO_WEBHOOK_SECRET }}
+        run: |
+          if [ -z "$WEBHOOK_URL" ] || [ -z "$WEBHOOK_SECRET" ]; then
+            echo "::notice::Pas de redéploiement Komodo : variable KOMODO_DEPLOY_WEBHOOK_URL ou secret KOMODO_WEBHOOK_SECRET absent."
+            exit 0
+          fi
+          # Komodo ne déclenche que si la branche du message est celle de la stack.
+          body="{\"ref\":\"refs/heads/${GITHUB_REF_NAME}\"}"
+          # Signature HMAC-SHA256 du message, calculée sans passer le secret en argument.
+          signature=$(printf '%s' "$body" | python3 -c 'import hashlib, hmac, os, sys; print(hmac.new(os.environ["WEBHOOK_SECRET"].encode(), sys.stdin.buffer.read(), hashlib.sha256).hexdigest())')
+          curl --fail-with-body --silent --show-error --max-time 30 -X POST "$WEBHOOK_URL" \
+            -H "Content-Type: application/json" \
+            -H "X-GitHub-Event: push" \
+            -H "X-Hub-Signature-256: sha256=${signature}" \
+            --data "$body"
+          echo "Webhook Komodo appelé : la stack se redéploie avec les nouvelles images."

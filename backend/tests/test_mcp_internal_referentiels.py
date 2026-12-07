@@ -72,11 +72,10 @@ async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
 async def _call(
     app: FastAPI, tool: str, space: ApiSpace, token: str = AGENT, **args: Any
 ) -> tuple[bool, dict[str, Any]]:
-    ids = {"space_id": space.space_id, "branch_id": space.branch_id}
+    ids = {"space": space.space_id}
     result = await call_tool(app, token, tool, {**ids, **args})
     body = result.structured_content if not result.is_error else json.loads(result.content[0].text)
     return result.is_error, body
-
 
 
 @pytest.mark.parametrize("token", [KEY, AGENT])

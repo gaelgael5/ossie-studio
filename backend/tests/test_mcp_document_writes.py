@@ -107,7 +107,7 @@ async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
 
 
 def _ids(space: ApiSpace, **extra: Any) -> dict[str, Any]:
-    return {"space_id": space.space_id, "branch_id": space.branch_id, **extra}
+    return {"space": space.space_id, **extra}
 
 
 async def _call(
@@ -144,7 +144,7 @@ async def _read(app: FastAPI, space: ApiSpace, path: str) -> dict[str, Any] | No
     """Un objet de cartographie tel que le brouillon le contient, par son fichier : sa
     ligne de list_documents et son contenu (read_document) ; None s'il n'y est pas."""
     error, listed = await _call(
-        app, "list_documents", space, document_type="carto_objet", branch="draft", limit=200
+        app, "list_documents", space, document_type="carto_objet", view="draft", limit=200
     )
     assert not error, listed
     found = next((d for d in listed["documents"] if d["path"] == path), None)
@@ -156,7 +156,7 @@ async def _read(app: FastAPI, space: ApiSpace, path: str) -> dict[str, Any] | No
         space,
         document_type="carto_objet",
         identity=found["identity"],
-        branch="draft",
+        view="draft",
     )
     assert not error, doc
     return {**found, "properties": doc["content"].get("proprietes", {})}
@@ -383,9 +383,14 @@ async def test_jsonpath_zero_ou_plusieurs_noeuds(app: FastAPI, space: ApiSpace) 
 async def test_branche_chemin_et_cle_d_api(app: FastAPI, space: ApiSpace) -> None:
     """Critère 10."""
     error, body = await _call(
-        app, "write_documents", space, branch="main", message="x", documents=[ROLE]
+        app, "write_documents", space, view="main", message="x", documents=[ROLE]
     )
-    assert error and body["error"] == "branch_unsupported"
+    assert error and body["error"] == "view_unsupported"
+    # Une écriture va toujours dans le brouillon : `published` y est refusé.
+    error, body = await _call(
+        app, "write_documents", space, view="published", message="x", documents=[ROLE]
+    )
+    assert error and body["error"] == "view_unsupported" and body["accepted"] == ["draft"]
     with_path = {**ROLE, "path": "cartographie/objets/role/rol-preparateur.yaml"}
     error, body = await _write(app, space, [with_path])
     assert error and body["errors"][0]["code"] == "write_path_forbidden"
@@ -527,7 +532,7 @@ async def test_type_x_details_en_liste(app: FastAPI, space: ApiSpace) -> None:
             space,
             document_type="carto_type",
             identity=identity,
-            branch="draft",
+            view="draft",
         )
         assert not error, doc
         return doc
@@ -685,7 +690,7 @@ async def test_gouvernance_par_l_ecriture_commune(app: FastAPI, space: ApiSpace)
     )
     assert not error, patched
     error, listed = await _call(
-        app, "list_documents", space, document_type="classification", branch="draft"
+        app, "list_documents", space, document_type="classification", view="draft"
     )
     assert not error
     scheme = next(s for s in listed["documents"] if s["identity"] == {"id": "sensibilite"})

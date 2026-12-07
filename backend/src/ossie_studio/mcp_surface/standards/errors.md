@@ -49,10 +49,22 @@ fields at the top level (`error` for the code, `path` in your request, `message`
 `received`, `aide`):
 
 - `document_not_found`: no document of that document type and identity in the version read (with
-  `expected_path` when known). Not a format error: no `aide`. Read with `branch: draft` a
+  `expected_path` when known). Not a format error: no `aide`. Read with `view: draft` a
   document you have just written.
 - `identity_ambiguous`: a partial identity given to `read_document` (e.g. a map key without its
   type) is carried by several documents; `candidates` lists their full identities.
 - `list_filter_unknown`: an identity field or a filter the document type does not declare (`expected`
   lists the possible ones); `list_filter_invalid`: a filter value of the wrong form.
 - `schema_document_type_untyped`: the content of that document type depends on no type; read its standard.
+
+## Space, branch and view
+
+Every primitive refuses these before anything else, with what to pass instead:
+
+- `space_not_found`: no space you can see has that slug or id; `spaces` lists the valid slugs.
+- `branch_not_found`: the space has no branch of that name; `branches` lists its branches. Omit
+  `branch` for the base branch of the space.
+- `view_unsupported`: `view` takes `published` or `draft` (only `draft` for a write); `accepted`
+  lists the valid values.
+- `parameter_renamed`: an old parameter name (`space_id`, `branch_id`, or `branch: draft`);
+  `use` gives the new one.

@@ -163,7 +163,7 @@ async def test_meme_liste_sans_lire_les_fichiers(
 ) -> None:
     """Critères 1 et 2 : la même réponse qu'avec la lecture des fichiers, sans lire
     aucun fichier de la gouvernance."""
-    args = {"space_id": space.space_id, "branch_id": space.branch_id}
+    args = {"space": space.space_id}
     args.update(document_type=document_type, **extra)
     with monkeypatch.context() as files:
         _from_files(files)
@@ -177,7 +177,7 @@ async def test_meme_liste_sans_lire_les_fichiers(
 async def test_les_listes_rendent_ce_qu_on_attend(app: FastAPI, space: ApiSpace) -> None:
     """Critère 5 et non-vacuité : natives au même rang, fichiers illisibles traités comme
     avant (ignorés pour les objets, listés avec leur erreur pour les règles et profils)."""
-    ids = {"space_id": space.space_id, "branch_id": space.branch_id}
+    ids = {"space": space.space_id}
 
     async def listed(document_type: str) -> list[dict[str, Any]]:
         error, found = await _call(app, KEY, {**ids, "document_type": document_type})
@@ -209,10 +209,9 @@ async def test_tag_enregistre_visible_tout_de_suite(app: FastAPI, space: ApiSpac
         app, space, "governance/tags/nouveau.yaml", {"id": "nouveau", "info": {"owner": "x"}}
     )
     args = {
-        "space_id": space.space_id,
-        "branch_id": space.branch_id,
+        "space": space.space_id,
         "document_type": "tag",
-        "branch": "draft",
+        "view": "draft",
         "identity": {"id": "nouveau"},
     }
     error, found = await _call(app, AGENT, args)
@@ -225,7 +224,7 @@ async def test_profil_ajoute_hors_application(app: FastAPI, space: ApiSpace) -> 
     """Critère 4 : un fichier ajouté par un commit extérieur apparaît à la lecture
     suivante."""
     forge_edit(space, {"governance/certifications/bronze.yaml": "name: Bronze\nslug: bronze\n"})
-    ids = {"space_id": space.space_id, "branch_id": space.branch_id}
+    ids = {"space": space.space_id}
     error, found = await _call(app, KEY, {**ids, "document_type": "certification"})
     assert not error and "bronze" in {d["identity"]["slug"] for d in found["documents"]}
 

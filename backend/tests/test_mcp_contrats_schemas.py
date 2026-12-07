@@ -63,7 +63,7 @@ async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
 
 
 async def _call(app: FastAPI, tool: str, space: ApiSpace, **args: Any) -> tuple[bool, Any]:
-    ids = {"space_id": space.space_id, "branch_id": space.branch_id}
+    ids = {"space": space.space_id}
     result = await call_tool(app, AGENT, tool, {**ids, **args})
     if result.is_error:
         return True, json.loads(result.content[0].text)
@@ -72,7 +72,7 @@ async def _call(app: FastAPI, tool: str, space: ApiSpace, **args: Any) -> tuple[
 
 async def _read(app: FastAPI, space: ApiSpace, doc_type: str, identity: dict[str, str]) -> Any:
     error, read = await _call(
-        app, "read_document", space, document_type=doc_type, identity=identity, branch="draft"
+        app, "read_document", space, document_type=doc_type, identity=identity, view="draft"
     )
     assert not error, read
     return read
@@ -116,7 +116,7 @@ async def test_ajouter_un_schema_et_une_version_puis_les_relire(
         }
     ]
     error, listed = await _call(
-        app, "list_documents", space, document_type="contrat_schema_version", branch="draft"
+        app, "list_documents", space, document_type="contrat_schema_version", view="draft"
     )
     assert not error and [i["identity"] for i in listed["documents"]] == [identity]
 
@@ -172,7 +172,7 @@ async def test_version_par_url_lue_directement(
     [_v1, v2] = manifest["versions"]
     assert (v2["url"], v2["fichier"]) == (URL, "versions/v2.json") and v2["recupere_le"]
     error, listed = await _call(
-        app, "list_documents", space, document_type="contrat_version", branch="draft"
+        app, "list_documents", space, document_type="contrat_version", view="draft"
     )
     by_name = {i["identity"]["version"]: i for i in listed["documents"]}
     assert by_name["v2"]["url"] == URL
