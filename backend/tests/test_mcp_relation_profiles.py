@@ -78,7 +78,7 @@ async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
 
 
 async def _call(app: FastAPI, space: ApiSpace, tool: str, token: str = AGENT, **args: Any) -> Any:
-    ids = {"space_id": space.space_id, "branch_id": space.branch_id}
+    ids = {"space": space.space_id}
     result = await call_tool(app, token, tool, {**ids, **args})
     if result.is_error:
         return True, json.loads(result.content[0].text)
@@ -87,7 +87,7 @@ async def _call(app: FastAPI, space: ApiSpace, tool: str, token: str = AGENT, **
 
 async def _profiles(app: FastAPI, space: ApiSpace, token: str = AGENT) -> dict[str, Any]:
     error, listed = await _call(
-        app, space, "list_documents", token, document_type="profil_relation", branch="draft"
+        app, space, "list_documents", token, document_type="profil_relation", view="draft"
     )
     assert not error, listed
     return {d["identity"]["id"]: d for d in listed["documents"]}
@@ -100,7 +100,7 @@ async def _read(app: FastAPI, space: ApiSpace, profile_id: str) -> dict[str, Any
         "read_document",
         document_type="profil_relation",
         identity={"id": profile_id},
-        branch="draft",
+        view="draft",
     )
     assert not error, read
     return read  # type: ignore[no-any-return]

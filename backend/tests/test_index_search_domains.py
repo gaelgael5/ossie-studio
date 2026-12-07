@@ -148,7 +148,7 @@ async def test_meme_liste_sans_lire_les_fichiers(
 ) -> None:
     """Critères 1 et 2 : la même réponse qu'avec la lecture des fichiers, sans lire
     aucun fichier des domaines."""
-    args = {"space_id": space.space_id, "branch_id": space.branch_id}
+    args = {"space": space.space_id}
     args.update(document_type=document_type, **extra)
     with monkeypatch.context() as files:
         _from_files(files)
@@ -161,7 +161,7 @@ async def test_meme_liste_sans_lire_les_fichiers(
 
 async def test_les_listes_rendent_ce_qu_on_attend(app: FastAPI, space: ApiSpace) -> None:
     """La comparaison porte sur des listes non vides, domaines illisibles compris."""
-    ids = {"space_id": space.space_id, "branch_id": space.branch_id}
+    ids = {"space": space.space_id}
     error, domains = await _call(app, {**ids, "document_type": "domaine"})
     assert not error
     by_name = {d["identity"]["name"]: d for d in domains["documents"]}
@@ -194,6 +194,6 @@ async def test_domaine_ajoute_hors_application(
     forge_edit(space, _domain_files(tmp_path, Domain(name="achats", label="Achats")))
     error, found = await _call(
         app,
-        {"space_id": space.space_id, "branch_id": space.branch_id, "document_type": "domaine"},
+        {"space": space.space_id, "document_type": "domaine"},
     )
     assert not error and "achats" in {d["identity"]["name"] for d in found["documents"]}

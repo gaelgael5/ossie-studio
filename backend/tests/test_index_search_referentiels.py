@@ -94,7 +94,7 @@ async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
 
 
 def _ids(api_space: ApiSpace, **extra: Any) -> dict[str, Any]:
-    return {"space_id": api_space.space_id, "branch_id": api_space.branch_id, **extra}
+    return {"space": api_space.space_id, **extra}
 
 
 async def _call(app: FastAPI, token: str, args: dict[str, Any]) -> tuple[bool, dict[str, Any]]:
@@ -221,7 +221,7 @@ async def test_valeur_enregistree_visible_tout_de_suite(app: FastAPI, space: Api
     args = _ids(
         space,
         document_type="referentiel_valeur",
-        branch="draft",
+        view="draft",
         identity={"referentiel": "pays"},
     )
     error, found = await _call(app, AGENT, args)

@@ -53,7 +53,7 @@ async def test_un_agent_ecrit_une_decision_visible_dans_l_onglet(
 
     error, read = await _call(
         app, "read_document", dmn_space, document_type="decision",
-        identity={"key": "DMN-REMISE"}, branch="draft",
+        identity={"key": "DMN-REMISE"}, view="draft",
     )  # fmt: skip
     assert not error, read
     assert read["content"] == content

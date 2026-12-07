@@ -110,7 +110,7 @@ def _check_against_database(
 
 
 def _ids(api_space: ApiSpace, **extra: Any) -> dict[str, Any]:
-    return {"space_id": api_space.space_id, "branch_id": api_space.branch_id, **extra}
+    return {"space": api_space.space_id, **extra}
 
 
 async def _call(app: FastAPI, token: str, args: dict[str, Any]) -> tuple[bool, dict[str, Any]]:
@@ -233,7 +233,7 @@ async def test_objet_collecte_visible_tout_de_suite(app: FastAPI, boutique: ApiS
     await draft_write(
         app, boutique, f"{RAW}/cabas.schema.yaml", {"title": "Cabas", "x-kind": "class"}
     )
-    for token, extra in ((AGENT, {"branch": "draft"}), (KEY, {})):
+    for token, extra in ((AGENT, {"view": "draft"}), (KEY, {})):
         for search in ("panier", "cabas"):
             args = _ids(boutique, document_type="schema_raw", search=search, **extra)
             error, found = await _call(app, token, args)

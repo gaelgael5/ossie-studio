@@ -13,7 +13,9 @@ from ossie_studio.databases.postgres import PostgresEngine
 from ossie_studio.parsers.conventions import load_schema, validate_schema
 from ossie_studio.sources.sql_extract import SqlExtractor, object_to_source, source_key
 
-ADMIN_DSN = os.environ.get("OSSIE_TEST_ADMIN_DSN", "postgresql://ossie:ossie@127.0.0.1:5432/postgres")
+ADMIN_DSN = os.environ.get(
+    "OSSIE_TEST_ADMIN_DSN", "postgresql://ossie:ossie@127.0.0.1:5432/postgres"
+)
 
 SEED = """
 CREATE SCHEMA app;
@@ -145,7 +147,12 @@ async def test_schemas_passent_le_validateur(catalog_db: str) -> None:
 
 async def test_base_injoignable_leve_db_engine_error() -> None:
     engine = PostgresEngine()
-    params = {"host": "127.0.0.1", "port": "5432", "database": "nexistepas_xyz",
-              "username": "ossie", "tls": "disable"}
+    params = {
+        "host": "127.0.0.1",
+        "port": "5432",
+        "database": "nexistepas_xyz",
+        "username": "ossie",
+        "tls": "disable",
+    }
     with pytest.raises(DbEngineError):
         await engine.read_catalog(params, "ossie", schemas=None, exclusions=None)

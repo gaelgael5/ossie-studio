@@ -81,8 +81,7 @@ async def _write_role(
         AGENT,
         "write_documents",
         {
-            "space_id": space.space_id,
-            "branch_id": space.branch_id,
+            "space": space.space_id,
             "message": "taille",
             "documents": [
                 {

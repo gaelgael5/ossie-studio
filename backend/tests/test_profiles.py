@@ -84,9 +84,9 @@ async def test_admin_protege(admin: AsyncClient) -> None:
 
 
 async def test_profil_utilise_refuse(admin: AsyncClient, app: FastAPI) -> None:
-    pid = (
-        await admin.post("/api/profiles", json={"name": "Assigné", "capabilities": []})
-    ).json()["id"]
+    pid = (await admin.post("/api/profiles", json={"name": "Assigné", "capabilities": []})).json()[
+        "id"
+    ]
     await create_plain_user(app, "membre@example.org", "mot-de-passe-simple")
     async with app.state.pool.acquire() as conn:
         await conn.execute(

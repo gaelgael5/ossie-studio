@@ -142,7 +142,7 @@ async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
 async def _call(
     app: FastAPI, tool: str, space: ApiSpace, token: str = AGENT, **args: Any
 ) -> tuple[bool, Any]:
-    ids = {"space_id": space.space_id, "branch_id": space.branch_id}
+    ids = {"space": space.space_id}
     result = await call_tool(app, token, tool, {**ids, **args})
     if result.is_error:
         return True, json.loads(result.content[0].text)
@@ -427,7 +427,7 @@ async def test_un_agent_cree_le_theme_atelier_facturation_dans_le_brouillon(
     assert forge_read(space, ATELIER_MANIFEST) is None
     assert forge_read(space, ATELIER_REPORT) is None
     assert [d["name"] for d in await _list(app, space)] == ["Parcours client"]
-    draft = {d["identity"]["slug"]: d for d in await _list(app, space, branch="draft")}
+    draft = {d["identity"]["slug"]: d for d in await _list(app, space, view="draft")}
     assert list(draft) == [ATELIER, "parcours-client"]
     created = draft[ATELIER]
     assert (created["name"], created["unpublished"]) == ("Atelier facturation", True)
@@ -512,7 +512,7 @@ async def test_un_agent_ajoute_et_retire_des_references_l_original_reste_intact(
         space,
         document_type="carto_objet",
         identity={"type": "application", "key": "APP-CRM"},
-        branch="draft",
+        view="draft",
     )
     assert not error and crm["content"]["nom"] == "CRM" and crm["unpublished"] is False, crm
     # Remplacer le thème entier sans la référence vers le document : même effet.
@@ -539,7 +539,7 @@ async def test_supprimer_un_theme_garde_les_originaux(app: FastAPI, space: ApiSp
     assert await _draft(app, space, PARCOURS_NOTES) is None
     assert await _draft(app, space, CRM_FILE) == CRM_TEXT.encode()
     assert await _draft(app, space, GUIDE_FILE) == GUIDE_TEXT.encode()
-    assert await _list(app, space, branch="draft") == []
+    assert await _list(app, space, view="draft") == []
 
 
 # --- Refus nommés, droits ------------------------------------------------------------------
@@ -616,7 +616,7 @@ async def test_refus_nommes_a_l_ecriture(app: FastAPI, space: ApiSpace) -> None:
         assert (refusal["code"], refusal["path"]) == (code, f"$.documents[0].{where}"), refusal
         if code not in ("write_identity_invalid", "theme_not_found"):
             assert refusal["aide"] == STANDARD, refusal
-    assert [d["identity"]["slug"] for d in await _list(app, space, branch="draft")] == [
+    assert [d["identity"]["slug"] for d in await _list(app, space, view="draft")] == [
         "parcours-client"
     ]
     # Le refus d'une référence dit ce qui est attendu.
@@ -820,11 +820,11 @@ async def test_un_manifeste_casse_par_une_autre_voie(app: FastAPI, space: ApiSpa
         space,
         document_type="theme",
         identity={"slug": "casse"},
-        branch="draft",
+        view="draft",
     )
     assert error and body["error"] == "theme_unreadable", body
     # Illisible, il n'est pas dans la liste des thèmes.
-    listed = await _list(app, space, branch="draft")
+    listed = await _list(app, space, view="draft")
     assert [d["identity"]["slug"] for d in listed] == ["sans-label", "parcours-client"]
 
 

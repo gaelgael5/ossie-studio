@@ -176,12 +176,12 @@ async def _asset_after(ctx: PrimitiveContext, args: ObjectWriteArgs) -> dict[str
         return await reads.read_asset(
             ctx,
             ObjectArgs(
-                space_id=args.space_id,
-                branch_id=args.branch_id,
-                branch="draft",
+                space=args.space,
+                branch=args.branch,
+                view="draft",
                 source=args.source,
                 path=args.path,
-            ),
+            ).aimed_at(args.target),
         )
     except PrimitiveError as exc:
         if exc.code == "asset_not_retained":

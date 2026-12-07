@@ -29,7 +29,7 @@ from pydantic import Field
 
 from ossie_studio.app_settings.service import document_max_bytes
 from ossie_studio.cartographie.catalog import catalog
-from ossie_studio.mcp_surface.branch import BranchParam
+from ossie_studio.mcp_surface.branch import ViewParam
 from ossie_studio.mcp_surface.core import PrimitiveContext, PrimitiveError
 from ossie_studio.mcp_surface.document_type_base import ListFilter
 from ossie_studio.mcp_surface.document_types import DOCUMENT_TYPES
@@ -67,11 +67,11 @@ def examples(standard: str) -> list[tuple[str, str]]:
 # --- Primitives -------------------------------------------------------------------------
 
 
-class ListDocumentTypesArgs(BranchParam):
+class ListDocumentTypesArgs(ViewParam):
     pass
 
 
-class DescribeStandardArgs(BranchParam):
+class DescribeStandardArgs(ViewParam):
     standard: str | None = Field(
         default=None,
         description=(
@@ -195,7 +195,7 @@ _BY_CODE: dict[str, dict[str, str]] = {
     "write_xpath_value_invalid": _standard("xpath"),
     "write_identity_frozen": _standard("writing-rules"),
     "write_path_forbidden": _standard("writing-rules"),
-    "branch_unsupported": _standard("writing-rules"),
+    "view_unsupported": _standard("writing-rules"),
     "schema_path_unknown": _KINDS_AIDE,
     "schema_designation_invalid": _KINDS_AIDE,
     "list_filter_unknown": _KINDS_AIDE,

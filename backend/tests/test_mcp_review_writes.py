@@ -96,15 +96,14 @@ async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
 
 
 def _ids(space: ApiSpace, **extra: Any) -> dict[str, Any]:
-    return {"space_id": space.space_id, "branch_id": space.branch_id, "source": "ventes", **extra}
+    return {"space": space.space_id, "source": "ventes", **extra}
 
 
 def _assets_args(space: ApiSpace, **extra: Any) -> dict[str, Any]:
     """list_documents des assets de la source (ce que rendait list_assets, ticket
     56f3784a)."""
     return {
-        "space_id": space.space_id,
-        "branch_id": space.branch_id,
+        "space": space.space_id,
         "document_type": "schema_asset",
         "identity": {"source": "ventes"},
         **extra,
@@ -126,9 +125,7 @@ async def _refusal(app: FastAPI, token: str, name: str, args: dict[str, Any]) ->
 
 
 async def _draft_paths(app: FastAPI, space: ApiSpace) -> set[str]:
-    draft = await _ok(
-        app, AGENT, "get_my_draft", {"space_id": space.space_id, "branch_id": space.branch_id}
-    )
+    draft = await _ok(app, AGENT, "get_my_draft", {"space": space.space_id})
     return {o["path"] for o in draft["objects"]}
 
 
@@ -152,7 +149,7 @@ async def _collected(app: FastAPI, space: ApiSpace) -> dict[str, Any]:
         "sources/ventes/raw/order.schema.yaml": json.dumps({"title": "Order"}),
     }
     await store_raw(app, uuid.UUID(space.space_id), collected)
-    return await _ok(app, AGENT, "get_review", _ids(space, branch="draft"))
+    return await _ok(app, AGENT, "get_review", _ids(space, view="draft"))
 
 
 # --- Critères 1 et 2 : règles de tri ------------------------------------------------------
@@ -162,11 +159,11 @@ TRI = {"document_type": "regles_tri", "identity": {"source": "ventes"}}
 
 
 async def _tri(app: FastAPI, space: ApiSpace) -> dict[str, Any]:
-    return await _ok(app, AGENT, "read_document", _branch_ids(space, branch="draft", **TRI))
+    return await _ok(app, AGENT, "read_document", _branch_ids(space, view="draft", **TRI))
 
 
 def _branch_ids(space: ApiSpace, **extra: Any) -> dict[str, Any]:
-    return {"space_id": space.space_id, "branch_id": space.branch_id, **extra}
+    return {"space": space.space_id, **extra}
 
 
 async def _write_tri(app: FastAPI, space: ApiSpace, rules: list[Any]) -> dict[str, Any]:
@@ -301,15 +298,14 @@ async def test_revue_appliquee_dans_le_brouillon(app: FastAPI, space: ApiSpace) 
         AGENT,
         "read_schema",
         {
-            "space_id": space.space_id,
-            "branch_id": space.branch_id,
-            "branch": "draft",
+            "space": space.space_id,
+            "view": "draft",
             "path": "sources/ventes/assets/customer.schema.yaml",
         },
     )
     fields = {f["name"]: f for f in customer["extras"]["fields"]}
     assert fields["email"]["retained"] is True and fields["name"]["type"] == "integer"
-    draft = await _ok(app, AGENT, "list_documents", _assets_args(space, branch="draft"))
+    draft = await _ok(app, AGENT, "list_documents", _assets_args(space, view="draft"))
     assets = {a["identity"]["name"] for a in draft["documents"]}
     assert assets == {"customer.schema.yaml", "order.schema.yaml"}
     # Rien n'est publié.
@@ -324,7 +320,7 @@ async def test_revue_appliquee_dans_le_brouillon(app: FastAPI, space: ApiSpace) 
 
 
 async def test_revue_perimee_refusee_sans_ecriture(app: FastAPI, space: ApiSpace) -> None:
-    first = await _ok(app, AGENT, "get_review", _ids(space, branch="draft"))
+    first = await _ok(app, AGENT, "get_review", _ids(space, view="draft"))
     # La branche publiée bouge. Une collecte ne la fait plus bouger : elle n'écrit
     # qu'en base (ticket 1e5b3664).
     forge_edit(space, {"notes/autre.md": "publié ailleurs\n"})
@@ -364,7 +360,7 @@ async def test_decision_qui_ne_correspond_pas_a_la_revue_refusee(
     ]
     # Aucune écriture partielle : la décision valide n'a pas été appliquée.
     assert await _draft_paths(app, space) == before
-    still = await _ok(app, AGENT, "get_review", _ids(space, branch="draft"))
+    still = await _ok(app, AGENT, "get_review", _ids(space, view="draft"))
     assert still["objects"] == review["objects"]
 
 
@@ -405,7 +401,7 @@ async def test_droits_par_capacite_et_jamais_pour_une_cle(app: FastAPI, space: A
     tools = set(await tool_names(app, "ana"))
     # curation:rules oui, curation:review non.
     assert "write_documents" in tools and "apply_review" not in tools
-    current = await _ok(app, "ana", "read_document", _branch_ids(space, branch="draft", **TRI))
+    current = await _ok(app, "ana", "read_document", _branch_ids(space, view="draft", **TRI))
     written = await _ok(
         app,
         "ana",

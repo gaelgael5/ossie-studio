@@ -55,7 +55,7 @@ class Primitive:
 # profil agent existant, sauf à ceux marqués « toutes les primitives de lecture »
 # s'il s'agit d'une lecture.
 _DRAFT_NOTE = (
-    " With branch='draft', items marked unpublished come from the user's draft: "
+    " With view='draft', items marked unpublished come from the user's draft: "
     "not validated, not yet published."
 )
 
@@ -67,8 +67,9 @@ CATALOG: tuple[Primitive, ...] = (
         access="read",
         capability="spaces:read",
         description=(
-            "List the Git spaces you can see, each with its branches. "
-            "Use the returned space and branch ids with the other tools."
+            "List the Git spaces you can see, each with its slug and its branches (the base "
+            "branch first). Name the space by its slug in 'space' with the other tools; omit "
+            "'branch' for the base branch."
         ),
     ),
     Primitive(
@@ -343,7 +344,7 @@ CATALOG: tuple[Primitive, ...] = (
         access="write",
         capability="curation:review",
         description=(
-            "Apply decisions to the review read with get_review on branch='draft' (same "
+            "Apply decisions to the review read with get_review on view='draft' (same "
             "head_sha; the review of the Curation screen, last collection compared with the "
             "previous one): refresh changed fields, add appeared fields, remove disappeared "
             "fields or objects, retain new objects, from the raw of the last collection. "
@@ -541,7 +542,7 @@ CATALOG: tuple[Primitive, ...] = (
             "a path: its raw content (an object for YAML/JSON; the XML text for a BPMN "
             "process; for a reference-list value, that value alone), its real path and its "
             "version, to give as is to write_documents or patch_document. Read with "
-            "branch='draft' a document you are about to modify: writes go to the user's "
+            "view='draft' a document you are about to modify: writes go to the user's "
             "draft. Unknown identity: document_not_found. Needs the screen's right to read "
             "that document type." + _DRAFT_NOTE
         ),

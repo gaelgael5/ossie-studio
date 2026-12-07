@@ -156,7 +156,7 @@ async def _complete_identity(
             identity=identity,
             message=(
                 f"Aucun document « {doc_type.label} » de cette identité dans la vue {bv.view} "
-                "(list_documents, ou branch='draft' pour un document du brouillon)."
+                "(list_documents, ou view='draft' pour un document du brouillon)."
             ),
         )
     raise PrimitiveError(
@@ -203,7 +203,7 @@ async def read_document(ctx: PrimitiveContext, args: ReadDocumentArgs) -> dict[s
             identity=location.identity,
             message=(
                 f"Aucun document « {doc_type.label} » de cette identité dans la vue "
-                f"{bv.view} (list_documents, ou branch='draft' pour un document du brouillon)."
+                f"{bv.view} (list_documents, ou view='draft' pour un document du brouillon)."
             ),
             **({"expected_path": location.path} if location.path else {}),
         )

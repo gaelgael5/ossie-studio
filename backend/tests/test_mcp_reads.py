@@ -97,7 +97,20 @@ async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
 
 
 def _ids(space: ApiSpace, **extra: Any) -> dict[str, Any]:
-    return {"space_id": space.space_id, "branch_id": space.branch_id, **extra}
+    return {"space": space.space_id, **extra}
+
+
+async def _slug(app: FastAPI, space: ApiSpace, slug: str) -> None:
+    async with app.state.pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE git_spaces SET slug = $1 WHERE id = $2", slug, uuid.UUID(space.space_id)
+        )
+
+
+async def _refusal_body(app: FastAPI, token: str, name: str, args: dict[str, Any]) -> Any:
+    result = await call_tool(app, token, name, args)
+    assert result.is_error
+    return json.loads(result.content[0].text)
 
 
 async def _ok(app: FastAPI, token: str, name: str, args: dict[str, Any]) -> dict[str, Any]:
@@ -129,11 +142,11 @@ async def _draft_text(app: FastAPI, space: ApiSpace, rel: str, text: str) -> Non
 # --- Vue publiée et vue brouillon ------------------------------------------------------
 
 
-async def test_sans_branch_l_agent_lit_le_publie_avec_draft_aussi_le_brouillon(
+async def test_sans_view_l_agent_lit_le_publie_avec_draft_aussi_le_brouillon(
     app: FastAPI, space: ApiSpace
 ) -> None:
-    """Ticket aa19569b : `branch` absent → publiée, même pour un agent connecté
-    pour une personne ; `branch: draft` → publiée + brouillon, marqué."""
+    """Ticket aa19569b : `view` absent → publiée, même pour un agent connecté
+    pour une personne ; `view: draft` → publiée + brouillon, marqué."""
     # Source déclarée dans le brouillon de la personne seulement.
     await _draft_text(app, space, "sources/achats/manifest.yaml", _manifest("achats"))
 
@@ -146,7 +159,7 @@ async def test_sans_branch_l_agent_lit_le_publie_avec_draft_aussi_le_brouillon(
     assert [s["identity"]["source"] for s in by_default["documents"]] == ["ventes"]
 
     draft = await _ok(
-        app, AGENT, "list_documents", _ids(space, document_type="source", branch="draft")
+        app, AGENT, "list_documents", _ids(space, document_type="source", view="draft")
     )
     assert draft["view"] == "draft"
     by_slug = {s["identity"]["source"]: s for s in draft["documents"]}
@@ -156,32 +169,30 @@ async def test_sans_branch_l_agent_lit_le_publie_avec_draft_aussi_le_brouillon(
     assert by_slug["ventes"]["unpublished_changes"] == 0
     assert by_slug["ventes"]["connection"] == "gh"
 
-    # Vide : comme absent.
-    empty = await _ok(app, AGENT, "list_documents", _ids(space, document_type="source", branch=""))
+    # Vide ou `published` en toutes lettres : comme absent.
+    empty = await _ok(app, AGENT, "list_documents", _ids(space, document_type="source", view=""))
     assert empty["view"] == "published"
-
-
-async def test_branch_autre_que_draft_refusee(app: FastAPI, space: ApiSpace) -> None:
-    result = await call_tool(
-        app, AGENT, "list_documents", _ids(space, document_type="source", branch="main")
+    explicit = await _ok(
+        app, AGENT, "list_documents", _ids(space, document_type="source", view="published")
     )
-    assert result.is_error
-    body = json.loads(result.content[0].text)
-    assert body["error"] == "branch_unsupported"
-    assert body["accepted"] == ["draft"]
+    assert explicit["view"] == "published"
+
+
+async def test_view_inconnue_refusee(app: FastAPI, space: ApiSpace) -> None:
+    body = await _refusal_body(
+        app, AGENT, "list_documents", _ids(space, document_type="source", view="main")
+    )
+    assert body["error"] == "view_unsupported"
+    assert body["accepted"] == ["published", "draft"]
     # Aussi sur les primitives qui ne lisent que le brouillon.
-    assert await _refusal(app, AGENT, "get_my_draft", _ids(space, branch="main")) == (
-        "branch_unsupported"
+    assert await _refusal(app, AGENT, "get_my_draft", _ids(space, view="main")) == (
+        "view_unsupported"
     )
-    # L'ancien paramètre `view` n'existe plus.
-    assert await _refusal(
-        app, AGENT, "list_documents", _ids(space, document_type="source", view="draft")
-    ) == ("invalid_arguments")
 
 
 async def test_cle_ne_peut_pas_demander_le_brouillon(app: FastAPI, space: ApiSpace) -> None:
     assert await _refusal(
-        app, KEY, "list_documents", _ids(space, document_type="source", branch="draft")
+        app, KEY, "list_documents", _ids(space, document_type="source", view="draft")
     ) == ("draft_requires_person")
     # Les primitives du brouillon ne sont même pas proposées à une clé.
     assert await _refusal(app, KEY, "get_my_draft", _ids(space)) == "primitive_forbidden"
@@ -205,7 +216,7 @@ async def test_schemas_bruts_lus_en_base_sans_marque_du_brouillon(
 
     # Ticket 56f3784a : ce que rendait list_raw_schemas, par list_documents.
     raw = {"document_type": "schema_raw", "identity": {"source": "ventes"}}
-    listed = await _ok(app, AGENT, "list_documents", _ids(space, branch="draft", **raw))
+    listed = await _ok(app, AGENT, "list_documents", _ids(space, view="draft", **raw))
     assert (
         listed["documents"]
         == (await _ok(app, KEY, "list_documents", _ids(space, **raw)))["documents"]
@@ -221,11 +232,11 @@ async def test_schemas_bruts_lus_en_base_sans_marque_du_brouillon(
     identity = {"source": "ventes", "name": "customer.schema.yaml"}
     by_kind = _ids(space, document_type="schema_raw", identity=identity)
     assert (await _ok(app, KEY, "read_schema", by_kind))["schema"] == CUSTOMER
-    read = await _ok(app, AGENT, "read_document", {**by_kind, "branch": "draft"})
+    read = await _ok(app, AGENT, "read_document", {**by_kind, "view": "draft"})
     assert (read["content"], read["path"], read["unpublished"]) == (CUSTOMER, path, False)
     assert read["version"] == customer_listed["version"]
     customer = _ids(space, path=path)
-    draft = await _ok(app, AGENT, "read_schema", {**customer, "branch": "draft"})
+    draft = await _ok(app, AGENT, "read_schema", {**customer, "view": "draft"})
     published = await _ok(app, KEY, "read_schema", customer)
     assert draft == {**published, "view": "draft"}
     assert published["schema"] == CUSTOMER and published["unpublished"] is False
@@ -399,9 +410,7 @@ async def test_gouvernance_lue_avec_le_brouillon(
     created = await client.post(f"{space.base}/governance/tags", json={"id": "gouvernance/pii"})
     assert created.status_code == 201, created.text
 
-    draft = await _ok(
-        app, AGENT, "list_documents", _ids(space, document_type="tag", branch="draft")
-    )
+    draft = await _ok(app, AGENT, "list_documents", _ids(space, document_type="tag", view="draft"))
     assert [t["identity"]["id"] for t in draft["documents"]] == ["gouvernance/pii"]
     assert draft["documents"][0]["unpublished"] is True
     published = await _ok(app, KEY, "list_documents", _ids(space, document_type="tag"))
@@ -414,13 +423,67 @@ async def test_gouvernance_lue_avec_le_brouillon(
 # --- Règles des espaces : erreurs nommées ------------------------------------------------------
 
 
-async def test_branche_introuvable_ou_d_un_autre_espace(app: FastAPI, space: ApiSpace) -> None:
+async def test_espace_par_son_slug_et_branche_de_base_par_defaut(
+    app: FastAPI, space: ApiSpace
+) -> None:
+    """L'espace se désigne par son slug ou son identifiant ; sans `branch`, la branche
+    de base. Une branche se désigne par son nom (7 décembre 2026)."""
+    await _slug(app, space, "modele")
+    for designation in ("modele", " MODELE ", space.space_id):
+        listed = await _ok(
+            app, KEY, "list_documents", {"space": designation, "document_type": "source"}
+        )
+        assert [s["identity"]["source"] for s in listed["documents"]] == ["ventes"]
+    named = await _ok(
+        app,
+        KEY,
+        "list_documents",
+        {"space": "modele", "branch": "work/principale", "document_type": "source"},
+    )
+    assert [s["identity"]["source"] for s in named["documents"]] == ["ventes"]
+
+    spaces = (await _ok(app, KEY, "list_spaces", {}))["spaces"]
+    assert [(s["slug"], s["branches"]) for s in spaces] == [
+        ("modele", [{"name": "work/principale", "kind": "base"}])
+    ]
+
+
+async def test_espace_introuvable_le_refus_donne_les_espaces(app: FastAPI, space: ApiSpace) -> None:
+    await _slug(app, space, "modele")
+    body = await _refusal_body(
+        app, KEY, "list_documents", {"space": "carto-pickup", "document_type": "source"}
+    )
+    assert body["error"] == "space_not_found"
+    assert body["space"] == "carto-pickup" and body["spaces"] == ["modele"]
+    # Un identifiant qui n'est celui d'aucun espace : pareil.
     assert await _refusal(
-        app, KEY, "list_documents", _ids(space, document_type="source", branch_id=str(uuid.uuid4()))
-    ) == ("branch_not_found")
-    assert await _refusal(
-        app, KEY, "list_documents", _ids(space, document_type="source", space_id=str(uuid.uuid4()))
+        app, KEY, "list_documents", {"space": str(uuid.uuid4()), "document_type": "source"}
     ) == ("space_not_found")
+
+
+async def test_anciens_noms_refuses_avec_le_nouveau(app: FastAPI, space: ApiSpace) -> None:
+    """Décision de Gael (7 décembre 2026) : un ancien nom est refusé avec le nouveau,
+    plutôt que d'en garder deux pour la même chose."""
+    old = {"space_id": space.space_id, "branch_id": space.branch_id, "document_type": "source"}
+    body = await _refusal_body(app, KEY, "list_documents", old)
+    assert body["error"] == "parameter_renamed"
+    assert (body["parameter"], body["use"]) == ("space_id", "space")
+    alone = await _refusal_body(
+        app, KEY, "list_documents", _ids(space, branch_id=space.branch_id, document_type="source")
+    )
+    assert (alone["parameter"], alone["use"]) == ("branch_id", "branch")
+    for value in ("draft", "published"):
+        version = await _refusal_body(
+            app, AGENT, "list_documents", _ids(space, branch=value, document_type="source")
+        )
+        assert version["error"] == "parameter_renamed"
+        assert (version["parameter"], version["value"], version["use"]) == (
+            "branch",
+            value,
+            "view",
+        )
+    # Aussi sur une primitive sans espace.
+    assert await _refusal(app, AGENT, "list_spaces", {"branch": "draft"}) == "parameter_renamed"
 
 
 async def test_acces_au_depot_perdu_erreur_nommee(app: FastAPI, space: ApiSpace) -> None:
@@ -436,9 +499,12 @@ async def test_acces_au_depot_perdu_erreur_nommee(app: FastAPI, space: ApiSpace)
 
 
 async def test_arguments_invalides_refuses(app: FastAPI, space: ApiSpace) -> None:
-    assert await _refusal(
-        app, KEY, "list_documents", {"space_id": "pas-un-uuid", "document_type": "source"}
-    ) == ("invalid_arguments")
+    assert await _refusal(app, KEY, "list_documents", {"space": "", "document_type": "source"}) == (
+        "invalid_arguments"
+    )
+    assert await _refusal(app, KEY, "list_documents", {"document_type": "source"}) == (
+        "invalid_arguments"
+    )
 
 
 # --- Droits par espace (agent pour une personne) -------------------------------------------------
@@ -482,24 +548,20 @@ async def test_capacite_d_un_autre_espace_ne_vaut_pas_ici(app: FastAPI, space: A
         return ana if token == "ana" else None
 
     app.state.mcp_resolvers.append(resolver)
-    assert (
-        await _refusal(app, "ana", "list_documents", _ids(space, document_type="source"))
-        == "primitive_forbidden"
-    )
+    # Un espace que la personne ne voit pas est introuvable pour elle, et le refus ne
+    # cite que les espaces qu'elle voit.
+    body = await _refusal_body(app, "ana", "list_documents", _ids(space, document_type="source"))
+    assert body["error"] == "space_not_found" and body["spaces"] == ["autre"]
 
 
 async def test_branche_introuvable_le_refus_donne_les_branches_de_l_espace(
     app: FastAPI, space: ApiSpace
 ) -> None:
-    """Un identifiant de branche mal recopié : le refus liste les branches valides de
-    l'espace, pour que l'agent se corrige (07/12/2026)."""
-    wrong = str(uuid.uuid4())
-    result = await call_tool(
-        app, KEY, "list_documents", _ids(space, document_type="source", branch_id=wrong)
+    """Un nom de branche inconnu : le refus liste les branches de l'espace, pour que
+    l'agent se corrige (07/12/2026)."""
+    body = await _refusal_body(
+        app, KEY, "list_documents", _ids(space, document_type="source", branch="main")
     )
-    assert result.is_error
-    body = json.loads(result.content[0].text)
     assert body["error"] == "branch_not_found"
-    detail = body.get("detail", body)
-    assert detail["branch_id"] == wrong
-    assert str(space.branch_id) in [b["branch_id"] for b in detail["branches"]]
+    assert body["branch"] == "main"
+    assert body["branches"] == [{"name": "work/principale", "kind": "base"}]

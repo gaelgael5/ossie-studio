@@ -93,7 +93,7 @@ async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
 
 
 def _ids(space: ApiSpace, **extra: Any) -> dict[str, Any]:
-    return {"space_id": space.space_id, "branch_id": space.branch_id, **extra}
+    return {"space": space.space_id, **extra}
 
 
 async def _ok(app: FastAPI, name: str, args: dict[str, Any]) -> dict[str, Any]:
@@ -157,7 +157,7 @@ async def test_get_review_et_apply_review_portent_sur_la_revue_de_l_ecran(
     await _second_collection(app, space)
     review_url = f"{space.base}/sources/ventes/curation/review"
     screen = (await space.client.get(review_url)).json()
-    draft = await _ok(app, "get_review", _ids(space, source="ventes", branch="draft"))
+    draft = await _ok(app, "get_review", _ids(space, source="ventes", view="draft"))
     published = await _ok(app, "get_review", _ids(space, source="ventes"))
     assert draft["head_sha"] == screen["head_sha"] == published["head_sha"]
     assert draft["objects"] == screen["objects"] == published["objects"]
@@ -193,11 +193,11 @@ async def test_get_review_et_apply_review_portent_sur_la_revue_de_l_ecran(
     after = (await space.client.get(review_url)).json()
     assert after == {"head_sha": applied["review"]["head_sha"], "objects": []}
 
-    customer = await _schema(app, space, "customer.schema.yaml", branch="draft")
+    customer = await _schema(app, space, "customer.schema.yaml", view="draft")
     fields = {f["name"]: f for f in customer["extras"]["fields"]}
     assert fields["name"]["type"] == "integer" and fields["email"]["retained"] is True
     assert customer["extras"]["object"]["business_name"] == "Client"  # enrichissement gardé
-    order = await _schema(app, space, "order.schema.yaml", branch="draft")
+    order = await _schema(app, space, "order.schema.yaml", view="draft")
     assert order["extras"]["orphan"] is False and order["unpublished"] is True
     await _no_raw_in_repo(space)
 
@@ -206,7 +206,7 @@ async def test_decision_validee_contre_la_revue_en_base(app: FastAPI, space: Api
     """Une décision qui ne vise pas la revue en base est refusée, sans écriture ; la
     même revue que l'écran reste à décider."""
     await _second_collection(app, space)
-    review = await _ok(app, "get_review", _ids(space, source="ventes", branch="draft"))
+    review = await _ok(app, "get_review", _ids(space, source="ventes", view="draft"))
     refused = await _refusal(
         app,
         "apply_review",

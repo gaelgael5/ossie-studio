@@ -89,7 +89,7 @@ async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
 
 
 async def _call(app: FastAPI, token: str, tool: str, space: ApiSpace, **args: Any) -> Any:
-    ids = {"space_id": space.space_id, "branch_id": space.branch_id}
+    ids = {"space": space.space_id}
     result = await call_tool(app, token, tool, {**ids, **args})
     if result.is_error:
         return True, json.loads(result.content[0].text)
@@ -200,7 +200,7 @@ async def test_source_du_brouillon(app: FastAPI, space: ApiSpace) -> None:
     marquée non publiée ; une clé d'API ne la voit pas."""
     await _draft_text(app, space, "sources/achats/manifest.yaml", _manifest("achats"))
     _, draft = await _call(
-        app, AGENT, "list_documents", space, document_type="source", branch="draft"
+        app, AGENT, "list_documents", space, document_type="source", view="draft"
     )
     achats = next(d for d in draft["documents"] if d["identity"]["source"] == "achats")
     assert achats["unpublished"] is True and achats["unpublished_changes"] == 1

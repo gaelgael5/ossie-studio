@@ -107,15 +107,14 @@ async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
 
 
 def _ids(space: ApiSpace, **extra: Any) -> dict[str, Any]:
-    return {"space_id": space.space_id, "branch_id": space.branch_id, "source": "ventes", **extra}
+    return {"space": space.space_id, "source": "ventes", **extra}
 
 
 def _assets_args(space: ApiSpace, **extra: Any) -> dict[str, Any]:
     """list_documents des assets de la source (ce que rendait list_assets, ticket
     56f3784a)."""
     return {
-        "space_id": space.space_id,
-        "branch_id": space.branch_id,
+        "space": space.space_id,
         "document_type": "schema_asset",
         "identity": {"source": "ventes"},
         **extra,
@@ -181,9 +180,7 @@ async def test_l_agent_cure_dans_le_brouillon_sans_rien_publier(
     # Rien n'est publié : le publié n'a aucun asset ; le brouillon en a deux.
     published = await _ok(app, AGENT, "list_documents", _assets_args(space))
     assert published["documents"] == []
-    draft = await _ok(
-        app, AGENT, "get_my_draft", {"space_id": space.space_id, "branch_id": space.branch_id}
-    )
+    draft = await _ok(app, AGENT, "get_my_draft", {"space": space.space_id})
     assert {o["path"] for o in draft["objects"]} == {
         "sources/ventes/assets/order.schema.yaml",
         # Travail humain de l'asset, à côté du schéma (ticket 7a284e55).
@@ -193,7 +190,7 @@ async def test_l_agent_cure_dans_le_brouillon_sans_rien_publier(
 
     removed = await _ok(app, AGENT, "remove_asset", order)
     assert removed["changed"] is True and removed["asset"] is None
-    draft_assets = await _ok(app, AGENT, "list_documents", _assets_args(space, branch="draft"))
+    draft_assets = await _ok(app, AGENT, "list_documents", _assets_args(space, view="draft"))
     names = [a["identity"]["name"] for a in draft_assets["documents"]]
     assert names == ["customer.schema.yaml"]
 
@@ -335,9 +332,7 @@ async def test_cas_limites_refus_nommes(app: FastAPI, space: ApiSpace) -> None:
     bad_path = await _refusal(app, AGENT, "remove_asset", _ids(space, path="../manifest.yaml"))
     assert bad_path["error"] == "curation_path_invalid"
     # Aucune de ces tentatives n'a écrit : seul order.schema.yaml est dans le brouillon.
-    draft = await _ok(
-        app, AGENT, "get_my_draft", {"space_id": space.space_id, "branch_id": space.branch_id}
-    )
+    draft = await _ok(app, AGENT, "get_my_draft", {"space": space.space_id})
     assert [o["path"] for o in draft["objects"]] == ["sources/ventes/assets/order.schema.yaml"]
 
 
@@ -354,9 +349,7 @@ async def test_ecran_et_agent_en_meme_temps_rien_n_est_perdu(
     screen_response, agent_result = await asyncio.gather(screen, agent)
     assert screen_response.status_code == 200, screen_response.text
     assert not agent_result.is_error
-    draft = await _ok(
-        app, AGENT, "get_my_draft", {"space_id": space.space_id, "branch_id": space.branch_id}
-    )
+    draft = await _ok(app, AGENT, "get_my_draft", {"space": space.space_id})
     assert {o["path"] for o in draft["objects"]} == {
         "sources/ventes/assets/customer.schema.yaml",
         "sources/ventes/assets/order.schema.yaml",

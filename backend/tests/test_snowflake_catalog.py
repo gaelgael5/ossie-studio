@@ -5,12 +5,32 @@ from ossie_studio.parsers.conventions import load_schema, validate_schema
 from ossie_studio.sources.sql_extract import SqlExtractor, object_to_source, source_key
 
 
-def _col(schema, table, name, data_type, position, *, nullable="YES", char_len=None,
-         precision=None, scale=None, default=None, comment=""):
+def _col(
+    schema,
+    table,
+    name,
+    data_type,
+    position,
+    *,
+    nullable="YES",
+    char_len=None,
+    precision=None,
+    scale=None,
+    default=None,
+    comment="",
+):
     return {
-        "schema": schema, "table": table, "name": name, "position": position,
-        "is_nullable": nullable, "default": default, "data_type": data_type,
-        "char_len": char_len, "precision": precision, "scale": scale, "comment": comment,
+        "schema": schema,
+        "table": table,
+        "name": name,
+        "position": position,
+        "is_nullable": nullable,
+        "default": default,
+        "data_type": data_type,
+        "char_len": char_len,
+        "precision": precision,
+        "scale": scale,
+        "comment": comment,
     }
 
 
@@ -31,8 +51,9 @@ def test_types_snowflake() -> None:
         _col("APP", "T", "DOC", "VARIANT", 9),
         _col("APP", "T", "LISTE", "ARRAY", 10),
     ]
-    read = build_catalog(tables=[{"schema": "APP", "name": "T", "table_type": "BASE TABLE"}],
-                         columns=cols)
+    read = build_catalog(
+        tables=[{"schema": "APP", "name": "T", "table_type": "BASE TABLE"}], columns=cols
+    )
     frags = {c.name: c.schema for c in read.objects[0].columns}
     assert frags["NOM"]["maxLength"] == 50
     assert "maxLength" not in frags["LIBRE"]  # longueur « sans limite »
@@ -72,10 +93,21 @@ def test_clefs_non_appliquees() -> None:
     ]
     pk = [{"schema": "APP", "table": "CMD", "column": "ID", "seq": 1, "constraint": "pk"}]
     uq = [{"schema": "APP", "table": "CMD", "column": "REF", "seq": 1, "constraint": "u"}]
-    fk = [{"schema": "APP", "table": "CMD", "column": "CLIENT_ID", "ref_schema": "APP",
-           "ref_table": "CLIENT", "ref_column": "ID", "seq": 1, "fk_name": "fk"}]
-    obj = build_catalog(tables=tables, columns=cols, primary_keys=pk,
-                        unique_keys=uq, foreign_keys=fk).objects[0]
+    fk = [
+        {
+            "schema": "APP",
+            "table": "CMD",
+            "column": "CLIENT_ID",
+            "ref_schema": "APP",
+            "ref_table": "CLIENT",
+            "ref_column": "ID",
+            "seq": 1,
+            "fk_name": "fk",
+        }
+    ]
+    obj = build_catalog(
+        tables=tables, columns=cols, primary_keys=pk, unique_keys=uq, foreign_keys=fk
+    ).objects[0]
     assert obj.primary_key == ("ID",)
     assert obj.unique_keys == (("REF",),)
     assert obj.foreign_keys[0].enforced is False
@@ -118,8 +150,18 @@ def test_pipeline_complet_passe_le_validateur() -> None:
         _col("APP", "CMD", "DOC", "VARIANT", 2),
         _col("APP", "CMD", "CLIENT_ID", "NUMBER", 3, precision=38, scale=0),
     ]
-    fk = [{"schema": "APP", "table": "CMD", "column": "CLIENT_ID", "ref_schema": "APP",
-           "ref_table": "CLIENT", "ref_column": "ID", "seq": 1, "fk_name": "fk"}]
+    fk = [
+        {
+            "schema": "APP",
+            "table": "CMD",
+            "column": "CLIENT_ID",
+            "ref_schema": "APP",
+            "ref_table": "CLIENT",
+            "ref_column": "ID",
+            "seq": 1,
+            "fk_name": "fk",
+        }
+    ]
     pk = [{"schema": "APP", "table": "CMD", "column": "ID", "seq": 1, "constraint": "pk"}]
     read = build_catalog(tables=tables, columns=cols, primary_keys=pk, foreign_keys=fk)
     files = {source_key(o): object_to_source(o) for o in read.objects}
@@ -131,17 +173,26 @@ def test_pipeline_complet_passe_le_validateur() -> None:
     assert schema["x-enforced"] is False
     assert schema["properties"]["DOC"]["x-semi-structured"] is True
     assert schema["properties"]["CLIENT_ID"]["x-references"] == {
-        "table": "APP.CLIENT", "column": "ID", "enforced": False,
+        "table": "APP.CLIENT",
+        "column": "ID",
+        "enforced": False,
     }
     assert schema["x-primary-key"] == ["ID"]
 
 
 # --- Tags Snowflake (6a8c1828) ------------------------------------------------
 
+
 def _tag(domain, tag, value, *, schema="", name="", column=None, tag_db="GOV", tag_schema="TAGS"):
     return {
-        "tag_database": tag_db, "tag_schema": tag_schema, "tag_name": tag, "tag_value": value,
-        "domain": domain, "object_schema": schema, "object_name": name, "column_name": column,
+        "tag_database": tag_db,
+        "tag_schema": tag_schema,
+        "tag_name": tag,
+        "tag_value": value,
+        "domain": domain,
+        "object_schema": schema,
+        "object_name": name,
+        "column_name": column,
     }
 
 
@@ -161,11 +212,21 @@ def _tagged_catalog(tags, **kw):
 
 
 def test_tags_objet_et_colonne() -> None:
-    objs = _tagged_catalog([
-        _tag("TABLE", "OWNER", "crm", schema="APP", name="CLIENT"),
-        _tag("COLUMN", "PRIVACY_CATEGORY", "IDENTIFIER", schema="APP", name="CLIENT",
-             column="EMAIL", tag_db="SNOWFLAKE", tag_schema="CORE"),
-    ])
+    objs = _tagged_catalog(
+        [
+            _tag("TABLE", "OWNER", "crm", schema="APP", name="CLIENT"),
+            _tag(
+                "COLUMN",
+                "PRIVACY_CATEGORY",
+                "IDENTIFIER",
+                schema="APP",
+                name="CLIENT",
+                column="EMAIL",
+                tag_db="SNOWFLAKE",
+                tag_schema="CORE",
+            ),
+        ]
+    )
     client = objs["APP.CLIENT"]
     assert client.extra["x-db-tags"] == {"GOV.TAGS.OWNER": "crm"}
     cols = {c.name: c.schema for c in client.columns}
@@ -176,14 +237,17 @@ def test_tags_objet_et_colonne() -> None:
 
 
 def test_tags_herites_de_la_base_et_du_schema_le_plus_proche_gagne() -> None:
-    objs = _tagged_catalog([
-        _tag("DATABASE", "ENV", "prod"),
-        _tag("SCHEMA", "DOMAINE", "client", name="APP"),
-        _tag("SCHEMA", "ENV", "recette", name="PRIVE"),
-        _tag("TABLE", "DOMAINE", "vue", schema="APP", name="V_CLIENT"),
-    ])
+    objs = _tagged_catalog(
+        [
+            _tag("DATABASE", "ENV", "prod"),
+            _tag("SCHEMA", "DOMAINE", "client", name="APP"),
+            _tag("SCHEMA", "ENV", "recette", name="PRIVE"),
+            _tag("TABLE", "DOMAINE", "vue", schema="APP", name="V_CLIENT"),
+        ]
+    )
     assert objs["APP.CLIENT"].extra["x-db-tags"] == {
-        "GOV.TAGS.DOMAINE": "client", "GOV.TAGS.ENV": "prod",
+        "GOV.TAGS.DOMAINE": "client",
+        "GOV.TAGS.ENV": "prod",
     }
     assert objs["APP.V_CLIENT"].extra["x-db-tags"]["GOV.TAGS.DOMAINE"] == "vue"
     assert objs["PRIVE.SECRET"].extra["x-db-tags"] == {"GOV.TAGS.ENV": "recette"}
@@ -191,8 +255,10 @@ def test_tags_herites_de_la_base_et_du_schema_le_plus_proche_gagne() -> None:
 
 def test_tags_schema_exclu_ignore_et_schema_raw_valide() -> None:
     objs = _tagged_catalog(
-        [_tag("TABLE", "OWNER", "x", schema="PRIVE", name="SECRET"),
-         _tag("COLUMN", "PII", "oui", schema="APP", name="CLIENT", column="EMAIL")],
+        [
+            _tag("TABLE", "OWNER", "x", schema="PRIVE", name="SECRET"),
+            _tag("COLUMN", "PII", "oui", schema="APP", name="CLIENT", column="EMAIL"),
+        ],
         exclusions=["PRIVE"],
     )
     assert "PRIVE.SECRET" not in objs

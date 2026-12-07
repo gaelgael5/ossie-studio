@@ -96,8 +96,7 @@ async def _mcp_errors(app: FastAPI, space: ApiSpace, entry: dict[str, Any]) -> l
         AGENT,
         "write_documents",
         {
-            "space_id": space.space_id,
-            "branch_id": space.branch_id,
+            "space": space.space_id,
             "message": "même entrée",
             "documents": [entry],
         },

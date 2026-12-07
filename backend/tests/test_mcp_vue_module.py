@@ -58,7 +58,7 @@ async def _views(app: FastAPI, space: ApiSpace) -> None:
 
 
 def _ids(space: ApiSpace) -> dict[str, Any]:
-    return {"space_id": space.space_id, "branch_id": space.branch_id}
+    return {"space": space.space_id}
 
 
 async def _read(app: FastAPI, space: ApiSpace, module: str) -> tuple[bool, dict[str, Any]]:

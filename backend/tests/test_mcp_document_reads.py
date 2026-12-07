@@ -95,7 +95,7 @@ async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
 async def _call(
     app: FastAPI, tool: str, space: ApiSpace, token: str = AGENT, **args: Any
 ) -> tuple[bool, dict[str, Any]]:
-    ids = {"space_id": space.space_id, "branch_id": space.branch_id}
+    ids = {"space": space.space_id}
     result = await call_tool(app, token, tool, {**ids, **args})
     body = result.structured_content if not result.is_error else json.loads(result.content[0].text)
     return result.is_error, body
@@ -154,7 +154,7 @@ async def test_relire_ce_qu_on_vient_d_ecrire(app: FastAPI, space: ApiSpace) -> 
         ],
     )
     assert not error, written
-    draft = await _read(app, space, "carto_objet", PRC_ID, branch="draft")
+    draft = await _read(app, space, "carto_objet", PRC_ID, view="draft")
     assert draft["view"] == "draft" and draft["unpublished"]
     assert draft["content"] == content
     assert draft["version"] == written["documents"][0]["version"]
@@ -243,7 +243,7 @@ async def test_droits_et_cle_d_api(app: FastAPI, space: ApiSpace) -> None:
         KEY,
         document_type="tag",
         identity={"id": "pii/email"},
-        branch="draft",
+        view="draft",
     )
     assert error and body["error"] == "draft_requires_person"
 
@@ -322,7 +322,7 @@ async def test_lister_la_gouvernance_et_le_brouillon(app: FastAPI, space: ApiSpa
         ],
     )
     assert not error, written
-    draft = await _list(app, space, "certification", branch="draft")
+    draft = await _list(app, space, "certification", view="draft")
     [cert] = draft["documents"]
     assert cert["identity"] == {"slug": "or"} and cert["name"] == "Or"
     assert cert["unpublished"] is True

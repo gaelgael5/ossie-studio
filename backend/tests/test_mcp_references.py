@@ -96,8 +96,7 @@ async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
 
 def _args(space: ApiSpace, **extra: Any) -> dict[str, Any]:
     return {
-        "space_id": space.space_id,
-        "branch_id": space.branch_id,
+        "space": space.space_id,
         "source": "ventes",
         "path": "order.schema.yaml",
         **extra,
@@ -127,7 +126,7 @@ async def test_qui_reference_l_objet(app: FastAPI, space: ApiSpace) -> None:
 
 
 async def test_ce_que_l_objet_reference_et_les_deux_sens(app: FastAPI, space: ApiSpace) -> None:
-    out = await _ok(app, AGENT, _args(space, branch="draft", direction="outgoing"))
+    out = await _ok(app, AGENT, _args(space, view="draft", direction="outgoing"))
     assert out["view"] == "draft"
     assert {(e["to"], e["cardinality"]) for e in out["edges"]} == {
         ("ventes/customer.schema.yaml", "1"),
@@ -152,13 +151,13 @@ async def test_raw_lu_en_base_quelle_que_soit_la_vue(app: FastAPI, space: ApiSpa
         "properties": {"order": {"$ref": "order.schema.yaml"}},
     }
     await draft_write(app, space, "sources/ventes/raw/refund.schema.yaml", refund)
-    draft = await _ok(app, AGENT, _args(space, branch="draft", direction="incoming"))
+    draft = await _ok(app, AGENT, _args(space, view="draft", direction="incoming"))
     assert "ventes/refund.schema.yaml" not in {e["from"] for e in draft["edges"]}
     # Une collecte qui l'apporte : visible dans les deux vues.
     await store_raw(
         app, space.space_id, {"sources/ventes/raw/refund.schema.yaml": json.dumps(refund)}
     )
-    for token, extra in ((AGENT, {"branch": "draft"}), (KEY, {})):
+    for token, extra in ((AGENT, {"view": "draft"}), (KEY, {})):
         data = await _ok(app, token, _args(space, direction="incoming", **extra))
         assert "ventes/refund.schema.yaml" in {e["from"] for e in data["edges"]}
 

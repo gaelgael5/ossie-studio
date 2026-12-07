@@ -1,19 +1,25 @@
-"""Lire une branche pour un agent : la version publiée, ou avec le brouillon de
-la personne pour qui il agit.
+"""Désigner l'espace, la branche et la version qu'un agent lit ou écrit.
 
-Paramètre `branch`, commun à toutes les primitives (ticket aa19569b) :
+Trois paramètres, un sens chacun (décision de Gael, 7 décembre 2026, sur une
+proposition du compagnon : les agents se trompaient en recopiant deux UUID, et
+confondaient `branch` — alors la version — avec `branch_id`) :
 
-- **Lecture** : absent → la branche **publiée** (le contenu validé, celui de
-  tout le monde), y compris en connexion OAuth ; `draft` → publiée + brouillon
-  de la personne. Ce qui vient du brouillon est marqué `unpublished`.
-  Décision de Gael : le défaut était `draft` pour une connexion OAuth ; il passe
-  à la version publiée, pour qu'un agent ne prenne pas pour acquis ce que la
-  personne n'a pas encore validé sans l'avoir demandé.
-- **Écriture** : toujours le brouillon de la personne ; absent, vide ou `draft`.
-- Toute autre valeur est refusée (`branch_unsupported`) : on ne lit ni n'écrit
-  encore une autre branche nommée.
-- **Clé d'API** : personne derrière, donc aucun brouillon ; `draft` est refusé
-  (`draft_requires_person`).
+- `space` : l'espace, par son slug (`carto-pickup`) ou son identifiant, parmi ceux
+  que `list_spaces` donne à l'appelant. Un espace qu'il ne voit pas est introuvable.
+- `branch` : la branche Git de l'espace, par son nom (`main`). Facultatif : la
+  branche de base de l'espace, la seule dans l'usage courant.
+- `view` (ticket aa19569b, alors nommé `branch`) :
+  - **lecture** : absent ou `published` → la version publiée (le contenu validé, celui
+    de tout le monde) ; `draft` → publiée + brouillon de la personne. Ce qui vient du
+    brouillon est marqué `unpublished`. Décision de Gael : pas de brouillon sans l'avoir
+    demandé, pour qu'un agent ne prenne pas pour acquis ce que la personne n'a pas validé ;
+  - **écriture** : toujours le brouillon de la personne ; absent ou `draft`, `published`
+    est refusé ;
+  - **clé d'API** : personne derrière, donc aucun brouillon ; `draft` est refusé
+    (`draft_requires_person`).
+
+Les anciens noms (`space_id`, `branch_id`, `branch='draft'`) sont refusés avec le
+nouveau nom (`parameter_renamed`), plutôt que d'en garder deux pour la même chose.
 """
 
 from __future__ import annotations
@@ -21,9 +27,10 @@ from __future__ import annotations
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Literal, TypeVar
+from typing import Any, Literal, Self, TypeVar
 
-from pydantic import BaseModel, ConfigDict, Field
+import asyncpg
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
 from ossie_studio.api.branches import space_credentials
 from ossie_studio.contrats.raw import reread
@@ -32,9 +39,10 @@ from ossie_studio.drafts.store import db_get_draft, db_list_objects
 from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.errors import ApiError
 from ossie_studio.mcp_surface.core import PrimitiveContext, PrimitiveError
-from ossie_studio.models import GitSpace, SpaceBranch
+from ossie_studio.models import GitSpace, SpaceBranch, User
 from ossie_studio.sources.paths import is_valid_source_slug, source_rel_dir
 from ossie_studio.spaces.branch_service import db_get_branch, db_list_branches
+from ossie_studio.spaces.service import db_list_spaces, list_visible_spaces
 from ossie_studio.spaces.workdir import WorkdirError
 
 _T = TypeVar("_T")
@@ -42,44 +50,117 @@ _T = TypeVar("_T")
 View = Literal["draft", "published"]
 
 DRAFT = "draft"
-# Valeurs de `branch` acceptées, citées dans le refus.
-ACCEPTED_BRANCHES = (DRAFT,)
+PUBLISHED = "published"
+# Valeurs de `view` acceptées, citées dans le refus.
+READ_VIEWS = (PUBLISHED, DRAFT)
+WRITE_VIEWS = (DRAFT,)
 
 # Une clé d'API n'a pas de personne : en vue publiée, l'identifiant de personne
 # du lecteur n'est jamais consulté (aucun brouillon n'est lu).
 _NO_PERSON = uuid.UUID(int=0)
 
-
+VIEW_DESCRIPTION = (
+    "Version to work on. Reading: omit it (or 'published') for the published content, "
+    "validated and shared by everyone; 'draft' = the published content plus the unpublished "
+    "draft of the user you act for (items marked unpublished). Writing: always that user's "
+    "draft (omit it or pass 'draft')."
+)
+SPACE_DESCRIPTION = (
+    "Space, by its slug (e.g. 'carto-pickup') or its id, exactly as list_spaces gives them."
+)
 BRANCH_DESCRIPTION = (
-    "Version to work on. Reading: omit it for the published branch (validated content, "
-    "the default); 'draft' = the published branch plus the user's unpublished draft (items "
-    "marked unpublished). Writing: always the user's draft (omit it or pass 'draft'). "
-    "Any other value is refused (branch_unsupported)."
+    "Git branch of the space, by its name as list_spaces gives it (e.g. 'main'). Omit it "
+    "for the base branch of the space: the usual case."
 )
 
+# Anciens noms de paramètres (avant le 7 décembre 2026) → le nouveau.
+_RENAMED = {
+    "space_id": (
+        "space",
+        "Pass the space by its slug (or id) in 'space', exactly as list_spaces gives it.",
+    ),
+    "branch_id": (
+        "branch",
+        "Omit 'branch' for the base branch of the space, or give a branch name from list_spaces.",
+    ),
+}
 
-class BranchParam(BaseModel):
-    """Le paramètre `branch`, déclaré par chaque primitive (test de concordance)."""
 
-    model_config = ConfigDict(extra="forbid")
-    # Texte libre plutôt qu'un Literal : une valeur inconnue doit donner le refus
-    # nommé `branch_unsupported`, pas un `invalid_arguments` anonyme.
-    branch: str | None = Field(default=None, description=BRANCH_DESCRIPTION)
+def renamed_parameter(arguments: dict[str, Any]) -> dict[str, str] | None:
+    """Le détail du refus `parameter_renamed` si `arguments` emploie un ancien nom.
+
+    `branch` reste un nom de paramètre mais désigne désormais la branche Git : les
+    valeurs `draft` et `published` sont celles de l'ancien sens, devenu `view`. Elles
+    ne peuvent donc pas désigner une branche Git ; Ossie n'en crée aucune de ce nom."""
+    for old, (new, hint) in _RENAMED.items():
+        if old in arguments:
+            return {"parameter": old, "use": new, "hint": hint}
+    value = arguments.get("branch")
+    if value in (DRAFT, PUBLISHED):
+        return {
+            "parameter": "branch",
+            "value": value,
+            "use": "view",
+            "hint": f"The version now goes in 'view' (view='{value}'); 'branch' names a Git "
+            "branch of the space, and is omitted for its base branch.",
+        }
+    return None
 
 
-def check_branch(branch: str | None) -> bool:
-    """Vrai si `branch` demande le brouillon ; absent ou vide → faux.
-    Toute autre valeur → `branch_unsupported`."""
-    if not branch:
+def check_view(view: str | None, *, write: bool = False) -> bool:
+    """Vrai si `view` demande le brouillon ; absent, vide ou `published` → faux.
+    Toute autre valeur, ou `published` pour une écriture → `view_unsupported`."""
+    accepted = WRITE_VIEWS if write else READ_VIEWS
+    if not view or (view == PUBLISHED and not write):
         return False
-    if branch != DRAFT:
-        raise PrimitiveError("branch_unsupported", branch=branch, accepted=list(ACCEPTED_BRANCHES))
+    if view not in accepted:
+        detail: dict[str, Any] = {"view": view, "accepted": list(accepted)}
+        if write:
+            detail["hint"] = "Writes always go to the draft of the user you act for."
+        raise PrimitiveError("view_unsupported", **detail)
     return True
 
 
-class BranchArgs(BranchParam):
-    space_id: uuid.UUID = Field(description="Space id (from list_spaces).")
-    branch_id: uuid.UUID = Field(description="Branch id (from list_spaces).")
+class ViewParam(BaseModel):
+    """Le paramètre `view`, déclaré par chaque primitive (test de concordance)."""
+
+    model_config = ConfigDict(extra="forbid")
+    # Texte libre plutôt qu'un Literal : une valeur inconnue doit donner le refus
+    # nommé `view_unsupported`, pas un `invalid_arguments` anonyme.
+    view: str | None = Field(default=None, description=VIEW_DESCRIPTION)
+
+
+@dataclass(frozen=True)
+class Target:
+    """L'espace et la branche désignés par `space` et `branch`, une fois résolus."""
+
+    space_id: uuid.UUID
+    branch_id: uuid.UUID
+
+
+class BranchArgs(ViewParam):
+    space: str = Field(min_length=1, max_length=200, description=SPACE_DESCRIPTION)
+    branch: str | None = Field(default=None, max_length=300, description=BRANCH_DESCRIPTION)
+    # Posée par le serveur (`resolve_target`) avant d'appeler la primitive.
+    _target: Target | None = PrivateAttr(default=None)
+
+    def aimed_at(self, target: Target) -> Self:
+        self._target = target
+        return self
+
+    @property
+    def target(self) -> Target:
+        if self._target is None:  # défaut de montage : le serveur résout avant d'appeler
+            raise RuntimeError("space and branch not resolved")
+        return self._target
+
+    @property
+    def space_id(self) -> uuid.UUID:
+        return self.target.space_id
+
+    @property
+    def branch_id(self) -> uuid.UUID:
+        return self.target.branch_id
 
 
 class SourceArgs(BranchArgs):
@@ -88,6 +169,48 @@ class SourceArgs(BranchArgs):
 
 class ObjectArgs(SourceArgs):
     path: str = Field(description="Schema file name, e.g. 'customer.schema.yaml' (from the lists).")
+
+
+async def visible_spaces(conn: asyncpg.Connection, user: User | None) -> list[GitSpace]:
+    """Les espaces que `list_spaces` donne : tous pour une clé d'API, ceux que la
+    personne voit pour une connexion OAuth."""
+    if user is None:
+        return await db_list_spaces(conn)
+    return await list_visible_spaces(conn, user)
+
+
+async def find_space(conn: asyncpg.Connection, user: User | None, value: str) -> GitSpace:
+    """L'espace désigné par son slug ou son identifiant, parmi ceux que l'appelant voit.
+    Introuvable → `space_not_found`, avec les slugs valides pour se corriger."""
+    wanted = value.strip()
+    spaces = await visible_spaces(conn, user)
+    for space in spaces:
+        if wanted.lower() == space.slug.lower() or wanted.lower() == str(space.id):
+            return space
+    raise PrimitiveError(
+        "space_not_found",
+        space=value,
+        spaces=[s.slug for s in spaces],
+        hint="Use a space slug (or id) exactly as list_spaces gives it.",
+    )
+
+
+async def find_branch(conn: asyncpg.Connection, space: GitSpace, value: str | None) -> SpaceBranch:
+    """La branche désignée par son nom ; absente → la branche de base de l'espace.
+    Introuvable → `branch_not_found`, avec les branches de l'espace pour se corriger."""
+    branches = await db_list_branches(conn, space.id)
+    wanted = (value or "").strip()
+    for branch in branches:
+        if branch.git_ref == wanted if wanted else branch.kind == "base":
+            return branch
+    raise PrimitiveError(
+        "branch_not_found",
+        space=space.slug,
+        branch=value,
+        branches=[{"name": b.git_ref, "kind": b.kind} for b in branches],
+        hint="Omit branch for the base branch, or give a branch name of this space exactly "
+        "as list_spaces gives it.",
+    )
 
 
 @dataclass(frozen=True)
@@ -152,16 +275,15 @@ async def branch_of(
         raise PrimitiveError(exc.code) from None
     branch = await db_get_branch(ctx.conn, branch_id)
     if branch is None or branch.space_id != space_id:
-        # Les branches de l'espace accompagnent le refus : un agent qui a mal recopié
-        # l'identifiant (cas du 07/12/2026 : set_commit_message refusé juste après un
-        # get_commit_message réussi) se corrige sans relire list_spaces.
+        # Résolue par le serveur juste avant : seule une branche supprimée entre-temps
+        # mène ici. Les branches de l'espace accompagnent le refus pour se corriger.
         branches = await db_list_branches(ctx.conn, space_id)
         raise PrimitiveError(
             "branch_not_found",
-            space_id=str(space_id),
-            branch_id=str(branch_id),
-            branches=[{"branch_id": str(b.id), "name": b.git_ref} for b in branches],
-            hint="Use a branch_id of this space, exactly as list_spaces gives it.",
+            space=space.slug,
+            branches=[{"name": b.git_ref, "kind": b.kind} for b in branches],
+            hint="Omit branch for the base branch, or give a branch name of this space "
+            "exactly as list_spaces gives it.",
         )
     return space, branch, username, token
 
@@ -169,8 +291,8 @@ async def branch_of(
 async def open_branch(
     ctx: PrimitiveContext, args: BranchArgs, *, write: bool = False
 ) -> BranchView:
-    """Branche ouverte selon `args.branch` ; `write` : toujours le brouillon."""
-    with_draft = check_branch(args.branch) or write
+    """Branche ouverte selon `args.view` ; `write` : toujours le brouillon."""
+    with_draft = check_view(args.view, write=write) or write
     return await open_view(ctx, args.space_id, args.branch_id, with_draft=with_draft)
 
 

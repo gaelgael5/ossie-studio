@@ -11,7 +11,7 @@ computes where it is: `sources/<source>/raw/<name>`.
 
 Where it is kept: raw is kept by Ossie for the space, not in the user's draft — the objects of a
 source are those of its last collection, whatever branch ran it, for the sources the branch
-declares. `branch` (draft or published) does not change what you read, a raw document is never
+declares. `view` (draft or published) does not change what you read, a raw document is never
 `unpublished`, and its `version` is a fingerprint of its content: it changes when a collection
 changes the object.
 
