@@ -544,6 +544,15 @@ describe('Cartographie — décision en lecture seule (ticket 9bdd5298)', () => 
     expect(calls.some((c) => c.path.includes('/outils'))).toBe(false)
   })
 
+  it('le motif de trait réglé par type est réappliqué aussi en lecture seule (urban-dmn 3.0.1)', async () => {
+    STYLES = { 'document-metier': { fond: '#fff4cc', trait: '#c9a400', motif: 'dotted' } }
+    FakeDmn.refs = [{ elementId: 'Input_1', cle: 'OBJ-CLIENT', type: 'document-metier', nom: 'Client' }]
+    setup({ capabilities: READER })
+    const element = await editor()
+    // Le motif seul, jamais les couleurs : le composant les refuse en lecture seule.
+    await waitFor(() => expect(element.styled).toEqual([['Input_1', { traitStyle: 'dotted' }]]))
+  })
+
   it('ni boîte à outils, ni « Enregistrer », ni rattachement (critère 2)', async () => {
     setup({ capabilities: READER })
     await editor()

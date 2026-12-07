@@ -157,7 +157,7 @@ export function DecisionEditor({
           setError(created.lastError)
           return
         }
-        if (!readOnly) applyPatterns(created, latest.current.styles)
+        applyPatterns(created, latest.current.styles)
         element.current = created
         setOpened((n) => n + 1)
         setNavigator(dmnNavigator(created, linked))
@@ -230,8 +230,9 @@ export function DecisionEditor({
 /** Réapplique le motif de trait réglé par type aux éléments rattachés : il n'est pas écrit
  * dans le fichier DMN (présentation seulement, contrat d'urban-dmn), seules les couleurs y
  * voyagent. N'appelle que le motif, sans couleur : rien ne change dans le modèle, donc pas de
- * « modifié » à l'ouverture. Pas en lecture seule : le composant y refuse `setNodeStyle`
- * (défaut signalé pour urban-dmn) ; un élément sans forme est ignoré. */
+ * « modifié » à l'ouverture. En lecture seule aussi : depuis urban-dmn 3.0.1, le composant y
+ * accepte un style fait du seul motif (il refusait tout `setNodeStyle` en 3.0.0, défaut
+ * signalé). Un élément sans forme est ignoré. */
 function applyPatterns(element: DmnElement, styles: Record<string, DmnShapeStyle> | undefined) {
   if (!styles) return
   for (const ref of element.references()) {
