@@ -457,3 +457,68 @@ def test_aucun_service_n_appelle_l_api_d_une_forge_en_direct() -> None:
         if path.parent.name != "forges" and _FORGE_APIS.search(path.read_text(encoding="utf-8"))
     ]
     assert offenders == []
+
+
+def _azure_policy(patches: list[dict[str, Any]], *, bypass_status: int) -> Handler:
+    """Une branche protégée : la fusion ordinaire est refusée par une politique ; la
+    fusion qui réclame le contournement répond `bypass_status` (200 : fusionnée)."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json=_az_pr(12))
+        body = _body(request)
+        patches.append(body)
+        if not body["completionOptions"].get("bypassPolicy"):
+            message = "TF401181: The pull request cannot be completed because of policies."
+            return httpx.Response(400, json={"message": message})
+        if bypass_status != 200:
+            return httpx.Response(bypass_status, json={"message": "TF401027: permission"})
+        return httpx.Response(200, json=_az_pr(12, "completed"))
+
+    return handler
+
+
+async def test_azure_politique_contournee_par_qui_en_a_le_droit() -> None:
+    """Gael, 07/12/2026 : avec « Bypass policies when completing pull requests », la
+    publication fusionne sans relecteur ; le contournement est réclamé et motivé."""
+    patches: list[dict[str, Any]] = []
+    forge = AzureDevOpsStrategy()
+    async with _client(_azure_policy(patches, bypass_status=200)) as client:
+        merged = await forge.merge_pull_request(
+            client, "https://dev.azure.com/org", TOKEN, "projet/depot", "12", "Fusion"
+        )
+    assert merged.state == PR_MERGED
+    assert "bypassPolicy" not in patches[0]["completionOptions"]
+    options = patches[1]["completionOptions"]
+    assert options["bypassPolicy"] is True
+    assert options["bypassReason"].startswith("Publié depuis Ossie-studio")
+    assert options["mergeCommitMessage"] == "Fusion"
+
+
+async def test_azure_sans_le_droit_de_contourner_le_refus_de_la_politique_est_rendu() -> None:
+    patches: list[dict[str, Any]] = []
+    async with _client(_azure_policy(patches, bypass_status=403)) as client:
+        with pytest.raises(ForgeError) as exc:
+            await AzureDevOpsStrategy().merge_pull_request(
+                client, "https://dev.azure.com/org", TOKEN, "projet/depot", "12"
+            )
+    assert exc.value.code == "forge_merge_refused"
+    assert exc.value.reason.startswith("TF401181")
+    assert len(patches) == 2
+
+
+async def test_azure_un_conflit_n_est_jamais_contourne() -> None:
+    forge = AzureDevOpsStrategy()
+    forge.merge_poll_delay = 0
+    conflict = _az_pr(12, "active", "conflicts")
+    conflict["mergeFailureMessage"] = "Conflit sur a.yaml"
+    calls: list[tuple[str, str, Any]] = []
+    async with _client(_azure(calls, after_merge=[_az_pr(12), conflict])) as client:
+        with pytest.raises(ForgeError) as exc:
+            await forge.merge_pull_request(
+                client, "https://dev.azure.com/org", TOKEN, "projet/depot", "12"
+            )
+    assert exc.value.reason == "Conflit sur a.yaml"
+    assert [c for c in calls if c[0] == "PATCH"] and all(
+        "bypassPolicy" not in c[2]["completionOptions"] for c in calls if c[0] == "PATCH"
+    )
