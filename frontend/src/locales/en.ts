@@ -6139,6 +6139,7 @@ export const en = {
       openSplit: 'Open the split object',
       untitled: 'Untitled contract',
       from: 'full copy of {{source}}',
+      description: 'Contract description',
       tabReadable: 'Easy reading',
       tabYaml: 'Full text (YAML)',
       unreadable: 'This contract no longer reads as an OpenAPI contract: here is its full text.',

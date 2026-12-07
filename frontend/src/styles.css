@@ -9313,3 +9313,9 @@ a.theme-row-label:hover {
   font-size: 0.85rem;
   color: var(--muted);
 }
+
+/* Description Markdown d'un contrat OpenAPI (07/12/2026) : le rendu BlockNote gère ses retours
+   à la ligne, le `pre-line` de .oas-desc les doublerait. */
+.oas-desc-md {
+  white-space: normal;
+}

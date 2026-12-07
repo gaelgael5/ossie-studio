@@ -12,6 +12,7 @@ import type {
 import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { CodeViewer } from '../components/CodeViewer'
+import { MarkdownView } from '../components/MarkdownView'
 import { baseName, downloadText } from '../components/downloadText'
 import { ExposurePanel } from '../contrats/Exposure'
 import { ContractPropertyFilter, findProperties, locateMatch, matchesQuery } from './ContractPropertyFilter'
@@ -300,7 +301,7 @@ export function ContractReadableView({
               ? t('rawContract.lead', { count: view.operations.length })
               : t('rawContract.noOperation')}
           </p>
-          {view.description ? <p className="oas-desc">{view.description}</p> : null}
+          {view.description ? <OasDescription text={view.description} label={t('rawContract.description')} /> : null}
           <dl className="oas-facts">
             {view.version ? (
               <>
@@ -455,7 +456,7 @@ function Operation({ op, onPick }: { op: RawContractOperation; onPick: (name: st
       </div>
       <div className="oas-op-body">
         <p className="oas-sentence">{t(`rawContract.sentence.${verb}`, { path: op.path })}</p>
-        {op.description ? <p className="oas-desc">{op.description}</p> : null}
+        {op.description ? <OasDescription text={op.description} label={op.summary || op.path} /> : null}
         <div className="oas-columns">
           <div className="oas-col oas-give">
             <h4>{t('rawContract.give')}</h4>
@@ -1162,7 +1163,7 @@ function ObjectPanel({
     <div className="oas-props-body">
       <h3>{objectTitle(t, detail, detail.name)}</h3>
       {detail.description ? (
-        <p className="oas-desc">{detail.description}</p>
+        <OasDescription text={detail.description} label={detail.name} />
       ) : (
         <p className="small muted">{t('rawNoDescription')}</p>
       )}
@@ -1276,4 +1277,19 @@ function SchemaWords({
       })
     }
   }
+}
+
+// OpenAPI écrit ses descriptions en CommonMark : le contrat Pincodes montrait ses titres,
+// tableaux et gras en texte brut (Gael, 07/12/2026). Une phrase simple reste un paragraphe :
+// l'éditeur Markdown (BlockNote, chargé à la demande) pèse lourd, on ne le sort que si le
+// texte porte des marques Markdown.
+const MARKDOWN_HINT = /\n|[*_`#|>]|\[[^\]]*\]\(|^\s*[-+]\s|^\s*\d+\.\s/m
+
+function OasDescription({ text, label }: { text: string; label: string }) {
+  if (!MARKDOWN_HINT.test(text)) return <p className="oas-desc">{text}</p>
+  return (
+    <div className="oas-desc oas-desc-md">
+      <MarkdownView markdown={text} label={label} />
+    </div>
+  )
 }

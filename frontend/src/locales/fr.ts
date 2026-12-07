@@ -6152,6 +6152,7 @@ export const fr = {
       openSplit: 'Ouvrir l’objet découpé',
       untitled: 'Contrat sans titre',
       from: 'copie intégrale de {{source}}',
+      description: 'Description du contrat',
       tabReadable: 'Lecture facile',
       tabYaml: 'Texte complet (YAML)',
       unreadable: 'Ce contrat ne se lit plus comme un contrat OpenAPI : voici son texte complet.',
