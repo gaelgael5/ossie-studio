@@ -17,6 +17,7 @@ from ossie_studio.forges.base import (
     PullRequest,
     WriteCheck,
     pr_error,
+    repo_path,
 )
 
 _PER_PAGE = 100
@@ -152,6 +153,9 @@ class GitHubStrategy:
 
     def git_clone_url(self, base_url: str, repo: str) -> str:
         return f"{base_url.rstrip('/')}/{repo}.git"
+
+    def repo_name(self, base_url: str, repo_url: str) -> str:
+        return repo_path(base_url, repo_url)
 
     def form_spec(self) -> ForgeFormSpec:
         return ForgeFormSpec(forge="github", default_url=_GITHUB_COM, url_required=False)

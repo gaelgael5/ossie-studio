@@ -171,6 +171,18 @@ def run_collection(
     kept = {s for s in keep if s in previous.entries and s not in handled}
     deleted_sources = [s for s in previous.entries if s not in handled and s not in kept]
 
+    # Un fichier disparu qui composait un objet avec d'autres fichiers (classe partielle
+    # C#, même classe dans deux fichiers) : ces fichiers, inchangés, sont relus pour
+    # réécrire l'objet sans lui (bug 58995a14). Sans cela, l'objet gardait la part du
+    # fichier disparu tant qu'aucun autre fichier ne changeait.
+    gone = {dest for source in deleted_sources for dest in previous.entries[source].destinations}
+    if gone:
+        dirty |= {
+            path
+            for path in handled
+            if path in previous.entries and gone & set(previous.entries[path].destinations)
+        }
+
     # Destination connue par source (pour grouper les fichiers qui composent un
     # même objet, p. ex. des classes partielles). Pour une source déjà vue, on
     # relit le manifeste ; pour une source **nouvelle**, on la parse une fois pour

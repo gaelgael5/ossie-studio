@@ -70,7 +70,7 @@ from ossie_studio.drafts.store import (
 )
 from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.errors import ApiError
-from ossie_studio.forges.base import ForgeError, PullRequest, repo_path
+from ossie_studio.forges.base import ForgeError, PullRequest
 from ossie_studio.forges.registry import get_strategy
 from ossie_studio.models import User
 from ossie_studio.profiles.service import load_capabilities
@@ -392,7 +392,7 @@ async def _publish_locked(
     except WorkdirError as exc:
         raise _publish_error(exc) from None
     capabilities = await load_capabilities(conn, user, space_id)
-    repo = repo_path(connection.url, space.repo_url)
+    repo = strategy.repo_name(connection.url, space.repo_url)
     outcome, pr, merge_refused = OUTCOME_READY, None, ""
     try:
         if {"spaces:pr_merge", "spaces:pr_open"} & capabilities:

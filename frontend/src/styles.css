@@ -5861,6 +5861,14 @@ body.split-dragging {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+/* Le commentaire du commit occupe toute sa colonne (Gael : « la fenêtre de commentaire
+   plus large »), et ne s'agrandit qu'en hauteur : élargi à la main, il débordait du cadre. */
+.panel-form.publish-comment-form {
+  max-width: none;
+}
+.publish-comment-form .textarea {
+  resize: vertical;
+}
 .publish-blocked {
   background: var(--danger-bg);
   color: var(--danger-fg);

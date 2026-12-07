@@ -771,3 +771,88 @@ async def test_suppression_vide_la_base_annuler_puis_recollecter_rend_les_objets
     report = await _collect_declared(collector, space, src)
     assert report.added == 1
     assert await _stored(collector, space) == collected
+
+
+# --- Bug 58995a14 : une partie d'un objet exclue ou supprimée --------------------------------
+
+
+def test_exclure_une_partie_fait_relire_les_autres_parties() -> None:
+    """Exclure un fichier qui composait un objet avec d'autres : l'objet reste en attendant
+    la collecte suivante, et les autres fichiers seront relus (empreinte effacée) ; un
+    fichier sans lien avec l'exclu garde la sienne."""
+    manifest = TechManifest(
+        entries={
+            "src/A.cs": TechEntry("c1", ["a.schema.yaml"], "main", "csharp"),
+            "gen/A.Part.cs": TechEntry("c2", ["a.schema.yaml"], "main", "csharp"),
+            "src/B.cs": TechEntry("c3", ["b.schema.yaml"], "main", "csharp"),
+        }
+    )
+    files = {"a.schema.yaml": "{}", "b.schema.yaml": "{}"}
+    files["manifest-csharp.yaml"] = dump_tech_manifest(manifest)
+    pruned = prune_excluded(files, ["gen"])
+    assert pruned.removed == []
+    left = parse_tech_manifest(pruned.rewritten["manifest-csharp.yaml"])
+    assert sorted(left.entries) == ["src/A.cs", "src/B.cs"]
+    assert left.entries["src/A.cs"].checksum == ""
+    assert left.entries["src/B.cs"].checksum == "c3"
+
+
+async def _partial_classes(tmp_path: Path) -> tuple[str, Path]:
+    return _make_bare_with(
+        tmp_path,
+        "src",
+        {
+            "foo1.cs": "namespace App; public partial class Foo { public int A { get; set; } }",
+            "gen/foo2.cs": "namespace App; public partial class Foo { public int B { get; set; } }",
+        },
+    )
+
+
+async def _foo_properties(collector: DraftCollector, space: GitSpace) -> set[str]:
+    stored = await _stored(collector, space)
+    return set(load_schema(stored["app-foo.schema.yaml"])["properties"])
+
+
+async def test_classe_partielle_un_fichier_supprime_puis_collecte(
+    setup: tuple[DraftCollector, GitSpace, Path, Path],
+) -> None:
+    """Critère 1 de bout en bout : le fichier retiré du dépôt, la collecte suivante
+    réécrit l'objet et le manifeste technique ne le cite plus."""
+    collector, space, tmp_path, _ = setup
+    await _base_branch(collector, space)
+    src, work = await _partial_classes(tmp_path)
+    await _collect(collector, space, src)
+    assert await _foo_properties(collector, space) == {"A", "B"}
+    (work / "gen" / "foo2.cs").unlink()
+    _push(work)
+    report = await _collect(collector, space, src)
+    assert report.modified == 1 and report.deleted == 0
+    assert await _foo_properties(collector, space) == {"A"}
+    manifest = parse_tech_manifest((await _stored(collector, space))["manifest-csharp.yaml"])
+    assert sorted(manifest.entries) == ["foo1.cs"]
+
+
+@pytest.mark.parametrize("prune_first", [True, False], ids=["retrait-immediat", "collecte-seule"])
+async def test_classe_partielle_un_fichier_exclu_comme_une_suppression(
+    setup: tuple[DraftCollector, GitSpace, Path, Path], prune_first: bool
+) -> None:
+    """Critère 5 : exclure le répertoire d'une partie donne, à la collecte suivante, le même
+    résultat qu'une suppression — que l'exclusion ait d'abord retiré ce qu'elle pouvait de
+    la base (enregistrement des exclusions) ou non."""
+    collector, space, tmp_path, _ = setup
+    await _base_branch(collector, space)
+    src, _ = await _partial_classes(tmp_path)
+    await _collect(collector, space, src)
+    if prune_first:
+        async with collector._pool.acquire() as conn:
+            # L'objet reste : encore produit par foo1.cs, il ne peut être réécrit sans
+            # relire le code.
+            assert await db_prune_excluded_raw(conn, space.id, "api", ["gen"]) == []
+        assert await _foo_properties(collector, space) == {"A", "B"}
+    await _collect(collector, space, src, exclusions=["gen"])
+    assert await _foo_properties(collector, space) == {"A"}
+    manifest = parse_tech_manifest((await _stored(collector, space))["manifest-csharp.yaml"])
+    assert sorted(manifest.entries) == ["foo1.cs"]
+    # Puis plus rien à relire.
+    again = await _collect(collector, space, src, exclusions=["gen"])
+    assert again.modified == 0 and again.deleted == 0

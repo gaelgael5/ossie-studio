@@ -219,6 +219,12 @@ class ForgeStrategy(Protocol):
         """URL de clone d'un dépôt (identifié par son full_name) sous cette forge."""
         ...
 
+    def repo_name(self, base_url: str, repo_url: str) -> str:
+        """Nom d'un dépôt pour l'API de la forge (le full_name : `owner/repo`,
+        `projet/depot` sur Azure DevOps), tiré de son URL de clone. L'inverse de
+        `git_clone_url` : tout appel à l'API (PR, branches, surveillance) passe par là."""
+        ...
+
     def form_spec(self) -> ForgeFormSpec:
         """Décrit le formulaire d'ajout de cette forge (URL par défaut, etc.)."""
         ...

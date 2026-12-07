@@ -450,3 +450,57 @@ async def test_une_decision_reprise_par_la_personne_n_est_plus_celle_de_l_agent(
     body = _last_message(space)
     assert "Impact vérifié : sources/s/assets/U.schema.yaml\n" in body
     assert "via l'agent" not in body
+
+
+# --- Commentaire du commit : la page et l'agent lisent et écrivent le même texte ------------
+
+
+async def _grant_commit_message(app: FastAPI) -> None:
+    async with app.state.pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE agent_profiles SET primitives = array_append(primitives, 'set_commit_message') "
+            "WHERE name = 'Préparation'"
+        )
+
+
+async def test_commentaire_du_commit_lu_et_ecrit_par_l_agent(app: FastAPI, space: ApiSpace) -> None:
+    await _grant_commit_message(app)
+    assert await _ok(app, "get_commit_message", _ids(space)) == {
+        "view": "draft",
+        "has_draft": False,
+        "message": "",
+        "max_length": 5000,
+    }
+    refused = await _refusal(app, "set_commit_message", _ids(space, message="Titre"))
+    assert refused["error"] == "draft_empty"
+    await draft_write(app, space, OBJ, {"a": 1})
+    written = await _ok(app, "set_commit_message", _ids(space, message="Titre\r\n\r\nDétail"))
+    assert written == {"view": "draft", "message": "Titre\n\nDétail"}
+    page = await space.client.get(f"{space.base}/draft")
+    assert page.json()["commit_message"] == "Titre\n\nDétail"
+    # La personne reprend le texte sur la page : l'agent relit le sien.
+    await space.client.put(f"{space.base}/draft/commit-message", json={"message": "Repris"})
+    read = await _ok(app, "get_commit_message", _ids(space))
+    assert read["has_draft"] is True and read["message"] == "Repris"
+    too_long = await _refusal(app, "set_commit_message", _ids(space, message="x" * 5001))
+    assert too_long["error"] == "invalid_arguments" and too_long["fields"] == ["message"]
+    assert (await _ok(app, "get_commit_message", _ids(space)))["message"] == "Repris"
+
+
+async def test_commentaire_du_commit_ecriture_reservee_au_profil_qui_l_accorde(
+    app: FastAPI, space: ApiSpace
+) -> None:
+    """Lecture : avec les lectures du profil. Écriture : seulement si le profil l'accorde
+    (aucun profil existant ne la reçoit d'office). Une clé ne voit ni l'une ni l'autre."""
+    await draft_write(app, space, OBJ, {"a": 1})
+    names = set(await tool_names(app, AGENT))
+    assert "get_commit_message" in names and "set_commit_message" not in names
+    refused = await _refusal(app, "set_commit_message", _ids(space, message="x"))
+    assert refused["error"] == "primitive_forbidden"
+    assert not {"get_commit_message", "set_commit_message"} & set(await tool_names(app, KEY))
+    for name in ("get_commit_message", "set_commit_message"):
+        assert BY_ID[name].person_only, name
+        assert BY_ID[name].capability == "spaces:read", name
+    async with mcp_client(app, AGENT) as client:
+        tools = {t.name: t.annotations for t in (await client.list_tools()).tools}
+    assert tools["get_commit_message"].read_only_hint is True
