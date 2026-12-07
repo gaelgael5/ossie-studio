@@ -32,12 +32,12 @@ vi.mock('../referentiels/SchemaEditor', () => ({
 vi.mock('../components/MarkdownEditor', async () => {
   const { useEffect, useRef } = await import('react')
   return {
-    default: function FakeEditor({ initial, onReady, label }: { initial: string; onReady: (h: { getMarkdown: () => string }) => void; label: string }) {
+    default: function FakeEditor({ initial, onReady, onChange, label }: { initial: string; onReady: (h: { getMarkdown: () => string }) => void; onChange?: (md: string) => void; label: string }) {
       const ref = useRef<HTMLTextAreaElement>(null)
       useEffect(() => {
         onReady({ getMarkdown: () => ref.current?.value ?? '' })
       }, [onReady])
-      return <textarea ref={ref} aria-label={`éditeur ${label}`} defaultValue={initial} />
+      return <textarea ref={ref} aria-label={`éditeur ${label}`} defaultValue={initial} onChange={(e) => onChange?.(e.target.value)} />
     },
   }
 })
@@ -622,15 +622,12 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
     await screen.findByRole('heading', { name: 'Boutique en ligne' })
     await startEditing()
     const user = userEvent.setup()
-    await user.click(screen.getByRole('button', { name: '✎ Rédiger' }))
-    // La documentation affichée passe aussi par l'éditeur (en lecture) : celui de la fenêtre.
-    const dialog = await screen.findByRole('dialog', { name: 'Documentation de Boutique en ligne' })
-    const editor = await within(dialog).findByRole('textbox')
+    // Rédigée dans le champ (Gael, 07/12/2026), plus dans une fenêtre.
+    const editor = await screen.findByLabelText('éditeur Documentation')
     const markdown = 'Étapes :\n\n- contrôle du stock ;\n- envoi du courriel.\n'
     await user.clear(editor)
     await user.click(editor)
     await user.paste(markdown)
-    await user.click(screen.getByRole('button', { name: 'Appliquer' }))
     expect(screen.getByText('● modifiée')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
@@ -1014,7 +1011,7 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
   it('sans le droit de modifier : fiche visible, rien de modifiable (critère 10)', async () => {
     setup('/cartographie/objets/application/APP-BOUTIQUE', { capabilities: ['cartographie:read'] })
     await screen.findByRole('heading', { name: 'Boutique en ligne' })
-    for (const name of ['Enregistrer', 'Supprimer', '✎ Rédiger']) {
+    for (const name of ['Enregistrer', 'Supprimer', 'Agrandir']) {
       expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
     }
     expect(screen.getByLabelText(/^Nom/)).toHaveAttribute('readonly')
@@ -1280,5 +1277,37 @@ describe('Cartographie — créer depuis une fiche ou une liste filtrée (07/12/
     expect(card).toHaveAttribute('href', '/cartographie/objets/nouveau?type=application')
     await userEvent.setup().click(card)
     expect(await screen.findByLabelText(/Type d’objet/)).toHaveValue('application')
+  })
+})
+
+// Documentation rédigée dans le champ (Gael, 07/12/2026) : « Agrandir » agrandit la zone
+// d'écriture, « Réduire » la ramène ; annuler l'édition rend le texte enregistré.
+describe('Cartographie — documentation dans le champ (07/12/2026)', () => {
+  it('Agrandir puis Réduire la zone d’écriture', async () => {
+    setup('/cartographie/objets/application/APP-BOUTIQUE')
+    await screen.findByRole('heading', { name: 'Boutique en ligne' })
+    await startEditing()
+    const user = userEvent.setup()
+    const editor = await screen.findByLabelText('éditeur Documentation')
+    const frame = editor.closest('.carto-doc-editor')!
+    expect(frame).not.toHaveClass('carto-doc-editor-tall')
+    await user.click(screen.getByRole('button', { name: 'Agrandir' }))
+    expect(frame).toHaveClass('carto-doc-editor-tall')
+    await user.click(screen.getByRole('button', { name: 'Réduire' }))
+    expect(frame).not.toHaveClass('carto-doc-editor-tall')
+  })
+
+  it('annuler l’édition rend la documentation enregistrée', async () => {
+    setup('/cartographie/objets/application/APP-BOUTIQUE')
+    await screen.findByRole('heading', { name: 'Boutique en ligne' })
+    await startEditing()
+    const user = userEvent.setup()
+    const editor = await screen.findByLabelText('éditeur Documentation')
+    await user.type(editor, ' Ajout.')
+    expect(screen.getByText('● modifiée')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Annuler' }))
+    expect(screen.queryByText('● modifiée')).not.toBeInTheDocument()
+    await startEditing()
+    expect(await screen.findByLabelText('éditeur Documentation')).toHaveValue('Site de vente.\n')
   })
 })
