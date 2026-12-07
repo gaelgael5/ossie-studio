@@ -111,6 +111,7 @@ function mockApi(
     recall?: unknown
     withdraw?: unknown
     merge?: unknown
+    branches?: unknown
     queue?: unknown
     draft?: unknown
     leftover?: unknown
@@ -161,6 +162,11 @@ function mockApi(
       else if (method === 'POST' && path.endsWith('/draft/archive')) body = options.restore
       else if (path.endsWith('/draft/publication/withdraw')) body = options.withdraw
       else if (path.endsWith('/draft/publication/merge')) body = options.merge
+      else if (path.endsWith('/api/spaces/s1/branches'))
+        body = options.branches ?? {
+          branches: [{ id: 'b1', label: 'Principale', slug: 'principale', kind: 'base', git_ref: 'work/principale' }],
+          viewed_branch_id: 'b1',
+        }
       return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
     }),
   )
@@ -648,5 +654,34 @@ describe('PublishPage', () => {
     expect(await screen.findByText('O.schema.yaml')).toBeInTheDocument()
     expect(screen.getByText('s/')).toBeInTheDocument()
     expect(screen.getByText('raw/')).toBeInTheDocument()
+  })
+})
+
+// La branche n'est plus dans l'en-tête (Gael, 07/12/2026) : la page Publier la dit, et
+// propose d'en changer (fiche de l'espace) seulement s'il y en a plusieurs.
+describe('PublishPage : branche', () => {
+  it('dit la branche publiée, sans lien de changement quand elle est seule', async () => {
+    mockApi({ ok: true, reasons: [], conflicts: [] })
+    renderPage()
+    expect(await screen.findByText('Principale')).toBeInTheDocument()
+    expect(screen.getByText('Branche :')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'changer de branche' })).not.toBeInTheDocument()
+  })
+
+  it('plusieurs branches : le lien mène à la fiche de l’espace', async () => {
+    mockApi(
+      { ok: true, reasons: [], conflicts: [] },
+      {
+        branches: {
+          branches: [
+            { id: 'b1', label: 'Principale', slug: 'principale', kind: 'base', git_ref: 'work/principale' },
+            { id: 'b2', label: 'Fille', slug: 'fille', kind: 'child', git_ref: 'work/fille' },
+          ],
+          viewed_branch_id: 'b1',
+        },
+      },
+    )
+    renderPage()
+    expect(await screen.findByRole('link', { name: 'changer de branche' })).toHaveAttribute('href', '/spaces/s1')
   })
 })

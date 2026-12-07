@@ -47,7 +47,7 @@ import { SEQUENCE_INVALIDATED, cartoSequencePath } from './SequencesTab'
 import { DetailDocumentsSection } from './DetailDocumentsSection'
 import type { DetailKind } from './DetailDocumentsSection'
 import { cartoProcessPath } from './ProcessesTab'
-import { OBJECTS_PATH, cartoObjectPath, objectsListPath } from './ObjectsTab'
+import { NEW_COPY_PARAM, NEW_TYPE_PARAM, OBJECTS_PATH, cartoObjectPath, newObjectPath, objectsListPath } from './ObjectsTab'
 import { isFicheForbidden, useFicheGuard, useFicheRefused } from './ficheAccess'
 import { RelationTypeDiagram, relationTypesOf } from './RelationTypeDiagram'
 import { RelateDialog, keyFromName } from './RelateDialog'
@@ -103,6 +103,9 @@ export function CartoObjectPage() {
   // L'objet affiché accompagne les messages au compagnon (volet, ticket 39c6c26c).
   useCompanionSelection(type && key ? { type, key } : null)
   const objectRef = type && key ? `${type}/${key}` : ''
+  // « Nouveau » ou « Dupliquer » depuis une fiche en création : une autre adresse de
+  // création, une fiche neuve (sans quoi l'état de la précédente resterait).
+  const { search } = useLocation()
   if (!ws.spaceId || !ws.branchId) {
     return (
       <main>
@@ -112,7 +115,7 @@ export function CartoObjectPage() {
   }
   return (
     <UnsavedProvider>
-      <ObjectScreen key={objectRef || 'new'} spaceId={ws.spaceId} branchId={ws.branchId} objectRef={objectRef} />
+      <ObjectScreen key={objectRef || `new${search}`} spaceId={ws.spaceId} branchId={ws.branchId} objectRef={objectRef} />
     </UnsavedProvider>
   )
 }
@@ -133,6 +136,15 @@ function ObjectScreen({ spaceId, branchId, objectRef }: { spaceId: string; branc
     queryKey: ['carto-objects', spaceId, branchId],
     queryFn: () => api.listCartoObjects(spaceId, branchId),
   })
+  // « Dupliquer » (Gael, 07/12/2026) : la création part du contenu de cet objet.
+  const [searchParams] = useSearchParams()
+  const copyRef = isNew ? searchParams.get(NEW_COPY_PARAM) : null
+  const copySource = useQuery({
+    queryKey: ['carto-object', spaceId, branchId, copyRef],
+    queryFn: () => api.getCartoObject(spaceId, branchId, copyRef!),
+    enabled: copyRef !== null,
+    retry: false,
+  })
   const detail = useQuery({
     queryKey: ['carto-object', spaceId, branchId, objectRef],
     queryFn: () => api.getCartoObject(spaceId, branchId, objectRef),
@@ -143,10 +155,11 @@ function ObjectScreen({ spaceId, branchId, objectRef }: { spaceId: string; branc
   })
   const forbidden = isFicheForbidden(detail.error)
   useRefusedFicheExit(forbidden, objectRef)
-  const errors = [catalog.error, types.error, objects.error, forbidden ? null : detail.error].flatMap((e) =>
+  const errors = [catalog.error, types.error, objects.error, forbidden ? null : detail.error, copySource.error].flatMap((e) =>
     e ? errorMessages(t, e) : [],
   )
-  const ready =catalog.data && types.data && objects.data && (isNew || detail.data)
+  const ready =
+    catalog.data && types.data && objects.data && (isNew ? copyRef === null || copySource.data : detail.data)
   // Droits par type (ticket e33f145d) : créer, modifier, supprimer suivent le type de
   // l'objet (ou de la relation) ; sans réglage par type, c'est `cartographie:write`.
   const can = useKindRights(spaceId)
@@ -182,6 +195,7 @@ function ObjectScreen({ spaceId, branchId, objectRef }: { spaceId: string; branc
           types={types.data.types}
           objects={objects.data.objects}
           detail={detail.data ?? null}
+          copyOf={copySource.data ?? null}
           // Sans droit d'écrire (droit « modifier » sur le type, ticket e33f145d) : boutons
           // masqués (inchangé). Objet verrouillé (par son type, ticket 77515264 ; par sa fiche
           // ou une extrémité, ticket fb3e6ee5) : les boutons restent affichés, désactivés,
@@ -232,6 +246,7 @@ function ObjectEditor({
   readOnly,
   lockedHint,
   rights = ALL_RIGHTS,
+  copyOf = null,
 }: {
   spaceId: string
   branchId: string
@@ -244,6 +259,8 @@ function ObjectEditor({
   /** Objet verrouillé : la raison, au survol des boutons désactivés ; null : libre. */
   lockedHint: string | null
   rights?: ObjectRights
+  /** Création par « Dupliquer » : l'objet dont le contenu préremplit la fiche. */
+  copyOf?: CartoObjectDetail | null
 }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
@@ -253,6 +270,8 @@ function ObjectEditor({
   const navState = location.state as {
     from?: { ref: string; name: string }
     relateTo?: string
+    /** La cible créée elle-même, pour rouvrir la fenêtre sans attendre la liste. */
+    relateToObject?: CartoObjectSummary
     /** L'objet vient d'être créé depuis ce thème, mais n'a pas pu y être ajouté. */
     themeFailed?: string
   } | null
@@ -285,7 +304,11 @@ function ObjectEditor({
     enabled: relateFrom !== null,
   })
   const [relateTarget, setRelateTarget] = useState<CartoObjectSummary | null>(null)
-  const pendingTarget = !isNew && navState?.relateTo ? objects.find((o) => o.ref === navState.relateTo) : undefined
+  const pendingTarget =
+    !isNew && navState?.relateTo
+      ? objects.find((o) => o.ref === navState.relateTo) ??
+        (navState.relateToObject?.ref === navState.relateTo ? navState.relateToObject : undefined)
+      : undefined
   useEffect(() => {
     if (!pendingTarget) return
     setRelateTarget(pendingTarget)
@@ -308,7 +331,12 @@ function ObjectEditor({
   const choosable = types.filter(
     (ty) => !relationArchimate.has(ty.archimate) && (!reachable || reachable.has(ty.slug)) && rights.canCreateType(ty.slug),
   )
-  const [type, setType] = useState(detail?.type ?? '')
+  // Type préréglé à la création (Gael, 07/12/2026) : celui de l'objet dupliqué, ou le
+  // paramètre `type` (« Nouveau », liste filtrée), s'il fait partie des types proposés.
+  const presetType = isNew ? copyOf?.type ?? searchParams.get(NEW_TYPE_PARAM) : null
+  const [type, setType] = useState(
+    detail?.type ?? (presetType && choosable.some((ty) => ty.slug === presetType) ? presetType : ''),
+  )
   // Un seul type proposé (souvent : cible créée depuis « Relier », types reliables) : il
   // est choisi d'office (bug 59039146) ; une fois, la personne peut revenir au choix vide.
   const [typeDefaulted, setTypeDefaulted] = useState(false)
@@ -318,7 +346,7 @@ function ObjectEditor({
   }
   // Une clé est unique dans son type (ticket 421832ee) : seules celles du type choisi sont prises.
   const takenKeys = new Set(objects.filter((o) => o.type === type).map((o) => o.key))
-  const [name, setName] = useState(detail?.name ?? '')
+  const [name, setName] = useState(detail?.name ?? (copyOf ? t('cartoCopyName', { name: copyOf.name }) : ''))
   // Champs calculés du type (ticket 3846b80d) : « à chaque enregistrement » toujours
   // calculé par le serveur, « une seule fois » à la création. Ces champs ne se
   // saisissent pas : la valeur envoyée serait remplacée.
@@ -328,8 +356,9 @@ function ObjectEditor({
   // Clé saisie à la main ; null : elle suit le nom (création seulement, figée ensuite).
   const [manualKey, setManualKey] = useState<string | null>(null)
   const key = detail?.key ?? (locked.has('cle') ? '' : manualKey ?? keyFromName(name, takenKeys))
-  const [documentation, setDocumentation] = useState(detail?.documentation ?? '')
-  const [properties, setProperties] = useState<Props>(detail?.properties ?? {})
+  const [documentation, setDocumentation] = useState(detail?.documentation ?? copyOf?.documentation ?? '')
+  // Les relations ne se copient pas : chacune est un objet à part, reliant l'original.
+  const [properties, setProperties] = useState<Props>(detail?.properties ?? copyOf?.properties ?? {})
   const [opened, setOpened] = useState<string[]>([])
   const [writing, setWriting] = useState(false)
   // La relation dont le panneau de règle est ouvert à droite (ticket 12892431).
@@ -401,7 +430,10 @@ function ObjectEditor({
         release()
         if (relateFrom) {
           // Créé pour être relié : retour à la source, la relation s'y poursuit.
-          navigate(cartoObjectPath(relateFrom), { replace: true, state: { relateTo: saved.ref } })
+          // La cible voyage avec la navigation (Gael, 07/12/2026 : « c'est très long ») :
+          // la fenêtre se rouvre aussitôt, sans attendre la relecture de la liste des
+          // objets (plus de mille lignes) pour y retrouver l'objet créé.
+          navigate(cartoObjectPath(relateFrom), { replace: true, state: { relateTo: saved.ref, relateToObject: summaryOf(saved) } })
         } else if (themeSlug) {
           // Créé depuis un thème : l'objet est enregistré, le thème reçoit sa référence,
           // et l'on y revient. Si l'ajout échoue, l'objet existe : sa fiche s'ouvre et le dit.
@@ -561,6 +593,19 @@ function ObjectEditor({
                   lockedHint={lockedHint}
                   onDelete={() => remove.mutate()}
                 />
+              ) : null}
+              {/* « Dupliquer » et « Nouveau » (Gael, 07/12/2026) : la fiche de création, avec
+                  le contenu de cet objet ou vide, du même type. Pas pour une relation, qui
+                  se crée en reliant deux objets. */}
+              {!isNew && !editing && !isRelation && rights.canCreateType(detail.type) ? (
+                <>
+                  <Link to={newObjectPath(detail.type, detail.ref)} className="btn">
+                    {t('cartoDuplicateObject')}
+                  </Link>
+                  <Link to={newObjectPath(detail.type)} className="btn">
+                    {t('cartoNewSameType')}
+                  </Link>
+                </>
               ) : null}
               {/* Le verrou de fiche (ticket fb3e6ee5) : seul geste permis sur un objet verrouillé. */}
               {!isNew && !editing ? <ObjectLockButton spaceId={spaceId} branchId={branchId} detail={detail} /> : null}
@@ -868,6 +913,9 @@ function ObjectEditor({
           source={relateSource(detail)}
           objects={objects}
           initialTarget={relateTarget}
+          // Relation créée depuis la fiche : on y reste (Gael, 07/12/2026), la nouvelle
+          // relation apparaît dans la liste ; sa fiche s'ouvre d'un clic sur la ligne.
+          stayOnSource
           onClose={() => {
             setRelating(false)
             setRelateTarget(null)
@@ -887,6 +935,29 @@ function ObjectEditor({
       ) : null}
     </>
   )
+}
+
+/** Le résumé d'un objet tiré de sa fiche, comme la liste des objets le donnerait : la cible
+ * fraîchement créée, avant que la liste relue ne la contienne. */
+function summaryOf(saved: CartoObjectDetail): CartoObjectSummary {
+  return {
+    key: saved.key,
+    type: saved.type,
+    ref: saved.ref,
+    type_title: saved.type_title,
+    archimate: saved.archimate,
+    details: saved.details,
+    name: saved.name,
+    excerpt: '',
+    properties: [],
+    relations: 0,
+    is_relation: false,
+    source: null,
+    target: null,
+    path: saved.path,
+    dates: null,
+    state: 'created',
+  }
 }
 
 function relateSource(detail: CartoObjectDetail): RelateSource {

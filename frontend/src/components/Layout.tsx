@@ -172,17 +172,21 @@ function BranchDraftBar() {
   return <DraftBar spaceId={ws.spaceId} branchId={ws.branchId} />
 }
 
-/** Vue de la branche et publication, dans le menu du haut (ticket e7e377b0) :
- * seulement sur les écrans d'une branche, et si j'y ai un brouillon. */
+/** Vue de la branche et publication, dans le menu du haut (ticket e7e377b0). La vue
+ * de la branche : seulement sur les écrans d'une branche (`shown`). Le nombre de
+ * modifications et le lien Publier : sur toutes les pages, dès qu'un espace et une
+ * branche sont choisis (Gael, 07/12/2026 : « je voudrais le voir tout le temps » ;
+ * il n'apparaissait qu'en revenant à l'accueil). */
 function useBranchDraft() {
   const ws = useWorkspace()
   const { pathname } = useLocation()
-  const shown = showsBranchDraftBar(pathname) && !!ws.spaceId && !!ws.branchId
+  const known = !!ws.spaceId && !!ws.branchId
+  const shown = showsBranchDraftBar(pathname) && known
   const draft = useQuery({
     ...draftQuery(ws.spaceId as string, ws.branchId as string),
-    enabled: shown,
+    enabled: known,
   })
-  const count = shown ? (draft.data?.count ?? 0) : 0
+  const count = known ? (draft.data?.count ?? 0) : 0
   return { spaceId: ws.spaceId, branchId: ws.branchId, shown, count }
 }
 
@@ -196,13 +200,12 @@ function WorkspaceChips() {
           {t('navSpaceLabel')}
           {' : —'}
         </span>
-        <span className="ctx-chip" aria-disabled="true" title={t('navNoSpace')}>
-          {t('navBranchLabel')}
-          {' : —'}
-        </span>
       </>
     )
   }
+  // Pas de choix de branche dans l'en-tête (Gael, 07/12/2026 : « s'il faut l'afficher,
+  // c'est dans la publication ») : l'application suit la branche regardée de l'espace,
+  // réglée dans sa fiche (onglet Branches) ; la page Publier dit sur quelle branche on publie.
   return (
     <>
       <select
@@ -214,20 +217,6 @@ function WorkspaceChips() {
         {ws.spaces.map((s) => (
           <option key={s.id} value={s.id}>
             {`${t('navSpaceLabel')} : ${s.name}`}
-          </option>
-        ))}
-      </select>
-      <select
-        className="ctx-select"
-        aria-label={t('navBranchLabel')}
-        value={ws.branchId ?? ''}
-        onChange={(e) => ws.setBranch(e.target.value)}
-        disabled={ws.branches.length === 0}
-      >
-        {ws.branches.length === 0 ? <option value="">{`${t('navBranchLabel')} : —`}</option> : null}
-        {ws.branches.map((b) => (
-          <option key={b.id} value={b.id}>
-            {`${t('navBranchLabel')} : ${b.label}`}
           </option>
         ))}
       </select>

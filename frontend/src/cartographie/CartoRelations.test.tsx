@@ -61,7 +61,7 @@ type Call = { method: string; path: string; body?: string }
 
 // Les types vers lesquels la source peut être reliée (`cibles-permises`, Gael 01/12) ;
 // par défaut, tous.
-function setup(url: string, options: { reachable?: string[] } = {}) {
+function setup(url: string, options: { reachable?: string[]; listLags?: boolean } = {}) {
   const calls: Call[] = []
   const created: ReturnType<typeof summary>[] = []
   let ecrit: Record<string, unknown> = {
@@ -100,7 +100,8 @@ function setup(url: string, options: { reachable?: string[] } = {}) {
       else if (path === `${BASE}/objets` && method === 'POST') {
         const sent = JSON.parse(String(init?.body)) as Record<string, unknown>
         body = { ...objectDetail(String(sent.key), String(sent.name), String(sent.type), 'Accès', 'Access'), revision: 'draft:1' }
-        if (!sent.source) created.push(summary(String(sent.key), String(sent.type), 'Document métier', 'BusinessObject', String(sent.name)))
+        // `listLags` : la liste relue ne contient pas encore l'objet créé.
+        if (!sent.source && !options.listLags) created.push(summary(String(sent.key), String(sent.type), 'Document métier', 'BusinessObject', String(sent.name)))
       } else if (path === `${BASE}/objets/acces/REL-ECRIT` && method === 'PUT') {
         const sent = JSON.parse(String(init?.body)) as { properties: Record<string, unknown> }
         ecrit = { ...ecrit, properties: sent.properties }
@@ -306,5 +307,34 @@ describe('Nouvelle relation : cibles reliables et cible créée à la volée (Ga
     await user.click(within(dialog).getByRole('button', { name: '+ Créer un objet' }))
     expect(await screen.findByRole('heading', { name: 'Nouvel objet' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: '← Client' })).toHaveAttribute('href', '/cartographie/objets/acteur/ACT-CLIENT')
+  })
+
+  // Séquence « Relier » accélérée (Gael, 07/12/2026) : la relation créée depuis une fiche
+  // y laisse la personne, et la fenêtre rouverte après « créez-la » n'attend pas la liste.
+  it('relation créée depuis la fiche : on reste sur la fiche de la source', async () => {
+    const calls = setup('/cartographie/objets/processus/PRC-PRISE-COMMANDE')
+    const user = userEvent.setup()
+    const dialog = await openRelate(user, 'Prise de commande')
+    await user.click(within(dialog).getByRole('option', { name: /Commande OBJ-COMMANDE/ }))
+    await user.click(await within(dialog).findByRole('radio', { name: /Accès/ }))
+    await user.click(within(dialog).getByRole('button', { name: 'Modifier acces' }))
+    await user.click(within(dialog).getByRole('radio', { name: 'écriture' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Créer la relation' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Nouvelle relation' })).not.toBeInTheDocument())
+    expect(screen.getByRole('heading', { name: 'Prise de commande' })).toBeInTheDocument()
+  })
+
+  it('cible créée : la fenêtre se rouvre avec elle, même avant que la liste la contienne', async () => {
+    const calls = setup('/cartographie/objets/acteur/ACT-CLIENT', { reachable: ['processus', 'document', 'flux'], listLags: true })
+    const user = userEvent.setup()
+    const dialog = await openRelate(user, 'Client')
+    await user.click(within(dialog).getByRole('button', { name: 'créez-la' }))
+    await user.selectOptions(await screen.findByLabelText(/Type d’objet|Type/), 'document')
+    await user.type(screen.getByLabelText(/^Nom/), 'Bon de livraison')
+    await user.click(screen.getByRole('button', { name: 'Créer' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true))
+    const reopened = await screen.findByRole('dialog', { name: 'Nouvelle relation' })
+    expect(await within(reopened).findByText('BON-DE-LIVRAISON')).toBeInTheDocument()
   })
 })

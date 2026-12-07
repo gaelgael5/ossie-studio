@@ -76,6 +76,7 @@ export function RelateDialog({
   initialTarget = null,
   initialArchimate = '',
   onCreated,
+  stayOnSource = false,
 }: {
   spaceId: string
   branchId: string
@@ -89,6 +90,8 @@ export function RelateDialog({
   initialArchimate?: string
   /** Après la création, à la place d'ouvrir la fiche de la relation (`type/CLÉ`). */
   onCreated?: (ref: string) => void
+  /** Après la création, rester sur l'écran de la source (sa fiche) au lieu d'ouvrir la relation. */
+  stayOnSource?: boolean
 }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
@@ -208,15 +211,19 @@ export function RelateDialog({
         source: source.ref,
         target: target!.ref,
       }),
-    onSuccess: async (saved) => {
-      await Promise.all(
+    onSuccess: (saved) => {
+      // La fenêtre se ferme tout de suite (Gael, 07/12/2026 : « c'est très long ») : les
+      // listes, les fiches et le brouillon se relisent en arrière-plan. Attendre leur
+      // relecture, liste complète des objets comprise, retenait la fenêtre plusieurs secondes.
+      queryClient.setQueryData(['carto-object', spaceId, branchId, saved.ref], saved)
+      void Promise.all(
         ['carto-objects', 'carto-object', 'carto-types', 'draft', 'draftChanges'].map((k) =>
           queryClient.invalidateQueries({ queryKey: [k] }),
         ),
       )
       onClose()
       if (onCreated) onCreated(saved.ref)
-      else navigate(cartoObjectPath(saved.ref), { state: { from: { ref: source.ref, name: source.name } } })
+      else if (!stayOnSource) navigate(cartoObjectPath(saved.ref), { state: { from: { ref: source.ref, name: source.name } } })
     },
   })
   // Une obligatoire vide est signalée par la fiche (validation du schéma) ; seuls les

@@ -1230,3 +1230,55 @@ describe('Cartographie — fiche en lecture d’abord (epic « Property grid »,
     expect(screen.getByRole('button', { name: 'Modifier perimetres' })).not.toHaveTextContent('Belgique')
   })
 })
+
+// « Dupliquer » et « Nouveau » sur la fiche, vignette « Nouvel objet » d'une liste filtrée
+// (Gael, 07/12/2026) : la fiche de création s'ouvre avec le type, et le contenu de l'objet
+// pour une duplication.
+describe('Cartographie — créer depuis une fiche ou une liste filtrée (07/12/2026)', () => {
+  it('« Nouveau » : une fiche de création vide, du même type', async () => {
+    setup('/cartographie/objets/application/APP-BOUTIQUE')
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('link', { name: 'Nouveau' }))
+    expect(await screen.findByLabelText(/Type d’objet/)).toHaveValue('application')
+    expect(screen.getByLabelText(/^Nom/)).toHaveValue('')
+  })
+
+  it('« Dupliquer » : le contenu de l’objet, une clé neuve, créé tel quel', async () => {
+    const calls = setup('/cartographie/objets/application/APP-BOUTIQUE')
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('link', { name: 'Dupliquer' }))
+    expect(await screen.findByLabelText(/Type d’objet/)).toHaveValue('application')
+    expect(screen.getByLabelText(/^Nom/)).toHaveValue('Boutique en ligne (copie)')
+    expect(screen.getByLabelText(/^Clé/)).toHaveValue('BOUTIQUE-EN-LIGNE-COPIE')
+    const create = screen.getByRole('button', { name: 'Créer' })
+    await waitFor(() => expect(create).toBeEnabled())
+    await user.click(create)
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true))
+    expect(JSON.parse(calls.find((c) => c.method === 'POST')!.body!)).toEqual({
+      key: 'BOUTIQUE-EN-LIGNE-COPIE',
+      type: 'application',
+      name: 'Boutique en ligne (copie)',
+      documentation: 'Site de vente.\n',
+      properties: { criticite: 'haute', responsable: 'Équipe Ventes', version: 'v2', protocole: 'REST' },
+    })
+  })
+
+  it('pas de « Dupliquer » ni de « Nouveau » sans le droit de créer', async () => {
+    setup('/cartographie/objets/application/APP-BOUTIQUE', { capabilities: ['cartographie:read'] })
+    await screen.findByRole('heading', { name: 'Boutique en ligne' })
+    expect(screen.queryByRole('link', { name: 'Dupliquer' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Nouveau' })).not.toBeInTheDocument()
+  })
+
+  it('liste filtrée sur un type : la vignette le nomme et la création s’ouvre avec lui', async () => {
+    setup('/cartographie/objets?type=application')
+    // Le bouton du haut et la vignette : tous deux ouvrent la création avec ce type.
+    const links = await screen.findAllByRole('link', { name: /Nouvel objet/ })
+    for (const link of links) expect(link).toHaveAttribute('href', '/cartographie/objets/nouveau?type=application')
+    const card = links.find((a) => a.classList.contains('carto-card-add'))!
+    expect(card).toHaveTextContent('Application')
+    expect(card).toHaveAttribute('href', '/cartographie/objets/nouveau?type=application')
+    await userEvent.setup().click(card)
+    expect(await screen.findByLabelText(/Type d’objet/)).toHaveValue('application')
+  })
+})
