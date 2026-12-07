@@ -11,11 +11,12 @@ import { ExposurePanel } from './Exposure'
 
 const BASE = '/api/spaces/s1/branches/b1/contrats'
 
-function contract(key: string, name: string, format: string) {
+function contract(key: string, name: string, format: string, domain = 'ventes') {
   return {
     key,
     name,
     format,
+    domain,
     path: `contrats/${key.toLowerCase()}/contrat.yaml`,
     versions_deposited: 0,
     versions_raw: 0,
@@ -51,9 +52,17 @@ function setup(target: Parameters<typeof ExposurePanel>[0]['target'], path: stri
       else if (url.startsWith(`${BASE}/exposer/nom-propose`)) body = { name: 'v3', format: 'openapi' }
       else if (url === BASE && method === 'GET') {
         body = {
-          contracts: [contract('CTR-COMMANDES', 'API Commandes', 'openapi'), contract('CTR-SOAP', 'Service SOAP', 'wsdl')],
+          contracts: [
+            contract('CTR-COMMANDES', 'API Commandes', 'openapi'),
+            contract('CTR-SOAP', 'Service SOAP', 'wsdl'),
+            contract('CTR-STOCKS', 'API Stocks', 'openapi', 'logistique'),
+          ],
           problems: [],
           formats: [],
+          domains: [
+            { slug: 'logistique', label: 'Logistique', contracts: 1 },
+            { slug: 'ventes', label: 'Ventes', contracts: 2 },
+          ],
         }
       } else if (url.startsWith(`${BASE}/CTR-`) && method === 'GET') {
         body = { ...contract('CTR-COMMANDES', 'API Commandes', 'openapi'), versions: [{ name: 'v2', origin: 'raw' }], document_list: [] }
@@ -85,10 +94,16 @@ describe('Exposer depuis l’explorateur raw (ticket 072448de)', () => {
     expect(calls.find((c) => c.method === 'DELETE')!.path).toBe(`${BASE}/CTR-COMMANDES/versions/v2`)
   })
 
-  it('« Exposer… » ne propose que les contrats du même format, puis écrit la version', async () => {
+  it('« Exposer… » fait choisir le domaine d’abord, puis ne propose que ses contrats du même format', async () => {
     const calls = setup({ kind: 'version', format: 'openapi' }, 'api/v3/openapi.yaml')
     await userEvent.click(await screen.findByRole('button', { name: 'Exposer…' }))
     const dialog = screen.getByRole('dialog', { name: 'Exposer ce contrat' })
+    // Avant le domaine : ni contrat, ni version, et « Exposer » grisé (Gael, 07/12/2026).
+    const domain = await within(dialog).findByRole('combobox', { name: 'Domaine' })
+    await waitFor(() => expect(within(domain).getAllByRole('option')).toHaveLength(4))
+    expect(within(dialog).queryByLabelText('Contrat')).not.toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Exposer' })).toBeDisabled()
+    await userEvent.selectOptions(domain, 'ventes')
     const choice = await within(dialog).findByLabelText('Contrat')
     expect(within(choice).getAllByRole('option').map((o) => o.textContent)).toEqual(['API Commandes (CTR-COMMANDES)'])
     await waitFor(() => expect(within(dialog).getByLabelText('Nom de la version')).toHaveValue('v3'))
@@ -110,25 +125,47 @@ describe('Exposer depuis l’explorateur raw (ticket 072448de)', () => {
     setup({ kind: 'version', format: 'graphql' }, 'api/schema.graphql')
     await userEvent.click(await screen.findByRole('button', { name: 'Exposer…' }))
     const dialog = screen.getByRole('dialog', { name: 'Exposer ce contrat' })
-    expect(await within(dialog).findByText('Aucun contrat de ce format : créez-en un.')).toBeInTheDocument()
+    const domain = await within(dialog).findByRole('combobox', { name: 'Domaine' })
+    await waitFor(() => expect(within(domain).getAllByRole('option')).toHaveLength(4))
+    await userEvent.selectOptions(domain, 'ventes')
+    expect(await within(dialog).findByText('Aucun contrat de ce format dans ce domaine : créez-en un.')).toBeInTheDocument()
     expect(within(dialog).getByLabelText('Nom')).toBeInTheDocument()
+  })
+
+  it('un domaine sans contrat du format : nouveau contrat rangé dans ce domaine', async () => {
+    const calls = setup({ kind: 'version', format: 'wsdl', title: 'Service Stocks' }, 'api/stocks.wsdl')
+    await userEvent.click(await screen.findByRole('button', { name: 'Exposer…' }))
+    const dialog = screen.getByRole('dialog', { name: 'Exposer ce contrat' })
+    const domain = await within(dialog).findByRole('combobox', { name: 'Domaine' })
+    await waitFor(() => expect(within(domain).getAllByRole('option')).toHaveLength(4))
+    // Le contrat WSDL existe, mais dans « ventes » : pas proposé dans « logistique ».
+    await userEvent.selectOptions(domain, 'logistique')
+    expect(await within(dialog).findByText('Aucun contrat de ce format dans ce domaine : créez-en un.')).toBeInTheDocument()
+    await waitFor(() => expect(within(dialog).getByLabelText('Nom de la version')).not.toHaveValue(''))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Exposer' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true))
+    const post = JSON.parse(calls.find((c) => c.method === 'POST')!.body!) as { create: boolean; domain: string }
+    expect([post.create, post.domain]).toEqual([true, 'logistique'])
   })
 
   it('nouveau contrat : nommé d’après le titre du contrat collecté, clé déduite', async () => {
     const calls = setup({ kind: 'version', format: 'graphql', title: 'API Colis' }, 'api/schema.graphql')
     await userEvent.click(await screen.findByRole('button', { name: 'Exposer…' }))
     const dialog = screen.getByRole('dialog', { name: 'Exposer ce contrat' })
+    // Le domaine est obligatoire (07/12/2026) : ici un domaine neuf, saisi.
+    const domain = await within(dialog).findByRole('combobox', { name: 'Domaine' })
+    await waitFor(() => expect(within(domain).getAllByRole('option')).toHaveLength(4))
+    await userEvent.selectOptions(domain, '+ Nouveau domaine…')
+    expect(within(dialog).getByRole('button', { name: 'Exposer' })).toBeDisabled()
+    await userEvent.type(within(dialog).getByLabelText('Libellé du domaine'), 'Livraison')
     expect(await within(dialog).findByLabelText('Nom')).toHaveValue('API Colis')
     expect(within(dialog).getByLabelText('Clé')).toHaveValue('CTR-API-COLIS')
     await waitFor(() => expect(within(dialog).getByLabelText('Nom de la version')).not.toHaveValue(''))
-    // Le domaine du nouveau contrat est obligatoire (07/12/2026).
-    expect(within(dialog).getByRole('button', { name: 'Exposer' })).toBeDisabled()
-    await userEvent.type(within(dialog).getByLabelText('Domaine'), 'Logistique')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Exposer' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true))
     const post = JSON.parse(calls.find((c) => c.method === 'POST')!.body!) as { key: string; name: string; create: boolean; domain: string }
     // Le libellé tel que saisi : le serveur le slugifie et le garde pour un domaine neuf.
-    expect([post.key, post.name, post.create, post.domain]).toEqual(['CTR-API-COLIS', 'API Colis', true, 'Logistique'])
+    expect([post.key, post.name, post.create, post.domain]).toEqual(['CTR-API-COLIS', 'API Colis', true, 'Livraison'])
   })
 
   it('exposer un document à côté d’un contrat', async () => {

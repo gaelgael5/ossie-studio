@@ -186,11 +186,16 @@ function ContratsScreen({ spaceId, branchId, domain }: { spaceId: string; branch
           ) : null}
           <div className="carto-grid">
             {domains.map((d) => (
-              <article key={d.slug} className="carto-card carto-card-link">
+              // `contrats-card` porte le `position: relative` qui borne le lien de couverture à la
+              // vignette : sans lui, le lien couvrait toute la page et tout clic (même « + Nouveau
+              // domaine ») entrait dans ce domaine (Gael, 07/12/2026).
+              <article key={d.slug} className="carto-card carto-card-link contrats-card">
                 <Link to={contratDomainPath(d.slug)} className="carto-card-cover" aria-label={d.label} />
-                <h2 className="carto-card-title">{d.label}</h2>
-                <span className="pill carto-key">{d.slug}</span>
-                <span className="carto-prop-chip">{t('contratsCount', { count: d.contracts })}</span>
+                <h2 className="carto-card-title contrats-card-title">{d.label}</h2>
+                <span className="contrats-card-key" title={d.slug}>
+                  {d.slug}
+                </span>
+                <span className="contrats-card-foot">{t('contratsCount', { count: d.contracts })}</span>
               </article>
             ))}
           </div>
@@ -260,33 +265,31 @@ function CreateDomainDialog({ spaceId, branchId, onClose }: { spaceId: string; b
 
 function ContratCard({ contract, owners }: { contract: ContratSummary; owners: Map<string, CartoObjectSummary> }) {
   const { t } = useTranslation()
+  // Vignette sobre (Gael, 07/12/2026 : « la mise en forme des vignettes est détestable ») :
+  // format et état en tête, nom sur trois lignes au plus, clé tronquée sur une ligne, puis
+  // seulement les compteurs non nuls, en pied.
+  const counts = [
+    contract.versions_deposited ? t('contratVersionsDeposited', { count: contract.versions_deposited }) : null,
+    contract.versions_raw ? t('contratVersionsRaw', { count: contract.versions_raw }) : null,
+    contract.documents ? t('contratDocumentsCount', { count: contract.documents }) : null,
+    contract.flow_count ? t('contratFlowsCount', { count: contract.flow_count }) : null,
+  ].filter((c): c is string => c !== null)
   return (
-    <article className="carto-card carto-card-link carto-object-card">
+    <article className="carto-card carto-card-link contrats-card">
       <Link to={contratPath(contract.key)} className="carto-card-cover" aria-label={contract.name} />
-      <div className="carto-object-head">
-        <h2 className="carto-card-title">{contract.name}</h2>
+      <div className="contrats-card-head">
+        <span className="badge">{t(`contratFormatLabel.${contract.format}`)}</span>
         {contract.state === 'created' ? <span className="badge carto-badge-new">{t('cartoNew')}</span> : null}
         {contract.state === 'modified' ? <span className="badge badge-warn">{t('cartoUnpublished')}</span> : null}
       </div>
-      <div className="row">
-        <span className="pill carto-key">{contract.key}</span>
-        <span className="badge">{t(`contratFormatLabel.${contract.format}`)}</span>
-      </div>
-      <div className="carto-chips">
-        <span className="carto-prop-chip">{t('contratVersionsDeposited', { count: contract.versions_deposited })}</span>
-        <span className="carto-prop-chip">{t('contratVersionsRaw', { count: contract.versions_raw })}</span>
-        <span className="carto-prop-chip">{t('contratDocumentsCount', { count: contract.documents })}</span>
-        {contract.flow_count ? (
-          <span className="carto-prop-chip">{t('contratFlowsCount', { count: contract.flow_count })}</span>
-        ) : null}
-        {contract.versions_signaled > 0 ? (
-          <span className="carto-prop-chip carto-chip-warn">
-            {t('contratVersionsSignaled', { count: contract.versions_signaled })}
-          </span>
-        ) : null}
-      </div>
+      <h2 className="carto-card-title contrats-card-title" title={contract.name}>
+        {contract.name}
+      </h2>
+      <span className="contrats-card-key" title={contract.key}>
+        {contract.key}
+      </span>
       {contract.owner ? (
-        <p className="muted small">{t('contratOwnerChip', { owner: ownerLabel(contract.owner, owners.get(contract.owner)) })}</p>
+        <span className="muted small">{t('contratOwnerChip', { owner: ownerLabel(contract.owner, owners.get(contract.owner)) })}</span>
       ) : null}
       {contract.tags && contract.tags.length > 0 ? (
         <div className="raw-badges" aria-label={t('contratTags')}>
@@ -297,9 +300,17 @@ function ContratCard({ contract, owners }: { contract: ContratSummary; owners: M
           ))}
         </div>
       ) : null}
-      {contract.problems.length > contract.versions_signaled ? (
-        <p className="carto-model-warn">{t('cartoModelProblems', { count: contract.problems.length })}</p>
-      ) : null}
+      <div className="contrats-card-foot">
+        {counts.length > 0 ? <span>{counts.join(' · ')}</span> : <span>{t('contratNoVersion')}</span>}
+        {contract.versions_signaled > 0 ? (
+          <span className="carto-prop-chip carto-chip-warn">
+            {t('contratVersionsSignaled', { count: contract.versions_signaled })}
+          </span>
+        ) : null}
+        {contract.problems.length > contract.versions_signaled ? (
+          <span className="carto-model-warn">{t('cartoModelProblems', { count: contract.problems.length })}</span>
+        ) : null}
+      </div>
     </article>
   )
 }

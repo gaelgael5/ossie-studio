@@ -194,9 +194,8 @@ describe('Espace Contrats — liste (ticket 872a2cd7)', () => {
     const commandes = card('API Commandes')
     expect(within(commandes).getByText('CTR-COMMANDES')).toBeInTheDocument()
     expect(within(commandes).getByText('OpenAPI')).toBeInTheDocument()
-    expect(within(commandes).getByText('1 version déposée')).toBeInTheDocument()
-    expect(within(commandes).getByText('1 version exposée depuis raw')).toBeInTheDocument()
-    expect(within(commandes).getByText('3 documents')).toBeInTheDocument()
+    // Les compteurs non nuls, sur une ligne en pied de vignette (07/12/2026).
+    expect(within(commandes).getByText('1 version déposée · 1 version exposée depuis raw · 3 documents')).toBeInTheDocument()
     expect(within(commandes).getByText('1 version signalée')).toBeInTheDocument()
   })
 
