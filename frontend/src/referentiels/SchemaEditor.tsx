@@ -65,7 +65,7 @@ export default function SchemaEditor({
 }) {
   const { t, i18n } = useTranslation()
   const visual = (
-      <section aria-label={visualTitle ?? t('refModelVisual')} className={after ? 'model-editor-with-after' : undefined}>
+      <section aria-label={visualTitle ?? t('refModelVisual')} className={after ? 'schema-visual model-editor-with-after' : 'schema-visual'}>
         <h2>{visualTitle ?? t('refModelVisual')}</h2>
         {before}
         {parsed.ok ? (

@@ -3937,23 +3937,25 @@ td.cell-error {
 }
 /* Éditeur visuel (jsonjoy-builder) aux couleurs d’Ossie (ticket 1a03b29d) :
    la couleur principale (« Ajouter un champ ») et les pastilles du choix du type,
-   bleues, violettes, vertes… d'origine. `.model-editor` devant : la feuille de la
-   bibliothèque est chargée après la nôtre. */
-.model-editor .jsonjoy {
+   bleues, violettes, vertes… d'origine. `.schema-visual` devant : la feuille de la
+   bibliothèque est chargée après la nôtre. Accroché à la section de l'éditeur visuel et
+   non à `.model-editor`, absent en vue partagée Inspecteur | YAML : la page d'un type de
+   cartographie gardait le bleu d'origine (Gael, 07/12/2026). */
+.schema-visual .jsonjoy {
   --jsonjoy-primary: var(--primary);
   --jsonjoy-primary-foreground: var(--primary-fg);
 }
-.model-editor .jsonjoy :is(.text-blue-500, .text-purple-500, .text-green-500, .text-orange-500, .text-pink-500, .text-gray-500) {
+.schema-visual .jsonjoy :is(.text-blue-500, .text-purple-500, .text-green-500, .text-orange-500, .text-pink-500, .text-gray-500) {
   color: var(--chip-fg);
 }
-.model-editor .jsonjoy :is(.bg-blue-50, .bg-purple-50, .bg-green-50, .bg-orange-50, .bg-pink-50, .bg-gray-50) {
+.schema-visual .jsonjoy :is(.bg-blue-50, .bg-purple-50, .bg-green-50, .bg-orange-50, .bg-pink-50, .bg-gray-50) {
   background-color: var(--chip-bg);
 }
 /* Un seul anneau de focus dans l'éditeur visuel : la bibliothèque ajoute le sien (ombre
    sombre de 4 px décalée) par-dessus le contour de l'application ; coupé par le
    conteneur, il faisait un bord gauche épais et sombre sur le champ « Définitions »
    (Gael, 01/12). On garde le contour d'Ossie, commun à toute l'application. */
-.model-editor .jsonjoy :is(input, textarea, select, button):focus-visible {
+.schema-visual .jsonjoy :is(input, textarea, select, button):focus-visible {
   box-shadow: none;
 }
 /* L'éditeur visuel (h-full) s'étire à la hauteur du YAML voisin : suivi d'un bloc
