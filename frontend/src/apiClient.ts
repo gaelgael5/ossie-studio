@@ -3004,6 +3004,63 @@ export interface CompanionRolesAdmin {
   limits: { label: number; description: number; instructions: number }
 }
 
+/** Une connexion de modèles (ticket 4c851115) : ce que les moteurs Claude et « OpenAI et
+ * compatibles » utiliseront pour parler à un modèle. La clé commune n'est jamais rendue :
+ * l'écran sait seulement qu'il y en a une (`has_key`). */
+export interface CompanionConnection {
+  id: string
+  label: string
+  protocol: CompanionConnectionProtocol
+  base_url: string
+  has_key: boolean
+  personal_keys: boolean
+  /** Modèles autorisés pour la clé commune ; vide : tous. */
+  models: string[]
+  /** Nom de l'en-tête d'identité envoyé à la passerelle ; vide : aucun. */
+  identity_header: string
+  portal_url: string
+  created_at: string
+  updated_at: string
+}
+
+export type CompanionConnectionProtocol = 'anthropic' | 'openai'
+
+export interface CompanionConnectionInput {
+  label: string
+  protocol: CompanionConnectionProtocol
+  base_url: string
+  /** Une nouvelle clé commune ; absente : celle en place est gardée. */
+  key?: string
+  /** Retirer la clé commune en place. */
+  remove_key?: boolean
+  personal_keys: boolean
+  models: string[]
+  identity_header: string
+  portal_url: string
+}
+
+export interface CompanionConnectionsAdmin {
+  connections: CompanionConnection[]
+  protocols: CompanionConnectionProtocol[]
+  /** Longueurs et nombres maximaux de saisie. */
+  limits: { label: number; url: number; key: number; model: number; models: number; header: number }
+}
+
+/** Un modèle annoncé par une connexion (`GET /v1/models`, bouton « Tester »). */
+export interface AnnouncedModel {
+  id: string
+  /** Le nom affiché par le fournisseur (Anthropic) ; vide sinon. */
+  display_name: string
+}
+
+export interface CompanionConnectionProbe {
+  protocol: CompanionConnectionProtocol
+  base_url: string
+  /** La clé saisie ; absente : la clé commune enregistrée de `connection_id`. */
+  key?: string
+  connection_id?: string
+}
+
 /** Un compagnon accepté, proposé à la personne connectée. */
 /** Page « À propos » : l'origine de l'image du serveur (vide hors image). */
 export interface AboutInfo {
@@ -5053,6 +5110,22 @@ export const api = {
   deleteCompanionRole: (id: string) =>
     apiFetch<{ ok: boolean; users: number }>(`/api/admin/companion-roles/${encodeURIComponent(id)}`, {
       method: 'DELETE',
+    }),
+  // Connexions de modèles (ticket 4c851115), section du back-office des compagnons.
+  getCompanionConnections: () => apiFetch<CompanionConnectionsAdmin>('/api/admin/companion-connections'),
+  createCompanionConnection: (body: CompanionConnectionInput) =>
+    apiFetch<CompanionConnection>('/api/admin/companion-connections', { method: 'POST', body: JSON.stringify(body) }),
+  updateCompanionConnection: (id: string, body: CompanionConnectionInput) =>
+    apiFetch<CompanionConnection>(`/api/admin/companion-connections/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  deleteCompanionConnection: (id: string) =>
+    apiFetch<{ ok: boolean }>(`/api/admin/companion-connections/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  probeCompanionConnection: (body: CompanionConnectionProbe) =>
+    apiFetch<{ models: AnnouncedModel[] }>('/api/admin/companion-connections/models', {
+      method: 'POST',
+      body: JSON.stringify(body),
     }),
   getCompanions: () => apiFetch<CompanionAvailable[]>('/api/companions'),
   getMyCompanions: () => apiFetch<MyCompanions>('/api/me/companions'),

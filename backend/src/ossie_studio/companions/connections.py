@@ -1,0 +1,423 @@
+"""Connexions de modèles (epic « Compagnons — lot 3 », ticket 4c851115).
+
+Une connexion est ce que les moteurs du compagnon (Claude, puis « OpenAI et
+compatibles ») utiliseront pour parler à un modèle : un protocole (`anthropic` ou
+`openai`, le moteur s'en déduit), une adresse, une clé commune et/ou des clés
+personnelles permises, les modèles autorisés pour la clé commune, et deux réglages
+pour une passerelle (l'en-tête d'identité, le lien vers sa console).
+
+La clé commune est un secret **sans propriétaire et non partagé**, de la catégorie
+`KEY_CATEGORY` : le serveur le crée avec la connexion, en remplace la valeur quand
+l'administrateur en saisit une autre, et le supprime avec la connexion. Aucune personne
+ne le choisit ; aucune route ne rend sa valeur. Ce module ne lit jamais la valeur : il ne
+fait que l'écrire, chiffrée.
+
+Ce ticket livre la connexion seule : aucun moteur ne s'en sert encore.
+"""
+
+from __future__ import annotations
+
+import re
+import uuid
+from dataclasses import dataclass
+from datetime import datetime
+from urllib.parse import urlsplit
+
+import asyncpg
+
+from ossie_studio.crypto import CryptoService, SecretValue
+from ossie_studio.secretstore.service import (
+    db_create_secret,
+    db_replace_secret_value,
+    db_update_secret_label,
+)
+
+ANTHROPIC = "anthropic"
+OPENAI = "openai"
+PROTOCOLS: tuple[str, ...] = (ANTHROPIC, OPENAI)
+
+# Catégorie du secret qui porte la clé commune (`secretstore/categories.py`).
+KEY_CATEGORY = "companion_connection_key"
+
+# Bornes de saisie, rendues à l'écran avec la liste (`limits`).
+LABEL_MAX = 80
+URL_MAX = 500
+KEY_MAX = 4096
+MODEL_MAX = 200
+MODELS_MAX = 500
+HEADER_MAX = 100
+
+# Refus de saisie, nommés pour l'écran (clés i18n `fields.<code>`).
+FIELD_LABEL_REQUIRED = "companion_connection_label_required"
+FIELD_LABEL_TOO_LONG = "companion_connection_label_too_long"
+FIELD_PROTOCOL_INVALID = "companion_connection_protocol_invalid"
+FIELD_URL_REQUIRED = "companion_connection_url_required"
+FIELD_URL_INVALID = "companion_connection_url_invalid"
+FIELD_KEY_INVALID = "companion_connection_key_invalid"
+FIELD_KEY_OR_PERSONAL = "companion_connection_key_or_personal_required"
+FIELD_KEY_REENTER = "companion_connection_key_reenter"
+FIELD_MODEL_INVALID = "companion_connection_model_invalid"
+FIELD_MODELS_TOO_MANY = "companion_connection_models_too_many"
+FIELD_HEADER_INVALID = "companion_connection_header_invalid"
+FIELD_PORTAL_INVALID = "companion_connection_portal_invalid"
+
+# Un nom d'en-tête HTTP ordinaire (lettres, chiffres, tirets).
+_HEADER_NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+# En-têtes que les moteurs posent eux-mêmes : l'identifiant d'une personne n'y va pas.
+_RESERVED_HEADERS = frozenset(
+    {
+        "authorization",
+        "proxy-authorization",
+        "x-api-key",
+        "api-key",
+        "anthropic-version",
+        "anthropic-beta",
+        "openai-organization",
+        "openai-project",
+        "content-type",
+        "content-length",
+        "content-encoding",
+        "transfer-encoding",
+        "accept",
+        "accept-encoding",
+        "host",
+        "connection",
+        "cookie",
+        "user-agent",
+    }
+)
+# Une clé d'API est une suite de caractères ASCII visibles, sans espace.
+_KEY_FORM = re.compile(r"^[\x21-\x7e]+$")
+
+
+class ConnectionLabelTakenError(Exception):
+    """Une autre connexion porte déjà ce libellé (à la casse et aux espaces près)."""
+
+
+@dataclass(frozen=True)
+class ConnectionInput:
+    """La saisie de l'écran, nettoyée. `key` : une nouvelle clé commune ; None, celle en
+    place est gardée (ou il n'y en a pas). `remove_key` : retirer la clé en place."""
+
+    label: str
+    protocol: str
+    base_url: str
+    personal_keys: bool
+    models: tuple[str, ...]
+    identity_header: str
+    portal_url: str
+    key: str | None = None
+    remove_key: bool = False
+
+
+@dataclass(frozen=True)
+class Connection:
+    id: uuid.UUID
+    label: str
+    protocol: str
+    base_url: str
+    secret_slug: str | None
+    personal_keys: bool
+    models: tuple[str, ...]
+    identity_header: str
+    portal_url: str
+    created_at: datetime
+    updated_at: datetime
+
+    @property
+    def has_key(self) -> bool:
+        return self.secret_slug is not None
+
+    @classmethod
+    def from_row(cls, row: asyncpg.Record) -> Connection:
+        return cls(
+            id=row["id"],
+            label=row["label"],
+            protocol=row["protocol"],
+            base_url=row["base_url"],
+            secret_slug=row["secret_slug"],
+            personal_keys=row["personal_keys"],
+            models=tuple(row["models"]),
+            identity_header=row["identity_header"],
+            portal_url=row["portal_url"],
+            created_at=row["created_at"],
+            updated_at=row["updated_at"],
+        )
+
+
+# --- Saisie ------------------------------------------------------------------------------
+
+
+def _one_line(text: str) -> str:
+    """Sans espaces en trop : ni autour, ni répétés, ni retour à la ligne."""
+    return " ".join(text.replace("\x00", "").split())
+
+
+def clean_base_url(raw: str, protocol: str) -> str:
+    """L'adresse telle qu'elle sera enregistrée : sans espaces ni « / » final. En
+    `anthropic`, un « /v1 » final est retiré : le moteur Claude ajoute lui-même
+    `/v1/messages` à l'adresse, comme `/v1/models` pour la lecture des modèles. En
+    `openai`, l'adresse est gardée telle quelle (elle porte d'ordinaire son « /v1 », et
+    certains fournisseurs ont un autre chemin)."""
+    url = raw.strip().rstrip("/")
+    if protocol == ANTHROPIC and url.lower().endswith("/v1"):
+        url = url[: -len("/v1")]
+    return url
+
+
+def url_is_valid(url: str) -> bool:
+    """Une adresse HTTP ou HTTPS, avec un hôte, sans identifiants, paramètres ni ancre :
+    rien de secret ne doit pouvoir s'y glisser, puisqu'elle s'affiche, se journalise et
+    part dans l'audit. Les adresses internes (`http://litellm:4000`) sont admises : c'est
+    l'administrateur qui les saisit."""
+    if not url or len(url) > URL_MAX or any(c.isspace() or ord(c) < 0x20 for c in url):
+        return False
+    try:
+        parts = urlsplit(url)
+        _ = parts.port  # lève ValueError sur un port illisible
+    except ValueError:
+        return False
+    return (
+        parts.scheme in ("http", "https")
+        and bool(parts.hostname)
+        and parts.username is None
+        and parts.password is None
+        and not parts.query
+        and not parts.fragment
+        and "?" not in url
+        and "#" not in url
+    )
+
+
+def clean_models(raw: list[str]) -> tuple[str, ...]:
+    """Les noms de modèles, sans espaces autour, sans doublon, dans l'ordre saisi."""
+    models = (m.replace("\x00", "").strip() for m in raw)
+    return tuple(dict.fromkeys(m for m in models if m))
+
+
+def clean_connection(
+    *,
+    label: str,
+    protocol: str,
+    base_url: str,
+    personal_keys: bool,
+    models: list[str],
+    identity_header: str,
+    portal_url: str,
+    key: str | None,
+    remove_key: bool,
+) -> ConnectionInput:
+    """La saisie telle qu'elle sera enregistrée. Une clé vide vaut « pas de nouvelle
+    clé » : l'écran n'envoie la clé que si l'administrateur en saisit une."""
+    cleaned_protocol = protocol.strip().lower()
+    cleaned_key = key.strip() if key is not None else None
+    return ConnectionInput(
+        label=_one_line(label),
+        protocol=cleaned_protocol,
+        base_url=clean_base_url(base_url, cleaned_protocol),
+        personal_keys=personal_keys,
+        models=clean_models(models),
+        identity_header=identity_header.strip().lower(),
+        portal_url=portal_url.strip(),
+        key=cleaned_key or None,
+        remove_key=remove_key,
+    )
+
+
+def key_is_valid(key: str) -> bool:
+    return len(key) <= KEY_MAX and bool(_KEY_FORM.fullmatch(key))
+
+
+def invalid_fields(wanted: ConnectionInput, before: Connection | None = None) -> list[str]:
+    """Ce qui empêche d'enregistrer ; vide = saisie recevable. `before` : la connexion
+    modifiée (None à la création)."""
+    fields: list[str] = []
+    if not wanted.label:
+        fields.append(FIELD_LABEL_REQUIRED)
+    if len(wanted.label) > LABEL_MAX:
+        fields.append(FIELD_LABEL_TOO_LONG)
+    if wanted.protocol not in PROTOCOLS:
+        fields.append(FIELD_PROTOCOL_INVALID)
+    if not wanted.base_url:
+        fields.append(FIELD_URL_REQUIRED)
+    elif not url_is_valid(wanted.base_url):
+        fields.append(FIELD_URL_INVALID)
+    if wanted.key is not None and not key_is_valid(wanted.key):
+        fields.append(FIELD_KEY_INVALID)
+    if not (will_have_key(wanted, before) or wanted.personal_keys):
+        fields.append(FIELD_KEY_OR_PERSONAL)
+    if key_must_be_reentered(wanted, before):
+        fields.append(FIELD_KEY_REENTER)
+    if len(wanted.models) > MODELS_MAX:
+        fields.append(FIELD_MODELS_TOO_MANY)
+    if any(len(m) > MODEL_MAX or not m.isprintable() for m in wanted.models):
+        fields.append(FIELD_MODEL_INVALID)
+    header = wanted.identity_header
+    if header and (
+        len(header) > HEADER_MAX
+        or not _HEADER_NAME.fullmatch(header)
+        or header in _RESERVED_HEADERS
+    ):
+        fields.append(FIELD_HEADER_INVALID)
+    if wanted.portal_url and not url_is_valid(wanted.portal_url):
+        fields.append(FIELD_PORTAL_INVALID)
+    return fields
+
+
+def will_have_key(wanted: ConnectionInput, before: Connection | None) -> bool:
+    """La connexion aura-t-elle une clé commune une fois la saisie enregistrée ?"""
+    if wanted.key is not None:
+        return True
+    return before is not None and before.has_key and not wanted.remove_key
+
+
+def key_must_be_reentered(wanted: ConnectionInput, before: Connection | None) -> bool:
+    """La clé commune n'est envoyée qu'à l'adresse pour laquelle elle a été saisie :
+    changer l'adresse en gardant la clé en place demande de la ressaisir. Sans cela,
+    quiconque peut modifier la connexion pourrait faire partir la clé vers une adresse de
+    son choix, et la lire, sans l'avoir jamais connue."""
+    return (
+        before is not None
+        and before.has_key
+        and not wanted.remove_key
+        and wanted.key is None
+        and wanted.base_url != before.base_url
+    )
+
+
+# --- Base --------------------------------------------------------------------------------
+
+
+def _key_label(label: str) -> str:
+    return f"Clé commune — {label}"
+
+
+def _new_key_slug() -> str:
+    return f"companion-connection-key-{uuid.uuid4().hex[:16]}"
+
+
+async def db_list_connections(conn: asyncpg.Connection) -> list[Connection]:
+    rows = await conn.fetch("SELECT * FROM companion_connections ORDER BY lower(label), id")
+    return [Connection.from_row(row) for row in rows]
+
+
+async def db_get_connection(
+    conn: asyncpg.Connection, connection_id: uuid.UUID
+) -> Connection | None:
+    row = await conn.fetchrow("SELECT * FROM companion_connections WHERE id = $1", connection_id)
+    return Connection.from_row(row) if row is not None else None
+
+
+async def db_create_connection(
+    conn: asyncpg.Connection, crypto: CryptoService, wanted: ConnectionInput
+) -> Connection:
+    """Crée la connexion, et sa clé commune s'il y en a une, dans une même transaction.
+    Lève ConnectionLabelTakenError : l'unicité est tranchée par l'index."""
+    async with conn.transaction():
+        slug = None
+        if wanted.key is not None:
+            slug = _new_key_slug()
+            await db_create_secret(
+                conn,
+                slug,
+                _key_label(wanted.label),
+                KEY_CATEGORY,
+                crypto.encrypt(SecretValue(wanted.key)),
+            )
+        try:
+            row = await conn.fetchrow(
+                "INSERT INTO companion_connections (label, protocol, base_url, secret_slug, "
+                "personal_keys, models, identity_header, portal_url) "
+                "VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *",
+                wanted.label,
+                wanted.protocol,
+                wanted.base_url,
+                slug,
+                wanted.personal_keys,
+                list(wanted.models),
+                wanted.identity_header,
+                wanted.portal_url,
+            )
+        except asyncpg.UniqueViolationError as exc:
+            raise ConnectionLabelTakenError from exc
+    return Connection.from_row(row)
+
+
+async def db_update_connection(
+    conn: asyncpg.Connection,
+    crypto: CryptoService,
+    connection_id: uuid.UUID,
+    wanted: ConnectionInput,
+) -> Connection | None:
+    """Rend la connexion modifiée, ou None si elle n'existe plus. Une nouvelle clé
+    remplace la valeur du secret en place (ou en crée un) ; une clé retirée part du
+    magasin de secrets. Lève ConnectionLabelTakenError."""
+    async with conn.transaction():
+        row = await conn.fetchrow(
+            "SELECT label, secret_slug FROM companion_connections WHERE id = $1 FOR UPDATE",
+            connection_id,
+        )
+        if row is None:
+            return None
+        slug: str | None = row["secret_slug"]
+        kept = slug
+        dropped: str | None = None
+        if wanted.key is not None:
+            encrypted = crypto.encrypt(SecretValue(wanted.key))
+            if slug is not None:
+                await db_replace_secret_value(conn, slug, encrypted, None)
+            else:
+                slug = _new_key_slug()
+                await db_create_secret(
+                    conn, slug, _key_label(wanted.label), KEY_CATEGORY, encrypted
+                )
+        elif wanted.remove_key and slug is not None:
+            dropped, slug = slug, None
+        try:
+            updated = await conn.fetchrow(
+                "UPDATE companion_connections SET label = $2, protocol = $3, base_url = $4, "
+                "secret_slug = $5, personal_keys = $6, models = $7, identity_header = $8, "
+                "portal_url = $9, updated_at = now() WHERE id = $1 RETURNING *",
+                connection_id,
+                wanted.label,
+                wanted.protocol,
+                wanted.base_url,
+                slug,
+                wanted.personal_keys,
+                list(wanted.models),
+                wanted.identity_header,
+                wanted.portal_url,
+            )
+        except asyncpg.UniqueViolationError as exc:
+            raise ConnectionLabelTakenError from exc
+        if dropped is not None:
+            await _delete_key(conn, dropped)
+        if slug is not None and slug == kept and wanted.label != row["label"]:
+            # Le libellé du secret suit celui de la connexion (écran des secrets).
+            await db_update_secret_label(conn, slug, _key_label(wanted.label), None)
+    return Connection.from_row(updated)
+
+
+async def db_delete_connection(conn: asyncpg.Connection, connection_id: uuid.UUID) -> str | None:
+    """Supprime la connexion et sa clé commune ; rend son libellé, ou None si elle
+    n'existe plus."""
+    async with conn.transaction():
+        row = await conn.fetchrow(
+            "DELETE FROM companion_connections WHERE id = $1 RETURNING label, secret_slug",
+            connection_id,
+        )
+        if row is None:
+            return None
+        if row["secret_slug"] is not None:
+            await _delete_key(conn, row["secret_slug"])
+    return str(row["label"])
+
+
+async def _delete_key(conn: asyncpg.Connection, slug: str) -> None:
+    """La clé commune ne sert qu'à sa connexion : elle part avec elle. Seul un secret
+    de sa catégorie, sans propriétaire, peut partir ainsi."""
+    await conn.execute(
+        "DELETE FROM secrets WHERE slug = $1 AND category = $2 AND owner_id IS NULL",
+        slug,
+        KEY_CATEGORY,
+    )
