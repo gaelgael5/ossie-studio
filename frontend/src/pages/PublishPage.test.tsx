@@ -10,7 +10,12 @@ const DRAFT = {
   revision: 2,
   changed_upstream_count: 0,
   objects: [{ path: 'sources/s/raw/O.schema.yaml', state: 'modified', changed_upstream: false }],
+  // Commentaire du commit gardé avec le brouillon (lu et écrit aussi par l'agent).
+  commit_message: '',
+  limits: { commit_message: 5000 },
 }
+
+const EMPTY_DRAFT = { ...DRAFT, count: 0, revision: 0, objects: [] }
 
 const CHANGES = {
   count: 1,
@@ -125,7 +130,9 @@ function mockApi(
       }
       if (path.endsWith('/raw-explorer/changes') && options.changesFail)
         return Promise.resolve({ ok: false, status: 403, text: () => Promise.resolve(JSON.stringify({ error: 'forbidden' })) })
-      if (path.endsWith('/raw-explorer/changes')) body = CHANGES
+      if (method === 'PUT' && path.endsWith('/draft/commit-message'))
+        body = { commit_message: (JSON.parse(String(init?.body)) as { message: string }).message }
+      else if (path.endsWith('/raw-explorer/changes')) body = CHANGES
       else if (path.includes('/draft/merge'))
         body = {
           path: 'sources/s/raw/O.schema.yaml', state: 'modified', changed_upstream: true, readonly: true, collected: true,
@@ -194,7 +201,7 @@ describe('PublishPage', () => {
   })
 
   it('brouillon vide : pas de sauvegarde proposée, la restauration oui', async () => {
-    mockApi({ ok: true, reasons: [], conflicts: [] }, { draft: { count: 0, revision: 0, changed_upstream_count: 0, objects: [] } })
+    mockApi({ ok: true, reasons: [], conflicts: [] }, { draft: EMPTY_DRAFT })
     renderPage()
     await screen.findByText('Aucune modification en cours sur cette branche.')
     expect(screen.queryByRole('link', { name: 'Sauvegarder mon brouillon (.zip)' })).not.toBeInTheDocument()
@@ -255,6 +262,51 @@ describe('PublishPage', () => {
     await waitFor(() => expect(screen.getByText('Publié et fusionné sur la base : 1 objet.')).toBeInTheDocument())
     const post = calls.find((c) => c.method === 'POST' && c.path.endsWith('/publish'))
     expect(JSON.parse((post?.body as string | undefined) ?? '{}')).toEqual({ comment: 'Ma modif' })
+  })
+
+  it('commentaire du commit : celui gardé avec le brouillon remplit le champ (écrit par l’agent)', async () => {
+    const calls = mockApi(
+      { ok: true, reasons: [], conflicts: [] },
+      { draft: { ...DRAFT, commit_message: 'Titre du commit\n\nLe détail' } },
+    )
+    const user = userEvent.setup()
+    renderPage()
+    const field = screen.getByLabelText('Commentaire du commit')
+    await waitFor(() => expect(field).toHaveValue('Titre du commit\n\nLe détail'))
+    expect(field).toHaveAttribute('maxlength', '5000')
+    await user.click(screen.getByRole('button', { name: 'Publier' }))
+    await waitFor(() => expect(screen.getByText('Publié et fusionné sur la base : 1 objet.')).toBeInTheDocument())
+    const post = calls.find((c) => c.method === 'POST' && c.path.endsWith('/publish'))
+    expect(JSON.parse((post?.body as string | undefined) ?? '{}')).toEqual({ comment: 'Titre du commit\n\nLe détail' })
+    // Publié : la publication garde le commentaire, le champ repart à vide.
+    expect(field).toHaveValue('')
+  })
+
+  it('commentaire du commit : la saisie s’enregistre avec le brouillon, peu après la dernière frappe', async () => {
+    const calls = mockApi({ ok: true, reasons: [], conflicts: [] })
+    const user = userEvent.setup()
+    renderPage()
+    await screen.findByRole('button', { name: 'Déplier Sources' })
+    await user.type(screen.getByLabelText('Commentaire du commit'), 'Mon titre')
+    await waitFor(
+      () => expect(calls.some((c) => c.method === 'PUT' && c.path.endsWith('/draft/commit-message'))).toBe(true),
+      { timeout: 2000 },
+    )
+    const puts = calls.filter((c) => c.method === 'PUT' && c.path.endsWith('/draft/commit-message'))
+    expect(puts).toHaveLength(1) // une seule écriture pour toute la frappe
+    expect(puts[0].path).toBe('/api/spaces/s1/branches/b1/draft/commit-message')
+    expect(JSON.parse(String(puts[0].body))).toEqual({ message: 'Mon titre' })
+  })
+
+  it('commentaire du commit : sans brouillon, rien ne s’enregistre', async () => {
+    const calls = mockApi({ ok: true, reasons: [], conflicts: [] }, { draft: EMPTY_DRAFT })
+    const user = userEvent.setup()
+    renderPage()
+    await screen.findByText('Aucune modification en cours sur cette branche.')
+    await user.type(screen.getByLabelText('Commentaire du commit'), 'Rien')
+    // Au-delà du délai d'enregistrement (600 ms) : toujours aucune écriture.
+    await new Promise((resolve) => setTimeout(resolve, 900))
+    expect(calls.some((c) => c.method === 'PUT')).toBe(false)
   })
 
   it('PR ouverte : le résultat donne le lien de la PR (ticket ee6b9813)', async () => {
