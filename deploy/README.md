@@ -276,20 +276,21 @@ période.
 
 ### Brancher Ossie (Réglages › Compagnons)
 
-L'écran des connexions de modèles d'Ossie est en cours de réalisation (autre ticket). On y
-créera deux connexions vers la passerelle, une par protocole :
+Dans Réglages › Compagnons, section « Connexions de modèles », créer deux connexions vers
+la passerelle, une par protocole (une connexion ne parle qu'un protocole) :
 
 | | Modèles Claude | Gemini, GPT… |
 |---|---|---|
 | Libellé | ex. « LiteLLM – Claude » | ex. « LiteLLM – Gemini, GPT » |
-| Protocole | `anthropic` | `openai` |
-| Adresse | `http://litellm:4000` | `http://litellm:4000` |
-| Clé partagée | la clé d'Ossie | la même |
-| Modèles autorisés | les modèles Claude déclarés dans la passerelle | les autres |
+| Protocole | Anthropic | OpenAI et compatibles |
+| Adresse | `http://litellm:4000` | `http://litellm:4000/v1` |
+| Clé commune | la clé d'Ossie | la même |
+| Modèles autorisés | cochés après « Tester » : les modèles Claude déclarés dans la passerelle | les autres |
 | En-tête d'identité | `x-litellm-customer-id` | `x-litellm-customer-id` |
 
 `http://litellm:4000` est l'adresse de la passerelle à l'intérieur de la stack, pas le
-port publié.
+port publié. Côté Anthropic, l'adresse s'écrit sans « /v1 » (Ossie l'ajoute) ; côté
+OpenAI, avec.
 
 ### Sauvegarder la passerelle
 
