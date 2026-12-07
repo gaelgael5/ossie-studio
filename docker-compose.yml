@@ -16,7 +16,13 @@ services:
       retries: 10
 
   backend:
-    build: ./backend
+    build:
+      context: ./backend
+      # Page « À propos » : posés par dev-deploy.sh (branche, commit, date du build).
+      args:
+        BUILD_BRANCH: ${BUILD_BRANCH:-}
+        BUILD_COMMIT: ${BUILD_COMMIT:-}
+        BUILD_DATE: ${BUILD_DATE:-}
     depends_on:
       db:
         condition: service_healthy
