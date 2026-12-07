@@ -486,3 +486,20 @@ async def test_capacite_d_un_autre_espace_ne_vaut_pas_ici(app: FastAPI, space: A
         await _refusal(app, "ana", "list_documents", _ids(space, document_type="source"))
         == "primitive_forbidden"
     )
+
+
+async def test_branche_introuvable_le_refus_donne_les_branches_de_l_espace(
+    app: FastAPI, space: ApiSpace
+) -> None:
+    """Un identifiant de branche mal recopié : le refus liste les branches valides de
+    l'espace, pour que l'agent se corrige (07/12/2026)."""
+    wrong = str(uuid.uuid4())
+    result = await call_tool(
+        app, KEY, "list_documents", _ids(space, document_type="source", branch_id=wrong)
+    )
+    assert result.is_error
+    body = json.loads(result.content[0].text)
+    assert body["error"] == "branch_not_found"
+    detail = body.get("detail", body)
+    assert detail["branch_id"] == wrong
+    assert str(space.branch_id) in [b["branch_id"] for b in detail["branches"]]

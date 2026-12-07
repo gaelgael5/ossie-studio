@@ -110,6 +110,7 @@ function mockApi(
     shelve?: unknown
     recall?: unknown
     withdraw?: unknown
+    merge?: unknown
     queue?: unknown
     draft?: unknown
     leftover?: unknown
@@ -159,6 +160,7 @@ function mockApi(
       else if (path.endsWith('/draft/recall')) body = options.recall
       else if (method === 'POST' && path.endsWith('/draft/archive')) body = options.restore
       else if (path.endsWith('/draft/publication/withdraw')) body = options.withdraw
+      else if (path.endsWith('/draft/publication/merge')) body = options.merge
       return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
     }),
   )
@@ -424,6 +426,41 @@ describe('PublishPage', () => {
     expect(await screen.findByText('Publication retirée : son contenu est revenu dans votre brouillon.')).toBeInTheDocument()
     expect(calls.some((c) => c.method === 'POST' && c.path.endsWith('/draft/publication/withdraw'))).toBe(true)
     confirm.mockRestore()
+  })
+
+  it('fusionner maintenant : la fusion de ma PR est reproposée, refus de la forge dit (07/12/2026)', async () => {
+    const readiness = {
+      ok: false,
+      reasons: ['publication_pending'],
+      conflicts: [],
+      pending_publication: PUBLICATION,
+      queue: 1,
+      shelf: null,
+      shelve_allowed: true,
+      shelvable: 0,
+      recall_blocked: ['shelf_empty', 'publication_pending'],
+    }
+    const calls = mockApi(readiness, { merge: { result: 'refused', reason: 'deux relecteurs exigés' } })
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(await screen.findByRole('button', { name: 'Fusionner maintenant' }))
+    expect(
+      await screen.findByText('La forge refuse encore la fusion : deux relecteurs exigés. La publication reste en attente.'),
+    ).toBeInTheDocument()
+    expect(calls.some((c) => c.method === 'POST' && c.path.endsWith('/draft/publication/merge'))).toBe(true)
+  })
+
+  it('fusionner maintenant : absent pour une publication « prête » sans PR', async () => {
+    mockApi({
+      ok: false,
+      reasons: ['publication_pending'],
+      conflicts: [],
+      pending_publication: { ...PUBLICATION, outcome: 'ready', pr_id: null, pr_url: null },
+      queue: 1,
+    })
+    renderPage()
+    expect(await screen.findByRole('button', { name: 'Retirer ma publication' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Fusionner maintenant' })).not.toBeInTheDocument()
   })
 
   it('file des publications : dans l’ordre, seule la première se traite (ticket 64a91c1c)', async () => {

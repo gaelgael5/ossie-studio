@@ -723,9 +723,16 @@ function DomainScreen({ spaceId, branchId, name }: { spaceId: string; branchId: 
   })
   const drop = useMutation({
     mutationFn: () => api.deleteDomain(spaceId, branchId, name),
-    onSuccess: async () => {
-      await refresh()
+    onSuccess: () => {
+      // Retour à la liste d'abord, et la fiche du domaine supprimé retirée du cache sans
+      // être relue (Gael, 07/12/2026 : « l'écran ne se rafraîchit pas ») : relire la
+      // fiche, comme le fait `refresh`, rendait 404 et TanStack Query réessayait trois
+      // fois (~7 s) avant de laisser partir vers la liste.
       navigate('/domaines')
+      queryClient.removeQueries({ queryKey: ['domain', spaceId, branchId, name] })
+      return Promise.all(
+        ['domains', 'draft', 'draftChanges'].map((key) => queryClient.invalidateQueries({ queryKey: [key] })),
+      )
     },
     onError: (err) => setMessages(errorMessages(t, err)),
   })

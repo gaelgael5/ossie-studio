@@ -50,6 +50,9 @@ export function CompanionComposer({ draft, setDraft }: { draft: string; setDraft
     if (!area) return
     area.style.height = 'auto'
     area.style.height = `${Math.min(area.scrollHeight, INPUT_MAX_HEIGHT)}px`
+    // Barre de défilement seulement au-delà de la hauteur maximale : sans cette règle, le
+    // navigateur montrait ses flèches dans le champ vide (retour de Gael du 07/12/2026).
+    area.style.overflowY = area.scrollHeight > INPUT_MAX_HEIGHT ? 'auto' : 'hidden'
   }, [draft])
   if (!companion?.companion) return null
   const { max_chars: max, max_attachment_bytes: maxBytes, max_attachments: maxFiles } = companion.companion
@@ -188,6 +191,8 @@ export function CompanionComposer({ draft, setDraft }: { draft: string; setDraft
         </button>
       </div>
       <div className="companion-input-row small">
+        {/* Le rappel du clavier vit ici : dans le champ, il était coupé sur un volet étroit. */}
+        <span className="muted">{t('companionInputHint')}</span>
         <span className={tooLong ? 'text-danger' : 'muted'}>
           {tooLong ? t('companionTooLong', { max }) : t('companionCount', { count: draft.length, max })}
         </span>

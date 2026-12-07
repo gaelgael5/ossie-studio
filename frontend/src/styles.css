@@ -8067,10 +8067,12 @@ body.split-dragging {
   border: 1px solid var(--border);
   border-top-left-radius: 4px;
 }
-.companion-assistant > :first-child {
+.companion-assistant > :first-child,
+.companion-assistant .md > :first-child {
   margin-top: 0;
 }
-.companion-assistant > :last-child {
+.companion-assistant > :last-child,
+.companion-assistant .md > :last-child {
   margin-bottom: 0;
 }
 .companion-meta {
@@ -8209,8 +8211,10 @@ body.split-dragging {
   color: var(--text);
   background: transparent;
   padding: 6px 4px;
+  min-height: calc(1.4em + 12px);
   max-height: 220px;
   line-height: 1.4;
+  overflow-y: hidden;
 }
 .companion-attach {
   flex: 0 0 auto;
@@ -9171,4 +9175,51 @@ a.theme-row-label:hover {
 .about-list dd {
   margin: 0;
   overflow-wrap: anywhere;
+}
+
+/* Connexions de modèles (ticket 4c851115) : les modèles annoncés par « Tester », à
+   cocher, dans une liste qui défile (elle peut en compter des centaines). */
+.model-pick-list {
+  list-style: none;
+  margin: 0;
+  padding: 6px 8px;
+  max-height: 260px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+/* Les modèles retenus, chacun avec son bouton de retrait. */
+.chip-row {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--chip-bg);
+  color: var(--chip-fg);
+  border-radius: var(--radius-sm);
+  padding: 2px 8px;
+  font-size: 0.85rem;
+}
+.chip-remove {
+  background: none;
+  border: none;
+  padding: 0 2px;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+/* Avertissement court sous un champ. */
+.warn-note {
+  background: var(--warn-bg);
+  color: var(--warn-fg);
+  border: 1px solid var(--warn-border);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
 }
