@@ -104,6 +104,10 @@ describe('Exposer depuis l’explorateur raw (ticket 072448de)', () => {
     expect(within(dialog).queryByLabelText('Contrat')).not.toBeInTheDocument()
     expect(within(dialog).getByRole('button', { name: 'Exposer' })).toBeDisabled()
     await userEvent.selectOptions(domain, 'ventes')
+    // Par défaut, un nouveau contrat (07/12/2026) : le contrat existant se choisit.
+    expect(within(dialog).getByRole('button', { name: 'Un nouveau contrat' })).toHaveAttribute('aria-pressed', 'true')
+    expect(within(dialog).queryByLabelText('Contrat')).not.toBeInTheDocument()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Un contrat existant' }))
     const choice = await within(dialog).findByLabelText('Contrat')
     expect(within(choice).getAllByRole('option').map((o) => o.textContent)).toEqual(['API Commandes (CTR-COMMANDES)'])
     await waitFor(() => expect(within(dialog).getByLabelText('Nom de la version')).toHaveValue('v3'))
