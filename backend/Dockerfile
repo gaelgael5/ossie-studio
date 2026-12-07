@@ -40,6 +40,15 @@ ENV COPILOT_CLI_EXTRACT_DIR=/opt/copilot-runtime \
 RUN COPILOT_SKIP_CLI_DOWNLOAD=0 /app/.venv/bin/python -m copilot download-runtime \
     && chmod -R a+rX /opt/copilot-runtime
 
+# Page « À propos » : d'où vient l'image (branche, commit, date de construction). En
+# dernier : ces valeurs changent à chaque build, les couches au-dessus restent en cache.
+ARG BUILD_BRANCH=""
+ARG BUILD_COMMIT=""
+ARG BUILD_DATE=""
+ENV BUILD_BRANCH=${BUILD_BRANCH} \
+    BUILD_COMMIT=${BUILD_COMMIT} \
+    BUILD_DATE=${BUILD_DATE}
+
 USER app
 EXPOSE 8000
 # uvicorn lancé directement depuis le venv figé au build, et non par `uv run` :

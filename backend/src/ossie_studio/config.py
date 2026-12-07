@@ -51,6 +51,12 @@ class Settings(BaseSettings):
     # au build de l'image (`python -m ossie_studio.licences`). Absente hors image : la page
     # le dit, rien n'échoue.
     licences_file: Path = Path("/app/licences.json")
+    # Page « À propos » (Gael, 07/12/2026) : la branche, le commit et la date de
+    # construction de l'image, posés au build (arguments BUILD_BRANCH, BUILD_COMMIT,
+    # BUILD_DATE du Dockerfile, donnés par la CI et par dev-deploy.sh). Vides hors image.
+    build_branch: str = ""
+    build_commit: str = ""
+    build_date: str = ""
 
     # Lectures de branche : réaligner la copie sur la forge à chaque lecture
     # (ticket 2daae568). Faux en service : seule l'application pousse, et la
