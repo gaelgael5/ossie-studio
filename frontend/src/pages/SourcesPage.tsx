@@ -739,17 +739,19 @@ function GitSourceModal({
           <div className="field">
             <span className="field-label">{t('fieldParsers')}</span>
             {plugins.length > 0 ? (
-              <div className="stack" style={{ gap: 4 }}>
+              // Deux colonnes (Gael, 07/12/2026 : la liste devenait longue) : la case et le
+              // nom, les motifs de fichiers en dessous.
+              <div className="parser-grid">
                 {plugins.map((plugin) => (
-                  <label key={plugin.id} className="row" style={{ gap: 6 }}>
+                  <label key={plugin.id} className="parser-option">
                     <input
                       type="checkbox"
                       checked={parsers.includes(plugin.id)}
                       onChange={() => toggleParser(plugin.id)}
                     />
-                    {plugin.label}
-                    <span className="muted mono small">
-                      {plugin.globs.join(', ')}
+                    <span>
+                      {plugin.label}
+                      <span className="parser-globs muted mono small">{plugin.globs.join(', ')}</span>
                     </span>
                   </label>
                 ))}

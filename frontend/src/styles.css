@@ -9240,3 +9240,29 @@ a.theme-row-label:hover {
   border-radius: var(--radius-sm);
   padding: 8px 10px;
 }
+
+/* Parseurs d'une source sur deux colonnes (Gael, 07/12/2026) ; une seule sur écran étroit. */
+.parser-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 16px;
+}
+.parser-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+.parser-option > input {
+  margin-top: 3px;
+  flex-shrink: 0;
+}
+.parser-globs {
+  display: block;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 640px) {
+  .parser-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
