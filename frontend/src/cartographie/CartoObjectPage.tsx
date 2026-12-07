@@ -22,7 +22,6 @@ import { ApiRequestError, errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { MarkdownView } from '../components/MarkdownView'
-import type { MarkdownEditorHandle } from '../components/MarkdownEditor'
 import { NoBranchNote } from '../components/NoBranchNote'
 import { CREATE, DELETE, UPDATE, cartoKind, useKindRights } from '../kindRights'
 import { asciiLower } from '../slug'
@@ -360,7 +359,8 @@ function ObjectEditor({
   // Les relations ne se copient pas : chacune est un objet à part, reliant l'original.
   const [properties, setProperties] = useState<Props>(detail?.properties ?? copyOf?.properties ?? {})
   const [opened, setOpened] = useState<string[]>([])
-  const [writing, setWriting] = useState(false)
+  // Zone d'écriture de la documentation agrandie (« Agrandir », Gael, 07/12/2026).
+  const [docTall, setDocTall] = useState(false)
   // La relation dont le panneau de règle est ouvert à droite (ticket 12892431).
   const [pickedRelation, setPickedRelation] = useState<string | null>(null)
   // Un nouvel objet lit son type (schéma et catégories des propriétés) ; un objet
@@ -738,22 +738,43 @@ function ObjectEditor({
                   <span className="carto-changed">{t('cartoDocChanged')}</span>
                 ) : null}
               </div>
-              <div className={`carto-doc${!isNew && documentation !== detail.documentation ? ' carto-doc-changed' : ''}`}>
-                {documentation ? (
-                  <MarkdownView markdown={documentation} label={t('cartoDocumentation')} />
-                ) : (
-                  <p className="muted">{t('cartoDocEmpty')}</p>
-                )}
-              </div>
-              {locked.has('documentation') ? <span className="field-hint">{t('cartoComputedHint')}</span> : null}
+              {/* La documentation se rédige dans le champ (Gael, 07/12/2026), plus dans une
+                  fenêtre à part : trois lignes de plus que la lecture, et « Agrandir » pour
+                  une zone d'écriture haute. Monté à l'entrée en édition, l'éditeur repart du
+                  texte enregistré quand on annule (il est démonté en repassant en lecture). */}
               {!viewOnly && !locked.has('documentation') ? (
-                <div className="row">
-                  <button type="button" className="btn btn-sm" onClick={() => setWriting(true)}>
-                    {t('cartoWrite')}
-                  </button>
-                  <span className="field-hint">{t('cartoWriteHint')}</span>
+                <>
+                  <div
+                    className={`carto-doc carto-doc-editor${docTall ? ' carto-doc-editor-tall' : ''}${
+                      !isNew && documentation !== detail.documentation ? ' carto-doc-changed' : ''
+                    }`}
+                  >
+                    <Suspense fallback={<p className="muted">{t('loading')}</p>}>
+                      <MarkdownEditor
+                        initial={documentation}
+                        label={t('cartoDocumentation')}
+                        fill
+                        onReady={() => undefined}
+                        onChange={setDocumentation}
+                      />
+                    </Suspense>
+                  </div>
+                  <div className="row">
+                    <button type="button" className="btn btn-sm" aria-pressed={docTall} onClick={() => setDocTall((v) => !v)}>
+                      {docTall ? t('cartoDocShrink') : t('cartoDocExpand')}
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <div className={`carto-doc${!isNew && documentation !== detail.documentation ? ' carto-doc-changed' : ''}`}>
+                  {documentation ? (
+                    <MarkdownView markdown={documentation} label={t('cartoDocumentation')} />
+                  ) : (
+                    <p className="muted">{t('cartoDocEmpty')}</p>
+                  )}
                 </div>
-              ) : null}
+              )}
+              {locked.has('documentation') ? <span className="field-hint">{t('cartoComputedHint')}</span> : null}
             </div>
           </section>
           </>
@@ -920,17 +941,6 @@ function ObjectEditor({
             setRelating(false)
             setRelateTarget(null)
           }}
-        />
-      ) : null}
-      {writing ? (
-        <WriteDialog
-          initial={documentation}
-          title={t('cartoWriteTitle', { name: name || key })}
-          onApply={(text) => {
-            setDocumentation(text)
-            setWriting(false)
-          }}
-          onClose={() => setWriting(false)}
         />
       ) : null}
     </>
@@ -1624,48 +1634,5 @@ function DeleteObject({
     >
       {t('cartoDeleteObject')}
     </button>
-  )
-}
-
-function WriteDialog({
-  initial,
-  title,
-  onApply,
-  onClose,
-}: {
-  initial: string
-  title: string
-  onApply: (text: string) => void
-  onClose: () => void
-}) {
-  const { t } = useTranslation()
-  const handle = useRef<MarkdownEditorHandle | null>(null)
-  return (
-    <div className="modal-backdrop">
-      <div role="dialog" aria-modal="true" aria-label={title} className="panel modal-panel modal-editor">
-        <div className="row modal-head">
-          <h2>{title}</h2>
-          <IconButton icon="close" label={t('close')} onClick={onClose} />
-        </div>
-        <Suspense fallback={<p className="muted">{t('loading')}</p>}>
-          <MarkdownEditor
-            initial={initial}
-            label={title}
-            fill
-            onReady={(h) => {
-              handle.current = h
-            }}
-          />
-        </Suspense>
-        <div className="row modal-foot">
-          <button type="button" className="btn" onClick={onClose}>
-            {t('cancelEdit')}
-          </button>
-          <button type="button" className="btn btn-primary" onClick={() => onApply(handle.current?.getMarkdown() ?? initial)}>
-            {t('cartoApply')}
-          </button>
-        </div>
-      </div>
-    </div>
   )
 }
