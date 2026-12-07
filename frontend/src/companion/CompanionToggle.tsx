@@ -4,10 +4,10 @@ import { useCompanion } from './CompanionProvider'
 /** L'icône du compagnon : un robot dont la tête est une bulle de dialogue (choisi par
  *  Gael le 03/12/2026 parmi neuf propositions, « robot-bulle »). Elle suit la couleur du
  *  bouton (`currentColor`). */
-function RobotBubble() {
+export function RobotBubble({ className = 'topnav-companion-icon' }: { className?: string }) {
   return (
     <svg
-      className="topnav-companion-icon"
+      className={className}
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"

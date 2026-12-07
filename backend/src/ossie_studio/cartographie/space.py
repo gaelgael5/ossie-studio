@@ -100,6 +100,7 @@ from ossie_studio.cartographie.display import (
     parse_display,
     read_icons,
 )
+from ossie_studio.cartographie.dmn_settings import DmnSettings, read_dmn_settings
 from ossie_studio.cartographie.errors import CartographieError, Problem
 from ossie_studio.cartographie.format import effective_details, is_migrated
 from ossie_studio.cartographie.labels import (
@@ -238,6 +239,10 @@ class Cartographie:
     # Définition propre au type (ticket 46a0d9b1), à la place de celle d'ArchiMate dans
     # les fenêtres « Relier ».
     definitions: dict[str, str] = field(default_factory=dict)
+    # Personnalisation des diagrammes DMN (ticket 78636c31) : types admis par élément DMN
+    # et style des formes. Lue avec la cartographie pour que tous les points qui admettent
+    # un objet (boîte à outils, « Rattacher », contrôle) voient le même réglage.
+    dmn: DmnSettings = field(default_factory=DmnSettings)
     # Verrous du type (section `verrous`, ticket 77515264) : objets importés en lecture
     # seule, création bloquée.
     locks: dict[str, TypeLocks] = field(default_factory=dict)
@@ -704,6 +709,8 @@ def read_cartographie(root: Path, cat: Catalog | None = None) -> Cartographie:
             if constrained:
                 space.problems.extend(absent_constraint_problems(obj, rel, constrained, cindex))
     space.problems.extend(_flow_contract_problems(root, space))
+    space.dmn = read_dmn_settings(root)
+    space.problems.extend(space.dmn.problems)
     space.problems = sorted(set(space.problems))
     # Les icônes ne se lisent que si un affichage par valeur les emploie.
     if space.display or any(needs_icons(s) for s in space.settings.values()):

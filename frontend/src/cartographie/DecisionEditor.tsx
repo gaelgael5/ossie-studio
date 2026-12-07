@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { CartoDmnObject } from '../apiClient'
+import type { CartoDmnObject, DmnShapeStyle } from '../apiClient'
 import { DiagramFrame } from '../components/DiagramFrame'
 import { ErrorList } from '../components/ErrorList'
 import type { DiagramNavigator, RelatedNames } from '../diagramNavigator'
@@ -13,21 +13,23 @@ import {
   dmnLinkedSearch,
   dmnNavigator,
   loadUrbanDmn,
+  nodeStyleOf,
   tableTarget,
 } from './urbanDmn'
-import type { DmnAttachContext, DmnElement, DmnHostObject, DmnSelectedElement, DmnViewDetail } from './urbanDmn'
+import type { DmnAttachContext, DmnDecisionEntry, DmnElement, DmnHostObject, DmnSelectedElement, DmnViewDetail } from './urbanDmn'
 
 // L'éditeur d'une décision (ticket 370d1409) : l'élément `<urban-dmn>`, qui reçoit le
 // XML tel quel et les objets référencés avec leur nom à jour (il les applique). Son thème
 // suit celui d'Ossie par le raccord `--urban-dmn-*` de styles.css. Le composant montre
 // soit le schéma, soit la table d'une décision (pas les deux côte à côte) : `view` passe
 // de l'un à l'autre. Le composant prévient de chaque changement de vue, même venu d'un
-// geste dans l'éditeur (« Back to Diagram », table ouverte depuis le schéma) : `onViewChange`
+// geste dans l'éditeur (« Retour au schéma », table ouverte depuis le schéma) : `onViewChange`
 // garde le sélecteur de la page d'accord (ticket 4087580f). Sans le droit d'écrire, il
-// s'ouvre en lecture seule (urban-dmn 0.1.1, ticket 9bdd5298) : on navigue, on ouvre la
+// s'ouvre en lecture seule (ticket 9bdd5298) : on navigue, on ouvre la
 // table, rien ne se modifie. `attach` fournit la commande « Rattacher » du composant
 // (ticket 1112c0c0) : sans lui, la commande n'existe pas. « Table » ouvre la table de la
-// décision sélectionnée, ou demande laquelle (ticket a82fa90f, voir `tableTarget`).
+// décision sélectionnée, ou demande laquelle — parmi celles sélectionnées, ou parmi toutes
+// celles du modèle quand aucune ne l'est (tickets a82fa90f et f797b23c, voir `tableTarget`).
 // Recherche (Ctrl/Commande + F) et recadrage : `DiagramFrame`, commun à tous les diagrammes ;
 // inactifs tant que la table est affichée (le schéma est masqué). La recherche porte sur
 // tous les éléments dessinés sur le schéma, rattachés ou non à un objet de la cartographie
@@ -54,22 +56,32 @@ interface Props {
   /** Le nombre de décisions du modèle, à l'ouverture et après chaque modification ;
    * `null` s'il n'a pas pu être lu. */
   onDecisionCount?: (count: number | null) => void
-  /** « Table » demandée sans décision désignable : il faut en sélectionner une (`true`) ;
-   * `false` dès que la sélection change ou qu'une table s'ouvre. */
-  onSelectNeeded?: (needed: boolean) => void
+  /** À chaque changement de la sélection du schéma (la grille de propriétés s'en nourrit). */
+  onSelection?: (selection: DmnSelectedElement[]) => void
+  /** Le style des formes par slug de type de l'espace (personnalisation, ticket 78636c31). */
+  styles?: Record<string, DmnShapeStyle>
   /** De quoi lire les objets que la cartographie relie à ceux du diagramme : la recherche
    *  les trouve aussi par leur nom (`useRelatedNames`). Absent : pas de recherche par là. */
   related?: RelatedNames
 }
 
-/** Le nombre de décisions ; `getSummary` lève une erreur sans modèle ouvert. */
-function decisionCount(element: DmnElement): number | null {
+/** Les décisions du modèle ; `null` quand `decisions()` lève (aucun modèle ouvert…) : on
+ * retombe alors sur l'ouverture sans id, jamais sur une exception (ticket f797b23c). */
+function readDecisions(element: DmnElement): DmnDecisionEntry[] | null {
   try {
-    return element.getSummary().decisions
+    return element.decisions()
   } catch {
     return null
   }
 }
+
+function decisionCount(element: DmnElement): number | null {
+  return readDecisions(element)?.length ?? null
+}
+
+/** La question « laquelle ? » : parmi les décisions sélectionnées, ou parmi toutes celles
+ * du modèle quand aucune n'est sélectionnée. */
+type Choosing = { among: 'selection' | 'model'; decisions: DmnDecisionEntry[] }
 
 export function DecisionEditor({
   xml,
@@ -81,7 +93,8 @@ export function DecisionEditor({
   attach,
   onReady,
   onDecisionCount,
-  onSelectNeeded,
+  onSelection,
+  styles,
   related,
 }: Props) {
   const { t } = useTranslation()
@@ -90,11 +103,11 @@ export function DecisionEditor({
   const [error, setError] = useState<string | null>(null)
   const [opened, setOpened] = useState(0)
   const [navigator, setNavigator] = useState<DiagramNavigator | null>(null)
-  // Plusieurs décisions sélectionnées : la question « laquelle ? » (critère 5).
-  const [choosing, setChoosing] = useState<DmnSelectedElement[] | null>(null)
+  // La question « laquelle ? » (plusieurs décisions sélectionnées, ou aucune parmi plusieurs).
+  const [choosing, setChoosing] = useState<Choosing | null>(null)
   // Les rappels changent à chaque rendu : on garde les derniers sans recréer l'élément.
-  const latest = useRef({ references, onChanged, onViewChange, attach, onReady, onDecisionCount, onSelectNeeded, related })
-  latest.current = { references, onChanged, onViewChange, attach, onReady, onDecisionCount, onSelectNeeded, related }
+  const latest = useRef({ references, onChanged, onViewChange, attach, onReady, onDecisionCount, onSelection, styles, related })
+  latest.current = { references, onChanged, onViewChange, attach, onReady, onDecisionCount, onSelection, styles, related }
 
   useEffect(() => {
     let cancelled = false
@@ -113,6 +126,8 @@ export function DecisionEditor({
         )
         created.delegates = {
           resolveObjectName: (ref) => latest.current.references.find((r) => r.cle === ref.cle)?.nom,
+          // Le style réglé pour le type de l'objet, à la création de l'élément (ticket 78636c31).
+          resolveNodeStyle: (ref) => nodeStyleOf(latest.current.styles?.[ref.type ?? '']),
           ...(latest.current.attach
             ? {
                 attach: async (context: DmnAttachContext) => {
@@ -128,18 +143,21 @@ export function DecisionEditor({
           latest.current.onChanged?.()
           latest.current.onDecisionCount?.(decisionCount(created))
         })
+        created.addEventListener(DMN_SELECTION_EVENT, (event) => {
+          const detail = (event as CustomEvent<{ selection?: DmnSelectedElement[] }>).detail
+          latest.current.onSelection?.(detail?.selection ?? created.selection ?? [])
+        })
         created.addEventListener(DMN_VIEW_EVENT, (event) => {
           const detail = (event as CustomEvent<DmnViewDetail>).detail
-          if (detail?.vue === 'table') latest.current.onSelectNeeded?.(false)
           if (detail?.vue === 'schema' || detail?.vue === 'table') latest.current.onViewChange?.(detail.vue)
         })
-        created.addEventListener(DMN_SELECTION_EVENT, () => latest.current.onSelectNeeded?.(false))
         container.replaceChildren(created)
         created.setXml(xml, { referencedObjects: references })
         if (created.lastError) {
           setError(created.lastError)
           return
         }
+        if (!readOnly) applyPatterns(created, latest.current.styles)
         element.current = created
         setOpened((n) => n + 1)
         setNavigator(dmnNavigator(created, linked))
@@ -170,7 +188,7 @@ export function DecisionEditor({
     const current = element.current
     if (!current || opened === 0) return
     if (view === 'table' && current.openedDecisionId === undefined) {
-      const target = tableTarget(current.selection ?? [], decisionCount(current))
+      const target = tableTarget(current.selection ?? [], readDecisions(current))
       if (target.kind === 'open') {
         openTable(current, target.decisionId, failed.current)
         return
@@ -178,8 +196,7 @@ export function DecisionEditor({
       // Tant qu'aucune table n'est ouverte, le sélecteur dit « Schéma » : c'est ce qui est
       // affiché. L'ouverture choisie le fera passer sur « Table » par `urban-dmn-view`.
       latest.current.onViewChange?.('schema')
-      if (target.kind === 'choose') setChoosing(target.decisions)
-      else if (target.kind === 'select') latest.current.onSelectNeeded?.(true)
+      if (target.kind === 'choose') setChoosing({ among: target.among, decisions: target.decisions })
     } else if (view === 'schema' && current.openedDecisionId !== undefined) {
       current.closeDecisionTable()
     }
@@ -197,7 +214,8 @@ export function DecisionEditor({
       />
       {choosing ? (
         <DecisionChoice
-          decisions={choosing}
+          among={choosing.among}
+          decisions={choosing.decisions}
           onChoose={(decisionId) => {
             setChoosing(null)
             if (element.current) openTable(element.current, decisionId, failed.current)
@@ -209,25 +227,46 @@ export function DecisionEditor({
   )
 }
 
+/** Réapplique le motif de trait réglé par type aux éléments rattachés : il n'est pas écrit
+ * dans le fichier DMN (présentation seulement, contrat d'urban-dmn), seules les couleurs y
+ * voyagent. N'appelle que le motif, sans couleur : rien ne change dans le modèle, donc pas de
+ * « modifié » à l'ouverture. Pas en lecture seule : le composant y refuse `setNodeStyle`
+ * (défaut signalé pour urban-dmn) ; un élément sans forme est ignoré. */
+function applyPatterns(element: DmnElement, styles: Record<string, DmnShapeStyle> | undefined) {
+  if (!styles) return
+  for (const ref of element.references()) {
+    const motif = styles[ref.type ?? '']?.motif
+    if (!motif) continue
+    try {
+      element.setNodeStyle(ref.elementId, { traitStyle: motif })
+    } catch {
+      // Élément rattaché sans forme dessinée : pas de trait à styler.
+    }
+  }
+}
+
 function openTable(element: DmnElement, decisionId: string | undefined, fail: (message: string) => void) {
   element.openDecisionTable(decisionId).catch((e: unknown) => fail(e instanceof Error ? e.message : String(e)))
 }
 
-/** « Quelle décision ? » : les décisions sélectionnées, par nom ; l'id en second libellé
- * distingue deux décisions de même nom (critère 7). Annuler laisse le schéma. */
+/** « Quelle décision ? » : les décisions proposées, par nom ; l'id en second libellé
+ * distingue deux décisions de même nom. Une décision sans table est proposée quand même
+ * (le composant offre d'en créer une), avec un repère. Annuler laisse le schéma. */
 function DecisionChoice({
+  among,
   decisions,
   onChoose,
   onCancel,
 }: {
-  decisions: DmnSelectedElement[]
+  among: 'selection' | 'model'
+  decisions: DmnDecisionEntry[]
   onChoose: (decisionId: string) => void
   onCancel: () => void
 }) {
   const { t } = useTranslation()
   return (
     <Dialog title={t('cartoDmnTableChoose')} onClose={onCancel}>
-      <p className="muted">{t('cartoDmnTableChooseHint')}</p>
+      <p className="muted">{t(among === 'model' ? 'cartoDmnTableChooseHintModel' : 'cartoDmnTableChooseHint')}</p>
       <ul className="carto-dmn-tools">
         {decisions.map((d) => (
           <li key={d.elementId}>
@@ -235,6 +274,7 @@ function DecisionChoice({
               <span className="carto-dmn-tool-text">
                 <span className="carto-dmn-tool-name">{d.nom || d.elementId}</span>
                 <span className="carto-dmn-tool-element mono">{d.elementId}</span>
+                {d.aTable ? null : <span className="muted small">{t('cartoDmnTableNone')}</span>}
               </span>
             </button>
           </li>

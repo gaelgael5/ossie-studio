@@ -1,0 +1,92 @@
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MemoryRouter } from 'react-router-dom'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { DmnSettingsPage } from './DmnSettingsPage'
+
+vi.mock('../workspace', () => ({ useWorkspace: () => ({ spaceId: 's1', branchId: 'b1' }) }))
+
+// L'écran « Personnalisation des diagrammes DMN » (ticket 78636c31), contre une API simulée.
+const URL = '/api/spaces/s1/branches/b1/cartographie/personnalisation/dmn'
+const ROWS = [
+  { archimate: 'BusinessObject', label: 'Objet métier', types: [{ slug: 'document-metier', title: 'Document métier' }] },
+  { archimate: 'Principle', label: 'Principe', types: [{ slug: 'principe', title: 'Principe' }] },
+]
+let answer: Record<string, unknown>
+const puts: unknown[] = []
+
+beforeEach(() => {
+  puts.length = 0
+  answer = { path: 'cartographie/personnalisation/dmn.yaml', reglages: { admis: {}, styles: {} }, types: ROWS, absents: [], problems: [] }
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((url: string, init?: RequestInit) => {
+      if (url === URL && init?.method === 'PUT') {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>
+        puts.push(body)
+        answer = { ...answer, reglages: body }
+      }
+      return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(answer)) })
+    }),
+  )
+})
+afterEach(() => vi.unstubAllGlobals())
+
+function setup() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <DmnSettingsPage />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+}
+
+const admitted = () => screen.getByRole('region', { name: 'Objets admis par élément DMN' })
+
+describe('Personnalisation des diagrammes DMN (ticket 78636c31)', () => {
+  it('sans réglage : chaque élément admet tous les objets ; « Enregistrer » inactif (critère 1)', async () => {
+    setup()
+    await screen.findByRole('heading', { name: 'Personnalisation des diagrammes DMN' })
+    expect(within(admitted()).getAllByText('tous les objets')).toHaveLength(4)
+    expect(within(admitted()).getByText('Document métier')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
+    expect(screen.getByRole('link', { name: 'Aide' })).toHaveAttribute('href', expect.stringContaining('Cartographie-Personnalisation-DMN'))
+  })
+
+  it('restreindre les données d’entrée aux objets métier, puis enregistrer (critère 2)', async () => {
+    setup()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('checkbox', { name: 'Objet métier admis en Donnée d’entrée' }))
+    expect(within(admitted()).getAllByText('tous les objets')).toHaveLength(3)
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(puts).toEqual([{ admis: { input_data: ['BusinessObject'] }, styles: {} }]))
+  })
+
+  it('style d’un type : couleur au sélecteur, motif, et retour au standard (critères 6 à 8)', async () => {
+    setup()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Fond de Objet métier' }))
+    expect(screen.getByLabelText('Fond de Objet métier')).toHaveAttribute('type', 'color')
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Motif de trait de Objet métier' }), 'dashed')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(puts).toEqual([{ admis: {}, styles: { BusinessObject: { fond: '#ffffff', motif: 'dashed' } } }]))
+    await user.click(await screen.findByRole('button', { name: 'Retirer : Fond de Objet métier' }))
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Motif de trait de Objet métier' }), '')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(puts[1]).toEqual({ admis: {}, styles: {} }))
+  })
+
+  it('un type réglé absent de la cartographie est signalé et se retire (critère 9)', async () => {
+    answer = { ...answer, reglages: { admis: { decision: ['Goal', 'Principle'] }, styles: {} }, absents: ['Goal'] }
+    setup()
+    const user = userEvent.setup()
+    const absent = await screen.findByRole('region', { name: 'Types réglés absents de la cartographie' })
+    await user.click(within(absent).getByRole('button', { name: 'Retirer Goal' }))
+    expect(screen.queryByRole('region', { name: 'Types réglés absents de la cartographie' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(puts).toEqual([{ admis: { decision: ['Principle'] }, styles: {} }]))
+  })
+})

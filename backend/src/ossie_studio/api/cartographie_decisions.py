@@ -48,6 +48,7 @@ from ossie_studio.cartographie.decision_tools import (
     decision_attach_choices,
     decision_attach_types,
     decision_toolbox,
+    dmn_type_styles,
 )
 from ossie_studio.cartographie.errors import CartographieError, problem_payload
 from ossie_studio.cartographie.model import CARTO_DIR, split_ref
@@ -417,7 +418,13 @@ async def decision_content(
         found = read_decision(root, key, space)
         text = (root / found.path).read_text(encoding="utf-8", errors="replace")
         references = referenced_objects(found.decision, space) if found.decision else []
-        return {"key": key, "content": text, "references": references}
+        # Le style des formes par type (ticket 78636c31), pour la pose et l'ouverture.
+        return {
+            "key": key,
+            "content": text,
+            "references": references,
+            "styles": dmn_type_styles(space),
+        }
 
     return await _read_space(conn, crypto, user, workdir, space_id, branch_id, read)
 
@@ -459,9 +466,10 @@ async def decision_attachables(
     key: str,
     element: str = "",
 ) -> dict[str, object]:
-    """Les objets qu'un élément existant du dessin peut désigner (`element` : inputData ou
-    knowledgeSource ; ticket 1112c0c0), triés par nom ; chacun dit, s'il n'est pas relié à
-    l'objet détaillé, la relation qui manque."""
+    """Les objets qu'un élément existant du dessin peut désigner (`element` : inputData,
+    knowledgeSource, decision ou bkm, comme `AttachContext.kind` d'urban-dmn ; tickets
+    1112c0c0 et 99d61588), triés par nom ; chacun dit, s'il n'est pas relié à l'objet
+    détaillé, la relation qui manque. Autre élément (service de décision…) : aucun."""
 
     def read(root: Path) -> dict[str, Any]:
         space = read_cartographie(root)

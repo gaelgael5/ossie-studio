@@ -418,7 +418,7 @@ export function PublishPage() {
         ) : null}
         <div className="publish-bottom">
         <form
-          className="panel panel-form stack"
+          className="panel panel-form publish-comment-form stack"
           onSubmit={(e) => {
             e.preventDefault()
             setMessages([])
@@ -433,7 +433,7 @@ export function PublishPage() {
             <textarea
               id="publish-comment"
               className="textarea"
-              rows={4}
+              rows={9}
               value={comment.text}
               maxLength={comment.max}
               aria-describedby="publish-comment-hint"

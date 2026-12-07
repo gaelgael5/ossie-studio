@@ -66,7 +66,7 @@ from ossie_studio.drafts.store import (
 )
 from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.errors import ApiError
-from ossie_studio.forges.base import PR_CLOSED, PR_MERGED, ForgeError, repo_path
+from ossie_studio.forges.base import PR_CLOSED, PR_MERGED, ForgeError
 from ossie_studio.forges.registry import get_strategy
 from ossie_studio.models import User
 from ossie_studio.profiles.service import load_capabilities
@@ -96,7 +96,7 @@ class BranchAccess:
 
     @property
     def repo(self) -> str:
-        return repo_path(self.forge_url, self.repo_url)
+        return get_strategy(self.forge).repo_name(self.forge_url, self.repo_url)
 
 
 async def branch_access(

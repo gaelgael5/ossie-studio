@@ -16,17 +16,20 @@ FEEL reste du texte : jamais interprétée, jamais réécrite.
 espace de noms, contrat d'urban-dmn) :
 - sur `dmn:definitions` : l'**objet détaillé**, dont le type porte `x-details: dmn`
   (facultatif : un fichier importé peut être non rattaché) ;
-- sur une `inputData` ou une `knowledgeSource` : un objet de la cartographie d'un type
-  admis par `admitted_archimate` — aujourd'hui tout objet qui n'est pas une relation
-  (ticket 43d5f5f4, Gael le 05/12 : « par défaut tu mets tous les objets »).
-Les décisions secondaires, les modèles de connaissance (BKM) et les services de décision
-restent internes au fichier : aucun rattachement.
+- sur une `inputData`, une `knowledgeSource`, une `decision` ou un
+  `businessKnowledgeModel` : un objet de la cartographie d'un type admis par
+  `admitted_archimate` — aujourd'hui tout objet qui n'est pas une relation (ticket
+  43d5f5f4, Gael le 05/12 : « par défaut tu mets tous les objets »).
+Décision et modèle de connaissance (BKM) se rattachent depuis le ticket 99d61588 (Gael le
+05/12 : « quels objets de la carto sont acceptables […] sur une décision, sur un Business
+knowledge model ») ; ils restaient avant internes au fichier. Le service de décision et
+l'annotation le restent : aucun rattachement.
 
 Contrôles à la lecture (avec l'élément en cause) : XML illisible (entités refusées) ou
 qui n'est pas du DMN ; dessin absent ; `id` du document différent de la clé ; référence
 vers une clé inexistante ; objet détaillé dont le type ne porte pas `x-details: dmn` ;
-Input Data ou Knowledge Source rattachée à un objet d'un type non admis (une relation,
-tant qu'aucune configuration ne restreint).
+Input Data, Knowledge Source, décision ou BKM rattachés à un objet d'un type non admis
+(une relation, tant qu'aucune configuration ne restreint).
 """
 
 from __future__ import annotations
@@ -76,28 +79,35 @@ DMN_NAMESPACES = {
     "https://www.omg.org/spec/DMN/20240513/MODEL/": "1.6",
 }
 
-# Les éléments DMN qui se rattachent à un objet (nature `Reference.kind`).
-ATTACHABLE_KINDS = ("input_data", "knowledge_source")
+# Les éléments DMN qui se rattachent à un objet (nature `Reference.kind`) ; les mêmes que
+# les natures `ReferencedKind` du composant urban-dmn (1.0.0), qui y affiche « Rattacher ».
+ATTACHABLE_KINDS = ("input_data", "knowledge_source", "decision", "business_knowledge_model")
 
 
-def admitted_archimate(kind: str) -> frozenset[str] | None:
+def admitted_archimate(kind: str, space: Cartographie | None = None) -> frozenset[str] | None:
     """**Le** point d'entrée des types ArchiMate admis pour un élément DMN rattachable
-    (`input_data`, `knowledge_source`) : None veut dire « tous les objets » (pas les
-    relations). Ticket 43d5f5f4, Gael le 05/12 : « par défaut tu mets tous les objets ».
+    (`ATTACHABLE_KINDS`) : None veut dire « tous les objets » (pas les relations).
+    Ticket 43d5f5f4, Gael le 05/12 : « par défaut tu mets tous les objets ».
     L'ancienne table figée (objets métier/de données, contraintes/principes/
     représentations) laissait la boîte à outils vide dans une cartographie sans ces types.
-    L'écran « Personnalisation des diagrammes DMN » (ticket 78636c31) branchera ici sa
-    configuration : boîte à outils, fenêtre « Rattacher » et contrôle d'enregistrement
-    passent tous par cette fonction, pour qu'une restriction s'applique partout à la fois."""
+    L'écran « Personnalisation des diagrammes DMN » (ticket 78636c31) y est branché
+    (`space.dmn`, `dmn_settings.py`) : boîte à outils, fenêtre « Rattacher », grille de
+    propriétés et contrôle d'enregistrement passent tous par cette fonction, pour qu'une
+    restriction s'applique partout à la fois. Élément sans réglage : tous les objets."""
     if kind not in ATTACHABLE_KINDS:
         return frozenset()
-    return None
+    return space.dmn.admitted.get(kind) if space is not None else None
+
+
+def _is_relation(space: Cartographie, target: str, cat: Catalog | None = None) -> bool:
+    base = (cat or catalog()).get(space.archimate(target) or "")
+    return base is not None and base.is_relation
 
 
 def is_admitted(space: Cartographie, kind: str, target: str, cat: Catalog | None = None) -> bool:
     """L'objet `target` (`type/CLÉ`) peut-il être désigné par un élément de cette nature ?
     Une relation ne l'est jamais : elle n'est pas un objet qu'on pose dans un dessin."""
-    admitted = admitted_archimate(kind)
+    admitted = admitted_archimate(kind, space)
     archimate = space.archimate(target) or ""
     base = (cat or catalog()).get(archimate)
     if base is not None and base.is_relation:
@@ -110,6 +120,8 @@ _KINDS = {
     "definitions": "definitions",
     "inputData": "input_data",
     "knowledgeSource": "knowledge_source",
+    "decision": "decision",
+    "businessKnowledgeModel": "business_knowledge_model",
 }
 # Ce que compte une vignette (noms locaux DMN).
 _COUNTED = {
@@ -141,7 +153,8 @@ class Reference:
     """Un élément de la décision rattaché à un objet Ossie."""
 
     element: str  # id DMN de l'élément
-    kind: str  # definitions | input_data | knowledge_source | other
+    # definitions | input_data | knowledge_source | decision | business_knowledge_model | other
+    kind: str
     name: str  # nom porté par le XML (la source reste l'objet Ossie)
     key: str
     type: str = ""  # slug du type de l'espace, tel que l'extension le garde
@@ -326,8 +339,17 @@ def check_decision(decision: Decision, path: str, key: str, space: Cartographie)
         if ref.kind == "definitions" and DMN not in space.details(target):
             add("decision_detail_not_dmn", ref.key, ref.element)
         if ref.kind in ATTACHABLE_KINDS and not is_admitted(space, ref.kind, target):
-            add(f"decision_{ref.kind}_not_allowed", ref.key, ref.element)
+            # Une relation n'est jamais posée : refus (`_not_allowed`). Un objet que seul le
+            # réglage « Personnalisation des diagrammes DMN » n'admet plus : avertissement
+            # (`_not_admitted`), l'enregistrement passe (Gael, 06/12/2026, « oui » à
+            # « enregistrer quand même, avec un avertissement »).
+            code = "not_allowed" if _is_relation(space, target) else "not_admitted"
+            add(f"decision_{ref.kind}_{code}", ref.key, ref.element)
     return problems
+
+
+# Avertissements : signalés à la lecture, ils ne refusent pas l'enregistrement.
+WARNING_CODES = frozenset(f"decision_{kind}_not_admitted" for kind in ATTACHABLE_KINDS)
 
 
 @dataclass
@@ -437,7 +459,8 @@ def save_decision(root: Path, key: str, text: str, *, create: bool) -> list[Prob
     """Écrit une décision (création, import ou enregistrement de l'éditeur) : le texte
     tel quel, l'`id` du document aligné sur la clé. Refus nommés (rien n'est écrit) :
     clé invalide, décision déjà présente ou absente, XML illisible ou pas du DMN, dessin
-    absent, référence vers une clé inexistante ou d'un type non prévu."""
+    absent, référence vers une clé inexistante ou vers une relation. Un objet que le
+    réglage DMN n'admet plus n'est qu'un avertissement (`WARNING_CODES`), relu ensuite."""
     if not is_valid_key(key):
         raise CartographieError("decision_key_invalid", key=key)
     path = decision_path(key)
@@ -449,8 +472,9 @@ def save_decision(root: Path, key: str, text: str, *, create: bool) -> list[Prob
     parse_decision(text)  # illisible ou pas du DMN : refusé avec le message de l'analyseur
     text = with_definitions_id(text, key)
     problems = check_decision(parse_decision(text), path, key, read_cartographie(root))
-    if problems:
-        raise CartographieError("decision_invalid", problems=problems, key=key)
+    blocking = [p for p in problems if p.code not in WARNING_CODES]
+    if blocking:
+        raise CartographieError("decision_invalid", problems=blocking, key=key)
     (root / DECISIONS_DIR).mkdir(parents=True, exist_ok=True)
     (root / path).write_text(text, encoding="utf-8")
     return []

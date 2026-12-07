@@ -66,11 +66,20 @@ def prune_excluded(files: Mapping[str, str], exclusions: list[str]) -> Pruned:
         except (yaml.YAMLError, KeyError, TypeError, AttributeError):
             continue  # illisible : la collecte suivante le réécrira
         dropped = [src for src in tech.entries if is_excluded(src, exclusions)]
+        gone: set[str] = set()
         for src, entry in tech.entries.items():
-            (excluded_dests if src in dropped else kept_dests).update(entry.destinations)
+            (gone if src in dropped else kept_dests).update(entry.destinations)
+        excluded_dests |= gone
         if dropped:
             for src in dropped:
                 del tech.entries[src]
+            # Un fichier gardé qui composait un objet avec un fichier exclu (classe
+            # partielle) : son empreinte est effacée pour que la collecte suivante le
+            # relise et réécrive l'objet sans la part exclue (bug 58995a14). L'objet
+            # reste d'ici là : on ne reconstruit pas un schéma sans relire le code.
+            for entry in tech.entries.values():
+                if gone & set(entry.destinations):
+                    entry.checksum = ""
             out.rewritten[index] = dump_tech_manifest(tech)
     out.removed.extend(d for d in sorted(excluded_dests - kept_dests) if d in files)
     _prune_docs(files, exclusions, out)

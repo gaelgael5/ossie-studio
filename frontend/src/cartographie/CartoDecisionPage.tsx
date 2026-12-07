@@ -17,6 +17,7 @@ import { UnsavedProvider, useSaveShortcut, useUnsaved } from '../referentiels/un
 import { AttachDecisionDialog, AttachDecisionPrompt } from './DecisionDialogs'
 import { AttachDialog } from './AttachDialog'
 import { DecisionEditor } from './DecisionEditor'
+import { DecisionInspector } from './DecisionInspector'
 import { DiagramExportDialog } from './DiagramExport'
 import { cartoDecisionContentQuery } from './diagramQueries'
 import { useRelatedNames } from './relatedNames'
@@ -26,8 +27,7 @@ import { DECISIONS_TAB_PATH } from './DecisionsTab'
 import { AttachableTypes, detailChoices, useTypesAccepting } from './detailStandards'
 import { cartoObjectPath } from './ObjectsTab'
 import { RelateDialog } from './RelateDialog'
-import { freePosition } from './urbanDmn'
-import type { DmnAttachContext, DmnElement, DmnHostObject } from './urbanDmn'
+import type { DmnAttachContext, DmnElement, DmnHostObject, DmnSelectedElement } from './urbanDmn'
 import { WikiHelp } from '../components/WikiHelp'
 
 // Page d'une décision DMN (on y arrive par « Ouvrir », par l'import ou par « Ouvrir le
@@ -40,7 +40,7 @@ import { WikiHelp } from '../components/WikiHelp'
 // d'abord son objet détaillé (« Continuer sans » reste possible). Enregistrer contrôle le
 // XML rendu par le composant (comme tout fichier DMN) avant de l'écrire ; Ctrl+S, et une
 // garde en quittant l'écran. Sans le droit « Cartographie : modifier » : le même éditeur,
-// en lecture seule (urban-dmn 0.1.1, ticket 9bdd5298), sans boîte à outils, sans
+// en lecture seule (ticket 9bdd5298), sans boîte à outils, sans
 // enregistrement ni rattachement ; le sélecteur « Schéma / Table » reste. La commande
 // « Rattacher » de l'éditeur (une donnée d'entrée ou une source de connaissance déjà dans
 // le dessin, ticket 1112c0c0) ouvre la fenêtre de choix d'Ossie ; un objet non relié à
@@ -94,15 +94,17 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
   const [exporting, setExporting] = useState(false)
   const [view, setView] = useState<DecisionView>('schema')
   // « Table » (ticket a82fa90f) : sans décision dans le modèle, le bouton est désactivé ;
-  // `null` = nombre inconnu, le bouton reste actif. `selectNeeded` : plusieurs décisions et
-  // aucune sélectionnée, on demande d'en sélectionner une dans le schéma.
+  // `null` = nombre inconnu, le bouton reste actif.
   const [decisionCount, setDecisionCount] = useState<number | null>(null)
-  const [selectNeeded, setSelectNeeded] = useState(false)
   const [warnings, setWarnings] = useState<Warning[]>([])
   const [relating, setRelating] = useState<Relating | null>(null)
   const [picking, setPicking] = useState<Picking | null>(null)
   // L'éditeur est ouvert (la boîte à outils pose dedans).
   const [ready, setReady] = useState(false)
+  // La grille de propriétés d'Ossie (ticket dd4e4967) : la sélection du schéma, et un compteur
+  // de modifications du modèle qui lui fait relire le composant (Ctrl+Z compris).
+  const [selection, setSelection] = useState<DmnSelectedElement[]>([])
+  const [revision, setRevision] = useState(0)
   const summaryKey = ['carto-decision', spaceId, branchId, decisionKey]
   const decision = useQuery({
     queryKey: summaryKey,
@@ -166,13 +168,16 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
     const editor = element.current
     if (!editor) return
     setView('schema')
-    let position: { x: number; y: number } | undefined
-    try {
-      position = freePosition(editor.getXml())
-    } catch {
-      position = undefined
-    }
-    editor.addReferencedNode({ cle: tool.cle, type: tool.type, kind: tool.element, nom: tool.nom, position })
+    // Sans `position`, le composant pose au centre de la partie visible du schéma (1.0.0,
+    // ticket b1b519cc) ; table ouverte, il n'y a pas de partie visible et il replie sur
+    // (80, 80). On referme donc la table ici, avant la pose : `setView` ne la referme qu'au
+    // rendu suivant, trop tard. Écarté : chercher une place libre côté Ossie (l'ancien calcul
+    // sous le dessin), qui lisait le XML DMN — l'hôte n'analyse pas le DMN.
+    if (editor.openedDecisionId !== undefined) editor.closeDecisionTable()
+    const id = editor.addReferencedNode({ cle: tool.cle, type: tool.type, kind: tool.element, nom: tool.nom })
+    // L'élément posé est mis en évidence, prêt à être déplacé s'il en recouvre un autre ;
+    // `select` l'amène aussi à l'écran si le centre calculé était approximatif.
+    editor.select(id)
     setDirty(true)
     warnIfMissing(tool)
   }
@@ -309,11 +314,6 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
                 )
               })}
             </div>
-            {selectNeeded ? (
-              <span className="carto-model-warn" role="status">
-                {t('cartoDmnTableSelectDecision')}
-              </span>
-            ) : null}
             {editing && data?.version && data.version !== '1.6' ? (
               <span className="muted small">{t('cartoDmnSavedAs16', { version: data.version })}</span>
             ) : null}
@@ -339,22 +339,45 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
               <DecisionEditor
                 xml={content.data.content}
                 references={content.data.references}
+                styles={content.data.styles}
                 view={view}
                 readOnly={!editing}
                 related={related}
-                onChanged={editing ? () => setDirty(true) : undefined}
+                onChanged={() => {
+                  if (editing) setDirty(true)
+                  setRevision((n) => n + 1)
+                }}
+                onSelection={setSelection}
                 onViewChange={setView}
                 onDecisionCount={setDecisionCount}
-                onSelectNeeded={setSelectNeeded}
                 attach={editing ? attach : undefined}
                 onReady={(opened) => {
                   element.current = opened
+                  setSelection([])
+                  setRevision((n) => n + 1)
                   setReady(true)
                   setDirty(false)
                   setWarnings([])
                 }}
               />
             ) : null}
+            <aside className="carto-dmn-inspector" aria-label={t('cartoDmnProps')}>
+              {ready ? (
+                <DecisionInspector
+                  element={element.current}
+                  selection={selection}
+                  revision={revision}
+                  readOnly={!editing}
+                  spaceId={spaceId}
+                  branchId={branchId}
+                  decisionKey={decisionKey}
+                  onAttached={(tool) => {
+                    setDirty(true)
+                    warnIfMissing(tool)
+                  }}
+                />
+              ) : null}
+            </aside>
           </div>
         </>
       ) : null}

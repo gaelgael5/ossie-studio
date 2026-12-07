@@ -193,9 +193,12 @@ CATALOG: tuple[Primitive, ...] = (
         access="read",
         capability="spaces:read",
         description=(
-            "Read the commit message of the user's next publication on a branch, as shown on "
-            "the publication page (empty if none yet; has_draft false when there is nothing to "
-            "publish). Only when acting for a user."
+            "Read the commit message of the user's next publication on a branch: the 'Commit "
+            "comment' field of the publication page (empty if none yet; has_draft false when "
+            "there is nothing to publish). Only set_commit_message fills that field: a text shown "
+            "in the chat does not. If set_commit_message is not among your tools, tell the user "
+            "to grant 'Write the commit comment' in the agent profile given to you. Only when "
+            "acting for a user."
         ),
         person_only=True,
     ),
@@ -205,10 +208,13 @@ CATALOG: tuple[Primitive, ...] = (
         access="write",
         capability="spaces:read",
         description=(
-            "Write the commit message of the user's next publication on a branch: replaces the "
-            "whole text (first line = title, blank line, details). The user sees it on the "
-            "publication page and can change it before publishing; you never publish. Needs a "
-            "draft with changes. Kept with the draft; reset once published."
+            "Write the commit message of the user's next publication on a branch into the "
+            "'Commit comment' field of the publication page: replaces the whole text (first "
+            "line = title, blank line, details). When the user asks you to write, draft or "
+            "propose the commit message, call this tool with your text instead of only showing "
+            "it in the chat: the user confirms the write, then sees it in the field and can "
+            "change it before publishing. You never publish. Needs a draft with changes. Kept "
+            "with the draft; reset once published."
         ),
         person_only=True,
         idempotent=True,

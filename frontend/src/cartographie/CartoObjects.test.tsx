@@ -502,7 +502,12 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
     // Fiche en lecture d'abord (epic « Property grid ») : un clic ouvre le champ.
     await user.click(await screen.findByRole('button', { name: 'Modifier criticite' }))
     await user.click(screen.getByRole('radio', { name: 'haute' }))
-    await user.click(screen.getByRole('button', { name: 'Créer' }))
+    // La fiche remonte ses erreurs de validation après les données (JSON Forms les
+    // transmet avec 10 ms de délai) : « Créer » ne s'active qu'ensuite. Cliqué avant, le
+    // clic tombait sur un bouton encore désactivé et rien n'était envoyé (bug d1833e5e).
+    const create = screen.getByRole('button', { name: 'Créer' })
+    await waitFor(() => expect(create).toBeEnabled())
+    await user.click(create)
     await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true))
     // La fiche de l'objet créé s'ouvre.
     expect(await screen.findByRole('heading', { name: 'Fiche APP-NOUVELLE' })).toBeInTheDocument()

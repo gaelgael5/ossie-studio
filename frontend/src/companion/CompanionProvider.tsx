@@ -2,7 +2,14 @@ import { createContext, type ReactNode, useCallback, useContext, useEffect, useM
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useLocation } from 'react-router-dom'
 import { api } from '../apiClient'
-import type { CompanionAvailable, CompanionContext, CompanionEvent, CompanionMessage } from '../apiClient'
+import type {
+  CompanionAttachment,
+  CompanionAttachmentInfo,
+  CompanionAvailable,
+  CompanionContext,
+  CompanionEvent,
+  CompanionMessage,
+} from '../apiClient'
 import { isLostResponse } from '../errors'
 
 // État du volet de conversation avec le compagnon (epic « Compagnons », ticket
@@ -30,6 +37,8 @@ export type WriteRequest = {
 /** La réponse en cours d'écriture, reconstituée fragment par fragment. */
 export type LiveReply = {
   prompt: string
+  /** Fichiers joints au message en cours (nom et taille). */
+  attachments: CompanionAttachmentInfo[]
   parts: string[]
   pending: string
   tools: { id: string; tool: string; success?: boolean }[]
@@ -53,7 +62,7 @@ type CompanionState = {
   decide: (callId: string, accepted: boolean) => Promise<void>
   sending: boolean
   sendError: unknown
-  send: (text: string) => void
+  send: (text: string, attachments?: CompanionAttachment[]) => void
   reset: () => Promise<void>
   resetting: boolean
   setSelection: (selection: SelectedObject | null) => void
@@ -163,11 +172,20 @@ export function CompanionProvider({ email, children }: { email: string; children
     queryClient.invalidateQueries({ predicate: (q) => !String(q.queryKey[0]).startsWith('compan') })
 
   const sendMutation = useMutation({
-    mutationFn: async (text: string) => {
+    mutationFn: async ({ text, attachments }: { text: string; attachments: CompanionAttachment[] }) => {
       const context: CompanionContext = { screen: pathname, ...(selection ? { object: selection } : {}) }
-      setLive({ prompt: text, parts: [], pending: '', tools: [], confirmations: [], error: null })
+      setLive({
+        prompt: text,
+        attachments: attachments.map((a) => ({ name: a.name, size: new Blob([a.content]).size })),
+        parts: [],
+        pending: '',
+        tools: [],
+        confirmations: [],
+        error: null,
+      })
       const confirmed = new Set<string>()
-      await api.streamCompanionMessage(id, { text, context }, (event) => {
+      const body = { text, context, ...(attachments.length > 0 ? { attachments } : {}) }
+      await api.streamCompanionMessage(id, body, (event) => {
         setLive((reply) => (reply ? applyEvent(reply, event) : reply))
         if (event.type === 'confirmed' && event.success && event.tool_call_id) confirmed.add(event.tool_call_id)
         // Écriture acceptée et faite : l'écran de gauche relit ses données.
@@ -209,7 +227,7 @@ export function CompanionProvider({ email, children }: { email: string; children
     },
     sending: sendMutation.isPending,
     sendError: sendMutation.error,
-    send: (text) => sendMutation.mutate(text),
+    send: (text, attachments = []) => sendMutation.mutate({ text, attachments }),
     reset: async () => {
       await resetMutation.mutateAsync()
     },

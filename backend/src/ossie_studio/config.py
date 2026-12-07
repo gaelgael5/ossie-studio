@@ -68,6 +68,10 @@ class Settings(BaseSettings):
     # vues qui ont des fichiers à valider (modifiable sur la page « Paramètres »), et le
     # travailleur qui vide la file (coupé dans les tests, qui lancent les passes).
     validation_interval_minutes: int = 10
+    # Fichiers joints à un message au compagnon : taille cumulée maximale (octets) de ceux
+    # d'un même message. Variable COMPANION_ATTACHMENT_MAX_BYTES ; valeur par défaut, une
+    # valeur posée sur la page « Paramètres » prime (demande de Gael du 07/12/2026).
+    companion_attachment_max_bytes: int = 200 * 1024
     validation_worker: bool = True
     # Minuteur de la surveillance des branches distantes (ticket ccb505f1) : coupé dans
     # les tests, qui lancent les passes eux-mêmes.

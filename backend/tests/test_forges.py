@@ -256,3 +256,45 @@ async def test_github_branche_par_defaut_lue_ou_none() -> None:
             await GitHubStrategy().default_branch(client, "https://github.com", "t", "acme/x")
             is None
         )
+
+
+@pytest.mark.parametrize(
+    ("base", "url", "expected"),
+    [
+        # L'adresse exacte de l'espace qui renvoyait 404 à la publication.
+        (
+            "https://dev.azure.com/pickupsa",
+            "https://dev.azure.com/pickupsa/Pickup/_git/Architecture-COR-Documentation",
+            "Pickup/Architecture-COR-Documentation",
+        ),
+        ("https://dev.azure.com/org/", "https://dev.azure.com/org/P/_git/R.git", "P/R"),
+        ("https://dev.azure.com/org", "https://dev.azure.com/org/P/_git/R/", "P/R"),
+        ("https://dev.azure.com/org", "https://org@dev.azure.com/org/P/_git/R", "P/R"),
+        (
+            "https://dev.azure.com/org",
+            "https://dev.azure.com/org/Mon%20Projet/_git/Mon%20D",
+            "Mon Projet/Mon D",
+        ),
+        ("https://dev.azure.com/org", "https://dev.azure.com/org/_git/Solo", "Solo/Solo"),
+        ("https://dev.azure.com/org", "https://dev.azure.com/org/my_git/_git/R", "my_git/R"),
+        ("https://org.visualstudio.com", "https://org.visualstudio.com/P/_git/R", "P/R"),
+        ("https://dev.azure.com/org", "https://dev.azure.com/org/P/R", "P/R"),
+    ],
+)
+def test_azure_nom_du_depot_pour_l_api(base: str, url: str, expected: str) -> None:
+    """Azure DevOps : l'adresse est « projet/_git/dépôt », l'API attend « projet/dépôt »."""
+    from ossie_studio.forges.azure import _repo_api
+
+    strategy = AzureDevOpsStrategy()
+    name = strategy.repo_name(base, url)
+    assert name == expected
+    assert "/_git" not in _repo_api(base, name)
+    # L'inverse de l'URL de clone.
+    assert strategy.repo_name(base, strategy.git_clone_url(base, name)) == name
+
+
+def test_github_et_gitlab_nom_du_depot_inchange() -> None:
+    github = GitHubStrategy()
+    gitlab = GitLabStrategy()
+    assert github.repo_name("https://github.com", "https://github.com/octocat/r.git") == "octocat/r"
+    assert gitlab.repo_name("https://gitlab.x.org/", "https://gitlab.x.org/g/sous/p") == "g/sous/p"

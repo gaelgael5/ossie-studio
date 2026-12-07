@@ -15,7 +15,7 @@ export const DMN_TAG = 'urban-dmn'
 /** L'événement émis après chaque modification du modèle (`CHANGE_EVENT`). */
 export const DMN_CHANGE_EVENT = 'urban-dmn-change'
 /** L'événement émis à chaque changement de la vue affichée, quelle qu'en soit l'origine
- * (méthode de l'hôte ou geste dans l'éditeur, « Back to Diagram »…) : `VIEW_EVENT` (0.1.1).
+ * (méthode de l'hôte ou geste dans l'éditeur, bouton « Retour au schéma »…) : `VIEW_EVENT`.
  * Il n'émet jamais `urban-dmn-change`. */
 export const DMN_VIEW_EVENT = 'urban-dmn-view'
 /** L'événement émis à chaque changement de la sélection du schéma (`SELECTION_EVENT`) :
@@ -40,9 +40,9 @@ export interface DmnAddOptions extends DmnObjectRef {
   position?: { x: number; y: number }
 }
 
-/** Ce que reçoit le délégué « attach » (`AttachContext`, 0.1.1) : la commande
- * « Rattacher » du composant, sur une Input Data ou une Knowledge Source existante — et,
- * depuis la 1.0.0, sur une décision ou un modèle de connaissance. */
+/** Ce que reçoit le délégué « attach » (`AttachContext`) : la commande « Rattacher » du
+ * composant, sur une Input Data, une Knowledge Source, une décision ou un modèle de
+ * connaissance existants (ces deux derniers depuis la 1.0.0). */
 export interface DmnAttachContext {
   elementId: string
   kind: DmnReferencedKind
@@ -60,7 +60,7 @@ export interface DmnReference extends DmnObjectRef {
   nom: string
 }
 
-/** Un élément sélectionné dans le schéma (`SelectedElement`, 0.3.0). */
+/** Un élément sélectionné dans le schéma (`SelectedElement`). */
 export interface DmnSelectedElement {
   elementId: string
   /** Nature DMN : decision, inputData, knowledgeSource, bkm… */
@@ -85,6 +85,61 @@ export interface DmnSearchCandidate {
   objet: { cle: string; type?: string; nom?: string }
 }
 
+/** Une propriété modifiable d'un élément du schéma (`ElementPropertyName`, 1.0.0). */
+export type DmnPropertyName =
+  | 'nom'
+  | 'description'
+  | 'typeDonnee'
+  | 'question'
+  | 'reponsesAdmises'
+  | 'typeSource'
+  | 'emplacement'
+  | 'texte'
+
+/** Les propriétés d'un élément (`ElementProperties`) : `champs` dit lesquelles sa nature a,
+ * dans l'ordre d'affichage. */
+export type DmnElementProperties = Partial<Record<DmnPropertyName, string>> & {
+  elementId: string
+  nature: string
+  champs: DmnPropertyName[]
+  reference?: DmnObjectRef
+}
+
+/** Les propriétés globales du modèle (`ModelProperties`). */
+export interface DmnModelProperties {
+  nom: string
+  description: string
+  /** L'URI écrite dans le fichier ; absente, la norme veut dire FEEL. */
+  langageExpression?: string
+  langageExpressionLibelle: string
+  espaceDeNoms: string
+}
+
+/** Les valeurs à proposer en liste plutôt qu'en texte libre (`PropertyChoices`). */
+export interface DmnPropertyChoices {
+  typesDeDonnee: { id: string; libelle: string; origine: 'feel' | 'modele' }[]
+  langagesExpression: { libelle: string; uri: string }[]
+}
+
+/** Le style d'une forme (`UrbanDmnNodeStyle`). */
+export interface DmnNodeStyle {
+  fond?: string
+  trait?: string
+  police?: string
+  traitStyle?: 'solid' | 'dashed' | 'dotted'
+}
+
+/** Le style du composant pour un style réglé dans Ossie (`motif` → `traitStyle`). */
+export function nodeStyleOf(style: { fond?: string; trait?: string; police?: string; motif?: DmnNodeStyle['traitStyle'] } | undefined): DmnNodeStyle | undefined {
+  if (!style) return undefined
+  const out: DmnNodeStyle = {}
+  if (style.fond) out.fond = style.fond
+  if (style.trait) out.trait = style.trait
+  if (style.police) out.police = style.police
+  if (style.motif) out.traitStyle = style.motif
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
 /** Le résumé du modèle ouvert (`UrbanDmnSummary`) : des compteurs, pas la liste des éléments. */
 export interface DmnSummary {
   decisions: number
@@ -94,13 +149,15 @@ export interface DmnSummary {
   references: DmnReference[]
 }
 
-/** `getExportCapabilities` et `exportDiagram` (standard d'export urban-*, depuis 0.3.0) :
- * voir `urbanExport.ts` ; absentes d'une version plus ancienne. */
+/** `getExportCapabilities` et `exportDiagram` (standard d'export urban-*) : voir
+ * `urbanExport.ts`. */
 export interface DmnElement extends HTMLElement, StandardExport {
-  /** Lecture seule (0.1.1) : le même éditeur, verrouillé ; posé avant l'ajout à la page. */
+  /** Lecture seule : le même éditeur, verrouillé ; posé avant l'ajout à la page. */
   readOnly: boolean
   delegates: {
     resolveObjectName?: (ref: DmnObjectRef) => string | undefined
+    /** Le style d'un élément rattaché à sa création (`UrbanDmnNodeStyle`), par type. */
+    resolveNodeStyle?: (ref: DmnObjectRef & { kind: DmnReferencedKind }) => DmnNodeStyle | undefined
     /** Absent : pas de commande « Rattacher » (jamais en lecture seule). */
     attach?: (context: DmnAttachContext) => Promise<DmnHostObject | null>
     /** La recherche confiée à l'hôte (2.0.0) : reçoit TOUS les éléments dessinés sur le
@@ -112,10 +169,26 @@ export interface DmnElement extends HTMLElement, StandardExport {
   getXml: () => string
   addReferencedNode: (options: DmnAddOptions) => string
   references: () => DmnReference[]
-  /** Les éléments sélectionnés du schéma (0.3.0). */
+  /** Les éléments sélectionnés du schéma. */
   readonly selection: DmnSelectedElement[]
   /** Lève une erreur si aucun modèle n'est ouvert. */
   getSummary: () => DmnSummary
+  /** API de propriétés (1.0.0) : la grille est celle d'Ossie (ticket dd4e4967). Une écriture
+   *  refusée lève (`valeur_invalide`, `propriete_inconnue`, `lecture_seule`) sans rien
+   *  écrire ; sinon une écriture qui change le modèle émet `urban-dmn-change`. */
+  getElementProperties: (elementId: string) => DmnElementProperties
+  setElementProperties: (elementId: string, patch: Partial<Record<DmnPropertyName, string>>) => boolean
+  getModelProperties: () => DmnModelProperties
+  setModelProperties: (patch: Partial<Pick<DmnModelProperties, 'nom' | 'description' | 'langageExpression' | 'espaceDeNoms'>>) => boolean
+  getPropertyChoices: () => DmnPropertyChoices
+  /** Fusionne le style d'une forme : couleurs écrites dans le fichier, motif de trait en
+   *  présentation seulement. Lève sans forme dessinée, et en lecture seule. */
+  setNodeStyle: (elementId: string, style: DmnNodeStyle) => void
+  /** Pose (ou remplace) la référence d'un élément existant et le renomme si `nom` est donné. */
+  setElementReference: (elementId: string, objet: DmnObjectRef & { nom?: string }) => void
+  /** Les décisions du modèle courant, enregistré ou non (1.0.0) ; lève `aucun_modele` sans
+   *  modèle ouvert. */
+  decisions: () => DmnDecisionEntry[]
   refreshReferencedNames: (objects: ReadonlyArray<CartoDmnObject>) => number
   openDecisionTable: (nodeId?: string) => Promise<string>
   closeDecisionTable: () => void
@@ -170,32 +243,48 @@ export function dmnNavigator(element: DmnElement, linked?: LinkedSearch<DmnSearc
   }
 }
 
-/** Ce que fait « Table » (ticket a82fa90f) : ouvrir une décision (sans id : la seule du
- * modèle, ou nombre inconnu), demander laquelle parmi celles sélectionnées, demander d'en
- * sélectionner une, ou rien (aucune décision). */
+/** Une décision du modèle (`DecisionEntry`, 1.0.0) : dessinée ou non, dans l'ordre du
+ * modèle ; `elementId` va tel quel à `openDecisionTable`. */
+export interface DmnDecisionEntry {
+  elementId: string
+  nom: string
+  /** Vrai quand son expression est une table de décision. */
+  aTable: boolean
+}
+
+/** Ce que fait « Table » (tickets a82fa90f et f797b23c) : ouvrir une décision (sans id :
+ * liste illisible), demander laquelle (`among` : parmi celles sélectionnées, ou parmi toutes
+ * celles du modèle), ou rien (aucune décision). */
 export type DmnTableTarget =
   | { kind: 'open'; decisionId?: string }
-  | { kind: 'choose'; decisions: DmnSelectedElement[] }
-  | { kind: 'select' }
+  | { kind: 'choose'; among: 'selection' | 'model'; decisions: DmnDecisionEntry[] }
   | { kind: 'none' }
 
-/** `decisionCount` : nombre de décisions du modèle, `null` s'il n'a pas pu être lu. */
-export function tableTarget(selection: ReadonlyArray<DmnSelectedElement>, decisionCount: number | null): DmnTableTarget {
+/** `decisions` : les décisions du modèle (`decisions()`), `null` si elles n'ont pas pu être
+ * lues. */
+export function tableTarget(
+  selection: ReadonlyArray<DmnSelectedElement>,
+  decisions: ReadonlyArray<DmnDecisionEntry> | null,
+): DmnTableTarget {
   // Une Input Data (ou tout autre élément) sélectionnée compte comme « aucune décision
-  // sélectionnée » ; une sélection multiple ne garde que ses décisions (critères 4 et 5).
+  // sélectionnée » ; une sélection multiple ne garde que ses décisions.
   const selected = selection.filter((e) => e.nature === 'decision')
   if (selected.length === 1) return { kind: 'open', decisionId: selected[0]!.elementId }
-  if (selected.length > 1) return { kind: 'choose', decisions: selected }
-  if (decisionCount === 0) return { kind: 'none' }
-  // Sans id, le composant ouvre la première décision du modèle : c'est la bonne quand il
-  // n'y en a qu'une. Nombre illisible : repli sur ce comportement, celui d'avant le ticket.
-  if (decisionCount === null || decisionCount === 1) return { kind: 'open' }
-  // Plusieurs décisions, aucune sélectionnée : le ticket voudrait la liste de toutes les
-  // décisions, mais le contrat 0.3.0 n'en donne que le nombre (`getSummary`) et la sélection.
-  // Écarté : lire le XML côté Ossie (l'hôte ne parse pas le DMN, règle du composant). On
-  // demande donc de sélectionner la décision dans le schéma, plutôt que d'ouvrir au hasard
-  // la première — c'est ce hasard qui a montré à Gael une table sans rapport avec son dessin.
-  return { kind: 'select' }
+  if (selected.length > 1) {
+    const entry = (e: DmnSelectedElement): DmnDecisionEntry =>
+      decisions?.find((d) => d.elementId === e.elementId) ?? { elementId: e.elementId, nom: e.nom, aTable: true }
+    return { kind: 'choose', among: 'selection', decisions: selected.map(entry) }
+  }
+  // Liste illisible (`decisions()` a levé) : repli VOLONTAIRE sur l'ouverture sans id, où le
+  // composant prend la première décision — le comportement d'avant ces tickets, plutôt
+  // qu'une erreur qui bloquerait le bouton (critère 6 du ticket f797b23c).
+  if (decisions === null) return { kind: 'open' }
+  if (decisions.length === 0) return { kind: 'none' }
+  if (decisions.length === 1) return { kind: 'open', decisionId: decisions[0]!.elementId }
+  // Plusieurs décisions, aucune sélectionnée : toutes sont proposées, celles sans table
+  // comprises (le composant offre alors d'en créer une). Écarté : lire le XML côté Ossie
+  // pour les lister — l'hôte n'analyse pas le DMN ; `decisions()` (1.0.0) les donne.
+  return { kind: 'choose', among: 'model', decisions: [...decisions] }
 }
 
 /** Chargé une fois pour toute la page. */
@@ -217,21 +306,4 @@ export function loadUrbanDmn(): Promise<void> {
     }).then(() => customElements.whenDefined(DMN_TAG).then(() => undefined))
   }
   return loading
-}
-
-/** Une place libre pour un objet posé, sous les formes du dessin (le composant pose
- * sinon chaque nouvel élément au même endroit, par-dessus les autres). */
-export function freePosition(xml: string): { x: number; y: number } {
-  const doc = new DOMParser().parseFromString(xml, 'application/xml')
-  const bounds = Array.from(doc.getElementsByTagNameNS('*', 'Bounds'))
-    .filter((b) => b.parentElement?.localName === 'DMNShape')
-    .map((b) => ({
-      x: Number(b.getAttribute('x') ?? 0),
-      y: Number(b.getAttribute('y') ?? 0),
-      height: Number(b.getAttribute('height') ?? 0),
-    }))
-  if (bounds.length === 0) return { x: 80, y: 80 }
-  const left = Math.min(...bounds.map((b) => b.x))
-  const bottom = Math.max(...bounds.map((b) => b.y + b.height))
-  return { x: left, y: bottom + 40 }
 }

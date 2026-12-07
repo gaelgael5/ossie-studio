@@ -3011,6 +3011,10 @@ export interface CompanionAvailable {
   linked: boolean
   /** Longueur maximale d'un message : au-delà, refusé (jamais tronqué). */
   max_chars: number
+  /** Taille cumulée maximale des fichiers joints à un message, en octets (page Paramètres). */
+  max_attachment_bytes: number
+  /** Nombre maximal de fichiers joints à un message. */
+  max_attachments: number
 }
 
 /** Ma liaison à un compagnon accepté (ticket 97a9e0c6) : jamais le jeton. */
@@ -3392,6 +3396,20 @@ export interface CompanionMessage {
   tools: { tool: string; success: boolean }[]
   error: string | null
   created_at: string
+  /** Fichiers joints au message de la personne : nom et taille (le contenu n'est pas gardé). */
+  attachments?: CompanionAttachmentInfo[]
+}
+
+/** Un fichier joint, tel que la conversation le montre. */
+export interface CompanionAttachmentInfo {
+  name: string
+  size: number
+}
+
+/** Un fichier texte joint à un message, lu par le navigateur. */
+export interface CompanionAttachment {
+  name: string
+  content: string
 }
 
 /** Un fragment de la réponse, reçu au fil de l'eau (SSE). */
@@ -3421,7 +3439,7 @@ export interface CompanionContext {
  * le tour a pu aller au bout côté serveur, qui le stocke même interrompu. */
 async function streamCompanionMessage(
   id: string,
-  body: { text: string; context?: CompanionContext },
+  body: { text: string; context?: CompanionContext; attachments?: CompanionAttachment[] },
   onEvent: (event: CompanionEvent) => void,
 ): Promise<void> {
   const response = await send(`/api/companions/${encodeURIComponent(id)}/messages`, {
@@ -4454,10 +4472,39 @@ export interface CartoDmnTool {
   nom: string
   type: string
   ref: CartoRef
-  element: 'inputData' | 'knowledgeSource'
+  /** L'élément DMN créé à la pose (`kind` d'urban-dmn) ; décision et BKM selon la
+   *  personnalisation (ticket 78636c31). */
+  element: 'inputData' | 'knowledgeSource' | 'decision' | 'bkm'
   icone: string
   description: string
   relation_manquante?: CartoDmnMissing
+}
+
+/** Le style d'une forme DMN réglé par type (ticket 78636c31) : couleurs `#rrggbb` et motif
+ * de trait. */
+export interface DmnShapeStyle {
+  fond?: string
+  trait?: string
+  police?: string
+  motif?: 'solid' | 'dashed' | 'dotted'
+}
+
+/** La personnalisation des diagrammes DMN (`cartographie/personnalisation/dmn.yaml`) :
+ * types ArchiMate admis par élément DMN (élément absent : tous), style par type ArchiMate. */
+export interface DmnSettings {
+  admis: Partial<Record<'input_data' | 'knowledge_source' | 'decision' | 'business_knowledge_model', string[]>>
+  styles: Record<string, DmnShapeStyle>
+}
+
+export interface DmnSettingsAnswer {
+  path: string
+  reglages: DmnSettings
+  /** Les types ArchiMate d'objet sur lesquels l'espace a bâti des types (lignes de l'écran). */
+  types: { archimate: string; label: string; types: { slug: string; title: string }[] }[]
+  /** Types réglés dont plus aucun type de l'espace ne dépend. */
+  absents: string[]
+  problems: CartoProblem[]
+  revision?: string | null
 }
 
 export interface CartoDmnToolGroup {
@@ -6043,9 +6090,16 @@ export const api = {
     ),
   /** Le fichier DMN tel quel et les objets référencés (noms à jour), pour le composant. */
   getCartoDecisionContent: (spaceId: string, branchId: string, key: string) =>
-    apiFetch<{ key: string; content: string; references: CartoDmnObject[] }>(
+    apiFetch<{ key: string; content: string; references: CartoDmnObject[]; styles?: Record<string, DmnShapeStyle> }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/decisions/${encodeURIComponent(key)}/contenu`,
     ),
+  getDmnSettings: (spaceId: string, branchId: string) =>
+    apiFetch<DmnSettingsAnswer>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/personnalisation/dmn`),
+  saveDmnSettings: (spaceId: string, branchId: string, body: DmnSettings) =>
+    apiFetch<DmnSettingsAnswer>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/personnalisation/dmn`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
   getCartoDecisionToolbox: (spaceId: string, branchId: string, key: string) =>
     apiFetch<{ detail_of: string | null; groupes: CartoDmnToolGroup[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/decisions/${encodeURIComponent(key)}/outils`,

@@ -74,5 +74,5 @@ export function useCommitMessage(spaceId: string, branchId: string, draft: Draft
     setText('')
   }
 
-  return { text, error, change, flush, hold, reset, max: draft?.limits.commit_message }
+  return { text, error, change, flush, hold, reset, max: draft?.limits?.commit_message }
 }
