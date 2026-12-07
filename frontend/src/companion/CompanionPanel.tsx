@@ -102,14 +102,20 @@ function Conversation() {
   const [draft, setDraft] = useState('')
   const end = useRef<HTMLDivElement>(null)
   const live = companion?.live ?? null
-  const liveLength = live ? replyText(live).length + live.tools.length : 0
   const count = companion?.messages.length ?? 0
-  // Suivre la réponse qui s'écrit, et le dernier message à l'ouverture. Corps entre
-  // accolades : les navigateurs récents font rendre une promesse à scrollIntoView, que
-  // React prendrait pour la fonction de nettoyage et appellerait (« u is not a function »).
+  // Ce qui doit faire descendre le fil : le message envoyé lui-même (Gael, 07/12/2026 : au
+  // moment de l'envoi, il restait caché jusqu'à la réponse — la réponse vide ne changeait
+  // pas la longueur suivie), la réponse qui s'écrit, ses outils, ses demandes de
+  // confirmation, et le dernier message à l'ouverture.
+  const follow = live
+    ? `live:${live.prompt.length}:${replyText(live).length}:${live.tools.length}:${live.confirmations.length}`
+    : 'idle'
+  // Corps entre accolades : les navigateurs récents font rendre une promesse à
+  // scrollIntoView, que React prendrait pour la fonction de nettoyage et appellerait
+  // (« u is not a function »).
   useEffect(() => {
     end.current?.scrollIntoView?.({ block: 'end' })
-  }, [liveLength, count])
+  }, [follow, count])
   if (!companion?.companion) return null
   return (
     <>

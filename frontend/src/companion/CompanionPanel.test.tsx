@@ -161,6 +161,25 @@ describe('Volet du compagnon', () => {
     expect(posts[0]?.body.context).toEqual({ screen: '/depart' })
   })
 
+  it('le fil descend dès l’envoi, sans attendre la réponse', async () => {
+    // Gael, 07/12/2026 : le message envoyé restait caché jusqu'à la réponse.
+    const scroll = vi.fn()
+    Element.prototype.scrollIntoView = scroll
+    setup()
+    const { user, panel } = await openPanel()
+    await waitFor(() => expect(within(panel).queryByText('Chargement…')).toBeNull())
+    nextReply = controlledStream()
+    scroll.mockClear()
+    await user.type(within(panel).getByLabelText('Message au compagnon'), 'bonjour{Enter}')
+    expect(await within(panel).findByText('bonjour')).toBeInTheDocument()
+    // Aucun fragment de réponse reçu : le fil est déjà descendu sur le message envoyé.
+    await waitFor(() => expect(scroll).toHaveBeenCalled())
+    act(() => {
+      nextReply!.push(sse([{ type: 'done' }]))
+      nextReply!.close()
+    })
+  })
+
   it('le contexte porte l’écran et l’objet sélectionné', async () => {
     setup('/objet')
     const { user, panel } = await openPanel()
