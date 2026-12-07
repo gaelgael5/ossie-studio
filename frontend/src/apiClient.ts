@@ -6953,6 +6953,12 @@ export const api = {
       `/api/spaces/${spaceId}/branches/${branchId}/draft/revert`,
       { method: 'POST', body: JSON.stringify(body) },
     ),
+  /** « Fusionner maintenant » : la fusion de ma publication en attente est reproposée à la forge. */
+  mergePublication: (spaceId: string, branchId: string) =>
+    apiFetch<{ result: 'merged' | 'refused'; reason?: string }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/draft/publication/merge`,
+      { method: 'POST' },
+    ),
   withdrawPublication: (spaceId: string, branchId: string) =>
     apiFetch<{ publication: PendingPublication }>(
       `/api/spaces/${spaceId}/branches/${branchId}/draft/publication/withdraw`,

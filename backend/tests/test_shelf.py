@@ -391,3 +391,42 @@ async def test_retirer_ma_publication_rend_son_commentaire(
     await sp.client.put(f"{sp.base}/draft/commit-message", json={"message": "Écrit depuis"})
     assert (await sp.client.post(f"{sp.base}/draft/publication/withdraw")).status_code == 200
     assert (await sp.client.get(f"{sp.base}/draft")).json()["commit_message"] == "Écrit depuis"
+
+
+async def test_fusionner_maintenant_repropose_la_fusion_de_ma_publication(
+    app: FastAPI, sp: ApiSpace, forge: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Gael, 07/12/2026 : « fais en sorte que Ossie repropose la publication ». La forge
+    refuse d'abord (protection de branche) : la publication reste en attente avec la
+    raison ; la protection levée, la fusion reproposée aboutit et se règle."""
+    monkeypatch.setattr(fake_forge, "PROTECTED_BASES", {BASE})
+    await draft_write(app, sp, OBJ, {"a": 1})
+    await set_credential(app, sp)
+    await _caps(app, "spaces:pr_merge")
+    assert (await _publish(sp))["outcome"] == "pr"
+
+    refused = await sp.client.post(f"{sp.base}/draft/publication/merge")
+    assert refused.status_code == 200, refused.text
+    assert refused.json()["result"] == "refused"
+    assert "approving review is required" in refused.json()["reason"]
+    assert (await _readiness(app, sp))["pending_publication"] is not None
+
+    monkeypatch.setattr(fake_forge, "PROTECTED_BASES", set())
+    merged = await sp.client.post(f"{sp.base}/draft/publication/merge")
+    assert merged.status_code == 200, merged.text
+    assert merged.json() == {"result": "merged"}
+    assert load_schema(forge_read(sp, OBJ) or "") == {"a": 1}
+    assert _personal(sp) == []
+    ready = await _readiness(app, sp)
+    assert ready["pending_publication"] is None
+    again = await sp.client.post(f"{sp.base}/draft/publication/merge")
+    assert again.status_code == 409 and again.json()["error"] == "publication_not_pending"
+
+
+async def test_fusionner_maintenant_demande_le_droit_de_fusion(
+    app: FastAPI, sp: ApiSpace, forge: Any
+) -> None:
+    await _pending_pr(app, sp)  # publiée avec « ouvrir une PR » seulement
+    response = await sp.client.post(f"{sp.base}/draft/publication/merge")
+    assert response.status_code == 403
+    assert response.json()["error"] == "review_not_allowed"

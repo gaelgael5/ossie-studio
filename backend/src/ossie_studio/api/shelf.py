@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, Request
 from ossie_studio.api.common import CurrentUser, SpacesPublish, SpacesRead
 from ossie_studio.crypto import CryptoService
 from ossie_studio.deps import ConnDep, get_crypto
-from ossie_studio.drafts import settle
+from ossie_studio.drafts import remerge, settle
 from ossie_studio.drafts.shelf import db_get_shelf
 from ossie_studio.errors import ApiError
 from ossie_studio.spaces.workdir import WorkdirError
@@ -85,3 +85,24 @@ async def withdraw(
     except WorkdirError as exc:
         raise _workdir_error(exc) from None
     return {"publication": publication.payload()}
+
+
+@router.post("/publication/merge")
+async def merge_publication(
+    request: Request,
+    conn: ConnDep,
+    crypto: CryptoDep,
+    _: SpacesPublish,
+    user: CurrentUser,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+) -> dict[str, object]:
+    """« Fusionner maintenant » : la fusion de ma publication en attente est reproposée
+    à la forge (Gael, 07/12/2026). Refusée par la forge : 200 avec la raison, la
+    publication reste en attente."""
+    try:
+        return await remerge.merge_pending(
+            request.app.state, conn, crypto, user, space_id, branch_id
+        )
+    except WorkdirError as exc:
+        raise _workdir_error(exc) from None
