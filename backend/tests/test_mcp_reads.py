@@ -553,6 +553,21 @@ async def test_capacite_d_un_autre_espace_ne_vaut_pas_ici(app: FastAPI, space: A
     body = await _refusal_body(app, "ana", "list_documents", _ids(space, document_type="source"))
     assert body["error"] == "space_not_found" and body["spaces"] == ["autre"]
 
+    # L'espace visible, sans le droit de l'outil sur lui (sources:read) : refusé.
+    async with app.state.pool.acquire() as conn:
+        viewer = await conn.fetchval(
+            "INSERT INTO profiles (name, capabilities) VALUES ('voit', '{spaces:read}') "
+            "RETURNING id"
+        )
+        await conn.execute(
+            "INSERT INTO space_team_profiles (space_id, team_id, profile_id) VALUES ($1, $2, $3)",
+            uuid.UUID(space.space_id),
+            team,
+            viewer,
+        )
+    graph = _ids(space, source="ventes", path="commande.schema.yaml")
+    assert await _refusal(app, "ana", "get_reference_graph", graph) == "primitive_forbidden"
+
 
 async def test_branche_introuvable_le_refus_donne_les_branches_de_l_espace(
     app: FastAPI, space: ApiSpace

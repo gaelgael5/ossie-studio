@@ -254,9 +254,8 @@ async def test_cle_liste_les_outils_et_appelle_list_spaces(app: FastAPI) -> None
     assert not result.is_error
     spaces = result.structured_content["spaces"]
     assert [s["id"] for s in spaces] == [str(space_id)]
-    assert spaces[0]["branches"] == [
-        {"id": spaces[0]["branches"][0]["id"], "name": "work/principale", "kind": "base"}
-    ]
+    # Plus d'identifiant de branche : on la désigne par son nom, la base par défaut.
+    assert spaces[0]["branches"] == [{"name": "work/principale", "kind": "base"}]
 
 
 async def test_appelant_sans_primitive_voit_une_liste_vide(app: FastAPI) -> None:

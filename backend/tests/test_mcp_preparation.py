@@ -347,7 +347,8 @@ async def test_sans_droit_sur_l_espace_refuse(app: FastAPI, space: ApiSpace) -> 
         profile = await conn.fetchval("SELECT id FROM agent_profiles WHERE name = 'Préparation'")
     _wire(app, {"ana": McpCaller(kind="oauth", ref="a", agent_profile_id=profile, user_id=user_id)})
 
-    # spaces:read sur un AUTRE espace seulement : outil visible, refusé sur celui-ci.
+    # spaces:read sur un AUTRE espace seulement : outil visible, mais cet espace-ci est
+    # introuvable pour elle, et le refus ne cite que l'espace qu'elle voit.
     assert "resolve_merge" in await tool_names(app, "ana")
     for name, args in (
         ("get_merge_conflicts", _ids(space)),
@@ -355,7 +356,8 @@ async def test_sans_droit_sur_l_espace_refuse(app: FastAPI, space: ApiSpace) -> 
         ("verify_impact", _ids(space, path=ASSET)),
     ):
         refused = await _refusal(app, name, args, token="ana")
-        assert refused["error"] == "primitive_forbidden", name
+        assert refused["error"] == "space_not_found", name
+        assert refused["spaces"] == ["autre"], name
 
 
 async def test_annotations(app: FastAPI, space: ApiSpace) -> None:

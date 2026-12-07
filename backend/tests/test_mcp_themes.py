@@ -163,9 +163,9 @@ async def _read(
     space: ApiSpace,
     identity: dict[str, str],
     document_type: str = "theme",
-    branch: str | None = "draft",
+    view: str | None = "draft",
 ) -> dict[str, Any]:
-    """Un document, lu avec le brouillon de la personne (`branch` None : la version
+    """Un document, lu avec le brouillon de la personne (`view` None : la version
     publiée)."""
     error, body = await _call(
         app,
@@ -173,7 +173,7 @@ async def _read(
         space,
         document_type=document_type,
         identity=identity,
-        **({"branch": branch} if branch else {}),
+        **({"view": view} if view else {}),
     )
     assert not error, body
     found: dict[str, Any] = body
@@ -331,7 +331,7 @@ async def test_un_agent_liste_les_themes_et_lit_un_theme(app: FastAPI, space: Ap
     assert listed["version"] and "unpublished" not in listed
     # Lire : label, description, références — le type de document de l'élément et son
     # identité ; la version est celle de la liste.
-    read = await _read(app, space, {"slug": "parcours-client"}, branch=None)
+    read = await _read(app, space, {"slug": "parcours-client"}, view=None)
     assert read["content"] == {
         "label": "Parcours client",
         "description": "Ce que traverse un client.",

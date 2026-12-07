@@ -283,8 +283,9 @@ async def test_aide_dans_les_erreurs_de_format(app: FastAPI, space: ApiSpace) ->
     assert stray["aide"] == {"primitive": "list_document_types"}
     standard = await _call(app, "describe_standard", {"standard": "inconnu"})
     assert standard["error"] == "standard_unknown" and "carto-objet" in standard["expected"]
-    branch = await _call(app, "list_document_types", {"branch": "main"})
-    assert branch["aide"] == {"primitive": "describe_standard", "standard": "writing-rules"}
+    view = await _call(app, "list_document_types", {"view": "main"})
+    assert view["error"] == "view_unsupported"
+    assert view["aide"] == {"primitive": "describe_standard", "standard": "writing-rules"}
 
 
 async def test_document_type_remplace_genre(app: FastAPI, space: ApiSpace) -> None:

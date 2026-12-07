@@ -118,8 +118,8 @@ def _contracts(space: ApiSpace) -> dict[str, Any]:
     return _branch(space, view="draft", document_type="contrat", identity={"source": "boutique"})
 
 
-async def _sources(app: FastAPI, space: ApiSpace, branch: str = "draft") -> dict[str, Any]:
-    args = _branch(space, branch=branch, document_type="source")
+async def _sources(app: FastAPI, space: ApiSpace, view: str = "draft") -> dict[str, Any]:
+    args = _branch(space, view=view, document_type="source")
     listed = await _ok(app, AGENT, "list_documents", args)
     return {s["identity"]["source"]: s for s in listed["documents"]}
 
@@ -133,7 +133,7 @@ async def test_declarer_modifier_supprimer_une_source_git(app: FastAPI, space: A
     assert declared["changed_paths"] == ["sources/api/manifest.yaml"]
     draft = await _sources(app, space)
     assert draft["api"]["unpublished_changes"] == 1
-    assert "api" not in await _sources(app, space, branch="")
+    assert "api" not in await _sources(app, space, view="")
 
     updated = await _ok(
         app,
