@@ -1300,7 +1300,7 @@ requires-dist = [
     { name = "tree-sitter-typescript", specifier = ">=0.23.2" },
     { name = "urban-archimate", specifier = "==0.6.0" },
     { name = "urban-bpmn", specifier = "==0.4.0" },
-    { name = "urban-class", specifier = "==1.0.1" },
+    { name = "urban-class", specifier = "==1.0.2" },
     { name = "urban-dmn", specifier = "==3.0.1" },
     { name = "urban-http", specifier = "==0.2.0" },
     { name = "urban-json", specifier = "==0.9.0" },
@@ -2201,14 +2201,14 @@ wheels = [
 
 [[package]]
 name = "urban-class"
-version = "1.0.1"
+version = "1.0.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "starlette" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/03/ad/096eb2a0f3a0a88723ede956cbace1a39161950565d78750ebca727a574d/urban_class-1.0.1.tar.gz", hash = "sha256:66df56dd86b58230c8eeb119b333c2255af52d4297082b10f8d46eb3a8cf8d2c", size = 497346, upload-time = "2026-12-07T09:25:23.508Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/98/47/fc2a85f7d6b8d9ee360dd17569c243d7b2645899d9311bc50ed5f285de14/urban_class-1.0.2.tar.gz", hash = "sha256:cb8c4328310bf9a2fb24fb09551bcfb201cd5aaf05fb4d1306c06a5af3fa7194", size = 498759, upload-time = "2026-12-07T16:50:30.503Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/35/02/64fb625d72978b8906179708c090adda50762d674ccb38b75fdd52837fc9/urban_class-1.0.1-py3-none-any.whl", hash = "sha256:3f9a5ed7e432b8f369fddff740fc1f6fdfca22466a1c3b4c6e25437c3e203e5f", size = 513124, upload-time = "2026-12-07T09:25:22.188Z" },
+    { url = "https://files.pythonhosted.org/packages/ae/5b/cab122ce4d44a35a504fb82bf851e07850df7b11f4b6f9daad3785ba9169/urban_class-1.0.2-py3-none-any.whl", hash = "sha256:673c50ea18cd0033e2f0a254f0a2c17f63c8d7609b9fa2d7abb8505d17997370", size = 514879, upload-time = "2026-12-07T16:50:28.575Z" },
 ]
 
 [[package]]
