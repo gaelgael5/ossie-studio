@@ -18,6 +18,18 @@ import { ficheTargetOf, useFicheGuard } from './ficheAccess'
 // d'objet en pastilles avec leur nombre, tri). Une vignette ouvre la fiche.
 
 export const NEW_OBJECT_PATH = '/cartographie/objets/nouveau'
+/** Paramètres de la fiche de création (Gael, 07/12/2026) : `type` la préremplit avec ce
+ * type (« Nouveau » sur une fiche, liste filtrée sur un type) ; `copie` avec le contenu
+ * de cet objet (« Dupliquer »). */
+export const NEW_TYPE_PARAM = 'type'
+export const NEW_COPY_PARAM = 'copie'
+export function newObjectPath(type?: string, copyOf?: string): string {
+  const params = new URLSearchParams()
+  if (type) params.set(NEW_TYPE_PARAM, type)
+  if (copyOf) params.set(NEW_COPY_PARAM, copyOf)
+  const query = params.toString()
+  return query ? `${NEW_OBJECT_PATH}?${query}` : NEW_OBJECT_PATH
+}
 /** Filtre « type » qui retient les relations (tous types de relation confondus). */
 export const RELATIONS_FILTER = '@relations'
 const PAGE = 24
@@ -358,9 +370,11 @@ export function ObjectsTab({
         const last = index === groups.length - 1
         const addCard =
           last && editable && type !== RELATIONS_FILTER && display === 'cards' ? (
-            <Link to={NEW_OBJECT_PATH} className="carto-card carto-card-add">
+            // Filtrée sur un type (Gael, 07/12/2026) : la vignette nomme ce type et la
+            // fiche de création s'ouvre avec lui.
+            <Link to={newObjectPath(titles.get(type) ? type : undefined)} className="carto-card carto-card-add">
               <span>{t('cartoNewObject')}</span>
-              <span className="muted small">{t('cartoNewObjectHint')}</span>
+              <span className="muted small">{titles.get(type) ?? t('cartoNewObjectHint')}</span>
             </Link>
           ) : null
         return (

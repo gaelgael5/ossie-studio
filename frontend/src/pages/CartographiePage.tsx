@@ -19,7 +19,7 @@ import { useWorkspace } from '../workspace'
 import { asciiLower } from '../slug'
 import { AddTypeDialog } from '../cartographie/AddTypeDialog'
 import { ArchimateIcon } from '../cartographie/ArchimateIcon'
-import { ObjectsTab, NEW_OBJECT_PATH } from '../cartographie/ObjectsTab'
+import { ObjectsTab, RELATIONS_FILTER, newObjectPath } from '../cartographie/ObjectsTab'
 import { ModelsTab, MODELS_TAB_PATH } from '../cartographie/ModelsTab'
 import { NewModelDialog } from '../cartographie/NewModelDialog'
 import { ProcessesTab, PROCESSES_TAB_PATH } from '../cartographie/ProcessesTab'
@@ -117,7 +117,9 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
   const [attachingDecision, setAttachingDecision] = useState<CartoDecisionSummary | null>(null)
   const [sequenceDialog, setSequenceDialog] = useState<'new' | 'import' | null>(null)
   const [attachingSequence, setAttachingSequence] = useState<CartoSequenceSummary | null>(null)
-  const pathname = useLocation().pathname
+  const { pathname, search } = useLocation()
+  // Liste filtrée sur un type : « Nouvel objet » s'ouvre avec ce type (Gael, 07/12/2026).
+  const filteredType = new URLSearchParams(search).get('type') ?? ''
   // /cartographie (ancien écran à onglets) ouvre les Objets.
   const tab: Screen = pathname.startsWith(TYPES_PATH)
     ? 'types'
@@ -241,7 +243,7 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
           </Link>
         ) : null}
         {canCreateObject && objectsTab ? (
-          <Link to={NEW_OBJECT_PATH} className="btn btn-primary">
+          <Link to={newObjectPath(filteredType !== RELATIONS_FILTER ? filteredType : undefined)} className="btn btn-primary">
             {t('cartoNewObject')}
           </Link>
         ) : null}
