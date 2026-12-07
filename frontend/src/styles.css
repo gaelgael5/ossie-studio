@@ -9275,3 +9275,41 @@ a.theme-row-label:hover {
   font-size: 1rem;
   margin: 0;
 }
+
+/* Vignettes de l'espace Contrats (Gael, 07/12/2026). `position: relative` borne le lien de
+   couverture (.carto-card-cover, en absolu) à la vignette. */
+.contrats-card {
+  position: relative;
+  min-width: 0;
+  gap: 6px;
+}
+.contrats-card-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.contrats-card-title {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.contrats-card-key {
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.contrats-card-foot {
+  margin-top: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
