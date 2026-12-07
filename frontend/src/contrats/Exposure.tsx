@@ -19,6 +19,9 @@ import { contratPath } from './paths'
 // Rien n'est copié : l'espace Contrats écrit une version (ou un document) qui pointe
 // vers raw. Badges visibles avec « Contrats : lire », actions avec « Contrats : modifier ».
 
+/** Valeur de la liste des domaines qui ouvre la saisie d'un nouveau domaine. */
+const NEW_DOMAIN = '__new__'
+
 const INVALIDATED = ['contrats', 'contrat', 'contrat-exposures', 'draft', 'draftChanges']
 
 /** Ce que l'espace Contrats expose d'une source, par chemin d'origine. */
@@ -170,8 +173,20 @@ function ExposeContractDialog({
     queryKey: ['contrats', spaceId, branchId],
     queryFn: () => api.listContrats(spaceId, branchId),
   })
-  // Un contrat d'un autre format n'est pas proposé (critère 3).
-  const sameFormat = (contracts.data?.contracts ?? []).filter((c) => c.format === format)
+  // Le domaine se choisit d'abord (Gael, 07/12/2026 : « il faut proposer de sélectionner le
+  // domaine avant ») : il range un nouveau contrat et restreint les contrats existants
+  // proposés à ceux de ce domaine. Un seul domaine connu : il est présélectionné.
+  const domains = contracts.data?.domains ?? []
+  const [pickedDomain, setPickedDomain] = useState<string | null>(null)
+  const domainChoice = pickedDomain ?? (domains.length === 1 ? domains[0].slug : '')
+  const creatingDomain = domainChoice === NEW_DOMAIN
+  // Nouveau domaine : libellé libre, slugifié par le serveur qui le garde pour un domaine neuf.
+  const [newDomain, setNewDomain] = useState('')
+  const domainSlug = creatingDomain ? slugify(newDomain) : domainChoice
+  // Un contrat d'un autre format n'est pas proposé (critère 3), ni un contrat d'un autre domaine.
+  const sameFormat = (contracts.data?.contracts ?? []).filter(
+    (c) => c.format === format && !creatingDomain && c.domain === domainChoice,
+  )
   const [mode, setMode] = useState<'existing' | 'new'>('existing')
   const [chosen, setChosen] = useState('')
   // Nouveau contrat : nommé d'après le titre du contrat collecté (Gael, 04/12/2026 : « quand
@@ -180,12 +195,11 @@ function ExposeContractDialog({
   const [name, setName] = useState(title.trim())
   const [key, setKey] = useState('')
   const [keyTouched, setKeyTouched] = useState(false)
-  // Domaine du nouveau contrat (Gael, 07/12/2026) : obligatoire, libellé libre slugifié.
-  const [domain, setDomain] = useState('')
-  const domainSlug = slugify(domain)
   const [version, setVersion] = useState<string | null>(null)
   const effectiveMode = sameFormat.length === 0 ? 'new' : mode
-  const target = effectiveMode === 'existing' ? chosen || sameFormat[0]?.key || '' : keyTouched ? key : suggestedContratKey(name)
+  const chosenInDomain = sameFormat.some((c) => c.key === chosen) ? chosen : ''
+  const target =
+    effectiveMode === 'existing' ? chosenInDomain || sameFormat[0]?.key || '' : keyTouched ? key : suggestedContratKey(name)
   const proposed = useQuery({
     queryKey: ['contrat-exposed-name', spaceId, branchId, effectiveMode === 'existing' ? target : '', source, path],
     queryFn: () => api.suggestExposedVersionName(spaceId, branchId, effectiveMode === 'existing' ? target : '', source, path),
@@ -202,7 +216,7 @@ function ExposeContractDialog({
         source,
         path,
         // Le libellé tel que saisi : le serveur le slugifie et le garde pour un domaine neuf.
-        ...(effectiveMode === 'new' ? { domain: domain.trim() } : {}),
+        ...(effectiveMode === 'new' ? { domain: creatingDomain ? newDomain.trim() : domainChoice } : {}),
       }),
     onSuccess: async () => {
       await invalidate()
@@ -223,93 +237,115 @@ function ExposeContractDialog({
       >
         <h2>{t('exposeContractTitle')}</h2>
         <p className="muted small">{t('exposeContractIntro', { path, format: t(`contratFormatLabel.${format}`) })}</p>
-        {sameFormat.length > 0 ? (
-          <div className="carto-filter-group" role="group" aria-label={t('exposeTarget')}>
-            {(['existing', 'new'] as const).map((value) => (
-              <button
-                key={value}
-                type="button"
-                className={`curation-chip${effectiveMode === value ? ' active' : ''}`}
-                aria-pressed={effectiveMode === value}
-                onClick={() => {
-                  setMode(value)
-                  setVersion(null)
-                }}
-              >
-                {t(`exposeTarget_${value}`)}
-              </button>
+        <label className="field">
+          <span>{t('contratDomain')}</span>
+          <select
+            className="input"
+            aria-label={t('contratDomain')}
+            value={domainChoice}
+            onChange={(e) => {
+              setPickedDomain(e.target.value)
+              setVersion(null)
+            }}
+            autoFocus
+          >
+            <option value="" disabled>
+              {t('contratDomainChoose')}
+            </option>
+            {domains.map((d) => (
+              <option key={d.slug} value={d.slug}>
+                {d.label}
+              </option>
             ))}
-          </div>
-        ) : (
-          <p className="muted small">{t('exposeNoContractOfFormat')}</p>
-        )}
-        {effectiveMode === 'existing' ? (
+            <option value={NEW_DOMAIN}>{t('contratDomainNewOption')}</option>
+          </select>
+        </label>
+        {creatingDomain ? (
           <label className="field">
-            <span>{t('exposeContractChoice')}</span>
-            <select
+            <span>{t('contratsDomainLabel')}</span>
+            <input
               className="input"
-              value={target}
-              onChange={(e) => {
-                setChosen(e.target.value)
-                setVersion(null)
-              }}
-            >
-              {sameFormat.map((c) => (
-                <option key={c.key} value={c.key}>
-                  {c.name} ({c.key})
-                </option>
-              ))}
-            </select>
+              aria-label={t('contratsDomainLabel')}
+              value={newDomain}
+              onChange={(e) => setNewDomain(e.target.value)}
+              autoFocus
+            />
+            <span className="muted small">
+              {domainSlug ? t('contratDomainHelp', { domain: domainSlug }) : t('contratDomainRequired')}
+            </span>
           </label>
-        ) : (
+        ) : null}
+        {domainChoice ? (
           <>
+            {sameFormat.length > 0 ? (
+              <div className="carto-filter-group" role="group" aria-label={t('exposeTarget')}>
+                {(['existing', 'new'] as const).map((value) => (
+                  <button
+                    key={value}
+                    type="button"
+                    className={`curation-chip${effectiveMode === value ? ' active' : ''}`}
+                    aria-pressed={effectiveMode === value}
+                    onClick={() => {
+                      setMode(value)
+                      setVersion(null)
+                    }}
+                  >
+                    {t(`exposeTarget_${value}`)}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <p className="muted small">{t('exposeNoContractInDomain')}</p>
+            )}
+            {effectiveMode === 'existing' ? (
+              <label className="field">
+                <span>{t('exposeContractChoice')}</span>
+                <select
+                  className="input"
+                  value={target}
+                  onChange={(e) => {
+                    setChosen(e.target.value)
+                    setVersion(null)
+                  }}
+                >
+                  {sameFormat.map((c) => (
+                    <option key={c.key} value={c.key}>
+                      {c.name} ({c.key})
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : (
+              <>
+                <label className="field">
+                  <span>{t('contratName')}</span>
+                  <input className="input" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
+                </label>
+                <label className="field">
+                  <span>{t('contratKey')}</span>
+                  <input
+                    className="input mono"
+                    aria-label={t('contratKey')}
+                    value={target}
+                    onChange={(e) => {
+                      setKeyTouched(true)
+                      setKey(e.target.value.toUpperCase())
+                    }}
+                  />
+                </label>
+              </>
+            )}
             <label className="field">
-              <span>{t('contratName')}</span>
-              <input className="input" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
-            </label>
-            <label className="field">
-              <span>{t('contratKey')}</span>
+              <span>{t('contratVersionName')}</span>
               <input
                 className="input mono"
-                aria-label={t('contratKey')}
-                value={target}
-                onChange={(e) => {
-                  setKeyTouched(true)
-                  setKey(e.target.value.toUpperCase())
-                }}
+                aria-label={t('contratVersionName')}
+                value={shownVersion}
+                onChange={(e) => setVersion(e.target.value.toLowerCase())}
               />
-            </label>
-            <label className="field">
-              <span>{t('contratDomain')}</span>
-              <input
-                className="input"
-                aria-label={t('contratDomain')}
-                list="expose-contrat-domains"
-                value={domain}
-                onChange={(e) => setDomain(e.target.value)}
-              />
-              <datalist id="expose-contrat-domains">
-                {(contracts.data?.domains ?? []).map((d) => (
-                  <option key={d.slug} value={d.slug}>
-                    {d.label}
-                  </option>
-                ))}
-              </datalist>
-              <span className="muted small">
-                {domainSlug ? t('contratDomainHelp', { domain: domainSlug }) : t('contratDomainRequired')}
-              </span>
             </label>
           </>
-        )}
-        <label className="field">
-          <span>{t('contratVersionName')}</span>
-          <input
-            className="input mono"
-            aria-label={t('contratVersionName')}
-            value={shownVersion}
-            onChange={(e) => setVersion(e.target.value.toLowerCase())}
-          />
-        </label>
+        ) : null}
         <ErrorList messages={expose.error ? errorMessages(t, expose.error) : []} />
         <div className="row modal-foot">
           <button type="button" className="btn" onClick={onClose}>
@@ -321,7 +357,7 @@ function ExposeContractDialog({
             busy={expose.isPending}
             busyText={t('contratSaving')}
             disabled={
-              !target.trim() || !shownVersion.trim() || (effectiveMode === 'new' && (!name.trim() || !domainSlug))
+              !domainSlug || !target.trim() || !shownVersion.trim() || (effectiveMode === 'new' && !name.trim())
             }
           >
             {t('exposeConfirm')}
