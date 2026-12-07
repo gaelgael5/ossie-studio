@@ -14,6 +14,7 @@ import { asciiLower, slugify } from '../slug'
 import { useWorkspace } from '../workspace'
 import { CONTRATS_PATH, contratDomainPath, contratPath } from './paths'
 import { ownerLabel, useCartoObjectIndex } from './ContractOwnerSection'
+import { DomainLinksSection } from './DomainLinksSection'
 
 // Espace Contrats (epic « Contrats — espace Contrats et formats GraphQL / WSDL », ticket
 // 872a2cd7). Gael : « l'upload des contrats doit se faire dans ce nouvel espace
@@ -102,6 +103,9 @@ function ContratsScreen({ spaceId, branchId, domain }: { spaceId: string; branch
         }
       />
       <ErrorList messages={list.error ? errorMessages(t, list.error) : []} />
+      {current && list.isSuccess ? (
+        <DomainLinksSection spaceId={spaceId} branchId={branchId} domain={current} editable={editable} />
+      ) : null}
       {!current && (list.data?.problems ?? []).length > 0 ? (
         <ul className="carto-model-warn">
           {list.data!.problems.map((p) => (

@@ -36,6 +36,7 @@ from ossie_studio.contrats.domains import (
     ensure_domain_file,
     list_domains,
     resolve_create_domain,
+    save_domain_links,
 )
 from ossie_studio.contrats.format import (
     CONTRATS_DIR,
@@ -104,6 +105,8 @@ _STATUS = {
     "contract_key_duplicate": 409,
     "contract_document_duplicate": 409,
     "contract_domain_taken": 409,
+    "contract_domain_not_found": 404,
+    "contract_domain_link_invalid": 422,
     "contract_version_taken": 409,
     "contract_version_already_exposed": 409,
 }
@@ -127,6 +130,18 @@ class NewDomainBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     # Le libellé saisi (Gael, 07/12/2026) ; le domaine est son slug.
     label: str
+
+
+class DomainLinkBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    label: str = Field(default="", max_length=200)
+    url: str = Field(max_length=2000)
+
+
+class DomainLinksBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    # Toute la liste, dans l'ordre (Gael, 07/12/2026 : liens d'un domaine) ; vide : aucun.
+    links: list[DomainLinkBody] = Field(default_factory=list, max_length=100)
 
 
 class RenameBody(BaseModel):
@@ -192,6 +207,12 @@ class OwnerBody(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     owner: str | None = Field(default=None, max_length=300)
+
+
+class DescriptionBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    # Markdown libre ; vide retire la description. Borne large : un texte, pas un document.
+    description: str = Field(default="", max_length=20000)
 
 
 class DocumentTextBody(BaseModel):
@@ -316,6 +337,7 @@ def _summary(
         # Propriétaire (ticket 1ec36a9e), « type/CLÉ » : l'écran le nomme et signale un
         # objet disparu d'après la liste des objets de la cartographie.
         "owner": contract.owner or None,
+        "description": contract.description,
         "problems": [p.payload() for p in problems],
     }
 
@@ -634,6 +656,32 @@ async def create_domain(
     return {"domain": created.payload(), "revision": revision}
 
 
+@router.put("/domaines/{slug}/liens")
+async def save_domain_links_route(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: ContratsWrite,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    slug: str,
+    body: DomainLinksBody,
+) -> dict[str, object]:
+    """Remplace les liens d'un domaine (portail développeur, wiki…) : libellé et adresse
+    http(s), rangés dans `contrats/<domaine>.yaml`."""
+    target = await _target(conn, crypto, workdir, space_id, branch_id, user)
+    try:
+        saved, revision = await target.write(
+            f"liens du domaine de contrats {slug}",
+            lambda root: save_domain_links(root, slug, [(lk.label, lk.url) for lk in body.links]),
+        )
+    except ContractError as exc:
+        raise _error(exc) from None
+    except WorkdirError as exc:
+        raise ApiError(exc.code, status_code=502) from None
+    return {"domain": saved.payload(), "revision": revision}
+
+
 @router.get("/{key}")
 async def get_contract(
     conn: ConnDep,
@@ -708,6 +756,31 @@ async def save_contract_owner(
         key,
         write,
     )
+
+
+@router.put("/{key}/description")
+async def save_contract_description(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: ContratsWrite,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    key: str,
+    body: DescriptionBody,
+) -> dict[str, object]:
+    """Écrit, change ou retire (texte vide) la description du contrat, en Markdown."""
+
+    def write(root: Path, _raw: RawContracts) -> None:
+        contract = replace(_require(root, key), description=body.description.strip())
+        problems = save_contract(root, contract, create=False)
+        if problems:
+            raise _problems_error(problems)
+
+    return await _write(
+        conn, crypto, workdir, space_id, branch_id, user,
+        f"description du contrat {key}", key, write,
+    )  # fmt: skip
 
 
 @router.put("/{key}/domaine")

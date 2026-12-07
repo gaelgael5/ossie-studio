@@ -9,6 +9,10 @@ un fichier du contrat de clé `DOMAIN` (préfixe `x.domain.`). Deux morceaux ne 
 appartenir à aucun contrat (`split_contract_file` les écarte, aucun préfixe
 `<domaine>.<clé>.` ne les couvre).
 
+Le fichier porte aussi des liens (`liens`, Gael, 07/12/2026 : « sur un domaine on doit
+être capable de référencer des liens URL, ex. pour référencer le portail dev du groupe ») :
+une liste `{libelle, url}`, http(s) seulement.
+
 La liste des domaines est l'union des fichiers de domaine et des domaines où des
 contrats sont rangés ; un domaine sans fichier (rangé par un agent, ou d'avant ce
 fichier) a son slug pour libellé.
@@ -19,6 +23,8 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
 
 import yaml
 
@@ -34,6 +40,20 @@ from ossie_studio.referentiels.model import dump_model
 
 DOMAIN_SUFFIX = ".yaml"
 _LABEL = "libelle"
+_LINKS = "liens"
+_URL = "url"
+
+
+@dataclass(frozen=True)
+class DomainLink:
+    label: str
+    url: str
+
+    def mapping(self) -> dict[str, str]:
+        return {_LABEL: self.label, _URL: self.url}
+
+    def payload(self) -> dict[str, str]:
+        return {"label": self.label, "url": self.url}
 
 
 @dataclass(frozen=True)
@@ -41,9 +61,37 @@ class ContractDomain:
     slug: str
     label: str
     contracts: int = 0
+    links: tuple[DomainLink, ...] = ()
 
     def payload(self) -> dict[str, object]:
-        return {"slug": self.slug, "label": self.label, "contracts": self.contracts}
+        return {
+            "slug": self.slug,
+            "label": self.label,
+            "contracts": self.contracts,
+            "links": [link.payload() for link in self.links],
+        }
+
+
+def is_link_url(url: str) -> bool:
+    """Une adresse web absolue : http ou https, avec un hôte. Le reste (javascript:,
+    chemin relatif, mailto:) est refusé : le lien s'ouvre d'un clic dans le navigateur."""
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return False
+    return parts.scheme in ("http", "https") and bool(parts.netloc)
+
+
+def check_links(raw: list[tuple[str, str]]) -> tuple[DomainLink, ...]:
+    """Les liens saisis, nettoyés : sans libellé, l'adresse en tient lieu. Une adresse
+    invalide lève `contract_domain_link_invalid` (l'adresse en détail)."""
+    links: list[DomainLink] = []
+    for label, url in raw:
+        url = url.strip()
+        if not is_link_url(url):
+            raise ContractError("contract_domain_link_invalid", url)
+        links.append(DomainLink(label.strip() or url, url))
+    return tuple(links)
 
 
 def domain_file(slug: str) -> str:
@@ -58,47 +106,102 @@ def is_domain_file(rel: str) -> bool:
     return is_valid_domain(parts[1][: -len(DOMAIN_SUFFIX)])
 
 
-def _label(path: Path, slug: str) -> str:
-    """Le libellé d'un fichier de domaine ; illisible ou sans libellé : le slug (le
-    domaine reste listé, rien n'est perdu)."""
+def _read(path: Path, slug: str) -> ContractDomain:
+    """Le libellé et les liens d'un fichier de domaine ; illisible ou sans libellé : le
+    slug (le domaine reste listé, rien n'est perdu). Un lien mal formé (sans adresse
+    http(s)) est ignoré à la lecture, sans faire tomber les autres."""
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        data: Any = yaml.safe_load(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, yaml.YAMLError):
-        return slug
-    label = data.get(_LABEL) if isinstance(data, dict) else None
-    return label.strip() if isinstance(label, str) and label.strip() else slug
+        return ContractDomain(slug, slug)
+    if not isinstance(data, dict):
+        return ContractDomain(slug, slug)
+    label = data.get(_LABEL)
+    raw_links = data.get(_LINKS)
+    links: list[DomainLink] = []
+    for row in raw_links if isinstance(raw_links, list) else []:
+        url = row.get(_URL) if isinstance(row, dict) else None
+        if not isinstance(url, str) or not is_link_url(url.strip()):
+            continue
+        text = row.get(_LABEL)
+        links.append(
+            DomainLink(
+                text.strip() if isinstance(text, str) and text.strip() else url.strip(), url.strip()
+            )
+        )
+    return ContractDomain(
+        slug,
+        label.strip() if isinstance(label, str) and label.strip() else slug,
+        links=tuple(links),
+    )
 
 
-def file_domain_labels(root: Path) -> dict[str, str]:
-    """Les domaines décrits par un fichier, et leur libellé."""
+def file_domains(root: Path) -> dict[str, ContractDomain]:
+    """Les domaines décrits par un fichier (libellé et liens ; sans compte de contrats)."""
     base = root / CONTRATS_DIR
     if not base.is_dir():
         return {}
     return {
-        f.name[: -len(DOMAIN_SUFFIX)]: _label(f, f.name[: -len(DOMAIN_SUFFIX)])
+        f.name[: -len(DOMAIN_SUFFIX)]: _read(f, f.name[: -len(DOMAIN_SUFFIX)])
         for f in sorted(base.iterdir())
         if f.is_file() and is_domain_file(f"{CONTRATS_DIR}/{f.name}")
     }
 
 
+def file_domain_labels(root: Path) -> dict[str, str]:
+    """Les domaines décrits par un fichier, et leur libellé."""
+    return {slug: d.label for slug, d in file_domains(root).items()}
+
+
 def list_domains(root: Path, contracts: list[Contract]) -> list[ContractDomain]:
     """Fichiers de domaine et domaines des contrats présents, triés par libellé."""
-    labels = file_domain_labels(root)
+    described = file_domains(root)
     counts = Counter(c.domain for c in contracts if c.domain)
-    slugs = set(labels) | set(counts) | set(contract_domains(root))
-    found = [ContractDomain(s, labels.get(s, s), counts.get(s, 0)) for s in slugs]
+    slugs = set(described) | set(counts) | set(contract_domains(root))
+    found = [
+        ContractDomain(
+            s,
+            described[s].label if s in described else s,
+            counts.get(s, 0),
+            described[s].links if s in described else (),
+        )
+        for s in slugs
+    ]
     return sorted(found, key=lambda d: (d.label.casefold(), d.slug))
 
 
-def domain_label(root: Path, slug: str) -> str:
+def read_domain(root: Path, slug: str) -> ContractDomain:
+    """Le domaine tel que son fichier le décrit ; sans fichier : son slug, sans lien."""
     path = root / domain_file(slug)
-    return _label(path, slug) if path.is_file() else slug
+    return _read(path, slug) if path.is_file() else ContractDomain(slug, slug)
 
 
-def file_write_domain(root: Path, slug: str, label: str) -> None:
+def domain_label(root: Path, slug: str) -> str:
+    return read_domain(root, slug).label
+
+
+def file_write_domain(
+    root: Path, slug: str, label: str, links: tuple[DomainLink, ...] = ()
+) -> None:
     target = root / domain_file(slug)
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(dump_model({_LABEL: label.strip()}), encoding="utf-8")
+    data: dict[str, Any] = {_LABEL: label.strip()}
+    if links:
+        data[_LINKS] = [link.mapping() for link in links]
+    target.write_text(dump_model(data), encoding="utf-8")
+
+
+def save_domain_links(root: Path, slug: str, raw: list[tuple[str, str]]) -> ContractDomain:
+    """Remplace les liens d'un domaine existant (décrit par un fichier ou utilisé par un
+    contrat ; sans fichier, il en reçoit un, libellé = slug). Lève
+    `contract_domain_not_found` pour un domaine inconnu, `contract_domain_link_invalid`
+    pour une adresse refusée ; rien n'est écrit alors."""
+    if not (root / domain_file(slug)).is_file() and slug not in contract_domains(root):
+        raise ContractError("contract_domain_not_found", slug)
+    links = check_links(raw)
+    current = read_domain(root, slug)
+    file_write_domain(root, slug, current.label, links)
+    return ContractDomain(slug, current.label, links=links)
 
 
 def resolve_create_domain(root: Path, label: str) -> ContractDomain:

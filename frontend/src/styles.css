@@ -9319,3 +9319,23 @@ a.theme-row-label:hover {
 .oas-desc-md {
   white-space: normal;
 }
+
+/* Liens d'un domaine de contrats (07/12/2026). */
+.domain-links {
+  margin: 0;
+  padding-left: 1.2em;
+}
+.domain-link-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+@media (max-width: 640px) {
+  .domain-link-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .domain-link-row .input:first-child {
+    grid-column: 1 / -1;
+  }
+}

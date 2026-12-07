@@ -503,6 +503,9 @@ ERROR_CODES: tuple[str, ...] = (
     "contract_file_mismatch",
     # Domaine déjà décrit ou utilisé, à la création d'un domaine (Gael, 07/12/2026).
     "contract_domain_taken",
+    # Liens d'un domaine (Gael, 07/12/2026) : domaine inconnu, adresse non http(s).
+    "contract_domain_not_found",
+    "contract_domain_link_invalid",
     "contract_document_duplicate",
     "contract_version_already_exposed",
     "contract_tag_invalid",

@@ -29,6 +29,8 @@ domaine: ventes                 # required when creating: a free label, slugifie
                                 # en ligne » → ventes-en-ligne); not stored in the manifest
 cle: CTR-COMMANDES
 nom: API Commandes
+description: |                  # optional, Markdown: what the API is for, who uses it
+  Les commandes passées en ligne, pour la logistique et la facturation.
 format: openapi                 # openapi | graphql | wsdl | avro, frozen
 versions:
   - version: v1

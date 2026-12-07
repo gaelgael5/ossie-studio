@@ -73,3 +73,24 @@ def test_creation_refusee(tmp_path: Path, label: str, code: str) -> None:
     with pytest.raises(ContractError) as exc:
         resolve_create_domain(tmp_path, label)
     assert exc.value.code == code
+
+
+def test_liens_du_fichier_de_domaine(tmp_path: Path) -> None:
+    """Liens rangés sous `liens` ; un lien mal formé à la main est ignoré à la lecture,
+    les autres restent ; un domaine utilisé par un contrat sans fichier en reçoit un."""
+    from ossie_studio.contrats.domains import read_domain, save_domain_links
+
+    resolve_create_domain(tmp_path, "Ventes")
+    save_domain_links(tmp_path, "ventes", [("Portail", "https://dev.example.com")])
+    text = (tmp_path / "contrats/ventes.yaml").read_text(encoding="utf-8")
+    assert "liens:" in text and "https://dev.example.com" in text
+    (tmp_path / "contrats/ventes.yaml").write_text(
+        "libelle: Ventes\nliens:\n- libelle: Bon\n  url: https://ok.example.com\n"
+        "- libelle: Mauvais\n  url: javascript:alert(1)\n- 12\n",
+        encoding="utf-8",
+    )
+    assert [lk.url for lk in read_domain(tmp_path, "ventes").links] == ["https://ok.example.com"]
+    _contract(tmp_path, "CTR-B", "logistique")
+    saved = save_domain_links(tmp_path, "logistique", [("", "https://log.example.com")])
+    assert (saved.label, saved.links[0].label) == ("logistique", "https://log.example.com")
+    assert (tmp_path / "contrats/logistique.yaml").is_file()

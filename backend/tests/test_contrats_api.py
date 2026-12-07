@@ -279,6 +279,37 @@ async def test_renommer_et_supprimer(space: ApiSpace) -> None:
     )
 
 
+async def test_description_ecrite_relue_et_retiree(space: ApiSpace) -> None:
+    # Gael, 07/12/2026 : « sur les contrats il manque un champ pour la description ».
+    await _create(space, "CTR-A", "openapi")
+    assert (await space.client.get(_url(space, "/CTR-A"))).json()["description"] == ""
+    text = "Les commandes en ligne.\n\n| Qui | Quoi |\n|---|---|\n| Logistique | Livrer |"
+    saved = await space.client.put(
+        _url(space, "/CTR-A/description"), json={"description": f"  {text}\n"}
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["description"] == text
+    listed = (await space.client.get(_url(space))).json()["contracts"]
+    assert [c["description"] for c in listed if c["key"] == "CTR-A"] == [text]
+    # Le reste du contrat ne bouge pas : le nom survit à la description, et inversement.
+    await space.client.patch(_url(space, "/CTR-A"), json={"name": "API A"})
+    detail = (await space.client.get(_url(space, "/CTR-A"))).json()
+    assert (detail["name"], detail["description"]) == ("API A", text)
+    cleared = await space.client.put(_url(space, "/CTR-A/description"), json={"description": ""})
+    assert cleared.json()["description"] == ""
+
+
+def test_description_absente_du_manifeste_si_vide() -> None:
+    from ossie_studio.contrats.format import Contract, parse_contract
+
+    assert "description" not in Contract(key="CTR-A", name="A", format="openapi").mapping()
+    with_text = Contract(key="CTR-A", name="A", format="openapi", description="Texte")
+    assert with_text.mapping()["description"] == "Texte"
+    assert (
+        parse_contract("cle: CTR-A\nnom: A\nformat: openapi\ndescription: 12\n").description == ""
+    )
+
+
 def test_capacites_au_catalogue() -> None:
     """Ticket 68127c0e : deux capacités, déclinables par espace."""
     assert {"contrats:read", "contrats:write"} <= ALL_CAPABILITIES
@@ -358,13 +389,49 @@ async def test_domaine_obligatoire_slugifie_et_change(space: ApiSpace) -> None:
     listed = (await space.client.get(_url(space))).json()
     # Le domaine quitté reste, avec son fichier et son libellé ; chacun a le sien (07/12/2026).
     assert listed["domains"] == [
-        {"slug": "logistique", "label": "Logistique", "contracts": 1},
-        {"slug": "ventes-en-ligne", "label": "Ventes en ligne", "contracts": 0},
+        {"slug": "logistique", "label": "Logistique", "contracts": 1, "links": []},
+        {"slug": "ventes-en-ligne", "label": "Ventes en ligne", "contracts": 0, "links": []},
     ]
     assert listed["contracts"][0]["domain_label"] == "Logistique"
     assert [c["domain"] for c in listed["contracts"]] == ["logistique"]
     refused = await space.client.put(_url(space, "/CTR-A/domaine"), json={"domain": ""})
     assert (refused.status_code, refused.json()["error"]) == (422, "contract_domain_invalid")
+
+
+# --- liens d'un domaine (Gael, 07/12/2026 : « référencer le portail dev du groupe ») -----
+
+
+async def test_liens_d_un_domaine_ecrits_relus_et_refus(space: ApiSpace) -> None:
+    await space.client.post(_url(space, "/domaines"), json={"label": "Ventes"})
+    links = [
+        {"label": "Portail développeur", "url": "https://dev.example.com/"},
+        {"label": "", "url": "http://wiki.example.com/ventes"},
+    ]
+    saved = await space.client.put(_url(space, "/domaines/ventes/liens"), json={"links": links})
+    assert saved.status_code == 200, saved.text
+    expected = [
+        {"label": "Portail développeur", "url": "https://dev.example.com/"},
+        # Sans libellé, l'adresse en tient lieu.
+        {"label": "http://wiki.example.com/ventes", "url": "http://wiki.example.com/ventes"},
+    ]
+    assert saved.json()["domain"]["links"] == expected
+    listed = (await space.client.get(_url(space))).json()["domains"]
+    assert listed == [{"slug": "ventes", "label": "Ventes", "contracts": 0, "links": expected}]
+    # Un contrat créé ensuite dans le domaine ne touche pas au fichier : liens gardés.
+    await _create(space, "CTR-A", "openapi")
+    assert (await space.client.get(_url(space))).json()["domains"][0]["links"] == expected
+    for url in ("javascript:alert(1)", "/relatif", "ftp://x.example.com", ""):
+        refused = await space.client.put(
+            _url(space, "/domaines/ventes/liens"), json={"links": [{"label": "x", "url": url}]}
+        )
+        assert (refused.status_code, refused.json()["error"]) == (
+            422,
+            "contract_domain_link_invalid",
+        )
+    unknown = await space.client.put(_url(space, "/domaines/inconnu/liens"), json={"links": []})
+    assert (unknown.status_code, unknown.json()["error"]) == (404, "contract_domain_not_found")
+    cleared = await space.client.put(_url(space, "/domaines/ventes/liens"), json={"links": []})
+    assert cleared.json()["domain"]["links"] == []
 
 
 # --- domaines sans contrat, bouton « Nouveau domaine » (Gael, 07/12/2026) ----------------
@@ -379,11 +446,12 @@ async def test_nouveau_domaine_vide_liste_et_refus(space: ApiSpace) -> None:
         "slug": "paiement-client",
         "label": "Paiement client",
         "contracts": 0,
+        "links": [],
     }
     assert "contrats/paiement-client.yaml" in await _draft_paths(space)
     listed = (await space.client.get(_url(space))).json()
     assert listed["domains"] == [
-        {"slug": "paiement-client", "label": "Paiement client", "contracts": 0}
+        {"slug": "paiement-client", "label": "Paiement client", "contracts": 0, "links": []}
     ]
     assert listed["contracts"] == [] and listed["problems"] == []
     for label, code, status in (
@@ -409,7 +477,7 @@ async def test_contrat_range_dans_un_domaine_cree(space: ApiSpace) -> None:
     )
     listed = (await space.client.get(_url(space))).json()
     assert listed["domains"] == [
-        {"slug": "paiement-client", "label": "Paiement client", "contracts": 1}
+        {"slug": "paiement-client", "label": "Paiement client", "contracts": 1, "links": []}
     ]
     await _create(space, "CTR-V", "openapi")
     refused = await space.client.post(_url(space, "/domaines"), json={"label": "Ventes"})
