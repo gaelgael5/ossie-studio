@@ -366,3 +366,28 @@ def test_plan_merged_et_plan_returned() -> None:
         _obj("n", None, b"neuf"),
         _obj("s", "s0", None),
     ]
+
+
+async def test_retirer_ma_publication_rend_son_commentaire(
+    app: FastAPI, sp: ApiSpace, forge: Any
+) -> None:
+    """Le commentaire du commit vit avec le brouillon : publié, il part avec la
+    publication ; retirée, elle le rend au brouillon s'il est resté vide, sans écraser
+    un commentaire écrit entre-temps."""
+    await draft_write(app, sp, OBJ, {"a": 1})
+    await set_credential(app, sp)
+    await _caps(app)
+    put = await sp.client.put(f"{sp.base}/draft/commit-message", json={"message": "Titre"})
+    assert put.status_code == 200
+    assert (await _publish(sp, "Titre\n\nDétail"))["outcome"] == "ready"
+    rows = await db_fetch(app, "SELECT commit_message FROM drafts")
+    assert [r["commit_message"] for r in rows] == [""]
+    response = await sp.client.post(f"{sp.base}/draft/publication/withdraw")
+    assert response.status_code == 200, response.text
+    draft = (await sp.client.get(f"{sp.base}/draft")).json()
+    assert draft["commit_message"] == "Titre\n\nDétail"
+    # Republiée, puis un autre commentaire écrit avant le retrait : il est gardé.
+    assert (await _publish(sp, "Deuxième essai"))["outcome"] == "ready"
+    await sp.client.put(f"{sp.base}/draft/commit-message", json={"message": "Écrit depuis"})
+    assert (await sp.client.post(f"{sp.base}/draft/publication/withdraw")).status_code == 200
+    assert (await sp.client.get(f"{sp.base}/draft")).json()["commit_message"] == "Écrit depuis"

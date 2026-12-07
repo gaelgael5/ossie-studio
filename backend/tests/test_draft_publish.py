@@ -371,3 +371,28 @@ async def test_ecriture_pendant_le_push_reste_au_brouillon(
     draft = (await sp.client.get(f"{sp.base}/draft")).json()
     assert [o["path"] for o in draft["objects"]] == ["sources/s/raw/Pendant.schema.yaml"]
     assert load_schema(forge_read(sp, OBJ) or "{}") == {"a": 1}
+
+
+async def test_commentaire_trop_long_refuse(app: FastAPI, sp: ApiSpace) -> None:
+    await draft_write(app, sp, OBJ, {"a": 1})
+    await set_credential(app, sp)
+    response = await _publish(sp, "x" * 5001)
+    assert response.status_code == 400
+    assert "comment_too_long" in response.json()["error_args"]["fields"]
+
+
+async def test_publication_efface_le_commentaire_du_brouillon(app: FastAPI, sp: ApiSpace) -> None:
+    """La publication garde son commentaire ; le brouillon suivant repart à vide."""
+    await draft_write(app, sp, OBJ, {"a": 1})
+    await set_credential(app, sp)
+    written = await sp.client.put(
+        f"{sp.base}/draft/commit-message", json={"message": "Titre\n\nDétail"}
+    )
+    assert written.status_code == 200
+    response = await _publish(sp, "Titre\n\nDétail")
+    assert response.status_code == 200, response.text
+    assert response.json()["publication"]["comment"] == "Titre\n\nDétail"
+    assert _log(sp, "%s") == "ossie: Titre"
+    assert (await sp.client.get(f"{sp.base}/draft")).json()["commit_message"] == ""
+    await draft_write(app, sp, OBJ, {"a": 2})
+    assert (await sp.client.get(f"{sp.base}/draft")).json()["commit_message"] == ""

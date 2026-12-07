@@ -30,7 +30,7 @@ from ossie_studio.credentials.service import (
 from ossie_studio.crypto import CryptoService
 from ossie_studio.deps import ConnDep, get_crypto, get_http_client_factory
 from ossie_studio.errors import ApiError
-from ossie_studio.forges.base import ForgeError, repo_path
+from ossie_studio.forges.base import ForgeError
 from ossie_studio.forges.registry import get_strategy
 from ossie_studio.models import Connection, GitSpace, User
 from ossie_studio.profiles.service import load_capabilities
@@ -137,7 +137,10 @@ async def test_my_credential(
     async with http_client_factory() as client:
         try:
             check = await strategy.verify_write(
-                client, connection.url, repo_path(connection.url, space.repo_url), token.reveal()
+                client,
+                connection.url,
+                strategy.repo_name(connection.url, space.repo_url),
+                token.reveal(),
             )
         except ForgeError as exc:
             if exc.code in ("connection_token_invalid", "connection_token_scope_insufficient"):

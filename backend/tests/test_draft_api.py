@@ -49,6 +49,8 @@ async def test_sans_brouillon_rien(sp: ApiSpace) -> None:
         "revision": 0,
         "changed_upstream_count": 0,
         "objects": [],
+        "commit_message": "",
+        "limits": {"commit_message": 5000},
     }
 
 
@@ -337,3 +339,41 @@ async def test_restaurer_fichier_illisible_ou_trop_gros(
     response = await _restore(sp, saved)
     assert response.status_code == 413
     assert response.json()["error"] == "draft_archive_too_large"
+
+
+# --- Commentaire du commit gardé avec le brouillon (lu et écrit aussi par l'agent) ----------
+
+
+async def test_commentaire_du_commit_sans_brouillon_refuse(sp: ApiSpace) -> None:
+    response = await sp.client.put(f"{sp.base}/draft/commit-message", json={"message": "Titre"})
+    assert response.status_code == 404
+    assert response.json()["error"] == "draft_empty"
+
+
+async def test_commentaire_du_commit_garde_avec_le_brouillon(sp: ApiSpace) -> None:
+    await _declare(sp)
+    before = await _draft(sp)
+    response = await sp.client.put(
+        f"{sp.base}/draft/commit-message", json={"message": "Titre\r\n\r\nDétail\rfin"}
+    )
+    assert response.status_code == 200, response.text
+    # Fins de ligne ramenées à \n ; le texte est rendu tel qu'il est gardé.
+    assert response.json() == {"commit_message": "Titre\n\nDétail\nfin"}
+    after = await _draft(sp)
+    assert after["commit_message"] == "Titre\n\nDétail\nfin"
+    # Écrire le commentaire ne change ni le contenu ni la révision du brouillon.
+    assert after["revision"] == before["revision"]
+    assert after["objects"] == before["objects"]
+    # Vidé à la main : gardé vide.
+    emptied = await sp.client.put(f"{sp.base}/draft/commit-message", json={"message": ""})
+    assert emptied.status_code == 200 and (await _draft(sp))["commit_message"] == ""
+
+
+async def test_commentaire_du_commit_limite_de_longueur(sp: ApiSpace) -> None:
+    await _declare(sp)
+    at_limit = await sp.client.put(f"{sp.base}/draft/commit-message", json={"message": "x" * 5000})
+    assert at_limit.status_code == 200
+    too_long = await sp.client.put(f"{sp.base}/draft/commit-message", json={"message": "x" * 5001})
+    assert too_long.status_code == 400
+    assert too_long.json()["error_args"]["fields"] == ["comment_too_long"]
+    assert (await _draft(sp))["commit_message"] == "x" * 5000  # le refus n'écrit rien
