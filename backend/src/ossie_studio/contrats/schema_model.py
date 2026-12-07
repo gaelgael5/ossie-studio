@@ -7,8 +7,11 @@ référencer des schémas en plus ». Une API expose une opération générique 
 qui y passent réellement.
 
 ```
-contrats/<clé>/schemas/<clé du schéma>/<version>.<ext>
+contrats/<domaine>.<clé>.<clé du schéma>.<version>.schema.<ext>
 ```
+
+Le manifeste garde le chemin interne `schemas/<clé du schéma>/<version>.<ext>`, traduit
+en nom à plat par `contrats/format.py` (`contract_file`, domaines du 07/12/2026).
 
 ```yaml
 schemas:
@@ -47,6 +50,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -166,7 +170,7 @@ def is_valid_schema_version(name: str) -> bool:
 
 
 def schema_dir(schema_key: str) -> str:
-    """Le répertoire d'un schéma, relatif au répertoire du contrat (déduit de la clé)."""
+    """Le préfixe interne des versions d'un schéma (déduit de la clé)."""
     return f"{SCHEMAS_DIR}/{schema_key}"
 
 
@@ -216,7 +220,9 @@ def check_schema_content(fmt: str, filename: str, raw: bytes) -> str | None:
 SIGNALED = frozenset({"contract_schema_operation_unknown"})
 
 
-def _version_problems(base: Path, path: str, rank: int, schema: OperationSchema) -> list[Problem]:
+def _version_problems(
+    locate: Callable[[str], Path], path: str, rank: int, schema: OperationSchema
+) -> list[Problem]:
     def problem(code: str, detail: str) -> Problem:
         return Problem(path, code, detail, index=rank, field=f"schemas[{rank}]")
 
@@ -234,11 +240,11 @@ def _version_problems(base: Path, path: str, rank: int, schema: OperationSchema)
             out.append(problem("contract_version_url_invalid", label))
         elif version.file not in expected_schema_files(schema, version.name):
             out.append(problem("contract_schema_version_file_invalid", label))
-        elif not (base / version.file).is_file():
+        elif not locate(version.file).is_file():
             out.append(problem("contract_schema_version_file_missing", label))
         else:
             why = check_schema_content(
-                schema.format, version.file, (base / version.file).read_bytes()
+                schema.format, version.file, locate(version.file).read_bytes()
             )
             if why is not None:
                 out.append(problem("contract_schema_content_invalid", f"{label} : {why}"))
@@ -246,15 +252,15 @@ def _version_problems(base: Path, path: str, rank: int, schema: OperationSchema)
 
 
 def schema_problems(
-    base: Path,
+    locate: Callable[[str], Path],
     path: str,
     schemas: tuple[OperationSchema, ...],
     operations: set[str] | None,
 ) -> list[Problem]:
-    """Les problèmes des schémas d'un contrat, chacun avec la clé en cause. `base` : le
-    répertoire du contrat ; `operations` : celles du contrat, toutes versions confondues,
-    None si elles ne sont pas vérifiables ici (une version marquée depuis raw sans raw
-    connu) — l'opération n'est alors pas contrôlée."""
+    """Les problèmes des schémas d'un contrat, chacun avec la clé en cause. `locate` : le
+    fichier d'un chemin interne du manifeste ; `operations` : celles du contrat, toutes
+    versions confondues, None si elles ne sont pas vérifiables ici (une version marquée
+    depuis raw sans raw connu) — l'opération n'est alors pas contrôlée."""
     out: list[Problem] = []
     keys: set[str] = set()
     for rank, schema in enumerate(schemas):
@@ -280,5 +286,5 @@ def schema_problems(
             out.append(
                 problem("contract_schema_operation_unknown", f"{schema.key} · {schema.operation}")
             )
-        out += _version_problems(base, path, rank, schema)
+        out += _version_problems(locate, path, rank, schema)
     return out

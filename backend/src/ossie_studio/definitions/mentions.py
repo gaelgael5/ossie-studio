@@ -27,10 +27,11 @@ from ossie_studio.cartographie.indexed import load as load_cartographie
 from ossie_studio.cartographie.model import OBJECTS_DIR
 from ossie_studio.contrats.format import (
     CONTRATS_DIR,
-    MANIFEST_NAME,
     ContractError,
     document_path,
+    manifest_path,
     parse_contract,
+    split_contract_file,
 )
 from ossie_studio.contrats.indexed import MANIFEST_FACT, is_written_document
 from ossie_studio.definitions.matching import TEXT_FACT, Glossary, terms_in
@@ -89,7 +90,8 @@ async def document_usages(
     paths = {p for p in employing(found, glossary, key) if is_written_document(p)}
     if not paths:
         return []
-    manifests = sorted({f"{CONTRATS_DIR}/{p.split('/')[1]}/{MANIFEST_NAME}" for p in paths})
+    # Domaine et clé en tête du nom à plat (07/12/2026) : le manifeste du contrat.
+    manifests = sorted({manifest_path(*dk) for p in paths if (dk := split_contract_file(p))})
     texts = await search.fact_under(conn, view, tuple(manifests), MANIFEST_FACT)
     out: list[dict[str, Any]] = []
     for manifest in manifests:
@@ -100,6 +102,9 @@ async def document_usages(
             contract = parse_contract(text)
         except ContractError:
             continue
+        domain = split_contract_file(manifest)
+        if domain is None:
+            continue
         out.extend(
             {
                 "contract": contract.key,
@@ -108,6 +113,6 @@ async def document_usages(
                 "subject": document.subject or document.key,
             }
             for document in contract.documents
-            if document.written and document_path(contract.key, document.key) in paths
+            if document.written and document_path(domain[0], contract.key, document.key) in paths
         )
     return sorted(out, key=lambda d: (str(d["contract_name"]).casefold(), str(d["contract"])))

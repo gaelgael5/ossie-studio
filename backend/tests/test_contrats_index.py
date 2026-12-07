@@ -44,9 +44,9 @@ documents:
 _STOCK = "cle: CTR-STOCK\nnom: Stock\nformat: graphql\n"
 _FONCTIONNEL = "# Fonctionnel\n\nChaque commande est rejouable : idempotence garantie.\n"
 _FILES = {
-    "contrats/ctr-commandes/contrat.yaml": _COMMANDES,
-    "contrats/ctr-commandes/documents/fonctionnel.md": _FONCTIONNEL,
-    "contrats/ctr-stock/contrat.yaml": _STOCK,
+    "contrats/ventes.ctr-commandes.contrat.yaml": _COMMANDES,
+    "contrats/ventes.ctr-commandes.fonctionnel.document.md": _FONCTIONNEL,
+    "contrats/ventes.ctr-stock.contrat.yaml": _STOCK,
 }
 
 
@@ -82,7 +82,7 @@ async def test_un_mot_d_un_document_redige_retrouve_le_document_et_son_contrat(
     assert [d["identity"]["key"] for d in found] == ["CTR-COMMANDES"]
     docs = await _list(app, space, "contrat_document", search="idempotence")
     assert [d["identity"] for d in docs] == [{"key": "CTR-COMMANDES", "document": "fonctionnel"}]
-    assert docs[0]["path"] == "contrats/ctr-commandes/documents/fonctionnel.md"
+    assert docs[0]["path"] == "contrats/ventes.ctr-commandes.fonctionnel.document.md"
     assert docs[0]["version"] == git_blob_sha(_FONCTIONNEL.encode())
 
 
@@ -117,8 +117,8 @@ async def test_un_contrat_supprime_disparait_de_l_index(
     forge_edit(
         space,
         {
-            "contrats/ctr-commandes/contrat.yaml": None,
-            "contrats/ctr-commandes/documents/fonctionnel.md": None,
+            "contrats/ventes.ctr-commandes.contrat.yaml": None,
+            "contrats/ventes.ctr-commandes.fonctionnel.document.md": None,
         },
     )
     assert [d["identity"]["key"] for d in await _list(app, space, "contrat")] == ["CTR-STOCK"]

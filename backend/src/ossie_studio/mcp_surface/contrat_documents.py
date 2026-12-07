@@ -21,8 +21,8 @@ base et sa version est son empreinte en base (un objet raw ne s'écrit pas ici).
 
 from __future__ import annotations
 
-import shutil
 from collections.abc import Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -33,16 +33,19 @@ from ossie_studio.contrats.format import (
     Contract,
     ContractError,
     check_contract,
-    contract_dir,
+    contract_path,
     default_filename,
     delete_contract,
     deposit_version,
     document_content_path,
     document_path,
+    domain_slug,
+    find_manifest,
     is_valid_document_key,
     is_valid_version_name,
     load_contracts,
     manifest_path,
+    move_contract,
     parse_contract,
     raw_contract_format,
     raw_document_path,
@@ -54,12 +57,13 @@ from ossie_studio.contrats.format import (
     save_document_text,
     source_exists,
     source_manifest_path,
+    split_contract_file,
     verifiable_operations,
     version_content_path,
 )
 from ossie_studio.contrats.indexed import DOCUMENT_FACT, MANIFEST_FACT, is_manifest
 from ossie_studio.contrats.raw import RawContracts, scoped_raw, split_raw_path
-from ossie_studio.contrats.schema_model import is_valid_schema_key, schema_dir
+from ossie_studio.contrats.schema_model import is_valid_schema_key
 from ossie_studio.doc_index.search import Snapshot
 from ossie_studio.drafts.store import git_blob_sha
 from ossie_studio.mcp_surface.document_type_base import (
@@ -107,6 +111,10 @@ def _problem(problem: Problem) -> DocumentError:
 _MESSAGES = {
     "contract_not_found": "Le contrat {d} n'existe pas (list_documents, type contrat).",
     "contract_key_duplicate": "Un contrat porte déjà la clé {d}.",
+    "contract_domain_invalid": (
+        "Domaine manquant ou invalide : « {d} ». Le contenu porte « domaine » : un libellé "
+        "libre (slugifié), obligatoire à la création."
+    ),
     "contract_key_invalid": "Clé de contrat invalide : {d} (majuscules, chiffres, tirets).",
     "contract_name_missing": "Le contrat doit avoir un nom (`nom`).",
     "contract_format_unknown": "Format inconnu : {d} (openapi, graphql, wsdl ou avro).",
@@ -199,8 +207,10 @@ def _message(code: str, detail: str) -> str:
 
 
 def locate_contrat(root: Path | None, identity: Mapping[str, Any]) -> Location:
+    """Le manifeste du contrat, retrouvé par sa clé quel que soit son domaine (07/12/2026) ;
+    sans chemin tant qu'il n'existe pas (son domaine viendra du contenu écrit)."""
     key = _key("contrat", identity)
-    return Location("contrat", {"key": key}, manifest_path(key))
+    return Location("contrat", {"key": key}, find_manifest(root, key) if root is not None else None)
 
 
 def locate_version(root: Path | None, identity: Mapping[str, Any]) -> Location:
@@ -221,8 +231,10 @@ def locate_document(root: Path | None, identity: Mapping[str, Any]) -> Location:
     doc_key = identity.get("document")
     if not isinstance(doc_key, str) or not is_valid_document_key(doc_key):
         raise _bad("contrat_document", "document", doc_key, "une clé de document (ex. « auth »)")
-    path: str | None = document_path(key, doc_key)
     contract = read_contract(root, key) if root is not None else None
+    path: str | None = (
+        document_path(contract.domain, key, doc_key) if contract is not None else None
+    )
     document = contract.document(doc_key) if contract is not None else None
     if root is not None and contract is not None and document is not None and not document.written:
         path = document_content_path(root, scoped_raw(), contract, document)
@@ -277,8 +289,33 @@ class ContratStore:
     format). Un dépôt de fichier passe par `contrat_version`, un texte de document par
     `contrat_document`."""
 
+    @staticmethod
+    def _placed(root: Path, contract: Contract, label: Any, *, create: bool) -> Contract:
+        """Le contrat avec son domaine (Gael, 07/12/2026) : celui du contenu (`domaine`),
+        obligatoire à la création ; à la mise à jour, l'actuel s'il est omis, et un autre
+        domaine range le contrat ailleurs (fichiers renommés) avant d'écrire."""
+        current = None if create else read_contract(root, contract.key)
+        if label is None and current is not None:
+            return replace(contract, domain=current.domain)
+        domain = domain_slug(label) if isinstance(label, str) else ""
+        if not domain:
+            raise _refusal(ContractError("contract_domain_invalid", str(label or "")), "$.domaine")
+        if current is not None and current.domain != domain:
+            move_contract(root, contract.key, domain)
+        return replace(contract, domain=domain)
+
     def read(self, root: Path, location: Location) -> Document | None:
-        return _file(root, location.path, lambda d: yaml.safe_load(d.decode("utf-8")))
+        # Le domaine n'est pas dans le manifeste (il est dans le nom du fichier, 07/12/2026) :
+        # rendu dans le contenu lu, pour que l'agent le relise et le réécrive tel quel.
+        found = split_contract_file(location.path) if location.path else None
+
+        def parse(data: bytes) -> Any:
+            content = yaml.safe_load(data.decode("utf-8"))
+            if isinstance(content, dict) and found is not None:
+                return {"domaine": found[0], **content}
+            return content
+
+        return _file(root, location.path, parse)
 
     def write(self, root: Path, location: Location, content: Any, *, create: bool) -> list[str]:
         if not isinstance(content, Mapping):
@@ -289,10 +326,13 @@ class ContratStore:
                 "versions, documents).",
                 received=type(content).__name__,
             )
+        manifest = dict(content)
+        label = manifest.pop("domaine", None)
         try:
-            contract = parse_contract(yaml.safe_dump(dict(content), allow_unicode=True))
+            contract = parse_contract(yaml.safe_dump(manifest, allow_unicode=True))
         except ContractError as exc:
             raise _refusal(exc) from None
+        contract = self._placed(root, contract, label, create=create)
         if contract.key != location.identity["key"]:
             raise DocumentError(
                 "write_identity_mismatch",
@@ -307,7 +347,7 @@ class ContratStore:
         )
         # Un document rédigé ajouté reçoit son fichier (vide), comme à l'écran.
         for document in contract.documents:
-            target = root / document_path(contract.key, document.key)
+            target = root / document_path(contract.domain, contract.key, document.key)
             if document.written and is_valid_document_key(document.key) and not target.exists():
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text("", encoding="utf-8")
@@ -316,13 +356,14 @@ class ContratStore:
         problems = save_contract(root, contract, create=create)
         if problems:
             raise _problem(problems[0])
-        # Un schéma retiré de la liste emporte son répertoire, comme à l'écran (ticket
-        # 937bfcea : « supprimer un schéma supprime son répertoire, rien d'autre »).
+        # Un schéma retiré de la liste emporte ses fichiers, comme à l'écran (ticket
+        # 937bfcea : « supprimer un schéma supprime ses fichiers, rien d'autre »).
         kept = {s.key for s in contract.schemas}
         for schema in before.schemas if before is not None else ():
-            target = root / contract_dir(contract.key) / schema_dir(schema.key)
-            if schema.key not in kept and is_valid_schema_key(schema.key) and target.is_dir():
-                shutil.rmtree(target)
+            if schema.key in kept or not is_valid_schema_key(schema.key):
+                continue
+            for version in schema.versions:
+                (root / contract_path(contract, version.file)).unlink(missing_ok=True)
         return [
             _message(p.code, p.detail)
             for p in check_contract(root, contract, raw=raw)
@@ -467,9 +508,10 @@ class _FileContrats:
     def contracts(self) -> dict[str, Contract]:
         return load_contracts(self.root)
 
-    def written_text(self, key: str, document_key: str) -> str:
+    def written_text(self, contract: Contract, document_key: str) -> str:
+        rel = document_path(contract.domain, contract.key, document_key)
         try:
-            return (self.root / document_path(key, document_key)).read_text(encoding="utf-8")
+            return (self.root / rel).read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             return ""
 
@@ -504,11 +546,13 @@ class _IndexContrats:
                 contract = parse_contract(text)
             except ContractError:
                 continue
-            out.setdefault(contract.key, contract)
+            found = split_contract_file(path)
+            out.setdefault(contract.key, replace(contract, domain=found[0] if found else ""))
         return out
 
-    def written_text(self, key: str, document_key: str) -> str:
-        return self._text(document_path(key, document_key), DOCUMENT_FACT) or ""
+    def written_text(self, contract: Contract, document_key: str) -> str:
+        rel = document_path(contract.domain, contract.key, document_key)
+        return self._text(rel, DOCUMENT_FACT) or ""
 
     def raw_document(self, source: str, path: str) -> str | None:
         rel = raw_document_rel(source, path)
@@ -544,14 +588,15 @@ def _contrats(provider: _Contrats, query: ListQuery) -> list[Item]:
     for key, contract in sorted(provider.contracts().items()):
         if (wanted and key != wanted) or (fmt and contract.format != fmt):
             continue
-        path = manifest_path(key)
+        path = manifest_path(contract.domain, key)
         summary = {
+            "domaine": contract.domain,
             "format": contract.format,
             "versions": [v.name for v in contract.versions],
             "documents": [d.key for d in contract.documents],
             "schemas": [s.key for s in contract.schemas],
         }
-        written = [provider.written_text(key, d.key) for d in contract.documents if d.written]
+        written = [provider.written_text(contract, d.key) for d in contract.documents if d.written]
         text = " ".join([contract.name, *(d.subject for d in contract.documents), *written])
         name = contract.name or key
         out.append(
@@ -571,7 +616,7 @@ def contrat_versions(root: Path, query: ListQuery) -> list[Item]:
             continue
         for version in contract.versions:
             path = version_content_path(root, raw, contract, version) or (
-                f"{contract_dir(key)}/{version.file}" if version.deposited else ""
+                contract_path(contract, version.file) if version.deposited else ""
             )
             summary: dict[str, Any] = {
                 "format": contract.format,
@@ -612,8 +657,8 @@ def _contrat_documents(provider: _Contrats, query: ListQuery) -> list[Item]:
             if document.version:
                 summary["version"] = document.version
             if document.written:
-                path = document_path(key, document.key)
-                text = f"{document.subject} {provider.written_text(key, document.key)}"
+                path = document_path(contract.domain, key, document.key)
+                text = f"{document.subject} {provider.written_text(contract, document.key)}"
             else:
                 summary.update(source=document.source, chemin=document.path)
                 path = (

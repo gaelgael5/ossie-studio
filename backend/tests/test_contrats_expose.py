@@ -59,14 +59,14 @@ def test_exposer_une_version_rien_n_est_copie(tmp_path: Path) -> None:
     """Critère 1 (format) : la version pointe vers raw ; rien sous `contrats/` hors du
     manifeste."""
     root, raw = _root(tmp_path)
-    contract = Contract("CTR-COMMANDES", "API Commandes", "openapi")
+    contract = Contract("CTR-COMMANDES", "API Commandes", "openapi", domain="ventes")
     assert save_contract(root, contract, create=True) == []
     # La version déclarée (2.4.0), comme au dépôt d'un fichier (Gael, 04/12/2026).
     assert suggest_exposed_name(root, raw, contract, "depot", "api/v2/openapi.yaml") == "2.4.0"
     expose_version(root, raw, contract, "v2", "depot", "api/v2/openapi.yaml")
     written = read_contract(root, "CTR-COMMANDES")
     assert written is not None and written.versions[0].source == "depot"
-    assert [p.name for p in (root / "contrats/ctr-commandes").iterdir()] == ["contrat.yaml"]
+    assert [p.name for p in (root / "contrats").iterdir()] == ["ventes.ctr-commandes.contrat.yaml"]
     [found] = exposures(root, "depot")
     assert (found.path, found.kind, found.contract_key, found.item) == (
         "api/v2/openapi.yaml",
@@ -83,17 +83,18 @@ def test_version_proposee_deja_prise_la_suivante(tmp_path: Path) -> None:
         "API Commandes",
         "openapi",
         versions=(ContractVersion("2.4.0", file="versions/2.4.0.yaml"),),
+        domain="ventes",
     )
     assert suggest_exposed_name(root, raw, taken, "depot", "api/v2/openapi.yaml") == "2.5.0"
     # Rien de déclaré (contrat absent de raw) : la suivante de la dernière.
-    empty = Contract("CTR-X", "X", "openapi")
+    empty = Contract("CTR-X", "X", "openapi", domain="ventes")
     assert suggest_exposed_name(root, raw, empty, "depot", "absent.yaml") == "v1"
 
 
 def test_exposer_un_wsdl_dans_un_contrat_openapi_refuse(tmp_path: Path) -> None:
     """Critère 3 (côté serveur) : un autre format est refusé."""
     root, raw = _root(tmp_path)
-    contract = Contract("CTR-COMMANDES", "API Commandes", "openapi")
+    contract = Contract("CTR-COMMANDES", "API Commandes", "openapi", domain="ventes")
     save_contract(root, contract, create=True)
     with pytest.raises(ContractError) as exc:
         expose_version(root, raw, contract, "v1", "depot", "soap/c.wsdl")
@@ -111,14 +112,14 @@ def test_exposer_un_wsdl_dans_un_contrat_openapi_refuse(tmp_path: Path) -> None:
 def test_exposer_un_document(tmp_path: Path) -> None:
     """Critère 4 (format) : le document pointe vers raw ; un markdown absent est refusé."""
     root, raw = _root(tmp_path)
-    save_contract(root, Contract("CTR-A", "A", "openapi"), create=True)
+    save_contract(root, Contract("CTR-A", "A", "openapi", domain="ventes"), create=True)
     add_document(
         root,
         raw,
         "CTR-A",
         ContractDocument("readme", "README", source="depot", path="docs/README.md"),
     )
-    assert not (root / "contrats/ctr-a/documents").exists()
+    assert [p.name for p in (root / "contrats").iterdir()] == ["ventes.ctr-a.contrat.yaml"]
     with pytest.raises(ContractError) as exc:
         add_document(
             root, raw, "CTR-A", ContractDocument("absent", "X", source="depot", path="nope.md")
@@ -156,6 +157,7 @@ async def test_exposer_creer_ne_plus_exposer(space: ApiSpace) -> None:
             "key": "CTR-COMMANDES",
             "name": "API Commandes",
             "create": True,
+            "domain": "ventes",
             "version": "v2",
             "source": "depot",
             "path": "api/v2/openapi.yaml",
@@ -173,7 +175,13 @@ async def test_exposer_creer_ne_plus_exposer(space: ApiSpace) -> None:
     # Déjà exposé : une seconde exposition, en créant un autre contrat ou dans le même,
     # est refusée (Gael, 04/12/2026 : les contrats en double) ; aucun contrat créé.
     for again in (
-        {"key": "CTR-COMMANDES-2", "name": "Bis", "create": True, "version": "v1"},
+        {
+            "key": "CTR-COMMANDES-2",
+            "name": "Bis",
+            "create": True,
+            "version": "v1",
+            "domain": "ventes",
+        },
         {"key": "CTR-COMMANDES", "name": "", "create": False, "version": "v9"},
     ):
         refused = await space.client.post(
@@ -207,7 +215,9 @@ async def test_exposer_creer_ne_plus_exposer(space: ApiSpace) -> None:
 
 
 async def test_exposer_dans_un_contrat_d_un_autre_format_refuse(space: ApiSpace) -> None:
-    await space.client.post(_url(space), json={"key": "CTR-A", "name": "A", "format": "openapi"})
+    await space.client.post(
+        _url(space), json={"key": "CTR-A", "name": "A", "format": "openapi", "domain": "ventes"}
+    )
     refused = await space.client.post(
         _url(space, "/exposer"),
         json={"key": "CTR-A", "version": "v1", "source": "depot", "path": "soap/c.wsdl"},

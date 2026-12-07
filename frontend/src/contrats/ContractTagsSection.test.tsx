@@ -12,7 +12,7 @@ const BASE = '/api/spaces/s1/branches/b1/contrats/CTR-A'
 
 function contract(tags: { tag: string; known: boolean }[]): ContratDetail {
   return {
-    key: 'CTR-A', name: 'A', format: 'openapi', path: 'contrats/ctr-a/contrat.yaml',
+    key: 'CTR-A', name: 'A', format: 'openapi', domain: 'ventes', path: 'contrats/ventes.ctr-a.contrat.yaml',
     versions_deposited: 0, versions_raw: 1, versions_signaled: 0, documents: 0, problems: [], state: null,
     tags, tag_vocabulary: ['donnees/personnelles', 'technique/api'],
     versions: [], document_list: [], operations: [], flows: [],

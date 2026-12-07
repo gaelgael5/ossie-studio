@@ -4111,6 +4111,8 @@ export interface ContratSummary {
   key: string
   name: string
   format: ContratFormat
+  /** Domaine du contrat (Gael, 07/12/2026) : un slug, porté par le nom de ses fichiers. */
+  domain: string
   path: string
   versions_deposited: number
   versions_raw: number
@@ -6261,17 +6263,34 @@ export const api = {
   exposeContratVersion: (
     spaceId: string,
     branchId: string,
-    body: { key: string; name: string; create: boolean; version: string; source: string; path: string },
+    body: {
+      key: string
+      name: string
+      create: boolean
+      version: string
+      source: string
+      path: string
+      /** Domaine du contrat créé du même coup (`create`), obligatoire alors. */
+      domain?: string
+    },
   ) =>
     apiFetch<ContratDetail>(`/api/spaces/${spaceId}/branches/${branchId}/contrats/exposer`, {
       method: 'POST',
       body: JSON.stringify(body),
     }),
   listContrats: (spaceId: string, branchId: string) =>
-    apiFetch<{ contracts: ContratSummary[]; problems: ContratProblem[]; formats: ContratFormat[] }>(
-      `/api/spaces/${spaceId}/branches/${branchId}/contrats`,
-    ),
-  createContrat: (spaceId: string, branchId: string, body: { key: string; name: string; format: string }) =>
+    apiFetch<{
+      contracts: ContratSummary[]
+      problems: ContratProblem[]
+      formats: ContratFormat[]
+      /** Les domaines des contrats présents (07/12/2026) : propositions et filtre. */
+      domains: string[]
+    }>(`/api/spaces/${spaceId}/branches/${branchId}/contrats`),
+  createContrat: (
+    spaceId: string,
+    branchId: string,
+    body: { key: string; name: string; format: string; domain: string },
+  ) =>
     apiFetch<ContratDetail>(`/api/spaces/${spaceId}/branches/${branchId}/contrats`, {
       method: 'POST',
       body: JSON.stringify(body),
@@ -6292,6 +6311,12 @@ export const api = {
     apiFetch<{ tags: ContratInheritedTag[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/tags-herites`,
     ),
+  /** Range le contrat dans un autre domaine (07/12/2026) : ses fichiers sont renommés. */
+  moveContrat: (spaceId: string, branchId: string, key: string, domain: string) =>
+    apiFetch<ContratDetail>(`/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/domaine`, {
+      method: 'PUT',
+      body: JSON.stringify({ domain }),
+    }),
   renameContrat: (spaceId: string, branchId: string, key: string, name: string) =>
     apiFetch<ContratDetail>(`/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}`, {
       method: 'PATCH',

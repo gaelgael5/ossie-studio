@@ -492,7 +492,7 @@ def test_deposer_un_avsc_et_un_avpr(tmp_path: Path) -> None:
     """Critère 6 (format) : un contrat Avro se crée et reçoit une version par dépôt d'un
     `.avsc` ou d'un `.avpr` ; un `.json` ou un autre format est refusé."""
     root = tmp_path / "espace"
-    contract = Contract("CTR-EVENEMENTS", "Évènements commandes", "avro")
+    contract = Contract("CTR-EVENEMENTS", "Évènements commandes", "avro", domain="ventes")
     assert save_contract(root, contract, create=True) == []
     assert suggest_version_name(contract, _COMMANDE_AVSC.encode()) == "v1"
     deposit_version(root, "CTR-EVENEMENTS", "v1", "commande.avsc", _COMMANDE_AVSC.encode())
@@ -503,7 +503,9 @@ def test_deposer_un_avsc_et_un_avpr(tmp_path: Path) -> None:
         ContractVersion("v1", file="versions/v1.avsc"),
         ContractVersion("v2", file="versions/v2.avpr"),
     )
-    assert (root / "contrats/ctr-evenements/versions/v2.avpr").read_text("utf-8") == _PROTOCOLE_AVPR
+    assert (root / "contrats/ventes.ctr-evenements.v2.version.avpr").read_text(
+        "utf-8"
+    ) == _PROTOCOLE_AVPR
     assert read_contracts(root).problems == []
     assert contract_operations(root, None, written) == ["annuler", "consulter", "passer"]
 
@@ -577,12 +579,12 @@ async def test_exposer_un_contrat_avro_trouve_dans_git(
     async with collector._pool.acquire() as conn:
         raw = await db_raw_contracts(conn, space.id)
     assert raw_contract_format(root, raw, "api", "schemas/commande.avsc") == "avro"
-    contract = Contract("CTR-COMMANDES", "Commandes (Avro)", "avro")
+    contract = Contract("CTR-COMMANDES", "Commandes (Avro)", "avro", domain="ventes")
     assert save_contract(root, contract, create=True) == []
     assert suggest_exposed_name(root, raw, contract, "api", "schemas/commande.avsc") == "v1"
     exposed = expose_version(root, raw, contract, "v1", "api", "schemas/commande.avsc")
     assert await content(exposed) == _COMMANDE_AVSC
-    assert [p.name for p in (root / "contrats/ctr-commandes").iterdir()] == ["contrat.yaml"]
+    assert [p.name for p in (root / "contrats").iterdir()] == ["ventes.ctr-commandes.contrat.yaml"]
 
     changed = {**_COMMANDE, "doc": "Version 2."}
     (work / "schemas/commande.avsc").write_text(json.dumps(changed), encoding="utf-8")
@@ -613,7 +615,8 @@ async def test_api_contrat_avro_depot_et_texte_brut(space: ApiSpace) -> None:
     listed = (await space.client.get(_url(space))).json()
     assert "avro" in listed["formats"]
     created = await space.client.post(
-        _url(space), json={"key": "CTR-EVT", "name": "Évènements", "format": "avro"}
+        _url(space),
+        json={"key": "CTR-EVT", "name": "Évènements", "format": "avro", "domain": "ventes"},
     )
     assert created.status_code == 201, created.text
     analysis = await space.client.post(
@@ -629,7 +632,7 @@ async def test_api_contrat_avro_depot_et_texte_brut(space: ApiSpace) -> None:
     assert deposited.status_code == 200, deposited.text
     shown = (await space.client.get(_url(space, "/CTR-EVT/versions/v1"))).json()
     assert (shown["format"], shown["text"], shown["readable"]) == ("avro", _COMMANDE_AVSC, None)
-    assert shown["file"] == "contrats/ctr-evt/versions/v1.avsc"
+    assert shown["file"] == "contrats/ventes.ctr-evt.v1.version.avsc"
     refused = await space.client.put(
         _url(space, "/CTR-EVT/versions/v2"),
         json={"filename": "commande.json", "content": _COMMANDE_AVSC},

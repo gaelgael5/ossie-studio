@@ -13,7 +13,7 @@ const BASE = '/api/spaces/s1/branches/b1'
 
 function contract(owner: string | null): ContratDetail {
   return {
-    key: 'CTR-A', name: 'A', format: 'openapi', path: 'contrats/ctr-a/contrat.yaml',
+    key: 'CTR-A', name: 'A', format: 'openapi', domain: 'ventes', path: 'contrats/ventes.ctr-a.contrat.yaml',
     versions_deposited: 0, versions_raw: 0, versions_signaled: 0, documents: 0, problems: [], state: null,
     tags: [], tag_vocabulary: [], owner,
     versions: [], document_list: [], operations: [], flows: [],

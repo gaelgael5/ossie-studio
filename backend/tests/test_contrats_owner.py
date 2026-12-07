@@ -26,7 +26,7 @@ async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
     forge_edit(
         built,
         {
-            "contrats/ctr-a/contrat.yaml": _MANIFEST,
+            "contrats/ventes.ctr-a.contrat.yaml": _MANIFEST,
             "cartographie/types/application.schema.yaml": (
                 "title: Application\nx-archimate: ApplicationComponent\ntype: object\n"
             ),
@@ -50,7 +50,7 @@ async def test_choisir_puis_retirer_le_proprietaire(space: ApiSpace) -> None:
     listed = (await space.client.get(f"{space.base}/contrats")).json()["contracts"]
     assert listed[0]["owner"] == "application/APP-01"
     draft = (await space.client.get(f"{space.base}/draft")).json()
-    assert "contrats/ctr-a/contrat.yaml" in {o["path"] for o in draft["objects"]}
+    assert "contrats/ventes.ctr-a.contrat.yaml" in {o["path"] for o in draft["objects"]}
     cleared = await space.client.put(_url(space, "/proprietaire"), json={"owner": None})
     assert cleared.json()["owner"] is None
 
@@ -73,7 +73,8 @@ async def test_proprietaire_refuse_avec_la_valeur(space: ApiSpace, owner: str, c
 
 async def test_objet_disparu_garde_dans_le_contrat(space: ApiSpace) -> None:
     forge_edit(
-        space, {"contrats/ctr-a/contrat.yaml": _MANIFEST + "proprietaire: application/APP-77\n"}
+        space,
+        {"contrats/ventes.ctr-a.contrat.yaml": _MANIFEST + "proprietaire: application/APP-77\n"},
     )
     detail = (await space.client.get(_url(space))).json()
     assert detail["owner"] == "application/APP-77"
@@ -84,7 +85,9 @@ def test_format_aller_retour_et_contrat_sans_proprietaire() -> None:
     text = dump_contract(contract)
     assert yaml.safe_load(text)["proprietaire"] == "application/APP-01"
     assert parse_contract(text) == contract
-    assert "proprietaire" not in yaml.safe_load(dump_contract(Contract("CTR-A", "A", "openapi")))
+    assert "proprietaire" not in yaml.safe_load(
+        dump_contract(Contract("CTR-A", "A", "openapi", domain="ventes"))
+    )
     assert parse_contract(_MANIFEST + "proprietaire: [1]\n").owner == ""
 
 

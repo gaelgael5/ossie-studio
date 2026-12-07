@@ -30,7 +30,7 @@ from ossie_studio.contrats.format import (
     ContractError,
     contract_manifests,
     document_content_path,
-    parse_contract,
+    read_manifest,
 )
 from ossie_studio.contrats.raw import RawContracts
 from ossie_studio.documentation.format import NATURE_LOCAL, NATURE_RAW_COPY
@@ -85,7 +85,9 @@ def contract_directories(root: Path, raw: RawContracts | None) -> list[ContractD
     seen: set[str] = set()
     for path in contract_manifests(root):
         try:
-            contract = parse_contract((root / path).read_text(encoding="utf-8"))
+            # Avec son domaine (nom du manifeste, 07/12/2026) : un document rédigé se lit
+            # au nom à plat qu'il désigne.
+            contract = read_manifest(root, path)
         except (OSError, UnicodeDecodeError, ContractError):
             continue
         if contract.key in seen or not contract.documents:

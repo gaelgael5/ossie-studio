@@ -105,7 +105,8 @@ async def _define(space: ApiSpace, *definitions: dict[str, Any]) -> None:
 
 async def _contract(space: ApiSpace, key: str = "CTR-VENTES", name: str = "Ventes") -> None:
     created = await space.client.post(
-        f"{space.base}/contrats", json={"key": key, "name": name, "format": "openapi"}
+        f"{space.base}/contrats",
+        json={"key": key, "name": name, "format": "openapi", "domain": "ventes"},
     )
     assert created.status_code == 201, created.text
 
@@ -248,16 +249,17 @@ async def test_illisible_aucune_entree_aucune_erreur(app: FastAPI, space: ApiSpa
             "cartographie/objets/application/app-bad.yaml": (
                 "type: application\ndocumentation: client actif\ncle: [\n"
             ),
-            "contrats/ctr-ventes/contrat.yaml": _MANIFEST + "- cle: binaire\n  sujet: Binaire\n",
-            "contrats/ctr-ventes/documents/orphelin.md": "Le client actif.\n",
-            "contrats/ctr-casse/contrat.yaml": "cle: [\n",
-            "contrats/ctr-casse/documents/regles.md": "Le client actif.\n",
+            "contrats/ventes.ctr-ventes.contrat.yaml": _MANIFEST
+            + "- cle: binaire\n  sujet: Binaire\n",
+            "contrats/ventes.ctr-ventes.orphelin.document.md": "Le client actif.\n",
+            "contrats/ventes.ctr-casse.contrat.yaml": "cle: [\n",
+            "contrats/ventes.ctr-casse.regles.document.md": "Le client actif.\n",
         },
     )
     workdir = await admin_workdir(app, space)
 
     def write(root: Path) -> None:
-        target = root / "contrats/ctr-ventes/documents/binaire.md"
+        target = root / "contrats/ventes.ctr-ventes.binaire.document.md"
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(b"Le client actif \xff\xfe\n")
 
@@ -282,7 +284,7 @@ def test_extraction_par_fichier() -> None:
     """Le texte utile est extrait du seul fichier ; rien pour un fichier illisible ou sans
     texte ; `INDEXER_VERSION` incrémenté (20)."""
     assert INDEXER_VERSION >= 20
-    regles = "contrats/ctr-a/documents/regles.md"
+    regles = "contrats/ventes.ctr-a.regles.document.md"
     assert _text_fact(regles, REGLES_TEXT.encode()) == [
         "## CLIENT ACTIF",
         "Le calcul du ca se fait chaque mois.",
@@ -299,7 +301,7 @@ def test_extraction_par_fichier() -> None:
         ("cartographie/types/application.schema.yaml", b"description: client actif\n"),
         ("sources/depot/raw/docs/a.md", b"client actif\n"),
         ("cartographie/objets/application/sous/app.yaml", b"documentation: client actif\n"),
-        ("contrats/ctr-a/notes.md", b"client actif\n"),
+        ("contrats/ventes.ctr-a.notes.md", b"client actif\n"),
     ]:
         assert _text_fact(path, data) is None, path
 
@@ -315,8 +317,8 @@ def _published(space: ApiSpace, regles: str = REGLES_TEXT) -> None:
             "cartographie/objets/application/app-crm.yaml": (
                 f"cle: APP-CRM\ntype: application\nnom: CRM\ndocumentation: {CRM_DOC}\n"
             ),
-            "contrats/ctr-ventes/contrat.yaml": _MANIFEST,
-            "contrats/ctr-ventes/documents/regles.md": regles,
+            "contrats/ventes.ctr-ventes.contrat.yaml": _MANIFEST,
+            "contrats/ventes.ctr-ventes.regles.document.md": regles,
         },
     )
 
@@ -440,7 +442,7 @@ async def test_enregistrer_n_ecrit_que_ce_qu_il_ecrit(app: FastAPI, space: ApiSp
     before = await _tree(app, space)
     await _write_document(space, "regles", REGLES_TEXT)
     after = await _tree(app, space)
-    path = "contrats/ctr-ventes/documents/regles.md"
+    path = "contrats/ventes.ctr-ventes.regles.document.md"
     assert {p for p in set(before) | set(after) if before.get(p) != after.get(p)} == {path}
     assert after[path] == REGLES_TEXT.encode()
 
@@ -519,10 +521,10 @@ async def test_sans_lire_contrats_ni_cartographie(
         manifest = f"cle: CTR-{c:02d}\nnom: Contrat {c:02d}\nformat: openapi\ndocuments:\n"
         for d in range(10):
             manifest += f"- cle: doc-{d}\n  sujet: Document {d}\n"
-            files[f"contrats/ctr-{c:02d}/documents/doc-{d}.md"] = (
+            files[f"contrats/ventes.ctr-{c:02d}.doc-{d}.document.md"] = (
                 f"# Synonyme {c * 10 + d:03d}\n\nLe client en activité, voir `client actif`.\n"
             )
-        files[f"contrats/ctr-{c:02d}/contrat.yaml"] = manifest
+        files[f"contrats/ventes.ctr-{c:02d}.contrat.yaml"] = manifest
     forge_edit(space, files)
 
     # Une première lecture met l'index à jour (il lit alors les fichiers du dépôt).

@@ -15,6 +15,7 @@ from ossie_studio.contrats.format import (
     Contract,
     ContractError,
     check_contract,
+    contract_path,
     deposit_version,
     detect_format,
     dump_contract,
@@ -313,8 +314,8 @@ def test_convert_file_garde_la_forme_recue() -> None:
 
 
 def _space(tmp_path: Path) -> Path:
-    contract = Contract(key="CTR-A", name="A", format="openapi")
-    target = tmp_path / manifest_path("CTR-A")
+    contract = Contract(key="CTR-A", name="A", format="openapi", domain="ventes")
+    target = tmp_path / manifest_path("ventes", "CTR-A")
     target.parent.mkdir(parents=True)
     target.write_text(dump_contract(contract), encoding="utf-8")
     return tmp_path
@@ -336,10 +337,11 @@ def test_depot_swagger_range_la_conversion_et_garde_l_original(tmp_path: Path) -
         "versions/1.4.2.json",
         "versions/swagger2/1.4.2.json",
     )
-    base = root / "contrats/ctr-a"
-    assert (base / version.original).read_bytes() == raw
-    assert openapi.analyze((base / version.file).read_bytes()).openapi == "3.0.3"
-    manifest = (root / manifest_path("CTR-A")).read_text(encoding="utf-8")
+    assert (root / contract_path(contract, version.original)).read_bytes() == raw
+    analyzed = openapi.analyze((root / contract_path(contract, version.file)).read_bytes())
+    assert analyzed.openapi == "3.0.3"
+    assert (root / "contrats/ventes.ctr-a.1.4.2.swagger2.json").read_bytes() == raw
+    manifest = (root / manifest_path("ventes", "CTR-A")).read_text(encoding="utf-8")
     assert "original: versions/swagger2/1.4.2.json" in manifest
     assert parse_contract(manifest).version("1.4.2") == version
     assert check_contract(root, contract) == []
@@ -351,15 +353,15 @@ def test_depot_openapi3_sur_une_version_convertie_retire_l_original(tmp_path: Pa
     v3 = b'{"openapi": "3.0.3", "info": {"title": "A", "version": "1"}, "paths": {}}'
     contract, replaced = deposit_version(root, "CTR-A", "v1", "openapi.json", v3)
     assert replaced is True and contract.version("v1").original == ""  # type: ignore[union-attr]
-    assert not (root / "contrats/ctr-a/versions/swagger2/v1.json").exists()
+    assert not (root / "contrats/ventes.ctr-a.v1.swagger2.json").exists()
 
 
 def test_retirer_une_version_convertie_supprime_les_deux_fichiers(tmp_path: Path) -> None:
     root = _space(tmp_path)
     deposit_version(root, "CTR-A", "v1", "s.yaml", yaml.safe_dump(PETSTORE).encode())
-    assert (root / "contrats/ctr-a/versions/swagger2/v1.yaml").is_file()
+    assert (root / "contrats/ventes.ctr-a.v1.swagger2.yaml").is_file()
     remove_version(root, "CTR-A", "v1")
-    assert not list((root / "contrats/ctr-a/versions").rglob("*.yaml"))
+    assert [f.name for f in (root / "contrats").iterdir()] == ["ventes.ctr-a.contrat.yaml"]
 
 
 def test_depot_swagger_inconvertible_refuse_rien_n_est_ecrit(tmp_path: Path) -> None:
@@ -371,12 +373,12 @@ def test_depot_swagger_inconvertible_refuse_rien_n_est_ecrit(tmp_path: Path) -> 
         "contract_version_malformed",
         "ref_missing #/definitions/B",
     )
-    assert not (root / "contrats/ctr-a/versions").exists()
+    assert [f.name for f in (root / "contrats").iterdir()] == ["ventes.ctr-a.contrat.yaml"]
     assert read_contract(root, "CTR-A").versions == ()  # type: ignore[union-attr]
 
 
 def test_original_absent_ou_mal_place_signale(tmp_path: Path) -> None:
     root = _space(tmp_path)
     contract, _ = deposit_version(root, "CTR-A", "v1", "s.json", json.dumps(PETSTORE).encode())
-    (root / "contrats/ctr-a/versions/swagger2/v1.json").unlink()
+    (root / "contrats/ventes.ctr-a.v1.swagger2.json").unlink()
     assert [p.code for p in check_contract(root, contract)] == ["contract_version_file_invalid"]

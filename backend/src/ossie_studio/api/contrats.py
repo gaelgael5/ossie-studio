@@ -41,16 +41,19 @@ from ossie_studio.contrats.format import (
     add_document,
     check_contract,
     check_deposit,
+    contract_domains,
     converted_deposit,
     delete_contract,
     deposit_version,
     document_content_path,
+    domain_slug,
     expose_version,
     exposed_version,
     exposures,
     is_valid_document_key,
     is_valid_version_name,
     manifest_path,
+    move_contract,
     propose_version,
     raw_contract_format,
     read_content,
@@ -105,6 +108,13 @@ class CreateBody(BaseModel):
     key: str
     name: str
     format: str
+    # Domaine du contrat (Gael, 07/12/2026) : libellé libre, slugifié ; obligatoire.
+    domain: str
+
+
+class DomainBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    domain: str
 
 
 class RenameBody(BaseModel):
@@ -147,6 +157,8 @@ class ExposeBody(BaseModel):
     source: str
     path: str
     create: bool = False
+    # Domaine du contrat créé du même coup (`create`), obligatoire alors ; ignoré sinon.
+    domain: str = ""
     name: str = ""
 
 
@@ -280,7 +292,8 @@ def _summary(
         "key": contract.key,
         "name": contract.name,
         "format": contract.format,
-        "path": manifest_path(contract.key),
+        "domain": contract.domain,
+        "path": manifest_path(contract.domain, contract.key),
         "versions_deposited": sum(1 for v in versions if v["origin"] == "deposited"),
         "versions_raw": sum(1 for v in versions if v["origin"] == "raw"),
         "versions_signaled": sum(1 for v in versions if v["problems"]),
@@ -321,6 +334,14 @@ def _detail(root: Path, raw: RawContracts, key: str) -> dict[str, Any]:
         "schemas": schemas_payload(root, contract, problems, flows),
         "schema_formats": list(SCHEMA_FORMATS),
     }
+
+
+def _domain(label: str) -> str:
+    """Le domaine saisi, slugifié ; refusé s'il est vide (obligatoire, 07/12/2026)."""
+    domain = domain_slug(label)
+    if not domain:
+        raise _error(ContractError("contract_domain_invalid", label))
+    return domain
 
 
 def _require(root: Path, key: str) -> Contract:
@@ -445,7 +466,7 @@ async def list_contracts(
         ]
         known = set(found.paths.values())
         orphans = [p.payload() for p in found.problems if p.path not in known]
-        return {"contracts": items, "problems": orphans}
+        return {"contracts": items, "problems": orphans, "domains": contract_domains(root)}
 
     payload = await _read(conn, crypto, workdir, space_id, branch_id, user, read)
     states = await _states(conn, workdir, branch_id)
@@ -453,6 +474,8 @@ async def list_contracts(
         "contracts": [_with_state(i, states) for i in payload["contracts"]],
         "problems": payload["problems"],
         "formats": list(FORMATS),
+        # Les domaines des contrats présents (07/12/2026) : propositions de saisie et filtre.
+        "domains": payload["domains"],
     }
 
 
@@ -523,7 +546,9 @@ async def expose_contract_version(
             fmt = raw_contract_format(root, raw, body.source, body.path)
             if fmt is None:
                 raise ContractError("contract_version_raw_missing", body.path)
-            created = Contract(key=key, name=body.name.strip(), format=fmt)
+            created = Contract(
+                key=key, name=body.name.strip(), format=fmt, domain=_domain(body.domain)
+            )
             problems = save_contract(root, created, create=True)
             if problems:
                 raise _problems_error(problems)
@@ -546,8 +571,13 @@ async def create_contract(
     branch_id: uuid.UUID,
     body: CreateBody,
 ) -> dict[str, object]:
-    """Crée un contrat (clé, nom, format), sans version ni document."""
-    contract = Contract(key=body.key.strip(), name=body.name.strip(), format=body.format)
+    """Crée un contrat (clé, nom, format, domaine), sans version ni document."""
+    contract = Contract(
+        key=body.key.strip(),
+        name=body.name.strip(),
+        format=body.format,
+        domain=_domain(body.domain),
+    )
 
     def write(root: Path, _raw: RawContracts) -> None:
         problems = save_contract(root, contract, create=True)
@@ -634,6 +664,30 @@ async def save_contract_owner(
         key,
         write,
     )
+
+
+@router.put("/{key}/domaine")
+async def move_contract_route(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: ContratsWrite,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    key: str,
+    body: DomainBody,
+) -> dict[str, object]:
+    """Range le contrat dans un autre domaine (Gael, 07/12/2026) : ses fichiers sont
+    renommés, son contenu ne change pas."""
+    domain = _domain(body.domain)
+
+    def write(root: Path, _raw: RawContracts) -> None:
+        move_contract(root, key, domain)
+
+    return await _write(
+        conn, crypto, workdir, space_id, branch_id, user,
+        f"range le contrat {key} dans le domaine {domain}", key, write,
+    )  # fmt: skip
 
 
 @router.get("/{key}/tags-herites")

@@ -22,16 +22,16 @@ from dataclasses import replace
 from pathlib import Path, PurePosixPath
 
 from ossie_studio.contrats.format import (
+    MANIFEST_NAME,
     Contract,
     ContractDocument,
     ContractError,
     ContractVersion,
     _write,
     check_deposit,
-    contract_dir,
+    contract_path,
     document_path,
     dump_contract,
-    manifest_path,
     raw_document_rel,
     read_contract,
     version_file,
@@ -102,8 +102,8 @@ def migrate_version(root: Path, raw: RawContracts, key: str, name: str) -> Contr
     updated = replace(
         contract, versions=tuple(deposited if v.name == name else v for v in contract.versions)
     )
-    _write(root, f"{contract_dir(key)}/{deposited.file}", data)
-    _write(root, manifest_path(key), dump_contract(updated))
+    _write(root, contract_path(contract, deposited.file), data)
+    _write(root, contract_path(contract, MANIFEST_NAME), dump_contract(updated))
     return updated
 
 
@@ -124,6 +124,6 @@ def migrate_document(root: Path, raw: RawContracts, key: str, document_key: str)
         contract,
         documents=tuple(written if d.key == document_key else d for d in contract.documents),
     )
-    _write(root, document_path(key, document_key), found[1])
-    _write(root, manifest_path(key), dump_contract(updated))
+    _write(root, document_path(contract.domain, contract.key, document_key), found[1])
+    _write(root, contract_path(contract, MANIFEST_NAME), dump_contract(updated))
     return updated

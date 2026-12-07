@@ -13,7 +13,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from ossie_studio.contrats.format import ContractError, contract_dir, load_contracts, read_contract
+from ossie_studio.contrats.format import ContractError, contract_path, load_contracts, read_contract
 from ossie_studio.contrats.schema_model import (
     SCHEMA_FORMATS,
     is_valid_schema_key,
@@ -107,7 +107,7 @@ def contrat_schema_versions(root: Path, query: ListQuery) -> list[Item]:
             continue
         for schema in contract.schemas:
             for version in schema.versions:
-                path = f"{contract_dir(key)}/{version.file}"
+                path = contract_path(contract, version.file)
                 summary: dict[str, Any] = {
                     "operation": schema.operation,
                     "format": schema.format,

@@ -8,6 +8,7 @@ import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { useSession } from '../hooks'
+import { slugify } from '../slug'
 import { suggestedContratKey } from './ContratsPage'
 import { contratPath } from './paths'
 
@@ -179,6 +180,9 @@ function ExposeContractDialog({
   const [name, setName] = useState(title.trim())
   const [key, setKey] = useState('')
   const [keyTouched, setKeyTouched] = useState(false)
+  // Domaine du nouveau contrat (Gael, 07/12/2026) : obligatoire, libellé libre slugifié.
+  const [domain, setDomain] = useState('')
+  const domainSlug = slugify(domain)
   const [version, setVersion] = useState<string | null>(null)
   const effectiveMode = sameFormat.length === 0 ? 'new' : mode
   const target = effectiveMode === 'existing' ? chosen || sameFormat[0]?.key || '' : keyTouched ? key : suggestedContratKey(name)
@@ -197,6 +201,7 @@ function ExposeContractDialog({
         version: shownVersion.trim(),
         source,
         path,
+        ...(effectiveMode === 'new' ? { domain: domainSlug } : {}),
       }),
     onSuccess: async () => {
       await invalidate()
@@ -273,6 +278,24 @@ function ExposeContractDialog({
                 }}
               />
             </label>
+            <label className="field">
+              <span>{t('contratDomain')}</span>
+              <input
+                className="input"
+                aria-label={t('contratDomain')}
+                list="expose-contrat-domains"
+                value={domain}
+                onChange={(e) => setDomain(e.target.value)}
+              />
+              <datalist id="expose-contrat-domains">
+                {(contracts.data?.domains ?? []).map((d) => (
+                  <option key={d} value={d} />
+                ))}
+              </datalist>
+              <span className="muted small">
+                {domainSlug ? t('contratDomainHelp', { domain: domainSlug }) : t('contratDomainRequired')}
+              </span>
+            </label>
           </>
         )}
         <label className="field">
@@ -294,7 +317,9 @@ function ExposeContractDialog({
             className="btn btn-primary"
             busy={expose.isPending}
             busyText={t('contratSaving')}
-            disabled={!target.trim() || !shownVersion.trim() || (effectiveMode === 'new' && !name.trim())}
+            disabled={
+              !target.trim() || !shownVersion.trim() || (effectiveMode === 'new' && (!name.trim() || !domainSlug))
+            }
           >
             {t('exposeConfirm')}
           </BusyButton>

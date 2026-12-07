@@ -5,24 +5,23 @@ Le modèle, le format YAML, les décisions de Gael et les contrôles à la lectu
 dans la copie de travail du brouillon, de façon déterministe (même contrat, mêmes
 octets) ; le commit local est fait par l'appelant, comme pour le reste de `contrat.yaml`.
 
-Supprimer un schéma supprime **son répertoire**, rien d'autre (critère 4). Rien n'est
-jamais écrit dans raw.
+Supprimer un schéma supprime **ses fichiers**, rien d'autre (critère 4 ; avant les
+domaines du 07/12/2026, son répertoire). Rien n'est jamais écrit dans raw.
 """
 
 from __future__ import annotations
 
-import shutil
 from dataclasses import replace
 from pathlib import Path
 
 from ossie_studio.contrats.format import (
+    MANIFEST_NAME,
     Contract,
     ContractError,
     ContractVersion,
-    contract_dir,
+    contract_path,
     dump_contract,
     is_http_url,
-    manifest_path,
     next_version_name,
     read_contract,
 )
@@ -35,7 +34,6 @@ from ossie_studio.contrats.schema_model import (
     expected_schema_files,
     is_valid_schema_key,
     is_valid_schema_version,
-    schema_dir,
     schema_extension,
     schema_version_file,
 )
@@ -67,7 +65,7 @@ def _schema(contract: Contract, schema_key: str) -> OperationSchema:
 
 def _save(root: Path, contract: Contract, schemas: tuple[OperationSchema, ...]) -> Contract:
     updated = replace(contract, schemas=schemas)
-    _write(root, manifest_path(contract.key), dump_contract(updated))
+    _write(root, contract_path(contract, MANIFEST_NAME), dump_contract(updated))
     return updated
 
 
@@ -112,13 +110,13 @@ def update_schema(root: Path, key: str, schema_key: str, name: str, recognition:
 
 
 def remove_schema(root: Path, key: str, schema_key: str) -> Contract:
-    """Retire le schéma du manifeste et supprime son répertoire, rien d'autre."""
+    """Retire le schéma du manifeste et supprime les fichiers de ses versions, rien
+    d'autre."""
     contract = _contract(root, key)
-    _schema(contract, schema_key)
+    schema = _schema(contract, schema_key)
     if is_valid_schema_key(schema_key):
-        target = root / contract_dir(key) / schema_dir(schema_key)
-        if target.is_dir():
-            shutil.rmtree(target)
+        for version in schema.versions:
+            _unlink(root, contract, schema, version)
     return _save(root, contract, tuple(s for s in contract.schemas if s.key != schema_key))
 
 
@@ -165,22 +163,23 @@ def deposit_schema_version(
         url=kept,
         fetched_at=fetched_at if kept else "",
     )
-    base = root / contract_dir(key)
     if existing is not None and existing.file != entry.file:
-        _unlink(base, schema, existing)
+        _unlink(root, contract, schema, existing)
     versions = [entry if v.name == version else v for v in schema.versions]
     if existing is None:
         versions.append(entry)
-    _write(root, f"{contract_dir(key)}/{entry.file}", raw)
+    _write(root, contract_path(contract, entry.file), raw)
     updated = _save(root, contract, _replaced(contract, replace(schema, versions=tuple(versions))))
     return updated, existing is not None
 
 
-def _unlink(base: Path, schema: OperationSchema, version: SchemaVersion) -> None:
+def _unlink(
+    root: Path, contract: Contract, schema: OperationSchema, version: SchemaVersion
+) -> None:
     """Supprime le fichier d'une version — seulement à l'emplacement que son nom désigne
     (un manifeste modifié à la main ne fait rien supprimer ailleurs)."""
     if version.file in expected_schema_files(schema, version.name):
-        (base / version.file).unlink(missing_ok=True)
+        (root / contract_path(contract, version.file)).unlink(missing_ok=True)
 
 
 def remove_schema_version(root: Path, key: str, schema_key: str, version: str) -> Contract:
@@ -189,7 +188,7 @@ def remove_schema_version(root: Path, key: str, schema_key: str, version: str) -
     found = schema.version(version)
     if found is None:
         raise ContractError("contract_schema_version_not_found", f"{schema_key} · {version}")
-    _unlink(root / contract_dir(key), schema, found)
+    _unlink(root, contract, schema, found)
     kept = tuple(v for v in schema.versions if v.name != version)
     return _save(root, contract, _replaced(contract, replace(schema, versions=kept)))
 
@@ -251,5 +250,5 @@ def schema_version_path(
     """Le fichier d'une version (relatif à la copie de travail), s'il est là."""
     if version.file not in expected_schema_files(schema, version.name):
         return None
-    rel = f"{contract_dir(contract.key)}/{version.file}"
+    rel = contract_path(contract, version.file)
     return rel if (root / rel).is_file() else None

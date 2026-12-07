@@ -26,7 +26,8 @@ _V2 = _V1.replace('"1.2.0"', '"1.3.0"')
 async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
     sp = await make_api_space(client, app, tmp_path)
     created = await sp.client.post(
-        f"{sp.base}/contrats", json={"key": "CTR-A", "name": "A", "format": "openapi"}
+        f"{sp.base}/contrats",
+        json={"key": "CTR-A", "name": "A", "format": "openapi", "domain": "ventes"},
     )
     assert created.status_code == 201, created.text
     return sp
@@ -82,10 +83,10 @@ async def test_url_publique_cree_la_version_avec_copie_url_et_date(
         "versions/1.2.0.json",
     )
     assert version["fetched_at"].endswith("Z")
-    assert "contrats/ctr-a/versions/1.2.0.json" in await _draft_paths(space)
-    manifest = await _draft_text(app, space, "contrats/ctr-a/contrat.yaml")
+    assert "contrats/ventes.ctr-a.1.2.0.version.json" in await _draft_paths(space)
+    manifest = await _draft_text(app, space, "contrats/ventes.ctr-a.contrat.yaml")
     assert manifest is not None and f"url: {URL}" in manifest and "recupere_le:" in manifest
-    copy = await _draft_text(app, space, "contrats/ctr-a/versions/1.2.0.json")
+    copy = await _draft_text(app, space, "contrats/ventes.ctr-a.1.2.0.version.json")
     assert copy == _V1
 
 
@@ -113,7 +114,7 @@ async def test_url_protegee_rien_n_est_ecrit_puis_depot_garde_l_url(
     remote.answer = UrlFetchError("contract_url_protected", URL)
     refused = await space.client.put(_url(space, "/versions/v1/url"), json={"url": URL})
     assert (refused.status_code, refused.json()["error"]) == (422, "contract_url_protected")
-    assert not any(p.startswith("contrats/ctr-a/versions/") for p in await _draft_paths(space))
+    assert not any(".version." in p for p in await _draft_paths(space))
     deposited = await space.client.put(
         _url(space, "/versions/v1"), json={"filename": "openapi.json", "content": _V1, "url": URL}
     )
@@ -163,7 +164,7 @@ async def test_url_injoignable_ou_pas_un_contrat_rien_n_est_ecrit(
     remote.answer = answer
     refused = await space.client.put(_url(space, "/versions/v1/url"), json={"url": URL})
     assert (refused.status_code, refused.json()["error"]) == (status, code)
-    assert not any(p.startswith("contrats/ctr-a/versions/") for p in await _draft_paths(space))
+    assert not any(".version." in p for p in await _draft_paths(space))
 
 
 async def test_rafraichir_sans_changement_aucun_commit_sinon_nouvelle_copie(
@@ -181,7 +182,7 @@ async def test_rafraichir_sans_changement_aucun_commit_sinon_nouvelle_copie(
     assert state["state"] == "changed"
     changed = (await space.client.post(_url(space, "/versions/v1/rafraichir"))).json()
     assert changed["changed"] is True and changed["revision"] is not None
-    assert await _draft_text(app, space, "contrats/ctr-a/versions/v1.json") == _V2
+    assert await _draft_text(app, space, "contrats/ventes.ctr-a.v1.version.json") == _V2
 
     remote.answer = UrlFetchError("contract_url_protected", URL)
     state = (await space.client.get(_url(space, "/versions/v1/etat-url"))).json()
@@ -222,8 +223,8 @@ async def test_url_swagger2_convertie_original_garde_et_rafraichir_compare_l_ori
         "versions/swagger2/2.1.0.json",
         URL,
     )
-    assert await _draft_text(app, space, "contrats/ctr-a/versions/swagger2/2.1.0.json") == _SWAGGER
-    converted = await _draft_text(app, space, "contrats/ctr-a/versions/2.1.0.json")
+    assert await _draft_text(app, space, "contrats/ventes.ctr-a.2.1.0.swagger2.json") == _SWAGGER
+    converted = await _draft_text(app, space, "contrats/ventes.ctr-a.2.1.0.version.json")
     assert converted is not None and '"openapi": "3.0.3"' in converted
     assert '"#/components/schemas/Commande"' in converted
     read = (await space.client.get(_url(space, "/versions/2.1.0"))).json()
@@ -236,7 +237,7 @@ async def test_url_swagger2_convertie_original_garde_et_rafraichir_compare_l_ori
     remote.answer = UrlContract(URL, "swagger.json", _SWAGGER.replace("2.1.0", "2.1.1").encode())
     changed = (await space.client.post(_url(space, "/versions/2.1.0/rafraichir"))).json()
     assert changed["changed"] is True
-    original = await _draft_text(app, space, "contrats/ctr-a/versions/swagger2/2.1.0.json")
+    original = await _draft_text(app, space, "contrats/ventes.ctr-a.2.1.0.swagger2.json")
     assert original is not None and "2.1.1" in original
 
 

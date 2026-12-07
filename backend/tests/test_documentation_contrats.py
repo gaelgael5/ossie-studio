@@ -32,7 +32,8 @@ async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
 
 async def _contract(space: ApiSpace, key: str, name: str) -> None:
     made = await space.client.post(
-        f"{space.base}/contrats", json={"key": key, "name": name, "format": "openapi"}
+        f"{space.base}/contrats",
+        json={"key": key, "name": name, "format": "openapi", "domain": "ventes"},
     )
     assert made.status_code == 201, made.text
 
@@ -122,17 +123,15 @@ async def test_sans_le_droit_de_lire_les_contrats(app: FastAPI, space: ApiSpace)
     forge_edit(
         space,
         {
-            "contrats/ctr-commandes/contrat.yaml": (
+            "contrats/ventes.ctr-commandes.contrat.yaml": (
                 "cle: CTR-COMMANDES\nnom: Commandes\nformat: openapi\n"
                 "documents:\n  - cle: authentification\n    sujet: S'authentifier\n"
             ),
-            "contrats/ctr-commandes/documents/authentification.md": "# S'authentifier\n",
+            "contrats/ventes.ctr-commandes.authentification.document.md": "# S'authentifier\n",
         },
     )
     reader = await _as(app, "ana@example.org", ["spaces:read", "documentation:read"])
-    both = await _as(
-        app, "bob@example.org", ["spaces:read", "documentation:read", "contrats:read"]
-    )
+    both = await _as(app, "bob@example.org", ["spaces:read", "documentation:read", "contrats:read"])
     try:
         assert (await _tree(reader, space))["contracts"] == []
         assert [c["key"] for c in (await _tree(both, space))["contracts"]] == ["CTR-COMMANDES"]

@@ -30,7 +30,7 @@ MANIFEST = (
 
 def _files() -> dict[str, str]:
     """La vue : le manifeste de la source et le contrat (raw est en base)."""
-    return {**source_manifest("depot"), "contrats/ctr-a/contrat.yaml": MANIFEST}
+    return {**source_manifest("depot"), "contrats/ventes.ctr-a.contrat.yaml": MANIFEST}
 
 
 def _raw_files() -> dict[str, str]:
@@ -68,7 +68,7 @@ def test_source_absente_erreur_par_version_et_document(tmp_path: Path) -> None:
         ("error", "contract_version_source_missing"),
         ("error", "contract_document_source_missing"),
     ]
-    assert findings[0].path == "contrats/ctr-a/contrat.yaml"
+    assert findings[0].path == "contrats/ventes.ctr-a.contrat.yaml"
     assert findings[0].args == {"contract": "CTR-A", "version": "v2", "source": "depot"}
 
 
@@ -89,8 +89,10 @@ def test_migrer_puis_supprimer_la_source(tmp_path: Path) -> None:
     assert contract is not None
     [version] = contract.versions
     assert (version.file, version.source) == ("versions/v2.yaml", "")
-    assert (root / "contrats/ctr-a/versions/v2.yaml").read_text(encoding="utf-8") == _OPENAPI
-    assert (root / "contrats/ctr-a/documents/readme.md").read_text(encoding="utf-8") == "# Dépôt\n"
+    assert (root / "contrats/ventes.ctr-a.v2.version.yaml").read_text(encoding="utf-8") == _OPENAPI
+    assert (root / "contrats/ventes.ctr-a.readme.document.md").read_text(
+        encoding="utf-8"
+    ) == "# Dépôt\n"
     assert contract.documents[0].written
     shutil.rmtree(root / "sources/depot")
     assert _codes(root) == []
@@ -105,8 +107,10 @@ def test_source_retiree_de_la_vue_migree_depuis_la_base(tmp_path: Path) -> None:
     raw = _raw()
     migrate_version(root, raw, "CTR-A", "v2")
     migrate_document(root, raw, "CTR-A", "readme")
-    assert (root / "contrats/ctr-a/versions/v2.yaml").read_text(encoding="utf-8") == _OPENAPI
-    assert (root / "contrats/ctr-a/documents/readme.md").read_text(encoding="utf-8") == "# Dépôt\n"
+    assert (root / "contrats/ventes.ctr-a.v2.version.yaml").read_text(encoding="utf-8") == _OPENAPI
+    assert (root / "contrats/ventes.ctr-a.readme.document.md").read_text(
+        encoding="utf-8"
+    ) == "# Dépôt\n"
     assert _codes(root) == []
 
 
@@ -162,7 +166,7 @@ async def test_source_supprimee_bloque_migration_faite_avant(space: ApiSpace) ->
     assert await _contract_errors(space) == []
     read = (await space.client.get(f"{space.base}/contrats/CTR-A/documents/readme")).json()
     assert (read["text"], read["origin"]) == ("# Dépôt\n", "written")
-    assert forge_read(space, "contrats/ctr-a/versions/v2.yaml") is None  # brouillon seul
+    assert forge_read(space, "contrats/ventes.ctr-a.v2.version.yaml") is None  # brouillon seul
     shown = (await space.client.get(f"{space.base}/contrats/CTR-A/versions/v2")).json()
     assert shown["text"] == _OPENAPI
 

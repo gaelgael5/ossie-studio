@@ -20,6 +20,7 @@ import { PickRawContractDialog } from './PickRawContractDialog'
 import { ContractDropZone, type PickedFile } from './ContractDropZone'
 import { ContratDocumentView, useInvalidateContrats as useInvalidate } from './ContratDocumentView'
 import { ContractTagsSection } from './ContractTagsSection'
+import { ContractDomainSection } from './ContractDomainSection'
 import { ContractOwnerSection } from './ContractOwnerSection'
 import { UrlVersionDialog } from './UrlVersionDialog'
 import { RefreshUrlVersion, UrlOrigin } from './UrlVersionParts'
@@ -164,6 +165,7 @@ function ContratScreen({ spaceId, branchId, contratKey }: { spaceId: string; bra
               ))}
             </ul>
           ) : null}
+          <ContractDomainSection spaceId={spaceId} branchId={branchId} contract={data} editable={editable} />
           <ContractOwnerSection spaceId={spaceId} branchId={branchId} contract={data} editable={editable} />
           <ContractTagsSection spaceId={spaceId} branchId={branchId} contract={data} editable={editable} />
           <VersionsSection

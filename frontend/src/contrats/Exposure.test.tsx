@@ -121,10 +121,13 @@ describe('Exposer depuis l’explorateur raw (ticket 072448de)', () => {
     expect(await within(dialog).findByLabelText('Nom')).toHaveValue('API Colis')
     expect(within(dialog).getByLabelText('Clé')).toHaveValue('CTR-API-COLIS')
     await waitFor(() => expect(within(dialog).getByLabelText('Nom de la version')).not.toHaveValue(''))
+    // Le domaine du nouveau contrat est obligatoire (07/12/2026).
+    expect(within(dialog).getByRole('button', { name: 'Exposer' })).toBeDisabled()
+    await userEvent.type(within(dialog).getByLabelText('Domaine'), 'Logistique')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Exposer' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true))
-    const post = JSON.parse(calls.find((c) => c.method === 'POST')!.body!) as { key: string; name: string; create: boolean }
-    expect([post.key, post.name, post.create]).toEqual(['CTR-API-COLIS', 'API Colis', true])
+    const post = JSON.parse(calls.find((c) => c.method === 'POST')!.body!) as { key: string; name: string; create: boolean; domain: string }
+    expect([post.key, post.name, post.create, post.domain]).toEqual(['CTR-API-COLIS', 'API Colis', true, 'logistique'])
   })
 
   it('exposer un document à côté d’un contrat', async () => {

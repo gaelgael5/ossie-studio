@@ -271,7 +271,7 @@ async def test_ecriture_api_sans_capacite_403_avec_rattachement_201(
         )
     # Une écriture de l'écran sans réseau : créer un contrat (la source `openapi` qui
     # servait ici a quitté les Sources, ticket e3ea0336).
-    body = {"key": "CTR-X", "name": "API X", "format": "openapi"}
+    body = {"key": "CTR-X", "name": "API X", "format": "openapi", "domain": "ventes"}
     url = f"/api/spaces/{space.id}/branches/{workdir.branch_id}/contrats"  # type: ignore[attr-defined]
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         await login(client, "contrib@x.org", "motdepasse-solide")

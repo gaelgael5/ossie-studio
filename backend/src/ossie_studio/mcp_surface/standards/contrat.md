@@ -2,9 +2,11 @@
 
 A contract is **an API and its versions**, in one format: `openapi` (OpenAPI 3.x), `graphql`
 (SDL, or a JSON introspection result), `wsdl` (WSDL 1.1) or `avro` (an `.avsc` schema or an
-`.avpr` protocol, JSON; the IDL `.avdl` is not read). It lives in the Contracts space,
-under `contrats/<key in lowercase>/`; Ossie computes every path from the identity (a given
-`path` is refused). Writing needs the capability `contrats:write`, reading `contrats:read`.
+`.avpr` protocol, JSON; the IDL `.avdl` is not read). It lives in the Contracts space and is
+filed in a **domain** (required): its files are named flat under `contrats/`, prefixed with
+the domain and the key in lowercase (`contrats/<domain>.<key>.contrat.yaml`,
+`<domain>.<key>.<version>.version.<ext>`, `<domain>.<key>.<document>.document.md`…);
+Ossie computes every path from the identity and the domain (a given `path` is refused). Writing needs the capability `contrats:write`, reading `contrats:read`.
 
 A version is either **a file deposited in the contract** (kept as it is under `versions/`), or
 **a contract found by the collection in a Git source**, which **stays in raw**: the contract
@@ -13,15 +15,18 @@ nothing is copied. A deposited file produces nothing in raw.
 
 A **Swagger 2.0** file (deposited or read by URL) in an `openapi` contract is converted to
 OpenAPI 3.0: the conversion is the version's file (`fichier`), and the received file is kept
-as it is under `versions/swagger2/<version>.<ext>` (`original` in the manifest). A Swagger
-2.0 that cannot be converted is refused (`contract_version_malformed`).
+as it is (`<domain>.<key>.<version>.swagger2.<ext>`; `versions/swagger2/<version>.<ext>` as
+`original` in the manifest). A Swagger 2.0 that cannot be converted is refused (`contract_version_malformed`).
 
 ## contrat — the manifest
 
-Identity: `key` (capitals, digits, hyphens, e.g. `CTR-COMMANDES`; unique, frozen — a Flow
-relationship refers to it). Content — `contrat.yaml`:
+Identity: `key` (capitals, digits, hyphens, e.g. `CTR-COMMANDES`; unique among all contracts,
+whatever their domain; frozen — a Flow relationship refers to it). Content — the manifest,
+plus its domain:
 
 ```yaml
+domaine: ventes                 # required when creating: a free label, slugified (« Ventes
+                                # en ligne » → ventes-en-ligne); not stored in the manifest
 cle: CTR-COMMANDES
 nom: API Commandes
 format: openapi                 # openapi | graphql | wsdl | avro, frozen
@@ -50,7 +55,10 @@ documents:
   added with `contrat_version` (or `deposit_contract`), not by writing `fichier` here.
 - Document key: lowercase, digits, hyphens; unique, frozen. Adding a written document to the
   list creates its (empty) file; its text is then written with `contrat_document`.
-- Deleting a `contrat` deletes its directory, never anything in raw.
+- Domain: read gives it (`domaine`, from the file name). Omitted on update, the contract
+  stays where it is; another domain moves it (all its files are renamed, the content does not
+  change). An empty domain is refused (`contract_domain_invalid`).
+- Deleting a `contrat` deletes all its files, never anything in raw.
 
 Example — create a contract and deposit its v1, in one `write_documents` call:
 
@@ -58,6 +66,7 @@ Example — create a contract and deposit its v1, in one `write_documents` call:
 - document_type: contrat
   identity: {key: CTR-COMMANDES}
   content:
+    domaine: ventes
     cle: CTR-COMMANDES
     nom: API Commandes
     format: openapi
@@ -136,7 +145,7 @@ schemas:
 
 - Adding a schema to the list needs an operation of the contract
   (`contract_schema_operation_unknown`); a schema whose operation later disappears is only
-  signalled, it stays. Removing a schema from the list deletes its directory.
+  signalled, it stays. Removing a schema from the list deletes its files.
 - A schema version's file is written with the document type `contrat_schema_version`
   (identity `key`, `schema`, `version`; content: the file as text), not by writing `fichier`
   here. JSON Schema is checked against its meta-schema (`contract_schema_content_invalid`);

@@ -497,6 +497,10 @@ ERROR_CODES: tuple[str, ...] = (
     "agent_profile_in_use",
     # Espace Contrats (epic « Contrats », tickets c6725ef9 et 872a2cd7).
     "contract_dir_mismatch",
+    # Domaines des contrats (Gael, 07/12/2026) : domaine absent ou invalide, manifeste dont
+    # le nom à plat ne correspond pas à son domaine et à sa clé.
+    "contract_domain_invalid",
+    "contract_file_mismatch",
     "contract_document_duplicate",
     "contract_version_already_exposed",
     "contract_tag_invalid",

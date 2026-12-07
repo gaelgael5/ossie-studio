@@ -336,9 +336,10 @@ def _impacts_root(root: Path) -> None:
             ContractVersion(name="v3", source="autre", path="openapi.yaml"),
         ),
         documents=(ContractDocument(key="guide", subject="Guide", source="app", path="docs/a.md"),),
+        domain="ventes",
     )
-    (root / "contrats" / "commandes").mkdir(parents=True)
-    (root / "contrats" / "commandes" / "contrat.yaml").write_text(
+    (root / "contrats").mkdir(parents=True)
+    (root / "contrats" / "ventes.commandes.contrat.yaml").write_text(
         dump_contract(contract), encoding="utf-8"
     )
     field = [DomainField(name="id", expression="id", property="id")]
@@ -474,12 +475,13 @@ async def test_contrat_lie_bloque_la_publication(app: FastAPI, sp: ApiSpace) -> 
     from ossie_studio.contrats.format import Contract, ContractVersion, dump_contract
 
     files = _published_with_asset()
-    files["contrats/commandes/contrat.yaml"] = dump_contract(
+    files["contrats/ventes.commandes.contrat.yaml"] = dump_contract(
         Contract(
             key="COMMANDES",
             name="API commandes",
             format="openapi",
             versions=(ContractVersion(name="v1", source="app", path="api/openapi.yaml"),),
+            domain="ventes",
         )
     )
     await forge_collect(sp.app, sp, files)
