@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
@@ -159,22 +159,36 @@ export function SignupConfirmPage() {
       navigate('/', { replace: true })
     },
   })
-  // Une seule fois : le lien ne sert qu'une fois, un second appel serait refusé.
-  const started = useRef(false)
-  useEffect(() => {
-    if (started.current || !token) return
-    started.current = true
-    confirm.mutate()
-  }, [token, confirm])
+  // La confirmation part au clic, jamais à l'ouverture de la page (Gael, 07/12/2026) : les
+  // filtres de messagerie (liens fiables, antivirus) ouvrent chaque lien d'un mail, certains
+  // en exécutant la page ; confirmé à l'ouverture, le lien était consommé par le robot, et
+  // la personne trouvait un lien « plus valable » alors que son compte était créé.
   return (
     <Card title={t('signupConfirmTitle')}>
       {!token || confirm.isError ? (
         <>
           <ErrorList messages={confirm.error ? errorMessages(t, confirm.error) : [t('errors.signup_token_invalid')]} />
-          <Link to="/inscription">{t('signupStartAgain')}</Link>
+          {/* Lien déjà servi : souvent par un robot, le compte existe alors déjà. */}
+          <p>{t('signupMaybeDone')}</p>
+          <Link to="/login" className="btn btn-primary btn-block">
+            {t('signupGoLogin')}
+          </Link>
+          <Link to="/inscription" className="small">
+            {t('signupStartAgain')}
+          </Link>
         </>
       ) : (
-        <p role="status">{t('signupConfirming')}</p>
+        <>
+          <p>{t('signupConfirmIntro')}</p>
+          <button
+            type="button"
+            className="btn btn-primary btn-block"
+            disabled={confirm.isPending}
+            onClick={() => confirm.mutate()}
+          >
+            {confirm.isPending ? t('signupConfirming') : t('signupConfirmButton')}
+          </button>
+        </>
       )}
     </Card>
   )

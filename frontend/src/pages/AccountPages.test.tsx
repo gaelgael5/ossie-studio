@@ -68,15 +68,21 @@ describe('Créer un compte', () => {
 
   it('le lien de confirmation crée le compte une seule fois et mène à l’accueil', async () => {
     const calls = setup('/inscription/confirmer?jeton=abc')
+    // Rien ne part à l'ouverture (filtres de messagerie, 07/12/2026) : seulement au clic.
+    const button = await screen.findByRole('button', { name: 'Confirmer mon adresse' })
+    expect(calls.filter((c) => c.path === '/api/auth/signup/confirm')).toEqual([])
+    await userEvent.setup().click(button)
     expect(await screen.findByText('Accueil')).toBeInTheDocument()
     expect(calls.filter((c) => c.path === '/api/auth/signup/confirm')).toEqual([
       { path: '/api/auth/signup/confirm', body: { token: 'abc' } },
     ])
   })
 
-  it('lien de confirmation déjà utilisé : message et proposition de recommencer', async () => {
+  it('lien de confirmation déjà utilisé : se connecter, ou recommencer', async () => {
     setup('/inscription/confirmer?jeton=abc', { '/api/auth/signup/confirm': { error: 'signup_token_invalid' } })
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Confirmer mon adresse' }))
     expect(await screen.findByText(/Ce lien n’est plus valable/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Se connecter' })).toHaveAttribute('href', '/login')
     expect(screen.getByRole('link', { name: 'Recommencer l’inscription' })).toHaveAttribute('href', '/inscription')
   })
 })

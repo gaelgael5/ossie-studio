@@ -9266,3 +9266,12 @@ a.theme-row-label:hover {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Arborescence des contrats filtrés (Gael, 07/12/2026) : le domaine en en-tête, ses contrats dessous. */
+.contrats-tree {
+  margin-top: 16px;
+}
+.contrats-tree-domain {
+  font-size: 1rem;
+  margin: 0;
+}

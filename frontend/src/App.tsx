@@ -214,6 +214,7 @@ function AppRoutes() {
         <Route path="/cartographie/liaisons" element={gate('cartographie:read', <CartoLiaisonsPage />)} />
         {/* Espace Contrats (epic « Contrats », tickets 872a2cd7 et 68127c0e). */}
         <Route path="/contrats" element={gate('contrats:read', <ContratsPage />)} />
+        <Route path="/contrats/domaines/:domain" element={gate('contrats:read', <ContratsPage />)} />
         <Route path="/contrats/:key" element={gate('contrats:read', <ContratPage />)} />
         {/* Définitions d'entreprise, le glossaire métier (epic b4ec4298, ticket 2b3be079). */}
         <Route path="/definitions" element={gate('definitions:read', <DefinitionsPage />)} />

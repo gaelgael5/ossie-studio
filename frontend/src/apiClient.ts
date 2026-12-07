@@ -4107,12 +4107,21 @@ export interface ContratProblem {
   field?: string
 }
 
+/** Un domaine de l'espace Contrats (Gael, 07/12/2026), avec son nombre de contrats. */
+export interface ContratDomain {
+  slug: string
+  label: string
+  contracts: number
+}
+
 export interface ContratSummary {
   key: string
   name: string
   format: ContratFormat
   /** Domaine du contrat (Gael, 07/12/2026) : un slug, porté par le nom de ses fichiers. */
   domain: string
+  /** Libellé du domaine (`contrats/<domaine>.yaml`), sinon son slug. */
+  domain_label?: string
   path: string
   versions_deposited: number
   versions_raw: number
@@ -6283,8 +6292,8 @@ export const api = {
       contracts: ContratSummary[]
       problems: ContratProblem[]
       formats: ContratFormat[]
-      /** Les domaines des contrats présents (07/12/2026) : propositions et filtre. */
-      domains: string[]
+      /** Les domaines (Gael, 07/12/2026) : décrits par un fichier ou utilisés par un contrat. */
+      domains: ContratDomain[]
     }>(`/api/spaces/${spaceId}/branches/${branchId}/contrats`),
   createContrat: (
     spaceId: string,
@@ -6311,6 +6320,12 @@ export const api = {
     apiFetch<{ tags: ContratInheritedTag[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/tags-herites`,
     ),
+  /** Crée un domaine vide (Gael, 07/12/2026 : « + Nouveau domaine ») ; le domaine est le slug du libellé. */
+  createContratDomain: (spaceId: string, branchId: string, label: string) =>
+    apiFetch<{ domain: ContratDomain }>(`/api/spaces/${spaceId}/branches/${branchId}/contrats/domaines`, {
+      method: 'POST',
+      body: JSON.stringify({ label }),
+    }),
   /** Range le contrat dans un autre domaine (07/12/2026) : ses fichiers sont renommés. */
   moveContrat: (spaceId: string, branchId: string, key: string, domain: string) =>
     apiFetch<ContratDetail>(`/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/domaine`, {

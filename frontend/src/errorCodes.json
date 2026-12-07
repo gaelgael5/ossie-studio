@@ -473,6 +473,7 @@
   "document_type_read_only",
   "contract_dir_mismatch",
   "contract_domain_invalid",
+  "contract_domain_taken",
   "contract_file_mismatch",
   "contract_document_duplicate",
   "contract_version_already_exposed",

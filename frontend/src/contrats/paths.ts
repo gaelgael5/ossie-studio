@@ -2,6 +2,10 @@
 // et par la fiche d'une relation Flux.
 
 export const CONTRATS_PATH = '/contrats'
+/** Un domaine de contrats (Gael, 07/12/2026) : deux segments, jamais la fiche d'un contrat (`/contrats/<clé>`). */
+export function contratDomainPath(slug: string): string {
+  return `${CONTRATS_PATH}/domaines/${encodeURIComponent(slug)}`
+}
 
 export function contratPath(key: string): string {
   return `${CONTRATS_PATH}/${encodeURIComponent(key)}`

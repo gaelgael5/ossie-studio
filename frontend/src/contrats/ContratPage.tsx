@@ -15,7 +15,7 @@ import { OriginBack, useOrigin } from '../navigation/origin'
 import { ContractReadableView } from '../pages/RawContractPage'
 import { useWorkspace } from '../workspace'
 import { cartoObjectPath } from '../cartographie/ObjectsTab'
-import { CONTRAT_DOCUMENT_PARAM, CONTRATS_PATH } from './paths'
+import { CONTRAT_DOCUMENT_PARAM, CONTRATS_PATH, contratDomainPath } from './paths'
 import { PickRawContractDialog } from './PickRawContractDialog'
 import { ContractDropZone, type PickedFile } from './ContractDropZone'
 import { ContratDocumentView, useInvalidateContrats as useInvalidate } from './ContratDocumentView'
@@ -86,7 +86,8 @@ function ContratScreen({ spaceId, branchId, contratKey }: { spaceId: string; bra
     mutationFn: () => api.deleteContrat(spaceId, branchId, contratKey),
     onSuccess: async () => {
       await invalidate()
-      navigate(origin?.to ?? CONTRATS_PATH)
+      // Contrat supprimé : retour à son domaine (Gael, 07/12/2026), d'où on l'a ouvert.
+      navigate(origin?.to ?? (contract.data?.domain ? contratDomainPath(contract.data.domain) : CONTRATS_PATH))
     },
   })
   const data = contract.data
@@ -95,7 +96,14 @@ function ContratScreen({ spaceId, branchId, contratKey }: { spaceId: string; bra
     <main>
       <OriginBack />
       <div className="breadcrumb">
-        <Link to={CONTRATS_PATH}>{t('contratsTitle')}</Link> › {data?.name ?? contratKey}
+        <Link to={CONTRATS_PATH}>{t('contratsTitle')}</Link> ›{' '}
+        {/* Le domaine dans le fil d'Ariane (Gael, 07/12/2026) : on revient à lui. */}
+        {data?.domain ? (
+          <>
+            <Link to={contratDomainPath(data.domain)}>{data.domain_label ?? data.domain}</Link> ›{' '}
+          </>
+        ) : null}
+        {data?.name ?? contratKey}
       </div>
       <ErrorList messages={contract.error ? errorMessages(t, contract.error) : []} />
       {data ? (

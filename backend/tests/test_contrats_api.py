@@ -356,7 +356,61 @@ async def test_domaine_obligatoire_slugifie_et_change(space: ApiSpace) -> None:
     assert "contrats/logistique.ctr-a.contrat.yaml" in paths
     assert "contrats/ventes-en-ligne.ctr-a.contrat.yaml" not in paths
     listed = (await space.client.get(_url(space))).json()
-    assert listed["domains"] == ["logistique"]
+    # Le domaine quitté reste, avec son fichier et son libellé ; chacun a le sien (07/12/2026).
+    assert listed["domains"] == [
+        {"slug": "logistique", "label": "Logistique", "contracts": 1},
+        {"slug": "ventes-en-ligne", "label": "Ventes en ligne", "contracts": 0},
+    ]
+    assert listed["contracts"][0]["domain_label"] == "Logistique"
     assert [c["domain"] for c in listed["contracts"]] == ["logistique"]
     refused = await space.client.put(_url(space, "/CTR-A/domaine"), json={"domain": ""})
     assert (refused.status_code, refused.json()["error"]) == (422, "contract_domain_invalid")
+
+
+# --- domaines sans contrat, bouton « Nouveau domaine » (Gael, 07/12/2026) ----------------
+
+
+async def test_nouveau_domaine_vide_liste_et_refus(space: ApiSpace) -> None:
+    """Un domaine se crée sans contrat : son fichier `contrats/<domaine>.yaml` porte le
+    libellé ; un libellé vide ou un domaine déjà pris est refusé."""
+    created = await space.client.post(_url(space, "/domaines"), json={"label": "Paiement client"})
+    assert created.status_code == 201, created.text
+    assert created.json()["domain"] == {
+        "slug": "paiement-client",
+        "label": "Paiement client",
+        "contracts": 0,
+    }
+    assert "contrats/paiement-client.yaml" in await _draft_paths(space)
+    listed = (await space.client.get(_url(space))).json()
+    assert listed["domains"] == [
+        {"slug": "paiement-client", "label": "Paiement client", "contracts": 0}
+    ]
+    assert listed["contracts"] == [] and listed["problems"] == []
+    for label, code, status in (
+        ("  ", "contract_domain_invalid", 422),
+        ("Paiement-Client", "contract_domain_taken", 409),
+    ):
+        refused = await space.client.post(_url(space, "/domaines"), json={"label": label})
+        assert (refused.status_code, refused.json()["error"]) == (status, code)
+
+
+async def test_contrat_range_dans_un_domaine_cree(space: ApiSpace) -> None:
+    """Un contrat créé dans un domaine décrit garde son libellé ; un domaine utilisé par un
+    contrat est pris, même avant d'avoir été créé par le bouton."""
+    await space.client.post(_url(space, "/domaines"), json={"label": "Paiement client"})
+    created = await space.client.post(
+        _url(space),
+        json={"key": "CTR-PAY", "name": "Pay", "format": "openapi", "domain": "paiement-client"},
+    )
+    assert created.status_code == 201, created.text
+    assert (created.json()["domain"], created.json()["domain_label"]) == (
+        "paiement-client",
+        "Paiement client",
+    )
+    listed = (await space.client.get(_url(space))).json()
+    assert listed["domains"] == [
+        {"slug": "paiement-client", "label": "Paiement client", "contracts": 1}
+    ]
+    await _create(space, "CTR-V", "openapi")
+    refused = await space.client.post(_url(space, "/domaines"), json={"label": "Ventes"})
+    assert (refused.status_code, refused.json()["error"]) == (409, "contract_domain_taken")

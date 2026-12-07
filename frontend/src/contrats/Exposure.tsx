@@ -201,7 +201,8 @@ function ExposeContractDialog({
         version: shownVersion.trim(),
         source,
         path,
-        ...(effectiveMode === 'new' ? { domain: domainSlug } : {}),
+        // Le libellé tel que saisi : le serveur le slugifie et le garde pour un domaine neuf.
+        ...(effectiveMode === 'new' ? { domain: domain.trim() } : {}),
       }),
     onSuccess: async () => {
       await invalidate()
@@ -289,7 +290,9 @@ function ExposeContractDialog({
               />
               <datalist id="expose-contrat-domains">
                 {(contracts.data?.domains ?? []).map((d) => (
-                  <option key={d} value={d} />
+                  <option key={d.slug} value={d.slug}>
+                    {d.label}
+                  </option>
                 ))}
               </datalist>
               <span className="muted small">

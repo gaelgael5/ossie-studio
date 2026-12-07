@@ -127,7 +127,8 @@ describe('Exposer depuis l’explorateur raw (ticket 072448de)', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Exposer' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true))
     const post = JSON.parse(calls.find((c) => c.method === 'POST')!.body!) as { key: string; name: string; create: boolean; domain: string }
-    expect([post.key, post.name, post.create, post.domain]).toEqual(['CTR-API-COLIS', 'API Colis', true, 'logistique'])
+    // Le libellé tel que saisi : le serveur le slugifie et le garde pour un domaine neuf.
+    expect([post.key, post.name, post.create, post.domain]).toEqual(['CTR-API-COLIS', 'API Colis', true, 'Logistique'])
   })
 
   it('exposer un document à côté d’un contrat', async () => {

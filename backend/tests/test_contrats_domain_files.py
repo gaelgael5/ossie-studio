@@ -1,0 +1,75 @@
+"""Fichiers de domaine de l'espace Contrats (Gael, 07/12/2026) : `contrats/<domaine>.yaml`
+ne se confond jamais avec les fichiers d'un contrat, même de clé `DOMAIN` ou `YAML`."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from ossie_studio.contrats.domains import (
+    domain_label,
+    is_domain_file,
+    list_domains,
+    resolve_create_domain,
+)
+from ossie_studio.contrats.format import (
+    Contract,
+    ContractError,
+    contract_files,
+    contract_manifests,
+    read_contracts,
+    save_contract,
+    split_contract_file,
+)
+
+
+def _contract(root: Path, key: str, domain: str) -> Contract:
+    contract = Contract(key=key, name=key, format="openapi", domain=domain)
+    assert save_contract(root, contract, create=True) == []
+    return contract
+
+
+def test_un_fichier_de_domaine_n_est_pas_un_fichier_de_contrat(tmp_path: Path) -> None:
+    resolve_create_domain(tmp_path, "Ventes")
+    _contract(tmp_path, "DOMAIN", "ventes")
+    _contract(tmp_path, "YAML", "ventes")
+    assert is_domain_file("contrats/ventes.yaml")
+    assert not is_domain_file("contrats/ventes.domain.contrat.yaml")
+    assert split_contract_file("contrats/ventes.yaml") is None
+    assert contract_files(tmp_path, "ventes", "DOMAIN") == ["contrats/ventes.domain.contrat.yaml"]
+    assert contract_files(tmp_path, "ventes", "YAML") == ["contrats/ventes.yaml.contrat.yaml"]
+    assert contract_manifests(tmp_path) == [
+        "contrats/ventes.domain.contrat.yaml",
+        "contrats/ventes.yaml.contrat.yaml",
+    ]
+    read = read_contracts(tmp_path)
+    assert [c.key for c in read.contracts] == ["DOMAIN", "YAML"] and read.problems == []
+
+
+def test_liste_union_des_fichiers_et_des_contrats(tmp_path: Path) -> None:
+    resolve_create_domain(tmp_path, "Paiement client")
+    _contract(tmp_path, "CTR-A", "logistique")
+    domains = list_domains(tmp_path, read_contracts(tmp_path).contracts)
+    assert [(d.slug, d.label, d.contracts) for d in domains] == [
+        ("logistique", "logistique", 1),
+        ("paiement-client", "Paiement client", 0),
+    ]
+    assert domain_label(tmp_path, "paiement-client") == "Paiement client"
+    assert domain_label(tmp_path, "logistique") == "logistique"
+
+
+def test_libelle_illisible_rend_le_slug(tmp_path: Path) -> None:
+    (tmp_path / "contrats").mkdir()
+    (tmp_path / "contrats" / "rh.yaml").write_text("libelle: [", encoding="utf-8")
+    assert [(d.slug, d.label) for d in list_domains(tmp_path, [])] == [("rh", "rh")]
+
+
+@pytest.mark.parametrize(
+    ("label", "code"), [("", "contract_domain_invalid"), ("Ventes", "contract_domain_taken")]
+)
+def test_creation_refusee(tmp_path: Path, label: str, code: str) -> None:
+    resolve_create_domain(tmp_path, "Ventes")
+    with pytest.raises(ContractError) as exc:
+        resolve_create_domain(tmp_path, label)
+    assert exc.value.code == code
