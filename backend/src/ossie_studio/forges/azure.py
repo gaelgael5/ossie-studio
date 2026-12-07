@@ -6,6 +6,7 @@ from typing import Any
 from urllib.parse import quote, unquote
 
 import httpx
+import structlog
 
 from ossie_studio.forges.base import (
     PR_CLOSED,
@@ -47,11 +48,23 @@ def _classify(status: int) -> None:
         raise ForgeError("connection_url_unreachable")
 
 
+log = structlog.get_logger(__name__)
+
 _HEADS = "refs/heads/"
 _STATUS = {"active": PR_OPEN, "completed": PR_MERGED, "abandoned": PR_CLOSED}
 # Une fusion Azure se termine en tâche de fond : états de refus définitifs.
 _MERGE_FAILED = {"conflicts", "rejectedByPolicy", "failure"}
 _ZERO_SHA = "0" * 40
+# Inscrite dans la PR quand Ossie-studio réclame le contournement des politiques.
+BYPASS_REASON = "Publié depuis Ossie-studio par une personne autorisée à contourner les politiques"
+
+
+class _MergeConflict(ForgeError):
+    """Refus pour conflit : jamais contourné (ce n'est pas une politique)."""
+
+
+def _is_conflict(error: ForgeError) -> bool:
+    return isinstance(error, _MergeConflict)
 
 
 def _repo_api(url: str, repo: str) -> str:
@@ -338,11 +351,48 @@ class AzureDevOpsStrategy:
         pr_id: str,
         message: str | None = None,
     ) -> PullRequest:
+        """Fusion ordinaire ; si une politique de branche la refuse, une seconde demande
+        réclame le contournement des politiques (`bypassPolicy`).
+
+        Gael, 07/12/2026 : « je devrais avoir le droit de pousser sans avoir l'obligation
+        d'être relu » — son compte Azure a « Bypass policies when completing pull
+        requests ». Azure n'applique ce droit que si la demande le réclame : sans cette
+        seconde demande, la publication restait en attente d'un relecteur. C'est Azure
+        qui décide qui peut contourner : sans la permission, la seconde demande est
+        refusée et le refus de la première est rendu tel quel (la publication entre dans
+        la file). Un conflit n'est jamais contourné : ce n'est pas une politique."""
+        try:
+            return await self._complete(client, url, token, repo, pr_id, message, bypass=False)
+        except ForgeError as refused:
+            if refused.code != "forge_merge_refused" or _is_conflict(refused):
+                raise
+            try:
+                merged = await self._complete(client, url, token, repo, pr_id, message, bypass=True)
+            except ForgeError as bypass_refused:
+                log.info("azure_policy_bypass_refused", pr=pr_id, code=bypass_refused.code)
+                raise refused from None
+            log.info("azure_policy_bypassed", pr=pr_id, reason=refused.reason)
+            return merged
+
+    async def _complete(
+        self,
+        client: httpx.AsyncClient,
+        url: str,
+        token: str,
+        repo: str,
+        pr_id: str,
+        message: str | None,
+        *,
+        bypass: bool,
+    ) -> PullRequest:
         current = await self._raw_pr(client, url, token, repo, pr_id)
         commit = (current.get("lastMergeSourceCommit") or {}).get("commitId")
         options: dict[str, Any] = {"mergeStrategy": "noFastForward", "deleteSourceBranch": False}
         if message:
             options["mergeCommitMessage"] = message
+        if bypass:
+            options["bypassPolicy"] = True
+            options["bypassReason"] = BYPASS_REASON
         response = await _send(
             client,
             "PATCH",
@@ -363,7 +413,8 @@ class AzureDevOpsStrategy:
             status = str(data.get("mergeStatus") or "")
             if status in _MERGE_FAILED:
                 reason = str(data.get("mergeFailureMessage") or status)
-                raise ForgeError("forge_merge_refused", reason[:300])
+                error = _MergeConflict if status == "conflicts" else ForgeError
+                raise error("forge_merge_refused", reason[:300])
             if attempt < self.merge_poll_attempts - 1:
                 await asyncio.sleep(self.merge_poll_delay)
                 data = await self._raw_pr(client, url, token, repo, pr_id)
