@@ -8,7 +8,7 @@ import { WriteConfirmation } from './WriteConfirmation'
 // Ticket e1c4c9ae : la demande de confirmation d'un appel à un MCP supplémentaire dit
 // chez qui l'appel part, et ne promet pas le brouillon d'Ossie-studio.
 
-const EMPTY: LiveReply = { prompt: '', parts: [], pending: '', tools: [], confirmations: [], error: null }
+const EMPTY: LiveReply = { prompt: '', attachments: [], parts: [], pending: '', tools: [], confirmations: [], error: null }
 
 function show(request: WriteRequest) {
   render(

@@ -27,6 +27,7 @@ from ossie_studio.config import Settings
 
 DOCUMENT_MAX_BYTES = "document_max_bytes"
 VALIDATION_INTERVAL_MINUTES = "validation_interval_minutes"
+COMPANION_ATTACHMENT_MAX_BYTES = "companion_attachment_max_bytes"
 
 
 @dataclass(frozen=True)
@@ -59,6 +60,16 @@ DEFINITIONS: dict[str, SettingDef] = {
         maximum=24 * 60,
         default=lambda settings: settings.validation_interval_minutes,
         unit="minutes",
+    ),
+    # Les fichiers joints à un message au compagnon, cumulés (Gael, 07/12/2026 : « il
+    # faudra ajouter un paramètre pour la taille max »). 200 Ko par défaut ; au plus
+    # 2 Mo : le contenu part tel quel chez le fournisseur du compagnon, dont la fenêtre
+    # de contexte est bornée — au-delà, le tour échouerait chez lui, sans message clair.
+    COMPANION_ATTACHMENT_MAX_BYTES: SettingDef(
+        COMPANION_ATTACHMENT_MAX_BYTES,
+        minimum=1024,
+        maximum=2 * 1024 * 1024,
+        default=lambda settings: settings.companion_attachment_max_bytes,
     ),
 }
 

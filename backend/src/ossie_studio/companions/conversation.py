@@ -31,6 +31,8 @@ class StoredMessage:
     tools: list[dict[str, object]]
     error: str | None
     created_at: datetime
+    # Fichiers joints au message de la personne : nom et taille, jamais le contenu.
+    attachments: list[dict[str, object]] = field(default_factory=list)
 
     def payload(self) -> dict[str, object]:
         return {
@@ -40,6 +42,7 @@ class StoredMessage:
             "tools": self.tools,
             "error": self.error,
             "created_at": self.created_at.isoformat(),
+            "attachments": self.attachments,
         }
 
 
@@ -47,14 +50,20 @@ async def db_list_messages(
     conn: asyncpg.Connection, user_id: uuid.UUID, companion_id: str
 ) -> list[StoredMessage]:
     rows = await conn.fetch(
-        "SELECT id, role, content, tools, error, created_at FROM companion_messages "
+        "SELECT id, role, content, tools, error, created_at, attachments FROM companion_messages "
         "WHERE user_id = $1 AND companion_id = $2 ORDER BY id",
         user_id,
         companion_id,
     )
     return [
         StoredMessage(
-            r["id"], r["role"], r["content"], json.loads(r["tools"]), r["error"], r["created_at"]
+            r["id"],
+            r["role"],
+            r["content"],
+            json.loads(r["tools"]),
+            r["error"],
+            r["created_at"],
+            json.loads(r["attachments"]),
         )
         for r in rows
     ]
@@ -68,16 +77,19 @@ async def db_add_message(
     content: str,
     tools: Sequence[dict[str, object]] = (),
     error: str | None = None,
+    attachments: Sequence[dict[str, object]] = (),
 ) -> None:
     await conn.execute(
-        "INSERT INTO companion_messages (user_id, companion_id, role, content, tools, error) "
-        "VALUES ($1, $2, $3, $4, $5, $6)",
+        "INSERT INTO companion_messages "
+        "(user_id, companion_id, role, content, tools, error, attachments) "
+        "VALUES ($1, $2, $3, $4, $5, $6, $7)",
         user_id,
         companion_id,
         role,
         content,
         json.dumps(list(tools)),
         error,
+        json.dumps(list(attachments)),
     )
 
 
@@ -130,6 +142,11 @@ def replay_prefix(history: Sequence[StoredMessage]) -> str:
     size = 0
     for message in reversed(history):
         line = f"{'User' if message.role == 'user' else 'You'}: {message.content}"
+        if message.attachments:
+            # Le contenu des fichiers n'est pas gardé : le compagnon sait seulement qu'ils
+            # avaient été joints, et peut demander de les joindre à nouveau.
+            names = ", ".join(str(a.get("name", "")) for a in message.attachments)
+            line += f"\n(attached files, content no longer available: {names})"
         if size + len(line) > REPLAY_MAX_CHARS:
             break
         lines.append(line)

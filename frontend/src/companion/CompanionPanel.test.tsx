@@ -34,14 +34,16 @@ let companions: object[] = []
 let stored: Stored[] = []
 let nextReply: ReturnType<typeof controlledStream> | null = null
 let refuse: { status: number; body: object } | null = null
-const posts: { path: string; body: { text: string; context: unknown } }[] = []
+const posts: { path: string; body: { text: string; context: unknown; attachments?: unknown } }[] = []
 
 function jsonResponse(status: number, body: unknown) {
   return Promise.resolve(new Response(status === 204 ? null : JSON.stringify(body), { status }))
 }
 
 beforeEach(() => {
-  companions = [{ id: 'github-copilot', label: 'GitHub Copilot', linked: true, max_chars: 20 }]
+  companions = [
+    { id: 'github-copilot', label: 'GitHub Copilot', linked: true, max_chars: 20, max_attachment_bytes: 2048, max_attachments: 2 },
+  ]
   stored = []
   nextReply = null
   refuse = null
@@ -250,5 +252,63 @@ describe('Volet du compagnon', () => {
     setup()
     await openPanel()
     expect(JSON.parse(localStorage.getItem('ossie.companion.ana@example.org') ?? '{}')).toMatchObject({ open: true })
+  })
+})
+
+describe('Volet du compagnon : accueil et fichiers joints (07/12/2026)', () => {
+  it('conversation vide : une question pour démarrer remplit la saisie sans l’envoyer', async () => {
+    setup()
+    const { user, panel } = await openPanel()
+    expect(await within(panel).findByText('Bonjour ! Comment puis-je vous aider ?')).toBeInTheDocument()
+    await user.click(within(panel).getByRole('button', { name: 'Explique-moi ce que montre cet écran.' }))
+    expect(within(panel).getByLabelText('Message au compagnon')).toHaveValue('Explique-moi ce que montre cet écran.')
+    expect(posts).toHaveLength(0)
+  })
+
+  it('un fichier texte joint part avec le message, puis la saisie se vide', async () => {
+    setup()
+    const { user, panel } = await openPanel()
+    const file = new File(['id;nom\n1;Ana'], 'clients.csv', { type: 'text/csv' })
+    await user.upload(within(panel).getByTestId('companion-file-input'), file)
+    const files = await within(panel).findByRole('list', { name: 'Fichiers joints' })
+    expect(within(files).getByText('clients.csv')).toBeInTheDocument()
+    // Un message peut n'être que des fichiers.
+    await user.click(within(panel).getByRole('button', { name: 'Envoyer' }))
+    await waitFor(() => expect(posts).toHaveLength(1))
+    expect(posts[0]!.body.attachments).toEqual([{ name: 'clients.csv', content: 'id;nom\n1;Ana' }])
+    await waitFor(() => expect(within(panel).queryByRole('button', { name: 'Retirer clients.csv' })).not.toBeInTheDocument())
+  })
+
+  it('un fichier se retire avant l’envoi', async () => {
+    setup()
+    const { user, panel } = await openPanel()
+    await user.upload(within(panel).getByTestId('companion-file-input'), new File(['a'], 'a.txt'))
+    await user.click(await within(panel).findByRole('button', { name: 'Retirer a.txt' }))
+    expect(within(panel).queryByText('a.txt')).not.toBeInTheDocument()
+    expect(within(panel).getByRole('button', { name: 'Envoyer' })).toBeDisabled()
+  })
+
+  it('refuse un binaire, un dépassement de taille et un fichier de trop, avec un message', async () => {
+    setup()
+    const { user, panel } = await openPanel()
+    const input = within(panel).getByTestId('companion-file-input')
+    await user.upload(input, new File(['PNG\u0000'], 'image.png'))
+    expect(await within(panel).findByText('« image.png » n’a pas été joint : ce n’est pas un fichier texte.')).toBeInTheDocument()
+    await user.upload(input, new File(['x'.repeat(3000)], 'gros.txt'))
+    expect(await within(panel).findByText(/« gros\.txt » n’a pas été joint : les fichiers dépasseraient 2 Ko/)).toBeInTheDocument()
+    await user.upload(input, [new File(['a'], 'a.txt'), new File(['b'], 'b.txt'), new File(['c'], 'c.txt')])
+    expect(await within(panel).findByText('Vous pouvez joindre 2 fichiers au plus par message.')).toBeInTheDocument()
+    const files = within(panel).getByRole('list', { name: 'Fichiers joints' })
+    expect(within(files).getAllByRole('listitem')).toHaveLength(2)
+  })
+
+  it('la conversation relue montre les fichiers joints d’un message', async () => {
+    stored = [
+      { id: 1, role: 'user', content: 'résume', tools: [], error: null, attachments: [{ name: 'a.csv', size: 3 }] } as Stored,
+    ]
+    setup()
+    const { panel } = await openPanel()
+    expect(await within(panel).findByText('a.csv')).toBeInTheDocument()
+    expect(within(panel).getByText('3 o')).toBeInTheDocument()
   })
 })

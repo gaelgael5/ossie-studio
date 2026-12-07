@@ -3011,6 +3011,10 @@ export interface CompanionAvailable {
   linked: boolean
   /** Longueur maximale d'un message : au-delà, refusé (jamais tronqué). */
   max_chars: number
+  /** Taille cumulée maximale des fichiers joints à un message, en octets (page Paramètres). */
+  max_attachment_bytes: number
+  /** Nombre maximal de fichiers joints à un message. */
+  max_attachments: number
 }
 
 /** Ma liaison à un compagnon accepté (ticket 97a9e0c6) : jamais le jeton. */
@@ -3392,6 +3396,20 @@ export interface CompanionMessage {
   tools: { tool: string; success: boolean }[]
   error: string | null
   created_at: string
+  /** Fichiers joints au message de la personne : nom et taille (le contenu n'est pas gardé). */
+  attachments?: CompanionAttachmentInfo[]
+}
+
+/** Un fichier joint, tel que la conversation le montre. */
+export interface CompanionAttachmentInfo {
+  name: string
+  size: number
+}
+
+/** Un fichier texte joint à un message, lu par le navigateur. */
+export interface CompanionAttachment {
+  name: string
+  content: string
 }
 
 /** Un fragment de la réponse, reçu au fil de l'eau (SSE). */
@@ -3421,7 +3439,7 @@ export interface CompanionContext {
  * le tour a pu aller au bout côté serveur, qui le stocke même interrompu. */
 async function streamCompanionMessage(
   id: string,
-  body: { text: string; context?: CompanionContext },
+  body: { text: string; context?: CompanionContext; attachments?: CompanionAttachment[] },
   onEvent: (event: CompanionEvent) => void,
 ): Promise<void> {
   const response = await send(`/api/companions/${encodeURIComponent(id)}/messages`, {

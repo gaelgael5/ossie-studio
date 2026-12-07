@@ -45,7 +45,7 @@ export function errorMessages(t: TFunction, err: unknown): string[] {
   const fields = err.body.error_args?.fields
   if (err.body.error === 'invalid_request' && Array.isArray(fields)) {
     return (fields as string[]).map((code) =>
-      t(`fields.${code}`, { defaultValue: t('errors.generic', { code }) }),
+      t(`fields.${code}`, { ...err.body.error_args, defaultValue: t('errors.generic', { code }) }),
     )
   }
   return [translateError(t, err.body)]

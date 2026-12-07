@@ -4,10 +4,13 @@ contexte d'écran joint au message ; refus nommés pour un message vide ou trop 
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 import pytest
 from fastapi import FastAPI
 
 from ossie_studio.api.companions import MAX_PROMPT_CHARS
+from ossie_studio.app_settings.service import COMPANION_ATTACHMENT_MAX_BYTES, db_set
 from ossie_studio.companions.catalog import GITHUB_COPILOT
 from ossie_studio.companions.conversation import REPLAY_MAX_CHARS, StoredMessage, replay_prefix
 from tests.test_companions import FakeRuntime, _accept, _events, _ready, _say
@@ -158,3 +161,82 @@ def test_la_reprise_omet_les_echanges_les_plus_anciens_au_dela_de_la_borne() -> 
     assert "(oldest ones omitted)" in prefix
     assert "3:" in prefix and "0:" not in prefix
     assert replay_prefix([]) == ""
+
+
+async def test_fichiers_joints_recus_par_le_compagnon_seuls_nom_et_taille_gardes(
+    app: FastAPI, fake_runtime: FakeRuntime
+) -> None:
+    await _accept(app)
+    ana = await _ready(app, "ana@example.org", ["spaces:read"])
+    files = [{"name": "clients.csv", "content": "id;nom\n1;Ana"}]
+    response = await ana.post(MESSAGES, json={"text": "résume", "attachments": files})
+    text = _delta_text(_events(response))
+    assert "----- BEGIN ATTACHED FILE: clients.csv -----\nid;nom\n1;Ana\n" in text
+    assert text.endswith("----- END ATTACHED FILE: clients.csv -----\n\nrésume")
+
+    [stored, _reply] = (await ana.get(CONVERSATION)).json()["messages"]
+    assert stored["content"] == "résume"
+    assert stored["attachments"] == [{"name": "clients.csv", "size": 12}]
+
+
+async def test_un_message_peut_n_etre_que_des_fichiers(
+    app: FastAPI, fake_runtime: FakeRuntime
+) -> None:
+    await _accept(app)
+    ana = await _ready(app, "ana@example.org", ["spaces:read"])
+    files = [{"name": "a.md", "content": "# Titre"}]
+    response = await ana.post(MESSAGES, json={"text": "", "attachments": files})
+    assert "# Titre" in _delta_text(_events(response))
+
+
+async def test_fichiers_refuses_avec_un_motif_nomme(
+    app: FastAPI, fake_runtime: FakeRuntime
+) -> None:
+    await _accept(app)
+    ana = await _ready(app, "ana@example.org", ["spaces:read"])
+    limit = 200 * 1024
+    cases = (
+        (
+            [{"name": "gros.txt", "content": "é" * (limit // 2 + 1)}],
+            "companion_attachments_too_large",
+        ),
+        (
+            [{"name": f"f{i}.txt", "content": "x"} for i in range(11)],
+            "companion_attachments_too_many",
+        ),
+        ([{"name": "../etc/passwd", "content": "x"}], "companion_attachment_name_invalid"),
+        ([{"name": "image.png", "content": "PNG\x00\x01"}], "companion_attachment_not_text"),
+    )
+    for files, field in cases:
+        response = await ana.post(MESSAGES, json={"text": "lis", "attachments": files})
+        assert response.status_code == 400, field
+        assert response.json()["error_args"]["fields"] == [field]
+    assert (await ana.get(CONVERSATION)).json()["messages"] == []
+    # À la limite exacte (octets UTF-8 cumulés) : envoyé.
+    files = [{"name": "a.txt", "content": "x" * (limit - 1)}, {"name": "b.txt", "content": "y"}]
+    assert (await ana.post(MESSAGES, json={"text": "lis", "attachments": files})).status_code == 200
+
+
+async def test_la_taille_maximale_se_regle_sur_la_page_parametres(
+    app: FastAPI, fake_runtime: FakeRuntime
+) -> None:
+    await _accept(app)
+    ana = await _ready(app, "ana@example.org", ["spaces:read"])
+    async with app.state.pool.acquire() as conn:
+        await db_set(conn, COMPANION_ATTACHMENT_MAX_BYTES, 2048, None)
+    [available] = (await ana.get("/api/companions")).json()
+    assert available["max_attachment_bytes"] == 2048
+    files = [{"name": "a.txt", "content": "x" * 2049}]
+    response = await ana.post(MESSAGES, json={"text": "lis", "attachments": files})
+    assert response.json()["error_args"] == {
+        "fields": ["companion_attachments_too_large"],
+        "max_kb": 2,
+        "max_files": 10,
+    }
+
+
+def test_la_reprise_cite_les_fichiers_joints_sans_leur_contenu() -> None:
+    message = StoredMessage(
+        1, "user", "résume", [], None, datetime.now(UTC), [{"name": "a.csv", "size": 3}]
+    )
+    assert "(attached files, content no longer available: a.csv)" in replay_prefix([message])

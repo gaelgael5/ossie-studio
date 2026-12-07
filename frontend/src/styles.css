@@ -7903,14 +7903,60 @@ body.split-dragging {
 .companion-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   padding: 10px 12px;
   border-bottom: 1px solid var(--border);
+  background: linear-gradient(180deg, var(--chip-bg), var(--panel));
+}
+.companion-title-block {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
 }
 .companion-title {
-  flex: 1;
   margin: 0;
   font-size: 1rem;
+  line-height: 1.2;
+}
+.companion-status {
+  font-size: 0.75rem;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.companion-status::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--success);
+}
+.companion-status-busy::before {
+  background: var(--gauge-amber);
+  animation: companion-pulse 1s ease-in-out infinite;
+}
+/* Avatar du compagnon : le robot-bulle dans une pastille turquoise. */
+.companion-avatar {
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--primary);
+  color: var(--primary-fg);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.companion-avatar-head {
+  width: 34px;
+  height: 34px;
+}
+.companion-avatar-robot {
+  width: 70%;
+  height: 70%;
+  display: block;
 }
 .companion-confirm {
   padding: 10px 12px;
@@ -7921,52 +7967,330 @@ body.split-dragging {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 12px;
+  padding: 14px 12px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 14px;
+  background: var(--bg);
 }
 .companion-empty {
   padding: 12px;
 }
+.companion-welcome {
+  margin: auto 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 6px;
+  padding: 16px 8px;
+}
+.companion-welcome p {
+  margin: 0;
+}
+.companion-welcome-icon {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: var(--chip-bg);
+  color: var(--primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 4px;
+}
+.companion-welcome-robot {
+  width: 34px;
+  height: 34px;
+}
+.companion-welcome-title {
+  font-weight: 600;
+  font-size: 1.05rem;
+}
+.companion-suggestions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+  width: 100%;
+  max-width: 340px;
+}
+.companion-suggestion {
+  font: inherit;
+  font-size: 0.85rem;
+  text-align: left;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--text);
+  cursor: pointer;
+}
+.companion-suggestion:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+.companion-row {
+  display: flex;
+  gap: 8px;
+  max-width: 100%;
+}
+.companion-row-user {
+  flex-direction: column;
+  align-items: flex-end;
+}
+.companion-row-assistant {
+  align-items: flex-start;
+}
+.companion-row-body {
+  flex: 1;
+  min-width: 0;
+}
 .companion-bubble {
-  border-radius: var(--radius);
-  padding: 8px 10px;
+  border-radius: 14px;
+  padding: 9px 12px;
   max-width: 100%;
   overflow-wrap: anywhere;
+  box-shadow: 0 1px 2px rgba(13, 28, 38, 0.08);
 }
 .companion-user {
-  align-self: flex-end;
-  background: var(--surface-muted);
-  white-space: pre-wrap;
+  background: var(--primary);
+  color: var(--primary-fg);
+  border-bottom-right-radius: 4px;
   max-width: 85%;
 }
+.companion-user-text {
+  white-space: pre-wrap;
+}
 .companion-assistant {
+  background: var(--panel);
   border: 1px solid var(--border);
+  border-top-left-radius: 4px;
+}
+.companion-assistant > :first-child {
+  margin-top: 0;
+}
+.companion-assistant > :last-child {
+  margin-bottom: 0;
+}
+.companion-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 3px;
+  padding-left: 4px;
+  font-size: 0.75rem;
+}
+.companion-meta .copy-button {
+  font-size: 0.75rem;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.companion-row-assistant:hover .copy-button,
+.companion-meta .copy-button:focus-visible,
+.companion-meta .copy-button.is-copied {
+  opacity: 1;
+}
+.companion-time {
+  font-size: 0.72rem;
+  color: var(--muted);
+  padding: 0 4px;
+}
+/* « Le compagnon réfléchit » : trois points qui rebondissent. */
+.companion-typing {
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px 0;
+}
+.companion-typing span {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--muted);
+  animation: companion-bounce 1.2s ease-in-out infinite;
+}
+.companion-typing span:nth-child(2) {
+  animation-delay: 0.15s;
+}
+.companion-typing span:nth-child(3) {
+  animation-delay: 0.3s;
+}
+@keyframes companion-bounce {
+  0%,
+  60%,
+  100% {
+    transform: translateY(0);
+    opacity: 0.5;
+  }
+  30% {
+    transform: translateY(-4px);
+    opacity: 1;
+  }
+}
+@keyframes companion-pulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .companion-typing span,
+  .companion-status-busy::before {
+    animation: none;
+  }
 }
 .companion-tools {
   list-style: none;
   margin: 0 0 6px;
   padding: 0;
-  font-size: 0.85rem;
+  font-size: 0.8rem;
   color: var(--muted);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.companion-tool {
+  background: var(--surface-muted);
+  border-radius: 999px;
+  padding: 1px 8px;
+}
+.companion-tool code {
+  background: none;
+  font-size: 0.75rem;
 }
 .companion-tool-refused {
-  color: var(--danger);
+  color: var(--danger-fg);
+  background: var(--danger-bg);
 }
 .companion-input {
+  position: relative;
   border-top: 1px solid var(--border);
   padding: 10px 12px;
   display: flex;
   flex-direction: column;
   gap: 6px;
+  background: var(--panel);
 }
-.companion-input .textarea {
-  resize: vertical;
-  min-height: 3.5em;
+.companion-input-dragging {
+  outline: 2px dashed var(--primary);
+  outline-offset: -6px;
+}
+.companion-drop-hint {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--chip-bg) 92%, transparent);
+  color: var(--primary);
+  font-weight: 600;
+  pointer-events: none;
+  z-index: 1;
+}
+.companion-input-box {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  padding: 6px;
+  background: var(--panel);
+}
+.companion-input-box:focus-within {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 20%, transparent);
+}
+.companion-textarea {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  resize: none;
+  font: inherit;
+  color: var(--text);
+  background: transparent;
+  padding: 6px 4px;
+  max-height: 220px;
+  line-height: 1.4;
+}
+.companion-attach {
+  flex: 0 0 auto;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.companion-attach:hover:not(:disabled) {
+  background: var(--surface-muted);
+  color: var(--primary);
+}
+.companion-send {
+  flex: 0 0 auto;
+  border-radius: 8px;
 }
 .companion-input-row {
+  display: flex;
   justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.companion-files {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.companion-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  font-size: 0.8rem;
+  padding: 3px 4px 3px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-muted);
+}
+.companion-file::before {
+  content: '📄';
+}
+.companion-file-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 180px;
+}
+.companion-file-remove {
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 1rem;
+  line-height: 1;
+  padding: 0 4px;
+  border-radius: 50%;
+}
+.companion-file-remove:hover {
+  color: var(--danger-fg);
+}
+.companion-files-sent {
+  margin-bottom: 6px;
+}
+.companion-files-sent .companion-file {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.35);
+  color: inherit;
+  padding-right: 10px;
+}
+.companion-file-size {
+  opacity: 0.8;
 }
 .topnav-companion {
   /* Robot-bulle (03/12/2026) : le trait turquoise de la barre, sans cadre ni fond, comme
