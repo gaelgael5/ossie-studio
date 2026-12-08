@@ -28,7 +28,9 @@ SALESFORCE_TYPE = "salesforce"
 SOURCE_TYPES = (GIT_TYPE, *DB_TYPES, SALESFORCE_TYPE)
 
 # Clés autorisées, par type. Toute autre clé est refusée (manifeste strict).
-_GIT_KEYS = {"repository", "branch", "directories", "parsers", "exclusions"}
+# `parsing_profile` : le profil de parsing suivi (Gael, 08/12/2026) ; il remplace la
+# liste `parsers`, gardée pour les manifestes d'avant les profils.
+_GIT_KEYS = {"repository", "branch", "directories", "parsers", "parsing_profile", "exclusions"}
 # `relation_profiles` : profils de relations virtuelles choisis (ticket b5f333b4).
 _DB_KEYS = {"database", "schemas", "exclusions", "relation_profiles"}
 # `quota_reserve_percent` : part du quota quotidien d'appels d'API à laisser à l'org
@@ -136,9 +138,16 @@ def _validate_git_params(params: dict[str, Any]) -> list[str]:
         errors.append("branch_required")
     if "directories" in params and _str_list(params["directories"]) is None:
         errors.append("directories_invalid")
-    # Une source Git doit choisir au moins un parseur (socle des parseurs).
+    # Une source Git doit choisir au moins un parseur (socle des parseurs) : par son
+    # profil de parsing, ou par sa liste propre (manifestes d'avant les profils).
     parsers = params.get("parsers")
-    if "parsers" not in params:
+    profile = params.get("parsing_profile")
+    if "parsing_profile" in params:
+        if not isinstance(profile, str) or not profile.strip():
+            errors.append("parsing_profile_invalid")
+        if "parsers" in params and _str_list(parsers) is None:
+            errors.append("parsers_invalid")
+    elif "parsers" not in params:
         errors.append("parsers_required")
     elif _str_list(parsers) is None:
         errors.append("parsers_invalid")

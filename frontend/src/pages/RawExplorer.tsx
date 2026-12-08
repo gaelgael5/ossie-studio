@@ -49,6 +49,7 @@ import {
   withoutExclusion,
 } from '../sourceExclusions'
 import { IconButton } from '../components/IconButton'
+import { sourceParsers } from '../components/SourceContractsSearch'
 
 // Explorateur raw : parcourir la couche raw d'un espace comme un explorateur de
 // fichiers, en lecture seule. L'état de navigation (source, mode, dossier, objet
@@ -71,10 +72,6 @@ function clampWidth(value: number): number {
   return Math.min(TREE_MAX, Math.max(TREE_MIN, Math.round(value)))
 }
 
-function asParsers(parameters: Record<string, unknown> | undefined): string[] {
-  const value = parameters?.parsers
-  return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []
-}
 
 // « Masquer les écartés » : retenu dans le navigateur, comme le mode d'affichage.
 const HIDE_EXCLUDED_KEY = 'ossie.rawExplorer.hideExcluded'
@@ -737,7 +734,7 @@ export function RawExplorer({
         file={opened}
         siblings={shownObjects.map((o) => o.file)}
         folderHref={`/sources?${folderParams.toString()}`}
-        markdownParser={asParsers(declaredSource?.parameters).includes('markdown')}
+        markdownParser={(sourceParsers(declaredSource) ?? []).includes('markdown')}
         onBack={back}
         onNavigate={(file) => go({ open: file, sel: file }, true)}
         onOpenTarget={(target) =>

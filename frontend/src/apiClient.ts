@@ -544,6 +544,16 @@ export interface SourceItem {
   classification?: { scheme: string; values: string[] }[]
   /** Surveillance de la branche de la source (ticket ccb505f1) ; null : pas de flux. */
   watch?: WatchBadge | null
+  /** Source Git : les parseurs en vigueur, profil de parsing résolu ; null : tous
+   * (manifeste sans liste) ; vide : profil supprimé. */
+  parsers?: string[] | null
+}
+
+/** Un profil de parsing : des parseurs de code regroupés sous un nom (Gael, 08/12/2026). */
+export interface ParsingProfile {
+  slug: string
+  label: string
+  parsers: string[]
 }
 
 /** Ce que les listes montrent d'un flux de surveillance : le badge « À mettre à jour ». */
@@ -3495,6 +3505,8 @@ export interface CompanionEvent {
 export interface CompanionContext {
   screen: string
   object?: { type: string; key: string }
+  /** L'espace regardé (absent du chemin des pages). */
+  space_id?: string
 }
 
 /** Envoie un message et rend la réponse fragment par fragment. Un refus avant la
@@ -6973,6 +6985,17 @@ export const api = {
       '/api/parsing/code-plugins',
     ),
   listParsingPlugins: () => apiFetch<{ plugins: ParsingPlugin[] }>('/api/parsing/plugins'),
+  // Profils de parsing (Gael, 08/12/2026) : une source Git en choisit un et le suit.
+  listParsingProfiles: () => apiFetch<{ profiles: ParsingProfile[] }>('/api/parsing/profiles'),
+  createParsingProfile: (body: ParsingProfile) =>
+    apiFetch<ParsingProfile>('/api/parsing/profiles', { method: 'POST', body: JSON.stringify(body) }),
+  updateParsingProfile: (slug: string, body: { label: string; parsers: string[] }) =>
+    apiFetch<ParsingProfile>(`/api/parsing/profiles/${encodeURIComponent(slug)}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  deleteParsingProfile: (slug: string) =>
+    apiFetch<void>(`/api/parsing/profiles/${encodeURIComponent(slug)}`, { method: 'DELETE' }),
   listSettings: () => apiFetch<{ settings: AppSetting[] }>('/api/settings'),
   getPublicUrl: () => apiFetch<PublicUrlState>('/api/public-url'),
   savePublicUrl: (publicUrl: string) =>

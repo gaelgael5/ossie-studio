@@ -42,7 +42,7 @@ export function AddSchemaDialog({
   const [recognition, setRecognition] = useState('')
   const add = useMutation({
     mutationFn: () =>
-      api.addContratSchema(spaceId, branchId, contract.key, { key: key.trim(), name: name.trim(), operation, format, recognition }),
+      api.addContratSchema(spaceId, branchId, contract.key, { key: key.trim(), name: name.trim(), operation: operation.trim(), format, recognition }),
     onSuccess: async () => {
       await invalidate()
       onDone(key.trim())
@@ -65,13 +65,27 @@ export function AddSchemaDialog({
         <p className="muted small">{t('contratSchemaAddIntro')}</p>
         <label className="field">
           <span>{t('contratSchemaOperation')}</span>
-          <select className="input mono" value={operation} onChange={(e) => setOperation(e.target.value)}>
-            {contract.operations.map((op) => (
-              <option key={op} value={op}>
-                {op}
-              </option>
-            ))}
-          </select>
+          {contract.operations.length > 0 ? (
+            <select className="input mono" value={operation} onChange={(e) => setOperation(e.target.value)}>
+              {contract.operations.map((op) => (
+                <option key={op} value={op}>
+                  {op}
+                </option>
+              ))}
+            </select>
+          ) : (
+            // Contrat sans version lisible (Gael, 08/12/2026 : « le contrat n'est pas
+            // téléchargeable ») : l'opération se saisit, rien ne permet de la proposer.
+            <>
+              <input
+                className="input mono"
+                value={operation}
+                placeholder="POST /parcels"
+                onChange={(e) => setOperation(e.target.value)}
+              />
+              <span className="muted small">{t('contratSchemaOperationFree')}</span>
+            </>
+          )}
         </label>
         <label className="field">
           <span>{t('contratSchemaKey')}</span>
@@ -107,7 +121,7 @@ export function AddSchemaDialog({
             className="btn btn-primary"
             busy={add.isPending}
             busyText={t('contratSaving')}
-            disabled={!operation || !key.trim() || !name.trim()}
+            disabled={!operation.trim() || !key.trim() || !name.trim()}
           >
             {t('contratSchemaAdd')}
           </BusyButton>

@@ -65,6 +65,9 @@ describe('Liens d’un domaine de contrats', () => {
     expect(link).toHaveAttribute('href', 'https://dev.example.com')
     expect(link).toHaveAttribute('target', '_blank')
     expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+    // En vignette : l'adresse en description (survol), le libellé pour nom.
+    expect(link).toHaveAttribute('title', 'https://dev.example.com')
+    expect(link).toHaveAccessibleName('Portail')
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'Modifier les liens' }))
     await user.click(screen.getByRole('button', { name: 'Retirer le lien 1' }))

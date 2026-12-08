@@ -101,6 +101,7 @@ from ossie_studio.api.mail import router as api_mail_router
 from ossie_studio.api.oauth import router as api_oauth_router
 from ossie_studio.api.oidc import router as api_oidc_router
 from ossie_studio.api.parsing import router as api_parsing_router
+from ossie_studio.api.parsing_profiles import router as api_parsing_profiles_router
 from ossie_studio.api.profiles import router as api_profiles_router
 from ossie_studio.api.public_url import router as api_public_url_router
 from ossie_studio.api.publish import router as api_publish_router
@@ -398,6 +399,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_sources_router)
     app.include_router(api_branch_watch_router)
     app.include_router(api_space_plugins_router)
+    app.include_router(api_parsing_profiles_router)
     app.include_router(api_parsing_router)
     app.include_router(api_curation_router)
     app.include_router(api_curation_assets_router)

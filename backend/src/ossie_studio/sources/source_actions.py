@@ -48,6 +48,7 @@ from ossie_studio.forges.base import ForgeError
 from ossie_studio.forges.registry import get_strategy
 from ossie_studio.models import GitSpace, User
 from ossie_studio.parsers.params_service import db_get_plugin_params
+from ossie_studio.parsers.profiles import ProfileError, db_get_profile, resolve_source_parsers
 from ossie_studio.parsers.registry import conflicting_glob, unknown_code_parseur
 from ossie_studio.secretstore.service import resolve_secret_value
 from ossie_studio.sources.collect import CollectionError, CollectReport, SourceCollector
@@ -146,9 +147,15 @@ async def build_manifest(
     return manifest, connection_info
 
 
-def check_git_parsers(manifest: SourceManifest) -> None:
-    """Refuse un parseur inconnu (en le nommant) ou deux parseurs qui se disputent
-    le même motif (en nommant le motif)."""
+async def check_git_parsers(conn: asyncpg.Connection, manifest: SourceManifest) -> None:
+    """Refuse un profil de parsing inconnu, un parseur inconnu (en le nommant) ou deux
+    parseurs qui se disputent le même motif (en nommant le motif). Les parseurs d'un
+    profil ont été vérifiés à son enregistrement."""
+    profile = manifest.parameters.get("parsing_profile")
+    if isinstance(profile, str) and profile:
+        if await db_get_profile(conn, profile) is None:
+            raise SourceError("parsing_profile_not_found", 400, slug=profile)
+        return
     parsers = str_list(manifest.parameters.get("parsers")) or []
     unknown = unknown_code_parseur(parsers)
     if unknown is not None:
@@ -200,7 +207,7 @@ async def prepare_manifest(
         conn, slug, label, source_type, connection, parameters, triage
     )
     if manifest.type == GIT_TYPE:
-        check_git_parsers(manifest)
+        await check_git_parsers(conn, manifest)
         await validate_git_branch(
             conn,
             crypto,
@@ -474,6 +481,12 @@ async def collect(
         if connection is None:
             raise SourceError("invalid_request", 400, fields=["connection_invalid"])
         strategy = get_strategy(connection.forge)
+        # Le profil de parsing est relu à chaque collecte : la source le suit (Gael,
+        # 08/12/2026). Profil supprimé depuis : refus nommé, rien n'est collecté.
+        try:
+            parsers = await resolve_source_parsers(conn, manifest.parameters)
+        except ProfileError as exc:
+            raise SourceError(exc.code, 400, **exc.detail) from None
         source_token = (await resolve_connection_token(conn, crypto, connection)).reveal()
         try:
             report = await collector.collect(
@@ -493,7 +506,7 @@ async def collect(
                 author_email=user.email,
                 force=force,
                 progress=progress,
-                parsers=str_list(manifest.parameters.get("parsers")),
+                parsers=parsers,
                 directories=str_list(manifest.parameters.get("directories")),
                 exclusions=str_list(manifest.parameters.get("exclusions")),
                 plugin_params=plugin_params,

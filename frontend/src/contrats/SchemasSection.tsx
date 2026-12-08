@@ -74,7 +74,8 @@ export function SchemasSection({
     <section className="panel stack stack-tight" aria-label={t('contratSchemas')}>
       <div className="row">
         <p className="panel-label">{t('contratSchemas')}</p>
-        {editable && contract.operations.length > 0 ? (
+        {/* Aussi sans version (08/12/2026) : l'opération se saisit alors à la main. */}
+        {editable ? (
           <button type="button" className="btn btn-sm btn-primary" onClick={() => setAdding(true)}>
             {t('contratSchemaAddButton')}
           </button>

@@ -345,7 +345,7 @@ async def test_primitives_du_brouillon_pour_une_personne_seulement(app: FastAPI)
     _wire(app, KEY_TOKEN, _key(lecture))
     _wire(app, OAUTH_TOKEN, _oauth(lecture, user_id))
     # Lectures propres à une personne : son brouillon (et sa préparation à la
-    # publication), et la collecte qu'elle a lancée.
+    # publication), la collecte qu'elle a lancée, et la page qu'elle regarde (08/12/2026).
     draft_reads = {
         "get_my_draft",
         "get_publish_readiness",
@@ -354,7 +354,10 @@ async def test_primitives_du_brouillon_pour_une_personne_seulement(app: FastAPI)
         "get_validation_log",
         "get_commit_message",
     }
-    assert {p for p in PERSON_ONLY if p in READ_PRIMITIVES} == draft_reads | {"get_collect_status"}
+    assert {p for p in PERSON_ONLY if p in READ_PRIMITIVES} == draft_reads | {
+        "get_collect_status",
+        "get_current_page",
+    }
     assert not PERSON_ONLY & set(await _tool_names(app, KEY_TOKEN))
     assert draft_reads <= set(await _tool_names(app, OAUTH_TOKEN))
     assert _refusal(await _call(app, KEY_TOKEN, "get_my_draft", {})) == "primitive_forbidden"

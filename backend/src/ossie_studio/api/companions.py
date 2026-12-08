@@ -40,6 +40,8 @@ from ossie_studio.companions.settings import db_list_accepted
 from ossie_studio.deps import ConnDep, get_settings
 from ossie_studio.errors import ApiError
 from ossie_studio.mcp_surface.guard import resource_url
+from ossie_studio.mcp_surface.page_links import db_set_page, page_document
+from ossie_studio.spaces.service import db_get_space
 
 router = APIRouter(prefix="/api/companions", tags=["companions"])
 
@@ -73,6 +75,9 @@ class MessageContext(BaseModel):
     model_config = ConfigDict(extra="forbid")
     screen: str = Field(max_length=500)
     object: ContextObject | None = None
+    # L'espace regardé (choisi dans l'en-tête, absent du chemin) : la page regardée
+    # (`get_current_page`) et les liens vers les documents le portent (08/12/2026).
+    space_id: uuid.UUID | None = None
 
 
 class MessageIn(BaseModel):
@@ -94,6 +99,16 @@ def _companion_or_404(companion_id: str) -> None:
         raise ApiError(companion_errors.COMPANION_UNKNOWN, status_code=404)
 
 
+async def _remember_page(conn: ConnDep, user_id: uuid.UUID, context: MessageContext) -> None:
+    """La page d'où la personne écrit, pour `get_current_page`. Un espace qu'elle ne voit
+    plus (supprimé entre-temps) n'est pas gardé : la ligne reste, sans espace."""
+    space_id = context.space_id
+    if space_id is not None and await db_get_space(conn, space_id) is None:
+        space_id = None
+    selected = context.object.model_dump() if context.object is not None else None
+    await db_set_page(conn, user_id, context.screen, space_id, selected)
+
+
 def _prompt(body: MessageIn) -> str:
     """Le message tel que le compagnon le reçoit : précédé du contexte d'écran, puis des
     fichiers joints."""
@@ -101,6 +116,10 @@ def _prompt(body: MessageIn) -> str:
     if body.context is None:
         return files + body.text
     where = f"screen {body.context.screen}"
+    # Le document que montre la page, nommé comme read_document l'attend (08/12/2026).
+    shown = page_document(body.context.screen)
+    if shown is not None:
+        where += f" (document {shown['document_type']} {json.dumps(shown['identity'])})"
     if body.context.object is not None:
         where += f"; selected {body.context.object.type} {body.context.object.key}"
     return f"[Ossie-studio context: {where}]\n\n{files}{body.text}"
@@ -213,6 +232,8 @@ async def send_message(
         )
     except CompanionError as exc:
         raise ApiError(exc.code, status_code=_STATUS[exc.code]) from exc
+    if body.context is not None:
+        await _remember_page(conn, user.id, body.context)
     # Stocké tel que tapé (sans le contexte), une fois le tour accepté.
     await db_add_message(
         conn,

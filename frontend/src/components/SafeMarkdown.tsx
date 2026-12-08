@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
+import { Link } from 'react-router-dom'
 
 // Rendu Markdown SÛR pour les documents d'un dépôt (couche raw) : il produit
 // directement des éléments React, sans jamais injecter de HTML. Une balise ou
@@ -27,7 +28,15 @@ function highlight(text: string, term: string, keyBase: string): ReactNode[] {
 const INLINE =
   /(`[^`]+`)|(!\[[^\]]*\]\([^)]*\))|(\[[^\]]+\]\([^)]*\))|(\*\*[^*]+\*\*)|(\*[^*\s][^*]*\*|_[^_\s][^_]*_)/g
 
-function inline(text: string, term: string, notCopied: string, keyBase: string): ReactNode[] {
+/** Un lien vers une page de l'application elle-même (chemin `/…` ou même origine) : le
+ * chemin à ouvrir dans l'IHM, sinon null. */
+function appPath(href: string): string | null {
+  if (href.startsWith('/') && !href.startsWith('//')) return href
+  const origin = typeof window === 'undefined' ? '' : window.location.origin
+  return origin && href.startsWith(`${origin}/`) ? href.slice(origin.length) : null
+}
+
+function inline(text: string, term: string, notCopied: string, keyBase: string, appLinks = false): ReactNode[] {
   const out: ReactNode[] = []
   let last = 0
   let i = 0
@@ -51,8 +60,15 @@ function inline(text: string, term: string, notCopied: string, keyBase: string):
           .slice(token.indexOf('](') + 2, -1)
           .trim()
           .split(/\s+/)[0] ?? ''
+      // Réponse d'un compagnon (`appLinks`) : un lien vers une page de l'application s'y
+      // ouvre sur place, le volet restant ouvert (get_document_url, 08/12/2026).
+      const inApp = appLinks ? appPath(href) : null
       out.push(
-        SAFE_LINK.test(href) ? (
+        inApp !== null ? (
+          <Link key={key} to={inApp}>
+            {highlight(label, term, key)}
+          </Link>
+        ) : SAFE_LINK.test(href) ? (
           <a key={key} href={href} target="_blank" rel="noreferrer noopener">
             {highlight(label, term, key)}
           </a>
@@ -96,9 +112,12 @@ export function sectionsMentioning(markdown: string, term: string): string[] {
 export function SafeMarkdown({
   markdown,
   highlightTerm = '',
+  appLinks = false,
 }: {
   markdown: string
   highlightTerm?: string
+  /** Les liens vers l'application s'ouvrent sur place (rendu dans un routeur). */
+  appLinks?: boolean
 }) {
   const { t } = useTranslation()
   const notCopied = t('mdNotCopied')
@@ -127,7 +146,7 @@ export function SafeMarkdown({
       const level = Math.min(6, heading[1].length + 2)
       const Tag = `h${level}` as 'h3'
       const kb = key()
-      blocks.push(<Tag key={kb}>{inline(heading[2], highlightTerm, notCopied, kb)}</Tag>)
+      blocks.push(<Tag key={kb}>{inline(heading[2], highlightTerm, notCopied, kb, appLinks)}</Tag>)
       i += 1
       continue
     }
@@ -140,7 +159,7 @@ export function SafeMarkdown({
       }
       const kb = key()
       const children = items.map((item, j) => (
-        <li key={`${kb}-${j}`}>{inline(item, highlightTerm, notCopied, `${kb}-${j}`)}</li>
+        <li key={`${kb}-${j}`}>{inline(item, highlightTerm, notCopied, `${kb}-${j}`, appLinks)}</li>
       ))
       blocks.push(ordered ? <ol key={kb}>{children}</ol> : <ul key={kb}>{children}</ul>)
       continue
@@ -151,7 +170,7 @@ export function SafeMarkdown({
         quote.push(lines[i++].replace(/^\s*>\s?/, ''))
       const kb = key()
       blocks.push(
-        <blockquote key={kb}>{inline(quote.join(' '), highlightTerm, notCopied, kb)}</blockquote>,
+        <blockquote key={kb}>{inline(quote.join(' '), highlightTerm, notCopied, kb, appLinks)}</blockquote>,
       )
       continue
     }
@@ -168,7 +187,7 @@ export function SafeMarkdown({
       para.push(lines[i++].trim())
     }
     const kb = key()
-    blocks.push(<p key={kb}>{inline(para.join(' '), highlightTerm, notCopied, kb)}</p>)
+    blocks.push(<p key={kb}>{inline(para.join(' '), highlightTerm, notCopied, kb, appLinks)}</p>)
   }
   return <div className="md">{blocks}</div>
 }

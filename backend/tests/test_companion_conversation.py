@@ -4,6 +4,7 @@ contexte d'écran joint au message ; refus nommés pour un message vide ou trop 
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 
 import pytest
@@ -110,9 +111,15 @@ async def test_le_contexte_d_ecran_accompagne_le_message_sans_etre_stocke(
     }
     response = await ana.post(MESSAGES, json={"text": "décris-le", "context": context})
     assert _delta_text(_events(response)).endswith(
-        "[Ossie-studio context: screen /cartographie/types/application; selected application CRM]"
+        "[Ossie-studio context: screen /cartographie/types/application (document carto_type "
+        '{"slug": "application"}); selected application CRM]'
         "\n\ndécris-le"
     )
+    # La page regardée est gardée pour get_current_page (08/12/2026).
+    async with app.state.pool.acquire() as conn:
+        page = await conn.fetchrow("SELECT path, selected FROM companion_pages")
+    assert page["path"] == "/cartographie/types/application"
+    assert json.loads(page["selected"]) == {"type": "application", "key": "CRM"}
     # Sans objet sélectionné : l'écran seul.
     response = await ana.post(
         MESSAGES, json={"text": "et ici ?", "context": {"screen": "/sources"}}

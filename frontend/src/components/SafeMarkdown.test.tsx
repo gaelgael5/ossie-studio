@@ -1,4 +1,5 @@
 import { render, screen } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
 import { describe, expect, it } from 'vitest'
 import '../i18n'
 import { SafeMarkdown, sectionsMentioning } from './SafeMarkdown'
@@ -35,5 +36,21 @@ describe('SafeMarkdown', () => {
 
   it('sections où le nom apparaît', () => {
     expect(sectionsMentioning('# A\ntexte\n## B\nvoir Order\n## C\nrien', 'order')).toEqual(['B'])
+  })
+
+  it('réponse d’un compagnon : un lien vers l’application s’ouvre sur place (08/12/2026)', () => {
+    render(
+      <MemoryRouter>
+        <SafeMarkdown
+          appLinks
+          markdown={`[le thème](/themes/perimetre?espace=carto) [absolu](${window.location.origin}/contrats/CTR-A) [ailleurs](https://x.org)`}
+        />
+      </MemoryRouter>,
+    )
+    const theme = screen.getByRole('link', { name: 'le thème' })
+    expect(theme).toHaveAttribute('href', '/themes/perimetre?espace=carto')
+    expect(theme).not.toHaveAttribute('target')
+    expect(screen.getByRole('link', { name: 'absolu' })).toHaveAttribute('href', '/contrats/CTR-A')
+    expect(screen.getByRole('link', { name: 'ailleurs' })).toHaveAttribute('target', '_blank')
   })
 })

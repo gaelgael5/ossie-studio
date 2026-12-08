@@ -836,6 +836,17 @@ test('sources : liste les sources déclarées de la branche regardée', async ()
         ],
       },
     },
+    '/api/parsing/code-plugins': {
+      body: {
+        plugins: [
+          { id: 'csharp', label: 'C#', globs: ['**/*.cs'] },
+          { id: 'markdown', label: 'Documents Markdown', globs: ['**/*.md'] },
+        ],
+      },
+    },
+    '/api/parsing/profiles': {
+      body: { profiles: [{ slug: 'dotnet', label: '.NET', parsers: ['csharp', 'markdown'] }] },
+    },
   })
   renderAt('/sources')
   await screen.findByText('Sources déclarées')
@@ -853,6 +864,19 @@ test('sources : liste les sources déclarées de la branche regardée', async ()
   expect(preview).toContain('connection: ')
   expect(preview).toContain('parameters:\n  repository: org/api\n  branch: main\n  parsers: [markdown]\n  directories: [src]')
   expect(preview).not.toMatch(/connexion|parametres|depot|branche|parseurs|repertoires/)
+  // Profils de parsing (08/12/2026) : une source d'avant les profils garde sa liste
+  // propre, en lecture ; choisir un profil la remplace par `parsing_profile`.
+  const profile = within(dialog).getByLabelText('Profil de parsing')
+  await waitFor(() => expect(within(profile).getAllByRole('option')).toHaveLength(2))
+  expect(profile).toHaveValue('__own__')
+  const shown = () => within(within(dialog).getByRole('list', { name: 'Parseurs' })).getAllByRole('listitem')
+  expect(shown().map((li) => li.textContent)).toEqual(['Documents Markdown**/*.md'])
+  expect(within(dialog).queryByRole('checkbox', { name: /Markdown/ })).not.toBeInTheDocument()
+  await userEvent.selectOptions(profile, 'dotnet')
+  expect(shown()).toHaveLength(2)
+  const after = within(dialog).getByText(/^version: 2/).textContent ?? ''
+  expect(after).toContain('parsing_profile: dotnet')
+  expect(after).not.toContain('parsers:')
 })
 
 test('détail source : collecte une source Git et affiche le rapport', async () => {

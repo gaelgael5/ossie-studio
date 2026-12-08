@@ -1,5 +1,6 @@
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { api, setCurrentWorkspace, type GitSpace } from './apiClient'
 import { useSession } from './hooks'
 
@@ -22,6 +23,12 @@ interface WorkspaceValue {
 }
 
 const WorkspaceContext = createContext<WorkspaceValue | null>(null)
+
+/** Comme `useWorkspace`, sans exiger le contexte : null hors de WorkspaceProvider (le
+ * volet du compagnon, rendu seul dans ses tests, joint l'espace s'il le connaît). */
+export function useOptionalWorkspace(): WorkspaceValue | null {
+  return useContext(WorkspaceContext)
+}
 
 export function useWorkspace(): WorkspaceValue {
   const value = useContext(WorkspaceContext)
@@ -80,6 +87,28 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       setSpaceId(spaces[0].id)
     }
   }, [authenticated, spaces, spaceId])
+
+  // Un lien vers un document porte son espace (`?espace=<slug>`, primitive
+  // get_document_url, 08/12/2026) : l'espace n'est pas dans le chemin des pages. Il est
+  // appliqué à l'ouverture, puis retiré de l'adresse — le sélecteur de l'en-tête reprend
+  // la main.
+  const location = useLocation()
+  const navigate = useNavigate()
+  const linkedSpace = new URLSearchParams(location.search).get('espace')
+  const applied = useRef<string | null>(null)
+  useEffect(() => {
+    if (!linkedSpace || spaces.length === 0 || applied.current === location.key) return
+    applied.current = location.key
+    const target = spaces.find((s) => s.slug === linkedSpace || s.id === linkedSpace)
+    if (target && target.id !== spaceId) {
+      setSpaceId(target.id)
+      setBranchId(null)
+    }
+    const rest = new URLSearchParams(location.search)
+    rest.delete('espace')
+    const query = rest.toString()
+    navigate({ pathname: location.pathname, search: query ? `?${query}` : '' }, { replace: true })
+  }, [linkedSpace, spaces, spaceId, location, navigate])
 
   // La branche regardée côté serveur fait foi, dès qu'elle change : sans sélecteur dans
   // l'en-tête (Gael, 07/12/2026), on la règle dans la fiche de l'espace, et la mémoire
