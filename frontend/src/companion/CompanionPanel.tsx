@@ -235,7 +235,7 @@ function StoredBubble({ message }: { message: CompanionMessage }) {
   return (
     <AssistantRow copy={message.content || undefined} at={message.created_at}>
       <Tools tools={message.tools} />
-      {message.content ? <SafeMarkdown markdown={message.content} /> : null}
+      {message.content ? <SafeMarkdown markdown={message.content} appLinks /> : null}
       {message.error ? <p className="text-danger small">{t(`errors.${message.error}`)}</p> : null}
     </AssistantRow>
   )
@@ -253,7 +253,7 @@ function LiveBubbles({ live }: { live: LiveReply }) {
           <WriteConfirmation key={request.id} request={request} />
         ))}
         {text ? (
-          <SafeMarkdown markdown={text} />
+          <SafeMarkdown markdown={text} appLinks />
         ) : (
           <span className="companion-typing" role="status" aria-label={t('companionThinking')}>
             <span />

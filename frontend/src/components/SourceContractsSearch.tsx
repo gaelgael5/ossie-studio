@@ -17,11 +17,21 @@ import { ErrorList } from './ErrorList'
  * de son parseur). */
 const CONTRACT_PARSERS = ['openapi', 'graphql', 'wsdl', 'avro'] as const
 
+/** Les parseurs qui tournent sur la source : ceux de son profil de parsing, résolus
+ * par le serveur (08/12/2026), sinon la liste de son manifeste ; null : tous. */
+export function sourceParsers(source: SourceItem | undefined): string[] | null {
+  const value = source?.parsers !== undefined ? source.parsers : source?.parameters?.parsers
+  return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : null
+}
+
 /** Le parseur de ce format tourne-t-il sur cette source ? Sans liste dans le
- * manifeste, tous les parseurs de code tournent (dont ceux des contrats). */
+ * manifeste, tous les parseurs de code tournent (dont ceux des contrats) ; un profil
+ * supprimé n'en fait tourner aucun. */
 export function contractParserChosen(source: SourceItem, format: string): boolean {
-  const parsers = source.parameters?.parsers
-  return !Array.isArray(parsers) || parsers.length === 0 || parsers.includes(format)
+  const parsers = sourceParsers(source)
+  if (parsers === null) return true
+  const profileFollowed = typeof source.parameters?.parsing_profile === 'string'
+  return (parsers.length === 0 && !profileFollowed) || parsers.includes(format)
 }
 
 /** Au moins un parseur de contrats tourne-t-il sur cette source ? */

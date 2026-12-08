@@ -9,6 +9,7 @@ from ossie_studio.mcp_surface import (
     contrat_writes,
     document_reads,
     document_writes,
+    page_links,
     reads,
     references,
     schemas,
@@ -29,6 +30,9 @@ __all__ = ["IMPLEMENTATIONS", "PrimitiveContext", "PrimitiveError"]
 IMPLEMENTATIONS: Mapping[str, Implementation] = {
     "list_spaces": Implementation(ViewParam, reads.list_spaces),
     "list_versions": Implementation(BranchArgs, reads.list_versions),
+    # Pages de l'application (08/12/2026)
+    "get_current_page": Implementation(ViewParam, page_links.get_current_page),
+    "get_document_url": Implementation(page_links.DocumentUrlArgs, page_links.get_document_url),
     "get_my_draft": Implementation(BranchArgs, reads.get_my_draft),
     "get_publish_readiness": Implementation(BranchArgs, reads.get_publish_readiness),
     # Préparer la publication (brouillon de la personne)

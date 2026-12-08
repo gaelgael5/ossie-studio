@@ -860,6 +860,10 @@ def verifiable_operations(
     # Import tardif : `operations` lit ce module.
     from ossie_studio.contrats.operations import version_operations
 
+    # Sans version (contrat non téléchargeable, Gael 08/12/2026), rien à vérifier :
+    # l'opération d'un schéma est saisie telle que la documentation la nomme.
+    if not contract.versions:
+        return None
     out: set[str] = set()
     for version in contract.versions:
         found = version_operations(root, raw, contract, version)

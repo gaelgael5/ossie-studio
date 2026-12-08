@@ -15,6 +15,7 @@ import { ApiKeysPage } from './ApiKeysPage'
 import { ConnectorsPage } from './ConnectorsPage'
 import { MailServerPage } from './MailServerPage'
 import { ParametersPage } from './ParametersPage'
+import { ParsingProfilesPage } from './ParsingProfilesPage'
 import { SignupSettingsPage } from './SignupSettingsPage'
 
 // Page « Réglages » : tous les éléments de paramétrage, rangés par rubrique (Gael,
@@ -36,6 +37,7 @@ const SECTIONS: Record<string, () => ReactElement> = {
   inscriptions: () => <SignupSettingsPage />,
   oidc: () => <ConnectorsPage />,
   'api-keys': () => <ApiKeysPage />,
+  'profils-parsing': () => <ParsingProfilesPage />,
 }
 
 export function SettingsPage() {

@@ -17,6 +17,9 @@ Content — the manifest as stored:
 - `connection`: the **name** of a connection of the space (never a secret: credentials stay
   in the encrypted store and are never returned);
 - `parameters`: what the type needs (repository branch and parsers, schemas of a database…).
+  A Git source names its parsers through `parsing_profile` (the slug of a parsing profile of
+  the application settings, which the source follows: changing the profile changes the
+  parsers at the next collection); an older manifest lists them in `parsers` instead.
   A Salesforce org needs none: all its objects are collected (structure only, never a
   record); optional `quota_reserve_percent` (share of the org's API quota left untouched,
   default 10) and `record_type_values` (read picklist values per record type, default true);

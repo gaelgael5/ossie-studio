@@ -69,6 +69,7 @@ BLOCKS: dict[str, tuple[str, ...]] = {
     "collecte-parseurs": (
         "test_collect_*.py",
         "test_parsing.py",
+        "test_parsing_profiles.py",
         "test_apex_parser.py",
         "test_kotlin_java_parser.py",
         "test_python_parser.py",

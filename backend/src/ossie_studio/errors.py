@@ -163,6 +163,8 @@ ERROR_CODES: tuple[str, ...] = (
     "plugin_param_not_found",
     "parseur_unknown",
     "parseur_conflict",
+    "parsing_profile_not_found",
+    "parsing_profile_exists",
     "asset_origin_missing",
     "curation_path_invalid",
     "raw_explorer_mode_invalid",

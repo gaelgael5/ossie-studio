@@ -23,6 +23,8 @@ import { WatchBadge } from '../components/BranchWatch'
 // Types que le serveur sait collecter (sources/manifest.py) : les bases en
 // étaient absentes, leur ligne n'avait pas de lien « Collecter » (0d85e746).
 const COLLECTABLE_TYPES = ['git', 'postgres', 'sqlserver', 'snowflake', 'salesforce']
+// Choix « liste propre à cette source » d'une source d'avant les profils de parsing.
+const OWN_PARSERS = '__own__'
 
 function asList(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []
@@ -538,14 +540,23 @@ function GitSourceModal({
 
   const codePlugins = useQuery({ queryKey: ['code-plugins'], queryFn: api.listCodePlugins })
   const plugins = useMemo(() => codePlugins.data?.plugins ?? [], [codePlugins.data])
-  const [parsers, setParsers] = useState<string[]>(asList(p.parsers))
-  const parsersTouched = useRef(editMode)
-  // Nouvelle source : on pré-coche tous les parseurs de code dès qu'ils sont connus.
-  useEffect(() => {
-    if (!parsersTouched.current && plugins.length > 0) {
-      setParsers(plugins.map((pl) => pl.id))
-    }
-  }, [plugins])
+  // Profil de parsing (Gael, 08/12/2026 : « Le nombre de parseurs est encore trop grand
+  // […] À la fin de l'écran de configuration on choisit le profil et ça affiche en
+  // dessous la liste des parseurs sélectionnés ») : la source suit son profil, la liste
+  // n'est pas modifiable ici. Une source d'avant les profils garde sa liste propre tant
+  // qu'on ne lui choisit pas de profil.
+  const profilesQuery = useQuery({ queryKey: ['parsing-profiles'], queryFn: api.listParsingProfiles })
+  const profiles = useMemo(() => profilesQuery.data?.profiles ?? [], [profilesQuery.data])
+  const ownParsers = asList(p.parsers)
+  const savedProfile = typeof p.parsing_profile === 'string' ? p.parsing_profile : ''
+  const [profileChoice, setProfileChoice] = useState<string | null>(
+    savedProfile || (ownParsers.length > 0 ? OWN_PARSERS : null),
+  )
+  // Sans choix, un profil unique est pris d'office (dérivé au rendu, pas recopié).
+  const profile = profileChoice ?? (profiles.length === 1 ? profiles[0].slug : '')
+  const chosenProfile = profiles.find((pr) => pr.slug === profile)
+  const profileMissing = profile !== '' && profile !== OWN_PARSERS && profilesQuery.isSuccess && !chosenProfile
+  const parsers = profile === OWN_PARSERS ? ownParsers : (chosenProfile?.parsers ?? [])
 
 
   // Édition : retrouver l'id de la connexion à partir du slug mémorisé.
@@ -559,7 +570,7 @@ function GitSourceModal({
   const parameters: Record<string, unknown> = {
     repository,
     branch,
-    parsers,
+    ...(profile === OWN_PARSERS ? { parsers: ownParsers } : profile ? { parsing_profile: profile } : {}),
     ...(dirs.trim()
       ? { directories: dirs.split(',').map((d) => d.trim()).filter(Boolean) }
       : {}),
@@ -592,10 +603,6 @@ function GitSourceModal({
   })
   const disabled =
     save.isPending || !label || !slug || !connectionId || !repository || !branch || parsers.length === 0
-  const toggleParser = (id: string) => {
-    parsersTouched.current = true
-    setParsers((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]))
-  }
 
   return (
     <Modal
@@ -736,32 +743,61 @@ function GitSourceModal({
             />
             <span className="field-hint">{t('excludedDirsHint')}</span>
           </div>
-          <div className="field">
-            <span className="field-label">{t('fieldParsers')}</span>
-            {plugins.length > 0 ? (
-              // Deux colonnes (Gael, 07/12/2026 : la liste devenait longue) : la case et le
-              // nom, les motifs de fichiers en dessous.
-              <div className="parser-grid">
-                {plugins.map((plugin) => (
-                  <label key={plugin.id} className="parser-option">
-                    <input
-                      type="checkbox"
-                      checked={parsers.includes(plugin.id)}
-                      onChange={() => toggleParser(plugin.id)}
-                    />
-                    <span>
-                      {plugin.label}
-                      <span className="parser-globs muted mono small">{plugin.globs.join(', ')}</span>
-                    </span>
-                  </label>
-                ))}
-              </div>
-            ) : (
-              <span className="muted">{t('noParsers')}</span>
-            )}
-            <span className="field-hint">{t('parsersHint')}</span>
-          </div>
           {editMode ? <TriRulesEditor state={tri} /> : null}
+          <div className="field">
+            <label className="field-label" htmlFor="g-profile">
+              {t('fieldParsingProfile')}
+            </label>
+            <select
+              id="g-profile"
+              className="input"
+              value={profile}
+              onChange={(e) => setProfileChoice(e.target.value)}
+            >
+              {profile === '' || profileMissing ? (
+                <option value={profile}>{profileMissing ? profile : t('parsingProfileChoose')}</option>
+              ) : null}
+              {profiles.map((pr) => (
+                <option key={pr.slug} value={pr.slug}>
+                  {pr.label}
+                </option>
+              ))}
+              {ownParsers.length > 0 ? <option value={OWN_PARSERS}>{t('parsingProfileLegacy')}</option> : null}
+            </select>
+            {profileMissing ? (
+              <span className="field-error">{t('parsingProfileMissing', { slug: profile })}</span>
+            ) : null}
+            {profilesQuery.isSuccess && profiles.length === 0 ? (
+              <span className="field-hint">
+                <Link to="/reglages?section=profils-parsing">{t('parsingProfileNoneYet')}</Link>
+              </span>
+            ) : (
+              <span className="field-hint">{t('parsingProfileHint')}</span>
+            )}
+          </div>
+          {parsers.length > 0 ? (
+            <div className="field">
+              <span className="field-label" id="g-parsers">
+                {t('fieldParsers')}
+              </span>
+              {/* Lecture seule (décision de Gael) : on change de profil pour changer de jeu. */}
+              <ul className="parser-grid parser-list" aria-labelledby="g-parsers">
+                {parsers.map((id) => {
+                  const plugin = plugins.find((pl) => pl.id === id)
+                  return (
+                    <li key={id} className="parser-option">
+                      <span>
+                        {plugin?.label ?? id}
+                        {plugin ? (
+                          <span className="parser-globs muted mono small">{plugin.globs.join(', ')}</span>
+                        ) : null}
+                      </span>
+                    </li>
+                  )
+                })}
+              </ul>
+            </div>
+          ) : null}
         </div>
         <div className="stack">
           <ManifestPreview manifest={preview} />

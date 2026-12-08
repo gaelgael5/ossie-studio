@@ -42,33 +42,48 @@ export function DomainLinksSection({
   if (!editable && links.length === 0) return null
   return (
     <section className="panel stack stack-tight" aria-label={t('contratDomainLinks')}>
-      <h2 className="panel-label">{t('contratDomainLinks')}</h2>
+      <div className="domain-links-head">
+        <h2 className="panel-label">{t('contratDomainLinks')}</h2>
+        {editable && rows === null ? (
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => setRows(links.length > 0 ? links : [{ label: '', url: '' }])}
+          >
+            {links.length > 0 ? t('contratDomainLinksEdit') : t('contratDomainLinksAdd')}
+          </button>
+        ) : null}
+      </div>
       <ErrorList messages={save.error ? errorMessages(t, save.error) : []} />
       {rows === null ? (
         <>
           {links.length === 0 ? <p className="muted">{t('contratDomainLinksNone')}</p> : null}
           {links.length > 0 ? (
+            // En vignettes (Gael, 08/12/2026 : « on cache l'URL et elle apparaît si on
+            // survole avec la souris ») : le libellé seul au repos ; l'adresse se déroule
+            // au survol ou au focus clavier ; un lecteur d'écran l'entend en description (title).
             <ul className="domain-links">
               {links.map((link) => (
                 <li key={`${link.url}-${link.label}`}>
-                  <a href={link.url} target="_blank" rel="noopener noreferrer">
-                    {link.label}
+                  <a
+                    className="domain-link-tile"
+                    href={link.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label={link.label}
+                    title={link.url}
+                  >
+                    <span className="domain-link-label">
+                      {link.label}
+                      <span className="domain-link-icon" aria-hidden="true">
+                        ↗
+                      </span>
+                    </span>
+                    {link.label !== link.url ? <span className="domain-link-url mono small">{link.url}</span> : null}
                   </a>
-                  {link.label !== link.url ? <span className="muted small mono"> {link.url}</span> : null}
                 </li>
               ))}
             </ul>
-          ) : null}
-          {editable ? (
-            <div className="row">
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => setRows(links.length > 0 ? links : [{ label: '', url: '' }])}
-              >
-                {links.length > 0 ? t('contratDomainLinksEdit') : t('contratDomainLinksAdd')}
-              </button>
-            </div>
           ) : null}
         </>
       ) : (

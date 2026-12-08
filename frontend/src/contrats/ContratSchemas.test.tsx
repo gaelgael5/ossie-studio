@@ -105,6 +105,21 @@ describe('Schémas complémentaires sur la fiche du contrat (ticket 91d29a37)', 
     })
   })
 
+  it('contrat sans version (non téléchargeable, 08/12/2026) : l’opération se saisit', async () => {
+    const bare = { ...DETAIL, versions: [], versions_deposited: 0, operations: [], schemas: [] }
+    const calls = setup({ [`GET ${BASE}/CTR-A`]: { body: bare } })
+    await userEvent.click(within(await section()).getByRole('button', { name: '+ Ajouter un schéma' }))
+    const dialog = screen.getByRole('dialog', { name: 'Ajouter un schéma complémentaire' })
+    expect(within(dialog).queryByRole('combobox', { name: 'Opération' })).not.toBeInTheDocument()
+    await userEvent.type(within(dialog).getByRole('textbox', { name: /Opération/ }), ' POST /parcels ')
+    await userEvent.type(within(dialog).getByRole('textbox', { name: /Clé/ }), 'colis')
+    await userEvent.type(within(dialog).getByRole('textbox', { name: 'Nom' }), 'Colis')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Ajouter le schéma' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === `${BASE}/CTR-A/schemas`)).toBe(true))
+    const post = calls.find((c) => c.method === 'POST' && c.path === `${BASE}/CTR-A/schemas`)!
+    expect(JSON.parse(post.body!).operation).toBe('POST /parcels')
+  })
+
   it('déposer une version : nom proposé, dépôt ; un JSON Schema invalide est refusé avec le message', async () => {
     const calls = setup({
       [`PUT ${BASE}/CTR-A/schemas/commande-creee/versions/1.1`]: {

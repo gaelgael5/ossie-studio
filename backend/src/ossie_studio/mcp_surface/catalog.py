@@ -79,6 +79,34 @@ CATALOG: tuple[Primitive, ...] = (
         capability="spaces:read",
         description="List the published versions (numbered snapshots) of a branch.",
     ),
+    # --- Pages de l'application (Gael, 08/12/2026)
+    Primitive(
+        id="get_current_page",
+        domain="spaces",
+        access="read",
+        capability="spaces:read",
+        description=(
+            "Tell which page of Ossie-studio the user is looking at: its path and url, the "
+            "space viewed, the document the page shows (document_type and identity, to read "
+            "with read_document) and the object selected on it. Known from the user's last "
+            "message to the companion. Only when acting for a user."
+        ),
+        person_only=True,
+        idempotent=True,
+    ),
+    Primitive(
+        id="get_document_url",
+        domain="spaces",
+        access="read",
+        capability="spaces:read",
+        description=(
+            "Give the url of the Ossie-studio page that shows a document (document_type and its "
+            "full identity, as read_document takes them), to hand it to the user as a link to "
+            "click, e.g. at the end of a work: 'consult the theme here'. The url carries the "
+            "space; the page opens on the branch the user views."
+        ),
+        idempotent=True,
+    ),
     # --- Le brouillon de la personne
     Primitive(
         id="get_my_draft",

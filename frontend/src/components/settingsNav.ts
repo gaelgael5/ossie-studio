@@ -69,6 +69,9 @@ export const SETTINGS_NAV: SettingsItem[] = [
   { key: 'navSecrets', to: '/secrets', capability: 'secrets:read', prefix: '/secrets', group: 'integrations' },
   { key: 'navForges', to: '/forges', capability: 'connections:read', prefix: '/forges', group: 'integrations' },
   { key: 'navParsingPlugins', to: '/parsing', capability: 'parsing:read', prefix: '/parsing', group: 'integrations' },
+  // Profils de parsing (Gael, 08/12/2026) : ouverts en place, sous leur tuile. Pas de page
+  // propre : `to` ne sert qu'à l'adresse de la tuile.
+  { key: 'navParsingProfiles', to: '/reglages?section=profils-parsing', capability: 'parsing:read', prefix: '/reglages', group: 'integrations', section: 'profils-parsing' },
   // Contrats d'import (ticket 7b164d3f, epic « Imports par API ») : rangés dans la
   // branche, ils suivent les droits des imports (référentiels ou cartographie).
   {

@@ -30,6 +30,7 @@ from ossie_studio.deps import (
 from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.errors import ApiError
 from ossie_studio.forges.registry import get_strategy
+from ossie_studio.parsers.profiles import db_list_profiles, effective_parsers
 from ossie_studio.sources import source_actions as actions
 from ossie_studio.sources.collect import CollectionError, SourceCollector
 from ossie_studio.sources.curation_assets import source_classifications
@@ -142,6 +143,9 @@ async def list_branch_sources(
     watches = {
         w.source_slug: w for w in await db_list_watches(conn, kind=KIND_SOURCE, space_id=space_id)
     }
+    # Les parseurs en vigueur, profil de parsing résolu (Gael, 08/12/2026) : l'écran
+    # n'a pas à connaître les profils pour savoir si un parseur tourne sur la source.
+    profiles = {p.slug: p for p in await db_list_profiles(conn)}
     sources: list[dict[str, object]] = []
     for entry in entries:
         connection = (
@@ -152,6 +156,11 @@ async def list_branch_sources(
         sources.append(
             {
                 **actions.entry_payload(entry, connection),
+                **(
+                    {"parsers": effective_parsers(profiles, entry.manifest.parameters)}
+                    if entry.manifest is not None and entry.manifest.type == "git"
+                    else {}
+                ),
                 "classification": levels.get(entry.slug, []),
                 "watch": badge_payload(watches.get(entry.slug)),
             }

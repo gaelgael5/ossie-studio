@@ -277,3 +277,24 @@ def test_check_schema_content_json_schema_seulement() -> None:
     assert check_schema_content("json-schema", "a.json", b"[1]") == "objet JSON attendu"
     assert check_schema_content("json-schema", "a.json", b"{pas du json") is not None
     assert check_schema_content("avro", "a.avsc", b"{pas du json") is None
+
+
+def test_contrat_sans_version_l_operation_se_saisit(tmp_path: Path) -> None:
+    """Gael, 08/12/2026 : un contrat non téléchargeable (aucune version) reçoit quand même
+    des schémas ; l'opération, saisie, n'est ni refusée ni signalée."""
+    from ossie_studio.contrats.format import verifiable_operations
+
+    save_contract(
+        tmp_path, Contract(key="CTR-B", name="B", format="openapi", domain="ventes"), create=True
+    )
+    contract = read_contract(tmp_path, "CTR-B")
+    assert contract is not None and verifiable_operations(tmp_path, None, contract) is None
+    add_schema(
+        tmp_path,
+        "CTR-B",
+        OperationSchema("colis", "Colis", "POST /parcels", "json-schema"),
+        verifiable_operations(tmp_path, None, contract),
+    )
+    contract = read_contract(tmp_path, "CTR-B")
+    assert contract is not None and contract.schema("colis") is not None
+    assert [p.code for p in check_contract(tmp_path, contract)] == []

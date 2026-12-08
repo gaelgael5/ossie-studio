@@ -9261,6 +9261,18 @@ a.theme-row-label:hover {
   display: block;
   overflow-wrap: anywhere;
 }
+/* Parseurs d'un profil, en lecture (profils de parsing, 08/12/2026). */
+.parser-list,
+.parsing-profile-parsers {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.parsing-profile-parsers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
 @media (max-width: 640px) {
   .parser-grid {
     grid-template-columns: minmax(0, 1fr);
@@ -9321,9 +9333,62 @@ a.theme-row-label:hover {
 }
 
 /* Liens d'un domaine de contrats (07/12/2026). */
+/* Liens d'un domaine en vignettes (Gael, 08/12/2026) : l'adresse n'apparaît qu'au survol. */
+.domain-links-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
 .domain-links {
+  list-style: none;
   margin: 0;
-  padding-left: 1.2em;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 10px;
+}
+.domain-link-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  height: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  color: inherit;
+  text-decoration: none;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.domain-link-tile:hover,
+.domain-link-tile:focus-visible {
+  border-color: var(--primary);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.08);
+}
+.domain-link-label {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.domain-link-icon {
+  color: var(--primary);
+  flex-shrink: 0;
+}
+.domain-link-url {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  max-height: 0;
+  opacity: 0;
+  overflow: hidden;
+  transition: max-height 0.2s, opacity 0.2s;
+}
+.domain-link-tile:hover .domain-link-url,
+.domain-link-tile:focus-visible .domain-link-url {
+  max-height: 6em;
+  opacity: 1;
 }
 .domain-link-row {
   display: grid;

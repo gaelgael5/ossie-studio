@@ -11,6 +11,7 @@ import type {
   CompanionMessage,
 } from '../apiClient'
 import { isLostResponse } from '../errors'
+import { useOptionalWorkspace } from '../workspace'
 
 // État du volet de conversation avec le compagnon (epic « Compagnons », ticket
 // 39c6c26c). Tenu AU-DESSUS du routeur (monté une fois dans Layout) : naviguer à
@@ -140,6 +141,7 @@ export function replyText(reply: { parts: string[]; pending: string }): string {
 export function CompanionProvider({ email, children }: { email: string; children: ReactNode }) {
   const queryClient = useQueryClient()
   const { pathname } = useLocation()
+  const spaceId = useOptionalWorkspace()?.spaceId ?? null
   const [prefs, setPrefs] = useState<Prefs>(() => readPrefs(email))
   const [selection, setSelection] = useState<SelectedObject | null>(null)
   const [live, setLive] = useState<LiveReply | null>(null)
@@ -173,7 +175,12 @@ export function CompanionProvider({ email, children }: { email: string; children
 
   const sendMutation = useMutation({
     mutationFn: async ({ text, attachments }: { text: string; attachments: CompanionAttachment[] }) => {
-      const context: CompanionContext = { screen: pathname, ...(selection ? { object: selection } : {}) }
+      // L'espace regardé n'est pas dans le chemin : joint pour get_current_page (08/12/2026).
+      const context: CompanionContext = {
+        screen: pathname,
+        ...(selection ? { object: selection } : {}),
+        ...(spaceId ? { space_id: spaceId } : {}),
+      }
       setLive({
         prompt: text,
         attachments: attachments.map((a) => ({ name: a.name, size: new Blob([a.content]).size })),
