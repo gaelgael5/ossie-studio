@@ -172,9 +172,20 @@ def _missing(label: str) -> ContractError:
     return ContractError("contract_files_item_not_found", label)
 
 
-def _put[T](items: tuple[T, ...], item: T, same: Callable[[T], bool]) -> tuple[T, ...]:
-    """Remplace l'élément désigné, ou l'ajoute à la fin."""
+def _put[T](
+    items: tuple[T, ...],
+    item: T,
+    same: Callable[[T], bool],
+    *,
+    create: bool = False,
+    label: str = "",
+) -> tuple[T, ...]:
+    """Remplace l'élément désigné, ou l'ajoute à la fin. `create` : l'élément doit être
+    nouveau — une clé déjà prise est refusée (« contract_files_duplicate », `label`) au lieu
+    de remplacer ce qui existe."""
     if any(same(i) for i in items):
+        if create:
+            raise ContractError("contract_files_duplicate", label)
         return tuple(item if same(i) else i for i in items)
     return (*items, item)
 
@@ -190,9 +201,13 @@ def _with_file(spec: FilesSpec, data_file: DataFile) -> FilesSpec:
     return replace(spec, files=_put(spec.files, data_file, lambda f: f.key == data_file.key))
 
 
-def put_party(spec: FilesSpec, party: Party) -> FilesSpec:
-    """Ajoute une partie, ou change le nom de celle qui a cette clé (la clé est figée)."""
-    return replace(spec, parties=_put(spec.parties, party, lambda p: p.key == party.key))
+def put_party(spec: FilesSpec, party: Party, *, create: bool = False) -> FilesSpec:
+    """Ajoute une partie, ou change le nom de celle qui a cette clé (la clé est figée).
+    `create` : refusée si la clé est prise."""
+    parties = _put(
+        spec.parties, party, lambda p: p.key == party.key, create=create, label=party.key
+    )
+    return replace(spec, parties=parties)
 
 
 def drop_party(spec: FilesSpec, party_key: str) -> FilesSpec:
@@ -206,6 +221,27 @@ def drop_party(spec: FilesSpec, party_key: str) -> FilesSpec:
 def put_file(spec: FilesSpec, data_file: DataFile) -> FilesSpec:
     """Ajoute un fichier, ou remplace en entier celui qui a cette clé."""
     return _with_file(spec, data_file)
+
+
+def put_file_header(spec: FilesSpec, data_file: DataFile, *, create: bool = False) -> FilesSpec:
+    """Ajoute un fichier, ou change l'en-tête de celui qui a cette clé (nom, description,
+    parties émettrices, modèle du nom, forme) sans toucher à ses colonnes ni à ses règles :
+    ce que l'écran d'un fichier modifie. La clé est figée ; `create` : refusé si elle est
+    prise."""
+    existing = spec.file(data_file.key)
+    if existing is not None and create:
+        raise ContractError("contract_files_duplicate", data_file.key)
+    if existing is None:
+        return _with_file(spec, replace(data_file, columns=(), controlled_by="", rules=()))
+    header = replace(
+        existing,
+        name=data_file.name,
+        description=data_file.description,
+        emitters=data_file.emitters,
+        name_pattern=data_file.name_pattern,
+        shape=data_file.shape,
+    )
+    return _with_file(spec, header)
 
 
 def drop_file(spec: FilesSpec, file_key: str) -> FilesSpec:
@@ -311,10 +347,15 @@ def drop_column(spec: FilesSpec, file_key: str, name: str) -> FilesSpec:
     return _with_file(spec, _pruned(updated, spec, name))
 
 
-def put_list(spec: FilesSpec, value_list: ValueList) -> FilesSpec:
-    """Ajoute une liste, ou remplace celle qui a cette clé. Une valeur retirée l'est aussi
-    des règles : la règle de cette valeur (colonne qui commande) et les valeurs permises."""
-    updated = replace(spec, lists=_put(spec.lists, value_list, lambda v: v.key == value_list.key))
+def put_list(spec: FilesSpec, value_list: ValueList, *, create: bool = False) -> FilesSpec:
+    """Ajoute une liste, ou remplace celle qui a cette clé (`create` : refusée si la clé est
+    prise). Une valeur retirée l'est aussi des règles : la règle de cette valeur (colonne qui
+    commande) et les valeurs permises."""
+    lists = _put(
+        spec.lists, value_list, lambda v: v.key == value_list.key, create=create,
+        label=value_list.key,
+    )  # fmt: skip
+    updated = replace(spec, lists=lists)
     files: list[DataFile] = []
     for data_file in updated.files:
         for column in data_file.columns:

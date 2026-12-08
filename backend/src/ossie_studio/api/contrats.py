@@ -60,6 +60,7 @@ from ossie_studio.contrats.format import (
     is_valid_version_name,
     manifest_path,
     move_contract,
+    next_version_name,
     propose_version,
     raw_contract_format,
     read_content,
@@ -337,6 +338,8 @@ def _summary(
         "path": manifest_path(contract.domain, contract.key),
         "versions_deposited": sum(1 for v in versions if v["origin"] == "deposited"),
         "versions_raw": sum(1 for v in versions if v["origin"] == "raw"),
+        # Contrat de fichiers (ticket c568a195) : les versions écrites dans Ossie.
+        "versions_written": sum(1 for v in versions if v["origin"] == "written"),
         "versions_signaled": sum(1 for v in versions if v["problems"]),
         # La dernière version, sur la vignette (Gael, 08/12/2026) : la dernière ajoutée au
         # manifeste, dépôt, raw ou URL confondus.
@@ -378,6 +381,9 @@ def _detail(root: Path, raw: RawContracts, key: str) -> dict[str, Any]:
         # flux qui citent chacun (ticket 3d6e0c06), et les formats déclarables.
         "schemas": schemas_payload(root, contract, problems, flows),
         "schema_formats": list(SCHEMA_FORMATS),
+        # Le nom proposé pour la prochaine version (la suite de la dernière), modifiable :
+        # une nouvelle version d'un contrat de fichiers (ticket c568a195).
+        "next_version": next_version_name(contract),
     }
 
 

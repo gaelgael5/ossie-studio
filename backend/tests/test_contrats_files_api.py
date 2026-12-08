@@ -1,0 +1,379 @@
+"""Fiche d'un contrat de fichiers côté serveur (ticket docflow c568a195) : lire le contenu
+d'une version, l'écrire élément par élément dans le brouillon, lecture seule sans
+`contrats:write`.
+
+L'exemple est celui du ticket, abstrait et inventé : « Contrat de test », parties « Partie A »
+et « Partie B », `FICHIER_A` (3 colonnes) et `FICHIER_B` (6 colonnes)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi import FastAPI
+from httpx import AsyncClient, Response
+
+from tests.space_fixture import ApiSpace, forge_edit, make_api_space
+from tests.test_contrats_api import _as, _create, _draft_paths
+
+KEY = "CTR-TEST"
+_SHAPE_B = {
+    "kind": "separateur", "separator": ",", "encoding": "utf-8", "bom": True,
+    "header": True, "quote": '"', "escape": '"',
+}  # fmt: skip
+_COLUMNS_B = ["Identifiant", "TypeLigne", "Code", "Horodatage", "Attributs", "Commentaire"]
+
+
+@pytest.fixture
+async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
+    sp = await make_api_space(client, app, tmp_path)
+    created = await sp.client.post(
+        f"{sp.base}/contrats",
+        json={"key": KEY, "name": "Contrat de test", "format": "fichiers", "domain": "Tests"},
+    )
+    assert created.status_code == 201, created.text
+    return sp
+
+
+def _url(space: ApiSpace, rest: str = "") -> str:
+    return f"{space.base}/contrats/{KEY}{rest}"
+
+
+def _ok(response: Response, status: int = 200) -> dict[str, Any]:
+    assert response.status_code == status, response.text
+    body: dict[str, Any] = response.json()
+    return body
+
+
+def _refused(response: Response, status: int, code: str) -> dict[str, Any]:
+    assert (response.status_code, response.json().get("error")) == (status, code), response.text
+    body: dict[str, Any] = response.json()
+    return body
+
+
+async def _version(space: ApiSpace, name: str = "1.0") -> dict[str, Any]:
+    return _ok(await space.client.post(_url(space, "/versions"), json={"name": name}), 201)
+
+
+async def _spec(space: ApiSpace, version: str = "1.0") -> dict[str, Any]:
+    return _ok(await space.client.get(_url(space, f"/versions/{version}/specification")))
+
+
+async def _put(space: ApiSpace, rest: str, body: dict[str, Any], version: str = "1.0") -> Response:
+    return await space.client.put(_url(space, f"/versions/{version}{rest}"), json=body)
+
+
+async def _column(
+    space: ApiSpace, name: str, *, previous: str = "", position: int | None = None, **fields: Any
+) -> Response:
+    body: dict[str, Any] = {"column": {"name": name, **fields}, "previous": previous}
+    if position is not None:
+        body["position"] = position
+    return await _put(space, "/fichiers/fichier-b/colonnes", body)
+
+
+async def _names(space: ApiSpace, file_key: str = "fichier-b") -> list[str]:
+    files = (await _spec(space))["spec"]["files"]
+    data_file = next(f for f in files if f["key"] == file_key)
+    return [c["name"] for c in data_file["columns"]]
+
+
+async def _example(space: ApiSpace) -> None:
+    """Parties, `FICHIER_A` et `FICHIER_B` (forme et modèle de nom de l'exemple)."""
+    await _version(space)
+    for key, name in (("partie-a", "Partie A"), ("partie-b", "Partie B")):
+        _ok(await _put(space, f"/parties/{key}", {"name": name, "create": True}))
+    _ok(await _put(space, "/fichiers/fichier-a", {"name": "FICHIER_A", "create": True,
+        "emitters": ["partie-a"]}))  # fmt: skip
+    _ok(
+        await _put(
+            space,
+            "/fichiers/fichier-b",
+            {
+                "name": "FICHIER_B",
+                "description": "Les lignes échangées.",
+                "emitters": ["partie-a", "partie-b"],
+                "name_pattern": "FICHIER_B_<AAAAMMJJ>_<NNN>.csv",
+                "shape": _SHAPE_B,
+                "create": True,
+            },
+        )
+    )
+
+
+# --- Critère 1 : créé au format Fichiers, sans dépôt ------------------------------------------
+
+
+async def test_creer_un_contrat_de_fichiers_dans_un_domaine(space: ApiSpace) -> None:
+    listed = _ok(await space.client.get(f"{space.base}/contrats"))
+    [summary] = [c for c in listed["contracts"] if c["key"] == KEY]
+    assert (summary["format"], summary["domain"]) == ("fichiers", "tests")
+    detail = _ok(await space.client.get(_url(space)))
+    assert (detail["versions"], detail["next_version"]) == ([], "v1")
+    # Aucun fichier à déposer : le dépôt est refusé, côté serveur aussi.
+    _refused(
+        await space.client.put(_url(space, "/versions/v1"),
+                               json={"filename": "a.yaml", "content": "openapi: 3.0.0\n"}),
+        422, "contract_version_not_depositable",
+    )  # fmt: skip
+
+
+async def test_premiere_version_vide_puis_la_suivante(space: ApiSpace) -> None:
+    created = await _version(space, "1.0")
+    [version] = created["versions"]
+    assert (version["name"], version["origin"], version["available"]) == ("1.0", "written", True)
+    assert created["versions_written"] == 1 and created["next_version"] == "1.1"
+    spec = created["specification"]
+    assert (spec["version"], spec["frozen"], spec["problems"]) == ("1.0", False, [])
+    assert spec["spec"] == {"parties": [], "files": [], "lists": []}
+    assert spec["column_types"] == ["texte", "entier", "decimal", "date", "date-heure", "booleen"]
+    assert spec["obligations"] == ["obligatoire", "facultative", "vide"]
+    _refused(
+        await space.client.post(_url(space, "/versions"), json={"name": "1.0"}),
+        409, "contract_version_taken",
+    )  # fmt: skip
+    _refused(
+        await space.client.post(_url(space, "/versions"), json={"name": "un nom"}),
+        422, "contract_version_name_invalid",
+    )  # fmt: skip
+
+
+# --- Critère 2 : fichiers, forme et modèle de nom relus à l'identique ------------------------
+
+
+async def test_fichiers_et_forme_relus_a_l_identique(space: ApiSpace) -> None:
+    await _example(space)
+    spec = await _spec(space)
+    assert spec["spec"]["parties"] == [
+        {"key": "partie-a", "name": "Partie A"}, {"key": "partie-b", "name": "Partie B"},
+    ]  # fmt: skip
+    file_a, file_b = spec["spec"]["files"]
+    assert (file_a["key"], file_a["name"], file_a["emitters"]) == (
+        "fichier-a", "FICHIER_A", ["partie-a"],
+    )  # fmt: skip
+    assert file_b["shape"] == _SHAPE_B
+    assert file_b["name_pattern"] == "FICHIER_B_<AAAAMMJJ>_<NNN>.csv"
+    assert file_b["description"] == "Les lignes échangées."
+    # Un fichier sans colonne est permis, et signalé.
+    assert {(p["code"], p["where"]) for p in spec["problems"]} == {
+        ("contract_files_file_no_column", "fichiers[0].colonnes"),
+        ("contract_files_file_no_column", "fichiers[1].colonnes"),
+    }
+
+
+async def test_changer_l_en_tete_garde_les_colonnes(space: ApiSpace) -> None:
+    await _example(space)
+    _ok(await _column(space, "Identifiant", obligation="obligatoire"))
+    changed = _ok(await _put(space, "/fichiers/fichier-b", {"name": "FICHIER_B2", "shape": _SHAPE_B,
+                  "emitters": ["partie-b"]}))  # fmt: skip
+    file_b = changed["specification"]["spec"]["files"][1]
+    assert (file_b["name"], file_b["emitters"]) == ("FICHIER_B2", ["partie-b"])
+    assert [c["name"] for c in file_b["columns"]] == ["Identifiant"]
+
+
+# --- Critère 3 : colonnes dans l'ordre ---------------------------------------------------------
+
+
+async def test_colonnes_saisies_deplacees_retirees_l_ordre_suit(space: ApiSpace) -> None:
+    await _example(space)
+    for name in _COLUMNS_B:
+        _ok(await _column(space, name))
+    assert await _names(space) == _COLUMNS_B
+    move = _url(space, "/versions/1.0/fichiers/fichier-b/colonnes/deplacer")
+    _ok(await space.client.post(move, json={"column": "Attributs", "position": 0}))
+    assert (await _names(space))[0] == "Attributs"
+    _ok(await space.client.post(move, json={"column": "Attributs", "position": 4}))
+    assert await _names(space) == _COLUMNS_B
+    removed = await space.client.delete(
+        _url(space, "/versions/1.0/fichiers/fichier-b/colonnes"), params={"colonne": "Commentaire"}
+    )
+    _ok(removed)
+    assert await _names(space) == _COLUMNS_B[:5]
+    _ok(await _column(space, "Commentaire", length=100))
+    assert await _names(space) == _COLUMNS_B
+    # Inséré à un rang donné, puis renommé.
+    _ok(await _column(space, "Avant", position=0))
+    _ok(await _column(space, "Premier", previous="Avant", type="entier", length=3))
+    columns = (await _spec(space))["spec"]["files"][1]["columns"]
+    assert (columns[0]["name"], columns[0]["type"], columns[0]["length"]) == (
+        "Premier",
+        "entier",
+        3,
+    )
+
+
+# --- Critères 4 et 5 : colonne qui contient une liste, listes de valeurs ---------------------
+
+
+async def test_colonne_de_paires_et_listes_de_valeurs(space: ApiSpace) -> None:
+    await _example(space)
+    for name in _COLUMNS_B:
+        _ok(await _column(space, name))
+    _ok(await _put(space, "/listes/valeurs-a", {"name": "Valeurs de CLE_A", "create": True,
+        "values": [{"value": "X"}, {"value": "Y"}]}))  # fmt: skip
+    attributes = {
+        "separator": "|",
+        "pair": "=",
+        "keys": [
+            {"key": "CLE_A", "list_key": "valeurs-a", "description": "Valeur fermée"},
+            {"key": "CLE_B", "type": "decimal", "format": "12.5"},
+            {"key": "CLE_C", "format": "[A-Z]{2}[0-9]{4}"},
+        ],
+    }
+    _ok(await _column(space, "Attributs", previous="Attributs", length=255, multiple=attributes))
+    codes = {"name": "Codes", "create": True, "values": [
+        {"value": "C1", "description": "Premier code"},
+        {"value": "C2", "description": "Deuxième code"},
+        {"value": "C3", "description": "Troisième code"},
+    ]}  # fmt: skip
+    _ok(await _put(space, "/listes/codes", codes))
+    written = _ok(await _column(space, "Code", previous="Code", list_key="codes"))
+    spec = written["specification"]
+    # Seul `FICHIER_A`, encore sans colonne, est signalé.
+    assert [p["where"] for p in spec["problems"]] == ["fichiers[0].colonnes"]
+    columns = {c["name"]: c for c in spec["spec"]["files"][1]["columns"]}
+    assert columns["Code"]["list_key"] == "codes"
+    assert columns["Attributs"]["multiple"] == {
+        "separator": "|",
+        "pair": "=",
+        "keys": [
+            {"key": "CLE_A", "type": "texte", "format": "", "list_key": "valeurs-a",
+             "description": "Valeur fermée"},
+            {"key": "CLE_B", "type": "decimal", "format": "12.5", "list_key": "",
+             "description": ""},
+            {"key": "CLE_C", "type": "texte", "format": "[A-Z]{2}[0-9]{4}", "list_key": "",
+             "description": ""},
+        ],
+    }  # fmt: skip
+    lists = {v["key"]: v for v in spec["spec"]["lists"]}
+    assert [(v["value"], v["description"]) for v in lists["codes"]["values"]] == [
+        ("C1", "Premier code"), ("C2", "Deuxième code"), ("C3", "Troisième code"),
+    ]  # fmt: skip
+    # Une liste citée ne se retire pas ; une liste nouvelle ne remplace pas l'existante.
+    _refused(await space.client.delete(_url(space, "/versions/1.0/listes/codes")),
+             422, "contract_files_list_unknown")  # fmt: skip
+    _refused(await _put(space, "/listes/codes", {"name": "Autre", "create": True}),
+             422, "contract_files_duplicate")  # fmt: skip
+
+
+# --- Critère 6 : erreurs refusées avec le message, rien n'est écrit ---------------------------
+
+
+async def test_erreurs_refusees_rien_n_est_ecrit(space: ApiSpace) -> None:
+    await _example(space)
+    _ok(await _column(space, "Code"))
+    before = await _spec(space)
+    _refused(await _column(space, "Code"), 422, "contract_files_duplicate")
+    refused = _refused(await _column(space, ""), 422, "contract_files_name_missing")
+    assert refused["error_args"]["detail"].startswith("1.0 · ")
+    _refused(await _put(space, "/fichiers/Fichier C", {"name": "C", "create": True}),
+             422, "contract_files_key_invalid")  # fmt: skip
+    _refused(await _put(space, "/fichiers/fichier-a", {"name": "A", "create": True}),
+             422, "contract_files_duplicate")  # fmt: skip
+    _refused(await _put(space, "/parties/partie-a", {"name": "A", "create": True}),
+             422, "contract_files_duplicate")  # fmt: skip
+    _refused(await space.client.delete(_url(space, "/versions/1.0/parties/partie-a")),
+             422, "contract_files_party_unknown")  # fmt: skip
+    _refused(await _column(space, "Type", type="chaine"), 422, "contract_files_column_type_unknown")
+    _refused(
+        await space.client.delete(_url(space, "/versions/1.0/fichiers/fichier-b/colonnes"),
+                                  params={"colonne": "Absente"}),
+        404, "contract_files_item_not_found",
+    )  # fmt: skip
+    no_separator = {"name": "FICHIER_B", "shape": {"separator": ""}}
+    _refused(await _put(space, "/fichiers/fichier-b", no_separator),
+             422, "contract_files_separator_missing")  # fmt: skip
+    assert await _spec(space) == before
+
+
+async def test_une_ancienne_version_est_figee(space: ApiSpace) -> None:
+    await _example(space)
+    created = await _version(space, "1.1")
+    assert created["specification"]["spec"]["files"][1]["name"] == "FICHIER_B"
+    assert (await _spec(space, "1.0"))["frozen"] is True
+    _refused(await _put(space, "/parties/partie-c", {"name": "C", "create": True}),
+             409, "contract_version_frozen")  # fmt: skip
+    _ok(await _put(space, "/parties/partie-c", {"name": "C", "create": True}, version="1.1"))
+
+
+# --- Critères 7, 8, 9 : lecture seule, contrats d'API, brouillon ------------------------------
+
+
+_MANIFEST = """cle: CTR-PUBLIE
+nom: Publié
+format: fichiers
+versions:
+- version: '1.0'
+  contenu: fichiers/1.0.yaml
+"""
+_CONTENT = """parties:
+- cle: partie-a
+  nom: Partie A
+fichiers:
+- cle: fichier-a
+  nom: FICHIER_A
+  emetteurs:
+  - partie-a
+  forme:
+    type: separateur
+    separateur: ;
+    encodage: utf-8
+  colonnes:
+  - nom: Identifiant
+    type: texte
+    obligation: obligatoire
+"""
+
+
+async def test_lecture_seule_sans_contrats_write(app: FastAPI, space: ApiSpace) -> None:
+    forge_edit(
+        space,
+        {
+            "contrats/tests.ctr-publie.contrat.yaml": _MANIFEST,
+            "contrats/tests.ctr-publie.1.0.fichiers.yaml": _CONTENT,
+        },
+    )
+    reader = await _as(app, "ana@example.org", ["spaces:read", "contrats:read"])
+    base = f"{space.base}/contrats/CTR-PUBLIE"
+    try:
+        shown = _ok(await reader.get(f"{base}/versions/1.0/specification"))
+        assert shown["spec"]["files"][0]["columns"][0]["name"] == "Identifiant"
+        assert shown["problems"] == []
+        for response in (
+            await reader.post(f"{base}/versions", json={"name": "1.1"}),
+            await reader.put(f"{base}/versions/1.0/parties/partie-b", json={"name": "B"}),
+            await reader.delete(f"{base}/versions/1.0/fichiers/fichier-a"),
+            await reader.put(f"{base}/versions/1.0/fichiers/fichier-a/colonnes",
+                             json={"column": {"name": "X"}}),
+            await reader.post(f"{base}/versions/1.0/fichiers/fichier-a/colonnes/deplacer",
+                              json={"column": "Identifiant", "position": 0}),
+            await reader.put(f"{base}/versions/1.0/listes/codes", json={"name": "Codes"}),
+        ):  # fmt: skip
+            assert response.status_code == 403, response.text
+    finally:
+        await reader.aclose()
+
+
+async def test_les_contrats_d_api_ne_changent_pas(space: ApiSpace) -> None:
+    await _create(space, "CTR-API", "openapi")
+    detail = _ok(await space.client.get(f"{space.base}/contrats/CTR-API"))
+    assert (detail["versions_written"], detail["next_version"]) == (0, "v1")
+    _refused(
+        await space.client.post(f"{space.base}/contrats/CTR-API/versions", json={"name": "v1"}),
+        422, "contract_files_format_required",
+    )  # fmt: skip
+    _refused(
+        await space.client.get(f"{space.base}/contrats/CTR-API/versions/v1/specification"),
+        422, "contract_files_format_required",
+    )  # fmt: skip
+
+
+async def test_les_ecritures_vont_dans_le_brouillon(space: ApiSpace) -> None:
+    await _example(space)
+    written = _ok(await _column(space, "Identifiant"))
+    assert written["state"] == "created" and written["revision"]
+    assert {
+        "contrats/tests.ctr-test.contrat.yaml",
+        "contrats/tests.ctr-test.1.0.fichiers.yaml",
+    } <= await _draft_paths(space)
