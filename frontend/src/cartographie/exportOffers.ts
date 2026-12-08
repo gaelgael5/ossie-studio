@@ -66,7 +66,8 @@ export function hostDefault(spec: ExportOptionSpec): ExportOptionValue {
 
 /** L'union des offres. `fallback` : ce qu'Ossie sait produire (route `…/export/formats`) ;
  * `caps` : ce qu'annonce le composant, `null` s'il ne suit pas le standard ; `aliases` : genre
- * d'Ossie → genre du vocabulaire du standard, quand Ossie l'a nommé autrement.
+ * d'Ossie → genre du vocabulaire du standard, quand Ossie l'a nommé autrement ; `keep` :
+ * formats qu'Ossie produit lui-même même si le composant les annonce.
  *
  * Ordre : les formats qu'Ossie proposait déjà gardent leur place (le défaut de la fenêtre ne
  * change pas), ceux que seul le composant annonce viennent ensuite, dans son ordre. */
@@ -74,6 +75,7 @@ export function mergeOffers(
   fallback: DiagramExportFormats,
   caps: ExportCapabilities | null,
   aliases: Record<string, string> = {},
+  keep: string[] = [],
 ): ExportOffers {
   const formats: OfferFormat[] = Object.entries(fallback.formats).map(([id, offer]) => ({
     id,
@@ -89,6 +91,9 @@ export function mergeOffers(
   // Un genre d'Ossie nomme aussi le même genre dans un format qu'il ne produit pas (PNG).
   const names = new Map(formats.flatMap((f) => f.genres.map((g) => [g.id, g.ossie as string] as const)))
   for (const announced of caps?.formats ?? []) {
+    // Un format qu'Ossie garde pour lui (`keep`) et sait produire : l'offre du composant
+    // est ignorée, Ossie le produit.
+    if (keep.includes(announced.id) && formats.some((f) => f.id === announced.id)) continue
     let format = formats.find((f) => f.id === announced.id)
     if (!format) {
       format = { id: announced.id, genres: [], binary: false, options: [] }

@@ -17,6 +17,7 @@ import { ConnectorsPage } from './ConnectorsPage'
 import { MailServerPage } from './MailServerPage'
 import { ParametersPage } from './ParametersPage'
 import { ParsingProfilesPage } from './ParsingProfilesPage'
+import { ExportThemePage } from './ExportThemePage'
 import { SignupSettingsPage } from './SignupSettingsPage'
 
 // Page « Réglages » : tous les éléments de paramétrage, rangés par rubrique (Gael,
@@ -39,6 +40,7 @@ const SECTIONS: Record<string, () => ReactElement> = {
   oidc: () => <ConnectorsPage />,
   'api-keys': () => <ApiKeysPage />,
   'profils-parsing': () => <ParsingProfilesPage />,
+  'couleurs-exports': () => <ExportThemePage />,
   'journal-compagnon': () => <CompanionJournalPage />,
 }
 

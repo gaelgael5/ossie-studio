@@ -910,12 +910,14 @@ def analysis_payload(contract: Contract, filename: str, raw: bytes) -> dict[str,
     version de Swagger reçue."""
     detected = received_format(filename, raw)
     error: dict[str, str] | None = None
-    content, converted_from = raw, None
+    content, converted_from, to_yaml = raw, None, False
     try:
         received = converted_deposit(contract.format, filename, raw)
         content = received.content
         if received.original is not None:
             converted_from = "swagger-2.0"
+        # Un JSON est rangé en YAML (08/12/2026) : l'écran le dit avant le dépôt.
+        to_yaml = received.filename != filename
         check_deposit(contract.format, received.filename, content)
     except ContractError as exc:
         error = {"code": exc.code, "detail": exc.detail}
@@ -941,6 +943,7 @@ def analysis_payload(contract: Contract, filename: str, raw: bytes) -> dict[str,
         "replaces": existing is not None and existing.deposited,
         "taken_by_raw": existing is not None and not existing.deposited,
         "converted_from": converted_from,
+        "converted_to_yaml": to_yaml,
         **info,
     }
 

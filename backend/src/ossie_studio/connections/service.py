@@ -66,6 +66,7 @@ async def db_create_connection(
     secret_slug: str,
     identity: ForgeIdentity,
     slug: str = "",
+    owner_id: uuid.UUID | None = None,
 ) -> Connection:
     """Enregistre la connexion, qui désigne un secret existant par son slug (de
     la catégorie de la forge). La valeur du jeton n'est jamais touchée ici : elle
@@ -79,8 +80,8 @@ async def db_create_connection(
     try:
         row = await conn.fetchrow(
             "INSERT INTO connections (label, slug, forge, url, secret_slug, identity, "
-            "last_status, last_checked_at) VALUES ($1, $2, $3, $4, $5, $6, 'valid', $7) "
-            "RETURNING *",
+            "last_status, last_checked_at, owner_id) "
+            "VALUES ($1, $2, $3, $4, $5, $6, 'valid', $7, $8) RETURNING *",
             label,
             slug,
             forge,
@@ -88,6 +89,7 @@ async def db_create_connection(
             secret_slug,
             identity.username,
             datetime.now(UTC),
+            owner_id,
         )
     except asyncpg.UniqueViolationError as exc:
         if exc.constraint_name == "uq_connection_slug":

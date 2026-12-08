@@ -43,7 +43,7 @@ export function ForgePopup({
   // pour l'administrateur des secrets, tous les secrets sans propriétaire.
   const secrets = useQuery({
     queryKey: ['secrets', 'choices', spec.secret_category],
-    queryFn: () => api.listSecretChoices(spec.secret_category, 'application'),
+    queryFn: () => api.listSecretChoices(spec.secret_category, 'person'),
   })
   const forgeSecrets = secrets.data?.secrets ?? []
   // Le secret en place, s'il n'est pas (ou plus) au choix : montré par son slug, gardé tel quel.
@@ -67,7 +67,7 @@ export function ForgePopup({
   })
   const createSecret = useMutation({
     mutationFn: () =>
-      api.createSecret({
+      api.createMySecret({
         slug: ns.finalSlug,
         label: ns.label,
         category: spec.secret_category,

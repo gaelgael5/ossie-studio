@@ -110,6 +110,8 @@ interface ExportKind {
   ossie: (at: At, choice: ExportChoice) => Promise<DiagramExport>
   /** Genre d'Ossie → genre du vocabulaire du standard, quand Ossie l'a nommé autrement. */
   aliases?: Record<string, string>
+  /** Formats qu'Ossie garde pour lui même quand le composant les annonce. */
+  keep?: string[]
   /** La base du nom de fichier d'un export produit par le composant : celle qu'Ossie donnait
    * avant le ticket 13c856d1 (Gael, 05/12/2026 : Ossie impose son nom, pas le composant). */
   base: (key: string, made: DiagramExport) => string
@@ -146,6 +148,10 @@ const KINDS = {
     },
     formats: (at) => api.cartoModelExportFormats(at.spaceId, at.branchId),
     ossie: (at, choice) => modelExportLoader(at.spaceId, at.branchId, at.key)(choice),
+    // Mermaid par Ossie (Gael, 08/12/2026) : le composant met le type ArchiMate en
+    // sous-titre et ses propres couleurs ; Ossie met le type de l'espace et les couleurs
+    // réglées dans « Couleurs des exports » (thème d'Ossie par défaut).
+    keep: ['mermaid'],
     base: modelBase,
   },
   sequences: {
@@ -241,7 +247,7 @@ export function DiagramExportDialog({
       queryKey={[source.cache, spaceId, branchId, diagramKey]}
       loadFormats={async () => {
         const [own, announced] = await Promise.all([source.formats(at), session.capabilities()])
-        return mergeOffers(own, announced, source.aliases)
+        return mergeOffers(own, announced, source.aliases, source.keep)
       }}
       loadExport={async (choice: ExportChoice) => {
         if (choice.by !== 'component') return source.ossie(at, choice)

@@ -8119,15 +8119,54 @@ body.split-dragging {
   padding-left: 4px;
   font-size: 0.75rem;
 }
-.companion-meta .copy-button {
-  font-size: 0.75rem;
+/* Actions d'un message (copier, modifier, renvoyer) : de petites icônes qui
+ * apparaissent au survol du message ou au clavier ; toujours visibles sur un écran
+ * tactile, où le survol n'existe pas. */
+.icon-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.icon-action:hover:not(:disabled) {
+  background: var(--border);
+  color: var(--text);
+}
+.icon-action:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+.icon-action.is-copied {
+  color: var(--primary);
+}
+.icon-action.is-failed {
+  color: var(--danger-fg);
+}
+.companion-meta .icon-action {
   opacity: 0;
   transition: opacity 0.15s;
 }
-.companion-row-assistant:hover .copy-button,
-.companion-meta .copy-button:focus-visible,
-.companion-meta .copy-button.is-copied {
+.companion-row:hover .companion-meta .icon-action,
+.companion-meta:focus-within .icon-action,
+.companion-meta .icon-action.is-copied,
+.companion-meta .icon-action.is-failed {
   opacity: 1;
+}
+@media (hover: none) {
+  .companion-meta .icon-action {
+    opacity: 1;
+  }
+}
+.companion-row-user .companion-meta {
+  padding-left: 0;
+  gap: 2px;
 }
 .companion-time {
   font-size: 0.72rem;
@@ -9542,4 +9581,255 @@ a.theme-row-label:hover {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Diagramme des versions (« chemin de fer », 08/12/2026) : les voies dessinées à gauche,
+ * une rangée de texte par commit à droite, à la même hauteur ; le détail du commit choisi
+ * à côté (en dessous sur un écran étroit). */
+.branch-history {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+@media (min-width: 1100px) {
+  .branch-history.has-commit {
+    grid-template-columns: minmax(0, 3fr) minmax(320px, 2fr);
+    align-items: start;
+  }
+}
+.railmap-scroll {
+  overflow: auto;
+  max-height: 520px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+.railmap-canvas {
+  position: relative;
+  min-width: 100%;
+}
+.railmap-svg {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: block;
+  pointer-events: none;
+  z-index: 1;
+}
+.railmap-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.railmap-row-item {
+  position: absolute;
+  left: 0;
+  right: 0;
+}
+.railmap-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 100%;
+  padding: 0 12px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.85rem;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.railmap-row:hover {
+  background: var(--bg);
+}
+.railmap-row.is-selected {
+  background: var(--surface-muted);
+  box-shadow: inset 3px 0 0 var(--primary);
+}
+.railmap-row:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+.railmap-subject {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.railmap-author,
+.railmap-date {
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+.railmap-sha {
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+.railmap-station {
+  display: inline-block;
+  padding: 1px 8px;
+  border: 2px solid var(--primary);
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+.railmap-branch {
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+.railmap-unpublished {
+  font-size: 0.72rem;
+  font-style: italic;
+  color: var(--muted);
+}
+@media (max-width: 720px) {
+  .railmap-author,
+  .railmap-sha {
+    display: none;
+  }
+}
+.commit-panel {
+  padding: 14px 16px;
+  min-width: 0;
+}
+.commit-panel-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.commit-panel-title {
+  flex: 1;
+  margin: 0;
+  font-size: 1rem;
+  overflow-wrap: anywhere;
+}
+.commit-panel-badges {
+  margin: 8px 0 0;
+}
+.commit-panel-body {
+  margin: 10px 0 0;
+  padding: 8px 10px;
+  background: var(--bg);
+  border-radius: var(--radius);
+  white-space: pre-wrap;
+  font-size: 0.82rem;
+  max-height: 200px;
+  overflow: auto;
+}
+.commit-panel-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 12px 0 0;
+  font-size: 0.85rem;
+}
+.commit-panel-facts dt {
+  color: var(--muted);
+}
+.commit-panel-facts dd {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+.commit-panel-subtitle {
+  margin: 14px 0 6px;
+  font-size: 0.9rem;
+}
+.commit-add {
+  color: var(--success);
+}
+.commit-del {
+  color: var(--danger-fg);
+}
+.commit-files {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 300px;
+  overflow: auto;
+  font-size: 0.82rem;
+}
+.commit-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 0;
+  border-top: 1px solid var(--border);
+}
+.commit-file-status {
+  width: 18px;
+  text-align: center;
+  font-family: var(--mono);
+  font-weight: 700;
+}
+.commit-file-A {
+  color: var(--success);
+}
+.commit-file-D {
+  color: var(--danger-fg);
+}
+.commit-file-path {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.commit-file-stat {
+  white-space: nowrap;
+}
+
+/* « Couleurs des exports » (08/12/2026) : un sélecteur par couleur, et l'aperçu. */
+.export-theme-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 8px 16px;
+}
+.export-theme-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.export-theme-field input[type='color'] {
+  width: 36px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--panel);
+  cursor: pointer;
+}
+.export-theme-name {
+  flex: 1;
+  min-width: 0;
+}
+.export-theme-value {
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+.export-theme-changed {
+  font-size: 0.72rem;
+  color: var(--primary);
+}
+.export-theme-preview {
+  display: block;
+  width: 100%;
+  max-width: 560px;
+  height: auto;
+}
+
+/* Contenu d'un contrat collé (08/12/2026). */
+.contract-paste {
+  width: 100%;
+  min-height: 160px;
+  font-size: 0.8rem;
+  resize: vertical;
+}
+.contract-paste-toggle {
+  align-self: flex-start;
 }

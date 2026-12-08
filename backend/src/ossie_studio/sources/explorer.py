@@ -96,7 +96,7 @@ class SchemaRef:
     `schéma.table` (clé étrangère), ou nom tel qu'écrit si `external`."""
 
     field: str  # "" pour l'héritage
-    kind: str  # field | list | map | foreign_key | inherits
+    kind: str  # field | list | map | foreign_key | depends_on | inherits
     target: str
     cardinality: str  # 1 | 0..1 | 1..N | 0..N | "" (héritage)
     external: bool = False
@@ -433,6 +433,13 @@ def schema_refs(schema: dict[str, Any]) -> tuple[SchemaRef, ...]:
             if table:
                 one = "1" if name in required else "0..1"
                 out.append(SchemaRef(name, "foreign_key", table, one))
+    # Objets dont une vue (ou une table dérivée) dépend, lus dans le catalogue de la base
+    # (`x-depends-on`, « SCHÉMA.NOM ») : sans eux, « ajouter avec ses dépendances » ne
+    # trouvait rien pour une source Snowflake (Gael, 08/12/2026).
+    deps = schema.get("x-depends-on")
+    for dep in deps if isinstance(deps, list) else []:
+        if isinstance(dep, str) and dep:
+            out.append(SchemaRef("", "depends_on", dep, ""))
     return tuple(out)
 
 

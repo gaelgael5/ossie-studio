@@ -235,6 +235,7 @@ async def declare_branch_source(
         source_type=body.type,
         connection=body.connection,
         parameters=body.parameters,
+        user=user,
     )
     space, username, token = await space_credentials(conn, crypto, space_id)
     try:
@@ -273,6 +274,8 @@ async def update_branch_source(
         parameters=body.parameters,
         # Les règles de tri se gèrent à part : une édition de source les préserve.
         triage=existing.triage,
+        user=user,
+        kept_connection=existing.connection,
     )
     space, username, token = await space_credentials(conn, crypto, space_id)
     try:

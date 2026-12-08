@@ -7,6 +7,7 @@ import { errorMessages, translateError } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { IconButton } from '../components/IconButton'
+import { ContractPaste } from '../contrats/ContractPaste'
 import { suggestedContratKey } from '../contrats/ContratsPage'
 
 // Dépôt d'un contrat d'import (ticket 7b164d3f, epic « Imports par API »), sur le modèle
@@ -79,6 +80,12 @@ export function ImportContractDialog({
       if (!contract) setName((current) => current || result.title || stem(picked.name))
     },
   })
+  const pick = (next: { name: string; content: string }) => {
+    setFile(next)
+    setAnalysis(null)
+    setConfirmReplace(false)
+    analyze.mutate(next)
+  }
   const shownKey = keyTouched ? key : suggestedContratKey(name)
   const replaces = contract ? contract.versions.some((v) => v.name === version.trim()) : false
   const wrongFormat = !contract && expectedFormat && analysis?.format && analysis.format !== expectedFormat ? analysis.format : null
@@ -129,14 +136,11 @@ export function ImportContractDialog({
             onChange={async (e) => {
               const picked = e.target.files?.[0]
               if (!picked) return
-              const next = { name: picked.name, content: await picked.text() }
-              setFile(next)
-              setAnalysis(null)
-              setConfirmReplace(false)
-              analyze.mutate(next)
+              pick({ name: picked.name, content: await picked.text() })
             }}
           />
         </label>
+        <ContractPaste onFile={pick} />
         <ErrorList messages={analyze.error ? errorMessages(t, analyze.error) : []} />
         {analysis && !analysis.valid ? (
           <p className="text-danger" role="alert">

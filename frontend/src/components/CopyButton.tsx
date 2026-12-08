@@ -41,7 +41,9 @@ export async function copyText(text: string): Promise<boolean> {
 
 type CopyState = 'idle' | 'copied' | 'failed'
 
-export function CopyButton({ text }: { text: string }) {
+/** `icon` : la forme compacte des actions d'un message du compagnon (deux carrés, puis
+ * une coche) ; le libellé passe alors en infobulle et en nom accessible. */
+export function CopyButton({ text, icon = false }: { text: string; icon?: boolean }) {
   const { t } = useTranslation()
   const [state, setState] = useState<CopyState>('idle')
 
@@ -52,6 +54,19 @@ export function CopyButton({ text }: { text: string }) {
   }, [state])
 
   const label = state === 'copied' ? `✓ ${t('copied')}` : state === 'failed' ? t('copyFailed') : t('copy')
+  if (icon) {
+    return (
+      <button
+        type="button"
+        className={`icon-action copy-button${state === 'copied' ? ' is-copied' : ''}${state === 'failed' ? ' is-failed' : ''}`}
+        aria-label={label}
+        title={label}
+        onClick={async () => setState((await copyText(text)) ? 'copied' : 'failed')}
+      >
+        {state === 'copied' ? <CheckIcon /> : <CopyIcon />}
+      </button>
+    )
+  }
   return (
     <button
       type="button"
@@ -61,5 +76,52 @@ export function CopyButton({ text }: { text: string }) {
       {/* Annoncé aux lecteurs d'écran quand le libellé change. */}
       <span aria-live="polite">{label}</span>
     </button>
+  )
+}
+
+const ICON = {
+  width: 16,
+  height: 16,
+  viewBox: '0 0 24 24',
+  fill: 'none',
+  stroke: 'currentColor',
+  strokeWidth: 2,
+  strokeLinecap: 'round' as const,
+  strokeLinejoin: 'round' as const,
+  'aria-hidden': true,
+}
+
+export function CopyIcon() {
+  return (
+    <svg {...ICON}>
+      <rect x="9" y="9" width="12" height="12" rx="2" />
+      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+    </svg>
+  )
+}
+
+function CheckIcon() {
+  return (
+    <svg {...ICON}>
+      <path d="M20 6 9 17l-5-5" />
+    </svg>
+  )
+}
+
+export function RetryIcon() {
+  return (
+    <svg {...ICON}>
+      <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+      <path d="M3 3v5h5" />
+    </svg>
+  )
+}
+
+export function EditIcon() {
+  return (
+    <svg {...ICON}>
+      <path d="M12 20h9" />
+      <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+    </svg>
   )
 }

@@ -71,7 +71,7 @@ class ReferenceGraph:
             return None
         found: Target | None = (
             self.space.by_table(ref.target)
-            if ref.kind == "foreign_key"
+            if ref.kind in self._TABLE_KINDS
             else self.space.by_ref(ref.target)
         )
         return (found.slug, found.file) if found else None
@@ -88,9 +88,14 @@ class ReferenceGraph:
             "folder": located.folder,
         }
 
-    # Liens de propriété suivis pour « ajouter avec ses enfants » : un champ, une
-    # liste ou un dictionnaire d'objets ; ni l'héritage, ni une clé étrangère SQL.
-    _CHILD_KINDS = frozenset({"field", "list", "map"})
+    # Références vers une table SQL, résolues par son nom « SCHÉMA.TABLE ».
+    _TABLE_KINDS = frozenset({"foreign_key", "depends_on"})
+    # Liens suivis pour « ajouter avec ses enfants » : un champ, une liste ou un
+    # dictionnaire d'objets ; pour une base de données, la table visée par une clé
+    # étrangère et les objets dont une vue dépend (Gael, 08/12/2026 : sur Snowflake,
+    # « il n'a pas trouvé les dépendances pour les ajouter ensemble » — elles étaient
+    # exclues). L'héritage et les types externes restent non suivis.
+    _CHILD_KINDS = frozenset({"field", "list", "map", "foreign_key", "depends_on"})
 
     def descendants(self, key: NodeKey) -> list[dict[str, Any]]:
         """Objets atteints depuis `key` par ses propriétés, puis par celles de

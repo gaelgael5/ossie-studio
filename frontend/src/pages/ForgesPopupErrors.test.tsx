@@ -45,7 +45,7 @@ function setup() {
           status = 400
           body = { error: 'connection_token_invalid' }
         } else body = {}
-      } else if (method === 'POST' && path.startsWith('/api/secrets')) {
+      } else if (method === 'POST' && path.startsWith('/api/me/secrets')) {
         status = 409
         body = { error: 'secret_slug_taken', error_args: { slug: 'gl' } }
       } else if (method === 'DELETE' && path.startsWith('/api/connections/c1')) {

@@ -529,7 +529,9 @@ async def test_connexion_de_forge_le_secret_doit_pouvoir_etre_choisi(
 
     unknown = await ana.post("/api/connections", json=_connection("inconnu"))
     assert (unknown.status_code, unknown.json()["error"]) == (400, "connection_secret_invalid")
-    for slug in ("gh-reserve", "gh-ana"):
+    # Le secret de la personne est accepté depuis les connexions par personne
+    # (08/12/2026, `test_connection_owners.py`) ; celui de l'administrateur, non partagé, non.
+    for slug in ("gh-reserve",):
         refused = await ana.post("/api/connections", json=_connection(slug))
         # La même réponse que pour un slug inconnu : rien ne dit que le secret existe.
         assert refused.status_code == 400

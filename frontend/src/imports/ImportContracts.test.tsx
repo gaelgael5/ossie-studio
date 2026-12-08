@@ -183,6 +183,22 @@ describe('Page « Connecteurs Imports »', () => {
     expect(await screen.findByText('CTR-API-CLIENTS')).toBeInTheDocument()
   })
 
+  it('ajouter en collant le contenu du contrat (08/12/2026)', async () => {
+    const calls = stub()
+    wrap(<ImportContractsPage />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Ajouter un contrat' }))
+    const dialog = screen.getByRole('dialog', { name: 'Ajouter un contrat d’import' })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'ou coller le contenu du contrat' }))
+    const area = within(dialog).getByLabelText('Contenu du contrat')
+    // Un JSON collé : nommé « .json » pour l'analyse (le serveur le rangera en YAML).
+    await userEvent.click(area)
+    await userEvent.paste('{"openapi": "3.0.0"}')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Analyser le contenu collé' }))
+    expect(await within(dialog).findByText(/Contrat OpenAPI reconnu/)).toBeInTheDocument()
+    const analysed = calls.find((c) => c.path === `${BASE}/analyser`)!
+    expect(JSON.parse(analysed.body!)).toMatchObject({ filename: 'contrat.json', content: '{"openapi": "3.0.0"}' })
+  })
+
   it('un fichier ni OpenAPI ni GraphQL : refus avec le message, rien n’est envoyé', async () => {
     const calls = stub({ analysis: ANALYSIS_REFUSED })
     wrap(<ImportContractsPage />)

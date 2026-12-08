@@ -349,3 +349,23 @@ describe('Volet du compagnon : accueil et fichiers joints (07/12/2026)', () => {
     expect(within(panel).getByText('3 o')).toBeInTheDocument()
   })
 })
+
+describe('Volet du compagnon : actions d’un message (08/12/2026)', () => {
+  it('un message de la personne se copie, se reprend dans la saisie et se renvoie', async () => {
+    stored = [
+      { id: 1, role: 'user', content: 'oui je confirme', tools: [], error: null },
+      { id: 2, role: 'assistant', content: 'Fait.', tools: [], error: null },
+    ]
+    setup()
+    const { user, panel } = await openPanel()
+    await within(panel).findByText('oui je confirme')
+    // Copier : sur les deux messages.
+    expect(within(panel).getAllByRole('button', { name: 'copier' })).toHaveLength(2)
+    await user.click(within(panel).getByRole('button', { name: 'Modifier (reprendre dans la saisie)' }))
+    expect(within(panel).getByLabelText('Message au compagnon')).toHaveValue('oui je confirme')
+    expect(posts).toHaveLength(0)
+    await user.click(within(panel).getByRole('button', { name: 'Renvoyer ce message' }))
+    await waitFor(() => expect(posts).toHaveLength(1))
+    expect(posts[0]!.body.text).toBe('oui je confirme')
+  })
+})

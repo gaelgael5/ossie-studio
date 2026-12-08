@@ -17,6 +17,7 @@ import { useWorkspace } from '../workspace'
 import { cartoObjectPath } from '../cartographie/ObjectsTab'
 import { CONTRAT_DOCUMENT_PARAM, CONTRATS_PATH, contratDomainPath } from './paths'
 import { PickRawContractDialog } from './PickRawContractDialog'
+import { ContractPaste } from './ContractPaste'
 import { ContractDropZone, type PickedFile } from './ContractDropZone'
 import { ContratDocumentView, useInvalidateContrats as useInvalidate } from './ContratDocumentView'
 import { ContractTagsSection } from './ContractTagsSection'
@@ -629,6 +630,7 @@ function DepositDialog({
         <p className="muted small">{t('contratDepositIntro', { format: t(`contratFormatLabel.${contract.format}`) })}</p>
         {url ? <p className="muted small">{t('contratUrlKept', { url })}</p> : null}
         <ContractDropZone onFile={pick} />
+        <ContractPaste onFile={pick} />
         {file ? <p className="muted small mono">{file.name}</p> : null}
         <ErrorList messages={analyze.error ? errorMessages(t, analyze.error) : []} />
         {analysis ? (
@@ -643,6 +645,7 @@ function DepositDialog({
                 <p className="muted small">{t('contratDepositOperations', { count: analysis.operations })}</p>
               ) : null}
               {analysis.converted_from ? <p className="muted small">{t('contratSwaggerConverted')}</p> : null}
+              {analysis.converted_to_yaml ? <p className="muted small">{t('contratJsonToYaml')}</p> : null}
               <label className="field">
                 <span>{t('contratVersionName')}</span>
                 <input

@@ -28,6 +28,7 @@ import structlog
 
 from ossie_studio.api.branches import space_credentials
 from ossie_studio.branch_watch.store import db_delete_source_watch, db_record_collect
+from ossie_studio.connections import ownership
 from ossie_studio.connections.service import (
     db_get_connection_by_slug,
     resolve_connection_token,
@@ -199,10 +200,21 @@ async def prepare_manifest(
     connection: str,
     parameters: dict[str, Any],
     triage: list[dict[str, Any]] | None = None,
+    user: User | None = None,
+    kept_connection: str = "",
 ) -> tuple[SourceManifest, dict[str, object] | None]:
     """Le manifeste d'une déclaration ou d'une modification, validé : type, slug,
-    connexion, paramètres ; pour une source Git, ses parseurs et sa branche."""
+    connexion, paramètres ; pour une source Git, ses parseurs et sa branche.
+
+    `user` : qui déclare. Il ne peut choisir qu'une connexion qu'il voit (connexions par
+    personne, 08/12/2026) ; la connexion déjà citée par la source (`kept_connection`)
+    reste acceptée, pour qu'une source d'un espace partagé reste modifiable."""
     check_source_type(source_type)
+    if user is not None and connection.strip() != kept_connection:
+        table = "connections" if source_type == GIT_TYPE else "db_connections"
+        who = await ownership.viewer(conn, user)
+        if not await ownership.db_visible_slug(conn, table, connection.strip(), who):
+            raise SourceError("invalid_request", 400, fields=["connection_invalid"])
     manifest, connection_info = await build_manifest(
         conn, slug, label, source_type, connection, parameters, triage
     )

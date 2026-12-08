@@ -88,8 +88,9 @@ from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 # les fichiers raw qu'elle gardait d'avant. 22 : documents de l'espace Documentation
 # (ticket e00feca5). 23 : thèmes (ticket 12843b76). 24 : tags gouvernés des objets de la
 # cartographie, montrés par la liste des objets (ticket 77a27410). 25 : fichiers d'un
-# domaine, un jeu par dataset et un `<domaine>.domain.yaml` (ticket 8962ed8d).
-INDEXER_VERSION = 25
+# domaine, un jeu par dataset et un `<domaine>.domain.yaml` (ticket 8962ed8d). 26 :
+# dépendances d'une vue SQL (`x-depends-on`) lues comme références du raw (08/12/2026).
+INDEXER_VERSION = 26
 
 ANY_TYPE = "*"
 

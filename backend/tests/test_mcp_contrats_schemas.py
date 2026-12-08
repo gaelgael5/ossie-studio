@@ -165,12 +165,12 @@ async def test_version_par_url_lue_directement(
         app, "deposit_contract_from_url", space, contrat="CTR-COMMANDES", version="v2", url=URL
     )
     assert not error, body
-    assert (
-        await _draft(app, space, "contrats/ventes.ctr-commandes.v2.version.json")
-    ) == _OPENAPI.encode()
+    # Le JSON lu à l'URL est rangé en YAML (08/12/2026), même document.
+    stored = await _draft(app, space, "contrats/ventes.ctr-commandes.v2.version.yaml")
+    assert stored is not None and yaml.safe_load(stored) == json.loads(_OPENAPI)
     manifest = (await _read(app, space, "contrat", {"key": "CTR-COMMANDES"}))["content"]
     [_v1, v2] = manifest["versions"]
-    assert (v2["url"], v2["fichier"]) == (URL, "versions/v2.json") and v2["recupere_le"]
+    assert (v2["url"], v2["fichier"]) == (URL, "versions/v2.yaml") and v2["recupere_le"]
     error, listed = await _call(
         app, "list_documents", space, document_type="contrat_version", view="draft"
     )

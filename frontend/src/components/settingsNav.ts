@@ -54,11 +54,17 @@ export const ABOUT_NAV: NavItem[] = [
 // Tous les réglages, dans l'ordre de la page « Réglages » ; chacun n'y paraît que pour
 // qui a le droit de le lire.
 export const SETTINGS_NAV: SettingsItem[] = [
+  // Les espaces (dépôts Git) : sortis du menu principal (Gael, 08/12/2026 : « je voudrais
+  // que ce menu disparaisse de la barre et que l'accès se fasse par les réglages »).
+  // `branch` : ses pages (publier, historique) restent des pages de branche, bandeau compris.
+  { key: 'navSpaces', to: '/spaces', capability: 'spaces:read', prefix: '/spaces', branch: true, group: 'application' },
   { key: 'navParameters', to: '/parametres', capability: 'settings:read', prefix: '/parametres', group: 'application', section: 'parametres' },
   // Serveur de mail Listmonk (epic Inscription, ticket 97b00ec2).
   { key: 'navMailServer', to: '/serveur-mail', capability: 'settings:read', prefix: '/serveur-mail', group: 'application', section: 'serveur-mail' },
   // Paramétrage des inscriptions (epic Inscription, ticket 1061cd69).
   { key: 'navSignup', to: '/inscriptions', capability: 'settings:read', prefix: '/inscriptions', group: 'application', section: 'inscriptions' },
+  // Couleurs des exports Mermaid (Gael, 08/12/2026) : ouvertes en place, sous leur tuile.
+  { key: 'navExportTheme', to: '/reglages?section=couleurs-exports', capability: 'settings:read', prefix: '/reglages', group: 'application', section: 'couleurs-exports' },
   { key: 'navUsers', to: '/users', capability: 'users:read', prefix: '/users', group: 'access' },
   { key: 'navTeams', to: '/teams', capability: 'users:read', prefix: '/teams', group: 'access' },
   { key: 'navProfiles', to: '/profiles', capability: 'profiles:read', prefix: '/profiles', group: 'access' },

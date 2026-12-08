@@ -7,9 +7,14 @@ Ce qui est exporté : ce que montre **une vue** du modèle (ses nœuds et ses co
 tous les objets retenus. Mermaid place lui-même les nœuds : les positions du dessin ne sont
 pas reprises.
 
-- un nœud par élément : nom de l'objet, type ArchiMate en sous-titre, une classe par couche
-  ArchiMate (couleurs proches de la convention) ;
-- une flèche par connexion, nommée par le type de relation ArchiMate ; pointillée pour les
+- un nœud par élément : nom de l'objet, **type Ossie** en sous-titre (Gael, 08/12/2026 :
+  « il ne faut pas mettre le type ArchiMate "Application Component" mais le nom de l'objet
+  "Application ») ; le type ArchiMate en repli, quand l'espace ne nomme pas le type ;
+- les couleurs du thème d'Ossie ou celles réglées (`export_theme.py`) : une directive
+  `init` (police, fond, filets, étiquettes, cadres) et une classe par couche ArchiMate, le
+  bloc bordé de la couleur de sa couche, comme dans l'écran ;
+- une flèche par connexion, nommée par le type Ossie de la relation (le type ArchiMate en
+  repli) ; pointillée pour les
   relations dépendantes « faibles » (accès, influence, association, réalisation,
   spécialisation), pleine sinon ;
 - un cadre → `subgraph` (ses enfants dedans) ; une note → non exportée, comptée ;
@@ -22,28 +27,19 @@ Versions : Mermaid 11 donne à chaque nœud une forme selon son genre (`@{ shape
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 from ossie_studio.cartographie.catalog import Catalog
 from ossie_studio.cartographie.diagram import Diagram, Node, View
+from ossie_studio.cartographie.export_theme import FONT, OSSIE_THEME
 from ossie_studio.cartographie.model import CartoObject
 
 MERMAID_VERSIONS: tuple[str, ...] = ("11", "10")
 GENRE_FLOWCHART = "flowchart"
 
-# Couleurs de fond par couche, proches de la convention ArchiMate (Open Group).
-_LAYER_FILL: dict[str, str] = {
-    "strategy": "#f5deaa",
-    "business": "#ffffb5",
-    "application": "#b5ffff",
-    "technology": "#c9e7b7",
-    "physical": "#c9e7b7",
-    "motivation": "#ccccff",
-    "implementation": "#ffe0e0",
-    "other": "#ffffff",
-}
 # Relations dessinées en pointillé (dépendances et liens « faibles » de la notation).
 _DOTTED = {"Access", "Influence", "Association", "Realization", "Specialization"}
 # Forme Mermaid 11 selon la fin du nom du type ArchiMate (comportement, événement…).
@@ -97,6 +93,7 @@ class _Writer:
         self.lines: list[str] = []
         self.ids: dict[str, str] = {}
         self.used: set[str] = set()
+        self.titles: dict[str, str] = {}
 
     def node_id(self, node_id: str) -> str:
         if node_id in self.ids:
@@ -126,14 +123,22 @@ def model_to_mermaid(
     cat: Catalog,
     view_id: str | None = None,
     version: str = "11",
+    *,
+    titles: dict[str, str] | None = None,
+    theme: dict[str, str] | None = None,
 ) -> ExportResult:
     """Le texte Mermaid d'une vue du modèle. `objects` : clé → objet (éléments et
-    relations retenus) ; `archimate_of` : slug d'un type de l'espace → type ArchiMate."""
+    relations retenus) ; `archimate_of` : slug d'un type de l'espace → type ArchiMate ;
+    `titles` : slug → titre du type dans l'espace ; `theme` : couleurs (thème d'Ossie
+    par défaut)."""
     if version not in MERMAID_VERSIONS:
         raise ExportError("export_version_unknown", version)
     view = _view(diagram, view_id)
     out = _Writer(version)
+    out.titles = titles or {}
+    colors = {**OSSIE_THEME, **(theme or {})}
     result = ExportResult(text="", view=view.id)
+    out.lines.append(_init(colors))
     out.lines.append("flowchart LR")
     layers: set[str] = set()
     placed: set[str] = set()
@@ -148,13 +153,40 @@ def model_to_mermaid(
             continue
         arrow = "-.->" if archimate in _DOTTED else "-->"
         source, target = out.node_id(connection.source), out.node_id(connection.target)
-        out.lines.append(f'  {source} {arrow}|"{label_text(rtype.label)}"| {target}')
+        assert relation is not None
+        name = out.titles.get(relation.type) or rtype.label
+        out.lines.append(f'  {source} {arrow}|"{label_text(name)}"| {target}')
         result.connections += 1
     for layer in _ordered(layers, cat.layers):
-        fill = _LAYER_FILL.get(layer, "#ffffff")
-        out.lines.append(f"  classDef {layer} fill:{fill},stroke:#555,color:#000")
+        stroke = colors.get(f"layer_{layer}", colors["layer_other"])
+        out.lines.append(
+            f"  classDef {layer} fill:{colors['node_fill']},stroke:{stroke},"
+            f"stroke-width:2px,color:{colors['node_text']}"
+        )
+    if result.connections:
+        out.lines.append(
+            f"  linkStyle default stroke:{colors['line']},color:{colors['label_text']}"
+        )
     result.text = "\n".join(out.lines) + "\n"
     return result
+
+
+def _init(colors: dict[str, str]) -> str:
+    """La directive `init` de Mermaid (10 et 11) : thème « base » recoloré, pour que le
+    rendu ne dépende pas du thème par défaut de l'outil qui l'affiche."""
+    variables = {
+        "fontFamily": FONT,
+        "primaryColor": colors["node_fill"],
+        "primaryTextColor": colors["node_text"],
+        "primaryBorderColor": colors["layer_other"],
+        "lineColor": colors["line"],
+        "textColor": colors["node_text"],
+        "edgeLabelBackground": colors["label_background"],
+        "clusterBkg": colors["frame_fill"],
+        "clusterBorder": colors["frame_border"],
+        "titleColor": colors["node_text"],
+    }
+    return "%%{init: " + json.dumps({"theme": "base", "themeVariables": variables}) + "}%%"
 
 
 def _view(diagram: Diagram, view_id: str | None) -> View:
@@ -196,7 +228,9 @@ def _node(
         _count(result, "elements")
         return
     mid = out.node_id(node.id)
-    out.element(indent, mid, obj.name or obj.key, etype.label, archimate)
+    out.element(
+        indent, mid, obj.name or obj.key, out.titles.get(obj.type) or etype.label, archimate
+    )
     layer = etype.layer or "other"
     out.lines.append(f"{indent}class {mid} {layer}")
     layers.add(layer)

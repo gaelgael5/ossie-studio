@@ -182,22 +182,42 @@ async def _stored(
     user: User,
     key: str,
     name: str,
-) -> tuple[Contract, str, bytes | None]:
-    """Le contrat, l'URL de la version et sa copie (None si le fichier manque). Pour un
-    Swagger 2.0 converti, la copie est le fichier **reçu** (`original`) : c'est lui que
-    l'URL rend encore, pas sa conversion (sinon « Changé sur le serveur » à tort)."""
+) -> tuple[Contract, str, bytes | None, bytes | None]:
+    """Le contrat, l'URL de la version, sa copie reçue et son fichier rangé (None si le
+    fichier manque). Pour un Swagger 2.0 converti, la copie reçue est l'`original` : c'est
+    lui que l'URL rend encore, pas sa conversion (sinon « Changé sur le serveur » à tort)."""
 
-    def read(root: Path, raw: RawContracts) -> tuple[Contract, str, bytes | None]:
+    def read(root: Path, raw: RawContracts) -> tuple[Contract, str, bytes | None, bytes | None]:
         contract = _require(root, key)
         version = contract.version(name)
         if version is None:
             raise url_error(ContractError("contract_version_not_found", name))
         if not version.url:
             raise url_error(ContractError("contract_version_no_url", name))
-        rel = original_path(contract, version) or version_content_path(root, raw, contract, version)
-        return contract, version.url, (root / rel).read_bytes() if rel else None
+        stored = version_content_path(root, raw, contract, version)
+        rel = original_path(contract, version) or stored
+        return (
+            contract,
+            version.url,
+            (root / rel).read_bytes() if rel else None,
+            (root / stored).read_bytes() if stored else None,
+        )
 
     return await _read(conn, crypto, workdir, space_id, branch_id, user, read)
+
+
+def _changed(
+    contract: Contract, found: UrlContract, current: bytes | None, stored: bytes | None
+) -> bool:
+    """La copie diffère-t-elle de ce que rend le serveur ? Même fichier reçu, ou même
+    fichier une fois converti (un JSON rangé en YAML, 08/12/2026) : inchangé."""
+    if current is not None and found.content == current:
+        return False
+    try:
+        converted = converted_deposit(contract.format, found.filename, found.content).content
+    except ContractError:
+        return True
+    return stored is None or converted != stored
 
 
 @router.post("/{key}/versions/{name}/rafraichir")
@@ -213,14 +233,14 @@ async def refresh_url_version(
 ) -> dict[str, object]:
     """Relit l'URL de la version : `changed` faux et aucun commit si le serveur rend la
     même copie ; sinon la nouvelle copie remplace l'ancienne (même URL, nouvelle date)."""
-    contract, url, current = await _stored(
+    contract, url, current, stored_file = await _stored(
         conn, crypto, workdir, space_id, branch_id, user, key, name
     )
     found = await read_url(url)
     if isinstance(found, UrlChoice):
         raise ApiError("contract_url_choice_required", status_code=422)
     checked_contract(contract, found)
-    changed = found.content != current
+    changed = _changed(contract, found, current, stored_file)
 
     def write(root: Path, _raw: RawContracts) -> None:
         # Même contenu : on n'écrit rien, pas même la date (sinon un commit vide de sens).
@@ -250,7 +270,7 @@ async def url_version_state(
     """L'état de la copie par rapport au serveur, sans rien écrire : `current`,
     `changed`, ou `unreadable` avec le code du refus (protégée, injoignable…) — la
     lecture directe n'est alors pas possible et l'indicateur ne dit rien."""
-    _contract_read, url, current = await _stored(
+    contract_read, url, current, stored_file = await _stored(
         conn, crypto, workdir, space_id, branch_id, user, key, name
     )
     try:
@@ -259,4 +279,5 @@ async def url_version_state(
         return {"state": "unreadable", "code": exc.code}
     if isinstance(found, UrlChoice):
         return {"state": "unreadable", "code": "contract_url_choice_required"}
-    return {"state": "current" if found.content == current else "changed", "code": None}
+    changed = _changed(contract_read, found, current, stored_file)
+    return {"state": "changed" if changed else "current", "code": None}

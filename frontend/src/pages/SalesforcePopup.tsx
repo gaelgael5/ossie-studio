@@ -112,7 +112,7 @@ export function SalesforcePopup({
   const setup = useQuery({ queryKey: ['salesforce-setup'], queryFn: api.salesforceSetup })
   const secrets = useQuery({
     queryKey: ['secrets', 'choices', spec.secret_category],
-    queryFn: () => api.listSecretChoices(spec.secret_category, 'application'),
+    queryFn: () => api.listSecretChoices(spec.secret_category, 'person'),
   })
   const choices = secrets.data?.secrets ?? []
   const params = { domain, client_id: clientId, mode }
@@ -148,7 +148,7 @@ export function SalesforcePopup({
   })
   const createSecret = useMutation({
     mutationFn: () =>
-      api.createSecret({
+      api.createMySecret({
         slug: ns.finalSlug,
         label: ns.label,
         category: spec.secret_category,

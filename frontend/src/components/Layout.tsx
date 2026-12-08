@@ -29,8 +29,8 @@ const isGroup = (entry: NavEntry): entry is NavGroup => 'items' in entry
 
 // Menu principal, calqué sur les maquettes.
 const MAIN_NAV: NavEntry[] = [
-  { key: 'navSpaces', to: '/spaces', capability: 'spaces:read', prefix: '/spaces' },
-  // Juste après « Espaces » (Gael, epic « Référentiels »).
+  // « Espaces » n'est plus au menu : on y accède par les réglages (Gael, 08/12/2026).
+  // Premier du menu (Gael, epic « Référentiels »).
   { key: 'navReferentiels', to: '/referentiels', capability: 'referentiels:read', prefix: '/referentiels' },
   // Définitions d'entreprise (epic b4ec4298, ticket 2b3be079) : une entrée propre, au
   // même niveau que Référentiels, Cartographie et Contrats ; juste après « Référentiels »

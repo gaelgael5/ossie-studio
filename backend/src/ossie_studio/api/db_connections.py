@@ -10,7 +10,14 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict
 
 from ossie_studio.api.common import ConnectionsRead, ConnectionsWrite
-from ossie_studio.audit.service import CREATED, DELETED, audited, audited_secret_removal
+from ossie_studio.audit.service import (
+    CREATED,
+    DELETED,
+    UPDATED,
+    audited,
+    audited_secret_removal,
+)
+from ossie_studio.connections import ownership
 from ossie_studio.crypto import CryptoService
 from ossie_studio.databases.base import VERIFY_TIMEOUT_SECONDS, DbEngineError, DbIdentity, DbTable
 from ossie_studio.databases.registry import get_engine, is_known_engine, list_engine_specs
@@ -33,8 +40,8 @@ from ossie_studio.databases.service import (
 )
 from ossie_studio.deps import ConnDep, get_crypto
 from ossie_studio.errors import ApiError
-from ossie_studio.models import DbConnection
-from ossie_studio.secretstore.access import db_application_secret, db_remove_secret_with_object
+from ossie_studio.models import DbConnection, User
+from ossie_studio.secretstore.access import db_remove_secret_with_object
 from ossie_studio.secretstore.service import db_get_secret, resolve_secret_value
 from ossie_studio.secretstore.usages import db_count_secret_usages
 from ossie_studio.slugs import is_valid_slug
@@ -92,7 +99,26 @@ def _payload(c: DbConnection) -> dict[str, object]:
     }
 
 
-async def _row(conn: ConnDep, c: DbConnection) -> dict[str, object]:
+class SharedBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    shared: bool
+
+
+async def _visible(
+    conn: ConnDep, user: User, connection_id: uuid.UUID, *, manage: bool = False
+) -> tuple[DbConnection, ownership.Viewer]:
+    """La connexion, si `user` la voit (connexions par personne, 08/12/2026) ; inconnue
+    sinon. `manage` : il doit aussi pouvoir la gérer (voir `connections/ownership.py`)."""
+    found = await db_get_db_connection(conn, connection_id)
+    who = await ownership.viewer(conn, user)
+    if found is None or not ownership.can_see(found.owner_id, found.shared, who):
+        raise ApiError("db_connection_not_found", status_code=404)
+    if manage and not ownership.can_manage(found.owner_id, who):
+        raise ApiError("forbidden", status_code=403)
+    return found, who
+
+
+async def _row(conn: ConnDep, c: DbConnection, who: ownership.Viewer) -> dict[str, object]:
     secret = await db_get_secret(conn, c.secret_slug)
     others = await db_count_secret_usages(conn, c.secret_slug, exclude=("db_connections", c.id))
     return {
@@ -100,13 +126,19 @@ async def _row(conn: ConnDep, c: DbConnection) -> dict[str, object]:
         "secret_slug": c.secret_slug,
         "secret_label": secret.label if secret is not None else c.secret_slug,
         "secret_used_by_others": others,
+        **ownership.kind(c.owner_id, c.shared, who),
     }
 
 
 @router.get("")
-async def list_db_connections(conn: ConnDep, _: ConnectionsRead) -> dict[str, object]:
-    connections = await db_list_db_connections(conn)
-    return {"connections": [await _row(conn, c) for c in connections]}
+async def list_db_connections(conn: ConnDep, user: ConnectionsRead) -> dict[str, object]:
+    who = await ownership.viewer(conn, user)
+    connections = [
+        c
+        for c in await db_list_db_connections(conn)
+        if ownership.can_see(c.owner_id, c.shared, who)
+    ]
+    return {"connections": [await _row(conn, c, who) for c in connections]}
 
 
 @router.get("/engines")
@@ -159,8 +191,9 @@ async def create_db_connection(
     if body.engine == SALESFORCE:
         params = {key: value for key, value in params.items() if key in _SALESFORCE_PARAMS}
     # Un secret de la catégorie du moteur, que l'appelant a le droit de choisir (ticket
-    # 8b109524) : sinon, comme un slug inconnu.
-    secret = await db_application_secret(conn, user, body.secret_slug.strip())
+    # 8b109524) : sinon, comme un slug inconnu. La connexion étant à la personne
+    # (08/12/2026), son propre secret est accepté.
+    secret = await ownership.db_connection_secret(conn, user, body.secret_slug.strip())
     if secret is None or secret.category != spec.secret_category:
         raise ApiError("db_connection_secret_invalid", status_code=400)
     secret_value = (await resolve_secret_value(conn, crypto, secret.slug)).reveal()
@@ -194,6 +227,7 @@ async def create_db_connection(
                 identity=identity.username,
                 server_version=identity.server_version,
                 slug=slug,
+                owner_id=user.id,
             )
             entry.target(created.id, created.label)
     except DbConnectionSlugTakenError:
@@ -238,16 +272,14 @@ _SYSTEM_SCHEMAS = {"information_schema", "pg_catalog", "pg_toast", "sys", "guest
 async def list_db_schemas(
     conn: ConnDep,
     crypto: CryptoDep,
-    _: ConnectionsRead,
+    user: ConnectionsRead,
     connection_id: uuid.UUID,
     database: str = "",
 ) -> dict[str, object]:
     """Schémas visibles d'une connexion, pour la liste à cocher d'une source
     (eebe6994). Structure seulement ; la base de la source remplace celle de la
     connexion, comme à la collecte (api/sources)."""
-    connection = await db_get_db_connection(conn, connection_id)
-    if connection is None:
-        raise ApiError("db_connection_not_found", status_code=404)
+    connection, _who = await _visible(conn, user, connection_id)
     try:
         tables = await asyncio.wait_for(
             _saved_structure(conn, crypto, connection, database.strip()),
@@ -266,11 +298,9 @@ async def list_db_schemas(
 
 @router.post("/{connection_id}/test")
 async def test_db_connection(
-    conn: ConnDep, crypto: CryptoDep, _: ConnectionsWrite, connection_id: uuid.UUID
+    conn: ConnDep, crypto: CryptoDep, user: ConnectionsWrite, connection_id: uuid.UUID
 ) -> dict[str, object]:
-    connection = await db_get_db_connection(conn, connection_id)
-    if connection is None:
-        raise ApiError("db_connection_not_found", status_code=404)
+    connection, _who = await _visible(conn, user, connection_id, manage=True)
     try:
         identity = await asyncio.wait_for(
             _verify_saved(conn, crypto, connection), timeout=VERIFY_TIMEOUT_SECONDS + 2
@@ -313,7 +343,7 @@ async def test_db_connection(
 async def delete_db_connection(
     conn: ConnDep, user: ConnectionsWrite, connection_id: uuid.UUID, delete_secret: bool = False
 ) -> None:
-    current = await db_get_db_connection(conn, connection_id)
+    current, _who = await _visible(conn, user, connection_id, manage=True)
     secret_outcome = "kept"  # noqa: S105  (état journalisé, pas un secret)
     async with audited(
         conn, user, DELETED, "db_connection", connection_id, current.label if current else ""
@@ -333,3 +363,18 @@ async def delete_db_connection(
             conn, user, slug, lambda: db_remove_secret_with_object(conn, user, slug)
         )
     log.info("db_connection_removed", secret=secret_outcome)
+
+
+@router.put("/{connection_id}/shared")
+async def set_db_connection_shared(
+    conn: ConnDep, user: ConnectionsWrite, connection_id: uuid.UUID, body: SharedBody
+) -> dict[str, object]:
+    """Partage la connexion avec les personnes qui lisent les connexions, ou retire ce
+    partage (connexions par personne, 08/12/2026). Son propriétaire seul le règle."""
+    current, who = await _visible(conn, user, connection_id, manage=True)
+    detail = {"change": "shared" if body.shared else "unshared"}
+    async with audited(conn, user, UPDATED, "db_connection", connection_id, current.label, detail):
+        await ownership.db_set_shared(conn, "db_connections", connection_id, body.shared)
+    updated = await db_get_db_connection(conn, connection_id)
+    assert updated is not None
+    return await _row(conn, updated, who)

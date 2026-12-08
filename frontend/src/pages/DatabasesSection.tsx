@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router-dom'
+import { OwnerBadge, ShareButton, canManage } from '../components/ConnectionOwnership'
 import { api } from '../apiClient'
 import type { DbConnectionItem, DbEngineSpec } from '../apiClient'
 import { errorMessages } from '../errors'
@@ -59,7 +60,7 @@ function DbEnginePopup({
   // pour l'administrateur des secrets, tous les secrets sans propriétaire.
   const secrets = useQuery({
     queryKey: ['secrets', 'choices', spec.secret_category],
-    queryFn: () => api.listSecretChoices(spec.secret_category, 'application'),
+    queryFn: () => api.listSecretChoices(spec.secret_category, 'person'),
   })
   const engineSecrets = secrets.data?.secrets ?? []
   const isKeyfile = spec.secret_kind === 'keyfile'
@@ -83,7 +84,7 @@ function DbEnginePopup({
   const verify = { engine: spec.engine, params }
   const createSecret = useMutation({
     mutationFn: () =>
-      api.createSecret({
+      api.createMySecret({
         verify,
         ...(isKeyfile
           ? // Clé privée facultative (dc22b381) : sans fichier, la valeur saisie
@@ -444,7 +445,7 @@ export function DatabasesSection() {
               {connections.map((c) => (
                 <tr key={c.id}>
                   <td>
-                    {c.label}
+                    {c.label} <OwnerBadge connection={c} />
                     <div className="mono muted small">{c.slug}</div>
                   </td>
                   <td>
@@ -469,6 +470,7 @@ export function DatabasesSection() {
                   </td>
                   <td>{formatDate(c.last_checked_at)}</td>
                   <td>
+                    {canManage(c) ? (
                     <div className="actions">
                       <BusyButton
                         type="button"
@@ -479,6 +481,7 @@ export function DatabasesSection() {
                       >
                         {t('test')}
                       </BusyButton>
+                      <ShareButton connection={c} share={api.setDbConnectionShared} onDone={invalidate} onError={onError} />
                       {isSalesforceUser(c) && c.last_error_code === SF_TOKEN_REVOKED ? (
                         <BusyButton
                           type="button"
@@ -536,6 +539,9 @@ export function DatabasesSection() {
                         </button>
                       )}
                     </div>
+                    ) : (
+                      <span className="muted small">{t('connectionNotMine')}</span>
+                    )}
                   </td>
                 </tr>
               ))}

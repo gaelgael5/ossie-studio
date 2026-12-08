@@ -138,7 +138,7 @@ test('forges : un jeton invalide affiche le message traduit', async () => {
         ],
       },
     },
-    '/api/me/secrets/choices?usage=application&category=github': {
+    '/api/me/secrets/choices?usage=person&category=github': {
       body: {
         secrets: [
           { slug: 'gh-ci', label: 'Jeton CI', category: 'github', updated_at: '2026-01-01T00:00:00Z', used_by: 0 },
@@ -157,10 +157,11 @@ test('forges : un jeton invalide affiche le message traduit', async () => {
         ],
       },
     },
-    '/api/me/secrets/choices?usage=application&category=snowflake': {
+    '/api/me/secrets/choices?usage=person&category=snowflake': {
       body: { secrets: [], categories: { snowflake: 'Snowflake' }, category_inputs: { snowflake: 'keyfile' } },
     },
-    'POST /api/secrets': { status: 201, body: { slug: 'sf-mdp', identity: 'AGENT', server_version: '9.1.0' } },
+    // Le secret d'une connexion est à la personne (connexions par personne, 08/12/2026).
+    'POST /api/me/secrets': { status: 201, body: { slug: 'sf-mdp', identity: 'AGENT', server_version: '9.1.0' } },
   })
   renderAt('/forges')
   await screen.findByText('Forges et connexions')
@@ -192,7 +193,7 @@ test('forges : un jeton invalide affiche le message traduit', async () => {
   // Le secret est éprouvé avec les paramètres saisis avant d'être enregistré.
   await userEvent.click(create)
   expect(await within(sfDialog).findByText('Connexion réussie : AGENT — 9.1.0')).toBeInTheDocument()
-  const post = vi.mocked(fetch).mock.calls.find(([u, i]) => u === '/api/secrets' && i?.method === 'POST')
+  const post = vi.mocked(fetch).mock.calls.find(([u, i]) => u === '/api/me/secrets' && i?.method === 'POST')
   expect(JSON.parse(String(post?.[1]?.body)).verify).toEqual({ engine: 'snowflake', params: { account: '' } })
 })
 
@@ -217,7 +218,7 @@ test('forges : une connexion se réédite, slug figé, valeurs reprises', async 
     '/api/connections/forges': {
       body: { forges: [{ forge: 'gitlab', default_url: 'https://gitlab.com', url_required: false, secret_category: 'gitlab' }] },
     },
-    '/api/me/secrets/choices?usage=application&category=gitlab': {
+    '/api/me/secrets/choices?usage=person&category=gitlab': {
       body: {
         secrets: [
           { slug: 'gl-old', label: 'Ancien', category: 'gitlab', updated_at: '2026-01-01T00:00:00Z', used_by: 1 },
@@ -483,6 +484,17 @@ test('détail espace : affiche le diagramme réseau ferroviaire', async () => {
         has_more: false,
       },
     },
+    '/api/spaces/s1/commits/h1': {
+      body: {
+        sha: 'h1'.padEnd(40, '0'), short: 'h1', parents: [], author: 'A', date: '2026-01-01T00:00:00Z',
+        committer: 'A', committed: '2026-01-01T00:00:00Z', subject: 'init', body: 'Premier import',
+        files: [
+          { status: 'A', path: 'sources/a.yaml', additions: 3, deletions: 0 },
+          { status: 'A', path: 'logo.png', additions: null, deletions: null },
+        ],
+        files_total: 2,
+      },
+    },
   })
   renderAt('/spaces/s1')
   // Le diagramme vit dans l’onglet « Historique », calculé seulement à son ouverture.
@@ -491,7 +503,14 @@ test('détail espace : affiche le diagramme réseau ferroviaire', async () => {
   await screen.findByText('Diagramme des versions')
   // La gare (version 1) et la légende de ligne sont rendues.
   await waitFor(() => expect(screen.getAllByText(/Première/).length).toBeGreaterThan(0))
-  expect(screen.getByText('principale')).toBeInTheDocument()
+  // Légende de la ligne, et son nom sur l'aiguillage qui la crée.
+  expect(screen.getAllByText('principale')).toHaveLength(2)
+  // Chaque commit a sa rangée de texte ; un clic ouvre son détail (08/12/2026).
+  await userEvent.click(screen.getByRole('button', { name: /^init/ }))
+  const panel = await screen.findByRole('complementary', { name: 'Détail du commit' })
+  expect(await within(panel).findByText('Premier import')).toBeInTheDocument()
+  expect(within(panel).getByText('sources/a.yaml')).toBeInTheDocument()
+  expect(within(panel).getByText('2 fichiers modifiés')).toBeInTheDocument()
   // Le filtre « versions seulement » bascule.
   await userEvent.click(screen.getByRole('button', { name: 'Versions seulement' }))
   expect(screen.getByRole('button', { name: 'Tout afficher' })).toBeInTheDocument()
@@ -1001,7 +1020,7 @@ test('plugins de parsing : liste et réglage d’un paramètre', async () => {
   await waitFor(() => expect(screen.getByText('Paramètre enregistré.')).toBeInTheDocument())
 })
 
-test('menu : « Référentiels » juste après « Espaces » (epic Référentiels)', async () => {
+test('menu : « Référentiels » en tête, « Espaces » passé dans les réglages (08/12/2026)', async () => {
   await i18n.changeLanguage('fr')
   mockFetch({
     '/api/session': {
@@ -1020,8 +1039,9 @@ test('menu : « Référentiels » juste après « Espaces » (epic Référentiel
   const labels = [...nav.querySelectorAll('.topnav-menu > .topnav-item, .topnav-menu > .topnav-dropdown > .topnav-item')]
     .map((el) => (el.textContent ?? '').replace(' ▾', ''))
     .filter((text) => ['Espaces', 'Référentiels', 'Collecte', 'Gouvernance'].includes(text))
-  expect(labels.slice(0, 3)).toEqual(['Espaces', 'Référentiels', 'Collecte'])
+  expect(labels.slice(0, 2)).toEqual(['Référentiels', 'Collecte'])
   expect(labels).toContain('Gouvernance')
+  expect(within(nav).queryByRole('link', { name: 'Espaces' })).not.toBeInTheDocument()
 })
 
 test('menu : « Cartographie » juste après « Référentiels » (Gael, 01/12/2026)', async () => {
@@ -1044,7 +1064,7 @@ test('menu : « Cartographie » juste après « Référentiels » (Gael, 01/12/2
   const labels = [...nav.querySelectorAll('.topnav-menu > .topnav-item, .topnav-menu > .topnav-dropdown > .topnav-item')]
     .map((el) => (el.textContent ?? '').replace(' ▾', ''))
     .filter((text) => ['Espaces', 'Référentiels', 'Cartographie', 'Modèles'].includes(text))
-  expect(labels).toEqual(['Espaces', 'Référentiels', 'Cartographie', 'Modèles'])
+  expect(labels).toEqual(['Référentiels', 'Cartographie', 'Modèles'])
   // Ticket 1bea81d8 : des écrans indépendants sous « Cartographie ▾ » ; les processus
   // BPMN y ont le leur (epic « Cartographie — processus BPMN »).
   await userEvent.setup().click(carto)

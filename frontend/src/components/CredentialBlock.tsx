@@ -24,21 +24,36 @@ export function CredentialBlock({ spaceId }: { spaceId: string }) {
   const [messages, setMessages] = useState<string[]>([])
   const key = ['my-credential', spaceId]
   const cred = useQuery({ queryKey: key, queryFn: () => api.myCredential(spaceId) })
-  const update = (data: PersonalCredential) => queryClient.setQueryData(key, data)
-  const onError = (err: unknown) => setMessages(errorMessages(t, err))
+  // Le statut du jeton décide si l'on peut publier : à chaque changement, ce qui en
+  // dépend est relu (Gael, 08/12/2026 : après la saisie du secret, la page ne se mettait
+  // pas à jour et « Publier » restait inactif).
+  const update = (data: PersonalCredential) => {
+    queryClient.setQueryData(key, data)
+    void queryClient.invalidateQueries({ queryKey: ['readiness', spaceId] })
+    void queryClient.invalidateQueries({ queryKey: ['publication-state', spaceId] })
+  }
+  const onError = (err: unknown) => {
+    setMessages(errorMessages(t, err))
+    // Un test refusé change aussi le statut : on le relit.
+    void queryClient.invalidateQueries({ queryKey: key })
+  }
 
+  const test = useMutation({
+    mutationFn: (id: string) => api.testMyCredential(id, spaceId),
+    onSuccess: update,
+    onError,
+  })
+  // Publier exige un jeton éprouvé : il est testé dès qu'il est enregistré, sans
+  // attendre un clic sur « Tester ».
   const save = useMutation({
     mutationFn: (id: string) => api.setMyCredential(id, value),
     onSuccess: (data) => {
       update(data)
       setValue('')
       setEditing(false)
+      setMessages([])
+      test.mutate(data.id)
     },
-    onError,
-  })
-  const test = useMutation({
-    mutationFn: (id: string) => api.testMyCredential(id, spaceId),
-    onSuccess: update,
     onError,
   })
 

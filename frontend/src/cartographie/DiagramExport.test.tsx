@@ -449,20 +449,22 @@ describe('Fenêtre d’export — composant au standard (ticket 13c856d1)', () =
       expect(optionsOf(within(dialog).getByLabelText('Format'))).toEqual(['Mermaid', 'PlantUML', 'SVG', 'PNG', 'Échange ArchiMate (Open Group)']),
     )
     expect(optionsOf(within(dialog).getByLabelText('Type'))).toEqual(['Flowchart (ArchiMate)'])
-    // Compteurs et avertissements du composant : traduits par code quand Ossie le connaît.
-    expect(await within(dialog).findByRole('status')).toHaveTextContent(
-      'Exporté : 3 éléments, 1 relation. Non exporté ou rendu au plus proche : 1 note.',
-    )
-    expect(within(dialog).getByText('note « Source » laissée de côté')).toBeInTheDocument()
-    expect(within(dialog).getByText(/le texte y est rendu avec une police de repli/)).toBeInTheDocument()
-    // Sans vue choisie : celle de l'élément (la première), sans que la requête la nomme.
-    expect(traces['urban-archimate'].requests[0]).toEqual({ format: 'mermaid', genre: 'flowchart', version: '11', options: {} })
+    // Mermaid d'un modèle : produit par Ossie (type de l'espace, couleurs réglées — Gael,
+    // 08/12/2026), même si le composant l'annonce.
+    await waitFor(() => expect(exports().some((c) => c.includes('format=mermaid'))).toBe(true))
+    expect((traces['urban-archimate']?.requests ?? []).some((r) => r.format === 'mermaid')).toBe(false)
 
     const user = userEvent.setup()
     await user.selectOptions(within(dialog).getByLabelText('Format'), 'svg')
     expect(optionsOf(within(dialog).getByLabelText('Type'))).toEqual(['Dessin de la vue'])
     // Le nom d'Ossie, comme avant le ticket : le slug du modèle, puis la vue (il en a deux).
     expect(await within(dialog).findByRole('button', { name: 'Télécharger boutique-applicatif-cooperation.svg' })).toBeInTheDocument()
+    // Compteurs et avertissements du composant : traduits par code quand Ossie le connaît.
+    expect(await within(dialog).findByRole('status')).toHaveTextContent(
+      'Exporté : 3 éléments, 1 relation. Non exporté ou rendu au plus proche : 1 note.',
+    )
+    expect(within(dialog).getByText('note « Source » laissée de côté')).toBeInTheDocument()
+    expect(within(dialog).getByText(/le texte y est rendu avec une police de repli/)).toBeInTheDocument()
     await user.selectOptions(within(dialog).getByLabelText('Vue'), 'V2')
     expect(await within(dialog).findByRole('button', { name: 'Télécharger boutique-applicatif-detail.svg' })).toBeInTheDocument()
     expect(traces['urban-archimate'].requests.at(-1)).toEqual({
@@ -489,7 +491,7 @@ describe('Fenêtre d’export — composant au standard (ticket 13c856d1)', () =
     expect(traces['urban-archimate'].everConnected).toBe(false)
     expect(traces['urban-archimate'].inPage.every((connected) => !connected)).toBe(true)
     expect(traces['urban-archimate'].legacy).toEqual([])
-    expect(exports()).toEqual([])
+    expect(exports().every((c) => c.includes('format=mermaid'))).toBe(true)
   })
 
   it('décision : les formats du seul composant (Ossie n’a aucun export à lui)', async () => {

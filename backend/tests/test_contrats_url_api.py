@@ -4,9 +4,11 @@ par une doublure de `read_contract_url` : les protections réseau sont éprouvé
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
+import yaml
 from fastapi import FastAPI
 from httpx import AsyncClient
 
@@ -80,14 +82,15 @@ async def test_url_publique_cree_la_version_avec_copie_url_et_date(
     assert (version["url"], version["origin"], version["file"]) == (
         URL,
         "deposited",
-        "versions/1.2.0.json",
+        "versions/1.2.0.yaml",
     )
     assert version["fetched_at"].endswith("Z")
-    assert "contrats/ventes.ctr-a.1.2.0.version.json" in await _draft_paths(space)
+    # Le JSON reçu est rangé en YAML (Gael, 08/12/2026), même document.
+    assert "contrats/ventes.ctr-a.1.2.0.version.yaml" in await _draft_paths(space)
     manifest = await _draft_text(app, space, "contrats/ventes.ctr-a.contrat.yaml")
     assert manifest is not None and f"url: {URL}" in manifest and "recupere_le:" in manifest
-    copy = await _draft_text(app, space, "contrats/ventes.ctr-a.1.2.0.version.json")
-    assert copy == _V1
+    copy = await _draft_text(app, space, "contrats/ventes.ctr-a.1.2.0.version.yaml")
+    assert copy is not None and yaml.safe_load(copy) == json.loads(_V1)
 
 
 async def test_page_swagger_ui_a_deux_contrats_propose_puis_lit_le_choisi(
@@ -119,7 +122,7 @@ async def test_url_protegee_rien_n_est_ecrit_puis_depot_garde_l_url(
         _url(space, "/versions/v1"), json={"filename": "openapi.json", "content": _V1, "url": URL}
     )
     [version] = deposited.json()["versions"]
-    assert (version["url"], version["file"]) == (URL, "versions/v1.json")
+    assert (version["url"], version["file"]) == (URL, "versions/v1.yaml")
     # Remplacé plus tard par un fichier, sans URL donnée : la version garde son URL.
     replaced = await space.client.put(
         _url(space, "/versions/v1"),
@@ -182,7 +185,8 @@ async def test_rafraichir_sans_changement_aucun_commit_sinon_nouvelle_copie(
     assert state["state"] == "changed"
     changed = (await space.client.post(_url(space, "/versions/v1/rafraichir"))).json()
     assert changed["changed"] is True and changed["revision"] is not None
-    assert await _draft_text(app, space, "contrats/ventes.ctr-a.v1.version.json") == _V2
+    copy = await _draft_text(app, space, "contrats/ventes.ctr-a.v1.version.yaml")
+    assert copy is not None and yaml.safe_load(copy) == json.loads(_V2)
 
     remote.answer = UrlFetchError("contract_url_protected", URL)
     state = (await space.client.get(_url(space, "/versions/v1/etat-url"))).json()
@@ -219,14 +223,14 @@ async def test_url_swagger2_convertie_original_garde_et_rafraichir_compare_l_ori
     assert added.status_code == 200, added.text
     [version] = added.json()["versions"]
     assert (version["file"], version["original"], version["url"]) == (
-        "versions/2.1.0.json",
+        "versions/2.1.0.yaml",
         "versions/swagger2/2.1.0.json",
         URL,
     )
     assert await _draft_text(app, space, "contrats/ventes.ctr-a.2.1.0.swagger2.json") == _SWAGGER
-    converted = await _draft_text(app, space, "contrats/ventes.ctr-a.2.1.0.version.json")
-    assert converted is not None and '"openapi": "3.0.3"' in converted
-    assert '"#/components/schemas/Commande"' in converted
+    converted = await _draft_text(app, space, "contrats/ventes.ctr-a.2.1.0.version.yaml")
+    assert converted is not None and yaml.safe_load(converted)["openapi"] == "3.0.3"
+    assert "#/components/schemas/Commande" in converted
     read = (await space.client.get(_url(space, "/versions/2.1.0"))).json()
     assert read["readable"] is not None
 

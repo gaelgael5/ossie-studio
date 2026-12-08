@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom'
 import type { CompanionAttachmentInfo, CompanionMessage } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
-import { CopyButton } from '../components/CopyButton'
+import { CopyButton, EditIcon, RetryIcon } from '../components/CopyButton'
 import { ErrorList } from '../components/ErrorList'
 import { SafeMarkdown } from '../components/SafeMarkdown'
 import { CompanionComposer, formatSize } from './CompanionComposer'
@@ -123,7 +123,7 @@ function Conversation() {
         {companion.loading ? <p className="muted small">{t('loading')}</p> : null}
         {!companion.loading && count === 0 && !live ? <Welcome onPick={setDraft} /> : null}
         {companion.messages.map((m) => (
-          <StoredBubble key={m.id} message={m} />
+          <StoredBubble key={m.id} message={m} onEdit={setDraft} />
         ))}
         {live ? <LiveBubbles live={live} /> : null}
         <div ref={end} />
@@ -196,14 +196,75 @@ function time(iso?: string): string {
   return Number.isNaN(date.getTime()) ? '' : date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 }
 
-function UserBubble({ text, files, at }: { text: string; files?: CompanionAttachmentInfo[]; at?: string }) {
+function fullDate(iso?: string): string {
+  if (!iso) return ''
+  const date = new Date(iso)
+  return Number.isNaN(date.getTime()) ? '' : date.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
+}
+
+function Time({ at }: { at?: string }) {
+  if (!at) return null
+  return (
+    <time className="companion-time" dateTime={at} title={fullDate(at)}>
+      {time(at)}
+    </time>
+  )
+}
+
+// Actions d'un message au survol (Gael, 08/12/2026 : « sur les dialogues de l'agent j'ai
+// la possibilité de copier le message, pas sur les miens ni de repousser le message ») :
+// copier pour tous ; pour ceux de la personne, aussi « modifier » (le texte revient dans
+// la saisie, à compléter) et « renvoyer » (tel quel). Les fichiers joints ne repartent
+// pas : seul leur nom est gardé avec la conversation, pas leur contenu.
+function UserBubble({
+  text,
+  files,
+  at,
+  onEdit,
+}: {
+  text: string
+  files?: CompanionAttachmentInfo[]
+  at?: string
+  onEdit?: (text: string) => void
+}) {
+  const { t } = useTranslation()
+  const companion = useCompanion()
+  const stored = onEdit !== undefined
   return (
     <div className="companion-row companion-row-user">
       <div className="companion-bubble companion-user">
         <Files files={files} />
         {text ? <div className="companion-user-text">{text}</div> : null}
       </div>
-      {at ? <span className="companion-time">{time(at)}</span> : null}
+      {at || (stored && text) ? (
+        <div className="companion-meta">
+          <Time at={at} />
+          {stored && text ? (
+            <>
+              <button
+                type="button"
+                className="icon-action"
+                aria-label={t('companionEditMessage')}
+                title={t('companionEditMessage')}
+                onClick={() => onEdit(text)}
+              >
+                <EditIcon />
+              </button>
+              <button
+                type="button"
+                className="icon-action"
+                aria-label={t('companionResendMessage')}
+                title={t('companionResendMessage')}
+                disabled={!companion || companion.sending}
+                onClick={() => companion?.send(text)}
+              >
+                <RetryIcon />
+              </button>
+              <CopyButton text={text} icon />
+            </>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   )
 }
@@ -218,8 +279,8 @@ function AssistantRow({ children, copy, at }: { children: ReactNode; copy?: stri
         <div className="companion-bubble companion-assistant">{children}</div>
         {copy || at ? (
           <div className="companion-meta">
-            {at ? <span className="companion-time">{time(at)}</span> : null}
-            {copy ? <CopyButton text={copy} /> : null}
+            <Time at={at} />
+            {copy ? <CopyButton text={copy} icon /> : null}
           </div>
         ) : null}
       </div>
@@ -227,10 +288,10 @@ function AssistantRow({ children, copy, at }: { children: ReactNode; copy?: stri
   )
 }
 
-function StoredBubble({ message }: { message: CompanionMessage }) {
+function StoredBubble({ message, onEdit }: { message: CompanionMessage; onEdit: (text: string) => void }) {
   const { t } = useTranslation()
   if (message.role === 'user') {
-    return <UserBubble text={message.content} files={message.attachments} at={message.created_at} />
+    return <UserBubble text={message.content} files={message.attachments} at={message.created_at} onEdit={onEdit} />
   }
   return (
     <AssistantRow copy={message.content || undefined} at={message.created_at}>
