@@ -299,12 +299,14 @@ def check_type(ctype: CartoType, catalog: Catalog) -> list[Problem]:
 
 # Relation Flux → contrats (ticket 38b57b11, epic « Contrats ») : toute relation dont le
 # type repose sur ArchiMate `Flow` reçoit la propriété de base `contrats`, une liste de
-# { contrat, operation facultative }. Gael : « c'est un array » ; « le contrat +
-# commande optionnelle ».
+# { contrat, operation facultative } — ou { contrat, fichier facultatif } pour un contrat
+# de fichiers (ticket 9d0054a7). Gael : « c'est un array » ; « le contrat + commande
+# optionnelle ».
 FLOW_ARCHIMATE = "Flow"
 FLOW_CONTRACTS = "contrats"
-# Clé d'un schéma complémentaire (même règle que `contrats/schema_model.py`, recopiée :
-# l'espace Contrats lit la cartographie, pas l'inverse).
+# Clé d'un schéma complémentaire ou d'un fichier d'un contrat de fichiers (même règle que
+# `contrats/schema_model.py` et `contrats/files_model.py`, recopiée : l'espace Contrats
+# lit la cartographie, pas l'inverse).
 _SCHEMA_KEY = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 
 
@@ -325,11 +327,19 @@ def flow_contracts_schema() -> dict[str, Any]:
                 # facultatifs ; version absente = la dernière.
                 "schema": {"type": "string", "title": "Schéma", "pattern": _SCHEMA_KEY.pattern},
                 "version": {"type": "string", "title": "Version du schéma", "minLength": 1},
+                # Fichier d'un contrat de fichiers (ticket 9d0054a7) : sa clé, facultative,
+                # au même niveau que l'opération d'un contrat d'API. Jamais une valeur de
+                # la colonne qui commande (décision de Gael : le sens d'une valeur s'écrit
+                # une fois, dans le contrat).
+                "fichier": {"type": "string", "title": "Fichier", "pattern": _SCHEMA_KEY.pattern},
             },
             "required": ["contrat"],
             # Refusé à l'écriture : un schéma n'a de sens que sous une opération, une
             # version que sous un schéma (critère 2 du ticket 3d6e0c06).
             "dependentRequired": {"schema": ["operation"], "version": ["schema"]},
+            # Une entrée cite une opération (contrat d'API) ou un fichier (contrat de
+            # fichiers), pas les deux.
+            "dependentSchemas": {"fichier": {"not": {"required": ["operation"]}}},
             "additionalProperties": False,
         },
     }

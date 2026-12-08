@@ -74,7 +74,13 @@ from ossie_studio.contrats.format import (
     suggest_exposed_name,
     version_content_path,
 )
-from ossie_studio.contrats.operations import ContractIndex, FlowUse, contract_operations, flow_uses
+from ossie_studio.contrats.operations import (
+    ContractIndex,
+    FlowUse,
+    contract_data_files,
+    contract_operations,
+    flow_uses,
+)
 from ossie_studio.contrats.owner import resolve_owner
 from ossie_studio.contrats.raw import RawContracts, db_with_contents, split_raw_path
 from ossie_studio.contrats.schema_model import SCHEMA_FORMATS
@@ -363,6 +369,9 @@ def _detail(root: Path, raw: RawContracts, key: str) -> dict[str, Any]:
         # Relation Flux → contrats (ticket 38b57b11) : les opérations du contrat, toutes
         # versions confondues (ce qu'une relation peut citer), et les flux qui le citent.
         "operations": contract_operations(root, raw, contract),
+        # Pour un contrat de fichiers (ticket 9d0054a7), ses fichiers, toutes versions
+        # confondues : ce qu'une relation Flux cite à la place d'une opération.
+        "files": contract_data_files(root, contract),
         "flows": [_flow_payload(u) for u in flows],
         "flow_count": len({u.ref for u in flows}),
         # Tags gouvernés (ticket c4377242) : posés, chacun signalé s'il a quitté le

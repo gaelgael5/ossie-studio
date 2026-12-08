@@ -205,6 +205,9 @@ _CARTO_WARNINGS = (
     "type_extend_orphan",
     "flow_contract_unknown",
     "flow_operation_unknown",
+    # Le fichier cité d'un contrat de fichiers, disparu de toutes ses versions (ticket
+    # 9d0054a7) : signalé de même.
+    "flow_file_unknown",
     # Le schéma complémentaire cité (ticket 3d6e0c06) : signalé de même.
     "flow_schema_unknown",
     "flow_schema_operation_mismatch",
