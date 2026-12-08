@@ -4263,6 +4263,8 @@ export interface ContratSummary {
   path: string
   versions_deposited: number
   versions_raw: number
+  /** Contrat de fichiers (ticket c568a195) : les versions écrites dans Ossie. */
+  versions_written?: number
   versions_signaled: number
   /** La dernière version ajoutée au manifeste (vignette), null sans version. */
   latest_version?: string | null
@@ -4391,8 +4393,131 @@ export interface ContratDetail extends Omit<ContratSummary, 'tags'> {
   /** Schémas complémentaires (ticket 937bfcea) et les formats qu'on peut déclarer. */
   schemas?: ContratSchema[]
   schema_formats?: string[]
+  /** Le nom proposé pour la prochaine version (la suite de la dernière), modifiable. */
+  next_version?: string
   revision?: string | null
 }
+
+// Contrat de fichiers (epic « Contrats de fichiers », tickets dd1813f8 et c568a195) : le
+// contenu d'une version, tel que le format le décrit (`contrats/files_model.py`).
+export interface ContratFilesParty {
+  key: string
+  name: string
+}
+
+export interface ContratFilesListValue {
+  value: string
+  description: string
+}
+
+export interface ContratFilesValueList {
+  key: string
+  name: string
+  description: string
+  values: ContratFilesListValue[]
+}
+
+/** Une clé du catalogue d'une colonne de paires clé-valeur. */
+export interface ContratFilesCatalogKey {
+  key: string
+  type: string
+  format: string
+  list_key: string
+  description: string
+}
+
+/** Une colonne qui contient une liste : valeurs simples, ou paires clé-valeur (`pair`). */
+export interface ContratFilesMultiple {
+  separator: string
+  pair: string
+  keys: ContratFilesCatalogKey[]
+}
+
+export interface ContratFilesColumn {
+  name: string
+  type: string
+  length: number | null
+  format: string
+  example: string
+  description: string
+  obligation: string
+  list_key: string
+  multiple: ContratFilesMultiple | null
+}
+
+export interface ContratFilesShape {
+  kind: string
+  separator: string
+  encoding: string
+  bom: boolean
+  header: boolean
+  quote: string
+  escape: string
+}
+
+export interface ContratFilesCell {
+  column: string
+  obligation: string
+  values: string[]
+  keys: string[]
+  note: string
+}
+
+export interface ContratFilesRule {
+  value: string
+  emitter: string
+  description: string
+  cells: ContratFilesCell[]
+}
+
+export interface ContratFilesFile {
+  key: string
+  name: string
+  description: string
+  emitters: string[]
+  name_pattern: string
+  shape: ContratFilesShape
+  columns: ContratFilesColumn[]
+  controlled_by: string
+  rules: ContratFilesRule[]
+}
+
+export interface ContratFilesSpec {
+  parties: ContratFilesParty[]
+  files: ContratFilesFile[]
+  lists: ContratFilesValueList[]
+}
+
+/** Un problème du contenu ; `where` désigne l'élément (« fichiers[1].colonnes[2] »). */
+export interface ContratFilesProblem {
+  code: string
+  detail: string
+  where: string
+}
+
+export interface ContratSpecification {
+  version: string
+  /** Une ancienne version : figée, elle ne s'écrit plus. */
+  frozen: boolean
+  note: string
+  updated_at: string
+  spec: ContratFilesSpec
+  problems: ContratFilesProblem[]
+  column_types: string[]
+  obligations: string[]
+  shapes: string[]
+}
+
+/** Ce que rend une écriture : la fiche relue et le contenu écrit. */
+export interface ContratSpecificationWrite extends ContratDetail {
+  specification: ContratSpecification
+}
+
+export type ContratFilesFileBody = Pick<ContratFilesFile, 'name' | 'description' | 'emitters' | 'name_pattern' | 'shape'> & {
+  create: boolean
+}
+
+export type ContratFilesListBody = Pick<ContratFilesValueList, 'name' | 'description' | 'values'> & { create: boolean }
 
 export interface ContratVersionAnalysis {
   valid: boolean
@@ -5186,6 +5311,16 @@ type SecretCreated = { slug: string; identity?: string; server_version?: string 
 
 const secretValueBody = (value: string, username?: string) =>
   JSON.stringify(username === undefined ? { value } : { value, username })
+
+/** Le chemin d'un contrat dans l'API de l'espace Contrats. */
+function contratPath(spaceId: string, branchId: string, key: string): string {
+  return `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}`
+}
+
+/** Le chemin du contenu d'une version d'un contrat de fichiers. */
+function specPath(spaceId: string, branchId: string, key: string, version: string): string {
+  return `${contratPath(spaceId, branchId, key)}/versions/${encodeURIComponent(version)}`
+}
 
 export const api = {
   getLicences: () => apiFetch<{ server: LicenceFile | null }>('/api/licences'),
@@ -6610,6 +6745,81 @@ export const api = {
       `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/documents/${encodeURIComponent(documentKey)}/migrate`,
       { method: 'POST' },
     ),
+  // Contrat de fichiers (ticket c568a195) : le contenu d'une version, écrit élément par élément.
+  getContratSpecification: (spaceId: string, branchId: string, key: string, version: string) =>
+    apiFetch<ContratSpecification>(
+      `${contratPath(spaceId, branchId, key)}/versions/${encodeURIComponent(version)}/specification`,
+    ),
+  createContratFilesVersion: (spaceId: string, branchId: string, key: string, name: string) =>
+    apiFetch<ContratSpecificationWrite>(`${contratPath(spaceId, branchId, key)}/versions`, {
+      method: 'POST',
+      body: JSON.stringify({ name }),
+    }),
+  putContratFilesParty: (
+    spaceId: string,
+    branchId: string,
+    key: string,
+    version: string,
+    partyKey: string,
+    body: { name: string; create: boolean },
+  ) =>
+    apiFetch<ContratSpecificationWrite>(`${specPath(spaceId, branchId, key, version)}/parties/${encodeURIComponent(partyKey)}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  dropContratFilesParty: (spaceId: string, branchId: string, key: string, version: string, partyKey: string) =>
+    apiFetch<ContratSpecificationWrite>(`${specPath(spaceId, branchId, key, version)}/parties/${encodeURIComponent(partyKey)}`, {
+      method: 'DELETE',
+    }),
+  putContratFilesFile: (spaceId: string, branchId: string, key: string, version: string, fileKey: string, body: ContratFilesFileBody) =>
+    apiFetch<ContratSpecificationWrite>(`${specPath(spaceId, branchId, key, version)}/fichiers/${encodeURIComponent(fileKey)}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  dropContratFilesFile: (spaceId: string, branchId: string, key: string, version: string, fileKey: string) =>
+    apiFetch<ContratSpecificationWrite>(`${specPath(spaceId, branchId, key, version)}/fichiers/${encodeURIComponent(fileKey)}`, {
+      method: 'DELETE',
+    }),
+  /** Ajoute une colonne (`previous` vide, à la fin ou au rang `position`) ou modifie la colonne `previous`. */
+  putContratFilesColumn: (
+    spaceId: string,
+    branchId: string,
+    key: string,
+    version: string,
+    fileKey: string,
+    body: { column: ContratFilesColumn; previous: string; position?: number },
+  ) =>
+    apiFetch<ContratSpecificationWrite>(`${specPath(spaceId, branchId, key, version)}/fichiers/${encodeURIComponent(fileKey)}/colonnes`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  moveContratFilesColumn: (
+    spaceId: string,
+    branchId: string,
+    key: string,
+    version: string,
+    fileKey: string,
+    column: string,
+    position: number,
+  ) =>
+    apiFetch<ContratSpecificationWrite>(
+      `${specPath(spaceId, branchId, key, version)}/fichiers/${encodeURIComponent(fileKey)}/colonnes/deplacer`,
+      { method: 'POST', body: JSON.stringify({ column, position }) },
+    ),
+  dropContratFilesColumn: (spaceId: string, branchId: string, key: string, version: string, fileKey: string, column: string) =>
+    apiFetch<ContratSpecificationWrite>(
+      `${specPath(spaceId, branchId, key, version)}/fichiers/${encodeURIComponent(fileKey)}/colonnes?colonne=${encodeURIComponent(column)}`,
+      { method: 'DELETE' },
+    ),
+  putContratFilesList: (spaceId: string, branchId: string, key: string, version: string, listKey: string, body: ContratFilesListBody) =>
+    apiFetch<ContratSpecificationWrite>(`${specPath(spaceId, branchId, key, version)}/listes/${encodeURIComponent(listKey)}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  dropContratFilesList: (spaceId: string, branchId: string, key: string, version: string, listKey: string) =>
+    apiFetch<ContratSpecificationWrite>(`${specPath(spaceId, branchId, key, version)}/listes/${encodeURIComponent(listKey)}`, {
+      method: 'DELETE',
+    }),
   removeContratVersion: (spaceId: string, branchId: string, key: string, name: string) =>
     apiFetch<ContratDetail>(
       `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/versions/${encodeURIComponent(name)}`,

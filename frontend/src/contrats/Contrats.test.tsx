@@ -272,6 +272,18 @@ describe('Espace Contrats — liste (ticket 872a2cd7)', () => {
     expect(JSON.parse(post.body!)).toMatchObject({ name: 'Évènements commandes', format: 'avro', domain: 'evenements' })
   })
 
+  it('créer un contrat au format Fichiers (ticket c568a195)', async () => {
+    const calls = setup({ at: '/contrats/domaines/ventes' })
+    await userEvent.click(await screen.findByRole('button', { name: '+ Nouveau contrat' }))
+    const dialog = screen.getByRole('dialog', { name: 'Nouveau contrat' })
+    await userEvent.type(within(dialog).getByLabelText('Nom'), 'Contrat de test')
+    await userEvent.selectOptions(within(dialog).getByLabelText('Format'), 'Fichiers')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Créer le contrat' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === BASE)).toBe(true))
+    const post = calls.find((c) => c.method === 'POST' && c.path === BASE)!
+    expect(JSON.parse(post.body!)).toMatchObject({ name: 'Contrat de test', format: 'fichiers', domain: 'ventes' })
+  })
+
   it('sans « Contrats : modifier », pas de création', async () => {
     setup({ capabilities: ['contrats:read'], at: '/contrats/domaines/ventes' })
     await screen.findByRole('link', { name: 'API Commandes' })

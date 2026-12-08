@@ -9833,3 +9833,116 @@ a.theme-row-label:hover {
 .contract-paste-toggle {
   align-self: flex-start;
 }
+
+/* Contrat de fichiers (ticket c568a195) : la fiche décrit ses fichiers, leurs colonnes et
+   les listes de valeurs. */
+.contrat-files-file,
+.contrat-files-list {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+.contrat-files-file-title {
+  margin: 0;
+  font-size: 1rem;
+}
+.contrat-files-subtitle {
+  margin: 0;
+  font-size: 0.85rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+.contrat-files-text {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.contrat-files-props {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 16px;
+  margin: 0;
+}
+.contrat-files-props dt {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+.contrat-files-props dd {
+  margin: 0;
+}
+/* Plusieurs dizaines de colonnes (critère 10) : le tableau défile dans son bloc, en-tête
+   fixe, lignes serrées ; les textes longs sont coupés, entiers au survol. */
+.contrat-files-columns-wrap {
+  max-height: 560px;
+  overflow: auto;
+}
+.contrat-files-columns thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--panel);
+  white-space: nowrap;
+}
+.contrat-files-columns th,
+.contrat-files-columns td {
+  padding: 6px 8px;
+}
+.contrat-files-num {
+  width: 3em;
+  text-align: right;
+  color: var(--muted);
+}
+.contrat-files-name {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.contrat-files-clip {
+  max-width: 18ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.contrat-files-description {
+  max-width: 32ch;
+}
+.contrat-files-actions {
+  white-space: nowrap;
+}
+/* La ligne d'une colonne et ce qui la précise (liste, clés, problèmes) se lisent ensemble. */
+.contrat-files-row-has-sub td {
+  border-bottom: none;
+}
+.contrat-files-subrow td {
+  padding-top: 0;
+  font-size: 0.85rem;
+}
+.contrat-files-row-warn td:first-child {
+  box-shadow: inset 3px 0 0 var(--warn);
+}
+.contrat-files-keys {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+.contrat-files-filter {
+  max-width: 260px;
+}
+.contrat-files-values {
+  max-width: 720px;
+}
+.contrat-files-values th,
+.contrat-files-values td {
+  padding: 6px 8px;
+}
+.contrat-files-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 12px;
+}
+.contrat-files-fieldset {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  margin: 0;
+}
+.contrat-files-inline-form,
+.contrat-files-confirm {
+  flex-wrap: wrap;
+}

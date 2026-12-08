@@ -1,0 +1,399 @@
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { ContratFilesColumn, ContratFilesSpec, ContratSpecification } from '../apiClient'
+import { ContratPage } from './ContratPage'
+
+// Fiche d'un contrat de fichiers (ticket c568a195). L'exemple est celui du ticket, abstrait
+// et inventé : « Contrat de test », parties « Partie A » et « Partie B », FICHIER_A et
+// FICHIER_B.
+
+vi.mock('../workspace', () => ({ useWorkspace: () => ({ spaceId: 's1', branchId: 'b1' }) }))
+
+const BASE = '/api/spaces/s1/branches/b1/contrats/CTR-TEST'
+const SPEC_URL = `${BASE}/versions/1.0`
+
+function column(name: string, extra: Partial<ContratFilesColumn> = {}): ContratFilesColumn {
+  return { name, type: 'texte', length: null, format: '', example: '', description: '', obligation: 'facultative', list_key: '', multiple: null, ...extra }
+}
+
+const SHAPE_B = { kind: 'separateur', separator: ',', encoding: 'utf-8', bom: true, header: true, quote: '"', escape: '"' }
+
+const SPEC: ContratFilesSpec = {
+  parties: [
+    { key: 'partie-a', name: 'Partie A' },
+    { key: 'partie-b', name: 'Partie B' },
+  ],
+  files: [
+    {
+      key: 'fichier-a',
+      name: 'FICHIER_A',
+      description: '',
+      emitters: ['partie-a'],
+      name_pattern: '',
+      shape: { kind: 'separateur', separator: ';', encoding: 'utf-8', bom: false, header: false, quote: '', escape: '' },
+      columns: [column('Identifiant'), column('Date', { type: 'date' }), column('Valeur', { type: 'decimal' })],
+      controlled_by: '',
+      rules: [],
+    },
+    {
+      key: 'fichier-b',
+      name: 'FICHIER_B',
+      description: 'Les lignes échangées.',
+      emitters: ['partie-a', 'partie-b'],
+      name_pattern: 'FICHIER_B_<AAAAMMJJ>_<NNN>.csv',
+      shape: SHAPE_B,
+      columns: [
+        column('Identifiant', { length: 40, obligation: 'obligatoire' }),
+        column('TypeLigne', { obligation: 'obligatoire' }),
+        column('Code', { list_key: 'codes' }),
+        column('Horodatage', { type: 'date-heure', format: 'YYYY-MM-DDTHH:MM:SSZ' }),
+        column('Attributs', {
+          length: 255,
+          multiple: {
+            separator: '|',
+            pair: '=',
+            keys: [
+              { key: 'CLE_A', type: 'texte', format: '', list_key: 'valeurs-a', description: 'Valeur fermée' },
+              { key: 'CLE_B', type: 'decimal', format: '12.5', list_key: '', description: '' },
+              { key: 'CLE_C', type: 'texte', format: '[A-Z]{2}[0-9]{4}', list_key: '', description: '' },
+            ],
+          },
+        }),
+        column('Commentaire', { description: 'Texte libre, entre guillemets s’il contient une virgule.' }),
+      ],
+      controlled_by: '',
+      rules: [],
+    },
+  ],
+  lists: [
+    {
+      key: 'codes',
+      name: 'Codes',
+      description: '',
+      values: [
+        { value: 'C1', description: 'Premier code' },
+        { value: 'C2', description: 'Deuxième code' },
+        { value: 'C3', description: 'Troisième code' },
+      ],
+    },
+    { key: 'valeurs-a', name: 'Valeurs de CLE_A', description: '', values: [{ value: 'X', description: '' }, { value: 'Y', description: '' }] },
+  ],
+}
+
+function specification(spec: ContratFilesSpec = SPEC): ContratSpecification {
+  return {
+    version: '1.0',
+    frozen: false,
+    note: '',
+    updated_at: '2026-12-08T10:00:00Z',
+    spec,
+    problems: [],
+    column_types: ['texte', 'entier', 'decimal', 'date', 'date-heure', 'booleen'],
+    obligations: ['obligatoire', 'facultative', 'vide'],
+    shapes: ['separateur'],
+  }
+}
+
+function detail(versions: string[]) {
+  return {
+    key: 'CTR-TEST',
+    name: 'Contrat de test',
+    format: 'fichiers',
+    domain: 'tests',
+    path: 'contrats/tests.ctr-test.contrat.yaml',
+    versions_deposited: 0,
+    versions_raw: 0,
+    versions_written: versions.length,
+    versions_signaled: 0,
+    documents: 0,
+    problems: [],
+    state: null,
+    tags: [],
+    tag_vocabulary: [],
+    operations: [],
+    flows: [],
+    document_list: [],
+    next_version: versions.length ? '1.1' : 'v1',
+    versions: versions.map((name) => ({ name, origin: 'written', file: '', source: '', path: '', available: true, problems: [] })),
+  }
+}
+
+type Call = { method: string; path: string; body: unknown }
+
+function setup(options: { capabilities?: string[]; versions?: string[]; spec?: ContratFilesSpec; refuse?: { error: string; detail: string } } = {}) {
+  const calls: Call[] = []
+  const capabilities = options.capabilities ?? ['contrats:read', 'contrats:write']
+  const versions = options.versions ?? ['1.0']
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((path: string, init?: RequestInit) => {
+      const method = init?.method ?? 'GET'
+      const body = init?.body ? (JSON.parse(String(init.body)) as unknown) : undefined
+      if (method !== 'GET') calls.push({ method, path, body })
+      let answer: unknown = {}
+      if (path === '/api/session') answer = { authenticated: true, capabilities }
+      else if (path === `${SPEC_URL}/specification`) answer = specification(options.spec)
+      else if (path === `${BASE}/versions/v1/specification`) answer = { ...specification({ parties: [], files: [], lists: [] }), version: 'v1' }
+      else if (method !== 'GET' && options.refuse) {
+        const refused = { error: options.refuse.error, error_args: { detail: options.refuse.detail } }
+        return Promise.resolve({ ok: false, status: 422, text: () => Promise.resolve(JSON.stringify(refused)) })
+      } else if (path === `${BASE}/versions` && method === 'POST') answer = { ...detail(['v1']), specification: { ...specification({ parties: [], files: [], lists: [] }), version: 'v1' } }
+      else if (method !== 'GET') answer = { ...detail(versions), specification: specification(options.spec) }
+      else if (path === BASE) answer = detail(versions)
+      return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(answer)) })
+    }),
+  )
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={['/contrats/CTR-TEST']}>
+        <Routes>
+          <Route path="/contrats/:key" element={<ContratPage />} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+  return calls
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
+async function fileBlock(name: string): Promise<HTMLElement> {
+  return screen.findByRole('article', { name })
+}
+
+describe('Fiche d’un contrat de fichiers (ticket c568a195)', () => {
+  it('sans version : aucune zone de dépôt, « Créer la première version » avec le nom proposé', async () => {
+    const calls = setup({ versions: [] })
+    expect(await screen.findByText(/aucune version : créez la première/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Déposer une version' })).toBeNull()
+    expect(screen.getByLabelText('Nom de la première version')).toHaveValue('v1')
+    await userEvent.click(screen.getByRole('button', { name: 'Créer la première version' }))
+    await waitFor(() => expect(calls).toContainEqual({ method: 'POST', path: `${BASE}/versions`, body: { name: 'v1' } }))
+    expect(await screen.findByText('Aucun fichier décrit.')).toBeInTheDocument()
+  })
+
+  it('tout le contrat se lit : parties, forme, colonnes numérotées, catalogue de clés, listes', async () => {
+    setup()
+    const fileB = await fileBlock('FICHIER_B')
+    expect(within(fileB).getByText('fichier-b')).toBeInTheDocument()
+    expect(within(fileB).getByText('Partie A, Partie B')).toBeInTheDocument()
+    expect(within(fileB).getByText('FICHIER_B_<AAAAMMJJ>_<NNN>.csv')).toBeInTheDocument()
+    expect(
+      within(fileB).getByText('séparateur « , » · utf-8 avec BOM · ligne d’en-tête · guillemets « " » · échappement par doublement'),
+    ).toBeInTheDocument()
+    const table = within(fileB).getByRole('table', { name: 'Colonnes de FICHIER_B' })
+    const rows = within(table).getAllByRole('row').filter((r) => within(r).queryAllByRole('cell').length > 2)
+    expect(rows.map((r) => within(r).getAllByRole('cell').slice(0, 2).map((c) => c.textContent))).toEqual([
+      ['1', 'Identifiant'],
+      ['2', 'TypeLigne'],
+      ['3', 'Code'],
+      ['4', 'Horodatage'],
+      ['5', 'Attributs'],
+      ['6', 'Commentaire'],
+    ])
+    expect(within(rows[0]).getByText('Obligatoire')).toBeInTheDocument()
+    expect(within(rows[2]).getByText('Codes')).toBeInTheDocument()
+    expect(within(rows[3]).getByText('Date et heure')).toBeInTheDocument()
+    const keys = within(table).getByRole('list', { name: 'Clés de Attributs' })
+    expect(keys).toHaveTextContent('CLE_A (Texte, Valeurs de CLE_A) — Valeur fermée')
+    expect(keys).toHaveTextContent('CLE_B (Nombre décimal, 12.5)')
+    expect(keys).toHaveTextContent('CLE_C (Texte, [A-Z]{2}[0-9]{4})')
+    expect(within(table).getByText(/Liste séparée par « \| »/)).toBeInTheDocument()
+    const codes = await screen.findByRole('article', { name: 'Codes' })
+    expect(within(codes).getByText('Rattachée à : FICHIER_B · Code')).toBeInTheDocument()
+    expect(within(codes).getByRole('table', { name: 'Valeurs de Codes' })).toHaveTextContent('C1Premier code')
+    expect(screen.getByRole('region', { name: 'Parties' })).toHaveTextContent('partie-bPartie B')
+  })
+
+  it('ajouter un fichier : clé, parties émettrices, modèle de nom et forme', async () => {
+    const calls = setup()
+    await fileBlock('FICHIER_B')
+    await userEvent.click(screen.getByRole('button', { name: '+ Ajouter un fichier' }))
+    const dialog = screen.getByRole('dialog', { name: 'Nouveau fichier' })
+    await userEvent.type(within(dialog).getByLabelText(/Clé du fichier/), 'Fichier-C')
+    await userEvent.type(within(dialog).getByLabelText('Nom du fichier'), 'FICHIER_C')
+    await userEvent.click(within(dialog).getByLabelText('Partie B'))
+    await userEvent.type(within(dialog).getByLabelText(/Modèle du nom/), 'FICHIER_C.csv')
+    await userEvent.selectOptions(within(dialog).getByLabelText('Séparateur'), 'tabulation')
+    await userEvent.click(within(dialog).getByLabelText('Ligne d’en-tête'))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(calls.length).toBe(1))
+    expect(calls[0]).toEqual({
+      method: 'PUT',
+      path: `${SPEC_URL}/fichiers/fichier-c`,
+      body: {
+        name: 'FICHIER_C',
+        description: '',
+        emitters: ['partie-b'],
+        name_pattern: 'FICHIER_C.csv',
+        shape: { kind: 'separateur', separator: '\t', encoding: 'utf-8', bom: false, header: true, quote: '', escape: '' },
+        create: true,
+      },
+    })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('modifier un fichier garde sa clé ; sa forme est préremplie', async () => {
+    const calls = setup()
+    const fileB = await fileBlock('FICHIER_B')
+    await userEvent.click(within(fileB).getByRole('button', { name: 'Modifier le fichier' }))
+    const dialog = screen.getByRole('dialog', { name: 'Fichier FICHIER_B' })
+    expect(within(dialog).getByLabelText(/Clé du fichier/)).toBeDisabled()
+    expect(within(dialog).getByLabelText('Séparateur')).toHaveValue(',')
+    expect(within(dialog).getByLabelText(/Marque d’ordre des octets/)).toBeChecked()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(calls.length).toBe(1))
+    expect(calls[0]).toMatchObject({ path: `${SPEC_URL}/fichiers/fichier-b`, body: { shape: SHAPE_B, create: false } })
+  })
+
+  it('ajouter une colonne qui contient des paires clé-valeur, avec son catalogue', async () => {
+    const calls = setup()
+    const fileB = await fileBlock('FICHIER_B')
+    await userEvent.click(within(fileB).getByRole('button', { name: '+ Ajouter une colonne' }))
+    const dialog = screen.getByRole('dialog', { name: 'Nouvelle colonne de FICHIER_B' })
+    await userEvent.type(within(dialog).getByLabelText('Nom'), 'Options')
+    await userEvent.type(within(dialog).getByLabelText('Longueur'), '80')
+    await userEvent.click(within(dialog).getByLabelText('La colonne contient une liste'))
+    await userEvent.click(within(dialog).getByLabelText('Paires clé-valeur'))
+    await userEvent.click(within(dialog).getByRole('button', { name: '+ Ajouter une clé' }))
+    await userEvent.type(within(dialog).getByLabelText('Clé 1'), 'CLE_A')
+    await userEvent.selectOptions(within(dialog).getByLabelText('Liste de valeurs de la clé 1'), 'valeurs-a')
+    await userEvent.click(within(dialog).getByRole('button', { name: '+ Ajouter une clé' }))
+    await userEvent.type(within(dialog).getByLabelText('Clé 2'), 'CLE_B')
+    await userEvent.selectOptions(within(dialog).getByLabelText('Type de la clé 2'), 'decimal')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(calls.length).toBe(1))
+    expect(calls[0]).toEqual({
+      method: 'PUT',
+      path: `${SPEC_URL}/fichiers/fichier-b/colonnes`,
+      body: {
+        previous: '',
+        column: {
+          ...column('Options', { length: 80 }),
+          multiple: {
+            separator: '|',
+            pair: '=',
+            keys: [
+              { key: 'CLE_A', type: 'texte', format: '', list_key: 'valeurs-a', description: '' },
+              { key: 'CLE_B', type: 'decimal', format: '', list_key: '', description: '' },
+            ],
+          },
+        },
+      },
+    })
+  })
+
+  it('rattacher une liste à une colonne existante (modification, nom actuel en `previous`)', async () => {
+    const calls = setup()
+    const fileA = await fileBlock('FICHIER_A')
+    await userEvent.click(within(fileA).getByRole('button', { name: 'Modifier Identifiant' }))
+    const dialog = screen.getByRole('dialog', { name: 'Colonne Identifiant' })
+    await userEvent.selectOptions(within(dialog).getByLabelText('Liste de valeurs'), 'codes')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(calls.length).toBe(1))
+    expect(calls[0]).toMatchObject({
+      path: `${SPEC_URL}/fichiers/fichier-a/colonnes`,
+      body: { previous: 'Identifiant', column: { name: 'Identifiant', list_key: 'codes' } },
+    })
+  })
+
+  it('déplacer et retirer une colonne', async () => {
+    const calls = setup()
+    const fileB = await fileBlock('FICHIER_B')
+    expect(within(fileB).getByRole('button', { name: 'Monter Identifiant' })).toBeDisabled()
+    expect(within(fileB).getByRole('button', { name: 'Descendre Commentaire' })).toBeDisabled()
+    await userEvent.click(within(fileB).getByRole('button', { name: 'Monter Attributs' }))
+    await waitFor(() => expect(calls).toHaveLength(1))
+    expect(calls[0]).toEqual({ method: 'POST', path: `${SPEC_URL}/fichiers/fichier-b/colonnes/deplacer`, body: { column: 'Attributs', position: 3 } })
+    await userEvent.click(within(fileB).getByRole('button', { name: 'Retirer Commentaire' }))
+    await userEvent.click(within(fileB).getByRole('button', { name: 'Retirer' }))
+    await waitFor(() => expect(calls).toHaveLength(2))
+    expect(calls[1]).toMatchObject({ method: 'DELETE', path: `${SPEC_URL}/fichiers/fichier-b/colonnes?colonne=Commentaire` })
+  })
+
+  it('créer une liste de valeurs, chaque valeur avec sa description', async () => {
+    const calls = setup()
+    await fileBlock('FICHIER_B')
+    await userEvent.click(screen.getByRole('button', { name: '+ Ajouter une liste' }))
+    const dialog = screen.getByRole('dialog', { name: 'Nouvelle liste de valeurs' })
+    await userEvent.type(within(dialog).getByLabelText(/Clé de la liste/), 'etats')
+    await userEvent.type(within(dialog).getByLabelText('Nom de la liste'), 'États')
+    for (const [rank, value, description] of [
+      [1, 'E1', 'Ouvert'],
+      [2, 'E2', 'Fermé'],
+    ] as const) {
+      await userEvent.click(within(dialog).getByRole('button', { name: '+ Ajouter une valeur' }))
+      await userEvent.type(within(dialog).getByLabelText(`Valeur ${rank}`), value)
+      await userEvent.type(within(dialog).getByLabelText(`Description de la valeur ${rank}`), description)
+    }
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(calls).toHaveLength(1))
+    expect(calls[0]).toEqual({
+      method: 'PUT',
+      path: `${SPEC_URL}/listes/etats`,
+      body: {
+        name: 'États',
+        description: '',
+        values: [
+          { value: 'E1', description: 'Ouvert' },
+          { value: 'E2', description: 'Fermé' },
+        ],
+        create: true,
+      },
+    })
+  })
+
+  it('ajouter une partie', async () => {
+    const calls = setup()
+    await fileBlock('FICHIER_B')
+    await userEvent.click(screen.getByRole('button', { name: '+ Ajouter une partie' }))
+    const form = screen.getByRole('form', { name: '+ Ajouter une partie' })
+    await userEvent.type(within(form).getByLabelText('Clé de la partie'), 'partie-c')
+    await userEvent.type(within(form).getByLabelText('Nom de la partie'), 'Partie C')
+    await userEvent.click(within(form).getByRole('button', { name: 'Ajouter' }))
+    await waitFor(() => expect(calls).toHaveLength(1))
+    expect(calls[0]).toEqual({ method: 'PUT', path: `${SPEC_URL}/parties/partie-c`, body: { name: 'Partie C', create: true } })
+  })
+
+  it('une erreur du serveur est montrée dans la fenêtre, qui reste ouverte', async () => {
+    setup({ refuse: { error: 'contract_files_duplicate', detail: '1.0 · fichier-b · Code' } })
+    const fileB = await fileBlock('FICHIER_B')
+    await userEvent.click(within(fileB).getByRole('button', { name: '+ Ajouter une colonne' }))
+    const dialog = screen.getByRole('dialog', { name: 'Nouvelle colonne de FICHIER_B' })
+    await userEvent.type(within(dialog).getByLabelText('Nom'), 'Code')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Enregistrer' }))
+    expect(await within(dialog).findByText('« 1.0 · fichier-b · Code » apparaît deux fois.')).toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: 'Nouvelle colonne de FICHIER_B' })).toBeInTheDocument()
+  })
+
+  it('sans « Contrats : modifier » : tout se lit, aucun bouton d’écriture', async () => {
+    setup({ capabilities: ['contrats:read'] })
+    const fileB = await fileBlock('FICHIER_B')
+    expect(within(fileB).getByRole('table', { name: 'Colonnes de FICHIER_B' })).toBeInTheDocument()
+    for (const name of ['+ Ajouter un fichier', '+ Ajouter une partie', '+ Ajouter une liste', 'Modifier le fichier', '+ Ajouter une colonne']) {
+      expect(screen.queryByRole('button', { name })).toBeNull()
+    }
+    expect(screen.queryByRole('button', { name: /^Monter|^Modifier|^Retirer/ })).toBeNull()
+    expect(screen.queryByRole('columnheader', { name: 'Actions' })).toBeNull()
+  })
+
+  it('plusieurs dizaines de colonnes : une recherche retrouve une colonne', async () => {
+    const many = Array.from({ length: 40 }, (_, i) => column(`Colonne_${String(i + 1).padStart(2, '0')}`))
+    const spec = { ...SPEC, files: [{ ...SPEC.files[1], columns: many }] }
+    setup({ spec })
+    const fileB = await fileBlock('FICHIER_B')
+    expect(within(fileB).getByText('40 colonnes')).toBeInTheDocument()
+    await userEvent.type(within(fileB).getByRole('searchbox', { name: 'Chercher une colonne' }), '_37')
+    const table = within(fileB).getByRole('table', { name: 'Colonnes de FICHIER_B' })
+    const rows = within(table).getAllByRole('row').slice(1)
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toHaveTextContent('37Colonne_37')
+    // Filtré, l'ordre ne se change pas.
+    expect(within(rows[0]).getByRole('button', { name: 'Monter Colonne_37' })).toBeDisabled()
+  })
+})

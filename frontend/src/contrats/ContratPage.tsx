@@ -27,6 +27,7 @@ import { ContractDescriptionSection } from './ContractDescriptionSection'
 import { UrlVersionDialog } from './UrlVersionDialog'
 import { RefreshUrlVersion, UrlOrigin } from './UrlVersionParts'
 import { SchemasSection, scrollToSchemas } from './SchemasSection'
+import { FilesSpecSections } from './FilesSpecSections'
 
 // Fiche d'un contrat (ticket 872a2cd7) : ses versions (déposées, ou marquées depuis raw
 // avec leur source et leur chemin), « Déposer une version » sur le modèle de l'onglet
@@ -179,22 +180,30 @@ function ContratScreen({ spaceId, branchId, contratKey }: { spaceId: string; bra
           <ContractDomainSection spaceId={spaceId} branchId={branchId} contract={data} editable={editable} />
           <ContractOwnerSection spaceId={spaceId} branchId={branchId} contract={data} editable={editable} />
           <ContractTagsSection spaceId={spaceId} branchId={branchId} contract={data} editable={editable} />
-          <VersionsSection
-            spaceId={spaceId}
-            branchId={branchId}
-            contract={data}
-            editable={editable}
-            shown={shownVersion}
-            onShow={setShownVersion}
-            onDeposit={(name) => setDepositing({ name })}
-            onDropFile={(file) => setDepositing({ name: null, file })}
-            onPickRaw={() => setPickingRaw(true)}
-            onAddUrl={() => setAddingUrl(true)}
-          />
-          {shownVersion ? (
-            <VersionView spaceId={spaceId} branchId={branchId} contract={data} name={shownVersion} />
-          ) : null}
-          <SchemasSection spaceId={spaceId} branchId={branchId} contract={data} editable={editable} />
+          {data.format === 'fichiers' ? (
+            // Contrat de fichiers (ticket c568a195) : le corps décrit des fichiers, écrits
+            // dans Ossie ; ni dépôt, ni version marquée depuis raw, ni schéma d'opération.
+            <FilesSpecSections spaceId={spaceId} branchId={branchId} contract={data} editable={editable} />
+          ) : (
+            <>
+              <VersionsSection
+                spaceId={spaceId}
+                branchId={branchId}
+                contract={data}
+                editable={editable}
+                shown={shownVersion}
+                onShow={setShownVersion}
+                onDeposit={(name) => setDepositing({ name })}
+                onDropFile={(file) => setDepositing({ name: null, file })}
+                onPickRaw={() => setPickingRaw(true)}
+                onAddUrl={() => setAddingUrl(true)}
+              />
+              {shownVersion ? (
+                <VersionView spaceId={spaceId} branchId={branchId} contract={data} name={shownVersion} />
+              ) : null}
+              <SchemasSection spaceId={spaceId} branchId={branchId} contract={data} editable={editable} />
+            </>
+          )}
           <FlowsSection contract={data} />
           <DocumentsSection
             spaceId={spaceId}
