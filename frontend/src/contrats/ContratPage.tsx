@@ -413,6 +413,8 @@ function VersionRow({
           <UrlOrigin spaceId={spaceId} branchId={branchId} contractKey={contractKey} version={version} />
         ) : version.origin === 'deposited' ? (
           t('contratOriginDeposited')
+        ) : version.origin === 'written' ? (
+          t('contratVersionOriginWritten')
         ) : (
           <span>
             {t('contratOriginRaw')} <span className="mono small">{version.source}</span> ·{' '}

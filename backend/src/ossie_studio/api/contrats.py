@@ -109,6 +109,8 @@ _STATUS = {
     "contract_domain_link_invalid": 422,
     "contract_version_taken": 409,
     "contract_version_already_exposed": 409,
+    "contract_version_frozen": 409,
+    "contract_files_item_not_found": 404,
 }
 
 
@@ -273,7 +275,8 @@ def _version_payload(
     own = [p.payload() for p in problems if p.field == f"versions[{rank}]"]
     return {
         "name": version.name,
-        "origin": "deposited" if version.deposited else "raw",
+        # Contrat de fichiers (ticket dd1813f8) : une version écrite dans Ossie.
+        "origin": "written" if version.written else "deposited" if version.deposited else "raw",
         "file": version.file,
         "source": version.source,
         "path": version.path,
@@ -282,6 +285,9 @@ def _version_payload(
         "fetched_at": version.fetched_at,
         # Swagger 2.0 converti (ticket 88b24cc4) : le fichier reçu, gardé à côté.
         "original": version.original,
+        # Note de version et date de mise à jour (contrat de fichiers, ticket dd1813f8).
+        "note": version.note,
+        "updated_at": version.updated_at,
         "available": version_content_path(root, raw, contract, version) is not None,
         "problems": own,
     }

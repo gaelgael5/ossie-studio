@@ -4228,7 +4228,7 @@ export interface ThemeMemberships {
 
 // Espace Contrats (epic « Contrats », tickets c6725ef9, 872a2cd7) : une API et ses
 // versions, déposées ou marquées depuis raw, et ses documents.
-export type ContratFormat = 'openapi' | 'graphql' | 'wsdl' | 'avro'
+export type ContratFormat = 'openapi' | 'graphql' | 'wsdl' | 'avro' | 'fichiers'
 
 export interface ContratProblem {
   path: string
@@ -4307,7 +4307,8 @@ export interface ContratFlowUse {
 
 export interface ContratVersionItem {
   name: string
-  origin: 'deposited' | 'raw'
+  /** written : version d'un contrat de fichiers, écrite dans Ossie (ticket dd1813f8). */
+  origin: 'deposited' | 'raw' | 'written'
   file: string
   source: string
   path: string
@@ -4317,6 +4318,9 @@ export interface ContratVersionItem {
   fetched_at?: string
   /** Swagger 2.0 converti en OpenAPI 3 (ticket 88b24cc4) : le fichier reçu, gardé à côté ; vide sinon. */
   original?: string
+  /** Contrat de fichiers (ticket dd1813f8) : note de version et date de mise à jour (ISO 8601, UTC). */
+  note?: string
+  updated_at?: string
   available: boolean
   problems: ContratProblem[]
 }

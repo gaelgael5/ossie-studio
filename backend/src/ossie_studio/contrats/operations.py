@@ -101,7 +101,10 @@ def version_operations(
     root: Path, raw: RawContracts | None, contract: Contract, version: ContractVersion
 ) -> set[str] | None:
     """Les opérations d'une version (vide si elle est indisponible ou illisible) ; None
-    pour une version marquée depuis raw qu'on ne peut pas vérifier ici (raw inconnu)."""
+    pour une version marquée depuis raw qu'on ne peut pas vérifier ici (raw inconnu). Une
+    version d'un contrat de fichiers (ticket dd1813f8) n'a pas d'opération."""
+    if version.written:
+        return set()
     if version.deposited:
         rel = version_content_path(root, raw, contract, version)
         return file_operations(contract.format, rel, (root / rel).read_bytes()) if rel else set()
