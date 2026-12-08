@@ -22,6 +22,7 @@ import { ContratDocumentView, useInvalidateContrats as useInvalidate } from './C
 import { ContractTagsSection } from './ContractTagsSection'
 import { ContractDomainSection } from './ContractDomainSection'
 import { ContractOwnerSection } from './ContractOwnerSection'
+import { ContractDescriptionSection } from './ContractDescriptionSection'
 import { UrlVersionDialog } from './UrlVersionDialog'
 import { RefreshUrlVersion, UrlOrigin } from './UrlVersionParts'
 import { SchemasSection, scrollToSchemas } from './SchemasSection'
@@ -173,6 +174,7 @@ function ContratScreen({ spaceId, branchId, contratKey }: { spaceId: string; bra
               ))}
             </ul>
           ) : null}
+          <ContractDescriptionSection spaceId={spaceId} branchId={branchId} contract={data} editable={editable} />
           <ContractDomainSection spaceId={spaceId} branchId={branchId} contract={data} editable={editable} />
           <ContractOwnerSection spaceId={spaceId} branchId={branchId} contract={data} editable={editable} />
           <ContractTagsSection spaceId={spaceId} branchId={branchId} contract={data} editable={editable} />

@@ -203,9 +203,15 @@ class Contract:
     # (`mapping`) ; vide pour un contrat qui n'est pas encore rangé. En dernier : les
     # contrats se construisent aussi par position.
     domain: str = ""
+    # Description libre, en Markdown (Gael, 07/12/2026 : « sur les contrats il manque un
+    # champ pour la description ») ; vide : aucune, et la clé n'est pas écrite. Après le
+    # domaine pour ne pas décaler les constructions par position.
+    description: str = ""
 
     def mapping(self) -> dict[str, Any]:
         out: dict[str, Any] = {"cle": self.key, "nom": self.name, "format": self.format}
+        if self.description:
+            out["description"] = self.description
         if self.tags:
             out["tags"] = list(self.tags)
         if self.owner:
@@ -401,6 +407,9 @@ def parse_contract(text: str) -> Contract:
         else (),
         # Propriétaire (ticket 1ec36a9e) : absent ou mal formé, aucun (contrat lisible).
         owner=data["proprietaire"] if isinstance(data.get("proprietaire"), str) else "",
+        # Description (07/12/2026) : absente ou mal formée, aucune (contrat d'avant lisible).
+        # Gardée telle quelle hors des blancs de bord : c'est du Markdown.
+        description=data["description"].strip() if isinstance(data.get("description"), str) else "",
         versions=tuple(
             ContractVersion(
                 name=_text(row.get("version")),

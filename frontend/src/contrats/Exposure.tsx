@@ -187,7 +187,9 @@ function ExposeContractDialog({
   const sameFormat = (contracts.data?.contracts ?? []).filter(
     (c) => c.format === format && !creatingDomain && c.domain === domainChoice,
   )
-  const [mode, setMode] = useState<'existing' | 'new'>('existing')
+  // Par défaut, un nouveau contrat (Gael, 07/12/2026 : « quand on choisit le domaine, après on
+  // tombe sur un contrat existant ; il faut par défaut tomber sur un nouveau contrat »).
+  const [mode, setMode] = useState<'existing' | 'new'>('new')
   const [chosen, setChosen] = useState('')
   // Nouveau contrat : nommé d'après le titre du contrat collecté (Gael, 04/12/2026 : « quand
   // je clique sur nouveau contrat je voudrais qu'il y ait le nom du contrat qu'on a dans les
