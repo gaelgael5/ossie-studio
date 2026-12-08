@@ -449,6 +449,8 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
               <SplitPane
                 id="carto-sequence-inspector"
                 defaultRatio={0.78}
+                collapsible="right"
+                collapseLabel={t('dslProperties')}
                 className="carto-seq-split"
                 left={
                   <div className="carto-seq-main">
@@ -519,6 +521,8 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
               <SplitPane
                 id="carto-sequence-toolbox"
                 defaultRatio={0.17}
+                collapsible="left"
+                collapseLabel={t('dslToolbox')}
                 className="carto-seq-split"
                 left={
                   <SequenceToolbox

@@ -12,6 +12,7 @@ import {
 } from '../components/settingsNav'
 import { useSession } from '../hooks'
 import { ApiKeysPage } from './ApiKeysPage'
+import { CompanionJournalPage } from './CompanionJournalPage'
 import { ConnectorsPage } from './ConnectorsPage'
 import { MailServerPage } from './MailServerPage'
 import { ParametersPage } from './ParametersPage'
@@ -38,6 +39,7 @@ const SECTIONS: Record<string, () => ReactElement> = {
   oidc: () => <ConnectorsPage />,
   'api-keys': () => <ApiKeysPage />,
   'profils-parsing': () => <ParsingProfilesPage />,
+  'journal-compagnon': () => <CompanionJournalPage />,
 }
 
 export function SettingsPage() {

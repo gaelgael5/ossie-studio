@@ -23,6 +23,7 @@ import { cartoDecisionContentQuery } from './diagramQueries'
 import { useRelatedNames } from './relatedNames'
 import type { DecisionView } from './DecisionEditor'
 import { DecisionToolbox } from './DecisionToolbox'
+import { CollapsibleSide, useCollapsed } from '../components/CollapsibleSide'
 import { DECISIONS_TAB_PATH } from './DecisionsTab'
 import { AttachableTypes, detailChoices, useTypesAccepting } from './detailStandards'
 import { cartoObjectPath } from './ObjectsTab'
@@ -104,6 +105,9 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
   // La grille de propriétés d'Ossie (ticket dd4e4967) : la sélection du schéma, et un compteur
   // de modifications du modèle qui lui fait relire le composant (Ctrl+Z compris).
   const [selection, setSelection] = useState<DmnSelectedElement[]>([])
+  // Côtés repliables (Gael, 08/12/2026), retenus par le navigateur.
+  const [toolboxCollapsed, setToolboxCollapsed] = useCollapsed('carto-dmn-toolbox')
+  const [propsCollapsed, setPropsCollapsed] = useCollapsed('carto-dmn-props')
   const [revision, setRevision] = useState(0)
   const summaryKey = ['carto-decision', spaceId, branchId, decisionKey]
   const decision = useQuery({
@@ -332,8 +336,21 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
               />
             </div>
           ))}
-          <div className={`carto-dmn-layout${editing ? '' : ' carto-dmn-layout-readonly'}`}>
-            {editing ? <DecisionToolbox groups={toolbox.data?.groupes ?? []} disabled={!ready} onPick={place} /> : null}
+          <div
+            className={`carto-dmn-layout${editing ? '' : ' carto-dmn-layout-readonly'}${
+              editing && toolboxCollapsed ? ' carto-dmn-toolbox-collapsed' : ''
+            }${propsCollapsed ? ' carto-dmn-props-collapsed' : ''}`}
+          >
+            {editing ? (
+              <CollapsibleSide
+                side="left"
+                label={t('dslToolbox')}
+                collapsed={toolboxCollapsed}
+                onCollapsed={setToolboxCollapsed}
+              >
+                <DecisionToolbox groups={toolbox.data?.groupes ?? []} disabled={!ready} onPick={place} />
+              </CollapsibleSide>
+            ) : null}
             {content.isLoading ? <p className="muted">{t('loading')}</p> : null}
             {content.data ? (
               <DecisionEditor
@@ -361,23 +378,30 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
                 }}
               />
             ) : null}
-            <aside className="carto-dmn-inspector" aria-label={t('cartoDmnProps')}>
-              {ready ? (
-                <DecisionInspector
-                  element={element.current}
-                  selection={selection}
-                  revision={revision}
-                  readOnly={!editing}
-                  spaceId={spaceId}
-                  branchId={branchId}
-                  decisionKey={decisionKey}
-                  onAttached={(tool) => {
-                    setDirty(true)
-                    warnIfMissing(tool)
-                  }}
-                />
-              ) : null}
-            </aside>
+            <CollapsibleSide
+              side="right"
+              label={t('dslProperties')}
+              collapsed={propsCollapsed}
+              onCollapsed={setPropsCollapsed}
+            >
+              <aside className="carto-dmn-inspector" aria-label={t('cartoDmnProps')}>
+                {ready ? (
+                  <DecisionInspector
+                    element={element.current}
+                    selection={selection}
+                    revision={revision}
+                    readOnly={!editing}
+                    spaceId={spaceId}
+                    branchId={branchId}
+                    decisionKey={decisionKey}
+                    onAttached={(tool) => {
+                      setDirty(true)
+                      warnIfMissing(tool)
+                    }}
+                  />
+                ) : null}
+              </aside>
+            </CollapsibleSide>
           </div>
         </>
       ) : null}

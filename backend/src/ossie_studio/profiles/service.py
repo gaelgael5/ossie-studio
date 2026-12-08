@@ -77,6 +77,20 @@ async def _global_capabilities(conn: asyncpg.Connection, user: User) -> set[str]
     return caps
 
 
+async def is_admin(conn: asyncpg.Connection, user: User) -> bool:
+    """La personne porte-t-elle un profil administrateur (personnel ou d'équipe) ? Pour
+    ce qui n'est ouvert qu'aux administrateurs, sans capacité à régler : le journal des
+    échanges avec le compagnon (Gael, 08/12/2026 : « admin seulement »)."""
+    found = await conn.fetchval(
+        "SELECT EXISTS (SELECT 1 FROM profiles p WHERE p.id = $1 AND p.is_admin) "
+        "OR EXISTS (SELECT 1 FROM user_teams ut JOIN teams t ON t.id = ut.team_id "
+        "JOIN profiles p ON p.id = t.profile_id WHERE ut.user_id = $2 AND p.is_admin)",
+        user.profile_id,
+        user.id,
+    )
+    return bool(found)
+
+
 def _scoped(rows: list[asyncpg.Record]) -> set[str]:
     caps: set[str] = set()
     for row in rows:

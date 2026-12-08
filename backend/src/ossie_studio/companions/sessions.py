@@ -30,6 +30,7 @@ import structlog
 from ossie_studio.companions import errors
 from ossie_studio.companions.catalog import BY_ID
 from ossie_studio.companions.confirmations import Confirmations
+from ossie_studio.companions.dsl_skills import builtin_skills
 from ossie_studio.companions.errors import CompanionError
 from ossie_studio.companions.mcp_session import attach_external_mcp
 from ossie_studio.companions.personalization import db_get_personalization
@@ -175,6 +176,8 @@ class CompanionSessions:
             # fois. Un changement — de la personne ou, pour un rôle, d'un administrateur
             # — vaut pour la prochaine session, jamais pour celle qui est ouverte.
             custom = await db_get_personalization(conn, user_id)
+            # Skills d'Ossie pour faire des DSL (08/12/2026), données à chaque session.
+            builtin = await builtin_skills(conn, custom.skills)
             mcp_token = await db_issue_mcp_token(conn, user_id, companion_id, mcp_url)
         confirmations = Confirmations(
             user_id, companion_id, lambda: self._allowed(user_id, companion_id)
@@ -192,6 +195,7 @@ class CompanionSessions:
             # la personnalisation, donc une fois ; cocher, décocher, valider, modifier ou
             # retirer une skill ne change que la session suivante.
             skills=custom.skills,
+            builtin_skills=builtin,
         )
         # MCP supplémentaires (ticket e1c4c9ae) : ceux que la personne a activés parmi le
         # catalogue validé, lus ici, une fois. Un MCP sans accès utilisable, refusé ou

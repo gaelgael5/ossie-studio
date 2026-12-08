@@ -95,6 +95,7 @@ from ossie_studio.mcp_surface.document_type_base import (
     Store,
 )
 from ossie_studio.mcp_surface.raw_documents import RawReader
+from ossie_studio.mcp_surface.suggest import did_you_mean
 from ossie_studio.parsers.application import extend_file, key_of
 from ossie_studio.referentiels.errors import ReferentielError
 from ossie_studio.referentiels.model import load_model, model_key
@@ -1539,11 +1540,14 @@ def get_document_type(name: str) -> DocumentType:
     """Le type de document de ce nom ; refus nommé s'il n'existe pas."""
     found = _BY_NAME.get(name)
     if found is None:
+        # Le nom exact proposé (08/12/2026) : `modele` → `carto_modele`.
+        hint, close = did_you_mean(name, _BY_NAME)
         raise DocumentError(
             "document_type_unknown",
             "document_type",
-            f"Type de document inconnu « {name} » ; types possibles : {', '.join(_BY_NAME)}.",
+            f"Type de document inconnu « {name} ».{hint} Types possibles : {', '.join(_BY_NAME)}.",
             received=name,
             expected=list(_BY_NAME),
+            **({"suggestions": close} if close else {}),
         )
     return found

@@ -127,6 +127,7 @@ async def test_reglage_complet_accepte_et_visible_pour_les_utilisateurs(
             "max_chars": 20_000,
             "max_attachment_bytes": 200 * 1024,
             "max_attachments": 10,
+            "journal_days": 90,
         }
     ]
 

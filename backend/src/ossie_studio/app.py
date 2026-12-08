@@ -16,6 +16,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 from starlette.middleware.sessions import SessionMiddleware
 
+from ossie_studio import logsink
 from ossie_studio.api.about import router as api_about_router
 from ossie_studio.api.agent_connections import router as api_agent_connections_router
 from ossie_studio.api.agent_profiles import router as api_agent_profiles_router
@@ -68,6 +69,7 @@ from ossie_studio.api.classification_rules import router as api_classification_r
 from ossie_studio.api.classifications import router as api_classifications_router
 from ossie_studio.api.companion_connections import router as api_companion_connections_router
 from ossie_studio.api.companion_imports import router as api_companion_imports_router
+from ossie_studio.api.companion_journal import router as api_companion_journal_router
 from ossie_studio.api.companion_mcp import router as api_companion_mcp_router
 from ossie_studio.api.companion_roles import router as api_companion_roles_router
 from ossie_studio.api.companion_skills import router as api_companion_skills_router
@@ -138,6 +140,7 @@ from ossie_studio.companions.catalog import GITHUB_COPILOT
 from ossie_studio.companions.copilot import CopilotRuntime
 from ossie_studio.companions.service import db_purge_companion_tokens, resolve_companion_token
 from ossie_studio.companions.sessions import CompanionSessions
+from ossie_studio.companions.turns import TurnJobs
 from ossie_studio.config import Settings
 from ossie_studio.contrats import rules as _contract_rules  # noqa: F401 — règle de publication des contrats
 from ossie_studio.crypto import CryptoService
@@ -258,6 +261,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             else None
         )
         # Sessions de compagnon (epic « Compagnons ») : une par personne, fermées à l'arrêt.
+        # Tours du compagnon détachés de la connexion (08/12/2026).
+        app.state.companion_turn_jobs = TurnJobs()
         app.state.companion_sessions = CompanionSessions(
             pool, app.state.crypto, app.state.companion_runtimes
         )
@@ -271,8 +276,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if settings.branch_watch_worker
             else None
         )
+        # Copie des journaux en base, si l'administrateur l'a activée (08/12/2026).
+        sink = (
+            asyncio.create_task(logsink.forever(pool, settings))
+            if settings.logsink_worker
+            else None
+        )
         async with app.state.mcp_session_manager.run():
             yield
+        if sink is not None:
+            sink.cancel()
+        await app.state.companion_turn_jobs.close_all()
         await app.state.companion_sessions.close_all()
         purge.cancel()
         if worker is not None:
@@ -399,6 +413,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_sources_router)
     app.include_router(api_branch_watch_router)
     app.include_router(api_space_plugins_router)
+    app.include_router(api_companion_journal_router)
     app.include_router(api_parsing_profiles_router)
     app.include_router(api_parsing_router)
     app.include_router(api_curation_router)

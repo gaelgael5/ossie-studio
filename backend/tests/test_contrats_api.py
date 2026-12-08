@@ -108,6 +108,8 @@ async def test_creer_et_deposer_une_version_openapi(space: ApiSpace) -> None:
         1,
     )
     assert item["state"] == "created"
+    # La dernière version, pour la vignette (08/12/2026).
+    assert item["latest_version"] == "v1"
 
 
 _SWAGGER_YAML = """swagger: '2.0'

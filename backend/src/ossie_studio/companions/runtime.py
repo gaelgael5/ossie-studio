@@ -85,6 +85,9 @@ class SessionSpec:
     # lues elles aussi une fois à l'ouverture. Chaque moteur les met sous la forme qu'il
     # attend (Copilot : `copilot_skills.py`). Vide : le moteur ne charge aucune skill.
     skills: tuple[SessionSkill, ...] = field(default=(), repr=False)
+    # Skills livrées par Ossie (faire des DSL, 08/12/2026), données à chaque session en plus
+    # de celles cochées ; une skill cochée du même nom les remplace (`dsl_skills.py`).
+    builtin_skills: tuple[SessionSkill, ...] = field(default=(), repr=False)
     # MCP supplémentaires (ticket e1c4c9ae) : ceux que la personne a activés parmi le
     # catalogue validé par l'administrateur, avec leurs outils autorisés et son accès.
     # Lus une fois à l'ouverture (`mcp_session.py`). Vide : la session n'a que le MCP

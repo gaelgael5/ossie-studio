@@ -332,6 +332,9 @@ def _summary(
         "versions_deposited": sum(1 for v in versions if v["origin"] == "deposited"),
         "versions_raw": sum(1 for v in versions if v["origin"] == "raw"),
         "versions_signaled": sum(1 for v in versions if v["problems"]),
+        # La dernière version, sur la vignette (Gael, 08/12/2026) : la dernière ajoutée au
+        # manifeste, dépôt, raw ou URL confondus.
+        "latest_version": contract.versions[-1].name if contract.versions else None,
         "documents": len(contract.documents),
         "tags": list(contract.tags),
         # Propriétaire (ticket 1ec36a9e), « type/CLÉ » : l'écran le nomme et signale un

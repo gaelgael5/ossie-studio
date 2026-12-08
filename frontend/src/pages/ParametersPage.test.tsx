@@ -127,6 +127,23 @@ describe('ParametersPage — intervalle de la file de validation (ticket 6b171b7
   })
 })
 
+describe('ParametersPage — copie des journaux en base (08/12/2026)', () => {
+  it('un interrupteur : coché, il enregistre 1', async () => {
+    const SWITCH = { ...DEFAULT, key: 'logs_to_database', value: 0, default: 0, minimum: 0, maximum: 1, unit: 'switch' }
+    const on = { ...SWITCH, value: 1, source: 'page', updated_by: 'admin@example.org' }
+    const calls = setup([{ settings: [SWITCH] }, on, { settings: [on] }])
+    const box = await screen.findByRole('checkbox', { name: 'Copie des journaux en base' })
+    expect(box).not.toBeChecked()
+    expect(screen.getByText('coupé')).toBeInTheDocument()
+    await userEvent.click(box)
+    await userEvent.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(calls.some((c) => c.init?.method === 'PUT')).toBe(true))
+    const put = calls.find((c) => c.init?.method === 'PUT')
+    expect(put?.path).toBe('/api/settings/logs_to_database')
+    expect(JSON.parse(String(put?.init?.body))).toEqual({ value: 1 })
+  })
+})
+
 describe('ParametersPage — adresse publique (déplacée depuis Inscriptions le 03/12/2026)', () => {
   it('montre l’adresse utilisée, enregistre la saisie sur sa propre route, puis permet d’y revenir', async () => {
     const calls = setup([{ settings: [DEFAULT] }])

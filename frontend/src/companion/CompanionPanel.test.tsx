@@ -188,6 +188,8 @@ describe('Volet du compagnon', () => {
     expect(posts[0]!.body).toEqual({
       text: 'décris-le',
       context: { screen: '/objet', object: { type: 'application', key: 'CRM' } },
+      // Reprise après coupure (08/12/2026) : le navigateur reconnaît son tour.
+      client_turn_id: expect.any(String),
     })
   })
 
@@ -296,6 +298,22 @@ describe('Volet du compagnon : accueil et fichiers joints (07/12/2026)', () => {
     await waitFor(() => expect(posts).toHaveLength(1))
     expect(posts[0]!.body.attachments).toEqual([{ name: 'clients.csv', content: 'id;nom\n1;Ana' }])
     await waitFor(() => expect(within(panel).queryByRole('button', { name: 'Retirer clients.csv' })).not.toBeInTheDocument())
+  })
+
+  it('une présentation .pptx part en base64 (lue par le serveur) ; un .ppt est refusé (08/12/2026)', async () => {
+    setup()
+    const { user, panel } = await openPanel()
+    const input = within(panel).getByTestId('companion-file-input')
+    await user.upload(input, new File(['ancien'], 'vieux.ppt'))
+    expect(
+      await within(panel).findByText('« vieux.ppt » n’a pas été joint : l’ancien format .ppt n’est pas lu. Enregistrez la présentation en .pptx.'),
+    ).toBeInTheDocument()
+    await user.upload(input, new File(['PK\u0003\u0004'], 'revue.pptx'))
+    const files = await within(panel).findByRole('list', { name: 'Fichiers joints' })
+    expect(within(files).getByText('présentation, lue par le serveur')).toBeInTheDocument()
+    await user.click(within(panel).getByRole('button', { name: 'Envoyer' }))
+    await waitFor(() => expect(posts).toHaveLength(1))
+    expect(posts[0]!.body.attachments).toEqual([{ name: 'revue.pptx', content: btoa('PK\u0003\u0004'), encoding: 'base64' }])
   })
 
   it('un fichier se retire avant l’envoi', async () => {

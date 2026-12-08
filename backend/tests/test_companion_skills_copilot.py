@@ -51,6 +51,7 @@ from ossie_studio.companions.copilot_skills import (
     skill_markdown,
     yaml_string,
 )
+from ossie_studio.companions.dsl_skills import BUILTIN as DSL_SKILLS
 from ossie_studio.companions.runtime import SessionSkill, SessionSpec
 from ossie_studio.config import Settings
 from ossie_studio.crypto import SecretValue
@@ -88,6 +89,13 @@ def _spec(*skills: SessionSkill, token: str = ANA) -> SessionSpec:
 def _folders(root: Path) -> list[Path]:
     """Les répertoires de skills présents."""
     return sorted(root.glob("ossie-skills-*"))
+
+
+def _checked(tree: dict[str, str]) -> dict[str, str]:
+    """Les skills cochées d'un répertoire de session, sans celles livrées par Ossie pour
+    faire des DSL (données à chaque session depuis le 08/12/2026)."""
+    builtin = {f"{s.name}/" for s in DSL_SKILLS}
+    return {k: v for k, v in tree.items() if not any(k.startswith(b) for b in builtin)}
 
 
 def _tree(root: Path) -> dict[str, str]:
@@ -752,8 +760,12 @@ async def test_les_skills_cochees_sont_ecrites_pour_la_session_puis_supprimees_a
     assert [e["type"] for e in events] == ["message", "done"]
     (folder,) = _folders(temp_root)
     assert sdk.opened[0]["skills"]["directories"] == [str(folder)]
-    # Les deux skills cochées, et elles seules.
-    assert sdk.disk[0] == {
+    # Les skills d'Ossie pour les DSL, données à chaque session (08/12/2026)…
+    assert {k.split("/")[0] for k in sdk.disk[0]} - {"audit", "revue"} == {
+        s.name for s in DSL_SKILLS
+    }
+    # … et les deux skills cochées, et elles seules.
+    assert _checked(sdk.disk[0]) == {
         f"audit/{SKILL_FILE}": '---\nname: "audit"\ndescription: "Audite un domaine."\n---\n\n'
         "Audite.\n",
         f"revue/{SKILL_FILE}": '---\nname: "revue"\ndescription: "Relit un contrat."\n---\n\n'
@@ -766,7 +778,7 @@ async def test_les_skills_cochees_sont_ecrites_pour_la_session_puis_supprimees_a
     assert (await client.delete(f"{SKILLS}/{audit_id}")).status_code == 200
     _events(await _say(ana, "encore"))
     assert len(sdk.opened) == 1 and _folders(temp_root) == [folder]
-    assert sorted(_tree(folder)) == [f"audit/{SKILL_FILE}", f"revue/{SKILL_FILE}"]
+    assert sorted(_checked(_tree(folder))) == [f"audit/{SKILL_FILE}", f"revue/{SKILL_FILE}"]
 
     # « Nouvelle conversation » : le répertoire part avec la session ; la suivante a le
     # sien, avec les skills du moment — sans celle qui vient d'être retirée, sans erreur.
@@ -776,7 +788,7 @@ async def test_les_skills_cochees_sont_ecrites_pour_la_session_puis_supprimees_a
     assert [e["type"] for e in events] == ["message", "done"]
     (again,) = _folders(temp_root)
     assert again != folder
-    assert sorted(sdk.disk[1]) == [f"revue/{SKILL_FILE}"]
+    assert sorted(_checked(sdk.disk[1])) == [f"revue/{SKILL_FILE}"]
 
 
 async def test_session_inactive_fermee_son_repertoire_est_supprime(
@@ -820,7 +832,7 @@ async def test_ouverture_refusee_par_le_moteur_la_personne_a_un_refus_et_rien_ne
 
     assert response.status_code == 502, response.text
     assert response.json()["error"] == errors.COMPANION_PROVIDER_UNAVAILABLE
-    assert len(sdk.disk[0]) == 2 and _folders(temp_root) == []
+    assert len(_checked(sdk.disk[0])) == 2 and _folders(temp_root) == []
 
 
 async def test_arret_de_l_application_les_repertoires_sont_supprimes(

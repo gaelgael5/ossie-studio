@@ -13,6 +13,7 @@ jeton, licence…) sont des réponses d'erreur ordinaires, avec leur code.
 from __future__ import annotations
 
 import json
+import time
 import uuid
 from collections.abc import AsyncIterator
 from typing import Any
@@ -22,9 +23,14 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from ossie_studio.api.common import CurrentUser
-from ossie_studio.app_settings.service import COMPANION_ATTACHMENT_MAX_BYTES, value_of
+from ossie_studio.app_settings.service import (
+    COMPANION_ATTACHMENT_MAX_BYTES,
+    COMPANION_JOURNAL_DAYS,
+    value_of,
+)
 from ossie_studio.companions import attachments as attached
 from ossie_studio.companions import errors as companion_errors
+from ossie_studio.companions import journal
 from ossie_studio.companions.catalog import BY_ID, CATALOG
 from ossie_studio.companions.conversation import (
     ReplyRecorder,
@@ -34,9 +40,10 @@ from ossie_studio.companions.conversation import (
     replay_prefix,
 )
 from ossie_studio.companions.errors import CompanionError
-from ossie_studio.companions.runtime import CompanionEvent
+from ossie_studio.companions.file_skills import db_file_type_skills, skills_block
 from ossie_studio.companions.sessions import CompanionSessions
 from ossie_studio.companions.settings import db_list_accepted
+from ossie_studio.companions.turns import Finish, TurnJob, TurnJobs
 from ossie_studio.deps import ConnDep, get_settings
 from ossie_studio.errors import ApiError
 from ossie_studio.mcp_surface.guard import resource_url
@@ -87,6 +94,9 @@ class MessageIn(BaseModel):
     context: MessageContext | None = None
     # Fichiers texte joints, lus par le navigateur (demande de Gael du 07/12/2026).
     attachments: list[attached.Attachment] = Field(default_factory=list)
+    # Identifiant donné par le navigateur à son envoi (08/12/2026) : revenu après une
+    # coupure, il reconnaît son tour (`/turn`) — ou sait que l'envoi n'est pas arrivé.
+    client_turn_id: str = Field(default="", max_length=100)
 
 
 def _sessions(request: Request) -> CompanionSessions:
@@ -109,10 +119,10 @@ async def _remember_page(conn: ConnDep, user_id: uuid.UUID, context: MessageCont
     await db_set_page(conn, user_id, context.screen, space_id, selected)
 
 
-def _prompt(body: MessageIn) -> str:
-    """Le message tel que le compagnon le reçoit : précédé du contexte d'écran, puis des
-    fichiers joints."""
-    files = attached.prompt_block(body.attachments)
+def _prompt(body: MessageIn, skills: str = "") -> str:
+    """Le message tel que le compagnon le reçoit : précédé du contexte d'écran, des
+    skills d'analyse des fichiers joints, puis des fichiers."""
+    files = skills + attached.prompt_block(body.attachments)
     if body.context is None:
         return files + body.text
     where = f"screen {body.context.screen}"
@@ -146,21 +156,15 @@ def _check_message(body: MessageIn, max_bytes: int) -> None:
         )
 
 
-async def _relay(
-    request: Request,
-    user_id: uuid.UUID,
-    companion_id: str,
-    events: AsyncIterator[CompanionEvent],
-) -> AsyncIterator[str]:
-    """Relaie la réponse en SSE et la stocke à la fin du tour, même interrompu."""
-    recorder = ReplyRecorder()
-    try:
-        async for event in events:
-            recorder.add(event)
-            yield f"data: {json.dumps(event.payload(), ensure_ascii=False)}\n\n"
-    finally:
-        if recorder.content or recorder.tools or recorder.error:
-            async with request.app.state.pool.acquire() as conn:
+def _finisher(
+    request: Request, user_id: uuid.UUID, companion_id: str, turn_id: uuid.UUID, started: float
+) -> Finish:
+    """Ce que le tour range à sa fin, navigateur présent ou non : la réponse dans la
+    conversation (même interrompue), et toujours dans le journal, même vide."""
+
+    async def finish(recorder: ReplyRecorder) -> None:
+        async with request.app.state.pool.acquire() as conn:
+            if recorder.content or recorder.tools or recorder.error:
                 await db_add_message(
                     conn,
                     user_id,
@@ -170,6 +174,37 @@ async def _relay(
                     recorder.tools,
                     recorder.error,
                 )
+            await journal.end_turn(
+                conn,
+                turn_id=turn_id,
+                user_id=user_id,
+                companion_id=companion_id,
+                content=recorder.content,
+                tools=list(recorder.tools),
+                error=recorder.error,
+                duration_ms=_elapsed(started),
+            )
+
+    return finish
+
+
+async def _sse(job: TurnJob, after: int) -> AsyncIterator[str]:
+    """Les fragments du tour en SSE, chacun avec son numéro (`seq`) : le navigateur coupé
+    reprend au suivant. Sa déconnexion n'arrête que cette lecture, jamais le tour."""
+    async for payload in job.follow(after):
+        yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+
+def _turns(request: Request) -> TurnJobs:
+    jobs: TurnJobs = request.app.state.companion_turn_jobs
+    return jobs
+
+
+_SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
+
+
+def _elapsed(started: float) -> float:
+    return round((time.perf_counter() - started) * 1000, 1)
 
 
 @router.get("")
@@ -188,6 +223,7 @@ async def list_available(
         )
     }
     max_bytes = await _attachment_max_bytes(conn, request)
+    journal_days = await value_of(conn, await get_settings(request), COMPANION_JOURNAL_DAYS)
     return [
         {
             "id": c.id,
@@ -196,6 +232,8 @@ async def list_available(
             "max_chars": MAX_PROMPT_CHARS,
             "max_attachment_bytes": max_bytes,
             "max_attachments": attached.MAX_ATTACHMENTS,
+            # La mention du volet : les échanges sont conservés tant de jours (08/12/2026).
+            "journal_days": journal_days,
         }
         for c in CATALOG
         if c.id in accepted
@@ -224,13 +262,47 @@ async def clear_conversation(
 async def send_message(
     companion_id: str, body: MessageIn, conn: ConnDep, request: Request, user: CurrentUser
 ) -> StreamingResponse:
+    # Fichiers bureautiques (08/12/2026) : un .pptx devient son texte avant les bornes.
+    decoded, refused = attached.decode(body.attachments)
+    if refused is not None:
+        raise ApiError("invalid_request", status_code=400, fields=[refused])
+    body = body.model_copy(update={"attachments": decoded})
     _check_message(body, await _attachment_max_bytes(conn, request))
     history = await db_list_messages(conn, user.id, companion_id)
+    # Skills d'analyse par type de fichier, données d'office (Gael, 08/12/2026).
+    file_skills = await db_file_type_skills(
+        conn, {attached.extension(a.name) for a in body.attachments}
+    )
+    prompt = _prompt(body, skills_block(file_skills))
+    # Journal (08/12/2026) : le tour s'ouvre avant l'appel au moteur, pour que les appels
+    # d'outils qu'il fait s'y rattachent ; un refus du moteur y est rangé aussi.
+    started = time.perf_counter()
+    turn_id = await journal.start_turn(
+        conn,
+        request.app.state,
+        user_id=user.id,
+        companion_id=companion_id,
+        text=body.text,
+        context=body.context.model_dump(mode="json") if body.context is not None else None,
+        attachments=attached.summary(body.attachments),
+        prompt=prompt,
+        keep_days=await value_of(conn, await get_settings(request), COMPANION_JOURNAL_DAYS),
+    )
     try:
         events = await _sessions(request).stream(
-            user.id, companion_id, _prompt(body), resource_url(request), replay_prefix(history)
+            user.id, companion_id, prompt, resource_url(request), replay_prefix(history)
         )
     except CompanionError as exc:
+        await journal.end_turn(
+            conn,
+            turn_id=turn_id,
+            user_id=user.id,
+            companion_id=companion_id,
+            content="",
+            tools=[],
+            error=exc.code,
+            duration_ms=_elapsed(started),
+        )
         raise ApiError(exc.code, status_code=_STATUS[exc.code]) from exc
     if body.context is not None:
         await _remember_page(conn, user.id, body.context)
@@ -243,12 +315,41 @@ async def send_message(
         body.text,
         attachments=attached.summary(body.attachments),
     )
-    return StreamingResponse(
-        _relay(request, user.id, companion_id, events),
-        media_type="text/event-stream",
-        # Pas de mise en tampon par un relais : chaque fragment part aussitôt.
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    # Le tour tourne dans une tâche du serveur (08/12/2026) : il va au bout même si le
+    # navigateur se coupe ; celui-ci lit les fragments et peut reprendre (`/turn/events`).
+    job = _turns(request).start(
+        (user.id, companion_id),
+        turn_id,
+        body.text,
+        attached.summary(body.attachments),
+        body.client_turn_id,
+        events,
+        _finisher(request, user.id, companion_id, turn_id, started),
     )
+    # Pas de mise en tampon par un relais : chaque fragment part aussitôt.
+    return StreamingResponse(_sse(job, 0), media_type="text/event-stream", headers=_SSE_HEADERS)
+
+
+@router.get("/{companion_id}/turn")
+async def turn_state(companion_id: str, request: Request, user: CurrentUser) -> dict[str, Any]:
+    """Le dernier tour de la personne avec ce compagnon : en cours, fini, ou aucun. Le
+    navigateur revenu (réseau rétabli, page rouverte) sait s'il doit reprendre la lecture."""
+    _companion_or_404(companion_id)
+    job = _turns(request).get((user.id, companion_id))
+    return job.state() if job is not None else {"state": "idle"}
+
+
+@router.get("/{companion_id}/turn/events")
+async def turn_events(
+    companion_id: str, request: Request, user: CurrentUser, after: int = 0
+) -> StreamingResponse:
+    """La suite du dernier tour à partir du fragment `after` : les fragments manqués,
+    puis le direct jusqu'à la fin."""
+    _companion_or_404(companion_id)
+    job = _turns(request).get((user.id, companion_id))
+    if job is None:
+        raise ApiError("not_found", status_code=404)
+    return StreamingResponse(_sse(job, after), media_type="text/event-stream", headers=_SSE_HEADERS)
 
 
 class DecisionBody(BaseModel):

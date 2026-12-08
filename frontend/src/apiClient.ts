@@ -109,12 +109,22 @@ export interface SessionState {
   language?: string
   /** La culture du compte (ticket 27392178) : `fr-FR`, `en-US`… ; « » : aucune. */
   culture?: string
+  /** Porte un profil administrateur : ce qui n'est ouvert qu'à eux (journal du compagnon). */
+  is_admin?: boolean
 }
+
+/** Pseudo-capacité des écrans réservés aux administrateurs, sans droit réglable (journal
+ * du compagnon, Gael 08/12/2026) : ajoutée par `sessionCapabilities` quand `is_admin`. */
+export const ADMIN_ONLY = '@admin'
 
 /** Capacités qui ouvrent un écran : globales + gagnées sur au moins un espace.
  * Le serveur reste juge espace par espace ; l'écran ne fait que montrer. */
 export function sessionCapabilities(session: SessionState | undefined): string[] {
-  return [...(session?.capabilities ?? []), ...(session?.space_capabilities ?? [])]
+  return [
+    ...(session?.capabilities ?? []),
+    ...(session?.space_capabilities ?? []),
+    ...(session?.is_admin ? [ADMIN_ONLY] : []),
+  ]
 }
 
 export interface ProfileItem {
@@ -694,7 +704,7 @@ export interface AppSetting {
   updated_at: string | null
   updated_by: string | null
   /** L'unité de la valeur rangée : octets (saisie en Ko) ou minutes. */
-  unit?: 'bytes' | 'minutes'
+  unit?: 'bytes' | 'minutes' | 'days' | 'switch'
 }
 
 export interface ParsingPlugin {
@@ -3091,6 +3101,53 @@ export interface CompanionAvailable {
   max_attachment_bytes: number
   /** Nombre maximal de fichiers joints à un message. */
   max_attachments: number
+  /** Durée de conservation des échanges au journal, en jours (mention du volet). */
+  journal_days?: number
+}
+
+/** Un tour du journal des échanges avec le compagnon (08/12/2026), en résumé. */
+export interface CompanionJournalTurn {
+  turn_id: string
+  email: string
+  companion_id: string
+  started_at: string
+  message: string
+  tool_calls: number
+  errors: number
+  duration_ms: number | null
+  answered: boolean
+}
+
+/** Un événement d'un tour : le message, un appel d'outil ou la réponse. */
+export interface CompanionJournalEvent {
+  kind: 'user' | 'tool' | 'assistant'
+  at: string
+  content?: string
+  context?: Record<string, unknown> | null
+  attachments?: { name: string; size: number }[]
+  prompt?: string | null
+  tool?: string
+  arguments?: Record<string, unknown>
+  result?: string
+  outcome?: string
+  tools?: { tool: string; success: boolean }[]
+  error?: string | null
+  duration_ms?: number | null
+}
+
+export interface CompanionJournalFilter {
+  email?: string
+  text?: string
+  errors?: boolean
+}
+
+function journalQuery(f: CompanionJournalFilter, extra: Record<string, string> = {}): string {
+  const params = new URLSearchParams(extra)
+  if (f.email) params.set('email', f.email)
+  if (f.text) params.set('text', f.text)
+  if (f.errors) params.set('errors', 'true')
+  const query = params.toString()
+  return query ? `?${query}` : ''
 }
 
 /** Ma liaison à un compagnon accepté (ticket 97a9e0c6) : jamais le jeton. */
@@ -3482,10 +3539,12 @@ export interface CompanionAttachmentInfo {
   size: number
 }
 
-/** Un fichier texte joint à un message, lu par le navigateur. */
+/** Un fichier joint à un message, lu par le navigateur : du texte, ou un .pptx en
+ * base64 dont le serveur tire le texte (08/12/2026). */
 export interface CompanionAttachment {
   name: string
   content: string
+  encoding?: 'text' | 'base64'
 }
 
 /** Un fragment de la réponse, reçu au fil de l'eau (SSE). */
@@ -3499,6 +3558,8 @@ export interface CompanionEvent {
   /** Demande de confirmation d'une écriture (ticket 33ce53bb). */
   arguments?: Record<string, unknown>
   destructive?: boolean
+  /** Numéro du fragment dans le tour : la reprise après coupure part du suivant. */
+  seq?: number
 }
 
 /** Ce que la personne regarde quand elle écrit : l'écran, et l'objet sélectionné s'il y en a un. */
@@ -3525,6 +3586,17 @@ async function streamCompanionMessage(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   })
+  await readEvents(response, onEvent)
+}
+
+/** La suite du dernier tour à partir du fragment `after` (08/12/2026) : le navigateur
+ * revenu après une coupure reçoit les fragments manqués, puis le direct. */
+async function streamCompanionTurn(id: string, after: number, onEvent: (event: CompanionEvent) => void): Promise<void> {
+  const response = await send(`/api/companions/${encodeURIComponent(id)}/turn/events?after=${after}`, {})
+  await readEvents(response, onEvent)
+}
+
+async function readEvents(response: Response, onEvent: (event: CompanionEvent) => void): Promise<void> {
   if (!response.ok) throw new ApiRequestError((await readJson(response)) as ApiErrorBody, response.status)
   if (!response.body) return
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
@@ -3541,6 +3613,17 @@ async function streamCompanionMessage(
       cut = buffer.indexOf('\n\n')
     }
   }
+}
+
+/** Le dernier tour de la personne avec un compagnon (08/12/2026). */
+export interface CompanionTurnState {
+  state: 'idle' | 'running' | 'done'
+  turn_id?: string
+  /** L'identifiant donné par le navigateur à l'envoi : il y reconnaît son tour. */
+  client_turn_id?: string
+  text?: string
+  attachments?: { name: string; size: number }[]
+  events?: number
 }
 
 /** Le paramétrage des inscriptions (ticket 1061cd69). */
@@ -4145,6 +4228,8 @@ export interface ContratSummary {
   versions_deposited: number
   versions_raw: number
   versions_signaled: number
+  /** La dernière version ajoutée au manifeste (vignette), null sans version. */
+  latest_version?: string | null
   documents: number
   problems: ContratProblem[]
   state: 'created' | 'modified' | null
@@ -5228,6 +5313,8 @@ export const api = {
   clearCompanionConversation: (id: string) =>
     apiFetch<void>(`/api/companions/${encodeURIComponent(id)}/conversation`, { method: 'DELETE' }),
   streamCompanionMessage,
+  streamCompanionTurn,
+  getCompanionTurn: (id: string) => apiFetch<CompanionTurnState>(`/api/companions/${encodeURIComponent(id)}/turn`),
   decideCompanionWrite: (id: string, callId: string, accepted: boolean) =>
     apiFetch<void>(`/api/companions/${encodeURIComponent(id)}/confirmations/${encodeURIComponent(callId)}`, {
       method: 'POST',
@@ -6984,6 +7071,16 @@ export const api = {
     apiFetch<{ plugins: { id: string; label: string; globs: string[] }[] }>(
       '/api/parsing/code-plugins',
     ),
+  listCompanionJournal: (f: CompanionJournalFilter, offset: number) =>
+    apiFetch<{ turns: CompanionJournalTurn[]; total: number }>(
+      `/api/companion-journal${journalQuery(f, { limit: '50', offset: String(offset) })}`,
+    ),
+  getCompanionJournalTurn: (turnId: string) =>
+    apiFetch<{ turn_id: string; email: string; companion_id: string; events: CompanionJournalEvent[] }>(
+      `/api/companion-journal/${encodeURIComponent(turnId)}`,
+    ),
+  exportCompanionJournal: (f: CompanionJournalFilter) =>
+    apiFetch<{ turns: unknown[] }>(`/api/companion-journal/export${journalQuery(f)}`),
   listParsingPlugins: () => apiFetch<{ plugins: ParsingPlugin[] }>('/api/parsing/plugins'),
   // Profils de parsing (Gael, 08/12/2026) : une source Git en choisit un et le suit.
   listParsingProfiles: () => apiFetch<{ profiles: ParsingProfile[] }>('/api/parsing/profiles'),

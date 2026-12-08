@@ -28,6 +28,9 @@ from ossie_studio.config import Settings
 DOCUMENT_MAX_BYTES = "document_max_bytes"
 VALIDATION_INTERVAL_MINUTES = "validation_interval_minutes"
 COMPANION_ATTACHMENT_MAX_BYTES = "companion_attachment_max_bytes"
+COMPANION_JOURNAL_DAYS = "companion_journal_days"
+LOGS_TO_DATABASE = "logs_to_database"
+LOGS_RETENTION_DAYS = "logs_retention_days"
 
 
 @dataclass(frozen=True)
@@ -39,7 +42,8 @@ class SettingDef:
     minimum: int
     maximum: int
     default: Callable[[Settings], int]
-    # L'unité de la valeur rangée : « bytes » (saisie en Ko à l'écran) ou « minutes ».
+    # L'unité de la valeur rangée : « bytes » (saisie en Ko à l'écran), « minutes »,
+    # « days » ou « switch » (0 ou 1, une case à cocher à l'écran).
     unit: str = "bytes"
 
 
@@ -70,6 +74,33 @@ DEFINITIONS: dict[str, SettingDef] = {
         minimum=1024,
         maximum=2 * 1024 * 1024,
         default=lambda settings: settings.companion_attachment_max_bytes,
+    ),
+    # Conservation du journal des échanges avec le compagnon (Gael, 08/12/2026) : 90 jours
+    # par défaut, d'un jour à dix ans ; au-delà, les échanges sont purgés.
+    COMPANION_JOURNAL_DAYS: SettingDef(
+        COMPANION_JOURNAL_DAYS,
+        minimum=1,
+        maximum=3650,
+        default=lambda settings: settings.companion_journal_days,
+        unit="days",
+    ),
+    # Copie des journaux en base (Gael, 08/12/2026 : « l'activation des logs en base est
+    # manuelle par l'administrateur ») : coupée par défaut.
+    LOGS_TO_DATABASE: SettingDef(
+        LOGS_TO_DATABASE,
+        minimum=0,
+        maximum=1,
+        default=lambda settings: settings.logs_to_database,
+        unit="switch",
+    ),
+    # Conservation de la copie : 14 jours par défaut, d'un jour à un an ; les partitions
+    # plus anciennes sont supprimées.
+    LOGS_RETENTION_DAYS: SettingDef(
+        LOGS_RETENTION_DAYS,
+        minimum=1,
+        maximum=365,
+        default=lambda settings: settings.logs_retention_days,
+        unit="days",
     ),
 }
 

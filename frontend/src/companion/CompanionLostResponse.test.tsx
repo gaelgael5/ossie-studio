@@ -15,11 +15,13 @@ import { CompanionToggle } from './CompanionToggle'
 // « Une erreur est survenue (unknown) » ; ils rendent maintenant les mêmes erreurs nommées
 // que le reste de l'écran (« l'opération a pu aboutir »), et l'état réel est relu.
 
-type Answer = 'html504' | 'network' | 'cut' | 'garbled' | 'busy'
+type Answer = 'html504' | 'network' | 'cut' | 'garbled' | 'busy' | 'resume'
 
 let answer: Answer = 'html504'
 let stored: { id: number; role: 'user' | 'assistant'; content: string; tools: unknown[]; error: null }[] = []
 let screenReads = 0
+let sentTurnId = ''
+const resumed: string[] = []
 
 function sse(events: object[]): string {
   return events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join('')
@@ -53,12 +55,15 @@ function messagesResponse(): Promise<Response> {
         new Response('data: <html>\n\n', { status: 200, headers: { 'Content-Type': 'text/event-stream' } }),
       )
     case 'cut':
+    case 'resume':
       return Promise.resolve(new Response(cutStream(), { status: 200, headers: { 'Content-Type': 'text/event-stream' } }))
   }
 }
 
 beforeEach(() => {
   answer = 'html504'
+  sentTurnId = ''
+  resumed.length = 0
   stored = []
   screenReads = 0
   localStorage.clear()
@@ -71,7 +76,17 @@ beforeEach(() => {
         return json([{ id: 'github-copilot', label: 'GitHub Copilot', linked: true, max_chars: 200 }])
       }
       if (path.endsWith('/conversation') && method === 'GET') return json({ messages: stored })
+      if (answer === 'resume' && sentTurnId && path.endsWith('/turn')) {
+        return json({ state: 'running', client_turn_id: sentTurnId, events: 3, text: 'bonjour' })
+      }
+      if (answer === 'resume' && path.includes('/turn/events')) {
+        resumed.push(path)
+        return Promise.resolve(
+          new Response(sse([{ type: 'delta', text: ' et je finis', seq: 1 }, { type: 'done', seq: 2 }]), { status: 200 }),
+        )
+      }
       if (path.endsWith('/messages')) {
+        sentTurnId = (JSON.parse(String(init?.body)) as { client_turn_id: string }).client_turn_id
         // Le serveur a pu aller au bout : il stocke la question et la réponse, même
         // quand la réponse n'arrive pas jusqu'à l'écran.
         if (answer !== 'busy' && answer !== 'network') {
@@ -149,6 +164,14 @@ describe('Volet du compagnon : réponse illisible ou perdue (ticket 00e3c301)', 
     expect(within(panel).queryByText(/unknown/)).not.toBeInTheDocument()
     expect(await within(panel).findByText('Réponse stockée par le serveur')).toBeInTheDocument()
     await waitFor(() => expect(screenReads).toBe(2))
+  })
+
+  it('flux coupé, tour retrouvé côté serveur : reprise au fragment suivant, sans erreur (08/12/2026)', async () => {
+    answer = 'resume'
+    const panel = await sendMessage()
+    await waitFor(() => expect(resumed).toEqual(['/api/companions/github-copilot/turn/events?after=0']))
+    expect(await within(panel).findByText('Réponse stockée par le serveur')).toBeInTheDocument()
+    expect(within(panel).queryByText(/L’opération a pu aboutir/)).not.toBeInTheDocument()
   })
 
   it('refus nommé du serveur : son message, l’écran n’est pas relu', async () => {

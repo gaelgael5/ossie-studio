@@ -49,7 +49,7 @@ function summary(key: string, name: string, format: string, extra: Record<string
 }
 
 const LIST = [
-  summary('CTR-COMMANDES', 'API Commandes', 'openapi', { versions_raw: 1, versions_signaled: 1, documents: 3 }),
+  summary('CTR-COMMANDES', 'API Commandes', 'openapi', { versions_raw: 1, versions_signaled: 1, documents: 3, latest_version: 'v2' }),
   summary('CTR-COLIS', 'Colis', 'graphql', { domain: 'logistique', path: 'contrats/logistique.ctr-colis.contrat.yaml' }),
   summary('CTR-SOAP', 'Service SOAP', 'wsdl'),
 ]
@@ -197,6 +197,8 @@ describe('Espace Contrats — liste (ticket 872a2cd7)', () => {
     // Les compteurs non nuls, sur une ligne en pied de vignette (07/12/2026).
     expect(within(commandes).getByText('1 version déposée · 1 version exposée depuis raw · 3 documents')).toBeInTheDocument()
     expect(within(commandes).getByText('1 version signalée')).toBeInTheDocument()
+    // La dernière version, sur la vignette (08/12/2026).
+    expect(within(commandes).getByLabelText('Dernière version : v2')).toHaveTextContent('v2')
   })
 
   it('filtre par format et par recherche (dans un domaine)', async () => {

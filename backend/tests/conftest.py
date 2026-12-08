@@ -52,6 +52,8 @@ def make_settings(tmp_path: Path, database_url: str, master_key: str = TEST_MAST
         validation_worker=False,
         # Les passes de surveillance des branches sont lancées par leurs tests (ccb505f1).
         branch_watch_worker=False,
+        # La copie des journaux en base est vidée par ses tests (08/12/2026).
+        logsink_worker=False,
         _env_file=None,  # type: ignore[call-arg]
     )
 

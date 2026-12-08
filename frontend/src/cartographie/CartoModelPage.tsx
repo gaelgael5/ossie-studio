@@ -324,6 +324,9 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
         <SplitPane
           id="carto-model-inspector-3"
           defaultRatio={0.82}
+          // La boîte à outils, dans le composant, se replie déjà ; la grille aussi (08/12/2026).
+          collapsible="right"
+          collapseLabel={t('dslProperties')}
           left={
             <ModelDiagram
               hydrated={editorModel}

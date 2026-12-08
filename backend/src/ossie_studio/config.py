@@ -78,6 +78,16 @@ class Settings(BaseSettings):
     # d'un même message. Variable COMPANION_ATTACHMENT_MAX_BYTES ; valeur par défaut, une
     # valeur posée sur la page « Paramètres » prime (demande de Gael du 07/12/2026).
     companion_attachment_max_bytes: int = 200 * 1024
+    # Journal des échanges avec le compagnon : durée de conservation (jours). Variable
+    # COMPANION_JOURNAL_DAYS ; une valeur posée sur la page « Paramètres » prime (Gael,
+    # 08/12/2026 : « réglable », 90 jours par défaut).
+    companion_journal_days: int = 90
+    # Copie des journaux en base (08/12/2026) : coupée par défaut, l'administrateur
+    # l'active sur la page « Paramètres » ; conservation en jours.
+    logs_to_database: int = 0
+    logs_retention_days: int = 14
+    # Tâche de copie des journaux : coupée dans les tests, qui vident la file eux-mêmes.
+    logsink_worker: bool = True
     validation_worker: bool = True
     # Minuteur de la surveillance des branches distantes (ticket ccb505f1) : coupé dans
     # les tests, qui lancent les passes eux-mêmes.

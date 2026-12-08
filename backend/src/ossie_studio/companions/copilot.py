@@ -171,13 +171,14 @@ class CopilotRuntime:
 
     async def open(self, spec: SessionSpec) -> CopilotSession:
         client = await self._started()
-        # Skills cochées par la personne (ticket e79a0079) : écrites dans un répertoire
+        # Skills d'Ossie (faire des DSL, 08/12/2026) et skills cochées par la personne
+        # (ticket e79a0079) : écrites dans un répertoire
         # propre à cette session, donné au moteur avec elle (`copilot_skills.py`). La
         # session le supprime en se fermant, quelle que soit la raison ; une ouverture
         # refusée ou abandonnée ne le laisse pas derrière elle.
         folder = SkillsFolder()
         try:
-            folder.write(spec.skills)
+            folder.write((*spec.builtin_skills, *spec.skills))
             session = await client.create_session(**folder.options(session_options(spec)))
         except BaseException as exc:
             folder.remove()

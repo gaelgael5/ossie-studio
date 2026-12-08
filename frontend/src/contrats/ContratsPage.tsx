@@ -285,6 +285,16 @@ function ContratCard({ contract, owners }: { contract: ContratSummary; owners: M
         <span className="badge">{t(`contratFormatLabel.${contract.format}`)}</span>
         {contract.state === 'created' ? <span className="badge carto-badge-new">{t('cartoNew')}</span> : null}
         {contract.state === 'modified' ? <span className="badge badge-warn">{t('cartoUnpublished')}</span> : null}
+        {/* La dernière version, d'un coup d'œil (Gael, 08/12/2026). */}
+        {contract.latest_version ? (
+          <span
+            className="badge contrats-card-version mono"
+            title={t('contratLatestVersion', { version: contract.latest_version })}
+            aria-label={t('contratLatestVersion', { version: contract.latest_version })}
+          >
+            {contract.latest_version}
+          </span>
+        ) : null}
       </div>
       <h2 className="carto-card-title contrats-card-title" title={contract.name}>
         {contract.name}
