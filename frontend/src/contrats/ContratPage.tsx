@@ -712,9 +712,11 @@ function DepositDialog({
 }
 
 /** Les relations Flux qui citent le contrat (ticket 38b57b11), avec l'opération citée
- * et, si elle ne tient plus, la raison (signalée, jamais bloquante). */
+ * — ou, pour un contrat de fichiers, le fichier, par son nom (ticket 9d0054a7) — et, si
+ * elle ne tient plus, la raison (signalée, jamais bloquante). */
 function FlowsSection({ contract }: { contract: ContratDetail }) {
   const { t } = useTranslation()
+  const fileName = (key: string) => contract.files?.find((f) => f.key === key)?.name ?? key
   return (
     <section className="panel stack stack-tight" aria-label={t('contratFlows')}>
       <p className="panel-label">{t('contratFlows')}</p>
@@ -722,13 +724,13 @@ function FlowsSection({ contract }: { contract: ContratDetail }) {
       {contract.flows.length > 0 ? (
         <ul className="contrat-flows">
           {contract.flows.map((f, index) => (
-            <li key={`${f.ref}-${f.operation}-${index}`}>
+            <li key={`${f.ref}-${f.operation}-${f.fichier ?? ''}-${index}`}>
               <Link to={cartoObjectPath(f.ref)}>{f.name}</Link>{' '}
-              <span className="mono small muted">{f.operation || t('flowContractWhole')}</span>
+              <span className="mono small muted">{f.operation || (f.fichier ? fileName(f.fichier) : t('flowContractWhole'))}</span>
               {f.broken ? (
                 <span className="carto-model-warn small">
                   {' '}
-                  {t(`cartoProblem_${f.broken}`, { detail: f.operation || contract.key })}
+                  {t(`cartoProblem_${f.broken}`, { detail: f.operation || f.fichier || contract.key })}
                 </span>
               ) : null}
             </li>

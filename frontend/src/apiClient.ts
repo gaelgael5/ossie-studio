@@ -4300,11 +4300,14 @@ export interface ContratFlowUse {
   path: string
   /** Vide : le contrat entier. */
   operation: string
-  /** flow_contract_unknown | flow_operation_unknown | flow_schema_*, vide si la référence tient. */
+  /** flow_contract_unknown | flow_operation_unknown | flow_file_unknown | flow_schema_*, vide
+   *  si la référence tient. */
   broken: string
   /** Schéma complémentaire cité et sa version (ticket 3d6e0c06), vides sinon. */
   schema?: string
   version?: string
+  /** Fichier cité d'un contrat de fichiers (sa clé, ticket 9d0054a7), vide sinon. */
+  fichier?: string
 }
 
 export interface ContratVersionItem {
@@ -4389,6 +4392,9 @@ export interface ContratDetail extends Omit<ContratSummary, 'tags'> {
   document_list: ContratDocumentItem[]
   /** Les opérations du contrat, toutes versions confondues (ticket 38b57b11). */
   operations: string[]
+  /** Les fichiers d'un contrat de fichiers, toutes versions confondues (ticket 9d0054a7) :
+   *  ce qu'une relation Flux cite à la place d'une opération. Vide pour un contrat d'API. */
+  files?: { key: string; name: string }[]
   flows: ContratFlowUse[]
   /** Schémas complémentaires (ticket 937bfcea) et les formats qu'on peut déclarer. */
   schemas?: ContratSchema[]

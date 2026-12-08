@@ -1867,6 +1867,8 @@ export const en = {
     flowContractChoose: 'Choose a contract…',
     flowContractWholeOption: 'All operations (whole contract)',
     flowOperationOf: 'Operation of contract {{key}}',
+    flowFileOf: 'File of contract {{key}}',
+    flowFileWholeOption: 'All files (whole contract)',
     flowContractRemove: 'Remove contract {{key}}',
     contratFlows: 'Flows that use it',
     contratNoFlow: 'No Flow relation cites this contract.',
@@ -1899,6 +1901,7 @@ export const en = {
     contratOwnerChip: 'Owner: {{owner}}',
     cartoProblem_flow_contract_unknown: 'contract “{{detail}}” does not exist in the space: pick another one or remove the reference',
     cartoProblem_flow_operation_unknown: 'operation “{{detail}}” exists in no version of the contract: pick another one or remove the reference',
+    cartoProblem_flow_file_unknown: 'file “{{detail}}” exists in no version of the contract: pick another one or remove the reference',
     changesLink: 'See the changes',
     changesTitle: 'Changes',
     changesIntro:

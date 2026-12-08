@@ -54,6 +54,21 @@ const LIST = [
   summary('CTR-SOAP', 'Service SOAP', 'wsdl'),
 ]
 
+// Un contrat de fichiers cité par des flux (ticket 9d0054a7) : le flux nomme le fichier.
+const FILES_DETAIL = {
+  ...summary('CTR-FICHIERS', 'Contrat de test', 'fichiers'),
+  tags: [],
+  tag_vocabulary: [],
+  versions: [],
+  document_list: [],
+  operations: [],
+  files: [{ key: 'fichier-b', name: 'FICHIER_B' }],
+  flows: [
+    { ref: 'flux/REL-TRANSPORTE', name: 'Transporte le fichier', path: 'p', operation: '', fichier: 'fichier-b', broken: '' },
+    { ref: 'flux/REL-ANCIEN', name: 'Ancien flux', path: 'p', operation: '', fichier: 'fichier-z', broken: 'flow_file_unknown' },
+  ],
+}
+
 const DETAIL = {
   ...summary('CTR-COMMANDES', 'API Commandes', 'openapi'),
   tags: [],
@@ -157,6 +172,7 @@ function setup(options: { capabilities?: string[]; at?: string; analysis?: Recor
       } else if (path === `${BASE}/CTR-COMMANDES/documents/authentification`) {
         body = { key: 'authentification', subject: 'Authentification', version: '', origin: 'written', source: '', path: '', editable: true, available: true, text: '' }
       } else if (path.startsWith(`${BASE}/CTR-COMMANDES`)) body = DETAIL
+      else if (path === `${BASE}/CTR-FICHIERS`) body = FILES_DETAIL
       // Fiche d'un contrat qui vient d'être créé : vide.
       else if (path.startsWith(`${BASE}/CTR-`)) {
         body = { ...summary(path.split('/').pop() ?? '', 'Nouveau', 'wsdl'), tags: [], tag_vocabulary: [], versions: [], document_list: [], operations: [], flows: [] }
@@ -447,6 +463,14 @@ describe('Espace Contrats — fiche (ticket 872a2cd7)', () => {
       '/cartographie/objets/flux/REL-ENVOIE',
     )
     expect(within(flows).getByText(/n’existe dans aucune version du contrat/)).toBeInTheDocument()
+  })
+
+  it('un contrat de fichiers : chaque flux nomme le fichier cité ; un fichier disparu est signalé (ticket 9d0054a7)', async () => {
+    setup({ at: '/contrats/CTR-FICHIERS' })
+    const flows = await screen.findByRole('region', { name: 'Flux qui l’utilisent' })
+    const transporte = within(flows).getByRole('link', { name: 'Transporte le fichier' }).closest('li') as HTMLElement
+    expect(within(transporte).getByText('FICHIER_B')).toBeInTheDocument()
+    expect(within(flows).getByText(/le fichier « fichier-z » n’existe dans aucune version du contrat/)).toBeInTheDocument()
   })
 
   it('sans « Contrats : modifier » : lecture seule', async () => {
