@@ -45,7 +45,10 @@ def test_flowchart_stylé_en_version_11() -> None:
     )
     result = model_to_mermaid(diagram, _objects(), ARCHIMATE, catalog())
     lines = result.text.splitlines()
-    assert lines[0] == "flowchart LR"
+    # Le thème d'Ossie d'abord (Gael, 08/12/2026), puis le diagramme.
+    assert lines[0].startswith('%%{init: {"theme": "base"') and lines[0].endswith("}%%")
+    assert '"primaryColor": "#ffffff"' in lines[0]
+    assert lines[1] == "flowchart LR"
     assert (
         '  n_N1@{ shape: rect, label: "CRM #quot;pro#quot; #lt;v2#gt;<br/>'
         '<small>Composant applicatif</small>" }' in lines
@@ -53,7 +56,10 @@ def test_flowchart_stylé_en_version_11() -> None:
     assert '  n_N2@{ shape: rounded, label: "Vendre<br/><small>Processus métier</small>" }' in lines
     assert '  n_N1 -->|"Sert"| n_N2' in lines
     assert "  class n_N1 application" in lines and "  class n_N2 business" in lines
-    assert any(line.startswith("  classDef application fill:#b5ffff") for line in lines)
+    assert (
+        "  classDef application fill:#ffffff,stroke:#0072b2,stroke-width:2px,color:#0d1c26" in lines
+    )
+    assert "  linkStyle default stroke:#4f626e,color:#0a5a56" in lines
     assert (result.nodes, result.connections, result.skipped, result.view) == (2, 1, {}, "V1")
 
 
@@ -86,10 +92,9 @@ def test_cadre_en_sous_graphe_note_et_references_cassees_comptees() -> None:
 
 def test_vue_choisie_vue_inconnue_version_inconnue() -> None:
     diagram = _diagram([Node("N1", element="APP-CRM")], [])
-    assert (
-        model_to_mermaid(diagram, _objects(), ARCHIMATE, catalog(), view_id="V2").text
-        == "flowchart LR\n"
-    )
+    assert model_to_mermaid(
+        diagram, _objects(), ARCHIMATE, catalog(), view_id="V2"
+    ).text.splitlines()[1:] == ["flowchart LR"]
     with pytest.raises(ExportError) as unknown:
         model_to_mermaid(diagram, _objects(), ARCHIMATE, catalog(), view_id="V9")
     assert unknown.value.code == "export_view_unknown"
@@ -99,6 +104,25 @@ def test_vue_choisie_vue_inconnue_version_inconnue() -> None:
     with pytest.raises(ExportError) as none:
         model_to_mermaid(Diagram("M", "r", "g"), {}, {}, catalog())
     assert none.value.code == "export_view_missing"
+
+
+def test_type_nomme_par_l_espace_et_couleurs_reglees() -> None:
+    # Gael, 08/12/2026 : le sous-titre est le type Ossie (« Application »), pas le type
+    # ArchiMate (« Application Component ») ; les couleurs réglées remplacent le thème.
+    diagram = _diagram(
+        [Node("N1", element="APP-CRM"), Node("N2", element="PRC-VENTE")],
+        [Connection("C1", "REL-SERT", "N1", "N2")],
+    )
+    titles = {"application": "Application", "sert": "Dessert"}
+    theme = {"layer_application": "#123456", "node_fill": "#fafafa"}
+    text = model_to_mermaid(
+        diagram, _objects(), ARCHIMATE, catalog(), titles=titles, theme=theme
+    ).text
+    assert "<small>Application</small>" in text
+    # Type sans titre : le type ArchiMate en repli.
+    assert "<small>Processus métier</small>" in text
+    assert '  n_N1 -->|"Dessert"| n_N2' in text
+    assert "classDef application fill:#fafafa,stroke:#123456" in text
 
 
 def test_identifiants_surs_et_uniques() -> None:
@@ -126,10 +150,13 @@ async def test_route_export_mermaid(space: ApiSpace) -> None:  # noqa: F811
     ]
     assert (body["view"], body["nodes"], body["connections"]) == ("VUE-COOPERATION", 2, 1)
     assert '|"Accès"|' in body["text"] and "Boutique en ligne" in body["text"]
+    # Le type de l'espace (« Application »), pas le type ArchiMate (Gael, 08/12/2026).
+    assert "<small>Application</small>" in body["text"]
+    assert "Application Component" not in body["text"]
     v10 = await space.client.get(
         _url(space, "/boutique-applicatif/export"), params={"version": "10", "vue": "VUE-2"}
     )
-    assert v10.json()["text"] == "flowchart LR\n"
+    assert v10.json()["text"].splitlines()[1:] == ["flowchart LR"]
     # Lecture seule : rien dans le brouillon.
     draft = (await space.client.get(f"{space.base}/draft")).json()
     assert draft["objects"] == []
@@ -217,3 +244,23 @@ async def test_route_export_plantuml(space: ApiSpace) -> None:  # noqa: F811
     assert body["filename"].endswith(".puml")
     assert 'Application_Component(n_N1, "Boutique en ligne")' in body["text"]
     assert 'Rel_Access_w(n_N1, n_N2, "Écrit la commande")' in body["text"]
+
+
+async def test_couleurs_reglees_puis_theme_d_ossie(space: ApiSpace) -> None:  # noqa: F811
+    # Page « Couleurs des exports » (Gael, 08/12/2026) : le thème d'Ossie par défaut.
+    base = "/api/settings/export-theme/mermaid"
+    initial = (await space.client.get(base)).json()
+    assert initial["colors"] == initial["defaults"] and initial["changed"] == []
+    refused = await space.client.put(base, json={"colors": {"node_fill": "rouge"}})
+    assert (refused.status_code, refused.json()["error"]) == (400, "export_theme_invalid")
+    saved = await space.client.put(
+        base, json={"colors": {"layer_application": "#123456", "line": "#4f626e"}}
+    )
+    # Une couleur égale au thème d'Ossie n'est pas gardée : elle le suit.
+    assert saved.json()["changed"] == ["layer_application"]
+    text = (await space.client.get(_url(space, "/boutique-applicatif/export"))).json()["text"]
+    assert "stroke:#123456" in text
+    reset = await space.client.delete(base)
+    assert reset.json()["changed"] == []
+    text = (await space.client.get(_url(space, "/boutique-applicatif/export"))).json()["text"]
+    assert "stroke:#0072b2" in text

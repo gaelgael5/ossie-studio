@@ -86,6 +86,17 @@ describe('mergeOffers', () => {
     expect(offers.formats[0].genres[0].ossie).toBe('flowchart_bpmn')
   })
 
+  it('un format qu’Ossie garde pour lui reste produit par Ossie (Mermaid d’un modèle, 08/12/2026)', () => {
+    const ossie = { formats: { mermaid: { genres: ['flowchart'], versions: ['11', '10'] } } }
+    const offers = mergeOffers(
+      ossie,
+      caps(format('mermaid', ['flowchart'], ['11', '10']), format('svg', ['view'], ['1.1'])),
+      {},
+      ['mermaid'],
+    )
+    expect(triplets(offers)).toEqual(['mermaid/flowchart/11 ossie', 'mermaid/flowchart/10 ossie', 'svg/view/1.1 component'])
+  })
+
   it('un genre que seul le composant connaît s’ajoute, sans libellé d’Ossie', () => {
     const ossie = { formats: { mermaid: { genres: ['flowchart'], versions: ['11'] } } }
     const offers = mergeOffers(ossie, caps(format('mermaid', ['classDiagram'], ['11'])))

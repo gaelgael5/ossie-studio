@@ -17,6 +17,7 @@ from ossie_studio.audit.service import (
     audited,
     audited_secret_removal,
 )
+from ossie_studio.connections import ownership
 from ossie_studio.connections.forms import validate_connection
 from ossie_studio.connections.service import (
     ConnectionDuplicateError,
@@ -35,8 +36,8 @@ from ossie_studio.deps import ConnDep, get_crypto, get_http_client_factory
 from ossie_studio.errors import ApiError
 from ossie_studio.forges.base import ForgeError
 from ossie_studio.forges.registry import get_strategy, list_form_specs
-from ossie_studio.models import Connection
-from ossie_studio.secretstore.access import db_application_secret, db_remove_secret_with_object
+from ossie_studio.models import Connection, User
+from ossie_studio.secretstore.access import db_remove_secret_with_object
 from ossie_studio.secretstore.service import db_get_secret, resolve_secret_value
 from ossie_studio.secretstore.usages import db_count_secret_usages
 from ossie_studio.slugs import is_valid_slug
@@ -84,7 +85,27 @@ def _payload(c: Connection) -> dict[str, object]:
     }
 
 
-async def _row(conn: ConnDep, c: Connection) -> dict[str, object]:
+class SharedBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    shared: bool
+
+
+async def _visible(
+    conn: ConnDep, user: User, connection_id: uuid.UUID, *, manage: bool = False
+) -> tuple[Connection, ownership.Viewer]:
+    """La connexion, si `user` la voit (connexions par personne, 08/12/2026) ; inconnue
+    sinon. `manage` : il doit aussi pouvoir la gérer (propriétaire, ou administrateur pour
+    une connexion de l'application) ; une connexion partagée se voit sans se gérer."""
+    found = await db_get_connection(conn, connection_id)
+    who = await ownership.viewer(conn, user)
+    if found is None or not ownership.can_see(found.owner_id, found.shared, who):
+        raise ApiError("connection_not_found", status_code=404)
+    if manage and not ownership.can_manage(found.owner_id, who):
+        raise ApiError("forbidden", status_code=403)
+    return found, who
+
+
+async def _row(conn: ConnDep, c: Connection, who: ownership.Viewer) -> dict[str, object]:
     secret = await db_get_secret(conn, c.secret_slug)
     others = await db_count_secret_usages(conn, c.secret_slug, exclude=("connections", c.id))
     spaces = await db_spaces_using_connection(conn, c.id)
@@ -97,13 +118,17 @@ async def _row(conn: ConnDep, c: Connection) -> dict[str, object]:
         # dans le code → 0, sans erreur.
         "used_by_spaces": len(spaces),
         "used_by_sources": 0,
+        **ownership.kind(c.owner_id, c.shared, who),
     }
 
 
 @router.get("")
-async def list_connections(conn: ConnDep, _: ConnectionsRead) -> dict[str, object]:
-    connections = await db_list_connections(conn)
-    return {"connections": [await _row(conn, c) for c in connections]}
+async def list_connections(conn: ConnDep, user: ConnectionsRead) -> dict[str, object]:
+    who = await ownership.viewer(conn, user)
+    connections = [
+        c for c in await db_list_connections(conn) if ownership.can_see(c.owner_id, c.shared, who)
+    ]
+    return {"connections": [await _row(conn, c, who) for c in connections]}
 
 
 @router.get("/forges")
@@ -127,13 +152,11 @@ async def list_forges(_: ConnectionsRead) -> dict[str, object]:
 async def list_connection_repositories(
     conn: ConnDep,
     crypto: CryptoDep,
-    _: ConnectionsRead,
+    user: ConnectionsRead,
     http_client_factory: HttpFactoryDep,
     connection_id: uuid.UUID,
 ) -> dict[str, object]:
-    connection = await db_get_connection(conn, connection_id)
-    if connection is None:
-        raise ApiError("connection_not_found", status_code=404)
+    connection, _who = await _visible(conn, user, connection_id)
     token = (await resolve_connection_token(conn, crypto, connection)).reveal()
     strategy = get_strategy(connection.forge)
     async with http_client_factory() as client:
@@ -160,16 +183,14 @@ async def list_connection_repositories(
 async def list_connection_branches(
     conn: ConnDep,
     crypto: CryptoDep,
-    _: ConnectionsRead,
+    user: ConnectionsRead,
     http_client_factory: HttpFactoryDep,
     connection_id: uuid.UUID,
     repo: str = "",
 ) -> dict[str, object]:
     """Branches d'un dépôt lisible par la connexion : sert à proposer la
     « branche suivie » d'une source Git."""
-    connection = await db_get_connection(conn, connection_id)
-    if connection is None:
-        raise ApiError("connection_not_found", status_code=404)
+    connection, _who = await _visible(conn, user, connection_id)
     if not repo.strip():
         raise ApiError("invalid_request", status_code=400, fields=["repo_required"])
     token = (await resolve_connection_token(conn, crypto, connection)).reveal()
@@ -212,7 +233,8 @@ async def create_connection(
 
     # Le jeton est un secret de la catégorie de la forge, désigné par son slug, et que
     # l'appelant a le droit de choisir (ticket 8b109524) : sinon, comme un slug inconnu.
-    secret = await db_application_secret(conn, user, body.secret_slug.strip())
+    # Une connexion étant à la personne (08/12/2026), son propre secret est accepté.
+    secret = await ownership.db_connection_secret(conn, user, body.secret_slug.strip())
     if secret is None or secret.category != body.forge:
         raise ApiError("connection_secret_invalid", status_code=400, slug=body.secret_slug.strip())
     token = (await resolve_secret_value(conn, crypto, secret.slug)).reveal()
@@ -238,6 +260,7 @@ async def create_connection(
                 secret_slug=secret.slug,
                 identity=identity,
                 slug=slug,
+                owner_id=user.id,
             )
             entry.target(connection.id, connection.label)
     except ConnectionSlugTakenError:
@@ -256,16 +279,14 @@ async def update_connection(
     connection_id: uuid.UUID,
     body: ConnectionUpdate,
 ) -> dict[str, object]:
-    current = await db_get_connection(conn, connection_id)
-    if current is None:
-        raise ApiError("connection_not_found", status_code=404)
+    current, _who = await _visible(conn, user, connection_id, manage=True)
     # Mêmes règles qu'à la création ; la forge (figée) vient de la connexion.
     errors = validate_connection(body.label, current.forge, body.url, body.secret_slug)
     if errors:
         raise ApiError("invalid_request", status_code=400, fields=errors)
     # Le secret déjà enregistré reste accepté ; un autre doit pouvoir être choisi par
     # l'appelant (ticket 8b109524).
-    secret = await db_application_secret(
+    secret = await ownership.db_connection_secret(
         conn, user, body.secret_slug.strip(), saved=current.secret_slug
     )
     if secret is None or secret.category != current.forge:
@@ -304,13 +325,11 @@ async def update_connection(
 async def test_connection(
     conn: ConnDep,
     crypto: CryptoDep,
-    _: ConnectionsWrite,
+    user: ConnectionsWrite,
     http_client_factory: HttpFactoryDep,
     connection_id: uuid.UUID,
 ) -> dict[str, object]:
-    connection = await db_get_connection(conn, connection_id)
-    if connection is None:
-        raise ApiError("connection_not_found", status_code=404)
+    connection, _who = await _visible(conn, user, connection_id, manage=True)
     token = (await resolve_connection_token(conn, crypto, connection)).reveal()
     strategy = get_strategy(connection.forge)
     async with http_client_factory() as client:
@@ -335,6 +354,7 @@ async def test_connection(
 async def delete_connection(
     conn: ConnDep, user: ConnectionsWrite, connection_id: uuid.UUID, delete_secret: bool = False
 ) -> None:
+    await _visible(conn, user, connection_id, manage=True)
     # Une connexion utilisée par un ou plusieurs espaces Git ne se supprime pas :
     # le refus nomme les espaces.
     spaces = await db_spaces_using_connection(conn, connection_id)
@@ -358,3 +378,18 @@ async def delete_connection(
             conn, user, slug, lambda: db_remove_secret_with_object(conn, user, slug)
         )
     log.info("connection_removed", secret=secret_outcome)
+
+
+@router.put("/{connection_id}/shared")
+async def set_connection_shared(
+    conn: ConnDep, user: ConnectionsWrite, connection_id: uuid.UUID, body: SharedBody
+) -> dict[str, object]:
+    """Partage la connexion avec les personnes qui lisent les connexions, ou retire ce
+    partage (connexions par personne, 08/12/2026). Son propriétaire seul le règle."""
+    current, who = await _visible(conn, user, connection_id, manage=True)
+    detail = {"change": "shared" if body.shared else "unshared"}
+    async with audited(conn, user, UPDATED, "connection", connection_id, current.label, detail):
+        await ownership.db_set_shared(conn, "connections", connection_id, body.shared)
+    updated = await db_get_connection(conn, connection_id)
+    assert updated is not None
+    return await _row(conn, updated, who)

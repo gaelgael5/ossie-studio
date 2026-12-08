@@ -280,6 +280,29 @@ async def test_railmap_lignes_gare_et_non_publie(
     assert not any(n["kind"] == "unpublished" for n in body["nodes"])
 
 
+async def test_detail_d_un_commit_du_diagramme(
+    space: tuple[AsyncClient, str, str], app: FastAPI, tmp_path: Path
+) -> None:
+    client, space_id, url = space
+    await client.post(f"/api/spaces/{space_id}/branches/base", json={"new_ref": "work/principale"})
+    _push_commit(url, "work/principale", "v1", tmp_path)
+    railmap = (await client.get(f"/api/spaces/{space_id}/railmap")).json()
+    head = railmap["nodes"][0]
+    response = await client.get(f"/api/spaces/{space_id}/commits/{head['sha']}")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["sha"] == head["sha"]
+    assert body["subject"] == head["subject"]
+    assert body["files"] and body["files_total"] == len(body["files"])
+    assert {"status", "path", "additions", "deletions"} <= set(body["files"][0])
+    assert len(body["parents"]) == 1
+    # Un commit inconnu (ou une saisie qui n'en est pas un) : 404.
+    unknown = await client.get(f"/api/spaces/{space_id}/commits/{'0' * 40}")
+    assert unknown.status_code == 404
+    assert unknown.json()["error"] == "commit_not_found"
+    assert (await client.get(f"/api/spaces/{space_id}/commits/HEAD")).status_code == 404
+
+
 async def test_railmap_non_admin_refuse(space: tuple[AsyncClient, str, str], app: FastAPI) -> None:
     await create_plain_user(app, "simple2@example.org", "mot-de-passe-simple")
     _, space_id, _ = space

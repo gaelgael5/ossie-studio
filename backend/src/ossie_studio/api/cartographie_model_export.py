@@ -13,6 +13,7 @@ from fastapi import APIRouter
 from ossie_studio.api.cartographie_models import _read_with_space
 from ossie_studio.api.common import CartographieRead
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
+from ossie_studio.cartographie import export_theme
 from ossie_studio.cartographie.catalog import catalog
 from ossie_studio.cartographie.diagram import read_diagram
 from ossie_studio.cartographie.errors import CartographieError
@@ -64,7 +65,13 @@ CLIENT_FORMATS: dict[str, dict[str, Any]] = {
 
 
 def _export(
-    root: Path, space: Cartographie, slug: str, fmt: str, view: str, version: str
+    root: Path,
+    space: Cartographie,
+    slug: str,
+    fmt: str,
+    view: str,
+    version: str,
+    theme: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     read = read_diagram(root, slug, space)
     if read.diagram is None:
@@ -74,8 +81,22 @@ def _export(
     by_path = {path: obj for path, obj in space.objects.values()}
     objects = {by_path[d].key: by_path[d] for d in diagram.documents if d in by_path}
     archimate_of = {s: t.archimate for s, t in space.types.items()}
-    build = FORMATS[fmt]["build"]
-    result = build(diagram, objects, archimate_of, catalog(), view or None, version)
+    if fmt == FORMAT_MERMAID:
+        # Le type nommé par l'espace et les couleurs réglées (Gael, 08/12/2026).
+        titles = {s: t.title for s, t in space.types.items() if t.title}
+        result = model_to_mermaid(
+            diagram,
+            objects,
+            archimate_of,
+            catalog(),
+            view or None,
+            version,
+            titles=titles,
+            theme=theme,
+        )
+    else:
+        build = FORMATS[fmt]["build"]
+        result = build(diagram, objects, archimate_of, catalog(), view or None, version)
     chosen = next(v for v in diagram.views if v.id == result.view)
     suffix = f"-{slugify(chosen.name or chosen.id)}" if len(diagram.views) > 1 else ""
     return {
@@ -111,10 +132,11 @@ async def export_model(
     # Sans genre ni version : ceux par défaut du format.
     if genre and genre not in offer["genres"]:
         raise ApiError("export_genre_unknown", status_code=422, detail=genre)
+    theme = await export_theme.db_theme(conn) if format == FORMAT_MERMAID else None
 
     def read(root: Path, space: Cartographie) -> dict[str, Any]:
         try:
-            return _export(root, space, slug, format, vue, version or offer["versions"][0])
+            return _export(root, space, slug, format, vue, version or offer["versions"][0], theme)
         except ExportError as exc:
             raise ApiError(
                 exc.code, status_code=_STATUS.get(exc.code, 422), detail=exc.detail

@@ -334,7 +334,8 @@ def test_depot_swagger_range_la_conversion_et_garde_l_original(tmp_path: Path) -
     version = contract.version("1.4.2")
     assert version is not None and replaced is False
     assert (version.file, version.original) == (
-        "versions/1.4.2.json",
+        # Converti, puis rangé en YAML (08/12/2026) ; le Swagger reçu reste en JSON.
+        "versions/1.4.2.yaml",
         "versions/swagger2/1.4.2.json",
     )
     assert (root / contract_path(contract, version.original)).read_bytes() == raw

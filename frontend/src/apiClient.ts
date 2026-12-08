@@ -471,7 +471,14 @@ export interface Connection {
   secret_used_by_others: number
   used_by_spaces: number
   used_by_sources: number
+  /** Connexions par personne (08/12/2026) : à moi, à l'application (sans propriétaire), ou
+   * à une autre personne (alors partagée) ; seul qui la gère la modifie. */
+  owner?: ConnectionOwner
+  shared?: boolean
+  can_manage?: boolean
 }
+
+export type ConnectionOwner = 'me' | 'application' | 'other'
 
 export interface ForgeSpec {
   forge: string
@@ -497,6 +504,11 @@ export interface DbConnectionItem {
   /** Salesforce : mode (`client_credentials` | `user`), org et version d'API. Vide pour
    * les autres moteurs. */
   details?: Record<string, string>
+  /** Connexions par personne (08/12/2026) : à moi, à l'application (sans propriétaire), ou
+   * à une autre personne (alors partagée) ; seul qui la gère la modifie. */
+  owner?: ConnectionOwner
+  shared?: boolean
+  can_manage?: boolean
 }
 
 export interface DbEngineField {
@@ -1016,7 +1028,7 @@ export interface RawFieldType {
 
 export interface RawReference {
   field: string
-  kind: 'field' | 'list' | 'map' | 'foreign_key' | 'inherits'
+  kind: 'field' | 'list' | 'map' | 'foreign_key' | 'depends_on' | 'inherits'
   label: string
   target?: RawTarget | null
   external?: boolean
@@ -1154,7 +1166,7 @@ export interface RawGraphEdge {
   from: string
   to: string
   field: string
-  kind: 'field' | 'list' | 'map' | 'foreign_key' | 'inherits'
+  kind: 'field' | 'list' | 'map' | 'foreign_key' | 'depends_on' | 'inherits'
   cardinality: string
   direction: 'outgoing' | 'incoming'
   virtual?: string
@@ -1560,6 +1572,30 @@ export interface RailEdge {
   from_row: number
   to_row: number | null
   kind: 'normal' | 'switch' | 'merge'
+}
+export interface CommitFileChange {
+  status: string
+  path: string
+  additions: number | null
+  deletions: number | null
+}
+export interface CommitDetails {
+  sha: string
+  short: string
+  parents: string[]
+  author: string
+  date: string
+  committer: string
+  committed: string
+  subject: string
+  body: string
+  files: CommitFileChange[]
+  files_total: number
+}
+export interface ExportTheme {
+  colors: Record<string, string>
+  defaults: Record<string, string>
+  changed: string[]
 }
 export interface RailMapData {
   lines: RailLine[]
@@ -4371,6 +4407,7 @@ export interface ContratVersionAnalysis {
   schemas?: number
   /** « swagger-2.0 » : le fichier reçu sera converti en OpenAPI 3 (ticket 88b24cc4) ; null sinon. */
   converted_from?: string | null
+  converted_to_yaml?: boolean
 }
 
 export interface ContratVersionContent {
@@ -5416,6 +5453,8 @@ export const api = {
     apiFetch<DbConnectionItem>(`/api/db-connections/${id}/test`, { method: 'POST' }),
   deleteDbConnection: (id: string, deleteSecret = false) =>
     apiFetch(`/api/db-connections/${id}?delete_secret=${deleteSecret}`, { method: 'DELETE' }),
+  setDbConnectionShared: (id: string, shared: boolean) =>
+    apiFetch<DbConnectionItem>(`/api/db-connections/${id}/shared`, { method: 'PUT', body: JSON.stringify({ shared }) }),
   /** Salesforce (ticket 8f6ce237) : l'adresse de retour OAuth à déclarer dans l'External
    * Client App, et les portées demandées. */
   salesforceSetup: () =>
@@ -5450,6 +5489,8 @@ export const api = {
     apiFetch<Connection>(`/api/connections/${id}/test`, { method: 'POST' }),
   deleteConnection: (id: string, deleteSecret = false) =>
     apiFetch(`/api/connections/${id}?delete_secret=${deleteSecret}`, { method: 'DELETE' }),
+  setConnectionShared: (id: string, shared: boolean) =>
+    apiFetch<Connection>(`/api/connections/${id}/shared`, { method: 'PUT', body: JSON.stringify({ shared }) }),
 
   listSpaces: () => apiFetch<{ spaces: GitSpace[] }>('/api/spaces'),
   mySpaceCapabilities: (spaceId: string) =>
@@ -7253,6 +7294,12 @@ export const api = {
     ),
   getRailmap: (spaceId: string, limit: number) =>
     apiFetch<RailMapData>(`/api/spaces/${spaceId}/railmap?limit=${limit}`),
+  getMermaidTheme: () => apiFetch<ExportTheme>('/api/settings/export-theme/mermaid'),
+  setMermaidTheme: (colors: Record<string, string>) =>
+    apiFetch<ExportTheme>('/api/settings/export-theme/mermaid', { method: 'PUT', body: JSON.stringify({ colors }) }),
+  resetMermaidTheme: () => apiFetch<ExportTheme>('/api/settings/export-theme/mermaid', { method: 'DELETE' }),
+  getCommit: (spaceId: string, sha: string) =>
+    apiFetch<CommitDetails>(`/api/spaces/${spaceId}/commits/${encodeURIComponent(sha)}`),
   createSpace: (body: { name: string; slug: string; connection_id: string; repo_url: string }) =>
     apiFetch<GitSpace & { probe: unknown }>('/api/spaces', {
       method: 'POST',

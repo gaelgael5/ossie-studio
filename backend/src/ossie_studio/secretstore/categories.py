@@ -59,6 +59,18 @@ PERSONAL_CATEGORIES += ("mcp_token",)
 SECRET_CATEGORIES["salesforce"] = "Salesforce (secret client)"
 SECRET_CATEGORIES["salesforce-token"] = "Salesforce (jeton de connexion utilisateur)"
 
+# Connexions par personne (Gael, 08/12/2026) : une connexion à une forge, à une base ou à
+# une org Salesforce appartient à qui la crée ; son secret peut donc être le sien.
+PERSONAL_CATEGORIES += (
+    "github",
+    "gitlab",
+    "azure_devops",
+    "postgres",
+    "sqlserver",
+    "snowflake",
+    "salesforce",
+)
+
 # Connexions de modèles des compagnons (ticket 4c851115) : la clé commune d'une
 # connexion, saisie par l'administrateur sur l'écran des connexions, rangée par le
 # serveur comme secret sans propriétaire et non partagé, supprimée avec la connexion.

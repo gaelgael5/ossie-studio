@@ -50,6 +50,7 @@ la vue. Un chemin de contenu garde sa forme (`sources/<source>/raw/<copie>`) :
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
@@ -582,24 +583,50 @@ class Received:
     filename: str
     content: bytes
     original: bytes | None = None
+    # Nom du fichier reçu (l'extension de `original` : un Swagger 2.0 JSON reste .json).
+    received_name: str = ""
 
 
 def converted_deposit(fmt: str, filename: str, raw: bytes) -> Received:
-    """Le fichier reçu, converti s'il est un Swagger 2.0 déposé dans un contrat OpenAPI
-    (Gael, 05/12/2026 : « il faut être capable de le lire puis de le convertir ») ; tel
-    quel sinon. Lève ContractError « contract_version_malformed » (détail : la cause) pour
-    un Swagger 2.0 qu'on ne sait pas convertir. Un seul chemin pour le dépôt, l'URL et
-    les primitives MCP, qui passent tous par `deposit_version`."""
+    """Le fichier reçu, prêt à ranger, pour un contrat OpenAPI :
+
+    - un Swagger 2.0 est converti en OpenAPI 3 (Gael, 05/12/2026 : « il faut être capable
+      de le lire puis de le convertir ») ; le fichier reçu est gardé (`original`) ;
+    - un fichier JSON est rangé en YAML (Gael, 08/12/2026 : « quand je télécharge un
+      contrat en JSON, il faut le convertir automatiquement en YAML ») : même document,
+      plus lisible et comparable ligne à ligne dans Git. Le JSON reçu n'est pas gardé :
+      la conversion est sans perte.
+
+    Tel quel sinon. Lève ContractError « contract_version_malformed » (détail : la cause)
+    pour un Swagger 2.0 qu'on ne sait pas convertir. Un seul chemin pour le dépôt, l'URL
+    et les primitives MCP, qui passent tous par `deposit_version`."""
     if fmt != FORMAT_OPENAPI or received_format(filename, raw) != FORMAT_OPENAPI:
         return Received(filename, raw)
-    if detect_format(filename, raw) is not None:
-        return Received(filename, raw)
+    content, original = raw, None
+    if detect_format(filename, raw) is None:
+        try:
+            content = swagger2.convert_file(filename, raw)
+        except openapi.OpenApiError as exc:
+            detail = f"{exc.code} {exc.detail}".strip()
+            raise ContractError("contract_version_malformed", detail) from None
+        original = raw
+    if filename.lower().endswith(".json"):
+        as_yaml = _json_as_yaml(content)
+        if as_yaml is not None:
+            return Received(
+                str(PurePosixPath(filename).with_suffix(".yaml")), as_yaml, original, filename
+            )
+    return Received(filename, content, original, filename)
+
+
+def _json_as_yaml(content: bytes) -> bytes | None:
+    """Le même document en YAML (ordre des clés gardé) ; None s'il ne se lit pas : le
+    contrôle du dépôt nommera alors le défaut sur le fichier reçu."""
     try:
-        converted = swagger2.convert_file(filename, raw)
-    except openapi.OpenApiError as exc:
-        detail = f"{exc.code} {exc.detail}".strip()
-        raise ContractError("contract_version_malformed", detail) from None
-    return Received(filename, converted, raw)
+        doc = json.loads(content.decode("utf-8-sig"))
+    except (UnicodeDecodeError, ValueError):
+        return None
+    return yaml.safe_dump(doc, sort_keys=False, allow_unicode=True, width=120).encode("utf-8")
 
 
 def default_filename(content: str) -> str:
@@ -1056,7 +1083,11 @@ def deposit_version(
         file=version_file(name, extension),
         url=kept,
         fetched_at=fetched_at if kept else "",
-        original=original_file(name, extension) if received.original is not None else "",
+        original=original_file(
+            name, deposit_extension(contract.format, received.received_name) or extension
+        )
+        if received.original is not None
+        else "",
     )
     if existing is not None:
         # Les fichiers de la version remplacée sont retirés avant d'écrire : autre

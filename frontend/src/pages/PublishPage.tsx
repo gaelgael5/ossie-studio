@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { BranchHistory } from '../components/BranchHistory'
 import { useTranslation } from 'react-i18next'
 import { Link, useParams } from 'react-router-dom'
 import { api } from '../apiClient'
@@ -209,6 +210,9 @@ export function PublishPage() {
   const [notes, setNotes] = useState<string[]>([])
   const [filter, setFilter] = useState<PublicationFilter>('problems')
   const [query, setQuery] = useState('')
+  // L'historique de la branche, déplié sur demande (Gael, 08/12/2026) : le diagramme
+  // relit tout le dépôt, il n'est calculé qu'à l'ouverture.
+  const [history, setHistory] = useState(false)
   const draft = useQuery({ queryKey: ['draft', spaceId, branchId], queryFn: () => api.myDraft(spaceId, branchId) })
   const comment = useCommitMessage(spaceId, branchId, draft.data)
   const state = usePublicationState(spaceId, branchId, filter, query)
@@ -338,6 +342,15 @@ export function PublishPage() {
         }
         actions={
           <>
+            <button
+              type="button"
+              className="btn"
+              aria-expanded={history}
+              aria-controls="historique-branche"
+              onClick={() => setHistory((open) => !open)}
+            >
+              {t(history ? 'publishHideHistory' : 'publishShowHistory')}
+            </button>
             {objects.length > 0 ? (
               <>
                 <a className="btn" href="#mes-modifications">
@@ -383,6 +396,15 @@ export function PublishPage() {
         </div>
       ) : null}
       <div className="page-body stack">
+        {history ? (
+          <section id="historique-branche" className="page-section" aria-label={t('railmapTitle')}>
+            <div className="section-head">
+              <h2 className="section-title">{t('railmapTitle')}</h2>
+            </div>
+            <p className="muted">{t('railmapIntro')}</p>
+            <BranchHistory spaceId={spaceId} />
+          </section>
+        ) : null}
         {readiness.data?.pending_publication ? (
           <PendingPublicationPanel
             publication={readiness.data.pending_publication}

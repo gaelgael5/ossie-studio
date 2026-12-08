@@ -138,3 +138,16 @@ def test_fenetrage_et_has_more() -> None:
     assert rm.has_more is True
     # Une arête vers un parent hors fenêtre a to_row None (la ligne continue).
     assert any(e.to_row is None for e in rm.edges)
+
+
+def test_branche_d_espace_sur_main_ne_double_pas_la_racine() -> None:
+    # Gael, 08/12/2026 : la légende montrait « main (racine) » et « main », avec une
+    # seconde voie vide.
+    commits = [_c("c1", (), 1), _c("c2", ("c1",), 2)]
+    branches = [
+        BranchInput("origin/main", "main", "", "root", "c2"),
+        BranchInput("main", "main", "main", "base", "c2"),
+    ]
+    rm = build_railmap(commits, branches, [], [])
+    assert [ln.kind for ln in rm.lines] == ["root"]
+    assert {n.lane for n in rm.nodes} == {0}

@@ -86,6 +86,8 @@ ERROR_CODES: tuple[str, ...] = (
     "nothing_to_version",
     "version_taken",
     "version_not_found",
+    "commit_not_found",
+    "export_theme_invalid",
     "repo_access_lost",
     "git_failed",
     "tag_id_taken",

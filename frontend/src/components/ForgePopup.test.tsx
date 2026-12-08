@@ -40,11 +40,11 @@ function setup(editing?: Connection) {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('ForgePopup — les secrets au choix (ticket 8b109524)', () => {
-  it('ne propose que les secrets que la personne peut choisir pour l’application', async () => {
+  it('propose les secrets que la personne peut choisir, les siens compris (connexions par personne, 08/12/2026)', async () => {
     const calls = setup()
     expect(await screen.findByRole('option', { name: 'Jeton commun (gl-commun)' })).toBeInTheDocument()
     expect(screen.getAllByRole('option')).toHaveLength(2)
-    expect(calls.map((c) => c.path)).toEqual(['/api/me/secrets/choices?usage=application&category=gitlab'])
+    expect(calls.map((c) => c.path)).toEqual(['/api/me/secrets/choices?usage=person&category=gitlab'])
   })
 
   it('en modification, le secret en place qui n’est pas au choix reste montré et gardé', async () => {

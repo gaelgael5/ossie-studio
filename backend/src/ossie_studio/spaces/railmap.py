@@ -145,6 +145,21 @@ def _assign_lanes(
     return lines, owner
 
 
+def _distinct(branches: Sequence[BranchInput]) -> list[BranchInput]:
+    """Une seule ligne par branche git : la branche d'un espace posée sur la branche par
+    défaut du dépôt (« main ») est la racine elle-même. Sans cela, deux légendes « main »
+    et une seconde voie vide (Gael, 08/12/2026 : « main (racine) » et « main »)."""
+    seen: set[str] = set()
+    out: list[BranchInput] = []
+    for b in branches:
+        name = b.ref.removeprefix("origin/")
+        if name in seen:
+            continue
+        seen.add(name)
+        out.append(b)
+    return out
+
+
 def build_railmap(
     commits: Sequence[CommitInput],
     branches: Sequence[BranchInput],
@@ -155,7 +170,7 @@ def build_railmap(
     limit: int = 200,
 ) -> RailMap:
     by_sha = {c.sha: c for c in commits}
-    lines, owner = _assign_lanes(branches, by_sha)
+    lines, owner = _assign_lanes(_distinct(branches), by_sha)
     order = _topo_newest_first(commits, by_sha)
     total = len(order)
     window = order[offset : offset + limit]

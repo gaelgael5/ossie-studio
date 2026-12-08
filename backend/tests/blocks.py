@@ -93,6 +93,7 @@ BLOCKS: dict[str, tuple[str, ...]] = {
         "test_git_probe.py",
         "test_connections.py",
         "test_db_connections.py",
+        "test_connection_owners.py",
         "test_leftover_raw.py",
         "test_language.py",
     ),

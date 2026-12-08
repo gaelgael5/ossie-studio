@@ -6,7 +6,7 @@ import { api } from '../apiClient'
 import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { PageHeader } from '../components/PageHeader'
-import { RailMap } from '../components/RailMap'
+import { BranchHistory } from '../components/BranchHistory'
 import { useSession } from '../hooks'
 import { SpaceTeamsSection } from './SpaceTeamsSection'
 import { CreateButton, CreatePanel } from '../components/CreatePanel'
@@ -33,7 +33,6 @@ export function SpaceDetailPage() {
   const [notice, setNotice] = useState('')
   const [childRef, setChildRef] = useState('work/')
   const [versionLabel, setVersionLabel] = useState('')
-  const [railLimit, setRailLimit] = useState(200)
   const [selectedVersion, setSelectedVersion] = useState<number | null>(null)
   const session = useSession()
   const canManageTeams = (session.data?.capabilities ?? []).includes('profiles:write')
@@ -113,7 +112,6 @@ export function SpaceDetailPage() {
     onError,
   })
 
-  const hasBranches = (branches.data?.branches.length ?? 0) > 0
   // Onglet dans l'URL (?onglet=historique) : un lien ou un rechargement y ramène.
   const [params, setParams] = useSearchParams()
   // « plugins » : ticket a30b4bd8, plugins utilisés sur la branche regardée.
@@ -125,12 +123,6 @@ export function SpaceDetailPage() {
       next === 'history' ? { onglet: 'historique' } : next === 'plugins' ? { onglet: 'plugins' } : {},
       { replace: true },
     )
-  const railmap = useQuery({
-    queryKey: ['railmap', spaceId, railLimit],
-    queryFn: () => api.getRailmap(spaceId, railLimit),
-    // Le diagramme n'est calculé que lorsque son onglet est ouvert.
-    enabled: hasBranches && tab === 'history',
-  })
 
   const data = branches.data
   const hasBase = data?.branches.some((b) => b.kind === 'base') ?? false
@@ -415,26 +407,16 @@ export function SpaceDetailPage() {
 
           <SpaceTeamsSection spaceId={spaceId} canManage={canManageTeams} />
           </>
-          ) : railmap.isLoading ? (
-            <div className="page-body combo-busy" role="status">
-              <span className="spinner" aria-hidden="true" />
-              {t('railmapLoading')}
-            </div>
-          ) : railmap.data && railmap.data.lines ? (
+          ) : (
+            // Le diagramme n'est calculé que lorsque son onglet est ouvert.
             <section className="page-section">
               <div className="section-head">
                 <h2 className="section-title">{t('railmapTitle')}</h2>
               </div>
               <p className="muted">{t('railmapIntro')}</p>
-              <RailMap
-                data={railmap.data}
-                selected={selectedVersion}
-                onSelectVersion={setSelectedVersion}
-                onLoadOlder={() => setRailLimit((n) => n + 200)}
-                formatDate={formatDate}
-              />
+              <BranchHistory spaceId={spaceId} selectedVersion={selectedVersion} onSelectVersion={setSelectedVersion} />
             </section>
-          ) : null}
+          )}
         </>
       ) : (
         <div className="page-body">

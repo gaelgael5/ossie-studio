@@ -59,6 +59,37 @@ class WorkdirError(Exception):
 
 
 @dataclass(frozen=True)
+class CommitFile:
+    status: str  # A, M, D, R…
+    path: str
+    additions: int | None  # None : fichier binaire
+    deletions: int | None
+
+
+@dataclass(frozen=True)
+class CommitDetails:
+    """Le détail d'un commit pour le diagramme des versions (Gael, 08/12/2026 : « pour
+    chaque commit voir les infos »). Pas d'adresse mail : le nom suffit à l'écran."""
+
+    sha: str
+    parents: tuple[str, ...]
+    author: str
+    date: str
+    committer: str
+    committed: str
+    subject: str
+    body: str
+    files: tuple[CommitFile, ...]
+    files_total: int
+
+
+# Au-delà, la liste des fichiers d'un commit est tronquée (un import de masse en touche
+# des milliers) ; `files_total` dit combien il y en a.
+_COMMIT_FILES_CAP = 500
+_SHA_RE = re.compile(r"^[0-9a-f]{7,64}$")
+
+
+@dataclass(frozen=True)
 class UnpublishedCommit:
     sha: str
     author: str
@@ -982,6 +1013,84 @@ class WorkdirManager:
             return build_railmap(
                 commits, branch_inputs, versions, unpublished, offset=offset, limit=limit
             )
+
+    async def commit_details(
+        self,
+        space_id: uuid.UUID,
+        repo_url: str,
+        username: str,
+        token: str | None,
+        viewed_slug: str | None,
+        sha: str,
+    ) -> CommitDetails | None:
+        """Le détail d'un commit du diagramme, lu dans la même copie que lui (celle de la
+        branche regardée : ses commits non publiés y sont). La copie n'est rafraîchie
+        que si le commit n'y est pas encore : un clic ne coûte pas un fetch. None :
+        commit inconnu, même après rafraîchissement."""
+        if not _SHA_RE.match(sha):
+            return None
+        workdir = self._dir(space_id, viewed_slug or "_map")
+        async with self._lock(str(workdir)):
+            env = self._env(username, token)
+            if not (workdir / ".git").exists() or not await self._has_commit(workdir, sha, env):
+                self._forget_aligned(workdir)
+                await self._clone_or_refresh(workdir, repo_url, env)
+                if not await self._has_commit(workdir, sha, env):
+                    return None
+            fmt = _UNIT_SEP.join(["%H", "%P", "%an", "%aI", "%cn", "%cI", "%s", "%b"])
+            code, head, err = await run_git(["show", "-s", f"--format={fmt}", sha], workdir, env)
+            if code != 0:
+                raise WorkdirError(_access_code(classify(err)))
+            # Premier parent seulement pour une fusion : ce que la fusion a apporté.
+            _, numstat, _ = await run_git(
+                ["show", "--first-parent", "--no-renames", "--numstat", "--format=", sha],
+                workdir,
+                env,
+            )
+            _, status, _ = await run_git(
+                ["show", "--first-parent", "--no-renames", "--name-status", "--format=", sha],
+                workdir,
+                env,
+            )
+        fields = head.rstrip("\n").split(_UNIT_SEP, 7)
+        if len(fields) != 8:
+            return None
+        full, parents, author, date, committer, committed, subject, body = fields
+        statuses: dict[str, str] = {}
+        for line in status.splitlines():
+            parts = line.split("\t")
+            if len(parts) >= 2:
+                statuses[parts[-1]] = parts[0][:1]
+        files: list[CommitFile] = []
+        for line in numstat.splitlines():
+            parts = line.split("\t")
+            if len(parts) != 3:
+                continue
+            added, removed, path = parts
+            files.append(
+                CommitFile(
+                    status=statuses.get(path, "M"),
+                    path=path,
+                    additions=int(added) if added.isdigit() else None,
+                    deletions=int(removed) if removed.isdigit() else None,
+                )
+            )
+        return CommitDetails(
+            sha=full,
+            parents=tuple(parents.split()),
+            author=author,
+            date=date,
+            committer=committer,
+            committed=committed,
+            subject=subject,
+            body=body.strip(),
+            files=tuple(files[:_COMMIT_FILES_CAP]),
+            files_total=len(files),
+        )
+
+    async def _has_commit(self, workdir: Path, sha: str, env: dict[str, str]) -> bool:
+        code, _, _ = await run_git(["cat-file", "-e", f"{sha}^{{commit}}"], workdir, env)
+        return code == 0
 
     async def _railmap_commits(
         self, workdir: Path, tips: list[str], env: dict[str, str]

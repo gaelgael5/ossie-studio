@@ -113,6 +113,7 @@ async def declare_source_primitive(
             source_type=args.type,
             connection=args.connection,
             parameters=args.parameters,
+            user=user,
         )
         await declare_source(
             bv.workdir,
@@ -155,6 +156,8 @@ async def update_source_primitive(ctx: PrimitiveContext, args: UpdateSourceArgs)
             parameters=args.parameters,
             # Les règles de tri se gèrent à part : une modification les préserve.
             triage=existing.triage,
+            user=user,
+            kept_connection=existing.connection,
         )
         await update_source(
             bv.workdir,

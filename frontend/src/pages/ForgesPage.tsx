@@ -7,6 +7,7 @@ import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { PageHeader, SettingsCrumb } from '../components/PageHeader'
 import { ForgePopup, forgeName } from '../components/ForgePopup'
+import { OwnerBadge, ShareButton, canManage } from '../components/ConnectionOwnership'
 import { ConnectionStatus } from '../components/ConnectionStatus'
 import { BusyButton } from '../components/BusyButton'
 import { DatabasesSection } from './DatabasesSection'
@@ -222,7 +223,7 @@ export function ForgesPage() {
                     }}
                   >
                     <td>
-                      <span className="link-like">{c.label}</span>
+                      <span className="link-like">{c.label}</span> <OwnerBadge connection={c} />
                       <div className="mono muted small">{c.slug}</div>
                     </td>
                     <td>{forgeName(t, c.forge)}</td>
@@ -235,6 +236,7 @@ export function ForgesPage() {
                     </td>
                     <td>{formatDate(c.last_checked_at)}</td>
                     <td onClick={(e) => e.stopPropagation()}>
+                      {canManage(c) ? (
                       <div className="actions">
                         <BusyButton
                           type="button"
@@ -245,6 +247,7 @@ export function ForgesPage() {
                         >
                           {t('test')}
                         </BusyButton>
+                        <ShareButton connection={c} share={api.setConnectionShared} onDone={invalidate} onError={onError} />
 
                         {deleting === c.id ? (
                           <div className="stack stack-tight">
@@ -292,6 +295,9 @@ export function ForgesPage() {
                           </button>
                         )}
                       </div>
+                      ) : (
+                        <span className="muted small">{t('connectionNotMine')}</span>
+                      )}
                     </td>
                   </tr>
                 ))}

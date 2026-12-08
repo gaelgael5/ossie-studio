@@ -34,6 +34,7 @@ import { refreshRawQueries } from '../components/SourceExclusions'
 import { RawPreview, TagBadges, VisibilityBadge, isObjectSelection } from './RawPreview'
 import { RawApplication } from './RawApplication'
 import { RawModulePreview } from './RawModulePreview'
+import { RetainFolderBar } from './RawRetainFolder'
 import { RefMenu } from './RawRefMenu'
 import { setReadingMode, useReadingMode } from '../readingMode'
 import { RawGraph } from './RawGraph'
@@ -1106,6 +1107,17 @@ export function RawExplorer({
             </>
           ) : null}
 
+          {/* Retenir un schéma de base entier (08/12/2026) : dossier d'une base de données. */}
+          {!searching && current?.collected && current.type !== 'git' && path && folder.data && (view === 'tiles' || view === 'list') ? (
+            <RetainFolderBar
+              key={`${sourceSlug}/${mode}/${path}`}
+              spaceId={spaceId}
+              branchId={branchId}
+              slug={sourceSlug}
+              folderName={folderLabel(path)}
+              objects={folder.data.objects}
+            />
+          ) : null}
           {!current ? null : !current.collected ? (
             <div className="empty-note">
               {t('rawNotCollected')}{' '}

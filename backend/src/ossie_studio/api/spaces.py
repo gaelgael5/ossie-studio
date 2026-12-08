@@ -17,6 +17,7 @@ from ossie_studio.branch_watch.store import (
     db_get_watch,
     db_list_watches,
 )
+from ossie_studio.connections import ownership
 from ossie_studio.connections.service import db_get_connection, resolve_connection_token
 from ossie_studio.crypto import CryptoService
 from ossie_studio.deps import (
@@ -138,7 +139,11 @@ async def my_space_capabilities(
 
 @router.post("", status_code=201)
 async def create_space(
-    conn: ConnDep, crypto: CryptoDep, _: SpacesCreate, git_probe: GitProbeDep, body: SpaceCreate
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: SpacesCreate,
+    git_probe: GitProbeDep,
+    body: SpaceCreate,
 ) -> dict[str, object]:
     errors = validate_space(body.name, body.connection_id, body.repo_url)
     slug = body.slug.strip()
@@ -155,6 +160,12 @@ async def create_space(
     elif await conn.fetchval("SELECT 1 FROM git_spaces WHERE slug = $1", slug):
         raise ApiError("space_slug_taken", status_code=409, slug=slug)
     connection_id = uuid.UUID(body.connection_id)
+    # Seule une connexion que la personne voit se choisit (connexions par personne,
+    # 08/12/2026) ; une autre répond comme une connexion absente.
+    chosen = await db_get_connection(conn, connection_id)
+    who = await ownership.viewer(conn, user)
+    if chosen is None or not ownership.can_see(chosen.owner_id, chosen.shared, who):
+        raise ApiError("invalid_request", status_code=400, fields=["connection_required"])
     repo_url = normalize_repo_url(body.repo_url)
 
     result = await _run_probe(conn, crypto, git_probe, connection_id, repo_url)
@@ -297,3 +308,47 @@ async def get_railmap(
         status = 503 if exc.code == "repo_access_lost" else 502
         raise ApiError(exc.code, status_code=status) from None
     return _railmap_payload(rm)
+
+
+@router.get("/{space_id}/commits/{sha}")
+async def get_commit(
+    request: Request,
+    conn: ConnDep,
+    crypto: CryptoDep,
+    _: SpacesRead,
+    workdir: WorkdirDep,
+    space_id: uuid.UUID,
+    sha: str,
+) -> dict[str, object]:
+    """Le détail d'un commit du diagramme des versions (Gael, 08/12/2026)."""
+    space, username, token = await space_credentials(conn, crypto, space_id)
+    branch_rows = await db_list_branches(conn, space_id)
+    user = await get_current_user(request, conn)
+    assert user is not None
+    viewed_id = await db_get_viewed_branch(conn, user.id, space_id)
+    viewed_slug = next((b.git_ref for b in branch_rows if b.id == viewed_id), None)
+    try:
+        found = await workdir.commit_details(
+            space_id, space.repo_url, username, token, viewed_slug, sha.lower()
+        )
+    except WorkdirError as exc:
+        status = 503 if exc.code == "repo_access_lost" else 502
+        raise ApiError(exc.code, status_code=status) from None
+    if found is None:
+        raise ApiError("commit_not_found", status_code=404, sha=sha)
+    return {
+        "sha": found.sha,
+        "short": found.sha[:8],
+        "parents": list(found.parents),
+        "author": found.author,
+        "date": found.date,
+        "committer": found.committer,
+        "committed": found.committed,
+        "subject": found.subject,
+        "body": found.body,
+        "files": [
+            {"status": f.status, "path": f.path, "additions": f.additions, "deletions": f.deletions}
+            for f in found.files
+        ],
+        "files_total": found.files_total,
+    }

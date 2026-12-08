@@ -16,6 +16,7 @@ from dataclasses import replace
 from pathlib import Path, PurePosixPath
 
 import pytest
+import yaml
 
 from ossie_studio.contrats.format import (
     Contract,
@@ -565,3 +566,18 @@ def test_liste_des_domaines_et_cle_unique(tmp_path: Path) -> None:
     assert read_contract(root, "CTR-B") == Contract(
         "CTR-B", "CTR-B", "openapi", domain="logistique"
     )
+
+
+def test_un_json_recu_est_range_en_yaml() -> None:
+    # Gael, 08/12/2026 : « quand je télécharge un contrat en JSON, il faut le convertir
+    # automatiquement en YAML ». Même document ; un autre format ou un YAML : tel quel.
+    from ossie_studio.contrats.format import converted_deposit
+
+    raw = b'{"openapi": "3.0.3", "info": {"title": "\u00c9", "version": "1"}, "paths": {}}'
+    received = converted_deposit("openapi", "api.json", raw)
+    assert received.filename == "api.yaml" and received.original is None
+    text = received.content.decode()
+    assert text.startswith("openapi: 3.0.3") and "title: É" in text
+    assert yaml.safe_load(text) == json.loads(raw)
+    as_yaml = b"openapi: 3.0.3\ninfo: {title: A, version: '1'}\npaths: {}\n"
+    assert converted_deposit("openapi", "api.yaml", as_yaml).content == as_yaml

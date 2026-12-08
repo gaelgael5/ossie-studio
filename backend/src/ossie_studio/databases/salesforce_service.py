@@ -27,6 +27,7 @@ import asyncpg
 import structlog
 
 from ossie_studio.audit.service import CREATED, UPDATED, audited
+from ossie_studio.connections import ownership
 from ossie_studio.crypto import CryptoService, DecryptionFailedError, SecretValue
 from ossie_studio.databases.base import DbEngineError, DbTable
 from ossie_studio.databases.salesforce import (
@@ -51,7 +52,6 @@ from ossie_studio.databases.service import (
     db_get_db_connection,
 )
 from ossie_studio.models import DbConnection, User
-from ossie_studio.secretstore.access import db_application_secret
 from ossie_studio.secretstore.service import (
     SecretNotFoundError,
     db_create_secret,
@@ -218,7 +218,8 @@ async def _new_flow(conn: asyncpg.Connection, user: User, request: FlowRequest) 
         raise SalesforceFlowError("invalid_request", fields)
     if slug and await db_db_connection_slug_exists(conn, slug):
         raise SalesforceFlowError(SLUG_TAKEN)
-    secret = await db_application_secret(conn, user, request.secret_slug.strip())
+    # Le secret de la personne est accepté : la connexion est à elle (08/12/2026).
+    secret = await ownership.db_connection_secret(conn, user, request.secret_slug.strip())
     if secret is None or secret.category != SECRET_CATEGORY:
         raise SalesforceFlowError(SECRET_INVALID)
     # Mêmes contrôles qu'à l'usage : adresse My Domain, identifiant client bien formé.
@@ -236,9 +237,17 @@ async def _new_flow(conn: asyncpg.Connection, user: User, request: FlowRequest) 
     }
 
 
-async def _reconnect_flow(conn: asyncpg.Connection, connection_id: uuid.UUID) -> dict[str, Any]:
+async def _reconnect_flow(
+    conn: asyncpg.Connection, user: User, connection_id: uuid.UUID
+) -> dict[str, Any]:
     connection = await db_get_db_connection(conn, connection_id)
-    if connection is None or connection.engine != ENGINE:
+    # Seul qui gère la connexion la reconnecte (connexions par personne, 08/12/2026).
+    who = await ownership.viewer(conn, user)
+    if (
+        connection is None
+        or connection.engine != ENGINE
+        or not ownership.can_manage(connection.owner_id, who)
+    ):
         raise SalesforceFlowError(NOT_FOUND)
     if connection_mode(connection) != MODE_USER:
         raise SalesforceFlowError(NOT_USER_MODE)
@@ -264,7 +273,7 @@ async def start(
     envoyer son navigateur. Rien n'est enregistré avant le retour. Lève
     SalesforceFlowError ou DbEngineError (saisie invalide)."""
     if request.reconnect is not None:
-        flow = await _reconnect_flow(conn, request.reconnect)
+        flow = await _reconnect_flow(conn, user, request.reconnect)
     else:
         flow = await _new_flow(conn, user, request)
     state = random.token_urlsafe(32)
@@ -330,7 +339,7 @@ async def finish(
         log.info("salesforce_oauth_denied")
         raise SalesforceFlowError(DENIED)
     # Le secret client est relu maintenant : le parcours n'en garde que le slug.
-    secret = await db_application_secret(
+    secret = await ownership.db_connection_secret(
         conn, user, str(flow["secret_slug"]), saved=str(flow["secret_slug"])
     )
     if secret is None or secret.category != SECRET_CATEGORY:
@@ -407,6 +416,7 @@ async def _created(
                 identity=db_identity.username,
                 server_version=db_identity.server_version,
                 slug=str(flow.get("slug") or ""),
+                owner_id=user.id,
             )
             await conn.execute(
                 "UPDATE db_connections SET token_secret_slug = $2 WHERE id = $1",

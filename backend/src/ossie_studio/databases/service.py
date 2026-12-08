@@ -61,6 +61,7 @@ async def db_create_db_connection(
     identity: str,
     server_version: str,
     slug: str = "",
+    owner_id: uuid.UUID | None = None,
 ) -> DbConnection:
     """Enregistre la connexion, qui désigne un secret existant par son slug. La
     clé étrangère garantit que le secret existe. Doublon → rien n'est écrit."""
@@ -71,8 +72,8 @@ async def db_create_db_connection(
     try:
         row = await conn.fetchrow(
             "INSERT INTO db_connections (label, slug, engine, target, params, secret_slug, "
-            "identity, server_version, last_status, last_checked_at) "
-            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'valid', $9) RETURNING *",
+            "identity, server_version, last_status, last_checked_at, owner_id) "
+            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'valid', $9, $10) RETURNING *",
             label,
             slug,
             engine,
@@ -82,6 +83,7 @@ async def db_create_db_connection(
             identity,
             server_version,
             datetime.now(UTC),
+            owner_id,
         )
     except asyncpg.UniqueViolationError as exc:
         if exc.constraint_name == "uq_db_connection_slug":

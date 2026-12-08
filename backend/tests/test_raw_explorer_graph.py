@@ -275,6 +275,58 @@ def test_descendants_recursifs_sans_boucle() -> None:
     assert graph.descendants(("app", "base.schema.yaml")) == []
 
 
+def test_dependances_d_une_vue_sql_lues_et_suivies() -> None:
+    # Gael, 08/12/2026 : sur une source Snowflake, « ajouter avec ses enfants » ne trouvait
+    # pas les dépendances. Une vue dépend de tables (`x-depends-on`), une table en vise une
+    # autre par clé étrangère : tout est suivi, la boucle se termine.
+    refs = schema_refs({"x-depends-on": ["SALES.ORDERS", "SALES.CUSTOMERS"], "properties": {}})
+    assert [(r.field, r.kind, r.target) for r in refs] == [
+        ("", "depends_on", "SALES.ORDERS"),
+        ("", "depends_on", "SALES.CUSTOMERS"),
+    ]
+
+    def table(file: str, refs: tuple[SchemaRef, ...]) -> ExplorerObject:
+        return ExplorerObject(
+            file=file,
+            title=file.removesuffix(".schema.yaml").upper(),
+            kind="view" if file.startswith("sales-v") else "table",
+            fields=1,
+            origin="",
+            parser="",
+            badges=(),
+            excluded_by="",
+            schema_id=file,
+            refs=refs,
+        )
+
+    entries = SourceEntries(
+        "snow",
+        "SNOW",
+        "database",
+        "",
+        True,
+        [
+            table("sales-v-revenue.schema.yaml", refs),
+            table(
+                "sales-orders.schema.yaml",
+                (SchemaRef("CUSTOMER_ID", "foreign_key", "SALES.CUSTOMERS", "1"),),
+            ),
+            table(
+                "sales-customers.schema.yaml",
+                (SchemaRef("LAST_ORDER", "foreign_key", "SALES.ORDERS", "0..1"),),
+            ),
+        ],
+        [],
+    )
+    graph = ReferenceGraph([entries], "origin")
+    got = [d["file"] for d in graph.descendants(("snow", "sales-v-revenue.schema.yaml"))]
+    assert got == ["sales-orders.schema.yaml", "sales-customers.schema.yaml"]
+    # Une table : la table visée par sa clé étrangère.
+    assert [d["file"] for d in graph.descendants(("snow", "sales-orders.schema.yaml"))] == [
+        "sales-customers.schema.yaml"
+    ]
+
+
 async def test_api_ajouter_avec_ses_enfants(sp: ApiSpace, app: FastAPI) -> None:
     files = _git_files()
     files["sources/app/raw/order.schema.yaml"] = dump_schema(
