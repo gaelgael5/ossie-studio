@@ -19,7 +19,7 @@ from ossie_studio.errors import ApiError
 from ossie_studio.models import OidcConnector
 from ossie_studio.oidc.forms import email_domain
 from ossie_studio.oidc.service import db_connectors_for_domain, db_list_unrouted_connectors
-from ossie_studio.profiles.service import load_capabilities, load_capabilities_by_space
+from ossie_studio.profiles.service import is_admin, load_capabilities, load_capabilities_by_space
 from ossie_studio.users.service import (
     LEGACY_CULTURES,
     SUPPORTED_CULTURES,
@@ -75,6 +75,8 @@ async def session_state(request: Request, conn: ConnDep) -> dict[str, object]:
         "user": user_payload(user) if user is not None else None,
         "capabilities": capabilities,
         "space_capabilities": sorted(space_capabilities),
+        # Ce qui n'est ouvert qu'aux administrateurs (journal du compagnon, 08/12/2026).
+        "is_admin": await is_admin(conn, user) if user is not None else False,
         "culture": culture,
         "language": culture.split("-")[0] if culture else "",
     }

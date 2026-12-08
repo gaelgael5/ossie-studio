@@ -1,3 +1,4 @@
+import { ADMIN_ONLY } from '../apiClient'
 import { IMPORT_CONTRACTS_PATH, IMPORT_CONTRACTS_READ } from '../imports/importContractPaths'
 
 /** Un item du menu principal. `to` absent = module pas encore construit. Plusieurs
@@ -66,6 +67,8 @@ export const SETTINGS_NAV: SettingsItem[] = [
   { key: 'navApiKeys', to: '/api-keys', capability: 'api_keys:read', prefix: '/api-keys', group: 'access', section: 'api-keys' },
   // Compagnons acceptés sur l'application (epic « Compagnons », ticket b4ebfb45).
   { key: 'navCompanions', to: '/compagnons', capability: 'companions:read', prefix: '/compagnons', group: 'access' },
+  // Journal des échanges avec le compagnon (Gael, 08/12/2026) : administrateurs seulement.
+  { key: 'navCompanionJournal', to: '/reglages?section=journal-compagnon', capability: ADMIN_ONLY, prefix: '/reglages', group: 'access', section: 'journal-compagnon' },
   { key: 'navSecrets', to: '/secrets', capability: 'secrets:read', prefix: '/secrets', group: 'integrations' },
   { key: 'navForges', to: '/forges', capability: 'connections:read', prefix: '/forges', group: 'integrations' },
   { key: 'navParsingPlugins', to: '/parsing', capability: 'parsing:read', prefix: '/parsing', group: 'integrations' },

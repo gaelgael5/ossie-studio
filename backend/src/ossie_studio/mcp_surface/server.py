@@ -36,6 +36,7 @@ from pydantic import ValidationError
 from starlette.applications import Starlette
 
 from ossie_studio import read_timing
+from ossie_studio.companions import journal
 from ossie_studio.contrats.raw import db_raw_scope
 from ossie_studio.mcp_surface.authz import allowed_primitives, authorize, caller_user
 from ossie_studio.mcp_surface.branch import (
@@ -60,7 +61,13 @@ _INSTRUCTIONS = (
     "omit 'branch' to work on the base branch of the space (the usual case). Reads show the "
     "published content by default; pass view='draft' to also see the unpublished draft of the "
     "user you act for (items marked unpublished are not validated yet). Writes always go to "
-    "that user's draft."
+    "that user's draft. "
+    # Après l'introspection du compagnon (08/12/2026) : ses erreurs venaient de noms devinés.
+    "Never guess a name: copy document types, identity fields and list filters exactly as "
+    "list_document_types gives them (names are often French, e.g. filter 'cible', type "
+    "'carto_modele'); a refusal lists the possible names and suggests the closest. To show "
+    "the user a document, give the link from get_document_url; get_current_page tells which "
+    "page the user is looking at."
 )
 
 
@@ -100,6 +107,13 @@ def _annotations(primitive: Primitive) -> ToolAnnotations:
     )
 
 
+def _result_text(result: CallToolResult) -> str:
+    """Ce que l'agent a reçu, en texte (le contenu structuré, sinon les blocs texte)."""
+    if isinstance(result.structured_content, dict):
+        return json.dumps(result.structured_content, ensure_ascii=False, default=str)
+    return "\n".join(getattr(block, "text", "") for block in result.content)
+
+
 def build_session_manager(app: Starlette) -> StreamableHTTPSessionManager:
     async def on_list_tools(
         _ctx: ServerRequestContext[Any], _params: PaginatedRequestParams | None
@@ -133,8 +147,10 @@ def build_session_manager(app: Starlette) -> StreamableHTTPSessionManager:
         outcome = "ok"
         # Écriture : les chemins du brouillon touchés (jamais le contenu).
         written: list[str] | None = None
+        journal_result = ""
         try:
             result = await _run(caller, name, params.arguments or {})
+            journal_result = _result_text(result)
             structured = result.structured_content
             content = structured if isinstance(structured, dict) else {}
             if result.is_error:
@@ -147,6 +163,17 @@ def build_session_manager(app: Starlette) -> StreamableHTTPSessionManager:
             raise
         finally:
             extra = {"changed_paths": written} if written is not None else {}
+            # Journal des échanges avec le compagnon (08/12/2026) : l'appel complet,
+            # arguments et résultat, rattaché au tour en cours de la personne.
+            if caller.kind == "companion" and caller.user_id and caller.client_id:
+                await _journal_tool(
+                    caller,
+                    name,
+                    params.arguments or {},
+                    journal_result,
+                    outcome,
+                    round((time.perf_counter() - started) * 1000, 1),
+                )
             log.info(
                 "mcp_call",
                 primitive=name,
@@ -155,6 +182,31 @@ def build_session_manager(app: Starlette) -> StreamableHTTPSessionManager:
                 **extra,
                 **caller.log_fields(),
             )
+
+    async def _journal_tool(
+        caller: McpCaller,
+        name: str,
+        arguments: dict[str, Any],
+        result: str,
+        outcome: str,
+        duration_ms: float,
+    ) -> None:
+        # Le journal ne doit jamais faire échouer l'appel : une panne y est seulement notée.
+        try:
+            async with app.state.pool.acquire() as conn:
+                await journal.record_tool(
+                    conn,
+                    app.state,
+                    user_id=caller.user_id,  # type: ignore[arg-type]
+                    companion_id=str(caller.client_id),
+                    tool=name,
+                    arguments=arguments,
+                    result=result,
+                    outcome=outcome,
+                    duration_ms=duration_ms,
+                )
+        except Exception as exc:
+            log.warning("companion_journal_failed", primitive=name, error=type(exc).__name__)
 
     async def _run(caller: McpCaller, name: str, arguments: dict[str, Any]) -> CallToolResult:
         implementation = IMPLEMENTATIONS[name]

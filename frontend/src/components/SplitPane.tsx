@@ -55,9 +55,34 @@ type Props = {
   left: ReactNode
   right: ReactNode
   className?: string
+  /** Le côté qui se replie (Gael, 08/12/2026 : « sur tous les DSL il faut la possibilité
+   * de collapser la barre d'outils à gauche et la propertygrid à droite »), et son nom
+   * (lu sur le bouton). Replié, il laisse une bande étroite qui le rouvre. */
+  collapsible?: 'left' | 'right'
+  collapseLabel?: string
 }
 
-export function SplitPane({ id, defaultRatio = 0.5, left, right, className }: Props) {
+/** Largeur de la bande d'un côté replié. */
+const STRIP = 28
+
+function readCollapsed(key: string): boolean {
+  try {
+    return localStorage.getItem(`${key}.collapsed`) === 'yes'
+  } catch {
+    return false
+  }
+}
+
+function writeCollapsed(key: string, value: boolean): void {
+  try {
+    if (value) localStorage.setItem(`${key}.collapsed`, 'yes')
+    else localStorage.removeItem(`${key}.collapsed`)
+  } catch {
+    // Stockage indisponible : l'état vaut pour la visite.
+  }
+}
+
+export function SplitPane({ id, defaultRatio = 0.5, left, right, className, collapsible, collapseLabel = '' }: Props) {
   const { t } = useTranslation()
   const session = useSession()
   const key = storageKey(id, session.data?.user?.email)
@@ -65,11 +90,17 @@ export function SplitPane({ id, defaultRatio = 0.5, left, right, className }: Pr
   const [container, setContainer] = useState(0)
   const [stored, setStored] = useState<number | null>(() => readWidth(key))
   const [dragging, setDragging] = useState(false)
+  const [collapsed, setCollapsedState] = useState(() => (collapsible ? readCollapsed(key) : false))
+  const setCollapsed = (value: boolean) => {
+    setCollapsedState(value)
+    writeCollapsed(key, value)
+  }
 
   // L'utilisateur peut arriver après le premier rendu (session chargée) : relire.
   useEffect(() => {
     setStored(readWidth(key))
-  }, [key])
+    if (collapsible) setCollapsedState(readCollapsed(key))
+  }, [key, collapsible])
 
   // Suivre la largeur du conteneur : une valeur retenue devenue trop grande pour la
   // fenêtre est ramenée dans les bornes, sans être réécrite.
@@ -130,6 +161,50 @@ export function SplitPane({ id, defaultRatio = 0.5, left, right, className }: Pr
   }, [dragging])
 
   const percent = container > 0 ? Math.round((width / container) * 100) : 50
+  if (collapsible && collapsed && !stacked) {
+    // Replié : une bande étroite à la place du côté, qui le rouvre.
+    const strip = (
+      <button
+        type="button"
+        className={`split-pane-strip split-pane-strip-${collapsible}`}
+        aria-label={t('splitExpand', { name: collapseLabel })}
+        title={t('splitExpand', { name: collapseLabel })}
+        aria-expanded={false}
+        onClick={() => setCollapsed(false)}
+      >
+        <span aria-hidden="true">{collapsible === 'left' ? '›' : '‹'}</span>
+        <span className="split-pane-strip-label">{collapseLabel}</span>
+      </button>
+    )
+    return (
+      <div
+        ref={host}
+        className={`split-pane split-pane-collapsed${className ? ` ${className}` : ''}`}
+        style={{
+          gridTemplateColumns: collapsible === 'left' ? `${STRIP}px minmax(0, 1fr)` : `minmax(0, 1fr) ${STRIP}px`,
+        }}
+        data-testid={`split-${id}`}
+      >
+        {collapsible === 'left' ? strip : <div className="split-pane-side">{left}</div>}
+        {collapsible === 'left' ? <div className="split-pane-side">{right}</div> : strip}
+      </div>
+    )
+  }
+  const collapseButton =
+    collapsible && !stacked ? (
+      <button
+        type="button"
+        className={`split-pane-collapse split-pane-collapse-${collapsible}`}
+        aria-label={t('splitCollapse', { name: collapseLabel })}
+        title={t('splitCollapse', { name: collapseLabel })}
+        aria-expanded={true}
+        // Le bouton est sur la barre : il ne déclenche pas le glissement.
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={() => setCollapsed(true)}
+      >
+        {collapsible === 'left' ? '‹' : '›'}
+      </button>
+    ) : null
   return (
     <div
       ref={host}
@@ -157,6 +232,7 @@ export function SplitPane({ id, defaultRatio = 0.5, left, right, className }: Pr
           onDoubleClick={() => commit(null)}
         >
           <span className="split-pane-grip" aria-hidden="true" />
+          {collapseButton}
         </div>
       )}
       <div className="split-pane-side">{right}</div>

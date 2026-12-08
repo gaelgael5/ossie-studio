@@ -6,6 +6,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from ossie_studio.mcp_surface import (
+    admin_tools,
     contrat_writes,
     document_reads,
     document_writes,
@@ -33,6 +34,14 @@ IMPLEMENTATIONS: Mapping[str, Implementation] = {
     # Pages de l'application (08/12/2026)
     "get_current_page": Implementation(ViewParam, page_links.get_current_page),
     "get_document_url": Implementation(page_links.DocumentUrlArgs, page_links.get_document_url),
+    "snapshot_model": Implementation(admin_tools.SnapshotModelArgs, admin_tools.snapshot_model),
+    "query_logs": Implementation(admin_tools.QueryLogsArgs, admin_tools.query_logs),
+    "list_companion_turns": Implementation(
+        admin_tools.ListTurnsArgs, admin_tools.list_companion_turns
+    ),
+    "read_companion_turn": Implementation(
+        admin_tools.ReadTurnArgs, admin_tools.read_companion_turn
+    ),
     "get_my_draft": Implementation(BranchArgs, reads.get_my_draft),
     "get_publish_readiness": Implementation(BranchArgs, reads.get_publish_readiness),
     # Préparer la publication (brouillon de la personne)

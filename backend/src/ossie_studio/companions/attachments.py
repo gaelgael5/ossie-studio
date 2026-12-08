@@ -13,10 +13,15 @@ des fichiers, et le compagnon les garde dans sa session tant qu'elle vit.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import re
 from collections.abc import Sequence
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from ossie_studio.companions.office import OfficeError, pptx_text
 
 # Au-delà, l'envoi ressemble plus à un dépôt de fichiers qu'à du contexte pour une
 # question ; la taille cumulée reste bornée par le paramètre de la page « Paramètres ».
@@ -32,6 +37,12 @@ TOO_MANY = "companion_attachments_too_many"
 TOO_LARGE = "companion_attachments_too_large"
 NAME_INVALID = "companion_attachment_name_invalid"
 NOT_TEXT = "companion_attachment_not_text"
+# Fichiers bureautiques (Gael, 08/12/2026) : le .pptx est lu, l'ancien .ppt refusé.
+PPT_LEGACY = "companion_attachment_ppt_legacy"
+UNREADABLE = "companion_attachment_unreadable"
+
+# Les fichiers binaires dont le serveur sait tirer le texte, par extension.
+BINARY_EXTENSIONS = frozenset({"pptx"})
 
 
 class Attachment(BaseModel):
@@ -39,6 +50,36 @@ class Attachment(BaseModel):
     # Bornes vérifiées par `check`, pour un refus nommé (jamais une troncature).
     name: str
     content: str = Field(default="")
+    # `base64` : un fichier binaire lu tel quel par le navigateur (.pptx), dont le texte
+    # est tiré ici (`decode`) ; `text` : un fichier texte, envoyé comme tel.
+    encoding: Literal["text", "base64"] = "text"
+
+
+def extension(name: str) -> str:
+    return name.rsplit(".", 1)[-1].lower() if "." in name else ""
+
+
+def decode(attachments: Sequence[Attachment]) -> tuple[list[Attachment], str | None]:
+    """Les fichiers en texte : un .pptx devient le texte de ses diapositives. Refus
+    nommé (et liste vide) pour un .ppt, un binaire que le serveur ne sait pas lire, ou
+    un .pptx illisible."""
+    out: list[Attachment] = []
+    for attachment in attachments:
+        ext = extension(attachment.name)
+        if ext == "ppt":
+            return [], PPT_LEGACY
+        if attachment.encoding == "text":
+            out.append(attachment)
+            continue
+        if ext not in BINARY_EXTENSIONS:
+            return [], NOT_TEXT
+        try:
+            raw = base64.b64decode(attachment.content, validate=True)
+            text = pptx_text(raw)
+        except (binascii.Error, ValueError, OfficeError):
+            return [], UNREADABLE
+        out.append(Attachment(name=attachment.name, content=text))
+    return out, None
 
 
 def size_of(attachment: Attachment) -> int:

@@ -53,7 +53,19 @@ def _node(node: dict[str, Any]) -> dict[str, Any]:
 async def get_reference_graph(ctx: PrimitiveContext, args: ReferenceGraphArgs) -> dict[str, Any]:
     source_dir(args.source)  # slug invalide → erreur nommée
     if not is_schema_file(args.path):
-        raise PrimitiveError("schema_not_found", path=args.path)
+        # Erreur rencontrée par le compagnon (08/12/2026) : un objet de cartographie passé
+        # ici. Le refus dit ce que l'outil attend, et où aller pour la cartographie.
+        raise PrimitiveError(
+            "schema_not_found",
+            path=args.path,
+            message=(
+                "get_reference_graph lit le graphe des objets bruts d'une source : 'path' est "
+                "le fichier d'un schéma raw (…schema.yaml ou …schema.json, tel que "
+                "list_documents de schema_raw le donne). Pour les relations d'un objet de "
+                "cartographie, utilisez list_documents avec document_type='carto_objet' et "
+                "les filtres 'source' ou 'cible'."
+            ),
+        )
     bv = await open_branch(ctx, args)
     try:
         explorer = await ensure_index(

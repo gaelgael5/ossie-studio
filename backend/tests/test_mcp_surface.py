@@ -357,6 +357,10 @@ async def test_primitives_du_brouillon_pour_une_personne_seulement(app: FastAPI)
     assert {p for p in PERSON_ONLY if p in READ_PRIMITIVES} == draft_reads | {
         "get_collect_status",
         "get_current_page",
+        # Réservées aux administrateurs, donc à une personne (08/12/2026).
+        "query_logs",
+        "list_companion_turns",
+        "read_companion_turn",
     }
     assert not PERSON_ONLY & set(await _tool_names(app, KEY_TOKEN))
     assert draft_reads <= set(await _tool_names(app, OAUTH_TOKEN))

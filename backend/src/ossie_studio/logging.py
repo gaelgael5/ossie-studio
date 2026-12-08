@@ -6,6 +6,8 @@ import sys
 
 import structlog
 
+from ossie_studio import logsink
+
 # Paramètres d'adresse qui portent un secret : le jeton de flux GitLab (ticket ccb505f1)
 # ne s'envoie que dans l'adresse (`?feed_token=…`), et httpx journalise chaque requête
 # avec son adresse complète.
@@ -53,6 +55,9 @@ def setup_logging() -> None:
             structlog.contextvars.merge_contextvars,
             structlog.processors.add_log_level,
             structlog.processors.TimeStamper(fmt="iso"),
+            # Copie en base, quand l'administrateur l'a activée (08/12/2026) : l'événement
+            # tel qu'il va sortir sur stdout.
+            logsink.tap,
             renderer,
         ],
         wrapper_class=structlog.make_filtering_bound_logger(logging.INFO),

@@ -76,6 +76,19 @@ async def require_user(request: Request, conn: ConnDep) -> User:
 CurrentUser = Annotated[User, Depends(require_user)]
 
 
+async def require_admin(request: Request, conn: ConnDep) -> User:
+    """Administrateur (profil `is_admin`), sans capacité réglable."""
+    from ossie_studio.profiles.service import is_admin
+
+    user = await require_user(request, conn)
+    if not await is_admin(conn, user):
+        raise ApiError("forbidden", status_code=403)
+    return user
+
+
+AdminUser = Annotated[User, Depends(require_admin)]
+
+
 SecretsRead = Annotated[User, Depends(require_capability("secrets:read"))]
 SecretsWrite = Annotated[User, Depends(require_capability("secrets:write"))]
 ConnectionsRead = Annotated[User, Depends(require_capability("connections:read"))]

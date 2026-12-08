@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react'
+import '../i18n'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SplitPane, clampWidth } from './SplitPane'
@@ -96,5 +97,25 @@ describe('SplitPane', () => {
     expect(screen.getByTestId('split-ecran')).toHaveClass('split-pane-stacked')
     expect(screen.getByText('liste')).toBeInTheDocument()
     expect(screen.getByText('détail')).toBeInTheDocument()
+  })
+
+  it('côté repliable d’un DSL : replié, une bande le rouvre ; l’état est retenu (08/12/2026)', () => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+      x: 0, y: 0, top: 0, left: 0, right: 1000, bottom: 400, width: 1000, height: 400, toJSON: () => ({}),
+    } as DOMRect)
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('{}') })))
+    const tree = (
+      <QueryClientProvider client={new QueryClient()}>
+        <SplitPane id="dsl" left={<p>diagramme</p>} right={<p>propriétés</p>} collapsible="right" collapseLabel="Propriétés" />
+      </QueryClientProvider>
+    )
+    const { unmount } = render(tree)
+    fireEvent.click(screen.getByRole('button', { name: 'Replier : Propriétés' }))
+    expect(screen.queryByText('propriétés')).not.toBeInTheDocument()
+    expect(columns('dsl')).toBe('minmax(0, 1fr) 28px')
+    unmount()
+    render(tree)
+    fireEvent.click(screen.getByRole('button', { name: 'Rouvrir : Propriétés' }))
+    expect(screen.getByText('propriétés')).toBeInTheDocument()
   })
 })

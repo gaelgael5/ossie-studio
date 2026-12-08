@@ -129,24 +129,38 @@ function SettingRow({
         </div>
       </td>
       <td>
-        <div className="row" style={{ gap: 6, alignItems: 'center' }}>
-          <input
-            className="input mono"
-            style={{ maxWidth: 120 }}
-            aria-label={label}
-            inputMode="numeric"
-            value={value}
-            readOnly={!canWrite}
-            onChange={(e) => setValue(e.target.value)}
-          />
-          <span className="muted">{unit === 'bytes' ? t('parametersUnitKb') : t('parametersUnitMinutes')}</span>
-        </div>
+        {unit === 'switch' ? (
+          // Un interrupteur (0 ou 1) : la copie des journaux en base (08/12/2026).
+          <label className="row" style={{ gap: 6, alignItems: 'center' }}>
+            <input
+              type="checkbox"
+              aria-label={label}
+              checked={value === '1'}
+              disabled={!canWrite}
+              onChange={(e) => setValue(e.target.checked ? '1' : '0')}
+            />
+            <span className="muted">{value === '1' ? t('parametersSwitchOn') : t('parametersSwitchOff')}</span>
+          </label>
+        ) : (
+          <div className="row" style={{ gap: 6, alignItems: 'center' }}>
+            <input
+              className="input mono"
+              style={{ maxWidth: 120 }}
+              aria-label={label}
+              inputMode="numeric"
+              value={value}
+              readOnly={!canWrite}
+              onChange={(e) => setValue(e.target.value)}
+            />
+            <span className="muted">{unit === 'bytes' ? t('parametersUnitKb') : unit === 'days' ? t('parametersUnitDays') : t('parametersUnitMinutes')}</span>
+          </div>
+        )}
         {!valid ? (
           <div className="text-danger small">
             {t('parametersRange', {
               minimum: Math.round(setting.minimum / scale),
               maximum: Math.round(setting.maximum / scale),
-              unit: unit === 'bytes' ? t('parametersUnitKb') : t('parametersUnitMinutes'),
+              unit: unit === 'bytes' ? t('parametersUnitKb') : unit === 'days' ? t('parametersUnitDays') : t('parametersUnitMinutes'),
             })}
           </div>
         ) : null}

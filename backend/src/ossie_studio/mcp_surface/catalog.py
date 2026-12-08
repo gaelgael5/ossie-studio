@@ -107,6 +107,59 @@ CATALOG: tuple[Primitive, ...] = (
         ),
         idempotent=True,
     ),
+    Primitive(
+        id="snapshot_model",
+        domain="cartographie",
+        access="read",
+        capability="cartographie:read",
+        description=(
+            "Render a carto_modele as the page draws it (Mermaid flowchart or PlantUML "
+            "ArchiMate text), with its nodes, connections and what could not be drawn: use it "
+            "after changing a model to check the result of your work. view='draft' shows the "
+            "user's unpublished changes."
+        ),
+        idempotent=True,
+    ),
+    # --- Améliorer l'agent : journaux et journal des échanges (administrateurs, 08/12/2026)
+    Primitive(
+        id="query_logs",
+        domain="admin",
+        access="read",
+        capability="settings:read",
+        description=(
+            "Search the copy of the server logs kept in the database (when an administrator "
+            "turned it on): by period, level, event name and text, newest first. Administrators "
+            "only. E.g. event='mcp_call' to see the tool calls and their outcome."
+        ),
+        person_only=True,
+        idempotent=True,
+    ),
+    Primitive(
+        id="list_companion_turns",
+        domain="admin",
+        access="read",
+        capability="settings:read",
+        description=(
+            "List the turns of the companion journal (every exchange with the companion: "
+            "message, tool calls, answer), newest first, filtered by user, text or failed tool "
+            "calls. Administrators only. Read one with read_companion_turn."
+        ),
+        person_only=True,
+        idempotent=True,
+    ),
+    Primitive(
+        id="read_companion_turn",
+        domain="admin",
+        access="read",
+        capability="settings:read",
+        description=(
+            "Read one turn of the companion journal: the message and its screen context, each "
+            "tool call with its arguments, result, outcome and duration, and the answer. "
+            "Administrators only. Useful to see why a call failed and how to avoid it."
+        ),
+        person_only=True,
+        idempotent=True,
+    ),
     # --- Le brouillon de la personne
     Primitive(
         id="get_my_draft",
@@ -292,7 +345,9 @@ CATALOG: tuple[Primitive, ...] = (
             "kind (field, list, map, inherits, foreign_key) and the cardinality. Use it to find "
             "the objects that reference an object instead of reading every schema. Limits: a "
             "reference left unresolved (external type) has no incoming side; across two "
-            "sources only SQL foreign keys are linked. Truncated beyond 40 nodes." + _DRAFT_NOTE
+            "sources only SQL foreign keys are linked. Truncated beyond 40 nodes. Not for the map: "
+            "the relationships of a carto_objet are listed by list_documents "
+            "(document_type='carto_objet', filters 'source' or 'cible')." + _DRAFT_NOTE
         ),
         idempotent=True,
     ),

@@ -9,6 +9,7 @@ import type {
   CompanionContext,
   CompanionEvent,
   CompanionMessage,
+  CompanionTurnState,
 } from '../apiClient'
 import { isLostResponse } from '../errors'
 import { useOptionalWorkspace } from '../workspace'
@@ -134,6 +135,22 @@ export function applyEvent(reply: LiveReply, event: CompanionEvent): LiveReply {
   }
 }
 
+function newTurnId(): string {
+  return typeof crypto !== 'undefined' && 'randomUUID' in crypto
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(36).slice(2)}`
+}
+
+/** Attend `ms`, puis, hors ligne, que le réseau revienne (événement `online`). */
+function waitForNetwork(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(() => {
+      if (typeof navigator === 'undefined' || navigator.onLine !== false) return resolve()
+      window.addEventListener('online', () => resolve(), { once: true })
+    }, ms)
+  })
+}
+
 export function replyText(reply: { parts: string[]; pending: string }): string {
   return [...reply.parts, ...(reply.pending ? [reply.pending] : [])].join('\n\n')
 }
@@ -173,6 +190,51 @@ export function CompanionProvider({ email, children }: { email: string; children
   const refreshScreen = () =>
     queryClient.invalidateQueries({ predicate: (q) => !String(q.queryKey[0]).startsWith('compan') })
 
+  /** Applique les fragments reçus et retient le dernier numéro (reprise au suivant). */
+  const eventFollower = () => {
+    const confirmed = new Set<string>()
+    const follower = {
+      lastSeq: -1,
+      onEvent: (event: CompanionEvent) => {
+        if (typeof event.seq === 'number') {
+          // Un fragment déjà reçu (reprise qui chevauche) n'est pas rejoué.
+          if (event.seq <= follower.lastSeq) return
+          follower.lastSeq = event.seq
+        }
+        setLive((reply) => (reply ? applyEvent(reply, event) : reply))
+        if (event.type === 'confirmed' && event.success && event.tool_call_id) confirmed.add(event.tool_call_id)
+        // Écriture acceptée et faite : l'écran de gauche relit ses données.
+        if (event.type === 'tool_end' && event.success && event.tool_call_id && confirmed.has(event.tool_call_id)) {
+          void refreshScreen()
+        }
+      },
+    }
+    return follower
+  }
+
+  /** Se rebranche au tour en cours jusqu'à sa fin, en attendant le réseau entre deux
+   * essais. `clientTurnId` : le tour attendu ; s'il n'est pas arrivé au serveur (coupure
+   * à l'envoi), l'erreur d'origine est rendue. */
+  const resumeTurn = async (
+    follower: ReturnType<typeof eventFollower>,
+    clientTurnId: string | null,
+    original: unknown,
+  ) => {
+    for (let attempt = 0; ; attempt += 1) {
+      if (attempt > 0) await waitForNetwork(Math.min(15_000, 1_000 * 2 ** (attempt - 1)))
+      try {
+        const state = await api.getCompanionTurn(id)
+        if (state.state === 'idle') return
+        if (clientTurnId !== null && state.client_turn_id !== clientTurnId) throw original
+        if (state.state === 'done' && follower.lastSeq + 1 >= (state.events ?? 0)) return
+        await api.streamCompanionTurn(id, follower.lastSeq + 1, follower.onEvent)
+        return
+      } catch (error) {
+        if (error === original || !isLostResponse(error)) throw error
+      }
+    }
+  }
+
   const sendMutation = useMutation({
     mutationFn: async ({ text, attachments }: { text: string; attachments: CompanionAttachment[] }) => {
       // L'espace regardé n'est pas dans le chemin : joint pour get_current_page (08/12/2026).
@@ -190,16 +252,22 @@ export function CompanionProvider({ email, children }: { email: string; children
         confirmations: [],
         error: null,
       })
-      const confirmed = new Set<string>()
-      const body = { text, context, ...(attachments.length > 0 ? { attachments } : {}) }
-      await api.streamCompanionMessage(id, body, (event) => {
-        setLive((reply) => (reply ? applyEvent(reply, event) : reply))
-        if (event.type === 'confirmed' && event.success && event.tool_call_id) confirmed.add(event.tool_call_id)
-        // Écriture acceptée et faite : l'écran de gauche relit ses données.
-        if (event.type === 'tool_end' && event.success && event.tool_call_id && confirmed.has(event.tool_call_id)) {
-          void refreshScreen()
-        }
-      })
+      const clientTurnId = newTurnId()
+      const body = {
+        text,
+        context,
+        client_turn_id: clientTurnId,
+        ...(attachments.length > 0 ? { attachments } : {}),
+      }
+      const follower = eventFollower()
+      try {
+        await api.streamCompanionMessage(id, body, follower.onEvent)
+      } catch (error) {
+        // Coupure (train, navigateur en veille…) : le tour continue côté serveur
+        // (08/12/2026) ; on s'y rebranche dès que le réseau revient, et on rattrape.
+        if (!isLostResponse(error)) throw error
+        await resumeTurn(follower, clientTurnId, error)
+      }
     },
     // Réponse perdue (ticket 00e3c301 : page HTML 504 du proxy, coupure avant ou pendant
     // le flux) : le tour a pu aller au bout côté serveur, écriture acceptée comprise. Le
@@ -214,6 +282,42 @@ export function CompanionProvider({ email, children }: { email: string; children
       setLive(null)
     },
   })
+  // Page rouverte (ou rechargée) pendant un tour : on le reprend depuis le début, la
+  // réponse se reconstruit, puis la conversation stockée la remplace (08/12/2026).
+  const resumeMutation = useMutation({
+    mutationFn: async (state: CompanionTurnState) => {
+      setLive({
+        prompt: state.text ?? '',
+        attachments: state.attachments ?? [],
+        parts: [],
+        pending: '',
+        tools: [],
+        confirmations: [],
+        error: null,
+      })
+      await resumeTurn(eventFollower(), null, null)
+    },
+    onSettled: async () => {
+      await queryClient.invalidateQueries({ queryKey: conversationKey })
+      setLive(null)
+    },
+  })
+  const resumeStart = resumeMutation.mutate
+  const linked = Boolean(companion?.linked)
+  useEffect(() => {
+    if (!id || !linked) return
+    let gone = false
+    api
+      .getCompanionTurn(id)
+      .then((state) => {
+        if (!gone && state.state === 'running') resumeStart(state)
+      })
+      .catch(() => undefined)
+    return () => {
+      gone = true
+    }
+  }, [id, linked, resumeStart])
+
   const resetMutation = useMutation({
     mutationFn: () => api.clearCompanionConversation(id),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: conversationKey }),
@@ -232,7 +336,7 @@ export function CompanionProvider({ email, children }: { email: string; children
     decide: async (callId, accepted) => {
       await api.decideCompanionWrite(id, callId, accepted)
     },
-    sending: sendMutation.isPending,
+    sending: sendMutation.isPending || resumeMutation.isPending,
     sendError: sendMutation.error,
     send: (text, attachments = []) => sendMutation.mutate({ text, attachments }),
     reset: async () => {

@@ -4819,6 +4819,25 @@ urban-bpmn {
 .carto-dmn-layout.carto-dmn-layout-readonly {
   grid-template-columns: minmax(0, 1fr) minmax(240px, 320px);
 }
+/* Côtés repliables (08/12/2026) : une bande de 28 px une fois repliés. */
+.carto-dmn-layout.carto-dmn-toolbox-collapsed {
+  grid-template-columns: 28px minmax(0, 1fr) minmax(240px, 320px);
+}
+.carto-dmn-layout.carto-dmn-props-collapsed {
+  grid-template-columns: minmax(220px, 280px) minmax(0, 1fr) 28px;
+}
+.carto-dmn-layout.carto-dmn-toolbox-collapsed.carto-dmn-props-collapsed {
+  grid-template-columns: 28px minmax(0, 1fr) 28px;
+}
+.carto-dmn-layout.carto-dmn-layout-readonly.carto-dmn-props-collapsed {
+  grid-template-columns: minmax(0, 1fr) 28px;
+}
+@media (max-width: 900px) {
+  .carto-dmn-layout.carto-dmn-toolbox-collapsed,
+  .carto-dmn-layout.carto-dmn-props-collapsed {
+    grid-template-columns: 1fr;
+  }
+}
 .carto-dmn-inspector {
   min-height: 0;
   overflow: auto;
@@ -9403,4 +9422,124 @@ a.theme-row-label:hover {
   .domain-link-row .input:first-child {
     grid-column: 1 / -1;
   }
+}
+
+/* Journal du compagnon (08/12/2026) : un tour ouvert sous sa ligne. */
+.companion-journal-filters {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.companion-journal-filters .input {
+  max-width: 260px;
+}
+.companion-journal-message {
+  max-width: 420px;
+  overflow-wrap: anywhere;
+}
+.companion-journal-events {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.companion-journal-event {
+  border-left: 3px solid var(--border-strong);
+  padding: 6px 10px;
+  background: var(--panel);
+}
+.companion-journal-user {
+  border-left-color: var(--primary);
+}
+.companion-journal-tool {
+  border-left-color: var(--warn-border);
+}
+.companion-journal-pre {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 360px;
+  overflow: auto;
+  font-size: 12px;
+}
+
+/* Côté repliable d'un éditeur DSL (Gael, 08/12/2026) : un bouton sur la barre de
+   séparation, et une bande étroite qui rouvre le côté replié. */
+.split-pane-collapse {
+  position: absolute;
+  top: 6px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 20px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  color: var(--muted);
+  cursor: pointer;
+  line-height: 1;
+  z-index: 2;
+}
+.split-pane-collapse:hover,
+.split-pane-strip:hover {
+  color: var(--primary);
+  border-color: var(--primary);
+}
+.split-pane-strip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  color: var(--muted);
+  cursor: pointer;
+  min-height: 120px;
+}
+.split-pane-strip-label {
+  writing-mode: vertical-rl;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.collapsible-side {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+}
+.collapsible-side-toggle {
+  position: absolute;
+  top: 2px;
+  z-index: 2;
+  width: 20px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  color: var(--muted);
+  cursor: pointer;
+  line-height: 1;
+}
+.collapsible-side-left > .collapsible-side-toggle {
+  right: 2px;
+}
+.collapsible-side-right > .collapsible-side-toggle {
+  left: 2px;
+}
+.collapsible-side-toggle:hover {
+  color: var(--primary);
+  border-color: var(--primary);
+}
+
+/* La dernière version sur la vignette d'un contrat (08/12/2026), poussée à droite. */
+.contrats-card-version {
+  margin-left: auto;
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

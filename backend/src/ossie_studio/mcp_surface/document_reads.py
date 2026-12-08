@@ -57,6 +57,7 @@ from ossie_studio.mcp_surface.document_type_base import (
 )
 from ossie_studio.mcp_surface.document_types import DocumentType, get_document_type
 from ossie_studio.mcp_surface.raw_documents import RawReader
+from ossie_studio.mcp_surface.suggest import did_you_mean
 from ossie_studio.mcp_surface.write_errors import DOMAIN_ERRORS, DomainError, translate
 from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.sources.paths import is_valid_source_slug
@@ -289,15 +290,18 @@ def fold(text: str) -> str:
 
 
 def _unknown_filter(where: str, name: str, expected: list[str]) -> PrimitiveError:
+    # Le nom exact proposé (08/12/2026) : `target` → `cible`.
+    hint, close = did_you_mean(name, expected)
     return PrimitiveError(
         "list_filter_unknown",
         path=where,
         message=(
-            f"« {name} » n'est pas un filtre de ce type de document ; filtres possibles : "
+            f"« {name} » n'est pas un filtre de ce type de document.{hint} Filtres possibles : "
             f"{', '.join(expected) or 'aucun'}."
         ),
         received=name,
         expected=expected,
+        **({"suggestions": close} if close else {}),
     )
 
 

@@ -36,6 +36,29 @@ function readText(file: File): Promise<string> {
   })
 }
 
+/** Fichiers binaires dont le serveur tire le texte (08/12/2026) ; l'ancien .ppt est
+ * refusé (décision de Gael : pas de LibreOffice sur le serveur). */
+const BINARY_EXTENSIONS = ['pptx']
+// Un .pptx porte ses images : borné à part, le serveur borne ensuite son texte.
+const BINARY_MAX_BYTES = 20 * 1024 * 1024
+
+function extensionOf(name: string): string {
+  const dot = name.lastIndexOf('.')
+  return dot >= 0 ? name.slice(dot + 1).toLowerCase() : ''
+}
+
+function readBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => {
+      const url = String(reader.result ?? '')
+      resolve(url.slice(url.indexOf(',') + 1))
+    }
+    reader.onerror = () => reject(reader.error)
+    reader.readAsDataURL(file)
+  })
+}
+
 export function CompanionComposer({ draft, setDraft }: { draft: string; setDraft: (value: string) => void }) {
   const { t } = useTranslation()
   const companion = useCompanion()
@@ -65,6 +88,28 @@ export function CompanionComposer({ draft, setDraft }: { draft: string; setDraft
     setFileError('')
     const next = [...files]
     for (const file of Array.from(list)) {
+      const ext = extensionOf(file.name)
+      if (ext === 'ppt') {
+        setFileError(t('companionFilePptLegacy', { name: file.name }))
+        continue
+      }
+      if (BINARY_EXTENSIONS.includes(ext)) {
+        if (file.size > BINARY_MAX_BYTES) {
+          setFileError(t('companionFileTooLarge', { name: file.name, max: formatSize(BINARY_MAX_BYTES) }))
+          continue
+        }
+        // Son texte n'est connu qu'une fois lu par le serveur : il ne compte pas ici dans
+        // la taille des fichiers texte (le serveur refuse un texte trop long).
+        const binary = { name: file.name, content: await readBase64(file), encoding: 'base64' as const, size: 0 }
+        const at = next.findIndex((f) => f.name === file.name)
+        if (at >= 0) next.splice(at, 1)
+        if (next.length >= maxFiles) {
+          setFileError(t('companionFilesTooMany', { max: maxFiles }))
+          break
+        }
+        next.push(binary)
+        continue
+      }
       const content = await readText(file)
       // Un caractère nul n'apparaît pas dans un fichier texte (même règle que le serveur).
       if (content.includes('\u0000')) {
@@ -93,7 +138,7 @@ export function CompanionComposer({ draft, setDraft }: { draft: string; setDraft
     if (!canSend) return
     companion.send(
       draft,
-      files.map(({ name, content }) => ({ name, content })),
+      files.map(({ name, content, encoding }) => ({ name, content, ...(encoding ? { encoding } : {}) })),
     )
     setDraft('')
     setFiles([])
@@ -126,7 +171,7 @@ export function CompanionComposer({ draft, setDraft }: { draft: string; setDraft
           {files.map((f) => (
             <li key={f.name} className="companion-file">
               <span className="companion-file-name">{f.name}</span>
-              <span className="muted">{formatSize(f.size)}</span>
+              <span className="muted">{f.encoding === 'base64' ? t('companionFilePresentation') : formatSize(f.size)}</span>
               <button
                 type="button"
                 className="companion-file-remove"
@@ -196,6 +241,10 @@ export function CompanionComposer({ draft, setDraft }: { draft: string; setDraft
         <span className={tooLong ? 'text-danger' : 'muted'}>
           {tooLong ? t('companionTooLong', { max }) : t('companionCount', { count: draft.length, max })}
         </span>
+        {/* Les échanges sont conservés au journal (Gael, 08/12/2026 : mention voulue). */}
+        {companion.companion.journal_days ? (
+          <span className="muted">{t('companionJournalNotice', { count: companion.companion.journal_days })}</span>
+        ) : null}
         {files.length > 0 ? (
           <span className="muted">{t('companionFilesTotal', { size: formatSize(total), max: formatSize(maxBytes) })}</span>
         ) : null}

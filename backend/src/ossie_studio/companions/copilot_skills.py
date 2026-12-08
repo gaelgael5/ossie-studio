@@ -10,8 +10,9 @@ jamais un répertoire, donc jamais une skill.
 
 Ce que la session reçoit, et rien d'autre :
 
-- `skills.enabled` : en mode `empty` le SDK laisse les skills éteintes ; elles ne sont
-  allumées que pour une session dont la personne a coché au moins une skill ;
+- `skills.enabled` : en mode `empty` le SDK laisse les skills éteintes ; elles sont
+  allumées pour une session qui en reçoit au moins une — toujours depuis le 08/12/2026, car
+  les skills d'Ossie pour faire des DSL (`dsl_skills.py`) sont données à chaque session ;
 - `skills.directories` : le seul répertoire de la session. Ces racines explicites se
   chargent sans découverte de configuration (`enable_config_discovery` reste à False) :
   aucune skill du poste (projet, dossier personnel) n'est cherchée ;
