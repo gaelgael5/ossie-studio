@@ -18,7 +18,9 @@ import { specQueryKey, useApplyDetail, useApplyWrite, useRefreshSpec } from './f
 // « mise à jour le … » est affiché, puisque la dernière peut bouger après publication. Pas de
 // comparaison entre versions (plus tard). La dernière version, créée par erreur, se retire
 // (Gael, 9 décembre 2026) : l'avant-dernière redevient la dernière, donc modifiable, ce que la
-// confirmation dit en clair.
+// confirmation dit en clair. Chaque version se télécharge en PDF (ticket 93a2df79), pour qui
+// lit le contrat : le serveur le met en pages, avec « Brouillon » sur chaque page s'il est
+// tiré d'un brouillon.
 
 export function VersionsPanel({
   spaceId,
@@ -128,6 +130,14 @@ export function VersionsPanel({
                   <td className="contrat-files-version-note">{version.note || <span className="muted">—</span>}</td>
                   <td className="muted">{updated(version)}</td>
                   <td className="contrat-files-actions">
+                    <a
+                      className="btn btn-sm"
+                      href={api.contratVersionPdfUrl(spaceId, branchId, contract.key, version.name)}
+                      download
+                      aria-label={t('contratFilesVersionPdfLabel', { name: version.name })}
+                    >
+                      {t('contratFilesVersionPdf')}
+                    </a>
                     {isShown ? (
                       <span className="muted small">{t('contratFilesVersionShown')}</span>
                     ) : (

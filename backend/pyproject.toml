@@ -55,6 +55,8 @@ dependencies = [
     # Appels des imports « API REST » (epic Imports par API, ticket cca4fc61) : modèle de
     # requête, authentification Bearer / Basic, exécution par la bibliothèque standard.
     "urban-http==0.2.0",
+    "weasyprint>=66",
+    "markdown-it-py>=3",
 ]
 
 [dependency-groups]
@@ -71,6 +73,7 @@ dev = [
     "types-PyYAML>=6.0",
     "types-jsonschema>=4.26.0.20261006",
     "pytest-xdist>=3.6",
+    "pypdf>=5",
 ]
 
 [build-system]
@@ -131,5 +134,7 @@ module = [
     "openpyxl.*",
     "lxml",
     "lxml.*",
+    "weasyprint",
+    "weasyprint.*",
 ]
 ignore_missing_imports = true

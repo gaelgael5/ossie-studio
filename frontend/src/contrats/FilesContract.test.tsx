@@ -815,6 +815,12 @@ describe('Versions d’un contrat de fichiers (ticket 7a284a06)', () => {
     expect(within(panel).queryByRole('button', { name: 'Modifier la note' })).toBeNull()
     expect(within(panel).queryByRole('button', { name: /^Retirer/ })).toBeNull()
     expect(within(panel).getByRole('button', { name: 'Afficher la version 1.0' })).toBeInTheDocument()
+    // Ticket 93a2df79 : qui lit le contrat télécharge le PDF de chaque version.
+    for (const name of ['1.0', '1.1']) {
+      const link = within(panel).getByRole('link', { name: `Télécharger le PDF de la version ${name}` })
+      expect(link).toHaveAttribute('href', `${BASE}/versions/${name}/pdf`)
+      expect(link).toHaveAttribute('download')
+    }
   })
 
   it('retirer la dernière version après confirmation : l’avant-dernière redevient la dernière, modifiable', async () => {

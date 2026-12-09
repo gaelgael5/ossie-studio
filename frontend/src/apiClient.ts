@@ -6882,6 +6882,9 @@ export const api = {
     apiFetch<ContratVersionContent>(
       `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/versions/${encodeURIComponent(name)}`,
     ),
+  /** Le PDF d'une version (ticket 93a2df79), mis en pages par le serveur. */
+  contratVersionPdfUrl: (spaceId: string, branchId: string, key: string, name: string) =>
+    `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/versions/${encodeURIComponent(name)}/pdf`,
   contratVersionDownloadUrl: (spaceId: string, branchId: string, key: string, name: string) =>
     `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/versions/${encodeURIComponent(name)}/telecharger`,
   addContratDocument: (

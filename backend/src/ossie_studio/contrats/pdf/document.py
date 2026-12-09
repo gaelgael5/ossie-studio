@@ -1,0 +1,243 @@
+"""Le PDF d'une version de contrat, partie commune à tous les formats (ticket docflow
+93a2df79, epic « Diffuser un contrat — PDF et lien public »).
+
+Gael veut diffuser ses contrats à des partenaires sans compte Ossie : « un document PDF
+généré par Ossie », qui remplace les spécifications écrites à la main et se lit comme une
+spécification. Décisions reportées ici :
+
+- **un PDF par version** ; « mise à jour le … » y figure, la dernière version restant
+  modifiable après publication ;
+- **le mécanisme sert à tous les contrats** : cette partie (page de titre, historique des
+  versions, documents, mention « Brouillon », production du PDF) ne dépend pas du format ;
+  seul le contenu en dépend (`PdfContent`, rendu par le module du format, voir
+  `contrats/pdf/__init__.py`) ;
+- le PDF est produit **sur le serveur**, jamais dans le navigateur (le lien public servira
+  le même PDF sans session), et c'est du texte, jamais une image.
+
+Le PDF d'une version figée est **le même à chaque téléchargement** : l'historique s'arrête à
+cette version (une version créée après ne la change pas), les dates du PDF sont celles de la
+version et son identifiant est tiré de son contenu. Aucune ressource n'est chargée pendant
+le rendu (ni fichier du serveur, ni réseau) : tout ce qu'écrit une personne y entre comme du
+texte.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+from dataclasses import dataclass
+
+from weasyprint import HTML
+from weasyprint.urls import URLFetcher
+
+from ossie_studio.contrats.format import Contract, ContractDocument, ContractVersion
+from ossie_studio.contrats.pdf.html import (
+    Html,
+    date_time,
+    esc,
+    facts,
+    join,
+    mono,
+    muted,
+    or_empty,
+    table,
+    tag,
+)
+from ossie_studio.contrats.pdf.markdown import markdown_html
+
+DRAFT = "Brouillon"
+
+# Sans la bibliothèque HarfBuzz-Subset (l'image Docker l'installe), WeasyPrint réduit les
+# polices avec fontTools, qui date chaque police du moment du rendu : deux téléchargements
+# différeraient. fontTools lit cette date dans SOURCE_DATE_EPOCH (convention des
+# constructions reproductibles) ; une date fixe rend le PDF identique octet pour octet.
+os.environ.setdefault("SOURCE_DATE_EPOCH", "0")
+
+
+@dataclass(frozen=True)
+class PdfContent:
+    """Ce que rend le format du contrat : ce qui s'ajoute à la page de titre (les parties
+    d'un contrat de fichiers) et le corps, entre l'historique et les documents."""
+
+    title: Html
+    body: Html
+
+
+@dataclass(frozen=True)
+class PdfDocument:
+    """Un document du contrat : son sujet et son markdown (None : indisponible, par exemple
+    une copie raw disparue)."""
+
+    subject: str
+    text: str | None
+
+
+@dataclass(frozen=True)
+class PdfSource:
+    """Tout ce que le PDF montre, lu avant le rendu."""
+
+    contract: Contract
+    version: ContractVersion
+    content: PdfContent
+    documents: tuple[PdfDocument, ...] = ()
+    # Lu dans un brouillon qui n'est pas publié : « Brouillon » sur chaque page.
+    draft: bool = False
+
+
+def pdf_documents(contract: Contract, name: str) -> tuple[ContractDocument, ...]:
+    """Les documents du PDF de la version `name`, dans l'ordre du contrat : ceux du contrat
+    entier et ceux de cette version ; ceux d'une autre version n'y sont pas."""
+    return tuple(d for d in contract.documents if d.version in ("", name))
+
+
+class _NoFetch(URLFetcher):  # type: ignore[misc]  # WeasyPrint n'est pas typé
+    """Rien n'est chargé pendant le rendu : une image ou une feuille de style désignée par
+    un document n'entre pas dans le PDF (le moteur l'ignore avec un avertissement)."""
+
+    def fetch(self, url: str, headers: object = None) -> object:
+        raise PermissionError(f"ressource refusée dans un PDF de contrat : {url}")
+
+
+def render_pdf(source: PdfSource) -> bytes:
+    """Le PDF de la version. Même source, même PDF, octet pour octet."""
+    page = contract_html(source)
+    identifier = hashlib.sha256(page.encode("utf-8")).hexdigest()[:32].encode("ascii")
+    pdf: bytes = HTML(string=page, url_fetcher=_NoFetch()).write_pdf(pdf_identifier=identifier)
+    return pdf
+
+
+def contract_html(source: PdfSource) -> str:
+    """La page HTML que le moteur met en pages."""
+    contract, version = source.contract, source.version
+    title = f"{contract.name or contract.key} — version {version.name}"
+    dates = (
+        f'<meta name="dcterms.created" content="{esc(version.updated_at)}">'
+        f'<meta name="dcterms.modified" content="{esc(version.updated_at)}">'
+        if version.updated_at
+        else ""
+    )
+    draft = f'<div class="draft-mark" aria-hidden="true">{DRAFT}</div>' if source.draft else ""
+    return (
+        '<!doctype html><html lang="fr"><head><meta charset="utf-8">'
+        f"<title>{esc(title)}</title>{dates}"
+        f'<meta name="generator" content="Ossie Studio"><style>{_css(source.draft)}</style>'
+        f"</head><body>{draft}"
+        f"{_title_page(source)}{_history(source)}{source.content.body}"
+        f"{_documents(source.documents)}</body></html>"
+    )
+
+
+def _title_page(source: PdfSource) -> Html:
+    contract, version = source.contract, source.version
+    rows: list[tuple[str, Html]] = [
+        ("Contrat", mono(contract.key)),
+        ("Version", mono(version.name)),
+        ("Mise à jour le", or_empty(date_time(version.updated_at))),
+    ]
+    if source.draft:
+        rows.append(("État", esc(f"{DRAFT} : version lue dans un brouillon non publié.")))
+    return Html(
+        '<section class="title-page">'
+        f'<p class="kicker">Spécification</p>'
+        f'<h1 class="running-contract">{esc(contract.name or contract.key)}</h1>'
+        f'<p class="running-version">Version {esc(version.name)}</p>'
+        f"{facts(rows)}{source.content.title}</section>"
+    )
+
+
+def _history(source: PdfSource) -> Html:
+    """Les versions jusqu'à celle du PDF, la plus récente d'abord, chacune avec sa note."""
+    versions = source.contract.versions
+    rank = versions.index(source.version)
+    rows = [
+        (
+            Html(mono(v.name) + (muted(" (ce document)") if v is source.version else "")),
+            or_empty(date_time(v.updated_at)),
+            or_empty(v.note),
+        )
+        for v in reversed(versions[: rank + 1])
+    ]
+    return Html(
+        '<section class="history"><h2>Historique des versions</h2>'
+        f"{table(('Version', 'Mise à jour le', 'Note de version'), rows, widths=(18, 24, 58))}"
+        "</section>"
+    )
+
+
+def _documents(documents: tuple[PdfDocument, ...]) -> Html:
+    """Les documents du contrat, rendus depuis leur markdown. Aucun document : pas de
+    partie Documents."""
+    if not documents:
+        return Html("")
+    parts = [
+        tag(
+            "article",
+            Html(
+                tag("h3", esc(d.subject))
+                + (
+                    markdown_html(d.text, shift=3)
+                    if d.text is not None
+                    else muted("Document indisponible.")
+                )
+            ),
+            "document",
+        )
+        for d in documents
+    ]
+    return Html(f'<section class="documents"><h2>Documents</h2>{join(parts)}</section>')
+
+
+def _css(draft: bool) -> str:
+    """La mise en page. « Brouillon » est en marge haute de chaque page et en filigrane."""
+    draft_rules = (
+        f'@top-center {{ content: "{DRAFT}"; color: #b42318; font-weight: bold;'
+        " font-size: 12pt; letter-spacing: 2pt; }"
+        if draft
+        else ""
+    )
+    return (
+        "@page { size: A4; margin: 20mm 15mm 18mm 15mm;"
+        f" {draft_rules}"
+        " @bottom-left { content: string(contract) ' — ' string(version);"
+        " font-size: 7.5pt; color: #555; }"
+        " @bottom-right { content: 'Page ' counter(page) ' / ' counter(pages);"
+        " font-size: 7.5pt; color: #555; } }"
+        " html { font-family: 'DejaVu Sans', sans-serif; font-size: 9pt; color: #1b1f24;"
+        " line-height: 1.4; }"
+        " .mono, code, pre { font-family: 'DejaVu Sans Mono', monospace; }"
+        " .muted { color: #666; }"
+        " h1 { font-size: 22pt; margin: 0 0 4pt; }"
+        " h2 { font-size: 14pt; margin: 18pt 0 6pt; border-bottom: 1px solid #c9ced6;"
+        " padding-bottom: 2pt; break-after: avoid; }"
+        " h3 { font-size: 11.5pt; margin: 12pt 0 4pt; break-after: avoid; }"
+        " h4 { font-size: 10pt; margin: 10pt 0 4pt; break-after: avoid; }"
+        " h5, h6 { font-size: 9pt; margin: 8pt 0 3pt; break-after: avoid; }"
+        " p { margin: 0 0 5pt; }"
+        " .running-contract { string-set: contract content(); }"
+        " .running-version { string-set: version content(); font-size: 13pt; color: #444;"
+        " margin: 0 0 16pt; }"
+        " .kicker { text-transform: uppercase; letter-spacing: 2pt; color: #666;"
+        " margin: 60mm 0 6pt; font-size: 9pt; }"
+        " .title-page { break-after: page; }"
+        " .title-page h2 { margin-top: 24pt; }"
+        " table { width: 100%; border-collapse: collapse; table-layout: fixed;"
+        " margin: 4pt 0 8pt; font-size: 8pt; }"
+        " th, td { border: 1px solid #c9ced6; padding: 3pt 4pt; text-align: left;"
+        " vertical-align: top; overflow-wrap: anywhere; }"
+        " thead th { background: #eef1f4; font-size: 7pt; overflow-wrap: break-word; }"
+        " tr { break-inside: avoid; }"
+        " table.facts { width: auto; min-width: 60%; font-size: 9pt; }"
+        " table.facts th { background: none; width: 38mm; font-weight: normal; color: #555; }"
+        " .file { break-before: page; }"
+        # Une section par valeur reste sur une page quand elle y tient.
+        " .value { break-inside: avoid; }"
+        " .value-head, .rules-head { break-after: avoid; }"
+        " .documents { break-before: page; }"
+        " .document pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #f5f6f8;"
+        " padding: 4pt; }"
+        " .document blockquote { border-left: 2pt solid #c9ced6; margin: 0 0 5pt;"
+        " padding-left: 6pt; color: #444; }"
+        " .draft-mark { position: fixed; top: 110mm; left: 0; right: 0; text-align: center;"
+        " font-size: 72pt; font-weight: bold; color: rgba(180, 35, 24, 0.08);"
+        " transform: rotate(-35deg); }"
+    )
