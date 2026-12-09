@@ -152,7 +152,7 @@ async def test_lecteur_du_contrat_seulement(app: FastAPI, space: ApiSpace) -> No
 
 
 async def test_contrat_d_api_et_version_inconnue(space: ApiSpace) -> None:
-    await _create(space, "CTR-API", "openapi")
+    await _create(space, "CTR-API", "graphql")
     _refused(
         await space.client.get(f"{space.base}/contrats/CTR-API/versions/v1/pdf"),
         422, "contract_pdf_unsupported",

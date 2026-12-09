@@ -134,9 +134,9 @@ export function VersionsPanel({
                       className="btn btn-sm"
                       href={api.contratVersionPdfUrl(spaceId, branchId, contract.key, version.name)}
                       download
-                      aria-label={t('contratFilesVersionPdfLabel', { name: version.name })}
+                      aria-label={t('contratVersionPdfLabel', { name: version.name })}
                     >
-                      {t('contratFilesVersionPdf')}
+                      {t('contratVersionPdf')}
                     </a>
                     {isShown ? (
                       <span className="muted small">{t('contratFilesVersionShown')}</span>

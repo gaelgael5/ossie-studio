@@ -19,7 +19,6 @@ from __future__ import annotations
 import uuid
 from collections.abc import Callable
 from dataclasses import replace
-from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -72,13 +71,14 @@ from ossie_studio.contrats.format import (
     save_contract,
     save_document_text,
     suggest_exposed_name,
+    utc_now,
     version_content_path,
 )
 from ossie_studio.contrats.operations import (
     ContractIndex,
     FlowUse,
     contract_data_files,
-    contract_operations,
+    contract_reading,
     flow_uses,
 )
 from ossie_studio.contrats.owner import resolve_owner
@@ -364,12 +364,14 @@ def _summary(
 def _detail(root: Path, raw: RawContracts, key: str) -> dict[str, Any]:
     contract = _require(root, key)
     problems = check_contract(root, contract, raw=raw)
+    operations, unreadable = contract_reading(root, raw, contract)
+    problems += _unreadable_problems(contract, problems, unreadable)
     flows = [u for u in _flows(root, raw) if u.contract == contract.key]
     return {
         **_summary(root, raw, contract, problems),
         # Relation Flux → contrats (ticket 38b57b11) : les opérations du contrat, toutes
         # versions confondues (ce qu'une relation peut citer), et les flux qui le citent.
-        "operations": contract_operations(root, raw, contract),
+        "operations": operations,
         # Pour un contrat de fichiers (ticket 9d0054a7), ses fichiers, toutes versions
         # confondues : ce qu'une relation Flux cite à la place d'une opération.
         "files": contract_data_files(root, contract),
@@ -394,10 +396,27 @@ def _detail(root: Path, raw: RawContracts, key: str) -> dict[str, Any]:
         # Le nom proposé pour la prochaine version (la suite de la dernière), modifiable :
         # une nouvelle version d'un contrat de fichiers (ticket c568a195).
         "next_version": next_version_name(contract),
-        # Diffusion (ticket a5207031) : un format qui a son rendu (PDF et page publique) se
-        # diffuse par un lien public ; aujourd'hui, les contrats de fichiers seulement.
+        # Diffusion (tickets a5207031, 4fe25600) : un format qui a son rendu (PDF et page
+        # publique) se diffuse par un lien public ; les contrats de fichiers et OpenAPI.
         "shareable": pdf_renderer(contract) is not None,
     }
+
+
+def _unreadable_problems(
+    contract: Contract, problems: list[Problem], unreadable: tuple[str, ...]
+) -> list[Problem]:
+    """Une version déposée dont le fichier ne se lit pas (modifié hors d'Ossie : un dépôt
+    est vérifié), signalée sur la fiche seulement — la lire demande de charger tout le
+    fichier, ce que la liste des contrats ne fait pas. Une version déjà signalée garde son
+    problème."""
+    path = manifest_path(contract.domain, contract.key)
+    out = []
+    for rank, version in enumerate(contract.versions):
+        field = f"versions[{rank}]"
+        if version.name in unreadable and not any(p.field == field for p in problems):
+            code = "contract_version_content_unreadable"
+            out.append(Problem(path, code, version.name, index=rank, field=field))
+    return out
 
 
 def _domain(label: str) -> str:
@@ -491,7 +510,7 @@ async def _raw_bytes(
 
 def now_utc() -> str:
     """L'instant d'une récupération par URL (ticket 88b24cc4), à la seconde, en UTC."""
-    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return utc_now()
 
 
 def _checked(content: str, limit: int) -> bytes:

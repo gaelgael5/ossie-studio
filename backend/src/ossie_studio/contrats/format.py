@@ -60,6 +60,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import urlsplit
@@ -185,6 +186,10 @@ class ContractVersion:
                 out["url"] = self.url
                 if self.fetched_at:
                     out["recupere_le"] = self.fetched_at
+            # Contrat d'API diffusé (ticket 4fe25600) : la date du dernier dépôt qui a
+            # changé le fichier, affichée « mise à jour le … » sur la page publique et le PDF.
+            if self.updated_at:
+                out["mis_a_jour_le"] = self.updated_at
             return out
         return {"version": self.name, "source": self.source, "chemin": self.path}
 
@@ -1095,6 +1100,26 @@ def _write(root: Path, rel: str, content: str | bytes) -> None:
         target.write_text(content, encoding="utf-8")
 
 
+def utc_now() -> str:
+    """L'instant présent, à la seconde, en UTC (ISO 8601)."""
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _same_deposit(
+    root: Path, contract: Contract, existing: ContractVersion, new: ContractVersion, got: Received
+) -> bool:
+    """Le dépôt `new` porte exactement les fichiers déjà rangés pour `existing`."""
+    if existing.file != new.file or existing.original != new.original:
+        return False
+    current = root / contract_path(contract, existing.file)
+    if not current.is_file() or current.read_bytes() != got.content:
+        return False
+    if got.original is None:
+        return True
+    kept = root / contract_path(contract, existing.original)
+    return kept.is_file() and kept.read_bytes() == got.original
+
+
 def _unlink_version_file(root: Path, contract: Contract, version: ContractVersion) -> None:
     """Supprime le fichier d'une version déposée — seulement s'il est à l'emplacement
     que son nom désigne (un manifeste modifié à la main ne fait rien supprimer
@@ -1142,6 +1167,7 @@ def deposit_version(
     *,
     url: str | None = None,
     fetched_at: str = "",
+    now: str | None = None,
 ) -> tuple[Contract, bool]:
     """Dépose un fichier comme version `name` du contrat (le remplace s'il existe) et
     met à jour le manifeste. Rend le contrat écrit et vrai si la version existait.
@@ -1157,7 +1183,11 @@ def deposit_version(
     Swagger 2.0 (ticket 88b24cc4) : converti en OpenAPI 3, rangé comme fichier de la
     version ; le fichier reçu est gardé tel quel sous `versions/swagger2/` (`original`) —
     l'espace garde une copie fidèle de ce qu'il a reçu, et « Rafraîchir » compare l'URL à
-    cette copie, pas à la conversion."""
+    cette copie, pas à la conversion.
+
+    « Mise à jour le » (ticket 4fe25600) : la version porte l'instant du dépôt (`now`,
+    l'instant présent par défaut) ; un dépôt qui ne change aucun fichier (même fichier
+    redéposé, « Rafraîchir » sans changement) garde la date d'avant."""
     contract = read_contract(root, key)
     if contract is None:
         raise ContractError("contract_not_found", key)
@@ -1183,6 +1213,11 @@ def deposit_version(
         )
         if received.original is not None
         else "",
+    )
+    unchanged = existing is not None and _same_deposit(root, contract, existing, version, received)
+    version = replace(
+        version,
+        updated_at=existing.updated_at if existing is not None and unchanged else now or utc_now(),
     )
     if existing is not None:
         # Les fichiers de la version remplacée sont retirés avant d'écrire : autre

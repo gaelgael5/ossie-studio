@@ -51,11 +51,11 @@ from ossie_studio.parsers.base import ParserError
 _HTTP_METHODS = ("get", "put", "post", "delete", "options", "head", "patch", "trace")
 
 
-def _openapi_operations(raw: bytes) -> set[str]:
+def _openapi_operations(raw: bytes) -> set[str] | None:
     try:
         doc = openapi.load_document(raw)
     except openapi.OpenApiError:
-        return set()
+        return None
     paths = doc.get("paths")
     out: set[str] = set()
     for route, item in paths.items() if isinstance(paths, dict) else ():
@@ -64,11 +64,11 @@ def _openapi_operations(raw: bytes) -> set[str]:
     return out
 
 
-def _graphql_operations(filename: str, raw: bytes) -> set[str]:
+def _graphql_operations(filename: str, raw: bytes) -> set[str] | None:
     try:
         schema = graphql.read_contract(filename, raw)
     except ParserError:
-        return set()
+        return None
     out: set[str] = set()
     for op, type_name in schema.roots.items():
         root = schema.types.get(type_name)
@@ -76,24 +76,24 @@ def _graphql_operations(filename: str, raw: bytes) -> set[str]:
     return out
 
 
-def _wsdl_operations(raw: bytes) -> set[str]:
+def _wsdl_operations(raw: bytes) -> set[str] | None:
     try:
         found = wsdl.read_wsdl(raw)
     except ParserError:
-        return set()
+        return None
     return {label.rsplit(".", 1)[-1] for label, _names in found.operations}
 
 
-def _avro_operations(filename: str, raw: bytes) -> set[str]:
+def _avro_operations(filename: str, raw: bytes) -> set[str] | None:
     try:
         found = avro.read_contract(filename, raw)
     except ParserError:
-        return set()
+        return None
     return {message.name for message in found.messages}
 
 
-def file_operations(fmt: str, filename: str, raw: bytes) -> set[str]:
-    """Les opérations d'un fichier de contrat (vide s'il est illisible)."""
+def read_operations(fmt: str, filename: str, raw: bytes) -> set[str] | None:
+    """Les opérations d'un fichier de contrat ; None s'il ne se lit pas."""
     if fmt == FORMAT_OPENAPI:
         return _openapi_operations(raw)
     if fmt == FORMAT_GRAPHQL:
@@ -103,6 +103,11 @@ def file_operations(fmt: str, filename: str, raw: bytes) -> set[str]:
     if fmt == FORMAT_AVRO:
         return _avro_operations(filename, raw)
     return set()
+
+
+def file_operations(fmt: str, filename: str, raw: bytes) -> set[str]:
+    """Les opérations d'un fichier de contrat (vide s'il est illisible)."""
+    return read_operations(fmt, filename, raw) or set()
 
 
 def version_operations(
@@ -126,10 +131,30 @@ def version_operations(
 
 def contract_operations(root: Path, raw: RawContracts | None, contract: Contract) -> list[str]:
     """Les opérations du contrat, toutes versions disponibles confondues, triées."""
+    return contract_reading(root, raw, contract)[0]
+
+
+def contract_reading(
+    root: Path, raw: RawContracts | None, contract: Contract
+) -> tuple[list[str], tuple[str, ...]]:
+    """Les opérations du contrat (comme `contract_operations`) et, lues au même passage,
+    les versions déposées dont le fichier ne se lit pas (ticket 4fe25600) : la fiche les
+    signale et ne propose pas leur PDF. Une copie raw illisible n'est jamais tenue par la
+    collecte : elle est déjà signalée comme disparue."""
     out: set[str] = set()
+    unreadable: list[str] = []
     for version in contract.versions:
-        out |= version_operations(root, raw, contract, version) or set()
-    return sorted(out)
+        if version.deposited:
+            rel = version_content_path(root, raw, contract, version)
+            if rel is None:
+                continue
+            found = read_operations(contract.format, rel, (root / rel).read_bytes())
+            if found is None:
+                unreadable.append(version.name)
+            out |= found or set()
+        else:
+            out |= version_operations(root, raw, contract, version) or set()
+    return sorted(out), tuple(unreadable)
 
 
 def version_files(root: Path, contract: Contract, version: ContractVersion) -> dict[str, str]:

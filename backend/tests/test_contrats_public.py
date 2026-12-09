@@ -266,7 +266,8 @@ async def test_page_isolee_sans_session(space: ApiSpace, anonymous: AsyncClient)
     assert '<meta name="robots" content="noindex, nofollow">' in html
     assert "<script" not in html and "/api/" not in html
     hrefs = [part.split('"', 1)[0] for part in html.split('href="')[1:]]
-    assert hrefs and all(h.startswith(path) for h in hrefs)
+    # Les liens restent dans la page : ses versions, son PDF, ou une ancre du document.
+    assert hrefs and all(h.startswith((path, "#")) for h in hrefs)
     # Connecté ou non, la même page : la session n'est pas lue.
     logged = await space.client.get(path)
     assert logged.text == page.text
@@ -286,12 +287,13 @@ async def test_contrat_retire_puis_domaine_change(space: ApiSpace, anonymous: As
     _assert_inactive(await anonymous.get(path))
 
 
-# --- Critère 10 : un contrat d'API ne se diffuse pas ; un contrat non publié non plus --------
+# --- Critère 10 : un format sans rendu ne se diffuse pas ; un contrat non publié non plus ----
+# (OpenAPI se diffuse depuis le ticket 4fe25600 ; GraphQL pas encore.)
 
 
 async def test_contrat_d_api_et_contrat_non_publie(space: ApiSpace) -> None:
     forge_edit(
-        space, {"contrats/tests.ctr-api.contrat.yaml": "cle: CTR-API\nnom: API\nformat: openapi\n"}
+        space, {"contrats/tests.ctr-api.contrat.yaml": "cle: CTR-API\nnom: API\nformat: graphql\n"}
     )
     refused = await space.client.post(_diffusion(space, "CTR-API"))
     assert (refused.status_code, refused.json()["error"]) == (422, "contract_share_unsupported")

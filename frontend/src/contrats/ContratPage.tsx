@@ -369,6 +369,13 @@ function VersionsSection({
                   version={v}
                   shown={shown === v.name}
                   downloadUrl={api.contratVersionDownloadUrl(spaceId, branchId, contract.key, v.name)}
+                  pdfUrl={
+                    // Diffusion d'un contrat d'API (ticket 4fe25600) : le PDF de chaque version
+                    // qui se lit ; une version indisponible ou signalée n'en propose pas.
+                    contract.shareable && v.available && v.problems.length === 0
+                      ? api.contratVersionPdfUrl(spaceId, branchId, contract.key, v.name)
+                      : null
+                  }
                   editable={editable}
                   removing={remove.isPending && remove.variables === v.name}
                   onShow={() => onShow(shown === v.name ? null : v.name)}
@@ -393,6 +400,7 @@ function VersionRow({
   version,
   shown,
   downloadUrl,
+  pdfUrl,
   editable,
   removing,
   onShow,
@@ -407,6 +415,8 @@ function VersionRow({
   version: ContratVersionItem
   shown: boolean
   downloadUrl: string
+  /** Le PDF de la version (null : pas de PDF pour elle). */
+  pdfUrl: string | null
   editable: boolean
   removing: boolean
   onShow: () => void
@@ -450,6 +460,16 @@ function VersionRow({
           {version.available ? (
             <a className="btn btn-sm" href={downloadUrl} download>
               {t('contratDownload')}
+            </a>
+          ) : null}
+          {pdfUrl ? (
+            <a
+              className="btn btn-sm"
+              href={pdfUrl}
+              download
+              aria-label={t('contratVersionPdfLabel', { name: version.name })}
+            >
+              {t('contratVersionPdf')}
             </a>
           ) : null}
           {editable && version.origin === 'deposited' ? (

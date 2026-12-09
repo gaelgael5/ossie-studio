@@ -21,7 +21,13 @@ from dataclasses import dataclass
 from urllib.parse import quote
 
 from ossie_studio.contrats.format import ContractVersion
-from ossie_studio.contrats.pdf.document import PdfSource, documents_html, history_html
+from ossie_studio.contrats.pdf.document import (
+    API_CSS,
+    PdfContent,
+    PdfSource,
+    documents_html,
+    history_html,
+)
 from ossie_studio.contrats.pdf.html import Html, date_time, esc, facts, join, mono, or_empty
 from ossie_studio.contrats.pdf.markdown import markdown_html
 
@@ -35,6 +41,19 @@ class PublicPage:
     description: str
     versions: Sequence[ContractVersion]
     base: str
+    # False : la version ne se lit pas (son contenu est `UNREADABLE`), pas de PDF.
+    pdf: bool = True
+
+
+# Le contenu d'une version qui ne se lit pas (ticket 4fe25600) : rien de l'erreur.
+UNREADABLE = PdfContent(
+    title=Html(""),
+    body=Html(
+        '<section class="notice" role="status"><h2>Version non affichable</h2>'
+        "<p>Cette version ne peut pas être affichée. Choisissez une autre version, ou "
+        "signalez-le à la personne qui vous a transmis ce lien.</p></section>"
+    ),
+)
 
 
 def version_href(base: str, name: str) -> str:
@@ -100,10 +119,18 @@ def _head(page: PublicPage) -> Html:
         '<p class="kicker">Spécification</p>'
         f"<h1>{esc(contract.name or contract.key)}</h1>"
         f'<p class="subtitle">Version {esc(version.name)}</p>{description}'
-        f"{_versions(page)}{facts(rows)}"
-        f'<p><a class="button" href="{esc(pdf_href(page.base, version.name))}" download>'
-        f"Télécharger le PDF de la version {esc(version.name)}</a></p>"
+        f"{_versions(page)}{facts(rows)}{_pdf_button(page)}"
         f"{source.content.title}</header>"
+    )
+
+
+def _pdf_button(page: PublicPage) -> Html:
+    if not page.pdf:
+        return Html("")
+    name = page.source.version.name
+    return Html(
+        f'<p><a class="button" href="{esc(pdf_href(page.base, name))}" download>'
+        f"Télécharger le PDF de la version {esc(name)}</a></p>"
     )
 
 
@@ -191,4 +218,14 @@ _CSS = (
     " .document blockquote { border-left: 3px solid #c9ced6; margin: 0 0 8px;"
     " padding-left: 10px; color: #444; }"
     " .inactive { padding: 48px 16px; }"
+    # Contrat d'API (ticket 4fe25600) : les blocs du PDF, puis ce qui change à l'écran
+    # (ce qu'on donne et ce qu'on reçoit côte à côte quand la largeur le permet).
+    f"{API_CSS}"
+    " .op { padding-top: 12px; margin-top: 20px; }"
+    " .give-get ul { padding-left: 20px; }"
+    " .technical { font-size: 13px; }"
+    " .api-objects .scroll > table { min-width: 600px; }"
+    " a { color: #1f5fbf; }"
+    " @media (min-width: 760px) { .give-get { display: grid;"
+    " grid-template-columns: 1fr 1fr; gap: 0 24px; } }"
 )

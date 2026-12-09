@@ -129,7 +129,7 @@ const RAW_PICKUP = {
   in_source: 'colis-21',
 }
 
-function setup(options: { capabilities?: string[]; at?: string; analysis?: Record<string, unknown> } = {}) {
+function setup(options: { capabilities?: string[]; at?: string; analysis?: Record<string, unknown>; shareable?: boolean } = {}) {
   const calls: { method: string; path: string; body?: string }[] = []
   const capabilities = options.capabilities ?? ['contrats:read', 'contrats:write']
   // État des contrats (domaine compris) : un changement de domaine est relu par la liste.
@@ -171,7 +171,8 @@ function setup(options: { capabilities?: string[]; at?: string; analysis?: Recor
         body = { key: 'readme', subject: 'README du dépôt', version: 'v2', origin: 'raw', source: 'depot-commandes', path: 'docs/README.md', editable: false, available: true, text: '# Dépôt\n' }
       } else if (path === `${BASE}/CTR-COMMANDES/documents/authentification`) {
         body = { key: 'authentification', subject: 'Authentification', version: '', origin: 'written', source: '', path: '', editable: true, available: true, text: '' }
-      } else if (path.startsWith(`${BASE}/CTR-COMMANDES`)) body = DETAIL
+      } else if (path === `${BASE}/CTR-COMMANDES/diffusion`) body = { published: true, can_share: false, link: null }
+      else if (path.startsWith(`${BASE}/CTR-COMMANDES`)) body = { ...DETAIL, shareable: options.shareable ?? false }
       else if (path === `${BASE}/CTR-FICHIERS`) body = FILES_DETAIL
       // Fiche d'un contrat qui vient d'être créé : vide.
       else if (path.startsWith(`${BASE}/CTR-`)) {
@@ -471,6 +472,26 @@ describe('Espace Contrats — fiche (ticket 872a2cd7)', () => {
     const transporte = within(flows).getByRole('link', { name: 'Transporte le fichier' }).closest('li') as HTMLElement
     expect(within(transporte).getByText('FICHIER_B')).toBeInTheDocument()
     expect(within(flows).getByText(/le fichier « fichier-z » n’existe dans aucune version du contrat/)).toBeInTheDocument()
+  })
+
+  // Contrat OpenAPI diffusable (ticket 4fe25600) : un lien « PDF » par version lisible, pour
+  // toute personne qui lit le contrat ; aucun pour une version signalée ou indisponible.
+  it('un lien PDF par version lisible quand le format a son rendu', async () => {
+    setup({ at: '/contrats/CTR-COMMANDES', capabilities: ['contrats:read'], shareable: true })
+    await screen.findByRole('heading', { level: 1, name: 'API Commandes' })
+    const versions = screen.getByRole('region', { name: 'Versions' })
+    expect(within(versions).getByRole('link', { name: 'Télécharger le PDF de la version v1' })).toHaveAttribute(
+      'href',
+      `${BASE}/CTR-COMMANDES/versions/v1/pdf`,
+    )
+    expect(within(versions).queryByRole('link', { name: 'Télécharger le PDF de la version v2' })).toBeNull()
+  })
+
+  it('sans rendu pour le format : aucun lien PDF', async () => {
+    setup({ at: '/contrats/CTR-COMMANDES', shareable: false })
+    await screen.findByRole('heading', { level: 1, name: 'API Commandes' })
+    const versions = screen.getByRole('region', { name: 'Versions' })
+    expect(within(versions).queryByRole('link', { name: /PDF/ })).toBeNull()
   })
 
   it('sans « Contrats : modifier » : lecture seule', async () => {

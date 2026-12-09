@@ -1,46 +1,47 @@
-"""Le PDF d'une version de contrat (ticket docflow 93a2df79) : le mécanisme commun est dans
-`document.py`, le contenu propre à chaque format dans son module.
+"""Le PDF et la page publique d'une version de contrat (tickets docflow 93a2df79 et 4fe25600) :
+le mécanisme commun est dans `document.py`, le contenu propre à chaque format dans son
+module (`files.py` pour un contrat de fichiers ; `openapi.py` pour un contrat OpenAPI, avec
+ce qui est commun aux contrats d'API dans `api.py`).
 
-Pour ajouter le PDF d'un autre format (un contrat d'API, plus tard) : écrire son module, qui
-rend un `PdfContent` à partir de la version, et l'inscrire dans `RENDERERS`. Rien d'autre ne
-change, ni le mécanisme commun, ni le rendu des contrats de fichiers. Un format absent de
-`RENDERERS` n'a pas de PDF (« contract_pdf_unsupported »)."""
+Pour ajouter un autre format : écrire son module, qui rend le contenu d'une version
+(`ContentReader` ; un format d'API n'écrit que le rendu de son fichier, voir `api.py`), et
+l'inscrire dans `RENDERERS`. Rien d'autre ne change, ni le mécanisme commun, ni le rendu
+des autres formats. Un format absent de `RENDERERS` n'a ni PDF (« contract_pdf_unsupported »)
+ni lien public (« contract_share_unsupported »)."""
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from pathlib import Path
-
-from ossie_studio.contrats.format import FORMAT_FILES, Contract
+from ossie_studio.contrats.format import FORMAT_FILES, FORMAT_OPENAPI, Contract
 from ossie_studio.contrats.pdf.document import (
+    ContentReader,
     PdfContent,
     PdfDocument,
     PdfSource,
+    PendingContent,
     pdf_documents,
     render_pdf,
 )
-from ossie_studio.contrats.pdf.files import files_pdf_content
+from ossie_studio.contrats.pdf.files import files_pdf_reader
+from ossie_studio.contrats.pdf.openapi import openapi_pdf_reader
 
-# Le contenu d'une version : (vue lue, contrat, nom de la version) → PdfContent. Lève
-# ContractError si la version ne se lit pas.
-ContentRenderer = Callable[[Path, Contract, str], PdfContent]
-
-RENDERERS: dict[str, ContentRenderer] = {
-    FORMAT_FILES: files_pdf_content,
+RENDERERS: dict[str, ContentReader] = {
+    FORMAT_FILES: files_pdf_reader,
+    FORMAT_OPENAPI: openapi_pdf_reader,
 }
 
 
-def pdf_renderer(contract: Contract) -> ContentRenderer | None:
+def pdf_renderer(contract: Contract) -> ContentReader | None:
     """Le rendu du contenu pour le format du contrat ; None : ce format n'a pas de PDF."""
     return RENDERERS.get(contract.format)
 
 
 __all__ = [
     "RENDERERS",
-    "ContentRenderer",
+    "ContentReader",
     "PdfContent",
     "PdfDocument",
     "PdfSource",
+    "PendingContent",
     "pdf_documents",
     "pdf_renderer",
     "render_pdf",

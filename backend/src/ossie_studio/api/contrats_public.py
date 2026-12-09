@@ -10,7 +10,8 @@ Deux faces :
 - **la page publique** (`/public/contrats/{secret}`), lue **sans compte** : aucune session
   n'y est lue ni exigée. Elle montre le contrat **tel qu'il est publié** (la branche de base
   de l'espace, jamais un brouillon) : la dernière version publiée par défaut, une autre au
-  choix, et le PDF de la version affichée.
+  choix, et le PDF de la version affichée. Une version qui ne se lit pas (fichier
+  invalide, copie raw disparue) : la page le dit pour cette version, sans PDF.
 
 Un lien désactivé, un secret inventé ou modifié, un contrat retiré de l'espace ou devenu
 non diffusable : la même page « lien inactif », même statut, mêmes en-têtes, rien qui laisse
@@ -37,7 +38,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from ossie_studio.api.branches import WorkdirDep
 from ossie_studio.api.common import ContratsRead, ContratsShare
 from ossie_studio.api.contrats import router as contrats_router
-from ossie_studio.api.contrats_pdf import PdfRead, pdf_filename, pdf_source, read_pdf
+from ossie_studio.api.contrats_pdf import PdfRead, pdf_filename, pdf_load, read_pdf
 from ossie_studio.api.governance_common import CryptoDep
 from ossie_studio.audit.service import CREATED, DELETED, audited
 from ossie_studio.contrats.format import Contract, ContractError, read_contract
@@ -53,10 +54,12 @@ from ossie_studio.contrats.public_links import (
     public_path,
 )
 from ossie_studio.contrats.public_page import (
+    UNREADABLE,
     PublicPage,
     inactive_page_html,
     public_page_html,
     unavailable_page_html,
+    version_href,
 )
 from ossie_studio.contrats.raw import RawContracts, db_raw_contracts, raw_scope
 from ossie_studio.crypto import CryptoService
@@ -322,13 +325,20 @@ async def public_contract(
     """La page publique du contrat."""
 
     async def page(link: PublicLink, contract: Contract, found: PdfRead) -> Response:
-        source = await pdf_source(conn, link.space_id, found, draft=False)
+        loaded = await pdf_load(conn, link.space_id, found)
+        try:
+            source, readable = loaded.source(draft=False), True
+        except ContractError:
+            # Version illisible ou copie disparue : la page le dit pour cette version, sans
+            # détail technique et sans PDF ; les autres versions restent au choix.
+            source, readable = loaded.source(draft=False, content=UNREADABLE), False
         html = public_page_html(
             PublicPage(
                 source=source,
                 description=contract.description,
                 versions=contract.versions,
                 base=public_path(secret),
+                pdf=readable,
             )
         )
         return HTMLResponse(html, headers=_HEADERS)
@@ -343,7 +353,14 @@ async def public_contract_pdf(
     """Le PDF de la version affichée, tel que publié (jamais « Brouillon »)."""
 
     async def pdf(link: PublicLink, contract: Contract, found: PdfRead) -> Response:
-        source = await pdf_source(conn, link.space_id, found, draft=False)
+        loaded = await pdf_load(conn, link.space_id, found)
+        try:
+            source = loaded.source(draft=False)
+        except ContractError:
+            # Pas de PDF pour une version illisible : sa page le dit.
+            base = public_path(secret)
+            where = version_href(base, found.version.name)
+            return RedirectResponse(where, status_code=303, headers=_HEADERS)
         content = await asyncio.to_thread(render_pdf, source)
         filename = pdf_filename(contract.key, found.version.name)
         return Response(

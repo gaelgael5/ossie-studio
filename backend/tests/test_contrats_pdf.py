@@ -51,7 +51,7 @@ from ossie_studio.contrats.pdf import (
     pdf_renderer,
     render_pdf,
 )
-from ossie_studio.contrats.pdf.files import files_pdf_content
+from ossie_studio.contrats.pdf.files import files_pdf_content, files_pdf_reader
 from ossie_studio.contrats.raw import RawContracts
 from tests.test_contrats_files import KEY, LATER, NOW, SPEC, _create
 
@@ -256,13 +256,15 @@ def test_brouillon_sur_chaque_page(root: Path) -> None:
     assert all("Brouillon" not in page for page in _pages(_render(root)))
 
 
-# --- Critère 8 : un contrat d'API n'a pas de PDF ; un autre rendu s'inscrit à part ------------
+# --- Critère 8 : un format sans rendu n'a pas de PDF ; un autre rendu s'inscrit à part --------
+# (OpenAPI s'est inscrit depuis, ticket 4fe25600 ; GraphQL, WSDL et Avro pas encore.)
 
 
-def test_seul_le_format_fichiers_a_un_rendu() -> None:
-    assert set(RENDERERS) == {FORMAT_FILES}
-    assert pdf_renderer(Contract(key="CTR-API", name="API", format="openapi")) is None
-    assert pdf_renderer(Contract(key=KEY, name="F", format=FORMAT_FILES)) is files_pdf_content
+def test_les_formats_sans_rendu_n_ont_pas_de_pdf() -> None:
+    assert set(RENDERERS) == {FORMAT_FILES, "openapi"}
+    for fmt in ("graphql", "wsdl", "avro"):
+        assert pdf_renderer(Contract(key="CTR-API", name="API", format=fmt)) is None
+    assert pdf_renderer(Contract(key=KEY, name="F", format=FORMAT_FILES)) is files_pdf_reader
 
 
 # --- Critère 9 : 15 valeurs, 20 colonnes, en quelques secondes -------------------------------

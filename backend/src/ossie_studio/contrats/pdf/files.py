@@ -21,8 +21,8 @@ from ossie_studio.contrats.files_model import (
     Shape,
     ValueList,
 )
-from ossie_studio.contrats.format import Contract
-from ossie_studio.contrats.pdf.document import PdfContent
+from ossie_studio.contrats.format import Contract, ContractError
+from ossie_studio.contrats.pdf.document import PdfContent, PendingContent, failed, ready
 from ossie_studio.contrats.pdf.html import (
     EMPTY as NOTHING,
 )
@@ -38,6 +38,7 @@ from ossie_studio.contrats.pdf.html import (
     table,
     tag,
 )
+from ossie_studio.contrats.raw import RawContracts
 
 TYPES = {
     "texte": "Texte",
@@ -61,6 +62,17 @@ def files_pdf_content(root: Path, contract: Contract, name: str) -> PdfContent:
     """Le contenu de la version `name`. Lève ContractError si elle ne se lit pas."""
     spec = read_version_spec(root, contract, name)
     return PdfContent(title=_parties(spec), body=_body(spec))
+
+
+def files_pdf_reader(
+    root: Path, _raw: RawContracts, contract: Contract, name: str
+) -> PendingContent:
+    """Le contenu de la version `name`, lu entièrement dans la vue (le contenu d'un contrat
+    de fichiers est toujours écrit dans le contrat, jamais dans raw)."""
+    try:
+        return ready(files_pdf_content(root, contract, name))
+    except ContractError as exc:
+        return failed(exc)
 
 
 def _type(value: str) -> str:

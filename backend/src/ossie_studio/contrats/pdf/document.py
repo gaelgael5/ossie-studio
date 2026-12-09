@@ -25,7 +25,9 @@ from __future__ import annotations
 
 import hashlib
 import os
+from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 
 from weasyprint import HTML
 from weasyprint.urls import URLFetcher
@@ -44,6 +46,7 @@ from ossie_studio.contrats.pdf.html import (
     tag,
 )
 from ossie_studio.contrats.pdf.markdown import markdown_html
+from ossie_studio.contrats.raw import RawContracts
 
 DRAFT = "Brouillon"
 
@@ -61,6 +64,41 @@ class PdfContent:
 
     title: Html
     body: Html
+
+
+@dataclass(frozen=True)
+class PendingContent:
+    """Le contenu d'une version, lu en deux temps (ticket 4fe25600). Dans la vue : le
+    fichier de la version (`rel`) et ce qui s'y lit (`found`) ; une copie raw (version d'un
+    contrat d'API marquée depuis raw) n'y est pas chargée, elle est lue en base après la
+    lecture de la vue. Puis `finish` reçoit le contenu du fichier (None : aucun, ou
+    indisponible) et rend le `PdfContent` ; il lève ContractError si la version ne se lit
+    pas. Un format dont le contenu se lit entièrement dans la vue (contrat de fichiers)
+    n'a pas de `rel` : `finish` ignore ce qu'il reçoit."""
+
+    finish: Callable[[bytes | None], PdfContent]
+    rel: str | None = None
+    found: bytes | None = None
+
+
+# Le rendu du contenu d'un format : (vue lue, raw de l'espace, contrat, nom de la version) →
+# le contenu, à finir après la lecture de la vue. Ne lève pas : une version qui ne se lit
+# pas lève au moment de finir (`failed`).
+ContentReader = Callable[[Path, RawContracts, Contract, str], PendingContent]
+
+
+def ready(content: PdfContent) -> PendingContent:
+    """Un contenu déjà rendu dans la vue."""
+    return PendingContent(finish=lambda _data: content)
+
+
+def failed(error: Exception) -> PendingContent:
+    """Une version qui ne se lit pas : l'erreur est levée au moment de finir."""
+
+    def finish(_data: bytes | None) -> PdfContent:
+        raise error
+
+    return PendingContent(finish=finish)
 
 
 @dataclass(frozen=True)
@@ -240,4 +278,37 @@ def _css(draft: bool) -> str:
         " .draft-mark { position: fixed; top: 110mm; left: 0; right: 0; text-align: center;"
         " font-size: 72pt; font-weight: bold; color: rgba(180, 35, 24, 0.08);"
         " transform: rotate(-35deg); }"
+        # Contrat d'API (ticket 4fe25600) : actions, ce qu'on donne et reçoit, objets.
+        f"{API_CSS}"
     )
+
+
+# Les blocs d'un contrat d'API (`api.py`, `openapi.py`), partagés avec la page publique : les
+# couleurs des verbes sont celles de la lecture facile à l'écran, en plus sombre pour le
+# texte blanc.
+API_CSS = (
+    " .api-operations, .api-objects { break-before: page; }"
+    " .lead { font-size: 10.5pt; }"
+    " .op { border-top: 1px solid #c9ced6; padding-top: 6pt; margin-top: 12pt; }"
+    " .op-group + .op { border-top: none; margin-top: 4pt; }"
+    " .op-head { break-after: avoid; }"
+    " .verb { display: inline-block; padding: 1pt 5pt; border-radius: 3pt; color: #fff;"
+    " background: #4b5563; font-size: 0.85em; }"
+    " .verb-get { background: #1f6f43; } .verb-post { background: #1f5fbf; }"
+    " .verb-put { background: #8a5a00; } .verb-patch { background: #6b4fbf; }"
+    " .verb-delete { background: #b42318; }"
+    " .http { font-family: 'DejaVu Sans Mono', monospace; font-weight: normal; }"
+    " .op-summary { font-weight: normal; color: #444; }"
+    " .deprecated { font-weight: normal; color: #b42318; font-size: 0.85em; }"
+    " .sentence { color: #444; font-style: italic; }"
+    " .give-get ul { margin: 0 0 6pt; padding-left: 14pt; }"
+    " .give-get li { margin-bottom: 2pt; }"
+    " .pill { border: 1px solid #c9ced6; border-radius: 6pt; padding: 0 4pt;"
+    " font-size: 0.85em; color: #444; }"
+    " .pill.required { border-color: #b42318; color: #b42318; }"
+    " .code { font-weight: bold; } .code-2 { color: #1f6f43; } .code-3 { color: #1f5fbf; }"
+    " .code-4 { color: #8a5a00; } .code-5 { color: #b42318; }"
+    " .small { font-size: 0.9em; }"
+    " .object { margin-top: 10pt; } .object-head { break-after: avoid; }"
+    " .notice { border: 1px solid #c9ced6; padding: 8pt; background: #f5f6f8; }"
+)
