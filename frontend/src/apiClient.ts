@@ -6765,6 +6765,12 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ name }),
     }),
+  /** Pose la note de la dernière version (ticket 7a284a06) ; une ancienne version est figée. */
+  setContratFilesVersionNote: (spaceId: string, branchId: string, key: string, version: string, note: string) =>
+    apiFetch<ContratSpecificationWrite>(`${specPath(spaceId, branchId, key, version)}/note`, {
+      method: 'PUT',
+      body: JSON.stringify({ note }),
+    }),
   putContratFilesParty: (
     spaceId: string,
     branchId: string,

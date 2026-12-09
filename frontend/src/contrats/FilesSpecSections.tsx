@@ -11,6 +11,7 @@ import { IconButton } from '../components/IconButton'
 import { ColumnDialog, FileDialog, ListDialog } from './FilesDialogs'
 import { PasteColumnsDialog } from './FilesPasteDialog'
 import { RulesBlock } from './FilesRules'
+import { VersionsPanel } from './FilesVersions'
 import {
   obligationLabel,
   problemsUnder,
@@ -28,8 +29,9 @@ import {
 // de spécifier les valeurs possibles des champs » — avec des écrans, personne n'écrit de
 // YAML. Les parties, les fichiers (forme, colonnes dans l'ordre) et les listes de valeurs ;
 // chaque écriture va dans le brouillon et rend le contenu écrit. La fiche montre la dernière
-// version ; le choix d'une version et la grille de règles viennent avec leurs propres
-// tickets. Le vocabulaire reste générique : l'écran sert tout contrat de fichiers.
+// version, ou celle choisie dans la liste des versions (ticket 7a284a06) : une ancienne
+// version est figée, en lecture seule. Le vocabulaire reste générique : l'écran sert tout
+// contrat de fichiers.
 
 export function FilesSpecSections({
   spaceId,
@@ -42,9 +44,24 @@ export function FilesSpecSections({
   contract: ContratDetail
   editable: boolean
 }) {
-  const version = contract.versions.at(-1)?.name ?? null
-  if (version === null) return <FirstVersion spaceId={spaceId} branchId={branchId} contract={contract} editable={editable} />
-  return <Specification key={version} spaceId={spaceId} branchId={branchId} contract={contract} editable={editable} version={version} />
+  // La version choisie dans la liste ; aucune : la dernière (y compris après en avoir créé une).
+  const [chosen, setChosen] = useState<string | null>(null)
+  const latest = contract.versions.at(-1)?.name ?? null
+  if (latest === null) return <FirstVersion spaceId={spaceId} branchId={branchId} contract={contract} editable={editable} />
+  const version = chosen !== null && contract.versions.some((v) => v.name === chosen) ? chosen : latest
+  return (
+    <>
+      <VersionsPanel
+        spaceId={spaceId}
+        branchId={branchId}
+        contract={contract}
+        editable={editable}
+        shown={version}
+        onShow={(name) => setChosen(name)}
+      />
+      <Specification key={version} spaceId={spaceId} branchId={branchId} contract={contract} editable={editable} version={version} />
+    </>
+  )
 }
 
 function FirstVersion({ spaceId, branchId, contract, editable }: { spaceId: string; branchId: string; contract: ContratDetail; editable: boolean }) {

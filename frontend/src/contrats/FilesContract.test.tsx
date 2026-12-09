@@ -97,6 +97,11 @@ function specification(spec: ContratFilesSpec = SPEC): ContratSpecification {
   }
 }
 
+// Versions d'un contrat de fichiers (ticket 7a284a06) : notes et dates inventées.
+const NOTES: Record<string, string> = { '1.0': 'Première diffusion.', '1.1': 'Ajout de CLE_C.' }
+const UPDATED: Record<string, string> = { '1.0': '2026-12-01T09:00:00Z', '1.1': '2026-12-08T10:00:00Z' }
+const NEXT: Record<string, string> = { '1.0': '1.1', '1.1': '1.2' }
+
 function detail(versions: string[]) {
   return {
     key: 'CTR-TEST',
@@ -116,8 +121,18 @@ function detail(versions: string[]) {
     operations: [],
     flows: [],
     document_list: [],
-    next_version: versions.length ? '1.1' : 'v1',
-    versions: versions.map((name) => ({ name, origin: 'written', file: '', source: '', path: '', available: true, problems: [] })),
+    next_version: versions.length ? NEXT[versions[versions.length - 1]] ?? '1.1' : 'v1',
+    versions: versions.map((name) => ({
+      name,
+      origin: 'written',
+      file: '',
+      source: '',
+      path: '',
+      note: NOTES[name] ?? '',
+      updated_at: UPDATED[name] ?? '',
+      available: true,
+      problems: [],
+    })),
   }
 }
 
@@ -135,8 +150,11 @@ function setup(options: { capabilities?: string[]; versions?: string[]; spec?: C
       if (method !== 'GET') calls.push({ method, path, body })
       let answer: unknown = {}
       if (path === '/api/session') answer = { authenticated: true, capabilities }
-      else if (path === `${SPEC_URL}/specification`) answer = specification(options.spec)
       else if (path === `${BASE}/versions/v1/specification`) answer = { ...specification({ parties: [], files: [], lists: [] }), version: 'v1' }
+      else if (path.startsWith(`${BASE}/versions/`) && path.endsWith('/specification')) {
+        const name = decodeURIComponent(path.slice(`${BASE}/versions/`.length, -'/specification'.length))
+        answer = { ...specification(options.spec), version: name, frozen: name !== versions[versions.length - 1], note: NOTES[name] ?? '' }
+      }
       else if (method !== 'GET' && options.refuse) {
         const refused = { error: options.refuse.error, error_args: { detail: options.refuse.detail } }
         return Promise.resolve({ ok: false, status: 422, text: () => Promise.resolve(JSON.stringify(refused)) })
@@ -722,5 +740,74 @@ describe('Règles par valeur (ticket ec7c80e2)', () => {
       // Une ligne ajoutée est une nouvelle valeur, jamais un renommage.
       renames: [{ old: 'TYPE_2', new: 'TYPE_20' }],
     })
+  })
+})
+
+// --- Versions d'un contrat de fichiers (ticket 7a284a06) -------------------------------------
+
+describe('Versions d’un contrat de fichiers (ticket 7a284a06)', () => {
+  it('la dernière version est affichée et modifiable ; une ancienne est figée, en lecture seule', async () => {
+    setup({ versions: ['1.0', '1.1'] })
+    const panel = await screen.findByRole('region', { name: 'Versions' })
+    const rows = within(within(panel).getByRole('table', { name: 'Versions du contrat' })).getAllByRole('row').slice(1)
+    expect(rows.map((r) => within(r).getAllByRole('cell').slice(0, 2).map((c) => c.textContent))).toEqual([
+      ['1.1 dernière', 'Ajout de CLE_C.'],
+      ['1.0 figée', 'Première diffusion.'],
+    ])
+    expect(rows[0]).toHaveTextContent('affichée')
+    expect(rows[0]).toHaveTextContent(/08\/12\/2026/)
+    expect(await screen.findByRole('button', { name: '+ Ajouter un fichier' })).toBeInTheDocument()
+    await userEvent.click(within(panel).getByRole('button', { name: 'Afficher la version 1.0' }))
+    expect(await within(panel).findByRole('note')).toHaveTextContent('Version 1.0 figée : lecture seule. Seule la dernière version (1.1) se modifie.')
+    await screen.findByRole('article', { name: 'FICHIER_B' })
+    expect(screen.queryByRole('button', { name: '+ Ajouter un fichier' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '+ Ajouter une partie' })).toBeNull()
+    // La note se modifie sur la dernière version seulement.
+    expect(within(panel).getAllByRole('button', { name: 'Modifier la note' })).toHaveLength(1)
+    expect(within(rows[0]).getByRole('button', { name: 'Modifier la note' })).toBeInTheDocument()
+  })
+
+  it('nouvelle version : la suite de la dernière est proposée, la copie est demandée au serveur', async () => {
+    const calls = setup({ versions: ['1.0', '1.1'] })
+    const panel = await screen.findByRole('region', { name: 'Versions' })
+    await userEvent.click(within(panel).getByRole('button', { name: 'Nouvelle version' }))
+    expect(within(panel).getByLabelText('Nom de la nouvelle version')).toHaveValue('1.2')
+    expect(within(panel).getByText(/copie complète de 1\.1/)).toBeInTheDocument()
+    await userEvent.click(within(panel).getByRole('button', { name: 'Créer la version' }))
+    await waitFor(() => expect(calls).toHaveLength(1))
+    expect(calls[0]).toEqual({ method: 'POST', path: `${BASE}/versions`, body: { name: '1.2' } })
+  })
+
+  it('un nom de version refusé : le message du serveur, rien n’est créé', async () => {
+    setup({ versions: ['1.0', '1.1'], refuse: { error: 'contract_version_taken', detail: '1.1' } })
+    const panel = await screen.findByRole('region', { name: 'Versions' })
+    await userEvent.click(within(panel).getByRole('button', { name: 'Nouvelle version' }))
+    const name = within(panel).getByLabelText('Nom de la nouvelle version')
+    await userEvent.clear(name)
+    await userEvent.type(name, '1.1')
+    await userEvent.click(within(panel).getByRole('button', { name: 'Créer la version' }))
+    expect(await within(panel).findByRole('alert')).toBeInTheDocument()
+    expect(within(panel).getByLabelText('Nom de la nouvelle version')).toBeInTheDocument()
+  })
+
+  it('la note de la dernière version se saisit', async () => {
+    const calls = setup({ versions: ['1.0', '1.1'] })
+    const panel = await screen.findByRole('region', { name: 'Versions' })
+    await userEvent.click(within(panel).getByRole('button', { name: 'Modifier la note' }))
+    const dialog = screen.getByRole('dialog', { name: 'Note de la version 1.1' })
+    const note = within(dialog).getByLabelText(/Note de version/)
+    expect(note).toHaveValue('Ajout de CLE_C.')
+    await userEvent.type(note, ' Correction du format de CLE_B.')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(calls).toHaveLength(1))
+    expect(calls[0]).toEqual({ method: 'PUT', path: `${BASE}/versions/1.1/note`, body: { note: 'Ajout de CLE_C. Correction du format de CLE_B.' } })
+  })
+
+  it('sans « Contrats : modifier » : les versions se consultent, sans écriture', async () => {
+    setup({ versions: ['1.0', '1.1'], capabilities: ['contrats:read'] })
+    const panel = await screen.findByRole('region', { name: 'Versions' })
+    expect(within(panel).queryByRole('button', { name: 'Nouvelle version' })).toBeNull()
+    expect(within(panel).queryByRole('button', { name: 'Modifier la note' })).toBeNull()
+    expect(within(panel).getByRole('button', { name: 'Afficher la version 1.0' })).toBeInTheDocument()
   })
 })

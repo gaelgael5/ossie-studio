@@ -10144,3 +10144,34 @@ a.theme-row-label:hover {
   margin: 0;
   padding-left: 18px;
 }
+/* Versions d'un contrat de fichiers (ticket 7a284a06) : la dernière se modifie, les
+   anciennes sont figées. */
+.contrat-files-versions-head {
+  justify-content: space-between;
+}
+.contrat-files-latest {
+  color: var(--success);
+  background: var(--success-bg);
+  border-color: var(--success);
+}
+.contrat-files-frozen {
+  background: var(--warn-bg);
+}
+.contrat-files-table tr.is-selected td {
+  background: var(--bg);
+  font-weight: 600;
+}
+.contrat-files-version-note {
+  white-space: pre-line;
+  max-width: 48ch;
+}
+.contrat-files-frozen-note {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--warn-bg);
+}
+.contrat-files-new-version .input {
+  width: 12rem;
+  flex: 0 0 auto;
+}
