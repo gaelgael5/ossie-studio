@@ -173,7 +173,8 @@ def curation_objects(
     (`raw_reads.db_raw_docs`) ou dans ses faits (ticket 4618ee38) ; jamais dans un
     `raw/` resté dans le dépôt (ticket 1e5b3664). Il suffit de ce que lisent l'état de
     rétention et les règles de tri (titre, `$id`, nature, `x-source`, noms des
-    propriétés)."""
+    propriétés, et le schéma SQL que ces deux lecteurs posent sur un objet d'une base :
+    `tri.SQL_SCHEMA_KEY`, ticket ad8e0181)."""
     rule_list = list(rules)
     objects: list[CurationObject] = []
     for name, raw in sorted(raws.items()):

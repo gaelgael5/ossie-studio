@@ -15,7 +15,14 @@ import pytest
 
 from ossie_studio.models import GitSpace
 from ossie_studio.parsers import graphql, wsdl
-from ossie_studio.parsers.base import ParserError
+from ossie_studio.parsers.base import (
+    STATUT_ERREUR,
+    STATUT_TRAITE,
+    FileRow,
+    ParserError,
+    PluginContext,
+    PluginResult,
+)
 from ossie_studio.parsers.conventions import load_schema
 from ossie_studio.parsers.registry import (
     code_plugins,
@@ -24,6 +31,7 @@ from ossie_studio.parsers.registry import (
     select_code_plugins,
 )
 from ossie_studio.sources.collect import SourceCollector
+from ossie_studio.sources.collect_core import KEY_COLLISION, checksum
 from ossie_studio.sources.explorer import (
     FAMILIES,
     FAMILY_GRAPHQL,
@@ -274,6 +282,55 @@ def test_graphql_mal_forme() -> None:
     with pytest.raises(ParserError) as exc:
         graphql.contract_schemas("api/cassé.graphql", b"type A { x: ")
     assert exc.value.code == "syntax"
+
+
+class _Raw:
+    """Le raw d'une source en mémoire, comme le socle le présente à un plugin."""
+
+    def __init__(self) -> None:
+        self.files: dict[str, str] = {}
+
+    def read_index(self, name: str) -> str | None:
+        return self.files.get(name)
+
+    def read_output(self, path: str) -> str | None:
+        return self.files.get(path)
+
+    def list_outputs(self) -> dict[str, str]:
+        return dict(self.files)
+
+    def find_schema(self, name: str) -> str | None:
+        return None
+
+
+def _run_graphql(files: dict[str, bytes]) -> PluginResult:
+    context = PluginContext(
+        files=[FileRow(path=p, crc=checksum(d)) for p, d in sorted(files.items())],
+        contents=files,
+        raw=_Raw(),
+        params={},
+        force=False,
+        branch="main",
+    )
+    return graphql.GraphQLParser().run(context)
+
+
+def test_graphql_types_de_meme_cle_a_la_casse_pres_en_erreur_sans_objet_ecrit() -> None:
+    """Ticket 9b0ebec0 : `URL` et `Url` (noms GraphQL distincts, sensibles à la casse)
+    donnent la même clé. Le fichier est en erreur, le détail cite les deux types, et
+    aucun objet de ce fichier n'est écrit ; l'autre contrat est collecté."""
+    collision = b"type URL { a: Int }\ntype Url { b: Int }\ntype Query { u: URL v: Url }\n"
+    result = _run_graphql({"g/y.graphql": collision, "g/ok.graphql": b"type Ok { a: Int }\n"})
+    assert [(e.source, e.cause, e.detail) for e in result.errors] == [
+        (
+            "g/y.graphql",
+            KEY_COLLISION,
+            "g-y-graphql-url.schema.yaml: URL (g/y.graphql), Url (g/y.graphql)",
+        )
+    ]
+    assert result.statuses == {"g/y.graphql": STATUT_ERREUR, "g/ok.graphql": STATUT_TRAITE}
+    schemas = sorted(w.path for w in result.writes if w.path.endswith(".schema.yaml"))
+    assert schemas == ["g-ok-graphql-ok.schema.yaml"]
 
 
 # --- conversion WSDL -------------------------------------------------------------

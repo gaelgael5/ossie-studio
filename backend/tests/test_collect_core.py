@@ -16,6 +16,7 @@ from ossie_studio.parsers.python import PythonParser
 from ossie_studio.parsers.typescript import TypeScriptParser
 from ossie_studio.sources.collect_core import (
     CRASH_DETAIL_MAX,
+    KEY_COLLISION,
     PARSER_CRASHED,
     UNGUARDED_PARSERS,
     TechManifest,
@@ -692,3 +693,121 @@ def test_classes_sans_part_commune_restent_lues_separement() -> None:
     files["Other.cs"] = _cs("Shop", f"public class Other {{ {_prop('Y')} }}")
     second = run_collection(files, CSHARP, first.manifest, _apply(first, {}))
     assert second.read == 1 and set(second.writes) == {"shop-other.schema.yaml"}
+
+
+# --- Tickets 9b0ebec0 et 37a9e957 : deux objets distincts pour une même clé ------------------
+#
+# Deux noms qui donnent la même clé (« URL » et « Url », `Foo_Bar` et `Foo.Bar`) visaient le
+# même fichier raw : le dernier écrasait l'autre, sans rien dire. La collecte les met en
+# erreur tous les deux, nomme les deux objets et n'écrit rien pour leurs fichiers.
+
+FOO_BAR = "app-foo-bar.schema.yaml"
+# `App.Foo_Bar` et `App.Foo.Bar` : deux classes, une seule clé `app-foo-bar`.
+_UNDERSCORE = b"namespace App; public class Foo_Bar { public int A { get; set; } }"
+_OTHER = b"namespace App.Foo; public class Other { public int X { get; set; } }"
+_NESTED = _OTHER + b" public class Bar { public int B { get; set; } }"
+
+
+def _errors(plan) -> dict[str, tuple[str, str]]:  # type: ignore[no-untyped-def]
+    return {e.source: (e.cause, e.detail) for e in plan.errors}
+
+
+def test_deux_objets_de_meme_cle_sont_en_erreur_et_aucun_n_est_ecrit() -> None:
+    """Deux fichiers lus à la même collecte, un objet chacun, même clé (`url`) : les deux
+    en erreur, le détail cite les deux objets ; le troisième fichier est écrit."""
+    files = {
+        "URL.schema.json": _schema("URL"),
+        "Url.schema.json": _schema("Url"),
+        "ok.schema.json": _schema("Ok"),
+    }
+    plan = run_collection(files, PARSERS, TechManifest(), {})
+    assert set(plan.writes) == {"ok.schema.yaml"}
+    detail = "url.schema.yaml: URL (URL.schema.json), Url (Url.schema.json)"
+    assert _errors(plan) == {
+        "URL.schema.json": (KEY_COLLISION, detail),
+        "Url.schema.json": (KEY_COLLISION, detail),
+    }
+    assert plan.statuses == {
+        "URL.schema.json": STATUT_ERREUR,
+        "Url.schema.json": STATUT_ERREUR,
+        "ok.schema.json": STATUT_TRAITE,
+    }
+    # Hors du manifeste, comme tout fichier en erreur : relus à la collecte suivante.
+    assert sorted(plan.manifest.entries) == ["ok.schema.json"]
+    assert (plan.added, plan.modified, plan.deleted) == (1, 0, 0)
+
+
+def test_collision_toujours_signalee_tant_qu_elle_dure() -> None:
+    files = {"URL.schema.json": _schema("URL"), "Url.schema.json": _schema("Url")}
+    first = run_collection(files, PARSERS, TechManifest(), {})
+    second = run_collection(files, PARSERS, first.manifest, _apply(first, {}))
+    assert set(_errors(second)) == {"URL.schema.json", "Url.schema.json"}
+    assert second.writes == {}
+
+
+def test_collision_entre_un_fichier_modifie_et_un_fichier_inchange() -> None:
+    """Le fichier modifié produit maintenant un objet de la clé d'un objet d'un fichier
+    inchangé : les deux fichiers sont relus ensemble et mis en erreur ; l'objet déjà
+    écrit n'est pas écrasé."""
+    files = {"a.cs": _UNDERSCORE, "b.cs": _OTHER}
+    first = run_collection(files, CSHARP, TechManifest(), {})
+    disk = _apply(first, {})
+    assert first.errors == [] and _properties(disk, FOO_BAR) == {"A"}
+
+    second = run_collection({**files, "b.cs": _NESTED}, CSHARP, first.manifest, disk)
+    errors = _errors(second)
+    assert set(errors) == {"a.cs", "b.cs"}
+    assert {cause for cause, _detail in errors.values()} == {KEY_COLLISION}
+    assert errors["a.cs"][1] == f"{FOO_BAR}: Bar (b.cs), Foo_Bar (a.cs)"
+    assert second.writes == {} and second.deletes == []
+    assert _properties(_apply(second, disk), FOO_BAR) == {"A"}
+
+
+def test_collision_levee_les_objets_sont_de_nouveau_ecrits() -> None:
+    files = {"a.cs": _UNDERSCORE, "b.cs": _NESTED}
+    first = run_collection(files, CSHARP, TechManifest(), {})
+    assert set(_errors(first)) == {"a.cs", "b.cs"} and first.writes == {}
+    second = run_collection({**files, "b.cs": _OTHER}, CSHARP, first.manifest, {})
+    assert second.errors == []
+    assert set(second.writes) == {FOO_BAR, "app-foo-other.schema.yaml"}
+    assert sorted(second.manifest.entries) == ["a.cs", "b.cs"]
+
+
+def test_parts_d_un_meme_objet_ne_sont_pas_une_collision() -> None:
+    """Une classe partielle sur deux fichiers est un seul objet, de même nom qualifié :
+    pas d'erreur. Et une part ajoutée dans un fichier déjà connu rejoint l'objet, au
+    lieu de le remplacer (les fichiers qui visent le même objet sont relus ensemble)."""
+    other = f"public class Other {{ {_prop('X')} }}"
+    files = {"foo1.cs": _partial(_prop("A")), "other.cs": f"namespace App; {other}".encode()}
+    first = run_collection(files, CSHARP, TechManifest(), {})
+    disk = _apply(first, {})
+    assert first.errors == [] and _properties(disk) == {"A"}
+    grown = {**files, "other.cs": _partial(_prop("B"), extra=other)}
+    second = run_collection(grown, CSHARP, first.manifest, disk)
+    assert second.errors == []
+    assert _properties(_apply(second, disk)) == {"A", "B"}
+    assert second.manifest.entries["foo1.cs"].destinations == [FOO]
+    assert FOO in second.manifest.entries["other.cs"].destinations
+
+
+def test_collision_java_classe_imbriquee_et_classe_d_un_paquet() -> None:
+    """Le cas Java du ticket 9b0ebec0 : la classe `Item` du paquet `com.acme.order` et la
+    classe imbriquée `Item` de `com.acme.Order` ont la même clé `com-acme-order-item`.
+    Les deux fichiers sont en erreur, nommés par le détail ; `Order` lui-même, produit
+    par un fichier en erreur, n'est pas écrit non plus (rien d'un groupe en erreur)."""
+    files = {
+        "src/com/acme/order/Item.java": (
+            b"package com.acme.order;\npublic class Item { public int a; }\n"
+        ),
+        "src/com/acme/Order.java": (
+            b"package com.acme;\n"
+            b"public class Order { public int x; public static class Item { public int b; } }\n"
+        ),
+    }
+    plan = run_collection(files, (KotlinJavaParser(),), TechManifest(), {})
+    detail = (
+        "com-acme-order-item.schema.yaml: Item (src/com/acme/Order.java), "
+        "Item (src/com/acme/order/Item.java)"
+    )
+    assert _errors(plan) == {path: (KEY_COLLISION, detail) for path in files}
+    assert plan.writes == {}

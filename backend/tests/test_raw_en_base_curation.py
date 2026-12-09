@@ -28,6 +28,7 @@ from ossie_studio.sources import curation_actions
 from ossie_studio.sources.asset_files import dump_asset, load_asset
 from ossie_studio.sources.curation import (
     build_asset,
+    build_review,
     curation_objects,
     read_source_assets,
 )
@@ -36,10 +37,10 @@ from ossie_studio.sources.explorer_service import explorer_sources
 from ossie_studio.sources.manifest import SourceManifest, manifest_from_mapping
 from ossie_studio.sources.raw_facts import file_facts
 from ossie_studio.sources.raw_index import db_raw_index, with_raw
-from ossie_studio.sources.raw_reads import db_raw_docs, db_raw_state
+from ossie_studio.sources.raw_reads import db_raw_docs, db_raw_state, db_review_raw
 from ossie_studio.sources.raw_store import db_get_raw_object
 from ossie_studio.sources.service import declare_source
-from ossie_studio.sources.tri import compile_rules
+from ossie_studio.sources.tri import SQL_SCHEMA_KEY, compile_rules
 from tests.draft_helpers import DraftCollector
 from tests.raw_helpers import store_raw
 from tests.space_fixture import ApiSpace, forge_edit, forge_read, make_api_space
@@ -51,7 +52,7 @@ from tests.test_collect_service import (  # noqa: F401
     _schema,
     setup,
 )
-from tests.test_raw_explorer import _git_files
+from tests.test_raw_explorer import _git_files, _warehouse_files
 
 BRANCH = "work/principale"
 
@@ -269,6 +270,40 @@ async def test_regles_de_tri_memes_resultats_en_base(app: FastAPI, tmp_path: Pat
     assert shown["customer.schema.yaml"] == ("full", False, True)  # retenu : conflit montré
     assert shown["status.schema.yaml"] == ("none", True, True)
     assert shown["orderdto.schema.yaml"] == ("none", True, True)
+
+
+async def test_regle_schema_sql_ecarte_en_base_dans_la_liste_et_la_revue(app: FastAPI) -> None:
+    """Ticket ad8e0181 : sur le raw en base d'une source base de données, la règle
+    « Schéma SQL » écarte les objets du schéma `STAGING` de la liste de curation et des
+    nouveautés de la revue — sans nouvelle collecte : le schéma se lit dans le manifeste
+    technique déjà inscrit, et les faits gardés ne changent pas."""
+    space_id = await _space(app)
+    await store_raw(app, space_id, _warehouse_files([]))
+    async with app.state.pool.acquire() as conn:
+        docs = await db_raw_docs(conn, space_id, "dwh")
+        base, head = await db_review_raw(conn, space_id, "dwh", [])
+        # Les faits gardés en base n'ont pas reçu le schéma SQL : il est posé à la lecture.
+        index = await db_raw_index(conn, space_id, sources=["dwh"])
+    kept = index.files["sources/dwh/raw/staging-orders.schema.yaml"][1]
+    assert SQL_SCHEMA_KEY not in kept["raw_schema"]["doc"]
+    assert docs["staging-orders.schema.yaml"][SQL_SCHEMA_KEY] == "STAGING"
+    assert docs["app-orders.schema.yaml"][SQL_SCHEMA_KEY] == "APP"
+    # Projet SQL Server : le schéma n'est écrit nulle part, la règle ne s'y applique pas.
+    assert SQL_SCHEMA_KEY not in docs["staging-tmp.schema.yaml"]
+
+    rules = compile_rules([{"target": "sql-schema", "pattern": "staging", "kind": "glob"}])
+    listed = curation_objects(docs, {}, rules, False)
+    assert [o.path for o in listed] == ["app-orders.schema.yaml", "staging-tmp.schema.yaml"]
+    hidden = {o.path: o.excluded for o in curation_objects(docs, {}, rules, True)}
+    assert hidden["staging-orders.schema.yaml"] is True
+
+    # Première collecte : tout est nouveau ; la revue ne remonte pas l'objet écarté.
+    assert base == {}
+    review = build_review(base, head, {}, rules)
+    assert [(o.path, o.status) for o in review.objects] == [
+        ("app-orders.schema.yaml", "new"),
+        ("staging-tmp.schema.yaml", "new"),
+    ]
 
 
 async def test_regle_de_tags_par_regex_tague_les_memes_objets(app: FastAPI, tmp_path: Path) -> None:

@@ -15,6 +15,7 @@ from ossie_studio.parsers.base import (
     STATUT_INCHANGE,
     STATUT_TRAITE,
     OutputAction,
+    ParsedObject,
     ParseNote,
     Parser,
     ParserError,
@@ -38,6 +39,9 @@ from ossie_studio.parsers.conventions import (
 TECH_MANIFEST_VERSION = 2
 RAW_DIR = "raw"
 TECH_MANIFEST_NAME = "manifest.yaml"
+# Cause d'erreur : deux objets distincts de la source ont la même clé, donc le même
+# fichier raw (tickets 9b0ebec0 et 37a9e957).
+KEY_COLLISION = "key_collision"
 
 # Cause d'une exception **inattendue** d'un parseur ou du validateur sur un groupe de
 # fichiers (ticket d9de1dd8) : un défaut du parseur, pas du fichier — l'écran le dit.
@@ -166,6 +170,28 @@ def _destination_name(key: str) -> str:
     return schema_file(key)
 
 
+def _key_collision(objects: list[ParsedObject]) -> str:
+    """Les objets d'une même lecture qui ont la même clé, donc le même fichier raw :
+    `fichier: Nom (origines), Nom (origines)` par fichier disputé ; "" s'il n'y en a pas.
+
+    Un parseur rend **un** objet par nom, ses parts déjà réunies (une classe partielle
+    sur trois fichiers est un objet à trois origines) : deux objets de même clé sont
+    donc toujours deux noms différents que la clé confond, jamais deux parts."""
+    by_dest: dict[str, list[ParsedObject]] = {}
+    for obj in objects:
+        by_dest.setdefault(_destination_name(obj.key), []).append(obj)
+    return " ; ".join(
+        f"{dest}: " + ", ".join(f"{_object_title(o)} ({', '.join(o.sources)})" for o in same)
+        for dest, same in sorted(by_dest.items())
+        if len(same) > 1
+    )
+
+
+def _object_title(obj: ParsedObject) -> str:
+    """Le nom d'un objet tel que sa source l'écrit (le titre de son schéma, déjà validé)."""
+    return str(load_schema(obj.schema).get("title") or obj.key)
+
+
 def run_collection(
     source_files: dict[str, bytes],
     parsers: tuple[Parser, ...],
@@ -228,7 +254,7 @@ def run_collection(
     dest_of: dict[str, set[str]] = {}
     for path in handled:
         old = previous.entries.get(path)
-        if old is not None:
+        if old is not None and old.checksum == checks[path]:
             dest_of[path] = set(old.destinations)
         elif path in dirty:
             try:
@@ -244,6 +270,14 @@ def run_collection(
                     raise
                 produced = []
             dest_of[path] = {_destination_name(o.key) for o in produced}
+            if old is not None:
+                # Un fichier déjà vu dont le contenu a changé est parsé lui aussi, au
+                # prix d'une lecture de plus : il peut viser maintenant l'objet d'un
+                # fichier inchangé (une part de classe partielle ajoutée, ou un autre
+                # objet de même clé, ticket 9b0ebec0). Sans cela il était relu seul, et
+                # son objet écrasait l'autre sans rien dire. Ses anciennes destinations
+                # restent : un objet partagé qu'il ne produit plus doit être réécrit.
+                dest_of[path] |= set(old.destinations)
         else:
             dest_of[path] = set()
 
@@ -341,6 +375,20 @@ def run_collection(
         if failure is not None:
             for source in sorted(group):
                 plan.errors.append(CollectError(source=source, cause=failure[0], detail=failure[1]))
+                plan.statuses[source] = STATUT_ERREUR
+            continue
+        # Deux objets distincts pour une même clé (« URL » et « Url », `RAW.SALES_ORDERS`
+        # et `RAW_SALES.ORDERS`) : tous les fichiers du groupe sont en erreur et rien
+        # n'est écrit, comme pour un schéma non conforme (tickets 9b0ebec0, 37a9e957).
+        # Écrire le premier ou le dernier ferait disparaître l'autre sans rien dire ;
+        # les départager par un suffixe changerait la forme des clés, que citent les
+        # assets et les domaines : décision laissée à Gael.
+        collision = _key_collision(objects)
+        if collision:
+            for source in sorted(group):
+                plan.errors.append(
+                    CollectError(source=source, cause=KEY_COLLISION, detail=collision)
+                )
                 plan.statuses[source] = STATUT_ERREUR
             continue
         plan.notes.extend(notes)

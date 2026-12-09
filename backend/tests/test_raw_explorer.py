@@ -207,6 +207,64 @@ def _indexed(root: Path) -> dict[str, tuple[str, dict[str, Any] | None]]:
     }
 
 
+def _warehouse_files(triage: list[dict[str, str]]) -> dict[str, str]:
+    """Une source Snowflake telle que l'extracteur l'écrit : `$id` et nom de fichier
+    sans point (`staging-orders`), la clé `SCHÉMA.OBJET` dans le seul manifeste
+    technique ; et un objet d'un projet SQL Server, dont le schéma n'est écrit nulle part."""
+    raw = "sources/dwh/raw"
+    return {
+        "sources/dwh/manifest.yaml": _manifest("dwh", "snowflake", triage, database="SALES"),
+        f"{raw}/staging-orders.schema.yaml": _schema(
+            "ORDERS", kind="table", **{"$id": "staging-orders.schema.yaml"}
+        ),
+        f"{raw}/app-orders.schema.yaml": _schema(
+            "ORDERS", kind="table", **{"$id": "app-orders.schema.yaml"}
+        ),
+        f"{raw}/staging-tmp.schema.yaml": _schema(
+            "Tmp", kind="table", **{"$id": "staging-tmp.schema.yaml"}
+        ),
+        f"{raw}/manifest-snowflake.yaml": _tech(
+            {
+                "STAGING.ORDERS": (["staging-orders.schema.yaml"], "snowflake"),
+                "APP.ORDERS": (["app-orders.schema.yaml"], "snowflake"),
+            }
+        ),
+        f"{raw}/manifest-sqlserver-projet.yaml": (
+            "version: 2\nparser: '1.2'\nfiles: {staging/Tmp.sql: x}\n"
+            "outputs: [staging-tmp.schema.yaml]\n"
+        ),
+    }
+
+
+def test_regle_schema_sql_ecarte_les_objets_du_schema_dans_les_deux_lectures(
+    tmp_path: Path,
+) -> None:
+    """Ticket ad8e0181 : la règle « Schéma SQL » écarte `STAGING.ORDERS` et pas
+    `APP.ORDERS`, que l'Explorateur lise des fichiers ou les faits de l'index, et dans
+    la liste de curation. Un objet sans schéma SQL connu n'est pas touché."""
+    rule = {"target": "sql-schema", "kind": "glob", "pattern": "staging"}
+    _write(tmp_path, _warehouse_files([rule]))
+    from_files = build_source_index(tmp_path, "dwh", "kind")
+    badges = {o.file: o for f in from_files.folders.values() for o in f.objects}
+    assert badges["staging-orders.schema.yaml"].badges == (BADGE_EXCLUDED,)
+    assert badges["staging-orders.schema.yaml"].excluded_by == "sql-schema glob: staging"
+    assert badges["app-orders.schema.yaml"].badges == ()
+    assert badges["staging-tmp.schema.yaml"].badges == ()
+
+    source = IndexedSources(_indexed(tmp_path)).source("dwh")
+    from_facts = {o.file: (o.badges, o.excluded_by) for o in source.entries().objects}
+    assert from_facts == {name: (o.badges, o.excluded_by) for name, o in badges.items()}
+
+    rules = source.tri_rules()
+    assert [o.path for o in source.curation(rules, False)] == [
+        "app-orders.schema.yaml",
+        "staging-tmp.schema.yaml",
+    ]
+    hidden = {o.path: (o.excluded, o.excluded_by) for o in source.curation(rules, True)}
+    assert hidden["staging-orders.schema.yaml"] == (True, "sql-schema glob: staging")
+    assert hidden["app-orders.schema.yaml"] == (False, "")
+
+
 def test_badges_nouveau_et_modifie_par_rapport_a_la_tete_publiee(tmp_path: Path) -> None:
     """Un seul index (ticket ae14a99b) : l'écart se mesure entre la vue et la vue publiée
     de l'index des documents."""
@@ -476,6 +534,47 @@ async def test_api_erreurs(sp: ApiSpace, app: FastAPI) -> None:
     assert r.status_code == 404 and r.json()["error"] == "source_not_found"
     r = await sp.client.get(f"{base}/..%2Fx/tree")
     assert r.status_code == 404
+
+
+async def test_api_regle_schema_sql_ecarte_une_source_deja_collectee(
+    sp: ApiSpace, app: FastAPI
+) -> None:
+    """Le scénario du ticket ad8e0181, par les routes : la source base est déjà
+    collectée, la personne ajoute une règle « Schéma SQL » ; les objets du schéma
+    `STAGING` portent le badge « écarté » dans l'Explorateur, quittent la liste de
+    curation et les nouveautés de la revue, sans nouvelle collecte."""
+    await forge_collect(app, sp, _warehouse_files([]))
+    curation = f"{sp.base}/sources/dwh/curation"
+    rule = {"target": "sql-schema", "kind": "glob", "pattern": "STAGING", "label": "Zone de dépôt"}
+    r = await sp.client.put(f"{curation}/rules", json={"rules": [rule]})
+    assert r.status_code == 200, r.text
+
+    r = await sp.client.get(
+        f"{sp.base}/raw-explorer/dwh/folder", params={"mode": "kind", "path": "table"}
+    )
+    assert r.status_code == 200, r.text
+    objects = {o["file"]: o for o in r.json()["objects"]}
+    assert "excluded" in objects["staging-orders.schema.yaml"]["badges"]
+    assert objects["staging-orders.schema.yaml"]["excluded_by"] == "Zone de dépôt"
+    assert "excluded" not in objects["app-orders.schema.yaml"]["badges"]
+    assert "excluded" not in objects["staging-tmp.schema.yaml"]["badges"]
+
+    r = await sp.client.get(curation)
+    assert r.status_code == 200, r.text
+    assert [o["path"] for o in r.json()["objects"]] == [
+        "app-orders.schema.yaml",
+        "staging-tmp.schema.yaml",
+    ]
+    r = await sp.client.get(curation, params={"show_excluded": "true"})
+    shown = {o["path"]: o["excluded"] for o in r.json()["objects"]}
+    assert shown["staging-orders.schema.yaml"] is True
+
+    r = await sp.client.get(f"{curation}/review")
+    assert r.status_code == 200, r.text
+    assert [(o["path"], o["status"]) for o in r.json()["objects"]] == [
+        ("app-orders.schema.yaml", "new"),
+        ("staging-tmp.schema.yaml", "new"),
+    ]
 
 
 async def test_api_espace_sans_source(sp: ApiSpace) -> None:

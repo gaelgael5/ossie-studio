@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import hashlib
 import threading
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -56,8 +56,15 @@ from ossie_studio.sources.paths import (
     VIEWS_DIR,
     safe_source_path,
 )
+from ossie_studio.sources.sql_extract import sql_schemas
 from ossie_studio.sources.text_search import query_words, text_matches
-from ossie_studio.sources.tri import TriRule, compile_rules, object_excluded, rule_label
+from ossie_studio.sources.tri import (
+    TriRule,
+    compile_rules,
+    object_excluded,
+    rule_label,
+    with_sql_schema,
+)
 
 MODES: tuple[str, ...] = ("origin", "kind", "parser")
 GIT_SOURCE_TYPE = "git"
@@ -682,9 +689,9 @@ def _lenient_meta(text: str, slug: str) -> _SourceMeta:
     )
 
 
-def _tech_origins(raw_dir: Path) -> dict[str, tuple[str, str, str, str]]:
-    """Schéma → (fichier d'origine, parseur, checksum, branche), d'après les manifestes techniques
-    de `raw/` (`manifest.yaml` et un `manifest-<parseur>.yaml` par plugin)."""
+def _read_tech_manifests(raw_dir: Path) -> list[tuple[str, TechManifest | None]]:
+    """Les manifestes techniques de `raw/` (`manifest.yaml` et un `manifest-<parseur>.yaml`
+    par plugin), par (nom de fichier, manifeste lu), dans l'ordre des noms."""
     manifests = []
     for index_file in sorted(raw_dir.glob("manifest*.yaml")):
         try:
@@ -692,7 +699,7 @@ def _tech_origins(raw_dir: Path) -> dict[str, tuple[str, str, str, str]]:
         except OSError:
             continue
         manifests.append((index_file.name, read_tech_manifest(text)))
-    return tech_origins(manifests)
+    return manifests
 
 
 def is_tech_manifest_name(name: str) -> bool:
@@ -726,6 +733,22 @@ def tech_origins(
                     dest, (source, entry.parser or default_parser, entry.checksum, entry.branch)
                 )
     return out
+
+
+def sql_schema_names(
+    manifests: Iterable[tuple[str, TechManifest | None]], titles: Mapping[str, str]
+) -> dict[str, str]:
+    """Schéma raw → nom de son schéma SQL, pour les objets collectés dans une base
+    (`sql_extract.sql_schemas`), d'après les mêmes manifestes techniques que
+    `tech_origins` et le titre de chaque schéma. Toutes les entrées sont données, pas
+    seulement la première par fichier : deux objets d'origine peuvent viser le même."""
+    entries = [
+        (source, entry.parser, entry.destinations)
+        for _name, tech in manifests
+        if tech is not None
+        for source, entry in tech.entries.items()
+    ]
+    return sql_schemas(entries, titles)
 
 
 def _read_docs(raw_dir: Path) -> list[ExplorerDocument]:
@@ -918,17 +941,22 @@ def collect_source_entries(workdir: Path, slug: str) -> SourceEntries:
     if not raw_dir.is_dir():
         return build_source_entries(slug, meta, None)
     assets_dir = source_dir / ASSETS_DIR
+    schemas = [
+        (path.name, schema_summary(path))
+        for path in sorted(raw_dir.iterdir())
+        if path.is_file() and is_schema_name(path.name)
+    ]
+    manifests = _read_tech_manifests(raw_dir)
+    # Le schéma SQL de chaque objet d'une base, pour la règle de tri « Schéma SQL » :
+    # il n'est pas dans le schéma raw, le manifeste technique le garde (ticket ad8e0181).
+    sql = sql_schema_names(manifests, {name: summary.title for name, summary in schemas})
     layer = RawLayer(
-        schemas=[
-            (path.name, schema_summary(path))
-            for path in sorted(raw_dir.iterdir())
-            if path.is_file() and is_schema_name(path.name)
-        ],
-        origins=_tech_origins(raw_dir),
+        schemas=schemas,
+        origins=tech_origins(manifests),
         retained=(
             {p.name for p in assets_dir.iterdir() if p.is_file()} if assets_dir.is_dir() else set()
         ),
-        full_schema=lambda name: _full_schema(raw_dir / name),
+        full_schema=lambda name: with_sql_schema(_full_schema(raw_dir / name), sql.get(name, "")),
         anchors=lambda name: view_anchors(source_dir / VIEWS_DIR / _view_name(name)),
         functions=lambda name: extend_counts(raw_dir / _extend_name(name)),
         documents=_read_docs(raw_dir),
