@@ -45,6 +45,7 @@ from ossie_studio.contrats.files import (
     put_rule,
     read_version_spec,
     set_control,
+    set_version_note,
     update_spec,
 )
 from ossie_studio.contrats.files_model import (
@@ -92,6 +93,10 @@ class _Body(BaseModel):
 
 class VersionBody(_Body):
     name: str = Field(max_length=_TEXT)
+
+
+class NoteBody(_Body):
+    note: str = Field(default="", max_length=_LONG_TEXT)
 
 
 class PartyBody(_Body):
@@ -167,10 +172,18 @@ class ListValueBody(_Body):
     description: str = Field(default="", max_length=_LONG_TEXT)
 
 
+class RenameBody(_Body):
+    old: str = Field(max_length=_TEXT)
+    new: str = Field(max_length=_TEXT)
+
+
 class ListBody(_Body):
     name: str = Field(default="", max_length=_TEXT)
     description: str = Field(default="", max_length=_LONG_TEXT)
     values: list[ListValueBody] = Field(default_factory=list, max_length=_ITEMS)
+    # Les valeurs renommées (ticket a7bf1580) : leurs règles suivent le nouveau nom. Sans
+    # elles, une valeur qui n'est plus dans la liste est retirée, règles comprises.
+    renames: list[RenameBody] = Field(default_factory=list, max_length=_ITEMS)
     create: bool = False
 
 
@@ -400,6 +413,33 @@ async def create_version(
     detail = await _write(
         conn, crypto, workdir, space_id, branch_id, user,
         f"crée la version {name} du contrat {key}", key, write,
+    )  # fmt: skip
+    return {**detail, "specification": written}
+
+
+@router.put("/{key}/versions/{name}/note")
+async def put_version_note(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: ContratsWrite,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    key: str,
+    name: str,
+    body: NoteBody,
+) -> dict[str, object]:
+    """Pose la note de version (écrite à la main) de la dernière version (ticket 7a284a06) ;
+    une ancienne version est figée. La même note ne réécrit rien."""
+    written: dict[str, Any] = {}
+
+    def write(root: Path, _raw: RawContracts) -> None:
+        set_version_note(root, key, name, body.note, now=now_utc())
+        written.update(_specification(root, key, name))
+
+    detail = await _write(
+        conn, crypto, workdir, space_id, branch_id, user,
+        f"note de la version {name} du contrat {key}", key, write,
     )  # fmt: skip
     return {**detail, "specification": written}
 
@@ -702,12 +742,16 @@ async def put_list_route(
     body: ListBody,
 ) -> dict[str, object]:
     """Ajoute une liste de valeurs (`create`) ou la remplace (nom, description, valeurs) ;
-    une valeur retirée l'est aussi des règles."""
+    une valeur retirée l'est aussi des règles, une valeur renommée (`renames`) les garde."""
     value_list = _value_list(list_key, body)
+    olds = [r.old.strip() for r in body.renames]
+    if len(set(olds)) != len(olds):
+        raise _error(ContractError("contract_files_rename_invalid", list_key))
+    renames = {r.old.strip(): r.new.strip() for r in body.renames}
     return await _write_spec(
         conn, crypto, workdir, space_id, branch_id, user,
         f"liste {list_key} du contrat {key}", key, name,
-        lambda spec: put_list(spec, value_list, create=body.create),
+        lambda spec: put_list(spec, value_list, create=body.create, renames=renames),
     )  # fmt: skip
 
 

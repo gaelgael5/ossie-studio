@@ -339,6 +339,31 @@ async def test_une_ancienne_version_est_figee(space: ApiSpace) -> None:
     _ok(await _put(space, "/parties/partie-c", {"name": "C", "create": True}, version="1.1"))
 
 
+async def test_note_de_version_et_mise_a_jour_le(space: ApiSpace) -> None:
+    """Ticket 7a284a06, critères 4 et 5 : la note de la dernière version se pose et se
+    relit ; une écriture date la dernière version, pas l'ancienne, figée, dont la note ne
+    se change plus. La même note ne réécrit rien."""
+    await _example(space)
+    await _version(space, "1.1")
+    before = await _spec(space, "1.0")
+    noted = _ok(await _put(space, "/note", {"note": "  Ajout de CLE_C.  "}, version="1.1"))
+    assert noted["specification"]["note"] == "Ajout de CLE_C."
+    [old, new] = noted["versions"]
+    assert (old["name"], old["note"], new["name"], new["note"]) == (
+        "1.0",
+        "",
+        "1.1",
+        "Ajout de CLE_C.",
+    )
+    stamped = new["updated_at"]
+    again = _ok(await _put(space, "/note", {"note": "Ajout de CLE_C."}, version="1.1"))
+    assert again["versions"][1]["updated_at"] == stamped
+    _ok(await _put(space, "/parties/partie-c", {"name": "C", "create": True}, version="1.1"))
+    after = await _spec(space, "1.0")
+    assert after["updated_at"] == before["updated_at"]
+    _refused(await _put(space, "/note", {"note": "trop tard"}), 409, "contract_version_frozen")
+
+
 # --- Colonne qui commande et règles par valeur (ticket ec7c80e2) -----------------------------
 
 
@@ -472,6 +497,72 @@ async def test_les_regles_suivent_la_liste_et_la_colonne_qui_commande(space: Api
              404, "contract_files_item_not_found")  # fmt: skip
 
 
+def _list_of(values: list[str], base: dict[str, Any], renames: dict[str, str]) -> dict[str, Any]:
+    return {
+        **base,
+        "values": [{"value": v} for v in values],
+        "renames": [{"old": o, "new": n} for o, n in renames.items()],
+    }
+
+
+async def test_renommer_une_valeur_de_liste_garde_ses_regles(space: ApiSpace) -> None:
+    """Ticket a7bf1580, critères 1 à 4 : la règle d'une valeur renommée et ses valeurs
+    permises suivent le nouveau nom, à la même place ; un échange de noms aussi ; un retrait
+    dans la même écriture garde son effet."""
+    await _with_rules_example(space)
+    _ok(await _control(space, "TypeLigne"))
+    _ok(await _rule(space, _TYPE_2))
+    type_4 = {"value": "TYPE_4", "cells": [{"column": "Code", "values": ["C1", "C2"]}]}
+    _ok(await _rule(space, type_4))
+    before = _file_b(await _spec(space))
+    types = ["TYPE_1", "TYPE_20", "TYPE_3", "TYPE_4"]
+    renamed = _file_b(
+        _ok(await _put(space, "/listes/type-ligne", _list_of(types, _TYPES, {"TYPE_2": "TYPE_20"})))
+    )
+    assert renamed["rules"][0] == {**before["rules"][0], "value": "TYPE_20"}
+    codes = _file_b(
+        _ok(
+            await _put(space, "/listes/codes", _list_of(["C10", "C2", "C3"], _CODES, {"C1": "C10"}))
+        )
+    )
+    assert _cells(codes, "TYPE_4")["Code"]["values"] == ["C10", "C2"]
+    swapped = _list_of(
+        ["TYPE_3", "TYPE_20", "TYPE_1", "TYPE_4"], _TYPES, {"TYPE_1": "TYPE_3", "TYPE_3": "TYPE_1"}
+    )
+    _ok(await _rule(space, {"value": "TYPE_1", "emitter": "partie-b"}))
+    file_b = _file_b(_ok(await _put(space, "/listes/type-ligne", swapped)))
+    assert {r["value"]: r["emitter"] for r in file_b["rules"]} == {
+        "TYPE_20": "partie-a",
+        "TYPE_4": "",
+        "TYPE_3": "partie-b",
+    }
+    # Renommer TYPE_20 et retirer TYPE_4 dans la même écriture.
+    mixed = _list_of(["TYPE_3", "TYPE_2", "TYPE_1"], _TYPES, {"TYPE_20": "TYPE_2"})
+    file_b = _file_b(_ok(await _put(space, "/listes/type-ligne", mixed)))
+    assert sorted(r["value"] for r in file_b["rules"]) == ["TYPE_2", "TYPE_3"]
+
+
+async def test_renommage_refuse_rien_n_est_ecrit(space: ApiSpace) -> None:
+    """Ticket a7bf1580, critères 5 et 6 : vers un nom déjà pris (doublon), depuis un nom
+    absent de la liste actuelle, vers un nom absent de la liste écrite, ou deux fois le
+    même ancien nom."""
+    await _with_rules_example(space)
+    _ok(await _control(space, "TypeLigne"))
+    _ok(await _rule(space, _TYPE_2))
+    before = await _spec(space)
+    url = "/listes/type-ligne"
+    taken = _list_of(["TYPE_1", "TYPE_3", "TYPE_3", "TYPE_4"], _TYPES, {"TYPE_2": "TYPE_3"})
+    _refused(await _put(space, url, taken), 422, "contract_files_duplicate")
+    unknown = _list_of(["TYPE_1", "TYPE_2", "TYPE_3", "TYPE_9"], _TYPES, {"TYPE_8": "TYPE_9"})
+    _refused(await _put(space, url, unknown), 422, "contract_files_rename_invalid")
+    absent = _list_of(["TYPE_1", "TYPE_3", "TYPE_4"], _TYPES, {"TYPE_2": "TYPE_20"})
+    _refused(await _put(space, url, absent), 422, "contract_files_rename_invalid")
+    twice = _list_of(["TYPE_1", "TYPE_20", "TYPE_21", "TYPE_3", "TYPE_4"], _TYPES, {})
+    twice["renames"] = [{"old": "TYPE_2", "new": "TYPE_20"}, {"old": "TYPE_2", "new": "TYPE_21"}]
+    _refused(await _put(space, url, twice), 422, "contract_files_rename_invalid")
+    assert await _spec(space) == before
+
+
 async def test_regles_refusees_rien_n_est_ecrit(space: ApiSpace) -> None:
     """Critère 9 et contrôles : une valeur hors de la liste de sa colonne, une clé hors du
     catalogue, une valeur qui n'est pas dans la liste de la colonne qui commande, une
@@ -543,6 +634,7 @@ async def test_lecture_seule_sans_contrats_write(app: FastAPI, space: ApiSpace) 
         assert shown["problems"] == []
         for response in (
             await reader.post(f"{base}/versions", json={"name": "1.1"}),
+            await reader.put(f"{base}/versions/1.0/note", json={"note": "N"}),
             await reader.put(f"{base}/versions/1.0/parties/partie-b", json={"name": "B"}),
             await reader.delete(f"{base}/versions/1.0/fichiers/fichier-a"),
             await reader.put(f"{base}/versions/1.0/fichiers/fichier-a/colonnes",

@@ -21,13 +21,14 @@ Les modifications du contenu sont des fonctions pures (`FilesSpec` → `FilesSpe
 écriture). Elles suivent les références de ce qu'elles touchent : retirer une colonne retire
 ses cases de règles (et les règles si elle commandait) ; retirer une valeur d'une liste
 retire les règles de cette valeur et la retire des valeurs permises ; renommer une colonne
-suit dans les règles. Elles ne réparent rien d'autre : un contenu retouché à la main reste
-signalé tel quel.
+suit dans les règles, renommer une valeur de liste aussi (quand l'appelant le dit : un retrait
+et un ajout ne sont jamais pris pour un renommage). Elles ne réparent rien d'autre : un
+contenu retouché à la main reste signalé tel quel.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import replace
 from pathlib import Path
 
@@ -355,10 +356,44 @@ def drop_column(spec: FilesSpec, file_key: str, name: str) -> FilesSpec:
     return _with_file(spec, _pruned(updated, spec, name))
 
 
-def put_list(spec: FilesSpec, value_list: ValueList, *, create: bool = False) -> FilesSpec:
+def _renamed(data_file: DataFile, name: str, renames: Mapping[str, str]) -> DataFile:
+    """Les règles d'un fichier après le renommage de valeurs de la liste de la colonne
+    `name` : la règle d'une valeur renommée (si la colonne commande) et ses valeurs permises
+    dans les cases de cette colonne suivent le nouveau nom, à la même place."""
+
+    def renamed(value: str) -> str:
+        return renames.get(value, value)
+
+    rules: list[Rule] = []
+    for rule in data_file.rules:
+        value = renamed(rule.value) if data_file.controlled_by == name else rule.value
+        cells = tuple(
+            replace(c, values=tuple(renamed(v) for v in c.values)) if c.column == name else c
+            for c in rule.cells
+        )
+        rules.append(replace(rule, value=value, cells=cells))
+    return replace(data_file, rules=tuple(rules))
+
+
+def put_list(
+    spec: FilesSpec,
+    value_list: ValueList,
+    *,
+    create: bool = False,
+    renames: Mapping[str, str] | None = None,
+) -> FilesSpec:
     """Ajoute une liste, ou remplace celle qui a cette clé (`create` : refusée si la clé est
     prise). Une valeur retirée l'est aussi des règles : la règle de cette valeur (colonne qui
-    commande) et les valeurs permises."""
+    commande) et les valeurs permises. `renames` (ancien nom → nouveau, ticket a7bf1580) :
+    les règles des valeurs renommées suivent le nouveau nom ; l'ancien doit être dans la
+    liste actuelle et le nouveau dans la liste écrite (« contract_files_rename_invalid »)."""
+    renames = {old: new for old, new in (renames or {}).items() if old != new}
+    current = spec.value_list(value_list.key)
+    for old, new in renames.items():
+        if current is None or old not in current.value_set() or new not in value_list.value_set():
+            raise ContractError(
+                "contract_files_rename_invalid", f"{value_list.key} · {old} → {new}"
+            )
     lists = _put(
         spec.lists, value_list, lambda v: v.key == value_list.key, create=create,
         label=value_list.key,
@@ -368,6 +403,8 @@ def put_list(spec: FilesSpec, value_list: ValueList, *, create: bool = False) ->
     for data_file in updated.files:
         for column in data_file.columns:
             if column.list_key == value_list.key:
+                if renames:
+                    data_file = _renamed(data_file, column.name, renames)
                 data_file = _pruned(data_file, updated, column.name)
         files.append(data_file)
     return replace(updated, files=tuple(files))

@@ -490,7 +490,9 @@ export function ColumnDialog({
 
 // --- Liste de valeurs -------------------------------------------------------------------
 
-type ValueRow = { id: number; value: string; description: string }
+// `original` : le nom d'une valeur déjà enregistrée ; en changer le texte la renomme (ses
+// règles suivent, ticket a7bf1580). Une ligne ajoutée n'en a pas : c'est une nouvelle valeur.
+type ValueRow = { id: number; value: string; description: string; original?: string }
 
 export function ListDialog({ ctx, list, onClose }: { ctx: SpecContext; list: ContratFilesValueList | null; onClose: () => void }) {
   const { t } = useTranslation()
@@ -498,12 +500,14 @@ export function ListDialog({ ctx, list, onClose }: { ctx: SpecContext; list: Con
   const [key, setKey] = useState(list?.key ?? '')
   const [name, setName] = useState(list?.name ?? '')
   const [description, setDescription] = useState(list?.description ?? '')
-  const [values, setRows] = useState<ValueRow[]>((list?.values ?? []).map((v, id) => ({ ...v, id })))
+  const [values, setRows] = useState<ValueRow[]>((list?.values ?? []).map((v, id) => ({ ...v, id, original: v.value })))
   const [nextId, setNextId] = useState(values.length)
-  // Retirer (ou renommer) une valeur qui sert dans les règles les supprime aussi : c'est dit,
-  // et confirmé, avant d'écrire (ticket ec7c80e2, critère 6).
+  // Retirer une valeur qui sert dans les règles les supprime aussi : c'est dit, et confirmé,
+  // avant d'écrire (ticket ec7c80e2, critère 6). Renommer la garde (ticket a7bf1580).
   const [confirming, setConfirming] = useState(false)
-  const losses = list ? listLosses(ctx.spec.spec, list.key, new Set(values.map((v) => v.value.trim()))) : []
+  const renames = values.flatMap((v) => (v.original !== undefined && v.value.trim() && v.value.trim() !== v.original ? [{ old: v.original, new: v.value.trim() }] : []))
+  const kept = new Set([...values.map((v) => v.value.trim()), ...renames.map((r) => r.old)])
+  const losses = list ? listLosses(ctx.spec.spec, list.key, kept) : []
   const setValues = (next: ValueRow[]) => {
     setRows(next)
     setConfirming(false)
@@ -515,6 +519,7 @@ export function ListDialog({ ctx, list, onClose }: { ctx: SpecContext; list: Con
         description: description.trim(),
         values: values.map((v) => ({ value: v.value.trim(), description: v.description.trim() })),
         create: list === null,
+        renames,
       }),
     onSuccess: async (written) => {
       await apply(written)

@@ -7220,6 +7220,7 @@ export const fr = {
       contract_files_key_not_allowed: 'Clé permise absente du catalogue de la colonne ({{detail}}).',
       contract_files_format_required: 'Le contrat « {{detail}} » n’est pas un contrat de fichiers.',
       contract_files_item_not_found: 'Élément introuvable : {{detail}}.',
+      contract_files_rename_invalid: 'Renommage impossible : {{detail}} (l’ancien nom doit être dans la liste actuelle, le nouveau dans la liste enregistrée).',
       contract_version_content_invalid: 'Contenu de version mal placé : {{detail}}',
       contract_version_content_missing: 'Le contenu de la version « {{detail}} » est absent.',
       contract_version_content_unreadable: 'Le contenu de la version est illisible ({{detail}}).',

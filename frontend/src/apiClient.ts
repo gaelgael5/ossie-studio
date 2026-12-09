@@ -4523,7 +4523,11 @@ export type ContratFilesFileBody = Pick<ContratFilesFile, 'name' | 'description'
   create: boolean
 }
 
-export type ContratFilesListBody = Pick<ContratFilesValueList, 'name' | 'description' | 'values'> & { create: boolean }
+export type ContratFilesListBody = Pick<ContratFilesValueList, 'name' | 'description' | 'values'> & {
+  create: boolean
+  /** Les valeurs renommées (ticket a7bf1580) : leurs règles suivent le nouveau nom. */
+  renames?: { old: string; new: string }[]
+}
 
 export interface ContratVersionAnalysis {
   valid: boolean

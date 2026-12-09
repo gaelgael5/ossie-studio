@@ -595,6 +595,7 @@ ERROR_CODES: tuple[str, ...] = (
     "contract_files_key_not_allowed",
     "contract_files_format_required",
     "contract_files_item_not_found",
+    "contract_files_rename_invalid",
     "contract_version_content_invalid",
     "contract_version_content_missing",
     "contract_version_content_unreadable",

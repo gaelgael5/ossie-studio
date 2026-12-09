@@ -344,6 +344,7 @@ describe('Fiche d’un contrat de fichiers (ticket c568a195)', () => {
           { value: 'E2', description: 'Fermé' },
         ],
         create: true,
+        renames: [],
       },
     })
   })
@@ -677,7 +678,13 @@ describe('Règles par valeur (ticket ec7c80e2)', () => {
     expect(calls[0]).toEqual({
       method: 'PUT',
       path: `${SPEC_URL}/listes/type-ligne`,
-      body: { name: 'Type de ligne', description: '', values: ['TYPE_1', 'TYPE_3', 'TYPE_4'].map((value) => ({ value, description: '' })), create: false },
+      body: {
+        name: 'Type de ligne',
+        description: '',
+        values: ['TYPE_1', 'TYPE_3', 'TYPE_4'].map((value) => ({ value, description: '' })),
+        create: false,
+        renames: [],
+      },
     })
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 
@@ -693,5 +700,27 @@ describe('Règles par valeur (ticket ec7c80e2)', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Retirer la valeur C3' }))
     await userEvent.click(within(dialog).getByRole('button', { name: 'Enregistrer' }))
     await waitFor(() => expect(calls).toHaveLength(2))
+  })
+  it('renommer une valeur garde ses règles : aucune confirmation, le renommage est envoyé', async () => {
+    const calls = setup({ spec: rulesSpec(true) })
+    await fileBlock('FICHIER_B')
+    await userEvent.click(screen.getByRole('button', { name: 'Modifier la liste Type de ligne' }))
+    const dialog = screen.getByRole('dialog', { name: 'Liste Type de ligne' })
+    const second = within(dialog).getByLabelText('Valeur 2')
+    await userEvent.clear(second)
+    await userEvent.type(second, 'TYPE_20')
+    await userEvent.click(within(dialog).getByRole('button', { name: '+ Ajouter une valeur' }))
+    await userEvent.type(within(dialog).getByLabelText('Valeur 5'), 'TYPE_5')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(calls).toHaveLength(1))
+    expect(within(dialog).queryByRole('alert')).toBeNull()
+    expect(calls[0].body).toEqual({
+      name: 'Type de ligne',
+      description: '',
+      values: ['TYPE_1', 'TYPE_20', 'TYPE_3', 'TYPE_4', 'TYPE_5'].map((value) => ({ value, description: '' })),
+      create: false,
+      // Une ligne ajoutée est une nouvelle valeur, jamais un renommage.
+      renames: [{ old: 'TYPE_2', new: 'TYPE_20' }],
+    })
   })
 })

@@ -7205,6 +7205,7 @@ export const en = {
       contract_files_key_not_allowed: 'Allowed key missing from the column’s catalogue ({{detail}}).',
       contract_files_format_required: 'Contract “{{detail}}” is not a file contract.',
       contract_files_item_not_found: 'Item not found: {{detail}}.',
+      contract_files_rename_invalid: 'Rename not possible: {{detail}} (the old name must be in the current list, the new one in the saved list).',
       contract_version_content_invalid: 'Misplaced version content: {{detail}}',
       contract_version_content_missing: 'The content of version “{{detail}}” is missing.',
       contract_version_content_unreadable: 'The version content is unreadable ({{detail}}).',
