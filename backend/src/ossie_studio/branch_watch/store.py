@@ -21,6 +21,16 @@ STATUS_OK = "ok"
 STATUS_ERROR = "error"
 
 
+def same_address(entrusted: str | None, current: str) -> bool:
+    """Le jeton de flux confié à `entrusted` peut-il partir vers `current` ? Même adresse
+    à la barre finale près, comme 381fa462 pour le secret d'une connexion. Ticket
+    e88b2f7b : un flux sans adresse retenue (connexion introuvable à la migration) ne
+    l'envoie nulle part, plutôt que de le supposer confié à l'adresse du moment."""
+    if entrusted is None:
+        return False
+    return entrusted.strip().rstrip("/") == current.strip().rstrip("/")
+
+
 @dataclass(frozen=True)
 class BranchWatch:
     id: uuid.UUID
@@ -31,6 +41,8 @@ class BranchWatch:
     enabled: bool
     interval_minutes: int
     feed_secret_slug: str | None
+    # Adresse à laquelle le jeton de flux a été confié (ticket e88b2f7b, `same_address`).
+    feed_url: str | None
     connection_slug: str
     repository: str
     branch: str
@@ -53,6 +65,7 @@ class BranchWatch:
             enabled=row["enabled"],
             interval_minutes=row["interval_minutes"],
             feed_secret_slug=row["feed_secret_slug"],
+            feed_url=row["feed_url"],
             connection_slug=row["connection_slug"],
             repository=row["repository"],
             branch=row["branch"],
@@ -139,20 +152,22 @@ async def db_save_settings(
     enabled: bool,
     interval_minutes: int,
     feed_secret_slug: str | None,
+    feed_url: str | None,
     connection_slug: str,
     repository: str,
     branch: str,
     next_check_at: datetime | None,
 ) -> BranchWatch:
     """Crée ou modifie le réglage d'un flux ; son état (commits, dernier résultat) est
-    gardé."""
+    gardé. `feed_url` : l'adresse de la connexion à laquelle le jeton est confié par ce
+    réglage (None sans jeton)."""
     row = await conn.fetchrow(
         "INSERT INTO branch_watches (space_id, kind, source_slug, label, enabled, "
-        "interval_minutes, feed_secret_slug, connection_slug, repository, branch, "
-        "next_check_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) "
+        "interval_minutes, feed_secret_slug, feed_url, connection_slug, repository, branch, "
+        "next_check_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) "
         "ON CONFLICT (space_id, kind, source_slug) DO UPDATE SET label = EXCLUDED.label, "
         "enabled = EXCLUDED.enabled, interval_minutes = EXCLUDED.interval_minutes, "
-        "feed_secret_slug = EXCLUDED.feed_secret_slug, "
+        "feed_secret_slug = EXCLUDED.feed_secret_slug, feed_url = EXCLUDED.feed_url, "
         "connection_slug = EXCLUDED.connection_slug, repository = EXCLUDED.repository, "
         "branch = EXCLUDED.branch, next_check_at = EXCLUDED.next_check_at, updated_at = now() "
         "RETURNING *",
@@ -163,12 +178,28 @@ async def db_save_settings(
         enabled,
         interval_minutes,
         feed_secret_slug,
+        feed_url if feed_secret_slug else None,
         connection_slug,
         repository,
         branch,
         next_check_at,
     )
     return BranchWatch.from_row(row)
+
+
+async def db_drop_feed_token(
+    conn: asyncpg.Connection, watch_id: uuid.UUID, entrusted: str | None
+) -> None:
+    """Retire le jeton de flux (et son adresse) : il est à ressaisir. Ticket e88b2f7b :
+    l'adresse de la connexion a changé depuis qu'il a été confié à `entrusted`. Seulement
+    si le flux porte encore cette adresse : un jeton ressaisi entre la lecture du flux
+    et ce retrait, pour la nouvelle adresse, n'est pas effacé."""
+    await conn.execute(
+        "UPDATE branch_watches SET feed_secret_slug = NULL, feed_url = NULL, "
+        "updated_at = now() WHERE id = $1 AND feed_url IS NOT DISTINCT FROM $2",
+        watch_id,
+        entrusted,
+    )
 
 
 async def db_record_success(
@@ -248,12 +279,16 @@ async def db_record_collect(
     # adresse (barre finale près, comme 381fa462). Vers un autre hôte il est retiré, à
     # ressaisir (la vérification rend `watch_feed_token_missing`) : le garder l'enverrait
     # chez l'opérateur de l'autre connexion, sans que personne l'ait choisi pour elle.
+    # Ticket e88b2f7b : la comparaison se fait avec l'adresse à laquelle le jeton a été
+    # confié (`feed_url`), pas avec l'adresse actuelle de l'ancienne connexion, qui a pu
+    # être modifiée entre-temps (même connexion, autre adresse).
     await conn.execute(
         "UPDATE branch_watches SET known_commit = $3, remote_commit = $3, behind_by = 0, "
-        "feed_secret_slug = CASE WHEN connection_slug = $4 OR "
-        "(SELECT rtrim(url, '/') FROM connections WHERE slug = branch_watches.connection_slug)"
-        " = (SELECT rtrim(url, '/') FROM connections WHERE slug = $4) "
+        "feed_secret_slug = CASE WHEN rtrim(feed_url, '/') = "
+        "(SELECT rtrim(url, '/') FROM connections WHERE slug = $4) "
         "THEN feed_secret_slug END, "
+        "feed_url = CASE WHEN rtrim(feed_url, '/') = "
+        "(SELECT rtrim(url, '/') FROM connections WHERE slug = $4) THEN feed_url END, "
         "connection_slug = $4, repository = $5, branch = $6, updated_at = now() "
         "WHERE space_id = $1 AND kind = 'source' AND source_slug = $2",
         space_id,

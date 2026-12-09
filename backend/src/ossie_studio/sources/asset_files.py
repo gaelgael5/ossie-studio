@@ -189,12 +189,15 @@ def remove_asset(file: Path) -> None:
 
 def read_asset_dir(directory: Path) -> dict[str, dict[str, Any]]:
     """Tous les assets d'un dossier `assets/` (nom du schéma → asset en mémoire).
-    Un fichier illisible est ignoré."""
+    Un fichier illisible est ignoré. Le dossier lui-même est gardé par l'appelant
+    (`paths.plain_assets_dir`)."""
     out: dict[str, dict[str, Any]] = {}
     if not directory.is_dir():
         return out
     for file in sorted(directory.iterdir()):
-        if file.is_file() and is_schema_name(file.name):
+        # Ticket e0083d39 : `is_file()` suit un lien symbolique poussé dans le dépôt et
+        # rendrait un fichier du serveur comme un asset ; il compte comme absent.
+        if is_plain_file(directory, file) and is_schema_name(file.name):
             try:
                 out[file.name] = load_asset(file)
             except (SchemaReadError, OSError):

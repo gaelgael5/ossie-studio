@@ -45,6 +45,9 @@ FORGE_URLS = {
     "gitlab": "https://gitlab.example",
     "azure_devops": "https://dev.azure.com/org",
 }
+FEED_URL_MIGRATION = (
+    Path(__file__).parents[1] / "src/ossie_studio/db/migrations/0095_branch_watch_feed_url.sql"
+).read_text()
 
 
 def _git(cwd: Path, *args: str) -> str:
@@ -519,6 +522,7 @@ async def test_une_seule_lecture_pour_une_source_et_un_espace_sur_la_meme_branch
                 enabled=True,
                 interval_minutes=240,
                 feed_secret_slug=None,
+                feed_url=None,
                 connection_slug=env.connections["github"] if kind == KIND_SOURCE else "",
                 repository="octo/app" if kind == KIND_SOURCE else "",
                 branch="main" if kind == KIND_SOURCE else "",
@@ -1016,3 +1020,148 @@ async def test_jeton_de_flux_en_place_suit_la_collecte_sur_la_meme_adresse(env: 
         checked = await ana.post(f"{url}/check")
         assert (checked.json()["status"], checked.json()["feed_secret_slug"]) == ("ok", "glfeed")
         assert sent == [("gitlab.example", FEED_TOKEN)]
+
+
+# --- Ticket e88b2f7b : l'adresse de la connexion elle-même change -------------------
+
+
+async def _move_connection(env: Env, address: str) -> None:
+    """L'administrateur modifie l'adresse de la connexion GitLab de l'application, celle
+    du flux réglé par Ana (en ressaisissant son propre secret, ticket 381fa462)."""
+    async with env.app.state.pool.acquire() as conn:
+        connection_id = await conn.fetchval(
+            "SELECT id FROM connections WHERE slug = $1", env.connections["gitlab"]
+        )
+    moved = await env.client.put(
+        f"/api/connections/{connection_id}",
+        json={"label": "gitlab", "url": address, "secret_slug": "gl"},
+    )
+    assert moved.status_code == 200, moved.text
+
+
+async def test_jeton_de_flux_ne_suit_pas_la_connexion_dont_l_adresse_change(env: Env) -> None:
+    """Ticket e88b2f7b : le flux suit sa connexion ; si l'adresse de celle-ci change, le
+    jeton n'est jamais envoyé à la nouvelle adresse. Il est retiré, à ressaisir."""
+    sent: list[tuple[str, str | None]] = []
+    async with _feed_watch_left_by_admin(env, sent) as (ana, url):
+        await _move_connection(env, OTHER_GITLAB)
+        sent.clear()
+        checked = await ana.post(f"{url}/check")
+        assert checked.status_code == 200, checked.text
+        assert ("gitlab.autre.example", FEED_TOKEN) not in sent
+        assert checked.json()["error_code"] == "watch_feed_token_missing"
+        assert checked.json()["feed_secret_slug"] is None
+        # Ana ne peut pas choisir « glfeed » (non partagé) : pas de réenregistrement tel
+        # quel vers la nouvelle adresse.
+        settings = {"enabled": True, "interval_minutes": 120, "feed_secret_slug": "glfeed"}
+        refused = await ana.put(url, json=settings)
+        assert refused.json()["error_args"]["fields"] == ["watch_feed_secret_invalid"]
+        # La tâche de fond non plus.
+        sent.clear()
+        async with env.app.state.pool.acquire() as conn:
+            await conn.execute("UPDATE branch_watches SET next_check_at = NULL")
+        await env.app.state.branch_watcher.run_due(utcnow())
+        assert ("gitlab.autre.example", FEED_TOKEN) not in sent
+
+
+async def test_jeton_de_flux_reenregistre_sans_ressaisie_ne_suit_pas_l_adresse(
+    env: Env,
+) -> None:
+    """Réenregistrer le réglage (sans ressaisie) après le changement d'adresse, avant
+    toute vérification : le jeton en place n'est pas confié à la nouvelle adresse."""
+    sent: list[tuple[str, str | None]] = []
+    async with _feed_watch_left_by_admin(env, sent) as (ana, url):
+        await _move_connection(env, OTHER_GITLAB)
+        settings = {"enabled": True, "interval_minutes": 120, "feed_secret_slug": "glfeed"}
+        refused = await ana.put(url, json=settings)
+        assert (refused.status_code, refused.json()["error"]) == (400, "invalid_request")
+        assert refused.json()["error_args"]["fields"] == ["watch_feed_secret_invalid"]
+        sent.clear()
+        await ana.post(f"{url}/check")
+        assert ("gitlab.autre.example", FEED_TOKEN) not in sent
+
+
+async def test_jeton_de_flux_garde_si_l_adresse_ne_change_qu_a_la_barre_finale(
+    env: Env,
+) -> None:
+    sent: list[tuple[str, str | None]] = []
+    async with _feed_watch_left_by_admin(env, sent) as (ana, url):
+        await _move_connection(env, "https://gitlab.example/")
+        sent.clear()
+        checked = await ana.post(f"{url}/check")
+        assert (checked.json()["status"], checked.json()["feed_secret_slug"]) == ("ok", "glfeed")
+        assert sent == [("gitlab.example", FEED_TOKEN)]
+        settings = {"enabled": True, "interval_minutes": 120, "feed_secret_slug": "glfeed"}
+        assert (await ana.put(url, json=settings)).status_code == 200
+
+
+async def test_jeton_de_flux_d_un_espace_ne_suit_pas_l_adresse_de_sa_connexion(
+    env: Env,
+) -> None:
+    """Le flux d'un espace relit la connexion de l'espace à chaque vérification : même
+    règle que pour une source quand l'adresse de cette connexion change."""
+    sent: list[tuple[str, str | None]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append((request.url.host, request.url.params.get("feed_token")))
+        if request.url.host == "gitlab.autre.example":
+            return env.forges._gitlab(request, request.url.path)
+        return env.forges.handler(request)
+
+    env.app.state.http_client_factory = lambda: httpx.AsyncClient(
+        transport=httpx.MockTransport(handler)
+    )
+    env.forges.repos[("gitlab", "g/espace")] = env.space_bare
+    async with env.app.state.pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE git_spaces SET connection_id = "
+            "(SELECT id FROM connections WHERE slug = $1), repo_url = $2 WHERE id = $3",
+            env.connections["gitlab"],
+            "https://gitlab.example/g/espace.git",
+            uuid.UUID(env.space_id),
+        )
+    url = f"/api/spaces/{env.space_id}/watch"
+    settings = {"enabled": True, "interval_minutes": 60, "feed_secret_slug": "glfeed"}
+    saved = await env.client.put(url, json=settings)
+    assert saved.status_code == 200, saved.text
+    first = await env.client.post(f"{url}/check")
+    assert first.json()["status"] == "ok", first.text
+    assert ("gitlab.example", FEED_TOKEN) in sent
+
+    await _move_connection(env, OTHER_GITLAB)
+    sent.clear()
+    checked = await env.client.post(f"{url}/check")
+    assert checked.status_code == 200, checked.text
+    assert ("gitlab.autre.example", FEED_TOKEN) not in sent
+    assert checked.json()["error_code"] == "watch_feed_token_missing"
+    assert checked.json()["feed_secret_slug"] is None
+
+
+async def test_migration_adresse_du_jeton_de_flux_reprend_celle_de_la_connexion(
+    env: Env,
+) -> None:
+    """La migration 0095 donne aux flux existants l'adresse actuelle de leur connexion
+    (source : par son slug ; espace : la connexion de l'espace). Rejouable."""
+    async with env.app.state.pool.acquire() as conn:
+        gitlab_id = await conn.fetchval(
+            "SELECT id FROM connections WHERE slug = $1", env.connections["gitlab"]
+        )
+        await conn.execute("UPDATE git_spaces SET connection_id = $1", gitlab_id)
+        for kind, slug in ((KIND_SPACE, ""), (KIND_SOURCE, "app")):
+            await conn.execute(
+                "INSERT INTO branch_watches (space_id, kind, source_slug, label, enabled, "
+                "interval_minutes, feed_secret_slug, connection_slug, repository, branch) "
+                "VALUES ($1, $2, $3, 'x', true, 240, 'glfeed', $4, 'g/app', 'main')",
+                uuid.UUID(env.space_id),
+                kind,
+                slug,
+                env.connections["gitlab"] if kind == KIND_SOURCE else "",
+            )
+        await conn.execute("UPDATE branch_watches SET feed_url = NULL")
+        await conn.execute(FEED_URL_MIGRATION)
+        await conn.execute(FEED_URL_MIGRATION)
+        rows = await conn.fetch("SELECT kind, feed_url FROM branch_watches ORDER BY kind")
+    assert [(r["kind"], r["feed_url"]) for r in rows] == [
+        (KIND_SOURCE, FORGE_URLS["gitlab"]),
+        (KIND_SPACE, FORGE_URLS["gitlab"]),
+    ]

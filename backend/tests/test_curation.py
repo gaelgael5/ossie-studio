@@ -33,6 +33,16 @@ from ossie_studio.sources.curation import (
 )
 from ossie_studio.sources.manifest import SourceManifest, dump_manifest
 from ossie_studio.sources.tri import TriRule, compile_rules
+from tests.linked_assets import (
+    LEAK_MARK,
+    LEAK_NAME,
+    LEAK_SOURCE,
+    LINK_FORMS,
+    PLAIN_NAME,
+    PLAIN_SOURCE,
+    has_plain,
+    linked_assets,
+)
 
 _RAW = {
     "$id": "app-user.schema.yaml",
@@ -865,3 +875,44 @@ def test_retenir_enum_membres_du_brut_pas_de_l_asset_existant() -> None:
     out = build_asset(_ENUM_RAW, None, existing, "raw/s.schema.yaml")
     assert out["x-enum-members"] == _ENUM_RAW["x-enum-members"]
     assert out["x-businessName"] == "Statut"
+
+
+# --- Asset atteint à travers un lien symbolique (ticket e0083d39) -----------------
+
+_LEAK_RAW = {"title": "Brut", "type": "object", "properties": {"id": {"type": "integer"}}}
+
+
+@pytest.mark.parametrize("form", LINK_FORMS)
+def test_curation_asset_en_lien_symbolique_absent(tmp_path: Path, form: str) -> None:
+    # La liste, la fiche d'enrichissement et le détail de l'objet suivaient le lien et
+    # rendaient le fichier du serveur (ou d'un autre dossier) comme un asset retenu.
+    tree = linked_assets(tmp_path, form)
+    assets = read_source_assets(tree.root, LEAK_SOURCE)
+    assert LEAK_NAME not in assets and LEAK_MARK not in str(assets)
+    assert read_enrichment(tree.root, LEAK_SOURCE, LEAK_NAME) is None
+    detail = read_object_detail(tree.root, LEAK_SOURCE, LEAK_NAME, _LEAK_RAW)
+    assert detail is not None
+    assert [(f.name, f.retained) for f in detail.fields] == [("id", False)]
+    assert tree.intact()
+
+
+@pytest.mark.parametrize("form", [f for f in LINK_FORMS if has_plain(f)])
+def test_curation_asset_ordinaire_voisin_d_un_lien_lu(tmp_path: Path, form: str) -> None:
+    tree = linked_assets(tmp_path, form)
+    assert list(read_source_assets(tree.root, PLAIN_SOURCE)) == [PLAIN_NAME]
+    view = read_enrichment(tree.root, PLAIN_SOURCE, PLAIN_NAME)
+    assert view is not None and view.title == "Commande"
+    raw = {"type": "object", "properties": {"montant": {"type": "number"}}}
+    detail = read_object_detail(tree.root, PLAIN_SOURCE, PLAIN_NAME, raw)
+    assert detail is not None and [f.retained for f in detail.fields] == [True]
+
+
+def test_curation_racine_derriere_un_lien_asset_ordinaire_lu(tmp_path: Path) -> None:
+    # La racine de la vue n'est pas examinée (`tree_guard`) : un volume monté derrière un
+    # lien ne doit pas rendre tous les assets absents.
+    tree = linked_assets(tmp_path, "fichier")
+    alias = tmp_path / "alias"
+    alias.symlink_to(tree.root)
+    assert list(read_source_assets(alias, PLAIN_SOURCE)) == [PLAIN_NAME]
+    assert read_enrichment(alias, PLAIN_SOURCE, PLAIN_NAME) is not None
+    assert read_enrichment(alias, LEAK_SOURCE, LEAK_NAME) is None

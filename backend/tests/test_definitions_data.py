@@ -25,9 +25,19 @@ from ossie_studio.definitions.format import (
     read_definitions,
     save_definition,
 )
-from ossie_studio.definitions.links import DatasetRef, FieldRef
+from ossie_studio.definitions.links import DataReader, DatasetRef, FieldRef
 from ossie_studio.definitions.rules import DefinitionRule
 from ossie_studio.domains.documents import Dataset, Domain, DomainField, render_domain
+from tests.linked_assets import (
+    LEAK_MARK,
+    LEAK_NAME,
+    LEAK_SOURCE,
+    LINK_FORMS,
+    PLAIN_NAME,
+    PLAIN_SOURCE,
+    has_plain,
+    linked_assets,
+)
 from tests.space_fixture import (
     ApiSpace,
     draft_write,
@@ -383,3 +393,17 @@ async def test_sans_lire_les_donnees_ajouter_un_dataset_ou_un_champ_repond_403(
         assert (removed.json()["datasets"], removed.json()["fields"]) == ([], [])
     finally:
         await writer.aclose()
+
+
+@pytest.mark.parametrize("form", LINK_FORMS)
+def test_champ_d_asset_en_lien_symbolique_introuvable(tmp_path: Path, form: str) -> None:
+    # Ticket e0083d39 : la fiche d'une définition lisait l'asset à travers le lien.
+    tree = linked_assets(tmp_path, form)
+    reader = DataReader(tree.root)
+    assert reader.asset(LEAK_SOURCE, LEAK_NAME) is None
+    entry = reader.field_entry(FieldRef(LEAK_SOURCE, LEAK_NAME, "mot_de_passe_serveur"))
+    assert entry["found"] is False and LEAK_MARK not in str(entry)
+    if has_plain(form):
+        plain = reader.field_entry(FieldRef(PLAIN_SOURCE, PLAIN_NAME, "montant"))
+        assert (plain["found"], plain["asset_title"]) == (True, "Commande")
+    assert tree.intact()

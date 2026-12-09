@@ -3,6 +3,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from ossie_studio.tree_guard import crosses_link, is_plain_file
+
 # Toutes les sources vivent sous ce répertoire de la copie de travail.
 SOURCES_DIR = "sources"
 MANIFEST_FILENAME = "manifest.yaml"
@@ -67,3 +69,34 @@ def safe_assets_path(workdir: Path, slug: str) -> Path:
     """Répertoire `assets/` d'une source, sous `sources/<slug>/` (garde de
     traversée héritée de safe_source_path)."""
     return safe_source_path(workdir, slug) / ASSETS_DIR
+
+
+# Ticket e0083d39 (règle de `tree_guard`, 15e80eea) : le dossier `assets/` d'une source et
+# ses fichiers se contrôlent sur le chemin NON résolu. `safe_source_path` résout les liens :
+# un `sources/` lié vers un autre dossier y passe et masque le lien ; et comparer un chemin
+# résolu à une racine qui ne l'est pas rendrait tous les assets absents.
+
+
+def plain_assets_dir(workdir: Path, slug: str) -> Path | None:
+    """`sources/<slug>/assets/` de la vue, atteint sans aucun lien symbolique (le dossier
+    peut ne pas exister) ; None si le slug est refusé par `safe_source_path` ou si le
+    chemin passe par un lien : les lecteurs le traitent comme une source sans asset."""
+    # Même acceptation du slug qu'avant ce ticket (`safe_source_path`, pas
+    # `is_valid_source_slug`) : un dossier de source au nom hors règle, poussé à la main,
+    # reste listé par la page Curation et les règles d'assets.
+    try:
+        safe_source_path(workdir, slug)
+    except ValueError:
+        return None
+    directory = workdir / SOURCES_DIR / slug / ASSETS_DIR
+    return None if crosses_link(workdir, directory) else directory
+
+
+def plain_asset_file(workdir: Path, slug: str, path: str) -> Path | None:
+    """Le fichier `assets/<path>` de la source, s'il existe et est atteint sans lien
+    symbolique (ni lui ni un dossier parent) ; sinon None, lu comme un asset absent."""
+    directory = plain_assets_dir(workdir, slug)
+    if directory is None:
+        return None
+    file = directory / path
+    return file if is_plain_file(workdir, file) else None

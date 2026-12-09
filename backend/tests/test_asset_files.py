@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from ossie_studio.domains.documents import AssetRef
 from ossie_studio.domains.follow import read_asset
 from ossie_studio.parsers.conventions import dump_schema, load_schema
@@ -30,6 +32,15 @@ from ossie_studio.sources.curation import (
 from ossie_studio.sources.draft_changes import group_changes
 from ossie_studio.sources.explorer_graph import ReferenceGraph
 from tests.link_repo import linked_tree
+from tests.linked_assets import (
+    LEAK_MARK,
+    LEAK_SOURCE,
+    LEAK_TAG,
+    LINK_FORMS,
+    PLAIN_PATH,
+    PLAIN_TEXT,
+    linked_assets,
+)
 
 _HUMAN = ("x-businessName", "x-description", "x-concept", "x-tags")
 
@@ -172,6 +183,36 @@ def test_read_asset_dir_ignore_les_extend(tmp_path: Path) -> None:
     assets = _source(tmp_path)
     enrich_asset_fn("api", "commande.schema.yaml", {"description": "x"}, {})(tmp_path)
     assert list(read_asset_dir(assets)) == ["commande.schema.yaml"]
+
+
+def test_read_asset_dir_asset_en_lien_symbolique_absent(tmp_path: Path) -> None:
+    # Ticket e0083d39 : `is_file()` suivait le lien et rendait le fichier du serveur.
+    tree = linked_assets(tmp_path, "fichier")
+    found = read_asset_dir(tree.root / "sources" / LEAK_SOURCE / "assets")
+    assert list(found) == ["autre.schema.yaml"]
+    assert LEAK_MARK not in str(found)
+    assert tree.intact()
+
+
+@pytest.mark.parametrize("form", LINK_FORMS)
+def test_impacts_de_gouvernance_asset_en_lien_symbolique_ignore(tmp_path: Path, form: str) -> None:
+    from ossie_studio.governance.repo import TAGS_DIR
+    from ossie_studio.governance.rules import GovernanceAssetsRule
+
+    # Ticket e0083d39 : le glob de la règle traversait les liens (fichier ou dossier).
+    tree = linked_assets(tmp_path, form)
+    tag_file = f"{TAGS_DIR}/{LEAK_TAG}.yaml"
+    assert GovernanceAssetsRule().dependents(tree.root, {tag_file}) == {}
+    assert tree.intact()
+
+
+def test_impacts_de_gouvernance_asset_ordinaire_compte(tmp_path: Path) -> None:
+    from ossie_studio.governance.repo import TAGS_DIR
+    from ossie_studio.governance.rules import GovernanceAssetsRule
+
+    tree = linked_tree(tmp_path, {PLAIN_PATH: f"{PLAIN_TEXT}x-tags: [{LEAK_TAG}]\n"}, {})
+    tag_file = f"{TAGS_DIR}/{LEAK_TAG}.yaml"
+    assert GovernanceAssetsRule().dependents(tree.root, {tag_file}) == {PLAIN_PATH: {tag_file}}
 
 
 def test_modifications_rattachent_extend_a_son_asset() -> None:

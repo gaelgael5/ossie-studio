@@ -48,6 +48,7 @@ from ossie_studio.governance.tags import validate_tag_fields
 from ossie_studio.parsers.conventions import SCHEMA_SUFFIX
 from ossie_studio.sources.asset_files import load_asset
 from ossie_studio.sources.paths import MANIFEST_FILENAME, SOURCES_DIR
+from ossie_studio.tree_guard import is_plain_file
 
 
 class GovernanceRule:
@@ -210,6 +211,10 @@ class GovernanceAssetsRule:
             return {}
         out: dict[str, set[str]] = {}
         for file in (view / "sources").glob(f"*/assets/*{SCHEMA_SUFFIX}"):
+            # Ticket e0083d39 : le glob traverse les liens symboliques (fichier ou dossier
+            # parent) ; un asset atteint ainsi compte comme absent (`tree_guard`).
+            if not is_plain_file(view, file):
+                continue
             try:
                 # Les tags d'un asset sont dans son `.extend.yaml` (ticket
                 # 7a284e55) : lecture par la frontière commune des assets.

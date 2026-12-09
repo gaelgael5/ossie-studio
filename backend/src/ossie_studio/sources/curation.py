@@ -42,6 +42,8 @@ from ossie_studio.sources.collect_core import RAW_DIR
 from ossie_studio.sources.manifest import ManifestError, dump_manifest, parse_manifest
 from ossie_studio.sources.paths import (
     MANIFEST_FILENAME,
+    plain_asset_file,
+    plain_assets_dir,
     safe_assets_path,
     safe_source_path,
 )
@@ -156,11 +158,10 @@ def _retained_state(raw: dict[str, Any], asset: dict[str, Any] | None) -> str:
 
 def read_source_assets(workdir: Path, slug: str) -> dict[str, dict[str, Any]]:
     """Les assets d'une source dans la vue (nom → asset joint à son `.extend.yaml`) ;
-    vide pour un slug hors règle."""
-    try:
-        return read_asset_dir(safe_assets_path(workdir, slug))
-    except ValueError:
-        return {}
+    vide pour un slug hors règle ou un dossier atteint par un lien symbolique (ticket
+    e0083d39)."""
+    directory = plain_assets_dir(workdir, slug)
+    return read_asset_dir(directory) if directory is not None else {}
 
 
 def curation_objects(
@@ -227,12 +228,10 @@ def _field_type(prop: dict[str, Any]) -> tuple[str, bool]:
 
 
 def _asset_properties(workdir: Path, slug: str, path: str) -> dict[str, Any]:
-    """Les propriétés de l'asset `assets/<path>` ({} s'il n'existe pas ou se lit mal)."""
-    try:
-        asset_file = safe_assets_path(workdir, slug) / path
-    except ValueError:
-        return {}
-    if not asset_file.is_file():
+    """Les propriétés de l'asset `assets/<path>` ({} s'il n'existe pas, se lit mal, ou
+    n'est atteint qu'à travers un lien symbolique : ticket e0083d39)."""
+    asset_file = plain_asset_file(workdir, slug, path)
+    if asset_file is None:
         return {}
     try:
         props = load_asset(asset_file).get("properties") or {}
@@ -394,12 +393,10 @@ def _scope_view(name: str, node: dict[str, Any]) -> EnrichScope:
 
 def read_enrichment(workdir: Path, slug: str, path: str) -> EnrichView | None:
     """Enrichissement courant d'un asset (objet et champs) + contexte en lecture
-    seule. None si l'asset n'a pas été retenu."""
-    try:
-        asset_file = safe_assets_path(workdir, slug) / path
-    except ValueError:
-        return None
-    if not asset_file.is_file():
+    seule. None si l'asset n'a pas été retenu, ou n'est atteint qu'à travers un lien
+    symbolique (ticket e0083d39 : la fiche rendrait le fichier visé)."""
+    asset_file = plain_asset_file(workdir, slug, path)
+    if asset_file is None:
         return None
     asset = load_asset(asset_file)
     fields = [

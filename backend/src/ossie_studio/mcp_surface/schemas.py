@@ -112,6 +112,7 @@ from ossie_studio.sources.collect_core import RAW_DIR
 from ossie_studio.sources.curation import is_schema_file
 from ossie_studio.sources.paths import ASSETS_DIR, SOURCES_DIR, is_valid_source_slug
 from ossie_studio.spaces.branch_service import db_get_base
+from ossie_studio.tree_guard import is_plain_file
 
 Kind = Literal["raw", "asset", "referentiel", "carto_type"]
 
@@ -327,7 +328,10 @@ def _read_file(
 ) -> Callable[[Path], _File]:
     def read(root: Path) -> _File:
         file = root / target.path
-        if not file.is_file():
+        # Ticket e0083d39 : un fichier atteint par un lien symbolique du dépôt (lui-même
+        # ou un dossier parent) ferait lire un fichier du serveur à l'agent ; il est
+        # introuvable. Vaut pour les trois natures lues ici (asset, référentiel, type).
+        if not is_plain_file(root, file):
             raise PrimitiveError("schema_not_found", path=target.path)
         # Référentiel à usage interne : introuvable pour un agent (ticket a1a25b99).
         if hide_internal and target.kind == "referentiel" and is_internal(root, target.name):

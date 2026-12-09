@@ -304,3 +304,11 @@ async def test_route_pptx_abime_refuse_en_400_et_decodage_hors_de_la_boucle(
     # Le décodage a eu lieu dans un fil à part : la boucle d'événements reste libre pour
     # les autres requêtes pendant l'extraction d'un .pptx lourd (ticket 0f44e233).
     assert threads and all(t is not threading.main_thread() for t in threads)
+
+
+@pytest.mark.parametrize("name", ["rapport.pptx\n", "a\n"])
+def test_nom_de_piece_jointe_a_saut_de_ligne_final_refuse(name: str) -> None:
+    # Ticket 8ac28bd1 : avec `match`, le `$` du motif acceptait un saut de ligne final.
+    refused = attachments_module.check([Attachment(name=name, content="x")], 1000)
+    assert refused == attachments_module.NAME_INVALID
+    assert attachments_module.check([Attachment(name="rapport.pptx", content="x")], 1000) is None

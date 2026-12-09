@@ -47,7 +47,9 @@ def check_profile(slug: str, label: str, parsers: list[str]) -> tuple[str, tuple
     un motif — les mêmes règles qu'une source Git, puisque la source les reprend telles
     quelles."""
     fields = []
-    if not _SLUG.match(slug):
+    # `fullmatch`, pas `match` (ticket 8ac28bd1, comme 9f2c134d) : le `$` accepte un saut
+    # de ligne final, « java\n » devenait une clé de profil en base.
+    if not _SLUG.fullmatch(slug):
         fields.append("slug_invalid")
     if not label.strip():
         fields.append("label_required")

@@ -30,7 +30,7 @@ from ossie_studio.governance.repo import Scheme, read_schemes
 from ossie_studio.sources.asset_files import read_asset_dir
 from ossie_studio.sources.explorer import BADGE_MODIFIED, SchemaRef, list_source_slugs
 from ossie_studio.sources.explorer_graph import ReferenceGraph
-from ossie_studio.sources.paths import ASSETS_DIR, SOURCES_DIR, safe_assets_path
+from ossie_studio.sources.paths import ASSETS_DIR, SOURCES_DIR, plain_assets_dir
 from ossie_studio.sources.referentiel_links import LinkTarget, issues, link_views, read_targets
 from ossie_studio.sources.referentiel_values import ValueCheck
 
@@ -53,9 +53,10 @@ def read_assets(workdir: Path) -> dict[AssetKey, dict[str, Any]]:
         else []
     )
     for slug in sorted(set(list_source_slugs(workdir)) | set(kept)):
-        try:
-            directory = safe_assets_path(workdir, slug)
-        except ValueError:
+        # Ticket e0083d39 : `kept` a suivi les liens (`is_dir()`) ; le dossier est gardé
+        # ici, sur son chemin non résolu, et un lien le rend vide.
+        directory = plain_assets_dir(workdir, slug)
+        if directory is None:
             continue
         for name, data in read_asset_dir(directory).items():
             out[(slug, name)] = data

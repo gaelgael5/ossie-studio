@@ -44,6 +44,7 @@ from ossie_studio.branch_watch.store import (
     db_align_known,
     db_get_watch,
     db_save_settings,
+    same_address,
 )
 from ossie_studio.connections.service import db_get_connection, db_get_connection_by_slug
 from ossie_studio.crypto import CryptoService
@@ -126,24 +127,16 @@ async def _git_manifest(
     return manifest
 
 
-async def _saved_feed_secret(
-    conn: ConnDep, current: BranchWatch | None, connection_slug: str
-) -> str | None:
+def _saved_feed_secret(current: BranchWatch | None, target_url: str | None) -> str | None:
     """Le jeton de flux en place, accepté tel quel au réenregistrement : seulement si la
-    connexion de la source vise la même adresse que celle du flux enregistré (barre
-    finale près). Ticket ef4ca39b, même règle que 381fa462 : vers une autre adresse, le
-    jeton en place doit pouvoir être choisi par la personne, sinon la vérification
-    suivante l'enverrait chez l'opérateur de l'autre connexion."""
-    if current is None or not current.feed_secret_slug:
+    connexion visée a l'adresse à laquelle il a été confié (barre finale près). Ticket
+    ef4ca39b, même règle que 381fa462 : vers une autre adresse, le jeton en place doit
+    pouvoir être choisi par la personne, sinon la vérification suivante l'enverrait chez
+    l'opérateur de l'autre connexion. Ticket e88b2f7b : comparé à l'adresse retenue au
+    réglage (`feed_url`), la même connexion pouvant avoir changé d'adresse."""
+    if current is None or not current.feed_secret_slug or target_url is None:
         return None
-    if current.connection_slug != connection_slug:
-        before = await db_get_connection_by_slug(conn, current.connection_slug)
-        after = await db_get_connection_by_slug(conn, connection_slug)
-        if before is None or after is None:
-            return None
-        if before.url.strip().rstrip("/") != after.url.strip().rstrip("/"):
-            return None
-    return current.feed_secret_slug
+    return current.feed_secret_slug if same_address(current.feed_url, target_url) else None
 
 
 async def _forge_of(conn: ConnDep, connection_slug: str) -> str | None:
@@ -186,7 +179,9 @@ async def save_source_watch(
     manifest = await _git_manifest(
         conn, crypto, workdir, space_id, branch_id, slug, watched_by=user
     )
-    forge = await _forge_of(conn, manifest.connection)
+    target = await db_get_connection_by_slug(conn, manifest.connection)
+    forge = target.forge if target else None
+    target_url = target.url if target else None
     current = await db_get_watch(conn, space_id, KIND_SOURCE, slug)
     feed_secret = await validate_settings(
         conn,
@@ -194,7 +189,7 @@ async def save_source_watch(
         enabled=body.enabled,
         interval_minutes=body.interval_minutes,
         feed_secret_slug=body.feed_secret_slug,
-        saved_feed_secret_slug=await _saved_feed_secret(conn, current, manifest.connection),
+        saved_feed_secret_slug=_saved_feed_secret(current, target_url),
         forge=forge,
     )
     watch = await db_save_settings(
@@ -206,6 +201,8 @@ async def save_source_watch(
         enabled=body.enabled,
         interval_minutes=body.interval_minutes,
         feed_secret_slug=feed_secret,
+        # Ticket e88b2f7b : l'adresse à laquelle le jeton est confié par ce réglage.
+        feed_url=target_url,
         connection_slug=manifest.connection,
         repository=str(manifest.parameters.get("repository", "")),
         branch=str(manifest.parameters.get("branch", "")),
@@ -306,7 +303,9 @@ async def save_space_watch(
         enabled=body.enabled,
         interval_minutes=body.interval_minutes,
         feed_secret_slug=body.feed_secret_slug,
-        saved_feed_secret_slug=current.feed_secret_slug if current else None,
+        # Ticket e88b2f7b : la connexion de l'espace a pu changer d'adresse (ou l'espace
+        # de connexion) depuis le réglage ; même règle que pour une source.
+        saved_feed_secret_slug=_saved_feed_secret(current, connection.url),
         forge=forge,
     )
     watch = await db_save_settings(
@@ -318,6 +317,7 @@ async def save_space_watch(
         enabled=body.enabled,
         interval_minutes=body.interval_minutes,
         feed_secret_slug=feed_secret,
+        feed_url=connection.url,
         # Relue sur l'espace à chaque vérification ; gardée ici pour l'affichage.
         connection_slug=connection.slug,
         repository=repository,

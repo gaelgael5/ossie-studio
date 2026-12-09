@@ -17,6 +17,9 @@ from httpx import AsyncClient
 
 from ossie_studio.mcp_surface.caller import McpCaller
 from ossie_studio.mcp_surface.catalog import BY_ID
+from ossie_studio.mcp_surface.core import PrimitiveError
+from ossie_studio.mcp_surface.schemas import _read_file, classify
+from tests.linked_assets import LEAK_PATH, LINK_FORMS, PLAIN_PATH, has_plain, linked_assets
 from tests.mcp_helpers import call_tool, tool_names
 from tests.raw_helpers import forge_and_collect
 from tests.space_fixture import ApiSpace, make_api_space
@@ -252,3 +255,17 @@ async def test_anciennes_primitives_retirees(app: FastAPI, space: ApiSpace) -> N
         assert await conn.fetchval(
             "SELECT primitives FROM agent_profiles WHERE id = $1", other
         ) == ["list_spaces"]
+
+
+@pytest.mark.parametrize("resolved", [True, False])
+@pytest.mark.parametrize("form", LINK_FORMS)
+def test_asset_en_lien_symbolique_introuvable(tmp_path: Path, form: str, resolved: bool) -> None:
+    # Ticket e0083d39 : `read_schema` lisait l'asset à travers le lien du dépôt.
+    tree = linked_assets(tmp_path, form)
+    with pytest.raises(PrimitiveError) as refused:
+        _read_file(classify(LEAK_PATH), resolved)(tree.root)
+    assert refused.value.code == "schema_not_found"
+    if has_plain(form):
+        plain = _read_file(classify(PLAIN_PATH), resolved)(tree.root)
+        assert plain.schema["title"] == "Commande"
+    assert tree.intact()

@@ -103,7 +103,9 @@ def check(attachments: Sequence[Attachment], max_bytes: int) -> str | None:
     if len(attachments) > MAX_ATTACHMENTS:
         return TOO_MANY
     for attachment in attachments:
-        if not _NAME.match(attachment.name) or not attachment.name.strip():
+        # `fullmatch`, pas `match` (ticket 8ac28bd1, comme 9f2c134d) : le `$` accepte un
+        # saut de ligne final, « rapport.pptx\n » passait malgré l'exclusion des contrôles.
+        if not _NAME.fullmatch(attachment.name) or not attachment.name.strip():
             return NAME_INVALID
         # Un caractère nul n'apparaît pas dans un fichier texte : c'est un binaire que le
         # navigateur a lu comme du texte.

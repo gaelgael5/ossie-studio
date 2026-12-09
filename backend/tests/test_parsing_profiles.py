@@ -9,6 +9,7 @@ import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
+from ossie_studio.parsers.profiles import ProfileError, check_profile
 from ossie_studio.sources.manifest import ManifestError, manifest_from_mapping
 from tests.conftest import bootstrap_admin, create_plain_user, login
 from tests.test_sources import _declare_local_git, _git_body, branch  # noqa: F401
@@ -192,3 +193,11 @@ async def test_la_source_suit_son_profil(
     refused = await client.post(f"{base}/api-paiement/collect?force=true")
     assert refused.status_code == 400
     assert refused.json()["error"] == "parsing_profile_not_found"
+
+
+def test_check_profile_slug_a_saut_de_ligne_final_refuse() -> None:
+    # Ticket 8ac28bd1 : avec `match`, le `$` du motif acceptait « java\n » comme clé.
+    with pytest.raises(ProfileError) as refused:
+        check_profile("java\n", "Java", ["markdown"])
+    assert refused.value.detail == {"fields": ["slug_invalid"]}
+    assert check_profile("java-17", " Java ", ["markdown"]) == ("Java", ("markdown",))
