@@ -214,9 +214,18 @@ def create_scheme(root: Path, values: Values, levels: Sequence[Values]) -> Schem
     for level_values in levels:
         errors.extend(_level_errors(level_values))
     given = _text(values, "id")
-    scheme_id = derive_scheme_id(given if given.strip() else name)
-    if not errors and not scheme_id:
-        errors.append("scheme_id_invalid")
+    if given.strip():
+        # Décision de Gael (tickets be10c691 et 9feb017e) : un identifiant fourni invalide est
+        # refusé partout, à la création comme à l'import (`yaml_io._imported_scheme_id`), par
+        # la règle des slugs. Le ramener en silence (« Mon Schéma » → `mon-schema`) donnait
+        # un identifiant figé que l'appelant n'avait pas demandé.
+        scheme_id = given
+        if not is_valid_slug(given):
+            errors.append("scheme_id_malformed")
+    else:
+        scheme_id = derive_scheme_id(name)
+        if not errors and not scheme_id:
+            errors.append("scheme_id_invalid")
     if errors:
         _invalid(errors)
     scheme = Scheme(

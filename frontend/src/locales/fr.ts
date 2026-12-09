@@ -296,6 +296,10 @@ export const fr = {
     dbUnreachable: 'Base de données injoignable',
     volumeWritable: 'Volume {{name}} : inscriptible',
     volumeNotWritable: 'Volume {{name}} : non inscriptible ({{detail}})',
+    // Réponse publique, sans version ni cause (décision de Gael, ticket 412b059a).
+    dbReachableUpToDatePublic: 'Base de données joignable, schéma à jour',
+    dbReachableOutdatedPublic: 'Base joignable, schéma non à jour',
+    volumeNotWritablePublic: 'Volume {{name}} : non inscriptible',
     today: "Aujourd'hui : {{date}}",
     language: 'Langue',
     culture: 'Culture',
@@ -401,6 +405,9 @@ export const fr = {
     // Propriétaire et partage des secrets (ticket 8b109524)
     colShared: 'Partage',
     secretSharedWithAll: 'Partagé avec tous',
+    secretSharingUnsettled: 'Partage à régler',
+    secretSharingUnsettledHint:
+      'Partage jamais réglé : les imports par API qui citent ce secret sont refusés aux personnes qui n’administrent pas les secrets. Partagez-le, ou partagez puis retirez le partage pour le garder pour vous.',
     secretSharedHint:
       'Partagé : toute personne connectée peut choisir ce secret, sans jamais voir sa valeur. Vous seul le modifiez.',
     navMySecrets: 'Mes secrets',
@@ -2379,6 +2386,8 @@ export const fr = {
       short_name_required: 'Le nom court est obligatoire.',
       short_name_too_long: 'Le nom court ne doit pas dépasser 12 caractères.',
       scheme_id_invalid: 'Le nom ne permet pas de déduire un identifiant de schéma.',
+      scheme_id_malformed:
+        'L’identifiant du schéma : minuscules, chiffres et tirets simples, 64 caractères au plus.',
       level_order_invalid: 'L’ordre doit contenir chaque niveau du schéma une seule fois.',
       profile_name_required: 'Le nom du profil est obligatoire.',
       capability_unknown: 'Une capacité inconnue a été fournie.',
@@ -4893,6 +4902,8 @@ export const fr = {
     refImportRestSecretGone: '{{secret}} (indisponible)',
     refImportRestSecretMissing:
       'Le secret « {{secret}} » n’existe plus ou ne vous est pas accessible : ni l’essai ni l’import ne partent. Choisissez un autre secret, ou demandez à l’administrateur de le partager.',
+    refImportRestSecretUnshared:
+      'Le partage du secret « {{secret}} » n’a jamais été réglé : ni l’essai ni l’import ne partent pour vous. Demandez à l’administrateur des secrets de régler son partage (page Secrets), ou choisissez un autre secret.',
     refImportRestSecretKind: 'Type de secret',
     refImportRestSecretKind_api_token: 'Jeton d’API (Bearer)',
     refImportRestSecretKind_api_basic: 'Identifiant et mot de passe (Basic)',
@@ -7142,6 +7153,10 @@ export const fr = {
       import_rest_contract_not_openapi: 'Le contrat « {{key}} » n’est pas un contrat OpenAPI.',
       import_rest_secret_missing:
         'Le secret « {{secret}} » n’existe plus ou ne vous est pas accessible : aucun appel n’est parti, rien n’est importé.',
+      import_rest_secret_unshared:
+        'Le partage du secret « {{secret}} » n’a jamais été réglé : il ne sert plus aux imports des personnes qui n’administrent pas les secrets. Demandez à l’administrateur des secrets de régler son partage (page Secrets) ; aucun appel n’est parti, rien n’est importé.',
+      import_api_call_write_required:
+        'Tester une requête modifiée demande le droit de modifier cet import : enregistrez-la, ou demandez ce droit. La requête enregistrée, elle, se teste avec le droit de lecture.',
       import_rest_secret_unsupported:
         'Le secret « {{secret}} » (catégorie {{category}}) ne peut pas authentifier un appel d’API : choisissez un jeton d’API (Bearer), un identifiant et mot de passe (Basic), une clé d’API ou un client OAuth2.',
       import_rest_status:

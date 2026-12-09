@@ -876,3 +876,53 @@ async def test_supprimer_la_personne_qui_a_cree_un_secret_partage_le_garde(
     assert await db_fetchval(app, "SELECT secret_slug FROM connections") == "gh"
     assert await db_fetchval(app, "SELECT owner_id FROM secrets WHERE slug = 'gh'") is None
     assert uuid.UUID(str(await db_fetchval(app, "SELECT id FROM connections")))
+
+
+# --- Partage jamais réglé : signalé aux administrateurs (décision de Gael, ticket 1491e6ba) --
+
+
+async def test_secret_au_partage_non_regle_marque_dans_la_liste_de_l_administrateur(
+    admin: AsyncClient, app: FastAPI
+) -> None:
+    """Décision A : la tolérance des imports est retirée ; la page Secrets marque les secrets
+    d'une catégorie d'import dont le partage n'a jamais été réglé, pour que l'administrateur
+    le règle. Partagé, puis retiré : réglé, plus de marque. Une catégorie qui ne sert pas
+    aux imports (forge) n'est pas marquée : ses usages sont des objets de l'application."""
+    await _admin_secret(admin, "cle-api", "api_token")
+    await _admin_secret(admin, "forge", "github", GOOD_TOKEN)
+    await _legacy(app, "cle-api")
+    await _legacy(app, "forge")
+
+    def marks(listed: list[dict[str, Any]]) -> dict[str, bool]:
+        return {s["slug"]: s["sharing_unsettled"] for s in listed}
+
+    listed = (await admin.get("/api/secrets")).json()["secrets"]
+    assert marks(listed) == {"cle-api": True, "forge": False}
+    await _share(admin, "cle-api", True)
+    await _share(admin, "cle-api", False)
+    listed = (await admin.get("/api/secrets")).json()["secrets"]
+    assert marks(listed) == {"cle-api": False, "forge": False}
+
+
+async def test_secrets_au_partage_non_regle_signales_au_demarrage(
+    admin: AsyncClient, app: FastAPI, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Décision A : un journal au démarrage nomme les secrets d'import au partage jamais réglé
+    (jamais leur valeur) ; rien quand il n'y en a pas."""
+    from ossie_studio.secretstore.access import db_report_unsettled_secrets
+
+    async with app.state.pool.acquire() as conn:
+        assert await db_report_unsettled_secrets(conn, tuple(SECRET_AUTH)) == []
+    await _admin_secret(admin, "cle-b", "api_token", "valeur-secrete-b")
+    await _admin_secret(admin, "cle-a", "api_key", "valeur-secrete-a")
+    await _admin_secret(admin, "partagee", "api_token")
+    await _admin_secret(admin, "forge", "github", GOOD_TOKEN)
+    for slug in ("cle-a", "cle-b", "forge"):
+        await _legacy(app, slug)
+    capsys.readouterr()
+    async with app.state.pool.acquire() as conn:
+        found = await db_report_unsettled_secrets(conn, tuple(SECRET_AUTH))
+    assert found == ["cle-a", "cle-b"]
+    out = capsys.readouterr().out
+    assert '"event": "secrets_sharing_unsettled"' in out and "cle-a" in out
+    assert "valeur-secrete" not in out and "forge" not in out

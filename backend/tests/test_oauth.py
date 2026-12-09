@@ -902,3 +902,102 @@ async def test_jetons_perimes_depuis_plus_de_24_heures_supprimes(
         assert await conn.fetchval("SELECT count(*) FROM oauth_tokens") == before - 2
     # Les jetons en cours continuent de servir.
     assert (await _mcp_status(app, refreshed.json()["access_token"]))[0] == 200
+
+
+async def _age_client(app: FastAPI, client_id: str, days: int) -> None:
+    async with app.state.pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE oauth_clients SET created_at = now() - $2::interval WHERE client_id = $1",
+            client_id,
+            timedelta(days=days),
+        )
+
+
+async def test_client_jamais_connecte_purge_au_bout_de_30_jours(
+    app: FastAPI, admin: AsyncClient, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Décision de Gael, ticket 9685c84c : un client enregistré qui n'a jamais abouti à une
+    connexion est supprimé au bout de 30 jours ; un client qui a déjà abouti à une connexion
+    est gardé, même quand cette connexion a été révoquée puis purgée (il peut revenir avec
+    son `client_id`). Une demande d'autorisation en cours garde aussi le client."""
+    from ossie_studio.app import _purge_once
+
+    lecture = await _profile_id(app)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url=BASE) as http:
+        old_unused = await _register(http)
+        young_unused = await _register(http)
+        pending = (await _authorize(http)).client_id
+    active = (await _connect(app, admin, lecture))["client_id"]
+    await _person(app, "ana@example.org", ["spaces:read"])
+    async with _as(app, "ana@example.org") as ana:
+        revoked = (await _connect(app, ana, lecture))["client_id"]
+    for client_id, days in (
+        (old_unused, 31),
+        (young_unused, 29),
+        (pending, 31),
+        (active, 90),
+        (revoked, 90),
+    ):
+        await _age_client(app, client_id, days)
+    async with app.state.pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE oauth_connections SET revoked_at = now() - interval '25 hours' "
+            "WHERE client_id = $1",
+            revoked,
+        )
+    capsys.readouterr()
+
+    await _purge_once(app)
+    await _purge_once(app)  # la connexion révoquée est partie au premier passage
+
+    async with app.state.pool.acquire() as conn:
+        left = {r["client_id"] for r in await conn.fetch("SELECT client_id FROM oauth_clients")}
+        gone = await conn.fetchval(
+            "SELECT count(*) FROM oauth_connections WHERE client_id = $1", revoked
+        )
+        still_active = await conn.fetchval(
+            "SELECT count(*) FROM oauth_connections WHERE client_id = $1 AND revoked_at IS NULL",
+            active,
+        )
+    assert gone == 0 and still_active == 1
+    assert old_unused not in left
+    assert {young_unused, pending, active, revoked} <= left
+    purged = _events(capsys.readouterr().out, "oauth_purged")
+    assert sum(event.get("clients", 0) for event in purged) == 1
+
+
+async def test_client_d_avant_le_suivi_des_connexions_jamais_purge(
+    app: FastAPI, admin: AsyncClient
+) -> None:
+    """Ticket 9685c84c, lecture prudente : un client enregistré avant la migration 0099 dont la
+    connexion a déjà été purgée est indiscernable d'un client jamais utilisé (marque inconnue,
+    nulle) ; il n'est pas supprimé, une suppression étant irréversible."""
+    from ossie_studio.oauth.service import db_purge_oauth
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url=BASE) as http:
+        unknown = await _register(http)
+    await _age_client(app, unknown, 365)
+    async with app.state.pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE oauth_clients SET ever_connected = NULL WHERE client_id = $1", unknown
+        )
+        counts = await db_purge_oauth(conn)
+        kept = await conn.fetchval(
+            "SELECT count(*) FROM oauth_clients WHERE client_id = $1", unknown
+        )
+    assert counts["clients"] == 0 and kept == 1
+
+
+async def test_connexion_aboutie_marque_le_client(app: FastAPI, admin: AsyncClient) -> None:
+    """Ticket 9685c84c : la marque est posée à l'échange du code (connexion aboutie), jamais
+    à l'enregistrement ni à la simple demande d'autorisation."""
+    async with AsyncClient(transport=ASGITransport(app=app), base_url=BASE) as http:
+        asked = (await _authorize(http)).client_id
+    connected = (await _connect(app, admin, await _profile_id(app)))["client_id"]
+    async with app.state.pool.acquire() as conn:
+        marks = {
+            r["client_id"]: r["ever_connected"]
+            for r in await conn.fetch("SELECT client_id, ever_connected FROM oauth_clients")
+        }
+    assert marks[asked] is False
+    assert marks[connected] is True

@@ -144,8 +144,8 @@ def _imported_scheme_id(raw_id: object, name: str) -> str:
     comme à la création. Fourni : gardé s'il a la forme d'un slug (minuscules, chiffres,
     tirets, 64 caractères au plus), **refusé** sinon — avant, pris tel quel, il nommait
     `governance/classifications/Sensibilité Données.yaml`, doublait `rgpd` par `RGPD`, ou
-    tombait en 404 « introuvable ». Refuser plutôt que ramener en silence : choix par
-    défaut du ticket en l'absence de réponse de Gael ; la création n'est pas touchée."""
+    tombait en 404 « introuvable ». Refuser plutôt que ramener en silence : décision de
+    Gael (9 décembre 2026), la même règle qu'à la création (`actions.create_scheme`)."""
     if raw_id is None or (isinstance(raw_id, str) and not raw_id.strip()):
         derived = derive_scheme_id(name)
         if not derived:

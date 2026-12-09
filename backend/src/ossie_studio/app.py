@@ -162,7 +162,8 @@ from ossie_studio.errors import (
     request_validation_handler,
 )
 from ossie_studio.governance import rules as _governance_rules  # noqa: F401 — enregistre les règles
-from ossie_studio.health import resolve_health
+from ossie_studio.health import resolve_health, resolve_viewer_is_admin
+from ossie_studio.imports.rest import SECRET_AUTH
 from ossie_studio.logging import setup_logging
 from ossie_studio.mcp_surface.caller import CallerResolver
 from ossie_studio.mcp_surface.guard import McpSurfaceMiddleware
@@ -171,6 +172,7 @@ from ossie_studio.oauth.routes import OAuthEndpoints
 from ossie_studio.oauth.service import db_purge_oauth, resolve_oauth_token
 from ossie_studio.oidc.login_routes import router as oidc_login_router
 from ossie_studio.read_timing import ReadTimingLabelMiddleware
+from ossie_studio.secretstore.access import db_report_unsettled_secrets
 from ossie_studio.signup import public_url
 from ossie_studio.signup.configs import db_report_admin_signup_teams
 from ossie_studio.signup.service import db_purge_account_tokens
@@ -210,7 +212,9 @@ async def _purge_once(app: FastAPI) -> None:
             log.info("api_keys_purged", count=purged)
     except Exception:
         log.warning("api_keys_purge_failed", exc_info=True)
-    # OAuth : connexions révoquées depuis plus de 24 h, demandes, codes et jetons périmés.
+    # OAuth : connexions révoquées depuis plus de 24 h, demandes, codes et jetons périmés,
+    # puis clients jamais connectés depuis 30 jours (décision de Gael, ticket 9685c84c) :
+    # ils passent en dernier, un échec de leur ménage laisse les autres faits.
     try:
         async with app.state.pool.acquire() as conn:
             counts = await db_purge_oauth(conn)
@@ -276,6 +280,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             # Équipes d'inscription déjà administratrices (ticket ffdb14e7) : la route
             # refuse désormais ce cas ; ceux qui précèdent la règle sont signalés ici.
             await db_report_admin_signup_teams(conn)
+            # Secrets d'import au partage jamais réglé (décision de Gael, ticket 1491e6ba) :
+            # la tolérance est retirée, les imports qui les citent sont refusés aux autres
+            # personnes tant que l'administrateur n'a pas réglé leur partage.
+            await db_report_unsettled_secrets(conn, tuple(SECRET_AUTH))
         # Espaces de travail temporaires (enabler 7111d6f7) : verrou PostgreSQL par branche
         # de base ; ce qu'un arrêt brutal a laissé est supprimé au démarrage.
         app.state.worktrees = TempWorkspaces(
@@ -380,9 +388,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/health")
     async def health(request: Request) -> Response:
-        report = await resolve_health(request.app.state.pool, settings)
+        pool = request.app.state.pool
+        report = await resolve_health(pool, settings)
         status_code = 200 if report.ok else 503
-        return JSONResponse(report.to_dict(), status_code=status_code)
+        # Décision de Gael (ticket 412b059a) : route publique (sonde, `dev-deploy.sh`), donc
+        # réponse sobre ; le détail complet seulement pour un administrateur connecté. Base
+        # injoignable ou saturée : on ne tente pas de l'identifier (seconde attente sous le
+        # délai de la sonde) ; la cause est alors au journal.
+        detailed = report.database.reachable and await resolve_viewer_is_admin(pool, request)
+        body = report.to_dict() if detailed else report.public_dict()
+        return JSONResponse(body, status_code=status_code)
 
     app.add_middleware(
         SessionMiddleware,

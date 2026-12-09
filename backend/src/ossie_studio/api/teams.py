@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 
 import structlog
-from fastapi import APIRouter
+from fastapi import APIRouter, Response
 from pydantic import BaseModel, ConfigDict
 
 from ossie_studio.api.common import ProfilesWrite, UsersRead, UsersWrite
@@ -16,8 +16,8 @@ from ossie_studio.slugs import is_valid_slug
 from ossie_studio.teams.service import (
     TeamNameTakenError,
     TeamNotFoundError,
-    db_create_team_manual,
     db_delete_team,
+    db_insert_team_manual,
     db_list_teams_detail,
     db_rename_team,
     db_set_team_profile,
@@ -34,6 +34,10 @@ class TeamCreateBody(BaseModel):
     name: str = ""
     # Optionnel : déduit du nom par l'écran (règle libellé → slug), modifiable.
     slug: str = ""
+    # Décision de Gael (ticket acf2b3cc) : la page Utilisateurs (« + Créer une équipe… »
+    # dans les équipes d'une personne) rattache en silence à l'équipe du même nom ; la page
+    # Équipes, par défaut, se voit refuser un nom déjà pris.
+    reuse_existing: bool = False
 
 
 class TeamRenameBody(BaseModel):
@@ -52,7 +56,9 @@ async def list_teams(conn: ConnDep, _: UsersRead) -> dict[str, object]:
 
 
 @router.post("", status_code=201)
-async def create_team(conn: ConnDep, user: UsersWrite, body: TeamCreateBody) -> dict[str, object]:
+async def create_team(
+    conn: ConnDep, user: UsersWrite, body: TeamCreateBody, response: Response
+) -> dict[str, object]:
     name = body.name.strip()
     if not name:
         raise ApiError("invalid_request", status_code=400, fields=["team_name_required"])
@@ -64,10 +70,28 @@ async def create_team(conn: ConnDep, user: UsersWrite, body: TeamCreateBody) -> 
     ):
         raise ApiError("team_slug_taken", status_code=409, slug=slug)
     async with audited(conn, user, CREATED, "team") as entry:
-        team = await db_create_team_manual(conn, name, slug or None)
+        team, created = await db_insert_team_manual(conn, name, slug or None)
         entry.target(team.id, team.name)
+        # Ticket acf2b3cc : jamais de ligne « créée » pour une équipe qui existait déjà
+        # (même venue de l'annuaire) — l'Historique attribuerait un acte qui n'a pas eu lieu.
+        entry.skip = not created
+    if not created and not body.reuse_existing:
+        # Décision de Gael : la page Équipes reçoit un refus nommé ; l'équipe existante n'a
+        # pas bougé (ON CONFLICT ne touche ni son slug ni son origine).
+        raise ApiError("team_name_taken", status_code=409)
+    payload: dict[str, object] = {
+        "id": str(team.id),
+        "name": team.name,
+        "slug": team.slug,
+        "origin": team.origin,
+        "created": created,
+    }
+    if not created:
+        # Page Utilisateurs : l'équipe existante, rendue telle quelle (200, rien de créé).
+        response.status_code = 200
+        return payload
     log.info("team_created_manually", team_id=str(team.id), name=team.name)
-    return {"id": str(team.id), "name": team.name, "slug": team.slug, "origin": team.origin}
+    return payload
 
 
 @router.put("/{team_id}")

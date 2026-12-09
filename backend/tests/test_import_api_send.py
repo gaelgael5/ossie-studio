@@ -717,24 +717,35 @@ def _is_forbidden(answer: Response, host: str) -> bool:
 async def test_routes_en_lecture_seule_adresse_interne_refusee_sans_connexion(
     space: ApiSpace, reader: AsyncClient, net: Net, target: str
 ) -> None:
-    """Critère 1 : Tester (REST et GraphQL), l'essai et le compte rendu des erreurs, appelés
-    avec le seul droit de lecture, refusent une adresse interne sans ouvrir de connexion."""
+    """Critère 1 : Tester (REST et GraphQL), l'essai et le compte rendu des erreurs refusent
+    une adresse interne sans ouvrir de connexion. Avec le seul droit de lecture, une requête
+    modifiée est refusée plus tôt encore : droit d'écriture exigé (décision de Gael, tickets
+    1491e6ba et 5172f09c) ; avec le droit d'écriture, la garde d'adresse refuse."""
     net.table["interne.exemple"] = [["10.0.0.7"]]
     base = _ref(space) if target == "referentiel" else _carto(space)
     shown = {"request": METADATA}
     by_name = {"request": {"method": "GET", "url": "https://interne.exemple/v1/pays"}}
     gql = {"request": {"url": "http://[::1]:8080/graphql", "query": GQL_QUERY}}
+    write_required = {"error": "import_api_call_write_required", "error_args": {}}
 
-    tested = await reader.post(f"{base}/api/rest/tester", json=shown)
-    assert _is_forbidden(tested, "169.254.169.254"), tested.text
-    named = await reader.post(f"{base}/api/rest/tester", json=by_name)
-    assert _is_forbidden(named, "interne.exemple"), named.text
-    graph = await reader.post(f"{base}/gql/graphql/tester", json=gql)
-    assert _is_forbidden(graph, "::1"), graph.text
-    trial = await reader.post(f"{base}/api/essai", json={"template": PAYS_TEMPLATE, "rest": shown})
-    assert _is_forbidden(trial, "169.254.169.254"), trial.text
-    report = await reader.post(f"{base}/api/erreurs.csv", data={"rest": json.dumps(shown)})
-    assert _is_forbidden(report, "169.254.169.254"), report.text
+    for http, expect in ((reader, None), (space.client, "garde")):
+        answers = {
+            "169.254.169.254": [
+                await http.post(f"{base}/api/rest/tester", json=shown),
+                await http.post(
+                    f"{base}/api/essai", json={"template": PAYS_TEMPLATE, "rest": shown}
+                ),
+                await http.post(f"{base}/api/erreurs.csv", data={"rest": json.dumps(shown)}),
+            ],
+            "interne.exemple": [await http.post(f"{base}/api/rest/tester", json=by_name)],
+            "::1": [await http.post(f"{base}/gql/graphql/tester", json=gql)],
+        }
+        for host, replies in answers.items():
+            for answer in replies:
+                if expect is None:
+                    assert (answer.status_code, answer.json()) == (403, write_required)
+                else:
+                    assert _is_forbidden(answer, host), answer.text
     assert net.connects == []
 
 

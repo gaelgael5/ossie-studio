@@ -52,7 +52,9 @@ export function UsersPage() {
   })
   const createAndAddTeam = useMutation({
     mutationFn: async ({ userId, name }: { userId: string; name: string }) => {
-      const team = await api.createTeam(name)
+      // Nom déjà pris : rattachement silencieux à l'équipe existante (décision de Gael,
+      // ticket acf2b3cc) ; la page Équipes, elle, reçoit le refus.
+      const team = await api.createTeam(name, '', true)
       await api.addUserTeam(userId, team.id)
     },
     onError: onMutationError,

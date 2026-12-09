@@ -245,6 +245,31 @@ async def test_secret_client_d_un_connecteur_insupprimable(
     assert await db_fetchval(app, "SELECT count(*) FROM secrets WHERE slug = 'oidc-sec'") == 1
 
 
+async def test_secret_client_introuvable_au_retour_ramene_a_la_connexion(
+    flow: tuple[AsyncClient, FakeIdP, uuid.UUID], app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Décision de Gael, ticket 2b73e7cb : rattrapage défensif. La clé étrangère empêche de
+    supprimer le secret d'un connecteur, mais une course (connecteur repointé puis ancien
+    secret supprimé pendant le retour) fait lever `SecretNotFoundError` : même retour que
+    le secret indéchiffrable, état consommé ; avant, page 500."""
+    from ossie_studio.oidc import login_routes
+    from ossie_studio.secretstore.service import SecretNotFoundError
+
+    client, idp, connector_id = flow
+    callback_url = await _callback_url(client, idp, connector_id)
+
+    async def vanished(_conn: object, _crypto: object, slug: str) -> object:
+        raise SecretNotFoundError(slug)
+
+    monkeypatch.setattr(login_routes, "resolve_secret_value", vanished)
+    recorder = _Recorder()
+    monkeypatch.setattr(login_routes, "log", recorder)
+    await _refused_then_consumed(client, callback_url, "oidc_client_secret_unreadable")
+    assert ("oidc_client_secret_unreadable", {"connector_id": str(connector_id)}) in (
+        recorder.events
+    )
+
+
 @pytest.mark.parametrize(
     "jwks", ['{"keys": [{"n": "x"}]}', '{"autre": 1}', "[1]", '"texte"', "pas du json"]
 )

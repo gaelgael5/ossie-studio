@@ -55,6 +55,9 @@ profil agent, qui lui donne `read_schema`, suffit.
 `version` : l'empreinte Git du fichier dans la branche lue (même calcul que la
 publication et que la cartographie).
 
+La branche lue est la branche donnée (la base sans `branch`), pour toutes les natures,
+référentiels compris (décision de Gael, ticket 09be0c67 : comme `read_document`).
+
 **Raw en base** (epic « Raw hors du dépôt de travail », ticket 69c297b7) : un schéma
 `raw` ne se lit plus dans le dépôt mais en base, par espace (`raw_documents.py`) ; même
 chemin, même schéma. Sa `version` est l'empreinte (sha256) de son contenu, la même que
@@ -93,9 +96,7 @@ from ossie_studio.mcp_surface import raw_documents
 from ossie_studio.mcp_surface.branch import (
     BranchArgs,
     BranchView,
-    check_view,
     open_branch,
-    open_view,
 )
 from ossie_studio.mcp_surface.core import PrimitiveContext, PrimitiveError
 from ossie_studio.mcp_surface.document_reads import document_error, resolve_document_type
@@ -111,7 +112,6 @@ from ossie_studio.sources.asset_files import extend_name, is_extend_name, load_a
 from ossie_studio.sources.collect_core import RAW_DIR
 from ossie_studio.sources.curation import is_schema_file
 from ossie_studio.sources.paths import ASSETS_DIR, SOURCES_DIR, is_valid_source_slug
-from ossie_studio.spaces.branch_service import db_get_base
 from ossie_studio.tree_guard import is_plain_file
 
 Kind = Literal["raw", "asset", "referentiel", "carto_type"]
@@ -435,15 +435,13 @@ def _unpublished(bv: BranchView, target: Target) -> bool:
     return bv.unpublished(target.path)
 
 
-async def _open(ctx: PrimitiveContext, args: ReadSchemaArgs, target: Target) -> BranchView:
-    """Les référentiels vivent sur la branche racine de l'espace : on les y lit,
-    quelle que soit la branche donnée (comme les primitives des référentiels)."""
-    if target.kind != "referentiel":
-        return await open_branch(ctx, args)
-    base = await db_get_base(ctx.conn, args.space_id)
-    if base is None:
-        raise PrimitiveError("schema_not_found", path=target.path)
-    return await open_view(ctx, args.space_id, base.id, with_draft=check_view(args.view))
+async def _open(ctx: PrimitiveContext, args: ReadSchemaArgs) -> BranchView:
+    """La branche donnée (la base sans `branch`), pour toutes les natures. Décision de Gael,
+    ticket 09be0c67 : le modèle d'un référentiel se lit sur la branche donnée, comme
+    `read_document`, `write_documents` et l'écran ; le lire sur la branche de base rendait un
+    schéma et une version qui n'étaient pas ceux qu'opposerait l'écriture. Seule l'API
+    publiée des référentiels (`referentiels/published.py`) lit la base, par conception."""
+    return await open_branch(ctx, args)
 
 
 def _code_schema(args: ReadSchemaArgs) -> dict[str, Any] | None:
@@ -474,7 +472,7 @@ async def read_schema(ctx: PrimitiveContext, args: ReadSchemaArgs) -> dict[str, 
         return static
     target = designate(args)
     await _require(ctx, args, target)
-    bv = await _open(ctx, args, target)
+    bv = await _open(ctx, args)
     hide = not internal.agents_may_see_internal(ctx.caller)
     if target.kind == "raw":
         found = await _read_raw(ctx, bv, target)

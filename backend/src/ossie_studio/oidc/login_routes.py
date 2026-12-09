@@ -29,7 +29,7 @@ from ossie_studio.oidc.provider import (
 from ossie_studio.oidc.redirect import public_callback_url, safe_next
 from ossie_studio.oidc.roles import roles_from_claims
 from ossie_studio.oidc.service import db_get_connector, resolve_federated_login
-from ossie_studio.secretstore.service import resolve_secret_value
+from ossie_studio.secretstore.service import SecretNotFoundError, resolve_secret_value
 from ossie_studio.teams.service import apply_team_mapping
 
 log = structlog.get_logger(__name__)
@@ -120,10 +120,13 @@ async def oidc_callback(
         client_secret = (
             await resolve_secret_value(conn, crypto, connector.client_secret_slug)
         ).reveal()
-    except DecryptionFailedError:
+    except (DecryptionFailedError, SecretNotFoundError):
         # Ticket 35e6323c : clé de chiffrement changée, secret illisible. Retour à l'écran
         # de connexion (le `state` est déjà retiré de la session : pas de rejeu), plutôt
         # qu'une page 500 ; ni le secret ni l'exception ne sortent.
+        # `SecretNotFoundError` : rattrapage défensif (décision de Gael, ticket 2b73e7cb).
+        # La clé étrangère interdit de supprimer le secret d'un connecteur, mais une course
+        # (connecteur repointé, ancien secret supprimé pendant ce retour) reste possible.
         log.warning("oidc_client_secret_unreadable", connector_id=str(connector.id))
         return _login_redirect("oidc_client_secret_unreadable")
     async with http_client_factory() as client:

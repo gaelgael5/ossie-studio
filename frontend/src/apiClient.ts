@@ -4853,6 +4853,9 @@ export interface ReferentielImportDetail extends ReferentielImportSummary {
   secret?: string
   /** Le secret désigné n'existe plus : ni essai ni import ne partent. */
   secret_missing?: boolean
+  /** Le secret désigné existe mais son partage n'a jamais été réglé : il ne sert plus la
+   * personne (décision de Gael, ticket 1491e6ba) ; à faire régler par l'administrateur. */
+  secret_unshared?: boolean
   secret_category?: string | null
   /** Catégories de secrets utilisables, et l'authentification que chacune porte (clé
    * d'API et client OAuth2 : ticket 9f2bbf44). */
@@ -5188,6 +5191,9 @@ export type SecretRow = {
   category: string
   updated_at: string
   shared: boolean
+  /** Secret d'import dont le partage n'a jamais été réglé (décision de Gael, ticket
+   * 1491e6ba) : la page Secrets le marque pour que l'administrateur le règle. */
+  sharing_unsettled?: boolean
 }
 
 type SecretCatalog = {
@@ -7563,11 +7569,16 @@ export const api = {
       body: JSON.stringify({ profile_id: profileId }),
     }),
   listTeams: () => apiFetch<{ teams: TeamItem[] }>('/api/teams'),
-  createTeam: (name: string, slug = '') =>
-    apiFetch<{ id: string; name: string; slug: string; origin: string }>('/api/teams', {
-      method: 'POST',
-      body: JSON.stringify({ name, slug }),
-    }),
+  // Nom déjà pris : 409 `team_name_taken` (page Équipes) ; `reuseExisting` (page
+  // Utilisateurs) rend l'équipe existante, `created: false` (décision de Gael, ticket acf2b3cc).
+  createTeam: (name: string, slug = '', reuseExisting = false) =>
+    apiFetch<{ id: string; name: string; slug: string; origin: string; created: boolean }>(
+      '/api/teams',
+      {
+        method: 'POST',
+        body: JSON.stringify({ name, slug, reuse_existing: reuseExisting }),
+      },
+    ),
   renameTeam: (teamId: string, name: string) =>
     apiFetch<{ ok: boolean }>(`/api/teams/${teamId}`, {
       method: 'PUT',

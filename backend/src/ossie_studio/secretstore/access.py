@@ -22,7 +22,9 @@ Deux familles d'usages :
   connexions du lot 2 des compagnons demain). Ils acceptent aussi le secret de la
   personne, et le secret est vérifié **à chaque utilisation**, pour la personne qui agit
   (`db_usable_secret`, `resolve_secret_value_for`). Retirer le partage ou supprimer le
-  secret donne donc une erreur explicite à l'utilisation suivante.
+  secret donne donc une erreur explicite à l'utilisation suivante. Plus aucune tolérance
+  pour un secret d'avant le ticket au partage jamais réglé (décision de Gael, ticket
+  1491e6ba) : il est signalé, et l'import qui le cite le dit.
 
 Un secret que l'appelant ne peut pas choisir répond partout comme un slug inconnu : son
 existence n'est pas révélée.
@@ -35,6 +37,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 
 import asyncpg
+import structlog
 
 from ossie_studio.crypto import CryptoService, SecretValue
 from ossie_studio.models import Secret, User
@@ -45,6 +48,8 @@ from ossie_studio.secretstore.service import (
     decrypt_secret,
 )
 from ossie_studio.secretstore.usages import db_delete_secret_if_unused
+
+log = structlog.get_logger(__name__)
 
 
 @dataclass(frozen=True)
@@ -77,19 +82,24 @@ def can_select(secret: Secret, actor: SecretActor, *, personal: bool) -> bool:
     return secret.shared is True or actor.admin
 
 
-def can_use(secret: Secret, actor: SecretActor, *, saved: bool = False) -> bool:
+def can_use(secret: Secret, actor: SecretActor) -> bool:
     """`actor` peut-il utiliser ce secret, pour un usage fait à son nom ? Oui s'il peut le
-    choisir.
+    choisir, et seulement alors.
 
-    Tolérance, EN ATTENTE D'UNE DÉCISION DE GAEL (rapport du ticket 8b109524) : un secret
-    d'avant le ticket, dont le partage n'a jamais été réglé (`shared` nul), reste
-    utilisable par une référence **déjà enregistrée** (`saved`). Des imports par API
-    existants citent un secret de l'administrateur et sont lancés par des personnes qui
-    ne le sont pas : appliquer la règle les casserait. Dès que l'administrateur règle le
-    partage de ce secret (partage, puis retrait), la règle s'applique sans tolérance."""
-    if can_select(secret, actor, personal=True):
-        return True
-    return saved and secret.owner_id is None and secret.shared is None
+    Décision de Gael (ticket 1491e6ba, décision A) : la tolérance qui laissait un secret
+    d'avant le ticket 8b109524 (partage jamais réglé, `shared` nul) servir une référence
+    déjà enregistrée est retirée. Elle laissait un secret gardé par l'administrateur partir
+    au nom de personnes qui ne pouvaient pas le choisir. Ces secrets sont signalés
+    (`db_report_unsettled_secrets` au démarrage, marque de la page Secrets) et l'import qui
+    les cite reçoit un refus nommé (`is_sharing_unsettled`), jamais un échec muet."""
+    return can_select(secret, actor, personal=True)
+
+
+def is_sharing_unsettled(secret: Secret) -> bool:
+    """Secret sans propriétaire dont l'administrateur n'a jamais réglé le partage (`shared`
+    nul) : tous ceux d'avant le ticket 8b109524. Partager puis retirer le partage le règle
+    (`shared` faux)."""
+    return secret.owner_id is None and secret.shared is None
 
 
 async def db_list_selectable_secrets(
@@ -142,12 +152,34 @@ async def db_application_choices(
 
 
 async def db_usable_secret(
-    conn: asyncpg.Connection, actor: SecretActor, slug: str, *, saved: bool = False
+    conn: asyncpg.Connection, actor: SecretActor, slug: str
 ) -> Secret | None:
     """Le secret d'un usage fait au nom de `actor` (`can_use`) ; None s'il n'existe pas ou
     ne lui est pas (ou plus) accessible."""
     secret = await db_get_secret(conn, slug)
-    return secret if secret is not None and can_use(secret, actor, saved=saved) else None
+    return secret if secret is not None and can_use(secret, actor) else None
+
+
+async def db_report_unsettled_secrets(
+    conn: asyncpg.Connection, categories: tuple[str, ...]
+) -> list[str]:
+    """Signale aux administrateurs, au démarrage, les secrets de ces catégories (celles des
+    imports par API) dont le partage n'a jamais été réglé : depuis le retrait de la
+    tolérance (décision de Gael, ticket 1491e6ba), les imports qui les citent sont refusés
+    à qui n'administre pas les secrets, tant que le partage n'est pas réglé. Les slugs
+    seulement, jamais une valeur. Les imports eux-mêmes vivent dans les fichiers des
+    branches : ils sont nommés au journal à chaque refus (`import_secret_sharing_unsettled`)."""
+    slugs: list[str] = [
+        row["slug"]
+        for row in await conn.fetch(
+            "SELECT slug FROM secrets WHERE owner_id IS NULL AND shared IS NULL "
+            "AND category = ANY($1::text[]) ORDER BY slug",
+            list(categories),
+        )
+    ]
+    if slugs:
+        log.warning("secrets_sharing_unsettled", count=len(slugs), slugs=slugs)
+    return slugs
 
 
 async def resolve_secret_value_for(

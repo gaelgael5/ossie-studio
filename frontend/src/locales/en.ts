@@ -296,6 +296,10 @@ export const en = {
     dbUnreachable: 'Database unreachable',
     volumeWritable: 'Volume {{name}}: writable',
     volumeNotWritable: 'Volume {{name}}: not writable ({{detail}})',
+    // Public answer, without version or cause (Gael's decision, ticket 412b059a).
+    dbReachableUpToDatePublic: 'Database reachable, schema up to date',
+    dbReachableOutdatedPublic: 'Database reachable, schema out of date',
+    volumeNotWritablePublic: 'Volume {{name}}: not writable',
     today: 'Today: {{date}}',
     language: 'Language',
     culture: 'Culture',
@@ -400,6 +404,9 @@ export const en = {
     // Secret owner and sharing (ticket 8b109524)
     colShared: 'Sharing',
     secretSharedWithAll: 'Shared with everyone',
+    secretSharingUnsettled: 'Sharing to set',
+    secretSharingUnsettledHint:
+      'Sharing never set: API imports that use this secret are refused to people who do not administer secrets. Share it, or share then unshare it to keep it for yourself.',
     secretSharedHint:
       'Shared: any signed-in person can choose this secret, without ever seeing its value. Only you can change it.',
     navMySecrets: 'My secrets',
@@ -2372,6 +2379,8 @@ export const en = {
       short_name_required: 'The short name is required.',
       short_name_too_long: 'The short name must not exceed 12 characters.',
       scheme_id_invalid: 'No scheme identifier can be derived from this name.',
+      scheme_id_malformed:
+        'The scheme identifier: lowercase letters, digits and single hyphens, 64 characters at most.',
       level_order_invalid: 'The order must contain each level of the scheme exactly once.',
       profile_name_required: 'The profile name is required.',
       capability_unknown: 'An unknown capability was provided.',
@@ -4881,6 +4890,8 @@ export const en = {
     refImportRestSecretGone: '{{secret}} (unavailable)',
     refImportRestSecretMissing:
       'The secret “{{secret}}” no longer exists or is not available to you: neither the trial nor the import will run. Choose another secret, or ask the administrator to share it.',
+    refImportRestSecretUnshared:
+      'The sharing of the secret “{{secret}}” has never been set: neither the trial nor the import will run for you. Ask the secrets administrator to set its sharing (Secrets page), or choose another secret.',
     refImportRestSecretKind: 'Secret type',
     refImportRestSecretKind_api_token: 'API token (Bearer)',
     refImportRestSecretKind_api_basic: 'Username and password (Basic)',
@@ -7126,6 +7137,10 @@ export const en = {
       import_rest_contract_not_openapi: 'The contract “{{key}}” is not an OpenAPI contract.',
       import_rest_secret_missing:
         'The secret “{{secret}}” no longer exists or is not available to you: no call was made, nothing was imported.',
+      import_rest_secret_unshared:
+        'The sharing of the secret “{{secret}}” has never been set: it no longer serves the imports of people who do not administer secrets. Ask the secrets administrator to set its sharing (Secrets page); no call was made, nothing was imported.',
+      import_api_call_write_required:
+        'Testing a modified request requires the right to edit this import: save it, or ask for that right. The saved request can still be tested with the read right.',
       import_rest_secret_unsupported:
         'The secret “{{secret}}” (category {{category}}) cannot authenticate an API call: choose an API token (Bearer), a username and password (Basic), an API key or an OAuth2 client.',
       import_rest_status:

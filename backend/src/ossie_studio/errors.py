@@ -707,6 +707,8 @@ ERROR_CODES: tuple[str, ...] = (
     "import_rest_format_required",
     "import_rest_contract_not_openapi",
     "import_rest_secret_missing",
+    "import_rest_secret_unshared",
+    "import_api_call_write_required",
     "import_rest_secret_unsupported",
     "import_rest_status",
     "import_rest_not_json",

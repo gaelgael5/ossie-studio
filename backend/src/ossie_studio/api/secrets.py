@@ -32,9 +32,14 @@ from ossie_studio.audit.service import CREATED, DELETED, UPDATED, audited
 from ossie_studio.crypto import CryptoService, SecretValue
 from ossie_studio.deps import ConnDep, get_crypto
 from ossie_studio.errors import ApiError
+from ossie_studio.imports.rest import SECRET_AUTH
 from ossie_studio.models import Secret, User
 from ossie_studio.profiles.service import load_capabilities
-from ossie_studio.secretstore.access import db_list_selectable_secrets, secret_actor
+from ossie_studio.secretstore.access import (
+    db_list_selectable_secrets,
+    is_sharing_unsettled,
+    secret_actor,
+)
 from ossie_studio.secretstore.categories import (
     PERSONAL_CATEGORIES,
     SECRET_CATEGORIES,
@@ -167,6 +172,11 @@ def _payload(secret: Secret) -> dict[str, object]:
         "updated_at": secret.updated_at.isoformat(),
         # Partagé avec tout le monde par l'administrateur (jamais le secret d'une personne).
         "shared": secret.shared is True,
+        # Décision de Gael (ticket 1491e6ba) : un secret d'import dont le partage n'a jamais
+        # été réglé ne sert plus les imports des autres personnes ; la page Secrets le marque
+        # pour que l'administrateur règle son partage. Les autres catégories ne servent que
+        # des objets de l'application, que le partage ne concerne pas.
+        "sharing_unsettled": is_sharing_unsettled(secret) and secret.category in SECRET_AUTH,
     }
 
 

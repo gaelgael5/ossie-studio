@@ -29,6 +29,9 @@ SCOPE = "mcp"
 # Une connexion révoquée, et les jetons expirés ou révoqués, restent un jour
 # (visibles, journalisés), puis disparaissent de la base.
 RETENTION = timedelta(hours=24)
+# Décision de Gael (ticket 9685c84c) : un client enregistré (RFC 7591, sans compte) qui n'a
+# jamais abouti à une connexion est supprimé au bout de 30 jours.
+UNUSED_CLIENT_RETENTION = timedelta(days=30)
 
 REQUEST_TTL = timedelta(minutes=10)
 CODE_TTL = timedelta(minutes=5)
@@ -173,6 +176,13 @@ async def db_upsert_connection(
     conn: asyncpg.Connection, user_id: uuid.UUID, client_id: str, agent_profile_id: uuid.UUID
 ) -> uuid.UUID:
     """Connexion active de la personne pour ce client, créée ou mise au profil choisi."""
+    # Trace durable d'une connexion aboutie (ticket 9685c84c) : la connexion part 24 h après
+    # sa révocation, la marque reste sur le client, que le ménage garde alors pour toujours.
+    await conn.execute(
+        "UPDATE oauth_clients SET ever_connected = true "
+        "WHERE client_id = $1 AND ever_connected IS DISTINCT FROM true",
+        client_id,
+    )
     connection_id: uuid.UUID = await conn.fetchval(
         "INSERT INTO oauth_connections (user_id, client_id, agent_profile_id) "
         "VALUES ($1, $2, $3) "
@@ -228,7 +238,10 @@ async def db_purge_oauth(conn: asyncpg.Connection) -> dict[str, int]:
     - connexions révoquées depuis plus de 24 h (leurs jetons partent avec) ;
     - demandes d'autorisation expirées (jamais consenties) ;
     - codes d'autorisation expirés (utilisés ou non) ;
-    - jetons expirés ou révoqués depuis plus de 24 h.
+    - jetons expirés ou révoqués depuis plus de 24 h ;
+    - clients enregistrés depuis plus de 30 jours qui n'ont jamais abouti à une connexion
+      (décision de Gael, ticket 9685c84c), en dernier : demandes et codes périmés sont
+      déjà partis.
     La trace des consentements et révocations reste dans le journal."""
 
     async def delete(query: str, *args: object) -> int:
@@ -250,6 +263,21 @@ async def db_purge_oauth(conn: asyncpg.Connection) -> dict[str, int]:
             "DELETE FROM oauth_tokens "
             "WHERE coalesce(revoked_at, expires_at) < now() - $1::interval RETURNING token_hash",
             RETENTION,
+        ),
+        # `ever_connected = false` seulement : NUL (client d'avant la migration 0099, peut-être
+        # connecté puis purgé) est gardé, une suppression étant irréversible. Les NOT EXISTS
+        # restent malgré la marque : la suppression emporte en cascade connexions, demandes et
+        # codes, et un client en cours de connexion ne doit pas disparaître sous la personne.
+        "clients": await delete(
+            "DELETE FROM oauth_clients c WHERE c.ever_connected = false "
+            "AND c.created_at < now() - $1::interval "
+            "AND NOT EXISTS (SELECT 1 FROM oauth_connections x WHERE x.client_id = c.client_id) "
+            "AND NOT EXISTS (SELECT 1 FROM oauth_authorization_requests r "
+            "WHERE r.client_id = c.client_id AND r.expires_at >= now()) "
+            "AND NOT EXISTS (SELECT 1 FROM oauth_codes k "
+            "WHERE k.client_id = c.client_id AND k.expires_at >= now()) "
+            "RETURNING c.client_id",
+            UNUSED_CLIENT_RETENTION,
         ),
     }
 

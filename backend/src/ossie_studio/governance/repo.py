@@ -16,6 +16,7 @@ PostgreSQL (unicités) sont devenues des règles de validation."""
 
 from __future__ import annotations
 
+import re
 import uuid
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
@@ -176,8 +177,22 @@ def delete_tag(root: Path, tag_id: str) -> bool:
 # --- Certifications --------------------------------------------------------------
 
 
+# Décision de Gael (ticket 3378fc8e) : ni espace ni caractère de contrôle (retour à la ligne,
+# caractère nul, DEL…) dans un identifiant de gouvernance devenu nom de fichier — un tel nom
+# casse les lectures ligne à ligne des sorties de Git et les affichages. Le code n'en produit
+# jamais (slugs, UUID) ; un fichier écrit à la main fautif est signalé et écarté par les
+# lecteurs (`path_or_none`, règle `governance_id_invalid`), le reste de l'espace fonctionne.
+_UNSAFE_CHARS = re.compile(r"[\s\x00-\x1f\x7f-\x9f]")
+
+
 def _safe_name(value: str) -> str:
-    if not value or "/" in value or "\\" in value or value.startswith("."):
+    if (
+        not value
+        or "/" in value
+        or "\\" in value
+        or value.startswith(".")
+        or _UNSAFE_CHARS.search(value)
+    ):
         raise InvalidGovernanceId(value)
     return value
 

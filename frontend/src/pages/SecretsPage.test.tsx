@@ -157,6 +157,30 @@ describe('SecretsPage — partage par l’administrateur (ticket 8b109524)', () 
   })
 })
 
+describe('SecretsPage — partage jamais réglé (décision de Gael, ticket 1491e6ba)', () => {
+  it('marque le secret d’import dont le partage n’a jamais été réglé, pas les autres', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => {
+        const list = {
+          ...LIST,
+          secrets: [
+            { ...LIST.secrets[0], slug: 'ancien', label: 'Ancien jeton', category: 'api_token', sharing_unsettled: true },
+            { ...LIST.secrets[0], sharing_unsettled: false },
+          ],
+        }
+        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(list)) })
+      }),
+    )
+    renderPage()
+    const marks = await screen.findAllByText('Partage à régler')
+    expect(marks).toHaveLength(1)
+    const row = marks[0]!.closest('tr')!
+    expect(within(row).getByText('ancien')).toBeInTheDocument()
+    expect(marks[0]).toHaveAttribute('title', expect.stringContaining('imports par API'))
+  })
+})
+
 describe('MySecretsPage — « Mes secrets » (ticket 8b109524)', () => {
   const MINE = {
     secrets: [{ slug: 'jeton-ana', label: 'Mon jeton', category: 'api_token', updated_at: '', shared: false }],

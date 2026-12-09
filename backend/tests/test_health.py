@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 
 import asyncpg
@@ -10,8 +11,8 @@ from httpx import AsyncClient
 
 from ossie_studio import health
 from ossie_studio.health import resolve_health
-from ossie_studio.volumes import check_volume_writable
-from tests.conftest import make_settings
+from ossie_studio.volumes import VolumeStatus, check_volume_writable
+from tests.conftest import bootstrap_admin, create_plain_user, login, make_settings
 
 
 async def test_health_endpoint_200_quand_tout_va(client: AsyncClient) -> None:
@@ -56,7 +57,9 @@ async def test_health_503_sans_attendre_quand_le_pool_est_epuise(
     body = response.json()
     assert body["ok"] is False
     assert body["database"]["reachable"] is False
-    assert "connexion" in body["database"]["detail"]
+    # Sans connexion : l'état seulement (décision de Gael, ticket 412b059a) ; le motif
+    # « base saturée » est dans le rapport complet, réservé à l'administrateur.
+    assert "detail" not in body["database"]
     assert (await client.get("/api/health")).status_code == 200
 
 
@@ -118,3 +121,117 @@ def test_volume_absent_detecte(tmp_path: Path) -> None:
     status = check_volume_writable("work", tmp_path / "nexiste-pas")
     assert status.writable is False
     assert status.detail == "répertoire absent"
+
+
+# --- Réponse publique sobre, détail aux administrateurs (décision de Gael, ticket 412b059a) --
+
+_SECRET_PATH = "/volumes/work-secret"
+
+
+def _broken_volume(name: str, path: Path) -> VolumeStatus:
+    if name == "work":
+        return VolumeStatus(name, _SECRET_PATH, writable=False, detail="écriture refusée : EROFS")
+    return VolumeStatus(name, str(path), writable=True)
+
+
+def _degrade(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Un volume non inscriptible et un schéma en retard d'une version."""
+    monkeypatch.setattr(health, "check_volume_writable", _broken_volume)
+    real = health.latest_version
+    monkeypatch.setattr(health, "latest_version", lambda: real() + 1)
+
+
+def _public_shape(body: dict[str, object]) -> None:
+    assert body["database"] == {"reachable": True, "up_to_date": False}
+    assert body["volumes"] == [
+        {"name": "work", "writable": False},
+        {"name": "sources", "writable": True},
+    ]
+    text = json.dumps(body)
+    for leak in (_SECRET_PATH, "EROFS", "schema_version", "expected_version", "detail", "path"):
+        assert leak not in text
+
+
+async def test_sante_sans_connexion_reponse_sobre_cause_au_journal(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Décision de Gael : sans connexion, l'état seulement — ni chemin de volume, ni texte
+    d'erreur, ni version de schéma ; la cause complète est au journal du serveur."""
+    _degrade(monkeypatch)
+    capsys.readouterr()
+    response = await client.get("/api/health")
+    assert response.status_code == 503
+    _public_shape(response.json())
+    out = capsys.readouterr().out
+    assert '"event": "health_volume_unwritable"' in out and _SECRET_PATH in out
+    assert '"event": "health_schema_outdated"' in out
+
+
+async def test_sante_personne_connectee_non_administratrice_reponse_sobre(
+    app: FastAPI, client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await bootstrap_admin(client)
+    await client.post("/api/logout")
+    await create_plain_user(app, "lea@example.org", "mot-de-passe-solide")
+    await login(client, "lea@example.org", "mot-de-passe-solide")
+    _degrade(monkeypatch)
+    response = await client.get("/api/health")
+    assert response.status_code == 503
+    _public_shape(response.json())
+
+
+async def test_sante_administrateur_connecte_voit_le_detail(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Décision de Gael : le détail complet est réservé aux administrateurs connectés, sur la
+    même route (la page `/status` le montre)."""
+    await bootstrap_admin(client)
+    _degrade(monkeypatch)
+    response = await client.get("/api/health")
+    assert response.status_code == 503
+    body = response.json()
+    work = next(v for v in body["volumes"] if v["name"] == "work")
+    assert work == {
+        "name": "work",
+        "path": _SECRET_PATH,
+        "writable": False,
+        "detail": "écriture refusée : EROFS",
+    }
+    database = body["database"]
+    assert database["schema_version"] + 1 == database["expected_version"]
+    assert "attendu" in database["detail"]
+
+
+async def test_sante_administrateur_base_saturee_reponse_sobre_sans_attendre(
+    app: FastAPI, client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ticket 412b059a : identifier l'administrateur demande la base ; saturée, la réponse
+    sobre part dans le délai de la sonde au lieu d'attendre ou d'échouer."""
+    await bootstrap_admin(client)
+    monkeypatch.setattr(health, "PROBE_ACQUIRE_SECONDS", 0.2)
+    pool = app.state.pool
+    pool.acquire_timeout = 30.0
+    held = [await pool.acquire() for _ in range(pool.get_max_size())]
+    try:
+        response = await asyncio.wait_for(client.get("/api/health"), 5)
+    finally:
+        for conn in held:
+            await pool.release(conn)
+    assert response.status_code == 503
+    assert response.json()["database"] == {"reachable": False, "up_to_date": False}
+
+
+def test_rapport_public_ne_garde_que_l_etat() -> None:
+    report = health.HealthReport(
+        ok=False,
+        database=health.DbStatus(False, None, 99, up_to_date=False, detail="base injoignable"),
+        volumes=[VolumeStatus("work", _SECRET_PATH, writable=False, detail="x")],
+    )
+    assert report.public_dict() == {
+        "ok": False,
+        "database": {"reachable": False, "up_to_date": False},
+        "volumes": [{"name": "work", "writable": False}],
+    }
+    assert report.to_dict()["volumes"] == [
+        {"name": "work", "path": _SECRET_PATH, "writable": False, "detail": "x"}
+    ]

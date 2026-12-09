@@ -73,6 +73,7 @@ from ossie_studio.governance.repo import (
     GOVERNANCE_DIR,
     InvalidGovernanceId,
     cert_path,
+    path_or_none,
     read_certs,
     scheme_path,
     tag_path,
@@ -477,8 +478,9 @@ def _governance(doc_type: str, path_of: Callable[[str], str], example: str) -> L
         # Refusé avant tout accès au disque (ticket 3378fc8e) : une valeur non textuelle
         # était convertie par `str()`, et un espace, une tabulation, un retour à la ligne
         # ou un caractère nul passaient dans le nom du fichier (un nul fait lever l'accès
-        # au disque : erreur interne). `_safe_name` n'est pas durci pour autant : il sert
-        # aussi à relire les fichiers existants (règle de gouvernance, listes).
+        # au disque : erreur interne). `_safe_name` refuse aussi espaces et caractères de
+        # contrôle depuis la décision de Gael (même ticket) ; ce contrôle reste pour la
+        # valeur non textuelle, et pour refuser avant tout calcul de chemin.
         if not isinstance(value, str) or _UNSAFE_GOVERNANCE_ID.search(value):
             raise _bad(doc_type, "id", value, f"un identifiant sûr (ex. « {example} »)")
         try:
@@ -495,7 +497,11 @@ def _certification(root: Path | None, identity: Mapping[str, Any]) -> Location:
     pour une nouvelle (le service le nomme)."""
     slug = _slug("certification", "slug", identity)
     found = next((c for c in read_certs(root) if c.slug == slug), None) if root else None
-    return Location("certification", {"slug": slug}, cert_path(found.id) if found else None)
+    # Ticket 3378fc8e : un fichier écrit à la main dont l'identifiant ne fait pas un nom de
+    # fichier (espace, contrôle, `/`) est écarté comme dans les listes, au lieu de lever une
+    # erreur interne ; une création sur ce slug est refusée par `certification_slug_taken`.
+    path = path_or_none(cert_path, found.id) if found else None
+    return Location("certification", {"slug": slug}, path)
 
 
 def _source(root: Path | None, identity: Mapping[str, Any]) -> Location:

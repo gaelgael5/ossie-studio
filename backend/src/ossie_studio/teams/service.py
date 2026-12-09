@@ -104,6 +104,25 @@ async def db_create_team_manual(
     return Team.from_row(row)
 
 
+async def db_insert_team_manual(
+    conn: asyncpg.Connection, name: str, slug: str | None = None
+) -> tuple[Team, bool]:
+    """Comme `db_create_team_manual`, et dit si l'équipe vient d'être créée (ticket acf2b3cc :
+    la route n'écrit sa ligne d'audit « créée » que pour une vraie création). La base tranche
+    par `xmax = 0` (ligne insérée, pas reprise par ON CONFLICT) : une lecture préalable
+    laisserait deux créations simultanées du même nom se croire toutes deux nouvelles."""
+    row = await conn.fetchrow(
+        "INSERT INTO teams (name, slug, origin, source_connector_id) "
+        "VALUES ($1, $2, 'manual', NULL) "
+        "ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name "
+        "RETURNING *, (xmax = 0) AS inserted",
+        name,
+        slug or slugify(name),
+    )
+    assert row is not None
+    return Team.from_row(row), bool(row["inserted"])
+
+
 async def db_list_teams_detail(conn: asyncpg.Connection) -> list[dict[str, str | None]]:
     """Équipes avec leur profil (pour l'écran de gestion) : id, name, slug, origin,
     profile_id, profile_name. Lecture seule."""

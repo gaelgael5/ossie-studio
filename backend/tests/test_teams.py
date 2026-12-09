@@ -598,3 +598,64 @@ async def test_slug_d_equipe_invalide_ou_pris(client: AsyncClient, app: FastAPI)
     taken = await client.post("/api/teams", json={"name": "Autre", "slug": "pris"})
     assert taken.status_code == 409
     assert taken.json()["error"] == "team_slug_taken"
+
+
+async def _team_audit(app: FastAPI) -> list[tuple[str, str]]:
+    async with app.state.pool.acquire() as conn:
+        rows = await conn.fetch(
+            "SELECT action, object_label FROM audit_log WHERE object_type = 'team' ORDER BY id"
+        )
+    return [(r["action"], r["object_label"]) for r in rows]
+
+
+async def test_creer_une_equipe_au_nom_pris_refuse_409_sans_audit(
+    admin: AsyncClient, app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Décision de Gael, ticket acf2b3cc : sur la page Équipes, créer une équipe sous un nom
+    déjà pris répond 409 `team_name_taken` ; plus de fausse ligne d'audit « créée », plus de
+    journal `team_created_manually`, et l'équipe existante n'est pas touchée."""
+    spy = _LogSpy()
+    monkeypatch.setattr("ossie_studio.api.teams.log", spy)
+    first = await admin.post("/api/teams", json={"name": "Finance", "slug": "finance"})
+    assert first.status_code == 201, first.text
+    assert first.json()["created"] is True
+    again = await admin.post("/api/teams", json={"name": "Finance", "slug": "autre-slug"})
+    assert again.status_code == 409, again.text
+    assert again.json()["error"] == "team_name_taken"
+    assert await _team_audit(app) == [("created", "Finance")]
+    assert spy.names().count("team_created_manually") == 1
+    teams = [t for t in (await admin.get("/api/teams")).json()["teams"] if t["name"] == "Finance"]
+    assert [(t["slug"], t["origin"]) for t in teams] == [("finance", "manual")]
+
+
+async def test_page_utilisateurs_rattache_en_silence_a_l_equipe_existante(
+    admin: AsyncClient, app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Décision de Gael, ticket acf2b3cc : la page Utilisateurs (`reuse_existing`) garde le
+    rattachement silencieux : l'équipe existante est rendue (200, `created: false`), sans
+    ligne d'audit « créée » ; un nom nouveau est créé (201) et audité une fois."""
+    spy = _LogSpy()
+    monkeypatch.setattr("ossie_studio.api.teams.log", spy)
+    user = await _user(app, "rattache@example.org")
+    existing = (await admin.post("/api/teams", json={"name": "Ops"})).json()
+    reused = await admin.post("/api/teams", json={"name": "Ops", "reuse_existing": True})
+    assert reused.status_code == 200, reused.text
+    assert reused.json()["id"] == existing["id"] and reused.json()["created"] is False
+    attached = await admin.post(f"/api/users/{user}/teams", json={"team_id": existing["id"]})
+    assert attached.status_code in (200, 201, 204), attached.text
+    fresh = await admin.post("/api/teams", json={"name": "Data", "reuse_existing": True})
+    assert fresh.status_code == 201 and fresh.json()["created"] is True
+    assert await _team_audit(app) == [("created", "Ops"), ("created", "Data")]
+    assert spy.names().count("team_created_manually") == 2
+
+
+async def test_service_creation_dit_si_la_ligne_est_nouvelle(app: FastAPI) -> None:
+    """Ticket acf2b3cc : la base tranche (pas une lecture préalable) ; l'idempotence sur le
+    nom reste (OIDC, page Utilisateurs)."""
+    from ossie_studio.teams.service import db_insert_team_manual
+
+    async with app.state.pool.acquire() as conn:
+        team, created = await db_insert_team_manual(conn, "Unique")
+        same, again = await db_insert_team_manual(conn, "Unique", "autre")
+    assert created is True and again is False
+    assert same.id == team.id and same.slug == team.slug

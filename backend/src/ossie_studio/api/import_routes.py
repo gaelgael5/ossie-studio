@@ -24,12 +24,14 @@ dépendances de droits de l'adaptateur) au moment de la définition.
 import asyncio
 import base64
 import binascii
+import functools
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Annotated, Any, Literal, Protocol
 
+import structlog
 from fastapi import APIRouter, Depends, Form, Request, Response, UploadFile
 from graphql import GraphQLSchema
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -120,7 +122,14 @@ from ossie_studio.imports.rest_request import (
     parse_request,
 )
 from ossie_studio.imports.target import ImportTarget
-from ossie_studio.secretstore.access import db_usable_secret, secret_actor
+from ossie_studio.secretstore.access import (
+    db_usable_secret,
+    is_sharing_unsettled,
+    secret_actor,
+)
+from ossie_studio.secretstore.service import db_get_secret
+
+log = structlog.get_logger(__name__)
 
 MAX_EXAMPLE_BYTES = 5 * 1024 * 1024
 MAX_IMPORT_BYTES = 10 * 1024 * 1024
@@ -330,15 +339,26 @@ async def _rest_state(conn: Any, user: Any, decl: ImportDeclaration) -> dict[str
     if decl.format not in API_FORMATS:
         return {}
     found = (
-        await db_usable_secret(conn, await secret_actor(conn, user), decl.secret, saved=True)
+        await db_usable_secret(conn, await secret_actor(conn, user), decl.secret)
         if decl.secret
         else None
     )
+    # Décision de Gael (ticket 1491e6ba) : un secret au partage jamais réglé ne sert plus
+    # l'import d'une personne qui ne peut pas le choisir ; l'écran le dit à part (« à faire
+    # régler par l'administrateur ») plutôt que « secret introuvable ». Le slug est celui
+    # de la déclaration, déjà lu par l'écran : rien n'est révélé.
+    unshared = bool(decl.secret) and found is None and await _sharing_unsettled(conn, decl.secret)
     return {
-        "secret_missing": bool(decl.secret) and found is None,
+        "secret_missing": bool(decl.secret) and found is None and not unshared,
+        "secret_unshared": unshared,
         "secret_category": found.category if found is not None else None,
         "secret_categories": dict(SECRET_AUTH),
     }
+
+
+async def _sharing_unsettled(conn: Any, slug: str) -> bool:
+    stored = await db_get_secret(conn, slug)
+    return stored is not None and is_sharing_unsettled(stored)
 
 
 def _api_request(fmt: str, data: dict[str, Any] | None) -> ApiRequest:
@@ -380,9 +400,13 @@ class _RestCall:
     request: ApiRequest
     secret: str
     contract: str = ""
-    # Le secret est celui que la déclaration enregistrée cite déjà (et non un secret
-    # affiché, pas encore enregistré) : voir la tolérance de `access.can_use`.
+    # Le secret est celui que la déclaration enregistrée cite déjà, vers la même destination
+    # (et non un secret affiché, pas encore enregistré) : seul ce cas reçoit le refus nommé
+    # d'un partage jamais réglé (ticket 1491e6ba) ; tout autre répond comme un secret inconnu.
     secret_saved: bool = True
+    # L'import, pour le journal d'un refus (les imports vivent dans les fichiers des branches :
+    # c'est ainsi que les administrateurs apprennent lesquels citent un secret à régler).
+    import_slug: str = ""
     # GraphQL : le schéma du contrat, qui valide la requête avant l'appel (sans contrat :
     # la syntaxe seule, vérifiée à la lecture de la requête).
     schema: GraphQLSchema | None = None
@@ -425,16 +449,16 @@ def _rest_settings(decl: ImportDeclaration, shown: RestBody | None) -> _RestCall
             request,
             shown.secret.strip(),
             shown.contract.strip(),
-            # Règle de sécurité (ticket 1491e6ba) : la tolérance de `access.can_use` ne
-            # vaut que pour l'appel enregistré. Choisir où part un secret, c'est le
-            # choisir : comparer le seul slug laissait une personne en lecture seule
-            # envoyer le secret en place vers l'adresse de son choix. Avec une autre
-            # destination, elle doit pouvoir choisir ce secret ; sinon il répond comme un
-            # secret inconnu (`import_rest_secret_missing`) et aucun appel ne part.
+            # Règle de sécurité (ticket 1491e6ba) : choisir où part un secret, c'est le
+            # choisir. Un secret que la personne ne peut pas choisir, envoyé vers une autre
+            # destination que celle enregistrée, répond comme un secret inconnu
+            # (`import_rest_secret_missing`) : ni son existence ni l'état de son partage
+            # ne sont révélés, et aucun appel ne part.
             secret_saved=shown.secret.strip() == decl.secret
             and _same_destination(decl, request, auth),
             pagination=_api_pagination(decl.format, shown.pagination),
             auth=auth,
+            import_slug=decl.slug,
         )
     return _RestCall(
         _api_request(decl.format, decl.request),
@@ -442,7 +466,57 @@ def _rest_settings(decl: ImportDeclaration, shown: RestBody | None) -> _RestCall
         decl.contract,
         pagination=_api_pagination(decl.format, decl.pagination),
         auth=_api_auth(decl.auth),
+        import_slug=decl.slug,
     )
+
+
+def _changed_call(decl: ImportDeclaration, settings: _RestCall) -> bool:
+    """La requête envoyée diffère-t-elle de la requête enregistrée ? Ce qui part : requête
+    (adresse, méthode, en-têtes, corps, variables), secret, réglages d'authentification et
+    pagination, comparés une fois lus (l'écran renvoie toujours la requête affichée : la
+    renvoyer telle quelle n'est pas la modifier). Le contrat et l'opération n'en sont pas :
+    ils ne changent rien à ce qui part. Sans requête enregistrée lisible : différente."""
+    try:
+        saved = _rest_settings(decl, None)
+    except ApiError:
+        return True
+    sent = (settings.request, settings.secret, settings.auth, settings.pagination)
+    return sent != (saved.request, saved.secret, saved.auth, saved.pagination)
+
+
+async def _require_write_for_changed_call(
+    decl: ImportDeclaration, settings: _RestCall | None, write_check: Callable[[], Awaitable[Any]]
+) -> None:
+    """Décision de Gael (tickets 1491e6ba et 5172f09c, décision B) : « Tester », l'essai et le
+    compte rendu d'erreurs exigent le droit d'écriture quand la requête envoyée diffère de
+    la requête enregistrée — envoyer une requête de son choix depuis le serveur, c'est
+    régler l'import. La requête enregistrée se teste avec le droit de lecture. Vérifié
+    avant le secret et avant tout appel ; refus nommé plutôt que le 403 générique, pour
+    que l'écran dise quoi faire (enregistrer, ou demander le droit)."""
+    if settings is None or not _changed_call(decl, settings):
+        return
+    try:
+        await write_check()
+    except ApiError as exc:
+        if exc.status_code != 403:
+            raise
+        raise ApiError("import_api_call_write_required", status_code=403) from None
+
+
+def _deferred(dependency: Callable[..., Awaitable[Any]]) -> Callable[..., Awaitable[Any]]:
+    """La garde d'écriture de la cible, à n'évaluer que si l'appel est modifié : FastAPI
+    résout ses paramètres (signature suivie par `functools.wraps`), la route décide de
+    l'appeler. L'évaluer d'office ferait payer à chaque « Tester » une lecture de droits
+    (et, pour un référentiel, du dépôt) dont la requête enregistrée n'a pas besoin."""
+
+    @functools.wraps(dependency)
+    async def deferred(*args: Any, **kwargs: Any) -> Callable[[], Awaitable[Any]]:
+        async def check() -> Any:
+            return await dependency(*args, **kwargs)
+
+        return check
+
+    return deferred
 
 
 def _api_settings(root: Path, decl: ImportDeclaration, shown: RestBody | None) -> _RestCall:
@@ -481,6 +555,25 @@ def _api_read(
     return read
 
 
+async def _secret_refusal(conn: Any, user: Any, settings: _RestCall) -> ApiError:
+    """Le refus d'un secret que `user` ne peut pas utiliser. Décision de Gael (ticket
+    1491e6ba) : la tolérance d'un secret au partage jamais réglé est retirée ; l'import qui
+    le cite échoue avec un refus qui dit quoi faire (faire régler le partage par
+    l'administrateur), jamais en silence, et le journal nomme l'import pour les
+    administrateurs. Seulement pour la référence enregistrée : tout autre cas répond comme
+    un secret inconnu (ticket 1491e6ba, l'existence d'un secret n'est pas révélée)."""
+    if settings.secret_saved and await _sharing_unsettled(conn, settings.secret):
+        log.warning(
+            "import_secret_sharing_unsettled",
+            secret=settings.secret,
+            import_slug=settings.import_slug,
+            target=settings.target,
+            user_id=str(user.id),
+        )
+        return ApiError("import_rest_secret_unshared", status_code=409, secret=settings.secret)
+    return ApiError("import_rest_secret_missing", status_code=409, secret=settings.secret)
+
+
 async def _rest_fetch(
     conn: Any, crypto: Any, user: Any, settings: _RestCall, *, only_first: bool = False
 ) -> Collected:
@@ -500,11 +593,9 @@ async def _rest_fetch(
         raise ApiError(exc.code, status_code=exc.status, **exc.detail) from None
     auth = None
     if settings.secret:
-        found = await db_usable_secret(
-            conn, await secret_actor(conn, user), settings.secret, saved=settings.secret_saved
-        )
+        found = await db_usable_secret(conn, await secret_actor(conn, user), settings.secret)
         if found is None:
-            raise ApiError("import_rest_secret_missing", status_code=409, secret=settings.secret)
+            raise await _secret_refusal(conn, user, settings)
         try:
             auth = auth_for(found.category, crypto.decrypt(found.value_encrypted), settings.auth)
         except RestError as exc:
@@ -605,6 +696,10 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
     router = APIRouter(prefix=prefix)
     Reader = Annotated[Any, Depends(adapter.read_dependency)]
     Writer = Annotated[Any, Depends(adapter.write_dependency)]
+    # Droit d'écriture évalué seulement si la requête envoyée est modifiée (décision B).
+    WriteCheck = Annotated[
+        Callable[[], Awaitable[Any]], Depends(_deferred(adapter.write_dependency))
+    ]
 
     def owner_of(request: Request) -> str:
         params = request.path_params
@@ -1167,6 +1262,7 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         branch_id: uuid.UUID,
         slug: str,
         body: RestBody | None,
+        write_check: Callable[[], Awaitable[Any]],
     ) -> dict[str, object]:
         """« Tester » d'un format d'API : le serveur fait l'appel décrit (la requête et le
         secret affichés, sinon ceux enregistrés) avec urban-http, et rend le statut, la
@@ -1181,6 +1277,7 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         handle = await adapter.open(conn, crypto, workdir, space_id, branch_id, user)
         imp, settings = await handle.read(_api_read(read_one(owner, slug), body, fmt=fmt))
         assert settings is not None  # format d'API vérifié à la lecture
+        await _require_write_for_changed_call(imp.declaration, settings, write_check)
         collected = await _rest_fetch(conn, crypto, user, settings, only_first=True)
         answer = collected.response
         records = read_example(imp.declaration, answer.content.encode("utf-8")).records
@@ -1222,6 +1319,7 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         conn: ConnDep,
         crypto: CryptoDep,
         user: Reader,
+        write_check: WriteCheck,
         workdir: DraftWorkdirDep,
         space_id: uuid.UUID,
         branch_id: uuid.UUID,
@@ -1231,7 +1329,8 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         """« Tester » (ticket cca4fc61) : voir `test_call`. Statut hors 2xx, réponse non
         JSON, délai dépassé, hôte injoignable : refus nommé (statut ou cause)."""
         return await test_call(
-            REST, request, conn, crypto, user, workdir, space_id, branch_id, slug, body
+            REST, request, conn, crypto, user, workdir, space_id, branch_id, slug, body,
+            write_check,
         )
 
     @router.put("/{slug}/graphql")
@@ -1260,6 +1359,7 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         conn: ConnDep,
         crypto: CryptoDep,
         user: Reader,
+        write_check: WriteCheck,
         workdir: DraftWorkdirDep,
         space_id: uuid.UUID,
         branch_id: uuid.UUID,
@@ -1272,7 +1372,8 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         Réponse avec `errors` (même avec un `data` partiel) : 502 `import_graphql_errors`
         qui les liste, rien n'est importé."""
         return await test_call(
-            GRAPHQL, request, conn, crypto, user, workdir, space_id, branch_id, slug, body
+            GRAPHQL, request, conn, crypto, user, workdir, space_id, branch_id, slug, body,
+            write_check,
         )
 
     @router.post("/{slug}/graphql/verification")
@@ -1309,6 +1410,7 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         conn: ConnDep,
         crypto: CryptoDep,
         user: Reader,
+        write_check: WriteCheck,
         workdir: DraftWorkdirDep,
         space_id: uuid.UUID,
         branch_id: uuid.UUID,
@@ -1332,6 +1434,8 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
 
         target, current, imp, created, settings = await handle.read(read)
         deletion = body.deletion or imp.declaration.deletion
+        if body.rest is not None:
+            await _require_write_for_changed_call(imp.declaration, settings, write_check)
         if settings is not None:
             # Formats d'API : l'essai refait l'appel décrit (tickets cca4fc61, 28032759),
             # toutes les pages cumulées (ticket 1d19915c).
@@ -1351,6 +1455,7 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         conn: ConnDep,
         crypto: CryptoDep,
         user: Reader,
+        write_check: WriteCheck,
         workdir: DraftWorkdirDep,
         space_id: uuid.UUID,
         branch_id: uuid.UUID,
@@ -1380,6 +1485,8 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
             return target, *api(root)
 
         target, imp, settings = await handle.read(read)
+        if raw is None and shown_rest is not None:
+            await _require_write_for_changed_call(imp.declaration, settings, write_check)
         if raw is None and settings is not None:
             answer = (await _rest_fetch(conn, crypto, user, settings)).response
             raw = answer.content.encode("utf-8")

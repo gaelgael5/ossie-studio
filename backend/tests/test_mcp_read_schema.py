@@ -22,7 +22,7 @@ from ossie_studio.mcp_surface.schemas import _read_file, classify
 from tests.linked_assets import LEAK_PATH, LINK_FORMS, PLAIN_PATH, has_plain, linked_assets
 from tests.mcp_helpers import call_tool, tool_names
 from tests.raw_helpers import forge_and_collect
-from tests.space_fixture import ApiSpace, make_api_space
+from tests.space_fixture import ApiSpace, forge_edit, make_api_space
 
 KEY = "schema-key"
 TYPE_PATH = "cartographie/types/processus-de-vente.schema.yaml"
@@ -186,6 +186,65 @@ async def test_par_genre_les_refus(app: FastAPI, space: ApiSpace) -> None:
     assert unknown["error"] == "document_type_unknown"
     absent = await _refusal(app, KEY, _ids(space, document_type="carto_objet", type="absent"))
     assert absent["error"] == "schema_not_found"
+
+
+EVOL_MODEL_TEXT = MODEL_TEXT.replace(
+    "required: [code]", "required: [code, continent]"
+) + "  continent: {type: string}\n"
+
+
+async def _child_branch(space: ApiSpace, ref: str, edits: dict[str, str | None]) -> None:
+    """Une branche fille tirée de la base, avancée sur la forge (autre contributeur)."""
+    created = await space.client.post(
+        f"/api/spaces/{space.space_id}/branches/child", json={"new_ref": ref}
+    )
+    assert created.status_code == 201, created.text
+    forge_edit(space, edits, ref=ref)
+
+
+async def test_referentiel_lu_sur_la_branche_donnee(app: FastAPI, space: ApiSpace) -> None:
+    """Décision de Gael, ticket 09be0c67 : le modèle d'un référentiel se lit sur la branche
+    donnée, comme `read_document` et l'écran — plus sur la branche de base. Même schéma et
+    même version que `read_document` sur cette branche, par type comme par chemin ; un
+    référentiel absent de la branche donnée est introuvable, même s'il est sur la base."""
+    await _child_branch(space, "work/evol", {MODEL_PATH: EVOL_MODEL_TEXT})
+    await _child_branch(
+        space, "work/sans-pays", {MODEL_PATH: None, "referentiels/pays/valeurs.json": None}
+    )
+    on_evol = await _ok(app, KEY, _ids(space, branch="work/evol", path=MODEL_PATH))
+    assert "continent" in on_evol["schema"]["properties"]
+    assert "continent" in on_evol["schema"]["required"]
+    by_kind = await _ok(
+        app,
+        KEY,
+        _ids(space, branch="work/evol", document_type="referentiel_valeur", referentiel="pays"),
+    )
+    assert by_kind == on_evol
+    document = await call_tool(
+        app,
+        KEY,
+        "read_document",
+        _ids(
+            space,
+            branch="work/evol",
+            document_type="referentiel_modele",
+            identity={"referentiel": "pays"},
+        ),
+    )
+    assert not document.is_error, document.content[0].text
+    assert document.structured_content["version"] == on_evol["version"]
+    # Sans branche : la base, inchangée (critère 2).
+    on_base = await _ok(app, KEY, _ids(space, path=MODEL_PATH))
+    assert "continent" not in on_base["schema"]["properties"]
+    assert on_base["version"] != on_evol["version"]
+    # Absent de la branche donnée, présent sur la base : introuvable (critère 5).
+    absent = await _refusal(app, KEY, _ids(space, branch="work/sans-pays", path=MODEL_PATH))
+    assert absent["error"] == "schema_not_found"
+    # Le brouillon exige une personne, sur une autre branche aussi (critère 3).
+    draft = await _refusal(
+        app, KEY, _ids(space, branch="work/evol", path=MODEL_PATH, view="draft")
+    )
+    assert draft["error"] == "draft_requires_person"
 
 
 async def test_capacite_du_domaine_verifiee_sur_l_espace(app: FastAPI, space: ApiSpace) -> None:

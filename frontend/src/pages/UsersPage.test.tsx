@@ -88,6 +88,21 @@ describe('UsersPage : « + Créer une équipe… »', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('le droit de gérer les profils')
   })
 
+  it('nom déjà pris : demande le rattachement silencieux à l’équipe existante (décision de Gael, ticket acf2b3cc)', async () => {
+    await i18n.changeLanguage('fr')
+    const calls = setup({
+      create: { status: 200, body: { ...DATA, created: false } },
+      attach: { status: 200, body: { ok: true } },
+    })
+    await createTeam('Data')
+    await waitFor(() => expect(calls).toContain('POST /api/users/u1/teams'))
+    const sent = vi
+      .mocked(fetch)
+      .mock.calls.find(([path, init]) => path === '/api/teams' && init?.method === 'POST')
+    expect(JSON.parse(String(sent?.[1]?.body))).toMatchObject({ name: 'Data', reuse_existing: true })
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
   it('saisie du nom annulée : aucune requête', async () => {
     await i18n.changeLanguage('fr')
     const calls = setup({ create: { status: 201, body: DATA }, attach: { status: 200, body: { ok: true } } })
