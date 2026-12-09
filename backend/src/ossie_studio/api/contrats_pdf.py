@@ -15,15 +15,15 @@ dont le contenu ne se lit pas lève ContractError en finissant (`PdfLoaded.sourc
 
 from __future__ import annotations
 
-import asyncio
 import re
 import uuid
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Annotated
 
 import asyncpg
-from fastapi import APIRouter, Response
+from fastapi import APIRouter, Depends, Request, Response
 
 from ossie_studio.api.common import ContratsRead
 from ossie_studio.api.contrats import _error, _raw_bytes, _read, _require, _states
@@ -48,13 +48,22 @@ from ossie_studio.contrats.pdf import (
     PendingContent,
     pdf_documents,
     pdf_renderer,
-    render_pdf,
 )
+from ossie_studio.contrats.pdf.cache import PdfCache
 from ossie_studio.contrats.raw import RawContracts, RawKey, split_raw_path
 from ossie_studio.deps import ConnDep
 from ossie_studio.sources.raw_store import db_get_raw_objects
 
 router = APIRouter(prefix=contrats_router.prefix)
+
+
+def get_pdf_cache(request: Request) -> PdfCache:
+    """Les PDF déjà produits (ticket 8fd811ef), partagés par la fiche et le lien public."""
+    cache: PdfCache = request.app.state.pdf_cache
+    return cache
+
+
+PdfCacheDep = Annotated[PdfCache, Depends(get_pdf_cache)]
 
 _CHANGED = ("created", "modified")
 
@@ -217,6 +226,7 @@ async def download_version_pdf(
     workdir: DraftWorkdirDep,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
+    cache: PdfCacheDep,
     key: str,
     name: str,
 ) -> Response:
@@ -230,8 +240,9 @@ async def download_version_pdf(
         source = await pdf_source(conn, space_id, found, draft=draft)
     except ContractError as exc:
         raise _error(exc) from None
-    # La mise en pages prend du calcul : hors de la boucle des requêtes.
-    pdf = await asyncio.to_thread(render_pdf, source)
+    # Déjà produit pour le même contenu : resservi (ticket 8fd811ef) ; sinon mis en pages
+    # hors de la boucle des requêtes.
+    pdf = await cache.pdf(source)
     return Response(
         content=pdf,
         media_type="application/pdf",

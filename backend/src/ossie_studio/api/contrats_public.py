@@ -25,7 +25,6 @@ un autre site (`Referrer-Policy`), toute ressource extérieure et toute indexati
 
 from __future__ import annotations
 
-import asyncio
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -38,11 +37,17 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from ossie_studio.api.branches import WorkdirDep
 from ossie_studio.api.common import ContratsRead, ContratsShare
 from ossie_studio.api.contrats import router as contrats_router
-from ossie_studio.api.contrats_pdf import PdfRead, pdf_filename, pdf_load, read_pdf
+from ossie_studio.api.contrats_pdf import (
+    PdfCacheDep,
+    PdfRead,
+    pdf_filename,
+    pdf_load,
+    read_pdf,
+)
 from ossie_studio.api.governance_common import CryptoDep
 from ossie_studio.audit.service import CREATED, DELETED, audited
 from ossie_studio.contrats.format import Contract, ContractError, read_contract
-from ossie_studio.contrats.pdf import pdf_renderer, render_pdf
+from ossie_studio.contrats.pdf import pdf_renderer
 from ossie_studio.contrats.public_links import (
     PUBLIC_PREFIX,
     PublicLink,
@@ -348,7 +353,12 @@ async def public_contract(
 
 @public_router.get("/{secret}/pdf")
 async def public_contract_pdf(
-    conn: ConnDep, crypto: CryptoDep, manager: WorkdirDep, secret: str, version: str = ""
+    conn: ConnDep,
+    crypto: CryptoDep,
+    manager: WorkdirDep,
+    cache: PdfCacheDep,
+    secret: str,
+    version: str = "",
 ) -> Response:
     """Le PDF de la version affichée, tel que publié (jamais « Brouillon »)."""
 
@@ -361,7 +371,8 @@ async def public_contract_pdf(
             base = public_path(secret)
             where = version_href(base, found.version.name)
             return RedirectResponse(where, status_code=303, headers=_HEADERS)
-        content = await asyncio.to_thread(render_pdf, source)
+        # Le même PDF que la fiche d'une vue sans modification : partagé (ticket 8fd811ef).
+        content = await cache.pdf(source)
         filename = pdf_filename(contract.key, found.version.name)
         return Response(
             content=content,

@@ -150,6 +150,7 @@ from ossie_studio.companions.sessions import CompanionSessions
 from ossie_studio.companions.turns import TurnJobs
 from ossie_studio.config import Settings
 from ossie_studio.contrats import rules as _contract_rules  # noqa: F401 — règle de publication des contrats
+from ossie_studio.contrats.pdf.cache import PdfCache
 from ossie_studio.crypto import CryptoService
 from ossie_studio.db import PoolBusyError, create_pool
 from ossie_studio.db.migrate import run_migrations
@@ -368,6 +369,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         settings.work_volume_path, read_follows_forge=settings.git_read_follows_forge
     )
     app.state.draft_views = DraftViewManager(app.state.workdir_manager)
+    # PDF de contrat déjà produits, resservis tant que leur contenu ne change pas (8fd811ef).
+    app.state.pdf_cache = PdfCache(settings.pdf_cache_max_bytes)
     app.state.source_downloader = SourceDownloader(
         settings.sources_volume_path,
         git_timeout=settings.source_git_timeout_seconds,

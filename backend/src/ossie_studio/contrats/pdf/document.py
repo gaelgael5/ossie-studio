@@ -138,7 +138,13 @@ class _NoFetch(URLFetcher):  # type: ignore[misc]  # WeasyPrint n'est pas typé
 
 def render_pdf(source: PdfSource) -> bytes:
     """Le PDF de la version. Même source, même PDF, octet pour octet."""
-    page = contract_html(source)
+    return pdf_from_html(contract_html(source))
+
+
+def pdf_from_html(page: str) -> bytes:
+    """La mise en pages d'une page de `contract_html` : même page, même PDF. Seul ce qui
+    est dans la page entre dans le PDF, ce qui permet au cache (`cache.py`) de tirer sa
+    clé de la page."""
     identifier = hashlib.sha256(page.encode("utf-8")).hexdigest()[:32].encode("ascii")
     pdf: bytes = HTML(string=page, url_fetcher=_NoFetch()).write_pdf(pdf_identifier=identifier)
     return pdf
