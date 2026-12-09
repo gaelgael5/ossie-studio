@@ -18,6 +18,7 @@ import { AttachDecisionDialog, AttachDecisionPrompt } from './DecisionDialogs'
 import { AttachDialog } from './AttachDialog'
 import { DecisionEditor } from './DecisionEditor'
 import { DecisionInspector } from './DecisionInspector'
+import type { GridCommit } from './decisionWriter'
 import { DiagramExportDialog } from './DiagramExport'
 import { cartoDecisionContentQuery } from './diagramQueries'
 import { useEditorContent, useEditorDirty } from './editorContent'
@@ -76,7 +77,7 @@ type Picking = {
   choices: CartoDmnTool[]
   admitted: CartoAttachAdmitted
   element: string
-  current?: string
+  current?: { cle: string; type?: string }
   resolve: (chosen: CartoDmnTool | null) => void
 }
 
@@ -110,6 +111,7 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
   const [toolboxCollapsed, setToolboxCollapsed] = useCollapsed('carto-dmn-toolbox')
   const [propsCollapsed, setPropsCollapsed] = useCollapsed('carto-dmn-props')
   const [revision, setRevision] = useState(0)
+  const gridCommit = useRef<GridCommit | null>(null)
   const summaryKey = ['carto-decision', spaceId, branchId, decisionKey]
   const decision = useQuery({
     queryKey: summaryKey,
@@ -175,8 +177,13 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
       ])
     },
   })
+  // Ticket a4ca4e9f : tout enregistrement (bouton, Ctrl+S, fenêtre « quitter ») écrit
+  // d'abord la saisie retenue de la grille, avant `mark()` : elle fait partie de l'envoi.
+  // Refusée par le composant, rien ne part (le refus est dans la grille, l'écran reste
+  // « modifié ») plutôt qu'un enregistrement sans la saisie.
+  const commitGrid = () => gridCommit.current?.() ?? true
   useUnsaved(EDITOR_ID, { label: data?.name ?? decisionKey, dirty: canWrite && dirty, saveable: true }, () =>
-    save.mutateAsync(),
+    commitGrid() ? save.mutateAsync() : Promise.reject(new Error('saisie refusée par le composant')),
   )
   useSaveShortcut(() => EDITOR_ID)
 
@@ -208,7 +215,7 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
       const answer = await api.listCartoDecisionAttachable(spaceId, branchId, decisionKey, context.kind)
       const chosen = await new Promise<CartoDmnTool | null>((resolve) =>
         setPicking({ choices: answer.objets, admitted: { archimate: answer.archimate ?? [], types: answer.types ?? [], tous: answer.tous },
-          element: context.kind, current: context.reference?.cle, resolve }),
+          element: context.kind, current: context.reference, resolve }),
       )
       if (!chosen) return null
       touch()
@@ -279,7 +286,9 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
               busy={save.isPending}
               busyText={t('cartoModelSaveBusy')}
               disabled={!dirty}
-              onClick={() => save.mutate()}
+              onClick={() => {
+                if (commitGrid()) save.mutate()
+              }}
             >
               {t('cartoModelSave')}
             </BusyButton>
@@ -406,6 +415,7 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
                     spaceId={spaceId}
                     branchId={branchId}
                     decisionKey={decisionKey}
+                    commitRef={gridCommit}
                     onAttached={(tool) => {
                       touch()
                       warnIfMissing(tool)

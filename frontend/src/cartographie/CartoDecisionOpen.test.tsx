@@ -17,6 +17,8 @@ vi.mock('./urbanDmn', async (importOriginal) => ({
 const XML = '<definitions id="DMN-REMISE"/>'
 // Le style des formes par type de l'espace, rendu avec le contenu (ticket 78636c31).
 let STYLES: Record<string, unknown> = {}
+// Les objets référencés rendus par `…/contenu` (ticket cfd71bdf : deux objets de même clé).
+let references: { cle: string; nom: string; type: string }[] = []
 // Ce que rend le composant : une décision dessinée.
 const SAVED_XML =
   '<definitions xmlns="https://www.omg.org/spec/DMN/20240513/MODEL/" ' +
@@ -168,6 +170,7 @@ const REFERENCES = [
   { cle: 'DEC-REMISE', nom: 'Remise accordée', type: 'decision' },
   { cle: 'OBJ-CLIENT', nom: 'Client final', type: 'document-metier' },
 ]
+references = REFERENCES
 
 function summary(detail: boolean) {
   return {
@@ -254,7 +257,7 @@ function setup(options: { capabilities?: string[]; detail?: boolean; saveRefused
         detail = true
         body = { ...summary(true), revision: 'draft:2' }
       } else if (p === `${BASE}/decisions/DMN-REMISE`) body = summary(detail)
-      else if (p === `${BASE}/decisions/DMN-REMISE/contenu`) body = { key: 'DMN-REMISE', content: XML, references: REFERENCES, styles: STYLES }
+      else if (p === `${BASE}/decisions/DMN-REMISE/contenu`) body = { key: 'DMN-REMISE', content: XML, references, styles: STYLES }
       else if (p === `${BASE}/decisions/DMN-REMISE/outils`) body = detail ? TOOLS : { detail_of: null, groupes: [] }
       else if (p === `${BASE}/decisions/DMN-REMISE/rattachables`) {
         // Triés par nom, comme le serveur ; Panier n'est pas relié à l'objet détaillé.
@@ -282,6 +285,7 @@ afterEach(() => {
   FakeDmn.decisionsFail = false
   FakeDmn.refs = []
   STYLES = {}
+  references = REFERENCES
   FakeDmn.openFails = false
 })
 
@@ -604,6 +608,36 @@ describe('Cartographie — décision en lecture seule (ticket 9bdd5298)', () => 
     const element = await editor()
     act(() => element.dispatchEvent(new Event('urban-dmn-change')))
     await waitFor(() => expect(screen.queryByText('modifié, non enregistré')).not.toBeInTheDocument())
+  })
+})
+
+// Ticket cfd71bdf : une clé n'est unique que dans son type ; le nom d'un objet rattaché se
+// cherchait par la clé seule, et deux éléments rattachés à `application/CRM` et
+// `objet-metier/CRM` prenaient le nom du premier.
+describe('Cartographie — noms des objets rattachés de même clé (ticket cfd71bdf)', () => {
+  const CRM = [
+    { cle: 'CRM', nom: 'CRM', type: 'application' },
+    { cle: 'CRM', nom: 'Fiche client CRM', type: 'objet-metier' },
+  ]
+  type ResolveName = (ref: { cle: string; type?: string }) => string | undefined
+  type Search = (text: string, candidates: unknown[]) => Promise<string[]>
+
+  it('resolveObjectName rend le nom de l’objet de ce type (critère 1)', async () => {
+    references = CRM
+    setup()
+    const element = await editor()
+    const resolve = element.delegates.resolveObjectName as ResolveName
+    expect(resolve({ cle: 'CRM', type: 'objet-metier' })).toBe('Fiche client CRM')
+    expect(resolve({ cle: 'CRM', type: 'application' })).toBe('CRM')
+  })
+
+  it('la recherche trouve un élément rattaché par le nom de l’objet de son type (critère 3)', async () => {
+    references = CRM
+    setup()
+    const element = await editor()
+    const search = element.delegates.search as Search
+    const candidate = { cle: 'CRM', libelle: 'Donnée client', trouve: false, rattache: true, objet: { cle: 'CRM', type: 'objet-metier', nom: 'ancien nom' } }
+    expect(await search('fiche', [candidate])).toEqual(['CRM'])
   })
 })
 

@@ -43,6 +43,9 @@ interface Registry {
   /** Vrai le temps d'un `go` de `useSwitchGuard` : la personne vient de répondre à sa
    *  fenêtre, la navigation qui suit ne doit pas la reposer (ticket 0820f4ac). */
   answered: React.MutableRefObject<boolean>
+  /** Les onglets dont un enregistrement lancé par Cmd+S / Ctrl+S est en cours (ticket
+   *  1d534d68). */
+  saving: React.MutableRefObject<Set<string>>
 }
 
 const UnsavedContext = createContext<Registry | null>(null)
@@ -65,6 +68,7 @@ export function UnsavedProvider({ children }: { children: ReactNode }) {
   const saves = useRef<Record<string, () => Promise<unknown>>>({})
   const discards = useRef<Record<string, () => void>>({})
   const answered = useRef(false)
+  const saving = useRef(new Set<string>())
   const set = useCallback((id: string, state: UnsavedState | null) => {
     const prev = live.current
     let next: Record<string, UnsavedState>
@@ -90,7 +94,7 @@ export function UnsavedProvider({ children }: { children: ReactNode }) {
     setEntries(next)
   }, [])
   useEffect(() => () => void dirtyRegistries.delete(live), [])
-  const value = useMemo(() => ({ entries, live, set, saves, discards, answered }), [entries, set])
+  const value = useMemo(() => ({ entries, live, set, saves, discards, answered, saving }), [entries, set])
   // La garde de navigation a besoin d'un routeur de données (useBlocker) ; sous
   // un MemoryRouter (tests), seule l'alerte du navigateur reste.
   const dataRouter = useContext(UNSAFE_DataRouterContext)
@@ -154,13 +158,23 @@ export function useSaveShortcut(prefix: () => string) {
     const onKeyDown = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey) || e.altKey || e.key.toLowerCase() !== 's') return
       e.preventDefault()
+      // Ticket 1d534d68 : la touche tenue répète l'appui ; ce n'est pas un nouvel appui.
+      if (e.repeat) return
       const { registry: reg, prefix: current } = latest.current
       if (!reg) return
       const wanted = current()
       for (const [id, state] of Object.entries(reg.entries)) {
         if (wanted && id.startsWith(wanted) && state.dirty && state.saveable) {
+          // Ticket 1d534d68 : rien tant que l'enregistrement lancé par le raccourci n'est
+          // pas revenu (comme le bouton, désactivé pendant l'attente). Lu dans une
+          // référence : `entries` reste « modifié » jusqu'au rendu qui suit le retour.
+          const save = reg.saves.current[id]
+          if (!save || reg.saving.current.has(id)) continue
+          reg.saving.current.add(id)
           // L'erreur éventuelle est montrée par l'onglet (même mutation que son bouton).
-          reg.saves.current[id]?.().catch(() => undefined)
+          save()
+            .catch(() => undefined)
+            .finally(() => reg.saving.current.delete(id))
         }
       }
     }

@@ -186,3 +186,23 @@ describe('modèle : une saisie de l’inspecteur faite pendant l’enregistremen
     expect(screen.queryByText('modifié, non enregistré')).not.toBeInTheDocument()
   })
 })
+
+describe('modèle : Ctrl+S répété pendant un enregistrement (ticket 1d534d68)', () => {
+  it('deux Ctrl+S rapprochés n’envoient qu’un PUT (critère 5)', async () => {
+    const server = setup()
+    const user = userEvent.setup()
+    await setCriticity(user, 'APP-BOUTIQUE', '4')
+    server.hold = true
+    await user.keyboard('{Control>}s{/Control}')
+    await waitFor(() => expect(server.puts).toHaveLength(1))
+    await user.keyboard('{Control>}s{/Control}')
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50))
+    })
+    expect(server.puts).toHaveLength(1)
+    await act(async () => server.release())
+    await reloaded(2)
+    await waitFor(() => expect(saveButton()).toBeDisabled())
+    expect(server.puts).toHaveLength(1)
+  })
+})

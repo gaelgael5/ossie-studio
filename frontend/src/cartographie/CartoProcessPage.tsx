@@ -70,7 +70,7 @@ type Picking = {
   choices: CartoBpmnObject[]
   admitted: CartoAttachAdmitted
   element: string
-  current?: string
+  current?: { cle: string; type?: string }
   resolve: (chosen: CartoBpmnObject | null) => void
 }
 
@@ -150,7 +150,7 @@ function ProcessScreen({ spaceId, branchId, processKey }: { spaceId: string; bra
         const answer = await api.listCartoProcessAttachable(spaceId, branchId, processKey, context.type)
         return new Promise<CartoBpmnObject | null>((resolve) =>
           setPicking({ choices: answer.objets, admitted: { archimate: answer.archimate ?? [], types: answer.types ?? [] },
-          element: context.type, current: context.cle, resolve }),
+          element: context.type, current: context.cle ? { cle: context.cle } : undefined, resolve }),
         )
       },
     }),

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { Link, RouterProvider, createMemoryRouter, useLocation, useNavigate } from 'react-router-dom'
@@ -125,10 +125,56 @@ describe('Cmd+S / Ctrl+S (ticket 718f28e5)', () => {
     expect(save).not.toHaveBeenCalled()
     await user.click(screen.getByRole('button', { name: 'modifier' }))
     press({ ctrlKey: true })
+    // Le premier enregistrement revient avant le second appui (ticket 1d534d68).
+    await act(async () => undefined)
     press({ metaKey: true })
     expect(save).toHaveBeenCalledTimes(2)
     // Une autre touche n'est pas interceptée.
     expect(press({ key: 'a', ctrlKey: true }).defaultPrevented).toBe(false)
+  })
+
+  // Ticket 1d534d68 : le raccourci se comporte comme le bouton « Enregistrer », protégé
+  // contre le double clic. Deux enregistrements concurrents du même contenu faisaient
+  // refuser le second (relation déjà créée) et afficher son erreur après un succès.
+  it('deux Ctrl+S rapprochés : un seul enregistrement tant que le premier n’est pas revenu (1d534d68, critères 1 et 4)', async () => {
+    const user = userEvent.setup()
+    let finish = () => undefined as void
+    const save = vi.fn(() => new Promise<void>((resolve) => (finish = resolve)))
+    setup(save)
+    await user.click(screen.getByRole('button', { name: 'modifier' }))
+    press({ ctrlKey: true })
+    // Toujours intercepté pendant l'enregistrement : jamais « Enregistrer sous ».
+    expect(press({ ctrlKey: true }).defaultPrevented).toBe(true)
+    expect(press({ metaKey: true }).defaultPrevented).toBe(true)
+    expect(save).toHaveBeenCalledTimes(1)
+    await act(async () => finish())
+  })
+
+  it('touche tenue (répétition du clavier) : aucun enregistrement de plus (1d534d68, critère 2)', async () => {
+    const user = userEvent.setup()
+    const save = vi.fn(() => Promise.resolve())
+    setup(save)
+    await user.click(screen.getByRole('button', { name: 'modifier' }))
+    press({ ctrlKey: true })
+    await act(async () => undefined)
+    expect(press({ ctrlKey: true, repeat: true }).defaultPrevented).toBe(true)
+    expect(save).toHaveBeenCalledTimes(1)
+  })
+
+  it('après le retour du premier (succès ou échec), un nouveau Ctrl+S relance l’enregistrement (1d534d68, critère 3)', async () => {
+    const user = userEvent.setup()
+    const save = vi
+      .fn<() => Promise<unknown>>()
+      .mockImplementationOnce(() => Promise.reject(new Error('refusé')))
+      .mockImplementation(() => Promise.resolve())
+    setup(save)
+    await user.click(screen.getByRole('button', { name: 'modifier' }))
+    press({ ctrlKey: true })
+    await act(async () => undefined)
+    press({ ctrlKey: true })
+    await act(async () => undefined)
+    press({ ctrlKey: true })
+    expect(save).toHaveBeenCalledTimes(3)
   })
 
   it('n’enregistre pas un onglet qui n’est pas affiché', async () => {

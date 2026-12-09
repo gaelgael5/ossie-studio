@@ -35,7 +35,7 @@ import { IconButton } from '../components/IconButton'
 import { TypeInspector } from './TypeInspector'
 import type { SaveProblem } from './TypeInspector'
 import { ProblemSummary } from './ProblemSummary'
-import { RelationRepair, isRepairable } from './RelationRepair'
+import { RelationRepair, isRepairable, withoutRepaired } from './RelationRepair'
 import { DetailDocumentLinks, TypeDetailStandards, declaredDetails, detailsValue, orderedDetails } from './TypeDetailStandards'
 import { WikiHelp } from '../components/WikiHelp'
 import type { WikiTopic } from '../components/WikiHelp'
@@ -275,11 +275,30 @@ function TypeEditor({
     setShownRelationComputed(savedRelationComputed)
     setRelationComputed(savedRelationComputed)
   }
+  // Ticket c945c778 : le document en cours, moins les écarts que « Corriger » vient de
+  // retirer du fichier, et le YAML que la correction a rendu. Relu, ce YAML ne remplace
+  // pas le texte : les modifications non enregistrées sont gardées.
+  const [rebased, setRebased] = useState<{ yaml: string; text: string } | null>(null)
+  let keptEdits = false
+  if (rebased && shown !== detail.yaml) {
+    setRebased(null)
+    if (
+      rebased.yaml === detail.yaml &&
+      sameCategories(shownCats, detail.categories) &&
+      sameConstraints(shownConstraints, savedConstraints) &&
+      sameComputed(shownComputed, savedComputed)
+    ) {
+      setShown(detail.yaml)
+      setText(rebased.text)
+      keptEdits = true
+    }
+  }
   if (
-    shown !== detail.yaml ||
-    !sameCategories(shownCats, detail.categories) ||
-    !sameConstraints(shownConstraints, savedConstraints) ||
-    !sameComputed(shownComputed, savedComputed)
+    !keptEdits &&
+    (shown !== detail.yaml ||
+      !sameCategories(shownCats, detail.categories) ||
+      !sameConstraints(shownConstraints, savedConstraints) ||
+      !sameComputed(shownComputed, savedComputed))
   ) {
     setShownComputed(savedComputed)
     setComputed(savedComputed)
@@ -389,7 +408,16 @@ function TypeEditor({
   // Écarts `x-relations` caducs retirés du fichier (ticket 18f04aa8).
   const repair = useMutation({
     mutationFn: () => api.repairCartoTypeRelations(spaceId, branchId, detail.slug),
-    onSuccess: invalidate,
+    onSuccess: (answer) => {
+      // Ticket c945c778 : type modifié, la correction s'applique aussi au document en
+      // cours (l'écriture immédiate du fichier reste) ; sans quoi la relecture remplaçait
+      // les modifications, et les garder sans retirer l'écart faisait refuser l'enregistrement.
+      if (dirty && parsed.ok) {
+        const fields = answer.fixed.map((p) => p.field)
+        setRebased({ yaml: answer.yaml, text: modelText(withoutRepaired(parsed.model, fields)) })
+      }
+      return invalidate()
+    },
   })
   const remove = useMutation({
     mutationFn: () => api.deleteCartoType(spaceId, branchId, detail.slug),
@@ -643,7 +671,9 @@ function TypeEditor({
         readOnly={readOnly}
         busy={repair.isPending}
         error={repair.error}
-        onRepair={() => repair.mutate()}
+        // Texte illisible et modifié : la correction ne peut pas s'y appliquer, la question
+        // habituelle est posée avant que la relecture ne le remplace (ticket c945c778).
+        onRepair={() => (dirty && !parsed.ok ? guardSwitch([EDITOR_ID], () => repair.mutate()) : repair.mutate())}
       />
       {/* Sous l'en-tête et non sous les éditeurs : un enregistrement refusé (nom de
           propriété invalide…) passait inaperçu en bas de page (ticket 859579bb). */}

@@ -24,6 +24,26 @@ const KEY_FORMAT = /^[A-Z0-9]+(?:-[A-Z0-9]+)*$/
 
 type Choice = { cle: string; nom: string; type: string }
 
+// Ticket 40834922 : une clé n'est unique que dans son type (ticket 421832ee). Le choix est
+// retenu par `type/CLÉ` : par la clé seule, cliquer « role-externe/DUPONT » surlignait
+// aussi « role/DUPONT » et rendait le premier des deux à l'éditeur.
+const choiceId = (c: { cle: string; type: string }) => `${c.type}/${c.cle}`
+
+/** L'objet déjà rattaché, présélectionné. L'éditeur BPMN ne donne que sa clé : présente
+ *  dans plusieurs types, rien n'est présélectionné plutôt qu'un objet au hasard. */
+function initialChoice(choices: Choice[], current?: { cle: string; type?: string }): string {
+  if (!current) return ''
+  // Un type absent de la liste (objet retypé, fichier venu d'un autre espace) ne désigne
+  // rien : repli sur la clé seule, comme le serveur pour retrouver un objet.
+  const exact = current.type ? choiceId({ cle: current.cle, type: current.type }) : ''
+  if (exact && choices.some((c) => choiceId(c) === exact)) return exact
+  // Un élément posé depuis la boîte à outils BPMN porte `type/CLÉ` quand sa clé est
+  // ambiguë (`process_tools.tool_key`) : c'est déjà l'identifiant voulu.
+  if (current.cle.includes('/')) return current.cle
+  const same = choices.filter((c) => c.cle === current.cle)
+  return same.length === 1 ? choiceId(same[0]!) : ''
+}
+
 export function AttachDialog<T extends Choice>({
   spaceId,
   branchId,
@@ -39,7 +59,8 @@ export function AttachDialog<T extends Choice>({
   branchId: string
   choices: T[]
   admitted: CartoAttachAdmitted
-  current?: string
+  /** L'objet déjà rattaché ; son type quand l'éditeur le donne (DMN), sinon la clé seule. */
+  current?: { cle: string; type?: string }
   /** Droit d'écrire dans la cartographie : « + Nouveau » n'apparaît pas sans lui. */
   canCreate: boolean
   /** Relit les objets rattachables, l'objet créé compris (il doit avoir leur forme). */
@@ -51,7 +72,7 @@ export function AttachDialog<T extends Choice>({
   const queryClient = useQueryClient()
   const [choices, setChoices] = useState(initial)
   const [search, setSearch] = useState('')
-  const [chosen, setChosen] = useState(current ?? '')
+  const [chosen, setChosen] = useState(() => initialChoice(initial, current))
   const [creating, setCreating] = useState(false)
   // Droit « créer » par type (ticket e33f145d) : un type interdit reste proposé, grisé
   // avec la raison au survol (Gael, 06/12/2026 : dans les diagrammes, griser, pas masquer).
@@ -63,7 +84,7 @@ export function AttachDialog<T extends Choice>({
   const [typedKey, setTypedKey] = useState<string | null>(null)
   const needle = asciiLower(search.trim())
   const matches = (c: Choice) => !needle || asciiLower(`${c.nom} ${c.cle}`).includes(needle)
-  const picked = choices.find((c) => c.cle === chosen)
+  const picked = choices.find((c) => choiceId(c) === chosen)
   // Tous les objets admis (DMN, ticket 43d5f5f4) : la liste de tous les types ArchiMate
   // ferait une phrase illisible, on dit « n'importe quel objet ».
   const kinds = admitted.tous ? t('cartoAttachAnyKind') : admitted.archimate.map((a) => a.label).join(t('cartoAttachOr'))
@@ -93,13 +114,13 @@ export function AttachDialog<T extends Choice>({
   const known = new Set(admitted.types.map((ty) => ty.slug))
   const strays = choices.filter((c) => !known.has(c.type) && matches(c))
   const option = (c: Choice) => (
-    <li key={`${c.type}/${c.cle}`}>
+    <li key={choiceId(c)}>
       <button
         type="button"
         role="option"
-        aria-selected={c.cle === chosen}
-        className={`carto-pick${c.cle === chosen ? ' active' : ''}`}
-        onClick={() => setChosen(c.cle)}
+        aria-selected={choiceId(c) === chosen}
+        className={`carto-pick${choiceId(c) === chosen ? ' active' : ''}`}
+        onClick={() => setChosen(choiceId(c))}
       >
         <span>{c.nom}</span>
         <span className="mono muted small">{c.cle}</span>

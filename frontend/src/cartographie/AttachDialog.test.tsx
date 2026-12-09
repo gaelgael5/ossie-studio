@@ -24,6 +24,7 @@ function setup(
   after: CartoBpmnObject[] = choices,
   status = 201,
   kindRights: unknown = {},
+  current?: { cle: string; type?: string },
 ) {
   const posts: unknown[] = []
   vi.stubGlobal(
@@ -52,6 +53,7 @@ function setup(
           branchId="B"
           choices={choices}
           admitted={admitted}
+          current={current}
           canCreate
           reload={reload}
           onChoose={onChoose}
@@ -129,5 +131,50 @@ describe('Fenêtre « Rattacher »', () => {
     expect(dialog).toHaveTextContent('Cet élément se rattache à n’importe quel objet de la cartographie.')
     expect(within(dialog).getByRole('option', { name: /CRM/ })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '+ Nouveau : Application' })).toBeInTheDocument()
+  })
+})
+
+// Ticket 40834922 : une clé n'est unique que dans son type (ticket 421832ee) ; la fenêtre
+// désigne un objet par son type et sa clé, du clic jusqu'à l'objet rendu à l'éditeur.
+describe('Fenêtre « Rattacher » : deux objets de même clé et de types différents (ticket 40834922)', () => {
+  const INTERNE = { cle: 'DUPONT', nom: 'Dupont (interne)', type: 'role' }
+  const PRESTATAIRE = { cle: 'DUPONT', nom: 'Dupont (prestataire)', type: 'role-externe' }
+  const selected = () => screen.getAllByRole('option').filter((o) => o.getAttribute('aria-selected') === 'true')
+
+  it('cliquer le second surligne cette seule ligne, « Rattacher » rend le second (critère 1)', async () => {
+    const { onChoose } = setup([INTERNE, PRESTATAIRE], ROLE)
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('option', { name: /Dupont \(prestataire\)/ }))
+    expect(selected()).toEqual([screen.getByRole('option', { name: /Dupont \(prestataire\)/ })])
+    await user.click(screen.getByRole('button', { name: 'Rattacher' }))
+    expect(onChoose).toHaveBeenCalledWith(PRESTATAIRE)
+  })
+
+  it('objet courant donné avec son type : seule sa ligne est présélectionnée (critère 2)', async () => {
+    const { onChoose } = setup([INTERNE, PRESTATAIRE], ROLE, undefined, 201, {}, { cle: 'DUPONT', type: 'role-externe' })
+    expect(selected()).toEqual([screen.getByRole('option', { name: /Dupont \(prestataire\)/ })])
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Rattacher' }))
+    expect(onChoose).toHaveBeenCalledWith(PRESTATAIRE)
+  })
+
+  it('objet courant donné par sa clé seule, présente dans deux types : aucune ligne présélectionnée (critère 2)', () => {
+    setup([INTERNE, PRESTATAIRE], ROLE, undefined, 201, {}, { cle: 'DUPONT' })
+    expect(selected()).toEqual([])
+    expect(screen.getByRole('button', { name: 'Rattacher' })).toBeDisabled()
+  })
+
+  it('objet courant donné avec un type absent de la liste : repli sur la clé seule si elle est unique', () => {
+    setup([INTERNE, { cle: 'MARTIN', nom: 'Martin', type: 'role-externe' }], ROLE, undefined, 201, {}, { cle: 'DUPONT', type: 'autre-espace' })
+    expect(selected()).toEqual([screen.getByRole('option', { name: /Dupont \(interne\)/ })])
+  })
+
+  it('objet courant posé depuis la boîte à outils BPMN sous la forme « type/CLÉ » : sa ligne est présélectionnée', () => {
+    setup([INTERNE, PRESTATAIRE], ROLE, undefined, 201, {}, { cle: 'role-externe/DUPONT' })
+    expect(selected()).toEqual([screen.getByRole('option', { name: /Dupont \(prestataire\)/ })])
+  })
+
+  it('objet courant donné par sa clé seule, sans collision : sa ligne est présélectionnée (critère 3)', () => {
+    setup([INTERNE, { cle: 'MARTIN', nom: 'Martin', type: 'role-externe' }], ROLE, undefined, 201, {}, { cle: 'DUPONT' })
+    expect(selected()).toEqual([screen.getByRole('option', { name: /Dupont \(interne\)/ })])
   })
 })

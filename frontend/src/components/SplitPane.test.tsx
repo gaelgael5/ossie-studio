@@ -1,6 +1,7 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import '../i18n'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { useEffect } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SplitPane, clampWidth } from './SplitPane'
 
@@ -117,5 +118,90 @@ describe('SplitPane', () => {
     render(tree)
     fireEvent.click(screen.getByRole('button', { name: 'Rouvrir : Propriétés' }))
     expect(screen.getByText('propriétés')).toBeInTheDocument()
+  })
+})
+
+// Ticket 38acf87b : le côté qui reste porte souvent un éditeur (dessin en cours, pile
+// d'annulation) ; replier l'autre côté ne doit jamais le démonter.
+const mounts = { left: 0, right: 0, leftUnmount: 0, rightUnmount: 0 }
+function Probe({ side }: { side: 'left' | 'right' }) {
+  useEffect(() => {
+    mounts[side] += 1
+    return () => {
+      mounts[`${side}Unmount`] += 1
+    }
+  }, [side])
+  return <p>{side}</p>
+}
+
+/** Monte une SplitPane repliable de largeur `box.width`, modifiable ensuite ; le
+ *  ResizeObserver factice permet de rejouer un changement de largeur du conteneur. */
+function mountProbes(collapsible: 'left' | 'right') {
+  mounts.left = mounts.right = mounts.leftUnmount = mounts.rightUnmount = 0
+  const box = { width: 1000 }
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
+    () => ({ x: 0, y: 0, top: 0, left: 0, right: box.width, bottom: 400, width: box.width, height: 400, toJSON: () => ({}) }) as DOMRect,
+  )
+  const observers: (() => void)[] = []
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(callback: () => void) {
+        observers.push(callback)
+      }
+      observe() {}
+      disconnect() {}
+    },
+  )
+  vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('{}') })))
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <SplitPane id={`probe-${collapsible}`} left={<Probe side="left" />} right={<Probe side="right" />} collapsible={collapsible} collapseLabel="Volet" />
+    </QueryClientProvider>,
+  )
+  const resize = (width: number) => {
+    box.width = width
+    act(() => observers.forEach((notify) => notify()))
+  }
+  return { resize }
+}
+
+describe('SplitPane repliable : le côté qui reste garde son montage (ticket 38acf87b)', () => {
+  it('collapsible="right" : replier puis rouvrir garde le côté gauche monté', () => {
+    mountProbes('right')
+    fireEvent.click(screen.getByRole('button', { name: 'Replier : Volet' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Rouvrir : Volet' }))
+    expect(mounts.left).toBe(1)
+    expect(mounts.leftUnmount).toBe(0)
+  })
+
+  it('collapsible="left" : replier puis rouvrir garde le côté droit monté (critère 2)', () => {
+    mountProbes('left')
+    fireEvent.click(screen.getByRole('button', { name: 'Replier : Volet' }))
+    expect(screen.queryByText('left')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Rouvrir : Volet' }))
+    expect(screen.getByText('left')).toBeInTheDocument()
+    expect(mounts.right).toBe(1)
+    expect(mounts.rightUnmount).toBe(0)
+  })
+
+  it('collapsible="left", replié : passer sous le seuil d’empilement puis revenir garde le côté droit monté (critère 3)', () => {
+    const { resize } = mountProbes('left')
+    fireEvent.click(screen.getByRole('button', { name: 'Replier : Volet' }))
+    resize(400)
+    expect(screen.getByTestId('split-probe-left')).toHaveClass('split-pane-stacked')
+    resize(1000)
+    expect(screen.getByRole('button', { name: 'Rouvrir : Volet' })).toBeInTheDocument()
+    expect(mounts.right).toBe(1)
+    expect(mounts.rightUnmount).toBe(0)
+  })
+
+  it('collapsible="right", replié : passer sous le seuil d’empilement puis revenir garde le côté gauche monté (critère 3)', () => {
+    const { resize } = mountProbes('right')
+    fireEvent.click(screen.getByRole('button', { name: 'Replier : Volet' }))
+    resize(400)
+    resize(1000)
+    expect(mounts.left).toBe(1)
+    expect(mounts.leftUnmount).toBe(0)
   })
 })
