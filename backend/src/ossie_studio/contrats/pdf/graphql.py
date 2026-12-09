@@ -35,7 +35,15 @@ from collections.abc import Sequence
 from typing import Literal, TypedDict
 
 from ossie_studio.contrats.format import Contract, ContractError
-from ossie_studio.contrats.pdf.api import api_reader, operation_schemas_html, schemas_of
+from ossie_studio.contrats.pdf.api import (
+    TypeText,
+    api_reader,
+    bullet_list,
+    operation_schemas_html,
+    required_html,
+    schemas_of,
+    type_html,
+)
 from ossie_studio.contrats.pdf.document import PdfContent
 from ossie_studio.contrats.pdf.html import Html, esc, facts, join, mono, muted, table, tag
 from ossie_studio.contrats.pdf.markdown import markdown_html
@@ -80,20 +88,9 @@ KIND_LABELS = {
     "union": "union",
     "scalar": "valeur simple",
 }
-UNDESCRIBED = "non décrit"
 
 
 # --- La vue, commune à la fiche, à la page publique et au PDF --------------------------------
-
-
-class TypeText(TypedDict):
-    """Un type écrit comme en GraphQL : `before` + nom + `after` (`[`, `Element`, `!]!`)."""
-
-    before: str
-    name: str
-    after: str
-    anchor: str  # "" : pas de lien (scalaire natif, type non décrit)
-    undescribed: bool
 
 
 class ArgumentView(TypedDict):
@@ -312,24 +309,6 @@ def _presentation(view: GraphqlView) -> Html:
     )
 
 
-def _type_html(text: TypeText) -> Html:
-    name = (
-        Html(f'<a href="#{text["anchor"]}">{esc(text["name"])}</a>')
-        if text["anchor"]
-        else esc(text["name"])
-    )
-    shown = Html(f'<span class="mono">{esc(text["before"])}{name}{esc(text["after"])}</span>')
-    if text["undescribed"]:
-        return Html(f'{shown} <span class="pill">{esc(UNDESCRIBED)}</span>')
-    return shown
-
-
-def _required(required: bool) -> Html:
-    if required:
-        return Html('<span class="pill required">obligatoire</span>')
-    return Html('<span class="pill">facultatif</span>')
-
-
 def _description(html: str, cls: str) -> Html:
     return Html(f'<div class="{cls}">{html}</div>') if html else Html("")
 
@@ -353,13 +332,13 @@ def _operation(root: str, op: OperationView, contract: Contract) -> Html:
     )
     items = [
         Html(
-            f'<strong class="mono">{esc(a["name"])}</strong> {_required(a["required"])}'
-            f" — {_type_html(a['type'])}{_description(a['description'], 'small muted')}"
+            f'<strong class="mono">{esc(a["name"])}</strong> {required_html(a["required"])}'
+            f" — {type_html(a['type'])}{_description(a['description'], 'small muted')}"
         )
         for a in op["arguments"]
     ]
-    give = _list(items) if items else Html(f'<p class="muted">{esc("Rien à donner.")}</p>')
-    get = Html(f"<p>{_type_html(op['type'])}</p>")
+    give = bullet_list(items) if items else Html(f'<p class="muted">{esc("Rien à donner.")}</p>')
+    get = Html(f"<p>{type_html(op['type'])}</p>")
     return Html(
         f'<article class="op op-{root}">'
         f'<h4 class="op-head">{head}</h4>'
@@ -373,10 +352,6 @@ def _operation(root: str, op: OperationView, contract: Contract) -> Html:
         f"{operation_schemas_html(schemas_of(contract, op['label']), 'h5')}"
         "</article>"
     )
-
-
-def _list(items: Sequence[Html]) -> Html:
-    return Html("<ul>" + "".join(f"<li>{i}</li>" for i in items) + "</ul>")
 
 
 def _types(view: GraphqlView) -> Html:
@@ -402,7 +377,7 @@ def _type(typedef: TypeView) -> Html:
         _description(typedef["description"], "object-desc"),
     ]
     if typedef["interfaces"]:
-        links = join((_type_html(i) for i in typedef["interfaces"]), ", ")
+        links = join((type_html(i) for i in typedef["interfaces"]), ", ")
         parts.append(Html(f"<p>{esc('Respecte :')} {links}</p>"))
     if kind in ("object", "interface", "input"):
         parts.append(_fields(typedef["fields"], inputs=kind == "input"))
@@ -410,7 +385,7 @@ def _type(typedef: TypeView) -> Html:
         values = join((mono(v) for v in typedef["values"]), ", ")
         parts.append(Html(f"<p>{esc('Valeurs possibles :')} {values or esc('aucune')}</p>"))
     elif kind == "union":
-        members = join((_type_html(m) for m in typedef["members"]), ", ")
+        members = join((type_html(m) for m in typedef["members"]), ", ")
         parts.append(Html(f"<p>{esc('Peut être :')} {members or esc('rien')}</p>"))
     elif not typedef["description"]:
         parts.append(Html(f'<p class="muted">{esc("Une valeur simple, décrite par son nom.")}</p>'))
@@ -424,12 +399,12 @@ def _fields(fields: Sequence[FieldView], *, inputs: bool) -> Html:
     for f in fields:
         name = Html(f'<strong class="mono">{esc(f["name"])}</strong>')
         if inputs:
-            name = Html(f"{name} {_required(f['required'])}")
+            name = Html(f"{name} {required_html(f['required'])}")
         described = _description(f["description"], "field-desc")
         if f["arguments"]:
             arguments = join(
                 (
-                    Html(f'<span class="mono">{esc(a["name"])}</span> : {_type_html(a["type"])}')
+                    Html(f'<span class="mono">{esc(a["name"])}</span> : {type_html(a["type"])}')
                     for a in f["arguments"]
                 ),
                 ", ",
@@ -437,5 +412,5 @@ def _fields(fields: Sequence[FieldView], *, inputs: bool) -> Html:
             described = Html(
                 f'{described}<div class="small">{muted("Arguments :")} {arguments}</div>'
             )
-        rows.append((name, _type_html(f["type"]), described))
+        rows.append((name, type_html(f["type"]), described))
     return table(("Champ", "Type", "Description"), rows, widths=(26, 30, 44))

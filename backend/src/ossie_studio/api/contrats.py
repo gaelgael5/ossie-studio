@@ -41,6 +41,7 @@ from ossie_studio.contrats.format import (
     CONTRATS_DIR,
     FORMAT_GRAPHQL,
     FORMAT_OPENAPI,
+    FORMAT_WSDL,
     FORMATS,
     Contract,
     ContractDocument,
@@ -85,6 +86,7 @@ from ossie_studio.contrats.operations import (
 from ossie_studio.contrats.owner import resolve_owner
 from ossie_studio.contrats.pdf import pdf_renderer
 from ossie_studio.contrats.pdf.graphql import GraphqlView, graphql_view
+from ossie_studio.contrats.pdf.wsdl import WsdlView, wsdl_view
 from ossie_studio.contrats.raw import RawContracts, db_with_contents, split_raw_path
 from ossie_studio.contrats.schema_model import SCHEMA_FORMATS
 from ossie_studio.contrats.schemas import flow_payload, schemas_payload
@@ -93,7 +95,7 @@ from ossie_studio.deps import ConnDep
 from ossie_studio.drafts.store import db_get_draft, db_list_object_states
 from ossie_studio.errors import ApiError
 from ossie_studio.models import User
-from ossie_studio.parsers import graphql, openapi
+from ossie_studio.parsers import graphql, openapi, wsdl
 from ossie_studio.parsers.base import ParserError
 from ossie_studio.parsers.openapi_full import readable_contract
 from ossie_studio.problems import Problem
@@ -1089,14 +1091,14 @@ async def get_version(
 ) -> dict[str, object]:
     """Le contenu d'une version : le texte brut et sa « lecture facile » — celle de
     l'explorateur raw pour OpenAPI (`readable`), celle de la page publique et du PDF pour
-    GraphQL (`view`, ticket 9a218c2b). Un fichier qui ne se lit pas : `readable_error` dit
-    pourquoi, la fiche l'affiche à la place de la lecture facile. Une version marquée
-    depuis raw se lit dans la copie que la collecte tient à jour, en base."""
+    GraphQL et WSDL (`view`, tickets 9a218c2b et 48c488ed). Un fichier qui ne se lit pas :
+    `readable_error` dit pourquoi, la fiche l'affiche à la place de la lecture facile. Une
+    version marquée depuis raw se lit dans la copie que la collecte tient à jour, en base."""
     contract, rel, raw = await _version_content(
         conn, crypto, workdir, space_id, branch_id, user, key, name
     )
     readable = None
-    view: GraphqlView | None = None
+    view: GraphqlView | WsdlView | None = None
     error: str | None = None
     if contract.format == FORMAT_OPENAPI:
         try:
@@ -1106,6 +1108,11 @@ async def get_version(
     elif contract.format == FORMAT_GRAPHQL:
         try:
             view = graphql_view(graphql.read_contract(rel, raw))
+        except ParserError as exc:
+            error = exc.detail or exc.code
+    elif contract.format == FORMAT_WSDL:
+        try:
+            view = wsdl_view(wsdl.read_wsdl(raw))
         except ParserError as exc:
             error = exc.detail or exc.code
     return {

@@ -288,12 +288,13 @@ async def test_contrat_retire_puis_domaine_change(space: ApiSpace, anonymous: As
 
 
 # --- Critère 10 : un format sans rendu ne se diffuse pas ; un contrat non publié non plus ----
-# (OpenAPI se diffuse depuis le ticket 4fe25600 ; GraphQL pas encore.)
+# (OpenAPI, GraphQL et WSDL se diffusent depuis les tickets 4fe25600, 9a218c2b et 48c488ed ;
+# Avro pas encore.)
 
 
 async def test_contrat_d_api_et_contrat_non_publie(space: ApiSpace) -> None:
     forge_edit(
-        space, {"contrats/tests.ctr-api.contrat.yaml": "cle: CTR-API\nnom: API\nformat: wsdl\n"}
+        space, {"contrats/tests.ctr-api.contrat.yaml": "cle: CTR-API\nnom: API\nformat: avro\n"}
     )
     refused = await space.client.post(_diffusion(space, "CTR-API"))
     assert (refused.status_code, refused.json()["error"]) == (422, "contract_share_unsupported")

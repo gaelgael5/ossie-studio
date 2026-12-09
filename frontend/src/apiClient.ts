@@ -4567,26 +4567,28 @@ export interface ContratVersionContent {
   text: string
   /** Lecture facile d'une version OpenAPI (celle de l'explorateur raw). */
   readable: RawContractDetail['readable']
-  /** Lecture facile des autres formats d'API (GraphQL, ticket 9a218c2b) : la même vue que
-   * la page publique et le PDF (`backend/src/ossie_studio/contrats/pdf/graphql.py`). */
+  /** Lecture facile des autres formats d'API (GraphQL, ticket 9a218c2b ; WSDL, ticket
+   * 48c488ed) : la même vue que la page publique et le PDF
+   * (`backend/src/ossie_studio/contrats/pdf/graphql.py`, `wsdl.py`). */
   view: ContratReadableView | null
   /** Le fichier ne se lit pas : pourquoi (la fiche le dit à la place de la lecture facile). */
   readable_error: string | null
 }
 
-/** Un type écrit comme en GraphQL : `before` + nom + `after` (`[`, `Element`, `!]!`). */
-export interface GraphqlTypeText {
+/** Un type écrit dans la notation de son format : `before` + nom + `after` (`[`, `Element`,
+ * `!]!` en GraphQL). Commun aux lectures faciles GraphQL et WSDL. */
+export interface ReadableTypeText {
   before: string
   name: string
   after: string
-  /** Ancre de sa description dans la vue ; vide : pas de lien (scalaire natif, non décrit). */
+  /** Ancre de sa description dans la vue ; vide : pas de lien (type de base, non décrit). */
   anchor: string
   undescribed: boolean
 }
 
 export interface GraphqlArgument {
   name: string
-  type: GraphqlTypeText
+  type: ReadableTypeText
   required: boolean
   /** HTML produit par le serveur à partir du Markdown : sans HTML brut ni image. */
   description: string
@@ -4614,13 +4616,107 @@ export interface GraphqlView {
     description: string
     fields: GraphqlField[]
     values: string[]
-    members: GraphqlTypeText[]
-    interfaces: GraphqlTypeText[]
+    members: ReadableTypeText[]
+    interfaces: ReadableTypeText[]
   }[]
 }
 
-/** Lecture facile servie par le serveur, selon le format (WSDL et Avro suivront). */
-export type ContratReadableView = GraphqlView
+export type WsdlFacetName =
+  | 'length'
+  | 'minLength'
+  | 'maxLength'
+  | 'pattern'
+  | 'minInclusive'
+  | 'maxInclusive'
+  | 'minExclusive'
+  | 'maxExclusive'
+  | 'totalDigits'
+  | 'fractionDigits'
+
+export interface WsdlFacet {
+  /** Libellé : `wsdlReadable.facet.*`. */
+  facet: WsdlFacetName
+  value: string
+}
+
+export interface WsdlRestriction {
+  values: string[]
+  facets: WsdlFacet[]
+  /** Une liste de valeurs (`xs:list`). */
+  item: ReadableTypeText | null
+  /** L'une des valeurs (`xs:union`). */
+  members: ReadableTypeText[]
+}
+
+export interface WsdlField {
+  /** « * » : n'importe quel élément (`xs:any`). */
+  name: string
+  /** Nom vide : structure anonyme, décrite par `fields`. */
+  type: ReadableTypeText
+  required: boolean
+  repeated: boolean
+  /** Un seul des champs du choix. */
+  choice: boolean
+  attribute: boolean
+  /** Texte de la documentation XSD (jamais du HTML). */
+  description: string
+  restriction: WsdlRestriction | null
+  fields: WsdlField[]
+}
+
+export type WsdlDerivation = 'extension' | 'restriction' | 'type' | ''
+
+export interface WsdlStructure {
+  base: ReadableTypeText | null
+  derivation: WsdlDerivation
+  /** La valeur d'un type complexe à contenu simple. */
+  content: ReadableTypeText | null
+  fields: WsdlField[]
+  restriction: WsdlRestriction | null
+}
+
+export type WsdlKind = 'complex' | 'simple' | 'element'
+
+export interface WsdlType extends WsdlStructure {
+  name: string
+  kind: WsdlKind
+  anchor: string
+  description: string
+}
+
+export interface WsdlMessage {
+  name: string
+  message: string
+  /** Message cité mais absent du fichier. */
+  undescribed: boolean
+  parts: { name: string; type: ReadableTypeText; structure: WsdlStructure | null }[]
+}
+
+export interface WsdlOperation {
+  name: string
+  /** Le nom des opérations du contrat et des schémas complémentaires. */
+  label: string
+  description: string
+  /** Action SOAP. */
+  action: string
+  input: WsdlMessage | null
+  output: WsdlMessage | null
+  faults: WsdlMessage[]
+}
+
+export interface WsdlView {
+  kind: 'wsdl'
+  name: string
+  description: string
+  services: { name: string; description: string; ports: { name: string; address: string; protocol: string; style: string }[] }[]
+  interfaces: { name: string; description: string; operations: WsdlOperation[] }[]
+  types: WsdlType[]
+  /** Fichiers cités sans être lus. */
+  imports: string[]
+}
+
+/** Lecture facile servie par le serveur, selon le format (Avro suivra). */
+export type ContratReadableView = GraphqlView | WsdlView
 
 /** Un contrat ou un document de raw exposé dans un contrat (ticket 072448de). */
 export interface ContratExposure {

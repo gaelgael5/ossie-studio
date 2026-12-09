@@ -10218,3 +10218,14 @@ a.theme-row-label:hover {
 .gql-fields td:first-child {
   white-space: nowrap;
 }
+
+/* Lecture facile WSDL (ticket 48c488ed) : la documentation du fichier est du texte, ses
+   lignes sont gardées ; une partie de message et sa structure. */
+.wsdl-text {
+  white-space: pre-line;
+}
+
+.wsdl-part + .wsdl-part,
+.wsdl-faults {
+  margin-top: 8px;
+}
