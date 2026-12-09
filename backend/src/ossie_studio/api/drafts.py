@@ -19,7 +19,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict
 
 from ossie_studio.api.branches import space_credentials
-from ossie_studio.api.common import SpacesRead
+from ossie_studio.api.common import SpacesRead, require_capability
 from ossie_studio.crypto import CryptoService
 from ossie_studio.deps import ConnDep, get_crypto, get_draft_workdir
 from ossie_studio.doc_index.queue import PUBLICATION_PAGE, queue_state, request_pass
@@ -150,33 +150,38 @@ def _stream_file(handle: IO[bytes]) -> Iterator[bytes]:
 
 @router.get("/archive")
 async def download_draft_archive(
-    conn: ConnDep,
-    _: SpacesRead,
-    workdir: DraftWorkdirDep,
-    space_id: uuid.UUID,
-    branch_id: uuid.UUID,
+    request: Request, space_id: uuid.UUID, branch_id: uuid.UUID
 ) -> StreamingResponse:
     """Sauvegarde de MON brouillon sur la branche, en zip : les fichiers créés ou
     modifiés sous `fichiers/`, et `brouillon.json` (objets et états, suppressions
-    comprises). Rien de la branche publiée ; le brouillon n'est pas touché."""
-    draft = await db_get_draft(conn, workdir.user_id, branch_id)
-    if draft is None or draft.space_id != space_id:
-        raise ApiError("draft_empty", status_code=404)
-    branch = await db_get_branch(conn, branch_id)
-    space = await db_get_space(conn, space_id)
-    if branch is None or branch.space_id != space_id or space is None:
-        raise ApiError("branch_not_found", status_code=404)
-    at = datetime.now(UTC)
-    handle = tempfile.SpooledTemporaryFile(max_size=_ARCHIVE_SPOOL_BYTES)
-    try:
-        count = await write_draft_archive(conn, draft, space, branch, handle, at=at)
-        if count == 0:
+    comprises). Rien de la branche publiée ; le brouillon n'est pas touché.
+
+    Aucune dépendance sur la connexion de la requête (ticket 32193f83) : FastAPI ne la
+    rend qu'une fois la réponse envoyée, et l'envoi d'une grosse archive dure ce que dure
+    le client (lent, en pause). Dix téléchargements suspendus vidaient le pool. La
+    connexion est prise ici le temps des lectures et de l'écriture du fichier temporaire,
+    puis rendue avant le premier octet — même règle que les flux du compagnon (924b77ee).
+    La garde `spaces:read` est appelée telle quelle sur cette connexion."""
+    async with request.app.state.pool.acquire() as conn:
+        user = await require_capability("spaces:read")(request, conn)
+        draft = await db_get_draft(conn, user.id, branch_id)
+        if draft is None or draft.space_id != space_id:
             raise ApiError("draft_empty", status_code=404)
-        size = handle.tell()
-        handle.seek(0)
-    except BaseException:
-        handle.close()
-        raise
+        branch = await db_get_branch(conn, branch_id)
+        space = await db_get_space(conn, space_id)
+        if branch is None or branch.space_id != space_id or space is None:
+            raise ApiError("branch_not_found", status_code=404)
+        at = datetime.now(UTC)
+        handle = tempfile.SpooledTemporaryFile(max_size=_ARCHIVE_SPOOL_BYTES)
+        try:
+            count = await write_draft_archive(conn, draft, space, branch, handle, at=at)
+            if count == 0:
+                raise ApiError("draft_empty", status_code=404)
+            size = handle.tell()
+            handle.seek(0)
+        except BaseException:
+            handle.close()
+            raise
     log.info("draft_archive", space_id=str(space_id), branch_id=str(branch_id), objects=count)
     filename = archive_filename(space, branch, at)
     return StreamingResponse(

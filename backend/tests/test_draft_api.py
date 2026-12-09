@@ -3,6 +3,7 @@ lecture de la vue publiée (?view=published), sauvegarde du brouillon en archive
 
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import zipfile
@@ -11,7 +12,7 @@ from typing import Any
 
 import pytest
 from fastapi import FastAPI
-from httpx import AsyncClient
+from httpx import ASGITransport, AsyncClient
 
 from ossie_studio.drafts import archive as archive_module
 from tests.space_fixture import ApiSpace, forge_edit, forge_symlink, make_api_space
@@ -165,6 +166,69 @@ async def test_archive_ne_touche_pas_le_brouillon(sp: ApiSpace) -> None:
     response = await sp.client.get(f"{sp.base}/draft/archive")
     assert response.status_code == 200, response.text
     assert await _draft(sp) == before
+
+
+def _in_use(app: FastAPI) -> int:
+    pool = app.state.pool
+    busy: int = pool.get_size() - pool.get_idle_size()
+    return busy
+
+
+async def test_archive_diffusee_sans_tenir_de_connexion(app: FastAPI, sp: ApiSpace) -> None:
+    """Ticket 32193f83 : pendant l'envoi de l'archive, la requête ne tient plus de
+    connexion du pool — la durée d'un envoi dépend du client, le pool est petit. Appel ASGI
+    direct : le client reçoit le premier morceau et cesse de lire, comme un téléchargement
+    mis en pause ; le nombre de connexions prises est relevé à ce moment-là."""
+    await _declare(sp)
+    path = f"{sp.base}/draft/archive"
+    cookie = "; ".join(f"{k}={v}" for k, v in sp.client.cookies.items())
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "GET",
+        "scheme": "http",
+        "path": path,
+        "raw_path": path.encode(),
+        "query_string": b"",
+        "root_path": "",
+        "headers": [(b"host", b"test"), (b"cookie", cookie.encode())],
+        "client": ("127.0.0.1", 1),
+        "server": ("test", 80),
+    }
+    first_chunk, release = asyncio.Event(), asyncio.Event()
+    received: list[dict[str, Any]] = []
+    requested = False
+
+    async def receive() -> dict[str, Any]:
+        nonlocal requested
+        if not requested:
+            requested = True
+            return {"type": "http.request", "body": b"", "more_body": False}
+        await release.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(message: dict[str, Any]) -> None:
+        received.append(message)
+        if message["type"] == "http.response.body" and message.get("body"):
+            first_chunk.set()
+            await release.wait()
+
+    baseline = _in_use(app)
+    task = asyncio.create_task(app(scope, receive, send))
+    try:
+        async with asyncio.timeout(30):
+            await first_chunk.wait()
+        assert received[0]["status"] == 200
+        assert _in_use(app) == baseline
+    finally:
+        release.set()
+        async with asyncio.timeout(30):
+            await task
+    # La garde, appelée dans la route et non plus en dépendance, refuse toujours l'anonyme.
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as anon:
+        refused = await anon.get(path)
+    assert refused.status_code == 401 and refused.json()["error"] == "unauthenticated"
 
 
 # --- Restaurer une sauvegarde --------------------------------------------------------------

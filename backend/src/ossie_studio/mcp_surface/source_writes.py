@@ -198,14 +198,24 @@ async def delete_source_primitive(ctx: PrimitiveContext, args: SourceWriteArgs) 
             user.email,
             args.source,
         )
+        # Même nettoyage que l'écran, par la même fonction (ticket 2c4cb4b8) : le code
+        # descendu part tout de suite ; l'index de collecte et la surveillance aussi pour
+        # une source jamais publiée, mais pour une source publiée ils attendent la
+        # publication de la suppression — elle n'est encore qu'un brouillon personnel.
+        await actions.after_source_deleted(
+            ctx.conn,
+            ctx.state.source_downloader,
+            bv.workdir,
+            bv.space,
+            bv.branch.git_ref,
+            bv.username,
+            bv.token,
+            args.source,
+        )
     except SourceNotFoundError:
         raise PrimitiveError("source_not_found", source=args.source) from None
     except WorkdirError as exc:
         raise PrimitiveError(exc.code) from None
-    # Comme l'écran : le code descendu et l'index de collecte partent avec la source.
-    await actions.forget_source(
-        ctx.conn, ctx.state.source_downloader, bv.space.id, bv.branch.git_ref, args.source
-    )
     return {"view": "draft", "changed_paths": _changed(before, await _snapshot(ctx, user, bv))}
 
 

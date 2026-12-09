@@ -10,7 +10,8 @@ change : la sortie standard reste la référence, la base n'en est qu'un double.
 La copie part dans une file mémoire (aucune requête sur le chemin d'un journal) ; une
 tâche de fond la vide toutes les deux secondes dans `app_logs`, partitionnée par jour.
 File pleine (base lente, coupée) : les événements de trop ne sont pas copiés — la sortie
-standard les a toujours — et leur nombre est noté.
+standard les a toujours — et leur nombre est noté ; de même pour un lot dont l'écriture
+échoue et pour un événement que la base refuse, qui n'emporte que lui.
 
 Activation et conservation : paramètres `logs_to_database` (0/1, coupé par défaut) et
 `logs_retention_days` de la page « Paramètres », relus toutes les quinze secondes. Les
@@ -62,7 +63,26 @@ def tap(
     return event_dict
 
 
+def _text(value: str) -> str:
+    """Un texte que PostgreSQL accepte (ticket 5c4b0905) : il refuse le caractère nul en
+    `text` comme en `jsonb`, et asyncpg ne sait pas encoder un demi-caractère UTF-16
+    isolé. Un seul tel événement faisait échouer tout le lot : il est nettoyé ici."""
+    return value.replace("\x00", "").encode("utf-8", "replace").decode("utf-8")
+
+
+def _clean(value: Any) -> Any:
+    if isinstance(value, str):
+        return _text(value)
+    if isinstance(value, dict):
+        return {_text(k): _clean(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_clean(v) for v in value]
+    return value
+
+
 def _row(event: dict[str, Any]) -> tuple[datetime, str, str, str]:
+    """La ligne d'un événement ; lève TypeError ou ValueError s'il ne se sérialise pas
+    (clé non textuelle, référence circulaire)."""
     stamp = event.pop("timestamp", None)
     try:
         at = datetime.fromisoformat(str(stamp)) if stamp else datetime.now(UTC)
@@ -70,9 +90,22 @@ def _row(event: dict[str, Any]) -> tuple[datetime, str, str, str]:
         at = datetime.now(UTC)
     if at.tzinfo is None:
         at = at.replace(tzinfo=UTC)
-    level = str(event.pop("level", "info"))
-    name = str(event.pop("event", ""))[:500]
-    return at, level, name, json.dumps(event, ensure_ascii=False, default=str)
+    level = _text(str(event.pop("level", "info")))
+    name = _text(str(event.pop("event", ""))[:500])
+    data = json.dumps(event, ensure_ascii=False, default=str)
+    # Nettoyé après sérialisation, sur un objet sans cycle : relu puis réécrit. Remplacer
+    # « \u0000 » dans le texte JSON abîmerait un antislash légitime suivi de « u0000 ».
+    if "\\u0000" in data or not _encodable(data):
+        data = json.dumps(_clean(json.loads(data)), ensure_ascii=False)
+    return at, level, name, data
+
+
+def _encodable(value: str) -> bool:
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 def _partition(day: date) -> str:
@@ -99,15 +132,56 @@ async def flush(pool: asyncpg.Pool) -> int:
             break
     if not events or not STATE.enabled:
         return 0
-    rows = [_row(e) for e in events]
+    rows = []
+    for event in events:
+        try:
+            rows.append(_row(event))
+        except (TypeError, ValueError):
+            # Ne se sérialise pas (clé non textuelle, cycle) : lui seul n'est pas copié.
+            STATE.dropped += 1
+    pending = rows
+    try:
+        return await _insert(pool, pending)
+    except Exception:
+        # Lot retiré de la file mais pas écrit (base coupée, pool saturé) : ce qui reste
+        # est compté, pour que `logsink_dropped` dise ce qui manque (ticket 5c4b0905).
+        # Pas remis en file : une base coupée longtemps la ferait déborder (`QUEUE_MAX`).
+        STATE.dropped += len(pending)
+        raise
+
+
+_INSERT = "INSERT INTO app_logs (logged_at, level, event, data) VALUES ($1, $2, $3, $4::jsonb)"
+
+
+async def _insert(pool: asyncpg.Pool, pending: list[tuple[datetime, str, str, str]]) -> int:
+    """Écrit les lignes et les retire de `pending` une fois traitées (écrites ou
+    comptées) : si une coupure interrompt l'écriture, `pending` dit ce qui reste."""
+    if not pending:
+        return 0
     async with pool.acquire() as conn:
-        for day in {r[0].astimezone(UTC).date() for r in rows}:
+        for day in {r[0].astimezone(UTC).date() for r in pending}:
             await ensure_partition(conn, day)
-        await conn.executemany(
-            "INSERT INTO app_logs (logged_at, level, event, data) VALUES ($1, $2, $3, $4::jsonb)",
-            rows,
-        )
-    return len(rows)
+        try:
+            await conn.executemany(_INSERT, pending)
+            written = len(pending)
+            pending.clear()
+            return written
+        except asyncpg.PostgresError:
+            pass
+        # `executemany` est atomique : une ligne refusée annule le lot. Repli ligne à
+        # ligne, pour que l'événement refusé n'emporte que lui.
+        written = handled = 0
+        try:
+            for row in pending:
+                try:
+                    await conn.execute(_INSERT, *row)
+                    written += 1
+                except asyncpg.PostgresError:
+                    STATE.dropped += 1
+                handled += 1
+        finally:
+            del pending[:handled]
+        return written
 
 
 async def prune(conn: asyncpg.Connection, keep_days: int) -> list[str]:

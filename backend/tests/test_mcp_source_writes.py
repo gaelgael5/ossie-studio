@@ -16,9 +16,10 @@ from fastapi import FastAPI
 from httpx import AsyncClient
 
 from ossie_studio.mcp_surface.caller import McpCaller
+from ossie_studio.sources.manifest import SourceManifest, dump_manifest
 from tests.fake_forge import GOOD_TOKEN
 from tests.mcp_helpers import call_tool, mcp_client, tool_names
-from tests.space_fixture import ApiSpace, make_api_space
+from tests.space_fixture import ApiSpace, forge_edit, make_api_space
 
 AGENT = "agent-sources"
 KEY = "cle-sources"
@@ -164,6 +165,77 @@ async def test_declarer_modifier_supprimer_une_source_git(app: FastAPI, space: A
         assert await conn.fetchval("SELECT count(*) FROM scan_files WHERE source_slug = 'api'") == 0
     again = await _refusal(app, AGENT, "delete_source", _branch(space, source="api"))
     assert again["error"] == "source_not_found"
+
+
+async def _source_traces(app: FastAPI, space: ApiSpace) -> tuple[int, int]:
+    """Index de collecte et surveillance de la source `api` : (lignes, flux)."""
+    async with app.state.pool.acquire() as conn:
+        scans: int = await conn.fetchval(
+            "SELECT count(*) FROM scan_files WHERE space_id = $1 AND source_slug = 'api'",
+            uuid.UUID(space.space_id),
+        )
+        watches: int = await conn.fetchval(
+            "SELECT count(*) FROM branch_watches WHERE space_id = $1 AND source_slug = 'api'",
+            uuid.UUID(space.space_id),
+        )
+    return scans, watches
+
+
+async def _index_and_watch(app: FastAPI, space: ApiSpace) -> None:
+    async with app.state.pool.acquire() as conn:
+        await conn.execute(
+            "INSERT INTO scan_files (space_id, branch_slug, source_slug, path, crc, statut) "
+            "VALUES ($1, 'work/principale', 'api', 'README.md', 'x', 'ok')",
+            uuid.UUID(space.space_id),
+        )
+        await conn.execute(
+            "INSERT INTO branch_watches (space_id, kind, source_slug) VALUES ($1, 'source', 'api')",
+            uuid.UUID(space.space_id),
+        )
+
+
+async def test_supprimer_une_source_publiee_garde_index_et_surveillance(
+    app: FastAPI, space: ApiSpace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ticket 2c4cb4b8 : la suppression n'est qu'un brouillon ; l'index de collecte et la
+    surveillance, partagés par la branche, attendent sa publication — comme à l'écran.
+    Seul le code descendu part tout de suite (ticket 1e5b3664)."""
+    removed: list[str] = []
+
+    async def remove(_space_id: uuid.UUID, slug: str) -> None:
+        removed.append(slug)
+
+    monkeypatch.setattr(app.state.source_downloader, "remove", remove)
+    manifest = SourceManifest(
+        slug="api",
+        label="API",
+        type="git",
+        connection="github",
+        parameters=dict(GIT_SOURCE["parameters"]),  # type: ignore[arg-type]
+    )
+    forge_edit(space, {"sources/api/manifest.yaml": dump_manifest(manifest)})
+    await _index_and_watch(app, space)
+    deleted = await _ok(app, AGENT, "delete_source", _branch(space, source="api"))
+    assert deleted["changed_paths"] == ["sources/api/manifest.yaml"]
+    assert "api" not in await _sources(app, space)
+    assert "api" in await _sources(app, space, view="")
+    assert await _source_traces(app, space) == (1, 1)
+    assert removed == ["api"]
+
+
+async def test_supprimer_une_source_jamais_publiee_nettoie_tout_de_suite(
+    app: FastAPI, space: ApiSpace
+) -> None:
+    await _ok(app, AGENT, "declare_source", _branch(space, **GIT_SOURCE))
+    await _index_and_watch(app, space)
+    await _ok(app, AGENT, "delete_source", _branch(space, source="api"))
+    assert await _source_traces(app, space) == (0, 0)
+    # Source inconnue ou slug invalide : refus nommé, rien d'autre n'est touché.
+    await _index_and_watch(app, space)
+    for slug in ("api", "../api"):
+        refused = await _refusal(app, AGENT, "delete_source", _branch(space, source=slug))
+        assert refused["error"] == "source_not_found"
+    assert await _source_traces(app, space) == (1, 1)
 
 
 async def test_memes_refus_que_l_ecran_sans_ecriture(app: FastAPI, space: ApiSpace) -> None:

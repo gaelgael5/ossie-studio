@@ -70,6 +70,16 @@ def follow_turn(state: Any, user_id: uuid.UUID, companion_id: str, turn_id: uuid
     _turns(state)[(user_id, companion_id)] = turn_id
 
 
+def unfollow_turn(state: Any, user_id: uuid.UUID, companion_id: str, turn_id: uuid.UUID) -> None:
+    """Le tour fini cesse d'être le tour en cours (ticket 88e928a7) : sans cela, un appel
+    hors tour se rangeait sous le dernier tour connu au lieu de recevoir le sien. Retiré
+    seulement s'il est encore le sien : la fin d'un tour ancien n'efface pas un tour plus
+    récent qui se croiserait avec lui."""
+    turns = _turns(state)
+    if turns.get((user_id, companion_id)) == turn_id:
+        del turns[(user_id, companion_id)]
+
+
 async def start_turn(
     conn: asyncpg.Connection,
     *,

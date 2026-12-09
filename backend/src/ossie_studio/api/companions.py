@@ -51,7 +51,7 @@ from ossie_studio.errors import ApiError
 from ossie_studio.mcp_surface.guard import resource_url
 from ossie_studio.mcp_surface.page_links import db_set_page, page_document
 from ossie_studio.models import User
-from ossie_studio.spaces.service import db_get_space
+from ossie_studio.spaces.service import list_visible_spaces
 
 router = APIRouter(prefix="/api/companions", tags=["companions"])
 log = structlog.get_logger(__name__)
@@ -130,14 +130,20 @@ def _companion_or_404(companion_id: str) -> None:
         raise ApiError(companion_errors.COMPANION_UNKNOWN, status_code=404)
 
 
-async def _remember_page(conn: ConnDep, user_id: uuid.UUID, context: MessageContext) -> None:
+async def _remember_page(conn: ConnDep, user: User, context: MessageContext) -> None:
     """La page d'où la personne écrit, pour `get_current_page`. Un espace qu'elle ne voit
-    plus (supprimé entre-temps) n'est pas gardé : la ligne reste, sans espace."""
+    pas (supprimé, ou hors de ses équipes) n'est pas gardé : la ligne reste, sans espace.
+
+    Visibilité et non simple existence (ticket 66be96c1) : l'identifiant vient du
+    navigateur, il n'est pas fiable, et la page rendue révélait le slug et le nom d'un
+    espace caché. Le message part quand même : seule la page perd son espace."""
     space_id = context.space_id
-    if space_id is not None and await db_get_space(conn, space_id) is None:
+    if space_id is not None and space_id not in {
+        s.id for s in await list_visible_spaces(conn, user)
+    }:
         space_id = None
     selected = context.object.model_dump() if context.object is not None else None
-    await db_set_page(conn, user_id, context.screen, space_id, selected)
+    await db_set_page(conn, user.id, context.screen, space_id, selected)
 
 
 def _prompt(body: MessageIn, skills: str = "") -> str:
@@ -184,6 +190,9 @@ def _finisher(
     conversation (même interrompue), et toujours dans le journal, même vide."""
 
     async def finish(recorder: ReplyRecorder) -> None:
+        # Le flux est fini : plus aucun appel d'outil n'appartient à ce tour (ticket
+        # 88e928a7). Retiré d'abord, même si l'écriture ci-dessous échoue.
+        journal.unfollow_turn(request.app.state, user_id, companion_id, turn_id)
         async with request.app.state.pool.acquire() as conn:
             if recorder.content or recorder.tools or recorder.error:
                 await db_add_message(
@@ -300,11 +309,6 @@ async def clear_conversation(companion_id: str, request: Request, user: UserOnly
 async def send_message(
     companion_id: str, body: MessageIn, request: Request, user: UserOnly
 ) -> StreamingResponse:
-    # Fichiers bureautiques (08/12/2026) : un .pptx devient son texte avant les bornes.
-    decoded, refused = attached.decode(body.attachments)
-    if refused is not None:
-        raise ApiError("invalid_request", status_code=400, fields=[refused])
-    body = body.model_copy(update={"attachments": decoded})
     # Aucune connexion de requête ici (ticket 924b77ee) : chaque lot de lectures ou
     # d'écritures prend la sienne et la rend. Rien n'est tenu pendant l'ouverture de la
     # session (`stream`, jusqu'à 15 s, qui prend ses propres connexions : en tenir une ici
@@ -312,7 +316,23 @@ async def send_message(
     # pendant la diffusion, qui dure tout le tour.
     pool = request.app.state.pool
     async with pool.acquire() as conn:
-        _check_message(body, await _attachment_max_bytes(conn, request))
+        max_bytes = await _attachment_max_bytes(conn, request)
+    # Fichiers bureautiques (08/12/2026) : un .pptx devient son texte avant les bornes,
+    # texte borné par la taille des fichiers joints. Dans un fil à part et sans connexion
+    # tenue (ticket 0f44e233) : l'extraction est synchrone et peut durer, la boucle
+    # d'événements reste libre pour les autres requêtes.
+    decoded, refused = await asyncio.to_thread(attached.decode, body.attachments, max_bytes)
+    if refused is not None:
+        raise ApiError(
+            "invalid_request",
+            status_code=400,
+            fields=[refused],
+            max_kb=max_bytes // 1024,
+            max_files=attached.MAX_ATTACHMENTS,
+        )
+    body = body.model_copy(update={"attachments": decoded})
+    async with pool.acquire() as conn:
+        _check_message(body, max_bytes)
         history = await db_list_messages(conn, user.id, companion_id)
         # Skills d'analyse par type de fichier, données d'office (Gael, 08/12/2026).
         file_skills = await db_file_type_skills(
@@ -361,7 +381,7 @@ async def send_message(
     try:
         async with pool.acquire() as conn:
             if body.context is not None:
-                await _remember_page(conn, user.id, body.context)
+                await _remember_page(conn, user, body.context)
             # Stocké tel que tapé (sans le contexte), une fois le tour accepté.
             await db_add_message(
                 conn,

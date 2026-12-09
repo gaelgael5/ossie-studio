@@ -165,6 +165,7 @@ BLOCKS: dict[str, tuple[str, ...]] = {
         "test_db_passes.py",
         "test_db_pool.py",
         "test_tree_guard.py",
+        "test_logsink.py",
     ),
 }
 

@@ -393,13 +393,19 @@ def _sequence(root: Path | None, identity: Mapping[str, Any]) -> Location:
 
 def _referentiel(doc_type: str, identity: Mapping[str, Any]) -> str:
     name = identity["referentiel"]
+    # Un texte, jamais converti (ticket 5dd1972e) : la garde des référentiels internes
+    # (`internal.hidden`) ne reconnaît que des noms textuels ; le nombre 2026 converti
+    # ici en « 2026 » lisait le modèle d'un référentiel interne qu'elle n'avait pas vu.
+    # Garde et chemin décident ainsi sur la même valeur.
+    if not isinstance(name, str):
+        raise _bad(doc_type, "referentiel", name, "le slug d'un référentiel (ex. « pays »)")
     try:
-        model_path(str(name))
+        model_path(name)
     except ReferentielError:
         raise _bad(
             doc_type, "referentiel", name, "le slug d'un référentiel (ex. « pays »)"
         ) from None
-    return str(name)
+    return name
 
 
 def _referentiel_modele(root: Path | None, identity: Mapping[str, Any]) -> Location:
@@ -462,11 +468,21 @@ def _entry(doc_type: str, given: Any, fields: list[str] | None) -> tuple[Any, ..
     return (given,)
 
 
+_UNSAFE_GOVERNANCE_ID = re.compile(r"[\s\x00-\x1f\x7f]")
+
+
 def _governance(doc_type: str, path_of: Callable[[str], str], example: str) -> Locator:
     def locate(root: Path | None, identity: Mapping[str, Any]) -> Location:
         value = identity["id"]
+        # Refusé avant tout accès au disque (ticket 3378fc8e) : une valeur non textuelle
+        # était convertie par `str()`, et un espace, une tabulation, un retour à la ligne
+        # ou un caractère nul passaient dans le nom du fichier (un nul fait lever l'accès
+        # au disque : erreur interne). `_safe_name` n'est pas durci pour autant : il sert
+        # aussi à relire les fichiers existants (règle de gouvernance, listes).
+        if not isinstance(value, str) or _UNSAFE_GOVERNANCE_ID.search(value):
+            raise _bad(doc_type, "id", value, f"un identifiant sûr (ex. « {example} »)")
         try:
-            path = path_of(str(value))
+            path = path_of(value)
         except InvalidGovernanceId:
             raise _bad(doc_type, "id", value, f"un identifiant sûr (ex. « {example} »)") from None
         return Location(doc_type, _ids(identity, "id"), path)
