@@ -343,7 +343,18 @@ def _read_file(
             text = data.decode("utf-8")
             raw = load_schema(text)
             schema, extras = _effective(target, file, text, raw) if resolved else (raw, {})
-        except (SchemaReadError, UnicodeDecodeError, CartographieError):
+        except CartographieError as exc:
+            # Décision de Gael (ticket 29c0e047, constat 4) : un type de cartographie que
+            # `parse_type` ne sait pas lire rend le code précis, avec son motif, plutôt que
+            # le générique `schema_invalid` (changement de contrat MCP annoncé) ; les autres
+            # refus de la cartographie gardent `schema_invalid`.
+            if exc.code == "type_unreadable":
+                detail = str(exc.detail.get("detail", ""))
+                raise PrimitiveError(
+                    "carto_type_unreadable", path=target.path, detail=detail
+                ) from None
+            raise PrimitiveError("schema_invalid", path=target.path) from None
+        except (SchemaReadError, UnicodeDecodeError):
             raise PrimitiveError("schema_invalid", path=target.path) from None
         return _File(schema, git_blob_sha(data), extras)
 

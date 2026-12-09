@@ -3252,6 +3252,9 @@ export const fr = {
     cartoProblem_referentiel_link_field: 'propriété absente du type',
     cartoProblem_referentiel_link_taken: 'propriété déjà liée à un autre référentiel',
     cartoProblem_type_extend_unreadable: 'fichier d’extension illisible',
+    // Libellés décidés par Gael (ticket fdcd642c) : ces deux problèmes s'affichaient en code brut.
+    cartoProblem_object_unreadable: 'Fichier d’objet illisible',
+    cartoProblem_type_unreadable: 'Fichier de type illisible',
     cartoProblem_type_extend_orphan: 'fichier d’extension sans type',
     cartoProblem_category_duplicate: 'catégorie en double',
     cartoProblem_category_slug_invalid: 'slug de catégorie invalide',
@@ -7514,6 +7517,8 @@ export const fr = {
       carto_type_archimate_frozen: 'Le type ArchiMate d’un type est figé.',
       carto_type_details_in_use: 'Ce genre de diagramme ne peut pas être retiré du type : des diagrammes sont rattachés à ses objets. Les détacher ou les supprimer d’abord.',
       carto_property_in_use: 'Une propriété retirée est encore utilisée par des objets du type.',
+      carto_property_read:
+        'Propriété retirée encore lue par des expressions ({{properties}}) : corrigez ou retirez d’abord {{expressions}}.',
       carto_type_objects_invalid: 'Ce changement rendrait {{objects}} objet(s) du type invalide(s).',
       carto_type_in_use: 'Ce type a encore {{objects}} objet(s) : supprimez-les d’abord.',
       carto_object_not_found: 'Cet objet n’existe pas (ou plus) dans l’espace.',

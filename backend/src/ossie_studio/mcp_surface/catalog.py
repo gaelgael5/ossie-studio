@@ -601,7 +601,7 @@ CATALOG: tuple[Primitive, ...] = (
             "referentiel_valeur), 'search' (part of the name or identity, case and accents "
             "ignored; any simple property of a reference-list value), and the document type's own "
             "'filters' declared by list_document_types (e.g. {source: 'APP-CAISSE'}: the "
-            "relationships starting from that object; {contains: KEY}: the models keeping "
+            "relationships starting from that object; {contains: 'type/KEY'}: the models keeping "
             "it; {equals: {pays: 'FR'}}: reference-list values). Paginated (limit, offset, "
             "has_more). Each document: document_type, identity, name, path, version (to give to "
             "write_documents / patch_document), unpublished when read from the draft, and a "

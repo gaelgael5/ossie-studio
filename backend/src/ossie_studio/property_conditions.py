@@ -42,6 +42,7 @@ from ossie_studio.imports.jslt_engine import (
     compile_template,
     evaluate,
 )
+from ossie_studio.jslt_paths import read_properties, renamed_reads
 
 CONDITION_KEY = "condition"
 # Même borne que les imports et les champs calculés.
@@ -192,3 +193,39 @@ def check_conditions(
         reason = too_long(value) or template_problem(value)
         if reason is not None:
             raise ApiError("property_condition_syntax", property=name, message=reason)
+
+
+# Une condition reçoit les propriétés à la racine (`record_of`) : `$.statut`.
+CONDITION_PREFIXES: tuple[tuple[str, ...], ...] = ((),)
+
+
+def with_renamed_conditions(
+    settings: Mapping[str, Mapping[str, Any]], renames: Mapping[str, str]
+) -> dict[str, dict[str, Any]]:
+    """Les réglages où une condition suit le renommage des propriétés qu'elle lit
+    (décision de Gael, ticket a8162553 : « les expressions suivent le renommage », comme
+    les gabarits de lien). Par l'arbre JSLT, jamais par remplacement de texte : un texte
+    entre guillemets ou un nom qui en prolonge un autre ne bougent pas. Une lecture qui
+    n'a pas pu être réécrite reste telle quelle : `conditions_reading` la retrouve et
+    l'enregistrement est refusé."""
+    out = {name: dict(entry) for name, entry in settings.items()}
+    if not renames:
+        return out
+    for entry in out.values():
+        source = entry.get(CONDITION_KEY)
+        if isinstance(source, str):
+            moved, _stuck = renamed_reads(source, CONDITION_PREFIXES, renames)
+            if moved != source:
+                entry[CONDITION_KEY] = moved
+    return out
+
+
+def conditions_reading(
+    settings: Mapping[str, Mapping[str, Any]], names: Collection[str]
+) -> list[str]:
+    """Les propriétés dont la condition lit l'un de ces noms."""
+    return sorted(
+        prop
+        for prop, source in conditions_of(settings).items()
+        if read_properties(source, CONDITION_PREFIXES) & set(names)
+    )

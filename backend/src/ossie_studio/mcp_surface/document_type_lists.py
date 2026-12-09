@@ -141,7 +141,8 @@ CIBLE = ListFilter(
 )
 CONTAINS = ListFilter(
     "contains",
-    "An object or relationship, as 'type/KEY' (or its key alone): the models that keep it.",
+    "An object or relationship, as 'type/KEY': the models that keep it. Its key alone is "
+    "accepted only when a single type has that key (refused, naming the objects, otherwise).",
 )
 DETAIL_OF = ListFilter(
     "detail_of", "Key of a business process of the map: the BPMN processes that detail it."
@@ -438,7 +439,7 @@ _Carto = _FileCarto | _IndexCarto
 
 def _carto_models(provider: _Carto, query: ListQuery) -> list[Item]:
     cat = catalog()
-    wanted = _given(query, "contains")
+    wanted = _contained_object(provider, _given(query, "contains"))
     out = []
     for slug in diagram_slugs(provider.files):
         read = read_diagram_from(provider.files, slug, provider.space, cat)
@@ -472,6 +473,32 @@ def _carto_models(provider: _Carto, query: ListQuery) -> list[Item]:
         name = diagram.name or diagram.id
         out.append(Item({"slug": slug}, name, read.path, summary, related=related, version=version))
     return out
+
+
+def _contained_object(provider: _Carto, wanted: str | None) -> str | None:
+    """L'objet du filtre `contains`. Décision de Gael (ticket 3b52c6c7) : il se désigne par
+    `type/CLÉ` ; la clé seule reste admise quand un seul type la porte (compatible avec les
+    agents qui l'envoient déjà) et garde alors son sens d'avant, exact puisqu'elle ne
+    désigne qu'un objet — sans la convertir en `type/CLÉ`, dont le chemin déduit pourrait
+    différer du nom réel du fichier. Portée par plusieurs types, elle est refusée en
+    nommant les objets : sinon la liste mêlerait les modèles de deux objets différents
+    (identité par type, ticket 421832ee). Une clé qu'aucun objet ne porte garde aussi
+    l'ancien sens (la clé retenue par le modèle)."""
+    if not wanted:
+        return None
+    type_slug, key = split_ref(wanted)
+    if type_slug is not None:
+        return wanted
+    types = sorted({obj.type for obj in provider.space().by_path().values() if obj.key == key})
+    if len(types) > 1:
+        raise DocumentError(
+            "list_filter_invalid",
+            f"$.filters.{CONTAINS.name}",
+            f"« {key} » est la clé de plusieurs objets : désigner l'objet par type/CLÉ.",
+            received=wanted,
+            expected=[object_ref(t, key) for t in types],
+        )
+    return wanted
 
 
 def _keeps(retained: list[str], documents: list[str], wanted: str) -> bool:

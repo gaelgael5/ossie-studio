@@ -180,6 +180,44 @@ async def test_importer_un_processus_vers_un_objet_verrouille(space: ApiSpace) -
     assert attached.json()["detail_of"]["key"] == "PRC-X"
 
 
+async def test_enregistrer_ou_supprimer_un_processus_d_un_objet_verrouille(
+    space: ApiSpace,  # noqa: F811
+) -> None:
+    """Décision de Gael (ticket 8e3d90ce) : l'enregistrement de l'éditeur qui détache ou
+    rattache vers un objet verrouillé est refusé, éditer le contenu reste libre ; la
+    suppression d'un processus rattaché à un objet verrouillé est refusée."""
+    url = f"{space.base}/cartographie/processus"
+    created = await space.client.post(
+        url, json={"key": "BPMN-A", "name": "A", "detail_of": "processus/PRC-X"}
+    )
+    assert created.status_code == 201, created.text
+    assert (await space.client.post(url, json={"key": "BPMN-B", "name": "B"})).status_code == 201
+    await _lock(space, "processus/PRC-X", True)
+    # Contenu édité, rattachement inchangé : libre.
+    kept = new_process_xml("BPMN-A", "A modifié", "PRC-X", "processus")
+    edited = await space.client.put(f"{url}/BPMN-A", json={"content": kept})
+    assert edited.status_code == 200, edited.text
+    # Détacher par le contenu, ou rattacher un autre processus : refusé, rien n'est écrit.
+    detached = new_process_xml("BPMN-A", "A")
+    _refused(await space.client.put(f"{url}/BPMN-A", json={"content": detached}), "object")
+    assert (await space.client.get(f"{url}/BPMN-A")).json()["detail_of"]["key"] == "PRC-X"
+    carried = new_process_xml("BPMN-B", "B", "PRC-X", "processus")
+    _refused(await space.client.put(f"{url}/BPMN-B", json={"content": carried}), "object")
+    assert (await space.client.get(f"{url}/BPMN-B")).json()["detail_of"] is None
+    free = new_process_xml("BPMN-B", "B modifié")
+    assert (await space.client.put(f"{url}/BPMN-B", json={"content": free})).status_code == 200
+    # Supprimer : le rattaché est refusé et reste, le libre part.
+    _refused(await space.client.delete(f"{url}/BPMN-A"), "object")
+    assert (await space.client.get(f"{url}/BPMN-A")).status_code == 200
+    assert (await space.client.delete(f"{url}/BPMN-B")).status_code == 200
+    # Absent : toujours 404, avant tout contrôle de verrou.
+    assert (await space.client.delete(f"{url}/BPMN-Z")).status_code == 404
+    # Verrou levé : le détachement et la suppression passent.
+    await _lock(space, "processus/PRC-X", False)
+    assert (await space.client.put(f"{url}/BPMN-A", json={"content": detached})).status_code == 200
+    assert (await space.client.delete(f"{url}/BPMN-A")).status_code == 200
+
+
 async def test_lecteur_ne_pose_pas_le_verrou(app: FastAPI, space: ApiSpace) -> None:  # noqa: F811
     await create_plain_user(app, "lea@example.org", PASSWORD)
     async with app.state.pool.acquire() as conn:

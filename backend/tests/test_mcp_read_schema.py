@@ -134,12 +134,14 @@ async def test_chemins_inconnus_ou_absents(app: FastAPI, space: ApiSpace) -> Non
 
 
 async def test_type_de_cartographie_illisible_refus_nomme(app: FastAPI, space: ApiSpace) -> None:
-    """Ticket e55b1c64, constat 2 : un type que `parse_type` ne sait pas lire rend le refus
-    nommé `schema_invalid` à l'agent, pas une erreur brute ; tel qu'écrit, il reste lisible."""
+    """Ticket e55b1c64, constat 2 : un type que `parse_type` ne sait pas lire rend un refus
+    nommé à l'agent, pas une erreur brute ; tel qu'écrit, il reste lisible. Décision de Gael
+    (ticket 29c0e047, constat 4) : le code précis `carto_type_unreadable`, avec le motif."""
     refused = await _refusal(app, KEY, _ids(space, path=BROKEN_TYPE_PATH))
-    assert refused["error"] == "schema_invalid" and refused["path"] == BROKEN_TYPE_PATH
+    assert refused["error"] == "carto_type_unreadable" and refused["path"] == BROKEN_TYPE_PATH
+    assert refused["detail"]
     by_kind = await _refusal(app, KEY, _ids(space, document_type="carto_objet", type="casse"))
-    assert by_kind["error"] == "schema_invalid" and by_kind["path"] == BROKEN_TYPE_PATH
+    assert by_kind["error"] == "carto_type_unreadable" and by_kind["path"] == BROKEN_TYPE_PATH
     raw = await _ok(app, KEY, _ids(space, path=BROKEN_TYPE_PATH, resolved=False))
     assert raw["schema"]["x-relations"] == ["a"]
 

@@ -400,6 +400,7 @@ ERROR_CODES: tuple[str, ...] = (
     "carto_type_archimate_frozen",
     "carto_type_details_in_use",
     "carto_property_in_use",
+    "carto_property_read",
     "carto_type_objects_invalid",
     "carto_type_in_use",
     "carto_object_not_found",

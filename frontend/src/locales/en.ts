@@ -3244,6 +3244,9 @@ export const en = {
     cartoProblem_referentiel_link_field: 'property missing from the type',
     cartoProblem_referentiel_link_taken: 'property already linked to other reference data',
     cartoProblem_type_extend_unreadable: 'unreadable extension file',
+    // Labels decided by Gael (ticket fdcd642c): both problems were shown as raw codes.
+    cartoProblem_object_unreadable: 'Unreadable object file',
+    cartoProblem_type_unreadable: 'Unreadable type file',
     cartoProblem_type_extend_orphan: 'extension file without a type',
     cartoProblem_category_duplicate: 'duplicate category',
     cartoProblem_category_slug_invalid: 'invalid category slug',
@@ -7494,6 +7497,8 @@ export const en = {
       carto_type_archimate_frozen: 'The ArchiMate type of a type is frozen.',
       carto_type_details_in_use: 'This kind of diagram cannot be removed from the type: diagrams are attached to its objects. Detach or delete them first.',
       carto_property_in_use: 'A removed property is still used by objects of the type.',
+      carto_property_read:
+        'Removed property still read by expressions ({{properties}}): first fix or remove {{expressions}}.',
       carto_type_objects_invalid: 'This change would make {{objects}} object(s) of the type invalid.',
       carto_type_in_use: 'This type still has {{objects}} object(s): delete them first.',
       carto_object_not_found: 'This object does not exist (any more) in the space.',

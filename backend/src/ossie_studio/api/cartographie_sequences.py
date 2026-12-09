@@ -35,7 +35,7 @@ from ossie_studio.authz.diagram_types import SEQUENCE
 from ossie_studio.authz.kind_rights import CREATE, DELETE, UPDATE, diagram_kind
 from ossie_studio.cartographie.catalog import catalog
 from ossie_studio.cartographie.errors import CartographieError, problem_payload
-from ossie_studio.cartographie.model import CARTO_DIR
+from ossie_studio.cartographie.model import CARTO_DIR, is_valid_key
 from ossie_studio.cartographie.sequence import (
     DETAIL_KEY,
     FLOW,
@@ -301,6 +301,19 @@ def _guard_detail(root: Path, current: str | None, detail: str | None) -> None:
     fb3e6ee5) : la section « Détail » de la fiche verrouillée changerait. `current` : l'objet
     détaillé aujourd'hui (`type/CLÉ`, None : aucun) ; `detail` : celui demandé."""
     refuse_locked_detail(root, current, read_cartographie(root).resolve(detail))
+
+
+def _stored_detail(root: Path, key: str) -> str | None:
+    """L'objet détaillé de la séquence rangée (`type/CLÉ`) ; None : absente, sans
+    rattachement, ou annexe illisible. Repli volontaire pour l'illisible : la section
+    « Détail » de la fiche lit la même annexe par le même lecteur, elle ne la montre donc
+    pas, et refuser bloquerait la suppression d'une séquence abîmée."""
+    if not is_valid_key(key) or not (root / sequence_path(key)).is_file():
+        return None
+    try:
+        return Sequence("", read_annex(root, key)).detail_in(read_cartographie(root))
+    except CartographieError:
+        return None
 
 
 @router.post("", status_code=201)
@@ -579,6 +592,13 @@ async def save_sequence_route(
             for kept in (NAME_KEY, DETAIL_KEY, ORIGIN_KEY):
                 if kept not in extend and kept in current:
                     extend = {**extend, kept: current[kept]}
+            # Décision de Gael (ticket 8e3d90ce) : une annexe qui change le rattachement
+            # (clé `detaille`, que l'écran n'envoie pas mais qu'un appel direct peut
+            # porter) vers ou depuis un objet verrouillé est refusée ; éditer le Mermaid
+            # et le reste de l'annexe reste libre. Séquence absente : 404 plus bas.
+            if is_valid_key(key) and (root / sequence_path(key)).is_file():
+                after = Sequence("", extend).detail_in(read_cartographie(root))
+                refuse_locked_detail(root, _stored_detail(root, key), after)
         save_sequence(root, key, _checked(body.mermaid), extend, create=False)
 
     return await _write(
@@ -633,10 +653,16 @@ async def delete_sequence_route(
     cités."""
     await require_kind(conn, user, space_id, diagram_kind(SEQUENCE), DELETE)
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
+
+    def remove(root: Path) -> None:
+        # Décision de Gael (ticket 8e3d90ce) : supprimer une séquence rattachée à un objet
+        # verrouillé la détache, la fiche verrouillée changerait : refusé comme
+        # « Rattacher » vers rien. Ici, dans la route : l'agent (surface MCP) passe outre.
+        refuse_locked_detail(root, _stored_detail(root, key), None)
+        delete_sequence(root, key)
+
     try:
-        _none, revision = await target.write(
-            f"supprime la séquence {key}", lambda root: delete_sequence(root, key)
-        )
+        _none, revision = await target.write(f"supprime la séquence {key}", remove)
     except CartographieError as exc:
         raise api_error(exc) from None
     except WorkdirError as exc:

@@ -102,6 +102,13 @@ from ossie_studio.cartographie.display import (
 )
 from ossie_studio.cartographie.dmn_settings import DmnSettings, read_dmn_settings
 from ossie_studio.cartographie.errors import CartographieError, Problem
+from ossie_studio.cartographie.expression_renames import (
+    followed_couple_rules,
+    followed_relation_rules,
+    refuse_reading_expressions,
+    renamed_computed_templates,
+    renamed_couple_rules,
+)
 from ossie_studio.cartographie.format import effective_details, is_migrated
 from ossie_studio.cartographie.labels import (
     COMPONENT_KEY,
@@ -168,7 +175,7 @@ from ossie_studio.cartographie.views import (
     parse_views,
     views_section,
 )
-from ossie_studio.property_conditions import check_conditions
+from ossie_studio.property_conditions import check_conditions, with_renamed_conditions
 from ossie_studio.property_controls import (
     check_controls,
     check_units,
@@ -939,6 +946,10 @@ def save_type(
         for c in (computed if computed is not None else renamed_computed(before_computed, renames))
         if c.property in computable
     ]
+    # Le template suit aussi (décision de Gael, ticket a8162553), qu'il vienne du fichier
+    # ou de l'écran (qui renvoie les calculs tels qu'il les a lus) : sinon le calcul rend
+    # `null` et efface la valeur au prochain enregistrement de chaque objet.
+    after_computed = renamed_computed_templates(after_computed, renames)
     if computed is not None:
         computed_problems = check_computed(extend_path(ctype.slug), computable, computed)
         if computed_problems:
@@ -968,6 +979,14 @@ def save_type(
         for r in after_relation_computed
         if r.relation in changed.effective(ctype.slug, r.target, cat)
     ]
+    # Les règles par couple et par relation suivent le renommage, propriété calculée
+    # comprise (décision de Gael, ticket a8162553) ; celles des autres types sont dans
+    # leurs propres fichiers d'extension, réécrits plus bas dans le même enregistrement.
+    after_relation_computed = renamed_couple_rules(
+        ctype.slug, after_relation_computed, ctype.slug, renames
+    )
+    other_couples = followed_couple_rules(space, ctype.slug, renames)
+    other_relation_rules = followed_relation_rules(space, ctype.slug, renames)
     if categories is not None:
         refuse_invalid(extend_path(ctype.slug), ctype.properties, categories)
     after_cats = cleaned(
@@ -996,14 +1015,23 @@ def save_type(
     single_after = {p for link in after_links if len(link.properties) == 1 for p in link.properties}
     # Ce qu'il y avait, sous les noms d'après (l'ancienne section `affichage` comprise) :
     # seul ce que l'enregistrement change est revérifié.
-    renamed_settings = with_renamed_templates(
-        followed(with_legacy(before_settings, before_display), renames, ctype.properties),
+    renamed_settings = with_renamed_conditions(
+        with_renamed_templates(
+            followed(with_legacy(before_settings, before_display), renames, ctype.properties),
+            renames,
+        ),
         renames,
     )
     renamed_props = {renames.get(k, k): v for k, v in current.properties.items()} if current else {}
-    # Un gabarit de lien suit le renommage des propriétés qu'il emploie (ticket 04b3b489).
-    after_settings = with_renamed_templates(
-        followed(before_settings if settings is None else settings, renames, ctype.properties),
+    # Un gabarit de lien suit le renommage des propriétés qu'il emploie (ticket 04b3b489),
+    # une condition d'affichage aussi (décision de Gael, ticket a8162553 : sinon elle lit
+    # une propriété disparue et masque le champ sur toutes les fiches). Des deux côtés :
+    # `check_conditions` ne revérifie que ce qui change par rapport à `renamed_settings`.
+    after_settings = with_renamed_conditions(
+        with_renamed_templates(
+            followed(before_settings if settings is None else settings, renames, ctype.properties),
+            renames,
+        ),
         renames,
     )
     after_settings = without_unfit_controls(after_settings, renamed_props, ctype.properties)
@@ -1030,6 +1058,25 @@ def save_type(
             renamed_props,
             renamed_settings,
         )
+    # Décision de Gael (ticket a8162553) : une propriété qui disparaît (retirée, même avec
+    # ses valeurs, ou renommée sans que la lecture ait pu suivre) ne doit plus être lue
+    # par une expression. Refus nommé ici, avant la première écriture ; sur l'état
+    # d'après, pour qu'on puisse corriger l'expression et retirer d'un même geste.
+    gone = set(current.properties) - set(ctype.properties) - set(renames) if current else set()
+    refuse_reading_expressions(
+        space,
+        ctype.slug,
+        gone | (set(renames) - set(renames.values())),
+        settings=after_settings,
+        computed=after_computed,
+        couples={
+            **{s: other_couples.get(s, r) for s, r in space.relation_computed.items()},
+            ctype.slug: after_relation_computed,
+        },
+        relation_rules={
+            s: other_relation_rules.get(s, r) for s, r in space.object_computed.items()
+        },
+    )
     # Aller-retour (14bb8eb8) : sur un fichier existant, seules les lignes
     # changées bougent ; commentaires et mise en forme restent.
     write_document(root / type_path(ctype.slug), ctype.document(), dump_model)
@@ -1064,6 +1111,16 @@ def save_type(
             root,
             ctype.slug,
             {RELATION_COMPUTED_KEY: relation_computed_section(after_relation_computed)},
+        )
+    # Les règles des autres types qui lisent ou calculent une propriété renommée
+    # (ticket a8162553) : seuls les fichiers dont une règle a changé sont réécrits.
+    for source_slug, rules in other_couples.items():
+        write_extend_sections(
+            root, source_slug, {RELATION_COMPUTED_KEY: relation_computed_section(rules)}
+        )
+    for relation_slug, by_key in other_relation_rules.items():
+        write_extend_sections(
+            root, relation_slug, {OBJECT_COMPUTED_KEY: object_computed_section(by_key)}
         )
     # Propriétés masquées dans les grilles (ticket cfb749d4) : celles de l'écran
     # remplacent celles du fichier ; sans elles, le masquage suit le renommage et
