@@ -504,6 +504,9 @@ ALLOWED_REDIRECTS = [
     "http://localhost:3118/callback",
     "http://127.0.0.1:53211/callback",
     "http://[::1]:53211/callback",
+    # Application native de la liste fermée (décision de Gael, ticket 6c684154) : Cursor.
+    "cursor://anysphere.cursor-mcp/oauth/callback",
+    "CURSOR://Anysphere.Cursor-MCP/oauth/callback",
 ]
 
 
@@ -521,9 +524,17 @@ def test_adresse_de_retour_https_ou_boucle_locale_admise(uri: str) -> None:
         "http://localhost.attaquant.example.org/callback",
         "http://127.0.0.1.attaquant.example.org/callback",
         "http://attaquant.example.org\\@localhost/callback",
-        # Schémas propres à une application native : refusés tant que Gael n'a pas tranché.
+        # Application native : seuls le schéma ET l'autorité de la liste fermée passent
+        # (décision de Gael, ticket 6c684154). Autre autorité, schéma hors liste, sans
+        # autorité, ou sous-domaine d'une autorité admise : refusés.
         "cursor://anysphere.cursor-retrieval/oauth/callback",
+        "cursor://attaquant.example.org/oauth/callback",
+        "cursor://anysphere.cursor-mcp.attaquant.example.org/oauth/callback",
+        "cursor:anysphere.cursor-mcp/oauth/callback",
+        "cursor:///oauth/callback",
         "vscode://vscode.github-authentication/did-authenticate",
+        "vscode-insiders://vscode.github-authentication/did-authenticate",
+        "windsurf://codeium.windsurf/oauth/callback",
         # Sans hôte, relative, vide.
         "https:alert(1)",
         "//attaquant.example.org/callback",
@@ -557,8 +568,14 @@ async def test_enregistrement_refuse_une_adresse_de_retour_executable(
         # Une seule adresse fautive suffit à refuser tout l'enregistrement.
         mixed = await _register_raw(http, [REDIRECT, "javascript:alert(1)"])
         assert mixed.status_code == 400 and mixed.json()["error"] == "invalid_redirect_uri"
+        # Schéma natif admis, mais autorité hors de la liste fermée (ticket 6c684154).
         native = await _register_raw(http, ["cursor://anysphere.cursor-retrieval/oauth/callback"])
         assert native.status_code == 400 and native.json()["error"] == "invalid_redirect_uri"
+        # Schéma natif hors liste parmi des adresses admises : tout l'enregistrement tombe.
+        unknown = await _register_raw(
+            http, [REDIRECT, "vscode://vscode.github-authentication/did-authenticate"]
+        )
+        assert unknown.status_code == 400 and unknown.json()["error"] == "invalid_redirect_uri"
     async with app.state.pool.acquire() as conn:
         assert await conn.fetchval("SELECT count(*) FROM oauth_clients") == 0
 
@@ -570,7 +587,13 @@ async def test_enregistrement_accepte_https_et_boucle_locale(
         for uri in ALLOWED_REDIRECTS:
             response = await _register_raw(http, [uri])
             assert response.status_code == 201, (uri, response.text)
-            assert response.json()["redirect_uris"] == [uri]
+            registered = response.json()["redirect_uris"]
+            if uri.startswith("CURSOR://"):
+                # Seul cas où l'adresse rendue diffère : schéma et hôte d'une URL non http
+                # rangés en minuscules par le SDK ; la comparaison reste insensible à la casse.
+                assert [u.lower() for u in registered] == [uri.lower()]
+            else:
+                assert registered == [uri]
         together = await _register_raw(http, ALLOWED_REDIRECTS)
         assert together.status_code == 201, together.text
     async with app.state.pool.acquire() as conn:
@@ -664,6 +687,24 @@ async def test_client_deja_en_base_avec_adresse_executable_jamais_rendue(
     refused = _events(capsys.readouterr().out, "oauth_redirect_uri_refused")
     assert len(refused) == 1 and refused[0]["author"] == ADMIN_EMAIL
     assert refused[0]["scheme"] == "javascript"
+
+
+@pytest.mark.parametrize(("action", "param"), [("approve", "code"), ("deny", "error")])
+async def test_client_cursor_de_la_liste_fermee_renvoye_vers_l_application(
+    app: FastAPI, admin: AsyncClient, action: str, param: str
+) -> None:
+    # Décision de Gael, ticket 6c684154 : l'adresse native de Cursor est rendue à l'écran,
+    # au clic sur « Autoriser » comme sur « Refuser ».
+    native = "cursor://anysphere.cursor-mcp/oauth/callback"
+    lecture = await _profile_id(app)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url=BASE) as http:
+        request_id = await _legacy_request(app, http, native)
+    response = await admin.post(
+        f"/api/oauth/requests/{request_id}/{action}",
+        json={"agent_profile_id": lecture} if action == "approve" else None,
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["redirect_url"].startswith(f"{native}?{param}=")
 
 
 async def test_codes_et_jetons_stockes_par_empreinte(app: FastAPI, admin: AsyncClient) -> None:

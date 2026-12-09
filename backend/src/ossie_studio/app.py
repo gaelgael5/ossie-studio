@@ -171,6 +171,7 @@ from ossie_studio.oauth.service import db_purge_oauth, resolve_oauth_token
 from ossie_studio.oidc.login_routes import router as oidc_login_router
 from ossie_studio.read_timing import ReadTimingLabelMiddleware
 from ossie_studio.signup import public_url
+from ossie_studio.signup.configs import db_report_admin_signup_teams
 from ossie_studio.signup.service import db_purge_account_tokens
 from ossie_studio.sources.collect import SourceCollector
 from ossie_studio.sources.download import SourceDownloader
@@ -271,6 +272,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             # 0093 s'abstient devant des comptes en double ; le démarrage les nomme dans
             # le journal et crée l'index dès qu'ils sont résolus.
             await db_ensure_email_unique_index(conn)
+            # Équipes d'inscription déjà administratrices (ticket ffdb14e7) : la route
+            # refuse désormais ce cas ; ceux qui précèdent la règle sont signalés ici.
+            await db_report_admin_signup_teams(conn)
         # Espaces de travail temporaires (enabler 7111d6f7) : verrou PostgreSQL par branche
         # de base ; ce qu'un arrêt brutal a laissé est supprimé au démarrage.
         app.state.worktrees = TempWorkspaces(

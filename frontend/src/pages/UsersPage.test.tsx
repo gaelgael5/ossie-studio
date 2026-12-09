@@ -81,6 +81,13 @@ describe('UsersPage : « + Créer une équipe… »', () => {
     expect(calls).not.toContain('POST /api/users/u1/teams')
   })
 
+  it('rattachement refusé faute du droit de gérer les profils : le refus du serveur s’affiche en clair (ticket a3d3957d)', async () => {
+    await i18n.changeLanguage('fr')
+    setup({ create: { status: 201, body: DATA }, attach: { status: 403, body: { error: 'grant_needs_profiles_write' } } })
+    await createTeam('Data')
+    expect(await screen.findByRole('alert')).toHaveTextContent('le droit de gérer les profils')
+  })
+
   it('saisie du nom annulée : aucune requête', async () => {
     await i18n.changeLanguage('fr')
     const calls = setup({ create: { status: 201, body: DATA }, attach: { status: 200, body: { ok: true } } })

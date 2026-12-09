@@ -131,6 +131,11 @@ ERROR_CODES: tuple[str, ...] = (
     "team_name_taken",
     "team_in_signup_config",
     "team_oidc_rename_refused",
+    # Donner des droits depuis la page Utilisateurs (décision de Gael, ticket a3d3957d).
+    "grant_needs_profiles_write",
+    "grant_exceeds_own_rights",
+    # Profil Administrateur refusé à une équipe d'inscription (décision de Gael, ffdb14e7).
+    "team_profile_admin_in_signup_config",
     "db_connection_duplicate",
     "db_connection_slug_taken",
     "db_connection_not_found",

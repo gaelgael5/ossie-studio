@@ -124,8 +124,16 @@ async def set_team_profile(
             profile_id = uuid.UUID(body.profile_id)
         except ValueError:
             raise ApiError("profile_not_found", status_code=404) from None
-        if await db_get_profile(conn, profile_id) is None:
+        profile = await db_get_profile(conn, profile_id)
+        if profile is None:
             raise ApiError("profile_not_found", status_code=404)
+        # Décision de Gael, ticket ffdb14e7 : une inscription ne fait jamais un
+        # administrateur. Une équipe d'arrivée qui recevrait ce profil le donnerait à chaque
+        # compte créé par sa configuration ; le refus est ici, au moment où l'équipe le
+        # reçoit, plutôt qu'à l'arrivée (option que Gael n'a pas retenue).
+        configs = await db_count_configs_for_team(conn, team_id) if profile.is_admin else 0
+        if configs > 0:
+            raise ApiError("team_profile_admin_in_signup_config", status_code=409, count=configs)
     try:
         async with audited(
             conn, user, UPDATED, "team", team_id, detail={"profile": str(profile_id or "")}

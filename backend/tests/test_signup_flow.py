@@ -93,11 +93,12 @@ async def test_inscription_confirmee_cree_le_compte_avec_le_profil_et_ouvre_la_s
     confirmed = await client.post("/api/auth/signup/confirm", json={"token": token})
     assert confirmed.status_code == 200, confirmed.text
     session = (await client.get("/api/session")).json()
-    assert session["user"]["email"] == "Marie@exemple.fr"
+    # Rangée en minuscules à la création (décision de Gael, ticket 75931cee).
+    assert session["user"]["email"] == "marie@exemple.fr"
     profile = await db_fetchval(
         app,
         "SELECT p.name FROM users u JOIN profiles p ON p.id = u.profile_id WHERE u.email = $1",
-        "Marie@exemple.fr",
+        "marie@exemple.fr",
     )
     assert profile == "Lecteur inscrit"
     # Le lien ne sert qu'une fois.
@@ -391,7 +392,23 @@ async def test_compte_inscrit_avec_des_majuscules_se_connecte_dans_une_autre_cas
         await client.post("/api/logout")
         opened = await client.post("/api/login", json={"email": typed, "password": PASSWORD})
         assert opened.status_code == 200, typed
-        assert opened.json()["user"]["email"] == "Jean.Dupont@exemple.fr"
+        # Rangée en minuscules à la création (décision de Gael, ticket 75931cee).
+        assert opened.json()["user"]["email"] == "jean.dupont@exemple.fr"
+
+
+async def test_inscription_range_l_adresse_en_minuscules(
+    client: AsyncClient, app: FastAPI, ready: FakeListmonk
+) -> None:
+    # Décision de Gael, ticket 75931cee : « tu corriges les adresses email en lowercase avant
+    # de les mettre dans la base ». Le lien part à l'adresse saisie ; le compte la range en
+    # minuscules, et c'est elle qui signera ses publications.
+    token = await _requested(client, ready, "Marie.Curie@exemple.fr")
+    confirmed = await client.post("/api/auth/signup/confirm", json={"token": token})
+    assert confirmed.status_code == 200, confirmed.text
+    stored = await db_fetchval(
+        app, "SELECT array_agg(email) FROM users WHERE lower(email) = 'marie.curie@exemple.fr'"
+    )
+    assert stored == ["marie.curie@exemple.fr"]
 
 
 async def test_confirmation_refusee_par_la_base_quand_l_adresse_est_prise_a_la_casse_pres(

@@ -9,7 +9,7 @@ from ossie_studio.models import ROLE_USER, OidcConnector
 from ossie_studio.oidc.claims import VerifiedClaims
 from ossie_studio.oidc.linking import LinkDecision, LinkOutcome, decide_link
 from ossie_studio.signup.arrival import Arrival, db_join_arrival_team, db_resolve_arrival
-from ossie_studio.users.emails import db_find_users_by_email
+from ossie_studio.users.emails import db_find_users_by_email, stored_email
 from ossie_studio.users.service import db_touch_login, search_key
 
 log = structlog.get_logger(__name__)
@@ -257,7 +257,9 @@ async def _db_provision_user(
             "INSERT INTO users (email, password_hash, role, profile_id, display_name, search_key) "
             "VALUES ($1, NULL, $2, coalesce($5, (SELECT id FROM profiles WHERE is_default)), "
             "$3, $4) RETURNING id",
-            claims.email,
+            # En minuscules (ticket 75931cee) : l'adresse du fournisseur telle quelle ne vaut
+            # que pour la comparaison, jamais pour le compte créé.
+            stored_email(claims.email),
             ROLE_USER,
             display_name,
             search_key(display_name, claims.email),

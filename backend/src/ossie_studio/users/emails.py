@@ -5,8 +5,9 @@ oublié et le rattachement OIDC : la comparaison se fait en base, `lower(email) 
 des deux côtés — la même expression que l'index unique `uq_users_email_lower` (migration
 0093), pour que la lecture et la contrainte ne divergent jamais.
 
-L'adresse rangée garde la casse saisie, volontairement : c'est elle qui s'affiche et qui
-signe les publications, et le ticket réserve à Gael tout changement de l'une ou de l'autre.
+Depuis la décision de Gael du 9 décembre 2026, un compte **créé** range son adresse en
+minuscules (`stored_email`) ; les comptes existants gardent la casse saisie (aucune reprise) :
+la comparaison à la casse près reste donc nécessaire.
 """
 
 from __future__ import annotations
@@ -19,6 +20,18 @@ log = structlog.get_logger(__name__)
 EMAIL_UNIQUE_INDEX = "uq_users_email_lower"
 # Le journal nomme les doublons ; borné, pour une base qui en porterait beaucoup.
 _MAX_LOGGED_GROUPS = 20
+
+
+def stored_email(email: str) -> str:
+    """L'adresse telle qu'elle est rangée à la création d'un compte : en minuscules.
+
+    Décision de Gael, ticket 75931cee : « tu corriges les adresses email en lowercase avant
+    de les mettre dans la base », pour les nouveaux comptes seulement — aucun compte existant
+    n'est réécrit (l'adresse signe les publications). Chaque `INSERT INTO users` passe par
+    ici (sauf le compte de test des agents, `devtools/agent_account.py`, dont l'adresse est
+    une constante déjà en minuscules) ; il n'existe ni création par un administrateur ni
+    changement d'adresse à ce jour, une telle route devrait l'appeler aussi."""
+    return email.strip().lower()
 
 
 async def db_find_users_by_email(conn: asyncpg.Connection, email: str) -> list[asyncpg.Record]:

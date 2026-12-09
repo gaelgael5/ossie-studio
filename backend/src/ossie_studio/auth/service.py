@@ -12,7 +12,7 @@ from ossie_studio.security import (
     verify_password,
     waste_time_like_a_verification,
 )
-from ossie_studio.users.emails import db_find_users_by_email
+from ossie_studio.users.emails import db_find_users_by_email, stored_email
 from ossie_studio.users.service import db_touch_login, search_key
 
 log = structlog.get_logger(__name__)
@@ -60,7 +60,7 @@ async def db_create_bootstrap_admin(
             "search_key, last_login_at, profile_pinned) "
             "VALUES ($1, $2, $3, true, (SELECT id FROM profiles WHERE is_admin), $4, now(), true) "
             "RETURNING *",
-            email,
+            stored_email(email),
             password_hash,
             ROLE_ADMIN,
             search_key("", email),

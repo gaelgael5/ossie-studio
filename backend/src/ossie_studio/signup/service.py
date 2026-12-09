@@ -37,7 +37,7 @@ from ossie_studio.models import ROLE_USER
 from ossie_studio.security import hash_password, waste_time_like_a_verification
 from ossie_studio.signup import arrival as signup_arrival
 from ossie_studio.signup import settings as signup_settings
-from ossie_studio.users.emails import db_find_users_by_email
+from ossie_studio.users.emails import db_find_users_by_email, stored_email
 from ossie_studio.users.service import search_key
 
 log = structlog.get_logger(__name__)
@@ -274,7 +274,9 @@ async def confirm_signup(conn: asyncpg.Connection, token: str) -> uuid.UUID:
             user_id = await conn.fetchval(
                 "INSERT INTO users (email, password_hash, role, profile_id, display_name, "
                 "search_key, language) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id",
-                row["email"],
+                # En minuscules (ticket 75931cee) ; le jeton garde l'adresse saisie, à
+                # laquelle le lien de confirmation est parti.
+                stored_email(row["email"]),
                 row["password_hash"],
                 ROLE_USER,
                 # Configuration à profil : ce profil ; sinon le « Profil attribué » de la page.

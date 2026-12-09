@@ -42,6 +42,16 @@ async def test_creation_reussie_connecte_et_donne_role_admin(
     assert row["is_bootstrap"] is True
 
 
+async def test_amorcage_range_l_adresse_en_minuscules(client: AsyncClient, app: FastAPI) -> None:
+    # Décision de Gael, ticket 75931cee : toute adresse est rangée en minuscules à la création.
+    response = await client.post(
+        "/api/setup", json={"email": "Premier.Admin@Example.org", "password": ADMIN_PASSWORD}
+    )
+    assert response.status_code == 200, response.text
+    assert await db_fetchval(app, "SELECT email FROM users") == "premier.admin@example.org"
+    assert response.json()["user"]["email"] == "premier.admin@example.org"
+
+
 async def test_mot_de_passe_stocke_hache_jamais_en_clair(client: AsyncClient, app: FastAPI) -> None:
     await bootstrap_admin(client)
     password_hash = await db_fetchval(app, "SELECT password_hash FROM users")

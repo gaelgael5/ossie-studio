@@ -19,11 +19,19 @@ export const consentNavigation = {
 // `URL.hostname` garde les crochets d'une adresse IPv6.
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
 
+// Applications natives admises, schéma (avec ses deux-points, comme `URL.protocol`) →
+// autorités : la même liste fermée que `NATIVE_APP_REDIRECTS` du serveur
+// (`oauth/redirects.py`, où chaque entrée cite sa source publique). Décision de Gael,
+// ticket 6c684154 ; l'autorité est épinglée, un schéma seul ne suffit pas.
+const NATIVE_APP_REDIRECTS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ['cursor:', new Set(['anysphere.cursor-mcp'])],
+])
+
 /**
- * Adresse de retour admise : https, ou http vers la boucle locale (clients natifs).
- * Même liste que le serveur (`oauth/redirects.py`), à élargir avec lui. Une liste de ce
- * qui est admis, pas de ce qui est refusé : `window.location.assign` exécute un
- * `javascript:` dans l'origine d'Ossie-studio, avec la session (ticket 6c684154).
+ * Adresse de retour admise : https, http vers la boucle locale, ou une application native
+ * de la liste fermée. Même règle que le serveur (`oauth/redirects.py`), à élargir avec lui.
+ * Une liste de ce qui est admis, pas de ce qui est refusé : `window.location.assign`
+ * exécute un `javascript:` dans l'origine d'Ossie-studio, avec la session (ticket 6c684154).
  */
 function isAllowedRedirect(url: string): boolean {
   let parsed: URL
@@ -35,7 +43,10 @@ function isAllowedRedirect(url: string): boolean {
     return false
   }
   if (parsed.protocol === 'https:') return true
-  return parsed.protocol === 'http:' && LOOPBACK_HOSTS.has(parsed.hostname)
+  if (parsed.protocol === 'http:') return LOOPBACK_HOSTS.has(parsed.hostname)
+  // Hors http(s), le navigateur ne met pas l'hôte en minuscules : on le fait, comme le
+  // serveur (`urlsplit`). `cursor:sans-autorite` a un hôte vide, donc refusé.
+  return NATIVE_APP_REDIRECTS.get(parsed.protocol)?.has(parsed.hostname.toLowerCase()) ?? false
 }
 
 export function ConsentPage() {

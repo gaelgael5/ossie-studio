@@ -95,6 +95,10 @@ describe('ConsentPage', () => {
     ['Refuser', 'blob:https://ossie.example.org/1b2c'],
     ['Refuser', 'file:///etc/passwd'],
     ['Refuser', 'cursor://anysphere.cursor-retrieval/oauth/callback?error=access_denied'],
+    ['Refuser', 'cursor://anysphere.cursor-mcp.attaquant.example.org/oauth/callback?error=access_denied'],
+    ['Refuser', 'cursor:anysphere.cursor-mcp/oauth/callback?error=access_denied'],
+    ['Refuser', 'vscode://vscode.github-authentication/did-authenticate?error=access_denied'],
+    ['Refuser', 'vscode-insiders://vscode.github-authentication/did-authenticate?error=access_denied'],
     ['Refuser', 'http://attaquant.example.org/cb?error=access_denied'],
     ['Refuser', '/oauth/consent?request=r1'],
     ['Refuser', ''],
@@ -113,7 +117,10 @@ describe('ConsentPage', () => {
     'http://localhost:3118/callback?code=abc&state=s',
     'http://127.0.0.1:53211/callback?code=abc&state=s',
     'http://[::1]:53211/callback?code=abc&state=s',
-  ])('renvoie vers un client natif en boucle locale : %s', async (redirect) => {
+    // Liste fermée des applications natives (décision de Gael, ticket 6c684154) : Cursor.
+    'cursor://anysphere.cursor-mcp/oauth/callback?code=abc&state=s',
+    'cursor://Anysphere.Cursor-MCP/oauth/callback?code=abc&state=s',
+  ])('renvoie vers un client natif (boucle locale ou application de la liste) : %s', async (redirect) => {
     mockApi(REQUEST, 200, redirect)
     const go = vi.spyOn(consentNavigation, 'go').mockImplementation(() => undefined)
     const user = userEvent.setup()

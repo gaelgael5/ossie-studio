@@ -4,16 +4,27 @@ application à la création d'un compte par inscription. L'OIDC : `test_oidc_arr
 
 from __future__ import annotations
 
+import json
 import uuid
+from pathlib import Path
 from typing import Any
 
 import pytest
+from asgi_lifespan import LifespanManager
 from fastapi import FastAPI
 from httpx import AsyncClient
 
+from ossie_studio.app import create_app
 from ossie_studio.signup import configs as configs_module
 from ossie_studio.signup.arrival import Arrival, db_join_arrival_team, db_resolve_arrival
-from tests.conftest import bootstrap_admin, create_plain_user, db_fetch, db_fetchval, login
+from tests.conftest import (
+    bootstrap_admin,
+    create_plain_user,
+    db_fetch,
+    db_fetchval,
+    login,
+    make_settings,
+)
 from tests.fake_listmonk import FakeListmonk
 from tests.test_signup_flow import PASSWORD, _token, login_admin, ready  # noqa: F401
 from tests.test_space_rights import _attach, _caps, _profile, _space
@@ -254,6 +265,101 @@ async def test_equipe_au_profil_non_administrateur_acceptee(
     assert [c["team_name"] for c in saved["configs"]] == ["Lecteurs"]
 
 
+# Décision de Gael, ticket ffdb14e7 : refuser de donner le profil Administrateur à une équipe
+# visée par une configuration d'inscription ; les cas déjà en base sont signalés au démarrage.
+
+
+async def test_profil_administrateur_refuse_a_une_equipe_visee_par_une_inscription(
+    client: AsyncClient, app: FastAPI
+) -> None:
+    await bootstrap_admin(client)
+    team = await _team(app, "Arrivants")
+    await _save(client, [{"domains": ["exemple.fr"], "team_id": str(team)}])
+    admin_profile = await db_fetchval(app, "SELECT id::text FROM profiles WHERE is_admin")
+    refused = await client.put(f"/api/teams/{team}/profile", json={"profile_id": admin_profile})
+    assert refused.status_code == 409
+    assert refused.json() == {
+        "error": "team_profile_admin_in_signup_config",
+        "error_args": {"count": 1},
+    }
+    assert await db_fetchval(app, "SELECT profile_id FROM teams WHERE id = $1", team) is None
+
+
+async def test_profil_non_administrateur_ou_retrait_permis_a_une_equipe_d_inscription(
+    client: AsyncClient, app: FastAPI
+) -> None:
+    await bootstrap_admin(client)
+    team = await _team(app, "Arrivants lecteurs")
+    await _save(client, [{"domains": ["exemple.fr"], "team_id": str(team)}])
+    reader = await _profile(app, "Lecteur inscription", ["spaces:read"])
+    ok = await client.put(f"/api/teams/{team}/profile", json={"profile_id": str(reader)})
+    assert ok.status_code == 200, ok.text
+    assert await db_fetchval(app, "SELECT profile_id FROM teams WHERE id = $1", team) == reader
+    cleared = await client.put(f"/api/teams/{team}/profile", json={"profile_id": None})
+    assert cleared.status_code == 200, cleared.text
+
+
+async def test_profil_administrateur_permis_a_une_equipe_hors_inscription(
+    client: AsyncClient, app: FastAPI
+) -> None:
+    await bootstrap_admin(client)
+    team = await _team(app, "Direction libre")
+    admin_profile = await db_fetchval(app, "SELECT id::text FROM profiles WHERE is_admin")
+    ok = await client.put(f"/api/teams/{team}/profile", json={"profile_id": admin_profile})
+    assert ok.status_code == 200, ok.text
+
+
+async def test_demarrage_signale_les_equipes_d_inscription_deja_administratrices(
+    app: FastAPI, capsys: pytest.CaptureFixture[str]
+) -> None:
+    admin_profile = await db_fetchval(app, "SELECT id FROM profiles WHERE is_admin")
+    direction = await _team_with_profile(app, "Direction", admin_profile)
+    await _config(app, ["direction.fr"], team=direction)
+    await _config(app, [], team=direction)
+    sane = await _team_with_profile(app, "Lecteurs", await _plain_profile(app, "Lecteur seul"))
+    await _config(app, ["lecteurs.fr"], team=sane)
+    capsys.readouterr()
+    async with app.state.pool.acquire() as conn:
+        found = await configs_module.db_report_admin_signup_teams(conn)
+    assert found == [{"team": "Direction", "configs": 2}]
+    warned = [
+        json.loads(line)
+        for line in capsys.readouterr().out.splitlines()
+        if '"signup_config_admin_team"' in line
+    ]
+    assert [(w["level"], w["team"], w["configs"]) for w in warned] == [("warning", "Direction", 2)]
+
+
+async def test_demarrage_de_l_application_signale_l_equipe_administratrice(
+    tmp_path: Path, test_database: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    settings = make_settings(tmp_path, test_database)
+    first_app = create_app(settings)
+    async with LifespanManager(first_app, startup_timeout=60):
+        admin_profile = await db_fetchval(first_app, "SELECT id FROM profiles WHERE is_admin")
+        direction = await _team_with_profile(first_app, "Direction", admin_profile)
+        await _config(first_app, ["direction.fr"], team=direction)
+    capsys.readouterr()
+    second_app = create_app(settings)
+    async with LifespanManager(second_app, startup_timeout=60):
+        warned = [
+            json.loads(line)
+            for line in capsys.readouterr().out.splitlines()
+            if '"signup_config_admin_team"' in line
+        ]
+    assert [(w["level"], w["team"]) for w in warned] == [("warning", "Direction")]
+
+
+async def test_demarrage_sans_equipe_administratrice_ne_signale_rien(
+    app: FastAPI, capsys: pytest.CaptureFixture[str]
+) -> None:
+    await _config(app, ["exemple.fr"], team=await _team(app, "Simple"))
+    capsys.readouterr()
+    async with app.state.pool.acquire() as conn:
+        assert await configs_module.db_report_admin_signup_teams(conn) == []
+    assert "signup_config_admin_team" not in capsys.readouterr().out
+
+
 async def test_equipe_supprimee_emporte_sa_configuration(client: AsyncClient, app: FastAPI) -> None:
     await bootstrap_admin(client)
     team = await _team(app, "T")
@@ -386,14 +492,16 @@ async def test_inscription_confirmee_entre_dans_l_equipe_du_domaine(
     space = await _with_team_config(client, app)
     token = await _sign_up(client, ready, "A@exemple.fr")
     # Avant le clic sur le lien : ni compte, ni rattachement.
-    assert await db_fetchval(app, "SELECT count(*) FROM users WHERE email = 'A@exemple.fr'") == 0
+    count = "SELECT count(*) FROM users WHERE lower(email) = 'a@exemple.fr'"
+    assert await db_fetchval(app, count) == 0
     assert await db_fetchval(app, "SELECT count(*) FROM user_teams") == 0
     confirmed = await client.post("/api/auth/signup/confirm", json={"token": token})
     assert confirmed.status_code == 200, confirmed.text
     assert await _teams_of(app, "a@exemple.fr") == [("Équipe Lecteurs", "domain")]
     # Le profil global reste le « Profil attribué » de la page.
     assert await _profile_of(app, "a@exemple.fr") == "Lecteur inscrit"
-    user_id = await db_fetchval(app, "SELECT id FROM users WHERE email = 'A@exemple.fr'")
+    # Rangée en minuscules à la création (décision de Gael, ticket 75931cee).
+    user_id = await db_fetchval(app, "SELECT id FROM users WHERE email = 'a@exemple.fr'")
     assert isinstance(user_id, uuid.UUID)
     assert "spaces:read" in await _caps(app, user_id, space)
 

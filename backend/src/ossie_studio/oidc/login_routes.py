@@ -168,7 +168,8 @@ async def oidc_callback(
         return _login_redirect("oidc_signup_refused")
     assert decision.user_id is not None
     # Le profil suit les rôles du jeton (sauf profil fixé à la main) à chaque
-    # connexion ; les capacités restent celles du profil en base.
+    # connexion, y compris la première ; sans rôle correspondant, le profil par défaut
+    # (ticket 577667cd). Les capacités restent celles du profil en base.
     roles = roles_from_claims(claims.raw, connector.roles_claim)
     await apply_role_mapping(conn, connector.id, roles, decision.user_id)
     # L'équipe suit le claim d'appartenance (sauf équipe fixée à la main). Elle

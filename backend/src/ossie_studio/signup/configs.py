@@ -22,8 +22,11 @@ import uuid
 from dataclasses import dataclass
 
 import asyncpg
+import structlog
 
 from ossie_studio.signup.settings import normalized_domains
+
+log = structlog.get_logger(__name__)
 
 
 @dataclass(frozen=True)
@@ -181,6 +184,27 @@ async def db_replace_configs(
 async def db_count_configs_for_team(conn: asyncpg.Connection, team_id: uuid.UUID) -> int:
     value = await conn.fetchval("SELECT count(*) FROM signup_configs WHERE team_id = $1", team_id)
     return int(value or 0)
+
+
+async def db_report_admin_signup_teams(conn: asyncpg.Connection) -> list[dict[str, object]]:
+    """Équipes au profil global Administrateur visées par une configuration d'inscription,
+    signalées dans le journal (niveau avertissement, une ligne par équipe).
+
+    Décision de Gael, ticket ffdb14e7 : on refuse désormais de donner ce profil à une telle
+    équipe (`api/teams.py`, `set_team_profile`), mais les cas déjà en base sont seulement
+    signalés au démarrage : ni la configuration ni l'équipe ne sont modifiées, et un compte
+    qui arrive par elle naît encore administrateur tant qu'un administrateur n'a pas tranché.
+    """
+    rows = await conn.fetch(
+        "SELECT t.name, count(*) AS configs FROM signup_configs c "
+        "JOIN teams t ON t.id = c.team_id JOIN profiles p ON p.id = t.profile_id "
+        "WHERE p.is_admin GROUP BY t.name ORDER BY t.name"
+    )
+    found: list[dict[str, object]] = []
+    for row in rows:
+        log.warning("signup_config_admin_team", team=row["name"], configs=row["configs"])
+        found.append({"team": row["name"], "configs": row["configs"]})
+    return found
 
 
 async def db_count_configs_for_profile(conn: asyncpg.Connection, profile_id: uuid.UUID) -> int:

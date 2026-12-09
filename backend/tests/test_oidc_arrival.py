@@ -213,6 +213,28 @@ async def test_adresse_verifiee_dans_une_autre_casse_se_rattache_au_compte_exist
     assert await db_fetchval(app, "SELECT email FROM users") == "jean.dupont@exemple.fr"
 
 
+async def test_premiere_connexion_range_l_adresse_du_fournisseur_en_minuscules(
+    app: FastAPI,
+) -> None:
+    # Décision de Gael, ticket 75931cee : l'adresse est rangée en minuscules à la création.
+    await _config(app, ["exemple.fr"])
+    claims = VerifiedClaims(subject="s30", email="Nouveau.Venu@Exemple.FR", email_verified=True)
+    decision = await _resolve(app, claims)
+    assert decision.outcome is LinkOutcome.CREATED_NEW
+    stored = await db_fetchval(app, "SELECT email FROM users WHERE id = $1", decision.user_id)
+    assert stored == "nouveau.venu@exemple.fr"
+
+
+async def test_compte_existant_garde_sa_casse_au_rattachement_oidc(app: FastAPI) -> None:
+    # « Nouveaux comptes seulement » : un compte existant n'est jamais réécrit.
+    await _config(app, ["exemple.fr"])
+    owner = await _account(app, "Jean.Dupont@exemple.fr")
+    claims = VerifiedClaims(subject="s31", email="jean.dupont@exemple.fr", email_verified=True)
+    assert await _resolve(app, claims) == LinkDecision(LinkOutcome.LINKED_EXISTING, owner)
+    stored = await db_fetchval(app, "SELECT email FROM users WHERE id = $1", owner)
+    assert stored == "Jean.Dupont@exemple.fr"
+
+
 async def test_creation_refusee_par_la_base_se_rattache_au_compte_sans_erreur(
     app: FastAPI, monkeypatch: pytest.MonkeyPatch
 ) -> None:
