@@ -39,10 +39,11 @@ import asyncpg
 import structlog
 
 from ossie_studio.doc_index import store
-from ossie_studio.doc_index.extract import INDEXER_VERSION, index_file
+from ossie_studio.doc_index.extract import INDEXER_VERSION, IndexedFile, index_file, path_key
 from ossie_studio.doc_index.store import View, ViewKey
 from ossie_studio.drafts.store import git_blob_sha
-from ossie_studio.sources.paths import is_raw_path
+from ossie_studio.sources.collect_core import crash_detail, log_crash
+from ossie_studio.sources.paths import SOURCES_DIR, is_raw_path
 
 log = structlog.get_logger(__name__)
 
@@ -126,6 +127,29 @@ def blob_reader(cwd: Path, env: dict[str, str]) -> BlobReader:
 # --- Contenu ---------------------------------------------------------------------------------
 
 
+def index_guarded(path: str, data: bytes) -> IndexedFile:
+    """Ce que l'index retient du fichier, ou une entrée d'erreur s'il fait lever
+    l'extraction.
+
+    Garde par fichier (ticket 3423ad99, comme `parser_crashed` d9de1dd8 et les faits du
+    raw 4bda1580) : sans elle, un seul fichier inattendu faisait échouer la comparaison
+    de toute la vue, donc Validation, Publier et la recherche de l'espace. Le fichier
+    n'est pas avalé : il reste dans la vue (sa clé de chemin), le journal garde son
+    chemin et la pile, jamais son contenu ; un fichier de source garde `facts_error`."""
+    try:
+        return index_file(path, data)
+    except Exception as exc:  # `Exception` : une annulation n'est pas rattrapée.
+        log_crash("doc_index_file_failed", exc, path=path)
+        facts = None
+        if path.startswith(f"{SOURCES_DIR}/"):
+            # Import local, comme dans `index_file` : les faits des sources importent
+            # eux-mêmes des modules proches de l'index.
+            from ossie_studio.sources.raw_facts import failed_facts
+
+            facts = failed_facts(path, data, crash_detail(exc))
+        return IndexedFile(keys=[path_key(path)], facts=facts)
+
+
 async def ensure_contents(
     conn: asyncpg.Connection,
     space_id: uuid.UUID,
@@ -154,7 +178,7 @@ async def ensure_contents(
     # Analyse hors de la boucle du serveur (bug c6a4ab74) : le premier remplissage lit
     # des milliers de fichiers, et toutes les requêtes attendaient pendant ce temps.
     indexed_all = await asyncio.to_thread(
-        lambda: [index_file(path, data) for path, _blob, data in readable]
+        lambda: [index_guarded(path, data) for path, _blob, data in readable]
     )
     for (path, blob, _data), indexed in zip(readable, indexed_all, strict=True):
         content_id = await store.db_put_content(conn, space_id, path, blob, indexed)

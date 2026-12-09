@@ -138,3 +138,55 @@ async def test_object_versions_brouillon_vide_aucun_appel_git(
     monkeypatch.setattr(asyncio, "create_subprocess_exec", forbidden)
     assert await _versions(tmp_path, url, []) == {}
     assert seen == []
+
+
+# --- Brouillon très volumineux (ticket docflow b74745bf) ------------------------------------
+
+# 30 000 chemins de 100 octets : 3 Mio d'arguments, au-delà d'`ARG_MAX` (2 Mio sous Linux).
+_HUGE = [f"nouveau/{i:05d}/{'x' * 80}.txt" for i in range(30_000)]
+
+
+def _count_ls_tree(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Le nombre d'arguments de chaque processus `git ls-tree` lancé."""
+    seen: list[int] = []
+    real = asyncio.create_subprocess_exec
+
+    async def counting(*args: Any, **kwargs: Any) -> Any:
+        if "ls-tree" in args:
+            seen.append(len(args))
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", counting)
+    return seen
+
+
+async def test_object_versions_30000_chemins_aboutit_par_lots_bornes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ticket b74745bf : tous les chemins en arguments d'un seul `ls-tree` dépassaient
+    `ARG_MAX` (« Argument list too long », 500). La lecture aboutit, mêmes valeurs qu'en
+    petit, et le nombre de processus reste proportionnel au nombre de lots."""
+    assert sum(len(p) + 1 for p in _HUGE) > 2 * 1024 * 1024
+    url, blobs = _forge(tmp_path, 1)
+    objects = [
+        DraftObject("a.txt", blobs["a.txt@v1"], b"mien\n"),
+        *(DraftObject(p, None, b"n\n") for p in _HUGE),
+        DraftObject("f/0.txt", blobs["f/0.txt"], None),
+    ]
+    seen = _count_ls_tree(monkeypatch)
+
+    versions = await _versions(tmp_path, url, objects)
+
+    assert len(versions) == len(objects)
+    assert versions["a.txt"] == ObjectVersions(blobs["a.txt"], b"v2\n", b"v1\n")
+    assert versions["f/0.txt"] == ObjectVersions(blobs["f/0.txt"], b"fichier 0\n", b"fichier 0\n")
+    assert versions[_HUGE[12_345]] == ObjectVersions(None, None, None)
+    assert 1 < len(seen) <= 40
+
+
+async def test_published_blobs_30000_chemins_aboutit(tmp_path: Path) -> None:
+    url, blobs = _forge(tmp_path, 1)
+    found = await _workdir(tmp_path).published_blobs(
+        uuid.uuid4(), BRANCH, url, "x", None, ["a.txt", *_HUGE, "vide.txt"]
+    )
+    assert found == {"a.txt": blobs["a.txt"], "vide.txt": blobs["vide.txt"]}

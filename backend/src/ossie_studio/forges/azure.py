@@ -220,7 +220,10 @@ class AzureDevOpsStrategy:
             return None
         if response.status_code >= 400:
             return None
-        value = response.json().get("defaultBranch")
+        try:
+            value = response.json().get("defaultBranch")
+        except MALFORMED_BODY:
+            return None  # corps inattendu : même repli que toute erreur (ticket bb744827)
         return str(value).removeprefix("refs/heads/") if value else None
 
     async def verify_write(

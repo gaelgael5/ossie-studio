@@ -5,6 +5,8 @@ entre disque et index, reconstruction depuis Git."""
 
 from __future__ import annotations
 
+import asyncio
+import json
 import uuid
 from collections.abc import Mapping
 from pathlib import Path
@@ -15,6 +17,7 @@ from fastapi import FastAPI
 from httpx import AsyncClient
 
 from ossie_studio import app as app_module
+from ossie_studio.doc_index import service as doc_index_service
 from ossie_studio.doc_index import store
 from ossie_studio.doc_index.extract import index_file
 from ossie_studio.doc_index.store import ViewKey, db_clear_space, db_purge_unused_contents
@@ -488,3 +491,87 @@ async def test_purge_pendant_une_comparaison_de_vue_la_comparaison_reussit(
     monkeypatch.undo()
     assert purged and set(purged) == {0}
     assert (await _files(app, published))[APP][0] == reused
+
+
+# --- Un fichier qui fait lever l'indexation (ticket docflow 3423ad99) -------------------------
+
+
+def _crashing_on(path: str, exc: BaseException) -> Any:
+    def index(file: str, data: bytes) -> Any:
+        if file == path:
+            raise exc
+        return index_file(file, data)
+
+    return index
+
+
+async def test_un_fichier_qui_fait_lever_l_indexation_n_arrete_pas_la_vue(
+    app: FastAPI, space: ApiSpace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ticket 3423ad99 : l'exception d'un seul fichier faisait échouer la comparaison de
+    toute la vue. Le fichier fautif reçoit une entrée d'erreur (sa seule clé de chemin),
+    journalisée avec son chemin sans son contenu ; les autres sont indexés."""
+    events: list[tuple[str, dict[str, Any]]] = []
+    monkeypatch.setattr(
+        doc_index_service, "log_crash", lambda event, _exc, **ctx: events.append((event, ctx))
+    )
+    monkeypatch.setattr(
+        doc_index_service, "index_file", _crashing_on(DOC, ValueError("YAML exotique"))
+    )
+    workdir = await admin_workdir(app, space)
+
+    published_cmp, _draft_cmp = await _compare(workdir, space)
+
+    assert {APP, DOC, REL} <= set(published_cmp.added)
+    published, _draft = _keys(app, space, workdir)
+    assert {APP, DOC, REL} <= (await _files(app, published)).keys()
+    async with app.state.pool.acquire() as conn:
+        keys = await conn.fetchval("SELECT keys FROM doc_index_content WHERE path = $1", DOC)
+        app_keys = await conn.fetchval("SELECT keys FROM doc_index_content WHERE path = $1", APP)
+    assert list(keys) == [f"path:{DOC}"]
+    assert "carto_objet:application/APP-01" in app_keys
+    assert events == [("doc_index_file_failed", {"path": DOC})]
+
+
+def test_une_annulation_pendant_l_indexation_n_est_pas_avalee(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ticket 3423ad99 : la garde porte sur `Exception` ; une annulation remonte."""
+    monkeypatch.setattr(
+        doc_index_service, "index_file", _crashing_on(DOC, asyncio.CancelledError())
+    )
+    with pytest.raises(asyncio.CancelledError):
+        doc_index_service.index_guarded(DOC, b"cle: DOC-01\n")
+    assert doc_index_service.index_guarded(APP, b"cle: APP-01\ntype: application\n").keys
+
+
+async def test_referentiel_et_domaine_hors_json_la_vue_se_compare(
+    app: FastAPI, space: ApiSpace
+) -> None:
+    """Ticket f19d34e8 : un modèle de référentiel en `!!binary` et un domaine à alias
+    récursif donnaient des faits que `json.dumps` refusait au rangement : toute la
+    comparaison échouait. Ils sont illisibles, la vue se compare."""
+    model = "referentiels/delais/modele.schema.yaml"
+    domain = "domaines/ventes.domain.yaml"
+    forge_edit(
+        space,
+        {
+            model: "title: X\ntype: object\nx-logo: !!binary aGVsbG8=\n",
+            domain: "version: 1\nx-boucle: &a\n  soi: *a\n",
+        },
+    )
+    workdir = await admin_workdir(app, space)
+
+    published_cmp, _draft_cmp = await _compare(workdir, space)
+
+    assert {model, domain, APP} <= set(published_cmp.added)
+    async with app.state.pool.acquire() as conn:
+        facts = {
+            r["path"]: json.loads(r["facts"])
+            for r in await conn.fetch(
+                "SELECT path, facts::text FROM doc_index_content WHERE path = ANY($1::text[])",
+                [model, domain],
+            )
+        }
+    assert facts[model] == {"referentiel_model": {"ok": False}}
+    assert facts[domain]["domain_file"]["ok"] is False

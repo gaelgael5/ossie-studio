@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from ossie_studio.domains.documents import AssetRef
+from ossie_studio.domains.follow import read_asset
 from ossie_studio.parsers.conventions import dump_schema, load_schema
 from ossie_studio.sources.asset_files import (
     asset_name_of,
@@ -27,6 +29,7 @@ from ossie_studio.sources.curation import (
 )
 from ossie_studio.sources.draft_changes import group_changes
 from ossie_studio.sources.explorer_graph import ReferenceGraph
+from tests.link_repo import linked_tree
 
 _HUMAN = ("x-businessName", "x-description", "x-concept", "x-tags")
 
@@ -204,3 +207,51 @@ def test_tags_du_extend_comptent_dans_les_impacts_de_gouvernance(tmp_path: Path)
     enrich_asset_fn("api", "commande.schema.yaml", {}, {"client": {"tags": ["pii"]}})(tmp_path)
     deps = GovernanceAssetsRule().dependents(tmp_path, {f"{TAGS_DIR}/pii.yaml"})
     assert deps == {"sources/api/assets/commande.schema.yaml": {f"{TAGS_DIR}/pii.yaml"}}
+
+
+# --- Lien symbolique du dépôt (ticket docflow 062d6258, suite de 15e80eea et df6793fa) ----
+
+_LEAK = "SECRET-DU-SERVEUR"
+_LINKED_EXTEND = f"object:\n  description: {_LEAK}\nfields:\n  montant:\n    tags: [{_LEAK}]\n"
+_ASSETS = "sources/api/assets"
+
+
+def test_load_asset_extend_en_lien_symbolique_n_est_pas_lu(tmp_path: Path) -> None:
+    """Un `.extend.yaml` poussé comme lien vers un fichier du serveur n'est jamais lu :
+    il compte comme absent ; un `.extend.yaml` ordinaire voisin est lu comme avant."""
+    tree = linked_tree(
+        tmp_path,
+        files={
+            f"{_ASSETS}/commande.schema.yaml": dump_schema(_RAW),
+            f"{_ASSETS}/client.schema.yaml": dump_schema({**_RAW, "title": "Client"}),
+            f"{_ASSETS}/client.extend.yaml": "object:\n  description: Le client\n",
+        },
+        links={f"{_ASSETS}/commande.extend.yaml": "{outside}/fuite.yaml"},
+        outside_files={"fuite.yaml": _LINKED_EXTEND},
+    )
+    assets = tree.root / _ASSETS
+
+    asset = load_asset(assets / "commande.schema.yaml")
+
+    assert _LEAK not in repr(asset)
+    assert "x-description" not in asset
+    assert _LEAK not in repr(read_asset_dir(assets))
+    assert load_asset(assets / "client.schema.yaml")["x-description"] == "Le client"
+    assert tree.intact()
+
+
+def test_asset_d_un_dossier_lie_n_est_pas_lu_avec_son_extend(tmp_path: Path) -> None:
+    """Dossier `assets/` lui-même en lien vers le serveur : ni l'asset ni son
+    `.extend.yaml` ne sont lus (garde de `asset_file`, ticket df6793fa)."""
+    tree = linked_tree(
+        tmp_path,
+        files={"sources/api/manifest.yaml": "slug: api\n"},
+        links={_ASSETS: "{outside}"},
+        outside_files={
+            "commande.schema.yaml": dump_schema(_RAW),
+            "commande.extend.yaml": _LINKED_EXTEND,
+        },
+    )
+
+    assert read_asset(tree.root, AssetRef("api", "commande.schema.yaml")) is None
+    assert tree.intact()

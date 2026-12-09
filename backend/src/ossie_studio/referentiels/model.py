@@ -28,7 +28,7 @@ from typing import Any
 
 import yaml
 
-from ossie_studio.parsers.conventions import SchemaReadError, load_schema
+from ossie_studio.parsers.conventions import SchemaReadError, check_json_types, load_schema
 from ossie_studio.referentiels.errors import Problem, ReferentielError
 
 KEY_KEYWORD = "x-key"
@@ -201,9 +201,13 @@ def load_model(text: str | bytes) -> Any:
     """Lit un modèle YAML (sans conversion implicite des dates). Lève
     ReferentielError « model_unreadable » si le texte est illisible."""
     try:
-        return load_schema(text)
+        model = load_schema(text)
+        # Ticket f19d34e8 : un modèle hors JSON (`!!binary`, `!!set`, alias récursif)
+        # est illisible ici, pas au rangement de ses faits en base.
+        check_json_types(model)
     except SchemaReadError as exc:
         raise ReferentielError("model_unreadable", detail=str(exc)) from None
+    return model
 
 
 def dump_model(model: dict[str, Any]) -> str:

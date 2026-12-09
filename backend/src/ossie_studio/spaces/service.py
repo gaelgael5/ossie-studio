@@ -79,7 +79,7 @@ async def db_create_space(
     # d'index : une migration est réservée à Gael (latitude du ticket).
     async with conn.transaction():
         await conn.execute("SELECT pg_advisory_xact_lock(hashtext($1))", _SPACE_REPO_LOCK)
-        existing = await _db_space_on_same_repo(conn, connection_id, repo_url)
+        existing = await db_space_on_same_repo(conn, connection_id, repo_url)
         if existing is not None:
             raise SpaceRepoTakenError(existing)
         try:
@@ -102,7 +102,7 @@ async def db_create_space(
     return GitSpace.from_row(row)
 
 
-async def _db_space_on_same_repo(
+async def db_space_on_same_repo(
     conn: asyncpg.Connection, connection_id: uuid.UUID, repo_url: str
 ) -> str | None:
     """Le nom d'un espace déjà rattaché au même dépôt : même adresse à la lettre, ou

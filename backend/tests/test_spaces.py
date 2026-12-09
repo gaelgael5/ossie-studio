@@ -449,6 +449,30 @@ async def test_meme_depot_autre_forme_refuse_en_nommant_l_espace(
     assert await db_fetchval(app, "SELECT count(*) FROM git_spaces") == 1
 
 
+async def test_depot_deja_pris_refuse_avant_la_sonde(
+    admin_client: AsyncClient, app: FastAPI
+) -> None:
+    """Ticket 921333b4 : la sonde des droits écrit sur la forge (branche et commit
+    d'essai) ; un dépôt déjà rattaché est refusé avant elle. Dépôt libre : sondé."""
+    connection_id = await _make_connection(admin_client)
+    called = _probe_spy(app)
+    first = await admin_client.post(
+        "/api/spaces", json={"name": "premier", "connection_id": connection_id, "repo_url": REPO}
+    )
+    assert first.status_code == 201, first.text
+    for name, url in (("second", REPO), ("troisieme", REPO + ".git")):
+        response = await admin_client.post(
+            "/api/spaces", json={"name": name, "connection_id": connection_id, "repo_url": url}
+        )
+        assert response.status_code == 409, response.text
+        assert response.json() == {"error": "space_repo_taken", "error_args": {"space": "premier"}}
+    assert len(called) == 1  # la seule sonde : celle du premier espace
+    free = {"name": "libre", "connection_id": connection_id, "repo_url": REPO + "-2"}
+    created = await admin_client.post("/api/spaces", json=free)
+    assert created.status_code == 201, created.text
+    assert len(called) == 2
+
+
 async def test_autre_depot_de_la_meme_forge_accepte(
     admin_client: AsyncClient, app: FastAPI
 ) -> None:

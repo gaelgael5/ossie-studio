@@ -35,6 +35,7 @@ from ossie_studio.parsers.conventions import (
     load_schema,
 )
 from ossie_studio.roundtrip import write_document
+from ossie_studio.tree_guard import is_plain_file
 
 EXTEND_SUFFIX = ".extend.yaml"
 
@@ -146,7 +147,11 @@ def load_asset(file: Path) -> dict[str, Any]:
         raise SchemaReadError("asset: pas un objet")
     ext_file = file.with_name(extend_name(file.name))
     extend: dict[str, Any] | None = None
-    if ext_file.is_file():
+    # Ticket 062d6258 (règle de `tree_guard`, 15e80eea) : un `.extend.yaml` poussé comme
+    # lien symbolique ferait lire un fichier du serveur, rendu ensuite comme travail
+    # humain ; il compte comme absent. Seul le dernier segment est examiné : ses dossiers
+    # sont ceux de l'asset, que l'appelant a atteint (`asset_file` pour les domaines).
+    if is_plain_file(file.parent, ext_file):
         try:
             loaded = load_schema(ext_file.read_text(encoding="utf-8"))
         except SchemaReadError:

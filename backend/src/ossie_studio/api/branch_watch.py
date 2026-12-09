@@ -126,6 +126,26 @@ async def _git_manifest(
     return manifest
 
 
+async def _saved_feed_secret(
+    conn: ConnDep, current: BranchWatch | None, connection_slug: str
+) -> str | None:
+    """Le jeton de flux en place, accepté tel quel au réenregistrement : seulement si la
+    connexion de la source vise la même adresse que celle du flux enregistré (barre
+    finale près). Ticket ef4ca39b, même règle que 381fa462 : vers une autre adresse, le
+    jeton en place doit pouvoir être choisi par la personne, sinon la vérification
+    suivante l'enverrait chez l'opérateur de l'autre connexion."""
+    if current is None or not current.feed_secret_slug:
+        return None
+    if current.connection_slug != connection_slug:
+        before = await db_get_connection_by_slug(conn, current.connection_slug)
+        after = await db_get_connection_by_slug(conn, connection_slug)
+        if before is None or after is None:
+            return None
+        if before.url.strip().rstrip("/") != after.url.strip().rstrip("/"):
+            return None
+    return current.feed_secret_slug
+
+
 async def _forge_of(conn: ConnDep, connection_slug: str) -> str | None:
     connection = await db_get_connection_by_slug(conn, connection_slug)
     return connection.forge if connection else None
@@ -174,7 +194,7 @@ async def save_source_watch(
         enabled=body.enabled,
         interval_minutes=body.interval_minutes,
         feed_secret_slug=body.feed_secret_slug,
-        saved_feed_secret_slug=current.feed_secret_slug if current else None,
+        saved_feed_secret_slug=await _saved_feed_secret(conn, current, manifest.connection),
         forge=forge,
     )
     watch = await db_save_settings(

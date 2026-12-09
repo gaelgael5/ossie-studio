@@ -78,6 +78,45 @@ class SchemaReadError(ValueError):
     """Contenu de schéma illisible (YAML invalide)."""
 
 
+_JSON_SCALARS = (str, int, float, bool, type(None))
+
+
+def check_json_types(value: Any) -> None:
+    """Refuse (SchemaReadError) un document lu en YAML qui n'est pas du JSON : un type
+    que construit une balise (`!!binary` → bytes, `!!set` → set, `!!timestamp` → date)
+    ou une structure qui se contient elle-même (alias récursif).
+
+    Ticket f19d34e8 : ces documents passaient la lecture, puis leurs faits étaient
+    refusés par `json.dumps` au rangement en base, sans nommer le fichier. Contrôle
+    après chargement plutôt que sur le graphe des nœuds (`openapi.check_shape`) : il
+    suffit ici et couvre aussi les balises. Pile explicite, jamais de récursion ; un
+    nœud partagé par une ancre ordinaire n'est visité qu'une fois."""
+    stack: list[tuple[Any, bool]] = [(value, False)]
+    on_path: set[int] = set()
+    done: set[int] = set()
+    while stack:
+        node, leaving = stack.pop()
+        if leaving:
+            on_path.discard(id(node))
+            done.add(id(node))
+            continue
+        if isinstance(node, _JSON_SCALARS) or id(node) in done:
+            continue
+        if id(node) in on_path:
+            raise SchemaReadError("alias YAML récursif")
+        if isinstance(node, dict):
+            if not all(isinstance(key, _JSON_SCALARS) for key in node):
+                raise SchemaReadError("clé YAML hors JSON")
+            children: list[Any] = list(node.values())
+        elif isinstance(node, list):
+            children = node
+        else:
+            raise SchemaReadError(f"type YAML hors JSON : {type(node).__name__}")
+        on_path.add(id(node))
+        stack.append((node, True))
+        stack.extend((child, False) for child in children)
+
+
 def load_schema(text: str | bytes) -> Any:
     """Lit un schéma (YAML ; un JSON, sous-ensemble de YAML, se lit aussi).
     Lève SchemaReadError si le texte est illisible. Le résultat n'est pas

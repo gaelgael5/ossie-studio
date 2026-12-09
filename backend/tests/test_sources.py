@@ -56,6 +56,17 @@ def test_slug_valide_et_invalide() -> None:
     assert not is_valid_source_slug("")
 
 
+@pytest.mark.parametrize("slug", ["crm\n", "crm\r\n", "\ncrm", "crm\n\n"])
+def test_slug_avec_saut_de_ligne_refuse(slug: str) -> None:
+    """Ticket 9f2c134d : `$` accepte un saut de ligne final ; le slug devient un nom de
+    dossier, il est refusé comme tout slug invalide, y compris dans un manifeste."""
+    assert not is_valid_source_slug(slug)
+    with pytest.raises(ManifestError) as exc:
+        manifest_from_mapping({"slug": slug, "label": "CRM", "type": "git"})
+    assert "slug_invalid" in exc.value.fields
+    assert is_valid_source_slug("crm")
+
+
 def test_safe_source_path_refuse_la_traversee(tmp_path: Path) -> None:
     (tmp_path / "sources").mkdir()
     assert safe_source_path(tmp_path, "ok").name == "ok"
@@ -357,6 +368,26 @@ async def test_slug_traversant_refuse(branch: tuple[AsyncClient, str, str, str])
     r = await client.post(base, json=_git_body(connection_id, slug="../evil"))
     assert r.status_code == 400
     assert "slug_invalid" in r.json()["error_args"]["fields"]
+
+
+async def test_slug_avec_saut_de_ligne_jamais_un_nom_de_dossier(
+    branch: tuple[AsyncClient, str, str, str], tmp_path: Path
+) -> None:
+    """Ticket 9f2c134d : à la déclaration, la saisie est rognée (comportement existant) ;
+    un saut de ligne n'arrive jamais dans un nom de dossier. Dans l'adresse, le slug n'est
+    pas rogné : il est refusé comme tout slug invalide."""
+    client, space_id, branch_id, connection_id = branch
+    base = f"/api/spaces/{space_id}/branches/{branch_id}/sources"
+    r = await client.post(base, json=_git_body(connection_id, slug="crm\n"))
+    assert (r.status_code, r.json()["slug"]) == (201, "crm"), r.text
+    sources = _view(tmp_path, space_id) / "sources"
+    assert sorted(p.name for p in sources.iterdir()) == [".gitkeep", "crm"]
+    for path in (f"{base}/crm%0A/impacts", f"{base}/crm%0A"):
+        refused = await client.get(path) if path.endswith("impacts") else await client.delete(path)
+        assert refused.status_code == 404, (path, refused.text)
+        assert refused.json()["error"] == "source_not_found"
+    after = _view(tmp_path, space_id) / "sources"
+    assert sorted(p.name for p in after.iterdir()) == [".gitkeep", "crm"]
 
 
 async def test_supprimer_source(branch: tuple[AsyncClient, str, str, str], app: FastAPI) -> None:

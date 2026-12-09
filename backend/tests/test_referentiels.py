@@ -19,8 +19,10 @@ from ossie_studio.api.branches import space_credentials
 from ossie_studio.drafts.validation import run_rules
 from ossie_studio.imports.declaration import ImportDeclaration
 from ossie_studio.referentiels.errors import Problem, ReferentielError
-from ossie_studio.referentiels.model import SEPARATOR, check_model, dump_model
+from ossie_studio.referentiels.indexed import file_facts as referentiel_file_facts
+from ossie_studio.referentiels.model import SEPARATOR, check_model, dump_model, load_model
 from ossie_studio.referentiels.repo import (
+    MODEL_FILE,
     delete_referentiel,
     is_internal,
     list_referentiels,
@@ -86,6 +88,37 @@ BE_DOMICILE: dict[str, Any] = {
 
 def _codes(exc: ReferentielError) -> set[tuple[str, str]]:
     return {(p.path, p.code) for p in exc.problems}
+
+
+# --- Formes YAML hors JSON (ticket docflow f19d34e8) -------------------------------------
+
+NON_JSON_YAML = {
+    "binary": "title: X\ntype: object\nx-logo: !!binary aGVsbG8=\n",
+    "set": "title: X\ntype: object\nx-tags: !!set {a: null, b: null}\n",
+    "timestamp": "title: X\ntype: object\nx-date: !!timestamp 2026-12-09\n",
+    "alias_recursif": "title: X\ntype: object\nx-boucle: &a\n  soi: *a\n",
+}
+
+
+@pytest.mark.parametrize("text", NON_JSON_YAML.values(), ids=NON_JSON_YAML.keys())
+def test_modele_aux_formes_yaml_hors_json_illisible(text: str) -> None:
+    """Ticket f19d34e8 : `!!binary`, `!!set` ou un alias récursif donnaient des faits que
+    l'enregistrement en base refusait (`json.dumps`), sans nommer le fichier. Le modèle
+    est illisible, comme un YAML invalide ; ses faits se rangent."""
+    facts = referentiel_file_facts(f"referentiels/delais/{MODEL_FILE}", text.encode())
+    assert facts == {"referentiel_model": {"ok": False}}
+    json.dumps(facts)
+    with pytest.raises(ReferentielError) as exc:
+        load_model(text)
+    assert exc.value.code == "model_unreadable"
+
+
+def test_modele_aux_ancres_ordinaires_lu_comme_avant() -> None:
+    text = "title: X\ntype: object\nx-a: &d {type: string}\nx-b: *d\nx-c: [*d, *d]\n"
+    facts = referentiel_file_facts(f"referentiels/delais/{MODEL_FILE}", text.encode())
+    assert facts is not None and facts["referentiel_model"]["ok"] is True
+    assert facts["referentiel_model"]["model"]["x-c"] == [{"type": "string"}] * 2
+    json.dumps(facts)
 
 
 # --- Critère 1 : clé de deux propriétés et tableau d'objets : écrit, relu, identique ----------

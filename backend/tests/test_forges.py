@@ -514,3 +514,34 @@ async def test_branche_par_defaut_corps_inattendu_none(
 
     async with _client(handler) as client:
         assert await strategy.default_branch(client, url, "t", "org/depot") is None
+
+
+@pytest.mark.parametrize(
+    "body",
+    [b"<html>Connexion</html>", b"", b"null", b'["main"]', b"{}", b'{"defaultBranch": null}'],
+    ids=["html", "vide", "null", "liste", "objet-vide", "champ-null"],
+)
+async def test_branche_par_defaut_azure_corps_inattendu_none(body: bytes) -> None:
+    """Ticket bb744827 : une réponse 200 qui n'est pas le JSON attendu levait (500 côté
+    route) ; comme GitHub et GitLab (cfc6baf5), la présélection rend None."""
+
+    def handler(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=body)
+
+    async with _client(handler) as client:
+        found = await AzureDevOpsStrategy().default_branch(
+            client, "https://dev.azure.com/orga", "t", "projet/depot"
+        )
+    assert found is None
+
+
+async def test_branche_par_defaut_azure_reponse_normale() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/orga/projet/_apis/git/repositories/depot"
+        return httpx.Response(200, json={"defaultBranch": "refs/heads/principale"})
+
+    async with _client(handler) as client:
+        found = await AzureDevOpsStrategy().default_branch(
+            client, "https://dev.azure.com/orga", "t", "projet/depot"
+        )
+    assert found == "principale"

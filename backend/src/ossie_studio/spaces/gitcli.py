@@ -124,6 +124,35 @@ async def show_blobs(
 
 _BLOB_SHA = re.compile(r"^[0-9a-f]{4,64}$")
 
+# Octets de chemins par appel de `ls-tree` (ticket b74745bf) : très en dessous d'`ARG_MAX`
+# (2 Mio sous Linux, environnement compris), quelle que soit la longueur des chemins.
+_LS_TREE_BUDGET = 128 * 1024
+
+
+async def tree_blobs(cwd: Path, env: dict[str, str], rev: str, paths: list[str]) -> dict[str, str]:
+    """Blob de chaque chemin dans l'arbre `rev` (absent : il n'y existe pas).
+
+    Ticket b74745bf : tous les chemins en arguments d'un seul `git ls-tree` dépassaient
+    `ARG_MAX` au-delà d'environ 25 000 (« Argument list too long », donc 500 sur la
+    lecture des versions et Publier). Lots bornés en octets : un processus par lot, même
+    sémantique de chemin qu'avant. Alternative écartée : lister tout l'arbre et filtrer
+    en Python, qui changerait le sens d'un chemin de dossier."""
+    found: dict[str, str] = {}
+    batch: list[str] = []
+    size = 0
+    for index, path in enumerate(paths):
+        batch.append(path)
+        size += len(path.encode()) + 1
+        if size < _LS_TREE_BUDGET and index < len(paths) - 1:
+            continue
+        code, out, _ = await run_git(["ls-tree", "-r", "-z", rev, "--", *batch], cwd, env)
+        for line in out.split("\0") if code == 0 else []:
+            if line:
+                meta, name = line.split("\t", 1)
+                found[name] = meta.split()[2]
+        batch, size = [], 0
+    return found
+
 
 async def read_blobs(cwd: Path, env: dict[str, str], shas: list[str]) -> dict[str, bytes | None]:
     """Octets de chaque blob désigné par son empreinte (None s'il est absent de la copie,

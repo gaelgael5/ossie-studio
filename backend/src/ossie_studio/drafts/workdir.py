@@ -47,7 +47,7 @@ from ossie_studio.read_timing import (
     note,
     step,
 )
-from ossie_studio.spaces.gitcli import read_blobs, run_git, show_blobs
+from ossie_studio.spaces.gitcli import read_blobs, run_git, show_blobs, tree_blobs
 from ossie_studio.spaces.views import (
     DraftState,
     DraftViewManager,
@@ -575,13 +575,9 @@ class DraftWorkdir:
             env,
             _head,
         ):
-            code, out, _ = await run_git(["ls-tree", "-r", "-z", "HEAD", "--", *paths], copy, env)
-        blobs: dict[str, str] = {}
-        for line in out.split("\0") if code == 0 else []:
-            if line:
-                meta, path = line.split("\t", 1)
-                blobs[path] = meta.split()[2]
-        return blobs
+            # Par lots bornés (ticket b74745bf) : un brouillon très volumineux dépassait
+            # la limite des arguments d'un seul processus.
+            return await tree_blobs(copy, env, "HEAD", paths)
 
     async def object_versions(
         self,
@@ -602,13 +598,8 @@ class DraftWorkdir:
             env,
             _head,
         ):
-            paths = [o.path for o in objects]
-            code, tree, _ = await run_git(["ls-tree", "-r", "-z", "HEAD", "--", *paths], copy, env)
-            current: dict[str, str] = {}
-            for line in tree.split("\0") if code == 0 else []:
-                if line:
-                    meta, path = line.split("\t", 1)
-                    current[path] = meta.split()[2]
+            # Par lots bornés (ticket b74745bf), comme `published_blobs`.
+            current = await tree_blobs(copy, env, "HEAD", [o.path for o in objects])
             # Ticket e8ad7ffa : tous les contenus en une lecture groupée, au lieu de deux
             # processus par objet tenus sous le verrou de la copie, partagé par la branche.
             wanted = [*current.values(), *(o.base_blob for o in objects if o.base_blob)]

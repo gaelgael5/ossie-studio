@@ -48,6 +48,7 @@ from ossie_studio.spaces.service import (
     db_create_space,
     db_delete_space,
     db_get_space,
+    db_space_on_same_repo,
     db_update_space_probe,
     list_visible_spaces,
 )
@@ -177,6 +178,13 @@ async def create_space(
     if chosen is None or not ownership.can_see(chosen.owner_id, chosen.shared, who):
         raise ApiError("invalid_request", status_code=400, fields=["connection_required"])
     repo_url = normalize_repo_url(body.repo_url)
+    # Ticket 921333b4 : la sonde ci-dessous ÉCRIT sur la forge (branche et commit
+    # d'essai) ; un dépôt déjà rattaché est refusé avant elle, par une simple lecture.
+    # Le contrôle sous verrou de `db_create_space` (2636e3cf) reste : lui seul tient
+    # contre deux créations simultanées.
+    taken = await db_space_on_same_repo(conn, connection_id, repo_url)
+    if taken is not None:
+        raise ApiError("space_repo_taken", status_code=409, space=taken)
 
     result = await _run_probe(conn, crypto, git_probe, connection_id, repo_url)
     if not result.ok:

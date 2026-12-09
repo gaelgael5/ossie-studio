@@ -198,6 +198,24 @@ async def test_tag_version_numero_suit_le_depot(tmp_path: Path) -> None:
     assert [v.number for v in listed] == [6]
 
 
+async def test_tag_version_ignore_les_etiquettes_finissant_par_version(tmp_path: Path) -> None:
+    """Ticket 99f13024 (écarté) : `ls-remote --tags origin version/*` compare la fin du
+    nom et rend aussi `refs/tags/autre/version/7` ; seul le nom exact `version/<n>`
+    compte, ni pour le numéro suivant ni au listage."""
+    url = _seed_bare(tmp_path)
+    _push_tag(tmp_path, url, "autre/version/7", annotated=True, name="autre7")
+    manager = WorkdirManager(tmp_path / "vol")
+    space_id = uuid.uuid4()
+    await manager.create_base_branch(space_id, "work/principale", url, "x", None)
+    assert "refs/tags/autre/version/7" in _refs(url)
+    created = await manager.tag_version(
+        space_id, "work/principale", url, "x", None, "Un", "Alice", "a@a"
+    )
+    assert created.number == 1
+    listed = await manager.list_versions(space_id, "work/principale", url, "x", None)
+    assert [v.number for v in listed] == [1]
+
+
 async def test_tag_version_numero_pris_refuse(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

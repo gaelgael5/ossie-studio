@@ -40,7 +40,7 @@ from typing import Protocol
 import asyncpg
 import structlog
 
-from ossie_studio.spaces.gitcli import classify, run_git
+from ossie_studio.spaces.gitcli import classify, run_git, tree_blobs
 from ossie_studio.spaces.workdir import (
     PublishObject,
     WorkdirError,
@@ -141,15 +141,9 @@ class TempWorkspace:
         """Un objet a-t-il changé dans l'espace (sa tête de départ) depuis la base que le
         brouillon a vue (`base_blob`, None : absent) ? Alors le publier écraserait le
         travail d'un autre."""
-        paths = [o.path for o in objects]
-        code, out, _ = await run_git(
-            ["ls-tree", "-r", "-z", "HEAD", "--", *paths], self.path, self.env
-        )
-        current: dict[str, str] = {}
-        for line in out.split("\0") if code == 0 else []:
-            if line:
-                meta, path = line.split("\t", 1)
-                current[path] = meta.split()[2]
+        # Par lots bornés (ticket b74745bf) : tous les chemins d'un gros brouillon en
+        # arguments d'un seul processus dépassaient `ARG_MAX`.
+        current = await tree_blobs(self.path, self.env, "HEAD", [o.path for o in objects])
         return any(current.get(o.path) != o.base_blob for o in objects)
 
     async def commit(self, message: str, author_name: str, author_email: str) -> str | None:

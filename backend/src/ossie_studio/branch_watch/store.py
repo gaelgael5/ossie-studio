@@ -244,8 +244,16 @@ async def db_record_collect(
     """Après la collecte d'une source Git : la copie est au commit collecté, qui est la
     tête de la branche à cet instant ; la cible suit le manifeste collecté. Sans flux
     réglé pour cette source, rien n'est écrit."""
+    # Ticket ef4ca39b : le jeton de flux ne suit la nouvelle connexion que vers la même
+    # adresse (barre finale près, comme 381fa462). Vers un autre hôte il est retiré, à
+    # ressaisir (la vérification rend `watch_feed_token_missing`) : le garder l'enverrait
+    # chez l'opérateur de l'autre connexion, sans que personne l'ait choisi pour elle.
     await conn.execute(
         "UPDATE branch_watches SET known_commit = $3, remote_commit = $3, behind_by = 0, "
+        "feed_secret_slug = CASE WHEN connection_slug = $4 OR "
+        "(SELECT rtrim(url, '/') FROM connections WHERE slug = branch_watches.connection_slug)"
+        " = (SELECT rtrim(url, '/') FROM connections WHERE slug = $4) "
+        "THEN feed_secret_slug END, "
         "connection_slug = $4, repository = $5, branch = $6, updated_at = now() "
         "WHERE space_id = $1 AND kind = 'source' AND source_slug = $2",
         space_id,

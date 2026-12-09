@@ -20,6 +20,7 @@ from ossie_studio.spaces.gitcli import (
     git_env,
     run_git,
     show_revisions,
+    tree_blobs,
     write_askpass,
 )
 from ossie_studio.spaces.railmap import (
@@ -588,13 +589,8 @@ class WorkdirManager:
     async def _objects_moved(
         self, copy: Path, head: str, objects: list[PublishObject], env: dict[str, str]
     ) -> bool:
-        paths = [o.path for o in objects]
-        code, out, _ = await run_git(["ls-tree", "-r", "-z", head, "--", *paths], copy, env)
-        current: dict[str, str] = {}
-        for line in out.split("\0") if code == 0 else []:
-            if line:
-                meta, path = line.split("\t", 1)
-                current[path] = meta.split()[2]
+        # Par lots bornés (ticket b74745bf), comme `worktrees.moved`.
+        current = await tree_blobs(copy, env, head, [o.path for o in objects])
         return any(current.get(o.path) != o.base_blob for o in objects)
 
     async def _commit_and_push(

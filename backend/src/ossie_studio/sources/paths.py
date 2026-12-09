@@ -22,7 +22,9 @@ def is_valid_source_slug(slug: str) -> bool:
         return False
     if ".." in slug or "/" in slug or "\\" in slug:
         return False
-    return bool(_SLUG_RE.match(slug))
+    # `fullmatch`, pas `match` (ticket 9f2c134d, comme 8f1b381c pour les domaines) : le
+    # `$` accepte un saut de ligne final, « crm\n » deviendrait un nom de dossier.
+    return bool(_SLUG_RE.fullmatch(slug))
 
 
 # Ce que la collecte écrivait sous `sources/<slug>/raw/` du dépôt de travail avant

@@ -65,6 +65,7 @@ from jsonschema import Draft202012Validator
 from ossie_studio.diagram_text import position_of
 from ossie_studio.parsers.conventions import (
     SchemaReadError,
+    check_json_types,
     dump_schema,
     is_schema_name,
     load_schema,
@@ -869,9 +870,12 @@ def _load(file: Path) -> Any:
         # symbolique n'est jamais ouvert, quel que soit l'appelant.
         if file.is_symlink():
             raise OSError("lien symbolique refusé")
-        return load_schema(file.read_text(encoding="utf-8"))
+        doc = load_schema(file.read_text(encoding="utf-8"))
+        # Ticket f19d34e8 : même refus que l'index (`indexed.file_facts`).
+        check_json_types(doc)
     except (OSError, SchemaReadError) as exc:
         raise DomainError("document_unreadable", f"{file.name} : {exc}") from None
+    return doc
 
 
 def _expression(raw: dict[str, Any]) -> str:
