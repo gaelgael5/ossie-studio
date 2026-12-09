@@ -382,6 +382,55 @@ describe('Fiche d’un contrat de fichiers (ticket c568a195)', () => {
     expect(screen.queryByRole('columnheader', { name: 'Actions' })).toBeNull()
   })
 
+  it('coller des colonnes depuis un tableur : aperçu, puis un seul ajout de toutes', async () => {
+    const calls = setup()
+    const fileA = await fileBlock('FICHIER_A')
+    await userEvent.click(within(fileA).getByRole('button', { name: 'Coller depuis un tableur' }))
+    const dialog = screen.getByRole('dialog', { name: 'Coller des colonnes dans FICHIER_A' })
+    await userEvent.click(within(dialog).getByLabelText('Lignes copiées depuis un tableur'))
+    await userEvent.paste('Nom du champ\tType\tLongueur\tObligatoire\tLibellé\nCode\tTexte\t3\tO\tLe code\nMontant\tdécimal\t\tN\t"Montant, en euros"\n')
+    expect(within(dialog).getByLabelText('La première ligne contient les titres')).toBeChecked()
+    expect(within(dialog).getByLabelText('Contenu de la colonne collée 5 Libellé')).toHaveValue('description')
+    const preview = within(dialog).getByRole('table', { name: 'Colonnes à ajouter' })
+    // Numérotées à la suite des trois colonnes du fichier.
+    expect(within(preview).getAllByRole('row').slice(1).map((r) => r.textContent)).toEqual([
+      '4CodeTexte3OLe code',
+      '5MontantdécimalNMontant, en euros',
+    ])
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Ajouter 2 colonnes' }))
+    await waitFor(() => expect(calls).toHaveLength(1))
+    expect(calls[0]).toEqual({
+      method: 'POST',
+      path: `${SPEC_URL}/fichiers/fichier-a/colonnes/ajouter`,
+      body: {
+        columns: [
+          column('Code', { length: 3, obligation: 'obligatoire', description: 'Le code' }),
+          column('Montant', { type: 'decimal', description: 'Montant, en euros' }),
+        ],
+      },
+    })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('coller : une valeur non reconnue bloque l’ajout et dit quoi corriger', async () => {
+    const calls = setup()
+    const fileA = await fileBlock('FICHIER_A')
+    await userEvent.click(within(fileA).getByRole('button', { name: 'Coller depuis un tableur' }))
+    const dialog = screen.getByRole('dialog', { name: 'Coller des colonnes dans FICHIER_A' })
+    await userEvent.click(within(dialog).getByLabelText('Lignes copiées depuis un tableur'))
+    await userEvent.paste('Identifiant\tTexte\nCode\tNumérique')
+    expect(within(dialog).getByLabelText('La première ligne contient les titres')).not.toBeChecked()
+    const problems = within(dialog).getByRole('list', { name: 'À corriger avant d’ajouter' })
+    expect(problems).toHaveTextContent('Colonne 4 (Identifiant) : le nom « Identifiant » est déjà une colonne du fichier.')
+    expect(problems).toHaveTextContent('Colonne 5 (Code) : type « Numérique » non reconnu')
+    expect(within(dialog).getByRole('button', { name: 'Ajouter 2 colonnes' })).toBeDisabled()
+    // Ignorer la colonne des types lève ce problème ; le nom pris reste à corriger.
+    await userEvent.selectOptions(within(dialog).getByLabelText('Contenu de la colonne collée 2'), 'ignore')
+    expect(problems).not.toHaveTextContent('Numérique')
+    expect(within(dialog).getByRole('button', { name: 'Ajouter 2 colonnes' })).toBeDisabled()
+    expect(calls).toHaveLength(0)
+  })
+
   it('plusieurs dizaines de colonnes : une recherche retrouve une colonne', async () => {
     const many = Array.from({ length: 40 }, (_, i) => column(`Colonne_${String(i + 1).padStart(2, '0')}`))
     const spec = { ...SPEC, files: [{ ...SPEC.files[1], columns: many }] }

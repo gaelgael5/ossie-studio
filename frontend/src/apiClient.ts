@@ -6799,6 +6799,19 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(body),
     }),
+  /** Ajoute plusieurs colonnes à la fin du fichier, en une écriture : toutes ou aucune (coller depuis un tableur). */
+  addContratFilesColumns: (
+    spaceId: string,
+    branchId: string,
+    key: string,
+    version: string,
+    fileKey: string,
+    columns: ContratFilesColumn[],
+  ) =>
+    apiFetch<ContratSpecificationWrite>(
+      `${specPath(spaceId, branchId, key, version)}/fichiers/${encodeURIComponent(fileKey)}/colonnes/ajouter`,
+      { method: 'POST', body: JSON.stringify({ columns }) },
+    ),
   moveContratFilesColumn: (
     spaceId: string,
     branchId: string,

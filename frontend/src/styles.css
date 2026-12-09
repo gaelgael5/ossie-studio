@@ -9931,6 +9931,15 @@ a.theme-row-label:hover {
 .contrat-files-values td {
   padding: 6px 8px;
 }
+/* Coller des colonnes depuis un tableur : l'aperçu a autant de colonnes que le collage. */
+.contrat-files-paste-dialog {
+  width: min(1200px, 100%);
+}
+.contrat-files-paste-text {
+  width: 100%;
+  resize: vertical;
+  white-space: pre;
+}
 .contrat-files-form-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));

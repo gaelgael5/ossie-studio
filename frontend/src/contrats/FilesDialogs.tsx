@@ -19,13 +19,15 @@ const SEPARATORS = [';', ',', '|', '\t'] as const
 const OTHER = 'other'
 const ENCODINGS = ['utf-8', 'iso-8859-1', 'windows-1252']
 
-function Dialog({
+export function Dialog({
   title,
   busy,
   canSave,
   error,
   onSave,
   onClose,
+  saveLabel,
+  className,
   children,
 }: {
   title: string
@@ -34,6 +36,9 @@ function Dialog({
   error: unknown
   onSave: () => void
   onClose: () => void
+  /** Le libellé du bouton qui écrit ; « Enregistrer » par défaut. */
+  saveLabel?: string
+  className?: string
   children: ReactNode
 }) {
   const { t } = useTranslation()
@@ -43,7 +48,7 @@ function Dialog({
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="panel modal-panel stack"
+        className={['panel modal-panel stack', className].filter(Boolean).join(' ')}
         onSubmit={(e) => {
           e.preventDefault()
           onSave()
@@ -57,7 +62,7 @@ function Dialog({
             {t('cancelEdit')}
           </button>
           <BusyButton type="submit" className="btn btn-primary" busy={busy} busyText={t('contratSaving')} disabled={!canSave}>
-            {t('save')}
+            {saveLabel ?? t('save')}
           </BusyButton>
         </div>
       </form>
