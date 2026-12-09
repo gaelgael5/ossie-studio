@@ -6721,7 +6721,6 @@ export const en = {
         'big-decimal': 'Decimal number, with no digit limit',
         decimal: 'Decimal number of {{precision}} digits, {{scale}} after the decimal point',
         decimalInteger: 'Decimal number of {{precision}} digits, none after the decimal point',
-        decimalFree: 'Decimal number',
       },
     },
     rawContract: {

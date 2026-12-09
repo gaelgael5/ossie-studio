@@ -357,6 +357,35 @@ def test_types_riches() -> None:
     assert html.count('id="avro-type-exemple.riche.Noeud"') == 1
 
 
+@pytest.mark.parametrize(
+    "decimal",
+    [
+        {},
+        {"precision": 0},
+        {"precision": True},
+        {"precision": 2, "scale": 3},
+        {"precision": 2, "scale": -1},
+        {"precision": 2, "scale": "1"},
+    ],
+)
+def test_decimal_invalide_garde_son_type_de_base(decimal: dict[str, Any]) -> None:
+    """Spécification Avro : un type logique invalide est ignoré, le type de base reste."""
+    logical = {"logicalType": "decimal", **decimal}
+    schema = {
+        "type": "record",
+        "name": "Montants",
+        "fields": [
+            {"name": "montant", "type": {"type": "bytes", **logical}},
+            {"name": "code", "type": {"type": "fixed", "name": "Code", "size": 4, **logical}},
+        ],
+    }
+    view = avro_view(read_contract("v.avsc", json.dumps(schema).encode()))
+    montants, code = view["types"]
+    assert montants["fields"][0]["type"] == {"parts": [_plain("bytes")], "logical": []}
+    assert code["name"] == "Code" and code["logical"] == []
+    assert "Nombre décimal" not in _body(json.dumps(schema), "v.avsc")
+
+
 def test_vue_partagee_avec_la_fiche() -> None:
     """Les tests de la fiche (`frontend/src/contrats/AvroReadable.test.tsx`) lisent la vue
     telle que le serveur la rend : `avroReadable.cases.json` doit rester à jour."""

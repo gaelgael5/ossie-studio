@@ -17,8 +17,7 @@ function joined(items: ReactNode[], separator = ', '): ReactNode[] {
 function useLogicalNote(): (logical: AvroLogical) => string {
   const { t } = useTranslation()
   return (logical) => {
-    if (logical.name !== 'decimal') return t(`avroReadable.logical.${logical.name}`)
-    if (logical.precision === null) return t('avroReadable.logical.decimalFree')
+    if (logical.name !== 'decimal' || logical.precision === null) return t(`avroReadable.logical.${logical.name}`)
     if (!logical.scale) return t('avroReadable.logical.decimalInteger', { precision: logical.precision })
     return t('avroReadable.logical.decimal', { precision: logical.precision, scale: logical.scale })
   }

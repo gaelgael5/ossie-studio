@@ -6734,7 +6734,6 @@ export const fr = {
         'big-decimal': 'Nombre décimal, sans limite de chiffres',
         decimal: 'Nombre décimal de {{precision}} chiffres, dont {{scale}} après la virgule',
         decimalInteger: 'Nombre décimal de {{precision}} chiffres, sans chiffre après la virgule',
-        decimalFree: 'Nombre décimal',
       },
     },
     rawContract: {

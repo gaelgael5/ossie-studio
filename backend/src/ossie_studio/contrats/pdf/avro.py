@@ -81,8 +81,9 @@ SENTENCES = {
     "empty": "On envoie une demande, le service répond sans rien renvoyer.",
     "one_way": "On envoie un message, le service ne répond pas.",
 }
-# Le sens des types logiques (`avroReadable.logical.*`). Un type logique inconnu garde son
-# type de base, comme le prévoit la spécification Avro. `decimal` : voir `logical_note`.
+# Le sens des types logiques (`avroReadable.logical.*`). Un type logique inconnu ou invalide
+# garde son type de base, comme le prévoit la spécification Avro. `decimal` : voir `_decimal`
+# et `logical_note`.
 LOGICAL_NOTES = {
     "date": "Date (un jour, sans heure)",
     "time-millis": "Heure de la journée, en millisecondes",
@@ -206,13 +207,21 @@ def _integer(value: Any) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
+def _decimal(node: dict[str, Any]) -> LogicalView | None:
+    """Un `decimal` valide : une précision d'au moins 1, une échelle entre 0 et la précision
+    (0 si elle est absente). Invalide, il est ignoré, comme le prévoit la spécification
+    Avro : le type de base s'affiche seul."""
+    precision, scale = _integer(node.get("precision")), _integer(node.get("scale", 0))
+    if precision is None or precision < 1 or scale is None or not 0 <= scale <= precision:
+        return None
+    return LogicalView(name="decimal", precision=precision, scale=scale)
+
+
 def _logical(node: dict[str, Any]) -> LogicalView | None:
-    """Le type logique d'un schéma, s'il est connu."""
+    """Le type logique d'un schéma, s'il est connu et valide."""
     name = node.get("logicalType")
     if name == "decimal":
-        precision = _integer(node.get("precision"))
-        scale = _integer(node.get("scale")) if precision is not None else None
-        return LogicalView(name=name, precision=precision, scale=scale or 0 if precision else None)
+        return _decimal(node)
     if isinstance(name, str) and name in LOGICAL_NOTES:
         return LogicalView(name=name, precision=None, scale=None)
     return None
@@ -228,11 +237,9 @@ def logical_text(logical: LogicalView) -> str:
 def logical_note(logical: LogicalView) -> str:
     """Le sens d'un type logique : « Nombre décimal de 10 chiffres, dont 2 après la
     virgule »."""
-    if logical["name"] != "decimal":
-        return LOGICAL_NOTES[logical["name"]]
     precision, scale = logical["precision"], logical["scale"]
-    if precision is None:
-        return "Nombre décimal"
+    if logical["name"] != "decimal" or precision is None:
+        return LOGICAL_NOTES[logical["name"]]
     if not scale:
         return f"Nombre décimal de {precision} chiffres, sans chiffre après la virgule"
     return f"Nombre décimal de {precision} chiffres, dont {scale} après la virgule"
