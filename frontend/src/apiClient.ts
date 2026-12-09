@@ -4401,7 +4401,18 @@ export interface ContratDetail extends Omit<ContratSummary, 'tags'> {
   schema_formats?: string[]
   /** Le nom proposé pour la prochaine version (la suite de la dernière), modifiable. */
   next_version?: string
+  /** Le format a son rendu (PDF et page publique) : le contrat se diffuse par un lien
+   *  public (ticket a5207031). Aujourd'hui, les contrats de fichiers. */
+  shareable?: boolean
   revision?: string | null
+}
+
+/** La diffusion d'un contrat (ticket a5207031) : publié ou non, lien public actif (par qui,
+ *  quand) ; l'adresse (`path`, sans l'origine) seulement pour qui a le droit de diffuser. */
+export interface ContratDiffusion {
+  published: boolean
+  can_share: boolean
+  link: { created_at: string; created_by: string; path: string | null } | null
 }
 
 // Contrat de fichiers (epic « Contrats de fichiers », tickets dd1813f8 et c568a195) : le
@@ -6882,6 +6893,16 @@ export const api = {
     apiFetch<ContratVersionContent>(
       `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/versions/${encodeURIComponent(name)}`,
     ),
+  getContratDiffusion: (spaceId: string, branchId: string, key: string) =>
+    apiFetch<ContratDiffusion>(`/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/diffusion`),
+  shareContrat: (spaceId: string, branchId: string, key: string) =>
+    apiFetch<ContratDiffusion>(`/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/diffusion`, {
+      method: 'POST',
+    }),
+  unshareContrat: (spaceId: string, branchId: string, key: string) =>
+    apiFetch<ContratDiffusion>(`/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/diffusion`, {
+      method: 'DELETE',
+    }),
   /** Le PDF d'une version (ticket 93a2df79), mis en pages par le serveur. */
   contratVersionPdfUrl: (spaceId: string, branchId: string, key: string, name: string) =>
     `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/versions/${encodeURIComponent(name)}/pdf`,

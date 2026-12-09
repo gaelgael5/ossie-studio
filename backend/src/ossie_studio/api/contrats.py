@@ -82,6 +82,7 @@ from ossie_studio.contrats.operations import (
     flow_uses,
 )
 from ossie_studio.contrats.owner import resolve_owner
+from ossie_studio.contrats.pdf import pdf_renderer
 from ossie_studio.contrats.raw import RawContracts, db_with_contents, split_raw_path
 from ossie_studio.contrats.schema_model import SCHEMA_FORMATS
 from ossie_studio.contrats.schemas import flow_payload, schemas_payload
@@ -393,6 +394,9 @@ def _detail(root: Path, raw: RawContracts, key: str) -> dict[str, Any]:
         # Le nom proposé pour la prochaine version (la suite de la dernière), modifiable :
         # une nouvelle version d'un contrat de fichiers (ticket c568a195).
         "next_version": next_version_name(contract),
+        # Diffusion (ticket a5207031) : un format qui a son rendu (PDF et page publique) se
+        # diffuse par un lien public ; aujourd'hui, les contrats de fichiers seulement.
+        "shareable": pdf_renderer(contract) is not None,
     }
 
 

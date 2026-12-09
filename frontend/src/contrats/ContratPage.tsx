@@ -24,6 +24,7 @@ import { ContractTagsSection } from './ContractTagsSection'
 import { ContractDomainSection } from './ContractDomainSection'
 import { ContractOwnerSection } from './ContractOwnerSection'
 import { ContractDescriptionSection } from './ContractDescriptionSection'
+import { ContractDiffusionSection } from './ContractDiffusionSection'
 import { UrlVersionDialog } from './UrlVersionDialog'
 import { RefreshUrlVersion, UrlOrigin } from './UrlVersionParts'
 import { SchemasSection, scrollToSchemas } from './SchemasSection'
@@ -180,6 +181,8 @@ function ContratScreen({ spaceId, branchId, contratKey }: { spaceId: string; bra
           <ContractDomainSection spaceId={spaceId} branchId={branchId} contract={data} editable={editable} />
           <ContractOwnerSection spaceId={spaceId} branchId={branchId} contract={data} editable={editable} />
           <ContractTagsSection spaceId={spaceId} branchId={branchId} contract={data} editable={editable} />
+          {/* Lien public (ticket a5207031) : seulement pour un format qui a son rendu. */}
+          {data.shareable ? <ContractDiffusionSection spaceId={spaceId} branchId={branchId} contract={data} /> : null}
           {data.format === 'fichiers' ? (
             // Contrat de fichiers (ticket c568a195) : le corps décrit des fichiers, écrits
             // dans Ossie ; ni dépôt, ni version marquée depuis raw, ni schéma d'opération.

@@ -138,7 +138,7 @@ function detail(versions: string[]) {
 
 type Call = { method: string; path: string; body: unknown }
 
-function setup(options: { capabilities?: string[]; versions?: string[]; spec?: ContratFilesSpec; refuse?: { error: string; detail: string } } = {}) {
+function setup(options: { capabilities?: string[]; versions?: string[]; spec?: ContratFilesSpec; refuse?: { error: string; detail: string }; shareable?: boolean } = {}) {
   const calls: Call[] = []
   const capabilities = options.capabilities ?? ['contrats:read', 'contrats:write']
   // Le retrait de la dernière version la retire aussi des réponses suivantes.
@@ -165,7 +165,8 @@ function setup(options: { capabilities?: string[]; versions?: string[]; spec?: C
       }
       else if (path === `${BASE}/versions` && method === 'POST') answer = { ...detail(['v1']), specification: { ...specification({ parties: [], files: [], lists: [] }), version: 'v1' } }
       else if (method !== 'GET') answer = { ...detail(versions), specification: specification(options.spec) }
-      else if (path === BASE) answer = detail(versions)
+      else if (path === `${BASE}/diffusion`) answer = { published: true, can_share: false, link: null }
+      else if (path === BASE) answer = { ...detail(versions), shareable: options.shareable }
       return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(answer)) })
     }),
   )
@@ -850,5 +851,17 @@ describe('Versions d’un contrat de fichiers (ticket 7a284a06)', () => {
     const panel = await screen.findByRole('region', { name: 'Versions' })
     await userEvent.click(within(panel).getByRole('button', { name: 'Retirer la version 1.0' }))
     expect(within(screen.getByRole('dialog')).getByRole('alert')).toHaveTextContent('le contrat n’aura plus aucune version')
+  })
+})
+
+describe('Diffusion sur la fiche (ticket a5207031)', () => {
+  it('un format qui a son rendu montre la section Diffusion ; sinon, aucune section', async () => {
+    setup({ shareable: true })
+    const section = await screen.findByRole('region', { name: 'Diffusion' })
+    expect(await within(section).findByText(/Aucun lien public/)).toBeInTheDocument()
+    cleanup()
+    setup({ shareable: false })
+    await fileBlock('FICHIER_B')
+    expect(screen.queryByRole('region', { name: 'Diffusion' })).toBeNull()
   })
 })

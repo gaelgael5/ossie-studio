@@ -567,6 +567,8 @@
   "contract_files_item_not_found",
   "contract_files_rename_invalid",
   "contract_pdf_unsupported",
+  "contract_not_published",
+  "contract_share_unsupported",
   "contract_version_content_invalid",
   "contract_version_content_missing",
   "contract_version_content_unreadable",

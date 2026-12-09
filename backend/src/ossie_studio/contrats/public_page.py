@@ -69,6 +69,19 @@ def inactive_page_html() -> str:
     )
 
 
+def unavailable_page_html() -> str:
+    """La page d'un lien actif dont la version ne se lit pas pour le moment (forge
+    injoignable, fichier illisible) : rien du contrat, rien de l'erreur."""
+    return _document(
+        "Page indisponible",
+        Html(
+            '<main class="inactive"><h1>Page indisponible</h1>'
+            "<p>Cette page ne peut pas être affichée pour le moment. Réessayez plus tard.</p>"
+            "</main>"
+        ),
+    )
+
+
 def _head(page: PublicPage) -> Html:
     source = page.source
     contract, version = source.contract, source.version
@@ -85,7 +98,8 @@ def _head(page: PublicPage) -> Html:
     return Html(
         '<header class="head">'
         '<p class="kicker">Spécification</p>'
-        f"<h1>{esc(contract.name or contract.key)}</h1>{description}"
+        f"<h1>{esc(contract.name or contract.key)}</h1>"
+        f'<p class="subtitle">Version {esc(version.name)}</p>{description}'
         f"{_versions(page)}{facts(rows)}"
         f'<p><a class="button" href="{esc(pdf_href(page.base, version.name))}" download>'
         f"Télécharger le PDF de la version {esc(version.name)}</a></p>"
@@ -149,6 +163,7 @@ _CSS = (
     " h4 { font-size: 15px; margin: 16px 0 6px; }"
     " .kicker { text-transform: uppercase; letter-spacing: 2px; color: #666; font-size: 12px;"
     " margin: 0 0 4px; }"
+    " .subtitle { font-size: 18px; color: #444; margin: 0 0 8px; }"
     " .description { margin: 8px 0 12px; }"
     " .versions { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: baseline;"
     " margin: 12px 0; }"

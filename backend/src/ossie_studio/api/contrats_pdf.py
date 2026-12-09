@@ -15,6 +15,7 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
+import asyncpg
 from fastapi import APIRouter, Response
 
 from ossie_studio.api.common import ContratsRead
@@ -48,7 +49,7 @@ _CHANGED = ("created", "modified")
 
 
 @dataclass(frozen=True)
-class _Read:
+class PdfRead:
     """Ce que la vue donne, avant de charger les documents raw et de mettre en pages."""
 
     contract: Contract
@@ -58,7 +59,7 @@ class _Read:
     documents: tuple[tuple[ContractDocument, str | None, bytes | None], ...]
 
 
-def _read_pdf(root: Path, raw: RawContracts, key: str, name: str) -> _Read:
+def read_pdf(root: Path, raw: RawContracts, key: str, name: str) -> PdfRead:
     contract = _require(root, key)
     renderer = pdf_renderer(contract)
     if renderer is None:
@@ -74,10 +75,10 @@ def _read_pdf(root: Path, raw: RawContracts, key: str, name: str) -> _Read:
     for document in pdf_documents(contract, name):
         rel = document_content_path(root, raw, contract, document)
         documents.append((document, rel, read_content(root, raw, rel) if rel else None))
-    return _Read(contract, version, content, raw, tuple(documents))
+    return PdfRead(contract, version, content, raw, tuple(documents))
 
 
-def _is_draft(states: dict[str, str], found: _Read) -> bool:
+def _is_draft(states: dict[str, str], found: PdfRead) -> bool:
     """Le PDF est tiré d'un brouillon quand ce qu'il montre y est créé ou modifié : le
     contenu de la version, un de ses documents, ou le manifeste — qui porte la note et la
     date de la dernière version, et qui est créé avec un contrat neuf. Le manifeste modifié
@@ -94,8 +95,27 @@ def _is_draft(states: dict[str, str], found: _Read) -> bool:
     return any(rel in changed for _d, rel, _data in found.documents if rel)
 
 
-def _filename(key: str, name: str) -> str:
+def pdf_filename(key: str, name: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]", "_", f"{key.lower()}-{name}") + ".pdf"
+
+
+async def pdf_source(
+    conn: asyncpg.Connection, space_id: uuid.UUID, found: PdfRead, *, draft: bool
+) -> PdfSource:
+    """Tout ce que le PDF montre : la lecture de la vue, et le texte des documents (une
+    copie raw est lue en base après la lecture de la vue)."""
+    documents = []
+    for document, rel, data in found.documents:
+        loaded = await _raw_bytes(conn, space_id, found.raw, rel, data) if rel else None
+        text = loaded.decode("utf-8", errors="replace") if loaded is not None else None
+        documents.append(PdfDocument(document.subject, text))
+    return PdfSource(
+        contract=found.contract,
+        version=found.version,
+        content=found.content,
+        documents=tuple(documents),
+        draft=draft,
+    )
 
 
 @router.get("/{key}/versions/{name}/pdf")
@@ -112,24 +132,14 @@ async def download_version_pdf(
     """Le PDF de la version `name`, en pièce jointe."""
     found = await _read(
         conn, crypto, workdir, space_id, branch_id, user,
-        lambda root, raw: _read_pdf(root, raw, key, name),
+        lambda root, raw: read_pdf(root, raw, key, name),
     )  # fmt: skip
-    documents = []
-    for document, rel, data in found.documents:
-        loaded = await _raw_bytes(conn, space_id, found.raw, rel, data) if rel else None
-        text = loaded.decode("utf-8", errors="replace") if loaded is not None else None
-        documents.append(PdfDocument(document.subject, text))
-    source = PdfSource(
-        contract=found.contract,
-        version=found.version,
-        content=found.content,
-        documents=tuple(documents),
-        draft=_is_draft(await _states(conn, workdir, branch_id), found),
-    )
+    draft = _is_draft(await _states(conn, workdir, branch_id), found)
+    source = await pdf_source(conn, space_id, found, draft=draft)
     # La mise en pages prend du calcul : hors de la boucle des requêtes.
     pdf = await asyncio.to_thread(render_pdf, source)
     return Response(
         content=pdf,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="{_filename(key, name)}"'},
+        headers={"Content-Disposition": f'attachment; filename="{pdf_filename(key, name)}"'},
     )

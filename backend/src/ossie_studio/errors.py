@@ -598,6 +598,10 @@ ERROR_CODES: tuple[str, ...] = (
     "contract_files_rename_invalid",
     # PDF d'une version (ticket 93a2df79) : un format sans rendu de contenu n'a pas de PDF.
     "contract_pdf_unsupported",
+    # Lien public (ticket a5207031) : seul un contrat publié se diffuse, et seulement dans un
+    # format qui a son rendu (PDF et page publique).
+    "contract_not_published",
+    "contract_share_unsupported",
     "contract_version_content_invalid",
     "contract_version_content_missing",
     "contract_version_content_unreadable",
