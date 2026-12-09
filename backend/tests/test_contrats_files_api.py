@@ -203,6 +203,48 @@ async def test_colonnes_saisies_deplacees_retirees_l_ordre_suit(space: ApiSpace)
     )
 
 
+async def _add_columns(
+    space: ApiSpace, columns: list[dict[str, Any]], version: str = "1.0"
+) -> Response:
+    url = _url(space, f"/versions/{version}/fichiers/fichier-b/colonnes/ajouter")
+    return await space.client.post(url, json={"columns": columns})
+
+
+async def test_coller_des_colonnes_les_ajoute_toutes_a_la_fin(space: ApiSpace) -> None:
+    """Coller depuis un tableur : plusieurs colonnes, dans l'ordre, en une écriture."""
+    await _example(space)
+    _ok(await _column(space, "Identifiant"))
+    written = _ok(
+        await _add_columns(
+            space,
+            [
+                {"name": name, "type": "entier" if name == "Code" else "texte"}
+                for name in _COLUMNS_B[1:]
+            ],
+        )
+    )
+    columns = written["specification"]["spec"]["files"][1]["columns"]
+    assert [c["name"] for c in columns] == _COLUMNS_B
+    assert columns[2]["type"] == "entier"
+
+
+async def test_coller_des_colonnes_toutes_ou_aucune(space: ApiSpace) -> None:
+    await _example(space)
+    _ok(await _column(space, "Code"))
+    before = await _spec(space)
+    # Un nom déjà pris, ou deux fois dans le collage : rien n'est ajouté.
+    _refused(await _add_columns(space, [{"name": "Neuve"}, {"name": "Code"}]),
+             422, "contract_files_duplicate")  # fmt: skip
+    _refused(await _add_columns(space, [{"name": "X"}, {"name": "X"}]),
+             422, "contract_files_duplicate")  # fmt: skip
+    _refused(await _add_columns(space, [{"name": "Y", "type": "chaine"}]),
+             422, "contract_files_column_type_unknown")  # fmt: skip
+    assert (await _add_columns(space, [])).status_code == 422
+    assert await _spec(space) == before
+    await _version(space, "1.1")
+    _refused(await _add_columns(space, [{"name": "Z"}]), 409, "contract_version_frozen")
+
+
 # --- Critères 4 et 5 : colonne qui contient une liste, listes de valeurs ---------------------
 
 
@@ -348,6 +390,8 @@ async def test_lecture_seule_sans_contrats_write(app: FastAPI, space: ApiSpace) 
                              json={"column": {"name": "X"}}),
             await reader.post(f"{base}/versions/1.0/fichiers/fichier-a/colonnes/deplacer",
                               json={"column": "Identifiant", "position": 0}),
+            await reader.post(f"{base}/versions/1.0/fichiers/fichier-a/colonnes/ajouter",
+                              json={"columns": [{"name": "X"}]}),
             await reader.put(f"{base}/versions/1.0/listes/codes", json={"name": "Codes"}),
         ):  # fmt: skip
             assert response.status_code == 403, response.text

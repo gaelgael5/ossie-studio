@@ -146,6 +146,11 @@ class PutColumnBody(_Body):
     position: int | None = Field(default=None, ge=0)
 
 
+class AddColumnsBody(_Body):
+    # Coller depuis un tableur : les colonnes à ajouter, dans l'ordre, à la fin du fichier.
+    columns: list[ColumnBody] = Field(min_length=1, max_length=_ITEMS)
+
+
 class MoveColumnBody(_Body):
     column: str = Field(max_length=_TEXT)
     position: int = Field(ge=0)
@@ -451,6 +456,37 @@ async def put_column_route(
         lambda spec: put_column(
             spec, file_key, column, previous=previous, position=body.position
         ),
+    )  # fmt: skip
+
+
+@router.post("/{key}/versions/{name}/fichiers/{file_key}/colonnes/ajouter")
+async def add_columns_route(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: ContratsWrite,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    key: str,
+    name: str,
+    file_key: str,
+    body: AddColumnsBody,
+) -> dict[str, object]:
+    """Ajoute plusieurs colonnes à la fin du fichier, dans l'ordre, en une écriture : toutes
+    ou aucune (coller le tableau des colonnes d'une spécification depuis un tableur). Mêmes
+    contrôles qu'une colonne ajoutée seule : un nom déjà pris, dans le fichier ou deux fois
+    dans l'appel, est refusé (« contract_files_duplicate »)."""
+    columns = [_column(c) for c in body.columns]
+
+    def change(spec: FilesSpec) -> FilesSpec:
+        for column in columns:
+            spec = put_column(spec, file_key, column)
+        return spec
+
+    return await _write_spec(
+        conn, crypto, workdir, space_id, branch_id, user,
+        f"ajoute {len(columns)} colonnes au fichier {file_key} du contrat {key}", key, name,
+        change,
     )  # fmt: skip
 
 
