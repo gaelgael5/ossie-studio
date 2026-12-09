@@ -22,6 +22,32 @@ from tests.fake_forge import GOOD_TOKEN, fake_github_app
 # ---------------------------------------------------------------------------
 # Unités : garde de chemin, manifeste, lecture d'arbre (sans git)
 # ---------------------------------------------------------------------------
+def test_manifeste_cles_inconnues_non_textuelles_refus_nomme() -> None:
+    """Ticket 68c4c00a : des clés inconnues de types différents (`1`, `true`, `null`,
+    une date) levaient TypeError au tri ; refus nommé, une entrée par clé, ordre stable."""
+    with pytest.raises(ManifestError) as exc:
+        parse_manifest("1: a\ntrue: b\nnull: c\n2024-01-01: d\n")
+    unknown = [f for f in exc.value.fields if f.startswith("unknown_key:")]
+    # `true` et `1` sont la même clé pour un dictionnaire Python (True == 1) : trois
+    # clés inconnues, toutes signalées.
+    assert unknown == ["unknown_key:1", "unknown_key:2024-01-01", "unknown_key:None"]
+    # Manifeste par ailleurs valide, `on: true` et `notes: x` ajoutés (critère 2).
+    head = "version: 2\nslug: cmd\nlabel: Commandes\ntype: git\nconnection: c1\n"
+    with pytest.raises(ManifestError) as top:
+        parse_manifest(head + "parameters: {repository: org/api, branch: main}\non: true\n"
+                       "notes: x\n")  # fmt: skip
+    assert [f for f in top.value.fields if f.startswith("unknown_key:")] == [
+        "unknown_key:True",
+        "unknown_key:notes",
+    ]
+    # Même cause dans les clés de `parameters`.
+    with pytest.raises(ManifestError) as params:
+        parse_manifest(head + "parameters: {repository: org/api, branch: main, on: x, notes: y}\n")
+    assert {"unknown_key:parameters.True", "unknown_key:parameters.notes"} <= set(
+        params.value.fields
+    )
+
+
 def test_slug_valide_et_invalide() -> None:
     assert is_valid_source_slug("api-boutique")
     assert not is_valid_source_slug("API")

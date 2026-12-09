@@ -418,3 +418,42 @@ def test_collecte_juste_sous_la_borne_de_profondeur_sans_epuiser_la_pile() -> No
         {"api.yaml": nested(deepest + 2)}, (OpenApiParser(),), TechManifest(), {}
     )
     assert [e.detail for e in refused.errors] == [f"plus de {MAX_NESTING} niveaux"]
+
+
+# Ticket 6fc642af : un nom de schéma que YAML ne lit pas comme un texte (`No` → False,
+# `404` → entier) faisait planter le parseur (TypeError au tri ou à la clé).
+_NON_TEXT_NAMES = [("No", "False"), ("404", "404"), ("Null", "None"), ("~", "None"),
+                   ("Yes", "True"), ("1.5", "1.5")]  # fmt: skip
+
+
+def _contract_named(*names: str) -> bytes:
+    body = "".join(f"    {n}:\n      type: object\n" for n in names)
+    return (_HEAD + "paths: {}\ncomponents:\n  schemas:\n" + body).encode()
+
+
+@pytest.mark.parametrize(("name", "read_as"), _NON_TEXT_NAMES)
+def test_nom_de_schema_non_textuel_refus_nomme(name: str, read_as: str) -> None:
+    from ossie_studio.sources.collect_core import TechManifest, run_collection
+
+    files = {
+        "api.yaml": _contract_named(name, "User"),
+        "seul.yaml": _contract_named(name),
+        "sain.yaml": _doc(components={"schemas": {"Commande": {"type": "object"}}}),
+    }
+    plan = run_collection(files, (OpenApiParser(),), TechManifest(), {})
+    errors = {e.source: (e.cause, e.detail) for e in plan.errors}
+    for path in ("api.yaml", "seul.yaml"):
+        assert errors[path][0] == "syntax"
+        assert errors[path][1].startswith("schema_name_not_text") and read_as in errors[path][1]
+    assert "sain.yaml" not in errors and any("commande" in p for p in plan.writes)
+    assert not any(p.startswith(("api-", "seul-")) for p in plan.writes)
+
+
+def test_nom_de_schema_non_textuel_analyse_et_recherche_le_signalent() -> None:
+    from ossie_studio.parsers.openapi import inspect_contract
+
+    with pytest.raises(OpenApiError) as refused:
+        analyze(_contract_named("No", "User"))
+    assert refused.value.code == "schema_name_not_text"
+    found = inspect_contract("api.yaml", _contract_named("404"))
+    assert found is not None and (found.status, found.error) == ("invalid", "schema_name_not_text")

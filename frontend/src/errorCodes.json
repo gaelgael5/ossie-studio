@@ -394,6 +394,8 @@
   "document_type_forbidden",
   "standard_unknown",
   "example_encoding",
+  "example_separator",
+  "example_csv",
   "example_json",
   "example_xlsx",
   "example_sheet_required",

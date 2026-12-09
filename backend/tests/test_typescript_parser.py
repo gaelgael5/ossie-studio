@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+from structlog.testing import capture_logs
+
 from ossie_studio.parsers.conventions import load_schema, validate_schema
-from ossie_studio.parsers.typescript import TypeScriptParser
+from ossie_studio.parsers.typescript import TypeScriptParser, file_functions
 
 
 def _parse(code: str, path: str = "a.ts") -> dict[str, dict]:
@@ -574,3 +576,39 @@ def test_enum_chaine_qui_ressemble_a_un_nombre_reste_une_chaine() -> None:
 def test_enum_expression_calculee_gardee_en_texte() -> None:
     e = _parse("export enum E { A = 1 << 2, B = -X }\n")["a-e"]
     assert e["enum"] == ["1 << 2", "-X"]
+
+
+# Ticket 5a768c0b : une méthode ou un paramètre sans nom (fichier en cours d'écriture)
+# levait `ConventionError(functions_invalid)` et faisait échouer toute la collecte.
+def _method_names(code: str, path: str, key: str) -> list[str]:
+    objects = {o.key: o for o in TypeScriptParser().parse({path: code.encode()})}
+    return [m["name"] for m in load_schema(objects[key].extend or "{}").get("methods", [])]
+
+
+def test_methode_avec_parametre_sans_nom_ecartee() -> None:
+    for signature in ("find(?: number): void {}", "find(@Param() ?: number): void {}"):
+        code = f"export class Ctl {{\n  {signature}\n  ok(a: number): void {{}}\n}}\n"
+        assert _method_names(code, "ctl.ts", "ctl-ctl") == ["ok"], signature
+
+
+def test_methode_sans_nom_tsx_ecartee() -> None:
+    code = (
+        "export class UserController extends BaseCtl implements OnInit {\n"
+        "(public readonly a: string, private b?: number, c = 1) { super(); }\n"
+        "ok(): void {}\n}\n"
+    )
+    assert _method_names(code, "a.tsx", "a-usercontroller") == ["ok"]
+
+
+def test_methode_ecartee_tracee_au_journal() -> None:
+    code = "export class Ctl {\n  find(?: number): void {}\n}\n"
+    with capture_logs() as logs:
+        _method_names(code, "ctl.ts", "ctl-ctl")
+    assert [(e["event"], e["file"], e["line"]) for e in logs] == [
+        ("typescript_method_unreadable", "ctl.ts", 2)
+    ]
+
+
+def test_fonction_exportee_avec_parametre_sans_nom_ecartee() -> None:
+    code = b"export function find(?: number): void {}\nexport function ok(a: number): void {}\n"
+    assert [f["name"] for f in file_functions("f.ts", code)] == ["ok"]

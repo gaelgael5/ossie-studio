@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from structlog.testing import capture_logs
+
 from ossie_studio.parsers.base import STATUT_TRAITE
 from ossie_studio.parsers.conventions import load_schema, validate_schema
 from ossie_studio.parsers.kotlin_java import KotlinJavaParser
@@ -486,3 +488,51 @@ def test_java_parse_with_notes_sans_note() -> None:
     objects, notes = KotlinJavaParser().parse_with_notes({"a.java": b"public class C { int a; }"})
     assert [o.key for o in objects] == ["c"]
     assert notes == []
+
+
+# Ticket 5a768c0b : une méthode ou un paramètre que la grammaire n'a pas su nommer
+# levait `ConventionError(functions_invalid)` et faisait échouer toute la collecte.
+_KT_SANS_NOM = (
+    'package p\n\nclass Ctl {\n    fun get(@PathVariable: Long): String = ""\n'
+    "    fun ok(id: Long): Long = id\n}\n"
+)
+
+
+def _method_names(code: str, path: str, key: str) -> list[str]:
+    objects = {o.key: o for o in KotlinJavaParser().parse({path: code.encode()})}
+    return [m["name"] for m in load_schema(objects[key].extend or "{}").get("methods", [])]
+
+
+def test_kotlin_parametre_sans_nom_collecte_continue() -> None:
+    good = "package p\n\ndata class Good(val a: Int)\n"
+    plan = run_collection(
+        {"Good.kt": good.encode(), "Ctl.kt": _KT_SANS_NOM.encode()},
+        (KotlinJavaParser(),),
+        TechManifest(),
+        {},
+    )
+    assert plan.statuses == {"Good.kt": STATUT_TRAITE, "Ctl.kt": STATUT_TRAITE}
+    assert {"p-good.schema.yaml", "p-ctl.schema.yaml"} <= set(plan.writes)
+    methods = load_schema(plan.writes["p-ctl.extend.yaml"])["methods"]
+    assert [m["name"] for m in methods] == ["ok"]
+
+
+def test_kotlin_methode_ecartee_tracee_au_journal() -> None:
+    with capture_logs() as logs:
+        _method_names(_KT_SANS_NOM, "Ctl.kt", "p-ctl")
+    assert [(e["event"], e["file"], e["line"]) for e in logs] == [
+        ("kotlin_java_method_unreadable", "Ctl.kt", 4)
+    ]
+
+
+def test_java_methode_sans_nom_ecartee() -> None:
+    code = (
+        "public class OrderController<T extends Comparable<T>> extends Base<String> "
+        "implements Ser {\nArrayList<>();\npublic int ok(int a) { return a; }\n}\n"
+    )
+    assert _method_names(code, "A.java", "ordercontroller") == ["ok"]
+
+
+def test_kotlin_methode_nommee_dynamic_lue() -> None:
+    code = "package p\n\nclass A {\n    fun dynamic(x: Int): Int = 1\n}\n"
+    assert _method_names(code, "A.kt", "p-a") == ["dynamic"]

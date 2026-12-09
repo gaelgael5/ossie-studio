@@ -21,6 +21,7 @@ import re
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+import structlog
 from tree_sitter import Node
 
 from ossie_studio.parsers.application import dump_functions
@@ -52,6 +53,7 @@ from ossie_studio.parsers.ts_entrypoints import (
 )
 
 _GLOBS = ["**/*.ts", "**/*.tsx"]
+log = structlog.get_logger(__name__)
 # Fonctions exportées et routes Express, par fichier d'origine (rangées par le socle).
 FUNCTIONS_INDEX = "functions-typescript.yaml"
 _FUNCTIONS_VERSION = 1
@@ -102,7 +104,7 @@ def _slug(name: str) -> str:
 def _module_of(path: str) -> str:
     rel = path.replace("\\", "/").lstrip("./")
     for ext in (".d.ts", ".tsx", ".ts"):
-        if rel.endswith(ext):
+        if rel.lower().endswith(ext):  # `X.Ts` aussi (ticket ae2183f4)
             rel = rel[: -len(ext)]
             break
     parts = [p for p in rel.split("/") if p]
@@ -895,15 +897,31 @@ def _function_entry(fn: _Func, res: _Resolver) -> dict[str, Any]:
     return entry
 
 
+def _named_only(found: list[_Func], path: str) -> list[_Func]:
+    """Écarte une fonction ou méthode dont le nom, ou celui d'un paramètre, manque
+    (fichier en cours d'écriture, nœud « manquant » de tree-sitter ; ticket 5a768c0b).
+
+    Le format des fonctions exige un nom : la garder levait `functions_invalid` et
+    faisait échouer toute la collecte. Toute la fonction est écartée, pas le seul
+    paramètre : une signature amputée mentirait sur l'arité. Aucun nom inventé."""
+    kept: list[_Func] = []
+    for fn in found:
+        if fn.name and all(p.name for p in fn.params):
+            kept.append(fn)
+        else:
+            log.warning("typescript_method_unreadable", file=path, line=fn.line, method=fn.name)
+    return kept
+
+
 def file_functions(path: str, raw: bytes) -> list[dict[str, Any]]:
     """Les fonctions exportées et les routes d'un fichier, au format de raw."""
-    if path.endswith(".d.ts"):
+    if path.lower().endswith(".d.ts"):
         return []
     tree = ts_parse(_grammar_for(path), raw)
     found = _exported_functions(raw, tree.root_node) + _routes(raw, tree.root_node)
     res = _Resolver(known={}, aliases={})
     out = []
-    for fn in found:
+    for fn in _named_only(found, path):
         fn.file = path
         out.append(_function_entry(fn, res))
     return out
@@ -1220,7 +1238,7 @@ def _merge_interface(kept: _Decl, other: _Decl) -> None:
 
 
 def _grammar_for(path: str) -> str:
-    return "tsx" if path.endswith(".tsx") else "typescript"
+    return "tsx" if path.lower().endswith(".tsx") else "typescript"
 
 
 class TypeScriptParser:
@@ -1256,7 +1274,7 @@ class TypeScriptParser:
         return result
 
     def handles(self, path: str) -> bool:
-        return matches_globs(_GLOBS, path) and not path.endswith(".d.ts")
+        return matches_globs(_GLOBS, path) and not path.lower().endswith(".d.ts")
 
     def parse(self, files: dict[str, bytes]) -> list[ParsedObject]:
         decls: list[_Decl] = []
@@ -1264,7 +1282,7 @@ class TypeScriptParser:
         # Première déclaration de chaque nom qualifié, et le fichier qui la porte.
         first: dict[str, tuple[str, _Decl]] = {}
         for path, raw in sorted(files.items()):
-            if path.endswith(".d.ts"):
+            if path.lower().endswith(".d.ts"):
                 continue
             module = _module_of(path)
             try:
@@ -1272,6 +1290,7 @@ class TypeScriptParser:
             except Exception as exc:  # pragma: no cover - tree-sitter ne lève pas
                 raise ParserError("syntax") from exc
             for decl in _extract_file(raw, tree.root_node):
+                decl.methods = _named_only(decl.methods, path)
                 for method in decl.methods:
                     method.file = path
                 decl.scope = decl.qualified.rpartition(".")[0]

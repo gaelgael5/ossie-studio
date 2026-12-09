@@ -118,6 +118,33 @@ def _checksum(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _decode_text(data: bytes) -> str:
+    """Texte d'un `.sql` ou `.sqlproj` selon l'encodage qu'a choisi l'outil de
+    Microsoft (ticket 5e7bcf8f) : marque UTF-8 (Visual Studio), marque UTF-16
+    (SSMS), UTF-8 sans marque, puis Windows-1252.
+
+    Jamais `decode("utf-8", "replace")` : la marque restait en tête du premier ordre
+    (fichier déclaré illisible) et chaque lettre accentuée devenait `�` sans le
+    dire. Windows-1252 en repli, comme `imports.engine.detect_encoding`, parce que
+    c'est l'encodage des anciens fichiers SQL Server en Europe de l'Ouest."""
+    if data.startswith(b"\xef\xbb\xbf"):
+        data = data[3:]
+    elif data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        try:
+            return data.decode("utf-16")
+        except UnicodeDecodeError:
+            pass  # UTF-16 tronqué : le repli rend un texte que sqlglot signalera
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        # Cinq octets n'ont pas de caractère en Windows-1252 : latin-1, qui décode
+        # tout, évite de rejeter le fichier pour un octet de contrôle isolé.
+        try:
+            return data.decode("cp1252")
+        except UnicodeDecodeError:
+            return data.decode("latin-1")
+
+
 # --- Analyse T-SQL -----------------------------------------------------------
 
 
@@ -213,6 +240,26 @@ def _column_names(node: exp.Expression) -> list[str]:
     return [_strip_ident(p) for p in match.group(1).split(",") if p.strip()]
 
 
+def _key_names(node: exp.Expression) -> list[str]:
+    """Colonnes d'une clé lues dans l'arbre sqlglot (ticket f3b6c7e1).
+
+    Le découpage du texte régénéré (`_column_names`) rendait `[Id] ASC` pour une
+    colonne ordonnée et coupait `[Montant (HT)]` à la première parenthèse : l'arbre
+    porte le nom exact, sans crochets, sans ASC/DESC ni option WITH. Repli sur le
+    texte seulement quand l'arbre n'a pas la forme attendue."""
+    items: Any = node.expressions if isinstance(node, exp.PrimaryKey) else node.this
+    if isinstance(items, exp.Schema):
+        items = items.expressions
+    elif isinstance(items, (exp.ClusteredColumnConstraint, exp.NonClusteredColumnConstraint)):
+        items = items.this
+    names: list[str] = []
+    for item in items if isinstance(items, list) else []:
+        target = item.this if isinstance(item, exp.Ordered) else item
+        if isinstance(target, (exp.Column, exp.Identifier)) and target.name:
+            names.append(target.name)
+    return names or _column_names(node)
+
+
 def _handle_table(
     create: exp.Create, batch: str, file: str, line: int, objs: dict[tuple[str, str], _Obj]
 ) -> None:
@@ -229,7 +276,7 @@ def _handle_table(
         elif isinstance(item, exp.Constraint):
             _handle_table_constraint(item, obj)
         elif isinstance(item, exp.PrimaryKey):
-            obj.primary_key = _column_names(item)
+            obj.primary_key = _key_names(item)
         elif isinstance(item, exp.ForeignKey):
             _add_fk(item, obj)
 
@@ -272,13 +319,29 @@ def _handle_column(cd: exp.ColumnDef, batch: str, obj: _Obj) -> None:
 
 
 def _handle_table_constraint(cons: exp.Constraint, obj: _Obj) -> None:
-    for part in cons.expressions:
+    parts = cons.expressions
+    for part in parts:
         if isinstance(part, exp.PrimaryKey):
-            obj.primary_key = _column_names(part)
+            obj.primary_key = _key_names(part)
+        elif isinstance(part, exp.PrimaryKeyColumnConstraint):
+            # Ticket f3b6c7e1 : « PRIMARY KEY [NON]CLUSTERED (…) », forme de SSDT et
+            # SSMS, arrive en deux nœuds frères ; les colonnes sont dans le second.
+            index = next(
+                (
+                    p
+                    for p in parts
+                    if isinstance(
+                        p, (exp.ClusteredColumnConstraint, exp.NonClusteredColumnConstraint)
+                    )
+                ),
+                None,
+            )
+            if index is not None:
+                obj.primary_key = _key_names(index)
         elif isinstance(part, exp.ForeignKey):
             _add_fk(part, obj)
         elif isinstance(part, exp.UniqueColumnConstraint):
-            obj.unique_keys.append(_column_names(part))
+            obj.unique_keys.append(_key_names(part))
 
 
 def _add_fk(fk: exp.ForeignKey, obj: _Obj) -> None:
@@ -379,7 +442,7 @@ def _handle_alter(
             if isinstance(cons, exp.Constraint):
                 _handle_table_constraint(cons, obj)
             elif isinstance(cons, exp.PrimaryKey):
-                obj.primary_key = _column_names(cons)
+                obj.primary_key = _key_names(cons)
             elif isinstance(cons, exp.ForeignKey):
                 _add_fk(cons, obj)
 
@@ -426,16 +489,53 @@ def _local_name(tag: str) -> str:
     return tag.rsplit("}", 1)[-1]
 
 
-def sqlproj_includes(xml_text: str, proj_dir: str, all_sql: set[str]) -> set[str]:
+def _is_sdk_project(root: Any) -> bool:
+    """Format SDK (ticket 878222ee) : attribut `Sdk` de `<Project>`, mais aussi
+    élément `<Sdk Name="…"/>` (forme de la documentation Microsoft) ou
+    `<Import Sdk="…"/>` ; seul l'attribut était reconnu, et le projet perdait
+    alors tous ses fichiers, faute de `Build Include`."""
+    if root.get("Sdk"):
+        return True
+    for item in root.iter():
+        tag = _local_name(item.tag)
+        if (tag == "Sdk" and item.get("Name")) or (tag == "Import" and item.get("Sdk")):
+            return True
+    return False
+
+
+_GLOB_TOKEN = re.compile(r"(\*\*/|\*\*|\*|\?)")
+
+
+def _match_include(pattern: str, all_sql: set[str]) -> set[str]:
+    """Les `.sql` du dépôt que désigne une valeur `Include` / `Remove` (ticket
+    878222ee). Sans casse : ces projets sont écrits sous Windows, où `DBO\\tables`
+    et `dbo/Tables` sont le même dossier. Motifs MSBuild : `**` = tout sous-dossier,
+    `*` et `?` dans un seul nom."""
+    if not _GLOB_TOKEN.search(pattern):
+        if pattern in all_sql:
+            return {pattern}
+        low = pattern.lower()
+        return {p for p in all_sql if p.lower() == low}
+    parts = {"**/": "(?:.*/)?", "**": ".*", "*": "[^/]*", "?": "[^/]"}
+    regex = "".join(parts.get(t, re.escape(t)) for t in _GLOB_TOKEN.split(pattern))
+    compiled = re.compile(regex, re.IGNORECASE)
+    return {p for p in all_sql if compiled.fullmatch(p)}
+
+
+def sqlproj_includes(
+    xml_text: str, proj_dir: str, all_sql: set[str], missing: list[str] | None = None
+) -> set[str]:
     """Ensemble des `.sql` (chemins POSIX relatifs à la source) retenus par un
     `.sqlproj`. Format SDK : tous les `.sql` du projet sauf Build Remove / None ;
-    ancien format : seuls les Build Include."""
+    ancien format : seuls les Build Include. `missing` reçoit les inclusions
+    exactes qui ne désignent aucun fichier du dépôt."""
     root = DefusedET.fromstring(xml_text)
-    sdk = bool(root.get("Sdk"))
+    sdk = _is_sdk_project(root)
 
     def rel(path: str) -> str:
-        path = path.replace("\\", "/").lstrip("./")
-        return f"{proj_dir}/{path}" if proj_dir else path
+        # `normpath` et non `lstrip("./")`, qui retirait aussi le `..` d'un fichier
+        # partagé désigné par `..\Commun\T.sql` (ticket 878222ee).
+        return posixpath.normpath(posixpath.join(proj_dir, path.replace("\\", "/")))
 
     build_include: set[str] = set()
     removed: set[str] = set()
@@ -444,17 +544,24 @@ def sqlproj_includes(xml_text: str, proj_dir: str, all_sql: set[str]) -> set[str
         inc = item.get("Include")
         rem = item.get("Remove")
         if tag == "Build" and inc:
-            build_include.add(rel(inc))
+            found = _match_include(rel(inc), all_sql)
+            build_include |= found
+            # Une inclusion qui ne trouve rien était abandonnée sans message : la
+            # personne doit distinguer « pas de table » de « tables non trouvées ».
+            # Un motif sans résultat n'est pas une faute (dossier vide).
+            if not found and missing is not None and not _GLOB_TOKEN.search(inc):
+                if inc.lower().endswith(".sql"):
+                    missing.append(rel(inc))
         elif tag == "Build" and rem:
-            removed.add(rel(rem))
+            removed |= _match_include(rel(rem), all_sql)
         elif tag == "None" and inc:
-            removed.add(rel(inc))
+            removed |= _match_include(rel(inc), all_sql)
     project_sql = {
         p for p in all_sql if not proj_dir or p == proj_dir or p.startswith(f"{proj_dir}/")
     }
     if sdk:
-        return {p for p in project_sql if p not in removed}
-    return {p for p in build_include if p in all_sql}
+        return (project_sql | build_include) - removed
+    return build_include
 
 
 def sqlproj_module(proj_path: str, xml_text: str, known: set[str]) -> dict[str, Any]:
@@ -577,7 +684,11 @@ class SqlServerProjectParser:
     # 1.1 : `x-source` porte `file` / `line` (au lieu de `fichier` / `ligne`) ; le
     # changement de version force la régénération des schémas déjà collectés.
     # 1.2 : objet module par `.sqlproj`, procédures et fonctions (cartographie).
-    version = f"1.2-sqlglot{_pkg_version('sqlglot')}"
+    # 1.3 : clé primaire « PRIMARY KEY CLUSTERED » lue (ticket f3b6c7e1), fichiers
+    # UTF-8 avec marque, UTF-16 et Windows-1252 lus (ticket 5e7bcf8f), `.sqlproj` à
+    # élément <Sdk>, motifs et casse différente (ticket 878222ee) ; les projets déjà
+    # collectés sont relus pour retrouver ce qui manquait.
+    version = f"1.3-sqlglot{_pkg_version('sqlglot')}"
 
     def globs(self) -> list[str]:
         return list(_GLOBS)
@@ -590,20 +701,25 @@ class SqlServerProjectParser:
 
     def run(self, context: PluginContext) -> PluginResult:
         contents = context.contents
-        sql_files = {p: c for p, c in contents.items() if p.endswith(".sql")}
-        proj_files = {p: c for p, c in contents.items() if p.endswith(".sqlproj")}
+        # Extension comparée sans casse (ticket ae2183f4) : `Client.SQL`, `Db.SQLPROJ`
+        # viennent de Windows, où la casse des noms ne compte pas.
+        sql_files = {p: c for p, c in contents.items() if p.lower().endswith(".sql")}
+        proj_files = {p: c for p, c in contents.items() if p.lower().endswith(".sqlproj")}
         schema_jsons = {
             p: c
             for p, c in contents.items()
-            if p.endswith(".schema.json") and _schema_json_target(p.rsplit("/", 1)[-1])
+            if p.lower().endswith(".schema.json") and _schema_json_target(p.rsplit("/", 1)[-1])
         }
-        # Sans projet SQL, le parseur ne revendique rien (cf. parseur de démo).
+        previous = self._read_index(context)
+        # Sans projet SQL, le parseur ne revendique rien (cf. parseur de démo)…
         if not sql_files and not proj_files:
-            return PluginResult()
+            # … sauf ce qu'il a lui-même écrit à la collecte précédente (ticket
+            # 2d149899) : sortir avant de lire l'index laissait pour toujours les
+            # tables d'un projet exclu ou déplacé.
+            return self._retire_all(context, previous)
 
         owned = {**sql_files, **proj_files, **schema_jsons}
         checks = {p: _checksum(c) for p, c in owned.items()}
-        previous = self._read_index(context)
         unchanged = (
             not context.force
             and previous.get("parser", previous.get("parseur")) == self.version
@@ -652,6 +768,22 @@ class SqlServerProjectParser:
             retained=len(owned),
         )
 
+    def _retire_all(self, context: PluginContext, previous: dict[str, Any]) -> PluginResult:
+        """Plus aucun `.sql` ni `.sqlproj` : retire les sorties listées par l'index
+        précédent (et seulement elles : d'autres parseurs écrivent dans le même raw),
+        puis les deux index. Sans index, la source redevient « jamais vue » : la
+        collecte suivante ne demande plus rien, et une source qui n'a jamais eu de
+        SQL n'a jamais d'index."""
+        outputs = sorted(set(previous.get("outputs", previous.get("sorties")) or []))
+        indexes = [
+            name for name in (_INDEX_NAME, FUNCTIONS_INDEX) if context.raw.read_index(name)
+        ]
+        if not outputs and not indexes:
+            return PluginResult()
+        # L'index des fonctions supprimé, le socle retire l'extension du module
+        # disparu (`sync_module_functions`) : rien à garder vide ici.
+        return PluginResult(deletes=outputs + indexes, deleted=len(outputs))
+
     def _functions_index(
         self, context: PluginContext, plan: _Plan, checks: dict[str, str]
     ) -> str | None:
@@ -690,7 +822,7 @@ class SqlServerProjectParser:
 
         objs: dict[tuple[str, str], _Obj] = {}
         for path in sorted(included):
-            text = sql_files[path].decode("utf-8", "replace")
+            text = _decode_text(sql_files[path])
             self._parse_file(path, text, objs, plan)
 
         # Association colonnes JSON ↔ fichiers *.schema.json (signalée une seule fois).
@@ -713,7 +845,7 @@ class SqlServerProjectParser:
         known = set(proj_files)
         for proj_path, raw in sorted(proj_files.items()):
             try:
-                module = sqlproj_module(proj_path, raw.decode("utf-8", "replace"), known)
+                module = sqlproj_module(proj_path, _decode_text(raw), known)
             except (ParseError, ValueError):  # déjà signalé (`sqlproj_invalid`)
                 continue
             plan.writes[schema_file(module_key(proj_path))] = dump_schema(module)
@@ -759,12 +891,17 @@ class SqlServerProjectParser:
         included: set[str] = set()
         for proj_path, raw in proj_files.items():
             proj_dir = proj_path.rsplit("/", 1)[0] if "/" in proj_path else ""
+            missing: list[str] = []
             try:
-                included |= sqlproj_includes(raw.decode("utf-8", "replace"), proj_dir, all_sql)
+                included |= sqlproj_includes(_decode_text(raw), proj_dir, all_sql, missing)
             except Exception as exc:
                 plan.errors.append(
                     PluginError(source=proj_path, cause="sqlproj_invalid", detail=str(exc)[:300])
                 )
+            plan.errors += [
+                PluginError(source=proj_path, cause="sqlproj_include_missing", detail=path)
+                for path in missing
+            ]
             plan.statuses[proj_path] = STATUT_TRAITE
         return included
 

@@ -380,6 +380,20 @@ def _external_refs(schemas: dict[str, Any]) -> list[str]:
     return sorted(externals)
 
 
+def _check_schema_names(schemas: dict[Any, Any]) -> None:
+    """Refuse un contrat dont un nom de `components/schemas` n'est pas un texte
+    (ticket 6fc642af) : YAML lit `No` comme False, `404` comme un entier, `Null` comme
+    rien. Le tri et la clé de l'objet levaient TypeError. Refus nommé plutôt que
+    `str(nom)`, qui écrirait dans le raw un nom (« False ») absent du contrat."""
+    for name in schemas:
+        if not isinstance(name, str):
+            raise OpenApiError(
+                "schema_name_not_text",
+                f"components/schemas : un nom est lu comme {name!r} ({type(name).__name__}),"
+                " pas comme un texte ; mettez-le entre guillemets",
+            )
+
+
 def _check_internal_refs(schemas: dict[str, Any]) -> None:
     """Refuse un contrat dont un `$ref` interne vise un objet de
     `components/schemas` absent (critère : référence vers un objet absent)."""
@@ -426,6 +440,7 @@ def analyze(raw: bytes) -> Analysis:
 def _analyze(raw: bytes) -> Analysis:
     doc = load_document(raw)
     schemas = _schemas(doc)
+    _check_schema_names(schemas)
     _check_internal_refs(schemas)
     raw_info = doc.get("info")
     info: dict[str, Any] = raw_info if isinstance(raw_info, dict) else {}
@@ -634,6 +649,7 @@ def _valid_contract(filename: str, raw: bytes) -> dict[str, Any] | None:
     `_contract_schemas`), None sinon."""
     try:
         doc = load_document(raw)
+        _check_schema_names(_schemas(doc))
         _check_internal_refs(_schemas(doc))
     except OpenApiError:
         return None
@@ -650,6 +666,7 @@ def _contract_schemas(filename: str, raw: bytes) -> list[ParsedObject]:
     # Une référence interne vers un objet absent rend le contrat mal formé, comme
     # dans « Rechercher les contrats » : il est signalé, pas collecté à moitié.
     try:
+        _check_schema_names(_schemas(doc))
         _check_internal_refs(_schemas(doc))
     except OpenApiError as exc:
         raise ParserError("syntax", f"{exc.code}: {exc.detail}") from exc

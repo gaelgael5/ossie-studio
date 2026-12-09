@@ -211,6 +211,64 @@ def test_sniff_graphql_sdl_et_introspection() -> None:
     assert graphql.sniff_contract("a/cassé.json", b'{"__schema": ') == "graphql"
 
 
+# Ticket e7b390cc : un `.graphql` de requêtes clientes (aucun type déclaré) était pris
+# pour un contrat, copié dans raw et listé dans « Rechercher les contrats ».
+_CLIENT_QUERIES = (
+    b"query GetUser($id: ID!) { user(id: $id) { id name } }\nfragment F on User { id }\n"
+)
+
+
+def test_sniff_graphql_requetes_clientes_vide_ou_commentaires_ignores() -> None:
+    for raw in (_CLIENT_QUERIES, b"", b"  \n", b"# rien ici\n  # ni la\n"):
+        assert graphql.sniff_contract("g/q.graphql", raw) is None, raw
+        assert graphql.inspect_contract("g/q.graphql", raw) is None, raw
+    # Écueil : déposé comme contrat d'import, un fichier de requêtes est refusé.
+    from ossie_studio.contrats.format import ContractError
+    from ossie_studio.imports.contracts import analyze_file
+
+    with pytest.raises(ContractError) as refused:
+        analyze_file("q.graphql", _CLIENT_QUERIES)
+    assert refused.value.code == "import_contract_unrecognized"
+
+
+def test_sniff_graphql_definitions_du_systeme_de_types_retenues() -> None:
+    for raw in (
+        _SDL.encode(),
+        b"type T { a: Int }\nquery Q { t { a } }\n",  # types et requêtes mêlés
+        b"extend type Query { extra: Int }\n",
+        b"schema { query: Query }\n",
+        b"directive @key(fields: String) on OBJECT\n",
+        b"type Casse { a: Int \n",  # commence comme un schéma, mal formé : signalé
+    ):
+        assert graphql.sniff_contract("g/s.graphqls", raw) == "graphql", raw
+
+
+def test_requetes_clientes_ni_copie_ni_erreur_et_faux_contrat_retire() -> None:
+    files = {"g/q.graphql": _CLIENT_QUERIES, "g/v.graphql": b"", "g/s.graphql": _SDL.encode()}
+    result = _run_graphql(files)
+    assert result.errors == []
+    assert "g/q.graphql" not in result.statuses and "g/v.graphql" not in result.statuses
+    index = next(w.content for w in result.writes if w.path == "contracts-index-graphql.yaml")
+    assert "g/q.graphql" not in index and "g/s.graphql" in index
+    broken = _run_graphql({"g/b.graphql": b"type Casse { a: Int \n"})
+    assert [(e.source, e.cause) for e in broken.errors] == [("g/b.graphql", "syntax")]
+    # Une source collectée avant la correction : la copie du faux contrat est retirée.
+    old_index = "contracts:\n- path: g/contrat.full.graphql\n  source: g/q.graphql\n"
+    raw = _Raw()
+    raw.files = {"contracts-index-graphql.yaml": old_index,
+                 "contracts/g/contrat.full.graphql": _CLIENT_QUERIES.decode()}  # fmt: skip
+    context = PluginContext(
+        files=[FileRow(path="g/q.graphql", crc=checksum(_CLIENT_QUERIES))],
+        contents={"g/q.graphql": _CLIENT_QUERIES},
+        raw=raw,
+        params={},
+        force=False,
+        branch="main",
+    )
+    again = graphql.GraphQLParser().run(context)
+    assert "contracts/g/contrat.full.graphql" in again.deletes
+
+
 def test_sniff_wsdl_11_et_20() -> None:
     assert wsdl.sniff_contract("s/c.wsdl", _WSDL11.encode()) == "wsdl"
     assert wsdl.sniff_contract("s/v2.xml", _WSDL20.encode()) == "wsdl20"
@@ -524,3 +582,61 @@ async def test_copies_integrales_vues_par_l_explorateur(
         ("api/schema.contrat.full.graphql", "graphql", "api/schema.graphql"),
         ("soap/contrat.full.wsdl", "wsdl", "soap/commandes.wsdl"),
     ]
+
+
+# Ticket 9c8a4ede : une introspection dont une liste n'a pas la forme attendue levait
+# AttributeError (toute la collecte, ou 500 à l'analyse d'un contrat d'import).
+def _broken(mutate) -> bytes:  # type: ignore[no-untyped-def]
+    data = json.loads(json.dumps(_INTROSPECTION))
+    mutate(data["data"]["__schema"]["types"])
+    return json.dumps(data).encode()
+
+
+_MALFORMED = {
+    "fields: chaines": (lambda t: t[1].update(fields=["id", "nom"]), ("Client", "fields")),
+    "field null": (lambda t: t[1].update(fields=[None]), ("Client", "fields")),
+    "args: chaine": (lambda t: t[0]["fields"][0].update(args="x"), ("Query", "args")),
+    "enumValues: chaines": (lambda t: t[1].update(enumValues=["A"]), ("Client", "enumValues")),
+    "interfaces: chaines": (lambda t: t[1].update(interfaces=["Node"]), ("Client", "interfaces")),
+    "possibleTypes: chaines": (
+        lambda t: t[1].update(kind="UNION", possibleTypes=["A"]),
+        ("Client", "possibleTypes"),
+    ),
+    "inputFields: chaine": (
+        lambda t: t[1].update(kind="INPUT_OBJECT", inputFields="x"),
+        ("Client", "inputFields"),
+    ),
+    "ofType manquant": (
+        lambda t: t[1]["fields"][0].update(type={"kind": "NON_NULL"}),
+        ("Client", "nom"),
+    ),
+}
+
+
+@pytest.mark.parametrize("case", sorted(_MALFORMED))
+def test_introspection_mal_formee_signalee_sans_objet(case: str) -> None:
+    mutate, cited = _MALFORMED[case]
+    result = _run_graphql({"g/bad.json": _broken(mutate), "g/ok.graphql": b"type Ok { a: Int }\n"})
+    errors = {e.source: (e.cause, e.detail) for e in result.errors}
+    assert errors["g/bad.json"][0] == "syntax", errors
+    assert all(word in errors["g/bad.json"][1] for word in cited), errors
+    written = [w.path for w in result.writes]
+    assert not any(p.startswith(("g-bad", "contracts/g/bad")) for p in written)
+    assert "g-ok-graphql-ok.schema.yaml" in written and "g/ok.graphql" not in errors
+
+
+def test_introspection_types_en_dictionnaire_signalee() -> None:
+    data = json.loads(json.dumps(_INTROSPECTION))
+    data["data"]["__schema"]["types"] = {"Client": {}}
+    with pytest.raises(ParserError) as refused:
+        graphql.read_introspection(json.dumps(data))
+    assert refused.value.code == "syntax" and "types" in refused.value.detail
+
+
+def test_introspection_mal_formee_analyse_d_import_refusee() -> None:
+    from ossie_studio.contrats.format import ContractError
+    from ossie_studio.imports.contracts import analyze_file
+
+    with pytest.raises(ContractError) as refused:
+        analyze_file("schema.json", _broken(_MALFORMED["fields: chaines"][0]))
+    assert refused.value.code == "contract_version_malformed"

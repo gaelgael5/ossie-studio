@@ -163,7 +163,9 @@ def is_excluded(rel: str, exclusions: list[str] | None) -> bool:
         return True
     if any(rel == p or rel.startswith(f"{p}/") for p in paths):
         return True
-    return any(matches_globs([p], rel) for p in patterns)
+    # Sensible à la casse, comme avant le ticket ae2183f4 : seuls les motifs des
+    # parseurs ignorent la casse, une exclusion saisie garde son sens exact.
+    return any(matches_globs([p], rel, case_sensitive=True) for p in patterns)
 
 
 def _read_source_files(

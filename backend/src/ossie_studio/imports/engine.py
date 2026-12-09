@@ -45,7 +45,13 @@ from typing import Any
 
 import openpyxl
 
-from ossie_studio.imports.declaration import ALL, CREATED, KEEP, ImportDeclaration
+from ossie_studio.imports.declaration import (
+    ALL,
+    CREATED,
+    KEEP,
+    ImportDeclaration,
+    valid_separator,
+)
 from ossie_studio.imports.jslt_engine import (
     EvaluationError,
     TemplateSyntaxError,
@@ -178,13 +184,26 @@ def read_example(decl: ImportDeclaration, raw: bytes) -> Example:
             utf8 = decl.encoding.lower().replace("_", "-") in ("utf-8", "utf8")
             encoding = "utf-8-sig" if utf8 else decl.encoding
             text = raw.decode(encoding)
-        except (UnicodeDecodeError, LookupError) as exc:
+        # `UnicodeError` et non `UnicodeDecodeError` seul : `encoding: "undefined"` lève
+        # la classe mère (ticket 42aaef3a).
+        except (UnicodeError, LookupError) as exc:
             raise ExampleError("example_encoding", str(exc)) from None
-        rows: list[list[Any]] = list(csv.reader(io.StringIO(text), delimiter=decl.separator))
+        # Réglages non enregistrés (aperçu, essai, import) : aucun contrôle en amont.
+        if not valid_separator(decl.separator):
+            raise ExampleError("example_separator", repr(decl.separator))
+        # `newline=""` (ce que demande le module `csv`) : un CSV « Macintosh » aux fins
+        # de ligne CR seules arrivait en une ligne, refusée par `csv`. Convertir les CR
+        # en LF changerait un retour chariot écrit dans un champ entre guillemets.
+        try:
+            reader = csv.reader(io.StringIO(text, newline=""), delimiter=decl.separator)
+            rows: list[list[Any]] = list(reader)
+        except csv.Error as exc:
+            raise ExampleError("example_csv", str(exc)) from None
         return _rows_to_example(rows, decl.header)
     try:
         data = json.loads(raw.decode("utf-8-sig"))
-    except (UnicodeDecodeError, ValueError) as exc:
+    # `RecursionError` : un JSON très imbriqué dépasse la pile du décodeur (ticket 42aaef3a).
+    except (UnicodeDecodeError, ValueError, RecursionError) as exc:
         raise ExampleError("example_json", str(exc)) from None
     if isinstance(data, list):
         return Example([Record(item, f"élément [{i}]") for i, item in enumerate(data)])

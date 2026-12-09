@@ -162,6 +162,14 @@ def test_fichier_inconnu_ou_illisible() -> None:
     assert index_file("cartographie/types/x.schema.yaml", b"\xff\xfe").documents[0].name == "x"
 
 
+def test_manifeste_aux_cles_non_textuelles_indexe() -> None:
+    """Ticket 68c4c00a : deux clés inconnues de types différents (`1`, `null`) faisaient
+    lever TypeError au tri des clés ; le fichier est indexé, sans faire échouer la vue."""
+    path = "sources/src/manifest.yaml"
+    indexed = index_file(path, b"1: a\ntrue: b\nnull: c\n2024-01-01: d\n")
+    assert f"path:{path}" in indexed.keys
+
+
 # --- L'index d'un espace --------------------------------------------------------------------
 
 

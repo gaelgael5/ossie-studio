@@ -19,6 +19,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+import structlog
 from tree_sitter import Node
 
 from ossie_studio.parsers.application import dump_functions
@@ -40,6 +41,7 @@ from ossie_studio.parsers.treesitter import parse as ts_parse
 from ossie_studio.parsers.treesitter import parse_range as ts_parse_range
 
 _GLOBS = ["**/*.java", "**/*.kt"]
+log = structlog.get_logger(__name__)
 # Cause de la note de collecte : une déclaration que la grammaire n'a pas rendue.
 DECLARATION_UNREAD = "declaration_unread"
 _SLUG = re.compile(r"[^a-zA-Z0-9]+")
@@ -663,9 +665,15 @@ def _kotlin_methods(src: bytes, body: Node, *, owner: list[Annotation]) -> list[
             c.type == "function_modifier" and _text(src, c) == "suspend"
             for c in modifiers.named_children
         )
+        name = _text(src, name_node)
+        if not name and any(c.type == "dynamic" for c in decl.children):
+            # `fun dynamic(…)` : la grammaire lit le nom comme le mot-clé `dynamic` et
+            # pose un identifiant manquant ; le nom est bien écrit dans le fichier
+            # (ticket 5a768c0b).
+            name = "dynamic"
         methods.append(
             _Method(
-                name=_text(src, name_node),
+                name=name,
                 visibility=visibility,
                 params=params,
                 returns_text=_clean_type(_text(src, type_node)) if result is not None else "",
@@ -679,6 +687,24 @@ def _kotlin_methods(src: bytes, body: Node, *, owner: list[Annotation]) -> list[
             )
         )
     return methods
+
+
+def _named_only(methods: list[_Method], path: str) -> list[_Method]:
+    """Écarte une méthode dont le nom, ou celui d'un paramètre, manque (fichier en
+    cours d'écriture ; ticket 5a768c0b).
+
+    Le format des fonctions exige un nom : la garder levait `functions_invalid` et
+    faisait échouer toute la collecte. Toute la méthode est écartée, pas le seul
+    paramètre : une signature amputée mentirait sur l'arité. Aucun nom inventé."""
+    kept: list[_Method] = []
+    for method in methods:
+        if method.name and all(p.name for p in method.params):
+            kept.append(method)
+        else:
+            log.warning(
+                "kotlin_java_method_unreadable", file=path, line=method.line, method=method.name
+            )
+    return kept
 
 
 def _clean_type(text: str) -> str:
@@ -1298,7 +1324,7 @@ def _functions_document(info: _Type, known: dict[str, str]) -> dict[str, Any] | 
 
 
 def _grammar_for(path: str) -> str:
-    return "kotlin" if path.endswith((".kt", ".kts")) else "java"
+    return "kotlin" if path.lower().endswith((".kt", ".kts")) else "java"
 
 
 class KotlinJavaParser:
@@ -1353,6 +1379,7 @@ class KotlinJavaParser:
             else:
                 found = _java_extract(raw, tree.root_node, prefix=module)
             for info in found:
+                info.methods = _named_only(info.methods, path)
                 for method in info.methods:
                     method.file = path
                 if info.qualified not in seen:

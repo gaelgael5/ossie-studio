@@ -126,6 +126,38 @@ async def test_exemple_csv_apercu_et_chemins(space: ApiSpace) -> None:
     assert comma["columns"] == ["Pays;Mode;Delai"]
 
 
+async def test_csv_fins_de_ligne_cr_et_separateur_invalide(space: ApiSpace) -> None:
+    """Ticket 42aaef3a : un CSV « Macintosh » (CR seuls) et un séparateur invalide
+    répondaient 500 ; le premier se lit, le second est un refus nommé."""
+    await _csv_import(space)
+    mac = CSV.replace("\n", "\r").encode()
+    uploaded = await space.client.put(
+        _url(space, "/transporteur/exemple"), files={"file": ("mac.csv", mac, "text/csv")}
+    )
+    assert uploaded.status_code == 200, uploaded.text
+    view = await space.client.post(_url(space, "/transporteur/apercu"))
+    assert view.status_code == 200, view.text
+    assert view.json()["columns"] == ["Pays", "Mode", "Delai"] and view.json()["count"] == 4
+    for separator in ("", "\\t", '"', "\n"):
+        bad = await space.client.post(
+            _url(space, "/transporteur/apercu"),
+            json={"separator": separator, "encoding": "utf-8", "header": True},
+        )
+        assert (bad.status_code, bad.json()["error"]) == (400, "example_separator"), separator
+    # `PUT …/lecture` ne les enregistre plus ; un séparateur valide se pose toujours.
+    for separator in ('"', "\n"):
+        refused = await space.client.put(
+            _url(space, "/transporteur/lecture"),
+            json={"separator": separator, "encoding": "utf-8", "header": True},
+        )
+        assert refused.status_code == 400, separator
+    fixed = await space.client.put(
+        _url(space, "/transporteur/lecture"),
+        json={"separator": ";", "encoding": "utf-8", "header": True},
+    )
+    assert fixed.status_code == 200, fixed.text
+
+
 async def test_le_nom_d_origine_du_fichier_d_exemple(app: FastAPI, space: ApiSpace) -> None:
     """Bug 41550d7b : la page montre le nom du fichier déposé, pas son nom de rangement ;
     un nouveau dépôt le remplace, sans chemin ; « Nettoyer » l'oublie."""

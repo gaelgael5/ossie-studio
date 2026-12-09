@@ -192,6 +192,20 @@ def _object_title(obj: ParsedObject) -> str:
     return str(load_schema(obj.schema).get("title") or obj.key)
 
 
+def _carry_failed_entries(manifest: TechManifest, previous: TechManifest, group: set[str]) -> None:
+    """Reconduit l'entrée précédente des fichiers d'un groupe en erreur (ticket
+    5b034905), avec une empreinte vide pour qu'ils soient relus à chaque collecte.
+
+    Leurs objets restent dans raw (dernier état lisible) ; sans entrée, plus rien ne
+    les reliait à un fichier, et ni la suppression du fichier ni le retrait d'un objet
+    ne les retiraient plus jamais. Un fichier en erreur dès sa première lecture n'a
+    pas d'entrée précédente : rien n'est inventé."""
+    for source in group:
+        old = previous.entries.get(source)
+        if old is not None:
+            manifest.entries[source] = TechEntry("", list(old.destinations), old.branch, old.parser)
+
+
 def run_collection(
     source_files: dict[str, bytes],
     parsers: tuple[Parser, ...],
@@ -376,6 +390,7 @@ def run_collection(
             for source in sorted(group):
                 plan.errors.append(CollectError(source=source, cause=failure[0], detail=failure[1]))
                 plan.statuses[source] = STATUT_ERREUR
+            _carry_failed_entries(plan.manifest, previous, group)
             continue
         # Deux objets distincts pour une même clé (« URL » et « Url », `RAW.SALES_ORDERS`
         # et `RAW_SALES.ORDERS`) : tous les fichiers du groupe sont en erreur et rien
@@ -390,6 +405,7 @@ def run_collection(
                     CollectError(source=source, cause=KEY_COLLISION, detail=collision)
                 )
                 plan.statuses[source] = STATUT_ERREUR
+            _carry_failed_entries(plan.manifest, previous, group)
             continue
         plan.notes.extend(notes)
         by_source: dict[str, list[str]] = {s: [] for s in group}

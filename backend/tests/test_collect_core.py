@@ -11,6 +11,7 @@ from ossie_studio.parsers.base import (
 from ossie_studio.parsers.conventions import ConventionError, load_schema
 from ossie_studio.parsers.csharp import CSharpParser
 from ossie_studio.parsers.demo import DemoJsonSchemaParser
+from ossie_studio.parsers.graphql import GraphQLParser
 from ossie_studio.parsers.kotlin_java import KotlinJavaParser
 from ossie_studio.parsers.python import PythonParser
 from ossie_studio.parsers.typescript import TypeScriptParser
@@ -171,6 +172,59 @@ def test_regle_d_exclusion() -> None:
     assert is_excluded("node_modules/x/a.md", ["tests"])
     assert is_excluded(".git/config", None)
     assert not is_excluded("src/a.cs", ["", "  "])
+    # Ticket ae2183f4 : le motif d'une exclusion reste sensible à la casse, lui.
+    assert not is_excluded("a/Test/b.cs", ["**/test/**"])
+
+
+# --- Ticket ae2183f4 : extension en majuscules (`Program.CS`, `x.PY`) ---------------------
+#
+# Les motifs des parseurs sont en minuscules et la comparaison était sensible à la casse :
+# le fichier n'était remis à aucun parseur, sans avis.
+
+
+def test_motif_de_parseur_compare_sans_casse() -> None:
+    from ossie_studio.parsers.base import matches_globs
+
+    assert matches_globs(["**/*.cs"], "src/Program.CS")
+    assert matches_globs(["**/*.yaml"], "API.YAML")
+    assert not matches_globs(["**/test/**"], "a/Test/b.cs", case_sensitive=True)
+    from ossie_studio.parsers.apex import ApexParser
+    from ossie_studio.parsers.graphql import GraphQLParser as Gql
+    from ossie_studio.parsers.openapi import OpenApiParser
+
+    assert ApexParser().handles("force-app/main/default/classes/Service.CLS")
+    assert OpenApiParser().handles("api/API.YAML") and Gql().handles("g/Schema.GraphQL")
+    assert not TypeScriptParser().handles("web/Types.D.TS")
+
+
+def test_extension_en_majuscules_lue_chemin_garde_sa_casse() -> None:
+    files = {
+        "src/Program.CS": b"namespace N { public class Prog { public int A { get; set; } } }",
+        "scripts/outil.PY": b"from dataclasses import dataclass\n\n@dataclass\nclass Outil:\n"
+        b"    a: int\n",
+        "web/X.Ts": b"export interface X { a: number }\n",
+        "web/Types.D.TS": b"export interface Hidden { a: number }\n",
+        "jvm/Y.JAVA": b"public class Y { public int a; }",
+        "jvm/Z.KT": b"package p\n\ndata class Z(val a: Int)\n",
+    }
+    parsers = (CSharpParser(), PythonParser(), TypeScriptParser(), KotlinJavaParser())
+    handled = {p: d for p, d in files.items() if any(matches_any(x, p) for x in parsers)}
+    plan = run_collection(handled, parsers, TechManifest(), {})
+    assert plan.errors == []
+    assert plan.statuses == {p: "traité" for p in files if p != "web/Types.D.TS"}
+    # Le chemin garde sa casse dans le manifeste ; l'extension ne s'invite pas dans la
+    # clé de l'objet (module `scripts.outil`, `web.X`, comme en minuscules).
+    assert set(plan.manifest.entries) == {p for p in files if p != "web/Types.D.TS"}
+    assert {"scripts-outil-outil.schema.yaml", "web-x-x.schema.yaml"} <= set(plan.writes)
+    assert {"n-prog.schema.yaml", "p-z.schema.yaml", "jvm-y.schema.yaml"} <= set(plan.writes)
+    assert not any("hidden" in path for path in plan.writes)
+
+
+def matches_any(parser, path: str) -> bool:  # type: ignore[no-untyped-def]
+    """Le filtre de la collecte (`collect.py`) : les motifs du parseur."""
+    from ossie_studio.parsers.base import matches_globs
+
+    return matches_globs(parser.globs(), path)
 
 
 # --- Bug 58995a14 : un des fichiers d'un objet réparti sur plusieurs fichiers disparaît -----
@@ -885,3 +939,60 @@ def test_parseur_de_code_schema_mal_forme_est_une_erreur_de_fichier(parser_id: s
     plan = run_collection(files, parsers, TechManifest(), {})
     assert _errors(plan) == {"casse.schema.json": ("convention:shape_invalid", "properties")}
     assert set(plan.writes) == {"bon.schema.yaml"}
+
+
+# Ticket 5b034905 : un fichier en erreur perdait son entrée de manifeste ; ses objets,
+# gardés dans raw, n'étaient plus jamais retirés (fichier supprimé ou objet ôté ensuite).
+_GQL = "api/schema.graphql"
+_GQL_GOOD = b"type User { id: ID! name: String }\ntype Order { id: ID! }"
+_GQL_BAD = b"type User { id: ID! name: String \ntype Order { id: ID! }"
+_USER = "api-schema-graphql-user.schema.yaml"
+_ORDER = "api-schema-graphql-order.schema.yaml"
+
+
+def _gql_in_error():  # type: ignore[no-untyped-def]
+    parsers = (GraphQLParser(),)
+    first = run_collection({_GQL: _GQL_GOOD}, parsers, TechManifest(), {})
+    disk = _apply(first, {})
+    second = run_collection({_GQL: _GQL_BAD}, parsers, first.manifest, disk)
+    return parsers, second, _apply(second, disk)
+
+
+def test_fichier_en_erreur_garde_son_entree_et_ses_objets() -> None:
+    _, second, disk = _gql_in_error()
+    assert _errors(second) == {_GQL: ("syntax", _errors(second)[_GQL][1])}
+    assert {_USER, _ORDER} <= set(disk) and second.deletes == []
+    assert second.manifest.entries[_GQL].destinations == [_ORDER, _USER]
+
+
+def test_fichier_en_erreur_puis_supprime_objets_retires() -> None:
+    parsers, second, disk = _gql_in_error()
+    third = run_collection({}, parsers, second.manifest, disk)
+    assert sorted(third.deletes) == [_ORDER, _USER]
+    assert third.deleted == 2
+
+
+def test_fichier_en_erreur_puis_corrige_objet_ote_retire() -> None:
+    parsers, second, disk = _gql_in_error()
+    fixed = {_GQL: b"type User { id: ID! name: String }"}
+    third = run_collection(fixed, parsers, second.manifest, disk)
+    assert third.deletes == [_ORDER]
+    assert _USER in third.writes
+
+
+def test_fichier_toujours_en_erreur_relu_et_signale() -> None:
+    parsers, second, disk = _gql_in_error()
+    third = run_collection({_GQL: _GQL_BAD}, parsers, second.manifest, disk)
+    assert _GQL in _errors(third) and third.statuses[_GQL] == "erreur"
+    assert third.deletes == [] and third.manifest.entries[_GQL].destinations == [_ORDER, _USER]
+
+
+def test_fichier_refuse_par_le_validateur_garde_son_entree() -> None:
+    first = run_collection({"a.schema.json": _schema("A")}, PARSERS, TechManifest(), {})
+    disk = _apply(first, {})
+    refused = {"a.schema.json": b'{"properties": ["a"]}'}
+    second = run_collection(refused, PARSERS, first.manifest, disk)
+    assert _errors(second)["a.schema.json"][0] == "convention:shape_invalid"
+    assert second.manifest.entries["a.schema.json"].destinations == ["a.schema.yaml"]
+    third = run_collection({}, PARSERS, second.manifest, _apply(second, disk))
+    assert third.deletes == ["a.schema.yaml"]

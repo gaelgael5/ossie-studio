@@ -477,6 +477,8 @@ ERROR_CODES: tuple[str, ...] = (
     "setting_not_found",
     "setting_value_invalid",
     "example_encoding",
+    "example_separator",
+    "example_csv",
     "example_json",
     "example_xlsx",
     "example_sheet_required",
