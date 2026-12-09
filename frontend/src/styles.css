@@ -10107,3 +10107,40 @@ a.theme-row-label:hover {
 .contrat-files-confirm {
   flex-wrap: wrap;
 }
+/* Saisie des règles par valeur (ticket ec7c80e2) : la valeur s'ouvre comme une case. */
+.rule-value-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.rule-value-btn:hover .rule-value-name,
+.rule-value-btn:focus-visible .rule-value-name {
+  color: var(--primary);
+  text-decoration: underline;
+}
+.contrat-files-checks {
+  flex-wrap: wrap;
+  gap: 6px 14px;
+}
+.contrat-files-fieldset:disabled {
+  opacity: 0.55;
+}
+.contrat-files-losses {
+  padding: 10px 12px;
+  border: 1px solid var(--danger);
+  background: var(--danger-bg);
+  border-radius: var(--radius-sm);
+}
+.contrat-files-losses ul {
+  margin: 0;
+  padding-left: 18px;
+}

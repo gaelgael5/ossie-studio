@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
 import type { TFunction } from 'i18next'
-import type { ContratFilesProblem, ContratSpecification, ContratSpecificationWrite } from '../apiClient'
+import type { ContratFilesProblem, ContratFilesSpec, ContratSpecification, ContratSpecificationWrite } from '../apiClient'
 import { translateError } from '../errors'
 
 // Ce que partagent la fiche d'un contrat de fichiers et ses fenêtres de saisie (ticket
@@ -55,4 +55,35 @@ export function separatorLabel(t: TFunction, separator: string): string {
   if (separator === '\t') return t('contratFilesTab')
   if (separator === ' ') return t('contratFilesSpace')
   return `« ${separator} »`
+}
+
+/** Ce qu'une écriture de liste retire des règles quand la liste ne garde que `kept` : le
+ * serveur retire la règle d'une valeur sortie de la liste d'une colonne qui commande, et la
+ * valeur permise d'une case. L'écran le dit avant d'écrire (ticket ec7c80e2, critère 6). */
+export interface ListLoss {
+  file: string
+  value: string
+  /** Vide : toute la règle de la valeur ; sinon la case de cette colonne. */
+  column: string
+  removed: string[]
+}
+
+export function listLosses(spec: ContratFilesSpec, listKey: string, kept: Set<string>): ListLoss[] {
+  const losses: ListLoss[] = []
+  for (const file of spec.files) {
+    const listed = new Set(file.columns.filter((c) => c.list_key === listKey).map((c) => c.name))
+    if (listed.size === 0) continue
+    const name = file.name || file.key
+    for (const rule of file.rules) {
+      if (listed.has(file.controlled_by) && !kept.has(rule.value)) {
+        losses.push({ file: name, value: rule.value, column: '', removed: [] })
+        continue
+      }
+      for (const cell of rule.cells) {
+        const removed = listed.has(cell.column) ? cell.values.filter((v) => !kept.has(v)) : []
+        if (removed.length > 0) losses.push({ file: name, value: rule.value, column: cell.column, removed })
+      }
+    }
+  }
+  return losses
 }

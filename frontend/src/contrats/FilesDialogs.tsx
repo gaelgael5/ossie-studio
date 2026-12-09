@@ -7,7 +7,7 @@ import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { IconButton } from '../components/IconButton'
-import { obligationLabel, typeLabel, useApplyWrite, type SpecContext } from './filesSpec'
+import { listLosses, obligationLabel, typeLabel, useApplyWrite, type SpecContext } from './filesSpec'
 
 // Fenêtres de saisie d'un contrat de fichiers (ticket c568a195) : un fichier (en-tête et
 // forme), une colonne (avec la colonne qui contient une liste et son catalogue de clés), une
@@ -498,8 +498,16 @@ export function ListDialog({ ctx, list, onClose }: { ctx: SpecContext; list: Con
   const [key, setKey] = useState(list?.key ?? '')
   const [name, setName] = useState(list?.name ?? '')
   const [description, setDescription] = useState(list?.description ?? '')
-  const [values, setValues] = useState<ValueRow[]>((list?.values ?? []).map((v, id) => ({ ...v, id })))
+  const [values, setRows] = useState<ValueRow[]>((list?.values ?? []).map((v, id) => ({ ...v, id })))
   const [nextId, setNextId] = useState(values.length)
+  // Retirer (ou renommer) une valeur qui sert dans les règles les supprime aussi : c'est dit,
+  // et confirmé, avant d'écrire (ticket ec7c80e2, critère 6).
+  const [confirming, setConfirming] = useState(false)
+  const losses = list ? listLosses(ctx.spec.spec, list.key, new Set(values.map((v) => v.value.trim()))) : []
+  const setValues = (next: ValueRow[]) => {
+    setRows(next)
+    setConfirming(false)
+  }
   const save = useMutation({
     mutationFn: () =>
       api.putContratFilesList(ctx.spaceId, ctx.branchId, ctx.contractKey, ctx.version, key.trim(), {
@@ -520,7 +528,8 @@ export function ListDialog({ ctx, list, onClose }: { ctx: SpecContext; list: Con
       busy={save.isPending}
       canSave={Boolean(key.trim())}
       error={save.error}
-      onSave={() => save.mutate()}
+      onSave={() => (losses.length > 0 && !confirming ? setConfirming(true) : save.mutate())}
+      saveLabel={losses.length > 0 && confirming ? t('contratFilesListLossSave') : undefined}
       onClose={onClose}
     >
       <div className="contrat-files-form-grid">
@@ -597,6 +606,26 @@ export function ListDialog({ ctx, list, onClose }: { ctx: SpecContext; list: Con
           </button>
         </div>
       </div>
+      {losses.length > 0 && confirming ? (
+        <div className="contrat-files-losses stack stack-tight" role="alert">
+          <span>{t('contratFilesListLossConfirm')}</span>
+          <ul>
+            {losses.map((loss) => (
+              <li key={`${loss.file}·${loss.value}·${loss.column}`}>
+                {loss.column
+                  ? t('contratFilesListLossCell', {
+                      file: loss.file,
+                      value: loss.value,
+                      column: loss.column,
+                      removed: loss.removed.join(', '),
+                      count: loss.removed.length,
+                    })
+                  : t('contratFilesListLossRule', { file: loss.file, value: loss.value })}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
     </Dialog>
   )
 }

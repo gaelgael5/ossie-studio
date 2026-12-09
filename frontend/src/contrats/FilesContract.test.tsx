@@ -452,7 +452,7 @@ describe('Fiche d’un contrat de fichiers (ticket c568a195)', () => {
 
 const TYPES = ['TYPE_1', 'TYPE_2', 'TYPE_3', 'TYPE_4']
 
-function rulesSpec(withRules: boolean): ContratFilesSpec {
+function rulesSpec(withRules: boolean, controlled = withRules, types = TYPES): ContratFilesSpec {
   const fileB = SPEC.files[1]
   return {
     ...SPEC,
@@ -461,7 +461,7 @@ function rulesSpec(withRules: boolean): ContratFilesSpec {
       {
         ...fileB,
         columns: fileB.columns.map((c) => (c.name === 'TypeLigne' ? { ...c, list_key: 'type-ligne' } : c)),
-        controlled_by: withRules ? 'TypeLigne' : '',
+        controlled_by: controlled ? 'TypeLigne' : '',
         rules: withRules
           ? [
               {
@@ -486,7 +486,7 @@ function rulesSpec(withRules: boolean): ContratFilesSpec {
           : [],
       },
     ],
-    lists: [...SPEC.lists, { key: 'type-ligne', name: 'Type de ligne', description: '', values: TYPES.map((value) => ({ value, description: '' })) }],
+    lists: [...SPEC.lists, { key: 'type-ligne', name: 'Type de ligne', description: '', values: types.map((value) => ({ value, description: '' })) }],
   }
 }
 
@@ -553,5 +553,145 @@ describe('Règles par valeur (ticket ec7c80e2)', () => {
     expect(within(fileB).queryByLabelText('Colonne qui commande')).toBeNull()
     expect(within(fileB).getByText('TypeLigne', { selector: 'strong' })).toBeInTheDocument()
     expect(within(fileB).getByRole('table', { name: 'Règles de FICHIER_B par valeur de TypeLigne' })).toBeInTheDocument()
+    expect(within(fileB).queryByRole('button', { name: /^Régler/ })).toBeNull()
+  })
+
+  it('régler TYPE_2 : Partie A, Code vide, Attributs facultative avec CLE_A et CLE_B', async () => {
+    const calls = setup({ spec: rulesSpec(false, true) })
+    const fileB = await fileBlock('FICHIER_B')
+    const RULE = `${SPEC_URL}/fichiers/fichier-b/regles`
+    await userEvent.click(within(fileB).getByRole('button', { name: 'Régler la valeur TYPE_2' }))
+    let dialog = screen.getByRole('dialog', { name: 'TypeLigne = TYPE_2' })
+    await userEvent.selectOptions(within(dialog).getByLabelText('Émise par'), 'Partie A')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(calls).toHaveLength(1))
+    expect(calls[0]).toEqual({ method: 'PUT', path: RULE, body: { value: 'TYPE_2', emitter: 'partie-a', description: '', cells: [] } })
+
+    await userEvent.click(await within(fileB).findByRole('button', { name: 'Régler Code pour TYPE_2' }))
+    dialog = screen.getByRole('dialog', { name: 'Code quand TypeLigne = TYPE_2' })
+    expect(within(dialog).getByRole('radio', { name: 'Par défaut (facultative)' })).toBeChecked()
+    await userEvent.click(within(dialog).getByRole('radio', { name: 'Doit rester vide' }))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(calls).toHaveLength(2))
+    expect(calls[1].body).toEqual({ value: 'TYPE_2', emitter: '', description: '', cells: [{ column: 'Code', obligation: 'vide', values: [], keys: [], note: '' }] })
+
+    await userEvent.click(await within(fileB).findByRole('button', { name: 'Régler Attributs pour TYPE_2' }))
+    dialog = screen.getByRole('dialog', { name: 'Attributs quand TypeLigne = TYPE_2' })
+    // Les clés du catalogue de la colonne, et elles seules.
+    expect(within(dialog).getAllByRole('checkbox').map((c) => c.closest('label')?.textContent)).toEqual(['CLE_A', 'CLE_B', 'CLE_C'])
+    await userEvent.click(within(dialog).getByRole('radio', { name: 'Facultative' }))
+    await userEvent.click(within(dialog).getByRole('checkbox', { name: 'CLE_B' }))
+    await userEvent.click(within(dialog).getByRole('checkbox', { name: 'CLE_A' }))
+    await userEvent.type(within(dialog).getByLabelText('Note'), 'Commentaire libre')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(calls).toHaveLength(3))
+    expect(calls[2].body).toEqual({
+      value: 'TYPE_2',
+      emitter: '',
+      description: '',
+      cells: [{ column: 'Attributs', obligation: 'facultative', values: [], keys: ['CLE_A', 'CLE_B'], note: 'Commentaire libre' }],
+    })
+  })
+
+  it('TYPE_4 : Code obligatoire parmi C1 et C2 ; seules les valeurs de la liste se cochent, une fois', async () => {
+    const calls = setup({ spec: rulesSpec(true) })
+    const fileB = await fileBlock('FICHIER_B')
+    await userEvent.click(within(fileB).getByRole('button', { name: 'Régler Code pour TYPE_4' }))
+    const dialog = screen.getByRole('dialog', { name: 'Code quand TypeLigne = TYPE_4' })
+    expect(within(dialog).getByRole('radio', { name: 'Obligatoire' })).toBeChecked()
+    const boxes = within(dialog).getAllByRole('checkbox')
+    expect(boxes.map((c) => c.closest('label')?.textContent)).toEqual(['C1', 'C2', 'C3'])
+    expect(boxes.map((c) => (c as HTMLInputElement).checked)).toEqual([true, true, false])
+    expect(within(dialog).getByLabelText('Note')).toHaveValue('C3 réservé')
+    // Doit rester vide : rien à permettre.
+    await userEvent.click(within(dialog).getByRole('radio', { name: 'Doit rester vide' }))
+    expect(within(dialog).getByRole('checkbox', { name: 'C1' })).toBeDisabled()
+    await userEvent.click(within(dialog).getByRole('radio', { name: 'Obligatoire' }))
+    await userEvent.click(within(dialog).getByRole('checkbox', { name: 'C2' }))
+    await userEvent.click(within(dialog).getByRole('checkbox', { name: 'C3' }))
+    await userEvent.click(within(dialog).getByRole('checkbox', { name: 'C2' }))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(calls).toHaveLength(1))
+    // La règle entière est réécrite : les autres cases restent, l'ordre est celui de la liste.
+    expect(calls[0]).toEqual({
+      method: 'PUT',
+      path: `${SPEC_URL}/fichiers/fichier-b/regles`,
+      body: {
+        value: 'TYPE_4',
+        emitter: 'partie-b',
+        description: '',
+        cells: [
+          { column: 'Code', obligation: 'obligatoire', values: ['C1', 'C2', 'C3'], keys: [], note: 'C3 réservé' },
+          { column: 'Attributs', obligation: 'vide', values: [], keys: [], note: '' },
+        ],
+      },
+    })
+  })
+
+  it('copier TYPE_2 vers TYPE_3 ; effacer les règles de TYPE_4 après confirmation', async () => {
+    const calls = setup({ spec: rulesSpec(true) })
+    const fileB = await fileBlock('FICHIER_B')
+    await userEvent.click(within(fileB).getByRole('button', { name: 'Régler la valeur TYPE_2' }))
+    let dialog = screen.getByRole('dialog', { name: 'TypeLigne = TYPE_2' })
+    const copy = within(dialog).getByRole('button', { name: 'Copier vers 0 valeur' })
+    expect(copy).toBeDisabled()
+    expect(within(dialog).queryByRole('checkbox', { name: 'TYPE_2' })).toBeNull()
+    await userEvent.click(within(dialog).getByRole('checkbox', { name: 'TYPE_3' }))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Copier vers 1 valeur' }))
+    await waitFor(() => expect(calls).toHaveLength(1))
+    expect(calls[0]).toEqual({ method: 'POST', path: `${SPEC_URL}/fichiers/fichier-b/regles/copier`, body: { source: 'TYPE_2', targets: ['TYPE_3'] } })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+
+    await userEvent.click(within(fileB).getByRole('button', { name: 'Régler la valeur TYPE_4' }))
+    dialog = screen.getByRole('dialog', { name: 'TypeLigne = TYPE_4' })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Effacer les règles' }))
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('Les règles de TYPE_4 seront effacées')
+    expect(calls).toHaveLength(1)
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Confirmer' }))
+    await waitFor(() => expect(calls).toHaveLength(2))
+    expect(calls[1]).toEqual({ method: 'DELETE', path: `${SPEC_URL}/fichiers/fichier-b/regles?valeur=TYPE_4`, body: undefined })
+  })
+
+  it('une valeur ajoutée à la liste a toutes ses cases par défaut', async () => {
+    setup({ spec: rulesSpec(true, true, [...TYPES, 'TYPE_5']) })
+    const fileB = await fileBlock('FICHIER_B')
+    const grid = within(fileB).getByRole('table', { name: 'Règles de FICHIER_B par valeur de TypeLigne' })
+    const last = within(grid).getAllByRole('row').at(-1) as HTMLElement
+    expect(within(last).getByRole('rowheader')).toHaveTextContent('TYPE_5émetteur non dit')
+    const marks = within(last).getAllByRole('cell').map((c) => c.querySelector('.rule-mark'))
+    expect(marks).toHaveLength(5)
+    for (const mark of marks) expect(mark).toHaveClass('is-default')
+  })
+
+  it('retirer d’une liste une valeur qui sert dans les règles demande confirmation', async () => {
+    const calls = setup({ spec: rulesSpec(true) })
+    await fileBlock('FICHIER_B')
+    await userEvent.click(screen.getByRole('button', { name: 'Modifier la liste Type de ligne' }))
+    let dialog = screen.getByRole('dialog', { name: 'Liste Type de ligne' })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Retirer la valeur TYPE_2' }))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Enregistrer' }))
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('Enregistrer supprime aussi :FICHIER_B · TYPE_2 : ses règles')
+    expect(calls).toHaveLength(0)
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Supprimer et enregistrer' }))
+    await waitFor(() => expect(calls).toHaveLength(1))
+    expect(calls[0]).toEqual({
+      method: 'PUT',
+      path: `${SPEC_URL}/listes/type-ligne`,
+      body: { name: 'Type de ligne', description: '', values: ['TYPE_1', 'TYPE_3', 'TYPE_4'].map((value) => ({ value, description: '' })), create: false },
+    })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+
+    // Une valeur permise d'une case est dite aussi ; une valeur sans règle s'enregistre sans question.
+    await userEvent.click(screen.getByRole('button', { name: 'Modifier la liste Codes' }))
+    dialog = screen.getByRole('dialog', { name: 'Liste Codes' })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Retirer la valeur C1' }))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Enregistrer' }))
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('FICHIER_B · TYPE_4 · Code : la valeur permise C1')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Annuler' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Modifier la liste Codes' }))
+    dialog = screen.getByRole('dialog', { name: 'Liste Codes' })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Retirer la valeur C3' }))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(calls).toHaveLength(2))
   })
 })
