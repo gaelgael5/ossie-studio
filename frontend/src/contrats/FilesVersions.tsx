@@ -53,7 +53,7 @@ export function VersionsPanel({
   const current = versions.find((v) => v.name === shown) ?? latest
   const frozen = current.name !== latest.name
   return (
-    <section className="panel stack stack-tight" aria-label={t('contratFilesVersions')}>
+    <section className="panel stack stack-tight contrat-files-versions" aria-label={t('contratFilesVersions')}>
       <div className="row contrat-files-versions-head">
         <h2 className="panel-label">{t('contratFilesVersions')}</h2>
         {editable && !creating ? (

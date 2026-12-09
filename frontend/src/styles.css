@@ -10175,3 +10175,6 @@ a.theme-row-label:hover {
   width: 12rem;
   flex: 0 0 auto;
 }
+.contrat-files-versions .contrat-files-actions > * + * {
+  margin-left: 8px;
+}
