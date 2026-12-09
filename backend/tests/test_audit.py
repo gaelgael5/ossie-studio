@@ -22,6 +22,7 @@ from ossie_studio.audit.service import (
     SensitiveDetailError,
     actor_label,
     clean_detail,
+    db_list_audit,
 )
 from ossie_studio.models import User
 from ossie_studio.spaces.workdir import PathCommit
@@ -234,3 +235,29 @@ def test_filtre_de_date_sans_fuseau_compris_comme_utc(field: str) -> None:
         filters = build(moment)
         assert len(governance_events([commit], filters)) == expected, (field, moment)
         assert getattr(filters, field) == moment.replace(tzinfo=UTC)
+
+
+async def test_filtre_auteur_litteral_sans_jokers(app: FastAPI) -> None:
+    """Ticket f1d77c93 : `_`, `%` et `\\` saisis dans le filtre d'auteur sont cherchés tels
+    quels (avant : jokers d'ILIKE et caractère d'échappement), sans tenir compte de la
+    casse ; c'est déjà la règle des lignes venues de Git (`governance_events`)."""
+    labels = ["a_b@exemple.org", "axb@exemple.org", "taux 100% <x>", "C:\\temp\\x <y>"]
+    async with app.state.pool.acquire() as conn:
+        for label in labels:
+            await conn.execute(
+                "INSERT INTO audit_log (actor_label, action, object_type, object_id) "
+                "VALUES ($1, 'created', 'secret', 's')",
+                label,
+            )
+
+        async def actors(text: str) -> list[str]:
+            found = await db_list_audit(conn, AuditFilters(actor=text), 50)
+            return sorted(e.actor_label for e in found)
+
+        assert await actors("a_b") == ["a_b@exemple.org"]
+        assert await actors("A_B") == ["a_b@exemple.org"]
+        assert await actors("%") == ["taux 100% <x>"]
+        assert await actors("_") == ["a_b@exemple.org"]
+        assert await actors("C:\\temp") == ["C:\\temp\\x <y>"]
+        assert await actors("x\\") == []  # barre finale : aucune erreur SQL
+        assert len(await actors("")) == 4

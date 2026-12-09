@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
+import asyncpg
 import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient
@@ -57,6 +58,55 @@ async def test_health_503_sans_attendre_quand_le_pool_est_epuise(
     assert body["database"]["reachable"] is False
     assert "connexion" in body["database"]["detail"]
     assert (await client.get("/api/health")).status_code == 200
+
+
+class _FailingPool:
+    """Un pool dont l'acquisition lève `error` (base injoignable, pool qui ferme…)."""
+
+    def __init__(self, error: Exception) -> None:
+        self.error = error
+
+    def acquire(self, timeout: float | None = None) -> _FailingPool:
+        return self
+
+    async def __aenter__(self) -> None:
+        raise self.error
+
+    async def __aexit__(self, *_exc: object) -> None:
+        return None
+
+
+class _Recorder:
+    def __init__(self) -> None:
+        self.events: list[tuple[str, dict[str, object]]] = []
+
+    def warning(self, event: str, **fields: object) -> None:
+        self.events.append((event, fields))
+
+
+async def test_base_injoignable_detail_public_sans_texte_interne(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ticket 412b059a, critère 3 : la réponse publique ne recopie plus l'exception
+    (adresse et port internes ici) ; la cause complète va au journal du serveur."""
+    recorder = _Recorder()
+    monkeypatch.setattr(health, "log", recorder)
+    error = OSError("Connect call failed ('10.9.8.7', 5432)")
+    status = await health._db_check(_FailingPool(error))  # type: ignore[arg-type]
+    assert status.reachable is False
+    assert "10.9.8.7" not in str(status) and "5432" not in str(status)
+    assert [e for e, _f in recorder.events] == ["health_database_unreachable"]
+    assert "10.9.8.7" in str(recorder.events[0][1])
+
+
+async def test_pool_qui_ferme_rend_injoignable_pas_500(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Ticket 412b059a, critère 2 : une erreur du pilote hors `PostgresError` (« pool is
+    closing » pendant l'arrêt) rend la base injoignable (503), jamais une exception (500)."""
+    monkeypatch.setattr(health, "log", _Recorder())
+    pool = _FailingPool(asyncpg.InterfaceError("pool is closing"))
+    status = await health._db_check(pool)  # type: ignore[arg-type]
+    assert (status.reachable, status.up_to_date) == (False, False)
+    assert "closing" not in str(status)
 
 
 def test_volume_inscriptible_detecte(tmp_path: Path) -> None:

@@ -48,8 +48,16 @@ async def _db_check(pool: asyncpg.Pool) -> DbStatus:
         async with pool.acquire(timeout=PROBE_ACQUIRE_SECONDS) as conn:
             await conn.execute("SELECT 1")
             current = await db_current_version(conn)
-    except (asyncpg.PostgresError, OSError, PoolBusyError) as exc:
-        return DbStatus(False, None, expected, up_to_date=False, detail=f"base injoignable : {exc}")
+    # Ticket 412b059a : `InterfaceError` (« pool is closing » pendant l'arrêt) n'est ni une
+    # `PostgresError` ni une `OSError` ; non rattrapée, la sonde recevait un 500.
+    except (asyncpg.PostgresError, asyncpg.InterfaceError, OSError, PoolBusyError) as exc:
+        # La route est publique (sonde, page d'état avant connexion) : le texte de
+        # l'exception (adresse et port internes, compte PostgreSQL) va au journal du
+        # serveur, que `dev-deploy.sh` affiche déjà ; la réponse ne garde qu'un texte fixe.
+        log.warning("health_database_unreachable", error_type=type(exc).__name__, error=str(exc))
+        busy = isinstance(exc, PoolBusyError)
+        detail = "base saturée : aucune connexion libre" if busy else "base injoignable"
+        return DbStatus(False, None, expected, up_to_date=False, detail=detail)
     up_to_date = current == expected
     detail = None if up_to_date else f"schéma en version {current}, attendu {expected}"
     return DbStatus(True, current, expected, up_to_date, detail)

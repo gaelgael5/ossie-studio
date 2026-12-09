@@ -873,7 +873,9 @@ def _load(file: Path) -> Any:
         doc = load_schema(file.read_text(encoding="utf-8"))
         # Ticket f19d34e8 : même refus que l'index (`indexed.file_facts`).
         check_json_types(doc)
-    except (OSError, SchemaReadError) as exc:
+    # Ticket cd2326e5 : non UTF-8, le document est illisible comme un YAML faux ; non
+    # rattrapé, `UnicodeDecodeError` faisait échouer toute la règle `domain`.
+    except (OSError, UnicodeDecodeError, SchemaReadError) as exc:
         raise DomainError("document_unreadable", f"{file.name} : {exc}") from None
     return doc
 

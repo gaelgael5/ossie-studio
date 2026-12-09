@@ -8,6 +8,7 @@ import json
 import queue
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import asyncpg
@@ -163,3 +164,27 @@ async def test_copie_desactivee_vide_la_file_sans_ecrire_ni_compter() -> None:
     conn = _Conn()
     assert await logsink.flush(_Pool(conn)) == 0  # type: ignore[arg-type]
     assert logsink._queue.empty() and conn.rows == [] and logsink.STATE.dropped == 0
+
+
+async def test_filtres_evenement_et_texte_litteraux_sans_jokers(app: FastAPI) -> None:
+    """Ticket f1d77c93 : `_` et `%` saisis dans les filtres de `query_logs` (événement,
+    texte) sont cherchés tels quels ; la casse reste ignorée."""
+    logsink._queue = queue.SimpleQueue()
+    _log("essai_ab", note="remise de 50% ici")
+    _log("essaixab", note="remise de 50 euros")
+    assert await logsink.flush(app.state.pool) == 2
+    since = datetime.now(UTC) - timedelta(hours=1)
+    async with app.state.pool.acquire() as conn:
+
+        async def events(event: str = "", text: str = "") -> list[str]:
+            rows = await logsink.query(
+                conn, since=since, until=None, levels=[], event=event, text=text, limit=50
+            )
+            return sorted(r["event"] for r in rows if r["event"].startswith("essai"))
+
+        assert await events(event="ESSAI_ab") == ["essai_ab"]
+        assert await events(text="50%") == ["essai_ab"]
+        # Barre finale : cherchée telle quelle, aucune erreur SQL. Sur `event` seulement :
+        # `data` est rangé en texte JSON, ses guillemets y sont échappés par des `\`.
+        assert await events(event="essai\\") == []
+        assert await events(event="essai") == ["essai_ab", "essaixab"]

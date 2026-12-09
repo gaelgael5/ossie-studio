@@ -17,6 +17,7 @@ PostgreSQL (unicités) sont devenues des règles de validation."""
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -92,6 +93,9 @@ def _dump(data: Any) -> str:
 
 
 def _load(files: RepoFiles, rel: str) -> dict[str, Any]:
+    # Un fichier non UTF-8 lève `UnicodeDecodeError` : ses lecteurs le rattrapent et
+    # l'ignorent, comme un YAML faux (ticket cd2326e5) ; la règle « fichier lisible » le
+    # nomme. Non rattrapé, il faisait échouer toute la règle de gouvernance.
     data = yaml.safe_load(files.read_text(rel))
     return data if isinstance(data, dict) else {}
 
@@ -137,7 +141,7 @@ def tags_from(files: RepoFiles) -> list[Tag]:
     for rel in files.files_in(TAGS_DIR, ".yaml", recursive=True):
         try:
             data = _load(files, rel)
-        except (OSError, yaml.YAMLError):
+        except (OSError, UnicodeDecodeError, yaml.YAMLError):
             continue  # signalé par la validation (fichier illisible)
         info = data.get("info") if isinstance(data.get("info"), dict) else {}
         assert isinstance(info, dict)
@@ -178,6 +182,17 @@ def _safe_name(value: str) -> str:
     return value
 
 
+def path_or_none(path_of: Callable[[str], str], value: str) -> str | None:
+    """Le chemin d'un identifiant LU dans un fichier, ou None s'il n'en peut pas faire un
+    (ticket a1f86c01). À la lecture, un identifiant écrit à la main (`a/b`) est le défaut
+    d'UN fichier : il est signalé et écarté, plutôt que de faire échouer la validation et
+    les listes de tout l'espace. À l'écriture, `cert_path` et `scheme_path` refusent."""
+    try:
+        return path_of(value)
+    except InvalidGovernanceId:
+        return None
+
+
 def cert_path(cert_id: str) -> str:
     return f"{CERTIFICATIONS_DIR}/{_safe_name(cert_id)}.yaml"
 
@@ -191,7 +206,7 @@ def certs_from(files: RepoFiles) -> list[Cert]:
     for rel in files.files_in(CERTIFICATIONS_DIR, ".yaml", recursive=True):
         try:
             data = _load(files, rel)
-        except (OSError, yaml.YAMLError):
+        except (OSError, UnicodeDecodeError, yaml.YAMLError):
             continue
         rank = data.get("rank", 1)
         certs.append(
@@ -251,7 +266,7 @@ def schemes_from(files: RepoFiles) -> list[Scheme]:
     for rel in files.files_in(CLASSIFICATIONS_DIR, ".yaml", recursive=True):
         try:
             data = _load(files, rel)
-        except (OSError, yaml.YAMLError):
+        except (OSError, UnicodeDecodeError, yaml.YAMLError):
             continue
         scheme_id = str(data.get("id") or PurePosixPath(rel).stem)
         order = data.get("display_order", 0)

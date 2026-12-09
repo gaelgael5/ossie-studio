@@ -143,13 +143,22 @@ def read_imports(root: Path, name: str) -> list[Import]:
 def read_referentiel(root: Path, name: str) -> Referentiel:
     if not _exists(root, name):
         raise ReferentielError("referentiel_not_found", 404, name=name)
-    model = load_model((root / model_path(name)).read_text(encoding="utf-8"))
+    # Ticket cd2326e5 : un modèle ou des valeurs non UTF-8 sont illisibles, avec le refus
+    # nommé d'un contenu faux, que les règles de validation savent ranger ; non converti,
+    # `UnicodeDecodeError` faisait échouer les règles `referentiel` et `domain`.
+    try:
+        model = load_model((root / model_path(name)).read_text(encoding="utf-8"))
+    except UnicodeDecodeError:
+        raise ReferentielError("model_unreadable", name=name) from None
     if not isinstance(model, dict):
         raise ReferentielError("model_unreadable", name=name)
     values_file = root / values_path(name)
     # Des valeurs liées ne sont pas lues (ticket 15e80eea) : comme un fichier absent.
     plain = is_plain_file(root, values_file)
-    values = load_values(values_file.read_text(encoding="utf-8")) if plain else []
+    try:
+        values = load_values(values_file.read_text(encoding="utf-8")) if plain else []
+    except UnicodeDecodeError:
+        raise ReferentielError("values_unreadable", name=name) from None
     if not isinstance(values, list):
         raise ReferentielError("values_unreadable", name=name)
     return Referentiel(name, model, values, read_imports(root, name))

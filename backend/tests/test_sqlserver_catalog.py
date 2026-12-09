@@ -373,11 +373,14 @@ async def _call(operation: str) -> None:
     engine = SqlServerEngine()
     if operation == "read_catalog":
         await engine.read_catalog(_PARAMS, "secret", schemas=None, exclusions=None)
+    elif operation == "verify":
+        # Ticket c0f93a50 : les requêtes de la vérification passent aussi par la traduction.
+        await engine.verify(_PARAMS, "secret")
     else:
         await engine.list_structure(_PARAMS, "secret")
 
 
-@pytest.mark.parametrize("operation", ["read_catalog", "list_structure"])
+@pytest.mark.parametrize("operation", ["read_catalog", "list_structure", "verify"])
 @pytest.mark.parametrize(
     ("message", "code"),
     [
@@ -401,7 +404,7 @@ async def test_erreur_de_connexion_traduite_sans_message_du_pilote(
     assert driver.kwargs.get("timeout")  # délai de connexion, comme `verify`
 
 
-@pytest.mark.parametrize("operation", ["read_catalog", "list_structure"])
+@pytest.mark.parametrize("operation", ["read_catalog", "list_structure", "verify"])
 async def test_erreur_de_requete_traduite_et_connexion_fermee(
     monkeypatch: pytest.MonkeyPatch, operation: str
 ) -> None:

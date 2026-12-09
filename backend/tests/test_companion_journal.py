@@ -186,3 +186,28 @@ async def test_apres_un_tour_range_plus_aucun_tour_suivi(
     async with app.state.pool.acquire() as conn:
         user = await conn.fetchval("SELECT id FROM users WHERE email = 'ana@example.org'")
     assert journal.current_turn(app.state, user, GITHUB_COPILOT) is None
+
+
+async def test_filtres_texte_et_adresse_litteraux_sans_jokers(app: FastAPI) -> None:
+    """Ticket f1d77c93 : `_` et `%` saisis dans les filtres du journal (adresse, texte) sont
+    cherchés tels quels, dans la liste comme dans l'export ; la casse reste ignorée."""
+    await _ready(app, "ana@example.org", ["spaces:read"])
+    async with app.state.pool.acquire() as conn:
+        user = await conn.fetchval("SELECT id FROM users WHERE email = 'ana@example.org'")
+        common = {"user_id": user, "companion_id": GITHUB_COPILOT, "context": None}
+        for text in ("lance read_document", "lance read-document", "remise de 50% ici"):
+            await journal.start_turn(
+                conn, text=text, prompt="p", attachments=[], keep_days=30, **common
+            )
+
+        async def messages(f: journal.TurnFilter) -> list[str]:
+            turns, total = await journal.list_turns(conn, f, limit=50, offset=0)
+            exported = await journal.export_turns(conn, f, 50)
+            assert total == len(turns) and len({e["turn_id"] for e in exported}) == total
+            return sorted(t["message"] for t in turns)
+
+        assert await messages(journal.TurnFilter(text="READ_document")) == ["lance read_document"]
+        assert await messages(journal.TurnFilter(text="50%")) == ["remise de 50% ici"]
+        assert await messages(journal.TurnFilter(text="%")) == ["remise de 50% ici"]
+        assert await messages(journal.TurnFilter(email="_")) == []
+        assert len(await messages(journal.TurnFilter(email="ANA@"))) == 3

@@ -18,6 +18,8 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 from ossie_studio.drafts.impacts import DEPENDENCY_RULES
 from ossie_studio.drafts.validation import VALIDATION_RULES, Finding, _digest
 from ossie_studio.governance.certifications import validate_certification
@@ -34,6 +36,7 @@ from ossie_studio.governance.repo import (
     TAGS_DIR,
     Scheme,
     cert_path,
+    path_or_none,
     read_certs,
     read_schemes,
     read_tags,
@@ -66,7 +69,11 @@ class GovernanceRule:
         seen_tags: dict[str, str] = {}
         seen_slugs: set[str] = set()
         for cert in read_certs(view):
-            rel = cert_path(cert.id)
+            cert_rel = path_or_none(cert_path, cert.id)
+            if cert_rel is None:
+                _unsafe_id(view, CERTIFICATIONS_DIR, cert.id, add)
+                continue
+            rel = cert_rel
             if cert.slug and cert.slug in seen_slugs:
                 add(rel, "certification_slug_duplicate", slug=cert.slug)
             seen_slugs.add(cert.slug)
@@ -82,7 +89,12 @@ class GovernanceRule:
                 add(rule_file.rel, code)
         for code in removal_errors(view):
             add(TAG_REMOVALS_FILE, code)
-        schemes = read_schemes(view)
+        schemes = []
+        for scheme in read_schemes(view):
+            if path_or_none(scheme_path, scheme.id) is None:
+                _unsafe_id(view, CLASSIFICATIONS_DIR, scheme.id, add)
+            else:
+                schemes.append(scheme)
         primaries = [s for s in schemes if s.is_primary]
         if len(primaries) > 1:
             for scheme in primaries:
@@ -127,6 +139,26 @@ class GovernanceRule:
                     add(rel, "relation_profile_unknown", profile=profile)
 
 
+def _unsafe_id(view: Path, directory: str, value: str, add: Callable[..., None]) -> None:
+    """Ticket a1f86c01 : signale le fichier qui déclare un identifiant inutilisable comme
+    nom de fichier (`a/b`) ; l'objet est écarté des autres contrôles, qui continuent."""
+    add(_file_declaring(view, directory, value), "governance_id_invalid", id=value)
+
+
+def _file_declaring(view: Path, directory: str, value: str) -> str:
+    """Le fichier de `directory` qui déclare l'identifiant `value` (le modèle n'en garde
+    pas le chemin), avec la règle des lecteurs : la clé `id`, sinon le nom du fichier ;
+    à défaut, le dossier lui-même."""
+    for file in sorted((view / directory).rglob("*.yaml")):
+        try:
+            data = yaml.safe_load(file.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, yaml.YAMLError):
+            continue
+        if isinstance(data, dict) and str(data.get("id") or file.stem) == value:
+            return file.relative_to(view).as_posix()
+    return directory
+
+
 def _tag_file_of(view: Path, tag_id: str) -> str:
     for file in (view / TAGS_DIR).rglob("*.yaml"):
         if tag_id in file.read_text(encoding="utf-8"):
@@ -158,8 +190,10 @@ class GovernanceAssetsRule:
                 changed_tags[path[len(TAGS_DIR) + 1 : -5]] = path
         if any(p.startswith(f"{CERTIFICATIONS_DIR}/") for p in changed):
             for cert in read_certs(view):
-                if cert_path(cert.id) in changed:
-                    changed_tags.setdefault(cert.tag, cert_path(cert.id))
+                # Identifiant inutilisable (ticket a1f86c01) : signalé par la validation.
+                rel = path_or_none(cert_path, cert.id)
+                if rel is not None and rel in changed:
+                    changed_tags.setdefault(cert.tag, rel)
         if not changed_tags:
             return {}
         out: dict[str, set[str]] = {}

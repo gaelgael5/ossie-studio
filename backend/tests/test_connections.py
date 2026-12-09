@@ -154,6 +154,56 @@ async def test_tester_remet_a_jour_l_etat(admin_client: AsyncClient, app: FastAP
     assert response.json()["last_status"] == "valid"
 
 
+async def _twin(app: FastAPI, source: uuid.UUID, owner: str) -> None:
+    """Une seconde connexion, même forge et même adresse, au compte `GITHUB_LOGIN`.
+    `owner` : `'same'` (même propriétaire que `source`) ou `'other'` (aucun)."""
+    async with app.state.pool.acquire() as conn:
+        await conn.execute(
+            "INSERT INTO connections (label, slug, forge, url, secret_slug, identity, "
+            "last_status, owner_id) SELECT 'B', 'b-conn', forge, url, secret_slug, $2, "
+            "'valid', CASE WHEN $3 = 'same' THEN owner_id END FROM connections WHERE id = $1",
+            source,
+            GITHUB_LOGIN,
+            owner,
+        )
+
+
+async def test_tester_signale_un_compte_devenu_celui_d_une_autre_connexion(
+    admin_client: AsyncClient, app: FastAPI
+) -> None:
+    """Ticket 4d787096 : le jeton de A désigne désormais le compte de B (même propriétaire,
+    même forge, même adresse). « Tester » le dit en 200, sans réécrire l'identité de A ;
+    avant, l'unicité levait `UniqueViolationError` (500)."""
+    await _create(admin_client, label="A")
+    first = await db_fetchval(app, "SELECT id FROM connections WHERE label = 'A'")
+    async with app.state.pool.acquire() as conn:
+        await conn.execute("UPDATE connections SET identity = 'ancien' WHERE id = $1", first)
+    await _twin(app, first, "same")
+    response = await admin_client.post(f"/api/connections/{first}/test")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert (body["last_status"], body["last_error_code"]) == ("error", "connection_duplicate")
+    assert body["identity"] == "ancien"
+
+
+async def test_tester_ignore_la_connexion_d_un_autre_proprietaire(
+    admin_client: AsyncClient, app: FastAPI
+) -> None:
+    """Ticket 4d787096, critère 4 : l'unicité est par propriétaire ; le même compte chez
+    un autre propriétaire ne fait pas un doublon."""
+    await _create(admin_client, label="A")
+    first = await db_fetchval(app, "SELECT id FROM connections WHERE label = 'A'")
+    async with app.state.pool.acquire() as conn:
+        await conn.execute("UPDATE connections SET identity = 'ancien' WHERE id = $1", first)
+    await _twin(app, first, "other")
+    response = await admin_client.post(f"/api/connections/{first}/test")
+    assert response.status_code == 200, response.text
+    assert (response.json()["last_status"], response.json()["identity"]) == (
+        "valid",
+        GITHUB_LOGIN,
+    )
+
+
 async def test_suppression_sans_secret_le_conserve(admin_client: AsyncClient, app: FastAPI) -> None:
     await _create(admin_client, secret_slug=await _secret(admin_client, "gh-garde"))
     connection_id = await db_fetchval(app, "SELECT id FROM connections")

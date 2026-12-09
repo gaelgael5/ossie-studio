@@ -171,6 +171,7 @@ from ossie_studio.oauth.service import db_purge_oauth, resolve_oauth_token
 from ossie_studio.oidc.login_routes import router as oidc_login_router
 from ossie_studio.read_timing import ReadTimingLabelMiddleware
 from ossie_studio.signup import public_url
+from ossie_studio.signup.service import db_purge_account_tokens
 from ossie_studio.sources.collect import SourceCollector
 from ossie_studio.sources.download import SourceDownloader
 from ossie_studio.sources.jobs import CollectJobs
@@ -223,6 +224,15 @@ async def _purge_once(app: FastAPI) -> None:
             log.info("doc_index_contents_purged", count=purged)
     except Exception:
         log.warning("doc_index_purge_failed", exc_info=True)
+    # Liens d'inscription et de réinitialisation utilisés ou expirés (ticket 2cfe1aa6) :
+    # seul le nombre est journalisé, jamais une adresse.
+    try:
+        async with app.state.pool.acquire() as conn:
+            purged = await db_purge_account_tokens(conn)
+        if purged:
+            log.info("account_tokens_purged", count=purged)
+    except Exception:
+        log.warning("account_tokens_purge_failed", exc_info=True)
     # Compagnons : sessions inactives fermées (jeton MCP révoqué), jetons périmés supprimés.
     try:
         await app.state.companion_sessions.close_idle()

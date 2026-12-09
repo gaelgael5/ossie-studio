@@ -18,6 +18,7 @@ from ossie_studio.databases.base import (
     DbFormField,
     DbIdentity,
     DbTable,
+    checked_port,
 )
 
 _TLS_MODES = ("prefer", "require", "disable")
@@ -131,10 +132,12 @@ class PostgresEngine(DatabaseEngine):
     async def _connect(self, params: dict[str, str], password: str) -> asyncpg.Connection:
         tls = params.get("tls") or "prefer"
         ssl: object = {"disable": False, "require": "require"}.get(tls, "prefer")
+        # Hors du `try` : un port invalide est une erreur de saisie, pas un hôte injoignable.
+        port = checked_port(params, 5432)
         try:
             return await asyncpg.connect(
                 host=params.get("host") or "",
-                port=int(params.get("port") or 5432),
+                port=port,
                 database=params.get("database") or "",
                 user=params.get("username") or "",
                 password=password,

@@ -4,6 +4,7 @@ import uuid
 from collections.abc import Callable
 from typing import Annotated
 
+import asyncpg
 import httpx
 import structlog
 from fastapi import APIRouter, Depends
@@ -364,9 +365,18 @@ async def test_connection(
             updated = await db_get_connection(conn, connection_id)
             assert updated is not None
             return _payload(updated)
-    await db_update_connection_status(
-        conn, connection_id, status="valid", identity=identity.username, error_code=None
-    )
+    try:
+        await db_update_connection_status(
+            conn, connection_id, status="valid", identity=identity.username, error_code=None
+        )
+    except asyncpg.UniqueViolationError:
+        # Ticket 4d787096 : le jeton désigne désormais le compte d'une autre connexion du
+        # même propriétaire (unicité de la migration 0092). On le dit, comme
+        # `test_db_connection`, sans réécrire l'identité. Hors transaction : la connexion
+        # PostgreSQL reste utilisable pour ce second UPDATE.
+        await db_update_connection_status(
+            conn, connection_id, status="error", identity=None, error_code="connection_duplicate"
+        )
     updated = await db_get_connection(conn, connection_id)
     assert updated is not None
     return _payload(updated)

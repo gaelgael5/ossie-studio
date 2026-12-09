@@ -31,6 +31,8 @@ from typing import Any
 
 import asyncpg
 
+from ossie_studio.db.like import like_contains
+
 QUEUE_MAX = 20_000
 BATCH_MAX = 5_000
 FLUSH_EVERY_SECONDS = 2.0
@@ -261,10 +263,11 @@ async def query(
         add("logged_at < {n}", until)
     if levels:
         add("level = ANY({n}::text[])", levels)
+    # Saisie cherchée littéralement (ticket f1d77c93) : `_` et `%` ne sont pas des jokers.
     if event:
-        add("event ILIKE {n}", f"%{event}%")
+        add("event ILIKE {n} ESCAPE '\\'", like_contains(event))
     if text:
-        add("data::text ILIKE {n}", f"%{text}%")
+        add("data::text ILIKE {n} ESCAPE '\\'", like_contains(text))
     params.append(limit)
     sql = (
         "SELECT logged_at, level, event, data FROM app_logs WHERE "  # noqa: S608

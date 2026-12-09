@@ -26,6 +26,8 @@ from typing import Any
 
 import asyncpg
 
+from ossie_studio.db.like import like_contains
+
 # Un résultat d'outil peut être gros (un document entier) : gardé jusqu'à 50 000
 # caractères, la coupe est marquée — assez pour comprendre ce que l'agent a lu.
 RESULT_MAX_CHARS = 50_000
@@ -185,8 +187,9 @@ def _where(f: TurnFilter) -> tuple[str, list[Any]]:
         params.append(value)
         clauses.append(sql.replace("$?", f"${len(params)}"))
 
+    # Saisies cherchées littéralement (ticket f1d77c93) : `_` et `%` ne sont pas des jokers.
     if f.email:
-        add("u.email ILIKE $?", f"%{f.email}%")
+        add("u.email ILIKE $? ESCAPE '\\'", like_contains(f.email))
     if f.companion_id:
         add("t.companion_id = $?", f.companion_id)
     if f.since is not None:
@@ -196,8 +199,8 @@ def _where(f: TurnFilter) -> tuple[str, list[Any]]:
     if f.errors_only:
         clauses.append("t.errors > 0")
     if f.text:
-        params.append(f"%{f.text}%")
-        n = f"${len(params)}"
+        params.append(like_contains(f.text))
+        n = f"${len(params)} ESCAPE '\\'"
         # Seul le numéro du paramètre est composé ; le motif passe en paramètre.
         text_clause = (
             "EXISTS (SELECT 1 FROM companion_journal j WHERE j.turn_id = t.turn_id AND "  # noqa: S608

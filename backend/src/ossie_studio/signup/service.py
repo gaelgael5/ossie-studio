@@ -112,6 +112,24 @@ async def _existing(conn: asyncpg.Connection, email: str) -> asyncpg.Record | No
     return rows[0] if rows else None
 
 
+# Ticket 2cfe1aa6 : un lien utilisé, remplacé ou expiré n'est plus jamais relu, mais sa
+# ligne porte l'adresse, le nom et l'empreinte du mot de passe. Supprimée passé ce délai
+# (le ménage tourne toutes les 5 min) ; un lien encore valable n'est jamais touché.
+TOKEN_RETENTION = timedelta(hours=1)
+
+
+async def db_purge_account_tokens(conn: asyncpg.Connection) -> int:
+    """Supprime les liens utilisés ou expirés depuis plus de `TOKEN_RETENTION` ; rend le
+    nombre supprimé (jamais les adresses : rien de personnel ne sort d'ici)."""
+    deleted = await conn.fetchval(
+        "WITH gone AS (DELETE FROM account_tokens "
+        "WHERE coalesce(used_at, expires_at) < now() - $1::interval "
+        "OR expires_at < now() - $1::interval RETURNING 1) SELECT count(*) FROM gone",
+        TOKEN_RETENTION,
+    )
+    return int(deleted or 0)
+
+
 async def _new_token(
     conn: asyncpg.Connection,
     kind: str,

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import uuid
 from pathlib import Path
 
@@ -13,6 +14,7 @@ from ossie_studio.errors import ERROR_CODES, ApiError
 from ossie_studio.parsers.conventions import load_schema
 
 _FRONTEND_CODES = Path(__file__).resolve().parents[2] / "frontend" / "src" / "errorCodes.json"
+_SOURCES = Path(__file__).resolve().parents[1] / "src" / "ossie_studio"
 
 
 def test_api_error_refuse_un_code_inconnu() -> None:
@@ -24,6 +26,30 @@ def test_codes_backend_et_frontend_ne_divergent_pas() -> None:
     """La liste des codes est partagée : le JSON du front doit refléter le backend."""
     frontend_codes = load_schema(_FRONTEND_CODES.read_text(encoding="utf-8"))
     assert sorted(frontend_codes) == sorted(ERROR_CODES)
+
+
+def _carto_codes_raised() -> set[str]:
+    """Les codes littéraux passés à `CartographieError` dans tout le serveur."""
+    codes: set[str] = set()
+    for file in _SOURCES.rglob("*.py"):
+        for node in ast.walk(ast.parse(file.read_text(encoding="utf-8"))):
+            if not isinstance(node, ast.Call) or not node.args:
+                continue
+            name = getattr(node.func, "id", getattr(node.func, "attr", None))
+            first = node.args[0]
+            if name == "CartographieError" and isinstance(first, ast.Constant):
+                codes.add(str(first.value))
+    return codes
+
+
+def test_codes_de_la_cartographie_tous_declares() -> None:
+    """Ticket fdcd642c (critère 4) : `api_error` de la cartographie fabrique le code d'API
+    par préfixe ; un code levé absent de la liste faisait lever `ValueError` (500). Les
+    codes construits à l'exécution (modèle, graphique, règles de `diagram.py`) sont rangés
+    en problèmes par leurs lecteurs et n'atteignent pas `api_error`."""
+    raised = _carto_codes_raised()
+    assert "object_not_found" in raised  # le parcours voit bien les appels
+    assert sorted(c for c in raised if f"carto_{c}" not in ERROR_CODES) == []
 
 
 async def test_handler_emet_code_et_args_sans_message_redige() -> None:

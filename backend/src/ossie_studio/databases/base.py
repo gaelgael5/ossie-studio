@@ -13,6 +13,7 @@ par un slug ; ils ne transitent dans aucun log ni aucune réponse d'API.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -37,6 +38,20 @@ class DbEngineError(Exception):
     def __init__(self, code: str) -> None:
         super().__init__(code)
         self.code = code
+
+
+_PORT = re.compile(r"[0-9]{1,5}")
+
+
+def checked_port(params: dict[str, str], default: int) -> int:
+    """Le port saisi (vide : `default`), chiffres seuls et de 1 à 65535, sinon
+    `validation_failed` : une erreur de saisie, refusée avant d'appeler le pilote. Règle
+    commune aux moteurs (tickets 04966eef et c0f93a50) : un `int()` nu levait `ValueError`
+    (500) et laissait passer 0 ou 70000 jusqu'au pilote."""
+    raw = str(params.get("port") or "").strip() or str(default)
+    if not _PORT.fullmatch(raw) or not 0 < int(raw) < 65536:
+        raise DbEngineError("validation_failed")
+    return int(raw)
 
 
 @dataclass(frozen=True)

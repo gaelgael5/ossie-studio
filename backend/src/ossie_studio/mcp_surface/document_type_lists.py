@@ -59,6 +59,7 @@ from ossie_studio.governance.relation_profiles import profile_path as relation_p
 from ossie_studio.governance.repo import (
     cert_path,
     certs_from,
+    path_or_none,
     scheme_path,
     schemes_from,
     tag_path,
@@ -1427,8 +1428,12 @@ def _tags(provider: _Governance, query: ListQuery) -> list[Item]:
 def _classifications(provider: _Governance, query: ListQuery) -> list[Item]:
     out = []
     for scheme in schemes_from(provider.files):
+        # Identifiant écrit à la main inutilisable (`a/b`, ticket a1f86c01) : écarté de la
+        # liste, signalé par la validation, au lieu de faire échouer toute la liste.
+        path = path_or_none(scheme_path, scheme.id)
+        if path is None:
+            continue
         summary = {k: v for k, v in asdict(scheme).items() if k not in ("id", "name")}
-        path = scheme_path(scheme.id)
         out.append(
             Item(
                 {"id": scheme.id},
@@ -1445,8 +1450,10 @@ def _classifications(provider: _Governance, query: ListQuery) -> list[Item]:
 def _certifications(provider: _Governance, query: ListQuery) -> list[Item]:
     out = []
     for cert in certs_from(provider.files):
+        path = path_or_none(cert_path, cert.id)  # même écart que les classifications
+        if path is None:
+            continue
         summary = {k: v for k, v in asdict(cert).items() if k not in ("slug", "name")}
-        path = cert_path(cert.id)
         out.append(
             Item(
                 {"slug": cert.slug},

@@ -210,3 +210,14 @@ async def test_schemas_commencant_par_pg_sont_collectes(catalog_db: str) -> None
     only = await _read(catalog_db, schemas=["pgi", "absent"])
     assert {o.schema for o in only.objects} == {"pgi"}
     assert only.errors == [("absent", "schema_not_found")]
+
+
+@pytest.mark.parametrize("port", ["abc", "54a32", "0", "70000"])
+async def test_port_invalide_refus_nomme_sans_connexion(port: str) -> None:
+    """Ticket c0f93a50 : un port non numérique ou hors de 1 à 65535 est une erreur de
+    saisie (`validation_failed`), refusée avant toute connexion ; avant, `int()` levait
+    `ValueError` hors du `try` (500), et 0 ou 70000 partaient au pilote."""
+    params = {"host": "127.0.0.1", "port": port, "database": "x", "username": "u"}
+    with pytest.raises(DbEngineError) as exc:
+        await PostgresEngine().verify(params, "secret")
+    assert exc.value.code == "validation_failed"

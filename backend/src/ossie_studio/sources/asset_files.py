@@ -142,7 +142,14 @@ def dump_asset(asset: dict[str, Any]) -> tuple[str, str | None]:
 def load_asset(file: Path) -> dict[str, Any]:
     """Lit l'asset `file` (`<clé>.schema.yaml`) et son `.extend.yaml` voisin.
     Lève SchemaReadError / OSError comme `load_schema`."""
-    schema = load_schema(file.read_text(encoding="utf-8"))
+    try:
+        text = file.read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        # Ticket cd2326e5 : un fichier non UTF-8 est illisible comme un YAML faux ; même
+        # erreur, que les lecteurs d'assets rattrapent déjà (la règle « fichier lisible »
+        # le nomme). Non convertie, elle faisait échouer toute la règle `asset_checks`.
+        raise SchemaReadError(f"asset: pas de l'UTF-8 ({exc.reason})") from None
+    schema = load_schema(text)
     if not isinstance(schema, dict):
         raise SchemaReadError("asset: pas un objet")
     ext_file = file.with_name(extend_name(file.name))
@@ -154,8 +161,8 @@ def load_asset(file: Path) -> dict[str, Any]:
     if is_plain_file(file.parent, ext_file):
         try:
             loaded = load_schema(ext_file.read_text(encoding="utf-8"))
-        except SchemaReadError:
-            loaded = None  # extension illisible : le schéma reste lisible
+        except (SchemaReadError, UnicodeDecodeError):
+            loaded = None  # extension illisible (ou non UTF-8) : le schéma reste lisible
         extend = loaded if isinstance(loaded, dict) else None
     return join_asset(schema, extend)
 

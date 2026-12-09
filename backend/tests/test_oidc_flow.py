@@ -177,3 +177,91 @@ async def test_decouverte_en_panne_au_retour_ramene_a_la_connexion(
     # L'état du parcours est consommé : le même retour ne peut pas être rejoué.
     again = await client.get(callback_url)
     assert split_query(again.headers["location"])["error"] == "oidc_flow_invalid"
+
+
+async def _callback_url(client: AsyncClient, idp: FakeIdP, connector_id: uuid.UUID) -> str:
+    idp.set_next_user(sub="sub-r", email="retour@example.org", email_verified=True)
+    start = await client.get(f"/auth/oidc/{connector_id}/login")
+    async with AsyncClient(
+        transport=ASGITransport(app=idp.app()), base_url="http://idp.test"
+    ) as idp_client:
+        return str((await idp_client.get(start.headers["location"])).headers["location"])
+
+
+class _Recorder:
+    def __init__(self) -> None:
+        self.events: list[tuple[str, dict[str, object]]] = []
+
+    def warning(self, event: str, **fields: object) -> None:
+        self.events.append((event, fields))
+
+    def info(self, event: str, **fields: object) -> None:
+        self.events.append((event, fields))
+
+
+async def _refused_then_consumed(client: AsyncClient, callback_url: str, code: str) -> None:
+    response = await client.get(callback_url)
+    assert response.status_code == 303, response.text
+    location = response.headers["location"]
+    assert split_query(location)["error"] == code
+    assert SECRET not in location
+    assert (await client.get("/api/session")).json()["authenticated"] is False
+    again = await client.get(callback_url)
+    assert split_query(again.headers["location"])["error"] == "oidc_flow_invalid"
+
+
+async def test_secret_client_indechiffrable_au_retour_ramene_a_la_connexion(
+    flow: tuple[AsyncClient, FakeIdP, uuid.UUID], app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ticket 35e6323c : le secret du client ne se déchiffre plus (clé de chiffrement
+    changée) ; avant, `DecryptionFailedError` donnait une page 500 et l'état restait."""
+    from ossie_studio.oidc import login_routes
+
+    client, idp, connector_id = flow
+    callback_url = await _callback_url(client, idp, connector_id)
+    async with app.state.pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE secrets SET value_encrypted = 'illisible'::bytea WHERE slug = 'oidc-sec'"
+        )
+    recorder = _Recorder()
+    monkeypatch.setattr(login_routes, "log", recorder)
+    await _refused_then_consumed(client, callback_url, "oidc_client_secret_unreadable")
+    assert ("oidc_client_secret_unreadable", {"connector_id": str(connector_id)}) in (
+        recorder.events
+    )
+
+
+@pytest.mark.parametrize(
+    "jwks", ['{"keys": [{"n": "x"}]}', '{"autre": 1}', "[1]", '"texte"', "pas du json"]
+)
+async def test_jwks_mal_forme_au_retour_ramene_a_la_connexion(
+    flow: tuple[AsyncClient, FakeIdP, uuid.UUID],
+    app: FastAPI,
+    monkeypatch: pytest.MonkeyPatch,
+    jwks: str,
+) -> None:
+    """Ticket 35e6323c : un JWKS mal formé (clé sans `kty`, sans `keys`, pas un objet,
+    pas du JSON) ramène à la connexion avec un code distinct du secret illisible ;
+    avant, l'erreur de joserfc donnait une page 500."""
+    from ossie_studio.oidc import login_routes
+
+    client, idp, connector_id = flow
+    callback_url = await _callback_url(client, idp, connector_id)
+
+    async def broken(_: object) -> Response:
+        return Response(jwks, media_type="application/json")
+
+    wire_fake_idp(
+        app,
+        Starlette(
+            routes=[
+                Route("/realms/test/.well-known/openid-configuration", idp._discovery),
+                Route("/jwks", broken),
+                Route("/token", idp._token, methods=["POST"]),
+            ]
+        ),
+    )
+    recorder = _Recorder()
+    monkeypatch.setattr(login_routes, "log", recorder)
+    await _refused_then_consumed(client, callback_url, "oidc_issuer_unreachable")
+    assert [e for e, _f in recorder.events] == ["oidc_jwks_invalid"]

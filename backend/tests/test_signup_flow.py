@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -14,6 +15,8 @@ from tests.conftest import ADMIN_EMAIL, ADMIN_PASSWORD, bootstrap_admin, db_fetc
 from tests.fake_listmonk import FakeListmonk, configure
 
 PASSWORD = "un-mot-de-passe-solide"
+_HOUR = timedelta(hours=1)
+_FIVE_MINUTES = timedelta(minutes=5)
 APP = "https://studio.exemple.fr"
 
 
@@ -414,3 +417,75 @@ async def test_confirmation_refusee_par_la_base_quand_l_adresse_est_prise_a_la_c
         app, "SELECT count(*) FROM users WHERE lower(email) = 'marie@exemple.fr'"
     )
     assert taken == 1
+
+
+async def _token_row(
+    app: FastAPI, name: str, expires: timedelta, used: timedelta | None
+) -> None:
+    """Une ligne d'`account_tokens` ; `expires`, `used` : décalages depuis maintenant."""
+    async with app.state.pool.acquire() as conn:
+        await conn.execute(
+            "INSERT INTO account_tokens (kind, token_hash, email, password_hash, expires_at, "
+            "used_at) VALUES ('signup', $1, $2, 'empreinte', now() + $3, "
+            "now() + $4)",
+            f"h-{name}",
+            f"{name}@exemple.fr",
+            expires,
+            used,
+        )
+
+
+async def test_menage_supprime_les_liens_utilises_ou_expires(
+    client: AsyncClient, app: FastAPI, ready: FakeListmonk
+) -> None:
+    """Ticket 2cfe1aa6 : le ménage périodique supprime les liens qui ne peuvent plus
+    servir (utilisés ou expirés) passé un délai de grâce ; un lien valable reste. Avant,
+    rien ne supprimait ces lignes (adresse, nom, empreinte du mot de passe)."""
+    from ossie_studio.app import _purge_once
+
+    await _token_row(app, "utilise", _HOUR, -2 * _HOUR)
+    await _token_row(app, "expire", -2 * _HOUR, None)
+    await _token_row(app, "valable", _HOUR, None)
+    await _token_row(app, "utilise-recent", _HOUR, -_FIVE_MINUTES)
+    await _token_row(app, "expire-recent", -_FIVE_MINUTES, None)
+    token = await _requested(client, ready, "tard@exemple.fr")
+    async with app.state.pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE account_tokens SET expires_at = now() - interval '2 hours' "
+            "WHERE email = 'tard@exemple.fr'"
+        )
+    await _purge_once(app)
+    async with app.state.pool.acquire() as conn:
+        left = {r["email"] for r in await conn.fetch("SELECT email FROM account_tokens")}
+    assert left == {
+        "valable@exemple.fr",
+        "utilise-recent@exemple.fr",
+        "expire-recent@exemple.fr",
+    }
+    # Présenté après la suppression : le même refus qu'un lien expiré (critère 3).
+    late = await client.post("/api/auth/signup/confirm", json={"token": token})
+    assert (late.status_code, late.json()["error"]) == (400, "signup_token_invalid")
+
+
+async def test_menage_des_liens_en_echec_les_autres_continuent(
+    app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ticket 2cfe1aa6, critère 5 : un échec de cette purge ne lève pas et n'empêche pas
+    les ménages suivants."""
+    from ossie_studio import app as app_module
+
+    called: list[int] = []
+    later: list[int] = []
+
+    async def broken(_conn: object) -> int:
+        called.append(1)
+        raise OSError("base injoignable")
+
+    async def companion_tokens(_conn: object) -> int:
+        later.append(1)
+        return 0
+
+    monkeypatch.setattr(app_module, "db_purge_account_tokens", broken, raising=False)
+    monkeypatch.setattr(app_module, "db_purge_companion_tokens", companion_tokens)
+    await app_module._purge_once(app)
+    assert called == [1] and later == [1]

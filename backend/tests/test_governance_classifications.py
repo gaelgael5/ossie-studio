@@ -272,3 +272,56 @@ async def test_route_import_id_irregulier_400_jamais_404(admin: Rebased) -> None
 def test_import_sans_id_identifiant_de_la_regle_commune() -> None:
     parsed = parse_scheme_yaml("name: Straße\nlevels:\n- name: Haut\n  short_name: H\n")
     assert parsed.id == "strasse"
+
+
+def _unsafe_ids_tree(root: Path) -> None:
+    """Deux fichiers écrits à la main dont l'identifiant ne peut pas devenir un nom de
+    fichier (`a/b`), à côté de fichiers sains — dont un schéma à corriger."""
+    files = {
+        "governance/classifications/casse.yaml": 'id: "a/b"\nname: Cassé\n',
+        "governance/classifications/sain.yaml": "id: sain\nname: Sain\n",
+        "governance/classifications/sans-nom.yaml": "id: sans-nom\nname: ''\n",
+        "governance/certifications/mauvaise.yaml": 'id: "x/y"\nname: X\nrank: 1\ntag: a/b\n',
+        "governance/certifications/or.yaml": "id: or\nname: Or\nrank: 1\ntag: certif/or\n",
+        # Sans `id` : l'identifiant est le nom du fichier, ici « .cache », refusé aussi.
+        "governance/classifications/.cache.yaml": "name: Caché\n",
+    }
+    for rel, text in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text, encoding="utf-8")
+
+
+def test_identifiant_avec_barre_signale_le_fichier_sans_faire_echouer_la_validation(
+    tmp_path: Path,
+) -> None:
+    """Ticket a1f86c01 : un identifiant « a/b » écrit à la main faisait lever
+    `InvalidGovernanceId` et échouer la validation de tout l'espace ; le fichier est
+    désormais nommé dans un problème, et les autres fichiers sont toujours contrôlés."""
+    from ossie_studio.governance.rules import GovernanceAssetsRule, GovernanceRule
+
+    _unsafe_ids_tree(tmp_path)
+    findings = {(f.path, f.message_code) for f in GovernanceRule().check(tmp_path)}
+    assert ("governance/classifications/casse.yaml", "governance_id_invalid") in findings
+    assert ("governance/certifications/mauvaise.yaml", "governance_id_invalid") in findings
+    assert ("governance/classifications/.cache.yaml", "governance_id_invalid") in findings
+    assert ("governance/classifications/sans-nom.yaml", "scheme_name_required") in findings
+    assert not any(path.endswith(("sain.yaml", "or.yaml")) for path, _code in findings)
+    changed = {"governance/certifications/mauvaise.yaml"}
+    assert GovernanceAssetsRule().dependents(tmp_path, changed) == {}
+
+
+def test_identifiant_avec_barre_ecarte_des_listes_mcp(tmp_path: Path) -> None:
+    """Ticket a1f86c01 : la liste MCP des classifications et des certifications rend les
+    autres documents au lieu d'échouer."""
+    from ossie_studio.mcp_surface import document_type_lists
+    from ossie_studio.mcp_surface.document_type_base import ListQuery
+
+    _unsafe_ids_tree(tmp_path)
+    query = ListQuery({}, {})
+    schemes = document_type_lists.classifications(tmp_path, query)
+    assert sorted(i.path for i in schemes) == [
+        "governance/classifications/sain.yaml",
+        "governance/classifications/sans-nom.yaml",
+    ]
+    certs = document_type_lists.certifications(tmp_path, query)
+    assert [i.path for i in certs] == ["governance/certifications/or.yaml"]

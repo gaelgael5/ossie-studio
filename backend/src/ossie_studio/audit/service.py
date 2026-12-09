@@ -31,6 +31,7 @@ from typing import Any
 
 import asyncpg
 
+from ossie_studio.db.like import like_contains
 from ossie_studio.models import User
 
 CREATED = "created"
@@ -211,7 +212,7 @@ async def db_list_audit(
                object_label, detail
         FROM audit_log
         WHERE ($1 = '' OR object_type = $1)
-          AND ($2 = '' OR actor_label ILIKE '%' || $2 || '%')
+          AND ($2 = '%%' OR actor_label ILIKE $2 ESCAPE '\\')
           AND ($3::timestamptz IS NULL OR at >= $3)
           AND ($4::timestamptz IS NULL OR at < $4)
           AND ($5::timestamptz IS NULL OR at < $5)
@@ -219,7 +220,9 @@ async def db_list_audit(
         LIMIT $6
         """,
         filters.object_type,
-        filters.actor,
+        # Ticket f1d77c93 : la saisie est cherchée littéralement, comme le fait le filtre
+        # Python des lignes venues de Git (`git_history`) ; `_` et `%` ne sont pas des jokers.
+        like_contains(filters.actor),
         filters.since,
         filters.until,
         filters.before,

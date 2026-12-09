@@ -52,6 +52,8 @@ ERROR_CODES: tuple[str, ...] = (
     "oidc_email_unverified",
     "oidc_signup_refused",
     "oidc_flow_invalid",
+    # Ticket 35e6323c : secret du client OIDC indéchiffrable au retour du fournisseur.
+    "oidc_client_secret_unreadable",
     "connection_token_invalid",
     "connection_token_scope_insufficient",
     "connection_url_unreachable",
@@ -394,6 +396,9 @@ ERROR_CODES: tuple[str, ...] = (
     "carto_type_objects_invalid",
     "carto_type_in_use",
     "carto_object_not_found",
+    # Ticket fdcd642c : fichier d'un objet illisible (abîmé dans Git), relu directement
+    # par les tags ; fabriqué par préfixe dans `api_error`, absent d'ici il donnait un 500.
+    "carto_object_unreadable",
     "carto_object_key_taken",
     "carto_object_type_frozen",
     "carto_object_invalid",

@@ -11,13 +11,14 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import RedirectResponse, Response
 
 from ossie_studio.auth.sessions import open_session
-from ossie_studio.crypto import CryptoService
+from ossie_studio.crypto import CryptoService, DecryptionFailedError
 from ossie_studio.deps import ConnDep, get_crypto, get_http_client_factory
 from ossie_studio.oidc.linking import LinkOutcome
 from ossie_studio.oidc.mapping import apply_role_mapping
 from ossie_studio.oidc.provider import (
     DiscoveryError,
     IdTokenInvalidError,
+    JwksInvalidError,
     TokenExchangeError,
     build_authorization_url,
     discover,
@@ -115,9 +116,16 @@ async def oidc_callback(
 
     # Valeur ACTUELLE du secret (par son slug) : une rotation faite dans
     # l'ecran Secrets est prise en compte sans recreer le connecteur.
-    client_secret = (
-        await resolve_secret_value(conn, crypto, connector.client_secret_slug)
-    ).reveal()
+    try:
+        client_secret = (
+            await resolve_secret_value(conn, crypto, connector.client_secret_slug)
+        ).reveal()
+    except DecryptionFailedError:
+        # Ticket 35e6323c : clé de chiffrement changée, secret illisible. Retour à l'écran
+        # de connexion (le `state` est déjà retiré de la session : pas de rejeu), plutôt
+        # qu'une page 500 ; ni le secret ni l'exception ne sortent.
+        log.warning("oidc_client_secret_unreadable", connector_id=str(connector.id))
+        return _login_redirect("oidc_client_secret_unreadable")
     async with http_client_factory() as client:
         try:
             metadata = await discover(client, connector.issuer)
@@ -143,6 +151,11 @@ async def oidc_callback(
                 client_id=connector.client_id,
                 nonce=flow["nonce"],
             )
+        except JwksInvalidError:
+            # Ticket 35e6323c : JWKS mal formé, une panne de l'émetteur et non un refus du
+            # jeton ; même code que la découverte en panne (626fd6aa).
+            log.warning("oidc_jwks_invalid", issuer=connector.issuer)
+            return _login_redirect("oidc_issuer_unreachable")
         except (TokenExchangeError, IdTokenInvalidError):
             return _login_redirect("oidc_token_rejected")
 

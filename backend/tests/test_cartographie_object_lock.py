@@ -14,7 +14,7 @@ from ossie_studio.cartographie.process import new_process_xml
 from ossie_studio.cartographie.space import keep_lock
 from ossie_studio.cartographie.type_lock_rules import ObjectLock
 from tests.conftest import create_plain_user, login
-from tests.space_fixture import ApiSpace
+from tests.space_fixture import ApiSpace, forge_edit
 from tests.test_cartographie_imports import (  # noqa: F401 — même espace que les imports
     APP_TEMPLATE,
     PASSWORD,
@@ -215,3 +215,26 @@ def test_le_type_est_cite_avant_la_fiche() -> None:
     assert ObjectLock(by_object=True, by_type=True).by == "type"
     assert ObjectLock(by_object=True, ends=("a/B",)).by == "object"
     assert ObjectLock(ends=("a/B",)).by == "end"
+
+
+# Ticket fdcd642c : une section `verrous` qui n'est pas un dictionnaire rend le fichier
+# d'extension du type illisible.
+_BAD_LOCKS = {"cartographie/types/processus.extend.yaml": "verrous: pas-un-dictionnaire\n"}
+
+
+def _extend_refused(answer: Any) -> None:
+    assert answer.status_code == 400, answer.text
+    assert answer.json()["error"] == "carto_type_extend_unreadable"
+    assert answer.json()["error_args"]["detail"]
+
+
+async def test_extension_illisible_verrou_et_fiche_refus_nomme(space: ApiSpace) -> None:  # noqa: F811
+    """Ticket fdcd642c, critères 2 et 3 : poser le verrou d'une fiche, ou ouvrir la fiche,
+    quand le fichier d'extension du type est illisible rend un refus nommé, pas un 500.
+    Un objet d'un autre type, lisible, garde son comportement (critère 5)."""
+    forge_edit(space, _BAD_LOCKS)
+    put = await space.client.put(_objets(space, "/processus/PRC-X/verrou"), json={"locked": True})
+    _extend_refused(put)
+    _extend_refused(await space.client.get(_objets(space, "/processus/PRC-X")))
+    other = await _object(space, "document/DOC-Y") or {}
+    assert other["locked"] is False

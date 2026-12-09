@@ -2,7 +2,6 @@ from __future__ import annotations
 
 # ruff: noqa: S106  (secret_kind / secret_category : des libellés, pas des secrets)
 import asyncio
-import re
 from typing import Any
 
 from ossie_studio.databases.base import (
@@ -16,6 +15,7 @@ from ossie_studio.databases.base import (
     DbFormField,
     DbIdentity,
     DbTable,
+    checked_port,
 )
 from ossie_studio.databases.catalog_build import fk_groups, grouped_keys
 from ossie_studio.databases.sqlserver_types import type_fragment as _ss_type_fragment
@@ -116,8 +116,7 @@ def _driver() -> Any:
     return pyodbc
 
 
-_PORT = re.compile(r"[0-9]{1,5}")
-_DEFAULT_PORT = "1433"
+_DEFAULT_PORT = 1433
 
 
 def _odbc_value(value: str) -> str:
@@ -131,11 +130,8 @@ def _odbc_value(value: str) -> str:
 
 def _port(params: dict[str, str]) -> str:
     """Le port, chiffres seuls : une erreur de saisie plutôt qu'une valeur insérée telle
-    quelle dans l'adresse du serveur (ticket 04966eef)."""
-    raw = str(params.get("port") or "").strip() or _DEFAULT_PORT
-    if not _PORT.fullmatch(raw) or not 0 < int(raw) < 65536:
-        raise DbEngineError("validation_failed")
-    return raw
+    quelle dans l'adresse du serveur (ticket 04966eef). Règle commune aux moteurs."""
+    return str(checked_port(params, _DEFAULT_PORT))
 
 
 def _conn_str(params: dict[str, str], password: str) -> str:
@@ -171,12 +167,17 @@ class SqlServerEngine(DatabaseEngine):
     catalogue uniquement. Non éprouvable dans cet environnement (pilote absent)."""
 
     async def verify(self, params: dict[str, str], secret_value: str) -> DbIdentity:
-        def _work() -> DbIdentity:  # pragma: no cover - nécessite le pilote
+        def _work() -> DbIdentity:
+            pyodbc = _driver()
             cn = _connect(params, secret_value)
             try:
                 cur = cn.cursor()
                 version = str(cur.execute("SELECT @@VERSION").fetchval() or "")
                 user = str(cur.execute("SELECT SUSER_SNAME()").fetchval() or "")
+            except pyodbc.Error:
+                # Ticket c0f93a50 : comme la structure et la collecte, une requête refusée
+                # devient `db_query_failed` ; `from None` : le texte du pilote ne suit pas.
+                raise DbEngineError("db_query_failed") from None
             finally:
                 cn.close()
             first_line = version.splitlines()[0] if version else ""

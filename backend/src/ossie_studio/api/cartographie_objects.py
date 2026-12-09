@@ -558,6 +558,11 @@ async def get_object(
             if found is not None
             else None
         )
+    except CartographieError as exc:
+        # Ticket fdcd642c : le verrou relit le fichier d'extension du type hors du chargeur
+        # protégé ; illisible, il lève `type_extend_unreadable`. Refus nommé plutôt qu'un
+        # 500, et pas « non verrouillé » : la fiche se croirait modifiable.
+        raise api_error(exc) from None
     except WorkdirError as exc:
         raise ApiError(exc.code, status_code=502) from None
     dates = await carto_history(conn, crypto, manager, space_id, branch_id)
