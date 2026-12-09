@@ -30,17 +30,21 @@ from ossie_studio.api.contrats import _error, _read, _require, _write, now_utc
 from ossie_studio.api.contrats import router as contrats_router
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
 from ossie_studio.contrats.files import (
+    copy_rule,
     create_files_version,
     drop_column,
     drop_file,
     drop_list,
     drop_party,
+    drop_rule,
     move_column,
     put_column,
     put_file_header,
     put_list,
     put_party,
+    put_rule,
     read_version_spec,
+    set_control,
     update_spec,
 )
 from ossie_studio.contrats.files_model import (
@@ -48,12 +52,14 @@ from ossie_studio.contrats.files_model import (
     OBLIGATIONS,
     SHAPES,
     CatalogKey,
+    Cell,
     Column,
     DataFile,
     FilesSpec,
     ListValue,
     Multiple,
     Party,
+    Rule,
     Shape,
     ValueList,
     spec_problems,
@@ -168,6 +174,34 @@ class ListBody(_Body):
     create: bool = False
 
 
+class ControlBody(_Body):
+    # Le nom de la colonne qui commande ; vide : aucune (elle est facultative).
+    column: str = Field(default="", max_length=_TEXT)
+
+
+class CellBody(_Body):
+    column: str = Field(max_length=_TEXT)
+    # Vide : l'obligation par défaut de la colonne.
+    obligation: str = Field(default="", max_length=_TEXT)
+    values: list[str] = Field(default_factory=list, max_length=_ITEMS)
+    keys: list[str] = Field(default_factory=list, max_length=_ITEMS)
+    note: str = Field(default="", max_length=_LONG_TEXT)
+
+
+class RuleBody(_Body):
+    # Une valeur de la liste de la colonne qui commande (dans le corps : une valeur peut
+    # contenir n'importe quel caractère).
+    value: str = Field(max_length=_TEXT)
+    emitter: str = Field(default="", max_length=_TEXT)
+    description: str = Field(default="", max_length=_LONG_TEXT)
+    cells: list[CellBody] = Field(default_factory=list, max_length=_ITEMS)
+
+
+class CopyRuleBody(_Body):
+    source: str = Field(max_length=_TEXT)
+    targets: list[str] = Field(min_length=1, max_length=_ITEMS)
+
+
 # Les textes saisis perdent leurs blancs de début et de fin ; les séparateurs, guillemets et
 # caractères d'échappement sont gardés tels quels (une espace ou une tabulation en est un).
 
@@ -225,6 +259,28 @@ def _column(body: ColumnBody) -> Column:
         obligation=body.obligation.strip(),
         list_key=body.list_key.strip(),
         multiple=_multiple(body.multiple),
+    )
+
+
+def _rule(body: RuleBody) -> Rule:
+    """Une case sans rien de réglé (ni obligation, ni valeurs, ni clés, ni note) n'est pas
+    gardée : la colonne garde son défaut."""
+    cells = (
+        Cell(
+            column=c.column.strip(),
+            obligation=c.obligation.strip(),
+            # Une valeur ou une clé ne se choisit qu'une fois.
+            values=tuple(dict.fromkeys(v.strip() for v in c.values)),
+            keys=tuple(dict.fromkeys(k.strip() for k in c.keys)),
+            note=c.note.strip(),
+        )
+        for c in body.cells
+    )
+    return Rule(
+        value=body.value.strip(),
+        emitter=body.emitter.strip(),
+        description=body.description.strip(),
+        cells=tuple(c for c in cells if c.obligation or c.values or c.keys or c.note),
     )
 
 
@@ -529,6 +585,106 @@ async def drop_column_route(
         conn, crypto, workdir, space_id, branch_id, user,
         f"retire la colonne {colonne} du fichier {file_key} du contrat {key}", key, name,
         lambda spec: drop_column(spec, file_key, colonne),
+    )  # fmt: skip
+
+
+@router.put("/{key}/versions/{name}/fichiers/{file_key}/commande")
+async def set_control_route(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: ContratsWrite,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    key: str,
+    name: str,
+    file_key: str,
+    body: ControlBody,
+) -> dict[str, object]:
+    """Choisit la colonne qui commande (une colonne qui a une liste de valeurs) ; vide :
+    aucune, elle est facultative. En changer, ou la retirer, supprime les règles, qui
+    portaient sur ses valeurs."""
+    column = body.column.strip()
+    return await _write_spec(
+        conn, crypto, workdir, space_id, branch_id, user,
+        f"colonne qui commande du fichier {file_key} du contrat {key} : {column or 'aucune'}",
+        key, name, lambda spec: set_control(spec, file_key, column),
+    )  # fmt: skip
+
+
+@router.put("/{key}/versions/{name}/fichiers/{file_key}/regles")
+async def put_rule_route(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: ContratsWrite,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    key: str,
+    name: str,
+    file_key: str,
+    body: RuleBody,
+) -> dict[str, object]:
+    """Règle une valeur de la colonne qui commande : partie émettrice, description et
+    cases (remplacées en entier ; une colonne sans case garde son défaut)."""
+    rule = _rule(body)
+    return await _write_spec(
+        conn, crypto, workdir, space_id, branch_id, user,
+        f"règles de {rule.value} du fichier {file_key} du contrat {key}", key, name,
+        lambda spec: put_rule(spec, file_key, rule),
+    )  # fmt: skip
+
+
+@router.delete("/{key}/versions/{name}/fichiers/{file_key}/regles")
+async def drop_rule_route(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: ContratsWrite,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    key: str,
+    name: str,
+    file_key: str,
+    valeur: str,
+) -> dict[str, object]:
+    """Efface les règles de la valeur `valeur` : elle revient aux obligations par défaut,
+    sans partie émettrice. La valeur reste dans sa liste."""
+    return await _write_spec(
+        conn, crypto, workdir, space_id, branch_id, user,
+        f"efface les règles de {valeur} du fichier {file_key} du contrat {key}", key, name,
+        lambda spec: drop_rule(spec, file_key, valeur),
+    )  # fmt: skip
+
+
+@router.post("/{key}/versions/{name}/fichiers/{file_key}/regles/copier")
+async def copy_rule_route(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: ContratsWrite,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    key: str,
+    name: str,
+    file_key: str,
+    body: CopyRuleBody,
+) -> dict[str, object]:
+    """Copie les cases de la valeur `source` vers chacune des valeurs `targets`, en une
+    écriture (leur partie émettrice et leur description sont gardées) : ne pas saisir des
+    centaines de cases une à une. Chaque copie est indépendante ensuite."""
+    source = body.source.strip()
+    targets = [t.strip() for t in body.targets if t.strip() != source]
+
+    def change(spec: FilesSpec) -> FilesSpec:
+        for target in targets:
+            spec = copy_rule(spec, file_key, source, target)
+        return spec
+
+    return await _write_spec(
+        conn, crypto, workdir, space_id, branch_id, user,
+        f"copie les règles de {source} du fichier {file_key} du contrat {key}", key, name,
+        change,
     )  # fmt: skip
 
 

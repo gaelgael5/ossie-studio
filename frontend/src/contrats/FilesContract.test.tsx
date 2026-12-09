@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
@@ -445,5 +445,113 @@ describe('Fiche d’un contrat de fichiers (ticket c568a195)', () => {
     expect(rows[0]).toHaveTextContent('37Colonne_37')
     // Filtré, l'ordre ne se change pas.
     expect(within(rows[0]).getByRole('button', { name: 'Monter Colonne_37' })).toBeDisabled()
+  })
+})
+
+// --- Colonne qui commande et règles par valeur (ticket ec7c80e2) ---------------------------
+
+const TYPES = ['TYPE_1', 'TYPE_2', 'TYPE_3', 'TYPE_4']
+
+function rulesSpec(withRules: boolean): ContratFilesSpec {
+  const fileB = SPEC.files[1]
+  return {
+    ...SPEC,
+    files: [
+      SPEC.files[0],
+      {
+        ...fileB,
+        columns: fileB.columns.map((c) => (c.name === 'TypeLigne' ? { ...c, list_key: 'type-ligne' } : c)),
+        controlled_by: withRules ? 'TypeLigne' : '',
+        rules: withRules
+          ? [
+              {
+                value: 'TYPE_2',
+                emitter: 'partie-a',
+                description: 'Ligne d’ouverture',
+                cells: [
+                  { column: 'Code', obligation: 'vide', values: [], keys: [], note: '' },
+                  { column: 'Attributs', obligation: 'facultative', values: [], keys: ['CLE_A', 'CLE_B'], note: '' },
+                ],
+              },
+              {
+                value: 'TYPE_4',
+                emitter: 'partie-b',
+                description: '',
+                cells: [
+                  { column: 'Code', obligation: 'obligatoire', values: ['C1', 'C2'], keys: [], note: 'C3 réservé' },
+                  { column: 'Attributs', obligation: 'vide', values: [], keys: [], note: '' },
+                ],
+              },
+            ]
+          : [],
+      },
+    ],
+    lists: [...SPEC.lists, { key: 'type-ligne', name: 'Type de ligne', description: '', values: TYPES.map((value) => ({ value, description: '' })) }],
+  }
+}
+
+describe('Règles par valeur (ticket ec7c80e2)', () => {
+  it('la grille : une ligne par valeur, une case réglée se distingue d’une case par défaut', async () => {
+    setup({ spec: rulesSpec(true) })
+    const fileB = await fileBlock('FICHIER_B')
+    const grid = within(fileB).getByRole('table', { name: 'Règles de FICHIER_B par valeur de TypeLigne' })
+    const rows = within(grid).getAllByRole('row').slice(1)
+    expect(rows.map((r) => within(r).getByRole('rowheader').textContent)).toEqual([
+      'TYPE_1émetteur non dit',
+      'TYPE_2Partie ALigne d’ouverture',
+      'TYPE_3émetteur non dit',
+      'TYPE_4Partie B',
+    ])
+    // La colonne qui commande n'est pas une colonne de la grille.
+    expect(within(grid).queryByRole('columnheader', { name: /TypeLigne par défaut/ })).toBeNull()
+    const code = (row: HTMLElement) => within(row).getAllByRole('cell')[1]
+    expect(code(rows[0]).querySelector('.rule-mark')).toHaveClass('is-default')
+    expect(code(rows[1]).querySelector('.rule-mark')).toHaveClass('is-vide')
+    expect(code(rows[3])).toHaveTextContent('Oblig.C1, C2')
+    expect(code(rows[3])).toHaveAttribute('title', expect.stringContaining('C3 réservé'))
+  })
+
+  it('la lecture par valeur montre toutes les colonnes, obligation et valeurs permises', async () => {
+    setup({ spec: rulesSpec(true) })
+    const fileB = await fileBlock('FICHIER_B')
+    await userEvent.click(within(fileB).getByRole('tab', { name: 'Lecture par valeur' }))
+    await userEvent.selectOptions(within(fileB).getByLabelText('Valeur de TypeLigne'), 'TYPE_4')
+    expect(within(fileB).getByText('Émise par Partie B')).toBeInTheDocument()
+    const table = within(fileB).getByRole('table', { name: 'Colonnes pour la valeur TYPE_4' })
+    expect(within(table).getAllByRole('row').slice(1).map((r) => r.textContent)).toEqual([
+      '1IdentifiantObligatoire (par défaut)——',
+      '2TypeLigneObligatoire (par défaut)TYPE_4—',
+      '3CodeObligatoireC1, C2—C3 réservé',
+      '4HorodatageFacultative (par défaut)——',
+      '5AttributsDoit rester vide——',
+      '6CommentaireFacultative (par défaut)——',
+    ])
+  })
+
+  it('choisir la colonne qui commande ; la retirer quand il y a des règles demande confirmation', async () => {
+    const calls = setup({ spec: rulesSpec(false) })
+    let fileB = await fileBlock('FICHIER_B')
+    expect(within(fileB).getByText(/Aucune colonne qui commande \(facultatif\)/)).toBeInTheDocument()
+    await userEvent.selectOptions(within(fileB).getByLabelText('Colonne qui commande'), 'TypeLigne')
+    await waitFor(() => expect(calls).toHaveLength(1))
+    expect(calls[0]).toEqual({ method: 'PUT', path: `${SPEC_URL}/fichiers/fichier-b/commande`, body: { column: 'TypeLigne' } })
+    vi.unstubAllGlobals()
+    cleanup()
+    const again = setup({ spec: rulesSpec(true) })
+    fileB = await fileBlock('FICHIER_B')
+    await userEvent.selectOptions(within(fileB).getByLabelText('Colonne qui commande'), '')
+    expect(within(fileB).getByRole('alert')).toHaveTextContent('Retirer la colonne qui commande supprime les règles de 2 valeurs.')
+    expect(again).toHaveLength(0)
+    await userEvent.click(within(fileB).getByRole('button', { name: 'Confirmer' }))
+    await waitFor(() => expect(again).toHaveLength(1))
+    expect(again[0]).toEqual({ method: 'PUT', path: `${SPEC_URL}/fichiers/fichier-b/commande`, body: { column: '' } })
+  })
+
+  it('sans « Contrats : modifier » : la grille et la lecture se consultent, sans choix possible', async () => {
+    setup({ spec: rulesSpec(true), capabilities: ['contrats:read'] })
+    const fileB = await fileBlock('FICHIER_B')
+    expect(within(fileB).queryByLabelText('Colonne qui commande')).toBeNull()
+    expect(within(fileB).getByText('TypeLigne', { selector: 'strong' })).toBeInTheDocument()
+    expect(within(fileB).getByRole('table', { name: 'Règles de FICHIER_B par valeur de TypeLigne' })).toBeInTheDocument()
   })
 })

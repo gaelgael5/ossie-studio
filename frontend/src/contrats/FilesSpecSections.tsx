@@ -10,6 +10,7 @@ import { ErrorList } from '../components/ErrorList'
 import { IconButton } from '../components/IconButton'
 import { ColumnDialog, FileDialog, ListDialog } from './FilesDialogs'
 import { PasteColumnsDialog } from './FilesPasteDialog'
+import { RulesBlock } from './FilesRules'
 import {
   obligationLabel,
   problemsUnder,
@@ -372,6 +373,7 @@ function FileBlock({ ctx, file, index }: { ctx: SpecContext; file: ContratFilesF
       <ProblemList problems={own} />
       <ErrorList messages={drop.error ? errorMessages(t, drop.error) : []} />
       <ColumnsTable ctx={ctx} file={file} index={index} />
+      <RulesBlock ctx={ctx} file={file} />
       {editing ? <FileDialog ctx={ctx} file={file} onClose={() => setEditing(false)} /> : null}
     </article>
   )

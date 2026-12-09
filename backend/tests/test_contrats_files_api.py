@@ -339,6 +339,165 @@ async def test_une_ancienne_version_est_figee(space: ApiSpace) -> None:
     _ok(await _put(space, "/parties/partie-c", {"name": "C", "create": True}, version="1.1"))
 
 
+# --- Colonne qui commande et règles par valeur (ticket ec7c80e2) -----------------------------
+
+
+_CODES: dict[str, Any] = {"name": "Codes", "values": [{"value": c} for c in ("C1", "C2", "C3")]}
+_TYPES: dict[str, Any] = {
+    "name": "Type de ligne",
+    "values": [{"value": f"TYPE_{n}"} for n in range(1, 5)],
+}
+
+
+async def _with_rules_example(space: ApiSpace) -> None:
+    """`FICHIER_B` de l'exemple du ticket : 6 colonnes, `TypeLigne` et `Code` avec leur liste,
+    `Attributs` à paires `CLE=VALEUR` (clés `CLE_A`, `CLE_B`, `CLE_C`)."""
+    await _example(space)
+    _ok(await _put(space, "/listes/type-ligne", {**_TYPES, "create": True}))
+    _ok(await _put(space, "/listes/codes", {**_CODES, "create": True}))
+    pairs = {
+        "separator": "|",
+        "pair": "=",
+        "keys": [{"key": k} for k in ("CLE_A", "CLE_B", "CLE_C")],
+    }
+    columns: list[dict[str, Any]] = [
+        {"name": "Identifiant", "obligation": "obligatoire"},
+        {"name": "TypeLigne", "obligation": "obligatoire", "list_key": "type-ligne"},
+        {"name": "Code", "list_key": "codes"},
+        {"name": "Horodatage", "type": "date-heure"},
+        {"name": "Attributs", "multiple": pairs},
+        {"name": "Commentaire"},
+    ]
+    _ok(await _add_columns(space, columns))
+
+
+def _file_b(body: dict[str, Any]) -> dict[str, Any]:
+    spec = body.get("specification", body)["spec"]
+    found: dict[str, Any] = next(f for f in spec["files"] if f["key"] == "fichier-b")
+    return found
+
+
+async def _control(space: ApiSpace, column: str, version: str = "1.0") -> Response:
+    return await _put(space, "/fichiers/fichier-b/commande", {"column": column}, version)
+
+
+async def _rule(space: ApiSpace, body: dict[str, Any], version: str = "1.0") -> Response:
+    return await _put(space, "/fichiers/fichier-b/regles", body, version)
+
+
+_TYPE_2 = {
+    "value": "TYPE_2",
+    "emitter": "partie-a",
+    "cells": [
+        {"column": "Code", "obligation": "vide"},
+        {"column": "Attributs", "obligation": "facultative", "keys": ["CLE_A", "CLE_B"]},
+        {"column": "Commentaire", "obligation": "facultative"},
+    ],
+}
+
+
+def _cells(file_b: dict[str, Any], value: str) -> dict[str, dict[str, Any]]:
+    rule = next(r for r in file_b["rules"] if r["value"] == value)
+    return {c["column"]: c for c in rule["cells"]}
+
+
+async def test_regles_par_valeur_reglees_relues_copiees(space: ApiSpace) -> None:
+    """Critères 1 à 4 : la colonne qui commande, deux valeurs réglées, une copie
+    indépendante ensuite."""
+    await _with_rules_example(space)
+    assert _file_b(_ok(await _control(space, "TypeLigne")))["controlled_by"] == "TypeLigne"
+    _ok(await _rule(space, _TYPE_2))
+    type_4 = {
+        "value": "TYPE_4",
+        "emitter": "partie-b",
+        "cells": [
+            {"column": "Code", "obligation": "obligatoire", "values": ["C1", "C2", "C1"]},
+            {"column": "Attributs", "obligation": "vide"},
+            # Une case sans rien de réglé n'est pas gardée.
+            {"column": "Horodatage"},
+        ],
+    }
+    _ok(await _rule(space, type_4))
+    file_b = _file_b(await _spec(space))
+    assert [(r["value"], r["emitter"]) for r in file_b["rules"]] == [
+        ("TYPE_2", "partie-a"),
+        ("TYPE_4", "partie-b"),
+    ]
+    assert _cells(file_b, "TYPE_2")["Attributs"]["keys"] == ["CLE_A", "CLE_B"]
+    four = _cells(file_b, "TYPE_4")
+    assert set(four) == {"Code", "Attributs"}
+    assert (four["Code"]["obligation"], four["Code"]["values"]) == ("obligatoire", ["C1", "C2"])
+
+    # Copier TYPE_2 vers TYPE_3 (et vers lui-même, ignoré), puis changer TYPE_3 seul.
+    copy = _url(space, "/versions/1.0/fichiers/fichier-b/regles/copier")
+    _ok(await space.client.post(copy, json={"source": "TYPE_2", "targets": ["TYPE_3", "TYPE_2"]}))
+    three = next(r for r in _file_b(await _spec(space))["rules"] if r["value"] == "TYPE_3")
+    assert three["cells"] == next(r for r in file_b["rules"] if r["value"] == "TYPE_2")["cells"]
+    assert three["emitter"] == ""
+    changed = {**three, "cells": [{"column": "Code", "obligation": "obligatoire"}]}
+    _ok(await _rule(space, changed))
+    after = _file_b(await _spec(space))
+    assert _cells(after, "TYPE_2") == _cells(file_b, "TYPE_2")
+    assert _cells(after, "TYPE_3") == {
+        "Code": {
+            "column": "Code",
+            "obligation": "obligatoire",
+            "values": [],
+            "keys": [],
+            "note": "",
+        }
+    }
+
+
+async def test_les_regles_suivent_la_liste_et_la_colonne_qui_commande(space: ApiSpace) -> None:
+    """Critères 5 à 7 : une valeur ajoutée n'a pas de règle ; une valeur retirée de la liste
+    perd ses règles ; retirer la colonne qui commande supprime toutes les règles."""
+    await _with_rules_example(space)
+    _ok(await _control(space, "TypeLigne"))
+    _ok(await _rule(space, _TYPE_2))
+    more = {**_TYPES, "values": [*_TYPES["values"], {"value": "TYPE_5"}]}
+    file_b = _file_b(_ok(await _put(space, "/listes/type-ligne", more)))
+    assert [r["value"] for r in file_b["rules"]] == ["TYPE_2"]
+    fewer = {**_TYPES, "values": [v for v in _TYPES["values"] if v["value"] != "TYPE_2"]}
+    assert _file_b(_ok(await _put(space, "/listes/type-ligne", fewer)))["rules"] == []
+    _ok(await _rule(space, {**_TYPE_2, "value": "TYPE_3"}))
+    removed = _file_b(_ok(await _control(space, "")))
+    assert (removed["controlled_by"], removed["rules"]) == ("", [])
+    # Effacer les règles d'une valeur la ramène aux défauts.
+    _ok(await _control(space, "TypeLigne"))
+    _ok(await _rule(space, {**_TYPE_2, "value": "TYPE_3"}))
+    drop = _url(space, "/versions/1.0/fichiers/fichier-b/regles")
+    assert _file_b(_ok(await space.client.delete(drop, params={"valeur": "TYPE_3"})))["rules"] == []
+    _refused(await space.client.delete(drop, params={"valeur": "TYPE_3"}),
+             404, "contract_files_item_not_found")  # fmt: skip
+
+
+async def test_regles_refusees_rien_n_est_ecrit(space: ApiSpace) -> None:
+    """Critère 9 et contrôles : une valeur hors de la liste de sa colonne, une clé hors du
+    catalogue, une valeur qui n'est pas dans la liste de la colonne qui commande, une
+    colonne qui commande sans liste."""
+    await _with_rules_example(space)
+    _ok(await _control(space, "TypeLigne"))
+    before = await _spec(space)
+    code = {"column": "Code", "values": ["C9"]}
+    _refused(await _rule(space, {"value": "TYPE_1", "cells": [code]}),
+             422, "contract_files_value_not_allowed")  # fmt: skip
+    keys = {"column": "Attributs", "keys": ["CLE_Z"]}
+    _refused(await _rule(space, {"value": "TYPE_1", "cells": [keys]}),
+             422, "contract_files_key_not_allowed")  # fmt: skip
+    _refused(await _rule(space, {"value": "TYPE_9"}), 422, "contract_files_rule_value_unknown")
+    _refused(await _rule(space, {"value": "TYPE_1", "emitter": "partie-z"}),
+             422, "contract_files_party_unknown")  # fmt: skip
+    _refused(await _control(space, "Commentaire"), 422, "contract_files_control_column_no_list")
+    _refused(await _control(space, "Absente"), 422, "contract_files_control_column_unknown")
+    copy = _url(space, "/versions/1.0/fichiers/fichier-b/regles/copier")
+    _refused(await space.client.post(copy, json={"source": "TYPE_1", "targets": ["TYPE_2"]}),
+             404, "contract_files_item_not_found")  # fmt: skip
+    assert await _spec(space) == before
+    await _version(space, "1.1")
+    _refused(await _rule(space, {"value": "TYPE_1"}), 409, "contract_version_frozen")
+
+
 # --- Critères 7, 8, 9 : lecture seule, contrats d'API, brouillon ------------------------------
 
 
@@ -392,6 +551,14 @@ async def test_lecture_seule_sans_contrats_write(app: FastAPI, space: ApiSpace) 
                               json={"column": "Identifiant", "position": 0}),
             await reader.post(f"{base}/versions/1.0/fichiers/fichier-a/colonnes/ajouter",
                               json={"columns": [{"name": "X"}]}),
+            await reader.put(f"{base}/versions/1.0/fichiers/fichier-a/commande",
+                             json={"column": ""}),
+            await reader.put(f"{base}/versions/1.0/fichiers/fichier-a/regles",
+                             json={"value": "X"}),
+            await reader.delete(f"{base}/versions/1.0/fichiers/fichier-a/regles",
+                                params={"valeur": "X"}),
+            await reader.post(f"{base}/versions/1.0/fichiers/fichier-a/regles/copier",
+                              json={"source": "X", "targets": ["Y"]}),
             await reader.put(f"{base}/versions/1.0/listes/codes", json={"name": "Codes"}),
         ):  # fmt: skip
             assert response.status_code == 403, response.text

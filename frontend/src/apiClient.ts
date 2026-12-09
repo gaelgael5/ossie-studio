@@ -6812,6 +6812,30 @@ export const api = {
       `${specPath(spaceId, branchId, key, version)}/fichiers/${encodeURIComponent(fileKey)}/colonnes/ajouter`,
       { method: 'POST', body: JSON.stringify({ columns }) },
     ),
+  /** Choisit la colonne qui commande d'un fichier (vide : aucune) ; en changer supprime les règles. */
+  setContratFilesControl: (spaceId: string, branchId: string, key: string, version: string, fileKey: string, column: string) =>
+    apiFetch<ContratSpecificationWrite>(`${specPath(spaceId, branchId, key, version)}/fichiers/${encodeURIComponent(fileKey)}/commande`, {
+      method: 'PUT',
+      body: JSON.stringify({ column }),
+    }),
+  /** Règle une valeur de la colonne qui commande : partie émettrice, description, cases (remplacées en entier). */
+  putContratFilesRule: (spaceId: string, branchId: string, key: string, version: string, fileKey: string, rule: ContratFilesRule) =>
+    apiFetch<ContratSpecificationWrite>(`${specPath(spaceId, branchId, key, version)}/fichiers/${encodeURIComponent(fileKey)}/regles`, {
+      method: 'PUT',
+      body: JSON.stringify(rule),
+    }),
+  /** Efface les règles d'une valeur : elle revient aux obligations par défaut. */
+  dropContratFilesRule: (spaceId: string, branchId: string, key: string, version: string, fileKey: string, value: string) =>
+    apiFetch<ContratSpecificationWrite>(
+      `${specPath(spaceId, branchId, key, version)}/fichiers/${encodeURIComponent(fileKey)}/regles?valeur=${encodeURIComponent(value)}`,
+      { method: 'DELETE' },
+    ),
+  /** Copie les cases d'une valeur vers d'autres, en une écriture. */
+  copyContratFilesRule: (spaceId: string, branchId: string, key: string, version: string, fileKey: string, source: string, targets: string[]) =>
+    apiFetch<ContratSpecificationWrite>(
+      `${specPath(spaceId, branchId, key, version)}/fichiers/${encodeURIComponent(fileKey)}/regles/copier`,
+      { method: 'POST', body: JSON.stringify({ source, targets }) },
+    ),
   moveContratFilesColumn: (
     spaceId: string,
     branchId: string,

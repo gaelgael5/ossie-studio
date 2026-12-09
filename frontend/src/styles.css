@@ -9931,6 +9931,158 @@ a.theme-row-label:hover {
 .contrat-files-values td {
   padding: 6px 8px;
 }
+/* Règles par valeur (ticket ec7c80e2) : une grille valeurs × colonnes qui défile dans son
+   bloc ; la ligne des colonnes et la colonne des valeurs restent visibles. Une case réglée
+   est marquée par son obligation ; une case par défaut est en gris, en italique. */
+.contrat-files-rules {
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+.contrat-files-rules-head {
+  align-items: center;
+  gap: 16px;
+}
+.contrat-files-inline-field {
+  align-items: center;
+  gap: 8px;
+}
+.contrat-files-inline-field .input {
+  width: auto;
+  min-width: 180px;
+}
+.contrat-files-legend {
+  font-size: 0.85rem;
+  margin: 0;
+}
+.contrat-files-grid-wrap {
+  max-height: 560px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.contrat-files-grid {
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 0.85rem;
+}
+.contrat-files-grid th,
+.contrat-files-grid td {
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  padding: 4px 6px;
+  text-align: left;
+  vertical-align: top;
+  background: var(--panel);
+}
+.contrat-files-grid thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  white-space: nowrap;
+  font-weight: 600;
+  background: var(--surface-muted);
+}
+.contrat-files-grid .rule-corner,
+.contrat-files-grid .rule-value {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  min-width: 170px;
+  max-width: 220px;
+  box-shadow: inset -2px 0 0 var(--border-strong);
+}
+.contrat-files-grid thead .rule-corner {
+  z-index: 3;
+}
+.rule-sub {
+  display: block;
+  font-weight: 400;
+  font-size: 0.78rem;
+}
+.rule-value-name {
+  display: block;
+  font-weight: 600;
+}
+.rule-emitter {
+  font-size: 0.75rem;
+}
+.rule-cell {
+  min-width: 96px;
+}
+.rule-cell-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+.rule-cell-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  min-height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.rule-cell-btn:hover .rule-mark,
+.rule-cell-btn:focus-visible .rule-mark {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+.rule-mark {
+  display: inline-block;
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+.rule-mark.is-obligatoire {
+  background: var(--chip-bg);
+  color: var(--chip-fg);
+  border-color: var(--primary);
+  font-weight: 600;
+}
+.rule-mark.is-facultative {
+  background: var(--panel);
+}
+.rule-mark.is-vide {
+  background: var(--surface-muted);
+  color: var(--muted);
+  text-decoration: line-through;
+}
+.rule-mark.is-default {
+  border-style: dashed;
+  color: var(--muted);
+  font-style: italic;
+  background: transparent;
+}
+.rule-values {
+  font-size: 0.78rem;
+  word-break: break-word;
+}
+.rule-note {
+  color: var(--warn-fg);
+}
+.rule-by-default {
+  font-style: italic;
+}
+.contrat-files-reading {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  max-width: 1000px;
+}
+.contrat-files-reading-title {
+  margin: 0;
+  font-size: 1rem;
+}
 /* Coller des colonnes depuis un tableur : l'aperçu a autant de colonnes que le collage. */
 .contrat-files-paste-dialog {
   width: min(1200px, 100%);
