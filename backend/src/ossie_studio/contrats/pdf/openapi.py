@@ -105,7 +105,7 @@ _BODY_KEY = re.compile(r"^~body:(\d+)$")
 _RESPONSE_KEY = re.compile(r"^~resp:(\d+):")
 
 
-def openapi_render(data: bytes, contract: Contract, name: str) -> PdfContent:
+def openapi_render(data: bytes, _rel: str, contract: Contract, name: str) -> PdfContent:
     """Le contenu d'une version OpenAPI. Lève ContractError si le fichier ne se lit pas
     comme un contrat OpenAPI 3."""
     try:

@@ -13,6 +13,7 @@ import { NoBranchNote } from '../components/NoBranchNote'
 import { useSession } from '../hooks'
 import { OriginBack, useOrigin } from '../navigation/origin'
 import { ContractReadableView } from '../pages/RawContractPage'
+import { GraphqlReadableView } from './GraphqlReadableView'
 import { useWorkspace } from '../workspace'
 import { cartoObjectPath } from '../cartographie/ObjectsTab'
 import { CONTRAT_DOCUMENT_PARAM, CONTRATS_PATH, contratDomainPath } from './paths'
@@ -529,7 +530,18 @@ function VersionView({
   })
   const data = version.data
   const readable = data?.readable ?? null
-  const showText = !readable || tab === 'text'
+  // Lecture facile servie par le serveur pour GraphQL (ticket 9a218c2b) ; un fichier qui ne
+  // se lit pas garde l'onglet « Lecture facile », qui le dit.
+  const view = data?.view ?? null
+  const unreadable = data?.readable_error ?? null
+  const hasReadable = Boolean(readable || view || unreadable)
+  const showText = !hasReadable || tab === 'text'
+  const schemasLink = (operation: string) =>
+    schemaCount(operation) > 0 ? (
+      <button type="button" className="btn btn-sm" onClick={() => scrollToSchemas(operation)}>
+        {t('contratSchemaSee', { count: schemaCount(operation) })}
+      </button>
+    ) : null
   return (
     <section className="panel oas" aria-label={t('contratVersionView', { name })}>
       <div className="row">
@@ -543,7 +555,7 @@ function VersionView({
       <ErrorList messages={version.error ? errorMessages(t, version.error) : []} />
       {data ? (
         <>
-          {readable ? (
+          {hasReadable ? (
             <div className="tabs" role="tablist">
               <button
                 type="button"
@@ -567,19 +579,20 @@ function VersionView({
           ) : null}
           {showText ? (
             <CodeViewer value={data.text} label={`${contractKey} ${name}`} maxHeight={760} />
-          ) : (
+          ) : readable ? (
             <ContractReadableView
-              view={readable!}
+              view={readable}
               onOpenObject={() => undefined}
               schemaCount={schemaCount}
-              operationExtra={(operation) =>
-                schemaCount(operation) > 0 ? (
-                  <button type="button" className="btn btn-sm" onClick={() => scrollToSchemas(operation)}>
-                    {t('contratSchemaSee', { count: schemaCount(operation) })}
-                  </button>
-                ) : null
-              }
+              operationExtra={schemasLink}
             />
+          ) : view?.kind === 'graphql' ? (
+            <GraphqlReadableView view={view} operationExtra={schemasLink} />
+          ) : (
+            <div className="banner banner-warn stack stack-tight" role="status">
+              <p>{t('contratReadableUnreadable')}</p>
+              {unreadable ? <p className="muted small">{t('contratReadableUnreadableDetail', { detail: unreadable })}</p> : null}
+            </div>
           )}
         </>
       ) : null}

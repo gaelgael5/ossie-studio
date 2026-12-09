@@ -257,12 +257,13 @@ def test_brouillon_sur_chaque_page(root: Path) -> None:
 
 
 # --- Critère 8 : un format sans rendu n'a pas de PDF ; un autre rendu s'inscrit à part --------
-# (OpenAPI s'est inscrit depuis, ticket 4fe25600 ; GraphQL, WSDL et Avro pas encore.)
+# (OpenAPI s'est inscrit depuis, ticket 4fe25600, puis GraphQL, ticket 9a218c2b ; WSDL et Avro
+# pas encore.)
 
 
 def test_les_formats_sans_rendu_n_ont_pas_de_pdf() -> None:
-    assert set(RENDERERS) == {FORMAT_FILES, "openapi"}
-    for fmt in ("graphql", "wsdl", "avro"):
+    assert set(RENDERERS) == {FORMAT_FILES, "openapi", "graphql"}
+    for fmt in ("wsdl", "avro"):
         assert pdf_renderer(Contract(key="CTR-API", name="API", format=fmt)) is None
     assert pdf_renderer(Contract(key=KEY, name="F", format=FORMAT_FILES)) is files_pdf_reader
 

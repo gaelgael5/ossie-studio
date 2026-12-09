@@ -10178,3 +10178,43 @@ a.theme-row-label:hover {
 .contrat-files-versions .contrat-files-actions > * + * {
   margin-left: 8px;
 }
+
+/* Lecture facile d'un contrat GraphQL (ticket 9a218c2b) : les cartes d'opération reprennent
+   celles d'OpenAPI ; les descriptions sont du HTML rendu par le serveur. */
+.gql-op-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.gql-desc {
+  margin: 4px 0;
+  overflow-wrap: anywhere;
+}
+.gql-desc > :first-child {
+  margin-top: 0;
+}
+.gql-desc > :last-child {
+  margin-bottom: 0;
+}
+.gql-type code {
+  overflow-wrap: anywhere;
+}
+.gql-type .pill {
+  margin-left: 6px;
+}
+.gql-type-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel);
+  padding: 10px 12px;
+  scroll-margin-top: 12px;
+}
+.gql-type-card h5 {
+  margin: 0 0 6px;
+}
+.gql-fields td:first-child {
+  white-space: nowrap;
+}

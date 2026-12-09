@@ -97,7 +97,7 @@ def _contract(*schemas: OperationSchema) -> Contract:
 
 
 def _body(doc: str = _DOC, contract: Contract | None = None) -> str:
-    content = openapi_render(doc.encode(), contract or _contract(), "1.0")
+    content = openapi_render(doc.encode(), "v.yaml", contract or _contract(), "1.0")
     return content.title + content.body
 
 
@@ -171,7 +171,7 @@ def test_ni_exemple_ni_texte_brut_ni_html() -> None:
 
 def test_un_fichier_qui_ne_se_lit_pas() -> None:
     with pytest.raises(ContractError) as exc:
-        openapi_render(b"openapi: 3.0.3\ninfo: [\n", _contract(), "1.0")
+        openapi_render(b"openapi: 3.0.3\ninfo: [\n", "v.yaml", _contract(), "1.0")
     assert exc.value.code == "contract_version_content_unreadable"
 
 
@@ -247,7 +247,7 @@ def _big() -> str:
 def test_deux_cents_actions_trois_cents_objets() -> None:
     contract = _contract()
     started = time.monotonic()
-    content = openapi_render(_big().encode(), contract, "1.0")
+    content = openapi_render(_big().encode(), "v.yaml", contract, "1.0")
     pdf = render_pdf(PdfSource(contract, contract.versions[0], content))
     elapsed = time.monotonic() - started
     text = "\n".join(page.extract_text() for page in PdfReader(io.BytesIO(pdf)).pages)

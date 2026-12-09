@@ -1,7 +1,7 @@
 """Le PDF et la page publique d'une version de contrat (tickets docflow 93a2df79 et 4fe25600) :
 le mécanisme commun est dans `document.py`, le contenu propre à chaque format dans son
-module (`files.py` pour un contrat de fichiers ; `openapi.py` pour un contrat OpenAPI, avec
-ce qui est commun aux contrats d'API dans `api.py`).
+module (`files.py` pour un contrat de fichiers ; `openapi.py` et `graphql.py` pour les
+contrats d'API, avec ce qui leur est commun dans `api.py`).
 
 Pour ajouter un autre format : écrire son module, qui rend le contenu d'une version
 (`ContentReader` ; un format d'API n'écrit que le rendu de son fichier, voir `api.py`), et
@@ -11,7 +11,7 @@ ni lien public (« contract_share_unsupported »)."""
 
 from __future__ import annotations
 
-from ossie_studio.contrats.format import FORMAT_FILES, FORMAT_OPENAPI, Contract
+from ossie_studio.contrats.format import FORMAT_FILES, FORMAT_GRAPHQL, FORMAT_OPENAPI, Contract
 from ossie_studio.contrats.pdf.document import (
     ContentReader,
     PdfContent,
@@ -22,11 +22,13 @@ from ossie_studio.contrats.pdf.document import (
     render_pdf,
 )
 from ossie_studio.contrats.pdf.files import files_pdf_reader
+from ossie_studio.contrats.pdf.graphql import graphql_pdf_reader
 from ossie_studio.contrats.pdf.openapi import openapi_pdf_reader
 
 RENDERERS: dict[str, ContentReader] = {
     FORMAT_FILES: files_pdf_reader,
     FORMAT_OPENAPI: openapi_pdf_reader,
+    FORMAT_GRAPHQL: graphql_pdf_reader,
 }
 
 

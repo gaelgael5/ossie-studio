@@ -293,7 +293,7 @@ async def test_contrat_retire_puis_domaine_change(space: ApiSpace, anonymous: As
 
 async def test_contrat_d_api_et_contrat_non_publie(space: ApiSpace) -> None:
     forge_edit(
-        space, {"contrats/tests.ctr-api.contrat.yaml": "cle: CTR-API\nnom: API\nformat: graphql\n"}
+        space, {"contrats/tests.ctr-api.contrat.yaml": "cle: CTR-API\nnom: API\nformat: wsdl\n"}
     )
     refused = await space.client.post(_diffusion(space, "CTR-API"))
     assert (refused.status_code, refused.json()["error"]) == (422, "contract_share_unsupported")

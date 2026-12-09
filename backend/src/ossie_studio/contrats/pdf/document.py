@@ -297,6 +297,8 @@ API_CSS = (
     " .verb-get { background: #1f6f43; } .verb-post { background: #1f5fbf; }"
     " .verb-put { background: #8a5a00; } .verb-patch { background: #6b4fbf; }"
     " .verb-delete { background: #b42318; }"
+    " .verb-query { background: #1f6f43; } .verb-mutation { background: #1f5fbf; }"
+    " .verb-subscription { background: #6b4fbf; }"
     " .http { font-family: 'DejaVu Sans Mono', monospace; font-weight: normal; }"
     " .op-summary { font-weight: normal; color: #444; }"
     " .deprecated { font-weight: normal; color: #b42318; font-size: 0.85em; }"

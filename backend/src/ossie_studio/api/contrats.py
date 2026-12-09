@@ -39,6 +39,7 @@ from ossie_studio.contrats.domains import (
 )
 from ossie_studio.contrats.format import (
     CONTRATS_DIR,
+    FORMAT_GRAPHQL,
     FORMAT_OPENAPI,
     FORMATS,
     Contract,
@@ -83,6 +84,7 @@ from ossie_studio.contrats.operations import (
 )
 from ossie_studio.contrats.owner import resolve_owner
 from ossie_studio.contrats.pdf import pdf_renderer
+from ossie_studio.contrats.pdf.graphql import GraphqlView, graphql_view
 from ossie_studio.contrats.raw import RawContracts, db_with_contents, split_raw_path
 from ossie_studio.contrats.schema_model import SCHEMA_FORMATS
 from ossie_studio.contrats.schemas import flow_payload, schemas_payload
@@ -91,7 +93,8 @@ from ossie_studio.deps import ConnDep
 from ossie_studio.drafts.store import db_get_draft, db_list_object_states
 from ossie_studio.errors import ApiError
 from ossie_studio.models import User
-from ossie_studio.parsers import openapi
+from ossie_studio.parsers import graphql, openapi
+from ossie_studio.parsers.base import ParserError
 from ossie_studio.parsers.openapi_full import readable_contract
 from ossie_studio.problems import Problem
 from ossie_studio.sources.explorer_service import ensure_index
@@ -1084,24 +1087,35 @@ async def get_version(
     key: str,
     name: str,
 ) -> dict[str, object]:
-    """Le contenu d'une version : le texte brut et, pour OpenAPI, la « lecture facile »
-    de l'explorateur raw. Une version marquée depuis raw se lit dans la copie que la
-    collecte tient à jour, en base."""
+    """Le contenu d'une version : le texte brut et sa « lecture facile » — celle de
+    l'explorateur raw pour OpenAPI (`readable`), celle de la page publique et du PDF pour
+    GraphQL (`view`, ticket 9a218c2b). Un fichier qui ne se lit pas : `readable_error` dit
+    pourquoi, la fiche l'affiche à la place de la lecture facile. Une version marquée
+    depuis raw se lit dans la copie que la collecte tient à jour, en base."""
     contract, rel, raw = await _version_content(
         conn, crypto, workdir, space_id, branch_id, user, key, name
     )
     readable = None
+    view: GraphqlView | None = None
+    error: str | None = None
     if contract.format == FORMAT_OPENAPI:
         try:
             readable = readable_contract(openapi.load_document(raw), {})
-        except openapi.OpenApiError:
-            readable = None
+        except openapi.OpenApiError as exc:
+            error = str(exc)
+    elif contract.format == FORMAT_GRAPHQL:
+        try:
+            view = graphql_view(graphql.read_contract(rel, raw))
+        except ParserError as exc:
+            error = exc.detail or exc.code
     return {
         "name": name,
         "format": contract.format,
         "file": rel,
         "text": raw.decode("utf-8-sig", errors="replace"),
         "readable": readable,
+        "view": view,
+        "readable_error": error,
     }
 
 

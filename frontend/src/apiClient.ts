@@ -4565,8 +4565,62 @@ export interface ContratVersionContent {
   format: ContratFormat
   file: string
   text: string
+  /** Lecture facile d'une version OpenAPI (celle de l'explorateur raw). */
   readable: RawContractDetail['readable']
+  /** Lecture facile des autres formats d'API (GraphQL, ticket 9a218c2b) : la même vue que
+   * la page publique et le PDF (`backend/src/ossie_studio/contrats/pdf/graphql.py`). */
+  view: ContratReadableView | null
+  /** Le fichier ne se lit pas : pourquoi (la fiche le dit à la place de la lecture facile). */
+  readable_error: string | null
 }
+
+/** Un type écrit comme en GraphQL : `before` + nom + `after` (`[`, `Element`, `!]!`). */
+export interface GraphqlTypeText {
+  before: string
+  name: string
+  after: string
+  /** Ancre de sa description dans la vue ; vide : pas de lien (scalaire natif, non décrit). */
+  anchor: string
+  undescribed: boolean
+}
+
+export interface GraphqlArgument {
+  name: string
+  type: GraphqlTypeText
+  required: boolean
+  /** HTML produit par le serveur à partir du Markdown : sans HTML brut ni image. */
+  description: string
+}
+
+export interface GraphqlField extends GraphqlArgument {
+  arguments: GraphqlArgument[]
+}
+
+export interface GraphqlOperation extends GraphqlField {
+  /** « Query.elements » : le nom des opérations du contrat et des schémas complémentaires. */
+  label: string
+}
+
+export type GraphqlRoot = 'query' | 'mutation' | 'subscription'
+export type GraphqlKind = 'object' | 'interface' | 'input' | 'enum' | 'union' | 'scalar'
+
+export interface GraphqlView {
+  kind: 'graphql'
+  roots: { root: GraphqlRoot; type_name: string; anchor: string; description: string; operations: GraphqlOperation[] }[]
+  types: {
+    name: string
+    kind: GraphqlKind
+    anchor: string
+    description: string
+    fields: GraphqlField[]
+    values: string[]
+    members: GraphqlTypeText[]
+    interfaces: GraphqlTypeText[]
+  }[]
+}
+
+/** Lecture facile servie par le serveur, selon le format (WSDL et Avro suivront). */
+export type ContratReadableView = GraphqlView
 
 /** Un contrat ou un document de raw exposé dans un contrat (ticket 072448de). */
 export interface ContratExposure {

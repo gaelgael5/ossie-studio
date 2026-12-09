@@ -14,7 +14,7 @@ l'inscrit comme rendu de contenu (`api_reader`) et donne les parties communes :
 - **les schémas complémentaires** d'une opération (`operation_schemas_html`) : leur nom,
   leur format, la phrase « comment reconnaître le message » et leurs versions. Leur texte
   n'est pas montré : Gael ne diffuse pas, pour le moment, le fichier lisible par un
-  programme (question posée dans le ticket ; réponse par défaut, signalée en revue).
+  programme (confirmé par Gael le 9 décembre 2026).
 
 Décisions de Gael (9 décembre 2026) valables pour les quatre formats : le même contenu que
 la lecture facile de la fiche, **sans exemples**, **ni texte brut ni fichier d'origine**,
@@ -42,9 +42,11 @@ from ossie_studio.contrats.pdf.html import Html, esc, join, mono, or_empty, tabl
 from ossie_studio.contrats.raw import RawContracts
 from ossie_studio.contrats.schema_model import OperationSchema
 
-# Le rendu du fichier d'une version : (contenu, contrat, nom de la version) → le contenu du
-# PDF. Lève ContractError si le fichier ne se lit pas.
-ApiRender = Callable[[bytes, Contract, str], PdfContent]
+# Le rendu du fichier d'une version : (contenu, chemin du fichier, contrat, nom de la
+# version) → le contenu du PDF. Le chemin dit, pour certains formats, comment lire le
+# contenu (un JSON d'introspection GraphQL, un protocole Avro). Lève ContractError si le
+# fichier ne se lit pas.
+ApiRender = Callable[[bytes, str, Contract, str], PdfContent]
 
 # Les libellés de la fiche (`contratSchemaFormatLabel`).
 SCHEMA_FORMATS = {
@@ -71,7 +73,7 @@ def api_reader(render: ApiRender) -> ContentReader:
         def finish(data: bytes | None) -> PdfContent:
             if data is None:
                 raise ContractError("contract_version_unavailable", name)
-            return render(data, contract, name)
+            return render(data, rel, contract, name)
 
         return PendingContent(finish=finish, rel=rel, found=read_content(root, raw, rel))
 
