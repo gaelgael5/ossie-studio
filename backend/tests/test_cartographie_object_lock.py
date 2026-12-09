@@ -10,6 +10,7 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
 from ossie_studio.cartographie.model import CartoObject, parse_object
+from ossie_studio.cartographie.process import new_process_xml
 from ossie_studio.cartographie.space import keep_lock
 from ossie_studio.cartographie.type_lock_rules import ObjectLock
 from tests.conftest import create_plain_user, login
@@ -151,6 +152,32 @@ async def test_rattacher_un_processus_a_un_objet_verrouille(space: ApiSpace) -> 
     assert attached.status_code == 200, attached.text
     await _lock(space, "processus/PRC-X", True)
     _refused(await space.client.post(f"{url}/BPMN-A/rattacher", json={"detail_of": ""}), "object")
+
+
+async def test_importer_un_processus_vers_un_objet_verrouille(space: ApiSpace) -> None:  # noqa: F811
+    """Bug 8e3d90ce (critère 4) : importer en choisissant un objet détaillé le rattache,
+    comme « Créer » ; verrouillé, c'est refusé et rien n'est écrit. Le fichier peut aussi
+    porter lui-même le rattachement."""
+    url = f"{space.base}/cartographie/processus"
+    plain = new_process_xml("AUTRE", "Importé")
+    await _lock(space, "processus/PRC-X", True)
+    chosen = {"key": "BPMN-I", "name": "I", "content": plain, "detail_of": "processus/PRC-X"}
+    _refused(await space.client.post(f"{url}/importer", json=chosen), "object")
+    carried = new_process_xml("AUTRE", "Importé", "PRC-X", "processus")
+    in_file = {"key": "BPMN-I", "name": "I", "content": carried}
+    _refused(await space.client.post(f"{url}/importer", json=in_file), "object")
+    assert (await space.client.get(f"{url}/BPMN-I")).status_code == 404
+    # Sans objet détaillé, l'import passe comme avant, verrou ou non.
+    free = await space.client.post(
+        f"{url}/importer", json={"key": "BPMN-I", "name": "I", "content": plain}
+    )
+    assert free.status_code == 201, free.text
+    assert free.json()["detail_of"] is None
+    # Verrou levé : le même import rattaché passe.
+    await _lock(space, "processus/PRC-X", False)
+    attached = await space.client.post(f"{url}/importer", json={**chosen, "key": "BPMN-J"})
+    assert attached.status_code == 201, attached.text
+    assert attached.json()["detail_of"]["key"] == "PRC-X"
 
 
 async def test_lecteur_ne_pose_pas_le_verrou(app: FastAPI, space: ApiSpace) -> None:  # noqa: F811

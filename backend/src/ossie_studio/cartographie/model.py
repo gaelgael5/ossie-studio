@@ -23,8 +23,10 @@ devient `type/CLÉ` à la prochaine écriture de la relation.
 
 from __future__ import annotations
 
+import math
 import posixpath
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -144,6 +146,25 @@ def object_path(type_slug: str, key: str) -> str:
 def is_empty(value: Any) -> bool:
     """Une valeur facultative vide : elle n'est pas écrite."""
     return value is None or value == "" or value == [] or value == {}
+
+
+def non_finite_numbers(properties: Mapping[str, Any]) -> dict[str, float]:
+    """Les nombres non finis (NaN, ±Infinity) des propriétés d'un objet, par chemin
+    (`volume`, `mesures/1`, `bornes/min`), dans l'ordre des chemins."""
+    found: dict[str, float] = {}
+    # Parcours par pile, pas par récursion : la profondeur d'une valeur imbriquée ne dépend
+    # que de l'appelant, et le schéma ne la borne pas là où il ne descend pas (objet libre).
+    stack: list[tuple[tuple[str, ...], Any]] = [((), properties)]
+    while stack:
+        where, value = stack.pop()
+        if isinstance(value, float):
+            if not math.isfinite(value):
+                found["/".join(where)] = value
+        elif isinstance(value, Mapping):
+            stack.extend(((*where, str(key)), item) for key, item in value.items())
+        elif isinstance(value, list):
+            stack.extend(((*where, str(index)), item) for index, item in enumerate(value))
+    return dict(sorted(found.items()))
 
 
 # --- Types --------------------------------------------------------------------------------
@@ -498,6 +519,16 @@ def check_object(
     if not relation and obj.is_relation:
         problems.append(Problem(path, "object_not_relation"))
     properties = {k: v for k, v in obj.properties.items() if not is_empty(v)}
+    # Bug c2fd0ee1 : NaN et ±Infinity sont des nombres pour le schéma JSON (et une borne
+    # `minimum`/`maximum` n'arrête pas NaN : toute comparaison avec lui est fausse), mais
+    # ils ne s'écrivent pas en JSON : enregistrés, la fiche les rendait vides sans rien
+    # dire. Refusés ici, où passent l'écran, l'agent et l'import ; dans un fichier venu de
+    # Git, signalés. Le détail est en anglais comme ceux du schéma, pour ce même code.
+    not_finite = non_finite_numbers(properties)
+    problems.extend(
+        Problem(path, "property_invalid", f"{value} is not a finite number", field=where)
+        for where, value in not_finite.items()
+    )
     validator = Draft202012Validator(properties_schema(ctype, base))
     for error in sorted(validator.iter_errors(properties), key=lambda e: list(e.absolute_path)):
         where = "/".join(str(p) for p in error.absolute_path)
@@ -507,7 +538,9 @@ def check_object(
         elif error.validator == "required":
             missing = re.findall(r"'([^']+)'", error.message)
             problems.append(Problem(path, "property_required", field=missing[0] if missing else ""))
-        else:
+        elif where not in not_finite:
+            # Une valeur déjà signalée comme non finie n'a pas un second problème (une
+            # borne dépassée par ±Infinity) : un problème par valeur, celui qui dit la cause.
             problems.append(Problem(path, "property_invalid", error.message, field=where))
     return problems
 

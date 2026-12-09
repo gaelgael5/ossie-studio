@@ -2947,8 +2947,11 @@ export interface CartoModelSummary {
   views: { id: string; name: string; viewpoint: string }[]
   elements: number
   relationships: number
-  /** Les clés retenues (objets puis relations), pour « contient l'objet ». */
+  /** Les clés retenues (objets puis relations), telles que le modèle les écrit. */
   keys: string[]
+  /** Les mêmes, en `type/CLÉ` lus par les documents du modèle, pour « contient l'objet »
+   *  (bug 3b52c6c7) ; une clé sans document lisible n'y est pas. */
+  refs: CartoRef[]
   /** Documents chargés sans objet retenu : le modèle est à nettoyer. */
   unused_documents: number
   errors: number

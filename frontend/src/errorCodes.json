@@ -301,6 +301,8 @@
   "property_display_bit",
   "property_display_bit_duplicate",
   "carto_type_not_found",
+  "carto_type_unreadable",
+  "carto_type_extend_unreadable",
   "carto_type_archimate_frozen",
   "carto_type_details_in_use",
   "carto_property_in_use",

@@ -7432,6 +7432,8 @@ export const en = {
       property_display_bit_duplicate: 'Bit {{bit}} of “{{property}}” is declared twice.',
       carto_type_invalid: 'The type was not saved: fix the points listed below.',
       carto_type_not_found: 'This type does not exist (any more) in the space.',
+      carto_type_unreadable: 'A cartography type file (.schema.yaml) is not readable: {{detail}}. It has to be fixed in Git.',
+      carto_type_extend_unreadable: 'The extension file of this type (.extend.yaml) is not readable: {{detail}}. It has to be fixed in Git.',
       carto_type_archimate_frozen: 'The ArchiMate type of a type is frozen.',
       carto_type_details_in_use: 'This kind of diagram cannot be removed from the type: diagrams are attached to its objects. Detach or delete them first.',
       carto_property_in_use: 'A removed property is still used by objects of the type.',

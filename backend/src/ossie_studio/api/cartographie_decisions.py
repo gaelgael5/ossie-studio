@@ -339,6 +339,10 @@ async def import_decision(
             text = with_decision_name(text, name)
         if detail:
             text = with_detail(text, *_detail(root, detail))
+        # Bug 8e3d90ce : importer rattache, comme « Créer » : même refus vers un objet
+        # verrouillé. La garde lit le fichier tel qu'il sera rangé, pas `detail_of` : un
+        # fichier peut porter lui-même le rattachement (export d'un espace qui a l'objet).
+        refuse_locked_detail(root, None, parse_decision(text).detail_in(read_cartographie(root)))
         save_decision(root, key, text, create=True)
 
     return await _write(

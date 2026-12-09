@@ -7449,6 +7449,8 @@ export const fr = {
       property_display_bit_duplicate: 'Le bit {{bit}} de « {{property}} » est déclaré deux fois.',
       carto_type_invalid: 'Le type n’est pas enregistré : corrigez les points listés ci-dessous.',
       carto_type_not_found: 'Ce type n’existe pas (ou plus) dans l’espace.',
+      carto_type_unreadable: 'Un fichier de type de la cartographie (.schema.yaml) n’est pas lisible : {{detail}}. Il est à corriger dans Git.',
+      carto_type_extend_unreadable: 'Le fichier d’extension de ce type (.extend.yaml) n’est pas lisible : {{detail}}. Il est à corriger dans Git.',
       carto_type_archimate_frozen: 'Le type ArchiMate d’un type est figé.',
       carto_type_details_in_use: 'Ce genre de diagramme ne peut pas être retiré du type : des diagrammes sont rattachés à ses objets. Les détacher ou les supprimer d’abord.',
       carto_property_in_use: 'Une propriété retirée est encore utilisée par des objets du type.',

@@ -377,6 +377,11 @@ ERROR_CODES: tuple[str, ...] = (
     "property_display_bit",
     "property_display_bit_duplicate",
     "carto_type_not_found",
+    # Bug 29dcd999 : fichier d'un type ou son fichier d'extension illisible (abîmé dans
+    # Git). `api_error` de la cartographie fabrique ces codes par préfixe : absents d'ici,
+    # le refus devenait une réponse 500.
+    "carto_type_unreadable",
+    "carto_type_extend_unreadable",
     "carto_type_archimate_frozen",
     "carto_type_details_in_use",
     "carto_property_in_use",

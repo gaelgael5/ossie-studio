@@ -369,6 +369,9 @@ async def import_sequence(
     origin = _origin(body.origin)
 
     def write(root: Path) -> None:
+        # Bug 8e3d90ce : importer rattache, comme « Créer » : même refus vers un objet
+        # verrouillé. L'annexe est neuve : le seul rattachement possible est `detail_of`.
+        _guard_detail(root, None, detail)
         annex = new_annex(name, _designation(root, detail), origin)
         save_sequence(root, key, _checked(body.content), annex, create=True)
 

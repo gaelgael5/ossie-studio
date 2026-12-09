@@ -139,6 +139,34 @@ async def test_creer_le_detail_depuis_la_fiche_puis_rattacher(space: ApiSpace) -
     assert obj.status_code == 200 and obj.json()["decisions"] == []
 
 
+async def test_importer_une_decision_vers_un_objet_verrouille(space: ApiSpace) -> None:
+    """Bug 8e3d90ce (critère 4) : l'import rattache comme « Créer » ; vers un objet
+    verrouillé (choisi à l'import, ou porté par le fichier), refusé, rien n'est écrit."""
+    lock = f"{space.base}/cartographie/objets/decision/DEC-REMISE/verrou"
+    assert (await space.client.put(lock, json={"locked": True})).status_code == 200
+    plain = new_decision_xml("AUTRE", "Importée")
+    chosen = {"key": "DMN-I", "name": "I", "content": plain, "detail_of": "decision/DEC-REMISE"}
+    carried = {
+        "key": "DMN-I",
+        "name": "I",
+        "content": new_decision_xml("AUTRE", "Importée", "DEC-REMISE", "decision"),
+    }
+    for body in (chosen, carried):
+        refused = await space.client.post(_url(space, "/importer"), json=body)
+        assert (refused.status_code, refused.json()["error"]) == (403, "carto_object_locked")
+        assert refused.json()["error_args"]["key"] == "decision/DEC-REMISE"
+    assert (await space.client.get(_url(space, "/DMN-I"))).status_code == 404
+    # Sans objet détaillé, l'import passe comme avant ; verrou levé, le rattaché aussi.
+    free = await space.client.post(
+        _url(space, "/importer"), json={"key": "DMN-I", "name": "I", "content": plain}
+    )
+    assert free.status_code == 201, free.text
+    assert (await space.client.put(lock, json={"locked": False})).status_code == 200
+    attached = await space.client.post(_url(space, "/importer"), json={**chosen, "key": "DMN-J"})
+    assert attached.status_code == 201, attached.text
+    assert attached.json()["detail_of"]["ref"] == "decision/DEC-REMISE"
+
+
 async def test_creer_refus_nommes(space: ApiSpace) -> None:
     nameless = await space.client.post(_url(space), json={"key": "DMN-A", "name": " "})
     assert nameless.json()["error"] == "carto_decision_name_missing"

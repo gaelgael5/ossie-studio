@@ -16,6 +16,7 @@ from ossie_studio.cartographie.history import file_dates
 from ossie_studio.cartographie.model import (
     CartoObject,
     CartoType,
+    check_object,
     dump_object,
     object_path,
     parse_object,
@@ -23,9 +24,11 @@ from ossie_studio.cartographie.model import (
 )
 from ossie_studio.cartographie.service import CartographieTarget
 from ossie_studio.cartographie.space import (
+    check_batch,
     delete_object,
     read_cartographie,
     save_object,
+    save_objects,
     save_type,
 )
 from ossie_studio.spaces.service import db_get_space
@@ -382,3 +385,92 @@ def test_migration_du_format_ne_suit_aucun_lien_symbolique(tmp_path: Path) -> No
     # Le type ordinaire est migré ; le repère, lié, n'est pas écrit à travers le lien.
     assert "x-details" in (tree.root / "cartographie/types/vente.schema.yaml").read_text()
     assert (tree.root / "cartographie/format.yaml").is_symlink()
+
+
+# --- Bug c2fd0ee1 : un nombre non fini (NaN, ±Infinity) n'est pas une valeur ----------------
+
+NAN, INF = float("nan"), float("inf")
+MESURE = CartoType(
+    "mesure",
+    "Mesure",
+    "ApplicationComponent",
+    {
+        "volume": {"type": "number", "minimum": 0},
+        "mesures": {"type": "array", "items": {"type": "number"}},
+        "bornes": {"type": "object", "properties": {"min": {"type": "number"}}},
+        "actif": {"type": "boolean"},
+    },
+)
+MESURE_PATH = "cartographie/objets/mesure/mes-1.yaml"
+
+
+def _mesure(properties: dict[str, object]) -> CartoObject:
+    return CartoObject("MES-1", "mesure", "Une mesure", properties=properties)
+
+
+@pytest.mark.parametrize(
+    ("properties", "field"),
+    [
+        ({"volume": NAN}, "volume"),
+        ({"volume": INF}, "volume"),
+        # Sous le minimum aussi : un seul problème, celui qui dit la cause.
+        ({"volume": -INF}, "volume"),
+        ({"mesures": [1.5, NAN]}, "mesures/1"),
+        ({"bornes": {"min": INF}}, "bornes/min"),
+    ],
+    ids=["nan", "inf", "moins_inf", "dans_un_tableau", "dans_un_objet"],
+)
+def test_nombre_non_fini_refuse_a_l_ecriture_rien_n_est_ecrit(
+    root: Path, properties: dict[str, object], field: str
+) -> None:
+    """Écran et agent (`save_object`), import et agent (`save_objects`, `check_batch`) :
+    le même refus, sur la propriété en cause."""
+    save_type(root, MESURE, create=True)
+    with pytest.raises(CartographieError) as refused:
+        save_object(root, _mesure(properties), create=True)
+    assert refused.value.code == "object_invalid"
+    assert [(p.code, p.field) for p in refused.value.problems] == [("property_invalid", field)]
+    with pytest.raises(CartographieError) as batch:
+        save_objects(root, [(_mesure(properties), True)])
+    assert [(p.code, p.field) for p in batch.value.problems] == [("property_invalid", field)]
+    checked = check_batch(read_cartographie(root), [_mesure(properties)])
+    assert [(p.code, p.field) for p in checked] == [("property_invalid", field)]
+    assert not (root / MESURE_PATH).exists()
+
+
+def test_nombres_finis_acceptes_comme_avant(root: Path) -> None:
+    save_type(root, MESURE, create=True)
+    properties = {"volume": 0.0, "mesures": [1, 2.5, 1e308], "bornes": {"min": -3}, "actif": True}
+    assert save_object(root, _mesure(properties), create=True).properties == properties
+    assert read_cartographie(root).problems == []
+
+
+def test_nombre_non_fini_venu_de_git_signale_a_la_lecture(root: Path) -> None:
+    """Un fichier écrit hors de l'application : signalé sur la propriété, sans gêner le
+    reste de l'espace."""
+    save_type(root, MESURE, create=True)
+    _write(
+        root,
+        MESURE_PATH,
+        "cle: MES-1\ntype: mesure\nnom: Une mesure\nproprietes:\n  volume: .nan\n"
+        "  mesures:\n  - 1.5\n  - -.inf\n",
+    )
+    found = {(p.path, p.code, p.field) for p in read_cartographie(root).problems}
+    assert found == {
+        (MESURE_PATH, "property_invalid", "volume"),
+        (MESURE_PATH, "property_invalid", "mesures/1"),
+    }
+    save_object(root, CartoObject("APP-B", "application", "B"), create=True)  # rien ne bloque
+
+
+def test_nombre_non_fini_tres_imbrique_signale_sans_debordement(root: Path) -> None:
+    """La profondeur d'une valeur libre dépend de l'appelant : le contrôle ne doit pas
+    déborder la pile là où le schéma, lui, ne descend pas."""
+    free = CartoType("mesure", "Mesure", "ApplicationComponent", {"bornes": {"type": "object"}})
+    value: object = NAN
+    for _ in range(5000):
+        value = {"n": value}
+    problems = check_object(_mesure({"bornes": value}), MESURE_PATH, free, catalog())
+    assert [(p.code, p.field) for p in problems] == [
+        ("property_invalid", "bornes/" + "/".join(["n"] * 5000))
+    ]

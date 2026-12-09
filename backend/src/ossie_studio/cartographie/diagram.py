@@ -1363,9 +1363,15 @@ class ObjectChange:
     properties: dict[str, Any]
 
 
-def save_changed_objects(root: Path, changes: list[ObjectChange], cat: Catalog) -> None:
+def save_changed_objects(
+    root: Path,
+    changes: list[ObjectChange],
+    cat: Catalog,
+    refuse: Callable[[Path, CartoObject], None] | None = None,
+) -> None:
     """Écrit les objets modifiés dans l'inspecteur, avec les contrôles de leur fiche
-    (`save_object`) : un refus nomme l'objet (« model_object_refused »)."""
+    (`save_object`) : un refus nomme l'objet (« model_object_refused »). `refuse` : le
+    refus des verrous d'objet, passé par la route (voir `save_drawing`)."""
     if not changes:
         return
     space = read_cartographie(root, cat)
@@ -1383,6 +1389,13 @@ def save_changed_objects(root: Path, changes: list[ObjectChange], cat: Catalog) 
             properties=change.properties,
         )
         try:
+            # Bug 8e3d90ce : l'inspecteur du diagramme écrit le même fichier que la fiche,
+            # qui refuse toute modification d'un objet verrouillé ; sans ce refus, il
+            # contournait le verrou (Gael, 06/12/2026 : « le diagram ne permet que de le
+            # pointer »). Demandé sur l'objet tel qu'il est écrit : c'est lui qui porte
+            # le verrou, pas la modification reçue.
+            if refuse is not None:
+                refuse(root, existing)
             save_object(root, obj, create=False, cat=cat)
         except CartographieError as exc:
             raise CartographieError(
@@ -1404,6 +1417,7 @@ def save_drawing(
     changes: list[ObjectChange] | None = None,
     prune: bool = False,
     refuse_relation: Callable[[Path, CartoObject], None] | None = None,
+    refuse_object: Callable[[Path, CartoObject], None] | None = None,
 ) -> tuple[list[str], list[Problem]]:
     """Enregistre ce que rend le composant : les nouvelles relations tracées (chacune
     créée comme tout objet : clé unique, schéma du type, relation permise), puis le
@@ -1424,7 +1438,9 @@ def save_drawing(
 
     `refuse_relation` : le refus des verrous d'objet (ticket fb3e6ee5), passé par la route.
     Il vit dans `type_lock_rules`, qui lit la provenance des imports, laquelle importe ce
-    module : l'importer ici ferait un cycle d'imports."""
+    module : l'importer ici ferait un cycle d'imports. `refuse_object` : le même refus pour
+    un objet de `changes` (bug 8e3d90ce), passé de la même façon. Sans eux (appelant qui
+    n'est pas l'écran), aucun verrou n'est contrôlé."""
     cat = cat or catalog()
     path = diagram_path(slug)
     if not is_valid_slug(slug) or not (root / path).is_file():
@@ -1433,7 +1449,7 @@ def save_drawing(
     problems += _shape("graphic", graphic_path(slug), graphique)
     if problems:
         raise CartographieError("model_invalid", problems=problems)
-    save_changed_objects(root, changes or [], cat)
+    save_changed_objects(root, changes or [], cat, refuse_object)
     # Le composant désigne les extrémités d'une nouvelle relation par la clé de leur
     # nœud : on la lit par les documents du modèle rendu (ticket 421832ee).
     space = read_cartographie(root, cat)

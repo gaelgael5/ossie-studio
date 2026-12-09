@@ -316,3 +316,83 @@ async def test_meme_cle_dans_deux_types(space: ApiSpace) -> None:
     assert in_use.status_code == 409 and in_use.json()["error"] == "carto_object_in_use"
     assert (await space.client.delete(_url(space, "/application/SMO"))).status_code == 200
     assert [o["ref"] for o in await _objects(space) if o["key"] == "SMO"] == ["document-metier/SMO"]
+
+
+# --- Bug c2fd0ee1 : nombres non finis (NaN, Infinity) --------------------------------------
+
+SERVEUR_TYPE = (
+    "title: Serveur\nx-archimate: Node\ntype: object\nproperties:\n"
+    "  volume:\n    type: number\n"
+    "  mesures:\n    type: array\n    items:\n      type: number\n"
+    "  bornes:\n    type: object\n    properties:\n      min:\n        type: number\n"
+)
+SERVEUR = "cartographie/objets/serveur/srv-1.yaml"
+JSON_BODY = {"Content-Type": "application/json"}
+
+
+def _refused_number(answer: Response, field: str) -> None:
+    assert answer.status_code == 400, answer.text
+    assert answer.json()["error"] == "carto_object_invalid"
+    problems = answer.json()["error_args"]["problems"]
+    assert [(p["code"], p["field"]) for p in problems] == [("property_invalid", field)]
+
+
+async def test_nombre_non_fini_refuse_rien_n_est_ecrit(space: ApiSpace) -> None:
+    """Critères 1 et 4 : `NaN`, `Infinity` et `-Infinity` (à la racine, dans un tableau,
+    dans un objet imbriqué) sont refusés à la création et à la modification ; les nombres
+    ordinaires passent comme avant. Le corps est envoyé tel quel : ces littéraux ne sont
+    pas du JSON, mais l'analyseur du serveur les accepte."""
+    forge_edit(
+        space,
+        {
+            "cartographie/types/serveur.schema.yaml": SERVEUR_TYPE,
+            SERVEUR: "cle: SRV-1\ntype: serveur\nnom: Un\nproprietes:\n  volume: 2.5\n",
+        },
+    )
+    new = b'{"key": "SRV-2", "type": "serveur", "name": "Deux", "properties": {"volume": NaN}}'
+    created = await space.client.post(_url(space), content=new, headers=JSON_BODY)
+    _refused_number(created, "volume")
+    assert (await space.client.get(_url(space, "/serveur/SRV-2"))).status_code == 404
+    for body, field in (
+        (b'{"name": "Un", "properties": {"volume": Infinity}}', "volume"),
+        (b'{"name": "Un", "properties": {"mesures": [1.5, -Infinity]}}', "mesures/1"),
+        (b'{"name": "Un", "properties": {"bornes": {"min": NaN}}}', "bornes/min"),
+    ):
+        changed = await space.client.put(
+            _url(space, "/serveur/SRV-1"), content=body, headers=JSON_BODY
+        )
+        _refused_number(changed, field)
+    detail = (await space.client.get(_url(space, "/serveur/SRV-1"))).json()
+    assert detail["properties"] == {"volume": 2.5} and detail["state"] is None
+    ordinary = {"volume": -0.5, "mesures": [1, 2.25], "bornes": {"min": 1e300}}
+    accepted = await space.client.put(
+        _url(space, "/serveur/SRV-1"), json={"name": "Un", "properties": ordinary}
+    )
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["properties"] == ordinary
+
+
+async def test_nombre_non_fini_venu_de_git_signale_sans_erreur_serveur(space: ApiSpace) -> None:
+    """Critère 3 : un fichier d'objet venu de Git qui porte `.nan` ou `.inf` est signalé
+    (`property_invalid`) ; la fiche et la vue Objets répondent, la valeur rendue `null`."""
+    forge_edit(
+        space,
+        {
+            "cartographie/types/serveur.schema.yaml": SERVEUR_TYPE,
+            SERVEUR: (
+                "cle: SRV-1\ntype: serveur\nnom: Un\nproprietes:\n  volume: .nan\n"
+                "  mesures:\n  - 1.5\n  - .inf\n"
+            ),
+        },
+    )
+    detail = await space.client.get(_url(space, "/serveur/SRV-1"))
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["properties"] == {"volume": None, "mesures": [1.5, None]}
+    assert {(p["code"], p["field"]) for p in detail.json()["problems"]} == {
+        ("property_invalid", "volume"),
+        ("property_invalid", "mesures/1"),
+    }
+    columns = await space.client.get(f"{space.base}/cartographie/objets-colonnes")
+    assert columns.status_code == 200, columns.text
+    assert columns.json()["values"]["serveur/SRV-1"] == {"volume": None, "mesures": [1.5, None]}
+    assert "serveur/SRV-1" in {o["ref"] for o in await _objects(space)}

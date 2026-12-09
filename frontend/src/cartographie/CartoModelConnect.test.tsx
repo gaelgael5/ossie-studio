@@ -59,7 +59,7 @@ const HYDRATED = {
 }
 const SUMMARY = {
   slug: 'flux', id: 'MOD-FLUX', name: 'Flux colis', description: '', path: 'p', graphic: 'g', rules: 'r',
-  rules_name: 'standard', views: [], elements: 2, relationships: 1, keys: [], unused_documents: 0, errors: 0,
+  rules_name: 'standard', views: [], elements: 2, relationships: 1, keys: [], refs: [], unused_documents: 0, errors: 0,
   preview: { boxes: [], links: [] }, dates: null, state: null, problems: [],
 }
 const FLUX_SCHEMA = { chemin: 'cartographie/types/flux.schema.yaml', data: { title: 'Flux', 'x-archimate': 'Flow', type: 'object' } }

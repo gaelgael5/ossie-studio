@@ -30,6 +30,7 @@ from pathlib import Path
 
 import structlog
 
+from ossie_studio.cartographie.errors import CartographieError
 from ossie_studio.cartographie.model import (
     BPMN,
     BUSINESS_PROCESS,
@@ -89,8 +90,13 @@ def _legacy_types(root: Path) -> list[tuple[Path, CartoType]]:
             continue
         try:
             ctype = parse_type(file.name[: -len(TYPE_SUFFIX)], file.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, ValueError):
-            continue  # illisible : signalé par la lecture de la cartographie
+        # Bug 29dcd999 : `parse_type` lève `CartographieError` (« type_unreadable »), qui
+        # n'est pas une `ValueError`. Sans elle ici, un seul type abîmé dans Git (YAML
+        # cassé, marqueurs de fusion) faisait échouer toute écriture du brouillon, dans
+        # tous les domaines. Le fichier est sauté, jamais réécrit : la lecture de la
+        # cartographie le signale, sa réparation se fait dans Git.
+        except (CartographieError, OSError, UnicodeDecodeError, ValueError):
+            continue
         if ctype.archimate == BUSINESS_PROCESS and ctype.details is None:
             out.append((file, ctype))
     return out
