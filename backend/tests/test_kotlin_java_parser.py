@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+from ossie_studio.parsers.base import STATUT_TRAITE
 from ossie_studio.parsers.conventions import load_schema, validate_schema
 from ossie_studio.parsers.kotlin_java import KotlinJavaParser
+from ossie_studio.parsers.treesitter import parse as ts_parse
+from ossie_studio.sources.collect_core import TechManifest, run_collection
 
 
 def _parse(files: dict[str, str]) -> dict[str, dict]:
@@ -262,7 +265,8 @@ def test_fichier_invalide_tolere() -> None:
 
 def test_version_inclut_les_grammaires() -> None:
     version = KotlinJavaParser().version
-    assert version.startswith("1.3-java") and "-kt" in version
+    # 1.4 : la sortie a changé (ticket dfcc5745), les fichiers collectés sont relus.
+    assert version.startswith("1.4-java") and "-kt" in version
 
 
 def test_paquet_comme_espace_de_noms() -> None:
@@ -315,3 +319,170 @@ def test_kotlin_enum_membres_valeur_et_kdoc() -> None:
         {"name": "HAUT", "value": -2},
     ]
     assert schemas["sens"]["x-enum-members"] == [{"name": "NORD"}, {"name": "SUD"}]
+
+
+# --- Classe annotée lue comme une expression par la grammaire (ticket dfcc5745) --
+
+_BEFORE = "package p\n\nclass Before(val a: Int)\n\n"
+_AFTER = "\nclass After(val b: Int)\n"
+_CTL = 'class Ctl {\n    @GetMapping("/x")\n    fun get(): String = ""\n}\n'
+# Variante A du ticket : la classe aux deux annotations disparaissait.
+_VARIANT_A = (
+    _BEFORE
+    + '@RestController\n@RequestMapping("/api")\nclass Ctl {\n    fun get(): String = ""\n}\n'
+    + _AFTER
+)
+
+
+def _kotlin_objects(code: str) -> tuple[dict[str, tuple[dict, dict]], list[tuple[str, str]]]:
+    """(par clé : schéma et extension ; notes en (cause, détail)) d'un fichier `a/K.kt`."""
+    objects, notes = KotlinJavaParser().parse_with_notes({"a/K.kt": code.encode("utf-8")})
+    found = {
+        o.key: (load_schema(o.schema), load_schema(o.extend) if o.extend else {}) for o in objects
+    }
+    return found, [(n.cause, n.detail) for n in notes]
+
+
+def test_grammaire_kotlin_lit_toujours_la_variante_a_comme_une_expression() -> None:
+    # Sentinelle : la grammaire épinglée rend la classe annotée comme une
+    # expression, sans erreur. Si ce test échoue, la grammaire a été corrigée :
+    # la relecture de `_kotlin_reread` n'a plus d'objet pour ce cas et peut partir.
+    root = ts_parse("kotlin", _VARIANT_A.encode()).root_node
+    assert root.has_error is False
+    assert [c.type for c in root.named_children] == [
+        "package_header",
+        "class_declaration",
+        "annotated_expression",
+        "class_declaration",
+    ]
+
+
+def test_kotlin_classe_a_deux_annotations_apres_classe_sans_corps_objet_ecrit() -> None:
+    objects, notes = _kotlin_objects(_VARIANT_A)
+    assert sorted(objects) == ["p-after", "p-before", "p-ctl"]
+    schema, extend = objects["p-ctl"]
+    assert [a["nom"] for a in schema["x-annotations"]] == ["RestController", "RequestMapping"]
+    assert [m["name"] for m in extend["methods"]] == ["get"]
+    assert notes == []
+
+
+def test_kotlin_controleur_relu_point_d_entree_et_ligne_du_fichier() -> None:
+    objects, notes = _kotlin_objects(
+        _BEFORE + '@RestController\n@RequestMapping("/api")\n' + _CTL + _AFTER
+    )
+    assert sorted(objects) == ["p-after", "p-before", "p-ctl"]
+    (method,) = objects["p-ctl"][1]["methods"]
+    assert method["entryPoint"] == {"kind": "http", "verb": "GET", "route": "/api/x"}
+    # La relecture ne décale rien : la ligne est celle du fichier entier.
+    assert method["source"] == {"file": "a/K.kt", "line": 9}
+    assert notes == []
+
+
+def test_kotlin_classe_annotee_relue_trois_annotations_arguments_nommes_sans_ligne_vide() -> None:
+    trois = _BEFORE + '@RestController\n@RequestMapping("/api")\n@Validated\n' + _CTL + _AFTER
+    nommes = (
+        _BEFORE + '@Entity\n@Table(name = "t")\nclass Thing {\n    var id: Long = 0\n}\n' + _AFTER
+    )
+    collee = (
+        "package p\n\nclass Before(val a: Int)\n"
+        + '@RestController\n@RequestMapping("/api")\n'
+        + _CTL
+        + _AFTER
+    )
+    assert sorted(_kotlin_objects(trois)[0]) == ["p-after", "p-before", "p-ctl"]
+    assert [a["nom"] for a in _kotlin_objects(trois)[0]["p-ctl"][0]["x-annotations"]] == [
+        "RestController",
+        "RequestMapping",
+        "Validated",
+    ]
+    thing = _kotlin_objects(nommes)[0]["p-thing"][0]
+    assert thing["x-annotations"][1] == {"nom": "Table", "arguments": ["name=t"]}
+    assert list(thing["properties"]) == ["id"]
+    assert sorted(_kotlin_objects(collee)[0]) == ["p-after", "p-before", "p-ctl"]
+
+
+def test_kotlin_annotations_detachees_de_la_classe_qui_suit_rattachees() -> None:
+    # Autre forme du même défaut : les annotations seules sont lues comme une
+    # expression, et la classe qui suit sortait sans elles (contrôleur sans route).
+    objects, notes = _kotlin_objects(
+        _BEFORE
+        + '/** Le contrôleur. */\n@RestController\n@RequestMapping("/api")\n'
+        + _CTL.replace("class Ctl {", "class Ctl : Base() {")
+        + _AFTER
+    )
+    assert sorted(objects) == ["p-after", "p-before", "p-ctl"]
+    schema, extend = objects["p-ctl"]
+    assert [a["nom"] for a in schema["x-annotations"]] == ["RestController", "RequestMapping"]
+    assert schema["description"] == "Le contrôleur."
+    assert schema["allOf"] == [{"x-unresolved-type": "Base"}]
+    assert extend["methods"][0]["entryPoint"]["route"] == "/api/x"
+    assert notes == []
+
+
+def test_kotlin_variantes_deja_bien_lues_resultat_inchange() -> None:
+    # Variantes B à H du ticket : aucune ne passe par la relecture.
+    thing = "class Thing {\n    var id: Long = 0\n}\n"
+    table = '@Entity\n@Table(name = "t")\n'
+    variantes = {
+        "B": (_BEFORE + "@RestController\n" + _CTL, ["p-before", "p-ctl"]),
+        "C": (
+            "package p\n\ndata class Before(val a: Int)\n\n"
+            '@RestController\n@RequestMapping("/api")\n' + _CTL,
+            ["p-before", "p-ctl"],
+        ),
+        "D": (
+            _BEFORE
+            + '@RestController\n@RequestMapping("/api")\n'
+            + _CTL.replace("class Ctl {", "class Ctl(val s: Svc) {"),
+            ["p-before", "p-ctl"],
+        ),
+        "E": ("package p\n\nenum class Kind { A, B }\n\n" + table + thing, ["p-kind", "p-thing"]),
+        "F": ("package p\n\ninterface Marker\n\n" + table + thing, ["p-marker", "p-thing"]),
+        "G": ("package p\n\nimport a.b.C\n\n" + table + thing, ["p-thing"]),
+        "H": (
+            "package p\n\nclass Before {\n    val a = 1\n}\n\n" + table + thing,
+            ["p-before", "p-thing"],
+        ),
+    }
+    for name, (code, keys) in variantes.items():
+        objects, notes = _kotlin_objects(code)
+        assert sorted(objects) == keys, name
+        assert notes == [], name
+
+
+def test_kotlin_declaration_que_la_relecture_ne_rend_pas_signalee_avec_sa_ligne() -> None:
+    # Un corps d'objet sur une ligne, que la grammaire ne sait pas lire, sous deux
+    # annotations : la classe reste absente, mais le fichier le dit.
+    code = (
+        _BEFORE
+        + '@RestController\n@RequestMapping("/api")\n'
+        + "class Ctl {\n    companion object { const val X = 1 }\n}\n"
+        + _AFTER
+    )
+    objects, notes = _kotlin_objects(code)
+    assert sorted(objects) == ["p-after", "p-before"]
+    assert notes == [("declaration_unread", "line 5")]
+    # `parse` rend les mêmes objets, sans les notes.
+    assert [o.key for o in KotlinJavaParser().parse({"a/K.kt": code.encode()})] == [
+        "p-after",
+        "p-before",
+    ]
+    # Dans une collecte : le fichier est traité, et l'avertissement est au compte rendu.
+    plan = run_collection({"a/K.kt": code.encode()}, (KotlinJavaParser(),), TechManifest(), {})
+    assert plan.statuses == {"a/K.kt": STATUT_TRAITE}
+    assert [(n.source, n.cause, n.detail) for n in plan.notes] == [
+        ("a/K.kt", "declaration_unread", "line 5")
+    ]
+
+
+def test_kotlin_annotations_d_une_fonction_lues_comme_expression_sans_note() -> None:
+    # Aucune classe n'est en jeu : rien à signaler, rien à relire.
+    objects, notes = _kotlin_objects(_BEFORE + '@A\n@B("x")\nfun helper(): Int = 1\n' + _AFTER)
+    assert sorted(objects) == ["p-after", "p-before"]
+    assert notes == []
+
+
+def test_java_parse_with_notes_sans_note() -> None:
+    objects, notes = KotlinJavaParser().parse_with_notes({"a.java": b"public class C { int a; }"})
+    assert [o.key for o in objects] == ["c"]
+    assert notes == []

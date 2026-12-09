@@ -20,6 +20,7 @@ import { DecisionEditor } from './DecisionEditor'
 import { DecisionInspector } from './DecisionInspector'
 import { DiagramExportDialog } from './DiagramExport'
 import { cartoDecisionContentQuery } from './diagramQueries'
+import { useEditorContent, useEditorDirty } from './editorContent'
 import { useRelatedNames } from './relatedNames'
 import type { DecisionView } from './DecisionEditor'
 import { DecisionToolbox } from './DecisionToolbox'
@@ -89,7 +90,7 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
   const rightsReady = useKindRightsReady(spaceId)
   const queryClient = useQueryClient()
   const element = useRef<DmnElement | null>(null)
-  const [dirty, setDirty] = useState(false)
+  const { dirty, touch, mark, settle, reset } = useEditorDirty()
   const [continued, setContinued] = useState(false)
   const [attaching, setAttaching] = useState(false)
   const [exporting, setExporting] = useState(false)
@@ -123,8 +124,13 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
   const showEditor = session.data !== undefined && rightsReady && data !== undefined && !asking
   const editing = canWrite && showEditor
   // L'éditeur garde le modèle en cours : on ne le recharge pas dans son dos (lecture
-  // partagée avec le volet de la Documentation, ticket 47ee3580).
-  const content = useQuery({ ...cartoDecisionContentQuery(spaceId, branchId, decisionKey), enabled: showEditor })
+  // partagée avec le volet de la Documentation, ticket 47ee3580). Il reçoit
+  // `content.opened`, jamais la lecture elle-même : une relecture de l'écran ne le recrée
+  // pas tant qu'il porte des modifications non enregistrées (ticket 8e1b1bc0).
+  const content = useEditorContent(
+    { ...cartoDecisionContentQuery(spaceId, branchId, decisionKey), enabled: showEditor },
+    dirty,
+  )
   const toolbox = useQuery({
     queryKey: [...summaryKey, 'outils'],
     queryFn: () => api.getCartoDecisionToolbox(spaceId, branchId, decisionKey),
@@ -147,14 +153,20 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
   const accepting = useTypesAccepting(spaceId, branchId, 'dmn')
 
   const save = useMutation({
+    // Avant de lire le modèle : ce qui est modifié ensuite n'est pas dans l'envoi, et
+    // l'écran reste « modifié » au retour (ticket 8ec42b4f).
+    onMutate: () => mark(),
     mutationFn: () => {
       if (!element.current) throw new Error('éditeur absent')
       return api.saveCartoDecision(spaceId, branchId, decisionKey, element.current.getXml())
     },
-    onSuccess: async () => {
-      setDirty(false)
-      // Le contenu n'est pas relu : l'éditeur garde le modèle enregistré.
+    onSuccess: async (_saved, _variables, sentAt) => {
+      settle(sentAt)
+      // Le contenu est relu sans recharger l'éditeur, qui garde le modèle enregistré
+      // (`content.saved`, ticket 8e1b1bc0) : laissé à sa valeur d'avant, le cache faisait
+      // recréer l'éditeur à la première relecture de l'écran, modèle en cours perdu.
       await Promise.all([
+        content.saved(),
         queryClient.invalidateQueries({ queryKey: summaryKey, exact: true }),
         queryClient.invalidateQueries({ queryKey: [...summaryKey, 'outils'] }),
         ...['carto-decisions', 'carto-object', 'draft', 'draftChanges'].map((k) =>
@@ -182,7 +194,7 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
     // L'élément posé est mis en évidence, prêt à être déplacé s'il en recouvre un autre ;
     // `select` l'amène aussi à l'écran si le centre calculé était approximatif.
     editor.select(id)
-    setDirty(true)
+    touch()
     warnIfMissing(tool)
   }
   // Un objet choisi (posé ou rattaché après coup) qui n'est pas relié à l'objet détaillé.
@@ -199,11 +211,11 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
           element: context.kind, current: context.reference?.cle, resolve }),
       )
       if (!chosen) return null
-      setDirty(true)
+      touch()
       warnIfMissing(chosen)
       return { cle: chosen.cle, type: chosen.type, nom: chosen.nom }
     },
-    [spaceId, branchId, decisionKey],
+    [spaceId, branchId, decisionKey, touch],
   )
   const relate = (warning: Warning) => {
     // La relation qui manque désigne ses extrémités par `type/CLÉ` (ticket 421832ee).
@@ -275,7 +287,7 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
         </div>
       </div>
       <ErrorList messages={decision.error ? errorMessages(t, decision.error) : []} />
-      <ErrorList messages={content.error ? errorMessages(t, content.error) : []} />
+      <ErrorList messages={content.query.error ? errorMessages(t, content.query.error) : []} />
       <ErrorList
         messages={
           save.error
@@ -351,17 +363,17 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
                 <DecisionToolbox groups={toolbox.data?.groupes ?? []} disabled={!ready} onPick={place} />
               </CollapsibleSide>
             ) : null}
-            {content.isLoading ? <p className="muted">{t('loading')}</p> : null}
-            {content.data ? (
+            {content.query.isLoading ? <p className="muted">{t('loading')}</p> : null}
+            {content.opened ? (
               <DecisionEditor
-                xml={content.data.content}
-                references={content.data.references}
-                styles={content.data.styles}
+                xml={content.opened.content}
+                references={content.opened.references}
+                styles={content.opened.styles}
                 view={view}
                 readOnly={!editing}
                 related={related}
                 onChanged={() => {
-                  if (editing) setDirty(true)
+                  if (editing) touch()
                   setRevision((n) => n + 1)
                 }}
                 onSelection={setSelection}
@@ -373,7 +385,7 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
                   setSelection([])
                   setRevision((n) => n + 1)
                   setReady(true)
-                  setDirty(false)
+                  reset()
                   setWarnings([])
                 }}
               />
@@ -395,7 +407,7 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
                     branchId={branchId}
                     decisionKey={decisionKey}
                     onAttached={(tool) => {
-                      setDirty(true)
+                      touch()
                       warnIfMissing(tool)
                     }}
                   />

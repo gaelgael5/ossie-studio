@@ -5159,6 +5159,16 @@ export const fr = {
     refRowModified: 'modifiée',
     refRowDeleted: 'supprimée',
     refRowError: 'erreur',
+    refRowChangedElsewhere: 'modifiée ailleurs',
+    refRowRemovedElsewhere: 'supprimée ailleurs',
+    refValuesChangedElsewhere:
+      'La liste a changé ailleurs pendant votre saisie : vos modifications en attente sont conservées, sur la liste à jour.',
+    refValuesConflicts_one:
+      '{{count}} valeur modifiée ou supprimée ici a aussi changé ailleurs : vérifiez-la avant d’enregistrer.',
+    refValuesConflicts_other:
+      '{{count}} valeurs modifiées ou supprimées ici ont aussi changé ailleurs : vérifiez-les avant d’enregistrer.',
+    refValueGone:
+      'Cette valeur n’existe plus dans la liste : elle a été supprimée ou remplacée ailleurs. Votre saisie ne peut plus lui être appliquée.',
     refSummaryItems_one: '{{count}} élément ›',
     refSummaryItems_other: '{{count}} éléments ›',
     refSummaryNone: 'aucun',
@@ -6692,6 +6702,7 @@ export const fr = {
       unresolved_type: 'Type introuvable dans le contrat : le champ qui le cite est marqué non résolu (x-unresolved-type).',
       external_import: 'Import externe non suivi : ce qu’il apporte (types d’un contrat, fichier inclus par un diagramme) manque.',
       diagram_unclosed: 'Bloc PlantUML sans fin : il manque la ligne @end… qui ferme le @start….',
+      declaration_unread: 'Déclaration que l’analyseur n’a pas su lire : son objet manque dans raw.',
       sf_describe_refused: 'L’utilisateur de la connexion ne peut pas décrire cet objet.',
       sf_quota_reserved: 'Non lu cette fois : la collecte s’est arrêtée pour ménager le quota d’API de l’org.',
       sf_quota_exhausted: 'Non lu cette fois : Salesforce a refusé l’appel (limite de requêtes d’API atteinte).',
@@ -6748,6 +6759,7 @@ export const fr = {
       unresolved_type: 'Le type indiqué n’est ni défini dans le fichier ni un type standard. Ajoutez-le au contrat si besoin.',
       external_import: 'Le fichier indiqué n’est pas lu : déclarez ses types dans le contrat, ou ajoutez le fichier à la source s’il est un WSDL. Un !include PlantUML n’est jamais suivi : le diagramme est gardé sans ce qu’il inclut.',
       diagram_unclosed: 'Ajoutez la ligne de fin (@enduml, @endmindmap…) du bloc indiqué. Le texte est gardé tel quel et reste lisible dans l’explorateur raw.',
+      declaration_unread: 'La classe, l’interface ou l’objet annoté qui commence à la ligne indiquée n’a pas été reconnu ; le reste du fichier est lu. Le passage contient souvent un corps écrit sur une seule ligne, ou le fichier ne finit pas par un saut de ligne : l’écrire sur plusieurs lignes, ou ajouter le saut de ligne final, permet en général de le lire.',
       sf_describe_refused: 'Le code rendu par Salesforce est indiqué ci-dessus. Les autres objets sont collectés ; celui-ci garde son dernier schéma s’il en avait un. Pour le collecter, donnez à l’utilisateur de la connexion le droit de le lire.',
       sf_quota_reserved: 'L’objet garde son dernier schéma. Relancez la collecte quand le quota de l’org est revenu (il se compte sur 24 heures), ou baissez la réserve dans les réglages de la source.',
       sf_quota_exhausted: 'L’objet garde son dernier schéma. Le quota de l’org sur 24 heures est épuisé, ou trop de requêtes longues tournent en même temps dans l’org : relancez la collecte plus tard.',

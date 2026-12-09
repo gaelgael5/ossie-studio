@@ -198,7 +198,8 @@ def test_fichier_sans_type_ne_produit_rien() -> None:
 
 
 def test_version_inclut_la_grammaire() -> None:
-    assert TypeScriptParser().version.startswith("1.3-ts")
+    # 1.4 : la sortie a changé (ticket 5639625a), les fichiers collectés sont relus.
+    assert TypeScriptParser().version.startswith("1.4-ts")
 
 
 def test_module_comme_espace_de_noms() -> None:
@@ -230,3 +231,346 @@ def test_enum_chaine_membres() -> None:
         {"name": "C", "value": -1},
         {"name": "D", "value": "1 << 2"},
     ]
+
+
+# --- Dix cas d'extraction fausse (ticket 5639625a) -----------------------------
+
+
+def _prop(schema: dict, name: str) -> dict:
+    """La propriété sans sa visibilité : seul le type importe à ces tests."""
+    return {k: v for k, v in schema["properties"][name].items() if k != "x-visibility"}
+
+
+def test_union_avec_undefined_champ_facultatif_sans_valeur_undefined() -> None:
+    a = _parse("export interface A { o: string | undefined; v: undefined | number; }\n")["a-a"]
+    assert a["properties"]["o"] == {"type": "string", "x-visibility": "public"}
+    assert _prop(a, "v") == {"type": "number"}
+    assert "required" not in a
+
+
+def test_litteral_chaine_undefined_reste_une_valeur() -> None:
+    # Interdit du ticket : `'undefined'` écrit en chaîne est une valeur, pas l'absence.
+    a = _parse("export interface A { k: 'undefined' | 'a'; }\n")["a-a"]
+    assert _prop(a, "k") == {"enum": ["undefined", "a"]}
+    assert a["required"] == ["k"]
+
+
+def test_union_null_et_undefined_type_externe_hors_required() -> None:
+    a = _parse("export interface A { n: Foo | null | undefined; }\n")["a-a"]
+    assert a["properties"]["n"] == {"x-unresolved-type": "Foo", "x-visibility": "public"}
+    assert "required" not in a
+
+
+def test_union_null_et_undefined_type_du_fichier_ref_ou_null() -> None:
+    schemas = _parse(
+        "export interface Foo { id: number }\nexport interface A { n: Foo | null | undefined; }\n"
+    )
+    assert _prop(schemas["a-a"], "n") == {
+        "oneOf": [{"$ref": "a-foo.schema.yaml"}, {"type": "null"}]
+    }
+    assert "required" not in schemas["a-a"]
+
+
+def test_union_null_au_milieu_ou_en_tete_null_conserve() -> None:
+    a = _parse(
+        "export interface A {\n"
+        "  milieu: string | null | number;\n"
+        "  tete: null | string | number;\n"
+        "  fin: string | number | null;\n"
+        "  parentheses: (string | null) | number;\n"
+        "  requis: boolean;\n"
+        "}\n"
+    )["a-a"]
+    attendu = {"oneOf": [{"type": "string"}, {"type": "number"}, {"type": "null"}]}
+    for name in ("milieu", "tete", "fin", "parentheses"):
+        assert _prop(a, name) == attendu, name
+    assert a["required"] == ["requis"]
+
+
+def test_union_de_trois_types_un_seul_oneof_a_plat() -> None:
+    a = _parse("export interface A { v: string | number | boolean; }\n")["a-a"]
+    assert _prop(a, "v") == {"oneOf": [{"type": "string"}, {"type": "number"}, {"type": "boolean"}]}
+    assert a["required"] == ["v"]
+
+
+def test_union_de_litteraux_avec_null_au_milieu_enum_nullable() -> None:
+    a = _parse("export interface A { k: 'a' | null | 'b'; l: 'a' | 'b'; }\n")["a-a"]
+    assert _prop(a, "k") == {"enum": ["a", "b", None]}
+    # Non-régression (critère 11) : la fusion des littéraux en `enum` demeure.
+    assert _prop(a, "l") == {"enum": ["a", "b"]}
+    assert a["required"] == ["l"]
+
+
+def test_alias_non_generique_nullable_dans_une_union_null_conserve() -> None:
+    # Le `null` porté par un alias inliné ne se voit qu'à la résolution.
+    schemas = _parse(
+        "export type MaybeS = string | null;\nexport interface A { v: MaybeS | number; }\n"
+    )
+    a = schemas["a-a"]
+    assert _prop(a, "v") == {"oneOf": [{"type": "string"}, {"type": "number"}, {"type": "null"}]}
+    assert "required" not in a
+
+
+def test_classe_abstraite_objet_proprietes_methodes_et_heritage() -> None:
+    objects = {
+        o.key: o
+        for o in TypeScriptParser().parse(
+            {
+                "a.ts": b"export abstract class Shape { name: string; abstract area(): number; }\n"
+                b"export class Circle extends Shape { r: number = 0; }\n"
+            }
+        )
+    }
+    shape = load_schema(objects["a-shape"].schema)
+    assert shape["x-kind"] == "class"
+    assert shape["properties"]["name"] == {"type": "string", "x-visibility": "public"}
+    assert load_schema(objects["a-circle"].schema)["allOf"] == [{"$ref": "a-shape.schema.yaml"}]
+    # La méthode abstraite figure comme une méthode ordinaire d'une classe exportée.
+    methods = load_schema(objects["a-shape"].extend or "")["methods"]
+    assert [(m["name"], m["visibility"], m["returns"]["type"]) for m in methods] == [
+        ("area", "public", "number")
+    ]
+
+
+def test_classe_abstraite_non_exportee_interne_sans_methodes() -> None:
+    objects = TypeScriptParser().parse({"a.ts": b"abstract class S { abstract f(): void; }\n"})
+    assert [(o.key, o.extend) for o in objects] == [("a-s", None)]
+    assert load_schema(objects[0].schema)["x-visibility"] == "internal"
+
+
+def test_namespaces_et_modules_declares_un_objet_par_type() -> None:
+    schemas = _parse(
+        "export namespace Api { export interface User { id: number } interface Prive {} }\n"
+        "namespace Internal { export interface Hidden { x: string } }\n"
+        "declare module 'foo' { export interface Bar { y: number } }\n"
+        "declare namespace Glob { interface G { z: number } }\n"
+        "declare enum DE { Q }\n"
+    )
+    assert sorted(schemas) == [
+        "a-api-prive",
+        "a-api-user",
+        "a-de",
+        "a-foo-bar",
+        "a-glob-g",
+        "a-internal-hidden",
+    ]
+    assert set(schemas["a-api-user"]["properties"]) == {"id"}
+    assert set(schemas["a-internal-hidden"]["properties"]) == {"x"}
+    assert set(schemas["a-foo-bar"]["properties"]) == {"y"}
+    assert set(schemas["a-glob-g"]["properties"]) == {"z"}
+    assert schemas["a-de"]["x-kind"] == "enum" and schemas["a-de"]["enum"] == [0]
+    # Le namespace d'origine se lit dans `x-namespace`, à la suite du module.
+    assert schemas["a-api-user"]["x-namespace"] == "a.Api"
+    assert schemas["a-foo-bar"]["x-namespace"] == "a.foo"
+    assert schemas["a-de"]["x-namespace"] == "a"
+    # Public : écrit avec `export` (dans un namespace exporté ou non, comme
+    # `module X { export … }` avant ce ticket), ou membre d'une déclaration
+    # ambiante exportée ou d'un `declare module` ; interne sinon.
+    assert {k: s["x-visibility"] for k, s in schemas.items()} == {
+        "a-api-user": "public",
+        "a-api-prive": "internal",
+        "a-internal-hidden": "public",
+        "a-foo-bar": "public",
+        "a-glob-g": "internal",
+        "a-de": "internal",
+    }
+
+
+def test_namespaces_emboites_cle_qualifiee_par_chaque_niveau() -> None:
+    schemas = _parse(
+        "namespace A { namespace B { interface C {} } }\n"
+        "export namespace X.Y { export interface Z { u: C } }\n"
+    )
+    assert sorted(schemas) == ["a-a-b-c", "a-x-y-z"]
+    assert schemas["a-a-b-c"]["x-namespace"] == "a.A.B"
+    assert schemas["a-x-y-z"]["x-visibility"] == "public"
+    # Un type rangé dans un namespace se résout comme les autres dans le groupe.
+    assert _prop(schemas["a-x-y-z"], "u") == {"$ref": "a-a-b-c.schema.yaml"}
+
+
+def test_declarations_ambiantes_exportees_objets_publics() -> None:
+    schemas = _parse(
+        "export declare namespace EN { interface I { a: number } }\n"
+        "export declare class EDC { b: number; }\n"
+        "declare interface DI { c: number }\n"
+    )
+    assert {k: s["x-visibility"] for k, s in schemas.items()} == {
+        "a-en-i": "public",
+        "a-edc": "public",
+        "a-di": "internal",
+    }
+    assert set(schemas["a-edc"]["properties"]) == {"b"}
+
+
+def test_module_ancien_mot_cle_resultat_d_avant_garde() -> None:
+    # `module X { … }` (ancienne écriture de `namespace`) était déjà lu avant le
+    # ticket 5639625a : la clé, la visibilité et les méthodes d'une classe
+    # exportée ne bougent pas ; seul `x-namespace` suit le namespace d'origine.
+    objects = {
+        o.key: o
+        for o in TypeScriptParser().parse(
+            {
+                "a.ts": b"module Old { export interface O { o: number }\n"
+                b"  export class K { run(): void {} } }\n"
+            }
+        )
+    }
+    assert sorted(objects) == ["a-old-k", "a-old-o"]
+    o = load_schema(objects["a-old-o"].schema)
+    assert (o["x-visibility"], o["x-namespace"]) == ("public", "a.Old")
+    assert load_schema(objects["a-old-k"].schema)["x-visibility"] == "public"
+    methods = load_schema(objects["a-old-k"].extend or "")["methods"]
+    assert [m["name"] for m in methods] == ["run"]
+
+
+def test_declare_global_non_lu_et_jsdoc_d_une_declaration_ambiante() -> None:
+    schemas = _parse(
+        "declare global { interface Window { w: number } }\n"
+        "/** Les modes. */\nexport declare enum Mode { A }\n"
+    )
+    assert sorted(schemas) == ["a-mode"]
+    assert schemas["a-mode"]["description"] == "Les modes."
+
+
+def test_type_de_premier_niveau_prioritaire_sur_homonyme_de_namespace() -> None:
+    # La cible d'une référence déjà collectée ne bouge pas quand un namespace,
+    # désormais lu, porte un type du même nom.
+    schemas = _parse(
+        "namespace Api { export interface User { id: number } }\n"
+        "export interface User { nom: string }\n"
+        "export interface Order { u: User }\n"
+    )
+    assert _prop(schemas["a-order"], "u") == {"$ref": "a-user.schema.yaml"}
+    assert set(schemas["a-user"]["properties"]) == {"nom"}
+    assert set(schemas["a-api-user"]["properties"]) == {"id"}
+
+
+def test_alias_generique_argument_de_type_substitue() -> None:
+    schemas = _parse(
+        "export type Nullable<T> = T | null;\n"
+        "export interface User { id: number }\n"
+        "export interface A { owner: Nullable<User>; liste: Nullable<string[]>; }\n"
+    )
+    a = schemas["a-a"]
+    assert _prop(a, "owner") == {"oneOf": [{"$ref": "a-user.schema.yaml"}, {"type": "null"}]}
+    assert _prop(a, "liste") == {"type": ["array", "null"], "items": {"type": "string"}}
+    assert "required" not in a
+    assert "a-nullable" not in schemas
+
+
+def test_alias_generique_a_deux_parametres_chaque_argument_a_sa_place() -> None:
+    a = _parse(
+        "export type Paire<K, V> = { cle: K; valeurs: V[] } | null;\n"
+        "export interface A { p: Paire<string, number>; }\n"
+    )["a-a"]
+    assert _prop(a, "p") == {
+        "type": ["object", "null"],
+        "properties": {
+            "cle": {"type": "string", "x-visibility": "public"},
+            "valeurs": {"type": "array", "items": {"type": "number"}, "x-visibility": "public"},
+        },
+        "required": ["cle", "valeurs"],
+    }
+
+
+def test_alias_generique_sans_ses_arguments_parametre_jamais_rendu() -> None:
+    # Repli volontaire : sans de quoi substituer, l'alias n'est pas inliné.
+    a = _parse(
+        "export type Nullable<T> = T | null;\n"
+        "export type Paire<K, V> = [K, V];\n"
+        "export interface A { nu: Nullable; un: Paire<string>; }\n"
+    )["a-a"]
+    assert _prop(a, "nu") == {"x-unresolved-type": "Nullable"}
+    assert _prop(a, "un") == {"x-unresolved-type": "Paire<string>"}
+    assert a["required"] == ["nu", "un"]
+
+
+def test_alias_generique_recursif_ne_boucle_pas() -> None:
+    a = _parse(
+        "export type Arbre<T> = T | Arbre<T>[];\nexport interface A { racine: Arbre<number>; }\n"
+    )["a-a"]
+    assert _prop(a, "racine")["oneOf"][0] == {"type": "number"}
+
+
+def test_nom_de_propriete_entre_guillemets_sans_guillemets() -> None:
+    a = _parse("export interface A { 'content-type': string; \"x-id\": number; }\n")["a-a"]
+    assert a["properties"] == {
+        "content-type": {"type": "string", "x-visibility": "public"},
+        "x-id": {"type": "number", "x-visibility": "public"},
+    }
+    assert a["required"] == ["content-type", "x-id"]
+
+
+def test_nom_de_champ_de_classe_entre_guillemets_sans_guillemets() -> None:
+    k = _parse("export class K { 'content-type': string; }\n")["a-k"]
+    assert list(k["properties"]) == ["content-type"]
+    assert k["required"] == ["content-type"]
+
+
+def test_interfaces_fusionnees_meme_fichier_proprietes_reunies() -> None:
+    schemas = _parse(
+        "export interface Base { id: number }\n"
+        "export interface Cfg { a: string }\n"
+        "export interface Cfg extends Base { b: number; a: string }\n"
+    )
+    cfg = schemas["a-cfg"]
+    assert list(cfg["properties"]) == ["a", "b"]
+    assert cfg["required"] == ["a", "b"]
+    assert cfg["allOf"] == [{"$ref": "a-base.schema.yaml"}]
+
+
+def test_meme_nom_qualifie_dans_deux_fichiers_premier_garde_sans_fusion() -> None:
+    # `a.ts` et `a.tsx` donnent le même module : une collision de clé, pas une
+    # fusion de déclarations (qui n'existe qu'au sein d'un fichier).
+    objects = TypeScriptParser().parse(
+        {
+            "a.ts": b"export interface Cfg { a: string }\n",
+            "a.tsx": b"export interface Cfg { b: number }\n",
+        }
+    )
+    assert [(o.key, o.sources) for o in objects] == [("a-cfg", ["a.ts", "a.tsx"])]
+    assert list(load_schema(objects[0].schema)["properties"]) == ["a"]
+
+
+def test_classe_et_interface_homonymes_non_fusionnees() -> None:
+    schemas = _parse("export class Cfg { a: string }\nexport interface Cfg { b: number }\n")
+    assert schemas["a-cfg"]["x-kind"] == "class"
+    assert list(schemas["a-cfg"]["properties"]) == ["a"]
+
+
+def test_readonly_tableau_lu_comme_tableau() -> None:
+    r = _parse(
+        "export interface R { tags?: readonly string[]; ro: ReadonlyArray<string>; "
+        "t: readonly [number, string]; }\n"
+    )["a-r"]
+    tableau = {"type": "array", "items": {"type": "string"}}
+    assert _prop(r, "tags") == tableau
+    assert _prop(r, "ro") == tableau
+    assert _prop(r, "t") == {
+        "type": "array",
+        "prefixItems": [{"type": "number"}, {"type": "string"}],
+    }
+    assert r["required"] == ["ro", "t"]
+
+
+def test_enum_valeur_negative_nombre_et_compteur_repris() -> None:
+    e = _parse("export enum E { A, B = 5, C, D = 'd', E = -1, F }\n")["a-e"]
+    assert e["enum"] == [0, 5, 6, "d", -1, 0]
+    assert e["x-enum-members"] == [
+        {"name": "A"},
+        {"name": "B", "value": 5},
+        {"name": "C"},
+        {"name": "D", "value": "d"},
+        {"name": "E", "value": -1},
+        {"name": "F"},
+    ]
+
+
+def test_enum_chaine_qui_ressemble_a_un_nombre_reste_une_chaine() -> None:
+    e = _parse("export enum E { A = '-1', B = 1.5, C }\n")["a-e"]
+    assert e["enum"] == ["-1", 1.5, 2.5]
+
+
+def test_enum_expression_calculee_gardee_en_texte() -> None:
+    e = _parse("export enum E { A = 1 << 2, B = -X }\n")["a-e"]
+    assert e["enum"] == ["1 << 2", "-X"]

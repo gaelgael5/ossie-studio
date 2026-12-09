@@ -22,6 +22,7 @@ import { AttachableTypes, detailChoices, useTypesAccepting } from './detailStand
 import { RelateDialog } from './RelateDialog'
 import { DiagramExportDialog } from './DiagramExport'
 import { cartoProcessContentQuery } from './diagramQueries'
+import { useEditorContent, useEditorDirty } from './editorContent'
 import { useRelatedNames } from './relatedNames'
 import type { BpmnDelegates, BpmnElement } from './urbanBpmn'
 import { WikiHelp } from '../components/WikiHelp'
@@ -83,7 +84,7 @@ function ProcessScreen({ spaceId, branchId, processKey }: { spaceId: string; bra
   const element = useRef<BpmnElement | null>(null)
   // La collaboration que le dessin désigne, si une a été posée depuis l'ouverture.
   const collaboration = useRef('')
-  const [dirty, setDirty] = useState(false)
+  const { dirty, touch, mark, settle, reset } = useEditorDirty()
   const [continued, setContinued] = useState(false)
   const [attaching, setAttaching] = useState(false)
   const [exporting, setExporting] = useState(false)
@@ -94,8 +95,10 @@ function ProcessScreen({ spaceId, branchId, processKey }: { spaceId: string; bra
     queryFn: () => api.getCartoProcess(spaceId, branchId, processKey),
   })
   // L'éditeur garde le dessin en cours : on ne le recharge pas dans son dos (lecture
-  // partagée avec le volet de la Documentation, ticket 47ee3580).
-  const content = useQuery(cartoProcessContentQuery(spaceId, branchId, processKey))
+  // partagée avec le volet de la Documentation, ticket 47ee3580). Il reçoit
+  // `content.opened`, jamais la lecture elle-même : une relecture de l'écran ne le recrée
+  // pas tant qu'il porte des modifications non enregistrées (ticket 8e1b1bc0).
+  const content = useEditorContent(cartoProcessContentQuery(spaceId, branchId, processKey), dirty)
   const objects = useQuery({
     queryKey: ['carto-objects', spaceId, branchId],
     queryFn: () => api.listCartoObjects(spaceId, branchId),
@@ -154,15 +157,21 @@ function ProcessScreen({ spaceId, branchId, processKey }: { spaceId: string; bra
     [spaceId, branchId, processKey, summaries, t],
   )
   const save = useMutation({
+    // Avant de lire le dessin : ce qui est modifié ensuite n'est pas dans l'envoi, et
+    // l'écran reste « modifié » au retour (ticket 8ec42b4f).
+    onMutate: () => mark(),
     mutationFn: async () => {
       if (!element.current) throw new Error('éditeur absent')
       const { xml } = await element.current.save()
       return api.saveCartoProcess(spaceId, branchId, processKey, xml)
     },
-    onSuccess: async () => {
-      setDirty(false)
-      // Le contenu n'est pas relu : l'éditeur garde le dessin enregistré.
+    onSuccess: async (_saved, _variables, sentAt) => {
+      settle(sentAt)
+      // Le contenu est relu sans recharger l'éditeur, qui garde le dessin enregistré
+      // (`content.saved`, ticket 8e1b1bc0) : laissé à sa valeur d'avant, le cache faisait
+      // recréer l'éditeur à la première relecture de l'écran, dessin en cours perdu.
       await Promise.all([
+        content.saved(),
         queryClient.invalidateQueries({ queryKey: ['carto-process', spaceId, branchId, processKey], exact: true }),
         ...['carto-processes', 'carto-object', 'draft', 'draftChanges'].map((k) =>
           queryClient.invalidateQueries({ queryKey: [k] }),
@@ -238,7 +247,7 @@ function ProcessScreen({ spaceId, branchId, processKey }: { spaceId: string; bra
         </div>
       </div>
       <ErrorList messages={process.error ? errorMessages(t, process.error) : []} />
-      <ErrorList messages={content.error ? errorMessages(t, content.error) : []} />
+      <ErrorList messages={content.query.error ? errorMessages(t, content.query.error) : []} />
       {data && data.problems.length > 0 ? (
         <ErrorList messages={data.problems.map((p) => fileProblemLine(t, p))} />
       ) : null}
@@ -252,7 +261,7 @@ function ProcessScreen({ spaceId, branchId, processKey }: { spaceId: string; bra
             : []
         }
       />
-      {process.isLoading || content.isLoading ? <p className="muted">{t('loading')}</p> : null}
+      {process.isLoading || content.query.isLoading ? <p className="muted">{t('loading')}</p> : null}
       {asking && data ? (
         <AttachPrompt
           spaceId={spaceId}
@@ -262,17 +271,17 @@ function ProcessScreen({ spaceId, branchId, processKey }: { spaceId: string; bra
           onContinue={() => setContinued(true)}
         />
       ) : null}
-      {!asking && data && content.data ? (
+      {!asking && data && content.opened ? (
         <ProcessEditor
-          xml={content.data.content}
-          references={content.data.references}
+          xml={content.opened.content}
+          references={content.opened.references}
           delegates={delegates}
           readOnly={!canWrite}
           related={related}
-          onChanged={() => setDirty(true)}
+          onChanged={touch}
           onReady={(ready) => {
             element.current = ready
-            setDirty(false)
+            reset()
           }}
         />
       ) : null}

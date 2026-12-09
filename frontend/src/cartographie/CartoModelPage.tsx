@@ -198,10 +198,17 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
         ...(retirer ? { retirer_disparus: true } : {}),
       })
     },
-    onSuccess: async () => {
+    // Les saisies de l'inspecteur qui partent avec cet envoi (ticket 8ec42b4f).
+    onMutate: () => edits,
+    onSuccess: async (_saved, _retirer, sent) => {
       setDirty(false)
-      setEdits(new Map())
-      setInvalid(new Set())
+      // Seules les saisies parties, et inchangées depuis, sont effacées : l'inspecteur reste
+      // utilisable pendant l'aller-retour, et tout vider perdait ce qu'on y avait saisi
+      // entre-temps (ticket 8ec42b4f). Une saisie invalide encore en attente bloque toujours.
+      const unsent = ([ref, edit]: [string, ObjectEdit]) => sent.get(ref) !== edit
+      const pending = new Set([...edits].filter(unsent).map(([ref]) => ref))
+      setEdits((current) => new Map([...current].filter(unsent)))
+      setInvalid((current) => new Set([...current].filter((ref) => pending.has(ref))))
       // Les nouvelles relations sont désormais des objets : le modèle est réhydraté.
       await Promise.all(
         ['carto-model', 'carto-model-hydrated', 'carto-models', 'carto-objects', 'carto-object', 'draft', 'draftChanges'].map(

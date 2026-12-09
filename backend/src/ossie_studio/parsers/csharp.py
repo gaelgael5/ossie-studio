@@ -19,6 +19,7 @@ sont regroupés par module par le socle (`sources/module_functions.py`).
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -110,6 +111,9 @@ _KINDS = {
     "enum_declaration": "enum",
     "interface_declaration": "interface",
 }
+_ACCESS = frozenset({"public", "internal", "protected", "private", "file"})
+# Compilation conditionnelle : `#if` et ses branches `#elif` / `#else`.
+_PREPROC_BLOCKS = frozenset({"preproc_if", "preproc_elif", "preproc_else"})
 
 
 def _slug(name: str) -> str:
@@ -190,6 +194,11 @@ class _Type:
     def merge(self, other: _Type) -> None:
         seen = {m.name for m in self.members}
         self.members += [m for m in other.members if m.name not in seen]
+        # Une part peut seule déclarer les paramètres de type (un homonyme
+        # générique `Result<T>` est fusionné avec `Result`, faute de clé à lui :
+        # ticket d7ae0640, question ouverte) ; sans eux `T` sortait comme un
+        # type à résoudre, que le socle pouvait lier à une classe nommée `T`.
+        self.generics += [g for g in other.generics if g not in self.generics]
         self.bases += [b for b in other.bases if b not in self.bases]
         self.attributes += other.attributes
         if not self.doc:
@@ -209,6 +218,29 @@ def _text(src: bytes, node: Node | None) -> str:
 
 def _modifiers(src: bytes, node: Node) -> list[str]:
     return [_text(src, c) for c in node.named_children if c.type == "modifier"]
+
+
+def _children(node: Node) -> Iterator[Node]:
+    """Les enfants nommés d'un nœud, ceux des blocs `#if` compris.
+
+    La grammaire range le code conditionnel sous `preproc_if` : sans y descendre,
+    un type ou un membre écrit sous `#if` n'existe pas dans raw (ticket d7ae0640).
+    Toutes les branches sont lues, la condition n'est jamais évaluée : le parseur
+    ne connaît pas les symboles définis à la compilation."""
+    for child in node.named_children:
+        if child.type in _PREPROC_BLOCKS:
+            yield from _children(child)
+        else:
+            yield child
+
+
+def _unqualified(node: Node | None) -> Node | None:
+    """Le dernier segment d'un nom écrit avec son namespace (`A.B.List<T>`,
+    `global::Foo`) : lui seul dit le type. Le prendre comme nœud, et non comme
+    texte, garde ses arguments de type lisibles (ticket d7ae0640)."""
+    while node is not None and node.type in ("qualified_name", "alias_qualified_name"):
+        node = node.child_by_field_name("name")
+    return node
 
 
 def _visibility(mods: list[str], *, nested: bool) -> tuple[str, str | None]:
@@ -305,6 +337,7 @@ def _attributes(src: bytes, node: Node) -> tuple[list[dict[str, Any]], bool, int
 
 
 def _type_ref(src: bytes, node: Node | None) -> _TypeRef:
+    node = _unqualified(node)
     if node is None:
         return _TypeRef("empty")
     if node.type == "nullable_type":
@@ -330,8 +363,6 @@ def _type_ref(src: bytes, node: Node | None) -> _TypeRef:
         if base in _DICT_TYPES and len(args) >= 2:
             return _TypeRef("dict", value=_type_ref(src, args[1]))
         return _TypeRef("named", name=base)
-    if node.type == "qualified_name":
-        return _TypeRef("named", name=_text(src, node.child_by_field_name("name")))
     return _TypeRef("named", name=_text(src, node))
 
 
@@ -340,7 +371,7 @@ def _type_ref(src: bytes, node: Node | None) -> _TypeRef:
 
 def _extract_file(src: bytes, root: Node) -> list[_Type]:
     out: list[_Type] = []
-    _walk(src, root, namespace="", enclosing="", out=out, usings=())
+    _walk(src, root, namespace="", origin="", enclosing="", out=out, usings=())
     return out
 
 
@@ -367,34 +398,66 @@ def _walk(
     node: Node,
     *,
     namespace: str,
+    origin: str,
     enclosing: str,
     out: list[_Type],
     usings: tuple[str, ...],
 ) -> None:
-    current = namespace
+    """`origin` : le namespace complet, englobants compris (`A.B`), écrit dans
+    `x-namespace`. `namespace` : celui qui entre dans la clé de l'objet.
+
+    Écart volontaire entre les deux (ticket d7ae0640) : pour un namespace
+    imbriqué, la clé ne porte que le plus intérieur (`b-c`, historique). La
+    faire suivre `origin` (`a-b-c`) change l'identité d'objets déjà collectés,
+    que des assets citent : décision laissée à Gael, non prise ici."""
+    current, full = namespace, origin
     usings = _level_usings(src, node, usings)
-    for child in node.named_children:
+    for child in _children(node):
         if child.type == "file_scoped_namespace_declaration":
             # S'applique à tous les frères qui suivent dans le fichier.
-            current = _text(src, child.child_by_field_name("name"))
+            current = full = _text(src, child.child_by_field_name("name"))
         elif child.type == "namespace_declaration":
             ns = _text(src, child.child_by_field_name("name"))
             body = child.child_by_field_name("body")
-            _walk(src, body or child, namespace=ns, enclosing="", out=out, usings=usings)
+            _walk(
+                src,
+                body or child,
+                namespace=ns,
+                origin=f"{full}.{ns}" if full else ns,
+                enclosing="",
+                out=out,
+                usings=usings,
+            )
         elif child.type in _KINDS:
-            info = _build_type(src, child, namespace=current, enclosing=enclosing)
+            info = _build_type(src, child, namespace=current, origin=full, enclosing=enclosing)
             info.usings = list(usings)
             out.append(info)
             body = child.child_by_field_name("body")
             inner = _text(src, child.child_by_field_name("name"))
             if body is not None:
                 deeper = f"{enclosing}.{inner}" if enclosing else inner
-                _walk(src, body, namespace=current, enclosing=deeper, out=out, usings=usings)
+                _walk(
+                    src,
+                    body,
+                    namespace=current,
+                    origin=full,
+                    enclosing=deeper,
+                    out=out,
+                    usings=usings,
+                )
         elif child.type == "declaration_list":
-            _walk(src, child, namespace=current, enclosing=enclosing, out=out, usings=usings)
+            _walk(
+                src,
+                child,
+                namespace=current,
+                origin=full,
+                enclosing=enclosing,
+                out=out,
+                usings=usings,
+            )
 
 
-def _build_type(src: bytes, node: Node, *, namespace: str, enclosing: str) -> _Type:
+def _build_type(src: bytes, node: Node, *, namespace: str, origin: str, enclosing: str) -> _Type:
     name = _text(src, node.child_by_field_name("name")) or "?"
     qualified = ".".join(p for p in (namespace, enclosing, name) if p)
     mods = _modifiers(src, node)
@@ -424,15 +487,13 @@ def _build_type(src: bytes, node: Node, *, namespace: str, enclosing: str) -> _T
         generics=generics,
         bases=bases,
         attributes=attributes,
-        namespace=namespace,
+        namespace=origin,
     )
     if info.kind == "enum":
         body = node.child_by_field_name("body")
         if body is not None:
             info.enum_members = [
-                _enum_member(src, m)
-                for m in body.named_children
-                if m.type == "enum_member_declaration"
+                _enum_member(src, m) for m in _children(body) if m.type == "enum_member_declaration"
             ]
     else:
         info.members = _members(src, node)
@@ -461,22 +522,26 @@ def _enum_member(src: bytes, node: Node) -> dict[str, Any]:
     return enum_member(_text(src, node.child_by_field_name("name")), value, doc)
 
 
-def _simple_base(src: bytes, node: Node) -> str:
-    if node.type == "generic_name":
+def _simple_base(src: bytes, node: Node | None) -> str:
+    node = _unqualified(node)
+    if node is not None and node.type == "generic_name":
         ident = next((c for c in node.named_children if c.type == "identifier"), None)
         return _text(src, ident)
-    if node.type == "qualified_name":
-        return _text(src, node.child_by_field_name("name"))
     return _text(src, node)
 
 
 def _members(src: bytes, node: Node) -> list[_Member]:
     members: list[_Member] = []
+    kind = _KINDS[node.type]
     # Record positionnel : paramètres du constructeur primaire → propriétés,
     # documentées par les `<param>` du commentaire du record.
     param_docs = _doc_params(src, node)
     for params in node.named_children:
-        if params.type != "parameter_list":
+        # Une classe ou une struct à constructeur primaire (C# 12) porte la même
+        # liste de paramètres, mais ce sont alors des arguments (dépendances
+        # injectées), pas des propriétés : seul le genre « record » en fait des
+        # membres (ticket d7ae0640).
+        if params.type != "parameter_list" or kind != "record":
             continue
         for param in params.named_children:
             if param.type != "parameter":
@@ -496,9 +561,12 @@ def _members(src: bytes, node: Node) -> list[_Member]:
     body = node.child_by_field_name("body")
     if body is None:
         return members
-    for decl in body.named_children:
+    for decl in _children(body):
         mods = _modifiers(src, decl)
-        if decl.type == "property_declaration" and "public" in mods and "static" not in mods:
+        # Membre d'interface sans mot-clé d'accès : public, comme ses méthodes
+        # (`_methods`). Sans cette règle une interface sortait sans propriété.
+        public = "public" in mods or (kind == "interface" and not _ACCESS & set(mods))
+        if decl.type == "property_declaration" and public and "static" not in mods:
             attrs, req, maxlen = _attributes(src, decl)
             members.append(
                 _Member(
@@ -506,7 +574,8 @@ def _members(src: bytes, node: Node) -> list[_Member]:
                     _type_ref(src, decl.child_by_field_name("type")),
                     _doc_comment(src, decl),
                     attrs,
-                    req,
+                    # Le mot-clé `required` (C# 11) oblige comme l'attribut `[Required]`.
+                    req or "required" in mods,
                     maxlen,
                 )
             )
@@ -516,6 +585,7 @@ def _members(src: bytes, node: Node) -> list[_Member]:
                 continue
             type_ref = _type_ref(src, var.child_by_field_name("type"))
             attrs, req, maxlen = _attributes(src, decl)
+            req = req or "required" in mods
             doc = _doc_comment(src, decl)
             for declr in var.named_children:
                 if declr.type == "variable_declarator":
@@ -536,7 +606,7 @@ def _methods(src: bytes, node: Node, info: _Type) -> list[_Method]:
     if body is None:
         return []
     methods: list[_Method] = []
-    for decl in body.named_children:
+    for decl in _children(body):
         if decl.type != "method_declaration":
             continue
         name = _text(src, decl.child_by_field_name("name"))
@@ -549,7 +619,7 @@ def _methods(src: bytes, node: Node, info: _Type) -> list[_Method]:
                         line=decl.start_point[0] + 1)  # fmt: skip
             continue
         mods = _modifiers(src, decl)
-        has_access = any(m in mods for m in ("public", "internal", "protected", "private", "file"))
+        has_access = bool(_ACCESS & set(mods))
         if info.kind == "interface" and not has_access:
             visibility, source = "public", None
         else:
@@ -637,6 +707,7 @@ def _result_ref(src: bytes, node: Node | None) -> _TypeRef | None:
     """Le vrai résultat d'une méthode : `Task<Commande>`, `ActionResult<Commande>`
     → `Commande` ; `IAsyncEnumerable<T>` → liste de T ; None sans résultat (`void`,
     `Task`, `IActionResult`…)."""
+    node = _unqualified(node)
     while node is not None and node.type == "generic_name":
         ident = next((c for c in node.named_children if c.type == "identifier"), None)
         base = _text(src, ident)
@@ -648,7 +719,7 @@ def _result_ref(src: bytes, node: Node | None) -> _TypeRef | None:
             return None
         if base == "IAsyncEnumerable":
             return _TypeRef("array", inner=_type_ref(src, args[0]))
-        node = args[0]
+        node = _unqualified(args[0])
     if node is None or _text(src, node) in _NO_RESULT:
         return None
     return _type_ref(src, node)
@@ -960,7 +1031,9 @@ class CSharpParser:
     # 1.4 : méthodes et points d'entrée (ticket f1cc03c4) — tout est relu une fois.
     # 1.5 : membres des enums (`x-enum-members`, ticket a972e813) ; le changement de
     # version fait relire les fichiers déjà collectés, sans migration à la main.
-    version = f"1.5-ts{grammar_version('csharp')}"
+    # 1.6 : `x-namespace` complet, constructeur primaire, propriétés d'interface,
+    # blocs `#if`, types écrits avec leur namespace, `required` (ticket d7ae0640).
+    version = f"1.6-ts{grammar_version('csharp')}"
 
     def globs(self) -> list[str]:
         return list(_GLOBS)

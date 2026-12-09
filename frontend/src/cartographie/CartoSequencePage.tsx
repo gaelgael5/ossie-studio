@@ -34,6 +34,7 @@ import {
 import { SequenceToolbox } from './SequenceToolbox'
 import { DiagramExportDialog } from './DiagramExport'
 import { cartoSequenceContentQuery, sequenceOpening, sequenceServerReferences } from './diagramQueries'
+import { useEditorContent, useEditorDirty } from './editorContent'
 import { useRelatedNames } from './relatedNames'
 import { SEQUENCES_TAB_PATH, SEQUENCE_INVALIDATED } from './SequencesTab'
 import { participantAlias, sequenceErrorOf } from './urbanSequence'
@@ -116,7 +117,7 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
   const applyRef = useRef<((id: string, patch: SequencePatch) => void) | null>(null)
   const [attaching, setAttaching] = useState(false)
   const [exporting, setExporting] = useState(false)
-  const [dirty, setDirty] = useState(false)
+  const { dirty, touch, mark, settle, reset } = useEditorDirty()
   const [view, setView] = useState<SequenceView>('diagram')
   const [selection, setSelection] = useState<SequenceItem[]>([])
   const [model, setModel] = useState<SequenceModel>(EMPTY_MODEL)
@@ -135,17 +136,22 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
   // serait monté en lecture seule, puis recréé.
   const showEditor = session.data !== undefined && rightsReady && data !== undefined
   const editing = canWrite && showEditor
-  // Hors de la clé de la séquence : un rattachement ou un enregistrement ne recharge pas
-  // l'éditeur dans le dos de la personne (lecture partagée avec le volet de la
-  // Documentation, ticket 47ee3580).
-  const content = useQuery({ ...cartoSequenceContentQuery(spaceId, branchId, sequenceKey), enabled: showEditor })
+  // Hors de la clé de la séquence : un rattachement ne relit pas le contenu (lecture
+  // partagée avec le volet de la Documentation, ticket 47ee3580). L'éditeur reçoit
+  // `opened`, jamais la lecture elle-même : une relecture de l'écran ne le recrée pas tant
+  // qu'il porte des modifications non enregistrées (ticket 8e1b1bc0).
+  const content = useEditorContent(
+    { ...cartoSequenceContentQuery(spaceId, branchId, sequenceKey), enabled: showEditor },
+    dirty,
+  )
+  const opened = content.opened
   // Les références trouvées par le serveur (noms à jour, introuvables) : objets liés au
   // diagramme et liens des participants et des messages (ticket 481c0dc1). L'annexe ouverte
   // avec ces noms : l'éditeur les applique (la source du nom est l'objet Ossie), le marqueur
   // du composant les montre.
-  const current = useMemo(() => sequenceServerReferences(content.data), [content.data])
+  const current = useMemo(() => sequenceServerReferences(opened), [opened])
   const found = useMemo(() => foundReferences(current), [current])
-  const opening = useMemo(() => sequenceOpening(content.data, current), [content.data, current])
+  const opening = useMemo(() => sequenceOpening(opened, current), [opened, current])
   const tools = useQuery({
     queryKey: [...summaryKey, 'outils'],
     queryFn: () => api.getCartoSequenceToolbox(spaceId, branchId, sequenceKey),
@@ -167,6 +173,9 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
     onSuccess: () => invalidate(),
   })
   const save = useMutation({
+    // Avant de lire le diagramme : ce qui est modifié ensuite n'est pas dans l'envoi, et
+    // l'écran reste « modifié » au retour (ticket 8ec42b4f).
+    onMutate: () => mark(),
     mutationFn: () => {
       if (!element.current) throw new Error('éditeur absent')
       const source = element.current.getSource()
@@ -174,10 +183,13 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
       for (const kept of SERVER_KEYS) delete extend[kept]
       return api.saveCartoSequence(spaceId, branchId, sequenceKey, { mermaid: source.mermaid, extend })
     },
-    onSuccess: async () => {
-      setDirty(false)
-      // Le contenu n'est pas relu : l'éditeur garde le modèle enregistré.
+    onSuccess: async (_saved, _variables, sentAt) => {
+      settle(sentAt)
+      // Le contenu est relu sans recharger l'éditeur, qui garde le modèle enregistré
+      // (`content.saved`, ticket 8e1b1bc0) : laissé à sa valeur d'avant, le cache faisait
+      // recréer l'éditeur à la première relecture de l'écran, modèle en cours perdu.
       await Promise.all([
+        content.saved(),
         queryClient.invalidateQueries({ queryKey: summaryKey, exact: true }),
         ...['carto-sequences', 'carto-object', 'draft', 'draftChanges'].map((k) =>
           queryClient.invalidateQueries({ queryKey: [k] }),
@@ -192,7 +204,7 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
     mutationFn: () => api.deleteCartoSequence(spaceId, branchId, sequenceKey),
     onSuccess: async () => {
       // La séquence n'existe plus : on ne la relit pas, on revient à la liste.
-      setDirty(false)
+      reset()
       release()
       queryClient.removeQueries({ queryKey: summaryKey })
       await Promise.all(
@@ -409,7 +421,7 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
         </div>
       </div>
       <ErrorList
-        messages={[sequence.error, content.error, detach.error, remove.error].flatMap((e) => (e ? errorMessages(t, e) : []))}
+        messages={[sequence.error, content.query.error, detach.error, remove.error].flatMap((e) => (e ? errorMessages(t, e) : []))}
       />
       <ErrorList
         messages={
@@ -454,16 +466,16 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
                 className="carto-seq-split"
                 left={
                   <div className="carto-seq-main">
-                    {content.isLoading ? <p className="muted">{t('loading')}</p> : null}
-                    {content.data ? (
+                    {content.query.isLoading ? <p className="muted">{t('loading')}</p> : null}
+                    {opened ? (
                       <SequenceEditor
-                        mermaid={content.data.mermaid}
+                        mermaid={opened.mermaid}
                         extend={opening}
                         view={view}
                         readOnly={!editing}
                         related={related}
                         onChanged={() => {
-                          if (editing) setDirty(true)
+                          if (editing) touch()
                           refresh()
                         }}
                         onSelect={(selected) => {
@@ -475,7 +487,7 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
                           element.current = opened
                           applyRef.current = null
                           setReady(true)
-                          setDirty(false)
+                          reset()
                           setSelection([])
                           setModel(opened.getModel())
                         }}
@@ -489,7 +501,7 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
                       selection={selection}
                       participants={model.participants}
                       tools={tools.data}
-                      references={content.data?.references ?? []}
+                      references={opened?.references ?? []}
                       found={found}
                       readOnly={!editing}
                       summary={

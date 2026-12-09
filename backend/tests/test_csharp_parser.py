@@ -184,7 +184,8 @@ def test_fichier_sans_type_ne_produit_rien() -> None:
 
 
 def test_version_inclut_la_grammaire() -> None:
-    assert CSharpParser().version.startswith("1.5-ts")
+    # 1.6 : la sortie a changé (ticket d7ae0640), les fichiers collectés sont relus.
+    assert CSharpParser().version.startswith("1.6-ts")
 
 
 def test_namespace_d_origine() -> None:
@@ -287,3 +288,185 @@ def test_enum_membre_documente_et_flags_en_texte() -> None:
         {"name": "Tout", "value": "Lire | Ecrire"},
         {"name": "Neg", "value": -1},
     ]
+
+
+# --- Sept cas d'extraction fausse (ticket d7ae0640) ----------------------------
+
+
+def _objects(code: str) -> dict[str, tuple[dict, dict]]:
+    """Par clé : (schéma, extension), l'extension vide quand l'objet n'en a pas."""
+    return {
+        o.key: (load_schema(o.schema), load_schema(o.extend) if o.extend else {})
+        for o in CSharpParser().parse({"a.cs": code.encode("utf-8")})
+    }
+
+
+def test_namespace_imbrique_x_namespace_complet() -> None:
+    schemas = _parse("namespace A { namespace B { public class C { public int X {get;set;} } } }")
+    # La clé reste celle d'avant (`b-c`) : la passer à `a-b-c` change l'identité
+    # d'un objet déjà collecté, décision laissée à Gael par le ticket.
+    assert list(schemas) == ["b-c"]
+    assert schemas["b-c"]["x-namespace"] == "A.B"
+
+
+def test_namespace_imbrique_sur_trois_niveaux_x_namespace_complet() -> None:
+    schemas = _parse("namespace A { namespace B.C { namespace D { class E {} } } }")
+    assert [s["x-namespace"] for s in schemas.values()] == ["A.B.C.D"]
+
+
+def test_namespace_de_portee_fichier_inchange() -> None:
+    schemas = _parse("namespace N; public class C { public int X {get;set;} }")
+    assert list(schemas) == ["n-c"]
+    assert schemas["n-c"]["x-namespace"] == "N"
+
+
+def test_homonyme_generique_parametre_de_type_reconnu_dans_l_objet_commun() -> None:
+    # `Result` et `Result<T>` restent un seul objet tant que la forme de la clé du
+    # générique n'est pas décidée (question à Gael du ticket) ; au moins, `T` n'y
+    # sort plus comme un type à résoudre.
+    schemas = _parse(
+        "namespace N; public class Result { public bool Ok {get;set;} }"
+        " public class Result<T> { public T Value {get;set;} }"
+    )
+    result = schemas["n-result"]
+    assert result["x-generic-parameters"] == ["T"]
+    assert result["properties"]["Value"] == {"x-generic-type": "T", "x-visibility": "public"}
+    assert result["properties"]["Ok"]["type"] == "boolean"
+
+
+def test_constructeur_primaire_de_classe_ou_de_struct_parametres_pas_des_proprietes() -> None:
+    schemas = _parse(
+        "namespace N;"
+        " public class OrderService(IOrderRepository repo, ILogger<OrderService> logger)"
+        " { public int Count {get;set;} }"
+        " public struct S(int a) { }"
+    )
+    assert list(schemas["n-orderservice"]["properties"]) == ["Count"]
+    assert "properties" not in schemas["n-s"]
+
+
+def test_record_et_record_struct_gardent_leurs_parametres_en_proprietes() -> None:
+    schemas = _parse(
+        "namespace N; public record Point(double X, double Y);"
+        " public record struct P(int A); public record class RC(int B) { public int C {get;set;} }"
+    )
+    assert list(schemas["n-point"]["properties"]) == ["X", "Y"]
+    assert list(schemas["n-p"]["properties"]) == ["A"]
+    assert list(schemas["n-rc"]["properties"]) == ["B", "C"]
+
+
+def test_interface_proprietes_sans_mot_cle_publiques() -> None:
+    objects = _objects(
+        "namespace N; public interface IFoo {"
+        " string Name { get; } int Age { get; set; } void Run();"
+        " private string Cache { get; } static string Partage { get; } public string Dit { get; }"
+        " }"
+    )
+    schema, extend = objects["n-ifoo"]
+    assert schema["properties"] == {
+        "Name": {"type": "string", "x-nullability": "unknown", "x-visibility": "public"},
+        "Age": {"type": "integer", "format": "int32", "x-visibility": "public"},
+        "Dit": {"type": "string", "x-nullability": "unknown", "x-visibility": "public"},
+    }
+    assert schema["required"] == ["Age"]
+    assert [m["name"] for m in extend["methods"]] == ["Run"]
+
+
+def test_classe_propriete_sans_mot_cle_toujours_ignoree() -> None:
+    # Sans mot-clé, un membre de classe est privé : seule l'interface change.
+    schemas = _parse("namespace N; public class C { string Cache { get; set; } }")
+    assert "properties" not in schemas["n-c"]
+
+
+def test_compilation_conditionnelle_types_et_membres_lus() -> None:
+    objects = _objects(
+        "namespace N;\n"
+        "#if NET8_0\n"
+        "public class OnlyNet8 { public int X {get;set;} }\n"
+        "#endif\n"
+        "public class Always {\n"
+        "#if DEBUG\n"
+        " public int Dbg {get;set;}\n"
+        " public void Trace() {}\n"
+        "#endif\n"
+        " public int Y {get;set;} }\n"
+    )
+    assert sorted(objects) == ["n-always", "n-onlynet8"]
+    assert list(objects["n-onlynet8"][0]["properties"]) == ["X"]
+    assert list(objects["n-always"][0]["properties"]) == ["Dbg", "Y"]
+    assert [m["name"] for m in objects["n-always"][1]["methods"]] == ["Trace"]
+
+
+def test_compilation_conditionnelle_toutes_les_branches_lues_sans_evaluer() -> None:
+    objects = _objects(
+        "namespace N;\n"
+        "#if A\n"
+        "public class PourA { }\n"
+        "#elif B\n"
+        "public class PourB { }\n"
+        "#else\n"
+        "public class Sinon { }\n"
+        "#endif\n"
+        "public class C {\n"
+        "#if A\n"
+        " public int Vrai {get;set;}\n"
+        "#else\n"
+        " public int Faux {get;set;}\n"
+        " public class Dedans { }\n"
+        "#endif\n"
+        "}\n"
+        "public enum E {\n"
+        " Un,\n"
+        "#if A\n"
+        " Deux,\n"
+        "#endif\n"
+        "}\n"
+    )
+    assert sorted(objects) == ["n-c", "n-c-dedans", "n-e", "n-poura", "n-pourb", "n-sinon"]
+    assert list(objects["n-c"][0]["properties"]) == ["Faux", "Vrai"]
+    assert objects["n-e"][0]["enum"] == ["Un", "Deux"]
+
+
+def test_type_ecrit_avec_son_namespace_lu_comme_son_dernier_segment() -> None:
+    objects = _objects(
+        "namespace N; public class Q : Some.Ns.Base<int> {"
+        " public System.Collections.Generic.List<Foo> Items {get;set;}"
+        " public System.Nullable<int> Nb {get;set;}"
+        " public global::System.Collections.Generic.Dictionary<string, int> M {get;set;}"
+        " public global::System.Guid Id {get;set;}"
+        " public global::Foo Direct {get;set;}"
+        " public System.Threading.Tasks.Task<Foo> Get() => null;"
+        " }"
+    )
+    schema, extend = objects["n-q"]
+    props = {
+        name: {k: v for k, v in prop.items() if k not in ("x-visibility", "x-nullability")}
+        for name, prop in schema["properties"].items()
+    }
+    assert props == {
+        "Items": {"type": "array", "items": {"x-unresolved-type": "Foo"}},
+        "Nb": {"type": "integer", "format": "int32"},
+        "M": {"type": "object", "additionalProperties": {"type": "integer", "format": "int32"}},
+        "Id": {"type": "string", "format": "uuid"},
+        "Direct": {"x-unresolved-type": "Foo"},
+    }
+    assert schema["required"] == ["Id"]
+    # Même lecture pour un type de base et pour le résultat d'une méthode.
+    assert schema["allOf"] == [{"x-unresolved-type": "Base"}]
+    assert extend["methods"][0]["returns"] == {
+        "type": "System.Threading.Tasks.Task<Foo>",
+        "schema": {"x-unresolved-type": "Foo"},
+    }
+
+
+def test_modificateur_required_propriete_obligatoire() -> None:
+    schemas = _parse(
+        "namespace N; public class T {"
+        " public required string R {get;set;} public required string F;"
+        " public string Libre {get;set;} }"
+    )
+    t = schemas["n-t"]
+    assert t["properties"]["R"] == {"type": "string", "x-visibility": "public"}
+    assert t["properties"]["F"] == {"type": "string", "x-visibility": "public"}
+    assert t["required"] == ["F", "R"]
+    assert t["properties"]["Libre"]["x-nullability"] == "unknown"

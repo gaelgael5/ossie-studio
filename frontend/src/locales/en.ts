@@ -5146,6 +5146,16 @@ export const en = {
     refRowModified: 'modified',
     refRowDeleted: 'deleted',
     refRowError: 'error',
+    refRowChangedElsewhere: 'changed elsewhere',
+    refRowRemovedElsewhere: 'deleted elsewhere',
+    refValuesChangedElsewhere:
+      'The list changed elsewhere while you were editing: your pending changes are kept, on top of the up-to-date list.',
+    refValuesConflicts_one:
+      '{{count}} value changed or deleted here was also changed elsewhere: check it before saving.',
+    refValuesConflicts_other:
+      '{{count}} values changed or deleted here were also changed elsewhere: check them before saving.',
+    refValueGone:
+      'This value is no longer in the list: it was deleted or replaced elsewhere. Your input can no longer be applied to it.',
     refSummaryItems_one: '{{count}} item ›',
     refSummaryItems_other: '{{count}} items ›',
     refSummaryNone: 'none',
@@ -6678,6 +6688,7 @@ export const en = {
       unresolved_type: 'Type not found in the contract: the field that cites it is marked unresolved (x-unresolved-type).',
       external_import: 'External import not followed: what it brings (contract types, file included by a diagram) is missing.',
       diagram_unclosed: 'PlantUML block without an end: the @end… line closing the @start… is missing.',
+      declaration_unread: 'Declaration the parser could not read: its object is missing from raw.',
       sf_describe_refused: 'The connection’s user cannot describe this object.',
       sf_quota_reserved: 'Not read this time: the collection stopped to spare the org’s API quota.',
       sf_quota_exhausted: 'Not read this time: Salesforce refused the call (API request limit reached).',
@@ -6734,6 +6745,7 @@ export const en = {
       unresolved_type: 'The type shown is neither defined in the file nor a standard type. Add it to the contract if needed.',
       external_import: 'The file shown is not read: declare its types in the contract, or add the file to the source if it is a WSDL. A PlantUML !include is never followed: the diagram is kept without what it includes.',
       diagram_unclosed: 'Add the end line (@enduml, @endmindmap…) of the block shown. The text is kept as is and stays readable in the raw explorer.',
+      declaration_unread: 'The annotated class, interface or object starting at the line shown was not recognised; the rest of the file is read. The passage often contains a body written on a single line, or the file does not end with a line break: writing it on several lines, or adding the final line break, usually lets it be read.',
       sf_describe_refused: 'The code returned by Salesforce is shown above. Other objects are collected; this one keeps its last schema if it had one. To collect it, give the connection’s user the right to read it.',
       sf_quota_reserved: 'The object keeps its last schema. Run the collection again once the org’s quota is back (it is counted over 24 hours), or lower the reserve in the source settings.',
       sf_quota_exhausted: 'The object keeps its last schema. The org’s 24-hour quota is used up, or too many long-running requests are running in the org at once: run the collection again later.',

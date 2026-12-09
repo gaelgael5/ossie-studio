@@ -2,8 +2,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
-import { Link, RouterProvider, createMemoryRouter, useNavigate } from 'react-router-dom'
-import { UnsavedProvider, useDirty, useSaveShortcut, useUnsaved } from './unsaved'
+import { Link, RouterProvider, createMemoryRouter, useLocation, useNavigate } from 'react-router-dom'
+import { UnsavedProvider, useDirty, useSaveShortcut, useSwitchGuard, useUnsaved } from './unsaved'
 
 // Bug 5a6b0213 : demander s'il faut enregistrer avant de quitter l'écran.
 
@@ -163,5 +163,115 @@ describe('Cmd+S / Ctrl+S (ticket 718f28e5)', () => {
     expect(await screen.findByText('ailleurs')).toBeInTheDocument()
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(save).toHaveBeenCalledTimes(1)
+  })
+})
+
+// Ticket 0820f4ac : un écran qui porte l'objet en cours d'édition dans un paramètre de
+// l'adresse (le document ouvert de la Documentation) le déclare ; changer ce paramètre,
+// même sur le même chemin, c'est quitter. Les autres paramètres, et les écrans qui ne
+// déclarent rien, ne retiennent pas.
+function ParamEditor({ leaveParams }: { leaveParams?: string[] }) {
+  const [dirty, setDirty] = useState(false)
+  useUnsaved('doc', { label: 'Document', dirty, saveable: true, leaveParams }, () => Promise.resolve())
+  const { guard, dialog } = useSwitchGuard()
+  const navigate = useNavigate()
+  const location = useLocation()
+  return (
+    <>
+      <button type="button" onClick={() => setDirty(true)}>
+        modifier
+      </button>
+      <Link to="/ecran?doc=b">autre document</Link>
+      <Link to="/ecran?doc=a&q=x">filtrer</Link>
+      <Link to="/ailleurs">partir</Link>
+      <button type="button" onClick={() => guard([''], () => navigate('/ecran?doc=b'))}>
+        ouvrir b
+      </button>
+      <button type="button" onClick={() => guard([''], () => undefined)}>
+        ouvrir une fenêtre
+      </button>
+      {dialog}
+      <output aria-label="adresse">{location.pathname + location.search}</output>
+    </>
+  )
+}
+
+function setupParams(leaveParams?: string[]) {
+  const router = createMemoryRouter(
+    [
+      {
+        path: '/ecran',
+        element: (
+          <UnsavedProvider>
+            <ParamEditor leaveParams={leaveParams} />
+          </UnsavedProvider>
+        ),
+      },
+      { path: '/ailleurs', element: <p>ailleurs</p> },
+    ],
+    { initialEntries: ['/ecran?doc=a'] },
+  )
+  render(<RouterProvider router={router} />)
+  return router
+}
+
+const address = () => screen.getByRole('status', { name: 'adresse' }).textContent
+
+describe('garde de sortie : paramètres de l’adresse déclarés (ticket 0820f4ac)', () => {
+  it('le paramètre déclaré change : la question est posée, avec les mots d’un changement dans l’écran', async () => {
+    const user = userEvent.setup()
+    setupParams(['doc'])
+    await user.click(screen.getByRole('button', { name: 'modifier' }))
+    await user.click(screen.getByRole('link', { name: 'autre document' }))
+    const dialog = screen.getByRole('dialog', { name: 'Modifications non enregistrées' })
+    expect(dialog).toHaveTextContent('ce que tu ouvres s’appuie sur la version enregistrée')
+    await user.click(screen.getByRole('button', { name: 'Rester' }))
+    expect(address()).toBe('/ecran?doc=a')
+    await user.click(screen.getByRole('link', { name: 'autre document' }))
+    await user.click(screen.getByRole('button', { name: 'Continuer sans enregistrer' }))
+    expect(address()).toBe('/ecran?doc=b')
+  })
+
+  it('un autre paramètre change (filtre, recherche) : pas de question', async () => {
+    const user = userEvent.setup()
+    setupParams(['doc'])
+    await user.click(screen.getByRole('button', { name: 'modifier' }))
+    await user.click(screen.getByRole('link', { name: 'filtrer' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(address()).toBe('/ecran?doc=a&q=x')
+  })
+
+  it('sans déclaration (Référentiels, Définitions…) : un paramètre qui change ne retient pas ; le chemin, toujours', async () => {
+    const user = userEvent.setup()
+    setupParams()
+    await user.click(screen.getByRole('button', { name: 'modifier' }))
+    await user.click(screen.getByRole('link', { name: 'autre document' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(address()).toBe('/ecran?doc=b')
+    await user.click(screen.getByRole('link', { name: 'partir' }))
+    expect(screen.getByRole('dialog')).toHaveTextContent('Les enregistrer avant de quitter ?')
+    expect(screen.getByRole('button', { name: 'Quitter sans enregistrer' })).toBeInTheDocument()
+  })
+
+  it('déjà demandé par la fenêtre d’un changement dans l’écran : la navigation qui suit ne repose pas la question', async () => {
+    const user = userEvent.setup()
+    setupParams(['doc'])
+    await user.click(screen.getByRole('button', { name: 'modifier' }))
+    await user.click(screen.getByRole('button', { name: 'ouvrir b' }))
+    await user.click(screen.getByRole('button', { name: 'Continuer sans enregistrer' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(address()).toBe('/ecran?doc=b')
+  })
+
+  it('ce laissez-passer ne dure que la réponse : la navigation d’après est de nouveau retenue', async () => {
+    const user = userEvent.setup()
+    setupParams(['doc'])
+    await user.click(screen.getByRole('button', { name: 'modifier' }))
+    await user.click(screen.getByRole('button', { name: 'ouvrir une fenêtre' }))
+    await user.click(screen.getByRole('button', { name: 'Continuer sans enregistrer' }))
+    // Rien n'a été abandonné (pas de `discard`) : l'onglet est toujours modifié.
+    await user.click(screen.getByRole('link', { name: 'autre document' }))
+    expect(screen.getByRole('dialog', { name: 'Modifications non enregistrées' })).toBeInTheDocument()
+    expect(address()).toBe('/ecran?doc=a')
   })
 })

@@ -18,7 +18,7 @@ par fichier dans l'index `functions-typescript.yaml`, que le socle range dans le
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from tree_sitter import Node
@@ -128,6 +128,9 @@ class _TypeRef:
     expr: str = ""
     nullable: bool = False
     optional: bool = False
+    # Arguments d'un type nommé écrit `Nom<A, B>` : lus seulement pour un alias
+    # générique du groupe, où ils remplacent ses paramètres (`_substitute`).
+    args: list[_TypeRef] = field(default_factory=list)
 
 
 @dataclass
@@ -155,6 +158,8 @@ class _Decl:
     alias_ref: _TypeRef | None = None  # alias de type non objet (résolution inline)
     namespace: str = ""
     methods: list[_Func] = field(default_factory=list)
+    alias_params: list[str] = field(default_factory=list)  # `T` de `type X<T> = …`
+    scope: str = ""  # namespaces englobants (`Api`, `A.B`), "" au premier niveau
 
 
 @dataclass
@@ -192,10 +197,16 @@ def _text(src: bytes, node: Node | None) -> str:
 
 def _jsdoc(src: bytes, node: Node) -> str:
     prev = node.prev_sibling
-    # Une déclaration exportée est enveloppée : le JSDoc précède l'`export`.
-    if (prev is None or prev.type != "comment") and node.parent is not None:
-        if node.parent.type == "export_statement":
-            prev = node.parent.prev_sibling
+    # Une déclaration exportée ou ambiante est enveloppée (`export`, `declare`,
+    # voire les deux) : le JSDoc précède l'enveloppe la plus extérieure.
+    holder = node
+    while (
+        (prev is None or prev.type != "comment")
+        and holder.parent is not None
+        and holder.parent.type in ("export_statement", "ambient_declaration")
+    ):
+        holder = holder.parent
+        prev = holder.prev_sibling
     return _comment_doc(src, prev)
 
 
@@ -292,7 +303,17 @@ def _type_ref(src: bytes, node: Node | None) -> _TypeRef:
         child = node.named_children[0] if node.named_children else None
         if child is not None and child.type == "null":
             return _TypeRef("null")
+        # La grammaire rend `undefined` dans un type comme un littéral. Reconnu au
+        # genre du nœud, jamais au texte : `'undefined'` écrit en chaîne est une
+        # valeur et doit le rester (ticket 5639625a).
+        if child is not None and child.type == "undefined":
+            return _TypeRef("undefined")
         return _TypeRef("enum", literals=[_literal_of(src, node)])
+    if kind == "readonly_type":
+        # `readonly string[]` : le modificateur interdit d'écrire, il ne change pas
+        # la forme de la donnée (ticket 5639625a).
+        inner = node.named_children[0] if node.named_children else None
+        return _type_ref(src, inner)
     if kind == "array_type":
         inner = node.named_children[0] if node.named_children else None
         return _TypeRef("array", inner=_type_ref(src, inner))
@@ -318,15 +339,24 @@ def _generic_ref(src: bytes, node: Node) -> _TypeRef:
         return _TypeRef("array", inner=_type_ref(src, args[0]))
     if base in _DICT_GENERICS and len(args) >= 2:
         return _TypeRef("dict", value=_type_ref(src, args[1]))
+    written = re.sub(r"\s+", " ", _text(src, node)).strip()
     if base in _UTILITY_GENERICS:
-        return _TypeRef("unresolved", expr=re.sub(r"\s+", " ", _text(src, node)).strip())
-    return _TypeRef("named", name=base)
+        return _TypeRef("unresolved", expr=written)
+    return _TypeRef("named", name=base, args=[_type_ref(src, a) for a in args], expr=written)
 
 
 def _union_ref(operands: list[_TypeRef]) -> _TypeRef:
-    nullable = any(o.kind == "null" for o in operands)
-    optional = any(o.kind == "undefined" for o in operands)
-    rest = [o for o in operands if o.kind not in ("null", "undefined")]
+    # Une union de trois types arrive en unions emboîtées à gauche
+    # (`(A | null) | B`) : l'opérande interne, déjà réduit, ne porte plus son
+    # `null` ni son `undefined` que dans ses marqueurs. Ils sont remontés et
+    # l'union interne mise à plat ; sans cela un `null` qui n'est pas écrit en
+    # dernier se perd et le champ sort obligatoire (ticket 5639625a).
+    nullable = any(o.kind == "null" or o.nullable for o in operands)
+    optional = any(o.kind == "undefined" or o.optional for o in operands)
+    rest: list[_TypeRef] = []
+    for o in operands:
+        if o.kind not in ("null", "undefined"):
+            rest += o.options if o.kind == "union" else [o]
     if rest and all(o.kind == "enum" for o in rest):
         literals: list[Any] = []
         for o in rest:
@@ -346,7 +376,7 @@ def _object_props(src: bytes, body: Node) -> list[_Prop]:
     props: list[_Prop] = []
     for sig in body.named_children:
         if sig.type == "property_signature":
-            name = _text(src, sig.child_by_field_name("name"))
+            name = _member_name(src, sig.child_by_field_name("name"))
             if not name:
                 continue
             props.append(
@@ -378,35 +408,72 @@ def _object_props(src: bytes, body: Node) -> list[_Prop]:
 
 def _extract_file(src: bytes, root: Node) -> list[_Decl]:
     out: list[_Decl] = []
-    _walk(src, root, prefix="", exported=False, out=out)
+    _walk(src, root, prefix="", visible=True, ambient=False, out=out)
     return out
 
 
-def _walk(src: bytes, node: Node, *, prefix: str, exported: bool, out: list[_Decl]) -> None:
+def _walk(
+    src: bytes, node: Node, *, prefix: str, visible: bool, ambient: bool, out: list[_Decl]
+) -> None:
+    """Les déclarations d'une portée (fichier, corps d'un namespace).
+
+    `visible` : la portée se voit de l'extérieur du fichier — vrai au premier
+    niveau, puis tant que chaque namespace englobant est exporté. `ambient` : on
+    est sous un `declare`, où un membre sans `export` est exporté si sa portée
+    se voit."""
     for child in node.named_children:
         if child.type == "export_statement":
             decl = child.child_by_field_name("declaration")
             if decl is not None:
-                _walk_decl(src, decl, prefix=prefix, exported=True, out=out)
+                # `export` suffit, même dans un namespace non exporté : c'est la
+                # règle d'avant le ticket 5639625a pour `module X { export … }`,
+                # déjà lu. Exiger toute la chaîne exportée (essayé) rendait ces
+                # classes internes, et elles perdaient leurs méthodes et leurs
+                # points d'entrée (`_build_class`) dans un raw déjà collecté.
+                _walk_decl(src, decl, prefix=prefix, exported=True, ambient=ambient, out=out)
             continue
-        if child.type in ("internal_module", "module"):
-            name = _text(src, child.child_by_field_name("name")).strip("'\"")
-            body = child.child_by_field_name("body")
-            if body is not None:
-                deeper = f"{prefix}.{name}" if prefix else name
-                _walk(src, body, prefix=deeper, exported=exported, out=out)
-            continue
-        _walk_decl(src, child, prefix=prefix, exported=exported, out=out)
+        if child.type == "expression_statement":
+            # La grammaire enveloppe un `namespace X { … }` sans `export` dans une
+            # instruction d'expression : sans ce détour son contenu n'est jamais lu.
+            child = next((c for c in child.named_children if c.type == "internal_module"), child)
+        _walk_decl(
+            src, child, prefix=prefix, exported=visible and ambient, ambient=ambient, out=out
+        )
 
 
-def _walk_decl(src: bytes, node: Node, *, prefix: str, exported: bool, out: list[_Decl]) -> None:
-    if node.type == "interface_declaration":
+def _walk_decl(
+    src: bytes, node: Node, *, prefix: str, exported: bool, ambient: bool, out: list[_Decl]
+) -> None:
+    if node.type == "ambient_declaration":
+        # `declare enum`, `declare namespace`, `declare module '…'` : la déclaration
+        # est l'enfant de l'enveloppe. `declare global { … }` (un bloc, pas une
+        # déclaration) n'est volontairement pas lu : il complète un type global,
+        # il n'en déclare pas un dans ce module.
+        for inner in node.named_children:
+            _walk_decl(src, inner, prefix=prefix, exported=exported, ambient=True, out=out)
+    elif node.type in ("internal_module", "module"):
+        name_node = node.child_by_field_name("name")
+        body = node.child_by_field_name("body")
+        if body is not None:
+            name = _text(src, name_node).strip("'\"")
+            # `declare module 'paquet'` décrit ce qu'un module externe expose : son
+            # contenu est public sans que le bloc lui-même soit exporté.
+            external = name_node is not None and name_node.type == "string"
+            _walk(
+                src,
+                body,
+                prefix=_qualify(prefix, name),
+                visible=exported or external,
+                ambient=ambient,
+                out=out,
+            )
+    elif node.type == "interface_declaration":
         out.append(_build_interface(src, node, prefix=prefix, exported=exported))
     elif node.type == "type_alias_declaration":
         decl = _build_type_alias(src, node, prefix=prefix, exported=exported)
         if decl is not None:
             out.append(decl)
-    elif node.type == "class_declaration":
+    elif node.type in ("class_declaration", "abstract_class_declaration"):
         out.append(_build_class(src, node, prefix=prefix, exported=exported))
     elif node.type == "enum_declaration":
         out.append(_build_enum(src, node, prefix=prefix, exported=exported))
@@ -451,6 +518,7 @@ def _build_type_alias(src: bytes, node: Node, *, prefix: str, exported: bool) ->
             decorators=[],
         )
     # Alias de type non objet : pas de schéma propre, mais résolvable (inline).
+    params = node.child_by_field_name("type_parameters")
     return _Decl(
         qualified=_qualify(prefix, name),
         name=name,
@@ -461,6 +529,11 @@ def _build_type_alias(src: bytes, node: Node, *, prefix: str, exported: bool) ->
         bases=[],
         decorators=[],
         alias_ref=_type_ref(src, value),
+        alias_params=[
+            _text(src, p.child_by_field_name("name"))
+            for p in (params.named_children if params is not None else [])
+            if p.type == "type_parameter"
+        ],
     )
 
 
@@ -469,7 +542,7 @@ def _build_enum(src: bytes, node: Node, *, prefix: str, exported: bool) -> _Decl
     body = node.child_by_field_name("body")
     values: list[Any] = []
     members: list[dict[str, Any]] = []
-    counter = 0
+    counter: int | float = 0
     if body is not None:
         for member in body.named_children:
             if member.type == "property_identifier":
@@ -486,14 +559,19 @@ def _build_enum(src: bytes, node: Node, *, prefix: str, exported: bool) -> _Decl
             elif member.type == "enum_assignment":
                 value_node = member.child_by_field_name("value")
                 val = _literal_of(src, value_node)
-                values.append(val)
-                if isinstance(val, int):
-                    counter = val + 1
                 name_node = member.child_by_field_name("name")
                 # `-1` est une expression pour tree-sitter, rendue en texte par
-                # `_literal_of` : relue comme nombre pour le membre.
+                # `_literal_of` : relue comme nombre, pour le membre comme pour
+                # `enum` (ticket 5639625a : `'-1'` en texte y était faux).
                 quoted = value_node is not None and value_node.type == "string"
                 written = literal_value(val) if isinstance(val, str) and not quoted else val
+                values.append(written)
+                # Le membre implicite suivant vaut « le précédent + 1 », négatif
+                # ou décimal compris. Deux membres peuvent donc partager une
+                # valeur (`A` et `F = 0`) : `enum` garde les deux, comme il le
+                # fait déjà pour `A = 1, B = 1` (question ouverte du ticket).
+                if isinstance(written, int | float) and not isinstance(written, bool):
+                    counter = written + 1
                 members.append(
                     enum_member(
                         _member_name(src, name_node) if name_node is not None else "?",
@@ -515,9 +593,9 @@ def _build_enum(src: bytes, node: Node, *, prefix: str, exported: bool) -> _Decl
     )
 
 
-def _member_name(src: bytes, node: Node) -> str:
-    """Nom d'un membre d'enum, sans les guillemets d'un nom écrit en chaîne
-    (`'en-cours' = 1`)."""
+def _member_name(src: bytes, node: Node | None) -> str:
+    """Nom d'un membre d'enum ou d'une propriété, sans les guillemets d'un nom
+    écrit en chaîne (`'en-cours' = 1`, `'content-type': string`)."""
     text = _text(src, node)
     return text[1:-1] if len(text) >= 2 and text[0] == text[-1] and text[0] in "'\"" else text
 
@@ -638,7 +716,11 @@ def _methods(src: bytes, body: Node, *, owner: list[Decorator]) -> list[_Func]:
         if member.type == "comment":
             continue
         decorators, pending = pending, []
-        if member.type != "method_definition":
+        # Une méthode abstraite n'a pas de corps : la grammaire en fait une
+        # signature. Elle compte comme une méthode de la classe (ticket 5639625a).
+        # `method_signature` reste écarté : c'est aussi la forme d'une surcharge,
+        # qui doublerait la méthode qu'elle annonce.
+        if member.type not in ("method_definition", "abstract_method_signature"):
             continue
         name_node = member.child_by_field_name("name")
         tokens = {c.type for c in member.children}
@@ -856,7 +938,7 @@ def _field_prop(src: bytes, node: Node) -> _Prop:
     accessibility = next((c for c in node.children if c.type == "accessibility_modifier"), None)
     visibility = _text(src, accessibility) if accessibility is not None else "public"
     return _Prop(
-        name=_text(src, node.child_by_field_name("name")),
+        name=_member_name(src, node.child_by_field_name("name")),
         type_ref=_type_ref(src, node.child_by_field_name("type")),
         optional=_has_question(node),
         visibility=visibility if visibility in ("public", "private", "protected") else "public",
@@ -922,6 +1004,52 @@ def _clause_bases(src: bytes, clause: Node) -> list[str]:
 class _Resolver:
     known: dict[str, str]
     aliases: dict[str, _TypeRef]
+    # Paramètres de type des alias génériques (`Nullable` → [`T`]).
+    alias_params: dict[str, list[str]] = field(default_factory=dict)
+
+
+def _uses_param_as_text(ref: _TypeRef, params: set[str]) -> bool:
+    """Vrai si une partie de `ref` gardée en texte (type conditionnel, `keyof T`,
+    `Partial<T>`…) nomme un des paramètres : rien n'y est substituable."""
+    if ref.kind == "unresolved":
+        return any(re.search(rf"\b{re.escape(p)}\b", ref.expr) for p in params)
+    parts = [*ref.options, *ref.args, *(p.type_ref for p in ref.props)]
+    parts += [r for r in (ref.inner, ref.value) if r is not None]
+    return any(_uses_param_as_text(part, params) for part in parts)
+
+
+def _substitute(ref: _TypeRef, bound: dict[str, _TypeRef]) -> _TypeRef:
+    """Copie de `ref` où chaque paramètre de type est remplacé par son argument.
+    Une copie, jamais une retouche : l'alias est partagé par tous ses usages."""
+    if ref.kind == "named" and not ref.args and ref.name in bound:
+        arg = bound[ref.name]
+        return replace(
+            arg, nullable=arg.nullable or ref.nullable, optional=arg.optional or ref.optional
+        )
+    return replace(
+        ref,
+        inner=_substitute(ref.inner, bound) if ref.inner is not None else None,
+        value=_substitute(ref.value, bound) if ref.value is not None else None,
+        options=[_substitute(o, bound) for o in ref.options],
+        args=[_substitute(a, bound) for a in ref.args],
+        props=[replace(p, type_ref=_substitute(p.type_ref, bound)) for p in ref.props],
+    )
+
+
+def _generic_alias(ref: _TypeRef, res: _Resolver) -> _TypeRef | None:
+    """Le corps d'un alias générique pour cet usage, arguments substitués
+    (`Nullable<User>` → `User | null`), ou None s'il ne peut pas l'être.
+
+    Sans substitution, c'est le paramètre lui-même (`T`) qui sortait à la place
+    de l'argument (ticket 5639625a). Repli volontaire quand il manque de quoi
+    substituer (arguments absents ou en nombre différent, paramètre nommé dans
+    une partie gardée en texte) : l'appelant rend l'usage tel qu'écrit, non
+    résolu, plutôt qu'un `T` qui ne désigne rien hors de l'alias."""
+    params = res.alias_params[ref.name]
+    body = res.aliases[ref.name]
+    if len(ref.args) != len(params) or _uses_param_as_text(body, set(params)):
+        return None
+    return _substitute(body, dict(zip(params, ref.args, strict=True)))
 
 
 def _ref_schema(
@@ -957,8 +1085,11 @@ def _core_schema(ref: _TypeRef, res: _Resolver, *, depth: int) -> tuple[dict[str
         parts = [_ref_schema(o, res, depth=depth + 1)[0] for o in ref.options]
         return {"allOf": parts}, False, False
     if ref.kind == "union":
-        options = [_ref_schema(o, res, depth=depth + 1)[0] for o in ref.options]
-        return {"oneOf": options}, False, False
+        # Une option peut n'apporter son `null` ou son `undefined` qu'ici, à la
+        # résolution (alias inliné `type M = string | null`, argument d'un alias
+        # générique) : il remonte à l'union au lieu d'être perdu.
+        found = [_ref_schema(o, res, depth=depth + 1) for o in ref.options]
+        return {"oneOf": [f[0] for f in found]}, any(f[1] for f in found), any(f[2] for f in found)
     if ref.kind == "unresolved":
         return {"x-unresolved-type": ref.expr}, False, False
     # named
@@ -966,6 +1097,11 @@ def _core_schema(ref: _TypeRef, res: _Resolver, *, depth: int) -> tuple[dict[str
     if name in _NAMED_PRIMITIVES:
         return dict(_NAMED_PRIMITIVES[name]), False, False
     if name in res.aliases:
+        if res.alias_params.get(name):
+            target = _generic_alias(ref, res)
+            if target is None:
+                return {"x-unresolved-type": ref.expr or name}, False, False
+            return _ref_schema(target, res, depth=depth + 1)
         return _ref_schema(res.aliases[name], res, depth=depth + 1)
     if name in res.known:
         return {"$ref": schema_file(_slug(res.known[name]))}, False, False
@@ -1073,6 +1209,16 @@ def _build_schema(decl: _Decl, res: _Resolver) -> dict[str, Any]:
     return schema
 
 
+def _merge_interface(kept: _Decl, other: _Decl) -> None:
+    """Ajoute à `kept` ce qu'une autre déclaration de la même interface apporte.
+    Une propriété déclarée des deux côtés (TypeScript l'exige alors identique)
+    n'est gardée qu'une fois."""
+    names = {p.name for p in kept.props}
+    kept.props += [p for p in other.props if p.name not in names]
+    kept.bases += [b for b in other.bases if b not in kept.bases]
+    kept.doc = kept.doc or other.doc
+
+
 def _grammar_for(path: str) -> str:
     return "tsx" if path.endswith(".tsx") else "typescript"
 
@@ -1085,7 +1231,10 @@ class TypeScriptParser:
     label = "TypeScript"
     # 1.2 : méthodes, fonctions et points d'entrée (cartographie applicative).
     # 1.3 : membres des enums (`x-enum-members`, ticket a972e813), relus une fois.
-    version = f"1.3-ts{grammar_version('typescript')}"
+    # 1.4 : unions (`undefined`, `null` où qu'il soit), classes abstraites, contenu
+    # des namespaces, alias génériques, noms entre guillemets, interfaces
+    # fusionnées, `readonly`, enums (ticket 5639625a), relus une fois.
+    version = f"1.4-ts{grammar_version('typescript')}"
 
     def globs(self) -> list[str]:
         return list(_GLOBS)
@@ -1112,7 +1261,8 @@ class TypeScriptParser:
     def parse(self, files: dict[str, bytes]) -> list[ParsedObject]:
         decls: list[_Decl] = []
         sources: dict[str, set[str]] = {}
-        seen: set[str] = set()
+        # Première déclaration de chaque nom qualifié, et le fichier qui la porte.
+        first: dict[str, tuple[str, _Decl]] = {}
         for path, raw in sorted(files.items()):
             if path.endswith(".d.ts"):
                 continue
@@ -1124,22 +1274,41 @@ class TypeScriptParser:
             for decl in _extract_file(raw, tree.root_node):
                 for method in decl.methods:
                     method.file = path
+                decl.scope = decl.qualified.rpartition(".")[0]
                 qualified = f"{module}.{decl.qualified}" if module else decl.qualified
                 decl.qualified = qualified
-                decl.namespace = module
-                if qualified not in seen:
-                    seen.add(qualified)
+                # Le namespace d'origine suit le module : c'est ce que l'explorateur
+                # affiche et ce qui départage deux homonymes à la résolution.
+                decl.namespace = ".".join(part for part in (module, decl.scope) if part)
+                if qualified not in first:
+                    first[qualified] = (path, decl)
                     decls.append(decl)
+                else:
+                    origin, kept = first[qualified]
+                    # Fusion de déclarations (ticket 5639625a) : deux `interface`
+                    # du même nom dans un fichier n'en font qu'une. Entre deux
+                    # fichiers c'est une collision de clé, pas une fusion : la
+                    # première reste seule, comme avant.
+                    if origin == path and kept.kind == decl.kind == "interface":
+                        _merge_interface(kept, decl)
                 sources.setdefault(qualified, set()).add(path)
         known: dict[str, str] = {}
         aliases: dict[str, _TypeRef] = {}
-        for decl in decls:
+        alias_params: dict[str, list[str]] = {}
+        # Un type de premier niveau l'emporte, pour le nom court, sur son homonyme
+        # rangé dans un namespace : hors du namespace ce dernier ne se nomme que
+        # qualifié, et les références déjà collectées gardent ainsi leur cible
+        # maintenant que le contenu des namespaces est lu (ticket 5639625a).
+        for decl in sorted(decls, key=lambda d: bool(d.scope)):
             known.setdefault(decl.name, decl.qualified)
+        for decl in decls:
             known[decl.qualified] = decl.qualified
             if decl.alias_ref is not None:
                 aliases[decl.name] = decl.alias_ref
                 aliases[decl.qualified] = decl.alias_ref
-        res = _Resolver(known=known, aliases=aliases)
+                alias_params[decl.name] = decl.alias_params
+                alias_params[decl.qualified] = decl.alias_params
+        res = _Resolver(known=known, aliases=aliases, alias_params=alias_params)
         objects: list[ParsedObject] = []
         for decl in sorted(decls, key=lambda d: d.qualified):
             if decl.alias_ref is not None:

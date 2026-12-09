@@ -9,7 +9,7 @@ import {
   useState,
 } from 'react'
 import { useTranslation } from 'react-i18next'
-import { UNSAFE_DataRouterContext, useBlocker } from 'react-router-dom'
+import { UNSAFE_DataRouterContext, useBlocker, useLocation } from 'react-router-dom'
 import { BusyButton } from '../components/BusyButton'
 
 // Modifications non enregistrées d'un écran (bug 5a6b0213, Gael : « quand on
@@ -23,6 +23,10 @@ export interface UnsavedState {
   dirty: boolean
   /** Faux quand l'onglet ne peut pas être enregistré en l'état (problèmes, YAML illisible). */
   saveable: boolean
+  /** Les paramètres de l'adresse qui désignent ce qui est en cours d'édition : en changer,
+   *  même sur le même chemin, c'est le quitter (ticket 0820f4ac, le document ouvert de la
+   *  Documentation). Sans eux, seul un changement de chemin retient la navigation. */
+  leaveParams?: readonly string[]
 }
 
 interface Registry {
@@ -36,9 +40,14 @@ interface Registry {
   /** Abandon des modifications (retour à la version enregistrée), pour « Continuer
    * sans enregistrer » d'un changement d'onglet (bug 9cf80cdb). */
   discards: React.MutableRefObject<Record<string, () => void>>
+  /** Vrai le temps d'un `go` de `useSwitchGuard` : la personne vient de répondre à sa
+   *  fenêtre, la navigation qui suit ne doit pas la reposer (ticket 0820f4ac). */
+  answered: React.MutableRefObject<boolean>
 }
 
 const UnsavedContext = createContext<Registry | null>(null)
+
+const paramsKey = (state: UnsavedState) => (state.leaveParams ?? []).join('\u0000')
 
 // Les registres qui portent au moins une modification non enregistrée, tous écrans
 // confondus : lu hors de React, par le rechargement automatique après un
@@ -55,6 +64,7 @@ export function UnsavedProvider({ children }: { children: ReactNode }) {
   const live = useRef<Record<string, UnsavedState>>({})
   const saves = useRef<Record<string, () => Promise<unknown>>>({})
   const discards = useRef<Record<string, () => void>>({})
+  const answered = useRef(false)
   const set = useCallback((id: string, state: UnsavedState | null) => {
     const prev = live.current
     let next: Record<string, UnsavedState>
@@ -64,7 +74,14 @@ export function UnsavedProvider({ children }: { children: ReactNode }) {
       delete next[id]
     } else {
       const old = prev[id]
-      if (old && old.dirty === state.dirty && old.saveable === state.saveable && old.label === state.label) return
+      if (
+        old &&
+        old.dirty === state.dirty &&
+        old.saveable === state.saveable &&
+        old.label === state.label &&
+        paramsKey(old) === paramsKey(state)
+      )
+        return
       next = { ...prev, [id]: state }
     }
     live.current = next
@@ -73,7 +90,7 @@ export function UnsavedProvider({ children }: { children: ReactNode }) {
     setEntries(next)
   }, [])
   useEffect(() => () => void dirtyRegistries.delete(live), [])
-  const value = useMemo(() => ({ entries, live, set, saves, discards }), [entries, set])
+  const value = useMemo(() => ({ entries, live, set, saves, discards, answered }), [entries, set])
   // La garde de navigation a besoin d'un routeur de données (useBlocker) ; sous
   // un MemoryRouter (tests), seule l'alerte du navigateur reste.
   const dataRouter = useContext(UNSAFE_DataRouterContext)
@@ -107,9 +124,10 @@ export function useUnsaved(
       else delete discards.current[id]
     }
   })
+  const params = paramsKey(state)
   useEffect(() => {
     set?.(id, state)
-  }, [set, id, state.label, state.dirty, state.saveable]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [set, id, state.label, state.dirty, state.saveable, params]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(
     () => () => {
       set?.(id, null)
@@ -228,7 +246,20 @@ export function useSwitchGuard(): { guard: (prefixes: string[], go: () => void) 
     [registry],
   )
   if (!pending || !registry) return { guard, dialog: null }
-  const { ids, go } = pending
+  const { ids } = pending
+  // La personne a répondu ; la garde de sortie lit encore l'onglet comme modifié (le
+  // registre n'est remis à jour qu'au rendu suivant) et reposerait la question pour la
+  // navigation que fait `go`. Le laissez-passer ne dure que l'appel : le blocage est
+  // décidé au départ de la navigation, et un `go` qui ne fait qu'ouvrir une fenêtre ne
+  // doit pas laisser passer la navigation d'après (ticket 0820f4ac).
+  const go = () => {
+    registry.answered.current = true
+    try {
+      pending.go()
+    } finally {
+      registry.answered.current = false
+    }
+  }
   const discardAndGo = () => {
     for (const [id] of ids) registry.discards.current[id]?.()
     setPending(null)
@@ -334,13 +365,25 @@ function LeaveGuard() {
   const { t } = useTranslation()
   const registry = useContext(UnsavedContext)!
   const dirtyIds = Object.entries(registry.entries).filter(([, s]) => s.dirty)
-  const blocker = useBlocker(
-    ({ currentLocation, nextLocation }) =>
-      Object.values(registry.live.current).some((s) => s.dirty) &&
-      currentLocation.pathname !== nextLocation.pathname,
-  )
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => {
+    const dirty = Object.values(registry.live.current).filter((s) => s.dirty)
+    if (dirty.length === 0) return false
+    if (currentLocation.pathname !== nextLocation.pathname) return true
+    // Même chemin : seul un paramètre déclaré par un onglet modifié compte (ticket
+    // 0820f4ac). Retenir tout changement de paramètre ferait surgir la fenêtre sur les
+    // filtres et les onglets que d'autres écrans portent dans l'adresse. Déjà demandé par
+    // `useSwitchGuard` : on ne repose pas la question.
+    if (registry.answered.current) return false
+    const before = new URLSearchParams(currentLocation.search)
+    const after = new URLSearchParams(nextLocation.search)
+    return dirty.some((s) => (s.leaveParams ?? []).some((name) => before.get(name) !== after.get(name)))
+  })
   const [saving, setSaving] = useState(false)
+  const location = useLocation()
   if (blocker.state !== 'blocked') return <BeforeUnload />
+  // Retenu sur le même chemin : on reste sur l'écran, on change seulement ce qu'il montre
+  // (autre document) — les mots de la fenêtre d'un changement dans l'écran.
+  const switching = blocker.location.pathname === location.pathname
   const saveAndLeave = async () => {
     setSaving(true)
     try {
@@ -355,10 +398,10 @@ function LeaveGuard() {
   }
   return (
     <UnsavedDialog
-      text={t('unsavedText')}
+      text={t(switching ? 'unsavedSwitchText' : 'unsavedText')}
       entries={dirtyIds}
-      discardText={t('unsavedDiscard')}
-      saveText={t('unsavedSave')}
+      discardText={t(switching ? 'unsavedSwitchDiscard' : 'unsavedDiscard')}
+      saveText={t(switching ? 'unsavedSwitchSave' : 'unsavedSave')}
       saving={saving}
       onStay={() => blocker.reset()}
       onDiscard={() => blocker.proceed()}

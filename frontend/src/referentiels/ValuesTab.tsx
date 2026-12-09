@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useUnsaved } from './unsaved'
 import { useTranslation } from 'react-i18next'
@@ -10,6 +11,7 @@ import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import type { RefModel } from './modelRules'
 import { type FieldProblems, ValuePanel } from './ValuePanel'
+import { NOTHING, type Pending, mergeRows, serverRows, settled, withApplied, withRemoved } from './pendingValues'
 import { SplitPane } from '../components/SplitPane'
 import { CompactValue, type PropertySettings, kindKeyOf } from '../propertyGrid/valueKinds'
 import { HelpIcon, helpOf } from '../propertyGrid/HelpIcon'
@@ -26,28 +28,18 @@ import {
 
 // Onglet Valeurs (ticket fbe04555). Les valeurs appliquées s'accumulent jusqu'à
 // « Enregistrer », qui écrit la liste complète par la brique « format ».
+// Ce qui attend « Enregistrer » est tenu à part de la liste lue (`pendingValues`, ticket
+// 24b501cf) : une relecture de l'écran ne l'efface pas, et la table montre toujours la
+// liste à jour du serveur, les modifications en attente par-dessus.
 
 export const PAGE_SIZE = 50
-
-interface Row {
-  uid: string
-  value: Value
-  // Rang dans les valeurs enregistrées ; null : valeur nouvelle.
-  origin: number | null
-  modified: boolean
-  deleted: boolean
-  /** Les propriétés cachées par leur condition d'affichage (ticket b808461a) : une
-   *  cellule vide dans la liste. */
-  conditions?: ConditionState
-}
 
 interface Panel {
   uid: string | null
   draft: Value
-}
-
-function rowsOf(values: Value[], conditions?: ConditionState[]): Row[] {
-  return values.map((value, i) => ({ uid: `o${i}`, value, origin: i, modified: false, deleted: false, conditions: conditions?.[i] }))
+  /** Ce que le serveur disait de la valeur à l'ouverture du panneau (absent : valeur
+   *  nouvelle) : appliquée sur une valeur qui a changé depuis, la saisie est signalée. */
+  base?: Value
 }
 
 export function ValuesTab({
@@ -85,7 +77,21 @@ export function ValuesTab({
     queryKey: ['referentielValues', spaceId, branchId, name],
     queryFn: () => api.getReferentielValues(spaceId, branchId, name),
   })
-  const [rows, setRows] = useState<Row[]>([])
+  // Les valeurs du serveur, chacune avec une identité qui ne dépend pas de son rang.
+  const server = useMemo(
+    () => (loaded.data ? serverRows(loaded.data.values, loaded.data.conditions, key) : []),
+    // `key` dérive du modèle, stable tant que le modèle l'est.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [loaded.data, key.join('\u0000')],
+  )
+  // Ce qui attend « Enregistrer », pour ce référentiel de cette branche : sur une autre
+  // lecture, on repart de zéro (avant, la liste lue remplaçait tout).
+  const scope = `${spaceId}/${branchId}/${name}`
+  const [held, setHeld] = useState<{ scope: string; pending: Pending }>({ scope, pending: NOTHING })
+  if (held.scope !== scope) setHeld({ scope, pending: NOTHING })
+  const pending = held.scope === scope ? held.pending : NOTHING
+  const setPending = (next: Pending) => setHeld({ scope, pending: settled(next, loaded.data?.values) })
+  const rows = useMemo(() => mergeRows(server, pending), [server, pending])
   const [panel, setPanel] = useState<Panel | null>(null)
   const [problems, setProblems] = useState<Map<string, FieldProblems>>(new Map())
   const [problemCount, setProblemCount] = useState(0)
@@ -94,10 +100,10 @@ export function ValuesTab({
   const [filterValue, setFilterValue] = useState('')
   const [page, setPage] = useState(0)
   const counter = useRef(0)
-
-  useEffect(() => {
-    if (loaded.data) setRows(rowsOf(loaded.data.values, loaded.data.conditions))
-  }, [loaded.data])
+  const newUid = () => {
+    counter.current += 1
+    return `n${counter.current}`
+  }
   // La visibilité de la valeur ouverte, reprise par sa ligne quand elle est appliquée.
   const panelVisibility = useRef<ConditionState | undefined>(undefined)
   const onVisibility = useCallback((v: Visibility) => {
@@ -163,6 +169,16 @@ export function ValuesTab({
           queryClient.invalidateQueries({ queryKey: [k] }),
         ),
       )
+      // Relecture en échec : la liste affichée n'a pas ce qui vient d'être enregistré. Ce
+      // qui attendait reste montré (l'erreur de lecture est affichée), plutôt que de
+      // sembler perdu ; enregistrer de nouveau renvoie la même liste.
+      if (queryClient.getQueryState(['referentielValues', spaceId, branchId, name])?.status !== 'success') return
+      // La liste relue porte ce qui vient d'être enregistré : plus rien n'attend. Vidé sans
+      // attente et rendu tout de suite (`flushSync`) : la table ne doit jamais montrer la
+      // liste relue ET les ajouts encore en attente, chaque valeur ajoutée en double (test
+      // « à aucun moment montrée deux fois »). Sous jsdom l'ordre des rendus suffit déjà ;
+      // `flushSync` est gardé pour ne pas dépendre de cet ordre dans un navigateur.
+      flushSync(() => setPending(NOTHING))
     },
   })
   useUnsaved(
@@ -184,32 +200,28 @@ export function ValuesTab({
   const current = Math.min(page, pages - 1)
   const shownRows = visible.slice(current * PAGE_SIZE, (current + 1) * PAGE_SIZE)
 
+  // La ligne de la valeur ouverte. Absente : la valeur a été supprimée ailleurs, ou
+  // remplacée (référentiel sans clé) ; la saisie n'a plus où s'appliquer, et surtout pas
+  // sur la valeur qui a pris son rang — le panneau le dit et passe en lecture.
+  const opened = panel && panel.uid !== null ? rows.find((r) => r.uid === panel.uid) : undefined
+  const gone = panel !== null && panel.uid !== null && opened === undefined
   const apply = () => {
     if (!panel) return
-    if (panel.uid === null) {
-      counter.current += 1
-      setRows((prev) => [
-        ...prev,
-        { uid: `n${counter.current}`, value: panel.draft, origin: null, modified: true, deleted: false, conditions: panelVisibility.current },
-      ])
-    } else {
-      setRows((prev) =>
-        prev.map((r) => (r.uid === panel.uid ? { ...r, value: panel.draft, modified: true, conditions: panelVisibility.current ?? r.conditions } : r)),
-      )
-    }
+    const next = withApplied(pending, server, panel, panel.draft, panelVisibility.current, newUid)
+    if (!next) return
+    setPending(next)
     setPanel(null)
   }
   const remove = () => {
     if (!panel) return
-    if (panel.uid !== null) {
-      setRows((prev) =>
-        prev
-          .filter((r) => !(r.uid === panel.uid && r.origin === null))
-          .map((r) => (r.uid === panel.uid ? { ...r, deleted: true } : r)),
-      )
-    }
+    setPending(withRemoved(pending, server, panel))
     setPanel(null)
   }
+  const open = (uid: string, value: Value) => setPanel({ uid, draft: value, base: server.find((r) => r.uid === uid)?.value })
+  // La liste a changé ailleurs depuis la première modification en attente ; parmi elles,
+  // celles qui touchent une valeur elle-même changée ailleurs.
+  const changedElsewhere = pending.since !== undefined && loaded.data !== undefined && loaded.data.values !== pending.since
+  const conflicts = rows.filter((r) => r.elsewhere).length
   const summary = (value: unknown, kind: string) => {
     if (kind === 'array') {
       const n = Array.isArray(value) ? value.length : 0
@@ -246,7 +258,7 @@ export function ValuesTab({
                 <tr
                   key={row.uid}
                   className={`row-clickable${row.deleted ? ' row-deleted' : ''}${errors ? ' row-error' : ''}`}
-                  onClick={() => !row.deleted && setPanel({ uid: row.uid, draft: row.value })}
+                  onClick={() => !row.deleted && open(row.uid, row.value)}
                 >
                   {/* Rendu compact du genre de la valeur (registre des rendus, ticket 5b64404c). */}
                   {/* Une propriété cachée par sa condition sur cette ligne : cellule vide
@@ -267,6 +279,8 @@ export function ValuesTab({
                     {row.origin === null ? <span className="badge badge-warn">{t('refRowNew')}</span> : null}
                     {row.modified && row.origin !== null ? <span className="badge badge-warn">{t('refRowModified')}</span> : null}
                     {row.deleted ? <span className="badge badge-muted">{t('refRowDeleted')}</span> : null}
+                    {row.elsewhere === 'changed' ? <span className="badge badge-danger">{t('refRowChangedElsewhere')}</span> : null}
+                    {row.elsewhere === 'removed' ? <span className="badge badge-danger">{t('refRowRemovedElsewhere')}</span> : null}
                     {errors ? <span className="badge badge-danger">{t('refRowError')}</span> : null}
                   </td>
                 </tr>
@@ -321,6 +335,19 @@ export function ValuesTab({
           {t('refValuesUnsaved', { count: changes })}
         </p>
       ) : null}
+      {/* L'écran dit que la liste a changé ailleurs pendant la saisie (ticket 24b501cf) : rien
+          n'est perdu d'un côté ni de l'autre, mais la personne enregistre en le sachant. */}
+      {changedElsewhere || gone || conflicts > 0 ? (
+        <p className={`empty-note${gone || conflicts > 0 ? ' text-danger' : ''}`} role="alert">
+          {[
+            gone ? t('refValueGone') : '',
+            changedElsewhere ? t('refValuesChangedElsewhere') : '',
+            conflicts > 0 ? t('refValuesConflicts', { count: conflicts }) : '',
+          ]
+            .filter(Boolean)
+            .join(' ')}
+        </p>
+      ) : null}
       {loaded.isLoading ? <p className="muted">{t('loading')}</p> : null}
       {loaded.data && rows.length === 0 ? <p className="empty-note">{t('refValuesEmpty')}</p> : null}
       {/* Barre de séparation entre la table et la valeur ouverte (ticket f74c8e74). */}
@@ -334,16 +361,17 @@ export function ValuesTab({
               key={panel.uid ?? 'new'}
               model={model}
               draft={panel.draft}
-              saved={rows.find((r) => r.uid === panel.uid)?.value ?? {}}
-              isNew={panel.uid === null || rows.find((r) => r.uid === panel.uid)?.origin === null}
-              readOnly={readOnly}
+              // Changée ailleurs : le trait « modifiée » se lit contre la version du serveur.
+              saved={(opened?.elsewhere === 'changed' ? server.find((r) => r.uid === panel.uid)?.value : opened?.value) ?? {}}
+              isNew={panel.uid === null || opened?.origin === null}
+              readOnly={readOnly || gone}
               problems={problems.get(panel.uid ?? 'new') ?? new Map()}
               onChange={(draft) => setPanel((p) => (p ? { ...p, draft } : p))}
               onApply={apply}
               onCancel={() => setPanel(null)}
               onDelete={remove}
               settings={settings}
-              conditions={rows.find((r) => r.uid === panel.uid)?.conditions ?? null}
+              conditions={opened?.conditions ?? null}
               onVisibility={onVisibility}
             />
           }
@@ -371,7 +399,7 @@ export function ValuesTab({
             className="btn"
             disabled={!dirty}
             onClick={() => {
-              setRows(rowsOf(loaded.data?.values ?? [], loaded.data?.conditions))
+              setPending(NOTHING)
               setPanel(null)
             }}
           >

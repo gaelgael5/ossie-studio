@@ -25,6 +25,7 @@ from ossie_studio.parsers.application import dump_functions
 from ossie_studio.parsers.base import (
     CIBLE_RAW,
     ParsedObject,
+    ParseNote,
     ParserError,
     PluginContext,
     PluginParam,
@@ -36,8 +37,11 @@ from ossie_studio.parsers.enum_members import ENUM_MEMBERS_KEY, enum_member, lit
 from ossie_studio.parsers.jvm_entrypoints import Annotation, entry_point
 from ossie_studio.parsers.treesitter import grammar_version, node_text
 from ossie_studio.parsers.treesitter import parse as ts_parse
+from ossie_studio.parsers.treesitter import parse_range as ts_parse_range
 
 _GLOBS = ["**/*.java", "**/*.kt"]
+# Cause de la note de collecte : une déclaration que la grammaire n'a pas rendue.
+DECLARATION_UNREAD = "declaration_unread"
 _SLUG = re.compile(r"[^a-zA-Z0-9]+")
 
 # Correspondance commune des types Java/Kotlin vers JSON Schema (par nom simple).
@@ -877,11 +881,15 @@ def _java_fields(src: bytes, body: Node) -> list[_Member]:
 # --- Extraction Kotlin -------------------------------------------------------
 
 
-def _kotlin_extract(src: bytes, root: Node, *, prefix: str) -> list[_Type]:
+def _kotlin_extract(
+    src: bytes, root: Node, *, prefix: str, unread: list[int] | None = None
+) -> list[_Type]:
+    """`unread` reçoit la ligne de chaque déclaration que la grammaire n'a pas
+    rendue et que la relecture n'a pas retrouvée."""
     package = _kotlin_package(src, root)
     base = package or prefix
     out: list[_Type] = []
-    _kotlin_walk(src, root, enclosing=base, out=out)
+    _kotlin_walk(src, root, enclosing=base, out=out, unread=[] if unread is None else unread)
     for info in out:
         info.namespace = base
     return out
@@ -902,9 +910,22 @@ def _kotlin_package(src: bytes, root: Node) -> str:
     return ""
 
 
-def _kotlin_walk(src: bytes, node: Node, *, enclosing: str, out: list[_Type]) -> None:
-    for child in node.named_children:
-        if child.type in ("class_declaration", "object_declaration"):
+_KOTLIN_TYPE_NODES = ("class_declaration", "object_declaration")
+_KOTLIN_COMMENTS = ("block_comment", "comment", "multiline_comment", "line_comment")
+# Mots-clés stricts de Kotlin : la grammaire n'en fait un identifiant que
+# lorsqu'elle a pris une déclaration pour une expression.
+_KOTLIN_TYPE_KEYWORDS = frozenset({"class", "interface", "object"})
+
+
+def _kotlin_walk(
+    src: bytes, node: Node, *, enclosing: str, out: list[_Type], unread: list[int]
+) -> None:
+    children = node.named_children
+    covered = -1  # rang du frère déjà rendu par une relecture
+    for index, child in enumerate(children):
+        if index == covered:
+            continue
+        if child.type in _KOTLIN_TYPE_NODES:
             info = _kotlin_build_type(src, child, enclosing=enclosing)
             out.append(info)
             body = next(
@@ -913,9 +934,80 @@ def _kotlin_walk(src: bytes, node: Node, *, enclosing: str, out: list[_Type]) ->
             )
             if body is not None:
                 deeper = f"{enclosing}.{info.name}" if enclosing else info.name
-                _kotlin_walk(src, body, enclosing=deeper, out=out)
+                _kotlin_walk(src, body, enclosing=deeper, out=out, unread=unread)
         elif child.type == "ERROR":
-            _kotlin_walk(src, child, enclosing=enclosing, out=out)
+            _kotlin_walk(src, child, enclosing=enclosing, out=out, unread=unread)
+        elif child.type == "annotated_expression":
+            # Parmi des déclarations, une expression annotée n'existe pas en
+            # Kotlin : c'est une déclaration annotée que la grammaire a mal lue,
+            # sans signaler d'erreur (ticket dfcc5745).
+            following = children[index + 1] if index + 1 < len(children) else None
+            reread, with_following = _kotlin_reread(src, node, child, following)
+            if reread is not None:
+                # Sans boucle : un passage relu n'est accepté que s'il ne porte
+                # plus d'expression annotée à son premier niveau.
+                _kotlin_walk(src, reread, enclosing=enclosing, out=out, unread=unread)
+                if with_following:
+                    covered = index + 1
+            elif _kotlin_hides_type(src, child):
+                unread.append(child.start_point[0] + 1)
+
+
+def _kotlin_reread(
+    src: bytes, container: Node, stray: Node, following: Node | None
+) -> tuple[Node | None, bool]:
+    """Relit à part une déclaration annotée que la grammaire a rendue comme une
+    expression. Rend (racine du passage relu, « la déclaration suivante y est »),
+    ou (None, False) quand la relecture ne donne rien de mieux.
+
+    Contournement de la grammaire `tree-sitter-kotlin` 1.1.0, épinglée (ticket
+    dfcc5745) : selon ce qui précède et ce qui suit, une classe à plusieurs
+    annotations sort en `annotated_expression`. Deux formes observées : la
+    classe entière est dans l'expression (elle disparaissait de raw) ; ou les
+    annotations seules, et la classe qui suit sortait sans elles. Lu seul, le
+    même texte est bien lu : on relit donc le passage, puis le passage avec la
+    déclaration suivante. Alternatives écartées : monter la grammaire (sa
+    version entre dans celle du parseur, d'autres en dépendent) ; retoucher le
+    texte avant analyse (interdit du ticket : lignes et annotations fausses) ;
+    interpréter l'arbre mal lu (les annotations des membres y sont perdues).
+    Le test « sentinelle » échoue le jour où la grammaire lit bien ce cas."""
+    start = stray.start_byte
+    doc = stray.prev_sibling
+    if doc is not None and doc.type in _KOTLIN_COMMENTS:
+        start = doc.start_byte  # le KDoc reste le frère précédent de la classe relue
+    windows = [(stray, False)]
+    if following is not None and following.type in _KOTLIN_TYPE_NODES:
+        windows.append((following, True))
+    for last, with_following in windows:
+        # La fenêtre va jusqu'à ce qui suit, blancs compris : arrêtée au dernier
+        # caractère de la déclaration, la grammaire la relit parfois encore mal.
+        after = last.next_sibling
+        end = after.start_byte if after is not None else container.end_byte
+        root = ts_parse_range("kotlin", src, start, end).root_node
+        loose = [c for c in root.named_children if c.type not in _KOTLIN_TYPE_NODES]
+        if any(c.type == "annotated_expression" or _kotlin_hides_type(src, c) for c in loose):
+            continue  # toujours lu comme du code : cette fenêtre n'apporte rien
+        # Avec la déclaration suivante, on n'accepte que si elle est bien là :
+        # elle ne sera pas relue par l'appelant.
+        if not with_following or len(loose) < len(root.named_children):
+            return root, with_following
+    return None, False
+
+
+def _kotlin_hides_type(src: bytes, node: Node) -> bool:
+    """Vrai si l'expression contient une déclaration de type prise pour du code :
+    c'est alors un objet qui manque, à signaler. Des annotations seules, devant
+    une fonction ou une propriété, ne coûtent aucun objet à raw."""
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        if (
+            current.type in ("identifier", "simple_identifier")
+            and _text(src, current) in _KOTLIN_TYPE_KEYWORDS
+        ):
+            return True
+        stack.extend(current.named_children)
+    return False
 
 
 def _kotlin_build_type(src: bytes, node: Node, *, enclosing: str) -> _Type:
@@ -1217,7 +1309,9 @@ class KotlinJavaParser:
     label = "Kotlin / Java"
     # 1.2 : méthodes et points d'entrée dans `<clé>.extend.yaml` (cartographie).
     # 1.3 : membres des enums (`x-enum-members`, ticket a972e813), relus une fois.
-    version = f"1.3-java{grammar_version('java')}-kt{grammar_version('kotlin')}"
+    # 1.4 : classes Kotlin annotées que la grammaire lit comme une expression
+    # (ticket dfcc5745) : l'objet manquant, ou ses annotations, apparaissent.
+    version = f"1.4-java{grammar_version('java')}-kt{grammar_version('kotlin')}"
 
     def globs(self) -> list[str]:
         return list(_GLOBS)
@@ -1234,7 +1328,13 @@ class KotlinJavaParser:
         return matches_globs(_GLOBS, path)
 
     def parse(self, files: dict[str, bytes]) -> list[ParsedObject]:
+        return self.parse_with_notes(files)[0]
+
+    def parse_with_notes(
+        self, files: dict[str, bytes]
+    ) -> tuple[list[ParsedObject], list[ParseNote]]:
         types: list[_Type] = []
+        notes: list[ParseNote] = []
         sources: dict[str, set[str]] = {}
         seen: set[str] = set()
         for path, raw in sorted(files.items()):
@@ -1244,8 +1344,15 @@ class KotlinJavaParser:
                 tree = ts_parse(language, raw)
             except Exception as exc:  # pragma: no cover - tree-sitter ne lève pas
                 raise ParserError("syntax") from exc
-            extract = _kotlin_extract if language == "kotlin" else _java_extract
-            for info in extract(raw, tree.root_node, prefix=module):
+            if language == "kotlin":
+                unread: list[int] = []
+                found = _kotlin_extract(raw, tree.root_node, prefix=module, unread=unread)
+                # Le fichier reste « traité », mais il dit ce qui lui manque : une
+                # classe absente sans signal est reprise telle quelle en aval.
+                notes += [ParseNote(path, DECLARATION_UNREAD, f"line {line}") for line in unread]
+            else:
+                found = _java_extract(raw, tree.root_node, prefix=module)
+            for info in found:
                 for method in info.methods:
                     method.file = path
                 if info.qualified not in seen:
@@ -1267,4 +1374,4 @@ class KotlinJavaParser:
                     extend=dump_functions(functions) if functions else None,
                 )
             )
-        return objects
+        return objects, notes
