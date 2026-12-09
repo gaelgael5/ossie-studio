@@ -60,8 +60,10 @@ CATALOG: tuple[Domain, ...] = (
     Domain("cartographie", ("cartographie:read", "cartographie:write")),
     # Contrats : l'espace Contrats, API et leurs versions (epic « Contrats », ticket
     # 68127c0e). `read` voit l'espace et les badges « Exposé » de l'explorateur raw ;
-    # `write` crée, dépose, rédige, expose.
-    Domain("contrats", ("contrats:read", "contrats:write")),
+    # `write` crée, dépose, rédige, expose. `share` (« Contrats : diffuser », ticket
+    # a5207031) crée et désactive le lien public d'un contrat : ouvrir un lien rend le
+    # contrat lisible hors de l'entreprise, ce qui va plus loin que le modifier (Gael).
+    Domain("contrats", ("contrats:read", "contrats:write", "contrats:share")),
     # Définitions d'entreprise : le glossaire métier de l'espace (epic b4ec4298, ticket
     # 2b3be079). `read` voit la section ; `write` crée, modifie, supprime.
     Domain("definitions", ("definitions:read", "definitions:write")),

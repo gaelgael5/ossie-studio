@@ -2390,6 +2390,7 @@ export const fr = {
       parsing_manage: 'Gérer les paramètres',
       referentiels_internal_read: 'Consulter les référentiels internes',
       referentiels_internal_write: 'Modifier les référentiels internes',
+      contrats_share: 'Diffuser (lien public)',
     },
     capDomain: {
       companions: 'Compagnons',

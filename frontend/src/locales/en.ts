@@ -2384,6 +2384,7 @@ export const en = {
       parsing_manage: 'Manage parameters',
       referentiels_internal_read: 'View internal reference data',
       referentiels_internal_write: 'Change internal reference data',
+      contrats_share: 'Share (public link)',
     },
     capDomain: {
       companions: 'Companions',

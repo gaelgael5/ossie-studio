@@ -122,8 +122,8 @@ def contract_html(source: PdfSource) -> str:
         f"<title>{esc(title)}</title>{dates}"
         f'<meta name="generator" content="Ossie Studio"><style>{_css(source.draft)}</style>'
         f"</head><body>{draft}"
-        f"{_title_page(source)}{_history(source)}{source.content.body}"
-        f"{_documents(source.documents)}</body></html>"
+        f"{_title_page(source)}{history_html(source)}{source.content.body}"
+        f"{documents_html(source.documents)}</body></html>"
     )
 
 
@@ -145,7 +145,7 @@ def _title_page(source: PdfSource) -> Html:
     )
 
 
-def _history(source: PdfSource) -> Html:
+def history_html(source: PdfSource) -> Html:
     """Les versions jusqu'à celle du PDF, la plus récente d'abord, chacune avec sa note."""
     versions = source.contract.versions
     rank = versions.index(source.version)
@@ -164,7 +164,7 @@ def _history(source: PdfSource) -> Html:
     )
 
 
-def _documents(documents: tuple[PdfDocument, ...]) -> Html:
+def documents_html(documents: tuple[PdfDocument, ...]) -> Html:
     """Les documents du contrat, rendus depuis leur markdown. Aucun document : pas de
     partie Documents."""
     if not documents:
