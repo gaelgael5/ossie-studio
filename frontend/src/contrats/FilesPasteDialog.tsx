@@ -3,7 +3,7 @@ import { useMutation } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { api } from '../apiClient'
-import type { ContratFilesFile } from '../apiClient'
+import type { ContratFilesColumn, ContratFilesFile } from '../apiClient'
 import { Dialog } from './FilesDialogs'
 import { obligationLabel, typeLabel, useApplyWrite, type SpecContext } from './filesSpec'
 import {
@@ -125,16 +125,19 @@ export function PasteColumnsDialog({ ctx, file, onClose }: { ctx: SpecContext; f
                 </tr>
               </thead>
               <tbody>
-                {columns.slice(0, PASTE_MAX_ROWS).map(({ problems }, rank) => {
+                {columns.slice(0, PASTE_MAX_ROWS).map(({ column, problems }, rank) => {
                   const row = rows[rank + (isHeader ? 1 : 0)]
                   return (
                     <tr key={rank} className={problems.length > 0 ? 'contrat-files-row-warn' : undefined}>
                       <td className="contrat-files-num mono">{file.columns.length + rank + 1}</td>
-                      {targets.map((target, at) => (
-                        <td key={at} className={target === IGNORED ? 'muted contrat-files-clip' : 'contrat-files-clip'} title={row[at] ?? ''}>
-                          {row[at] ?? ''}
-                        </td>
-                      ))}
+                      {targets.map((target, at) => {
+                        const raw = row[at] ?? ''
+                        return (
+                          <td key={at} className={target === IGNORED ? 'muted contrat-files-clip' : 'contrat-files-clip'} title={raw}>
+                            {understood(t, target, raw, column, problems)}
+                          </td>
+                        )
+                      })}
                     </tr>
                   )
                 })}
@@ -148,6 +151,16 @@ export function PasteColumnsDialog({ ctx, file, onClose }: { ctx: SpecContext; f
       ) : null}
     </Dialog>
   )
+}
+
+/** Ce que l'écran a compris d'une cellule : le type et l'obligation par leur libellé ; une
+ * valeur non reconnue, ou une colonne ignorée, telle qu'elle a été collée. */
+function understood(t: TFunction, target: PasteTarget, raw: string, column: ContratFilesColumn, problems: PasteProblem[]): string {
+  const unknown = (code: PasteProblem['code']) => problems.some((p) => p.code === code)
+  if (target === 'type') return unknown('type_unknown') ? raw : typeLabel(t, column.type)
+  if (target === 'obligation') return unknown('obligation_unknown') ? raw : obligationLabel(t, column.obligation)
+  if (target === 'length') return unknown('length_invalid') ? raw : column.length != null ? String(column.length) : ''
+  return raw
 }
 
 /** Les problèmes, une ligne par colonne en cause : son numéro, son nom, ce qui ne va pas. */

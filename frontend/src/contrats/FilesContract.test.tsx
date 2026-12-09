@@ -394,8 +394,9 @@ describe('Fiche d’un contrat de fichiers (ticket c568a195)', () => {
     const preview = within(dialog).getByRole('table', { name: 'Colonnes à ajouter' })
     // Numérotées à la suite des trois colonnes du fichier.
     expect(within(preview).getAllByRole('row').slice(1).map((r) => r.textContent)).toEqual([
-      '4CodeTexte3OLe code',
-      '5MontantdécimalNMontant, en euros',
+      // Ce qui a été compris : le type et l'obligation par leur libellé.
+      '4CodeTexte3ObligatoireLe code',
+      '5MontantNombre décimalFacultativeMontant, en euros',
     ])
     await userEvent.click(within(dialog).getByRole('button', { name: 'Ajouter 2 colonnes' }))
     await waitFor(() => expect(calls).toHaveLength(1))
