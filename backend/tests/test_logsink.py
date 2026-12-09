@@ -155,7 +155,8 @@ async def test_caractere_nul_ecrit_dans_la_vraie_base_sans_perdre_le_lot(app: Fa
             "ORDER BY event"
         )
     assert [r["event"] for r in rows] == ["apres", "avant", "mcp_call"]
-    assert json.loads(rows[2]["data"])["primitive"] == "outilinconnu"
+    # Un objet, décodé par le pool (ticket c5166934) : plus une chaîne JSON à relire.
+    assert rows[2]["data"]["primitive"] == "outilinconnu"
 
 
 async def test_copie_desactivee_vide_la_file_sans_ecrire_ni_compter() -> None:
@@ -184,7 +185,58 @@ async def test_filtres_evenement_et_texte_litteraux_sans_jokers(app: FastAPI) ->
 
         assert await events(event="ESSAI_ab") == ["essai_ab"]
         assert await events(text="50%") == ["essai_ab"]
-        # Barre finale : cherchée telle quelle, aucune erreur SQL. Sur `event` seulement :
-        # `data` est rangé en texte JSON, ses guillemets y sont échappés par des `\`.
+        # Barre finale : cherchée telle quelle, aucune erreur SQL.
         assert await events(event="essai\\") == []
+        assert await events(text="ici\\") == []
         assert await events(event="essai") == ["essai_ab", "essaixab"]
+
+
+async def test_donnees_rangees_en_objet_json_et_trouvees_par_la_recherche(app: FastAPI) -> None:
+    """Ticket c5166934 : le pool encode déjà `jsonb` par `json.dumps` ; la chaîne JSON de
+    `_row` était encodée une seconde fois et rangée comme une chaîne, où la recherche
+    texte de `query_logs` voyait des `\\"` partout."""
+    logsink._queue = queue.SimpleQueue()
+    _log("objet_c5166934", code="x", note="ok")
+    assert await logsink.flush(app.state.pool) == 1
+    async with app.state.pool.acquire() as conn:
+        kind = await conn.fetchval(
+            "SELECT jsonb_typeof(data) FROM app_logs WHERE event = 'objet_c5166934'"
+        )
+        since = datetime.now(UTC) - timedelta(hours=1)
+        rows = await logsink.query(
+            conn, since=since, until=None, levels=[], event="", text='"code": "x"', limit=50
+        )
+    assert kind == "object"
+    found = [r for r in rows if r["event"] == "objet_c5166934"]
+    assert len(found) == 1 and found[0]["data"] == {"code": "x", "note": "ok"}
+
+
+async def test_ligne_deja_rangee_en_chaine_relue_et_trouvee(app: FastAPI) -> None:
+    """Ticket c5166934 : les lignes écrites avant la correction restent des chaînes JSON
+    (aucune migration ne réécrit la table, elles partent avec la conservation). La
+    lecture et la recherche texte les acceptent comme les nouvelles."""
+    at = datetime.now(UTC)
+    async with app.state.pool.acquire() as conn:
+        await logsink.ensure_partition(conn, at.date())
+        # Ce que l'ancienne écriture produisait : une chaîne JSON dans la colonne jsonb.
+        await conn.execute(
+            "INSERT INTO app_logs (logged_at, level, event, data) VALUES ($1, 'info', $2, $3)",
+            at,
+            "ancien_c5166934",
+            json.dumps({"code": "y"}),
+        )
+        kind = await conn.fetchval(
+            "SELECT jsonb_typeof(data) FROM app_logs WHERE event = 'ancien_c5166934'"
+        )
+        rows = await logsink.query(
+            conn,
+            since=at - timedelta(hours=1),
+            until=None,
+            levels=[],
+            event="",
+            text='"code": "y"',
+            limit=50,
+        )
+    assert kind == "string"
+    found = [r for r in rows if r["event"] == "ancien_c5166934"]
+    assert len(found) == 1 and found[0]["data"] == {"code": "y"}

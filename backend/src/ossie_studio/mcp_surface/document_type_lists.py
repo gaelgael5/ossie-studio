@@ -1410,8 +1410,12 @@ def _relation_profile_items(provider: _Governance, query: ListQuery) -> list[Ite
 def _tags(provider: _Governance, query: ListQuery) -> list[Item]:
     out = []
     for tag in tags_from(provider.files):
+        # Même écart que les classifications (ticket cd5968b4) : un identifiant écrit à
+        # la main inutilisable (`A B`) est signalé par la validation, pas listé.
+        path = path_or_none(tag_path, tag.id)
+        if path is None:
+            continue
         summary = {k: v for k, v in asdict(tag).items() if k != "id"}
-        path = tag_path(tag.id)
         out.append(
             Item(
                 {"id": tag.id},

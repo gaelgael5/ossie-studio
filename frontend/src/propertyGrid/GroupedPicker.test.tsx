@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import '../i18n'
@@ -60,6 +60,22 @@ describe('GroupedPicker', () => {
     await userEvent.clear(filter)
     await userEvent.type(filter, 'zzz')
     expect(screen.getByText('Aucun choix ne correspond.')).toBeInTheDocument()
+  })
+
+  // Ticket f54b76a5, comme 61153ea5 pour la fiche : pendant une composition (japonais,
+  // chinois, coréen), Entrée valide la proposition de caractères, pas le premier résultat.
+  it.each([
+    ['composition en cours (Chrome, Edge)', { key: 'Enter', keyCode: 229, isComposing: true }],
+    ['validation de composition sous Safari (code 229, isComposing faux)', { key: 'Enter', keyCode: 229 }],
+  ] as const)('Entrée pendant une composition, %s : rien n’est choisi', async (_name, keyEvent) => {
+    const onChoose = setup()
+    const filter = screen.getByLabelText('Filtrer : Objet')
+    await userEvent.type(filter, 'erp')
+    // L'action par défaut (valider la proposition) n'est pas empêchée.
+    expect(fireEvent.keyDown(filter, keyEvent)).toBe(true)
+    expect(onChoose).not.toHaveBeenCalled()
+    await userEvent.type(filter, '{Enter}')
+    expect(onChoose).toHaveBeenCalledWith('app/ERP')
   })
 
   it('« Aucun objet » proposé si le champ n’est pas obligatoire', async () => {

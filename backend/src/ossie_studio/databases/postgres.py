@@ -157,6 +157,11 @@ class PostgresEngine(DatabaseEngine):
         try:
             version = await conn.fetchval("SELECT version()")
             user = await conn.fetchval("SELECT current_user")
+        except asyncpg.PostgresError:
+            # Ticket e55b1c64, comme SQL Server (c0f93a50) : une requête refusée après une
+            # connexion réussie devient `db_query_failed` ; `from None` : le texte du
+            # serveur ne suit pas l'erreur jusqu'à la réponse.
+            raise DbEngineError("db_query_failed") from None
         finally:
             await conn.close()
         return DbIdentity(username=str(user), server_version=str(version))

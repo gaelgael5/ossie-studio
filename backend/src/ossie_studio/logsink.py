@@ -152,7 +152,12 @@ async def flush(pool: asyncpg.Pool) -> int:
         raise
 
 
-_INSERT = "INSERT INTO app_logs (logged_at, level, event, data) VALUES ($1, $2, $3, $4::jsonb)"
+# `$4::text::jsonb` et non `$4::jsonb` (ticket c5166934) : le pool encode `jsonb` par
+# `json.dumps` (db/__init__.py), qui réencodait la chaîne JSON de `_row` en une chaîne
+# JSON rangée comme telle. Passée en `text`, c'est PostgreSQL qui la lit : un objet.
+_INSERT = (
+    "INSERT INTO app_logs (logged_at, level, event, data) VALUES ($1, $2, $3, $4::text::jsonb)"
+)
 
 
 async def _insert(pool: asyncpg.Pool, pending: list[tuple[datetime, str, str, str]]) -> int:
@@ -267,7 +272,15 @@ async def query(
     if event:
         add("event ILIKE {n} ESCAPE '\\'", like_contains(event))
     if text:
-        add("data::text ILIKE {n} ESCAPE '\\'", like_contains(text))
+        # Lecture tolérante (ticket c5166934) : les lignes écrites avant la correction
+        # sont des chaînes JSON, cherchées dans leur texte décodé (`#>> '{}'`) plutôt
+        # que dans leur forme échappée. Pas de migration qui réécrirait la table en
+        # service : ces lignes disparaissent avec la conservation (`logs_retention_days`).
+        add(
+            "(CASE WHEN jsonb_typeof(data) = 'string' THEN data #>> '{{}}' "
+            "ELSE data::text END) ILIKE {n} ESCAPE '\\'",
+            like_contains(text),
+        )
     params.append(limit)
     sql = (
         "SELECT logged_at, level, event, data FROM app_logs WHERE "  # noqa: S608

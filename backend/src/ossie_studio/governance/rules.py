@@ -60,7 +60,13 @@ class GovernanceRule:
             out.append(Finding("error", rel, self.name, code, args, _digest(view / rel)))
 
         for tag in read_tags(view):
-            rel = tag_path(tag.id)
+            # Identifiant écrit à la main inutilisable comme chemin (`A B`, ticket
+            # cd5968b4, comme a1f86c01) : le fichier est signalé, la validation continue.
+            tag_rel = path_or_none(tag_path, tag.id)
+            if tag_rel is None:
+                _unsafe_id(view, TAGS_DIR, tag.id, add)
+                continue
+            rel = tag_rel
             if not (view / rel).is_file():
                 add(_tag_file_of(view, tag.id), "tag_id_mismatch", tag=tag.id)
                 continue
@@ -161,7 +167,13 @@ def _file_declaring(view: Path, directory: str, value: str) -> str:
 
 def _tag_file_of(view: Path, tag_id: str) -> str:
     for file in (view / TAGS_DIR).rglob("*.yaml"):
-        if tag_id in file.read_text(encoding="utf-8"):
+        try:
+            text = file.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            # Ticket cd5968b4, comme cd2326e5 : un fichier non UTF-8 est nommé par la
+            # règle « fichier lisible » ; ici il est passé, la recherche continue.
+            continue
+        if tag_id in text:
             return file.relative_to(view).as_posix()
     return tag_path(tag_id)
 

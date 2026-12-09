@@ -207,3 +207,65 @@ async def test_non_admin_refuse(user_client: Rebased) -> None:
     assert (await user_client.get("/api/governance/tags")).status_code == 403
     created = await user_client.post("/api/governance/tags", json={"id": "x"})
     assert created.status_code == 403
+
+
+# --- Fichiers de tags écrits à la main (ticket cd5968b4) -----------------------
+
+
+def _put(root: Path, rel: str, data: bytes) -> None:
+    (root / rel).parent.mkdir(parents=True, exist_ok=True)
+    (root / rel).write_bytes(data)
+
+
+def _unsafe_tag_tree(root: Path) -> None:
+    """Un tag écrit à la main dont l'identifiant ne peut pas devenir un chemin (`A B`), à
+    côté d'un tag sain."""
+    _put(root, "governance/tags/casse.yaml", b'id: "A B"\ninfo: {description: X}\n')
+    _put(root, "governance/tags/sain.yaml", b"id: sain\n")
+
+
+def test_tag_id_invalide_signale_le_fichier_sans_faire_echouer_la_validation(
+    tmp_path: Path,
+) -> None:
+    """Ticket cd5968b4, constat 1, comme a1f86c01 pour les classifications : `tag_path`
+    levait et faisait échouer la validation de tout l'espace."""
+    from ossie_studio.governance.rules import GovernanceRule
+
+    _unsafe_tag_tree(tmp_path)
+    findings = {(f.path, f.message_code) for f in GovernanceRule().check(tmp_path)}
+    assert ("governance/tags/casse.yaml", "governance_id_invalid") in findings
+    assert not any(path.endswith("sain.yaml") for path, _code in findings)
+
+
+def test_tag_id_invalide_ecarte_de_la_liste_mcp(tmp_path: Path) -> None:
+    """Ticket cd5968b4, constat 1 : la liste MCP des tags rend les autres tags au lieu
+    d'échouer."""
+    from ossie_studio.mcp_surface import document_type_lists
+    from ossie_studio.mcp_surface.document_type_base import ListQuery
+
+    _unsafe_tag_tree(tmp_path)
+    listed = document_type_lists.tags(tmp_path, ListQuery({}, {}))
+    assert [i.path for i in listed] == ["governance/tags/sain.yaml"]
+
+
+def test_tag_mal_range_a_cote_d_un_fichier_non_utf8_la_passe_va_au_bout(
+    tmp_path: Path,
+) -> None:
+    """Ticket cd5968b4, constat 2, comme cd2326e5 : chercher le fichier d'un tag mal rangé
+    relisait tous les fichiers de tags en UTF-8 ; un fichier Latin-1 faisait lever la
+    règle. Il est nommé par « fichier illisible » et le tag mal rangé reste signalé."""
+    from ossie_studio.drafts.validation import ParseableRule, run_rules
+    from ossie_studio.governance.rules import GovernanceRule
+
+    # Identifiant `beta` écrit par un échappement YAML : le fichier ne contient pas
+    # « beta » en clair, la recherche les parcourt donc tous, quel que soit l'ordre.
+    _put(tmp_path, "governance/tags/alpha.yaml", b'id: "\\x62eta"\n')
+    _put(
+        tmp_path,
+        "governance/tags/latin.yaml",
+        "id: latin\ninfo: {description: Été}\n".encode("latin-1"),
+    )
+    findings = run_rules(tmp_path, [ParseableRule(), GovernanceRule()])
+    codes = {(f.path, f.message_code) for f in findings}
+    assert ("governance/tags/latin.yaml", "file_unreadable") in codes
+    assert any(code == "tag_id_mismatch" for _path, code in codes)

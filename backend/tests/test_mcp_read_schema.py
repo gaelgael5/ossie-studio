@@ -30,6 +30,8 @@ TYPE_TEXT = (
     "  volume_jour:\n    type: integer\n    minimum: 0\n"
     "  frequence:\n    type: string\n"
 )
+# YAML valide, mais `x-relations` illisible : `parse_type` lève CartographieError.
+BROKEN_TYPE_PATH = "cartographie/types/casse.schema.yaml"
 MODEL_PATH = "referentiels/pays/modele.schema.yaml"
 MODEL_TEXT = (
     "title: Pays\ntype: object\nx-key: [code]\nrequired: [code]\n"
@@ -51,6 +53,9 @@ async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
             TYPE_PATH: TYPE_TEXT,
             "cartographie/types/acces.schema.yaml": (
                 "title: Accès\nx-archimate: Access\ntype: object\n"
+            ),
+            BROKEN_TYPE_PATH: (
+                "title: Cassé\nx-archimate: BusinessActor\ntype: object\nx-relations: [a]\n"
             ),
             "sources/ventes/manifest.yaml": "label: Ventes\ntype: postgresql\nparameters: {}\n",
             RAW_PATH: json.dumps(SCHEMA),
@@ -123,6 +128,17 @@ async def test_chemins_inconnus_ou_absents(app: FastAPI, space: ApiSpace) -> Non
     }
     missing = await _refusal(app, KEY, _ids(space, path="cartographie/types/absent.schema.yaml"))
     assert missing["error"] == "schema_not_found"
+
+
+async def test_type_de_cartographie_illisible_refus_nomme(app: FastAPI, space: ApiSpace) -> None:
+    """Ticket e55b1c64, constat 2 : un type que `parse_type` ne sait pas lire rend le refus
+    nommé `schema_invalid` à l'agent, pas une erreur brute ; tel qu'écrit, il reste lisible."""
+    refused = await _refusal(app, KEY, _ids(space, path=BROKEN_TYPE_PATH))
+    assert refused["error"] == "schema_invalid" and refused["path"] == BROKEN_TYPE_PATH
+    by_kind = await _refusal(app, KEY, _ids(space, document_type="carto_objet", type="casse"))
+    assert by_kind["error"] == "schema_invalid" and by_kind["path"] == BROKEN_TYPE_PATH
+    raw = await _ok(app, KEY, _ids(space, path=BROKEN_TYPE_PATH, resolved=False))
+    assert raw["schema"]["x-relations"] == ["a"]
 
 
 async def test_par_genre_le_meme_schema_que_par_chemin(app: FastAPI, space: ApiSpace) -> None:

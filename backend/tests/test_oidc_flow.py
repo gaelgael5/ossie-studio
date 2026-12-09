@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import uuid
 
+import asyncpg
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
@@ -229,6 +230,19 @@ async def test_secret_client_indechiffrable_au_retour_ramene_a_la_connexion(
     assert ("oidc_client_secret_unreadable", {"connector_id": str(connector_id)}) in (
         recorder.events
     )
+
+
+async def test_secret_client_d_un_connecteur_insupprimable(
+    flow: tuple[AsyncClient, FakeIdP, uuid.UUID], app: FastAPI
+) -> None:
+    """Ticket 2b73e7cb (Examen) : le secret désigné par un connecteur ne peut pas être
+    supprimé (clé étrangère `fk_oidc_connectors_secret`, ON DELETE RESTRICT, migration
+    0016 ; l'API refuse en amont par `secret_in_use`). Le retour OIDC ne peut donc pas
+    rencontrer `SecretNotFoundError` par une suppression."""
+    async with app.state.pool.acquire() as conn:
+        with pytest.raises(asyncpg.ForeignKeyViolationError):
+            await conn.execute("DELETE FROM secrets WHERE slug = 'oidc-sec'")
+    assert await db_fetchval(app, "SELECT count(*) FROM secrets WHERE slug = 'oidc-sec'") == 1
 
 
 @pytest.mark.parametrize(

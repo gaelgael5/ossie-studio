@@ -10,6 +10,7 @@ import {
 } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { CompanionAttachment } from '../apiClient'
+import { isComposing } from '../keyboard'
 import { useCompanion } from './CompanionProvider'
 
 // Saisie du volet : le message, et les fichiers joints pour donner du contexte au
@@ -170,9 +171,9 @@ export function CompanionComposer({
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     // Entrée envoie, Maj+Entrée va à la ligne (comme dans une messagerie).
     // Sauf pendant une composition (japonais, chinois, coréen ; ticket 223f2395) : Entrée y
-    // valide la proposition de caractères, on laisse son action par défaut. `isComposing`
-    // seul ne suffit pas : Safari le rend faux sur cette Entrée, mais garde le code 229.
-    if (e.nativeEvent.isComposing || e.keyCode === 229) return
+    // valide la proposition de caractères, on laisse son action par défaut. Règle commune
+    // (`keyboard.ts`, ticket f54b76a5) plutôt qu'une copie de la condition.
+    if (isComposing(e)) return
     if (e.key === 'Enter' && !e.shiftKey) void submit(e)
   }
   const onDrop = (e: DragEvent<HTMLFormElement>) => {
