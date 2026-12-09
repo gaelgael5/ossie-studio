@@ -103,13 +103,50 @@ function MergeContent({
   onCancel: () => void
 }) {
   const { t } = useTranslation()
-  if ([data.texts.theirs, data.texts.mine].some(isBinary)) return <p className="muted">{t('mergeBinary')}</p>
-  if (data.collected) return <ReadOnlyPanes data={data} path={path} collected />
-  if (data.readonly) return <ReadOnlyPanes data={data} path={path} />
-  if (data.kind === 'deleted_upstream' || data.kind === 'deleted_in_draft') {
-    return <DeletionMerge data={data} busy={busy} onSubmit={onSubmit} onCancel={onCancel} />
+  // Décision de Gael (ticket ff573cb2) : quand la vue change côté serveur après des
+  // retouches du milieu, la fenêtre repart de la nouvelle proposition (celle qui est
+  // affichée et qui partira) et le dit. Ajusté au rendu, pas dans un effet : le message
+  // doit paraître avec les nouveaux panneaux. Une vue changée sans retouche ne dit rien.
+  const key = viewKey(data)
+  const [shownKey, setShownKey] = useState(key)
+  const [edited, setEdited] = useState(false)
+  const [replaced, setReplaced] = useState(false)
+  if (key !== shownKey) {
+    setShownKey(key)
+    if (edited) setReplaced(true)
+    setEdited(false)
   }
-  return <GraphicalMerge data={data} path={path} busy={busy} onSubmit={onSubmit} onCancel={onCancel} />
+  // Le message est posé au-dessus de l'aiguillage : une vue qui devient lecture seule ou
+  // suppression remplace aussi les retouches, et doit le dire de même.
+  return (
+    <>
+      {replaced ? (
+        <p className="info-note" role="status">
+          {t('mergeViewReplaced')}
+        </p>
+      ) : null}
+      {mergeForm()}
+    </>
+  )
+
+  function mergeForm() {
+    if ([data.texts.theirs, data.texts.mine].some(isBinary)) return <p className="muted">{t('mergeBinary')}</p>
+    if (data.collected) return <ReadOnlyPanes data={data} path={path} collected />
+    if (data.readonly) return <ReadOnlyPanes data={data} path={path} />
+    if (data.kind === 'deleted_upstream' || data.kind === 'deleted_in_draft') {
+      return <DeletionMerge data={data} busy={busy} onSubmit={onSubmit} onCancel={onCancel} />
+    }
+    // Remonté quand la vue change (ticket ff573cb2) : `CodeMerge` reconstruit alors son
+    // éditeur avec la nouvelle proposition sans appeler `onChange`, et le texte envoyé
+    // restait celui d'avant. Clé tirée du contenu, pas de `dataUpdatedAt` : une relecture
+    // qui rend la même vue ne doit pas effacer les retouches du milieu.
+    return <GraphicalMerge key={key} data={data} path={path} busy={busy} onEdited={setEdited} onSubmit={onSubmit} onCancel={onCancel} />
+  }
+}
+
+function viewKey(data: MergeView): string {
+  const { base, theirs, mine, proposed } = data.texts
+  return JSON.stringify([base, theirs, mine, proposed, data.marker])
 }
 
 /** Contenu binaire (classeur d'exemple d'un import…) : pas d'aperçu lisible. */
@@ -169,10 +206,29 @@ export function remainingConflicts(text: string, marker: string): number {
 }
 
 /** La fusion graphique : publié | résultat modifiable | brouillon. */
-function GraphicalMerge({ data, path, busy, onSubmit, onCancel }: { data: MergeView; path: string; busy: boolean; onSubmit: (body: Body) => void; onCancel: () => void }) {
+function GraphicalMerge({
+  data,
+  path,
+  busy,
+  onEdited,
+  onSubmit,
+  onCancel,
+}: {
+  data: MergeView
+  path: string
+  busy: boolean
+  /** Le milieu diffère-t-il de la proposition (retouches) ? Voir `MergeContent`. */
+  onEdited: (edited: boolean) => void
+  onSubmit: (body: Body) => void
+  onCancel: () => void
+}) {
   const { t } = useTranslation()
   const initial = data.texts.proposed ?? data.texts.mine ?? ''
   const [text, setText] = useState(initial)
+  const edit = (value: string) => {
+    setText(value)
+    onEdited(value !== initial)
+  }
   const [showBase, setShowBase] = useState(false)
   const unresolved = remainingConflicts(text, data.marker)
   const error = unreadable(path, text)
@@ -209,7 +265,7 @@ function GraphicalMerge({ data, path, busy, onSubmit, onCancel }: { data: MergeV
         left={data.texts.theirs ?? ''}
         value={initial}
         right={data.texts.mine ?? ''}
-        onChange={setText}
+        onChange={edit}
         marker={data.marker}
         takeLeft={t('mergeTakeTheirsBlock')}
         takeRight={t('mergeTakeMineBlock')}

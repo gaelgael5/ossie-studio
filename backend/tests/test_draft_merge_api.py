@@ -107,6 +107,38 @@ async def test_choisir_le_publie_retire_l_objet_du_brouillon(app: FastAPI, sp: A
     assert (await _draft_content(sp))["count"] == 0
 
 
+async def _draft_rows(app: FastAPI) -> int:
+    async with app.state.pool.acquire() as conn:
+        return int(await conn.fetchval("SELECT count(*) FROM drafts"))
+
+
+async def test_fusion_qui_vide_le_brouillon_le_supprime(app: FastAPI, sp: ApiSpace) -> None:
+    """Ticket a89957b6 : le choix « publié » retire le dernier objet ; le brouillon
+    n'existe plus et la page de publication dit « brouillon vide »."""
+    forge_edit(sp, {OBJ: json.dumps({"a": 1})})
+    await _draft_write(app, sp, OBJ, {"a": 2})
+    forge_edit(sp, {OBJ: json.dumps({"a": 3})})
+    done = await sp.client.post(
+        f"{sp.base}/draft/merge", json={"path": OBJ, "resolutions": {"/a": "theirs"}}
+    )
+    assert done.status_code == 200, done.text
+    assert await _draft_rows(app) == 0
+    ready = (await sp.client.get(f"{sp.base}/draft/readiness")).json()
+    assert "empty_draft" in ready["reasons"]
+
+
+async def test_fusion_automatique_qui_vide_le_brouillon_le_supprime(
+    app: FastAPI, sp: ApiSpace
+) -> None:
+    """Ticket a89957b6 : la fusion automatique donne exactement le publié."""
+    forge_edit(sp, {OBJ: json.dumps({"a": 1, "b": 1})})
+    await _draft_write(app, sp, OBJ, {"a": 1, "b": 2})
+    forge_edit(sp, {OBJ: json.dumps({"a": 1, "b": 2})})
+    auto = (await sp.client.post(f"{sp.base}/draft/automerge")).json()
+    assert auto == {"merged": [OBJ], "conflicts": []}
+    assert await _draft_rows(app) == 0
+
+
 async def test_supprime_cote_publie_garder_ou_supprimer(app: FastAPI, sp: ApiSpace) -> None:
     forge_edit(sp, {OBJ: json.dumps({"a": 1})})
     await _draft_write(app, sp, OBJ, {"a": 2})
@@ -270,6 +302,23 @@ async def test_choix_incompris_refuse(app: FastAPI, sp: ApiSpace) -> None:
     )
     assert refused.status_code == 400
     assert refused.json()["error"] == "merge_choice_invalid"
+
+
+async def test_choix_inconnu_sur_un_conflit_refuse_brouillon_intact(
+    app: FastAPI, sp: ApiSpace
+) -> None:
+    """Ticket 2366382d : « their » (faute de frappe) sur un conflit écrivait `null`."""
+    forge_edit(sp, {OBJ: json.dumps({"a": 1, "b": 1})})
+    await _draft_write(app, sp, OBJ, {"a": 2, "b": 1})
+    forge_edit(sp, {OBJ: json.dumps({"a": 3, "b": 5})})
+    refused = await sp.client.post(
+        f"{sp.base}/draft/merge", json={"path": OBJ, "resolutions": {"/a": "their"}}
+    )
+    assert refused.status_code == 400
+    assert refused.json() == {"error": "merge_choice_invalid", "error_args": {"pointer": "/a"}}
+    view = (await sp.client.get(f"{sp.base}/draft/merge", params={"path": OBJ})).json()
+    assert view["kind"] == "conflict"
+    assert view["mine"] == {"a": 2, "b": 1}
 
 
 async def test_texte_retouche_illisible_refuse(app: FastAPI, sp: ApiSpace) -> None:

@@ -105,6 +105,9 @@ function setup(
     detail?: Record<string, unknown>
     run?: { status: number; body: unknown }
     previewFails?: boolean
+    detection?: Record<string, unknown>
+    sheets?: string[]
+    notes?: unknown[]
   } = {},
 ) {
   let detail: Record<string, unknown> = { ...DETAIL, ...options.detail }
@@ -155,12 +158,20 @@ function setup(
                   { column: 'Delai', property: null, proposed: 'delai' },
                 ],
                 properties: ['pays', 'mode', 'duree'],
+                ...(options.sheets ? { sheets: options.sheets } : {}),
+                ...(options.notes ? { notes: options.notes } : {}),
               }
             : { columns: ['Pays;Mode;Delai'], rows: [{ 'Pays;Mode;Delai': 'FR;site;2' }], count: 4, paths: [] }
       } else if (path === `${BASE}/transporteur/resoudre`) body = { template: '{"pays": $.Pays}\n' }
       else if (path === `${BASE}/transporteur/proprietes`) body = { property: 'delai', type: 'integer', revision: 'draft:9' }
       else if (path === `${BASE}/transporteur/essai`) body = options.trial ?? TRIAL
-      else if (path === `${BASE}/transporteur/exemple/detection`) body = { separator: ';', encoding: 'utf-8', header: true, sheet: '' }
+      else if (path === `${BASE}/transporteur/exemple/detection`)
+        body = options.detection ?? { separator: ';', encoding: 'utf-8', header: true, sheet: '' }
+      else if (path === `${BASE}/transporteur/lecture` && method === 'PUT') {
+        // Comme le vrai serveur, la fiche relue porte la lecture enregistrée (ticket a226b6c0).
+        detail = { ...detail, ...JSON.parse(String(init?.body)) }
+        body = detail
+      }
       else if (path === `${BASE}/transporteur/suppression`) {
         detail = { ...detail, ...JSON.parse(String(init?.body)) }
         body = detail
@@ -168,9 +179,15 @@ function setup(
       else if (path === `${BASE}/transporteur/import`) {
         status = options.run?.status ?? 200
         body = options.run?.body ?? DONE
+        if (status === 200) detail = { ...detail, last_import: DONE.last_import }
       }
       else if (path === `${BASE}/transporteur` && method === 'DELETE') status = 204
-      else if (path === `${BASE}/transporteur` && method === 'PATCH') body = { ...DETAIL, ...JSON.parse(String(init?.body)) }
+      else if (path === `${BASE}/transporteur` && method === 'PATCH') {
+        // La fiche relue après un renommage porte le nouveau libellé, comme sur le vrai
+        // serveur : sans cela, la relecture est identique et le défaut a226b6c0 ne se voit pas.
+        detail = { ...detail, ...JSON.parse(String(init?.body)) }
+        body = detail
+      }
       else if (path.startsWith(`${BASE}/transporteur`)) body = detail
       else if (path.startsWith(`${BASE}/`)) body = { ...DETAIL, slug: path.slice(BASE.length + 1), example_size: 0 }
       return Promise.resolve({
@@ -513,6 +530,21 @@ describe('Référentiels — importer des valeurs (ticket a909dc66)', () => {
   })
 })
 
+// Décision de Gael (ticket a05d54fb) : un en-tête en double est renommé ; l'aperçu le dit.
+describe('Imports — en-tête en double renommé (ticket a05d54fb)', () => {
+  it('l’aperçu montre la note de lecture de la colonne renommée', async () => {
+    setup({ notes: [{ code: 'header_renamed', column: 'Delai', renamed: 'Delai_2', position: 4 }] })
+    const notes = await screen.findByRole('list', { name: 'Notes de lecture du fichier' })
+    expect(notes).toHaveTextContent('Colonne 4 : l’en-tête « Delai » est en double, la colonne est lue sous le nom « Delai_2 ».')
+  })
+
+  it('sans renommage, aucune note', async () => {
+    setup()
+    await screen.findByRole('table', { name: 'Colonnes du fichier et propriétés du modèle' })
+    expect(screen.queryByRole('list', { name: 'Notes de lecture du fichier' })).not.toBeInTheDocument()
+  })
+})
+
 describe('Imports — colonnes et modèle (ticket 221d832b)', () => {
   it('liste les colonnes et propose « Ajouter au modèle » pour celle sans propriété', async () => {
     const calls = setup()
@@ -711,5 +743,85 @@ describe('Import — icônes sur la ligne des sous-onglets (ticket 21e44635)', (
     expect(toolbar.closest('.ref-import-subtabs')).not.toBeNull()
     await user.click(screen.getByRole('tab', { name: '2. Aperçu' }))
     expect(screen.queryByRole('toolbar', { name: 'Actions du template' })).not.toBeInTheDocument()
+  })
+})
+
+describe('Imports — réglages de lecture en attente gardés quand la fiche est relue (ticket a226b6c0)', () => {
+  const separator = () => (screen.getByLabelText('Séparateur') as HTMLSelectElement).value
+  const encoding = () => (screen.getByLabelText('Encodage') as HTMLSelectElement).value
+  const topSave = () => screen.getByRole('button', { name: 'Enregistrer en haut' })
+  const readingWrites = (calls: { method: string; path: string; body?: BodyInit | null }[]) =>
+    calls.filter((c) => c.method === 'PUT' && c.path === `${BASE}/transporteur/lecture`)
+
+  async function rename(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(screen.getByRole('button', { name: 'Renommer' }))
+    const input = screen.getByLabelText('Libellé')
+    await user.clear(input)
+    await user.type(input, 'Colissimo')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await screen.findByRole('heading', { name: 'Colissimo' })
+  }
+
+  it('séparateur changé puis renommage : le séparateur reste, « Enregistrer » du haut reste actif', async () => {
+    setup()
+    const user = userEvent.setup()
+    await user.selectOptions(await screen.findByLabelText('Séparateur'), ',')
+    await waitFor(() => expect(topSave()).toBeEnabled())
+    await rename(user)
+    expect(separator()).toBe(',')
+    expect(topSave()).toBeEnabled()
+  })
+
+  it('fichier choisi (« , » cp1252) puis renommage : la lecture devinée reste et part après le dépôt', async () => {
+    const calls = setup({ detection: { separator: ',', encoding: 'cp1252', header: true, sheet: '' } })
+    const user = userEvent.setup()
+    await screen.findByLabelText('Séparateur')
+    const file = new File(['Pays,Mode\nFR,site\n'], 'nouveau.csv', { type: 'text/csv' })
+    await user.upload(screen.getByLabelText('Remplacer le fichier d’exemple'), file)
+    await screen.findByText(/Nouveau fichier d’exemple : nouveau\.csv/)
+    expect([separator(), encoding()]).toEqual([',', 'cp1252'])
+    await rename(user)
+    expect([separator(), encoding()]).toEqual([',', 'cp1252'])
+    await user.click(topSave())
+    await waitFor(() => expect(readingWrites(calls)).toHaveLength(1))
+    expect(JSON.parse(String(readingWrites(calls)[0].body))).toMatchObject({ separator: ',', encoding: 'cp1252' })
+    // Enregistré : l'écran suit de nouveau la fiche, rien n'est plus en attente.
+    await waitFor(() => expect(topSave()).toBeDisabled())
+    expect([separator(), encoding()]).toEqual([',', 'cp1252'])
+  })
+
+  it('séparateur changé puis import lancé (fiche relue, dernier import changé) : le séparateur reste', async () => {
+    const calls = setup()
+    const user = userEvent.setup()
+    await user.selectOptions(await screen.findByLabelText('Séparateur'), ',')
+    await user.click(screen.getByRole('tab', { name: '3. Template JSLT' }))
+    await user.click(screen.getByRole('button', { name: (n) => n.startsWith(EXAMPLE) }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === `${BASE}/transporteur/import`)).toBe(true))
+    await waitFor(() =>
+      expect(calls.filter((c) => c.method === 'GET' && c.path === `${BASE}/transporteur`).length).toBeGreaterThan(1),
+    )
+    await user.click(screen.getByRole('tab', { name: '1. Fichier d’exemple' }))
+    expect(separator()).toBe(',')
+    expect(topSave()).toBeEnabled()
+  })
+
+  it('« Enregistrer les réglages » : la lecture enregistrée est affichée, plus rien en attente', async () => {
+    const calls = setup()
+    const user = userEvent.setup()
+    await user.selectOptions(await screen.findByLabelText('Séparateur'), ',')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer les réglages' }))
+    await waitFor(() => expect(readingWrites(calls)).toHaveLength(1))
+    await waitFor(() => expect(topSave()).toBeDisabled())
+    expect(separator()).toBe(',')
+  })
+
+  it('classeur Excel : la feuille choisie et non enregistrée reste après un renommage', async () => {
+    setup({ detail: { format: 'xlsx', sheet: '' }, sheets: ['Délais', 'Archives'] })
+    const user = userEvent.setup()
+    await user.selectOptions(await screen.findByLabelText('Feuille'), 'Archives')
+    await waitFor(() => expect(topSave()).toBeEnabled())
+    await rename(user)
+    expect((screen.getByLabelText('Feuille') as HTMLSelectElement).value).toBe('Archives')
+    expect(topSave()).toBeEnabled()
   })
 })

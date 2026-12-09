@@ -19,6 +19,7 @@ from ossie_studio.sources.curation import (
     build_review,
     curation_objects,
     enrich_asset_fn,
+    is_retained,
     read_enrichment,
     read_object_detail,
     read_source_assets,
@@ -33,6 +34,21 @@ from ossie_studio.sources.curation import (
 )
 from ossie_studio.sources.manifest import SourceManifest, dump_manifest
 from ossie_studio.sources.tri import TriRule, compile_rules
+from ossie_studio.tree_guard import LinkedPathError, writing_under
+from tests.link_repo import LinkedTree, linked_tree
+from tests.linked_assets import (
+    LEAK_MARK,
+    LEAK_NAME,
+    LEAK_SOURCE,
+    LEAK_TEXT,
+    LINK_FORMS,
+    PLAIN_NAME,
+    PLAIN_PATH,
+    PLAIN_SOURCE,
+    PLAIN_TEXT,
+    has_plain,
+    linked_assets,
+)
 
 _RAW = {
     "$id": "app-user.schema.yaml",
@@ -86,6 +102,114 @@ def test_build_asset_enum_sans_proprietes() -> None:
     asset = build_asset(raw, None, None, "raw/app-s.schema.yaml")
     assert asset["enum"] == ["A", "B"]
     assert asset["x-origin"] == "raw/app-s.schema.yaml"
+
+
+# Bug 4bda1580 : un `required` mal formé dans le brut (contrat tiers, raw déjà en base)
+# ne fait plus planter la rétention, le rafraîchissement ni la revue ; seuls les noms
+# (chaînes) d'une liste comptent.
+_BAD_REQUIRED = pytest.mark.parametrize(
+    ("required", "expected"),
+    [(True, None), (3, None), ([{"x": 1}, "a"], ["a"])],
+    ids=["bool", "nombre", "dicts"],
+)
+
+
+@_BAD_REQUIRED
+def test_build_asset_required_mal_forme_ne_garde_que_les_noms(
+    required: object, expected: list[str] | None
+) -> None:
+    asset = build_asset({**_RAW, "required": required}, None, None, "raw/app-user.schema.yaml")
+    assert asset.get("required") == expected
+    assert set(asset["properties"]) == {"a", "b", "c"}
+
+
+@_BAD_REQUIRED
+def test_refresh_asset_required_mal_forme_ne_garde_que_les_noms(
+    required: object, expected: list[str] | None
+) -> None:
+    asset = build_asset(_RAW, None, None, "raw/app-user.schema.yaml")
+    out = refresh_asset({**_RAW, "required": required}, asset)
+    assert out.get("required") == expected
+
+
+@_BAD_REQUIRED
+def test_apply_review_required_mal_forme_ne_plante_pas(
+    tmp_path: Path, required: object, expected: list[str] | None
+) -> None:
+    raws = {
+        "u.schema.yaml": {**_RAW, "$id": "u.schema.yaml", "required": required},
+        "new.schema.yaml": {**_RAW, "$id": "new.schema.yaml", "required": required},
+    }
+    _seed_asset(tmp_path, "u.schema.yaml", build_asset(_RAW, None, None, "raw/u.schema.yaml"))
+    decisions = ReviewDecisions(
+        apply_fields={"u.schema.yaml": ["a"]},
+        take_fields={},
+        remove_fields={},
+        remove_objects=[],
+        retain_objects=["new.schema.yaml"],
+    )
+    apply_review_fn("api", decisions, raws)(tmp_path)
+    assets = tmp_path / "sources" / "api" / "assets"
+    assert load_asset(assets / "u.schema.yaml").get("required") == expected
+    assert load_asset(assets / "new.schema.yaml").get("required") == expected
+
+
+# Bug 6d90adf8 : une propriété du brut qui n'est pas un schéma (`id: string`, contrat écrit
+# à la main) est reprise telle quelle : l'asset reste une copie fidèle, sans rien deviner.
+_ODD = pytest.mark.parametrize(
+    "value", ["string", None, 3, ["a"], True], ids=["texte", "nul", "nombre", "liste", "bool"]
+)
+
+
+@_ODD
+def test_build_asset_propriete_non_schema_reprise_telle_quelle(value: object) -> None:
+    raw = {**_RAW, "properties": {"id": value, "total": {"type": "number"}}, "required": ["id"]}
+    for fields in (None, ["id"]):
+        asset = build_asset(raw, fields, None, "raw/o.schema.yaml")
+        assert asset["properties"]["id"] == value
+        assert asset["required"] == ["id"]
+    assert build_asset(raw, ["total"], None, "raw/o.schema.yaml")["properties"] == {
+        "total": {"type": "number"}
+    }
+
+
+def test_build_asset_proprietes_vides() -> None:
+    asset = build_asset({**_RAW, "properties": {}}, None, None, "raw/o.schema.yaml")
+    assert asset["properties"] == {} and "required" not in asset
+
+
+@_ODD
+def test_build_asset_propriete_non_schema_garde_le_travail_humain(value: object) -> None:
+    """Le champ retenu avant porte un enrichissement (`x-`) : il ne se pose pas sur une
+    valeur qui n'est pas un objet, le champ de l'asset est donc gardé tel quel."""
+    existing = {"properties": {"id": {"type": "string", "x-businessName": "Identifiant"}}}
+    raw = {**_RAW, "properties": {"id": value}}
+    asset = build_asset(raw, None, existing, "raw/o.schema.yaml")
+    assert asset["properties"]["id"] == existing["properties"]["id"]
+    # Sans travail humain sur le champ, c'est la valeur du brut qui fait foi.
+    plain = {"properties": {"id": {"type": "string"}}}
+    assert build_asset(raw, None, plain, "raw/o.schema.yaml")["properties"]["id"] == value
+
+
+def test_retain_writer_propriete_non_schema_ecrit_l_asset(tmp_path: Path) -> None:
+    raw = {**_RAW, "$id": "o.schema.yaml", "properties": {"id": "string"}}
+    retain_asset_fn("api", "o.schema.yaml", None, raw)(tmp_path)
+    asset = load_asset(tmp_path / "sources" / "api" / "assets" / "o.schema.yaml")
+    assert asset["properties"] == {"id": "string"}
+
+
+def test_apply_review_retient_un_objet_a_propriete_non_schema(tmp_path: Path) -> None:
+    raws = {"new.schema.yaml": {**_RAW, "$id": "new.schema.yaml", "properties": {"id": "string"}}}
+    decisions = ReviewDecisions(
+        apply_fields={},
+        take_fields={},
+        remove_fields={},
+        remove_objects=[],
+        retain_objects=["new.schema.yaml"],
+    )
+    apply_review_fn("api", decisions, raws)(tmp_path)
+    asset = load_asset(tmp_path / "sources" / "api" / "assets" / "new.schema.yaml")
+    assert asset["properties"] == {"id": "string"}
 
 
 # Raw vit en base (ticket 1e5b3664) : les tests le sèment hors du dépôt, dans un
@@ -757,3 +881,187 @@ def test_retenir_enum_membres_du_brut_pas_de_l_asset_existant() -> None:
     out = build_asset(_ENUM_RAW, None, existing, "raw/s.schema.yaml")
     assert out["x-enum-members"] == _ENUM_RAW["x-enum-members"]
     assert out["x-businessName"] == "Statut"
+
+
+# --- Asset atteint à travers un lien symbolique (ticket e0083d39) -----------------
+
+_LEAK_RAW = {"title": "Brut", "type": "object", "properties": {"id": {"type": "integer"}}}
+
+
+@pytest.mark.parametrize("form", LINK_FORMS)
+def test_curation_asset_en_lien_symbolique_absent(tmp_path: Path, form: str) -> None:
+    # La liste, la fiche d'enrichissement et le détail de l'objet suivaient le lien et
+    # rendaient le fichier du serveur (ou d'un autre dossier) comme un asset retenu.
+    tree = linked_assets(tmp_path, form)
+    assets = read_source_assets(tree.root, LEAK_SOURCE)
+    assert LEAK_NAME not in assets and LEAK_MARK not in str(assets)
+    assert read_enrichment(tree.root, LEAK_SOURCE, LEAK_NAME) is None
+    detail = read_object_detail(tree.root, LEAK_SOURCE, LEAK_NAME, _LEAK_RAW)
+    assert detail is not None
+    assert [(f.name, f.retained) for f in detail.fields] == [("id", False)]
+    assert tree.intact()
+
+
+@pytest.mark.parametrize("form", [f for f in LINK_FORMS if has_plain(f)])
+def test_curation_asset_ordinaire_voisin_d_un_lien_lu(tmp_path: Path, form: str) -> None:
+    tree = linked_assets(tmp_path, form)
+    assert list(read_source_assets(tree.root, PLAIN_SOURCE)) == [PLAIN_NAME]
+    view = read_enrichment(tree.root, PLAIN_SOURCE, PLAIN_NAME)
+    assert view is not None and view.title == "Commande"
+    raw = {"type": "object", "properties": {"montant": {"type": "number"}}}
+    detail = read_object_detail(tree.root, PLAIN_SOURCE, PLAIN_NAME, raw)
+    assert detail is not None and [f.retained for f in detail.fields] == [True]
+
+
+@pytest.mark.parametrize("form", LINK_FORMS)
+def test_curation_objet_retenu_asset_en_lien_symbolique_absent(tmp_path: Path, form: str) -> None:
+    # Ticket aa40657e : la route « retenir » lisait l'existence de l'asset à travers le lien
+    # (droit « modifier » exigé au lieu de « créer ») ; un dossier lié levait même
+    # `LinkedPathError` depuis 2d2b77d2.
+    tree = linked_assets(tmp_path, form)
+    assert is_retained(tree.root, LEAK_SOURCE, LEAK_NAME) is False
+    assert is_retained(tree.root, PLAIN_SOURCE, PLAIN_NAME) is has_plain(form)
+    assert is_retained(tree.root, PLAIN_SOURCE, "absent.schema.yaml") is False
+
+
+def test_curation_racine_derriere_un_lien_asset_ordinaire_lu(tmp_path: Path) -> None:
+    # La racine de la vue n'est pas examinée (`tree_guard`) : un volume monté derrière un
+    # lien ne doit pas rendre tous les assets absents.
+    tree = linked_assets(tmp_path, "fichier")
+    alias = tmp_path / "alias"
+    alias.symlink_to(tree.root)
+    assert list(read_source_assets(alias, PLAIN_SOURCE)) == [PLAIN_NAME]
+    assert read_enrichment(alias, PLAIN_SOURCE, PLAIN_NAME) is not None
+    assert read_enrichment(alias, LEAK_SOURCE, LEAK_NAME) is None
+
+
+# --- Écritures de curation à travers un dossier lié (ticket 2d2b77d2) ----------------
+#
+# `safe_source_path` résolvait le chemin, liens compris, avant de le contrôler : un
+# `sources/`, `sources/<slug>/` ou `assets/` lié faisait écrire (ou supprimer) l'asset dans
+# le dossier visé par le lien, hors de la vue. Les écrivains tournent ici sous
+# `writing_under(vue)`, comme dans `commit_to_branch`.
+
+# Forme → (lien, dossier de la cible où l'asset visé aboutirait, relatif à la cible).
+_WRITE_LINK_FORMS: dict[str, tuple[dict[str, str], str]] = {
+    "sources_lie": ({"sources": "{outside}"}, f"{LEAK_SOURCE}/assets"),
+    "source_lie": ({f"sources/{LEAK_SOURCE}": "{outside}"}, "assets"),
+    "assets_lie": ({f"sources/{LEAK_SOURCE}/assets": "{outside}"}, ""),
+}
+# Forme → dossier du manifeste de `crm` dans la cible du lien.
+_MANIFEST_FORMS = {"sources_lie": LEAK_SOURCE, "source_lie": ""}
+
+
+def _write_linked(tmp_path: Path, form: str) -> LinkedTree:
+    """Un arbre où le dossier des assets de `crm` passe par un lien vers un dossier du
+    serveur ; ce dossier contient déjà l'asset visé, et le manifeste quand la forme le
+    permet (pour qu'enrichir, supprimer ou régler le tri y trouvent quelque chose)."""
+    links, assets_rel = _WRITE_LINK_FORMS[form]
+    files = {"LISEZMOI.md": "x"} if form == "sources_lie" else {PLAIN_PATH: PLAIN_TEXT}
+    tree = linked_tree(tmp_path, files, links)
+    target = tree.outside / assets_rel
+    target.mkdir(parents=True, exist_ok=True)
+    (target / LEAK_NAME).write_text(LEAK_TEXT, encoding="utf-8")
+    if form in _MANIFEST_FORMS:
+        manifest = SourceManifest(
+            slug=LEAK_SOURCE,
+            label="CRM",
+            type="git",
+            connection="forge",
+            parameters={"repository": "o/r", "branch": "main", "parsers": ["csharp"]},
+        )
+        (tree.outside / _MANIFEST_FORMS[form] / "manifest.yaml").write_text(
+            dump_manifest(manifest), encoding="utf-8"
+        )
+    return tree
+
+
+def _snapshot(directory: Path) -> dict[str, bytes | None]:
+    """Tout ce que contient le dossier, sous-dossiers compris (None pour un dossier)."""
+    return {
+        p.relative_to(directory).as_posix(): (p.read_bytes() if p.is_file() else None)
+        for p in sorted(directory.rglob("*"))
+    }
+
+
+_WRITERS = {
+    "retenir": lambda: retain_asset_fn(LEAK_SOURCE, "neuf.schema.yaml", None, _LEAK_RAW),
+    "enrichir": lambda: enrich_asset_fn(LEAK_SOURCE, LEAK_NAME, {"description": "x"}, {}),
+    "supprimer": lambda: remove_asset_fn(LEAK_SOURCE, LEAK_NAME),
+    "rafraichir": lambda: refresh_assets_fn(LEAK_SOURCE, None, {LEAK_NAME: _LEAK_RAW}),
+}
+
+
+@pytest.mark.parametrize("writer", _WRITERS)
+@pytest.mark.parametrize("form", _WRITE_LINK_FORMS)
+def test_curation_ecriture_a_travers_un_dossier_lie_refusee(
+    tmp_path: Path, form: str, writer: str
+) -> None:
+    tree = _write_linked(tmp_path, form)
+    before = _snapshot(tree.outside)
+    with writing_under(tree.root), pytest.raises(LinkedPathError):
+        _WRITERS[writer]()(tree.root)
+    assert _snapshot(tree.outside) == before
+
+
+@pytest.mark.parametrize("form", _MANIFEST_FORMS)
+def test_curation_regles_de_tri_a_travers_un_dossier_lie_refusees(
+    tmp_path: Path, form: str
+) -> None:
+    tree = _write_linked(tmp_path, form)
+    before = _snapshot(tree.outside)
+    rules = [{"target": "object-name", "pattern": "*Dto", "kind": "glob", "label": "DTO"}]
+    with writing_under(tree.root), pytest.raises(LinkedPathError):
+        set_tri_rules_fn(LEAK_SOURCE, rules)(tree.root)
+    assert _snapshot(tree.outside) == before
+
+
+def test_curation_ecriture_lien_interne_au_depot_refusee(tmp_path: Path) -> None:
+    # Un lien vers un autre dossier du dépôt est refusé lui aussi (Latitude du ticket,
+    # règle de `tree_guard` depuis 280c9dc9) : la cible n'est pas le chemin nommé.
+    tree = linked_assets(tmp_path, "dossier_source")
+    before = _snapshot(tree.root / "stockage")
+    with writing_under(tree.root), pytest.raises(LinkedPathError):
+        retain_asset_fn(LEAK_SOURCE, "neuf.schema.yaml", None, _LEAK_RAW)(tree.root)
+    assert _snapshot(tree.root / "stockage") == before
+
+
+def test_curation_ecriture_lien_vers_une_autre_source_refusee(tmp_path: Path) -> None:
+    # `sources/crm` lié vers `sources/api` : la cible résolue restait sous `sources/`, le
+    # contrôle résolu l'acceptait et l'asset de `crm` s'écrivait dans les assets d'`api`.
+    tree = linked_tree(tmp_path, {PLAIN_PATH: PLAIN_TEXT}, {f"sources/{LEAK_SOURCE}": "api"})
+    api_dir = tree.root / "sources" / PLAIN_SOURCE
+    before = _snapshot(api_dir)
+    with writing_under(tree.root), pytest.raises(LinkedPathError):
+        retain_asset_fn(LEAK_SOURCE, "neuf.schema.yaml", None, _LEAK_RAW)(tree.root)
+    assert _snapshot(api_dir) == before
+
+
+@pytest.mark.parametrize("writer", ["retenir", "enrichir"])
+def test_curation_ecriture_racine_derriere_un_lien_et_assets_lie_refusee(
+    tmp_path: Path, writer: str
+) -> None:
+    # Vue montée derrière un lien : le chemin résolu rendu par `safe_source_path` n'était
+    # plus sous la racine non résolue, `check_write_target` ne contrôlait plus que le
+    # fichier, et l'écriture passait par l'`assets/` lié.
+    tree = _write_linked(tmp_path, "assets_lie")
+    alias = tmp_path / "alias"
+    alias.symlink_to(tree.root)
+    before = _snapshot(tree.outside)
+    with writing_under(alias), pytest.raises(LinkedPathError):
+        _WRITERS[writer]()(alias)
+    assert _snapshot(tree.outside) == before
+
+
+def test_curation_ecriture_racine_derriere_un_lien_acceptee(tmp_path: Path) -> None:
+    # La racine de la vue n'est pas examinée (volume monté derrière un lien) : l'écriture
+    # ordinaire y passe toujours, et l'asset ordinaire s'enrichit.
+    tree = linked_tree(tmp_path, {PLAIN_PATH: PLAIN_TEXT}, {"autre": "{outside}"})
+    alias = tmp_path / "alias"
+    alias.symlink_to(tree.root)
+    with writing_under(alias):
+        retain_asset_fn(PLAIN_SOURCE, "neuf.schema.yaml", None, _LEAK_RAW)(alias)
+        enrich_asset_fn(PLAIN_SOURCE, PLAIN_NAME, {"description": "Bon"}, {})(alias)
+    assert (tree.root / "sources" / PLAIN_SOURCE / "assets" / "neuf.schema.yaml").is_file()
+    view = read_enrichment(alias, PLAIN_SOURCE, PLAIN_NAME)
+    assert view is not None and view.object.description == "Bon"

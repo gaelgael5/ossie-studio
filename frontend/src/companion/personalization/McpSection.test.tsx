@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
@@ -389,5 +389,46 @@ describe('Mes MCP supplémentaires', () => {
       expect(call.path).not.toMatch(/user/)
       expect(JSON.stringify(call.body ?? {})).not.toMatch(/user/)
     }
+  })
+})
+
+// Ticket 61153ea5, comme 223f2395 pour le compagnon : pendant une composition (japonais,
+// chinois, coréen), Entrée valide la proposition de caractères, pas le champ.
+const COMPOSING = [
+  ['composition en cours (Chrome, Edge)', { key: 'Enter', keyCode: 229, isComposing: true }],
+  ['validation de composition sous Safari (code 229, isComposing faux)', { key: 'Enter', keyCode: 229 }],
+] as const
+
+const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+
+describe('Mes MCP : Entrée pendant une composition (IME) ne valide rien (ticket 61153ea5)', () => {
+  it.each(COMPOSING)('proposer un MCP, %s : rien n’est proposé ; l’Entrée suivante propose', async (_name, keyEvent) => {
+    const { calls } = setup()
+    const user = userEvent.setup()
+    const form = await screen.findByRole('group', { name: 'Proposer un MCP' })
+    await user.type(within(form).getByLabelText('Adresse du MCP (URL)'), 'https://docs.test/mcp')
+    const label = within(form).getByLabelText('Libellé du MCP')
+    await user.type(label, 'ドキュメント')
+    // L'action par défaut (valider la proposition de caractères) n'est pas empêchée.
+    expect(fireEvent.keyDown(label, keyEvent)).toBe(true)
+    await settle()
+    expect(writes(calls)).toHaveLength(0)
+    await user.type(label, '{Enter}')
+    await waitFor(() => expect(writes(calls)).toHaveLength(1))
+  })
+
+  it.each(COMPOSING)('jeton d’accès, %s : rien n’est envoyé ; l’Entrée suivante l’enregistre', async (_name, keyEvent) => {
+    const { calls } = setup({ catalog: [entry({ enabled: true })] })
+    const user = userEvent.setup()
+    const card = await screen.findByRole('group', { name: 'Notion' })
+    const field = within(card).getByLabelText('Jeton d’accès')
+    await user.type(field, TOKEN)
+    expect(fireEvent.keyDown(field, keyEvent)).toBe(true)
+    await settle()
+    expect(writes(calls)).toHaveLength(0)
+    await user.type(field, '{Enter}')
+    await waitFor(() =>
+      expect(writes(calls)).toEqual([{ path: `${MINE}/servers/s1/access/token`, method: 'POST', body: { token: TOKEN } }]),
+    )
   })
 })

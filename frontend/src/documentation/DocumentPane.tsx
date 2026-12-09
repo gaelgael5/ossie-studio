@@ -14,7 +14,7 @@ import { AddToThemesEntry } from '../themes/AddToThemesDialog'
 import { DocumentStateBadges, linkUrl } from './DocumentationTree'
 import { NatureIcon } from './NatureIcon'
 import { useDocumentationRefresh } from './dialogs'
-import { DOCUMENTATION_QUERY } from './paths'
+import { DOCUMENTATION_QUERY, DOC_PARAM } from './paths'
 import { ancestorsOf, directoryTitle } from './tree'
 import { isVirtualId } from './virtual'
 
@@ -27,6 +27,10 @@ const MarkdownEditor = lazyChunk(() => import('../components/MarkdownEditor'))
 
 /** L'identifiant du texte en cours de rédaction, pour la garde des modifications non enregistrées. */
 export const DOCUMENT_EDITOR_ID = 'documentation.document'
+// Le document ouvert est dans le paramètre `doc` d'une adresse qui garde le même chemin :
+// déclaré à la garde de sortie, « Précédent » vers un autre document pose la question au
+// lieu d'abandonner la rédaction (ticket 0820f4ac).
+const LEAVE_PARAMS = [DOC_PARAM]
 
 export function problemText(t: ReturnType<typeof useTranslation>['t'], problem: DocumentationProblem): string {
   return translateError(t, { error: problem.code, error_args: problem.args })
@@ -132,7 +136,7 @@ export function DocumentPane({
   }
   useUnsaved(
     DOCUMENT_EDITOR_ID,
-    { label: document.title, dirty: editing && dirty, saveable: true },
+    { label: document.title, dirty: editing && dirty, saveable: true, leaveParams: LEAVE_PARAMS },
     () => save.mutateAsync(),
     stopEditing,
   )

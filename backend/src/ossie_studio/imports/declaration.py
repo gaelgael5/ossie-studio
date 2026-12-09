@@ -163,6 +163,13 @@ def _known_encoding(name: str) -> bool:
     return True
 
 
+def valid_separator(separator: str) -> bool:
+    """Un seul caractère, ni guillemet ni fin de ligne (ticket 42aaef3a) : ce que
+    le module `csv` accepte comme délimiteur. Un guillemet ou un saut de ligne passait
+    le contrôle « un caractère », puis toute lecture du fichier répondait 500."""
+    return len(separator) == 1 and separator not in ('"', "\r", "\n")
+
+
 def check_declaration(decl: ImportDeclaration) -> list[Problem]:
     problems: list[Problem] = []
     if not decl.label.strip():
@@ -170,7 +177,7 @@ def check_declaration(decl: ImportDeclaration) -> list[Problem]:
     if decl.format not in FORMATS:
         problems.append(Problem("format", "import_format_unsupported", str(decl.format)))
     if decl.format == "csv":
-        if len(decl.separator) != 1:
+        if not valid_separator(decl.separator):
             problems.append(Problem("separator", "import_separator_invalid"))
         if not _known_encoding(decl.encoding):
             problems.append(Problem("encoding", "import_encoding_unknown", decl.encoding))

@@ -14,6 +14,7 @@ référentiels ou celle de la cartographie (`read` pour lire, `write` pour écri
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import Callable
 from dataclasses import replace
@@ -297,7 +298,9 @@ async def analyze_import_contract_file(
     info: dict[str, object] = {}
     suggested = ""
     try:
-        analysis = analyze_file(body.filename, raw)
+        # Hors de la boucle d'événements (ticket 6b54d76f) : un contrat de quelques Mo
+        # demande un chargement et des parcours complets ; le reste du serveur répond.
+        analysis = await asyncio.to_thread(analyze_file, body.filename, raw)
     except ContractError as exc:
         error = {"code": exc.code, "detail": exc.detail}
     else:

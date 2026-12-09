@@ -20,7 +20,6 @@ from ossie_studio.profiles.kind_guard import kind_refusal, require_kind
 from ossie_studio.profiles.kind_rights import load_kind_rights
 from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.sources import curation_actions
-from ossie_studio.sources.collect_core import RAW_DIR
 from ossie_studio.sources.curation import (
     AssetNotRetainedError,
     AssetOriginMissingError,
@@ -31,6 +30,7 @@ from ossie_studio.sources.curation import (
     ReviewDecisions,
     ReviewObject,
     curation_objects,
+    is_retained,
     is_schema_file,
     read_enrichment,
     read_object_detail,
@@ -46,7 +46,11 @@ from ossie_studio.sources.curation_actions import (
 from ossie_studio.sources.explorer_service import ensure_index
 from ossie_studio.sources.explorer_tags import raw_rule_tags
 from ossie_studio.sources.manifest import ManifestError
-from ossie_studio.sources.paths import is_valid_source_slug, safe_assets_path, source_rel_dir
+from ossie_studio.sources.paths import (
+    MANIFEST_FILENAME,
+    is_valid_source_slug,
+    source_rel_dir,
+)
 from ossie_studio.sources.raw_reads import db_raw_docs, db_raw_schemas
 from ossie_studio.sources.tri import TRI_KINDS, TRI_TARGETS
 from ossie_studio.spaces.branch_service import db_get_branch
@@ -161,6 +165,31 @@ def _check(slug: str, path: str) -> None:
 
 def _workdir_error(exc: WorkdirError) -> ApiError:
     return ApiError(exc.code, status_code=404 if exc.code == "branch_not_found" else 502)
+
+
+async def _require_declared(
+    workdir: DraftWorkdir,
+    space: GitSpace,
+    branch_slug: str,
+    username: str,
+    token: str | None,
+    slug: str,
+) -> None:
+    """Retenir crée un asset dans le brouillon : seulement pour une source que la vue
+    de la personne déclare (son manifeste y est). Le raw vit en base pour tout l'espace
+    et l'Explorateur montre aussi les sources déclarées dans le brouillon d'un autre
+    (ticket 490a4b3c) : sans cette garde, retenir un de leurs objets écrirait des assets
+    pour une source que la vue ne connaît pas. Ouvrir ce geste est à demander à Gael."""
+    manifest = f"{source_rel_dir(slug)}/{MANIFEST_FILENAME}"
+    try:
+        declared = await workdir.read_branch(
+            space.id, branch_slug, space.repo_url, username, token,
+            lambda wc: (wc / manifest).is_file(),
+        )  # fmt: skip
+    except WorkdirError as exc:
+        raise _workdir_error(exc) from None
+    if not declared:
+        raise ApiError("source_not_found", status_code=404, slug=slug)
 
 
 async def _branch_slug(conn: ConnDep, space_id: uuid.UUID, branch_id: uuid.UUID) -> str:
@@ -460,10 +489,11 @@ async def retain_source_asset(
     _check(slug, body.path)
     branch_slug = await _branch_slug(conn, space_id, branch_id)
     space, username, token = await space_credentials(conn, crypto, space_id)
+    await _require_declared(workdir, space, branch_slug, username, token, slug)
     try:
         retained = await workdir.read_branch(
             space.id, branch_slug, space.repo_url, username, token,
-            lambda wc: (safe_assets_path(wc, slug) / body.path).is_file(),
+            lambda wc: is_retained(wc, slug, body.path),
         )  # fmt: skip
     except WorkdirError as exc:
         raise _workdir_error(exc) from None
@@ -511,6 +541,7 @@ async def retain_source_assets(
         _check(slug, path)
     branch_slug = await _branch_slug(conn, space_id, branch_id)
     space, username, token = await space_credentials(conn, crypto, space_id)
+    await _require_declared(workdir, space, branch_slug, username, token, slug)
     try:
         result = await curation_actions.retain_many(
             _target(workdir, space, branch_slug, username, token, user), slug, body.paths
@@ -760,61 +791,6 @@ async def apply_source_review(
     return {"ok": True, "commit": commit, **domain_changes(result)}
 
 
-@router.get("/review/history")
-async def get_source_review_history(
-    conn: ConnDep,
-    crypto: CryptoDep,
-    workdir: WorkdirDep,
-    user: CurationAccess,
-    space_id: uuid.UUID,
-    branch_id: uuid.UUID,
-    slug: str,
-    path: str,
-) -> dict[str, object]:
-    await require_kind(conn, user, space_id, ASSET, REVIEW)
-    _check(slug, path)
-    branch_slug = await _branch_slug(conn, space_id, branch_id)
-    space, username, token = await space_credentials(conn, crypto, space_id)
-    rel = f"{source_rel_dir(slug)}/{RAW_DIR}/{path}"
-    try:
-        commits = await workdir.file_history(
-            space.id, branch_slug, space.repo_url, username, token, rel
-        )
-    except WorkdirError as exc:
-        raise _workdir_error(exc) from None
-    return {
-        "commits": [
-            {"sha": c.sha, "author": c.author, "date": c.date, "message": c.message}
-            for c in commits
-        ],
-    }
-
-
-@router.get("/review/raw-at")
-async def get_source_raw_at(
-    conn: ConnDep,
-    crypto: CryptoDep,
-    workdir: WorkdirDep,
-    user: CurationAccess,
-    space_id: uuid.UUID,
-    branch_id: uuid.UUID,
-    slug: str,
-    path: str,
-    sha: str,
-) -> dict[str, object]:
-    await require_kind(conn, user, space_id, ASSET, REVIEW)
-    _check(slug, path)
-    if not _SHA_RE.match(sha):
-        raise ApiError("curation_path_invalid", status_code=400)
-    branch_slug = await _branch_slug(conn, space_id, branch_id)
-    space, username, token = await space_credentials(conn, crypto, space_id)
-    rel = f"{source_rel_dir(slug)}/{RAW_DIR}/{path}"
-    try:
-        content = await workdir.file_at(
-            space.id, branch_slug, space.repo_url, username, token, sha, rel
-        )
-    except WorkdirError as exc:
-        raise _workdir_error(exc) from None
-    if content is None:
-        raise ApiError("asset_origin_missing", status_code=404, path=path)
-    return {"path": path, "sha": sha, "content": content}
+# Pas de routes `review/history` ni `review/raw-at` (décision de Gael, ticket 26d6e7a4) :
+# elles lisaient le raw d'un objet dans Git, où il ne s'écrit plus depuis qu'il vit en base ;
+# la base ne garde que la version de la collecte d'avant (onglet « Changements »).

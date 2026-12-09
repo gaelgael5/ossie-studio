@@ -19,9 +19,12 @@ from ossie_studio.contrats.url_contract import (
 from ossie_studio.contrats.url_fetch import (
     Answer,
     UrlFetchError,
+    _redirect_target,
     check_url,
     fetch,
     is_public_address,
+    masked_url,
+    system_resolver,
 )
 
 PUBLIC = "93.184.216.34"
@@ -273,6 +276,211 @@ async def test_page_html_qui_n_est_pas_swagger_ui_protegee() -> None:
     with pytest.raises(UrlFetchError) as error:
         await read_contract_url("https://sso.test/x", 10_000, fetcher=fetcher)  # type: ignore[arg-type]
     assert error.value.code == "contract_url_protected"
+
+
+async def test_swagger_ui_candidat_mal_forme_ignore() -> None:
+    """Ticket d0290bb2 : une adresse mal formée lue dans la page est ignorée, sans 500."""
+    page = b"""<html><div id="swagger-ui"></div><script src="http://[x/swagger-initializer.js">
+    </script><script>SwaggerUIBundle({urls: [{url: "http://[::1", name: "casse"},
+    {url: "/v1/openapi.json", name: "v1"}, {url: "/v2/openapi.json", name: "v2"}]})</script>
+    </html>"""
+    fetcher = fake_fetcher({"https://api.exemple.test/docs/": ("text/html", page)})
+    found = await read_contract_url("https://api.exemple.test/docs/", 10_000, fetcher=fetcher)  # type: ignore[arg-type]
+    assert isinstance(found, UrlChoice)
+    assert [c.name for c in found.candidates] == ["v1", "v2"]
+
+
+# --- URL mal formée : refus nommé, jamais une exception (ticket d0290bb2) ---------------
+
+_MALFORMED = [
+    "http://[::1",
+    "http://[foo]/x",
+    "https://api..example.com/openapi.json",
+    "https://" + "a" * 70 + ".com/x",
+    # Caractères de contrôle : httpx lèverait InvalidURL (non rattrapée).
+    "https://api.exemple.test/a\tb",
+    "https://api.exem\tple.test/a",
+    "https://api.exemple.test/a\nb",
+    "https://api.exemple.test/a\x01b",
+    "https://api.exemple.test/a\x7fb",
+    # Nom que la règle IDNA de httpx refuse (InvalidURL ou IDNAError dans `_pinned`).
+    "https://☃.exemple.test/a",
+    "https://ex​emple.test/a",
+    "https://xn--zz.exemple.test/a",
+]
+
+
+@pytest.mark.parametrize("url", _MALFORMED)
+def test_check_url_mal_formee_contract_url_invalid(url: str) -> None:
+    with pytest.raises(UrlFetchError) as error:
+        check_url(url)
+    assert error.value.code == "contract_url_invalid"
+
+
+@pytest.mark.parametrize("url", _MALFORMED)
+async def test_fetch_url_mal_formee_refus_nomme_sans_resolution(url: str) -> None:
+    async def no_resolver(host: str, port: int) -> list[str]:
+        raise AssertionError("aucune résolution pour une URL mal formée")
+
+    with pytest.raises(UrlFetchError) as error:
+        await fetch(url, 10_000, resolver=no_resolver, client_factory=client(lambda r: 1 / 0))  # type: ignore[arg-type,return-value]
+    assert error.value.code == "contract_url_invalid"
+
+
+async def test_system_resolver_nom_impossible_a_encoder_refus_nomme() -> None:
+    # L'encodage idna échoue avant toute requête DNS : aucun réseau.
+    with pytest.raises(UrlFetchError) as error:
+        await system_resolver("api..example.com", 443)
+    assert error.value.code == "contract_url_invalid"
+
+
+@pytest.mark.parametrize(
+    ("url", "shown"),
+    [
+        ("https://jean:secret@h.test/a?x=1", "https://***@h.test/a?x=1"),
+        ("https://jean@h.test/a", "https://***@h.test/a"),
+        ("http://u:p@w@[::1", "http://***@[::1"),  # mal formée, deux @
+        ("https://h.test/a?mail=x@y.test", "https://h.test/a?mail=x@y.test"),
+    ],
+)
+def test_masked_url_retire_l_identifiant(url: str, shown: str) -> None:
+    # Ticket 3ca21178 : ce qui est rendu à l'écran ou journalisé.
+    assert masked_url(url) == shown
+
+
+@pytest.mark.parametrize(
+    ("url", "shown"),
+    [
+        ("https://h.test/a?token=abc&x=1", "https://h.test/a?token=***&x=1"),
+        ("https://h.test/a?x=1&api_key=k1", "https://h.test/a?x=1&api_key=***"),
+        ("https://h.test/a?APIKEY=K&Key=k", "https://h.test/a?APIKEY=***&Key=***"),
+        ("https://h.test/a?access_token=t#frag", "https://h.test/a?access_token=***#frag"),
+        ("https://h.test/a?sig=s&signature=s2", "https://h.test/a?sig=***&signature=***"),
+        ("https://h.test/a?secret=s&password=p", "https://h.test/a?secret=***&password=***"),
+        # Variantes reconnues par la fin du nom (Azure APIM, AWS présigné, OAuth).
+        ("https://h.test/a?subscription-key=k", "https://h.test/a?subscription-key=***"),
+        ("https://h.test/a?X-Amz-Security-Token=t&X-Amz-Signature=s",
+         "https://h.test/a?X-Amz-Security-Token=***&X-Amz-Signature=***"),
+        ("https://h.test/a?client_secret=s", "https://h.test/a?client_secret=***"),
+        # Jeton dans le fragment (retour OAuth implicite).
+        ("https://h.test/a#access_token=t&state=x", "https://h.test/a#access_token=***&state=x"),
+        # Identifiant et jeton ensemble.
+        ("https://u:p@h.test/a?token=t", "https://***@h.test/a?token=***"),
+        # Rien qui ressemble à un jeton : rendu tel quel.
+        ("https://h.test/a?version=2&format=json", "https://h.test/a?version=2&format=json"),
+        ("https://h.test/a?monkey=1&keyword=k", "https://h.test/a?monkey=1&keyword=k"),
+        ("https://h.test/openapi.yaml", "https://h.test/openapi.yaml"),
+        ("https://h.test/a?token=", "https://h.test/a?token="),
+        # Mal formée : le masquage marche quand même.
+        ("http://[::1?token=t", "http://[::1?token=***"),
+    ],
+)
+def test_masked_url_masque_les_parametres_qui_ressemblent_a_un_jeton(url: str, shown: str) -> None:
+    # Décision de Gael (ticket 3ca21178) : à l'écran comme pour l'agent.
+    assert masked_url(url) == shown
+
+
+def test_check_url_refus_sans_le_secret_dans_le_detail() -> None:
+    with pytest.raises(UrlFetchError) as error:
+        check_url("https://jean:secret@h.test/a")
+    assert "secret" not in error.value.detail
+
+
+def test_redirect_target_mal_formee_protected() -> None:
+    with pytest.raises(UrlFetchError) as error:
+        _redirect_target("https://api.exemple.test/a.json", "http://[::1/login")
+    assert error.value.code == "contract_url_protected"
+
+
+async def test_fetch_redirection_mal_formee_refus_nomme() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(302, headers={"location": "http://[::1/login"})
+
+    # httpx refuse lui-même un `Location` illisible (RemoteProtocolError) avant notre code :
+    # « injoignable », déjà avant le ticket d0290bb2 (vérifié). `_redirect_target` ne voit
+    # ce cas que si httpx le laisse passer (test ci-dessus).
+    with pytest.raises(UrlFetchError) as error:
+        await _fetch("https://api.exemple.test/a.json", handler)
+    assert error.value.code == "contract_url_unreachable"
+
+
+# --- Plusieurs adresses : la suivante après un échec de connexion (ticket 98601858) ------
+
+V6 = "2606:4700::1111"
+
+
+def _dual(handler: Callable[[httpx.Request], httpx.Response]) -> Callable[[], object]:
+    return lambda: fetch(
+        "https://double.exemple.test/a.json",
+        10_000,
+        resolver=resolver({"double.exemple.test": [V6, PUBLIC]}),  # type: ignore[arg-type]
+        client_factory=client(handler),
+    )
+
+
+@pytest.mark.parametrize(
+    "failure", [httpx.ConnectError("réseau inaccessible"), httpx.ConnectTimeout("muette")]
+)
+async def test_fetch_premiere_adresse_injoignable_la_suivante_repond(failure: Exception) -> None:
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.host)
+        if request.url.host == V6:
+            raise failure
+        return httpx.Response(200, content=SWAGGER)
+
+    answer = await _dual(handler)()  # type: ignore[misc]
+    assert answer.body == SWAGGER
+    # L'IPv6 entre crochets passe par `_pinned` ; chaque essai vise une adresse vérifiée.
+    assert seen == [V6, PUBLIC]
+
+
+async def test_fetch_toutes_les_adresses_injoignables_unreachable() -> None:
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.host)
+        raise httpx.ConnectError("refus")
+
+    with pytest.raises(UrlFetchError) as error:
+        await _dual(handler)()  # type: ignore[misc]
+    assert error.value.code == "contract_url_unreachable"
+    assert seen == [V6, PUBLIC]
+
+
+@pytest.mark.parametrize(("status", "code"), [(500, "contract_url_status"),
+                                              (401, "contract_url_protected")])  # fmt: skip
+async def test_fetch_reponse_http_pas_d_essai_sur_une_autre_adresse(status: int, code: str) -> None:
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.host)
+        return httpx.Response(status)
+
+    with pytest.raises(UrlFetchError) as error:
+        await _dual(handler)()  # type: ignore[misc]
+    assert error.value.code == code
+    assert len(seen) == 1
+
+
+async def test_system_resolver_ipv4_d_abord_ordre_stable(monkeypatch: pytest.MonkeyPatch) -> None:
+    import socket
+
+    def fake(host: str, port: int, *args: object, **kwargs: object) -> list[tuple]:  # type: ignore[type-arg]
+        return [
+            (socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("2001:41d0::1", port, 0, 0)),
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("51.0.0.2", port)),
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("51.0.0.1", port)),
+            (socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("2001:41d0::1", port, 0, 0)),
+        ]
+
+    monkeypatch.setattr(socket, "getaddrinfo", fake)
+    assert await system_resolver("double.exemple.test", 443) == [
+        "51.0.0.1",
+        "51.0.0.2",
+        "2001:41d0::1",
+    ]
 
 
 def test_guess_filename_extension_de_l_url_sinon_contenu() -> None:

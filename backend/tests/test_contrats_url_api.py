@@ -250,3 +250,31 @@ async def test_rafraichir_une_version_sans_url_refuse(space: ApiSpace, remote: R
     refused = await space.client.post(_url(space, "/versions/v1/rafraichir"))
     assert refused.json()["error"] == "contract_version_no_url"
     assert remote.read == []
+
+
+@pytest.mark.parametrize(
+    "url", ["http://[::1", "http://[foo]/x", "https://api..example.com/openapi.json"]
+)
+async def test_url_mal_formee_refus_nomme_jamais_500(space: ApiSpace, url: str) -> None:
+    """Ticket d0290bb2 : la vraie lecture (sans doublure) refuse avant tout réseau."""
+    for method, rest in (("post", "/versions/url/analyser"), ("put", "/versions/v1/url")):
+        refused = await getattr(space.client, method)(_url(space, rest), json={"url": url})
+        assert (refused.status_code, refused.json()["error"]) == (422, "contract_url_invalid")
+    deposit = {"filename": "openapi.json", "content": _V1, "url": url}
+    refused = await space.client.put(_url(space, "/versions/v1"), json=deposit)
+    assert (refused.status_code, refused.json()["error"]) == (422, "contract_version_url_invalid")
+    assert not any(".version." in p for p in await _draft_paths(space))
+
+
+async def test_depot_avec_identifiant_dans_l_url_refuse_rien_ecrit(space: ApiSpace) -> None:
+    """Ticket 3ca21178 : l'identifiant serait écrit dans le manifeste, donc dans Git."""
+    for url in ("https://jean:motdepasse@portail.exemple.test/o.json",
+                "https://jean@portail.exemple.test/o.json"):  # fmt: skip
+        deposit = {"filename": "openapi.json", "content": _V1, "url": url}
+        refused = await space.client.put(_url(space, "/versions/v1"), json=deposit)
+        assert (refused.status_code, refused.json()["error"]) == (
+            422,
+            "contract_version_url_invalid",
+        )
+        assert "motdepasse" not in refused.text
+    assert not any(".version." in p for p in await _draft_paths(space))

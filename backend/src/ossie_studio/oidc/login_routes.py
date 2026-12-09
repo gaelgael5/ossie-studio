@@ -11,13 +11,14 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import RedirectResponse, Response
 
 from ossie_studio.auth.sessions import open_session
-from ossie_studio.crypto import CryptoService
+from ossie_studio.crypto import CryptoService, DecryptionFailedError
 from ossie_studio.deps import ConnDep, get_crypto, get_http_client_factory
 from ossie_studio.oidc.linking import LinkOutcome
 from ossie_studio.oidc.mapping import apply_role_mapping
 from ossie_studio.oidc.provider import (
     DiscoveryError,
     IdTokenInvalidError,
+    JwksInvalidError,
     TokenExchangeError,
     build_authorization_url,
     discover,
@@ -28,7 +29,7 @@ from ossie_studio.oidc.provider import (
 from ossie_studio.oidc.redirect import public_callback_url, safe_next
 from ossie_studio.oidc.roles import roles_from_claims
 from ossie_studio.oidc.service import db_get_connector, resolve_federated_login
-from ossie_studio.secretstore.service import resolve_secret_value
+from ossie_studio.secretstore.service import SecretNotFoundError, resolve_secret_value
 from ossie_studio.teams.service import apply_team_mapping
 
 log = structlog.get_logger(__name__)
@@ -115,11 +116,27 @@ async def oidc_callback(
 
     # Valeur ACTUELLE du secret (par son slug) : une rotation faite dans
     # l'ecran Secrets est prise en compte sans recreer le connecteur.
-    client_secret = (
-        await resolve_secret_value(conn, crypto, connector.client_secret_slug)
-    ).reveal()
+    try:
+        client_secret = (
+            await resolve_secret_value(conn, crypto, connector.client_secret_slug)
+        ).reveal()
+    except (DecryptionFailedError, SecretNotFoundError):
+        # Ticket 35e6323c : clé de chiffrement changée, secret illisible. Retour à l'écran
+        # de connexion (le `state` est déjà retiré de la session : pas de rejeu), plutôt
+        # qu'une page 500 ; ni le secret ni l'exception ne sortent.
+        # `SecretNotFoundError` : rattrapage défensif (décision de Gael, ticket 2b73e7cb).
+        # La clé étrangère interdit de supprimer le secret d'un connecteur, mais une course
+        # (connecteur repointé, ancien secret supprimé pendant ce retour) reste possible.
+        log.warning("oidc_client_secret_unreadable", connector_id=str(connector.id))
+        return _login_redirect("oidc_client_secret_unreadable")
     async with http_client_factory() as client:
-        metadata = await discover(client, connector.issuer)
+        try:
+            metadata = await discover(client, connector.issuer)
+        except DiscoveryError:
+            # Ticket 626fd6aa : une panne du fournisseur au retour ramène à l'écran de
+            # connexion, comme au départ ; non rattrapée, elle donnait une page 500.
+            log.warning("oidc_discovery_failed", issuer=connector.issuer, step="callback")
+            return _login_redirect("oidc_issuer_unreachable")
         try:
             token_response = await exchange_code(
                 client,
@@ -137,6 +154,11 @@ async def oidc_callback(
                 client_id=connector.client_id,
                 nonce=flow["nonce"],
             )
+        except JwksInvalidError:
+            # Ticket 35e6323c : JWKS mal formé, une panne de l'émetteur et non un refus du
+            # jeton ; même code que la découverte en panne (626fd6aa).
+            log.warning("oidc_jwks_invalid", issuer=connector.issuer)
+            return _login_redirect("oidc_issuer_unreachable")
         except (TokenExchangeError, IdTokenInvalidError):
             return _login_redirect("oidc_token_rejected")
 
@@ -149,7 +171,8 @@ async def oidc_callback(
         return _login_redirect("oidc_signup_refused")
     assert decision.user_id is not None
     # Le profil suit les rôles du jeton (sauf profil fixé à la main) à chaque
-    # connexion ; les capacités restent celles du profil en base.
+    # connexion, y compris la première ; sans rôle correspondant, le profil par défaut
+    # (ticket 577667cd). Les capacités restent celles du profil en base.
     roles = roles_from_claims(claims.raw, connector.roles_claim)
     await apply_role_mapping(conn, connector.id, roles, decision.user_id)
     # L'équipe suit le claim d'appartenance (sauf équipe fixée à la main). Elle

@@ -15,7 +15,14 @@ import pytest
 
 from ossie_studio.models import GitSpace
 from ossie_studio.parsers import graphql, wsdl
-from ossie_studio.parsers.base import ParserError
+from ossie_studio.parsers.base import (
+    STATUT_ERREUR,
+    STATUT_TRAITE,
+    FileRow,
+    ParserError,
+    PluginContext,
+    PluginResult,
+)
 from ossie_studio.parsers.conventions import load_schema
 from ossie_studio.parsers.registry import (
     code_plugins,
@@ -24,6 +31,7 @@ from ossie_studio.parsers.registry import (
     select_code_plugins,
 )
 from ossie_studio.sources.collect import SourceCollector
+from ossie_studio.sources.collect_core import KEY_COLLISION, checksum
 from ossie_studio.sources.explorer import (
     FAMILIES,
     FAMILY_GRAPHQL,
@@ -203,6 +211,64 @@ def test_sniff_graphql_sdl_et_introspection() -> None:
     assert graphql.sniff_contract("a/cassé.json", b'{"__schema": ') == "graphql"
 
 
+# Ticket e7b390cc : un `.graphql` de requêtes clientes (aucun type déclaré) était pris
+# pour un contrat, copié dans raw et listé dans « Rechercher les contrats ».
+_CLIENT_QUERIES = (
+    b"query GetUser($id: ID!) { user(id: $id) { id name } }\nfragment F on User { id }\n"
+)
+
+
+def test_sniff_graphql_requetes_clientes_vide_ou_commentaires_ignores() -> None:
+    for raw in (_CLIENT_QUERIES, b"", b"  \n", b"# rien ici\n  # ni la\n"):
+        assert graphql.sniff_contract("g/q.graphql", raw) is None, raw
+        assert graphql.inspect_contract("g/q.graphql", raw) is None, raw
+    # Écueil : déposé comme contrat d'import, un fichier de requêtes est refusé.
+    from ossie_studio.contrats.format import ContractError
+    from ossie_studio.imports.contracts import analyze_file
+
+    with pytest.raises(ContractError) as refused:
+        analyze_file("q.graphql", _CLIENT_QUERIES)
+    assert refused.value.code == "import_contract_unrecognized"
+
+
+def test_sniff_graphql_definitions_du_systeme_de_types_retenues() -> None:
+    for raw in (
+        _SDL.encode(),
+        b"type T { a: Int }\nquery Q { t { a } }\n",  # types et requêtes mêlés
+        b"extend type Query { extra: Int }\n",
+        b"schema { query: Query }\n",
+        b"directive @key(fields: String) on OBJECT\n",
+        b"type Casse { a: Int \n",  # commence comme un schéma, mal formé : signalé
+    ):
+        assert graphql.sniff_contract("g/s.graphqls", raw) == "graphql", raw
+
+
+def test_requetes_clientes_ni_copie_ni_erreur_et_faux_contrat_retire() -> None:
+    files = {"g/q.graphql": _CLIENT_QUERIES, "g/v.graphql": b"", "g/s.graphql": _SDL.encode()}
+    result = _run_graphql(files)
+    assert result.errors == []
+    assert "g/q.graphql" not in result.statuses and "g/v.graphql" not in result.statuses
+    index = next(w.content for w in result.writes if w.path == "contracts-index-graphql.yaml")
+    assert "g/q.graphql" not in index and "g/s.graphql" in index
+    broken = _run_graphql({"g/b.graphql": b"type Casse { a: Int \n"})
+    assert [(e.source, e.cause) for e in broken.errors] == [("g/b.graphql", "syntax")]
+    # Une source collectée avant la correction : la copie du faux contrat est retirée.
+    old_index = "contracts:\n- path: g/contrat.full.graphql\n  source: g/q.graphql\n"
+    raw = _Raw()
+    raw.files = {"contracts-index-graphql.yaml": old_index,
+                 "contracts/g/contrat.full.graphql": _CLIENT_QUERIES.decode()}  # fmt: skip
+    context = PluginContext(
+        files=[FileRow(path="g/q.graphql", crc=checksum(_CLIENT_QUERIES))],
+        contents={"g/q.graphql": _CLIENT_QUERIES},
+        raw=raw,
+        params={},
+        force=False,
+        branch="main",
+    )
+    again = graphql.GraphQLParser().run(context)
+    assert "contracts/g/contrat.full.graphql" in again.deletes
+
+
 def test_sniff_wsdl_11_et_20() -> None:
     assert wsdl.sniff_contract("s/c.wsdl", _WSDL11.encode()) == "wsdl"
     assert wsdl.sniff_contract("s/v2.xml", _WSDL20.encode()) == "wsdl20"
@@ -274,6 +340,83 @@ def test_graphql_mal_forme() -> None:
     with pytest.raises(ParserError) as exc:
         graphql.contract_schemas("api/cassé.graphql", b"type A { x: ")
     assert exc.value.code == "syntax"
+
+
+# Ticket aeaf6ab4 (3) : un SDL très imbriqué faisait lever RecursionError à graphql-core,
+# rattrapé en `parser_crashed` sans rien dire d'utile.
+_DEEP_SDL = ("type Query { a: " + "[" * 5000 + "String" + "]" * 5000 + " }").encode()
+
+
+def test_graphql_sdl_trop_imbrique_refuse_en_syntaxe() -> None:
+    with pytest.raises(ParserError) as exc:
+        graphql.contract_schemas("api/profond.graphql", _DEEP_SDL)
+    assert (exc.value.code, exc.value.detail) == ("syntax", "imbrication trop profonde")
+    found = graphql.inspect_contract("api/profond.graphql", _DEEP_SDL)
+    assert found is not None and (found.status, found.error) == (
+        "invalid",
+        "imbrication trop profonde",
+    )
+
+
+def test_graphql_sdl_trop_imbrique_schema_executable_refuse_en_syntaxe() -> None:
+    with pytest.raises(ParserError) as exc:
+        graphql.executable_schema("api/profond.graphql", _DEEP_SDL)
+    assert (exc.value.code, exc.value.detail) == ("syntax", "imbrication trop profonde")
+
+
+def test_graphql_sdl_imbrique_raisonnablement_lu() -> None:
+    sdl = ("type Commande { a: " + "[" * 50 + "String" + "]" * 50 + " }").encode()
+    objects, _notes = graphql.contract_schemas("api/listes.graphql", sdl)
+    assert len(objects) == 1
+
+
+class _Raw:
+    """Le raw d'une source en mémoire, comme le socle le présente à un plugin."""
+
+    def __init__(self) -> None:
+        self.files: dict[str, str] = {}
+
+    def read_index(self, name: str) -> str | None:
+        return self.files.get(name)
+
+    def read_output(self, path: str) -> str | None:
+        return self.files.get(path)
+
+    def list_outputs(self) -> dict[str, str]:
+        return dict(self.files)
+
+    def find_schema(self, name: str) -> str | None:
+        return None
+
+
+def _run_graphql(files: dict[str, bytes]) -> PluginResult:
+    context = PluginContext(
+        files=[FileRow(path=p, crc=checksum(d)) for p, d in sorted(files.items())],
+        contents=files,
+        raw=_Raw(),
+        params={},
+        force=False,
+        branch="main",
+    )
+    return graphql.GraphQLParser().run(context)
+
+
+def test_graphql_types_de_meme_cle_a_la_casse_pres_en_erreur_sans_objet_ecrit() -> None:
+    """Ticket 9b0ebec0 : `URL` et `Url` (noms GraphQL distincts, sensibles à la casse)
+    donnent la même clé. Le fichier est en erreur, le détail cite les deux types, et
+    aucun objet de ce fichier n'est écrit ; l'autre contrat est collecté."""
+    collision = b"type URL { a: Int }\ntype Url { b: Int }\ntype Query { u: URL v: Url }\n"
+    result = _run_graphql({"g/y.graphql": collision, "g/ok.graphql": b"type Ok { a: Int }\n"})
+    assert [(e.source, e.cause, e.detail) for e in result.errors] == [
+        (
+            "g/y.graphql",
+            KEY_COLLISION,
+            "g-y-graphql-url.schema.yaml: URL (g/y.graphql), Url (g/y.graphql)",
+        )
+    ]
+    assert result.statuses == {"g/y.graphql": STATUT_ERREUR, "g/ok.graphql": STATUT_TRAITE}
+    schemas = sorted(w.path for w in result.writes if w.path.endswith(".schema.yaml"))
+    assert schemas == ["g-ok-graphql-ok.schema.yaml"]
 
 
 # --- conversion WSDL -------------------------------------------------------------
@@ -467,3 +610,61 @@ async def test_copies_integrales_vues_par_l_explorateur(
         ("api/schema.contrat.full.graphql", "graphql", "api/schema.graphql"),
         ("soap/contrat.full.wsdl", "wsdl", "soap/commandes.wsdl"),
     ]
+
+
+# Ticket 9c8a4ede : une introspection dont une liste n'a pas la forme attendue levait
+# AttributeError (toute la collecte, ou 500 à l'analyse d'un contrat d'import).
+def _broken(mutate) -> bytes:  # type: ignore[no-untyped-def]
+    data = json.loads(json.dumps(_INTROSPECTION))
+    mutate(data["data"]["__schema"]["types"])
+    return json.dumps(data).encode()
+
+
+_MALFORMED = {
+    "fields: chaines": (lambda t: t[1].update(fields=["id", "nom"]), ("Client", "fields")),
+    "field null": (lambda t: t[1].update(fields=[None]), ("Client", "fields")),
+    "args: chaine": (lambda t: t[0]["fields"][0].update(args="x"), ("Query", "args")),
+    "enumValues: chaines": (lambda t: t[1].update(enumValues=["A"]), ("Client", "enumValues")),
+    "interfaces: chaines": (lambda t: t[1].update(interfaces=["Node"]), ("Client", "interfaces")),
+    "possibleTypes: chaines": (
+        lambda t: t[1].update(kind="UNION", possibleTypes=["A"]),
+        ("Client", "possibleTypes"),
+    ),
+    "inputFields: chaine": (
+        lambda t: t[1].update(kind="INPUT_OBJECT", inputFields="x"),
+        ("Client", "inputFields"),
+    ),
+    "ofType manquant": (
+        lambda t: t[1]["fields"][0].update(type={"kind": "NON_NULL"}),
+        ("Client", "nom"),
+    ),
+}
+
+
+@pytest.mark.parametrize("case", sorted(_MALFORMED))
+def test_introspection_mal_formee_signalee_sans_objet(case: str) -> None:
+    mutate, cited = _MALFORMED[case]
+    result = _run_graphql({"g/bad.json": _broken(mutate), "g/ok.graphql": b"type Ok { a: Int }\n"})
+    errors = {e.source: (e.cause, e.detail) for e in result.errors}
+    assert errors["g/bad.json"][0] == "syntax", errors
+    assert all(word in errors["g/bad.json"][1] for word in cited), errors
+    written = [w.path for w in result.writes]
+    assert not any(p.startswith(("g-bad", "contracts/g/bad")) for p in written)
+    assert "g-ok-graphql-ok.schema.yaml" in written and "g/ok.graphql" not in errors
+
+
+def test_introspection_types_en_dictionnaire_signalee() -> None:
+    data = json.loads(json.dumps(_INTROSPECTION))
+    data["data"]["__schema"]["types"] = {"Client": {}}
+    with pytest.raises(ParserError) as refused:
+        graphql.read_introspection(json.dumps(data))
+    assert refused.value.code == "syntax" and "types" in refused.value.detail
+
+
+def test_introspection_mal_formee_analyse_d_import_refusee() -> None:
+    from ossie_studio.contrats.format import ContractError
+    from ossie_studio.imports.contracts import analyze_file
+
+    with pytest.raises(ContractError) as refused:
+        analyze_file("schema.json", _broken(_MALFORMED["fields: chaines"][0]))
+    assert refused.value.code == "contract_version_malformed"

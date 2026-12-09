@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { isComposing } from '../keyboard'
 import { asciiLower } from '../slug'
 import { enumLabel, enumOf, isEmpty } from './controls'
 import type { Schema } from './controls'
@@ -106,7 +107,9 @@ export function GroupedPicker({
         onChange={(e) => setQuery(e.target.value)}
         onKeyDown={(e) => {
           // Échap : la grille annule et referme (son propre gestionnaire). Entrée choisit le
-          // premier résultat d'une recherche.
+          // premier résultat d'une recherche, sauf pendant une composition (ticket
+          // f54b76a5) : elle y valide les caractères, action par défaut laissée.
+          if (isComposing(e)) return
           if (e.key === 'Enter' && searching && first !== undefined) {
             e.preventDefault()
             onChoose(first)

@@ -242,6 +242,26 @@ def _not_kept(where: str, names: list[str]) -> DocumentError:
     )
 
 
+def _asset_ref(extension: dict[str, Any]) -> AssetRef | None:
+    """L'asset d'un dataset dérivé écrit par un agent, refusé s'il sort de
+    `sources/<source>/assets/` (ticket df6793fa). À la lecture, un tel chemin vaut
+    « asset absent » ; à l'écriture on refuse, pour qu'aucun fichier n'en porte un."""
+    asset = extension.get("asset")
+    if not asset:
+        return None
+    ref = AssetRef(asset["source"], asset["path"])
+    if ref.is_valid():
+        return ref
+    where = "source" if not AssetRef(ref.source, "x.schema.yaml").is_valid() else "path"
+    raise DocumentError(
+        "write_content_invalid",
+        f"$.extension.asset.{where}",
+        "L'asset d'un dataset dérivé est un slug de source et un nom `<clé>.schema.yaml` "
+        "directement sous `sources/<source>/assets/` (ni `..`, ni `/`, ni chemin absolu).",
+        received=asset,
+    )
+
+
 def _mapping(content: Any, label: str) -> dict[str, Any]:
     if not isinstance(content, Mapping):
         raise DocumentError(
@@ -358,13 +378,12 @@ def _dataset(name: str, content: Any) -> Dataset:
                 referentiel=ext.get("referentiel"),
             )
         )
-    asset = extension.get("asset")
     return Dataset(
         name=name,
         source=str(ossie["source"]),
         consultable=bool(extension["consultable"]),
         derived=bool(extension["derived"]),
-        asset=AssetRef(asset["source"], asset["path"]) if asset else None,
+        asset=_asset_ref(extension),
         description=str(ossie.get("description") or ""),
         fields=fields,
         primary_key=list(ossie.get("primary_key") or []),

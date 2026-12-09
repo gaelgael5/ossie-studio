@@ -25,6 +25,7 @@ from typing import Any, Protocol
 from ossie_studio.drafts.store import DraftObject
 from ossie_studio.parsers.conventions import SCHEMA_SUFFIX, load_schema
 from ossie_studio.sources.paths import is_raw_path
+from ossie_studio.tree_guard import is_plain_file
 
 REF_KEY = "$ref"
 
@@ -63,6 +64,11 @@ class RefRule:
     def dependents(self, view: Path, changed: set[str]) -> dict[str, set[str]]:
         out: dict[str, set[str]] = {}
         for file in _source_json(view, "assets"):
+            # Ticket aa40657e (règle de `tree_guard`) : `glob` suit les liens symboliques
+            # (le fichier, `assets/`, le dossier de la source, `sources/`) ; un asset
+            # atteint ainsi compte comme absent et ne devient pas un impact.
+            if not is_plain_file(view, file):
+                continue
             rel = file.relative_to(view).as_posix()
             try:
                 data = load_schema(file.read_text(encoding="utf-8"))

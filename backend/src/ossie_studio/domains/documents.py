@@ -63,9 +63,17 @@ from typing import Any
 from jsonschema import Draft202012Validator
 
 from ossie_studio.diagram_text import position_of
-from ossie_studio.parsers.conventions import SchemaReadError, dump_schema, load_schema
+from ossie_studio.parsers.conventions import (
+    SchemaReadError,
+    check_json_types,
+    dump_schema,
+    is_schema_name,
+    load_schema,
+)
 from ossie_studio.roundtrip import write_document
 from ossie_studio.slugs import slugify
+from ossie_studio.sources.paths import ASSETS_DIR, SOURCES_DIR, is_valid_source_slug
+from ossie_studio.tree_guard import crosses_link, is_plain_dir, is_plain_file
 
 DOMAINS_DIR = "domaines"
 OSSIE_VERSION = "0.1.1"
@@ -100,7 +108,9 @@ class DomainError(ValueError):
 
 
 def is_valid_domain_name(name: str) -> bool:
-    return bool(name) and len(name) <= 64 and bool(_NAME.match(name))
+    # `fullmatch` et non `match` (ticket 8f1b381c) : avec `match`, le `$` de `_NAME`
+    # accepte un saut de ligne final, et `ventes\n` devenait un fichier de domaine.
+    return bool(name) and len(name) <= 64 and bool(_NAME.fullmatch(name))
 
 
 # --- Noms de fichiers -----------------------------------------------------------
@@ -155,7 +165,7 @@ def parse_file_name(name: str) -> DomainFile | None:
         return None
     if len(parts) == 3 and parts[1] in _DOMAIN_KINDS:
         return DomainFile(name, parts[0], parts[1])
-    if len(parts) == 4 and parts[2] in _DATASET_KINDS and _NAME.match(parts[1]):
+    if len(parts) == 4 and parts[2] in _DATASET_KINDS and _NAME.fullmatch(parts[1]):
         return DomainFile(name, parts[0], parts[2], parts[1])
     return None
 
@@ -168,8 +178,31 @@ def domain_files(names: Iterable[str], domain: str) -> list[DomainFile]:
 
 
 def _directory(root: Path) -> list[str]:
+    """Les fichiers de `domaines/`. Règle de sécurité (ticket 15e80eea) : aucun lien
+    symbolique du dépôt n'est suivi (`tree_guard`) — ni le dossier, ni un fichier ; un
+    lien désigne un fichier du serveur, que la lecture du domaine rendrait à l'écran.
+    Toute lecture d'un domaine part de cette liste."""
     base = root / DOMAINS_DIR
-    return [f.name for f in base.iterdir() if f.is_file()] if base.is_dir() else []
+    if not is_plain_dir(root, base):
+        return []
+    return [f.name for f in base.iterdir() if f.is_file() and not f.is_symlink()]
+
+
+def _writable_base(root: Path) -> Path:
+    """`domaines/`, où écrire ; refusé (`draft_path_invalid`) si le dossier est un lien
+    symbolique : l'écriture irait dans un dossier du serveur (ticket 15e80eea)."""
+    base = root / DOMAINS_DIR
+    if crosses_link(root, base):
+        raise DomainError("draft_path_invalid", DOMAINS_DIR)
+    return base
+
+
+def _own_target(file: Path) -> Path:
+    """Un fichier de `domaines/` à écrire (dossier déjà contrôlé : `_writable_base`) ;
+    refusé si c'est un lien symbolique, jamais suivi ni remplacé (ticket 15e80eea)."""
+    if file.is_symlink():
+        raise DomainError("draft_path_invalid", file.name)
+    return file
 
 
 def domain_file_names(root: Path, name: str, *, layouts: bool = True) -> list[str]:
@@ -187,6 +220,25 @@ class AssetRef:
 
     source: str
     path: str
+
+    def is_valid(self) -> bool:
+        """Un slug de source et un nom `<clé>.schema.yaml` directement sous `assets/`.
+
+        Ticket df6793fa : le `.extend.yaml` est du contenu du dépôt, poussé hors de
+        l'application ; un `path` à `..`, absolu ou en sous-dossier ferait lire les
+        assets d'un autre espace. Le contrôle dit ce qui est accepté (pas « filtrer
+        `..` », qui laisserait passer un chemin absolu)."""
+        return is_valid_source_slug(self.source) and is_schema_name(self.path)
+
+
+def asset_file(root: Path, ref: AssetRef) -> Path | None:
+    """Le fichier de l'asset `ref` dans la vue `root`, s'il est valide et présent,
+    atteint sans lien symbolique ; sinon None, que les lecteurs traitent comme un asset
+    absent (ticket df6793fa : « asset absent » plutôt qu'un domaine illisible)."""
+    if not ref.is_valid():
+        return None
+    file = root / SOURCES_DIR / ref.source / ASSETS_DIR / ref.path
+    return file if is_plain_file(root, file) else None
 
 
 @dataclass
@@ -779,7 +831,11 @@ def write_domain(root: Path, domain: Domain) -> None:
     """Écrit les fichiers du domaine dans la copie `root` (le brouillon). Tout est
     vérifié avant la première écriture : un domaine refusé ne touche aucun fichier."""
     documents = domain_documents(domain)
-    base = root / DOMAINS_DIR
+    base = _writable_base(root)
+    # Contrôlés avant la première écriture, comme le reste : un fichier d'arrivée lié
+    # refuse le domaine entier, sans fichier à moitié écrit.
+    for name in documents:
+        _own_target(base / name)
     base.mkdir(parents=True, exist_ok=True)
     files = domain_files(_directory(root), domain.name)
     for file in files:
@@ -810,9 +866,18 @@ def delete_domain(root: Path, name: str) -> bool:
 
 def _load(file: Path) -> Any:
     try:
-        return load_schema(file.read_text(encoding="utf-8"))
-    except (OSError, SchemaReadError) as exc:
+        # Garde au point de lecture (ticket 15e80eea), en plus de `_directory` : un lien
+        # symbolique n'est jamais ouvert, quel que soit l'appelant.
+        if file.is_symlink():
+            raise OSError("lien symbolique refusé")
+        doc = load_schema(file.read_text(encoding="utf-8"))
+        # Ticket f19d34e8 : même refus que l'index (`indexed.file_facts`).
+        check_json_types(doc)
+    # Ticket cd2326e5 : non UTF-8, le document est illisible comme un YAML faux ; non
+    # rattrapé, `UnicodeDecodeError` faisait échouer toute la règle `domain`.
+    except (OSError, UnicodeDecodeError, SchemaReadError) as exc:
         raise DomainError("document_unreadable", f"{file.name} : {exc}") from None
+    return doc
 
 
 def _expression(raw: dict[str, Any]) -> str:
@@ -990,7 +1055,9 @@ def _layout_positions(file: Path) -> dict[str, Position] | None:
     Un fichier invalide lève DomainError : `document_unreadable` s'il ne se lit pas,
     `class_document_invalid` (avec la règle en cause) s'il porte autre chose que des
     positions."""
-    if not file.is_file():
+    # Une mise en page liée n'existe pas (ticket 15e80eea) : son chemin se déduit du nom
+    # du domaine, sans passer par la liste de `_directory`.
+    if file.is_symlink() or not file.is_file():
         return None
     doc = _load(file)
     _check(_class_validator(), doc, "class_document_invalid", file.name)
@@ -1008,6 +1075,7 @@ def _layout_positions(file: Path) -> dict[str, Position] | None:
 def _store_layout(file: Path, positions: Mapping[str, Position]) -> None:
     """Écrit ces positions dans ce fichier de mise en page ; aucune position : aucun
     fichier (il est supprimé s'il existait)."""
+    _own_target(file)
     if not positions:
         file.unlink(missing_ok=True)
         return
@@ -1040,6 +1108,9 @@ def read_layout(root: Path, domain: Domain, dataset: str | None = None) -> Layou
     erreur. La position d'un dataset inconnu (fichier écrit à la main) est ignorée et
     signalée (`ignored`). Un fichier invalide lève DomainError."""
     file = root / DOMAINS_DIR / _layout_target(domain, dataset)
+    # `domaines/` lié : aucune mise en page, comme pour un fichier absent (15e80eea).
+    if crosses_link(root, file.parent):
+        return _layout(domain, {})
     return _layout(domain, _layout_positions(file) or {})
 
 
@@ -1060,7 +1131,7 @@ def write_layout(
             raise DomainError("diagram_position_invalid", str(name))
         found[str(name)] = position
     layout = _layout(domain, found)
-    _store_layout(root / DOMAINS_DIR / target, layout.positions)
+    _store_layout(_writable_base(root) / target, layout.positions)
     return layout
 
 
@@ -1101,7 +1172,7 @@ def _follow_layouts(base: Path, files: list[DomainFile], domain: Domain) -> None
         after[target] = {name: p for name, p in named.items() if name in known}
     for target, content in after.items():
         if isinstance(content, bytes):
-            target.write_bytes(content)
+            _own_target(target).write_bytes(content)
         else:
             _store_layout(target, content)
 

@@ -92,7 +92,8 @@ export function SpaceTeamsSection({ spaceId, canManage }: { spaceId: string; can
             <option value="">{t('spaceTeamChooseTeam')}</option>
             {(teams.data?.teams ?? []).map((team) => (
               <option key={team.id} value={team.id}>
-                {team.name}
+                {/* Libellé affiché, repli sur le nom (décision de Gael, ticket 9b3c392d). */}
+                {team.label ?? team.name}
               </option>
             ))}
           </select>

@@ -1,12 +1,26 @@
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { fetchHealth, type DbStatus, type HealthReport } from './api'
+import { fetchHealth, type DbStatus, type HealthReport, type VolumeStatus } from './api'
 
+// Décision de Gael (ticket 412b059a) : sans connexion, ni versions ni causes ne sont
+// rendues ; la page dit l'état seul, et le détail quand un administrateur la consulte.
 function dbLine(t: ReturnType<typeof useTranslation>['t'], db: DbStatus): string {
   if (!db.reachable) return t('dbUnreachable')
+  const versioned = db.schema_version != null
   if (!db.up_to_date)
-    return t('dbReachableOutdated', { version: db.schema_version, expected: db.expected_version })
-  return t('dbReachableUpToDate', { version: db.schema_version })
+    return versioned
+      ? t('dbReachableOutdated', { version: db.schema_version, expected: db.expected_version })
+      : t('dbReachableOutdatedPublic')
+  return versioned
+    ? t('dbReachableUpToDate', { version: db.schema_version })
+    : t('dbReachableUpToDatePublic')
+}
+
+function volumeLine(t: ReturnType<typeof useTranslation>['t'], v: VolumeStatus): string {
+  if (v.writable) return t('volumeWritable', { name: v.name })
+  return v.detail
+    ? t('volumeNotWritable', { name: v.name, detail: v.detail })
+    : t('volumeNotWritablePublic', { name: v.name })
 }
 
 export function StatusPage() {
@@ -38,11 +52,7 @@ export function StatusPage() {
           <ul className="list-plain stack stack-tight">
             <li>{dbLine(t, data.database)}</li>
             {data.volumes.map((v) => (
-              <li key={v.name}>
-                {v.writable
-                  ? t('volumeWritable', { name: v.name })
-                  : t('volumeNotWritable', { name: v.name, detail: v.detail ?? '' })}
-              </li>
+              <li key={v.name}>{volumeLine(t, v)}</li>
             ))}
           </ul>
         </>

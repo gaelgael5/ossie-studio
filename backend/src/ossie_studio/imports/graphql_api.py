@@ -32,10 +32,11 @@ from typing import Any
 
 import graphql
 from graphql.execution.values import get_variable_values
-from urban_http import AuthSpec, ExecuteResult, HttpRequestModel, execute
+from urban_http import AuthSpec, ExecuteResult, HttpRequestModel
 
 from ossie_studio.contrats.format import FORMAT_GRAPHQL, Contract
 from ossie_studio.imports import rest
+from ossie_studio.imports.api_send import execute
 from ossie_studio.imports.graphql_request import GraphQLRequest, operation_of, parse_document
 from ossie_studio.imports.rest import Exchange, Page, RestError, RestResponse
 from ossie_studio.imports.rest_request import RestRequest

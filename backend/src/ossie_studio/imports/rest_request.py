@@ -110,8 +110,19 @@ def _pairs(value: Any, field: str, code: str = INVALID) -> tuple[tuple[str, str]
 
 
 def is_http_url(url: str) -> bool:
-    parts = urlsplit(url)
-    return parts.scheme in ("http", "https") and bool(parts.hostname)
+    try:
+        parts = urlsplit(url)
+        parts.port  # noqa: B018 — sa lecture refuse un port illisible ou hors bornes
+    except ValueError:
+        return False
+    return (
+        parts.scheme in ("http", "https")
+        and bool(parts.hostname)
+        # Ni identifiant ni mot de passe dans l'adresse (ticket 5172f09c) : elle est
+        # écrite en clair dans la déclaration ; l'authentification vient du secret choisi.
+        and parts.username is None
+        and parts.password is None
+    )
 
 
 def is_header_name(name: str) -> bool:

@@ -26,7 +26,9 @@ from typing import Any
 
 import structlog
 
+from ossie_studio.companions import errors
 from ossie_studio.companions.conversation import ReplyRecorder
+from ossie_studio.companions.errors import CompanionError
 from ossie_studio.companions.runtime import CompanionEvent
 
 log = structlog.get_logger(__name__)
@@ -80,13 +82,44 @@ class TurnJob:
             if finished and index >= len(self.events):
                 return
 
+    async def settled(self) -> None:
+        """Rend la main une fois le tour fini **et rangé** (réponse et journal écrits) :
+        « Nouvelle conversation » l'attend avant de vider (ticket 1c640278)."""
+        async with self._changed:
+            await self._changed.wait_for(lambda: self.done)
+
 
 class TurnJobs:
     def __init__(self) -> None:
         self._jobs: dict[TurnKey, TurnJob] = {}
+        # Tours acceptés dont la tâche n'est pas encore lancée (ticket 6c37b0a7).
+        self._reserved: set[TurnKey] = set()
 
     def get(self, key: TurnKey) -> TurnJob | None:
         return self._jobs.get(key)
+
+    def _running(self, key: TurnKey) -> bool:
+        job = self._jobs.get(key)
+        return job is not None and not job.done
+
+    def reserve(self, key: TurnKey) -> None:
+        """Retient le tour de la personne avec ce compagnon dès l'acceptation de son
+        message, avant toute écriture ; lève `companion_busy` si un tour est déjà retenu
+        ou n'a pas fini de se ranger. À rendre (`release`) si le tour ne démarre pas.
+
+        Le verrou de la session ne suffit pas (ticket 6c37b0a7) : il n'est pris qu'au
+        premier pas du tour, après l'ouverture de la session et deux écritures en base.
+        Un second envoi arrivé entre-temps passait le contrôle : message stocké deux fois,
+        et `/turn` désignait le tour refusé pendant que le vrai tournait sans témoin.
+        Contrôle et réservation se font ici dans le même pas, sans attente entre les deux."""
+        if key in self._reserved or self._running(key):
+            raise CompanionError(errors.COMPANION_BUSY)
+        self._reserved.add(key)
+
+    def release(self, key: TurnKey) -> None:
+        """Rend un tour retenu qui ne démarrera pas (refus de la session, échec avant
+        `start`) : sans cela, la personne resterait « occupée » jusqu'au redémarrage."""
+        self._reserved.discard(key)
 
     def start(
         self,
@@ -98,6 +131,12 @@ class TurnJobs:
         events: AsyncIterator[CompanionEvent],
         finish: Finish,
     ) -> TurnJob:
+        # Jamais à la place d'un tour encore en cours (ticket 6c37b0a7) : `/turn`
+        # désignerait le nouveau, et plus aucun navigateur ne pourrait suivre l'ancien.
+        if self._running(key):
+            raise CompanionError(errors.COMPANION_BUSY)
+        # Le tour retenu devient le tour lancé : c'est lui, désormais, qui retient la clé.
+        self._reserved.discard(key)
         job = TurnJob(
             turn_id=turn_id, text=text, attachments=attachments, client_turn_id=client_turn_id
         )
@@ -116,6 +155,13 @@ class TurnJobs:
             finally:
                 try:
                     await finish(recorder)
+                except Exception as exc:
+                    # La réponse n'a pas pu être rangée (base coupée ou, depuis le ticket
+                    # 924b77ee, pool épuisé au-delà du délai) : dit ici, la tâche détachée
+                    # n'a personne à qui lever. Le tour se termine quand même, ci-dessous.
+                    log.error(
+                        "companion_turn_not_stored", turn_id=str(turn_id), error=type(exc).__name__
+                    )
                 finally:
                     await job._push(None)
 
@@ -129,3 +175,4 @@ class TurnJobs:
             if job.task is not None and not job.task.done():
                 job.task.cancel()
         self._jobs.clear()
+        self._reserved.clear()

@@ -4,6 +4,7 @@ propriétés des types (une entrée par nom) et les valeurs de chaque objet."""
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 from ossie_studio.cartographie.model import CartoObject, CartoType
 from ossie_studio.cartographie.object_columns import object_columns, property_kind
@@ -62,3 +63,56 @@ def test_genres() -> None:
         ["a", "b"],
     )
     assert property_kind({"type": ["number", "null"]}) == ("number", False, None)
+
+
+def _statut(tmp_path: Path, schemas: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    archimate = {"application": "ApplicationComponent", "serveur": "Node", "zone": "Location"}
+    for slug, schema in schemas.items():
+        save_type(tmp_path, CartoType(slug, slug, archimate[slug], {"statut": schema}), create=True)
+    columns = object_columns(tmp_path, read_cartographie(tmp_path))["properties"]
+    return next(p for p in columns if p["name"] == "statut")
+
+
+def test_enum_partage_par_deux_types_union_des_valeurs(tmp_path: Path) -> None:
+    """Ticket ed94d38e : le filtre « est parmi » ne proposait que les valeurs du premier
+    type (par slug) ; l'union, dans l'ordre des types puis de chaque énumération."""
+    column = _statut(
+        tmp_path,
+        {
+            "serveur": {"type": "string", "enum": ["allume", "eteint", "actif"]},
+            "application": {"type": "string", "enum": ["actif", "inactif"]},
+        },
+    )
+    assert column["types"] == ["application", "serveur"]
+    assert (column["kind"], column["enum"]) == ("list", ["actif", "inactif", "allume", "eteint"])
+    # Le schéma affiché reste celui du premier type (voulu : affichage des grilles).
+    assert column["schema"]["enum"] == ["actif", "inactif"]
+
+
+def test_enum_identique_non_double(tmp_path: Path) -> None:
+    same = {"type": "string", "enum": ["actif", "inactif"]}
+    column = _statut(tmp_path, {"application": same, "serveur": dict(same)})
+    assert column["enum"] == ["actif", "inactif"]
+
+
+def test_enum_et_texte_libre_restent_du_texte(tmp_path: Path) -> None:
+    column = _statut(
+        tmp_path,
+        {
+            "application": {"type": "string", "enum": ["actif", "inactif"]},
+            "serveur": {"type": "string"},
+            "zone": {"type": "string", "enum": ["ouverte"]},
+        },
+    )
+    assert (column["kind"], column["enum"]) == ("text", None)
+
+
+def test_tableaux_a_liste_fermee_union_des_valeurs(tmp_path: Path) -> None:
+    column = _statut(
+        tmp_path,
+        {
+            "application": {"type": "array", "items": {"type": "string", "enum": ["a", "b"]}},
+            "serveur": {"type": "array", "items": {"type": "string", "enum": ["b", "c"]}},
+        },
+    )
+    assert (column["kind"], column["array"], column["enum"]) == ("list", True, ["a", "b", "c"])

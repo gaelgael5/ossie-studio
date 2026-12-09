@@ -16,7 +16,7 @@ import importlib
 from functools import cache
 from importlib.metadata import version as _pkg_version
 
-from tree_sitter import Language, Node, Parser, Tree
+from tree_sitter import Language, Node, Parser, Point, Range, Tree
 
 # Grammaires installées : identifiant de langage → module Python de la grammaire.
 GRAMMARS: dict[str, str] = {
@@ -75,6 +75,25 @@ def parse(language: str, source: bytes) -> Tree:
     """Analyse syntaxique d'un fichier source. Ne lève jamais sur du code
     incomplet : tree-sitter produit un arbre, avec des nœuds d'erreur isolés."""
     return Parser(_language(language)).parse(source)
+
+
+def _point(source: bytes, byte: int) -> Point:
+    return Point(source.count(b"\n", 0, byte), byte - (source.rfind(b"\n", 0, byte) + 1))
+
+
+def parse_range(language: str, source: bytes, start_byte: int, end_byte: int) -> Tree:
+    """Analyse du seul passage `[start_byte, end_byte[` de `source`, comme s'il
+    était tout le fichier.
+
+    Le texte n'est ni copié ni retouché : les nœuds rendus gardent leurs positions
+    (octets, lignes) dans le fichier entier. C'est ce qui permet de relire à part
+    un passage que la grammaire lit mal dans son contexte (ticket dfcc5745) sans
+    fausser les numéros de ligne — ce qu'une copie retouchée du texte ferait."""
+    parser = Parser(_language(language))
+    parser.included_ranges = [
+        Range(_point(source, start_byte), _point(source, end_byte), start_byte, end_byte)
+    ]
+    return parser.parse(source)
 
 
 def node_text(source: bytes, node: Node) -> str:

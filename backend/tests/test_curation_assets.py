@@ -9,7 +9,18 @@ from fastapi import FastAPI
 from httpx import AsyncClient
 
 from ossie_studio.parsers.conventions import dump_schema
+from ossie_studio.sources.curation_assets import read_assets
 from ossie_studio.sources.explorer import clear_caches
+from tests.linked_assets import (
+    LEAK_MARK,
+    LEAK_NAME,
+    LEAK_SOURCE,
+    LINK_FORMS,
+    PLAIN_NAME,
+    PLAIN_SOURCE,
+    has_plain,
+    linked_assets,
+)
 from tests.raw_helpers import forge_collect
 from tests.space_fixture import ApiSpace, make_api_space
 from tests.test_raw_explorer import _git_files
@@ -266,3 +277,13 @@ async def test_description_de_la_source_reprise_sans_etre_recopiee(sp: ApiSpace)
     props = {p["name"]: p for p in detail["properties"]}
     assert props["ACTIVATIONDATE"]["description"] == "Activation."
     assert props["ACTIVATIONDATE"]["source_description"] == "Date when the account was activated"
+
+
+@pytest.mark.parametrize("form", LINK_FORMS)
+def test_assets_de_la_branche_asset_en_lien_symbolique_absent(tmp_path: Path, form: str) -> None:
+    # Ticket e0083d39 : la page Curation (tous les assets) suivait les liens du dépôt.
+    tree = linked_assets(tmp_path, form)
+    found = read_assets(tree.root)
+    assert (LEAK_SOURCE, LEAK_NAME) not in found and LEAK_MARK not in str(found)
+    assert ((PLAIN_SOURCE, PLAIN_NAME) in found) == has_plain(form)
+    assert tree.intact()

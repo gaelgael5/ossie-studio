@@ -293,6 +293,8 @@ describe('CurationPage', () => {
   })
 
   it('« Rédiger » : la description existante s’ouvre telle quelle, « Enregistrer » n’envoie qu’elle', async () => {
+    // Ticket aa63e0f2 : l'écriture relit aussi le compteur du brouillon de l'en-tête.
+    const invalidated = vi.spyOn(QueryClient.prototype, 'invalidateQueries')
     const calls = mockApi()
     const user = userEvent.setup()
     renderPage('/curation?source=api-boutique&path=commande.schema.yaml')
@@ -310,6 +312,9 @@ describe('CurationPage', () => {
       path: 'commande.schema.yaml',
       fields: { Client: { description: 'Client qui a passé la commande.' } },
     })
+    expect(invalidated).toHaveBeenCalledWith({ queryKey: ['draft'] })
+    expect(invalidated).toHaveBeenCalledWith({ queryKey: ['draftChanges'] })
+    invalidated.mockRestore()
   })
 
   it('description de la source : affichée « de la source » tant que rien n’est rédigé (bug f578d601)', async () => {

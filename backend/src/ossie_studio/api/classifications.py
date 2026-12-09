@@ -298,14 +298,20 @@ async def update_level(
     scheme_id: str,
     level_id: str,
     body: LevelBody,
+    confirm_builtin_rules: bool = False,
 ) -> dict[str, object]:
-    # L'écran remplace le niveau : il donne tous les champs.
+    # L'écran remplace le niveau : il donne tous les champs. La confirmation passe en
+    # paramètre de requête et non dans `LevelBody`, qui sert aussi à l'ajout : l'écran la
+    # donne après avoir montré les règles fournies qui cesseront de classer (refus
+    # `level_rename_breaks_builtin_rules`, décision de Gael, ticket 3f9c7583).
     changes = body.model_dump()
     ctx = await gov_ctx(conn, crypto, workdir, space_id, branch_id)
     level = await ctx.write(
         user.email,
         f"niveau du schéma {scheme_id}",
-        lambda root: actions.update_level(root, scheme_id, level_id, changes),
+        lambda root: actions.update_level(
+            root, scheme_id, level_id, changes, confirm_builtin_rules=confirm_builtin_rules
+        ),
     )
     return _level_payload(level)
 

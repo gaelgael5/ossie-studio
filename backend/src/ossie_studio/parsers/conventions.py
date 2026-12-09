@@ -21,6 +21,7 @@ façon déterministe (deux lectures du même original → mêmes octets).
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 import yaml
@@ -75,6 +76,45 @@ _SchemaLoader.yaml_implicit_resolvers = {
 
 class SchemaReadError(ValueError):
     """Contenu de schéma illisible (YAML invalide)."""
+
+
+_JSON_SCALARS = (str, int, float, bool, type(None))
+
+
+def check_json_types(value: Any) -> None:
+    """Refuse (SchemaReadError) un document lu en YAML qui n'est pas du JSON : un type
+    que construit une balise (`!!binary` → bytes, `!!set` → set, `!!timestamp` → date)
+    ou une structure qui se contient elle-même (alias récursif).
+
+    Ticket f19d34e8 : ces documents passaient la lecture, puis leurs faits étaient
+    refusés par `json.dumps` au rangement en base, sans nommer le fichier. Contrôle
+    après chargement plutôt que sur le graphe des nœuds (`openapi.check_shape`) : il
+    suffit ici et couvre aussi les balises. Pile explicite, jamais de récursion ; un
+    nœud partagé par une ancre ordinaire n'est visité qu'une fois."""
+    stack: list[tuple[Any, bool]] = [(value, False)]
+    on_path: set[int] = set()
+    done: set[int] = set()
+    while stack:
+        node, leaving = stack.pop()
+        if leaving:
+            on_path.discard(id(node))
+            done.add(id(node))
+            continue
+        if isinstance(node, _JSON_SCALARS) or id(node) in done:
+            continue
+        if id(node) in on_path:
+            raise SchemaReadError("alias YAML récursif")
+        if isinstance(node, dict):
+            if not all(isinstance(key, _JSON_SCALARS) for key in node):
+                raise SchemaReadError("clé YAML hors JSON")
+            children: list[Any] = list(node.values())
+        elif isinstance(node, list):
+            children = node
+        else:
+            raise SchemaReadError(f"type YAML hors JSON : {type(node).__name__}")
+        on_path.add(id(node))
+        stack.append((node, True))
+        stack.extend((child, False) for child in children)
 
 
 def load_schema(text: str | bytes) -> Any:
@@ -180,9 +220,11 @@ VISIBILITY_KEY = "x-visibility"
 class ConventionError(Exception):
     """Schéma non conforme aux conventions, porté par un code de règle stable
     (missing_id, unknown_key, not_object, visibility_missing, visibility_invalid,
-    functions_in_schema, module_invalid ; functions_invalid et view_invalid pour
-    les fichiers voisins de la cartographie applicative ; `sf_*` pour un objet
-    Salesforce, voir `salesforce_format.validate_salesforce_schema`)."""
+    functions_in_schema, module_invalid, shape_invalid ; functions_invalid et
+    view_invalid pour les fichiers voisins de la cartographie applicative ; `sf_*`
+    pour un objet Salesforce, voir `salesforce_format.validate_salesforce_schema`).
+    `shape_invalid` : un mot-clé n'a pas la forme que lisent le raw et la curation
+    (le mot-clé en détail) ; le plus souvent un contrat tiers écrit à la main."""
 
     def __init__(self, rule: str, detail: str = "") -> None:
         super().__init__(rule)
@@ -207,12 +249,35 @@ def _walk(node: Any) -> None:
     for key in _SCHEMA_VALUE:
         if key in node and isinstance(node[key], dict):
             _walk(node[key])
+    # Forme des mots-clés qui portent des sous-schémas (ticket 65d21f93) : un contrat écrit
+    # à la main peut mettre `properties: [id, name]` ; `.values()` levait `AttributeError`
+    # et, pour un parseur de code, arrêtait toute la collecte. Une chaîne sous `allOf` se
+    # lisait caractère par caractère, acceptée sans rien dire. `null` vaut absence.
     for key in _SCHEMA_LIST:
-        for item in node.get(key, []) or []:
+        items = node.get(key)
+        if items is not None and not isinstance(items, list):
+            raise ConventionError("shape_invalid", key)
+        for item in items or []:
             _walk(item)
     for key in _SCHEMA_MAP:
-        for value in (node.get(key) or {}).values():
+        entries = node.get(key)
+        if entries is not None and not isinstance(entries, dict):
+            raise ConventionError("shape_invalid", key)
+        for value in (entries or {}).values():
             _walk(value)
+
+
+def required_names(schema: Mapping[str, Any]) -> set[str]:
+    """Les noms du `required` racine d'un schéma, ou rien s'il n'est pas une liste.
+
+    Les lecteurs du raw passent par ici (ticket 4bda1580) : un raw inscrit avant que le
+    validateur refuse ces formes peut encore porter `required: true` ou une liste de
+    dictionnaires (`set(...)` levait). Seules les chaînes nomment un champ ; le reste
+    est ignoré plutôt que réparé, le schéma brut n'étant jamais réécrit."""
+    found = schema.get("required")
+    if not isinstance(found, list):
+        return set()
+    return {name for name in found if isinstance(name, str)}
 
 
 def validate_schema(schema: dict[str, Any]) -> None:
@@ -222,7 +287,22 @@ def validate_schema(schema: dict[str, Any]) -> None:
     identity = schema.get("$id")
     if not isinstance(identity, str) or not identity.strip():
         raise ConventionError("missing_id")
+    # `required` racine : liste de noms, ou absent (ticket 4bda1580). Accepté tel quel,
+    # `required: true` passait dans le raw puis faisait lever le calcul des faits, et
+    # tout l'espace répondait en 500. Contrôle limité à la racine, la seule que lisent
+    # le raw et la curation : `required: true` sur une propriété (draft-03) reste admis.
+    required = schema.get("required")
+    if required is not None and (
+        not isinstance(required, list) or not all(isinstance(r, str) for r in required)
+    ):
+        raise ConventionError("shape_invalid", "required")
     _walk(schema)
+    # `minItems` d'une propriété racine : lu par les cardinalités du graphe (même ticket).
+    # Contrôle étroit, là où il est lu : d'autres facettes texte (WSDL) restent admises.
+    for prop in (schema.get("properties") or {}).values():
+        found = prop.get("minItems") if isinstance(prop, dict) else None
+        if found is not None and (isinstance(found, bool) or not isinstance(found, int)):
+            raise ConventionError("shape_invalid", "minItems")
     # Cartographie applicative (enabler 6c97ad98) : les fonctions vivent dans le
     # `<clé>.extend.yaml`, jamais dans le schéma ; un module a sa propre forme et
     # pas de visibilité. Import tardif : `application` s'appuie sur ce module.

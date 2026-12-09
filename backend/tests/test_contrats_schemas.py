@@ -19,6 +19,7 @@ from ossie_studio.contrats.format import (
     dump_contract,
     parse_contract,
     read_contract,
+    read_contracts,
     save_contract,
 )
 from ossie_studio.contrats.schema_model import OperationSchema, SchemaVersion, check_schema_content
@@ -27,6 +28,7 @@ from ossie_studio.contrats.schemas import (
     deposit_schema_version,
     remove_schema,
     remove_schema_version,
+    schemas_payload,
     update_schema,
 )
 
@@ -213,6 +215,42 @@ def test_version_par_url_gardee_au_remplacement_puis_retrait(root: Path) -> None
     assert not (root / "contrats/ventes.ctr-a.x.1.0.schema.yaml").exists()
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://[::1",  # ticket d0290bb2 : mal formée, refus nommé
+        "https://jean:motdepasse@e.test/s.json",  # ticket 3ca21178 : identifiant
+        "https://jean@e.test/s.json",
+    ],
+)
+def test_version_de_schema_url_refusee_rien_ecrit(root: Path, url: str) -> None:
+    add_schema(root, "CTR-A", OperationSchema("x", "X", "POST /messages", "json-schema"), None)
+    before = {f.name: f.read_bytes() for f in (root / "contrats").iterdir()}
+    with pytest.raises(ContractError) as error:
+        deposit_schema_version(
+            root, "CTR-A", "x", "1.0", "s.json", json.dumps(_SCHEMA).encode(), url=url
+        )
+    assert error.value.code == "contract_version_url_invalid"
+    assert "motdepasse" not in error.value.detail
+    assert {f.name: f.read_bytes() for f in (root / "contrats").iterdir()} == before
+
+
+def test_version_de_schema_a_identifiant_dans_le_manifeste_signalee(root: Path) -> None:
+    # Ticket 3ca21178 : même règle à la lecture qu'au dépôt.
+    _write(root, "contrat.yaml", _MANIFEST.replace("https://exemple.test/", "https://u:p@e.test/"))
+    _write(root, "schemas/commande-creee/1.0.json", json.dumps(_SCHEMA))
+    _write(root, "schemas/commande-creee/1.1.json", json.dumps(_SCHEMA))
+    _write(root, "schemas/commande-annulee/1.0.json", json.dumps(_SCHEMA))
+    assert "contract_version_url_invalid" in _codes(root)
+    # La fiche reçoit l'URL sans l'identifiant (critère 5).
+    contract = read_contract(root, "CTR-A")
+    assert contract is not None
+    [schema, _other] = schemas_payload(root, contract, [], [])
+    versions = schema["versions"]
+    assert isinstance(versions, list)
+    assert versions[1]["url"] == "https://***@e.test/schemas/commande-creee.json"
+
+
 def test_update_schema_nom_et_reconnaissance_seulement(root: Path) -> None:
     add_schema(root, "CTR-A", OperationSchema("x", "X", "POST /messages", "json-schema"), None)
     updated = update_schema(root, "CTR-A", "x", "Nouveau nom", "typeEvenement = X")
@@ -277,6 +315,61 @@ def test_check_schema_content_json_schema_seulement() -> None:
     assert check_schema_content("json-schema", "a.json", b"[1]") == "objet JSON attendu"
     assert check_schema_content("json-schema", "a.json", b"{pas du json") is not None
     assert check_schema_content("avro", "a.avsc", b"{pas du json") is None
+
+
+@pytest.mark.parametrize(
+    ("filename", "raw"),
+    [
+        ("s.json", b'{"$schema": 5, "type": "object"}'),
+        ("s.json", b'{"$schema": true}'),
+        ("s.json", b'{"$schema": ["x"]}'),
+        ("s.json", b'{"$schema": {"a": 1}}'),
+        ("s.yaml", b"$schema: 5\ntype: object\n"),
+        ("s.yml", b"$schema: [x]\n"),
+    ],
+)
+def test_check_schema_content_dollar_schema_non_textuel_motif(filename: str, raw: bytes) -> None:
+    # Ticket 90979ac6 : un motif, jamais une exception de la bibliothèque.
+    why = check_schema_content("json-schema", filename, raw)
+    assert why is not None and "$schema" in why
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        b'{"type": "object"}',
+        b'{"$schema": "http://json-schema.org/draft-07/schema#", "type": "object"}',
+        b'{"$schema": "https://json-schema.org/draft/2020-12/schema", "type": "object"}',
+        b'{"$schema": "https://exemple.test/inconnu", "type": "object"}',
+        b"true",
+        b"false",
+    ],
+)
+def test_check_schema_content_schemas_valides_acceptes(raw: bytes) -> None:
+    assert check_schema_content("json-schema", "s.json", raw) is None
+
+
+@pytest.mark.parametrize(
+    ("filename", "raw"),
+    [
+        # Imbriqué dans un mot-clé que le méta-schéma parcourt (`items`) : la validation
+        # épuise la pile (selon la version de Python, la lecture JSON avant elle).
+        ("s.json", b'{"items": ' * 20_000 + b"{}" + b"}" * 20_000),
+        ("s.yaml", b"[" * 20_000 + b"]" * 20_000),
+    ],
+)
+def test_check_schema_content_document_tres_imbrique_motif(filename: str, raw: bytes) -> None:
+    assert check_schema_content("json-schema", filename, raw) is not None
+
+
+def test_schema_a_dollar_schema_non_textuel_dans_le_depot_signale(root: Path) -> None:
+    """Critère 2 : la lecture du contrat signale la version, sans exception."""
+    for rel in ("schemas/commande-creee/1.0.json", "schemas/commande-annulee/1.0.json"):
+        _write(root, rel, json.dumps(_SCHEMA))
+    _write(root, "schemas/commande-creee/1.1.json", '{"$schema": 5, "type": "object"}')
+    _write(root, "contrat.yaml", _MANIFEST)
+    assert "contract_schema_content_invalid" in _codes(root)
+    assert [c.key for c in read_contracts(root).contracts] == ["CTR-A"]
 
 
 def test_contrat_sans_version_l_operation_se_saisit(tmp_path: Path) -> None:

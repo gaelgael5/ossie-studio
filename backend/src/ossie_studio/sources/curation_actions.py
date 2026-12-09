@@ -55,6 +55,7 @@ from ossie_studio.sources.curation import (
 from ossie_studio.sources.paths import (
     ASSETS_DIR,
     MANIFEST_FILENAME,
+    plain_asset_file,
     safe_assets_path,
     source_rel_dir,
 )
@@ -193,8 +194,12 @@ def _schema_properties(data: Any) -> set[str]:
     return set(props) if isinstance(props, dict) else set()
 
 
-def _properties(file: Path) -> set[str] | None:
-    if not file.is_file():
+def _properties(root: Path, slug: str, path: str) -> set[str] | None:
+    # Ticket aa40657e (règle de `tree_guard`) : un asset atteint à travers un lien
+    # symbolique compte comme absent ; lu, ses champs auraient fait répondre « champ
+    # inconnu » d'après le fichier visé par le lien.
+    file = plain_asset_file(root, slug, path)
+    if file is None:
         return None
     return _schema_properties(load_schema(file.read_text(encoding="utf-8")))
 
@@ -284,7 +289,7 @@ async def enrich(
 
     def write(root: Path) -> None:
         if target.strict:
-            _check_fields(_properties(safe_assets_path(root, slug) / path), list(field_values))
+            _check_fields(_properties(root, slug, path), list(field_values))
         values = _keep_certification(root, slug, path, object_values)
         inner = enrich_asset_fn(slug, path, values, field_values)
         touched[:] = _touched_files(safe_assets_path(root, slug), path, inner, root)
@@ -430,7 +435,7 @@ async def classify(
             name: _stored_values(schemes, values, name) for name, values in field_values.items()
         }
         if target.strict:
-            _check_fields(_properties(safe_assets_path(root, slug) / path), list(field_values))
+            _check_fields(_properties(root, slug, path), list(field_values))
         inner = classify_asset_fn(slug, path, obj, per_field)
         touched[:] = _touched_files(safe_assets_path(root, slug), path, inner, root)
 

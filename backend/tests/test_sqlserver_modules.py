@@ -173,12 +173,13 @@ def test_tables_et_vues_inchangees() -> None:
     """Les procédures et le module ne changent rien aux schémas des tables et des
     vues (leur forme exacte est couverte par test_sqlserver_project)."""
     files = _project_files()
-    without = {
-        p: c for p, c in files.items() if "/Programmabilite/" not in p and not p.endswith("proj")
-    }
+    # Le `.sqlproj` reste des deux côtés : il donne le préfixe des clés (ticket 1986dd5d),
+    # sans lui les tables ne seraient pas les mêmes objets.
+    without = {p: c for p, c in files.items() if "/Programmabilite/" not in p}
     with_all = _writes(_run(files))
     alone = _writes(_run(without))
-    objects = [schema_file(f"dbo-{n.lower()}") for n in [*TABLES, "V1", "V2"]]
+    names = [*TABLES, "V1", "V2"]
+    objects = [schema_file(f"boutique-database-dbo-{n.lower()}") for n in names]
     assert all(with_all[o] == alone[o] for o in objects)
 
 

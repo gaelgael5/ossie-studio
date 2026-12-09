@@ -17,8 +17,10 @@ from __future__ import annotations
 import structlog
 from starlette.requests import Request
 from starlette.responses import JSONResponse
-from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from ossie_studio.db import PoolBusyError
+from ossie_studio.errors import DATABASE_BUSY
 from ossie_studio.mcp_surface.caller import (
     CallerResolver,
     McpCaller,
@@ -85,6 +87,29 @@ async def _resolve(request: Request, token: str) -> McpCaller | None:
     return None
 
 
+async def _busy_as_503(handler: ASGIApp, scope: Scope, receive: Receive, send: Send) -> None:
+    """Pool de connexions épuisé (ticket 924b77ee) : 503 `database_busy`, comme l'API.
+
+    Fait ici parce que `/mcp` et les points d'entrée OAuth sont servis hors de la pile de
+    l'IHM : le gestionnaire d'erreurs de l'application ne les couvre pas, et un jeton qui
+    n'a pas pu être vérifié finissait en 500 — ni un 401 (le jeton est peut-être bon), ni
+    une cause lisible par le client."""
+    started = False
+
+    async def tracking_send(message: Message) -> None:
+        nonlocal started
+        started = True
+        await send(message)
+
+    try:
+        await handler(scope, receive, tracking_send)
+    except PoolBusyError:
+        # Réponse déjà commencée : plus rien à dire au client, l'erreur remonte telle quelle.
+        if started:
+            raise
+        await JSONResponse({"error": DATABASE_BUSY}, status_code=503)(scope, receive, send)
+
+
 class McpSurfaceMiddleware:
     """Envoie `/mcp` à la surface MCP (derrière la garde), les points d'entrée
     OAuth à leur application, et le reste à l'IHM."""
@@ -96,13 +121,13 @@ class McpSurfaceMiddleware:
         if scope["type"] == "http":
             path = scope["path"]
             if path in _MCP_PATHS:
-                await self._mcp(scope, receive, send)
+                await _busy_as_503(self._mcp, scope, receive, send)
                 return
             # Points d'entrée OAuth (découverte, autorisation, jetons) : publics,
             # servis eux aussi hors de la pile de l'IHM.
             oauth = getattr(scope["app"].state, "oauth_endpoints", None)
             if oauth is not None and path in oauth.paths:
-                await oauth(scope, receive, send)
+                await _busy_as_503(oauth, scope, receive, send)
                 return
         await self.app(scope, receive, send)
 

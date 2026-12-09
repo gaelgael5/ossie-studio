@@ -176,3 +176,105 @@ def test_dump_schema_yaml_deterministe_et_fidele() -> None:
 def test_load_schema_illisible() -> None:
     with pytest.raises(SchemaReadError):
         load_schema("a: [b")
+
+
+# --- Bug 4bda1580 : `required` racine mal formé, refusé comme erreur du fichier ---------
+
+
+@pytest.mark.parametrize(
+    "value",
+    [True, 3, "id", [{"a": 1}], ["id", 2]],
+    ids=["bool", "nombre", "texte", "dicts", "mixte"],
+)
+def test_validate_schema_required_racine_mal_forme_leve_shape_invalid(value: object) -> None:
+    schema = {"$id": "o.schema.yaml", "type": "object", "required": value}
+    with pytest.raises(ConventionError) as exc:
+        validate_schema(schema)
+    assert (exc.value.rule, exc.value.detail) == ("shape_invalid", "required")
+
+
+def test_validate_schema_required_absent_nul_ou_imbrique_reste_accepte() -> None:
+    """`null` vaut absence ; `required: true` sur une propriété est la forme draft-03,
+    collectée sans dommage : seul le `required` racine est lu comme une liste."""
+    validate_schema({"$id": "o.schema.yaml", "required": None})
+    validate_schema(
+        {"$id": "o.schema.yaml", "properties": {"id": {"type": "string", "required": True}}}
+    )
+
+
+@pytest.mark.parametrize("value", ["plusieurs", "2", True, 1.5, [1]])
+def test_validate_schema_min_items_non_entier_leve_shape_invalid(value: object) -> None:
+    prop = {"type": "array", "minItems": value, "items": {"$ref": "l.schema.yaml"}}
+    with pytest.raises(ConventionError) as exc:
+        validate_schema({"$id": "o.schema.yaml", "properties": {"lignes": prop}})
+    assert (exc.value.rule, exc.value.detail) == ("shape_invalid", "minItems")
+
+
+def test_validate_schema_min_items_entier_reste_accepte() -> None:
+    prop = {"type": "array", "minItems": 1, "items": {"$ref": "l.schema.yaml"}}
+    validate_schema({"$id": "o.schema.yaml", "properties": {"lignes": prop, "n": True}})
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [(["a", "b"], {"a", "b"}), (True, set()), (3, set()), (None, set()), ([{"a": 1}, "b"], {"b"})],
+    ids=["liste", "bool", "nombre", "nul", "dicts"],
+)
+def test_required_names_ne_garde_que_les_chaines_d_une_liste(
+    value: object, expected: set[str]
+) -> None:
+    from ossie_studio.parsers.conventions import required_names
+
+    assert required_names({"required": value}) == expected
+
+
+# --- Bug 65d21f93 : mot-clé de schéma de la mauvaise forme, refusé comme erreur du fichier ---
+#
+# `_walk` supposait un dictionnaire sous `properties`… et une liste sous `allOf`… :
+# `AttributeError` (dictionnaire attendu) ou acceptation silencieuse (une chaîne se lit
+# caractère par caractère). Imbriqué ou à la racine, même refus.
+
+_MAP_KEYS = ["properties", "patternProperties", "$defs", "dependentSchemas"]
+_LIST_KEYS = ["allOf", "anyOf", "oneOf", "prefixItems"]
+
+
+@pytest.mark.parametrize("key", _MAP_KEYS)
+@pytest.mark.parametrize(
+    "value",
+    [["id", "name"], [], "id", 0, 3],
+    ids=["liste", "liste-vide", "texte", "zero", "nombre"],
+)
+@pytest.mark.parametrize("nested", [False, True], ids=["racine", "imbrique"])
+def test_validate_schema_cle_de_dictionnaire_mal_formee_leve_shape_invalid(
+    key: str, value: object, nested: bool
+) -> None:
+    node: dict[str, object] = {key: value}
+    schema = {"$id": "o.schema.yaml", **({"properties": {"a": node}} if nested else node)}
+    with pytest.raises(ConventionError) as exc:
+        validate_schema(schema)
+    assert (exc.value.rule, exc.value.detail) == ("shape_invalid", key)
+
+
+@pytest.mark.parametrize("key", _LIST_KEYS)
+@pytest.mark.parametrize("value", [{"a": {}}, "x", 3], ids=["dict", "texte", "nombre"])
+def test_validate_schema_cle_de_liste_mal_formee_leve_shape_invalid(
+    key: str, value: object
+) -> None:
+    with pytest.raises(ConventionError) as exc:
+        validate_schema({"$id": "o.schema.yaml", key: value})
+    assert (exc.value.rule, exc.value.detail) == ("shape_invalid", key)
+
+
+def test_validate_schema_formes_admises_restent_acceptees() -> None:
+    """Valeur nulle (absence), schémas booléens, `items` et `additionalProperties`
+    booléens : formes JSON Schema valides, admises comme avant."""
+    validate_schema(
+        {
+            "$id": "o.schema.yaml",
+            "properties": {"a": True, "b": {"type": "array", "items": False}},
+            "patternProperties": None,
+            "additionalProperties": False,
+            "allOf": None,
+            "anyOf": [True, {"type": "string"}],
+        }
+    )

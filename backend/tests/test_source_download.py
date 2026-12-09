@@ -1,8 +1,13 @@
 from __future__ import annotations
 
+import asyncio
 import shutil
+import socket
 import subprocess
+import threading
+import time
 import uuid
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -91,6 +96,54 @@ async def test_changement_de_branche(downloader: SourceDownloader, tmp_path: Pat
     assert on_dev == _head(work, "develop")
 
 
+# Bug fc2a3ea0 : la copie suit l'adresse que donne le manifeste au moment de la descente.
+
+
+async def test_changement_de_depot_descend_le_nouveau_sans_appeler_l_ancien(
+    downloader: SourceDownloader, tmp_path: Path
+) -> None:
+    url_a, _ = _make_repo(tmp_path / "a")
+    url_b, work_b = _make_repo(tmp_path / "b")
+    (work_b / "a.txt").write_text("depot B", encoding="utf-8")
+    _git(work_b, "commit", "-q", "-am", "B")
+    _git(work_b, "push", "-q", "origin", "main")
+    space = uuid.uuid4()
+    await downloader.download(space, "erp", url_a, "main", "x", None)
+    # A disparaît : tout appel git vers lui échouerait (le jeton de la nouvelle
+    # connexion ne doit pas partir vers l'ancien hôte).
+    shutil.rmtree(tmp_path / "a" / "src.git")
+    sha = await downloader.download(space, "erp", url_b, "main", "x", None)
+    assert sha == _head(work_b, "main")
+    workdir = downloader.source_path(space, "erp")
+    assert (workdir / "a.txt").read_text() == "depot B"
+    assert _git(workdir, "config", "--get", "remote.origin.url") == url_b
+
+
+async def test_adresse_inchangee_met_a_jour_sans_recloner(
+    downloader: SourceDownloader, tmp_path: Path
+) -> None:
+    url, _ = _make_repo(tmp_path)
+    space = uuid.uuid4()
+    await downloader.download(space, "api", url, "main", "x", None)
+    marker = downloader.source_path(space, "api") / ".git" / "ossie-test-marker"
+    marker.write_text("même copie", encoding="utf-8")
+    await downloader.download(space, "api", url, "main", "x", None)
+    assert marker.exists()  # pas de reclonage : la copie est la même
+
+
+async def test_nouveau_depot_injoignable_ne_garde_pas_l_ancienne_copie(
+    downloader: SourceDownloader, tmp_path: Path
+) -> None:
+    url_a, _ = _make_repo(tmp_path)
+    space = uuid.uuid4()
+    await downloader.download(space, "erp", url_a, "main", "x", None)
+    with pytest.raises(SourceDownloadError) as exc:
+        await downloader.download(space, "erp", f"file://{tmp_path}/absent.git", "main", "x", None)
+    assert exc.value.code in {"repo_not_found", "forge_unreachable", "auth_failed"}
+    # Rien qui pointe encore vers A sous un manifeste qui dit B.
+    assert not downloader.source_path(space, "erp").exists()
+
+
 async def test_branche_inexistante_refuse(downloader: SourceDownloader, tmp_path: Path) -> None:
     url, _ = _make_repo(tmp_path)
     with pytest.raises(SourceDownloadError) as exc:
@@ -137,3 +190,136 @@ def test_git_clone_url() -> None:
     assert AzureDevOpsStrategy().git_clone_url("https://dev.azure.com/org", "projet/depot") == (
         "https://dev.azure.com/org/projet/_git/depot"
     )
+
+
+@pytest.fixture
+def silent_forge() -> Iterator[str]:
+    """Une « forge » qui accepte la connexion puis ne répond plus jamais (transfert
+    figé, coupure sans fermeture) : l'adresse d'un dépôt chez elle."""
+    server = socket.socket()
+    server.bind(("127.0.0.1", 0))
+    server.listen(8)
+    held: list[socket.socket] = []
+    stop = threading.Event()
+
+    def accept() -> None:
+        server.settimeout(0.2)
+        while not stop.is_set():
+            try:
+                held.append(server.accept()[0])  # gardée ouverte, jamais servie
+            except TimeoutError:
+                continue
+
+    thread = threading.Thread(target=accept, daemon=True)
+    thread.start()
+    yield f"http://127.0.0.1:{server.getsockname()[1]}/org/depot.git"
+    stop.set()
+    thread.join()
+    for conn in held:
+        conn.close()
+    server.close()
+
+
+@pytest.mark.parametrize("stall", [2, 3600], ids=["sans_progres", "delai_global"])
+async def test_clone_fige_arrete_au_bout_du_delai_et_libere_la_source(
+    tmp_path: Path, silent_forge: str, stall: int
+) -> None:
+    """Ticket 3abe7ca7 : une forge qui cesse de répondre pendant le clone ne laisse pas
+    la descente « en cours » sans fin. Le transfert sans progrès est arrêté au bout de
+    `stall` secondes (réglage de git) ; à défaut, le délai global tue le processus.
+    L'échec porte un code stable, et la source est libérée : une nouvelle descente
+    démarre (et échoue de même) au lieu d'attendre le verrou."""
+    downloader = SourceDownloader(tmp_path / "volume", git_timeout=3, git_stall_seconds=stall)
+    space = uuid.uuid4()
+    for _ in range(2):
+        started = time.monotonic()
+        with pytest.raises(SourceDownloadError) as exc:
+            await downloader.download(space, "s", silent_forge, "main", "u", "jeton")
+        assert exc.value.code == "forge_unreachable"
+        assert time.monotonic() - started < 20
+    assert not (tmp_path / "volume" / str(space) / "s").exists()
+
+
+async def test_fetch_fige_arrete_et_copie_gardee(tmp_path: Path, silent_forge: str) -> None:
+    """Ticket 3abe7ca7 : même garantie à la mise à jour d'une copie existante (fetch) ;
+    la copie descendue n'est pas touchée."""
+    url, _work = _make_repo(tmp_path)
+    downloader = SourceDownloader(tmp_path / "volume", git_timeout=3, git_stall_seconds=3600)
+    space = uuid.uuid4()
+    first = await downloader.download(space, "s", url, "main", "u", None)
+    copy = tmp_path / "volume" / str(space) / "s"
+    # La forge de la copie se fige. L'adresse demandée est la même que celle de la copie :
+    # depuis le ticket fc2a3ea0, une adresse différente fait recloner au lieu de `fetch`.
+    _git(copy, "remote", "set-url", "origin", silent_forge)
+    started = time.monotonic()
+    with pytest.raises(SourceDownloadError) as exc:
+        await downloader.download(space, "s", silent_forge, "main", "u", None)
+    assert exc.value.code == "forge_unreachable"
+    assert time.monotonic() - started < 20
+    assert _git(copy, "rev-parse", "HEAD") == first
+
+
+async def test_clone_arrete_par_la_personne_git_tue_copie_partielle_retiree_verrou_rendu(
+    tmp_path: Path, silent_forge: str
+) -> None:
+    """Décision de Gael (ticket 3abe7ca7) : « Arrêter la collecte » annule la tâche pendant
+    un clone figé. git est tué (jamais laissé orphelin, interdit du ticket), le clone
+    partiel retiré et le verrou de la source rendu, sans attendre les délais."""
+    downloader = SourceDownloader(tmp_path / "volume", git_timeout=3600, git_stall_seconds=3600)
+    space = uuid.uuid4()
+    target = tmp_path / "volume" / str(space) / "s"
+    port = silent_forge.split(":")[2].split("/")[0]
+    task = asyncio.create_task(downloader.download(space, "s", silent_forge, "main", "u", "j"))
+    for _ in range(100):  # le clone a démarré : un git parle à la forge muette
+        await asyncio.sleep(0.1)
+        if _git_processes(port):
+            break
+    assert _git_processes(port), "le clone n'a pas démarré"
+    started = time.monotonic()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert time.monotonic() - started < 10
+    assert _git_processes(port) == []
+    assert not target.exists()
+    assert not downloader._lock(str(target)).locked()
+
+
+async def test_fetch_arrete_par_la_personne_copie_retiree_la_suivante_reclone(
+    tmp_path: Path, silent_forge: str
+) -> None:
+    """Même arrêt pendant la mise à jour d'une copie : git tué peut y laisser un verrou que
+    la santé locale ne voit pas ; la copie est retirée et la descente suivante reclone."""
+    url, _work = _make_repo(tmp_path)
+    downloader = SourceDownloader(tmp_path / "volume", git_timeout=3600, git_stall_seconds=3600)
+    space = uuid.uuid4()
+    first = await downloader.download(space, "s", url, "main", "u", None)
+    copy = tmp_path / "volume" / str(space) / "s"
+    _git(copy, "remote", "set-url", "origin", silent_forge)
+    port = silent_forge.split(":")[2].split("/")[0]
+    task = asyncio.create_task(downloader.download(space, "s", silent_forge, "main", "u", None))
+    for _ in range(100):
+        await asyncio.sleep(0.1)
+        if _git_processes(port):
+            break
+    assert _git_processes(port), "le fetch n'a pas démarré"
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert _git_processes(port) == []
+    assert not copy.exists() and not downloader._lock(str(copy)).locked()
+    assert await downloader.download(space, "s", url, "main", "u", None) == first
+
+
+def _git_processes(port: str) -> list[str]:
+    """Les processus qui parlent à la forge muette, lus dans /proc (le conteneur du banc
+    n'a pas `pgrep`)."""
+    found: list[str] = []
+    for cmdline in Path("/proc").glob("[0-9]*/cmdline"):
+        try:
+            text = cmdline.read_bytes().replace(b"\0", b" ").decode(errors="replace")
+        except OSError:
+            continue  # processus terminé entre-temps
+        if f"127.0.0.1:{port}" in text:
+            found.append(cmdline.parent.name)
+    return found

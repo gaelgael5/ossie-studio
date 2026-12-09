@@ -308,7 +308,13 @@ export function DatabasesSection() {
   const onError = (err: unknown) => setMessages(errorMessages(t, err))
   const closePopup = () => setPopupEngine(null)
 
-  const test = useMutation({ mutationFn: (id: string) => api.testDbConnection(id), onSuccess: invalidate })
+  // Comme « Tester » d'une forge (ticket 153d3873) : une erreur de requête s'affiche.
+  const test = useMutation({
+    mutationFn: (id: string) => api.testDbConnection(id),
+    onMutate: () => setMessages([]),
+    onSuccess: invalidate,
+    onError,
+  })
   const reconnect = useMutation({
     mutationFn: (id: string) => api.startSalesforceOAuth({ reconnect: id }),
     onSuccess: (res) => salesforceNavigation.go(res.url),
@@ -447,6 +453,7 @@ export function DatabasesSection() {
                   <td>
                     {c.label} <OwnerBadge connection={c} />
                     <div className="mono muted small">{c.slug}</div>
+                    <div className="muted small">{t('dbUsedBySources', { sources: c.used_by_sources ?? 0 })}</div>
                   </td>
                   <td>
                     {engineName(t, c.engine)}
@@ -502,7 +509,9 @@ export function DatabasesSection() {
                             <span>
                               {t('deleteConnectionSecretShared', { slug: c.secret_slug, count: c.secret_used_by_others })}
                             </span>
-                          ) : (
+                          ) : !c.secret_deletable ? null : (
+                            // Ticket 0c59c37d : la case n'est proposée que si le secret partira
+                            // (le serveur répond 204 même quand il le garde).
                             <label className="check">
                               <input
                                 type="checkbox"

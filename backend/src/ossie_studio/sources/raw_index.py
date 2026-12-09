@@ -33,7 +33,7 @@ from typing import Any
 import asyncpg
 
 from ossie_studio.read_timing import raw_db_read
-from ossie_studio.sources.collect_core import RAW_DIR
+from ossie_studio.sources.collect_core import RAW_DIR, crash_detail, log_crash
 from ossie_studio.sources.paths import SOURCES_DIR
 from ossie_studio.sources.raw_store import db_raw_digest
 
@@ -81,12 +81,27 @@ def _current_version() -> int:
 
 def _compute(rows: list[tuple[str, str, str]]) -> list[tuple[str, str, Facts]]:
     """(source, chemin, contenu) → (source, chemin, faits)."""
-    from ossie_studio.sources.raw_facts import file_facts
+    return [(slug, path, _file_facts_guarded(slug, path, content)) for slug, path, content in rows]
 
-    return [
-        (slug, path, file_facts(raw_index_path(slug, path), content.encode("utf-8")))
-        for slug, path, content in rows
-    ]
+
+def _file_facts_guarded(slug: str, path: str, content: str) -> Facts:
+    """Les faits d'un fichier, ou des faits d'erreur s'il fait lever le calcul.
+
+    Garde par fichier (ticket 4bda1580) : raw vient de dépôts tiers, et ce calcul est
+    refait pour tout l'espace à chaque lecture. Sans elle, un seul fichier mal formé
+    mettait en 500 Sources, Explorateur et Curation de tout l'espace, et la ligne,
+    jamais mise à jour, relevait à chaque lecture. Le fichier n'est pas avalé : il
+    garde le badge « erreur » et la trace (`facts_error`, journal avec la pile)."""
+    from ossie_studio.sources import raw_facts
+
+    key = raw_index_path(slug, path)
+    data = content.encode("utf-8")
+    try:
+        facts: Facts = raw_facts.file_facts(key, data)
+    except Exception as exc:  # `Exception` : une annulation n'est pas rattrapée.
+        log_crash("raw_facts_failed", exc, source=slug, path=path)
+        return raw_facts.failed_facts(key, data, crash_detail(exc))
+    return facts
 
 
 async def db_refresh_raw_facts(

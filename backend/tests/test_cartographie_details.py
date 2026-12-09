@@ -11,9 +11,13 @@ import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient
 
+from ossie_studio.api.cartographie import api_error
 from ossie_studio.cartographie.catalog import catalog
-from ossie_studio.cartographie.format import FORMAT_PATH, effective_details
+from ossie_studio.cartographie.errors import CartographieError
+from ossie_studio.cartographie.format import FORMAT_PATH, effective_details, is_migrated
 from ossie_studio.cartographie.model import check_type, details_allowed, dump_type, parse_type
+from ossie_studio.cartographie.space import read_cartographie
+from ossie_studio.drafts.migrations import apply_write
 from tests.space_fixture import ApiSpace, forge_edit, make_api_space
 
 LEGACY = "title: Processus métier\nx-archimate: BusinessProcess\ntype: object\n"
@@ -285,3 +289,158 @@ async def test_ajouter_une_interaction_detaillee_en_sequence(space: ApiSpace) ->
     )
     assert kept.status_code == 200, kept.text  # omise : la valeur actuelle est gardée
     assert (await _get(space, "/types/interaction-applicative"))["details"] == ["sequence"]
+
+
+# --- Un fichier de type illisible ne gêne que lui-même (bug 29dcd999) ----------------------
+
+BROKEN = "cartographie/types/casse.schema.yaml"
+MERGE_CONFLICT = "<<<<<<< HEAD\ntitle: A\n=======\ntitle: B\n>>>>>>> x\n"
+# Les quatre contenus du ticket : tous donnent `type_unreadable` à la lecture.
+UNREADABLE_TYPES = {
+    "yaml_invalide": "title: [oups\n",
+    "fichier_vide": "",
+    "conflit_de_fusion": MERGE_CONFLICT,
+    "x_relations_mal_forme": "title: A\nx-archimate: ApplicationComponent\nx-relations: 3\n",
+}
+
+
+def _view(tmp_path: Path, files: dict[str, str | bytes]) -> Path:
+    for rel, content in files.items():
+        file = tmp_path / rel
+        file.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(content, bytes):
+            file.write_bytes(content)
+        else:
+            file.write_text(content, encoding="utf-8")
+    return tmp_path
+
+
+def _unrelated_write(view: Path) -> None:
+    (view / "referentiels").mkdir()
+
+
+@pytest.mark.parametrize("content", UNREADABLE_TYPES.values(), ids=UNREADABLE_TYPES.keys())
+def test_type_illisible_ecriture_sans_rapport_reussit_et_lecture_le_signale(
+    tmp_path: Path, content: str
+) -> None:
+    """Critère 1 : dans une vue sans repère, le type illisible est sauté par la migration
+    (l'écriture d'un autre domaine passe) et reste signalé par la lecture, tel quel."""
+    root = _view(
+        tmp_path,
+        {
+            "cartographie/types/application.schema.yaml": (
+                "title: Application\nx-archimate: ApplicationComponent\ntype: object\n"
+            ),
+            BROKEN: content,
+        },
+    )
+    apply_write(root, _unrelated_write)
+    assert (root / "referentiels").is_dir()
+    assert (root / BROKEN).read_text(encoding="utf-8") == content
+    assert not is_migrated(root)  # aucun type d'avant lisible : pas de repère
+    assert [(p.path, p.code) for p in read_cartographie(root).problems] == [
+        (BROKEN, "type_unreadable")
+    ]
+
+
+def test_type_illisible_migration_des_types_lisibles_faite(tmp_path: Path) -> None:
+    """Critère 2 : à côté d'un type illisible et d'un type non UTF-8 (tous deux sautés),
+    le type lisible d'avant reçoit `x-details: bpmn` et le repère est posé."""
+    legacy = "cartographie/types/processus-metier.schema.yaml"
+    latin = "cartographie/types/latin.schema.yaml"
+    latin_bytes = "title: Procédé\nx-archimate: BusinessProcess\n".encode("latin-1")
+    root = _view(tmp_path, {legacy: LEGACY, BROKEN: MERGE_CONFLICT, latin: latin_bytes})
+    apply_write(root, _unrelated_write)
+    # Écriture en aller-retour (14bb8eb8) : seule la ligne ajoutée bouge, en fin de fichier.
+    assert (root / legacy).read_text(encoding="utf-8") == LEGACY + "x-details: bpmn\n"
+    assert is_migrated(root)
+    assert (root / BROKEN).read_text(encoding="utf-8") == MERGE_CONFLICT
+    assert (root / latin).read_bytes() == latin_bytes
+
+
+def test_type_illisible_repere_pose_apres_creation_d_un_type_sans_detail(tmp_path: Path) -> None:
+    """Le second passage (après l'écriture) saute aussi le type illisible : un type sur
+    BusinessProcess créé sans document de détail fait poser le repère."""
+    root = _view(tmp_path, {BROKEN: UNREADABLE_TYPES["yaml_invalide"]})
+    created = root / "cartographie/types/etape.schema.yaml"
+
+    def create_type(view: Path) -> None:
+        (view / "cartographie/types/etape.schema.yaml").write_text(
+            "title: Étape\nx-archimate: BusinessProcess\ntype: object\n", encoding="utf-8"
+        )
+
+    apply_write(root, create_type)
+    assert is_migrated(root)
+    assert "x-details" not in created.read_text(encoding="utf-8")
+
+
+async def test_type_illisible_les_ecritures_de_l_espace_passent(space: ApiSpace) -> None:
+    """Critères 1 et 2 par les routes : avec un type illisible venu de Git, un objet de
+    cartographie et un référentiel se créent, et la migration des types
+    lisibles est rangée dans le brouillon."""
+    forge_edit(space, {BROKEN: MERGE_CONFLICT})
+    obj = await space.client.post(
+        _url(space, "/objets"), json={"key": "ROL-VENDEUR", "type": "role", "name": "Vendeur"}
+    )
+    assert obj.status_code == 201, obj.text
+    # Un autre domaine : hors des routes de cartographie, rien ne rattrapait l'erreur.
+    referentiel = await space.client.post(
+        f"{space.base}/referentiels", json={"label": "Pays", "slug": "pays"}
+    )
+    assert referentiel.status_code == 201, referentiel.text
+    assert (await _get(space, "/types/processus-metier"))["document"]["x-details"] == "bpmn"
+    draft = (await space.client.get(f"{space.base}/draft")).json()
+    paths = {o["path"] for o in draft["objects"]}
+    assert FORMAT_PATH in paths
+    assert BROKEN not in paths  # travail humain dans Git : jamais réécrit
+    listed = await _get(space, "/types")
+    assert "casse" not in {t["slug"] for t in listed["types"]}
+
+
+async def test_migration_en_echec_refus_nomme_sur_toutes_les_routes_d_ecriture(
+    space: ApiSpace,
+) -> None:
+    """Décision de Gael (29dcd999) : une migration du brouillon qui échoue (ici, le repère
+    `cartographie/format.yaml` est un dossier dans Git) refuse l'écriture par un refus nommé
+    qui désigne le fichier, sur une route de cartographie comme sur une autre ; rien n'est
+    rangé au brouillon. Avant : `IsADirectoryError`, réponse 500."""
+    forge_edit(space, {f"{FORMAT_PATH}/note.txt": "un dossier à la place du repère\n"})
+    obj = await space.client.post(
+        _url(space, "/objets"), json={"key": "ROL-VENDEUR", "type": "role", "name": "Vendeur"}
+    )
+    referentiel = await space.client.post(
+        f"{space.base}/referentiels", json={"label": "Pays", "slug": "pays"}
+    )
+    for refused in (obj, referentiel):
+        assert refused.status_code == 409, refused.text
+        body = refused.json()
+        assert body["error"] == "draft_migration_failed"
+        assert body["error_args"]["path"] == FORMAT_PATH
+        assert body["error_args"]["detail"]
+        assert str(space.tmp) not in body["error_args"]["detail"]
+    draft = (await space.client.get(f"{space.base}/draft")).json()
+    assert draft["objects"] == []
+
+
+def test_type_illisible_refus_d_api_connu_de_l_ecran() -> None:
+    """Critère 4 : un refus `type_unreadable` qui atteint une route de cartographie devient
+    une erreur d'API nommée (avant : `ValueError`, code inconnu, donc 500)."""
+    with pytest.raises(CartographieError) as refused:
+        parse_type("casse", MERGE_CONFLICT)
+    error = api_error(refused.value)
+    assert (error.code, error.status_code) == ("carto_type_unreadable", 400)
+    assert error.args_dict["detail"]
+
+
+async def test_extension_de_type_illisible_refus_nomme_a_l_enregistrement(
+    space: ApiSpace,
+) -> None:
+    """Critère 4 : enregistrer un type dont le fichier d'extension est illisible rend un
+    refus nommé (code connu de l'écran, détail de lecture), jamais une réponse 500."""
+    forge_edit(space, {"cartographie/types/role.extend.yaml": "referentiels: [oups\n"})
+    role = await _get(space, "/types/role")
+    refused = await space.client.put(_url(space, "/types/role"), json={"schema": role["document"]})
+    assert refused.status_code == 400, refused.text
+    body = refused.json()
+    assert body["error"] == "carto_type_extend_unreadable"
+    assert body["error_args"]["detail"]

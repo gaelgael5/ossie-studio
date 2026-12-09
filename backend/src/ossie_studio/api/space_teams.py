@@ -31,9 +31,13 @@ async def db_list_space_teams(
     conn: asyncpg.Connection, space_id: uuid.UUID
 ) -> list[dict[str, str]]:
     rows = await conn.fetch(
-        "SELECT t.id AS team_id, t.name AS team_name, p.id AS profile_id, p.name AS profile_name "
+        # `team_name` est affiché : le libellé de l'équipe (décision de Gael, ticket
+        # 9b3c392d), le nom (valeur du claim) quand elle n'en a pas.
+        "SELECT t.id AS team_id, COALESCE(NULLIF(t.label, ''), t.name) AS team_name, "
+        "p.id AS profile_id, p.name AS profile_name "
         "FROM space_team_profiles stp JOIN teams t ON t.id = stp.team_id "
-        "JOIN profiles p ON p.id = stp.profile_id WHERE stp.space_id = $1 ORDER BY t.name",
+        "JOIN profiles p ON p.id = stp.profile_id WHERE stp.space_id = $1 "
+        "ORDER BY lower(COALESCE(NULLIF(t.label, ''), t.name))",
         space_id,
     )
     return [

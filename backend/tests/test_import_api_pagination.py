@@ -51,7 +51,7 @@ from ossie_studio.referentiels.model import dump_model
 from ossie_studio.referentiels.repo import model_path, values_path
 from ossie_studio.referentiels.values import dump_values
 from tests.space_fixture import ApiSpace, forge_edit, make_api_space
-from tests.test_import_rest import MODEL, TOKEN, _draft, _everything_stored
+from tests.test_import_rest import MODEL, TOKEN, _draft, _everything_stored, loopback_api
 
 ITEMS = [{"code": f"P{n}", "nom": f"Pays {n}"} for n in range(1, 7)]
 PAYS_TEMPLATE = '{"code": $.code, "nom": $.nom}\n'
@@ -180,6 +180,7 @@ def apis(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[PagedApi, PagedApi]]
     jamais rien recevoir quand une page suivante y pointe."""
     for name in ("http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY", "no_proxy", "NO_PROXY"):
         monkeypatch.delenv(name, raising=False)
+    loopback_api(monkeypatch)
     holder: dict[str, PagedApi] = {}
     main = _serve(lambda: holder["main"])
     other = _serve(lambda: holder["other"])

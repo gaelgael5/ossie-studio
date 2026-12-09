@@ -60,6 +60,7 @@ from ossie_studio.governance import actions, classification_rules, relation_prof
 from ossie_studio.governance import repo as governance_repo
 from ossie_studio.governance.builtin_classification_rules import builtin_classification_rules
 from ossie_studio.governance.builtin_tag_rules import builtin_rules
+from ossie_studio.governance.classifications import derive_scheme_id
 from ossie_studio.mcp_surface.document_type_base import Document, DocumentError, Location
 from ossie_studio.parsers import application
 from ossie_studio.parsers.conventions import SCHEMA_SUFFIX, SchemaReadError, load_schema
@@ -1040,6 +1041,24 @@ class TagStore:
         actions.delete_tag(root, location.identity["id"])
 
 
+def _canonical_scheme_id(scheme_id: str) -> None:
+    """Une classification se crée sous l'identité donnée, telle quelle (ticket 3378fc8e) :
+    le service de l'écran dérive l'identifiant (`create_scheme`), et la primitive
+    annonçait alors un chemin et une identité qui n'existaient pas. Refusée plutôt que
+    convertie, comme l'identité des autres types (accepter la forme dérivée changerait
+    la réponse de `write_documents`). Contrôle à la création seulement : un fichier
+    existant au nom non canonique (écrit à la main) reste lisible et modifiable."""
+    if derive_scheme_id(scheme_id) != scheme_id:
+        raise DocumentError(
+            "write_identity_invalid",
+            "id",
+            f"« id » invalide pour le type de document classification : minuscules sans "
+            f"accent, chiffres et tirets, 64 caractères au plus (ex. « "
+            f"{derive_scheme_id(scheme_id) or 'confidentialite'} ») ; reçu « {scheme_id} ».",
+            received=scheme_id,
+        )
+
+
 class ClassificationStore:
     """Une classification et ses niveaux, tels que son fichier les écrit. Remplacer
     passe par les gestes de l'écran : propriétés, niveaux modifiés (par leur id),
@@ -1074,6 +1093,7 @@ class ClassificationStore:
         values = {k: data[k] for k in actions.SCHEME_FIELDS if k in data}
         level_values = [{k: lv[k] for k in actions.LEVEL_FIELDS if k in lv} for lv in levels]
         if create:
+            _canonical_scheme_id(scheme_id)
             actions.create_scheme(root, {**values, "id": scheme_id}, level_values)
             return []
         actions.update_scheme(root, scheme_id, values)

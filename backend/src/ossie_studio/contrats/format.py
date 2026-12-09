@@ -63,7 +63,6 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
-from urllib.parse import urlsplit
 
 import yaml
 
@@ -78,12 +77,20 @@ from ossie_studio.contrats.schema_model import (
     schema_problems,
 )
 from ossie_studio.contrats.schema_model import SIGNALED as SCHEMA_SIGNALED
+from ossie_studio.contrats.url_fetch import is_acceptable_url, masked_url
 from ossie_studio.parsers import avro, graphql, openapi, swagger2, wsdl
 from ossie_studio.parsers.markdown import DOCS_DIR
 from ossie_studio.problems import Problem
 from ossie_studio.referentiels.model import dump_model
 from ossie_studio.slugs import slugify
 from ossie_studio.sources.paths import MANIFEST_FILENAME, SOURCES_DIR, is_valid_source_slug
+from ossie_studio.tree_guard import (
+    crosses_link,
+    is_plain_dir,
+    is_plain_file,
+    read_plain_bytes,
+    read_plain_text,
+)
 
 CONTRATS_DIR = "contrats"
 MANIFEST_NAME = "contrat.yaml"
@@ -355,16 +362,30 @@ def is_manifest_file(rel: str) -> bool:
     return found is not None and rel == manifest_path(*found)
 
 
+def _is_own_file(entry: Path) -> bool:
+    """Un fichier de `contrats/` qui n'est pas un lien symbolique. Règle de sécurité
+    (ticket 15e80eea) : un lien poussé sur la forge désigne un fichier du serveur ; il
+    n'est ni listé ni lu (`tree_guard`). Le dossier lui-même est contrôlé par l'appelant
+    (`is_plain_dir`), une fois, plutôt qu'à chaque fichier."""
+    return entry.is_file() and not entry.is_symlink()
+
+
+def _own_file(root: Path, rel: str) -> Path | None:
+    """Le fichier ordinaire de ce chemin, None s'il manque ou passe par un lien."""
+    target = root / rel
+    return target if is_plain_file(root, target) else None
+
+
 def find_manifest(root: Path, key: str) -> str | None:
     """Le manifeste du contrat de cette clé, quel que soit son domaine, ou None."""
     if not is_valid_key(key):
         return None
     base = root / CONTRATS_DIR
-    if not base.is_dir():
+    if not is_plain_dir(root, base):
         return None
     for found in sorted(base.glob(f"*.{key.lower()}.{MANIFEST_SUFFIX}")):
         rel = f"{CONTRATS_DIR}/{found.name}"
-        if found.is_file() and is_manifest_file(rel):
+        if _is_own_file(found) and is_manifest_file(rel):
             return rel
     return None
 
@@ -372,13 +393,13 @@ def find_manifest(root: Path, key: str) -> str | None:
 def contract_files(root: Path, domain: str, key: str) -> list[str]:
     """Tous les fichiers d'un contrat (préfixe `<domaine>.<clé>.`), triés."""
     base = root / CONTRATS_DIR
-    if not base.is_dir():
+    if not is_plain_dir(root, base):
         return []
     prefix = f"{domain}.{key.lower()}."
     return sorted(
         f"{CONTRATS_DIR}/{f.name}"
         for f in base.iterdir()
-        if f.is_file() and f.name.startswith(prefix)
+        if _is_own_file(f) and f.name.startswith(prefix)
     )
 
 
@@ -506,7 +527,9 @@ def dump_contract(contract: Contract) -> str:
 
 def source_exists(root: Path, source: str) -> bool:
     """La source est dans la vue : son manifeste, travail humain, reste dans le dépôt."""
-    return is_valid_source_slug(source) and (root / source_manifest_path(source)).is_file()
+    return is_valid_source_slug(source) and is_plain_file(
+        root, root / source_manifest_path(source)
+    )
 
 
 def raw_contract_path(
@@ -573,7 +596,9 @@ def version_content_path(
         return rel if (root / rel).is_file() else None
     if version.deposited:
         rel = contract_path(contract, version.file)
-        return rel if (root / rel).is_file() else None
+        # Fichier ordinaire seulement (ticket 15e80eea) : les lecteurs de ce chemin
+        # (téléchargement, opérations, comparaison à l'URL) lisent ce qu'il désigne.
+        return rel if is_plain_file(root, root / rel) else None
     return raw_contract_path(root, raw, contract.format, version.source, version.path)
 
 
@@ -589,7 +614,7 @@ def document_content_path(
 ) -> str | None:
     if document.written:
         rel = document_path(contract.domain, contract.key, document.key)
-        return rel if (root / rel).is_file() else None
+        return rel if is_plain_file(root, root / rel) else None
     return raw_document_path(root, raw, document.source, document.path)
 
 
@@ -600,8 +625,11 @@ def read_content(root: Path, raw: RawContracts | None, rel: str) -> bytes | None
     found = split_raw_path(rel)
     if found is not None:
         return raw.content(*found) if raw is not None else None
+    # Règle de sécurité (ticket 15e80eea) : ce contenu part tel quel dans la réponse
+    # (aperçu, téléchargement). Un chemin qui passe par un lien symbolique du dépôt, ou
+    # qui sort de la vue (clé de manifeste écrite à la main avec des « / »), n'est pas lu.
     target = root / rel
-    return target.read_bytes() if target.is_file() else None
+    return read_plain_bytes(root, target) if is_plain_file(root, target) else None
 
 
 # --- Format d'un fichier -------------------------------------------------------------------
@@ -841,19 +869,21 @@ def _version_problems(
     if version.url and not version.deposited:
         return [problem("contract_version_origin_invalid")]
     if version.url and not is_http_url(version.url):
-        return [problem("contract_version_url_invalid", version.url)]
+        return [problem("contract_version_url_invalid", masked_url(version.url)[:200])]
     if version.original and not version.deposited:
         return [problem("contract_version_origin_invalid")]
     if version.original and (
         version.original not in _expected_originals(contract.format, version.name)
-        or not (root / contract_path(contract, version.original)).is_file()
+        or not is_plain_file(root, root / contract_path(contract, version.original))
     ):
         return [problem("contract_version_file_invalid", version.original)]
     if version.deposited:
         if version.file not in _expected_files(contract.format, version.name):
             return [problem("contract_version_file_invalid", version.file)]
         target = root / contract_path(contract, version.file)
-        if not target.is_file():
+        # Un lien n'est pas le fichier de la version : manquant, et jamais ouvert pour en
+        # détecter le format (ticket 15e80eea).
+        if not is_plain_file(root, target):
             return [problem("contract_version_file_missing")]
         if detect_format(version.file, target.read_bytes()) != contract.format:
             return [problem("contract_version_format_mismatch")]
@@ -919,7 +949,8 @@ def _document_problems(
     if not document.written and not (document.source and document.path):
         out.append(problem("contract_document_origin_invalid"))
     elif document.written:
-        if not (root / document_path(contract.domain, contract.key, document.key)).is_file():
+        written = root / document_path(contract.domain, contract.key, document.key)
+        if not is_plain_file(root, written):
             out.append(problem("contract_document_file_missing"))
     elif raw is not None and raw_document_path(root, raw, document.source, document.path) is None:
         out.append(problem("contract_document_raw_missing", document.path))
@@ -967,7 +998,7 @@ def check_contract(
     if contract.schemas:
         problems.extend(
             schema_problems(
-                lambda inner: root / contract_path(contract, inner),
+                lambda inner: _own_file(root, contract_path(contract, inner)),
                 path,
                 contract.schemas,
                 verifiable_operations(root, raw, contract),
@@ -999,8 +1030,11 @@ def verifiable_operations(
 
 
 def is_http_url(url: str) -> bool:
-    parts = urlsplit(url)
-    return parts.scheme in ("http", "https") and bool(parts.hostname)
+    """L'URL qu'une version peut garder : la règle de la lecture par URL (`check_url`),
+    sans juger l'adresse. Avant, schéma et hôte seulement : un identifiant passait (puis
+    écrit dans Git, ticket 3ca21178) et un crochet mal fermé levait (500, ticket
+    d0290bb2)."""
+    return is_acceptable_url(url)
 
 
 @dataclass
@@ -1018,19 +1052,20 @@ class ContractsRead:
 def contract_manifests(root: Path) -> list[str]:
     """Les manifestes `<domaine>.<clé>.contrat.yaml` de l'espace (chemins relatifs), triés."""
     base = root / CONTRATS_DIR
-    if not base.is_dir():
+    if not is_plain_dir(root, base):
         return []
     return sorted(
         rel
         for f in base.iterdir()
-        if f.is_file() and is_manifest_file(rel := f"{CONTRATS_DIR}/{f.name}")
+        if _is_own_file(f) and is_manifest_file(rel := f"{CONTRATS_DIR}/{f.name}")
     )
 
 
 def read_manifest(root: Path, path: str) -> Contract:
     """Le contrat d'un manifeste, avec le domaine lu dans son nom. Lève comme
-    `parse_contract` (et OSError, UnicodeDecodeError)."""
-    contract = parse_contract((root / path).read_text(encoding="utf-8"))
+    `parse_contract` (et OSError, UnicodeDecodeError ; un manifeste atteint à travers un
+    lien symbolique n'est pas lu : `LinkedPathError`, une OSError, ticket 15e80eea)."""
+    contract = parse_contract(read_plain_text(root, root / path))
     found = split_contract_file(path)
     return replace(contract, domain=found[0] if found else "")
 
@@ -1091,13 +1126,32 @@ def contract_domains(root: Path) -> list[str]:
 # --- Écritures (déterministes, dans la copie de travail du brouillon) ---------------------
 
 
-def _write(root: Path, rel: str, content: str | bytes) -> None:
+def plain_target(root: Path, rel: str) -> Path:
+    """Le chemin à écrire ou à déplacer. Règle de sécurité (ticket 15e80eea) : un chemin
+    qui passe par un lien symbolique du dépôt ferait écrire le contenu déposé dans un
+    fichier du serveur ; il est refusé (`draft_path_invalid`), jamais suivi."""
     target = root / rel
+    if crosses_link(root, target):
+        raise ContractError("draft_path_invalid", rel)
+    return target
+
+
+def _write(root: Path, rel: str, content: str | bytes) -> None:
+    target = plain_target(root, rel)
     target.parent.mkdir(parents=True, exist_ok=True)
     if isinstance(content, bytes):
         target.write_bytes(content)
     else:
         target.write_text(content, encoding="utf-8")
+
+
+def unlink_own_file(root: Path, rel: str) -> None:
+    """Supprime un fichier du contrat. Un lien symbolique n'est pas un fichier du
+    contrat : il est laissé en place (ticket 15e80eea) — retiré, il entrerait dans le
+    brouillon comme une suppression que la publication refuserait ensuite."""
+    target = root / rel
+    if not crosses_link(root, target):
+        target.unlink(missing_ok=True)
 
 
 def utc_now() -> str:
@@ -1125,9 +1179,9 @@ def _unlink_version_file(root: Path, contract: Contract, version: ContractVersio
     que son nom désigne (un manifeste modifié à la main ne fait rien supprimer
     ailleurs)."""
     if version.file in _expected_files(contract.format, version.name):
-        (root / contract_path(contract, version.file)).unlink(missing_ok=True)
+        unlink_own_file(root, contract_path(contract, version.file))
     if version.original in _expected_originals(contract.format, version.name):
-        (root / contract_path(contract, version.original)).unlink(missing_ok=True)
+        unlink_own_file(root, contract_path(contract, version.original))
 
 
 def _blocking(problems: list[Problem]) -> list[Problem]:
@@ -1202,7 +1256,8 @@ def deposit_version(
     extension = check_deposit(contract.format, received.filename, received.content)
     kept = url if url is not None else (existing.url if existing is not None else "")
     if kept and not is_http_url(kept):
-        raise ContractError("contract_version_url_invalid", kept)
+        # Détail rendu à l'écran : sans l'identifiant refusé (ticket 3ca21178).
+        raise ContractError("contract_version_url_invalid", masked_url(kept)[:200])
     version = ContractVersion(
         name=name,
         file=version_file(name, extension),
@@ -1397,7 +1452,7 @@ def add_document(root: Path, raw: RawContracts, key: str, document: ContractDocu
     ):
         raise ContractError("contract_document_raw_missing", document.path)
     written = document_path(contract.domain, contract.key, document.key)
-    if document.written and not (root / written).is_file():
+    if document.written and not is_plain_file(root, root / written):
         _write(root, written, "")
     _write(root, contract_path(contract, MANIFEST_NAME), dump_contract(updated))
     return updated
@@ -1413,7 +1468,7 @@ def remove_document(root: Path, key: str, document_key: str) -> Contract:
     if document is None:
         raise ContractError("contract_document_not_found", document_key)
     if document.written and is_valid_document_key(document_key):
-        (root / document_path(contract.domain, contract.key, document_key)).unlink(missing_ok=True)
+        unlink_own_file(root, document_path(contract.domain, contract.key, document_key))
     updated = replace(
         contract, documents=tuple(d for d in contract.documents if d.key != document_key)
     )
@@ -1461,7 +1516,13 @@ def move_contract(root: Path, key: str, domain: str) -> Contract:
         return contract
     old = f"{contract.domain}.{contract.key.lower()}."
     new = f"{domain}.{contract.key.lower()}."
-    for rel in contract_files(root, contract.domain, contract.key):
-        name = rel.split("/", 1)[1]
-        (root / rel).rename(root / CONTRATS_DIR / f"{new}{name[len(old) :]}")
+    moves = [
+        (rel, f"{CONTRATS_DIR}/{new}{rel.split('/', 1)[1][len(old) :]}")
+        for rel in contract_files(root, contract.domain, contract.key)
+    ]
+    # Tous les fichiers d'arrivée sont contrôlés avant le premier renommage : un lien à
+    # l'arrivée refuse le tout (`plain_target`), sans contrat à moitié déplacé.
+    targets = [plain_target(root, to) for _rel, to in moves]
+    for (rel, _to), target in zip(moves, targets, strict=True):
+        (root / rel).rename(target)
     return replace(contract, domain=domain)

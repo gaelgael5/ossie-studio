@@ -5,6 +5,7 @@ modèle ne se supprime pas ; la fiche d'un objet nomme ses modèles ; droits."""
 
 from __future__ import annotations
 
+import json
 import uuid
 from pathlib import Path
 from typing import Any
@@ -139,6 +140,52 @@ async def test_modele_a_nettoyer_signale(space: ApiSpace) -> None:
     opened = await space.client.get(_url(space, "/boutique-applicatif/hydrate"))
     assert opened.status_code == 200, opened.text
     assert "OBJ-FACTURE" not in {d["data"]["cle"] for d in opened.json()["documents"]}
+
+
+FICHE_MODEL = """\
+id: MOD-FICHE
+nom: Fiche
+regles: cartographie/regles/standard.rules.yaml
+graphique: cartographie/modeles/fiche.graphique.yaml
+documents:
+- cartographie/objets/document-metier/app-boutique.yaml
+- cartographie/objets/document-metier/obj-disparu.yaml
+elements: [APP-BOUTIQUE, OBJ-DISPARU]
+relationships: []
+vues:
+- id: VUE-1
+"""
+
+
+async def test_resume_nomme_les_objets_retenus_par_type_et_cle(space: ApiSpace) -> None:
+    """Bug 3b52c6c7 : deux objets de même clé dans deux types, chacun retenu par un modèle
+    différent ; `refs` (lu par les `documents` du modèle) les distingue là où `keys`, rendu
+    tel quel, ne le peut pas. Un document disparu n'y est pas ; un modèle illisible : vide."""
+    forge_edit(
+        space,
+        {
+            "cartographie/objets/document-metier/app-boutique.yaml": (
+                "cle: APP-BOUTIQUE\ntype: document-metier\nnom: Fiche boutique\n"
+            ),
+            "cartographie/modeles/fiche.modele.yaml": FICHE_MODEL,
+            "cartographie/modeles/fiche.graphique.yaml": "vues: {}\n",
+            "cartographie/modeles/casse.modele.yaml": "id: [oups\n",
+        },
+    )
+    models = {m["slug"]: m for m in (await _list(space))["models"]}
+    boutique, fiche = models["boutique-applicatif"], models["fiche"]
+    assert boutique["keys"] == ["APP-BOUTIQUE", "OBJ-COMMANDE", "REL-ECRIT-COMMANDE"]
+    assert boutique["refs"] == [
+        "application/APP-BOUTIQUE",
+        "document-metier/OBJ-COMMANDE",
+        "acces/REL-ECRIT-COMMANDE",
+    ]
+    assert fiche["keys"] == ["APP-BOUTIQUE", "OBJ-DISPARU"]
+    assert fiche["refs"] == ["document-metier/APP-BOUTIQUE"]
+    assert models["casse"]["refs"] == []
+    # La fiche d'un modèle porte le même résumé.
+    one = (await space.client.get(_url(space, "/fiche"))).json()
+    assert one["refs"] == ["document-metier/APP-BOUTIQUE"]
 
 
 # --- Critère 1 : créer un modèle -------------------------------------------------------------
@@ -603,4 +650,35 @@ async def test_objet_modifie_invalide_rien_n_est_ecrit(space: ApiSpace) -> None:
         json={"modele": modele, "graphique": graphique, "objets": [missing]},
     )
     assert (answer.status_code, answer.json()["error_args"]["reason"]) == (404, "object_not_found")
+    assert await _draft_paths(space) == set()
+
+
+async def test_objet_modifie_avec_un_nombre_non_fini_refuse(space: ApiSpace) -> None:
+    """Bug c2fd0ee1 (critère 2) : `NaN` dans une propriété d'un objet modifié depuis
+    l'inspecteur est refusé comme sur sa fiche, rien n'est écrit. `json.dumps` écrit le
+    littéral `NaN`, que l'analyseur du serveur accepte bien qu'il ne soit pas du JSON."""
+    forge_edit(
+        space,
+        {
+            "cartographie/types/application.schema.yaml": (
+                "title: Application\nx-archimate: ApplicationComponent\ntype: object\n"
+                "properties:\n  volume:\n    type: number\n"
+            )
+        },
+    )
+    modele, graphique = await _saved_form(space)
+    properties = {"volume": float("nan")}
+    change = {"ref": "application/APP-BOUTIQUE", "name": "B", "properties": properties}
+    body = json.dumps({"modele": modele, "graphique": graphique, "objets": [change]})
+    assert "NaN" in body
+    answer = await space.client.put(
+        _url(space, "/boutique-applicatif"),
+        content=body.encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    # Décision de Gael (ticket c2fd0ee1) : refusé dès la lecture du corps, pour toute l'API.
+    assert answer.status_code == 422, answer.text
+    assert answer.json()["error_args"]["problems"] == [
+        {"field": "", "type": "json_number_not_finite"}
+    ]
     assert await _draft_paths(space) == set()

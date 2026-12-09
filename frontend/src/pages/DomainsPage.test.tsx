@@ -133,6 +133,8 @@ describe('Domaines (tickets a7baaaa3, 36d35a88)', () => {
   })
 
   it('liste vide puis création', async () => {
+    // Ticket aa63e0f2 : l'écriture relit aussi le compteur du brouillon de l'en-tête.
+    const invalidated = vi.spyOn(QueryClient.prototype, 'invalidateQueries')
     const calls = setup('/domaines')
     expect(await screen.findByText(/Aucun domaine/)).toBeInTheDocument()
     const user = userEvent.setup()
@@ -146,6 +148,9 @@ describe('Domaines (tickets a7baaaa3, 36d35a88)', () => {
       label: 'Point relais PUDO',
       description: '',
     })
+    await waitFor(() => expect(invalidated).toHaveBeenCalledWith({ queryKey: ['draft'] }))
+    expect(invalidated).toHaveBeenCalledWith({ queryKey: ['draftChanges'] })
+    invalidated.mockRestore()
   })
 
   it('toute la ligne de la liste ouvre le domaine', async () => {

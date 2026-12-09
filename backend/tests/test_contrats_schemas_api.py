@@ -90,6 +90,18 @@ async def test_json_schema_invalide_refuse_avec_le_message(space: ApiSpace) -> N
     assert "commande-creee · 1.0" in refused.json()["error_args"]["detail"]
 
 
+async def test_schema_dont_dollar_schema_n_est_pas_un_texte_refuse(space: ApiSpace) -> None:
+    """Ticket 90979ac6 : la bibliothèque levait (500) sur un `$schema` non textuel."""
+    await _add(space)
+    for value in ("5", "true", '["x"]', '{"a": 1}'):
+        refused = await _deposit(space, text=f'{{"$schema": {value}, "type": "object"}}')
+        assert (refused.status_code, refused.json()["error"]) == (
+            422,
+            "contract_schema_content_invalid",
+        )
+        assert "$schema" in refused.json()["error_args"]["detail"]
+
+
 async def test_lecture_seule_sans_contrats_write(app: FastAPI, space: ApiSpace) -> None:
     """Ticket 91d29a37, critère 4 (côté serveur)."""
     await _add(space)

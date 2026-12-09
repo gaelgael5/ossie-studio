@@ -31,6 +31,7 @@ from ossie_studio.governance.classification_rules import (
     read_classification_rules,
     removal_counts,
     rule_document,
+    rule_path,
     write_builtin_disabled,
     write_classification_removals,
     write_classification_rule,
@@ -171,12 +172,30 @@ async def save_classification_rule(
     branch_id: uuid.UUID,
     rule_id: str,
     body: ClassificationRuleBody,
+    create: bool = False,
 ) -> dict[str, object]:
     """Crée ou remplace une règle (l'id est le nom du fichier). Le schéma et la
-    valeur doivent exister au moment de l'enregistrement."""
+    valeur doivent exister au moment de l'enregistrement. `create=true` :
+    l'appelant crée, un identifiant déjà pris est refusé (409) au lieu d'être
+    remplacé."""
+    # Ticket d86cb6ef, comme les règles de tags (`api/tag_rules.py`) : l'écran
+    # crée et modifie par cette même route ; sans dire « je crée », une nouvelle
+    # règle réécrivait en silence celle qui portait déjà l'identifiant. Le
+    # drapeau est facultatif : sans lui (crayon, « Activer / Désactiver »), rien
+    # ne change.
+    taken = ApiError("classification_rule_id_taken", status_code=409, rule_id=rule_id)
+    # Avant la validation : l'identifiant d'une règle fournie est pris, ce qui se
+    # dit mieux que « préfixe réservé ».
+    if create and any(r.id == rule_id for r in builtin_classification_rules()):
+        raise taken
     rule = parse_body(rule_id, body)
 
     def write(root: Path) -> None:
+        # Dans l'écriture, donc sous le verrou de la vue (branche + brouillon) : la
+        # liste affichée peut être périmée (autre onglet, autre personne), pas ce
+        # contrôle. Un fichier illisible occupe l'identifiant lui aussi.
+        if create and (root / rule_path(rule_id)).exists():
+            raise taken
         _check_effect(rule, read_schemes(root))
         write_classification_rule(root, rule)
 

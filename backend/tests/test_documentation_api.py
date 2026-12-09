@@ -19,7 +19,14 @@ from ossie_studio.documentation.format import Origin, dump_annex
 from ossie_studio.sources.collect_core import checksum
 from tests.conftest import create_plain_user, login
 from tests.raw_helpers import source_manifest, store_raw
-from tests.space_fixture import ApiSpace, forge_edit, forge_read, make_api_space, set_credential
+from tests.space_fixture import (
+    ApiSpace,
+    forge_edit,
+    forge_read,
+    forge_symlink,
+    make_api_space,
+    set_credential,
+)
 
 PASSWORD = "motdepasse-solide"
 README = "# Lisez-moi\n\nVersion 1.\n"
@@ -315,3 +322,16 @@ async def test_droits(app: FastAPI, space: ApiSpace) -> None:
         assert (await outsider.get(_url(space, "/documents/guide"))).status_code == 403
     finally:
         await outsider.aclose()
+
+
+async def test_document_lie_a_un_fichier_du_serveur_introuvable(space: ApiSpace) -> None:
+    """Ticket 15e80eea, critère 1 : `documentation/secret.md` est, sur la forge, un lien
+    symbolique vers un fichier du serveur. Le document est introuvable, son contenu
+    n'est jamais rendu, et l'arborescence ne le liste pas."""
+    secret = space.tmp / "secret.env"
+    secret.write_text("SECRET_DB_PASSWORD=hunter2\n")
+    forge_symlink(space, {"documentation/secret.md": str(secret)})
+    answer = await space.client.get(_url(space, "/documents/secret"))
+    assert (answer.status_code, answer.json()["error"]) == (404, "documentation_not_found")
+    assert "hunter2" not in answer.text
+    assert await _tree(space) == EMPTY_TREE

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useRawReadOnly } from './rawReadOnly'
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
@@ -8,6 +9,7 @@ import { errorMessages } from '../errors'
 import { useSession } from '../hooks'
 import { ErrorList } from '../components/ErrorList'
 import { IconButton } from '../components/IconButton'
+import { refreshAfterDraftWrite } from '../draftRefresh'
 
 // Vue « Application » de l'Explorateur raw (epic « Cartographie applicative dans
 // raw », ticket 0fa620be). Gael : « Je voudrais dans la partie raw pouvoir dessiner
@@ -215,7 +217,9 @@ export function RawApplication({
   }, [selected, layout])
   // Ancres des liens (ticket a1fd0663) : modifiables par qui peut collecter.
   const session = useSession()
-  const canEdit = sessionCapabilities(session.data).includes('sources:collect')
+  // Ancres écrites dans le brouillon : pas sur une source qu'il ne déclare pas (ticket 490a4b3c).
+  const readOnly = useRawReadOnly()
+  const canEdit = !readOnly && sessionCapabilities(session.data).includes('sources:collect')
   const queryClient = useQueryClient()
   const svgRef = useRef<SVGSVGElement>(null)
   const dragged = useRef(false)
@@ -228,7 +232,11 @@ export function RawApplication({
   const save = useMutation({
     mutationFn: (v: { module: RawAppModule; target: string; anchors: RawLinkAnchors }) =>
       api.setRawModuleLink(spaceId, branchId, slug, { module: v.module.file, target: v.target, ...v.anchors }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['rawApplication', spaceId, branchId, slug] }),
+    onSuccess: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['rawApplication', spaceId, branchId, slug] }),
+        refreshAfterDraftWrite(queryClient), // compteur du brouillon (ticket aa63e0f2)
+      ]),
     onError: () => setPending({ links: {} }),
   })
   if (query.error) return <ErrorList messages={errorMessages(t, query.error)} />

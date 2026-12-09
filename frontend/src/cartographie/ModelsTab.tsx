@@ -69,12 +69,15 @@ export function ModelsTab({
     },
   })
   // « Contient l'objet » ne propose que les objets et relations retenus par un modèle.
-  const retained = new Set(models.flatMap((m) => m.keys))
-  const choices = objects.filter((o) => retained.has(o.key))
+  // Bug 3b52c6c7 : par `type/CLÉ` (`refs`), jamais par la clé nue (`keys`) : une clé n'est
+  // unique que dans son type (ticket 421832ee), et deux homonymes donnaient deux options de
+  // même valeur, l'une listant les modèles de l'autre. Dédoublonner par clé masquerait l'un.
+  const retained = new Set(models.flatMap((m) => m.refs))
+  const choices = objects.filter((o) => retained.has(o.ref))
   const needle = asciiLower(search.trim())
   const shown = models
     .filter((m) => !needle || asciiLower(`${m.name} ${m.id} ${m.slug} ${m.description}`).includes(needle))
-    .filter((m) => !contains || m.keys.includes(contains))
+    .filter((m) => !contains || m.refs.includes(contains))
     .sort((a, b) => {
       if (sort === 'updated') return updatedOf(b).localeCompare(updatedOf(a)) || a.name.localeCompare(b.name)
       const order = a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.slug.localeCompare(b.slug)
@@ -97,7 +100,7 @@ export function ModelsTab({
             <select className="select carto-model-contains" value={contains} onChange={(e) => setContains(e.target.value)}>
               <option value="">{t('cartoModelContainsAll')}</option>
               {choices.map((o) => (
-                <option key={o.key} value={o.key}>
+                <option key={o.ref} value={o.ref}>
                   {`${o.name} (${o.key})`}
                 </option>
               ))}

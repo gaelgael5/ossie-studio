@@ -25,6 +25,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from functools import partial
 from typing import Any
 
 from ossie_studio.diagram_text import INDENT, box_id, box_label
@@ -163,11 +164,13 @@ def _relation(edge: Mapping[str, Any], ids: Mapping[str, str]) -> str | None:
 def class_diagram(
     graph: Mapping[str, Any],
     schemas: Mapping[str, Mapping[str, Any]],
-    title_of: Callable[[str], str | None] = lambda ref: None,
+    title_of: Callable[[str, str], str | None] = lambda slug, ref: None,
 ) -> ClassDiagram:
     """Le diagramme de classes d'un graphe de références (`ReferenceGraph.build`).
     `schemas` : le schéma de chaque objet du graphe, par identifiant de nœud
-    (`<source>/<fichier>`) ; un objet sans schéma lisible est une classe sans attribut."""
+    (`<source>/<fichier>`) ; un objet sans schéma lisible est une classe sans attribut.
+    `title_of(source, ref)` : le titre de l'objet visé par un `$ref` que porte un objet
+    de `source` (ticket d12754d7 : la résolution dépend de la source de l'objet)."""
     ids: dict[str, str] = {}
     taken: set[str] = set()
     classes: list[DiagramClass] = []
@@ -181,10 +184,11 @@ def class_diagram(
             DiagramClass(class_id, str(node.get("slug") or ""), str(node.get("file") or ""),
                          title, external)
         )  # fmt: skip
+        slug = str(node.get("slug") or "")
         body = (
             [f"<<{EXTERNAL_ANNOTATION}>>"]
             if external
-            else _members(schemas.get(node_id) or {}, title_of)
+            else _members(schemas.get(node_id) or {}, partial(title_of, slug))
         )
         lines += _class(box_label(class_id, title), body)
     for edge in graph.get("edges") or []:

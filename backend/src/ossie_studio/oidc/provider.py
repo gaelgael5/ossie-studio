@@ -9,6 +9,7 @@ from urllib.parse import urlencode
 import httpx
 from authlib.oidc.core import CodeIDToken
 from joserfc import jwt
+from joserfc.errors import JoseError
 from joserfc.jwk import KeySet
 
 from ossie_studio.oidc.claims import VerifiedClaims
@@ -26,6 +27,11 @@ class TokenExchangeError(Exception):
 
 class IdTokenInvalidError(Exception):
     """L'id_token est absent ou n'a pas passé la validation."""
+
+
+class JwksInvalidError(IdTokenInvalidError):
+    """Le JWKS de l'émetteur a répondu mais est mal formé (ticket 35e6323c). Sous-classe :
+    un appelant qui ne connaît que `IdTokenInvalidError` refuse toujours la connexion."""
 
 
 @dataclass(frozen=True)
@@ -140,9 +146,15 @@ async def validate_id_token(
     try:
         jwks_response = await client.get(metadata.jwks_uri)
         jwks_response.raise_for_status()
-        key_set = KeySet.import_key_set(jwks_response.json())
-    except (httpx.HTTPError, ValueError) as exc:
+    except httpx.HTTPError as exc:
         raise IdTokenInvalidError("JWKS de l'émetteur injoignable.") from exc
+    try:
+        key_set = KeySet.import_key_set(jwks_response.json())
+    except (ValueError, JoseError, KeyError, TypeError) as exc:
+        # Ticket 35e6323c : JSON illisible (`ValueError`), clé sans `kty` (`JoseError`), pas
+        # de `keys` (`KeyError`), pas un objet (`TypeError`). Seule `ValueError` était
+        # rattrapée : les autres donnaient une page 500 au retour du fournisseur.
+        raise JwksInvalidError("JWKS de l'émetteur mal formé.") from exc
 
     try:
         decoded = jwt.decode(

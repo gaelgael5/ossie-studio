@@ -140,7 +140,7 @@ def _module_of(path: str) -> str:
     """Nom de module dérivé du chemin, pour un identifiant d'objet stable et sans
     collision entre fichiers d'une même source (Python n'a pas d'espace de noms)."""
     rel = path.replace("\\", "/").lstrip("./")
-    if rel.endswith(".py"):
+    if rel.lower().endswith(".py"):
         rel = rel[:-3]
     parts = [p for p in rel.split("/") if p]
     if parts and parts[-1] == "__init__":

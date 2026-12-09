@@ -174,6 +174,8 @@ function setup(
     object?: Record<string, unknown>
     /** Refus du serveur à l'enregistrement du type. */
     putError?: Record<string, unknown>
+    /** Le type tel que le serveur le rend après « Corriger » (ticket c945c778). */
+    repaired?: ReturnType<typeof detailOf>
     /** Un autre catalogue ArchiMate (ticket 2e089666 : les standards de détail permis). */
     catalog?: Record<string, unknown>
   } = {},
@@ -194,10 +196,10 @@ function setup(
       else if (path === `${BASE}/catalogue`) body = options.catalog ?? CATALOG
       // Le glossaire (ticket 0a62d480).
       else if (path === '/api/spaces/s1/branches/b1/definitions') body = { definitions: GLOSSARY, problems: [], domains: [], total: 1 }
-      else if (path === `${BASE}/types/processus-de-vente` && method === 'GET') body = repaired ? { ...detail, problems: [] } : detail
+      else if (path === `${BASE}/types/processus-de-vente` && method === 'GET') body = repaired ? (options.repaired ?? { ...detail, problems: [] }) : detail
       else if (path === `${BASE}/types/processus-de-vente/relations/correction` && method === 'POST') {
         repaired = true
-        body = { ...detail, problems: [], fixed: detail.problems, revision: 'draft:6' }
+        body = { ...(options.repaired ?? { ...detail, problems: [] }), fixed: detail.problems, revision: 'draft:6' }
       }
       else if (path === `${BASE}/types/processus-de-vente` && method === 'PUT' && options.putError)
         return Promise.resolve({ ok: false, status: 409, text: () => Promise.resolve(JSON.stringify(options.putError)) })
@@ -1397,6 +1399,56 @@ describe('Cartographie — écarts de relations caducs (ticket 18f04aa8)', () =>
     await user.click(screen.getByRole('button', { name: 'Corriger : retirer cet écart du fichier du type' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path.endsWith('/relations/correction'))).toBe(true))
     await waitFor(() => expect(screen.queryByText(/« composition »/)).not.toBeInTheDocument())
+  })
+
+  // Ticket c945c778 : « Corriger » est cliqué justement quand un enregistrement vient d'être
+  // refusé, donc avec des modifications en attente ; il ne doit pas les effacer.
+  describe('avec des modifications non enregistrées (ticket c945c778)', () => {
+    // Un écart caduc (composition) et un écart encore valable (flux), qui doit rester.
+    const relations = (...entries: { relation: string; cibles: string[] }[]) => ({ desactivees: entries })
+    const FLUX = { relation: 'flux', cibles: ['application'] }
+    const withStale = { ...documentOf(), 'x-relations': relations({ relation: 'composition', cibles: ['application'] }, FLUX) }
+    const fixed = { ...documentOf(), 'x-relations': relations(FLUX) }
+    const before = { ...detailOf(), document: withStale, yaml: stringify(withStale), problems: [stale] }
+    const after = { ...detailOf(), document: fixed, yaml: stringify(fixed) }
+
+    async function renamed(calls: ReturnType<typeof setup>) {
+      const user = userEvent.setup()
+      await screen.findByRole('heading', { name: 'Processus de vente' })
+      await user.click(screen.getByRole('button', { name: 'Modifier le libellé' }))
+      const input = screen.getByLabelText('Libellé')
+      await user.clear(input)
+      await user.type(input, 'Vente{enter}')
+      await user.click(screen.getByRole('button', { name: 'Corriger : retirer cet écart du fichier du type' }))
+      await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path.endsWith('/relations/correction'))).toBe(true))
+      await waitFor(() => expect(screen.queryByText(/« composition »/)).not.toBeInTheDocument())
+      return user
+    }
+
+    it('le libellé modifié survit à la relecture du type corrigé, « Enregistrer » reste actif (critère 1)', async () => {
+      const calls = setup({ detail: before, repaired: after })
+      await renamed(calls)
+      expect(screen.getByRole('heading', { name: 'Vente' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeEnabled()
+    })
+
+    it('l’enregistrement qui suit part avec la modification et sans l’écart retiré, l’autre écart gardé (critère 3)', async () => {
+      const calls = setup({ detail: before, repaired: after })
+      const user = await renamed(calls)
+      await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+      await waitFor(() => expect(lastPut(calls)).not.toBeNull())
+      expect(lastPut(calls)).toEqual({ ...fixed, title: 'Vente' })
+    })
+
+    it('type non modifié : la correction relue remplace le document comme avant (critère 2)', async () => {
+      const calls = setup({ detail: before, repaired: after })
+      const user = userEvent.setup()
+      await screen.findByRole('heading', { name: 'Processus de vente' })
+      await user.click(screen.getByRole('button', { name: 'Corriger : retirer cet écart du fichier du type' }))
+      await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path.endsWith('/relations/correction'))).toBe(true))
+      await waitFor(() => expect(screen.queryByText(/« composition »/)).not.toBeInTheDocument())
+      expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
+    })
   })
 
   it('sans le droit de modifier : le message seul, sans bouton', async () => {

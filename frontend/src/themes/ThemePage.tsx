@@ -17,7 +17,7 @@ import { useSession } from '../hooks'
 import { useKindRights } from '../kindRights'
 import { lazyChunk } from '../lazyChunk'
 import { OriginBack, useHere, withOrigin } from '../navigation/origin'
-import { useSaveShortcut, useUnsaved } from '../referentiels/unsaved'
+import { UnsavedProvider, useSaveShortcut, useUnsaved } from '../referentiels/unsaved'
 import { useWorkspace } from '../workspace'
 import { AddElementsDialog } from './AddElementsDialog'
 import { type CreateKind, CreateElementDialog, CreateMenu, type DialogKind, creatableKinds } from './CreateElement'
@@ -32,7 +32,7 @@ import {
 } from './dialogs'
 import { type ThemeGroup, type ThemeRow, themeGroups, themeSize } from './groups'
 import { THEMES_PATH, THEMES_QUERY, THEME_PARAM } from './paths'
-import { useThemeView } from './view'
+import { DOC_PARAM, useThemeView } from './view'
 import { type ThemePreviews, ThemeTiles, useThemePreviews } from './ThemeTiles'
 
 // L'écran d'un thème (epic « Thèmes », ticket eae7f3df). Gael : « Quand je fais valider ça
@@ -50,6 +50,11 @@ const MarkdownEditor = lazyChunk(() => import('../components/MarkdownEditor'))
 /** L'identifiant du document local en cours de rédaction, pour la garde des modifications
  *  non enregistrées. */
 export const THEME_DOCUMENT_EDITOR_ID = 'themes.document'
+// Le document ouvert est dans le paramètre `doc` d'une adresse qui garde le même chemin :
+// déclaré à la garde de sortie, « Précédent » vers un autre document pose la question au
+// lieu d'abandonner la rédaction (ticket 633ea4ea, comme la Documentation au ticket
+// 0820f4ac). Les autres paramètres (filtre, replis, affichage) ne la posent pas.
+const LEAVE_PARAMS = [DOC_PARAM]
 
 /** Les thèmes qu'on n'a pas su lire : ils ne s'ouvrent pas, ils se suppriment. */
 const UNREADABLE = ['theme_unreadable', 'theme_manifest_missing']
@@ -85,7 +90,13 @@ export function ThemePage() {
       </main>
     )
   }
-  return <ThemeScreen key={slug} spaceId={ws.spaceId} branchId={ws.branchId} slug={slug} />
+  // Sans ce registre, `useUnsaved` de l'éditeur ne déclarait rien : ni la garde de sortie
+  // ni Ctrl+S n'agissaient dans un thème (ticket 633ea4ea ; même montage que la Documentation).
+  return (
+    <UnsavedProvider>
+      <ThemeScreen key={slug} spaceId={ws.spaceId} branchId={ws.branchId} slug={slug} />
+    </UnsavedProvider>
+  )
 }
 
 function ThemeScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: string; slug: string }) {
@@ -521,7 +532,7 @@ function LocalDocumentPane({
   }
   useUnsaved(
     THEME_DOCUMENT_EDITOR_ID,
-    { label: document.title, dirty: editing && dirty, saveable: true },
+    { label: document.title, dirty: editing && dirty, saveable: true, leaveParams: LEAVE_PARAMS },
     () => save.mutateAsync(),
     stopEditing,
   )

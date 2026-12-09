@@ -67,4 +67,15 @@ describe('SpaceTeamsSection', () => {
     const put = calls.find((c) => c.method === 'PUT')
     expect(JSON.parse(put?.body ?? '{}')).toEqual({ profile_id: 'p1' })
   })
+
+  it('propose les équipes sous leur libellé, pas la valeur du claim (décision de Gael, ticket 9b3c392d)', async () => {
+    mockApi([
+      { method: 'GET', path: '/api/spaces/s1/teams', body: { teams: [] } },
+      { method: 'GET', path: '/api/teams', body: { teams: [{ id: 't1', name: 'grp-data', label: 'Données' }] } },
+      { method: 'GET', path: '/api/profiles', body: { profiles: [], catalog: [] } },
+    ])
+    renderSection(true)
+    await waitFor(() => expect(screen.getByRole('option', { name: 'Données' })).toBeInTheDocument())
+    expect(screen.queryByRole('option', { name: 'grp-data' })).not.toBeInTheDocument()
+  })
 })

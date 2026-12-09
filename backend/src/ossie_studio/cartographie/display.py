@@ -307,7 +307,8 @@ def check_rules(
     """Refus nommés d'une saisie : couleur hors `#rrggbb`, icône inconnue, valeur en double."""
     seen: set[str] = set()
     for r in rules:
-        if not COLOR.match(r.color):
+        # `fullmatch` (ticket 04660086, comme 3535728a) : `$` admet un saut de ligne final.
+        if not COLOR.fullmatch(r.color):
             raise CartographieError(
                 "display_color_invalid", status=400, property=prop, value=r.value, color=r.color
             )

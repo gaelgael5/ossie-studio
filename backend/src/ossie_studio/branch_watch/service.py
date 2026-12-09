@@ -25,9 +25,11 @@ from ossie_studio.branch_watch.store import (
     MIN_INTERVAL_MINUTES,
     BranchWatch,
     db_align_known,
+    db_drop_feed_token,
     db_list_outdated,
     db_record_failure,
     db_record_success,
+    same_address,
 )
 from ossie_studio.connections.service import db_get_connection, db_get_connection_by_slug
 from ossie_studio.crypto import CryptoService, DecryptionFailedError
@@ -134,6 +136,14 @@ class TargetError(Exception):
         self.code = code
 
 
+class FeedAddressChangedError(TargetError):
+    """Le jeton de flux a été confié à une autre adresse que celle de la connexion
+    actuelle : il est retiré et la vérification rend `watch_feed_token_missing`."""
+
+    def __init__(self) -> None:
+        super().__init__("watch_feed_token_missing")
+
+
 def _repository(forge: str, base_url: str, repo_url: str) -> str:
     # Le nom du dépôt pour l'API, selon la forge (Azure DevOps : « projet/dépôt »).
     return get_strategy(forge).repo_name(base_url, repo_url)
@@ -170,6 +180,12 @@ async def resolve_target(conn: asyncpg.Connection, watch: BranchWatch) -> Target
     if get_strategy(connection.forge).watch_secret_category():
         if not watch.feed_secret_slug:
             raise TargetError("watch_feed_token_missing")
+        # Ticket e88b2f7b : la connexion (de la source, ou de l'espace) peut avoir changé
+        # d'adresse depuis que le jeton a été confié (`PUT /api/connections/{id}`). Contrôlé
+        # ici, au moment d'envoyer, parce que c'est la seule voie commune à tous ces
+        # changements ; le jeton ne part jamais vers une adresse qu'on ne lui a pas choisie.
+        if not same_address(watch.feed_url, connection.url):
+            raise FeedAddressChangedError()
         secret = watch.feed_secret_slug
     else:
         secret = connection.secret_slug
@@ -209,6 +225,10 @@ async def check_watches(
         try:
             target = await resolve_target(conn, watch)
         except TargetError as exc:
+            if isinstance(exc, FeedAddressChangedError):
+                # Retiré pour de bon (pas seulement ignoré) : la fiche le montre absent
+                # et un réenregistrement tel quel ne peut pas le reconfier sans ressaisie.
+                await db_drop_feed_token(conn, watch.id, watch.feed_url)
             await _fail(conn, watch, commit, exc.code, now)
             continue
         targets[target.key] = target

@@ -30,6 +30,7 @@ from typing import Any
 import asyncpg
 import structlog
 
+from ossie_studio.api.publish import _open_or_adopt_pr
 from ossie_studio.credentials.service import resolve_personal_token
 from ossie_studio.crypto import CryptoService
 from ossie_studio.doc_index.store import ViewKey
@@ -73,7 +74,12 @@ from ossie_studio.drafts.settle import (
     settle_returned,
 )
 from ossie_studio.drafts.shelf import blob_of
-from ossie_studio.drafts.store import DraftObject, db_get_draft, db_list_objects
+from ossie_studio.drafts.store import (
+    DraftObject,
+    db_get_draft,
+    db_get_draft_with_objects,
+    db_list_objects,
+)
 from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.errors import ApiError
 from ossie_studio.forges.base import ForgeError
@@ -147,7 +153,8 @@ async def _blocked(
     if await db_pending_for_user(conn, branch_id, user.id) is not None:
         reasons.append("own_pending")
     if await db_review_of(conn, user.id, branch_id) is None:
-        draft = await db_get_draft(conn, user.id, branch_id)
+        # Un brouillon sans objet n'a rien à mettre de côté (ticket a89957b6).
+        draft = await db_get_draft_with_objects(conn, user.id, branch_id)
         if draft is not None and draft.space_id == space_id:
             reasons.append("draft_not_empty")
     return reasons
@@ -360,6 +367,7 @@ async def _load(
         access.read_username,
         access.read_token,
         branch=publication.personal_branch,
+        conn=conn,
     ) as ws:
         if ws.created:
             raise ApiError("review_branch_missing", status_code=409)
@@ -458,6 +466,7 @@ async def commit_corrections(
             access.read_username,
             access.read_token,
             branch=publication.personal_branch,
+            conn=conn,
         ) as ws:
             if ws.created:
                 raise ApiError("review_branch_missing", status_code=409)
@@ -507,7 +516,7 @@ async def accept(
     corrections commitées, PR ouverte au besoin (« prête »), fusion par la forge."""
     _review, publication = await _mine(conn, user, branch_id)
     await _require_merge_right(conn, user, space_id)
-    await ensure_validated(state.validation, ViewKey(space_id, branch_id, user.id))
+    await ensure_validated(state.validation, ViewKey(space_id, branch_id, user.id), conn)
     reasons, _conflicts = await _golden(conn, crypto, workdir, user, space_id, branch_id)
     if reasons:
         raise ApiError("review_not_ready", status_code=409, reasons=reasons)
@@ -520,7 +529,12 @@ async def accept(
         async with state.http_client_factory() as client:
             pr_id = publication.pr_id
             if publication.outcome == OUTCOME_READY or not pr_id:
-                pr = await strategy.open_pull_request(
+                # Ticket 536f2f3e : un essai interrompu entre l'ouverture de la PR et son
+                # enregistrement laisse une PR que la publication ne connaît pas ; ouvrir
+                # de nouveau échouait (`forge_refused`) à chaque essai. Même reprise que
+                # « Publier » (ticket c0e5d9c0), avec sa garde contre les PR de fork.
+                pr = await _open_or_adopt_pr(
+                    strategy,
                     client,
                     access.forge_url,
                     secret,

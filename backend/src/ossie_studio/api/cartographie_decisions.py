@@ -51,7 +51,7 @@ from ossie_studio.cartographie.decision_tools import (
     dmn_type_styles,
 )
 from ossie_studio.cartographie.errors import CartographieError, problem_payload
-from ossie_studio.cartographie.model import CARTO_DIR, split_ref
+from ossie_studio.cartographie.model import CARTO_DIR, is_valid_key, split_ref
 from ossie_studio.cartographie.space import Cartographie, read_cartographie
 from ossie_studio.cartographie.type_lock_rules import refuse_locked_detail
 from ossie_studio.deps import ConnDep
@@ -285,6 +285,21 @@ def _guard_detail(root: Path, current: str | None, detail: str | None) -> None:
     refuse_locked_detail(root, current, read_cartographie(root).resolve(detail))
 
 
+def _stored_detail(root: Path, key: str) -> str | None:
+    """L'objet détaillé de la décision rangée (`type/CLÉ`) ; None : absente, sans
+    rattachement, ou fichier illisible. Repli volontaire pour l'illisible : la section
+    « Détail » de la fiche lit le même fichier par le même lecteur, elle ne le montre donc
+    pas, et refuser bloquerait la suppression d'un fichier abîmé."""
+    file = root / decision_path(key)
+    if not is_valid_key(key) or not file.is_file():
+        return None
+    try:
+        text = file.read_text(encoding="utf-8")
+        return parse_decision(text).detail_in(read_cartographie(root))
+    except CartographieError:
+        return None
+
+
 @router.post("", status_code=201)
 async def create_decision(
     conn: ConnDep,
@@ -339,6 +354,10 @@ async def import_decision(
             text = with_decision_name(text, name)
         if detail:
             text = with_detail(text, *_detail(root, detail))
+        # Bug 8e3d90ce : importer rattache, comme « Créer » : même refus vers un objet
+        # verrouillé. La garde lit le fichier tel qu'il sera rangé, pas `detail_of` : un
+        # fichier peut porter lui-même le rattachement (export d'un espace qui a l'objet).
+        refuse_locked_detail(root, None, parse_decision(text).detail_in(read_cartographie(root)))
         save_decision(root, key, text, create=True)
 
     return await _write(
@@ -503,7 +522,15 @@ async def save_decision_route(
     await require_kind(conn, user, space_id, diagram_kind(DMN), UPDATE)
 
     def write(root: Path) -> None:
-        save_decision(root, key, _checked(body.content), create=False)
+        content = _checked(body.content)
+        # Décision de Gael (ticket 8e3d90ce) : un contenu qui change l'objet détaillé vers
+        # ou depuis un objet verrouillé est refusé (la section « Détail » de la fiche
+        # changerait) ; éditer le contenu sans toucher au rattachement reste libre.
+        # Décision absente : `save_decision` répond 404, avant tout contrôle de verrou.
+        if is_valid_key(key) and (root / decision_path(key)).is_file():
+            after = parse_decision(content).detail_in(read_cartographie(root))
+            refuse_locked_detail(root, _stored_detail(root, key), after)
+        save_decision(root, key, content, create=False)
 
     return await _write(
         conn, crypto, workdir, manager, space_id, branch_id, user,
@@ -555,10 +582,16 @@ async def delete_decision_route(
     rattachés."""
     await require_kind(conn, user, space_id, diagram_kind(DMN), DELETE)
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
+
+    def remove(root: Path) -> None:
+        # Décision de Gael (ticket 8e3d90ce) : supprimer une décision rattachée à un objet
+        # verrouillé la détache, la fiche verrouillée changerait : refusé comme
+        # « Rattacher » vers rien. Ici, dans la route : l'agent (surface MCP) passe outre.
+        refuse_locked_detail(root, _stored_detail(root, key), None)
+        delete_decision(root, key)
+
     try:
-        _none, revision = await target.write(
-            f"supprime la décision {key}", lambda root: delete_decision(root, key)
-        )
+        _none, revision = await target.write(f"supprime la décision {key}", remove)
     except CartographieError as exc:
         raise api_error(exc) from None
     except WorkdirError as exc:

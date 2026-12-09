@@ -25,6 +25,7 @@ from ossie_studio.governance.relation_profiles import (
     is_builtin_id,
     parse_profile,
     profile_document,
+    profile_path,
     read_profile_files,
     write_profile,
 )
@@ -106,10 +107,28 @@ async def save_relation_profile(
     branch_id: uuid.UUID,
     profile_id: str,
     body: RelationProfileBody,
+    create: bool = False,
 ) -> dict[str, object]:
+    """Crée ou remplace un profil. `create=true` : l'appelant crée, un identifiant
+    déjà pris est refusé (409) au lieu d'être remplacé."""
+    # Ticket d86cb6ef, comme les règles de tags (`api/tag_rules.py`) : l'écran
+    # crée et modifie par cette même route ; sans dire « je crée », un nouveau
+    # profil réécrivait en silence celui qui portait déjà l'identifiant.
+    taken = ApiError("relation_profile_id_taken", status_code=409, profile_id=profile_id)
+    # Le profil fourni occupe son identifiant même sans fichier dans l'espace.
+    # Seule la CRÉATION sous son nom est refusée : l'ouvrir depuis sa ligne et
+    # l'enregistrer (sans le drapeau) reste la façon voulue de le personnaliser
+    # (ticket 1bce7eb9).
+    if create and is_builtin_id(profile_id):
+        raise taken
     profile = parse_body(profile_id, body)
 
     def write(root: Path) -> None:
+        # Dans l'écriture, donc sous le verrou de la vue (branche + brouillon) : la
+        # liste affichée peut être périmée (autre onglet, autre personne), pas ce
+        # contrôle. Un fichier illisible occupe l'identifiant lui aussi.
+        if create and (root / profile_path(profile_id)).exists():
+            raise taken
         write_profile(root, profile)
 
     ctx = await gov_ctx(conn, crypto, workdir, space_id, branch_id)

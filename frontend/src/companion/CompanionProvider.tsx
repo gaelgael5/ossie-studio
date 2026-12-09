@@ -46,6 +46,9 @@ export type LiveReply = {
   tools: { id: string; tool: string; success?: boolean }[]
   confirmations: WriteRequest[]
   error: string | null
+  /** Envoi depuis ce volet : nombre de messages stockés connus à l'envoi. Absent pour un
+   * tour repris à l'ouverture, dont le message est déjà stocké (ticket 84a2fc7b). */
+  storedBefore?: number
 }
 
 export type SelectedObject = { type: string; key: string }
@@ -64,7 +67,9 @@ type CompanionState = {
   decide: (callId: string, accepted: boolean) => Promise<void>
   sending: boolean
   sendError: unknown
-  send: (text: string, attachments?: CompanionAttachment[]) => void
+  /** Rend `false` quand le message n'est sûrement pas arrivé au serveur (refus avant le
+   * tour, envoi coupé sans tour retrouvé) : la saisie peut alors être rendue. */
+  send: (text: string, attachments?: CompanionAttachment[]) => Promise<boolean>
   reset: () => Promise<void>
   resetting: boolean
   setSelection: (selection: SelectedObject | null) => void
@@ -224,7 +229,13 @@ export function CompanionProvider({ email, children }: { email: string; children
       if (attempt > 0) await waitForNetwork(Math.min(15_000, 1_000 * 2 ** (attempt - 1)))
       try {
         const state = await api.getCompanionTurn(id)
-        if (state.state === 'idle') return
+        // Après un envoi coupé, « aucun tour » prouve que le message n'est pas arrivé
+        // (serveur redémarré, tours en mémoire) : l'erreur d'origine, pas un succès muet
+        // (ticket f025c3fa). À la reprise d'une page rouverte, il n'y a rien à reprendre.
+        if (state.state === 'idle') {
+          if (clientTurnId !== null) throw original
+          return
+        }
         if (clientTurnId !== null && state.client_turn_id !== clientTurnId) throw original
         if (state.state === 'done' && follower.lastSeq + 1 >= (state.events ?? 0)) return
         await api.streamCompanionTurn(id, follower.lastSeq + 1, follower.onEvent)
@@ -236,7 +247,15 @@ export function CompanionProvider({ email, children }: { email: string; children
   }
 
   const sendMutation = useMutation({
-    mutationFn: async ({ text, attachments }: { text: string; attachments: CompanionAttachment[] }) => {
+    mutationFn: async ({
+      text,
+      attachments,
+      outcome,
+    }: {
+      text: string
+      attachments: CompanionAttachment[]
+      outcome: { received: boolean }
+    }) => {
       // L'espace regardé n'est pas dans le chemin : joint pour get_current_page (08/12/2026).
       const context: CompanionContext = {
         screen: pathname,
@@ -251,6 +270,7 @@ export function CompanionProvider({ email, children }: { email: string; children
         tools: [],
         confirmations: [],
         error: null,
+        storedBefore: conversation.data?.messages.length ?? 0,
       })
       const clientTurnId = newTurnId()
       const body = {
@@ -265,8 +285,19 @@ export function CompanionProvider({ email, children }: { email: string; children
       } catch (error) {
         // Coupure (train, navigateur en veille…) : le tour continue côté serveur
         // (08/12/2026) ; on s'y rebranche dès que le réseau revient, et on rattrape.
-        if (!isLostResponse(error)) throw error
-        await resumeTurn(follower, clientTurnId, error)
+        // Ticket 86fb1727 : seuls ces deux cas prouvent que le message n'est pas arrivé
+        // (refus nommé avant le tour, ou aucun tour à lui côté serveur). Une réponse perdue
+        // après acceptation n'en est pas un : rendre la saisie ferait renvoyer en double.
+        if (!isLostResponse(error)) {
+          outcome.received = false
+          throw error
+        }
+        try {
+          await resumeTurn(follower, clientTurnId, error)
+        } catch (resumeError) {
+          if (resumeError === error) outcome.received = false
+          throw resumeError
+        }
       }
     },
     // Réponse perdue (ticket 00e3c301 : page HTML 504 du proxy, coupure avant ou pendant
@@ -338,7 +369,15 @@ export function CompanionProvider({ email, children }: { email: string; children
     },
     sending: sendMutation.isPending || resumeMutation.isPending,
     sendError: sendMutation.error,
-    send: (text, attachments = []) => sendMutation.mutate({ text, attachments }),
+    send: async (text, attachments = []) => {
+      const outcome = { received: true }
+      try {
+        await sendMutation.mutateAsync({ text, attachments, outcome })
+      } catch {
+        // L'erreur est déjà dans `sendError`, affichée par le volet.
+      }
+      return outcome.received
+    },
     reset: async () => {
       await resetMutation.mutateAsync()
     },

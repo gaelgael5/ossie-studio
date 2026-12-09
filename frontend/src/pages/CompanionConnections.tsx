@@ -14,6 +14,7 @@ import { BusyButton } from '../components/BusyButton'
 import { CreateButton } from '../components/CreatePanel'
 import { ErrorList } from '../components/ErrorList'
 import { useSession } from '../hooks'
+import { isComposing } from '../keyboard'
 
 // Connexions de modèles (epic « Compagnons — lot 3 », ticket 4c851115 ; Gael : « il peut
 // faire les deux. soit en mettre une à tout le monde soit laisser la possibilité aux
@@ -544,7 +545,8 @@ function ModelsField({
             value={manual}
             onChange={(e) => setManual(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') {
+              // Pas pendant une composition : Entrée y valide les caractères (61153ea5).
+              if (e.key === 'Enter' && !isComposing(e)) {
                 e.preventDefault()
                 addManual()
               }

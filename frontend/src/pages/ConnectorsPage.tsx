@@ -319,7 +319,7 @@ function ConnectorTeam({
         {connector.teams.length > 0
           ? connector.teams.map((team) => (
               <span key={team.id} className="pill">
-                {team.name}
+                {team.label ?? team.name}
               </span>
             ))
           : t('teamsFromConnectorNone')}

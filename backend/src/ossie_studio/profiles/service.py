@@ -6,7 +6,7 @@ import uuid
 import asyncpg
 import structlog
 
-from ossie_studio.authz.catalog import ALL_CAPABILITIES, SPACE_SCOPED
+from ossie_studio.authz.catalog import ALL_CAPABILITIES, SPACE_PERSONAL_RIGHTS, SPACE_SCOPED
 from ossie_studio.models import Profile, User
 
 log = structlog.get_logger(__name__)
@@ -48,14 +48,37 @@ async def load_capabilities(
     Avec `space_id`, s'y ajoutent les capacités **déclinables par espace** des
     profils de ses équipes rattachées à cet espace (`space_team_profiles`). Ce
     terme ne donne jamais une capacité globale : un profil administrateur
-    rattaché vaut toutes les capacités déclinables, sur cet espace seulement."""
-    caps = await _global_capabilities(conn, user)
+    rattaché vaut toutes les capacités déclinables, sur cet espace seulement.
+
+    Avec `space_id` encore, les droits tenus par personne sur cet espace
+    (`SPACE_PERSONAL_RIGHTS` : l'administrer, le supprimer)."""
+    caps, admin = await _global_capabilities(conn, user)
     if space_id is not None:
         caps |= await _space_capabilities(conn, user.id, space_id)
+        # Décision de Gael, ticket 19a24032 : l'administrateur global a ces droits sur tout
+        # espace, sans ligne ; les autres seulement par attribution ou création de
+        # l'espace. Hors espace, personne ne les tient : ils ne valent que sur un espace.
+        caps |= (
+            set(SPACE_PERSONAL_RIGHTS)
+            if admin
+            else await _personal_space_rights(conn, user.id, space_id)
+        )
     return caps
 
 
-async def _global_capabilities(conn: asyncpg.Connection, user: User) -> set[str]:
+async def _personal_space_rights(
+    conn: asyncpg.Connection, user_id: uuid.UUID, space_id: uuid.UUID
+) -> set[str]:
+    rows = await conn.fetch(
+        "SELECT right_key FROM space_user_rights WHERE user_id = $1 AND space_id = $2",
+        user_id,
+        space_id,
+    )
+    return {row["right_key"] for row in rows}
+
+
+async def _global_capabilities(conn: asyncpg.Connection, user: User) -> tuple[set[str], bool]:
+    """Capacités du profil personnel et des équipes, et si l'un d'eux est administrateur."""
     rows = await conn.fetch(
         # Profil personnel (ignoré si NULL) + profils des équipes de la personne.
         "SELECT p.is_admin, p.capabilities FROM profiles p WHERE p.id = $1 "
@@ -68,13 +91,15 @@ async def _global_capabilities(conn: asyncpg.Connection, user: User) -> set[str]
         user.id,
     )
     if not rows:
-        return set()
+        return set(), False
     if any(row["is_admin"] for row in rows):
-        return set(ALL_CAPABILITIES)
+        return set(ALL_CAPABILITIES), True
     caps: set[str] = set()
     for row in rows:
         caps.update(row["capabilities"] or [])
-    return caps
+    # Ticket 19a24032 : un profil écrit en base hors de l'écran (qui refuse ces ids) ne
+    # donne pas pour autant l'administration ni la suppression d'un espace.
+    return caps - SPACE_PERSONAL_RIGHTS, False
 
 
 async def is_admin(conn: asyncpg.Connection, user: User) -> bool:

@@ -2,12 +2,11 @@ import { type ReactNode, useState } from 'react'
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { AssetButton, AssetEditorProvider, EnrichTab, EyeCell } from './RawAssetEditor'
-import { ChangesTab, changeText, useObjectChanges } from './RawChanges'
+import { ChangesTab, useObjectChanges } from './RawChanges'
 import { Link } from 'react-router-dom'
 import { api } from '../apiClient'
 import type {
   RawExplorerMode,
-  RawHistoryChange,
   RawObjectDetail,
   RawReference,
   RawTarget,
@@ -45,7 +44,8 @@ type Tab =
   | 'references'
   | 'json'
   | 'technical'
-  | 'history'
+// Pas d'onglet « Historique » (décision de Gael, ticket 26d6e7a4) : il lisait le schéma dans
+// Git, où le raw ne s'écrit plus ; l'écart avec la collecte d'avant est « Changements ».
 const TABS: Tab[] = [
   'overview',
   'fields',
@@ -55,9 +55,25 @@ const TABS: Tab[] = [
   'references',
   'json',
   'technical',
-  'history',
 ]
 const STALE_MS = 30_000
+
+/** Un objet voisin de la fiche : sa source et son fichier. */
+export interface RawSibling {
+  source: string
+  file: string
+}
+
+/** Voisins de l'objet ouvert dans la liste affichée. Source comprise (ticket 81530fc2) : une
+ * recherche sur plusieurs sources mêle leurs objets, et deux sources peuvent avoir un fichier
+ * du même nom ; par le nom seul, la fiche suivante était demandée dans la source ouverte. */
+export function neighbours(siblings: RawSibling[], source: string, file: string) {
+  const index = siblings.findIndex((s) => s.source === source && s.file === file)
+  return {
+    prev: index > 0 ? (siblings[index - 1] ?? null) : null,
+    next: index >= 0 && index < siblings.length - 1 ? (siblings[index + 1] ?? null) : null,
+  }
+}
 
 interface ExclusiveProps {
   spaceId: string
@@ -65,12 +81,12 @@ interface ExclusiveProps {
   slug: string
   mode: RawExplorerMode
   file: string
-  /** Objets du dossier d'origine, dans l'ordre et avec les filtres affichés. */
-  siblings: string[]
+  /** Objets du dossier d'origine (ou de la recherche), dans l'ordre et avec les filtres affichés. */
+  siblings: RawSibling[]
   folderHref: string
   markdownParser: boolean
   onBack: () => void
-  onNavigate: (file: string) => void
+  onNavigate: (sibling: RawSibling) => void
   onOpenTarget: (target: RawTarget) => void
   onGraph: () => void
 }
@@ -85,12 +101,6 @@ export function RawExclusive(props: ExclusiveProps) {
     staleTime: STALE_MS,
     retry: false,
   })
-  const history = useQuery({
-    queryKey: ['rawObjectHistory', spaceId, branchId, slug, file],
-    queryFn: () => api.getRawObjectHistory(spaceId, branchId, slug, file),
-    staleTime: STALE_MS,
-    retry: false,
-  })
   const changes = useObjectChanges(spaceId, branchId, slug, file)
   const docs = useQueries({
     queries: (detail.data?.documents ?? []).map((d) => ({
@@ -101,9 +111,7 @@ export function RawExclusive(props: ExclusiveProps) {
     })),
   })
 
-  const index = siblings.indexOf(file)
-  const prev = index > 0 ? siblings[index - 1] : null
-  const next = index >= 0 && index < siblings.length - 1 ? siblings[index + 1] : null
+  const { prev, next } = neighbours(siblings, slug, file)
 
   const nav = (
     <div className="raw-exclusive-nav">
@@ -160,13 +168,11 @@ export function RawExclusive(props: ExclusiveProps) {
   }
   const d = detail.data
   const incoming = d.incoming ?? []
-  const commits = history.data?.commits ?? []
   const counts: Partial<Record<Tab, number>> = {
     fields: d.fields.length,
     changes: changes.count,
     documentation: d.documents.length,
     references: d.references.length + incoming.length,
-    ...(history.data ? { history: commits.length } : {}),
   }
 
   return (
@@ -246,7 +252,7 @@ export function RawExclusive(props: ExclusiveProps) {
               </section>
             ) : null}
             <section className="panel">
-              <FieldsTable detail={d} slug={slug} onOpen={props.onOpenTarget} />
+              <FieldsTable detail={d} slug={slug} onOpen={props.onOpenTarget} onDiff={() => setTab('changes')} />
             </section>
             <section className="panel">
               <ReferencesGrid
@@ -283,17 +289,13 @@ export function RawExclusive(props: ExclusiveProps) {
               <h3 className="panel-label">{t('rawExclusiveTab.technical')}</h3>
               <Technical detail={d} />
             </section>
-            <section className="panel">
-              <h3 className="panel-label">{t('rawExclusiveTab.history')}</h3>
-              <HistoryList commits={commits.slice(0, 3)} loading={history.isLoading} />
-            </section>
           </aside>
         </div>
       ) : null}
 
       {tab === 'fields' ? (
         <section className="panel">
-          <FieldsTable detail={d} slug={slug} onOpen={props.onOpenTarget} />
+          <FieldsTable detail={d} slug={slug} onOpen={props.onOpenTarget} onDiff={() => setTab('changes')} />
         </section>
       ) : null}
 
@@ -357,12 +359,6 @@ export function RawExclusive(props: ExclusiveProps) {
           <EnrichTab spaceId={spaceId} branchId={branchId} slug={slug} file={d.file} />
         </section>
       ) : null}
-      {tab === 'history' ? (
-        <section className="panel">
-          <HistoryList commits={commits} loading={history.isLoading} />
-          {history.error ? <ErrorList messages={errorMessages(t, history.error)} /> : null}
-        </section>
-      ) : null}
     </div>
     </AssetEditorProvider>
   )
@@ -372,10 +368,12 @@ function FieldsTable({
   detail,
   slug,
   onOpen,
+  onDiff,
 }: {
   detail: RawObjectDetail
   slug: string
   onOpen: (t: RawTarget) => void
+  onDiff: () => void
 }) {
   const { t } = useTranslation()
   return (
@@ -422,7 +420,7 @@ function FieldsTable({
         </tbody>
       </table>
       <RemovedFieldClasses removed={detail.removed_classes} />
-      <ExposureLegend detail={detail} slug={slug} />
+      <ExposureLegend detail={detail} onDiff={onDiff} />
     </>
   )
 }
@@ -496,47 +494,6 @@ function ReferencesGrid({
         )),
       )}
     </div>
-  )
-}
-
-function HistoryList({
-  commits,
-  loading,
-}: {
-  commits: {
-    sha: string
-    author: string
-    date: string
-    message: string
-    changes: RawHistoryChange[]
-  }[]
-  loading: boolean
-}) {
-  const { t } = useTranslation()
-  if (loading) {
-    return (
-      <p aria-busy="true">
-        <span className="spinner spinner-sm" aria-hidden="true" /> {t('rawLoading')}
-      </p>
-    )
-  }
-  if (commits.length === 0) return <p className="muted small">{t('rawNoHistory')}</p>
-  return (
-    <ul className="raw-plain-list">
-      {commits.map((c) => (
-        <li key={c.sha}>
-          <span className="mono">{c.sha.slice(0, 7)}</span> {c.message}
-          <div className="small muted">
-            {c.author} · {c.date}
-          </div>
-          <ul className="raw-changes">
-            {c.changes.map((ch, i) => (
-              <li key={i}>{changeText(t, ch)}</li>
-            ))}
-          </ul>
-        </li>
-      ))}
-    </ul>
   )
 }
 

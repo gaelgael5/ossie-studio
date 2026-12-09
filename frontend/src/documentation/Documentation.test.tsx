@@ -1,7 +1,7 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { MemoryRouter, Route, RouterProvider, Routes, createMemoryRouter, useLocation } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DocumentationPage } from './DocumentationPage'
 
@@ -107,7 +107,12 @@ interface Options {
   /** Les contrats documentés (répertoire virtuel, ticket cdebc9cc). */
   contracts?: unknown[]
   refuse?: { status: number; error: string; error_args: Record<string, unknown> }
+  /** Un historique sous un routeur de données : la garde de sortie y est montée, et
+   *  `router` permet « Précédent » et « Suivant » (ticket 0820f4ac). */
+  history?: { entries: string[]; index: number }
 }
+
+let router: ReturnType<typeof createMemoryRouter> | null = null
 
 function Where() {
   const location = useLocation()
@@ -220,8 +225,27 @@ function setup(options: Options = {}) {
       })
     }),
   )
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  if (options.history) {
+    const page = (
+      <>
+        <DocumentationPage />
+        <Where />
+      </>
+    )
+    router = createMemoryRouter([{ path: '/documentation', element: page }], {
+      initialEntries: options.history.entries,
+      initialIndex: options.history.index,
+    })
+    render(
+      <QueryClientProvider client={client}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    )
+    return calls
+  }
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[options.at ?? '/documentation']}>
         <Routes>
           <Route
@@ -684,5 +708,155 @@ describe('Espace Documentation — contrats documentés en répertoires virtuels
     setup({ contracts: CONTRACTS, at: '/documentation?doc=@contrats/CTR-COMMANDES/disparu' })
     expect(await screen.findByText(/« @contrats\/CTR-COMMANDES\/disparu » n’existe plus/)).toBeInTheDocument()
     expect(screen.getByRole('heading', { level: 2, name: 'Commandes' })).toBeInTheDocument()
+  })
+})
+
+describe('Espace Documentation — « Précédent » pendant une rédaction (ticket 0820f4ac)', () => {
+  // Deux documents locaux : on rédige B, on revient vers A par l'historique du navigateur.
+  const NOTES = doc('architecture/notes', 'local', 'Notes')
+  const A = '/documentation?doc=architecture%2Fprincipes'
+  const B = '/documentation?doc=architecture%2Fnotes'
+  const NOTES_TEXT = '# Notes\n\nDes notes.\n'
+
+  function history(entries: string[], index = entries.length - 1, options: Options = {}) {
+    TEXTS['architecture/notes'] = NOTES_TEXT
+    const calls = setup({ documents: [PRINCIPES, NOTES, COPIE, WIKI], history: { entries, index }, ...options })
+    return { calls, router: router! }
+  }
+  const editor = () => screen.findByRole('textbox', { name: 'éditeur Texte de « Notes »' })
+  async function write() {
+    await userEvent.click(await screen.findByRole('button', { name: 'Modifier' }))
+    await userEvent.type(await editor(), ' Ajout.')
+  }
+  const go = (r: ReturnType<typeof createMemoryRouter>, to: number | string) =>
+    act(async () => {
+      await (typeof to === 'number' ? r.navigate(to) : r.navigate(to))
+    })
+  const guardDialog = () => screen.findByRole('dialog', { name: 'Modifications non enregistrées' })
+  const shown = () => screen.getByRole('heading', { level: 2 }).textContent
+  const location = (r: ReturnType<typeof createMemoryRouter>) => r.state.location.pathname + r.state.location.search
+
+  it('texte modifié, « Précédent » : la question est posée ; « Rester » garde B en édition, texte et adresse, sans décaler l’historique (critère 1)', async () => {
+    const { router: r } = history(['/documentation', A, B])
+    await write()
+    await go(r, -1)
+    const guard = await guardDialog()
+    expect(within(guard).getByText('Notes')).toBeInTheDocument()
+    await userEvent.click(within(guard).getByRole('button', { name: 'Rester' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(await editor()).toHaveValue(`${NOTES_TEXT} Ajout.`)
+    expect(shown()).toBe('Notes')
+    await waitFor(() => expect(location(r)).toBe(B))
+    expect(address()).toBe(B)
+    // Un second « Précédent » mène bien à A, pas à l'entrée d'avant.
+    await go(r, -1)
+    await userEvent.click(within(await guardDialog()).getByRole('button', { name: 'Continuer sans enregistrer' }))
+    await waitFor(() => expect(shown()).toBe('Principes'))
+    expect(location(r)).toBe(A)
+  })
+
+  it('« Continuer sans enregistrer » : A s’affiche, rien n’est écrit (critère 1)', async () => {
+    const { calls, router: r } = history([A, B])
+    await write()
+    await go(r, -1)
+    await userEvent.click(within(await guardDialog()).getByRole('button', { name: 'Continuer sans enregistrer' }))
+    await waitFor(() => expect(shown()).toBe('Principes'))
+    expect(address()).toBe(A)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(calls.some((c) => c.method === 'PUT')).toBe(false)
+  })
+
+  it('« Enregistrer et continuer » : B est enregistré, puis A s’affiche (critère 1)', async () => {
+    const { calls, router: r } = history([A, B])
+    await write()
+    await go(r, -1)
+    await userEvent.click(within(await guardDialog()).getByRole('button', { name: 'Enregistrer et continuer' }))
+    await waitFor(() => expect(shown()).toBe('Principes'))
+    const put = calls.find((c) => c.method === 'PUT')
+    expect(decodeURIComponent(put!.path)).toBe(`${BASE}/documents/architecture/notes`)
+    expect(JSON.parse(put!.body!)).toEqual({ text: `${NOTES_TEXT} Ajout.` })
+    expect(address()).toBe(A)
+  })
+
+  it('« Enregistrer et continuer » refusé par le serveur : on reste sur B, en édition, avec l’erreur (critère 1)', async () => {
+    const { router: r } = history([A, B], 1, {
+      refuse: { status: 404, error: 'documentation_not_found', error_args: { id: 'architecture/notes' } },
+    })
+    await write()
+    await go(r, -1)
+    await userEvent.click(within(await guardDialog()).getByRole('button', { name: 'Enregistrer et continuer' }))
+    expect(await screen.findByText('Le document « architecture/notes » est introuvable.')).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(await editor()).toHaveValue(`${NOTES_TEXT} Ajout.`)
+    expect(location(r)).toBe(B)
+  })
+
+  it('« Suivant », puis un lien vers un autre document : la même question (critère 2)', async () => {
+    const { router: r } = history([B, A], 0)
+    await write()
+    await go(r, 1)
+    await userEvent.click(within(await guardDialog()).getByRole('button', { name: 'Rester' }))
+    await go(r, '/documentation?doc=wiki')
+    await userEvent.click(within(await guardDialog()).getByRole('button', { name: 'Rester' }))
+    expect(await editor()).toHaveValue(`${NOTES_TEXT} Ajout.`)
+    expect(location(r)).toBe(B)
+  })
+
+  it('« Précédent » vers un répertoire pendant une rédaction : la question aussi (critère 2)', async () => {
+    const { router: r } = history(['/documentation?dir=architecture', B])
+    await write()
+    await go(r, -1)
+    await userEvent.click(within(await guardDialog()).getByRole('button', { name: 'Rester' }))
+    expect(await editor()).toHaveValue(`${NOTES_TEXT} Ajout.`)
+    await waitFor(() => expect(location(r)).toBe(B))
+  })
+
+  it('sans modification (lecture, ou édition ouverte sans rien taper) : « Précédent » passe sans question (critère 3)', async () => {
+    const { router: r } = history(['/documentation', A, B])
+    await screen.findByRole('button', { name: 'Modifier' })
+    await go(r, -1)
+    await waitFor(() => expect(shown()).toBe('Principes'))
+    await userEvent.click(await screen.findByRole('button', { name: 'Modifier' }))
+    await screen.findByRole('textbox', { name: 'éditeur Texte de « Principes »' })
+    await go(r, -1)
+    await waitFor(() => expect(address()).toBe('/documentation'))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('recherche, filtre de nature, répertoire replié pendant une rédaction : aucune question, l’éditeur reste (critère 4)', async () => {
+    history([A, B])
+    await write()
+    const architecture = await item(/^Architecture/)
+    architecture.focus()
+    await userEvent.keyboard('{ArrowLeft}')
+    await waitFor(() => expect(address()).toContain('replie=architecture'))
+    await userEvent.type(screen.getByRole('searchbox', { name: /Rechercher un document/ }), 'no')
+    await userEvent.click(within(screen.getByRole('group', { name: /nature/i })).getAllByRole('button')[0])
+    await userEvent.click(within(screen.getByRole('group', { name: /nature/i })).getAllByRole('button')[0])
+    await userEvent.clear(screen.getByRole('searchbox', { name: /Rechercher un document/ }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(await editor()).toHaveValue(`${NOTES_TEXT} Ajout.`)
+    expect(address()).toContain('doc=architecture%2Fnotes')
+  })
+
+  it('un clic dans l’arborescence pendant une rédaction : une seule question, puis le document choisi (critère 6)', async () => {
+    const { router: r } = history([B])
+    await write()
+    await userEvent.click(within(await item(/^Principes/)).getByText('Principes'))
+    await userEvent.click(within(await guardDialog()).getByRole('button', { name: 'Continuer sans enregistrer' }))
+    await waitFor(() => expect(shown()).toBe('Principes'))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(location(r)).toBe(A)
+  })
+
+  it('un clic dans l’arborescence, « Enregistrer et continuer » : une seule question, B enregistré, puis A (critère 6)', async () => {
+    const { calls, router: r } = history([B])
+    await write()
+    await userEvent.click(within(await item(/^Principes/)).getByText('Principes'))
+    await userEvent.click(within(await guardDialog()).getByRole('button', { name: 'Enregistrer et continuer' }))
+    await waitFor(() => expect(shown()).toBe('Principes'))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(calls.filter((c) => c.method === 'PUT')).toHaveLength(1)
+    expect(location(r)).toBe(A)
   })
 })

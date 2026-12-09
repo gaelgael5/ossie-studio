@@ -49,6 +49,7 @@ BLOCKS: dict[str, tuple[str, ...]] = {
         "test_glossary_matching.py",
         "test_property_*.py",
         "test_schema_*.py",
+        "test_jslt_sandbox.py",
     ),
     "referentiels": (
         "test_referentiel_*.py",
@@ -61,6 +62,7 @@ BLOCKS: dict[str, tuple[str, ...]] = {
         "test_openapi_*.py",
         "test_swagger2_convert.py",
         "test_jslt_engine.py",
+        "test_jslt_paths.py",
     ),
     "imports": (
         "test_import_*.py",
@@ -94,6 +96,7 @@ BLOCKS: dict[str, tuple[str, ...]] = {
         "test_connections.py",
         "test_db_connections.py",
         "test_connection_owners.py",
+        "test_connection_usage.py",
         "test_leftover_raw.py",
         "test_language.py",
     ),
@@ -155,6 +158,7 @@ BLOCKS: dict[str, tuple[str, ...]] = {
         "test_config.py",
         "test_crypto.py",
         "test_errors.py",
+        "test_json_guard.py",
         "test_conventions.py",
         "test_health.py",
         "test_migrate.py",
@@ -162,6 +166,10 @@ BLOCKS: dict[str, tuple[str, ...]] = {
         "test_slugs*.py",
         "test_blocks.py",
         "test_db_passes.py",
+        "test_db_pool.py",
+        "test_db_like.py",
+        "test_tree_guard.py",
+        "test_logsink.py",
     ),
 }
 
@@ -181,7 +189,13 @@ CODE_BLOCKS: dict[str, tuple[str, ...]] = {
     _SRC + "diagram_text.py": ("cartographie",),
     _SRC + "domains/": ("domaines",),
     _SRC + "definitions/": ("domaines",),
+    _SRC + "condition_guards.py": ("domaines",),
     _SRC + "property_conditions.py": ("domaines",),
+    # Lu par les conditions (domaines) et les calculs de la cartographie (ticket a8162553).
+    _SRC + "jslt_paths.py": ("contrats", "domaines", "cartographie"),
+    # Processus d'évaluation JSLT (ticket f285aac7) : conditions, champs calculés, imports.
+    _SRC + "jslt_sandbox.py": ("domaines", "cartographie", "imports"),
+    _SRC + "jslt_jobs.py": ("domaines", "cartographie", "imports"),
     _SRC + "property_controls.py": ("domaines",),
     _SRC + "property_display.py": ("domaines",),
     _SRC + "property_help.py": ("domaines",),

@@ -23,6 +23,7 @@ import type {
 import { JsonForms, JsonFormsDispatch, withJsonFormsControlProps, withJsonFormsLayoutProps } from '@jsonforms/react'
 import { IconButton } from '../components/IconButton'
 import { formatNumber, parseNumber } from '../format'
+import { isComposing } from '../keyboard'
 import { MarkdownDialog } from '../components/MarkdownDialog'
 import { FlowContractsEditor } from '../contrats/FlowContractsControl'
 import {
@@ -467,6 +468,8 @@ function ChipsEditor({ schema, value, label, onChange }: { schema: Schema; value
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => {
+            // Composition en cours : Entrée valide les caractères, pas la pastille (61153ea5).
+            if (isComposing(e)) return
             if (e.key === 'Enter' && draft.trim()) {
               e.preventDefault()
               e.stopPropagation()
@@ -611,6 +614,9 @@ function SheetControl(props: ControlProps) {
   const set = (next: unknown) => change(path, next)
   const close = () => ctx.setEditing(null)
   const onKeyDown = (e: KeyboardEvent) => {
+    // Composition en cours (61153ea5) : ni Entrée ni Échap ne referment la ligne, la
+    // méthode de saisie s'en sert pour valider ou abandonner la proposition.
+    if (isComposing(e)) return
     if (e.key === 'Escape') {
       e.preventDefault()
       e.stopPropagation()

@@ -14,6 +14,7 @@ qu'utilisent les extrémités d'une relation.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import Callable
 from pathlib import Path
@@ -558,11 +559,20 @@ async def get_object(
             if found is not None
             else None
         )
+    except CartographieError as exc:
+        # Ticket fdcd642c : le verrou relit le fichier d'extension du type hors du chargeur
+        # protégé ; illisible, il lève `type_extend_unreadable`. Refus nommé plutôt qu'un
+        # 500, et pas « non verrouillé » : la fiche se croirait modifiable.
+        raise api_error(exc) from None
     except WorkdirError as exc:
         raise ApiError(exc.code, status_code=502) from None
     dates = await carto_history(conn, crypto, manager, space_id, branch_id)
     states = await draft_states(conn, workdir, branch_id)
-    detail = _detail(space, ref, dates, states, models, processes, decisions, sequences, citing)
+    # Dans un fil : la fiche évalue les conditions d'affichage dans un processus
+    # d'évaluation qu'elle attend (ticket f285aac7) ; la boucle du serveur continue.
+    detail = await asyncio.to_thread(
+        _detail, space, ref, dates, states, models, processes, decisions, sequences, citing
+    )
     return {
         **mark_detail(detail, visibility),
         "yaml": text,
@@ -593,7 +603,9 @@ async def _write_and_read(
 ) -> dict[str, Any]:
     """Écrit dans le brouillon, puis rend la fiche relue (dates, état, relations)."""
     try:
-        result, revision = await target.write(intent, fn)
+        # `offload` : l'écriture calcule les champs calculés dans un processus d'évaluation
+        # qu'elle attend (ticket f285aac7) ; dans un fil, la boucle du serveur continue.
+        result, revision = await target.write(intent, fn, offload=True)
         # La clé d'un objet créé peut être calculée (ticket 3846b80d) : la fiche relue
         # est celle de l'objet écrit, pas forcément celle de la clé envoyée.
         ref = result.ref
@@ -605,7 +617,8 @@ async def _write_and_read(
         raise ApiError(exc.code, status_code=502) from None
     dates = await carto_history(conn, crypto, manager, space_id, branch_id)
     states = await draft_states(conn, target.workdir, branch_id)
-    return {**_detail(space, ref, dates, states, models), "revision": revision}
+    detail = await asyncio.to_thread(_detail, space, ref, dates, states, models)
+    return {**detail, "revision": revision}
 
 
 @router.post("", status_code=201)

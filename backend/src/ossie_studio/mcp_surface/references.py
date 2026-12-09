@@ -68,8 +68,16 @@ async def get_reference_graph(ctx: PrimitiveContext, args: ReferenceGraphArgs) -
         )
     bv = await open_branch(ctx, args)
     try:
+        # Lecture : comme l'Explorateur, avec les sources que seule la base connaît
+        # (ticket 490a4b3c).
         explorer = await ensure_index(
-            ctx.conn, bv.workdir, bv.space, bv.branch.git_ref, bv.username, bv.token
+            ctx.conn,
+            bv.workdir,
+            bv.space,
+            bv.branch.git_ref,
+            bv.username,
+            bv.token,
+            everything=True,
         )
     except WorkdirError as exc:
         raise PrimitiveError(exc.code) from None

@@ -1,9 +1,9 @@
 import { useState } from 'react'
+import { useRawReadOnly } from './rawReadOnly'
 import type { ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
-import { Link } from 'react-router-dom'
 import { api, sessionCapabilities } from '../apiClient'
 import { useSession } from '../hooks'
 import { ChangesTab, useObjectChanges } from './RawChanges'
@@ -29,6 +29,7 @@ import { ErrorList } from '../components/ErrorList'
 import { EnumMembersTable } from '../components/EnumMembersTable'
 import { CodeViewer } from '../components/CodeViewer'
 import { FieldRuleClasses, RemovedFieldClasses } from '../components/FieldRuleClasses'
+import { refreshAfterDraftWrite } from '../draftRefresh'
 
 // Panneau d'aperçu de l'explorateur raw : l'essentiel de l'élément sélectionné
 // sans quitter le dossier. Lecture seule ; les raccourcis renvoient vers la
@@ -42,7 +43,8 @@ type PreviewTab =
   | 'json'
   | 'documents'
   | 'technical'
-  | 'history'
+// Pas d'onglet « Historique » (décision de Gael, ticket 26d6e7a4) : il lisait le schéma dans
+// Git, où le raw ne s'écrit plus ; l'écart avec la collecte d'avant est « Changements ».
 const TABS: PreviewTab[] = [
   'summary',
   'referencedBy',
@@ -51,7 +53,6 @@ const TABS: PreviewTab[] = [
   'json',
   'documents',
   'technical',
-  'history',
 ]
 const STALE_MS = 30_000
 
@@ -251,13 +252,6 @@ function ObjectPreview({ spaceId, branchId, slug, mode, selected, onOpen }: Prev
     staleTime: STALE_MS,
     retry: false,
   })
-  const history = useQuery({
-    queryKey: ['rawObjectHistory', spaceId, branchId, slug, selected],
-    queryFn: () => api.getRawObjectHistory(spaceId, branchId, slug, selected),
-    enabled: tab === 'history',
-    staleTime: STALE_MS,
-    retry: false,
-  })
 
   const changes = useObjectChanges(spaceId, branchId, slug, selected)
 
@@ -276,7 +270,6 @@ function ObjectPreview({ spaceId, branchId, slug, mode, selected, onOpen }: Prev
     referencedBy: (d.incoming ?? []).length,
     changes: changes.count,
     documents: d.documents.length,
-    history: history.data?.commits.length,
   }
 
   return (
@@ -321,7 +314,7 @@ function ObjectPreview({ spaceId, branchId, slug, mode, selected, onOpen }: Prev
         ))}
       </div>
 
-      {tab === 'summary' ? <Summary detail={d} onOpen={onOpen} slug={slug} /> : null}
+      {tab === 'summary' ? <Summary detail={d} onOpen={onOpen} onDiff={() => setTab('changes')} slug={slug} /> : null}
       {tab === 'referencedBy' ? (
         <ReferencedBy incoming={d.incoming ?? []} slug={slug} onOpen={onOpen} />
       ) : null}
@@ -353,28 +346,6 @@ function ObjectPreview({ spaceId, branchId, slug, mode, selected, onOpen }: Prev
         )
       ) : null}
       {tab === 'technical' ? <Technical detail={d} /> : null}
-      {tab === 'history' ? (
-        history.isLoading ? (
-          <p aria-busy="true">
-            <span className="spinner spinner-sm" aria-hidden="true" /> {t('rawLoading')}
-          </p>
-        ) : history.error ? (
-          <ErrorList messages={errorMessages(t, history.error)} />
-        ) : (history.data?.commits.length ?? 0) === 0 ? (
-          <p className="muted">{t('rawNoHistory')}</p>
-        ) : (
-          <ul className="raw-plain-list">
-            {history.data?.commits.map((c) => (
-              <li key={c.sha}>
-                <span className="mono">{c.sha.slice(0, 7)}</span> {c.message}
-                <div className="small muted">
-                  {c.author} · {c.date}
-                </div>
-              </li>
-            ))}
-          </ul>
-        )
-      ) : null}
     </div>
     </AssetEditorProvider>
   )
@@ -397,7 +368,10 @@ function Shortcuts({ detail, onDiff }: { detail: RawObjectDetail; onDiff: () => 
   )
 }
 
-export function ExposureLegend({ detail, slug }: { detail: RawObjectDetail; slug: string }) {
+// `onDiff` ouvre l'onglet « Changements » de l'objet affiché (ticket 1ba0e611) : c'est là que
+// la revue propose de retirer un champ disparu. Le lien `view=review` d'avant visait la vue
+// « Revue de la source », supprimée (ticket aad1d3c6), et ramenait aux vignettes de la racine.
+export function ExposureLegend({ detail, onDiff }: { detail: RawObjectDetail; onDiff: () => void }) {
   const { t } = useTranslation()
   const e = detail.exposure
   const canEdit = useCanEditAsset()
@@ -418,9 +392,9 @@ export function ExposureLegend({ detail, slug }: { detail: RawObjectDetail; slug
           <span className="raw-exposure-missing" title={e.missing.join(', ')}>
             {t('rawExposedMissing', { count: e.missing.length })}
           </span>{' '}
-          <Link to={`/sources?tab=raw&source=${encodeURIComponent(slug)}&view=review`}>
+          <button type="button" className="btn-link" onClick={onDiff}>
             {t('rawDiffSinceReview')}
-          </Link>
+          </button>
         </>
       ) : null}
     </p>
@@ -444,7 +418,9 @@ export function TagsSection({
 }) {
   const { t } = useTranslation()
   const session = useSession()
-  const canWrite = sessionCapabilities(session.data).includes('governance:write')
+  // Pas de retrait de tag sur une source déclarée dans le brouillon d'un autre (ticket 490a4b3c).
+  const readOnly = useRawReadOnly()
+  const canWrite = !readOnly && sessionCapabilities(session.data).includes('governance:write')
   const queryClient = useQueryClient()
   const [confirming, setConfirming] = useState<string | null>(null)
   const [messages, setMessages] = useState<string[]>([])
@@ -452,11 +428,7 @@ export function TagsSection({
   const refresh = async () => {
     setConfirming(null)
     setMessages([])
-    await Promise.all(
-      ['rawObject', 'rawFolder', 'rawSearch', 'tag-rules-usage'].map((key) =>
-        queryClient.invalidateQueries({ queryKey: [key] }),
-      ),
-    )
+    await refreshAfterDraftWrite(queryClient, ['rawObject', 'rawFolder', 'rawSearch', 'tag-rules-usage'])
   }
   const onError = (err: unknown) => setMessages(errorMessages(t, err))
   const remove = useMutation({
@@ -619,10 +591,12 @@ function ReferencedBy({
 function Summary({
   detail,
   onOpen,
+  onDiff,
   slug,
 }: {
   detail: RawObjectDetail
   onOpen: (t: RawTarget) => void
+  onDiff: () => void
   slug: string
 }) {
   const { t } = useTranslation()
@@ -721,7 +695,7 @@ function Summary({
       </section>
 
       <section>
-        <ExposureLegend detail={detail} slug={slug} />
+        <ExposureLegend detail={detail} onDiff={onDiff} />
       </section>
 
       <section>

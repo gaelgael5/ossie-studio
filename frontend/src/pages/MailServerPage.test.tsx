@@ -65,6 +65,8 @@ function templateDetail(path: string, allSynced: boolean) {
 function setup(
   capabilities: string[] = ['settings:read', 'settings:write', 'secrets:write'],
   saved: Record<string, unknown> = {},
+  // Gestes refusés par le serveur, « MÉTHODE chemin » ; la liste peut changer en cours de test.
+  failing: string[] = [],
 ) {
   const calls: { path: string; method: string; body?: unknown }[] = []
   const server = () => ({ ...SERVER, ...saved })
@@ -74,6 +76,10 @@ function setup(
     vi.fn((path: string, init?: RequestInit) => {
       const method = init?.method ?? 'GET'
       calls.push({ path, method, body: init?.body ? JSON.parse(String(init.body)) : undefined })
+      if (failing.includes(`${method} ${path}`)) {
+        const refused = { error: 'mail_listmonk_refused', http_status: 401, reason: 'jeton refusé' }
+        return Promise.resolve({ ok: false, status: 400, text: () => Promise.resolve(JSON.stringify(refused)) })
+      }
       let body: unknown = {}
       if (path === '/api/session') body = { user: { email: 'a@b.c', capabilities }, capabilities }
       else if (path === '/api/mail/server') body = method === 'PUT' ? { ...server(), ...JSON.parse(String(init!.body)) } : server()
@@ -126,6 +132,69 @@ describe('Serveur de mail', () => {
       from_name: '',
     })
     expect(screen.getByText('0 modèle(s) synchronisé(s) sur 10')).toBeInTheDocument()
+  })
+})
+
+// Ticket 3e90f679 : l'erreur affichée est celle du dernier geste lancé.
+describe('Serveur de mail — un geste en échec ne masque pas la réussite du suivant', () => {
+  const fill = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.type(await screen.findByLabelText('Adresse de Listmonk'), 'https://listmonk.exemple.fr')
+    await user.selectOptions(screen.getByLabelText('Identifiant d’API'), 'listmonk')
+  }
+
+  it('« Tester » en échec puis « Enregistrer » réussi : l’erreur du test disparaît, « Réglage enregistré » s’affiche', async () => {
+    setup(undefined, {}, ['POST /api/mail/server/test'])
+    const user = userEvent.setup()
+    await fill(user)
+    await user.click(screen.getByRole('button', { name: 'Tester la connexion' }))
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    expect(await screen.findByText('Réglage enregistré.')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('« Enregistrer » en échec puis « Tester » réussi : seule la réussite du test s’affiche', async () => {
+    setup(undefined, {}, ['PUT /api/mail/server'])
+    const user = userEvent.setup()
+    await fill(user)
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Tester la connexion' }))
+    expect(await screen.findByText('Connexion acceptée par Listmonk.')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('un geste en échec affiche son erreur sans le message de réussite d’avant', async () => {
+    const failing: string[] = []
+    setup(undefined, {}, failing)
+    const user = userEvent.setup()
+    await fill(user)
+    await user.click(screen.getByRole('button', { name: 'Tester la connexion' }))
+    expect(await screen.findByText('Connexion acceptée par Listmonk.')).toBeInTheDocument()
+    failing.push('PUT /api/mail/server')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(screen.queryByText('Connexion acceptée par Listmonk.')).toBeNull()
+  })
+
+  it('création d’un secret réussie après un test en échec : ni l’erreur ni un ancien message ne restent', async () => {
+    const failing: string[] = []
+    setup(undefined, {}, failing)
+    const user = userEvent.setup()
+    await fill(user)
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    expect(await screen.findByText('Réglage enregistré.')).toBeInTheDocument()
+    failing.push('POST /api/mail/server/test')
+    await user.click(screen.getByRole('button', { name: 'Tester la connexion' }))
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Nouveau secret' }))
+    await user.type(screen.getByLabelText('Libellé'), 'Listmonk prod')
+    await user.type(screen.getByLabelText('Utilisateur d’API'), 'ossie-api')
+    await user.type(screen.getByLabelText('Jeton'), 'le-jeton')
+    await user.click(screen.getByRole('button', { name: 'Créer et sélectionner' }))
+    await waitFor(() => expect(screen.getByLabelText('Identifiant d’API')).toHaveValue('listmonk-prod'))
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryByText('Réglage enregistré.')).toBeNull()
   })
 })
 

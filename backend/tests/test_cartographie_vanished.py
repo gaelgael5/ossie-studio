@@ -15,12 +15,16 @@ from ossie_studio.cartographie.catalog import catalog
 from ossie_studio.cartographie.diagram import (
     check_diagram,
     contract_schema,
+    delete_object,
     diagram_path,
     hydrate,
+    models_retaining,
     read_diagram,
+    save_drawing,
 )
 from ossie_studio.cartographie.errors import CartographieError
-from ossie_studio.cartographie.space import read_cartographie
+from ossie_studio.cartographie.model import CartoObject
+from ossie_studio.cartographie.space import read_cartographie, save_object
 from ossie_studio.cartographie.vanished import prune_vanished, vanished
 from tests.test_cartographie_diagram import SLUG, _rewrite, root  # noqa: F401 (fixture)
 
@@ -150,3 +154,97 @@ def test_un_autre_probleme_refuse_toujours_l_ouverture(root: Path) -> None:
         hydrate(read_diagram(root, SLUG), read_cartographie(root))
     assert {p.code for p in refused.value.problems} == {"model_key_repeated"}
     assert (root / diagram_path(SLUG)).is_file()
+
+
+# --- Document chargé sans clé retenue, dont l'objet a disparu (ticket 246a3bfb) ------------
+
+ANNEXE = "cartographie/objets/application/app-annexe.yaml"
+
+
+def _stray(root: Path) -> None:
+    """Le modèle « à nettoyer » charge `APP-ANNEXE` sans le retenir, puis l'objet est
+    supprimé depuis sa fiche : rien ne le refuse, aucun modèle ne le retient."""
+    save_object(root, CartoObject("APP-ANNEXE", "application", "Annexe"), create=True)
+    _rewrite(root, f"  - {RELATION}\n", f"  - {RELATION}\n  - {ANNEXE}\n")
+    assert {p.code for p in read_diagram(root, SLUG).problems} == {"model_document_unused"}
+    assert models_retaining(root, "application/APP-ANNEXE") == []
+    delete_object(root, "application/APP-ANNEXE")
+
+
+def _prune_and_save(root: Path) -> None:
+    """« Retirer les éléments disparus » sur le modèle tel qu'il est écrit."""
+    read = read_diagram(root, SLUG)
+    assert read.diagram is not None
+    save_drawing(root, SLUG, read.diagram.document(), read.graphic.document(), [], prune=True)
+
+
+def test_document_non_retenu_disparu_n_empeche_pas_d_ouvrir(root: Path) -> None:
+    _stray(root)
+    assert {p.code for p in read_diagram(root, SLUG).problems} == {"model_document_missing"}
+    hydrated = hydrate(read_diagram(root, SLUG), read_cartographie(root))
+    assert ANNEXE not in [d.get("chemin") for d in hydrated["documents"]]
+    assert "disparus" not in hydrated
+    assert hydrated["elements"] == ["APP-BOUTIQUE", "API-CATALOGUE", "OBJ-COMMANDE"]
+
+
+def test_retirer_les_disparus_retire_le_document_non_retenu(root: Path) -> None:
+    _stray(root)
+    _prune_and_save(root)
+    read = read_diagram(root, SLUG)
+    assert read.problems == []
+    assert read.diagram is not None and ANNEXE not in read.diagram.documents
+    assert read.diagram.elements == ["APP-BOUTIQUE", "API-CATALOGUE", "OBJ-COMMANDE"]
+
+
+def test_enregistrement_ordinaire_sans_le_document_non_retenu(root: Path) -> None:
+    """Sans disparu retenu, l'écran n'a pas de bandeau « Retirer » : la réparation passe
+    par l'enregistrement ordinaire, avec les documents que l'ouverture a transmis."""
+    _stray(root)
+    hydrated = hydrate(read_diagram(root, SLUG), read_cartographie(root))
+    read = read_diagram(root, SLUG)
+    assert read.diagram is not None
+    modele = {**read.diagram.document(), "documents": [d["chemin"] for d in hydrated["documents"]]}
+    save_drawing(root, SLUG, modele, read.graphic.document(), [])
+    after = read_diagram(root, SLUG)
+    assert after.problems == []
+    assert after.diagram is not None and ANNEXE not in after.diagram.documents
+
+
+def test_disparu_retenu_et_document_non_retenu_ensemble(root: Path) -> None:
+    _stray(root)
+    (root / COMMANDE).unlink()
+    (root / RELATION).unlink()
+    hydrated = hydrate(read_diagram(root, SLUG), read_cartographie(root))
+    # Le disparu retenu reste nommé et montré à sa place ; le document non retenu, non.
+    assert [d["cle"] for d in hydrated["disparus"]] == [
+        "OBJ-COMMANDE",
+        "REL-BOUTIQUE-ECRIT-COMMANDE",
+    ]
+    assert ANNEXE not in [d.get("chemin") for d in hydrated["documents"]]
+    _prune_and_save(root)
+    read = read_diagram(root, SLUG)
+    assert read.problems == []
+    assert read.diagram is not None
+    assert read.diagram.documents == [
+        "cartographie/objets/application/app-boutique.yaml",
+        "cartographie/objets/interface-applicative/api-catalogue.yaml",
+    ]
+
+
+def test_document_non_retenu_disparu_reste_refuse_a_l_enregistrement(root: Path) -> None:
+    """Un modèle enregistré ne cite jamais un document absent : sans « Retirer »,
+    l'enregistrement du modèle tel qu'il est écrit est toujours refusé."""
+    _stray(root)
+    read = read_diagram(root, SLUG)
+    assert read.diagram is not None
+    with pytest.raises(CartographieError) as refused:
+        save_drawing(root, SLUG, read.diagram.document(), read.graphic.document(), [])
+    assert {p.code for p in refused.value.problems} == {"model_document_missing"}
+
+
+def test_document_non_retenu_disparu_et_autre_probleme_refuse(root: Path) -> None:
+    _stray(root)
+    _rewrite(root, "elements: [APP-BOUTIQUE,", "elements: [APP-BOUTIQUE, APP-BOUTIQUE,")
+    with pytest.raises(CartographieError) as refused:
+        hydrate(read_diagram(root, SLUG), read_cartographie(root))
+    assert {p.code for p in refused.value.problems} == {"model_key_repeated"}

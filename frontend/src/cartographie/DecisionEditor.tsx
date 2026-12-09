@@ -14,6 +14,7 @@ import {
   dmnNavigator,
   loadUrbanDmn,
   nodeStyleOf,
+  referencedName,
   tableTarget,
 } from './urbanDmn'
 import type { DmnAttachContext, DmnDecisionEntry, DmnElement, DmnHostObject, DmnSelectedElement, DmnViewDetail } from './urbanDmn'
@@ -118,21 +119,22 @@ export function DecisionEditor({
         if (cancelled || !container) return
         const created = document.createElement(DMN_TAG) as DmnElement
         created.readOnly = readOnly
-        // Le nom, dans la cartographie, des objets rattachés depuis l'ouverture.
+        // Le nom, dans la cartographie, des objets rattachés depuis l'ouverture, par
+        // `type/CLÉ` (ticket cfd71bdf : une clé n'est unique que dans son type).
         const attached = new Map<string, string>()
         const linked = dmnLinkedSearch(
-          (cle) => latest.current.references.find((r) => r.cle === cle)?.nom ?? attached.get(cle),
+          (ref) => referencedName(latest.current.references, ref) ?? attached.get(`${ref.type ?? ''}/${ref.cle}`),
           (objects) => latest.current.related?.(objects) ?? Promise.resolve({}),
         )
         created.delegates = {
-          resolveObjectName: (ref) => latest.current.references.find((r) => r.cle === ref.cle)?.nom,
+          resolveObjectName: (ref) => referencedName(latest.current.references, ref),
           // Le style réglé pour le type de l'objet, à la création de l'élément (ticket 78636c31).
           resolveNodeStyle: (ref) => nodeStyleOf(latest.current.styles?.[ref.type ?? '']),
           ...(latest.current.attach
             ? {
                 attach: async (context: DmnAttachContext) => {
                   const chosen = (await latest.current.attach?.(context)) ?? null
-                  if (chosen) attached.set(chosen.cle, chosen.nom)
+                  if (chosen) attached.set(`${chosen.type ?? ''}/${chosen.cle}`, chosen.nom)
                   return chosen
                 },
               }

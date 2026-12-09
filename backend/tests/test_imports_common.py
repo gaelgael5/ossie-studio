@@ -4,7 +4,9 @@ import compris, sans rien des référentiels."""
 
 from __future__ import annotations
 
+import csv
 from collections.abc import Hashable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +18,7 @@ from ossie_studio.imports.declaration import (
     CREATED,
     KEEP,
     ImportDeclaration,
+    check_declaration,
     dump_declaration,
     parse_declaration,
 )
@@ -24,6 +27,7 @@ from ossie_studio.imports.engine import (
     KEPT_IN_USE,
     KEPT_NOT_CREATED,
     KEPT_STRATEGY,
+    ExampleError,
     created_after,
     deletion_plan,
     detect_paths,
@@ -405,3 +409,137 @@ def test_une_colonne_accentuee_est_proposee_entre_crochets() -> None:
     raw = "Nom;Libellé;Date de début;Fréquence\nA;x;2026;mensuelle\n".encode()
     paths = [p["path"] for p in detect_paths(read_example(DECL, raw))]
     assert paths == ["$.Nom", '$["Libellé"]', '$["Date de début"]', '$["Fréquence"]']
+
+
+# Ticket 42aaef3a : CSV « Macintosh » (CR seuls), séparateur invalide, encodage
+# « undefined », JSON trop imbriqué : une exception non nommée donnait une erreur 500.
+@pytest.mark.parametrize("eol", [b"\r", b"\r\n", b"\n"])
+def test_csv_fins_de_ligne_toutes_lues(eol: bytes) -> None:
+    example = read_example(DECL, eol.join([b"a;b", b"1;2", b"3;4", b""]))
+    assert example.columns == ["a", "b"]
+    assert [r.data for r in example.records] == [{"a": "1", "b": "2"}, {"a": "3", "b": "4"}]
+
+
+@pytest.mark.parametrize("eol", [b"\r", b"\r\n", b"\n"])
+def test_csv_saut_de_ligne_entre_guillemets_reste_un_champ(eol: bytes) -> None:
+    raw = eol.join([b"a;b", b'"ligne 1\nligne 2";x', b""])
+    assert [r.data for r in read_example(DECL, raw).records] == [
+        {"a": "ligne 1\nligne 2", "b": "x"}
+    ]
+
+
+@pytest.mark.parametrize("separator", ["", "\\t", '"', "\r", "\n"])
+def test_separateur_invalide_refus_nomme(separator: str) -> None:
+    with pytest.raises(ExampleError) as refused:
+        read_example(replace(DECL, separator=separator), b"a;b\n1;2\n")
+    assert refused.value.code == "example_separator"
+    assert [p.code for p in check_declaration(replace(DECL, separator=separator))] == [
+        "import_separator_invalid"
+    ]
+
+
+def test_autre_erreur_du_module_csv_refus_nomme() -> None:
+    raw = b'a;b\n"' + b"x" * (csv.field_size_limit() + 1) + b'";y\n'
+    with pytest.raises(ExampleError) as refused:
+        read_example(DECL, raw)
+    assert refused.value.code == "example_csv" and "field larger" in refused.value.detail
+
+
+def test_encodage_undefined_et_json_trop_imbrique_refus_nommes() -> None:
+    with pytest.raises(ExampleError) as encoding:
+        read_example(replace(DECL, encoding="undefined"), b"a;b\n")
+    assert encoding.value.code == "example_encoding"
+    with pytest.raises(ExampleError) as nested:
+        read_example(ImportDeclaration("p", "P", "json"), b"[" * 100000 + b"]" * 100000)
+    assert nested.value.code == "example_json"
+
+
+# Décision de Gael (ticket a05d54fb) : deux colonnes de même en-tête — la seconde est
+# renommée par son rang de doublon (`date_2`, `date_3`…), une note de lecture le dit.
+# Avant, la valeur de la première était perdue sans un mot.
+
+
+def _notes(example: Any) -> list[tuple[str, str, int]]:
+    return [(n.column, n.renamed, n.position) for n in example.notes]
+
+
+def test_en_tete_en_double_seconde_colonne_renommee_rien_perdu() -> None:
+    example = read_example(DECL, b"code;date;montant;date\nA;2024-01-01;10;2024-02-01\n")
+    assert example.columns == ["code", "date", "montant", "date_2"]
+    assert example.records[0].data == {
+        "code": "A",
+        "date": "2024-01-01",
+        "montant": "10",
+        "date_2": "2024-02-01",
+    }
+    assert _notes(example) == [("date", "date_2", 4)]
+    assert example.notes[0].payload() == {
+        "code": "header_renamed",
+        "column": "date",
+        "renamed": "date_2",
+        "position": 4,
+    }
+
+
+def test_en_tete_trois_fois_rang_de_doublon() -> None:
+    example = read_example(DECL, b"a;a;a\n1;2;3\n")
+    assert example.columns == ["a", "a_2", "a_3"]
+    assert example.records[0].data == {"a": "1", "a_2": "2", "a_3": "3"}
+    assert _notes(example) == [("a", "a_2", 2), ("a", "a_3", 3)]
+
+
+def test_en_tete_renomme_ne_prend_jamais_le_nom_d_une_vraie_colonne() -> None:
+    """`date;date;date_2` : `date_2` est un vrai en-tête, il garde son nom ; le doublon
+    prend le rang suivant libre. Aucune valeur perdue."""
+    example = read_example(DECL, b"date;date;date_2\n1;2;3\n")
+    assert example.columns == ["date", "date_3", "date_2"]
+    assert example.records[0].data == {"date": "1", "date_3": "2", "date_2": "3"}
+    assert _notes(example) == [("date", "date_3", 2)]
+
+
+def test_en_tetes_qui_ne_different_que_par_les_espaces_de_bord_sont_un_doublon() -> None:
+    example = read_example(DECL, b"date; date \n1;2\n")
+    assert example.columns == ["date", "date_2"]
+    assert example.records[0].data == {"date": "1", "date_2": "2"}
+
+
+def test_en_tete_egal_au_nom_donne_d_office_a_une_colonne_sans_en_tete() -> None:
+    example = read_example(DECL, b"col2;\n1;2\n")
+    assert example.columns == ["col2", "col2_2"]
+    assert example.records[0].data == {"col2": "1", "col2_2": "2"}
+
+
+def test_sans_en_tete_rien_ne_change_aucune_note() -> None:
+    example = read_example(replace(DECL, header=False), b"a;a\n1;2\n")
+    assert example.columns == ["col1", "col2"] and example.notes == []
+
+
+def test_en_tete_sans_doublon_aucune_note() -> None:
+    assert read_example(DECL, CSV).notes == []
+
+
+def test_renommage_stable_d_un_fichier_a_l_autre() -> None:
+    first = read_example(DECL, b"date;x;date\n1;2;3\n")
+    other = read_example(DECL, b"date;x;date\n9;8;7\n4;5;6\n")
+    assert first.columns == other.columns == ["date", "x", "date_2"]
+
+
+def test_xlsx_en_tete_en_double_seconde_colonne_renommee() -> None:
+    raw = _xlsx({"Feuil1": [["code", "date", "date"], ["A", "d1", "d2"]]})
+    example = read_example(ImportDeclaration("x", "X", "xlsx"), raw)
+    assert example.columns == ["code", "date", "date_2"]
+    assert example.records[0].data == {"code": "A", "date": "d1", "date_2": "d2"}
+    assert _notes(example) == [("date", "date_2", 3)]
+
+
+def test_note_de_lecture_dans_l_apercu_et_dans_le_compte_rendu() -> None:
+    from ossie_studio.imports.engine import preview
+
+    raw = b"code;nom;poids;nom\nA;Alpha;1;Autre\n"
+    example = read_example(DECL, raw)
+    expected = [{"code": "header_renamed", "column": "nom", "renamed": "nom_2", "position": 4}]
+    assert preview(example)["notes"] == expected
+    assert run_template(FakeTarget(), CURRENT, TEMPLATE, example)["reading_notes"] == expected
+    assert run_template(FakeTarget(), CURRENT, TEMPLATE, read_example(DECL, CSV))[
+        "reading_notes"
+    ] == []

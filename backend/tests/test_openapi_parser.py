@@ -281,3 +281,217 @@ def test_sortie_deterministe() -> None:
     second = parser.parse({"v1.yaml": raw})[0].schema
     assert first == second
     assert first.endswith("\n")
+
+
+# --- Lecteur YAML et analyse retenue (ticket cec00d29) ------------------------------
+
+_HEAD = "openapi: 3.0.3\ninfo: {title: T, version: '1'}\n"
+# Ce que les contrats des tests portent et que les deux lecteurs doivent lire de même :
+# codes de réponse en clés entières, dates, booléens YAML 1.1, clés en double, ancres
+# et clé de fusion, Unicode, JSON (y compris des paires de substitution échappées, que
+# libyaml refuse et que le lecteur Python accepte).
+_READER_CASES = [
+    _HEAD + "paths:\n  /a:\n    get:\n      responses:\n        200: {description: ok}\n"
+    "        '201': {description: créé}\n",
+    _HEAD + "x-dates: {jour: 2026-12-08, instant: 2026-12-08T10:00:00Z}\n",
+    _HEAD + "x-bool: [yes, No, on, OFF, true, 12:30, 0o17, 08, 1e3]\n",
+    _HEAD + "x-double: 1\nx-double: 2\n",
+    _HEAD + "x-base: &base {type: string}\nx-fusion: {<<: *base, format: date}\n",
+    _HEAD + 'x-texte: "\U0001f600 é"\n',
+    '{"openapi": "3.0.3", "info": {"title": "T", "version": "1"}, "paths": {},'
+    ' "x-n": [1, 2.5, null, true, 1e3], "x-e": "\\ud83d\\ude00"}',
+]
+
+
+def _forbidden(*_args: object, **_kwargs: object) -> None:
+    raise AssertionError("lecteur YAML en Python pur appelé")
+
+
+@pytest.mark.parametrize(
+    "text",
+    _READER_CASES,
+    ids=["codes-entiers", "dates", "booleens", "cles-en-double", "fusion", "unicode", "json"],
+)
+def test_load_document_lecteur_rapide_meme_document_que_le_lecteur_python(
+    text: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Critère 3 : libyaml quand il est là, même résultat que `yaml.safe_load`."""
+    from ossie_studio.parsers.openapi import load_document
+
+    expected = yaml.load(text, Loader=yaml.SafeLoader)
+    monkeypatch.setattr(yaml, "safe_load", _forbidden)
+    assert load_document(text.encode("utf-8")) == expected
+
+
+def _count_yaml_loads(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Compte les chargements YAML (`yaml.safe_load` passe aussi par `yaml.load`)."""
+    calls = [0]
+    original = yaml.load
+
+    def counted(*args: object, **kwargs: object) -> object:
+        calls[0] += 1
+        return original(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(yaml, "load", counted)
+    return calls
+
+
+def test_analyse_d_un_meme_contenu_chargee_une_seule_fois(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Critère 2 : le dépôt analysait trois fois le même contenu."""
+    raw = _doc(
+        info={"title": "Analyse retenue", "version": "7.0.0"},
+        components={"schemas": {"Commande": {"$ref": "https://ailleurs/x.yaml"}}},
+    )
+    calls = _count_yaml_loads(monkeypatch)
+    first = analyze(raw)
+    first.external_refs.append("modifié par l'appelant")
+    second = analyze(raw)
+    assert calls[0] == 1
+    assert second.declared_version == "7.0.0"
+    assert second.external_refs == ["https://ailleurs/x.yaml"]
+    # Un autre contenu est analysé pour lui-même.
+    other = _doc(info={"title": "Analyse retenue", "version": "8.0.0"})
+    assert analyze(other).declared_version == "8.0.0"
+    assert calls[0] == 2
+
+
+def test_analyse_refusee_retenue_aussi(monkeypatch: pytest.MonkeyPatch) -> None:
+    raw = _doc(
+        info={"title": "Refus retenu", "version": "1"},
+        components={"schemas": {"A": {"$ref": "#/components/schemas/Absent"}}},
+    )
+    calls = _count_yaml_loads(monkeypatch)
+    for _ in range(2):
+        with pytest.raises(OpenApiError) as refused:
+            analyze(raw)
+        assert (refused.value.code, refused.value.detail) == (
+            "ref_missing",
+            "#/components/schemas/Absent",
+        )
+    assert calls[0] == 1
+
+
+# --- Ancres imbriquées dans une source collectée (ticket 6b54d76f) ------------------
+
+
+def test_collecte_ancres_piegees_fichiers_en_erreur_les_autres_collectes() -> None:
+    """Critères 2 et 3 : la collecte se termine, chaque fichier piégé est en erreur avec
+    une cause qui le nomme, le contrat sain est collecté."""
+    from ossie_studio.sources.collect_core import TechManifest, run_collection
+    from tests.test_import_contracts import RECURSIVE, bomb, deadline, merge_bomb
+
+    sound = _doc(components={"schemas": {"Commande": {"type": "object"}}})
+    files = {
+        "api/bombe.yaml": bomb(12),
+        "api/fusion.yaml": merge_bomb(12),
+        "api/boucle.yaml": RECURSIVE,
+        "api/sain.yaml": sound,
+    }
+    with deadline(5):
+        plan = run_collection(files, (OpenApiParser(),), TechManifest(), {})
+    causes = {e.source: e.detail for e in plan.errors}
+    assert "une fois dépliées" in causes["api/bombe.yaml"]
+    assert "une fois dépliées" in causes["api/fusion.yaml"]
+    assert "se cite elle-même" in causes["api/boucle.yaml"]
+    assert "api/sain.yaml" not in causes
+    assert any("commande" in path for path in plan.writes)
+    assert all(len(content) < 100_000 for content in plan.writes.values())
+
+
+def test_collecte_juste_sous_la_borne_de_profondeur_sans_epuiser_la_pile() -> None:
+    """La borne de profondeur (`MAX_NESTING`) laisse assez de pile à la conversion et à
+    l'écriture du schéma, toutes deux récursives."""
+    from ossie_studio.parsers.openapi import MAX_NESTING
+    from ossie_studio.sources.collect_core import TechManifest, run_collection
+
+    def nested(depth: int) -> bytes:
+        body = "{items: " * depth + "{type: string}" + "}" * depth
+        return (_HEAD + "paths: {}\ncomponents:\n  schemas:\n    A: " + body + "\n").encode()
+
+    # Racine, `components`, `schemas`, `A` : quatre niveaux avant le premier `items`.
+    deepest = MAX_NESTING - 5
+    plan = run_collection({"api.yaml": nested(deepest)}, (OpenApiParser(),), TechManifest(), {})
+    assert plan.errors == [] and len(plan.writes) == 1
+    refused = run_collection(
+        {"api.yaml": nested(deepest + 2)}, (OpenApiParser(),), TechManifest(), {}
+    )
+    assert [e.detail for e in refused.errors] == [f"plus de {MAX_NESTING} niveaux"]
+
+
+# Ticket 6fc642af : un nom de schéma que YAML ne lit pas comme un texte (`No` → False,
+# `404` → entier) faisait planter le parseur (TypeError au tri ou à la clé).
+_NON_TEXT_NAMES = [("No", "False"), ("404", "404"), ("Null", "None"), ("~", "None"),
+                   ("Yes", "True"), ("1.5", "1.5")]  # fmt: skip
+
+
+def _contract_named(*names: str) -> bytes:
+    body = "".join(f"    {n}:\n      type: object\n" for n in names)
+    return (_HEAD + "paths: {}\ncomponents:\n  schemas:\n" + body).encode()
+
+
+@pytest.mark.parametrize(("name", "read_as"), _NON_TEXT_NAMES)
+def test_nom_de_schema_non_textuel_refus_nomme(name: str, read_as: str) -> None:
+    from ossie_studio.sources.collect_core import TechManifest, run_collection
+
+    files = {
+        "api.yaml": _contract_named(name, "User"),
+        "seul.yaml": _contract_named(name),
+        "sain.yaml": _doc(components={"schemas": {"Commande": {"type": "object"}}}),
+    }
+    plan = run_collection(files, (OpenApiParser(),), TechManifest(), {})
+    errors = {e.source: (e.cause, e.detail) for e in plan.errors}
+    for path in ("api.yaml", "seul.yaml"):
+        assert errors[path][0] == "syntax"
+        assert errors[path][1].startswith("schema_name_not_text") and read_as in errors[path][1]
+    assert "sain.yaml" not in errors and any("commande" in p for p in plan.writes)
+    assert not any(p.startswith(("api-", "seul-")) for p in plan.writes)
+
+
+def test_nom_de_schema_non_textuel_analyse_et_recherche_le_signalent() -> None:
+    from ossie_studio.parsers.openapi import inspect_contract
+
+    with pytest.raises(OpenApiError) as refused:
+        analyze(_contract_named("No", "User"))
+    assert refused.value.code == "schema_name_not_text"
+    found = inspect_contract("api.yaml", _contract_named("404"))
+    assert found is not None and (found.status, found.error) == ("invalid", "schema_name_not_text")
+
+
+# Ticket aeaf6ab4 (2) : un nom de propriété que YAML ne lit pas comme un texte (`on` →
+# True, `200` → entier) était écrit tel quel dans le raw (« true », « 200 »).
+def _contract_with_property(prop: str, *, nested: bool = False) -> bytes:
+    flat = f"      properties:\n        {prop}: {{type: string}}\n"
+    deep = (
+        "      properties:\n        lignes:\n          type: array\n          items:\n"
+        "            type: object\n            properties:\n"
+        f"              {prop}: {{type: string}}\n"
+    )
+    head = _HEAD + "paths: {}\ncomponents:\n  schemas:\n    Commande:\n      type: object\n"
+    return (head + (deep if nested else flat)).encode()
+
+
+@pytest.mark.parametrize(("prop", "read_as"), [("on", "True"), ("200", "200"), ("No", "False")])
+@pytest.mark.parametrize("nested", [False, True])
+def test_nom_de_propriete_non_textuel_refus_nomme(prop: str, read_as: str, nested: bool) -> None:
+    from ossie_studio.sources.collect_core import TechManifest, run_collection
+
+    files = {"api.yaml": _contract_with_property(prop, nested=nested)}
+    plan = run_collection(files, (OpenApiParser(),), TechManifest(), {})
+    cause, detail = {e.source: (e.cause, e.detail) for e in plan.errors}["api.yaml"]
+    assert cause == "syntax" and detail.startswith("property_name_not_text")
+    assert read_as in detail and "Commande" in detail
+    assert not plan.writes
+    with pytest.raises(OpenApiError) as refused:
+        analyze(_contract_with_property(prop, nested=nested))
+    assert refused.value.code == "property_name_not_text"
+
+
+def test_nom_de_propriete_entre_guillemets_accepte() -> None:
+    from ossie_studio.sources.collect_core import TechManifest, run_collection
+
+    files = {"api.yaml": _contract_with_property("'on'", nested=True)}
+    plan = run_collection(files, (OpenApiParser(),), TechManifest(), {})
+    assert plan.errors == [] and len(plan.writes) == 1
+    assert analyze(files["api.yaml"]).schema_count == 1

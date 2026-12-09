@@ -16,7 +16,9 @@ PostgreSQL (unicités) sont devenues des règles de validation."""
 
 from __future__ import annotations
 
+import re
 import uuid
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -26,6 +28,7 @@ import yaml
 from ossie_studio.governance.tags import is_valid_tag_id
 from ossie_studio.repo_files import DiskFiles, RepoFiles
 from ossie_studio.roundtrip import write_document
+from ossie_studio.tree_guard import is_plain_file, plain_path
 
 GOVERNANCE_DIR = "governance"
 TAGS_DIR = f"{GOVERNANCE_DIR}/tags"
@@ -91,18 +94,24 @@ def _dump(data: Any) -> str:
 
 
 def _load(files: RepoFiles, rel: str) -> dict[str, Any]:
+    # Un fichier non UTF-8 lève `UnicodeDecodeError` : ses lecteurs le rattrapent et
+    # l'ignorent, comme un YAML faux (ticket cd2326e5) ; la règle « fichier lisible » le
+    # nomme. Non rattrapé, il faisait échouer toute la règle de gouvernance.
     data = yaml.safe_load(files.read_text(rel))
     return data if isinstance(data, dict) else {}
 
 
 def _write(root: Path, rel: str, data: Any) -> None:
     # Aller-retour (14bb8eb8) : sur un fichier existant, seules les lignes changées.
-    write_document(root / rel, data, _dump)
+    # `plain_path` : jamais à travers un lien symbolique du dépôt, dossiers parents
+    # compris (tickets 280c9dc9, 15e80eea) — `LinkedPathError`, refus nommé plus haut.
+    write_document(plain_path(root, root / rel), data, _dump)
 
 
 def _remove(root: Path, rel: str) -> bool:
     target = root / rel
-    if not target.is_file():
+    # Un lien n'est pas un fichier de la gouvernance (15e80eea) : ni lu, ni supprimé.
+    if not is_plain_file(root, target):
         return False
     target.unlink()
     return True
@@ -133,7 +142,7 @@ def tags_from(files: RepoFiles) -> list[Tag]:
     for rel in files.files_in(TAGS_DIR, ".yaml", recursive=True):
         try:
             data = _load(files, rel)
-        except (OSError, yaml.YAMLError):
+        except (OSError, UnicodeDecodeError, yaml.YAMLError):
             continue  # signalé par la validation (fichier illisible)
         info = data.get("info") if isinstance(data.get("info"), dict) else {}
         assert isinstance(info, dict)
@@ -168,10 +177,35 @@ def delete_tag(root: Path, tag_id: str) -> bool:
 # --- Certifications --------------------------------------------------------------
 
 
+# Décision de Gael (ticket 3378fc8e) : ni espace ni caractère de contrôle (retour à la ligne,
+# caractère nul, DEL…) dans un identifiant de gouvernance devenu nom de fichier — un tel nom
+# casse les lectures ligne à ligne des sorties de Git et les affichages. Le code n'en produit
+# jamais (slugs, UUID) ; un fichier écrit à la main fautif est signalé et écarté par les
+# lecteurs (`path_or_none`, règle `governance_id_invalid`), le reste de l'espace fonctionne.
+_UNSAFE_CHARS = re.compile(r"[\s\x00-\x1f\x7f-\x9f]")
+
+
 def _safe_name(value: str) -> str:
-    if not value or "/" in value or "\\" in value or value.startswith("."):
+    if (
+        not value
+        or "/" in value
+        or "\\" in value
+        or value.startswith(".")
+        or _UNSAFE_CHARS.search(value)
+    ):
         raise InvalidGovernanceId(value)
     return value
+
+
+def path_or_none(path_of: Callable[[str], str], value: str) -> str | None:
+    """Le chemin d'un identifiant LU dans un fichier, ou None s'il n'en peut pas faire un
+    (ticket a1f86c01). À la lecture, un identifiant écrit à la main (`a/b`) est le défaut
+    d'UN fichier : il est signalé et écarté, plutôt que de faire échouer la validation et
+    les listes de tout l'espace. À l'écriture, `cert_path` et `scheme_path` refusent."""
+    try:
+        return path_of(value)
+    except InvalidGovernanceId:
+        return None
 
 
 def cert_path(cert_id: str) -> str:
@@ -187,7 +221,7 @@ def certs_from(files: RepoFiles) -> list[Cert]:
     for rel in files.files_in(CERTIFICATIONS_DIR, ".yaml", recursive=True):
         try:
             data = _load(files, rel)
-        except (OSError, yaml.YAMLError):
+        except (OSError, UnicodeDecodeError, yaml.YAMLError):
             continue
         rank = data.get("rank", 1)
         certs.append(
@@ -247,7 +281,7 @@ def schemes_from(files: RepoFiles) -> list[Scheme]:
     for rel in files.files_in(CLASSIFICATIONS_DIR, ".yaml", recursive=True):
         try:
             data = _load(files, rel)
-        except (OSError, yaml.YAMLError):
+        except (OSError, UnicodeDecodeError, yaml.YAMLError):
             continue
         scheme_id = str(data.get("id") or PurePosixPath(rel).stem)
         order = data.get("display_order", 0)

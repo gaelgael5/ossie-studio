@@ -20,6 +20,7 @@ from ossie_studio.spaces.gitcli import (
     git_env,
     run_git,
     show_revisions,
+    tree_blobs,
     write_askpass,
 )
 from ossie_studio.spaces.railmap import (
@@ -29,6 +30,7 @@ from ossie_studio.spaces.railmap import (
     VersionAt,
     build_railmap,
 )
+from ossie_studio.tree_guard import crosses_link
 
 log = structlog.get_logger(__name__)
 
@@ -48,6 +50,30 @@ _VERSION_PREFIX = "version/"
 _VERSION_RE = re.compile(r"^version/(\d+)$")
 _VERSION_TAGS = f"{_VERSION_PREFIX}*"
 _VERSION_FETCH_REFSPEC = f"+refs/tags/{_VERSION_PREFIX}*:refs/tags/{_VERSION_PREFIX}*"
+
+
+async def run_to_end[R](fn: Callable[..., R], *args: object) -> R:
+    """`fn(*args)` dans un fil, attendu jusqu'à sa fin même si l'appelant est annulé.
+
+    Ticket cec00d29 : une lecture ou une écriture lourde (un contrat de quelques Mo) sort
+    de la boucle d'événements, sous le verrou de la vue que l'appelant tient. Un fil
+    Python ne s'interrompt pas : rendre la main à l'annulation libérerait le verrou
+    pendant que le fil écrit encore dans la vue. L'annulation est donc différée à la fin
+    du fil, puis propagée. Le contexte (`raw_scope`, `writing_under`, mesures) est copié
+    dans le fil par `asyncio.to_thread`."""
+    task = asyncio.ensure_future(asyncio.to_thread(fn, *args))
+    cancelled = False
+    while True:
+        try:
+            result = await asyncio.shield(task)
+            break
+        except asyncio.CancelledError:
+            if task.done():
+                raise
+            cancelled = True
+    if cancelled:
+        raise asyncio.CancelledError
+    return result
 
 
 class WorkdirError(Exception):
@@ -144,6 +170,10 @@ class VersionRestored:
     label: str
     already_current: bool
     created: bool
+    # Fichiers créés au brouillon que le retour fait perdre (décision de Gael, ticket
+    # 35c565de) ; `needs_confirmation` : ils n'ont pas tous été confirmés, rien n'est fait.
+    created_lost: tuple[str, ...] = ()
+    needs_confirmation: bool = False
 
 
 @dataclass(frozen=True)
@@ -157,7 +187,19 @@ class PublishObject:
 
 
 def write_objects(root: Path, objects: list[PublishObject]) -> None:
-    """Écrit (ou supprime, contenu None) des objets dans un arbre de travail."""
+    """Écrit (ou supprime, contenu None) des objets dans un arbre de travail. Un objet
+    dont le chemin passe par un lien symbolique fait refuser le tout
+    (`draft_path_invalid`), avant toute écriture."""
+    # Règle de sécurité (ticket 280c9dc9) : git recrée dans l'arbre les liens poussés
+    # sur la forge ; écrire ou supprimer à travers l'un d'eux touche un fichier du
+    # serveur. Contrôlé pour tous les objets avant d'écrire le premier : une
+    # publication ne part jamais amputée d'un objet. Refusé ici, alors que la vue du
+    # brouillon ignore l'objet (`views._apply`) : rien n'est encore publié, et le refus
+    # nommé dit à la personne que son brouillon porte un chemin impubliable.
+    linked = [obj.path for obj in objects if crosses_link(root, root / obj.path)]
+    if linked:
+        log.warning("publish_refused_link", count=len(linked), path=linked[0])
+        raise WorkdirError("draft_path_invalid")
     for obj in objects:
         target = root / obj.path
         if obj.content is None:
@@ -167,9 +209,55 @@ def write_objects(root: Path, objects: list[PublishObject]) -> None:
             target.write_bytes(obj.content)
 
 
+def _name_status_z(text: str) -> list[tuple[str, str]]:
+    """(statut sur une lettre, chemin) d'une sortie `--name-status -z` ; renommage ou
+    copie : le nouveau chemin. Ticket 21315876 : en `-z`, git rend les chemins tels
+    qu'ils sont dans le dépôt ; sinon il met entre guillemets et échappe en octal ceux
+    qui sortent de l'ASCII (et `core.quotePath=false` laisse encore guillemets et
+    barres obliques inverses). Ne jamais « déséchapper » à la main."""
+    tokens = [t for t in text.split("\0") if t]
+    out: list[tuple[str, str]] = []
+    i = 0
+    while i + 1 < len(tokens):
+        code = tokens[i][:1]
+        if code in ("R", "C"):
+            if i + 2 >= len(tokens):
+                break
+            out.append((code, tokens[i + 2]))
+            i += 3
+        else:
+            out.append((code, tokens[i + 1]))
+            i += 2
+    return out
+
+
+def _log_block(block: str) -> tuple[tuple[str, str, str, str], list[tuple[str, str]]] | None:
+    """Un commit d'un `git log -z --name-status` découpé sur `\\x1e` : (en-tête
+    sha, auteur, date, sujet ; fichiers). L'en-tête finit à la première fin de ligne."""
+    head, _, rest = block.partition("\n")
+    head = head.strip("\0")
+    if not head.strip():
+        return None
+    sha, author, date, message = head.split(_UNIT_SEP, 3)
+    return (sha, author, date, message), _name_status_z(rest)
+
+
 def access_code(cause: str) -> str:
     """Le code d'erreur d'une cause git (`classify`)."""
     return _access_code(cause)
+
+
+async def remote_head_exists(workdir: Path, ref: str, env: dict[str, str]) -> bool:
+    """La branche `ref` existe sur la forge, sous ce nom exact.
+
+    Ticket 983e89f0 : l'argument de `git ls-remote` est un motif comparé à la FIN des
+    références ; `data` y répondait pour `refs/heads/work/data`, et la branche `data` était
+    dite existante (création refusée) ou cherchée là où elle n'est pas. La référence est
+    donc demandée en entier, et la sortie comparée exactement : même la forme complète
+    reste un motif de fin (`refs/heads/x/refs/heads/data`)."""
+    full = f"refs/heads/{ref}"
+    code, out, _ = await run_git(["ls-remote", "--heads", "origin", full], workdir, env)
+    return code == 0 and any(line.split("\t")[-1] == full for line in out.splitlines())
 
 
 def _access_code(cause: str) -> str:
@@ -261,8 +349,7 @@ class WorkdirManager:
         self._aligned.discard(str(workdir))
 
     async def _remote_branch_exists(self, workdir: Path, ref: str, env: dict[str, str]) -> bool:
-        code, out, _ = await run_git(["ls-remote", "--heads", "origin", ref], workdir, env)
-        return code == 0 and bool(out.strip())
+        return await remote_head_exists(workdir, ref, env)
 
     async def _default_branch(self, workdir: Path, env: dict[str, str]) -> str:
         code, out, err = await run_git(["ls-remote", "--heads", "origin"], workdir, env)
@@ -506,13 +593,8 @@ class WorkdirManager:
     async def _objects_moved(
         self, copy: Path, head: str, objects: list[PublishObject], env: dict[str, str]
     ) -> bool:
-        paths = [o.path for o in objects]
-        code, out, _ = await run_git(["ls-tree", "-r", "-z", head, "--", *paths], copy, env)
-        current: dict[str, str] = {}
-        for line in out.split("\0") if code == 0 else []:
-            if line:
-                meta, path = line.split("\t", 1)
-                current[path] = meta.split()[2]
+        # Par lots bornés (ticket b74745bf), comme `worktrees.moved`.
+        current = await tree_blobs(copy, env, head, [o.path for o in objects])
         return any(current.get(o.path) != o.base_blob for o in objects)
 
     async def _commit_and_push(
@@ -560,11 +642,14 @@ class WorkdirManager:
         username: str,
         token: str | None,
         read_fn: Callable[[Path], _T],
+        *,
+        offload: bool = False,
     ) -> _T:
         """Aligne la copie d'une branche de travail sur la forge puis laisse
         `read_fn` lire son arborescence. Ne modifie rien, ne commite pas : c'est
         le pendant en lecture de `commit_to_branch` (pour lister des fichiers
-        versionnés, ici les manifestes de sources)."""
+        versionnés, ici les manifestes de sources). `offload` : `read_fn` tourne dans
+        un fil, sous le verrou de la copie (voir `run_to_end`)."""
         ref = slug  # la clé de branche EST sa référence git (space_branches.git_ref)
         workdir = self._dir(space_id, slug)
         async with (
@@ -574,6 +659,8 @@ class WorkdirManager:
             env = self._env(username, token)
             await self._align_for_read(workdir, repo_url, ref, env)
             with step(READ_FN):
+                if offload:
+                    return await run_to_end(read_fn, workdir)
                 return read_fn(workdir)
 
     async def review_inputs(
@@ -660,6 +747,7 @@ class WorkdirManager:
             code, out, err = await run_git(
                 [
                     "log",
+                    "-z",
                     f"--pretty=format:{fmt}",
                     "--name-status",
                     f"--max-count={int(limit)}",
@@ -673,15 +761,10 @@ class WorkdirManager:
                 raise WorkdirError(_access_code(classify(err)))
             commits: list[PathCommit] = []
             for block in out.split("\x1e"):
-                lines = [ln for ln in block.splitlines() if ln.strip()]
-                if not lines:
+                parsed = _log_block(block)
+                if parsed is None:
                     continue
-                sha, author, date, message = lines[0].split(_UNIT_SEP, 3)
-                files: list[tuple[str, str]] = []
-                for line in lines[1:]:
-                    parts = line.split("\t")
-                    if len(parts) >= 2:
-                        files.append((parts[0][:1], parts[-1]))
+                (sha, author, date, message), files = parsed
                 commits.append(PathCommit(sha, author, date, message, tuple(files)))
             return commits
 
@@ -704,7 +787,15 @@ class WorkdirManager:
             await self._align_for_read(workdir, repo_url, ref, env)
             fmt = "\x1e" + _UNIT_SEP.join(["%H", "%an", "%aI", "%s"])
             code, out, err = await run_git(
-                ["log", "--follow", f"--pretty=format:{fmt}", "--name-status", "--", rel_path],
+                [
+                    "log",
+                    "-z",
+                    "--follow",
+                    f"--pretty=format:{fmt}",
+                    "--name-status",
+                    "--",
+                    rel_path,
+                ],
                 workdir,
                 env,
             )
@@ -712,15 +803,11 @@ class WorkdirManager:
                 raise WorkdirError(_access_code(classify(err)))
         versions: list[FileVersion] = []
         for block in out.split("\x1e"):
-            lines = [ln for ln in block.splitlines() if ln.strip()]
-            if not lines:
+            parsed = _log_block(block)
+            if parsed is None:
                 continue
-            sha, author, date, message = lines[0].split(_UNIT_SEP, 3)
-            status, path = "M", rel_path
-            for line in lines[1:]:
-                parts = line.split("\t")
-                if len(parts) >= 2:
-                    status, path = parts[0][:1], parts[-1]
+            (sha, author, date, message), files = parsed
+            status, path = files[-1] if files else ("M", rel_path)
             versions.append(FileVersion(sha, author, date, message, path, status == "D"))
         return versions
 
@@ -1042,13 +1129,16 @@ class WorkdirManager:
             if code != 0:
                 raise WorkdirError(_access_code(classify(err)))
             # Premier parent seulement pour une fusion : ce que la fusion a apporté.
+            # `-z` aux deux lectures (ticket 21315876) : sans lui, git met entre
+            # guillemets et échappe en octal les chemins non ASCII ; les deux sorties
+            # se rapprochent par le chemin, elles doivent l'écrire pareil.
             _, numstat, _ = await run_git(
-                ["show", "--first-parent", "--no-renames", "--numstat", "--format=", sha],
+                ["show", "--first-parent", "--no-renames", "--numstat", "-z", "--format=", sha],
                 workdir,
                 env,
             )
             _, status, _ = await run_git(
-                ["show", "--first-parent", "--no-renames", "--name-status", "--format=", sha],
+                ["show", "--first-parent", "--no-renames", "--name-status", "-z", "--format=", sha],
                 workdir,
                 env,
             )
@@ -1056,14 +1146,11 @@ class WorkdirManager:
         if len(fields) != 8:
             return None
         full, parents, author, date, committer, committed, subject, body = fields
-        statuses: dict[str, str] = {}
-        for line in status.splitlines():
-            parts = line.split("\t")
-            if len(parts) >= 2:
-                statuses[parts[-1]] = parts[0][:1]
+        statuses = {path: code for code, path in _name_status_z(status)}
         files: list[CommitFile] = []
-        for line in numstat.splitlines():
-            parts = line.split("\t")
+        for entry in numstat.split("\0"):
+            # Le chemin vient en dernier : une tabulation dans le nom reste dans le nom.
+            parts = entry.lstrip("\n").split("\t", 2)
             if len(parts) != 3:
                 continue
             added, removed, path = parts

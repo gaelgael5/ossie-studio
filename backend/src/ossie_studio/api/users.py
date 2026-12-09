@@ -11,12 +11,17 @@ from ossie_studio.api.common import UsersRead, UsersWrite
 from ossie_studio.audit.service import UPDATED, audited
 from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
+from ossie_studio.models import User
 from ossie_studio.profiles.service import db_get_profile
 from ossie_studio.teams.service import (
     TeamNotFoundError,
     db_add_user_team,
     db_remove_user_team,
     db_teams_for_users,
+)
+from ossie_studio.users.grants import (
+    resolve_profile_grant_refusal,
+    resolve_team_join_refusal,
 )
 from ossie_studio.users.service import (
     AdminLockoutError,
@@ -55,8 +60,9 @@ async def db_space_rights_for_users(
 ) -> dict[uuid.UUID, list[dict[str, str]]]:
     """Droits par espace de chaque personne : espace, profil et équipe qui le donne."""
     rows = await conn.fetch(
+        # `team_name` est affiché : libellé de l'équipe (ticket 9b3c392d).
         "SELECT ut.user_id, s.id AS space_id, s.name AS space_name, p.name AS profile_name, "
-        "t.name AS team_name FROM user_teams ut "
+        "COALESCE(NULLIF(t.label, ''), t.name) AS team_name FROM user_teams ut "
         "JOIN space_team_profiles stp ON stp.team_id = ut.team_id "
         "JOIN git_spaces s ON s.id = stp.space_id JOIN teams t ON t.id = ut.team_id "
         "JOIN profiles p ON p.id = stp.profile_id "
@@ -128,6 +134,16 @@ async def list_users(
     }
 
 
+def _refuse_grant(code: str, author: User, user_id: uuid.UUID, **target: str) -> ApiError:
+    """Refus de donner des droits (ticket a3d3957d) : 403 nommé, et la tentative est
+    journalisée — c'est une tentative d'élévation, la seule trace qu'il en reste (aucune
+    ligne d'audit : rien n'a été écrit)."""
+    log.warning(
+        "user_grant_refused", reason=code, user_id=str(user_id), author=author.email, **target
+    )
+    return ApiError(code, status_code=403)
+
+
 async def _email(conn: ConnDep, user_id: uuid.UUID) -> str:
     """Empreinte lisible du compte visé, figée dans la ligne d'audit."""
     return str(await conn.fetchval("SELECT email FROM users WHERE id = $1", user_id) or "")
@@ -141,8 +157,15 @@ async def assign_profile(
         profile_id = uuid.UUID(body.profile_id)
     except ValueError:
         raise ApiError("profile_not_found", status_code=404) from None
-    if await db_get_profile(conn, profile_id) is None:
+    profile = await db_get_profile(conn, profile_id)
+    if profile is None:
         raise ApiError("profile_not_found", status_code=404)
+    # Décision de Gael, ticket a3d3957d : `users:write` ne suffit plus pour donner des
+    # droits. Contrôlé ici, côté serveur, avant toute écriture : masquer le choix à l'écran
+    # ne protégerait rien (interdit par le ticket).
+    refusal = await resolve_profile_grant_refusal(conn, user, profile)
+    if refusal is not None:
+        raise _refuse_grant(refusal, user, user_id, profile=str(profile_id))
     try:
         async with audited(
             conn,
@@ -188,12 +211,16 @@ async def add_team(
     conn: ConnDep, user: UsersWrite, user_id: uuid.UUID, body: TeamAddBody
 ) -> dict[str, bool]:
     # Rattachement à la main (origine manuelle) : s'ajoute aux équipes existantes
-    # et n'est jamais retiré par la synchro OIDC. Ne change aucun droit (ticket
-    # suivant pour le profil d'équipe).
+    # et n'est jamais retiré par la synchro OIDC. Il DONNE les droits de l'équipe (son
+    # profil, ses rattachements d'espace) : décision de Gael, ticket a3d3957d, le droit
+    # fort `profiles:write` est alors exigé, comme pour associer un profil à une équipe.
     try:
         team_id = uuid.UUID(body.team_id)
     except ValueError:
         raise ApiError("team_not_found", status_code=404) from None
+    refusal = await resolve_team_join_refusal(conn, user, team_id)
+    if refusal is not None:
+        raise _refuse_grant(refusal, user, user_id, team=str(team_id))
     try:
         async with audited(
             conn,
@@ -218,7 +245,8 @@ async def remove_team(
     conn: ConnDep, user: UsersWrite, user_id: uuid.UUID, team_id: uuid.UUID
 ) -> dict[str, bool]:
     # Retire un rattachement (décision humaine). Idempotent : retirer un
-    # rattachement absent n'est pas une erreur.
+    # rattachement absent n'est pas une erreur. Reste ouvert à `users:write` (ticket
+    # a3d3957d, critère 5) : retirer des droits n'élève personne.
     async with audited(
         conn,
         user,

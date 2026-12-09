@@ -347,11 +347,20 @@ def linked_value(
     properties: Mapping[str, Any], link: ReferentielLink, key: list[str]
 ) -> tuple[Any, ...] | None:
     """La clé que l'objet désigne par ce lien ; None quand il n'en donne aucune
-    partie (propriétés vides : rien à vérifier)."""
+    partie (propriétés vides : rien à vérifier), ou quand une partie est une liste ou un
+    dictionnaire."""
     props = _ordered(link, key)
     if len(props) != len(key) or all(is_empty(properties.get(p)) for p in props):
         return None
-    return tuple(None if is_empty(properties.get(p)) else properties.get(p) for p in props)
+    value = tuple(None if is_empty(properties.get(p)) else properties.get(p) for p in props)
+    # Ticket 3fdce9f3 : une liste ou un dictionnaire n'est pas une clé (non hachable, il
+    # faisait planter `value not in keys` en 500) ; le contrôle du schéma le nomme déjà
+    # (`property_invalid`), le référentiel se tait donc sur tout le lien, même composé.
+    # Ni la partie seule mise à None (elle serait signalée absente : second message), ni
+    # la valeur convertie en texte (une valeur du mauvais type passerait pour valide).
+    if any(isinstance(part, (list, dict)) for part in value):
+        return None
+    return value
 
 
 def shown(value: tuple[Any, ...]) -> str:

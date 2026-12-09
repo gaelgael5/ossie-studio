@@ -244,6 +244,8 @@ describe('Ancres des liens (ticket a1fd0663)', () => {
   it('clic sur un lien, puis sur une ancre : rendu immédiat et écriture ; retour à l’ancre calculée', async () => {
     const fetch = routes(APP, ['sources:read', 'sources:collect'])
     vi.stubGlobal('fetch', fetch)
+    // Ticket aa63e0f2 : l'écriture relit aussi le compteur du brouillon de l'en-tête.
+    const invalidated = vi.spyOn(QueryClient.prototype, 'invalidateQueries')
     wrap(<RawApplication spaceId="s1" branchId="b1" slug="app" selected="" onSelect={() => {}} onOpenClasses={() => {}} />)
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: 'Lien Api → Domain' }))
@@ -263,6 +265,9 @@ describe('Ancres des liens (ticket a1fd0663)', () => {
       from: 'auto',
       to: { side: 'top', at: 0.5 },
     })
+    await waitFor(() => expect(invalidated).toHaveBeenCalledWith({ queryKey: ['draft'] }))
+    expect(invalidated).toHaveBeenCalledWith({ queryKey: ['draftChanges'] })
+    invalidated.mockRestore()
   })
 
   it('remettre l’ancre calculée écrit auto aux deux bouts', async () => {

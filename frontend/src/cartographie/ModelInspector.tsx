@@ -10,6 +10,7 @@ import { ErrorList } from '../components/ErrorList'
 import { PropertySheet } from '../propertyGrid/PropertySheet'
 import { type Schema, objectColor, sameValue } from '../propertyGrid/controls'
 import { sectionsOf, sheetUiSchema } from '../propertyGrid/uischema'
+import { lockHint } from './ObjectLock'
 import { cartoObjectPath } from './ObjectsTab'
 import { linkedProperties, useLinkChoices } from './ReferentielFields'
 import { DisplayIcons } from '../propertyGrid/display'
@@ -172,13 +173,19 @@ function ObjectInspector({
   if (detail.isPending) return <p className="muted">{t('loading')}</p>
   if (detail.error) return <ErrorList messages={errorMessages(t, detail.error)} />
   const { schema, locked } = constrainedSchema(detail.data.schema, choices)
+  // Bug 8e3d90ce : un objet verrouillé (sa fiche, son type pour un objet importé, une
+  // extrémité pour une relation) se lit ici sans se modifier, avec le message de sa fiche
+  // (Gael, 06/12/2026 : « le diagram ne permet que de le pointer »). Le serveur refuse de
+  // toute façon l'enregistrement ; l'écran évite de laisser saisir ce qui sera refusé.
+  const lockNote = lockHint(t, detail.data)
   return (
     <ObjectSheets
       detail={schema === detail.data.schema ? detail.data : { ...detail.data, schema }}
       linked={[...linkedProperties(choices)]}
       locked={locked}
       edit={edit}
-      readOnly={readOnly}
+      readOnly={readOnly || lockNote !== null}
+      lockNote={lockNote}
       refusal={refusal}
       onEdit={onEdit}
       onInvalid={onInvalid}
@@ -229,6 +236,7 @@ function ObjectSheets({
   locked,
   edit,
   readOnly,
+  lockNote,
   refusal,
   onEdit,
   onInvalid,
@@ -239,6 +247,8 @@ function ObjectSheets({
   locked: string[]
   edit: ObjectEdit | undefined
   readOnly: boolean
+  /** Pourquoi l'objet est verrouillé (message de sa fiche) ; null : il ne l'est pas. */
+  lockNote: string | null
   refusal: ObjectRefusal | null
   onEdit: (edit: ObjectEdit | null) => void
   onInvalid: (invalid: boolean) => void
@@ -317,6 +327,11 @@ function ObjectSheets({
           {t('pgOpenSheet')}
         </Link>
       </div>
+      {lockNote ? (
+        <p className="info-note" role="status">
+          {lockNote}
+        </p>
+      ) : null}
       {refusal ? (
         <p className="notice" role="alert">
           {t('pgInspObjectRefused')}

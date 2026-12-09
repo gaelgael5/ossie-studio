@@ -19,7 +19,7 @@ from httpx import AsyncClient
 
 from tests.conftest import db_fetchval
 from tests.test_db_connections import PG_PARAMS, PG_PASSWORD
-from tests.test_secret_owner import Join, admin, join  # noqa: F401 — fixtures partagées
+from tests.test_secret_owner import Join, _recording_github, admin, join  # noqa: F401 — fixtures partagées
 
 MIGRATION = (
     Path(__file__).parents[1] / "src/ossie_studio/db/migrations/0092_connection_owners.sql"
@@ -122,3 +122,84 @@ async def test_la_reprise_donne_le_createur_du_journal(
         "WHERE c.id = $1", connection_id,
     )  # fmt: skip
     assert owner == "ana@example.org"
+
+
+async def test_supprimer_aussi_le_secret_supprime_le_secret_personnel_de_l_appelant(
+    admin: AsyncClient,  # noqa: F811
+    app: FastAPI,
+    join: Join,  # noqa: F811
+) -> None:
+    """Ticket 0c59c37d : la case « supprimer aussi le secret » ne supprimait jamais un
+    secret personnel ; elle n'est proposée que si elle aura un effet."""
+    ana = await join("ana@example.org", CAPS)
+    first = await _personal_pg(ana, "pg-ana", "PG d'Ana")
+    assert (await _listed(ana))["PG d'Ana"]["secret_deletable"] is True
+
+    # Encore cité par une autre connexion : gardé.
+    async with app.state.pool.acquire() as conn:
+        await conn.execute(
+            "INSERT INTO db_connections (label, slug, engine, target, params, secret_slug, "
+            "identity, owner_id) SELECT 'Copie', 'copie', engine, target || '-2', params, "
+            "secret_slug, identity, owner_id FROM db_connections"
+        )
+    copy_id = await db_fetchval(app, "SELECT id FROM db_connections WHERE label = 'Copie'")
+    kept = await ana.delete(f"/api/db-connections/{copy_id}?delete_secret=true")
+    assert kept.status_code == 204
+    assert await db_fetchval(app, "SELECT count(*) FROM secrets WHERE slug = 'pg-ana'") == 1
+
+    # Plus aucun usage : supprimé, avec sa ligne d'audit « personnelle ».
+    removed = await ana.delete(f"/api/db-connections/{first}?delete_secret=true")
+    assert removed.status_code == 204
+    assert await db_fetchval(app, "SELECT count(*) FROM secrets WHERE slug = 'pg-ana'") == 0
+    audit = await db_fetchval(
+        app,
+        "SELECT detail FROM audit_log WHERE object_type = 'secret' AND action = 'deleted' "
+        "AND object_id = 'pg-ana'",
+    )
+    assert audit == {"personal": True}
+
+
+async def test_supprimer_aussi_le_secret_d_une_connexion_de_forge_personnelle(
+    admin: AsyncClient,  # noqa: F811
+    app: FastAPI,
+    join: Join,  # noqa: F811
+) -> None:
+    """Ticket 0c59c37d, côté forge : même règle que pour une connexion de base."""
+    _recording_github(app)
+    ana = await join("ana@example.org", CAPS)
+    secret = await ana.post(
+        "/api/me/secrets",
+        json={"slug": "gh-ana", "label": "Jeton", "category": "github", "value": "jeton-ana"},
+    )
+    assert secret.status_code == 201, secret.text
+    created = await ana.post(
+        "/api/connections",
+        json={
+            "label": "GH",
+            "forge": "github",
+            "url": "https://github.com",
+            "secret_slug": "gh-ana",
+        },
+    )
+    assert created.status_code == 201, created.text
+    listed = (await ana.get("/api/connections")).json()["connections"]
+    assert [c["secret_deletable"] for c in listed] == [True]
+    removed = await ana.delete(f"/api/connections/{created.json()['id']}?delete_secret=true")
+    assert removed.status_code == 204
+    assert await db_fetchval(app, "SELECT count(*) FROM secrets WHERE slug = 'gh-ana'") == 0
+
+
+async def test_supprimer_aussi_le_secret_ne_touche_jamais_le_secret_d_un_autre(
+    admin: AsyncClient,  # noqa: F811
+    app: FastAPI,
+    join: Join,  # noqa: F811
+) -> None:
+    ana = await join("ana@example.org", CAPS)
+    connection_id = await _personal_pg(ana, "pg-ana", "Reprise")
+    async with app.state.pool.acquire() as conn:
+        await conn.execute("UPDATE db_connections SET owner_id = NULL")
+    # L'administrateur (secrets:write) gère la connexion, pas le secret d'Ana.
+    assert (await _listed(admin))["Reprise"]["secret_deletable"] is False
+    removed = await admin.delete(f"/api/db-connections/{connection_id}?delete_secret=true")
+    assert removed.status_code == 204
+    assert await db_fetchval(app, "SELECT count(*) FROM secrets WHERE slug = 'pg-ana'") == 1

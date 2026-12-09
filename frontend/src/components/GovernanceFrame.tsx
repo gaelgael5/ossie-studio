@@ -1,6 +1,7 @@
-import type { ReactNode } from 'react'
+import { Fragment, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
+import { useWorkspace } from '../workspace'
 
 export type GovernanceTab =
   | 'tags'
@@ -68,4 +69,17 @@ export function GovernanceFrame({
       {children}
     </main>
   )
+}
+
+/**
+ * Remonte une page de gouvernance à chaque changement d'espace ou de branche (ticket
+ * d0ed537b) : la gouvernance vit dans le dépôt de chaque espace, par branche, et ses
+ * écritures visent l'espace courant au moment de l'appel. Une sélection ou un formulaire
+ * ouvert dans « Ventes » aurait sinon écrit dans « RH ». Posé sur la route, pas dans
+ * `GovernanceFrame` : l'état à effacer vit dans la page, au-dessus du cadre. La saisie en
+ * cours est perdue sans confirmation (le ticket l'accepte).
+ */
+export function GovernanceRemount({ children }: { children: ReactNode }) {
+  const ws = useWorkspace()
+  return <Fragment key={`${ws.spaceId ?? ''}/${ws.branchId ?? ''}`}>{children}</Fragment>
 }

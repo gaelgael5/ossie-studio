@@ -249,10 +249,17 @@ class Plugin(Protocol):
         ...
 
 
-def matches_globs(globs: list[str], path: str) -> bool:
+def matches_globs(globs: list[str], path: str, *, case_sensitive: bool = False) -> bool:
     """Vrai si l'un des motifs globing matche ce chemin. `**/` est traité comme
     « n'importe quelle profondeur » en complétant par un essai sur le nom de
-    fichier seul."""
+    fichier seul.
+
+    Sans tenir compte de la casse par défaut (ticket ae2183f4) : `Program.CS` est du
+    C#, et « Rechercher les contrats » comparait déjà en minuscules ce que la collecte
+    ignorait. Seule la comparaison l'ignore, jamais le chemin rangé. Les exclusions
+    d'une source passent `case_sensitive=True` : leur comportement ne change pas."""
+    if not case_sensitive:
+        path, globs = path.lower(), [g.lower() for g in globs]
     name = path.rsplit("/", 1)[-1]
     for pattern in globs:
         if fnmatch.fnmatch(path, pattern):

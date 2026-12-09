@@ -55,6 +55,9 @@ profil agent, qui lui donne `read_schema`, suffit.
 `version` : l'empreinte Git du fichier dans la branche lue (même calcul que la
 publication et que la cartographie).
 
+La branche lue est la branche donnée (la base sans `branch`), pour toutes les natures,
+référentiels compris (décision de Gael, ticket 09be0c67 : comme `read_document`).
+
 **Raw en base** (epic « Raw hors du dépôt de travail », ticket 69c297b7) : un schéma
 `raw` ne se lit plus dans le dépôt mais en base, par espace (`raw_documents.py`) ; même
 chemin, même schéma. Sa `version` est l'empreinte (sha256) de son contenu, la même que
@@ -93,9 +96,7 @@ from ossie_studio.mcp_surface import raw_documents
 from ossie_studio.mcp_surface.branch import (
     BranchArgs,
     BranchView,
-    check_view,
     open_branch,
-    open_view,
 )
 from ossie_studio.mcp_surface.core import PrimitiveContext, PrimitiveError
 from ossie_studio.mcp_surface.document_reads import document_error, resolve_document_type
@@ -111,7 +112,7 @@ from ossie_studio.sources.asset_files import extend_name, is_extend_name, load_a
 from ossie_studio.sources.collect_core import RAW_DIR
 from ossie_studio.sources.curation import is_schema_file
 from ossie_studio.sources.paths import ASSETS_DIR, SOURCES_DIR, is_valid_source_slug
-from ossie_studio.spaces.branch_service import db_get_base
+from ossie_studio.tree_guard import is_plain_file
 
 Kind = Literal["raw", "asset", "referentiel", "carto_type"]
 
@@ -327,7 +328,10 @@ def _read_file(
 ) -> Callable[[Path], _File]:
     def read(root: Path) -> _File:
         file = root / target.path
-        if not file.is_file():
+        # Ticket e0083d39 : un fichier atteint par un lien symbolique du dépôt (lui-même
+        # ou un dossier parent) ferait lire un fichier du serveur à l'agent ; il est
+        # introuvable. Vaut pour les trois natures lues ici (asset, référentiel, type).
+        if not is_plain_file(root, file):
             raise PrimitiveError("schema_not_found", path=target.path)
         # Référentiel à usage interne : introuvable pour un agent (ticket a1a25b99).
         if hide_internal and target.kind == "referentiel" and is_internal(root, target.name):
@@ -339,7 +343,18 @@ def _read_file(
             text = data.decode("utf-8")
             raw = load_schema(text)
             schema, extras = _effective(target, file, text, raw) if resolved else (raw, {})
-        except (SchemaReadError, UnicodeDecodeError, CartographieError):
+        except CartographieError as exc:
+            # Décision de Gael (ticket 29c0e047, constat 4) : un type de cartographie que
+            # `parse_type` ne sait pas lire rend le code précis, avec son motif, plutôt que
+            # le générique `schema_invalid` (changement de contrat MCP annoncé) ; les autres
+            # refus de la cartographie gardent `schema_invalid`.
+            if exc.code == "type_unreadable":
+                detail = str(exc.detail.get("detail", ""))
+                raise PrimitiveError(
+                    "carto_type_unreadable", path=target.path, detail=detail
+                ) from None
+            raise PrimitiveError("schema_invalid", path=target.path) from None
+        except (SchemaReadError, UnicodeDecodeError):
             raise PrimitiveError("schema_invalid", path=target.path) from None
         return _File(schema, git_blob_sha(data), extras)
 
@@ -348,7 +363,10 @@ def _read_file(
 
 async def _read_raw(ctx: PrimitiveContext, bv: BranchView, target: Target) -> _File:
     """Un schéma raw, lu en base (ticket 69c297b7) : mêmes refus que par fichier."""
-    found = await raw_documents.raw_object(ctx.conn, bv, target.source, target.name)
+    # Lecture seule : le raw de toute source collectée dans l'espace (ticket 490a4b3c).
+    found = await raw_documents.raw_object(
+        ctx.conn, bv, target.source, target.name, everything=True
+    )
     if found is None:
         raise PrimitiveError("schema_not_found", path=target.path)
     if len(found.content.encode("utf-8")) > MAX_SCHEMA_BYTES:
@@ -417,15 +435,13 @@ def _unpublished(bv: BranchView, target: Target) -> bool:
     return bv.unpublished(target.path)
 
 
-async def _open(ctx: PrimitiveContext, args: ReadSchemaArgs, target: Target) -> BranchView:
-    """Les référentiels vivent sur la branche racine de l'espace : on les y lit,
-    quelle que soit la branche donnée (comme les primitives des référentiels)."""
-    if target.kind != "referentiel":
-        return await open_branch(ctx, args)
-    base = await db_get_base(ctx.conn, args.space_id)
-    if base is None:
-        raise PrimitiveError("schema_not_found", path=target.path)
-    return await open_view(ctx, args.space_id, base.id, with_draft=check_view(args.view))
+async def _open(ctx: PrimitiveContext, args: ReadSchemaArgs) -> BranchView:
+    """La branche donnée (la base sans `branch`), pour toutes les natures. Décision de Gael,
+    ticket 09be0c67 : le modèle d'un référentiel se lit sur la branche donnée, comme
+    `read_document`, `write_documents` et l'écran ; le lire sur la branche de base rendait un
+    schéma et une version qui n'étaient pas ceux qu'opposerait l'écriture. Seule l'API
+    publiée des référentiels (`referentiels/published.py`) lit la base, par conception."""
+    return await open_branch(ctx, args)
 
 
 def _code_schema(args: ReadSchemaArgs) -> dict[str, Any] | None:
@@ -456,7 +472,7 @@ async def read_schema(ctx: PrimitiveContext, args: ReadSchemaArgs) -> dict[str, 
         return static
     target = designate(args)
     await _require(ctx, args, target)
-    bv = await _open(ctx, args, target)
+    bv = await _open(ctx, args)
     hide = not internal.agents_may_see_internal(ctx.caller)
     if target.kind == "raw":
         found = await _read_raw(ctx, bv, target)

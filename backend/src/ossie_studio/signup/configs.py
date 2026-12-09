@@ -9,7 +9,8 @@ Règles d'enregistrement (la page enregistre la liste entière) :
 - même normalisation de domaine que les anciens « Domaines permis » ;
 - un domaine dans une seule configuration, au plus une configuration sans domaine :
   sinon le choix à l'arrivée serait arbitraire ;
-- au plus une équipe OU un profil, jamais les deux ; profil non administrateur. Ni l'un
+- au plus une équipe OU un profil, jamais les deux ; profil non administrateur, équipe
+  dont le profil global n'est pas administrateur (ticket ffdb14e7). Ni l'un
   ni l'autre est permis — Gael, 05/12/2026 : « il faut ajouter une assignation
   automatique à une team non obligatoire. s'il n'y en a pas il ne voit rien. »
 Le choix d'une configuration à l'arrivée est dans `signup/arrival.py`.
@@ -21,8 +22,11 @@ import uuid
 from dataclasses import dataclass
 
 import asyncpg
+import structlog
 
 from ossie_studio.signup.settings import normalized_domains
+
+log = structlog.get_logger(__name__)
 
 
 @dataclass(frozen=True)
@@ -78,7 +82,15 @@ async def resolve_configs(conn: asyncpg.Connection, wanted: list[ConfigInput]) -
 async def _check_targets(conn: asyncpg.Connection, configs: list[ConfigInput]) -> None:
     team_ids = [c.team_id for c in configs if c.team_id is not None]
     profile_ids = [c.profile_id for c in configs if c.profile_id is not None]
-    teams = {r["id"] for r in await conn.fetch("SELECT id FROM teams WHERE id = ANY($1)", team_ids)}
+    teams = {
+        r["id"]: r
+        for r in await conn.fetch(
+            "SELECT t.id, COALESCE(NULLIF(t.label, ''), t.name) AS name, "
+            "coalesce(p.is_admin, false) AS is_admin FROM teams t "
+            "LEFT JOIN profiles p ON p.id = t.profile_id WHERE t.id = ANY($1)",
+            team_ids,
+        )
+    }
     profiles = {
         r["id"]: r["is_admin"]
         for r in await conn.fetch(
@@ -86,8 +98,17 @@ async def _check_targets(conn: asyncpg.Connection, configs: list[ConfigInput]) -
         )
     }
     for config in configs:
-        if config.team_id is not None and config.team_id not in teams:
-            raise ConfigError("signup_config_team_unknown", team=str(config.team_id))
+        if config.team_id is not None:
+            if config.team_id not in teams:
+                raise ConfigError("signup_config_team_unknown", team=str(config.team_id))
+            # Ticket ffdb14e7 : le profil global d'une équipe vaut pour tous ses membres
+            # (`profiles/service.py`, `_global_capabilities`). Désigner une équipe qui
+            # porte le profil Administrateur ferait donc naître des administrateurs, ce
+            # que le refus du profil, plus bas, interdit déjà. Le même profil rattaché à
+            # un espace (`space_team_profiles`) n'est PAS refusé, volontairement : il ne
+            # donne que les capacités de cet espace (cas laissé à la décision de Gael).
+            if teams[config.team_id]["is_admin"]:
+                raise ConfigError("signup_config_team_admin", team=teams[config.team_id]["name"])
         if config.profile_id is not None:
             if config.profile_id not in profiles:
                 raise ConfigError("signup_config_profile_unknown", profile=str(config.profile_id))
@@ -100,12 +121,14 @@ async def db_list_configs(conn: asyncpg.Connection) -> list[dict[str, object]]:
     """Les configurations dans l'ordre de la page, avec leurs domaines (triés), le nom de
     l'équipe ou du profil, et les accès que donne l'équipe (« Espace X (Lecteur) »)."""
     rows = await conn.fetch(
-        "SELECT c.id, c.team_id, t.name AS team_name, c.profile_id, p.name AS profile_name, "
+        # `team_name` est affiché : libellé de l'équipe (ticket 9b3c392d).
+        "SELECT c.id, c.team_id, COALESCE(NULLIF(t.label, ''), t.name) AS team_name, "
+        "c.profile_id, p.name AS profile_name, "
         "coalesce(array_agg(d.domain ORDER BY d.domain) FILTER (WHERE d.domain IS NOT NULL), "
         "'{}') AS domains FROM signup_configs c LEFT JOIN teams t ON t.id = c.team_id "
         "LEFT JOIN profiles p ON p.id = c.profile_id "
         "LEFT JOIN signup_config_domains d ON d.config_id = c.id "
-        "GROUP BY c.id, t.name, p.name ORDER BY c.position, c.created_at"
+        "GROUP BY c.id, t.name, t.label, p.name ORDER BY c.position, c.created_at"
     )
     access = await db_team_access(conn, [r["team_id"] for r in rows if r["team_id"]])
     return [
@@ -159,6 +182,32 @@ async def db_replace_configs(
             "INSERT INTO signup_config_domains (domain, config_id) VALUES ($1, $2)",
             [(domain, config_id) for domain in config.domains],
         )
+
+
+async def db_count_configs_for_team(conn: asyncpg.Connection, team_id: uuid.UUID) -> int:
+    value = await conn.fetchval("SELECT count(*) FROM signup_configs WHERE team_id = $1", team_id)
+    return int(value or 0)
+
+
+async def db_report_admin_signup_teams(conn: asyncpg.Connection) -> list[dict[str, object]]:
+    """Équipes au profil global Administrateur visées par une configuration d'inscription,
+    signalées dans le journal (niveau avertissement, une ligne par équipe).
+
+    Décision de Gael, ticket ffdb14e7 : on refuse désormais de donner ce profil à une telle
+    équipe (`api/teams.py`, `set_team_profile`), mais les cas déjà en base sont seulement
+    signalés au démarrage : ni la configuration ni l'équipe ne sont modifiées, et un compte
+    qui arrive par elle naît encore administrateur tant qu'un administrateur n'a pas tranché.
+    """
+    rows = await conn.fetch(
+        "SELECT t.name, count(*) AS configs FROM signup_configs c "
+        "JOIN teams t ON t.id = c.team_id JOIN profiles p ON p.id = t.profile_id "
+        "WHERE p.is_admin GROUP BY t.name ORDER BY t.name"
+    )
+    found: list[dict[str, object]] = []
+    for row in rows:
+        log.warning("signup_config_admin_team", team=row["name"], configs=row["configs"])
+        found.append({"team": row["name"], "configs": row["configs"]})
+    return found
 
 
 async def db_count_configs_for_profile(conn: asyncpg.Connection, profile_id: uuid.UUID) -> int:

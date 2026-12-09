@@ -87,19 +87,32 @@ function refreshCanvasSize(element: BpmnElement): void {
 /** Le type d'un élément que rien ne rattache à la cartographie : son type BPMN. */
 const BPMN_TYPE = 'bpmn:'
 
+/** Le nom d'un objet dans une table indexée par `type/CLÉ`. Ticket 933068ae, même règle que
+ * `referencedName` des décisions (cfd71bdf) : par son type et sa clé (une clé n'est unique
+ * que dans son type, ticket 421832ee) ; à défaut — type absent ou d'un autre espace — par sa
+ * clé seule si elle ne désigne qu'un objet de la table ; sinon aucun nom, plutôt que celui
+ * d'un autre objet. */
+export function bpmnObjectName(names: ReadonlyMap<string, string>, ref: { cle: string; type?: string }): string | undefined {
+  const exact = ref.type !== undefined ? names.get(`${ref.type}/${ref.cle}`) : undefined
+  if (exact !== undefined) return exact
+  const same = [...names].filter(([key]) => key.slice(key.indexOf('/') + 1) === ref.cle)
+  return same.length === 1 ? same[0]![1] : undefined
+}
+
 /** La recherche d'un processus étendue aux objets liés. `nameOf` : le nom, dans la
  * cartographie, de l'objet de cette clé (rien pour un élément qui n'est rattaché à aucun
  * objet). Le composant applique ce nom à l'élément à l'ouverture ; renommé depuis dans le
  * dessin, l'élément reste trouvé par le nom de son objet, et par le nom des objets que la
  * cartographie relie à cet objet (`related`). Un flux sans nom se lit « source → cible ». */
 export function bpmnLinkedSearch(
-  nameOf: (cle: string) => string | undefined,
+  nameOf: (ref: { cle: string; type?: string }) => string | undefined,
   related?: RelatedNames,
 ): LinkedSearch<BpmnSearchCandidate> {
   return linkedSearch(({ cle, libelle, trouve, objet }) => {
-    const name = nameOf(cle)
     // Rattaché : le composant en garde le type de l'objet ; sinon l'hôte connaît sa clé.
     const typed = !objet.type.startsWith(BPMN_TYPE)
+    // Le type avec la clé (ticket 933068ae) : une clé n'est unique que dans son type.
+    const name = nameOf({ cle, type: typed ? objet.type : undefined })
     return {
       key: cle,
       found: trouve,

@@ -18,6 +18,7 @@ from ossie_studio.audit.service import (
     audited_secret_removal,
 )
 from ossie_studio.connections import ownership
+from ossie_studio.connections.usage import DATABASES, db_citing_counts, refuse_if_cited
 from ossie_studio.crypto import CryptoService
 from ossie_studio.databases.base import VERIFY_TIMEOUT_SECONDS, DbEngineError, DbIdentity, DbTable
 from ossie_studio.databases.registry import get_engine, is_known_engine, list_engine_specs
@@ -41,7 +42,12 @@ from ossie_studio.databases.service import (
 from ossie_studio.deps import ConnDep, get_crypto
 from ossie_studio.errors import ApiError
 from ossie_studio.models import DbConnection, User
-from ossie_studio.secretstore.access import db_remove_secret_with_object
+from ossie_studio.secretstore.access import (
+    SecretActor,
+    can_remove_with_object,
+    db_remove_secret_with_object,
+    secret_actor,
+)
 from ossie_studio.secretstore.service import db_get_secret, resolve_secret_value
 from ossie_studio.secretstore.usages import db_count_secret_usages
 from ossie_studio.slugs import is_valid_slug
@@ -118,7 +124,13 @@ async def _visible(
     return found, who
 
 
-async def _row(conn: ConnDep, c: DbConnection, who: ownership.Viewer) -> dict[str, object]:
+async def _row(
+    conn: ConnDep,
+    c: DbConnection,
+    who: ownership.Viewer,
+    citing: dict[str, int],
+    actor: SecretActor,
+) -> dict[str, object]:
     secret = await db_get_secret(conn, c.secret_slug)
     others = await db_count_secret_usages(conn, c.secret_slug, exclude=("db_connections", c.id))
     return {
@@ -126,6 +138,12 @@ async def _row(conn: ConnDep, c: DbConnection, who: ownership.Viewer) -> dict[st
         "secret_slug": c.secret_slug,
         "secret_label": secret.label if secret is not None else c.secret_slug,
         "secret_used_by_others": others,
+        # La case « supprimer aussi le secret » n'est proposée que si elle aura un
+        # effet (ticket 0c59c37d) : la suppression répond 204 quelle que soit l'issue.
+        "secret_deletable": secret is not None and can_remove_with_object(secret, actor),
+        # Les sources publiées qui la citent (`citing`, lu dans l'index des documents —
+        # ticket 7d7afcd3), comme pour une connexion de forge.
+        "used_by_sources": citing.get(c.slug, 0),
         **ownership.kind(c.owner_id, c.shared, who),
     }
 
@@ -138,7 +156,9 @@ async def list_db_connections(conn: ConnDep, user: ConnectionsRead) -> dict[str,
         for c in await db_list_db_connections(conn)
         if ownership.can_see(c.owner_id, c.shared, who)
     ]
-    return {"connections": [await _row(conn, c, who) for c in connections]}
+    citing = await db_citing_counts(conn, DATABASES)
+    actor = await secret_actor(conn, user)
+    return {"connections": [await _row(conn, c, who, citing, actor) for c in connections]}
 
 
 @router.get("/engines")
@@ -344,6 +364,9 @@ async def delete_db_connection(
     conn: ConnDep, user: ConnectionsWrite, connection_id: uuid.UUID, delete_secret: bool = False
 ) -> None:
     current, _who = await _visible(conn, user, connection_id, manage=True)
+    # Une connexion citée par des sources publiées ne se supprime pas : elles ne se
+    # collecteraient plus, sans que personne soit prévenu (ticket 7d7afcd3).
+    await refuse_if_cited(conn, user, DATABASES, current.slug)
     secret_outcome = "kept"  # noqa: S105  (état journalisé, pas un secret)
     async with audited(
         conn, user, DELETED, "db_connection", connection_id, current.label if current else ""
@@ -377,4 +400,5 @@ async def set_db_connection_shared(
         await ownership.db_set_shared(conn, "db_connections", connection_id, body.shared)
     updated = await db_get_db_connection(conn, connection_id)
     assert updated is not None
-    return await _row(conn, updated, who)
+    citing = await db_citing_counts(conn, DATABASES)
+    return await _row(conn, updated, who, citing, await secret_actor(conn, user))

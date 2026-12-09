@@ -260,7 +260,13 @@ function ItemInspector({
     properties.to = participantChoice
     properties.label = { type: 'string' }
     properties.arrow = enumOf(SEQUENCE_ARROWS, (v) => t(`cartoSeqArrow_${v.replace(/-/g, '_')}`))
-    const objectOf = (id: unknown) => refOf(participants.find((p) => p.id === id)?.extend?.objet)
+    // Ticket 6604f68c : le lien d'un participant est dans `extend.reference` (ticket
+    // 481c0dc1) ; l'ancienne clé `objet` n'arrive plus à l'éditeur (convertie à l'ouverture)
+    // et ne doit pas être relue « au cas où ». L'objet est celui trouvé par le serveur.
+    const objectOf = (id: unknown) => {
+      const reference = asReference(participants.find((p) => p.id === id)?.extend?.reference)
+      return reference ? targetOf(reference, found) : undefined
+    }
     properties.flux = refChoice(
       t,
       refOf(values.flux),

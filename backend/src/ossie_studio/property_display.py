@@ -97,7 +97,8 @@ def _check_rule(name: str, value: str, rule: Any, rendering: str, icons: Icons |
     if hidden:
         return
     color = rule.get("couleur")
-    if not isinstance(color, str) or not COLOR.match(color):
+    # `fullmatch` (ticket 3535728a) : `$` laissait passer un saut de ligne final.
+    if not isinstance(color, str) or not COLOR.fullmatch(color):
         raise ApiError("property_display_color", property=name, value=value, color=str(color))
     icon = rule.get("icone")
     if icon is None and rendering == "icone_texte":

@@ -25,6 +25,9 @@ Gael : le sens d'une valeur s'écrit une fois, dans le contrat).
 
 from __future__ import annotations
 
+import hashlib
+import threading
+from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -92,7 +95,7 @@ def _avro_operations(filename: str, raw: bytes) -> set[str] | None:
     return {message.name for message in found.messages}
 
 
-def read_operations(fmt: str, filename: str, raw: bytes) -> set[str] | None:
+def _read_operations(fmt: str, filename: str, raw: bytes) -> set[str] | None:
     """Les opérations d'un fichier de contrat ; None s'il ne se lit pas."""
     if fmt == FORMAT_OPENAPI:
         return _openapi_operations(raw)
@@ -103,6 +106,36 @@ def read_operations(fmt: str, filename: str, raw: bytes) -> set[str] | None:
     if fmt == FORMAT_AVRO:
         return _avro_operations(filename, raw)
     return set()
+
+
+# Opérations retenues par contenu (ticket cec00d29) : la fiche d'un contrat, et toute
+# écriture qui la rend, relisait et réanalysait chaque version déposée (4,4 s pour trois
+# versions de 0,5 Mo). La clé est l'empreinte du contenu, jamais le nom de la version :
+# deux brouillons peuvent porter deux contenus sous le même nom, et une version
+# remplacée change d'empreinte. Comme `_Catalog.operations` pour les copies raw. Un
+# fichier illisible est retenu aussi (None), pour que la fiche ne le réanalyse pas
+# (`contract_reading`, ticket 4fe25600, le signale).
+_OPERATIONS: OrderedDict[tuple[str, str, bytes], frozenset[str] | None] = OrderedDict()
+_OPERATIONS_MAX = 256
+# Les lectures de l'espace Contrats tournent dans des fils (`asyncio.to_thread`).
+_OPERATIONS_LOCK = threading.Lock()
+
+
+def read_operations(fmt: str, filename: str, raw: bytes) -> set[str] | None:
+    """Les opérations d'un fichier de contrat ; None s'il ne se lit pas."""
+    key = (fmt, filename, hashlib.sha256(raw).digest())
+    with _OPERATIONS_LOCK:
+        if key in _OPERATIONS:
+            _OPERATIONS.move_to_end(key)
+            found = _OPERATIONS[key]
+            return set(found) if found is not None else None
+    read = _read_operations(fmt, filename, raw)
+    computed = frozenset(read) if read is not None else None
+    with _OPERATIONS_LOCK:
+        _OPERATIONS[key] = computed
+        while len(_OPERATIONS) > _OPERATIONS_MAX:
+            _OPERATIONS.popitem(last=False)
+    return set(computed) if computed is not None else None
 
 
 def file_operations(fmt: str, filename: str, raw: bytes) -> set[str]:

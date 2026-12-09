@@ -40,7 +40,7 @@ const GONE = [
 const HEALTHY_DOCS = [{ chemin: 'a', data: { cle: 'APP-MPR', type: 'application', nom: 'Master parcel record' } }]
 const SUMMARY = {
   slug: 'mpr', id: 'MOD-MPR', name: 'mpr', description: '', path: 'p', graphic: 'g', rules: 'r',
-  rules_name: 'standard', views: [], elements: 0, relationships: 0, keys: [], unused_documents: 0, errors: 0,
+  rules_name: 'standard', views: [], elements: 0, relationships: 0, keys: [], refs: [], unused_documents: 0, errors: 0,
   preview: { boxes: [], links: [] }, dates: null, state: null, problems: [],
 }
 

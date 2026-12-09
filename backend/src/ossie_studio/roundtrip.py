@@ -47,6 +47,8 @@ from ruamel.yaml.scalarstring import (
 )
 from ruamel.yaml.util import load_yaml_guess_indent
 
+from ossie_studio.tree_guard import check_write_target
+
 # Identité d'un élément de liste : une valeur comparable, ou None (pas d'identité).
 Identity = Callable[[Any], Hashable | None]
 
@@ -82,18 +84,20 @@ def plain(value: Any) -> Any:
 def _same(a: Any, b: Any) -> bool:
     """Égalité de contenu : `True` n'est pas `1`, mais `400` et `400.0` sont le même
     nombre (l'application écrit volontairement `40.0` sous la forme `40`)."""
-    return _equal(plain(a), plain(b))
+    return equal_values(plain(a), plain(b))
 
 
-def _equal(a: Any, b: Any) -> bool:
+def equal_values(a: Any, b: Any) -> bool:
+    """Égalité de contenu de valeurs ordinaires (voir `_same`) ; publique pour la
+    fusion à trois des brouillons (ticket 9790826a)."""
     if isinstance(a, bool) or isinstance(b, bool):
         return type(a) is type(b) and a == b
     if isinstance(a, (int, float)) and isinstance(b, (int, float)):
         return a == b
     if isinstance(a, dict) and isinstance(b, dict):
-        return a.keys() == b.keys() and all(_equal(a[k], b[k]) for k in a)
+        return a.keys() == b.keys() and all(equal_values(a[k], b[k]) for k in a)
     if isinstance(a, list) and isinstance(b, list):
-        return len(a) == len(b) and all(_equal(x, y) for x, y in zip(a, b, strict=True))
+        return len(a) == len(b) and all(equal_values(x, y) for x, y in zip(a, b, strict=True))
     return type(a) is type(b) and a == b
 
 
@@ -271,6 +275,16 @@ def _finish(text: str, like: str) -> str:
     return text
 
 
+# Élément de liste vide sur sa ligne (`- `, `- - `) : la forme qu'écrit ruamel pour
+# `null`. Sa devinette d'indentation lit un caractère après le tiret et lève IndexError
+# (ticket ab5e8cf9) ; elle devine donc sur une copie où la valeur est écrite `~` (fin
+# de ligne CRLF comprise : `$` ne passe pas devant `\r`). La copie ne sert qu'à
+# deviner : le texte relu et réécrit reste celui du fichier, et un fichier déjà écrit
+# ainsi redevient modifiable. Écrire `null` à la place aurait
+# réécrit toutes les valeurs vides d'un document, même celles que personne n'a touchées.
+_EMPTY_ITEM = re.compile(r"^( *-(?: +-)*) *(\r?)$", flags=re.MULTILINE)
+
+
 def update_yaml(
     old_text: str,
     new: Any,
@@ -288,7 +302,7 @@ def update_yaml(
     try:
         # Indentation devinée sur le texte ; la lecture elle-même garde les
         # guillemets (`preserve_quotes`), que `load_yaml_guess_indent` perd.
-        _guess, indent, offset = load_yaml_guess_indent(old_text)
+        _guess, indent, offset = load_yaml_guess_indent(_EMPTY_ITEM.sub(r"\1 ~\2", old_text))
         data = yaml.load(old_text)
     except YAMLError:
         return fresh(new)
@@ -311,8 +325,86 @@ def _styled(yaml: YAML, new: Any, fresh: Callable[[Any], str]) -> Any:
     try:
         styled = yaml.load(fresh(new))
     except YAMLError:
-        return new
-    return styled if _same(styled, new) else new
+        return _guarded(yaml, new)
+    if _same(styled, new):
+        return styled
+    # Le rendu neuf est écrit par PyYAML (YAML 1.1) et relu ici par ruamel (YAML 1.2) :
+    # un texte comme `08000` ou `1e3` en revient nombre. Rendre alors `new` brut pour
+    # tout le document (ce qui se faisait) laissait ruamel écrire `NO` ou `12:30` sans
+    # guillemets, que l'application relit en booléen ou en nombre. Valeur par valeur,
+    # et quelle que soit la cause de l'écart (ticket e7237858).
+    return _restyled(yaml, styled, normalize(new))
+
+
+_ABSENT = object()
+
+
+def _restyled(yaml: YAML, styled: Any, new: Any) -> Any:
+    """`new`, chaque partie reprise de `styled` là où elle y a la même valeur : un
+    document à déclencheur s'écrit comme le même document sans lui."""
+    if isinstance(styled, CommentedMap) and isinstance(new, dict):
+        wanted = {_typed_key(key): key for key in new}
+        for key in list(styled):
+            match = wanted.pop(_typed_key(key), _ABSENT)
+            if match is _ABSENT:
+                del styled[key]
+            else:
+                styled[key] = _restyled(yaml, styled[key], new[match])
+        # Clé relue autrement (`08` devenue 8) : rien ne dit quelle partie de `styled`
+        # est la sienne. Elle va à la fin, sans le style du rendu neuf — la valeur
+        # juste avant la forme.
+        for key in wanted.values():
+            styled[_guarded(yaml, key)] = _guarded(yaml, new[key])
+        return styled
+    if isinstance(styled, CommentedSeq) and isinstance(new, list) and len(styled) == len(new):
+        for index, item in enumerate(new):
+            styled[index] = _restyled(yaml, styled[index], item)
+        return styled
+    return styled if _same(styled, new) else _guarded(yaml, new)
+
+
+def _typed_key(key: Any) -> tuple[type, Any]:
+    """`"8"`, `8` et `True` sont trois clés (pour un dictionnaire, `1 == True`)."""
+    value = plain(key)
+    return type(value), value
+
+
+# Le résolveur de PyYAML : ce que `yaml.safe_load`, la lecture de l'application, fait
+# d'un texte écrit sans guillemets. C'est lui qui dit si une valeur a besoin d'être
+# protégée, pas une liste de mots : la liste ne serait jamais complète (e7237858).
+_PYYAML = yaml_lib.resolver.Resolver()
+_STR_TAG = "tag:yaml.org,2002:str"
+_FLOAT_TAG = "tag:yaml.org,2002:float"
+
+
+def _pyyaml_tag(text: str) -> str:
+    tag = _PYYAML.resolve(yaml_lib.ScalarNode, text, (True, False))  # type: ignore[no-untyped-call]
+    return str(tag)
+
+
+def _guarded(yaml: YAML, value: Any) -> Any:
+    """`value` donnée telle quelle à ruamel, sous une forme que PyYAML relit avec la
+    même valeur et le même type. ruamel écrit pour YAML 1.2 ; il ne protège que ce
+    que YAML 1.2 lirait autrement."""
+    if isinstance(value, (CommentedMap, CommentedSeq)):
+        return value
+    if isinstance(value, Mapping):
+        return {_guarded(yaml, k): _guarded(yaml, v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_guarded(yaml, v) for v in value]
+    if isinstance(value, str) and not isinstance(value, _QUOTED):
+        # `NO`, `on`, `12:30` : des textes pour ruamel, qui les écrirait nus.
+        return value if _pyyaml_tag(value) == _STR_TAG else SingleQuotedScalarString(value)
+    if isinstance(value, float) and _pyyaml_tag(repr(value)) != _FLOAT_TAG:
+        # `1e+16` : ruamel écrit le `repr`, où YAML 1.1 veut un point — PyYAML le
+        # relirait comme un texte. La forme de PyYAML (`1.0e+16`), relue par ruamel,
+        # se réécrit telle quelle.
+        try:
+            reread = yaml.load(dump_yaml(value))
+        except YAMLError:
+            return value
+        return reread if _same(reread, value) else value
+    return value
 
 
 def _yaml() -> YAML:
@@ -400,7 +492,15 @@ def write_document(
     identity: Identity | None = None,
     keep_order: bool = False,
 ) -> None:
-    """Écrit `new` dans `target` sans réécrire ce qui n'a pas changé."""
+    """Écrit `new` dans `target` sans réécrire ce qui n'a pas changé. Un `target` qui est
+    (ou passe par) un lien symbolique lève `LinkedPathError` (une OSError), sans lire
+    ni écrire."""
+    # Règle de sécurité (tickets 280c9dc9, 15e80eea) : écrivain commun de la
+    # gouvernance, de la cartographie, des domaines et des référentiels. Un lien poussé
+    # sur la forge ferait lire puis réécrire un fichier du serveur ; refusé avant la
+    # lecture. Les dossiers parents le sont aussi pendant une écriture du brouillon
+    # (`tree_guard.writing_under`, posé autour de l'écriture dans la vue).
+    check_write_target(target)
     try:
         old_text: str | None = target.read_text(encoding="utf-8")
     except (FileNotFoundError, UnicodeDecodeError):

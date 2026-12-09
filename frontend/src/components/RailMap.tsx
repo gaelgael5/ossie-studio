@@ -248,6 +248,11 @@ export function RailMap({
         <button type="button" className="btn btn-sm" onClick={onLoadOlder} style={{ marginTop: 8 }}>
           {t('loadOlder')}
         </button>
+      ) : data.offset + data.limit < data.total ? (
+        // Décision de Gael (ticket df547680) : au plafond de 5 000 commits, le serveur rend
+        // `has_more` faux alors qu'il en reste ; la personne doit savoir que l'historique
+        // est tronqué. Déduit de la réponse, sans champ nouveau (format de la route gardé).
+        <p className="muted small">{t('railmapCapped')}</p>
       ) : null}
     </div>
   )

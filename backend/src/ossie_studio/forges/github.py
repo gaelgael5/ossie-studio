@@ -6,6 +6,7 @@ from urllib.parse import quote
 import httpx
 
 from ossie_studio.forges.base import (
+    MALFORMED_BODY,
     PR_CLOSED,
     PR_MERGED,
     PR_OPEN,
@@ -16,6 +17,9 @@ from ossie_studio.forges.base import (
     ForgeRepo,
     PullRequest,
     WriteCheck,
+    check_listing,
+    identity_field,
+    listing_body,
     pr_error,
     repo_path,
 )
@@ -44,16 +48,24 @@ def _pull_request(data: dict[str, Any]) -> PullRequest:
         state = PR_MERGED
     else:
         state = PR_OPEN if data.get("state") == "open" else PR_CLOSED
+    head, base = data.get("head") or {}, data.get("base") or {}
     return PullRequest(
         id=str(data["number"]),
         number=int(data["number"]),
         url=str(data.get("html_url") or ""),
         state=state,
-        source=str((data.get("head") or {}).get("ref") or ""),
-        target=str((data.get("base") or {}).get("ref") or ""),
+        source=str(head.get("ref") or ""),
+        target=str(base.get("ref") or ""),
         author=str((data.get("user") or {}).get("login") or ""),
         title=str(data.get("title") or ""),
+        # Dépôt de la branche source différent de celui de la cible. Un fork supprimé
+        # donne `head.repo` nul : c'est encore un autre dépôt.
+        from_fork=_repo_id(head) != _repo_id(base),
     )
+
+
+def _repo_id(side: dict[str, Any]) -> object:
+    return (side.get("repo") or {}).get("id")
 
 
 async def _send(
@@ -71,11 +83,13 @@ class GitHubStrategy:
             response = await client.get(f"{_api_base(url)}/user", headers=_headers(token))
         except httpx.HTTPError as exc:
             raise ForgeError("connection_url_unreachable") from exc
-        if response.status_code in (401, 403):
+        status = response.status_code
+        # 203 ou redirection : renvoi vers une page de connexion, comme chez Azure.
+        if status in (401, 403, 203) or 300 <= status < 400:
             raise ForgeError("connection_token_invalid")
-        if response.status_code >= 400:
+        if status >= 400:
             raise ForgeError("connection_url_unreachable")
-        return ForgeIdentity(username=str(response.json()["login"]))
+        return ForgeIdentity(username=identity_field(response, "login"))
 
     async def list_repositories(
         self, client: httpx.AsyncClient, url: str, token: str
@@ -83,19 +97,28 @@ class GitHubStrategy:
         repos: list[ForgeRepo] = []
         page = 1
         while True:
-            response = await client.get(
+            # Ticket 35a8631e : forge injoignable, statut d'erreur et corps inattendu sont
+            # des refus nommés, à chaque page (aucune liste partielle rendue complète).
+            response = await _send(
+                client,
+                "GET",
                 f"{_api_base(url)}/user/repos",
-                headers=_headers(token),
+                token,
                 params={
                     "per_page": _PER_PAGE,
                     "page": page,
                     "affiliation": "owner,collaborator,organization_member",
                 },
             )
-            if response.status_code >= 400:
-                raise ForgeError("connection_token_invalid")
-            batch = response.json()
-            repos.extend(ForgeRepo(full_name=r["full_name"], url=r["html_url"]) for r in batch)
+            # Un 404 sur la liste des dépôts de la personne : l'adresse n'est pas une API GitHub.
+            check_listing(response, not_found="connection_url_unreachable")
+            batch = listing_body(response)
+            try:
+                repos.extend(
+                    ForgeRepo(full_name=str(r["full_name"]), url=str(r["html_url"])) for r in batch
+                )
+            except MALFORMED_BODY as exc:
+                raise ForgeError("connection_url_unreachable") from exc
             if len(batch) < _PER_PAGE:
                 return repos
             page += 1
@@ -106,15 +129,20 @@ class GitHubStrategy:
         names: list[str] = []
         page = 1
         while True:
-            response = await client.get(
+            # Ticket 35a8631e : même lecture que la liste des dépôts.
+            response = await _send(
+                client,
+                "GET",
                 f"{_api_base(url)}/repos/{repo}/branches",
-                headers=_headers(token),
+                token,
                 params={"per_page": _PER_PAGE, "page": page},
             )
-            if response.status_code >= 400:
-                raise ForgeError("connection_token_invalid")
-            batch = response.json()
-            names.extend(str(b["name"]) for b in batch)
+            check_listing(response)
+            batch = listing_body(response)
+            try:
+                names.extend(str(b["name"]) for b in batch)
+            except MALFORMED_BODY as exc:
+                raise ForgeError("connection_url_unreachable") from exc
             if len(batch) < _PER_PAGE:
                 return names
             page += 1
@@ -129,7 +157,10 @@ class GitHubStrategy:
             return None
         if response.status_code >= 400:
             return None
-        value = response.json().get("default_branch")
+        try:
+            value = response.json().get("default_branch")
+        except MALFORMED_BODY:
+            return None  # corps inattendu : même repli que toute erreur (ticket cfc6baf5)
         return str(value).removeprefix("refs/heads/") if value else None
 
     async def verify_write(
@@ -145,8 +176,14 @@ class GitHubStrategy:
             return WriteCheck(login=identity.username, can_write=False)
         if response.status_code >= 400:
             raise ForgeError("connection_url_unreachable")
-        permissions = response.json().get("permissions") or {}
-        return WriteCheck(login=identity.username, can_write=bool(permissions.get("push")))
+        try:
+            permissions = response.json().get("permissions") or {}
+            can_write = bool(permissions.get("push"))
+        except MALFORMED_BODY as exc:
+            # Ticket cfc6baf5 : une réponse qui n'est pas celle d'un dépôt (page HTML)
+            # est un refus nommé, pas une erreur 500.
+            raise ForgeError("connection_url_unreachable") from exc
+        return WriteCheck(login=identity.username, can_write=can_write)
 
     def git_username(self) -> str:
         return "x-access-token"

@@ -211,6 +211,18 @@ export interface DmnElement extends HTMLElement, StandardExport {
   select: (cle: string) => boolean
 }
 
+/** Le nom à jour de l'objet d'une référence, parmi les objets référencés rendus par le
+ * serveur. Ticket cfd71bdf : par son type et sa clé (une clé n'est unique que dans son type,
+ * ticket 421832ee) ; à défaut — type absent, ou fichier venu d'un autre espace — par sa clé
+ * seule si elle ne désigne qu'un objet de la liste, règle du serveur pour retrouver un
+ * objet ; sinon aucun nom, et le composant garde le sien plutôt que celui d'un autre objet. */
+export function referencedName(references: ReadonlyArray<CartoDmnObject>, ref: DmnObjectRef): string | undefined {
+  const exact = references.find((r) => r.cle === ref.cle && r.type === ref.type)
+  if (exact) return exact.nom
+  const same = references.filter((r) => r.cle === ref.cle)
+  return same.length === 1 ? same[0]!.nom : undefined
+}
+
 /** La recherche d'une décision étendue aux objets liés : un élément rattaché est aussi
  * trouvé par le nom de son objet dans la cartographie, et par le nom des objets que la
  * cartographie relie à cet objet (`related`). `nameOf` : le nom de l'objet, à jour (rien si
@@ -218,7 +230,7 @@ export interface DmnElement extends HTMLElement, StandardExport {
  * non rattaché n'a pas d'objet derrière lui : il se trouve par son seul nom, et sa clé —
  * l'identifiant DMN, interne au composant — n'est pas montrée comme code. */
 export function dmnLinkedSearch(
-  nameOf: (cle: string) => string | undefined,
+  nameOf: (ref: DmnObjectRef) => string | undefined,
   related?: RelatedNames,
 ): LinkedSearch<DmnSearchCandidate> {
   return linkedSearch(
@@ -226,7 +238,8 @@ export function dmnLinkedSearch(
       key: cle,
       found: trouve,
       label: libelle,
-      linked: rattache ? [nameOf(cle) ?? objet.nom] : [],
+      // Le type avec la clé (ticket cfd71bdf) : une clé n'est unique que dans son type.
+      linked: rattache ? [nameOf({ cle, type: objet.type }) ?? objet.nom] : [],
       object: rattache ? cartoObject(cle, objet.type) : undefined,
       internal: !rattache,
     }),

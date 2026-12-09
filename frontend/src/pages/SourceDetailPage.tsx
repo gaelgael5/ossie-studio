@@ -86,12 +86,6 @@ export function SourceDetailPage() {
   const collectable = !!source?.type && COLLECTABLE_TYPES.includes(source.type)
   const tabList: Tab[] = ['overview', 'collectes', 'scan', 'manifeste', 'raw']
   const effectiveTab: Tab = tab ?? 'collectes'
-  const collections = useQuery({
-    queryKey: ['collections', ws.spaceId, ws.branchId, slug],
-    queryFn: () => api.listCollections(ws.spaceId as string, ws.branchId as string, slug),
-    enabled: ready,
-    retry: false,
-  })
 
   // Collecte en tâche de fond : suivie par le serveur, elle survit à un rechargement.
   const collect = useSourceCollect(ws.spaceId, ws.branchId, slug)
@@ -152,6 +146,19 @@ export function SourceDetailPage() {
           >
             {t('collect')}
           </BusyButton>
+          {/* Décision de Gael (ticket 3abe7ca7) : une collecte figée (forge muette) ne bloque
+              plus la source ; même droit que « Collecter ». Rien n'est inscrit. */}
+          {collect.running ? (
+            <BusyButton
+              type="button"
+              className="btn"
+              busy={collect.stopping}
+              busyText={t('collectStopping')}
+              onClick={() => collect.stop()}
+            >
+              {t('collectStop')}
+            </BusyButton>
+          ) : null}
         </div>
       </div>
 
@@ -179,7 +186,7 @@ export function SourceDetailPage() {
       </div>
 
       <ErrorList messages={[...messages, ...collect.messages]} />
-      {collect.progress && (collect.running || collect.state === 'failed') ? (
+      {collect.progress && (collect.running || collect.state === 'failed' || collect.state === 'stopped') ? (
         <div className="page-section">
           <CollectChecklist
             steps={
@@ -193,6 +200,7 @@ export function SourceDetailPage() {
         </div>
       ) : null}
       {notice ? <p role="status">{notice}</p> : null}
+      {collect.state === 'stopped' ? <p role="status">{t('collectStopped')}</p> : null}
 
       {effectiveTab === 'overview' ? (
         <div className="panel">
@@ -252,42 +260,12 @@ export function SourceDetailPage() {
         </div>
       ) : null}
 
+      {/* Pas de panneau « Historique des collectes » (décision de Gael, ticket 26d6e7a4) : il
+          lisait Git, où les collectes ne s'écrivent plus ; la base ne garde que la dernière. */}
       {effectiveTab === 'collectes' ? (
-        <div className="master-detail">
-          <div className="stack">
-            {report ? <ReportCard report={report} rawExplorerHref={rawExplorerHref} /> : null}
-            {!report ? <div className="empty-note">{t('collectHint')}</div> : null}
-          </div>
-          <div className="panel">
-            <p className="panel-label">{t('collectHistory')}</p>
-            {(collections.data?.collections ?? []).length > 0 ? (
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th>{t('colDate')}</th>
-                    <th>{t('colCommit')}</th>
-                    <th>{t('colMessage')}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {(collections.data?.collections ?? []).map((run) => (
-                    <tr key={run.sha}>
-                      <td>
-                        {new Date(run.date).toLocaleString()}
-                        <div className="muted small">
-                          {run.author}
-                        </div>
-                      </td>
-                      <td className="mono">{run.sha.slice(0, 7)}</td>
-                      <td>{run.message}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            ) : (
-              <p className="muted">{t('noCollections')}</p>
-            )}
-          </div>
+        <div className="stack">
+          {report ? <ReportCard report={report} rawExplorerHref={rawExplorerHref} /> : null}
+          {!report ? <div className="empty-note">{t('collectHint')}</div> : null}
         </div>
       ) : null}
     </main>

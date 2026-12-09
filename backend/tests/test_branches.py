@@ -4,11 +4,14 @@ import subprocess
 import uuid
 from collections.abc import AsyncIterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
+from ossie_studio.api import branches as branches_api
+from ossie_studio.drafts.workdir import DraftWorkdir
 from tests.conftest import bootstrap_admin, create_plain_user, login, wire_fake_idp
 from tests.fake_forge import GOOD_TOKEN, fake_github_app
 
@@ -245,11 +248,259 @@ async def test_revenir_a_une_version(
     assert restore.status_code == 200, restore.text
     assert restore.json()["created"] is True
     assert restore.json()["already_current"] is False
+    # Aucun fichier créé au brouillon : rien à confirmer (décision de Gael, 35c565de).
+    assert restore.json()["created_lost"] == []
     # Le retour va dans le brouillon de la personne (rien n'est poussé).
     draft = await client.get(f"/api/spaces/{space_id}/branches/{branch_id}/draft")
     assert draft.json()["objects"] == [
         {"path": "sources/data.txt", "state": "deleted", "changed_upstream": False}
     ]
+
+
+@pytest.mark.parametrize("fresh_view", [False, True])
+async def test_revenir_a_une_version_meme_brouillon_quel_que_soit_l_etat_de_la_vue(
+    space: tuple[AsyncClient, str, str], app: FastAPI, tmp_path: Path, fresh_view: bool
+) -> None:
+    """Ticket 35c565de : un fichier créé dans le brouillon, absent de la version, était
+    gardé si la vue venait d'être reconstruite (il n'était pas dans son index) et retiré
+    sinon. Le brouillon vaut l'arbre de la version dans les deux cas."""
+    client, space_id, url = space
+    base = await client.post(
+        f"/api/spaces/{space_id}/branches/base", json={"new_ref": "work/principale"}
+    )
+    branch_id = base.json()["id"]
+    await client.post(
+        f"/api/spaces/{space_id}/branches/{branch_id}/versions", json={"label": "Première"}
+    )
+    _push_commit(url, "work/principale", "v2", tmp_path)
+    async with app.state.pool.acquire() as conn:
+        admin_id = await conn.fetchval("SELECT id FROM users WHERE is_bootstrap")
+    workdir = DraftWorkdir(
+        app.state.workdir_manager,
+        app.state.draft_views,
+        app.state.pool,
+        admin_id,
+        uuid.UUID(branch_id),
+    )
+
+    def write(root: Path) -> None:
+        (root / "domaines").mkdir(exist_ok=True)
+        (root / "domaines" / "nouveau.yaml").write_text("x: 1\n")
+        (root / "sources" / "data.txt").write_text("brouillon")
+
+    await workdir.commit_to_branch(
+        uuid.UUID(space_id), "work/principale", url, "x", None, "a", "a", "écrit", write
+    )
+    if fresh_view:
+        # Comme après un redémarrage ou la purge des vues inactives.
+        await app.state.draft_views.discard(uuid.UUID(space_id), "work/principale", admin_id)
+
+    route = f"/api/spaces/{space_id}/branches/{branch_id}/versions/1/restore"
+    # Décision de Gael (35c565de) : le fichier créé serait perdu, la route le dit avant.
+    refused = await client.post(route)
+    assert refused.status_code == 409, refused.text
+    assert refused.json() == {
+        "error": "version_restore_created_lost",
+        "error_args": {"created_lost": ["domaines/nouveau.yaml"]},
+    }
+    restore = await client.post(route, json={"created_lost": ["domaines/nouveau.yaml"]})
+    assert restore.status_code == 200, restore.text
+    assert restore.json()["created_lost"] == ["domaines/nouveau.yaml"]
+    draft = await client.get(f"/api/spaces/{space_id}/branches/{branch_id}/draft")
+    assert draft.json()["objects"] == [
+        {"path": "sources/data.txt", "state": "deleted", "changed_upstream": False}
+    ]
+
+
+def _draft_workdir(app: FastAPI, admin_id: uuid.UUID, branch_id: str) -> DraftWorkdir:
+    return DraftWorkdir(
+        app.state.workdir_manager,
+        app.state.draft_views,
+        app.state.pool,
+        admin_id,
+        uuid.UUID(branch_id),
+    )
+
+
+async def _version_then_created_file(
+    client: AsyncClient, app: FastAPI, space_id: str, url: str, tmp_path: Path
+) -> tuple[str, DraftWorkdir]:
+    """Version 1, la tête avance, puis le brouillon crée `domaines/nouveau.yaml` et
+    modifie `sources/data.txt`."""
+    base = await client.post(
+        f"/api/spaces/{space_id}/branches/base", json={"new_ref": "work/principale"}
+    )
+    branch_id = base.json()["id"]
+    await client.post(
+        f"/api/spaces/{space_id}/branches/{branch_id}/versions", json={"label": "Première"}
+    )
+    _push_commit(url, "work/principale", "v2", tmp_path)
+    async with app.state.pool.acquire() as conn:
+        admin_id = await conn.fetchval("SELECT id FROM users WHERE is_bootstrap")
+    workdir = _draft_workdir(app, admin_id, branch_id)
+
+    def write(root: Path) -> None:
+        (root / "domaines").mkdir(exist_ok=True)
+        (root / "domaines" / "nouveau.yaml").write_text("x: 1\n")
+        (root / "sources" / "data.txt").write_text("brouillon")
+
+    await workdir.commit_to_branch(
+        uuid.UUID(space_id), "work/principale", url, "x", None, "a", "a", "écrit", write
+    )
+    return branch_id, workdir
+
+
+_DRAFT_BEFORE = [
+    {"path": "domaines/nouveau.yaml", "state": "created", "changed_upstream": False},
+    {"path": "sources/data.txt", "state": "modified", "changed_upstream": False},
+]
+
+
+@pytest.mark.parametrize(
+    "accepted",
+    [None, [], ["autre.yaml"]],
+    ids=["sans_corps", "liste_vide", "liste_perimee"],
+)
+async def test_revenir_a_une_version_perte_non_confirmee_refus_brouillon_intact(
+    space: tuple[AsyncClient, str, str], app: FastAPI, tmp_path: Path, accepted: list[str] | None
+) -> None:
+    """Décision de Gael (35c565de) : sans la confirmation de chaque fichier créé perdu, le
+    retour est refusé avec la liste, et le brouillon n'est pas touché (contenu compris)."""
+    client, space_id, url = space
+    branch_id, workdir = await _version_then_created_file(client, app, space_id, url, tmp_path)
+    route = f"/api/spaces/{space_id}/branches/{branch_id}/versions/1/restore"
+    refused = await (
+        client.post(route)
+        if accepted is None
+        else client.post(route, json={"created_lost": accepted})
+    )
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["error"] == "version_restore_created_lost"
+    assert refused.json()["error_args"]["created_lost"] == ["domaines/nouveau.yaml"]
+    draft = await client.get(f"/api/spaces/{space_id}/branches/{branch_id}/draft")
+    assert draft.json()["objects"] == _DRAFT_BEFORE
+    read = await workdir.read_file(
+        uuid.UUID(space_id), "work/principale", url, "x", None, "domaines/nouveau.yaml"
+    )
+    assert read == "x: 1\n"
+
+
+async def test_revenir_a_une_version_confirmation_plus_large_acceptee(
+    space: tuple[AsyncClient, str, str], app: FastAPI, tmp_path: Path
+) -> None:
+    """Un fichier confirmé qui n'est plus au brouillon ne bloque pas : seule compte la
+    perte réelle, entièrement confirmée."""
+    client, space_id, url = space
+    branch_id, _ = await _version_then_created_file(client, app, space_id, url, tmp_path)
+    restore = await client.post(
+        f"/api/spaces/{space_id}/branches/{branch_id}/versions/1/restore",
+        json={"created_lost": ["domaines/nouveau.yaml", "domaines/parti.yaml"]},
+    )
+    assert restore.status_code == 200, restore.text
+    assert restore.json()["created_lost"] == ["domaines/nouveau.yaml"]
+
+
+async def test_revenir_a_une_version_inconnue_refus_avant_la_confirmation(
+    space: tuple[AsyncClient, str, str], app: FastAPI, tmp_path: Path
+) -> None:
+    """Version inconnue : `version_not_found`, pas une demande de confirmation."""
+    client, space_id, url = space
+    branch_id, _ = await _version_then_created_file(client, app, space_id, url, tmp_path)
+    refused = await client.post(f"/api/spaces/{space_id}/branches/{branch_id}/versions/9/restore")
+    assert refused.status_code == 404, refused.text
+    assert refused.json()["error"] == "version_not_found"
+    draft = await client.get(f"/api/spaces/{space_id}/branches/{branch_id}/draft")
+    assert draft.json()["objects"] == _DRAFT_BEFORE
+
+
+@pytest.mark.parametrize(
+    "body", [{"created_lost": "domaines/nouveau.yaml"}, {"created_lost": [], "force": True}]
+)
+async def test_revenir_a_une_version_corps_mal_forme_refus(
+    space: tuple[AsyncClient, str, str], app: FastAPI, tmp_path: Path, body: dict[str, object]
+) -> None:
+    client, space_id, url = space
+    branch_id, _ = await _version_then_created_file(client, app, space_id, url, tmp_path)
+    refused = await client.post(
+        f"/api/spaces/{space_id}/branches/{branch_id}/versions/1/restore", json=body
+    )
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["error"] == "invalid_request"
+    draft = await client.get(f"/api/spaces/{space_id}/branches/{branch_id}/draft")
+    assert draft.json()["objects"] == _DRAFT_BEFORE
+
+
+def _push_files(url: str, ref: str, files: dict[str, str | None], tmp: Path) -> None:
+    """Un commit poussé par un autre clone : chaque fichier écrit, ou supprimé (None)."""
+    clone = tmp / f"clone-{uuid.uuid4().hex[:6]}"
+    git = ("git", "-c", "user.email=a@a", "-c", "user.name=a")
+    subprocess.run(
+        [*git, "clone", "-q", "-b", ref, url.removeprefix("file://"), str(clone)],
+        check=True,
+        capture_output=True,
+    )
+    for rel, text in files.items():
+        if text is None:
+            (clone / rel).unlink()
+            continue
+        (clone / rel).parent.mkdir(parents=True, exist_ok=True)
+        (clone / rel).write_text(text)
+    for args in (["add", "-A"], ["commit", "-q", "-m", "change"], ["push", "-q", "origin", ref]):
+        subprocess.run([*git, *args], cwd=clone, check=True, capture_output=True)
+
+
+@pytest.mark.parametrize("fresh_view", [False, True])
+async def test_revenir_a_une_version_fichiers_modifie_supprime_et_recree(
+    space: tuple[AsyncClient, str, str], app: FastAPI, tmp_path: Path, fresh_view: bool
+) -> None:
+    """Critères 2 et 3 de 35c565de : un fichier supprimé et un fichier recréé (absent de
+    la tête, présent dans la version) prennent le contenu de la version, que la vue soit
+    fraîche ou non."""
+    client, space_id, url = space
+    base = await client.post(
+        f"/api/spaces/{space_id}/branches/base", json={"new_ref": "work/principale"}
+    )
+    branch_id = base.json()["id"]
+    _push_files(url, "work/principale", {"a.yaml": "a: 1\n", "b.yaml": "b: 1\n"}, tmp_path)
+    await client.post(
+        f"/api/spaces/{space_id}/branches/{branch_id}/versions", json={"label": "Première"}
+    )
+    _push_files(url, "work/principale", {"a.yaml": "a: 2\n", "b.yaml": None}, tmp_path)
+    async with app.state.pool.acquire() as conn:
+        admin_id = await conn.fetchval("SELECT id FROM users WHERE is_bootstrap")
+    workdir = DraftWorkdir(
+        app.state.workdir_manager,
+        app.state.draft_views,
+        app.state.pool,
+        admin_id,
+        uuid.UUID(branch_id),
+    )
+
+    def write(root: Path) -> None:
+        (root / "a.yaml").unlink()
+        (root / "b.yaml").write_text("b: brouillon\n")
+
+    await workdir.commit_to_branch(
+        uuid.UUID(space_id), "work/principale", url, "x", None, "a", "a", "écrit", write
+    )
+    if fresh_view:
+        await app.state.draft_views.discard(uuid.UUID(space_id), "work/principale", admin_id)
+
+    route = f"/api/spaces/{space_id}/branches/{branch_id}/versions/1/restore"
+    # Lecture prudente de la décision (35c565de) : un fichier créé dont le chemin existe
+    # dans la version perd aussi son contenu de brouillon ; il est listé.
+    refused = await client.post(route)
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["error_args"]["created_lost"] == ["b.yaml"]
+    restore = await client.post(route, json={"created_lost": ["b.yaml"]})
+    assert restore.status_code == 200, restore.text
+    draft = await client.get(f"/api/spaces/{space_id}/branches/{branch_id}/draft")
+    assert draft.json()["objects"] == [
+        {"path": "a.yaml", "state": "modified", "changed_upstream": False},
+        {"path": "b.yaml", "state": "created", "changed_upstream": False},
+    ]
+    read = await workdir.read_file(uuid.UUID(space_id), "work/principale", url, "x", None, "b.yaml")
+    assert read == "b: 1\n"
 
 
 async def test_railmap_lignes_gare_et_non_publie(
@@ -278,6 +529,33 @@ async def test_railmap_lignes_gare_et_non_publie(
     # Une gare (version 1) ; plus jamais d'arrêt « non publié » (pas de commit local).
     assert any(n["kind"] == "version" and n["number"] == 1 for n in body["nodes"])
     assert not any(n["kind"] == "unpublished" for n in body["nodes"])
+
+
+async def test_railmap_plafond_atteint_has_more_faux(
+    space: tuple[AsyncClient, str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ticket df547680 : au plafond, « Charger plus anciens » relisait le même dessin."""
+    from ossie_studio.api import spaces as spaces_api
+
+    client, space_id, url = space
+    await client.post(f"/api/spaces/{space_id}/branches/base", json={"new_ref": "work/principale"})
+    for text in ("v1", "v2", "v3"):
+        _push_commit(url, "work/principale", text, tmp_path)
+    monkeypatch.setattr(spaces_api, "_RAILMAP_MAX", 2)
+
+    under = (await client.get(f"/api/spaces/{space_id}/railmap?limit=1")).json()
+    assert len(under["nodes"]) == 1
+    assert under["has_more"] is True
+    for limit in (2, 3, 10**9):
+        body = (await client.get(f"/api/spaces/{space_id}/railmap?limit={limit}")).json()
+        assert len(body["nodes"]) == 2, limit
+        assert body["total"] > 2
+        assert body["has_more"] is False, limit
+    # Limite nulle ou négative : fenêtre bornée, pas d'erreur (critère 4).
+    for limit in (0, -5):
+        response = await client.get(f"/api/spaces/{space_id}/railmap?limit={limit}")
+        assert response.status_code == 200, response.text
+        assert len(response.json()["nodes"]) == 1
 
 
 async def test_detail_d_un_commit_du_diagramme(
@@ -389,3 +667,95 @@ async def test_base_branche_inconnue_ou_choix_ambigu(space: tuple[AsyncClient, s
     )
     assert both.status_code == 400
     assert "base_ref_required" in both.json()["error_args"]["fields"]
+
+
+# --- Deux demandes qui se croisent (ticket 3923f0b7) ---------------------------------------
+
+
+def _rival_insert_first(monkeypatch: pytest.MonkeyPatch, kind: str, git_ref: str) -> None:
+    """Une autre demande enregistre sa branche juste avant la nôtre (entre le choix de
+    l'identifiant interne et l'insertion) : la fenêtre de la course, rendue déterministe."""
+    real = branches_api.db_create_branch
+    done: list[bool] = []
+
+    async def rival_then_real(conn: Any, space_id: uuid.UUID, *args: Any, **kwargs: Any) -> Any:
+        if not done:
+            done.append(True)
+            await conn.execute(
+                "INSERT INTO space_branches (space_id, label, slug, kind, git_ref) "
+                "VALUES ($1, $2, $3, $4, $2)",
+                space_id,
+                git_ref,
+                git_ref.replace("/", "-"),
+                kind,
+            )
+        return await real(conn, space_id, *args, **kwargs)
+
+    monkeypatch.setattr(branches_api, "db_create_branch", rival_then_real)
+
+
+async def _branch_rows(app: FastAPI, space_id: str) -> list[tuple[str, str, str]]:
+    async with app.state.pool.acquire() as conn:
+        rows = await conn.fetch(
+            "SELECT kind, slug, git_ref FROM space_branches WHERE space_id = $1 ORDER BY slug",
+            uuid.UUID(space_id),
+        )
+    return [(r["kind"], r["slug"], r["git_ref"]) for r in rows]
+
+
+@pytest.mark.parametrize("rival_ref", ["main", "autre"], ids=["meme-base", "autre-base"])
+async def test_adopter_la_base_croisee_rend_la_base_existante(
+    space: tuple[AsyncClient, str, str],
+    app: FastAPI,
+    monkeypatch: pytest.MonkeyPatch,
+    rival_ref: str,
+) -> None:
+    """Critères 1 et 2 : une autre demande a enregistré la base (la même ou une autre)
+    pendant la nôtre ; une seule base, la réponse est la base existante avec
+    `already_exists`, pas une erreur 500."""
+    client, space_id, _ = space
+    _rival_insert_first(monkeypatch, "base", rival_ref)
+    response = await client.post(f"/api/spaces/{space_id}/branches/base", json={"git_ref": "main"})
+    assert response.status_code == 201, response.text
+    assert response.json()["already_exists"] is True
+    assert response.json()["git_ref"] == rival_ref
+    assert await _branch_rows(app, space_id) == [("base", rival_ref, rival_ref)]
+
+
+async def test_deux_filles_au_meme_identifiant_interne_existent_toutes_deux(
+    space: tuple[AsyncClient, str, str], app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Critère 3 : `feat-x` est enregistrée pendant la création de `feat/x` (même
+    identifiant interne) ; les deux branches existent, sous deux identifiants."""
+    client, space_id, _ = space
+    await client.post(f"/api/spaces/{space_id}/branches/base", json={"git_ref": "main"})
+    _rival_insert_first(monkeypatch, "child", "feat-x")
+    response = await client.post(
+        f"/api/spaces/{space_id}/branches/child", json={"new_ref": "feat/x"}
+    )
+    assert response.status_code == 201, response.text
+    assert response.json()["git_ref"] == "feat/x" and "already_exists" not in response.json()
+    assert await _branch_rows(app, space_id) == [
+        ("child", "feat-x", "feat-x"),
+        ("child", "feat-x-2", "feat/x"),
+        ("base", "main", "main"),
+    ]
+
+
+async def test_meme_fille_croisee_rend_le_rejeu(
+    space: tuple[AsyncClient, str, str], app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Critère 4 : la même fille est enregistrée par une autre demande pendant la nôtre ;
+    une seule branche, la réponse est le rejeu."""
+    client, space_id, _ = space
+    await client.post(f"/api/spaces/{space_id}/branches/base", json={"git_ref": "main"})
+    _rival_insert_first(monkeypatch, "child", "feat/x")
+    response = await client.post(
+        f"/api/spaces/{space_id}/branches/child", json={"new_ref": "feat/x"}
+    )
+    assert response.status_code == 201, response.text
+    assert response.json()["already_exists"] is True
+    assert await _branch_rows(app, space_id) == [
+        ("child", "feat-x", "feat/x"),
+        ("base", "main", "main"),
+    ]

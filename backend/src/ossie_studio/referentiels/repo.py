@@ -52,6 +52,7 @@ from ossie_studio.schema_extend import (
     write_property_settings,
 )
 from ossie_studio.slugs import is_valid_slug
+from ossie_studio.tree_guard import crosses_link, is_plain_file
 
 REFERENTIELS_DIR = "referentiels"
 MODEL_FILE = "modele.schema.yaml"
@@ -92,7 +93,20 @@ def import_paths(name: str, decl: ImportDeclaration) -> list[str]:
 
 
 def _exists(root: Path, name: str) -> bool:
-    return (root / model_path(name)).is_file()
+    """Le référentiel existe : son modèle est un fichier ordinaire. Règle de sécurité
+    (ticket 15e80eea) : un modèle, un dossier `referentiels/<nom>` ou `referentiels/`
+    qui est un lien symbolique du dépôt désigne un fichier du serveur ; le référentiel
+    n'existe alors pas, pour la liste comme pour la lecture, l'écriture et la suppression
+    (toutes passent par ici)."""
+    return is_plain_file(root, root / model_path(name))
+
+
+def _refuse_linked(root: Path, name: str) -> None:
+    """Refuse (`draft_path_invalid`) d'écrire un référentiel dont le modèle ou les
+    valeurs passent par un lien symbolique : l'écriture irait dans un fichier du serveur
+    (ticket 15e80eea)."""
+    if any(crosses_link(root, root / rel) for rel in (model_path(name), values_path(name))):
+        raise ReferentielError("draft_path_invalid", name=name)
 
 
 def list_referentiels(root: Path) -> list[str]:
@@ -129,11 +143,22 @@ def read_imports(root: Path, name: str) -> list[Import]:
 def read_referentiel(root: Path, name: str) -> Referentiel:
     if not _exists(root, name):
         raise ReferentielError("referentiel_not_found", 404, name=name)
-    model = load_model((root / model_path(name)).read_text(encoding="utf-8"))
+    # Ticket cd2326e5 : un modèle ou des valeurs non UTF-8 sont illisibles, avec le refus
+    # nommé d'un contenu faux, que les règles de validation savent ranger ; non converti,
+    # `UnicodeDecodeError` faisait échouer les règles `referentiel` et `domain`.
+    try:
+        model = load_model((root / model_path(name)).read_text(encoding="utf-8"))
+    except UnicodeDecodeError:
+        raise ReferentielError("model_unreadable", name=name) from None
     if not isinstance(model, dict):
         raise ReferentielError("model_unreadable", name=name)
     values_file = root / values_path(name)
-    values = load_values(values_file.read_text(encoding="utf-8")) if values_file.is_file() else []
+    # Des valeurs liées ne sont pas lues (ticket 15e80eea) : comme un fichier absent.
+    plain = is_plain_file(root, values_file)
+    try:
+        values = load_values(values_file.read_text(encoding="utf-8")) if plain else []
+    except UnicodeDecodeError:
+        raise ReferentielError("values_unreadable", name=name) from None
     if not isinstance(values, list):
         raise ReferentielError("values_unreadable", name=name)
     return Referentiel(name, model, values, read_imports(root, name))
@@ -241,7 +266,7 @@ def is_internal(root: Path, name: str) -> bool:
         path = root / model_path(name)
     except ReferentielError:
         return False
-    if not path.is_file():
+    if not is_plain_file(root, path):
         return False
     try:
         model = load_model(path.read_text(encoding="utf-8"))
@@ -265,6 +290,7 @@ def write_referentiel(
     être libre (« referentiel_name_taken ») ; sinon il doit exister. Modèle puis
     valeurs validés avant toute écriture ; sortie déterministe."""
     referentiel_dir(name)
+    _refuse_linked(root, name)
     checked_model = validate_model(model)
     checked_values = validate_values(checked_model, values)
     exists = _exists(root, name)

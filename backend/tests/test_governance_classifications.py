@@ -7,8 +7,16 @@ import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
+from ossie_studio.governance import actions
+from ossie_studio.governance.classifications import derive_scheme_id
+from ossie_studio.governance.repo import Scheme
+from ossie_studio.governance.yaml_io import (
+    SchemeImportError,
+    export_scheme_yaml,
+    parse_scheme_yaml,
+)
 from tests.conftest import create_plain_user, login
-from tests.space_fixture import Rebased, make_api_space
+from tests.space_fixture import Rebased, forge_edit, make_api_space
 
 
 @pytest.fixture
@@ -167,3 +175,291 @@ async def test_non_admin_refuse(user_client: Rebased) -> None:
     assert (await user_client.get("/api/governance/classifications")).status_code == 403
     created = await user_client.post("/api/governance/classifications", json={"name": "X"})
     assert created.status_code == 403
+
+
+# --- Identifiant déduit du nom : la règle commune des slugs (ticket 9feb017e) ------------
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("Œuvres protégées", "oeuvres-protegees"),
+        ("Straße", "strasse"),
+        ("Cæsar", "caesar"),
+        ("Sensibilité", "sensibilite"),  # sans ces lettres : comme avant
+        ("a" * 63 + " b", "a" * 63),  # coupé à 64 sans tiret final
+        ("???", ""),
+        ("機密性", ""),
+    ],
+)
+def test_derive_scheme_id_suit_slugify(name: str, expected: str) -> None:
+    assert derive_scheme_id(name) == expected
+
+
+def test_creer_un_schema_sans_id_identifiant_de_la_regle_commune(tmp_path: Path) -> None:
+    created = actions.create_scheme(tmp_path, {"name": "Œuvres protégées"}, [])
+    assert created.id == "oeuvres-protegees"
+    assert (tmp_path / "governance/classifications/oeuvres-protegees.yaml").is_file()
+    # Sans lettre latine ni chiffre : refusé, pas d'identifiant de repli.
+    with pytest.raises(actions.GovernanceRefused) as refused:
+        actions.create_scheme(tmp_path, {"name": "???"}, [])
+    assert (refused.value.status, refused.value.detail) == (400, {"fields": ["scheme_id_invalid"]})
+
+
+async def test_route_creer_sans_id_identifiant_de_la_regle_commune(admin: Rebased) -> None:
+    created = await admin.post("/api/governance/classifications", json={"name": "Cæsar"})
+    assert (created.status_code, created.json()["id"]) == (201, "caesar")
+    refused = await admin.post("/api/governance/classifications", json={"name": "機密性"})
+    assert refused.status_code == 400, refused.text
+
+
+# --- Identifiant fourni à l'import (ticket be10c691) -------------------------------------
+
+_LEVELS = "levels:\n- name: Haut\n  short_name: H\n"
+
+
+@pytest.mark.parametrize(
+    "given",
+    [
+        '"Sensibilité Données"',
+        "RGPD",
+        '" rgpd "',
+        '"a/b"',
+        '".cache"',
+        "12",
+        "[a, b]",
+        "a" * 65,
+    ],
+)
+def test_import_id_fourni_mal_forme_refuse(given: str) -> None:
+    with pytest.raises(SchemeImportError) as refused:
+        parse_scheme_yaml(f"id: {given}\nname: Sensibilité\n{_LEVELS}")
+    assert str(refused.value).startswith("id")
+
+
+@pytest.mark.parametrize("given", ['""', '"   "', "null"])
+def test_import_id_vide_deduit_du_nom(given: str) -> None:
+    assert parse_scheme_yaml(f"id: {given}\nname: Sensibilité\n{_LEVELS}").id == "sensibilite"
+
+
+def test_import_sans_id_nom_inexploitable_refuse() -> None:
+    with pytest.raises(SchemeImportError):
+        parse_scheme_yaml(f"name: 機密性\n{_LEVELS}")
+
+
+def test_import_aller_retour_de_l_export_garde_l_identifiant() -> None:
+    parsed = parse_scheme_yaml(SCHEME_YAML)
+    scheme = Scheme(parsed.id, parsed.name, "", "", False, True)
+    assert parse_scheme_yaml(export_scheme_yaml(scheme, [])).id == "classification"
+
+
+async def test_route_import_id_irregulier_400_jamais_404(admin: Rebased) -> None:
+    url = "/api/governance/classifications/import"
+    rgpd = SCHEME_YAML.replace("classification", "rgpd")
+    assert (await admin.post(url, json={"yaml": rgpd})).status_code == 201
+    for text in (
+        f'id: "Sensibilité Données"\nname: S\n{_LEVELS}',
+        f"id: RGPD\nname: R\n{_LEVELS}",
+        f'id: "a/b"\nname: X\n{_LEVELS}',
+        f"name: 機密性\n{_LEVELS}",
+    ):
+        refused = await admin.post(url, json={"yaml": text})
+        assert (refused.status_code, refused.json()["error"]) == (400, "scheme_import_invalid")
+    listing = (await admin.get("/api/governance/classifications")).json()
+    assert [s["id"] for s in _schemes(listing)] == ["rgpd"]
+
+
+def test_import_sans_id_identifiant_de_la_regle_commune() -> None:
+    parsed = parse_scheme_yaml("name: Straße\nlevels:\n- name: Haut\n  short_name: H\n")
+    assert parsed.id == "strasse"
+
+
+def _unsafe_ids_tree(root: Path) -> None:
+    """Deux fichiers écrits à la main dont l'identifiant ne peut pas devenir un nom de
+    fichier (`a/b`), à côté de fichiers sains — dont un schéma à corriger."""
+    files = {
+        "governance/classifications/casse.yaml": 'id: "a/b"\nname: Cassé\n',
+        "governance/classifications/sain.yaml": "id: sain\nname: Sain\n",
+        "governance/classifications/sans-nom.yaml": "id: sans-nom\nname: ''\n",
+        "governance/certifications/mauvaise.yaml": 'id: "x/y"\nname: X\nrank: 1\ntag: a/b\n',
+        "governance/certifications/or.yaml": "id: or\nname: Or\nrank: 1\ntag: certif/or\n",
+        # Sans `id` : l'identifiant est le nom du fichier, ici « .cache », refusé aussi.
+        "governance/classifications/.cache.yaml": "name: Caché\n",
+    }
+    for rel, text in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text, encoding="utf-8")
+
+
+def test_identifiant_avec_barre_signale_le_fichier_sans_faire_echouer_la_validation(
+    tmp_path: Path,
+) -> None:
+    """Ticket a1f86c01 : un identifiant « a/b » écrit à la main faisait lever
+    `InvalidGovernanceId` et échouer la validation de tout l'espace ; le fichier est
+    désormais nommé dans un problème, et les autres fichiers sont toujours contrôlés."""
+    from ossie_studio.governance.rules import GovernanceAssetsRule, GovernanceRule
+
+    _unsafe_ids_tree(tmp_path)
+    findings = {(f.path, f.message_code) for f in GovernanceRule().check(tmp_path)}
+    assert ("governance/classifications/casse.yaml", "governance_id_invalid") in findings
+    assert ("governance/certifications/mauvaise.yaml", "governance_id_invalid") in findings
+    assert ("governance/classifications/.cache.yaml", "governance_id_invalid") in findings
+    assert ("governance/classifications/sans-nom.yaml", "scheme_name_required") in findings
+    assert not any(path.endswith(("sain.yaml", "or.yaml")) for path, _code in findings)
+    changed = {"governance/certifications/mauvaise.yaml"}
+    assert GovernanceAssetsRule().dependents(tmp_path, changed) == {}
+
+
+def test_identifiant_avec_barre_ecarte_des_listes_mcp(tmp_path: Path) -> None:
+    """Ticket a1f86c01 : la liste MCP des classifications et des certifications rend les
+    autres documents au lieu d'échouer."""
+    from ossie_studio.mcp_surface import document_type_lists
+    from ossie_studio.mcp_surface.document_type_base import ListQuery
+
+    _unsafe_ids_tree(tmp_path)
+    query = ListQuery({}, {})
+    schemes = document_type_lists.classifications(tmp_path, query)
+    assert sorted(i.path for i in schemes) == [
+        "governance/classifications/sain.yaml",
+        "governance/classifications/sans-nom.yaml",
+    ]
+    certs = document_type_lists.certifications(tmp_path, query)
+    assert [i.path for i in certs] == ["governance/certifications/or.yaml"]
+
+
+# --- Identifiant fourni à la création (décision de Gael, tickets be10c691 et 9feb017e) ---
+
+
+@pytest.mark.parametrize(
+    "given", ["Mon Schéma", "RGPD", " rgpd ", "rgpd ", "a/b", ".cache", "a--b", "a" * 65]
+)
+def test_creer_un_schema_id_fourni_invalide_refuse(tmp_path: Path, given: str) -> None:
+    """Décision de Gael : un identifiant fourni invalide est refusé partout, à la création
+    comme à l'import ; avant, la création le ramenait en silence (« Mon Schéma » devenait
+    `mon-schema`). Rien n'est écrit."""
+    with pytest.raises(actions.GovernanceRefused) as refused:
+        actions.create_scheme(tmp_path, {"id": given, "name": "Sensibilité"}, [])
+    assert refused.value.status == 400
+    assert refused.value.detail == {"fields": ["scheme_id_malformed"]}
+    assert not (tmp_path / "governance/classifications").exists()
+
+
+@pytest.mark.parametrize("given", ["", "   "])
+def test_creer_un_schema_sans_id_le_deduit_du_nom(tmp_path: Path, given: str) -> None:
+    created = actions.create_scheme(tmp_path, {"id": given, "name": "Sensibilité"}, [])
+    assert created.id == "sensibilite"
+
+
+def test_creer_un_schema_id_fourni_valide_garde(tmp_path: Path) -> None:
+    created = actions.create_scheme(tmp_path, {"id": "rgpd-2", "name": "Sensibilité"}, [])
+    assert created.id == "rgpd-2"
+    assert (tmp_path / "governance/classifications/rgpd-2.yaml").is_file()
+
+
+async def test_route_creer_id_fourni_invalide_400(admin: Rebased) -> None:
+    refused = await admin.post(
+        "/api/governance/classifications", json={"id": "Mon Schéma", "name": "Mon schéma"}
+    )
+    assert refused.status_code == 400, refused.text
+    assert "scheme_id_malformed" in refused.json()["error_args"]["fields"]
+    listing = (await admin.get("/api/governance/classifications")).json()
+    assert _schemes(listing) == []
+
+
+# --- `_safe_name` durci (décision de Gael, ticket 3378fc8e) -------------------------------
+
+
+@pytest.mark.parametrize("value", ["a b", "a\tb", "a\nb", "x\x00y", "a\x01b", "a\x7fb", " rgpd"])
+def test_nom_de_fichier_de_gouvernance_refuse_espaces_et_controles(value: str) -> None:
+    from ossie_studio.governance.repo import InvalidGovernanceId, cert_path, scheme_path
+
+    for path_of in (scheme_path, cert_path):
+        with pytest.raises(InvalidGovernanceId):
+            path_of(value)
+
+
+def test_nom_de_fichier_de_gouvernance_accepte_ce_que_le_code_produit() -> None:
+    from ossie_studio.governance.repo import cert_path, new_id, scheme_path
+
+    assert scheme_path("niveau-de-confidentialite").endswith("/niveau-de-confidentialite.yaml")
+    # Un fichier existant au nom non canonique, sans espace, reste lisible (ticket 3378fc8e).
+    assert scheme_path("RGPD").endswith("/RGPD.yaml")
+    cert = new_id()
+    assert cert_path(cert).endswith(f"/{cert}.yaml")
+
+
+def _spaced_ids_tree(root: Path) -> None:
+    """Fichiers écrits à la main dont l'identifiant porte un espace ou un caractère de
+    contrôle, à côté de fichiers sains."""
+    files = {
+        "governance/classifications/espace.yaml": 'id: "a b"\nname: Espacé\n',
+        "governance/classifications/controle.yaml": 'id: "a\\x01b"\nname: Contrôle\n',
+        # Sans `id` : l'identifiant est le nom du fichier, qui porte une espace.
+        "governance/classifications/mon schema.yaml": "name: Mon schéma\n",
+        "governance/classifications/sain.yaml": "id: sain\nname: Sain\n",
+        "governance/certifications/espace.yaml": 'id: "c d"\nname: C\nrank: 1\nslug: c-d\n',
+        "governance/certifications/or.yaml": (
+            "id: or\nname: Or\nrank: 1\nslug: or\ntag: certif/or\n"
+        ),
+    }
+    for rel, text in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text, encoding="utf-8")
+
+
+def test_identifiant_a_espace_signale_sur_son_fichier_et_ecarte(tmp_path: Path) -> None:
+    """Décision de Gael, ticket 3378fc8e : un fichier écrit à la main dont l'identifiant porte
+    une espace ou un caractère de contrôle est signalé sur son chemin et écarté ; la
+    validation, les listes MCP et les autres documents fonctionnent."""
+    from ossie_studio.governance.rules import GovernanceRule
+    from ossie_studio.mcp_surface import document_type_lists
+    from ossie_studio.mcp_surface.document_type_base import ListQuery
+
+    _spaced_ids_tree(tmp_path)
+    findings = {(f.path, f.message_code) for f in GovernanceRule().check(tmp_path)}
+    for rel in (
+        "governance/classifications/espace.yaml",
+        "governance/classifications/controle.yaml",
+        "governance/classifications/mon schema.yaml",
+        "governance/certifications/espace.yaml",
+    ):
+        assert (rel, "governance_id_invalid") in findings, rel
+    assert not any(path.endswith(("sain.yaml", "or.yaml")) for path, _code in findings)
+    query = ListQuery({}, {})
+    schemes = document_type_lists.classifications(tmp_path, query)
+    assert [i.path for i in schemes] == ["governance/classifications/sain.yaml"]
+    certs = document_type_lists.certifications(tmp_path, query)
+    assert [i.path for i in certs] == ["governance/certifications/or.yaml"]
+
+
+def test_certification_a_identifiant_invalide_introuvable_par_son_slug(tmp_path: Path) -> None:
+    """Ticket 3378fc8e : le localisateur d'une certification par son slug ne lève plus sur un
+    fichier écarté (identifiant à espace) ; les autres se localisent comme avant."""
+    from ossie_studio.mcp_surface.document_types import _certification
+
+    _spaced_ids_tree(tmp_path)
+    assert _certification(tmp_path, {"slug": "c-d"}).path is None
+    assert _certification(tmp_path, {"slug": "or"}).path == "governance/certifications/or.yaml"
+
+
+async def test_route_fichier_a_identifiant_espace_le_reste_de_l_ecran_fonctionne(
+    admin: Rebased,
+) -> None:
+    """Décision de Gael, ticket 3378fc8e : un fichier de classification écrit à la main avec
+    `id: "a b"` sur la branche ne casse pas l'écran — la liste répond, un schéma sain se
+    crée et se modifie ; le fichier fautif répond « introuvable » par son identifiant."""
+    forge_edit(
+        admin.space,
+        {"governance/classifications/espace.yaml": 'id: "a b"\nname: Espacé\n'},
+    )
+    created = await admin.post("/api/governance/classifications", json={"name": "Sain"})
+    assert created.status_code == 201, created.text
+    updated = await admin.put(
+        "/api/governance/classifications/sain", json={"name": "Sain renommé"}
+    )
+    assert updated.status_code == 200, updated.text
+    listing = await admin.get("/api/governance/classifications")
+    assert listing.status_code == 200, listing.text
+    assert "sain" in [s["id"] for s in _schemes(listing.json())]
+    faulty = await admin.put("/api/governance/classifications/a b", json={"name": "X"})
+    assert faulty.status_code == 404

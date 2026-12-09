@@ -6,8 +6,9 @@ import { ErrorList } from '../components/ErrorList'
 import { PropertySheet } from '../propertyGrid/PropertySheet'
 import type { Schema } from '../propertyGrid/controls'
 import { sheetUiSchema } from '../propertyGrid/uischema'
+import type { RefObject } from 'react'
 import { changed, choice, text, useWriter } from './decisionWriter'
-import type { Values } from './decisionWriter'
+import type { GridCommit, Values } from './decisionWriter'
 import type { DmnElement, DmnElementProperties, DmnModelProperties, DmnSelectedElement } from './urbanDmn'
 
 // La grille de propriétés d'une décision (ticket dd4e4967 ; Gael le 30/11 : « c'est Ossie qui
@@ -48,6 +49,9 @@ interface Props {
   /** Un objet rattaché depuis la grille (même suite qu'au rattachement par le composant :
    *  « modifié », avertissement de relation manquante). */
   onAttached?: (tool: CartoDmnTool) => void
+  /** Reçoit l'écriture de la saisie retenue, que la page appelle avant d'enregistrer
+   *  (ticket a4ca4e9f). */
+  commitRef?: RefObject<GridCommit | null>
 }
 
 export function DecisionInspector({ selection, revision, ...props }: Props) {
@@ -76,9 +80,9 @@ function readElement(element: DmnElement, elementId: string): DmnElementProperti
   }
 }
 
-function ModelGrid({ element, readOnly }: Omit<Props, 'selection'>) {
+function ModelGrid({ element, readOnly, commitRef }: Omit<Props, 'selection'>) {
   const { t } = useTranslation()
-  const { error, reset, draft, later, now } = useWriter()
+  const { error, reset, draft, later, now } = useWriter(commitRef)
   let model: DmnModelProperties | null = null
   let languages: { libelle: string; uri: string }[] = []
   try {
@@ -140,9 +144,10 @@ function ElementGrid({
   branchId,
   decisionKey,
   onAttached,
+  commitRef,
 }: Omit<Props, 'selection'> & { properties: DmnElementProperties }) {
   const { t } = useTranslation()
-  const { error, reset, draft, later, now } = useWriter()
+  const { error, reset, draft, later, now } = useWriter(commitRef)
   const attachElement = ATTACH_ELEMENT[props.nature]
   // La liste des objets admis pour cette nature, celle de la fenêtre « Rattacher ».
   const choices = useQuery({

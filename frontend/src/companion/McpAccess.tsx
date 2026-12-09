@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { companionMcpApi } from '../apiClient'
 import type { CompanionMcpAccessState, CompanionMcpEntry, MyCompanionMcp } from '../apiClient'
 import { errorMessages } from '../errors'
+import { isComposing } from '../keyboard'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 
@@ -162,8 +163,9 @@ export function McpAccess({
                 value={token}
                 onChange={(e) => setToken(e.target.value)}
                 onKeyDown={(e) => {
-                  // Entrée enregistre le jeton, sans envoyer le formulaire de la page.
-                  if (e.key !== 'Enter') return
+                  // Entrée enregistre le jeton, sans envoyer le formulaire de la page ; pas
+                  // pendant une composition, où elle valide les caractères (61153ea5).
+                  if (e.key !== 'Enter' || isComposing(e)) return
                   e.preventDefault()
                   sendToken()
                 }}

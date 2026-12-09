@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import type { RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import type { Schema } from '../propertyGrid/controls'
@@ -48,12 +49,16 @@ export function changed(names: readonly string[], before: Values, after: Values)
 
 type Patch = Record<string, string>
 
+/** Écrit au composant la saisie retenue de la grille ; `false` si le composant l'a refusée. */
+export type GridCommit = () => boolean
+
 /** Les écritures de la grille vers le composant. La grille remonte chaque frappe : le texte
  * est donc retenu `WRITE_DELAY` ms avant d'être écrit (et aussitôt écrit si la grille change
  * d'élément). L'écrire à chaque lettre ferait un pas d'annulation (Ctrl+Z) par lettre et
  * passerait par des valeurs que le composant refuse en cours de saisie (nom vide). Un choix
- * dans une liste, lui, est écrit tout de suite. */
-export function useWriter() {
+ * dans une liste, lui, est écrit tout de suite. `commitRef` reçoit de quoi écrire la saisie
+ * retenue sur demande (avant un enregistrement). */
+export function useWriter(commitRef?: RefObject<GridCommit | null>) {
   const { t } = useTranslation()
   const [error, setError] = useState<string | null>(null)
   // Après un refus, le composant n'a rien écrit : la grille est remontée sur ses valeurs
@@ -75,17 +80,32 @@ export function useWriter() {
       return false
     }
   })
-  const flush = useRef(() => {
+  // Rend `false` si le composant a refusé la saisie retenue (rien n'est écrit).
+  const flush = useRef((): boolean => {
     clearTimeout(timer.current)
     const waiting = pending.current
     pending.current = null
     setDraft({})
-    if (waiting) run.current(() => waiting.apply(waiting.patch))
+    return waiting ? run.current(() => waiting.apply(waiting.patch)) : true
   })
   useEffect(() => {
     const write = flush.current
-    return () => write()
+    return () => {
+      write()
+    }
   }, [])
+  // Ticket a4ca4e9f : la page vide la retenue avant de lire le modèle à enregistrer. Sans
+  // cela, un Ctrl+S dans les 400 ms partait sans la dernière saisie, puis l'écran se
+  // disait enregistré. La retenue reste pour la frappe (un seul pas d'annulation).
+  useEffect(() => {
+    if (!commitRef) return
+    const commit = flush.current
+    commitRef.current = commit
+    return () => {
+      // La grille suivante (autre élément choisi) a pu s'inscrire avant ce démontage.
+      if (commitRef.current === commit) commitRef.current = null
+    }
+  }, [commitRef])
   const later = useCallback((apply: (patch: Patch) => unknown, patch: Patch) => {
     pending.current = { apply, patch: { ...(pending.current?.patch ?? {}), ...patch } }
     setDraft((current) => ({ ...current, ...patch }))

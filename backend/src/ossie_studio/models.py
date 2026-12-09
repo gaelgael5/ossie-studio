@@ -179,6 +179,13 @@ class Team:
     source_connector_id: uuid.UUID | None
     created_at: datetime
     profile_id: uuid.UUID | None = None
+    # Libellé affiché (décision de Gael, ticket 9b3c392d) : modifiable, alors que `name`
+    # reste la valeur du claim. Vide (ligne écrite sans lui) : on affiche le nom.
+    label: str = ""
+
+    @property
+    def shown(self) -> str:
+        return self.label or self.name
 
     @classmethod
     def from_row(cls, row: asyncpg.Record) -> Team:
@@ -190,6 +197,7 @@ class Team:
             source_connector_id=row["source_connector_id"],
             created_at=row["created_at"],
             profile_id=row["profile_id"] if "profile_id" in row else None,
+            label=row["label"] if "label" in row else "",
         )
 
 

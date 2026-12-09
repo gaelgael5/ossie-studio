@@ -45,14 +45,20 @@ from typing import Any
 
 import openpyxl
 
-from ossie_studio.imports.declaration import ALL, CREATED, KEEP, ImportDeclaration
+from ossie_studio import jslt_sandbox
+from ossie_studio.imports.declaration import (
+    ALL,
+    CREATED,
+    KEEP,
+    ImportDeclaration,
+    valid_separator,
+)
 from ossie_studio.imports.jslt_engine import (
     EvaluationError,
     TemplateSyntaxError,
     UnknownFunctionError,
     UnsupportedConstructError,
     compile_template,
-    evaluate,
 )
 from ossie_studio.imports.target import ImportTarget, ItemProblem
 
@@ -64,6 +70,12 @@ DIFF_MAX = 200
 # Nœuds évalués au plus par ligne : le langage n'a pas de boucle, mais un
 # document énorme ferait tourner un template sans fin visible (comme Miles).
 BUDGET = 100_000
+# Lignes envoyées ensemble au processus d'évaluation (ticket f285aac7), et délai d'un lot :
+# une ligne coûte au plus BUDGET nœuds (de l'ordre de 0,2 s), un lot ordinaire quelques
+# millisecondes. Une évaluation dans un fil ne fige plus le serveur : le délai peut être
+# large sans gêner les autres personnes.
+IMPORT_CHUNK = 200
+IMPORT_CHUNK_SECONDS = 60.0
 ROOT = "$"
 
 # Pourquoi un élément absent du fichier est gardé (ticket 6d36073b).
@@ -92,10 +104,34 @@ class Record:
     where: str
 
 
+# Note de lecture : un en-tête en double a été renommé (ticket a05d54fb).
+HEADER_RENAMED = "header_renamed"
+
+
+@dataclass(frozen=True)
+class ReadingNote:
+    """Ce que la lecture du fichier a dû changer pour ne rien perdre : la colonne
+    `column`, à la place `position` (1 = la première), est lue sous `renamed`."""
+
+    code: str
+    column: str
+    renamed: str
+    position: int
+
+    def payload(self) -> dict[str, Any]:
+        return {
+            "code": self.code,
+            "column": self.column,
+            "renamed": self.renamed,
+            "position": self.position,
+        }
+
+
 @dataclass(frozen=True)
 class Example:
     records: list[Record]
     columns: list[str] = field(default_factory=list)
+    notes: list[ReadingNote] = field(default_factory=list)
 
 
 def sheet_names(raw: bytes) -> list[str]:
@@ -122,12 +158,47 @@ def _cell(value: Any) -> Any:
     return value
 
 
+def _unique_headers(names: list[str]) -> tuple[list[str], list[ReadingNote]]:
+    """Des en-têtes tous distincts, et la note de chaque renommage.
+
+    Décision de Gael (ticket a05d54fb) : la seconde colonne d'un même en-tête est
+    **renommée** par son rang de doublon (`date`, `date_2`, `date_3`…) au lieu d'être
+    perdue — chaque ligne est un dictionnaire par nom de colonne, la dernière écrasait
+    la première sans rien dire. Rang compté de gauche à droite : le renommage est le
+    même d'un fichier à l'autre, et les correspondances et templates qui citent
+    `date_2` le retrouvent. Un rang déjà pris par un vrai en-tête (`date;date;date_2`)
+    est sauté : le vrai en-tête garde son nom, le doublon prend le rang libre suivant."""
+    taken = set(names)
+    seen: dict[str, int] = {}
+    out: list[str] = []
+    notes: list[ReadingNote] = []
+    for position, name in enumerate(names, start=1):
+        rank = seen.get(name, 0) + 1
+        seen[name] = rank
+        if rank == 1:
+            out.append(name)
+            continue
+        renamed = f"{name}_{rank}"
+        while renamed in taken:
+            rank += 1
+            renamed = f"{name}_{rank}"
+        seen[name] = rank
+        taken.add(renamed)
+        out.append(renamed)
+        notes.append(ReadingNote(HEADER_RENAMED, name, renamed, position))
+    return out, notes
+
+
 def _rows_to_example(rows: list[list[Any]], header: bool) -> Example:
     """Lignes (cellules) → lignes nommées, communes au CSV et au xlsx."""
     if not rows:
         return Example([])
+    notes: list[ReadingNote] = []
     if header:
-        columns = [str(c).strip() or f"col{i + 1}" for i, c in enumerate(rows[0])]
+        # Après `strip()` et le nom d'office des en-têtes vides : ` date ` et `date`, ou
+        # `col2` écrit et la deuxième colonne sans en-tête, sont des doublons.
+        named = [str(c).strip() or f"col{i + 1}" for i, c in enumerate(rows[0])]
+        columns, notes = _unique_headers(named)
         body, first_line = rows[1:], 2
     else:
         width = max(len(r) for r in rows)
@@ -141,7 +212,7 @@ def _rows_to_example(rows: list[list[Any]], header: bool) -> Example:
         for n, row in enumerate(body)
         if any(str(cell).strip() for cell in row)
     ]
-    return Example(records, columns)
+    return Example(records, columns, notes)
 
 
 def _read_xlsx(decl: ImportDeclaration, raw: bytes) -> Example:
@@ -178,13 +249,26 @@ def read_example(decl: ImportDeclaration, raw: bytes) -> Example:
             utf8 = decl.encoding.lower().replace("_", "-") in ("utf-8", "utf8")
             encoding = "utf-8-sig" if utf8 else decl.encoding
             text = raw.decode(encoding)
-        except (UnicodeDecodeError, LookupError) as exc:
+        # `UnicodeError` et non `UnicodeDecodeError` seul : `encoding: "undefined"` lève
+        # la classe mère (ticket 42aaef3a).
+        except (UnicodeError, LookupError) as exc:
             raise ExampleError("example_encoding", str(exc)) from None
-        rows: list[list[Any]] = list(csv.reader(io.StringIO(text), delimiter=decl.separator))
+        # Réglages non enregistrés (aperçu, essai, import) : aucun contrôle en amont.
+        if not valid_separator(decl.separator):
+            raise ExampleError("example_separator", repr(decl.separator))
+        # `newline=""` (ce que demande le module `csv`) : un CSV « Macintosh » aux fins
+        # de ligne CR seules arrivait en une ligne, refusée par `csv`. Convertir les CR
+        # en LF changerait un retour chariot écrit dans un champ entre guillemets.
+        try:
+            reader = csv.reader(io.StringIO(text, newline=""), delimiter=decl.separator)
+            rows: list[list[Any]] = list(reader)
+        except csv.Error as exc:
+            raise ExampleError("example_csv", str(exc)) from None
         return _rows_to_example(rows, decl.header)
     try:
         data = json.loads(raw.decode("utf-8-sig"))
-    except (UnicodeDecodeError, ValueError) as exc:
+    # `RecursionError` : un JSON très imbriqué dépasse la pile du décodeur (ticket 42aaef3a).
+    except (UnicodeDecodeError, ValueError, RecursionError) as exc:
         raise ExampleError("example_json", str(exc)) from None
     if isinstance(data, list):
         return Example([Record(item, f"élément [{i}]") for i, item in enumerate(data)])
@@ -316,6 +400,8 @@ def preview(example: Example, text: str = "", column: str = "", lines: str = "")
         "count": len(example.records),
         "matched": matched,
         "paths": detect_paths(example),
+        # Colonnes renommées à la lecture (ticket a05d54fb) : l'aperçu le dit.
+        "notes": [n.payload() for n in example.notes],
     }
 
 
@@ -438,6 +524,9 @@ class Transformed:
     # ligne en erreur dont on ne connaît pas la clé (template en échec, clé absente).
     error_keys: frozenset[Hashable] = frozenset()
     unkeyed: bool = False
+    # Notes de la lecture du fichier (colonnes renommées, ticket a05d54fb), reprises
+    # par le compte rendu de l'essai et de l'import.
+    reading_notes: list[ReadingNote] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
@@ -462,13 +551,34 @@ class Transformed:
         return frozenset(i for i in self.tags if self.origins[i] in refused)
 
 
+def _evaluated(source: str, records: list[Any]) -> list[tuple[Any, ...]]:
+    """Le template appliqué à chaque ligne (`jslt_jobs.records`), par lots.
+
+    Règle de sécurité (décision de Gael, ticket f285aac7) : le template est écrit par une
+    personne ; il s'évalue dans un processus séparé qu'on tue au-delà du délai, jamais
+    dans celui du serveur, où un seul appel de fonction (expression régulière à retour
+    arrière) le figeait pour tout le monde. Ne pas revenir à `evaluate` ici. Au premier
+    lot qui dépasse, lui et les lignes suivantes sont en erreur `template_evaluation`
+    avec le motif (délai, mémoire) : l'import ne s'écrit pas, le reste du fichier n'est
+    pas évalué (un template qui dépasse dépasserait sur chaque lot)."""
+    out: list[tuple[Any, ...]] = []
+    for start in range(0, len(records), IMPORT_CHUNK):
+        chunk = [record.data for record in records[start : start + IMPORT_CHUNK]]
+        try:
+            out.extend(jslt_sandbox.run("records", (source, chunk, BUDGET), IMPORT_CHUNK_SECONDS))
+        except jslt_sandbox.SandboxError as exc:
+            failed = ("error", "evaluation", exc.message, None, None)
+            out.extend([failed] * (len(records) - start))
+            break
+    return out
+
+
 def transform(target: ImportTarget, source: str, example: Example) -> Transformed:
     """Applique le template à chaque ligne du fichier et fait valider ce qu'il
     rend par la cible (module commun, enabler 4f32c8c6)."""
     problems = check_template(source)
     if problems:
-        return Transformed(problems)
-    template = compile_template(source)
+        return Transformed(problems, reading_notes=list(example.notes))
     produced: list[Any] = []
     origins: list[str] = []
     errors: list[dict[str, Any]] = []
@@ -476,9 +586,13 @@ def transform(target: ImportTarget, source: str, example: Example) -> Transforme
     # cartographie sans documentation ni propriétés vides) : comparer ce qui est
     # écrit à ce qui existe sans voir de faux changements.
     normalize = getattr(target, "normalize", None)
-    for record in example.records:
+    records = list(example.records)
+    for record, outcome in zip(records, _evaluated(source, records), strict=True):
         try:
-            value = evaluate(template, record.data, BUDGET)
+            if outcome[0] == "error":
+                _status, code, message, path, expected = outcome
+                raise EvaluationError(code, message, path, expected)
+            value = outcome[1]
             if normalize is not None:
                 value = normalize(value)
         except EvaluationError as exc:
@@ -553,6 +667,7 @@ def transform(target: ImportTarget, source: str, example: Example) -> Transforme
         {i: t for i, t in sorted(found.items()) if t and i not in invalid},
         frozenset(error_keys),
         unkeyed,
+        list(example.notes),
     )
 
 
@@ -754,8 +869,13 @@ def report(
     supprimées et absentes gardées (avec la raison) ; les lignes taguées et celles
     que la personne a refusées (`refused`, des rangs : comptées à part, ni écrites
     ni absentes) ; et les différences."""
+    notes = [n.payload() for n in done.reading_notes]
     if done.template_problems:
-        return {"ok": False, "template_problems": [p.payload() for p in done.template_problems]}
+        return {
+            "ok": False,
+            "template_problems": [p.payload() for p in done.template_problems],
+            "reading_notes": notes,
+        }
     by_key = {target.key(v): v for v in current if target.key(v) is not None}
     new = modified = unchanged = 0
     differences: list[dict[str, Any]] = []
@@ -818,6 +938,9 @@ def report(
         # Les modèles qui citent un objet supprimé (cible qui sait le dire, ticket
         # c2639308) : un avertissement, l'import n'en garde aucun.
         "models_citing": _models_citing(target, plan),
+        # Colonnes renommées à la lecture (ticket a05d54fb) : le compte rendu le redit,
+        # les erreurs et les différences pouvant citer `date_2`.
+        "reading_notes": notes,
     }
 
 

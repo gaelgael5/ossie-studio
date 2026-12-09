@@ -9,7 +9,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field
 
-from ossie_studio.api.common import ParsingManage, require_any_capability
+from ossie_studio.api.common import ParsingManage, require_capability_anywhere
 from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
 from ossie_studio.models import User
@@ -23,7 +23,9 @@ from ossie_studio.parsers.profiles import (
 
 router = APIRouter(prefix="/api/parsing/profiles")
 
-ProfilesRead = Annotated[User, Depends(require_any_capability("parsing:read", "sources:read"))]
+# `sources:read` gagné sur un seul espace suffit (ticket aa688624) : le formulaire d'une
+# source en a besoin, et la liste ne révèle rien d'un espace.
+ProfilesRead = Annotated[User, Depends(require_capability_anywhere("parsing:read", "sources:read"))]
 
 
 class ProfileBody(BaseModel):

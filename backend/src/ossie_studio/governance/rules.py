@@ -18,6 +18,8 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 from ossie_studio.drafts.impacts import DEPENDENCY_RULES
 from ossie_studio.drafts.validation import VALIDATION_RULES, Finding, _digest
 from ossie_studio.governance.certifications import validate_certification
@@ -34,6 +36,7 @@ from ossie_studio.governance.repo import (
     TAGS_DIR,
     Scheme,
     cert_path,
+    path_or_none,
     read_certs,
     read_schemes,
     read_tags,
@@ -45,6 +48,7 @@ from ossie_studio.governance.tags import validate_tag_fields
 from ossie_studio.parsers.conventions import SCHEMA_SUFFIX
 from ossie_studio.sources.asset_files import load_asset
 from ossie_studio.sources.paths import MANIFEST_FILENAME, SOURCES_DIR
+from ossie_studio.tree_guard import is_plain_file
 
 
 class GovernanceRule:
@@ -57,7 +61,13 @@ class GovernanceRule:
             out.append(Finding("error", rel, self.name, code, args, _digest(view / rel)))
 
         for tag in read_tags(view):
-            rel = tag_path(tag.id)
+            # Identifiant écrit à la main inutilisable comme chemin (`A B`, ticket
+            # cd5968b4, comme a1f86c01) : le fichier est signalé, la validation continue.
+            tag_rel = path_or_none(tag_path, tag.id)
+            if tag_rel is None:
+                _unsafe_id(view, TAGS_DIR, tag.id, add)
+                continue
+            rel = tag_rel
             if not (view / rel).is_file():
                 add(_tag_file_of(view, tag.id), "tag_id_mismatch", tag=tag.id)
                 continue
@@ -66,7 +76,11 @@ class GovernanceRule:
         seen_tags: dict[str, str] = {}
         seen_slugs: set[str] = set()
         for cert in read_certs(view):
-            rel = cert_path(cert.id)
+            cert_rel = path_or_none(cert_path, cert.id)
+            if cert_rel is None:
+                _unsafe_id(view, CERTIFICATIONS_DIR, cert.id, add)
+                continue
+            rel = cert_rel
             if cert.slug and cert.slug in seen_slugs:
                 add(rel, "certification_slug_duplicate", slug=cert.slug)
             seen_slugs.add(cert.slug)
@@ -82,7 +96,12 @@ class GovernanceRule:
                 add(rule_file.rel, code)
         for code in removal_errors(view):
             add(TAG_REMOVALS_FILE, code)
-        schemes = read_schemes(view)
+        schemes = []
+        for scheme in read_schemes(view):
+            if path_or_none(scheme_path, scheme.id) is None:
+                _unsafe_id(view, CLASSIFICATIONS_DIR, scheme.id, add)
+            else:
+                schemes.append(scheme)
         primaries = [s for s in schemes if s.is_primary]
         if len(primaries) > 1:
             for scheme in primaries:
@@ -127,11 +146,39 @@ class GovernanceRule:
                     add(rel, "relation_profile_unknown", profile=profile)
 
 
-def _tag_file_of(view: Path, tag_id: str) -> str:
-    for file in (view / TAGS_DIR).rglob("*.yaml"):
-        if tag_id in file.read_text(encoding="utf-8"):
+def _unsafe_id(view: Path, directory: str, value: str, add: Callable[..., None]) -> None:
+    """Ticket a1f86c01 : signale le fichier qui déclare un identifiant inutilisable comme
+    nom de fichier (`a/b`) ; l'objet est écarté des autres contrôles, qui continuent."""
+    add(_file_declaring(view, directory, value), "governance_id_invalid", id=value)
+
+
+def _file_declaring(view: Path, directory: str, value: str) -> str:
+    """Le fichier de `directory` qui déclare l'identifiant `value` (le modèle n'en garde
+    pas le chemin), avec la règle des lecteurs : la clé `id`, sinon le nom du fichier ;
+    à défaut, le dossier lui-même."""
+    base = view / directory
+    for file in sorted(base.rglob("*.yaml")):
+        try:
+            data = yaml.safe_load(file.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, yaml.YAMLError):
+            # Ticket cd5968b4, comme cd2326e5 : un fichier illisible est nommé par la
+            # règle « fichier lisible » ; ici il est passé, la recherche continue.
+            continue
+        # Ticket 29c0e047 : sans clé `id`, un tag a pour identifiant son chemin sous
+        # `governance/tags/` (hiérarchie par « / », `repo.tags_from`), pas son seul nom de
+        # fichier ; sinon un tag rangé dans un sous-dossier n'était jamais retrouvé.
+        default = file.relative_to(base).as_posix()[:-5] if directory == TAGS_DIR else file.stem
+        if isinstance(data, dict) and str(data.get("id") or default) == value:
             return file.relative_to(view).as_posix()
-    return tag_path(tag_id)
+    return directory
+
+
+def _tag_file_of(view: Path, tag_id: str) -> str:
+    """Le fichier qui déclare le tag `tag_id`, sinon le dossier des tags. Ticket 29c0e047 :
+    la clé `id` lue, comparée exactement ; la recherche par sous-chaîne dans le texte
+    rattachait `rgpd` au fichier de `rgpd-sensible`, et se repliait sur
+    `governance/tags/<id>.yaml`, un fichier qui n'existe pas."""
+    return _file_declaring(view, TAGS_DIR, tag_id)
 
 
 def _tags_in(node: Any) -> Iterator[str]:
@@ -158,12 +205,18 @@ class GovernanceAssetsRule:
                 changed_tags[path[len(TAGS_DIR) + 1 : -5]] = path
         if any(p.startswith(f"{CERTIFICATIONS_DIR}/") for p in changed):
             for cert in read_certs(view):
-                if cert_path(cert.id) in changed:
-                    changed_tags.setdefault(cert.tag, cert_path(cert.id))
+                # Identifiant inutilisable (ticket a1f86c01) : signalé par la validation.
+                rel = path_or_none(cert_path, cert.id)
+                if rel is not None and rel in changed:
+                    changed_tags.setdefault(cert.tag, rel)
         if not changed_tags:
             return {}
         out: dict[str, set[str]] = {}
         for file in (view / "sources").glob(f"*/assets/*{SCHEMA_SUFFIX}"):
+            # Ticket e0083d39 : le glob traverse les liens symboliques (fichier ou dossier
+            # parent) ; un asset atteint ainsi compte comme absent (`tree_guard`).
+            if not is_plain_file(view, file):
+                continue
             try:
                 # Les tags d'un asset sont dans son `.extend.yaml` (ticket
                 # 7a284e55) : lecture par la frontière commune des assets.

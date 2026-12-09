@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -15,6 +16,7 @@ from ossie_studio.parsers.conventions import dump_schema, load_schema
 from ossie_studio.sources.explorer import (
     ExplorerDocument,
     ExplorerObject,
+    SchemaRef,
     SourceEntries,
     clear_caches,
 )
@@ -149,6 +151,52 @@ def test_cle_etrangere_resolue_dans_une_autre_source() -> None:
     }
 
 
+def _homonym_space() -> tuple[SourceEntries, SourceEntries, SpaceObjects]:
+    """Deux sources aux objets homonymes (ticket d12754d7) : la même base en deux
+    environnements et le même dépôt sur deux branches ; rend la seconde de chaque."""
+
+    def base(slug: str) -> SourceEntries:
+        orders = replace(
+            _obj("public.orders.schema.yaml", "orders", "table", "public.orders"),
+            refs=(SchemaRef("customer_id", "foreign_key", "public.customers", "1", virtual=""),
+                  SchemaRef("region_id", "foreign_key", "public.customers", "0..1",
+                            virtual="profil", column="id")),
+        )  # fmt: skip
+        customers = _obj("public.customers.schema.yaml", "customers", "table", "public.customers")
+        return SourceEntries(slug, slug, "postgresql", "ventes", True, [customers, orders], [])
+
+    def repo(slug: str) -> SourceEntries:
+        objects = [_obj(f, t, origin=f"src/{t}.cs") for f, t in
+                   [("app.order.schema.yaml", "Order"), ("app.customer.schema.yaml", "Customer"),
+                    ("app.base.schema.yaml", "Base")]]  # fmt: skip
+        return SourceEntries(slug, slug, "git", "", True, objects, [])
+
+    staging, nxt = base("b-staging"), repo("next")
+    return staging, nxt, SpaceObjects([base("a-prod"), staging, repo("main"), nxt], "origin")
+
+
+def test_detail_homonymes_references_resolues_dans_la_source_de_l_objet() -> None:
+    staging, repo, space = _homonym_space()
+    table = {
+        "title": "orders",
+        "x-kind": "table",
+        "properties": {
+            "customer_id": {
+                "type": "integer",
+                "x-references": {"table": "public.customers", "column": "id"},
+            }
+        },
+    }
+    refs = object_detail(table, "{}", staging.objects[1], staging, space)["references"]
+    # Clé étrangère déclarée puis relation virtuelle : toutes deux dans b-staging.
+    assert [r["target"]["slug"] for r in refs] == ["b-staging", "b-staging"]
+    detail = object_detail(_ORDER, "{}", repo.objects[0], repo, space)
+    targets = {(r["kind"], r["target"]["slug"]) for r in detail["references"] if r.get("target")}
+    assert targets == {("inherits", "next"), ("field", "next")}
+    field_types = [f["type"]["target"]["slug"] for f in detail["fields"] if f["type"].get("target")]
+    assert field_types and set(field_types) == {"next"}
+
+
 def test_documents_qui_citent_et_objets_cites() -> None:
     doc = ExplorerDocument("docs/guide.md", "Guide", 2, ("Order", "Inconnu"))
     entries = _app_entries([doc, ExplorerDocument("docs/autre.md", "Autre", 1, ("Truc",))])
@@ -205,8 +253,8 @@ async def test_api_objet_document_historique(sp: ApiSpace, app: FastAPI) -> None
     files["sources/app/assets/order.schema.yaml"] = dump_schema(
         {"$id": "order.schema.yaml", "title": "Order", "properties": {"customer": {}}}
     )
-    # Raw recopié dans le dépôt (avant la bascule) pour l'onglet Historique, qui lit
-    # encore Git ; le schéma de la base diffère : c'est lui que montre l'aperçu.
+    # Raw resté dans le dépôt (avant la bascule) ; le schéma de la base diffère : c'est lui
+    # que montre l'aperçu, jamais celui du dépôt.
     order = load_schema(files["sources/app/raw/order.schema.yaml"])
     forge_edit(
         sp,
@@ -230,13 +278,49 @@ async def test_api_objet_document_historique(sp: ApiSpace, app: FastAPI) -> None
     r = await sp.client.get(f"{base}/document", params={"path": "docs/guide.md"})
     assert [o["file"] for o in r.json()["objects"]] == ["order.schema.yaml"]
 
+    # Onglet « Historique » et sa route retirés (décision de Gael, ticket 26d6e7a4).
     r = await sp.client.get(f"{base}/object/history", params={"file": "order.schema.yaml"})
-    assert r.status_code == 200 and len(r.json()["commits"]) == 1
+    assert r.status_code == 404
 
     r = await sp.client.get(f"{base}/object", params={"file": "absent.schema.yaml"})
     assert r.status_code == 404 and r.json()["error"] == "raw_explorer_object_not_found"
     r = await sp.client.get(f"{base}/object", params={"file": "../x.schema.yaml"})
     assert r.status_code == 404
+
+
+async def test_api_raw_mal_forme_deja_en_base_l_espace_repond(sp: ApiSpace, app: FastAPI) -> None:
+    """Bug 4bda1580, critères 1 et 4 : un raw inscrit avant la correction avec
+    `required: true` et un `minItems` texte ne met plus l'espace en erreur 500 : liste
+    des sources, Explorateur, Curation et rétention de l'objet répondent."""
+    files = _git_files()
+    lines = {"type": "array", "minItems": "plusieurs", "items": {"$ref": "customer.schema.yaml"}}
+    files["sources/app/raw/order.schema.yaml"] = dump_schema(
+        {
+            "$id": "order.schema.yaml",
+            "title": "Order",
+            "type": "object",
+            "x-kind": "class",
+            "required": True,
+            "properties": {"id": {"type": "string"}, "lines": lines},
+        }
+    )
+    forge_edit(sp, {"sources/app/manifest.yaml": files["sources/app/manifest.yaml"]})
+    await store_raw(app, uuid.UUID(sp.space_id), files)
+
+    r = await sp.client.get(f"{sp.base}/sources")
+    assert r.status_code == 200, r.text
+    r = await sp.client.get(
+        f"{sp.base}/raw-explorer/app/object", params={"file": "order.schema.yaml"}
+    )
+    assert r.status_code == 200, r.text
+    assert [(f["name"], f["required"]) for f in r.json()["fields"]] == [
+        ("id", False),
+        ("lines", False),
+    ]
+    cur = f"{sp.base}/sources/app/curation"
+    assert (await sp.client.get(cur)).status_code == 200
+    r = await sp.client.post(f"{cur}/retain", json={"path": "order.schema.yaml", "fields": None})
+    assert r.status_code == 200, r.text
 
 
 async def test_api_objet_lit_la_base_pas_le_brouillon(sp: ApiSpace, app: FastAPI) -> None:
@@ -420,6 +504,16 @@ def test_oeil_objet_non_retenu() -> None:
     assert detail["exposure"]["retained"] is False and detail["exposure"]["hidden"] == 9
 
 
+def test_oeil_asset_vide_retenu_sans_champ_expose_sans_erreur() -> None:
+    """Ticket 61e73494 : `read_file` rend désormais "" pour un asset vidé dans le
+    brouillon (il rendait None, « non retenu »). Un asset vide se lit comme un asset
+    illisible : retenu, rien d'exposé, pas d'erreur."""
+    from ossie_studio.api.raw_explorer import _json_object
+
+    detail = _exposure_case(_json_object(""))
+    assert detail["exposure"]["retained"] is True and detail["exposure"]["exposed"] == 0
+
+
 def test_oeil_champ_expose_disparu_du_raw() -> None:
     asset = {"properties": {"f0": {}, "ancien": {}}}
     detail = _exposure_case(asset)
@@ -454,6 +548,45 @@ def test_historique_lisible() -> None:
     other = json.dumps({"properties": {"a": {"type": "string"}, "b": {"type": "string"}}})
     assert schema_changes(same, other) == []
     assert schema_changes(None, other) == [{"code": "created"}]
+
+
+# Bug 4bda1580 : un `required` mal formé (contrat tiers) ne fait plus planter la fiche
+# ni l'historique de l'objet ; il ne rend aucun champ requis.
+
+
+@pytest.mark.parametrize(
+    "required", [True, 3, [{"a": 1}], None], ids=["bool", "nombre", "dicts", "nul"]
+)
+def test_object_detail_required_mal_forme_aucun_champ_requis(required: object) -> None:
+    schema = {"title": "O", "required": required, "properties": {"id": {"type": "string"}}}
+    obj = ExplorerObject(
+        file="o.schema.yaml",
+        title="O",
+        kind="class",
+        fields=1,
+        origin="",
+        parser="",
+        badges=(),
+        excluded_by="",
+    )
+    entries = SourceEntries("app", "App", "git", "", True, [obj], [])
+    detail = object_detail(schema, "{}", obj, entries, SpaceObjects([entries], "origin"))
+    assert [(f["name"], f["required"]) for f in detail["fields"]] == [("id", False)]
+
+
+@pytest.mark.parametrize("required", [True, 3, [{"a": 1}]], ids=["bool", "nombre", "dicts"])
+def test_historique_required_mal_forme_lu_comme_aucun_requis(required: object) -> None:
+    from ossie_studio.sources.explorer_history import schema_changes
+
+    props = {"id": {"type": "string"}}
+    bad = json.dumps({"required": required, "properties": props})
+    good = json.dumps({"required": ["id"], "properties": props})
+    assert schema_changes(bad, good) == [
+        {"code": "field_required", "field": "id", "required": True}
+    ]
+    assert schema_changes(good, bad) == [
+        {"code": "field_required", "field": "id", "required": False}
+    ]
 
 
 def test_detail_enum_membres_nom_valeur_description() -> None:

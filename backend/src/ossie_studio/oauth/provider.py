@@ -10,6 +10,7 @@ consentement de l'IHM, qui émet le code (voir `api/oauth.py`).
 
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import datetime
 
@@ -29,6 +30,7 @@ from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 from pydantic import AnyUrl
 
 from ossie_studio.crypto import CryptoService, SecretValue
+from ossie_studio.oauth.redirects import redirect_uri_allowed, redirect_uri_scheme
 from ossie_studio.oauth.service import (
     ACCESS_PREFIX,
     REFRESH_PREFIX,
@@ -44,6 +46,8 @@ from ossie_studio.oauth.service import (
 log = structlog.get_logger(__name__)
 
 CONSENT_PATH = "/oauth/consent"
+# Taille maximale des métadonnées d'un client enregistré (JSON sérialisé).
+MAX_CLIENT_METADATA_CHARS = 8_192
 
 
 class OssieAuthorizationCode(AuthorizationCode):
@@ -99,7 +103,32 @@ class OssieOAuthProvider:
     async def register_client(self, client_info: OAuthClientInformationFull) -> None:
         if not client_info.redirect_uris:
             raise RegistrationError("invalid_redirect_uri", "redirect_uris is required")
+        # Ticket 6c684154 : l'enregistrement est public et le SDK ne contrôle aucun schéma
+        # (`AnyUrl` laisse passer `javascript:`). Une seule adresse hors liste refuse tout
+        # l'enregistrement : `/authorize` peut choisir n'importe laquelle de la liste.
+        refused = [str(u) for u in client_info.redirect_uris if not redirect_uri_allowed(str(u))]
+        if refused:
+            log.warning(
+                "oauth_client_registration_refused",
+                reason="redirect_uri_not_allowed",
+                client_name=(client_info.client_name or "")[:200],
+                schemes=sorted({redirect_uri_scheme(uri) for uri in refused}),
+            )
+            raise RegistrationError(
+                "invalid_redirect_uri",
+                "redirect_uris must use https, or http on a loopback address "
+                "(localhost, 127.0.0.1, [::1])",
+            )
         metadata = client_info.model_dump(mode="json", exclude={"client_secret"}, exclude_none=True)
+        # Ticket 9685c84c : `/register` est public et la ligne garde tout ce qui est reçu ;
+        # sans borne, un anonyme écrit près de 1 Mo par appel. Un client réel tient en
+        # quelques Ko (adresses de retour, nom, contacts).
+        if len(json.dumps(metadata)) > MAX_CLIENT_METADATA_CHARS:
+            log.warning("oauth_client_registration_refused", reason="metadata_too_large")
+            raise RegistrationError(
+                "invalid_client_metadata",
+                f"client metadata must not exceed {MAX_CLIENT_METADATA_CHARS} characters",
+            )
         secret = client_info.client_secret
         async with self._pool.acquire() as conn:
             await conn.execute(

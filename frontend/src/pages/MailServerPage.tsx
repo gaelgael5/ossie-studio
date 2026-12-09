@@ -91,7 +91,16 @@ export function MailServerPage() {
       await queryClient.invalidateQueries({ queryKey: ['secrets'] })
     },
   })
-  const failure = [save, check, sync, sendTest, createSecret].find((m) => m.error)?.error
+  const gestures = [save, check, sync, sendTest, createSecret]
+  // Chaque geste repart d'un écran sans résultat ancien (ticket 3e90f679) : l'erreur d'une
+  // mutation reste posée jusqu'à son propre prochain envoi, et celle d'un « Tester » raté
+  // masquait la réussite d'un « Enregistrer » lancé ensuite. Le message de réussite est
+  // vidé aussi, création de secret comprise.
+  const startGesture = (gesture: (typeof gestures)[number]) => {
+    setNotice('')
+    for (const other of gestures) if (other !== gesture) other.reset()
+  }
+  const failure = gestures.find((m) => m.error)?.error
   const data = server.data
   const dirty = Boolean(form && data && JSON.stringify(form) !== JSON.stringify(formOf(data)))
   const synced = data?.templates.synced.length ?? 0
@@ -217,7 +226,10 @@ export function MailServerPage() {
                     busy={createSecret.isPending}
                     busyText={t('mailSaveBusy')}
                     disabled={!ns.finalSlug || !nsUser.trim() || !nsToken}
-                    onClick={() => createSecret.mutate()}
+                    onClick={() => {
+                      startGesture(createSecret)
+                      createSecret.mutate()
+                    }}
                   >
                     {t('createAndSelect')}
                   </BusyButton>
@@ -233,7 +245,7 @@ export function MailServerPage() {
                   busyText={t('mailTestBusy')}
                   disabled={!form.url || !form.secret_slug}
                   onClick={() => {
-                    setNotice('')
+                    startGesture(check)
                     check.mutate()
                   }}
                 >
@@ -246,7 +258,7 @@ export function MailServerPage() {
                   busyText={t('mailSaveBusy')}
                   disabled={!dirty}
                   onClick={() => {
-                    setNotice('')
+                    startGesture(save)
                     save.mutate()
                   }}
                 >
@@ -274,7 +286,7 @@ export function MailServerPage() {
                   disabled={!data.url || !data.secret_slug || dirty}
                   title={dirty ? t('mailSaveFirst') : undefined}
                   onClick={() => {
-                    setNotice('')
+                    startGesture(sync)
                     sync.mutate()
                   }}
                 >
@@ -306,7 +318,7 @@ export function MailServerPage() {
                   disabled={!testTo.trim() || !data.enabled || dirty}
                   title={dirty ? t('mailSaveFirst') : undefined}
                   onClick={() => {
-                    setNotice('')
+                    startGesture(sendTest)
                     sendTest.mutate()
                   }}
                 >

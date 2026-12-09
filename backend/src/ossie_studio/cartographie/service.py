@@ -45,10 +45,17 @@ class CartographieTarget:
             return nullcontext()
         return raw_scope(self.contracts_raw)
 
-    async def read[T](self, fn: Callable[[Path], T]) -> T:
+    async def read[T](self, fn: Callable[[Path], T], *, offload: bool = False) -> T:
+        """`offload` : `fn` tourne dans un fil (lecture lourde, ticket cec00d29)."""
         with self._raw():
             return await self.workdir.read_branch(
-                self.space.id, self.branch_ref, self.space.repo_url, self.username, self.token, fn
+                self.space.id,
+                self.branch_ref,
+                self.space.repo_url,
+                self.username,
+                self.token,
+                fn,
+                offload=offload,
             )
 
     async def signature(self, prefix: str) -> tuple[str, list[str]]:
@@ -68,9 +75,12 @@ class CartographieTarget:
         result: Cartographie = await self.read(read_cartographie)
         return result
 
-    async def write[T](self, intent: str, fn: Callable[[Path], T]) -> tuple[T, str | None]:
+    async def write[T](
+        self, intent: str, fn: Callable[[Path], T], *, offload: bool = False
+    ) -> tuple[T, str | None]:
         """Applique `fn` dans le brouillon ; rend ce qu'elle rend et la révision du
-        brouillon (None si rien n'a changé). Un refus de `fn` arrive avant écriture."""
+        brouillon (None si rien n'a changé). Un refus de `fn` arrive avant écriture.
+        `offload` : `fn` tourne dans un fil, sous le verrou de la vue (ticket cec00d29)."""
         results: list[T] = []
         with self._raw():
             revision = await self.workdir.commit_to_branch(
@@ -83,5 +93,6 @@ class CartographieTarget:
                 self.author,
                 f"{self.scope} : {intent}",
                 lambda root: results.append(fn(root)),
+                offload=offload,
             )
         return results[-1], revision

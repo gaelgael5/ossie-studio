@@ -10,6 +10,7 @@ import { BusyButton } from '../components/BusyButton'
 import { useSession } from '../hooks'
 import { slugify } from '../slug'
 import { useWorkspace } from '../workspace'
+import { refreshAfterDraftWrite } from '../draftRefresh'
 
 // Profils de relations virtuelles (ticket b5f333b4) : des conventions de nommage
 // (Data Vault : ACCOUNT_HK → ACCOUNT_HUB.ACCOUNT_HK) qui posent des relations
@@ -81,14 +82,19 @@ export function GovernanceRelationProfilesPage() {
     }
   }
   const invalidate = async () => {
-    await Promise.all(
-      ['relation-profiles', 'rawFolder', 'rawObject', 'rawGraph'].map((key) =>
-        queryClient.invalidateQueries({ queryKey: [key] }),
-      ),
-    )
+    // La gouvernance s'écrit dans le brouillon de la branche : son compteur aussi (ticket aa63e0f2).
+    await refreshAfterDraftWrite(queryClient, ['relation-profiles', 'rawFolder', 'rawObject', 'rawGraph'])
   }
   const save = useMutation({
-    mutationFn: () => api.saveRelationProfile(editing?.id ?? (form.id || slugify(form.name)), toInput(form)),
+    // Ticket d86cb6ef : « + Nouveau profil » (pas d'identifiant ouvert) le dit au
+    // serveur, qui refuse un identifiant déjà pris (409) au lieu de réécrire le
+    // profil existant — ou de personnaliser le profil fourni sans le dire. Ouvrir
+    // un profil depuis sa ligne reste une modification, profil fourni compris
+    // (1bce7eb9).
+    mutationFn: () =>
+      api.saveRelationProfile(editing?.id ?? (form.id || slugify(form.name)), toInput(form), {
+        create: !editing?.id,
+      }),
     onSuccess: async () => {
       setMessages([])
       setNotice(t('relationProfileSaved'))

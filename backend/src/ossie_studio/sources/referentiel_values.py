@@ -35,8 +35,9 @@ from typing import Any
 from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 from ossie_studio.referentiels.errors import ReferentielError
 from ossie_studio.referentiels.repo import read_referentiel
-from ossie_studio.sources.paths import ASSETS_DIR, safe_source_path
+from ossie_studio.sources.paths import plain_asset_file, safe_source_path
 from ossie_studio.sources.referentiel_links import LinkTarget, links_of, name_of
+from ossie_studio.tree_guard import LinkedPathError
 
 # Sous-schémas où chercher une énumération (nullable écrit en `anyOf`, tableau…).
 _NESTED = ("anyOf", "oneOf", "allOf")
@@ -99,9 +100,13 @@ def _resolver(root: Path, source: str, raw: RawReader | None) -> Callable[[str],
     (l'énumération n'a pas besoin d'être retenue), sinon parmi ses assets. Jamais hors
     de la source."""
     try:
-        assets = safe_source_path(root, source) / ASSETS_DIR
+        safe_source_path(root, source)
     except ValueError:
         return lambda _ref: None
+    except LinkedPathError:
+        # Dossier de la source lié (ticket 2d2b77d2) : le raw, lu en base, reste lisible ;
+        # aucun asset ne l'est (`plain_asset_file` ci-dessous rend None).
+        pass
 
     def resolve(ref: str) -> Any:
         rel = _within(ref)
@@ -111,8 +116,10 @@ def _resolver(root: Path, source: str, raw: RawReader | None) -> Callable[[str],
         try:
             if text is not None:
                 return load_schema(text)
-            file = assets / rel
-            if file.is_file():
+            # Ticket aa40657e (règle de `tree_guard`) : un asset atteint à travers un lien
+            # symbolique compte comme absent ; `is_file()` le suivait.
+            file = plain_asset_file(root, source, rel)
+            if file is not None:
                 return load_schema(file.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, SchemaReadError):
             return None

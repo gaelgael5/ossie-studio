@@ -143,6 +143,7 @@ async def test_read_document_mcp_d_un_objet_raw(
     await _ok(app, AGENT, "read_document", args)
     events = _of(recorder, "mcp:read_document")
     assert all(e["read_label"] == "mcp:read_document" for e in events)
-    # La vue (manifeste de la source) et l'objet en base : un seul événement.
+    # L'objet en base : un seul événement. Un schéma raw se lit pour toute source collectée
+    # dans l'espace (ticket 490a4b3c) : la vue (manifeste de la source) n'est plus lue.
     [read] = [e for e in events if e["read_function"] == "raw_object"]
-    assert {"raw_db_ms", "index_compare_ms"} <= set(read)
+    assert "raw_db_ms" in read

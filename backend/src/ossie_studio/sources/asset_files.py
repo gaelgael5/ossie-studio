@@ -35,6 +35,7 @@ from ossie_studio.parsers.conventions import (
     load_schema,
 )
 from ossie_studio.roundtrip import write_document
+from ossie_studio.tree_guard import is_plain_file
 
 EXTEND_SUFFIX = ".extend.yaml"
 
@@ -141,16 +142,27 @@ def dump_asset(asset: dict[str, Any]) -> tuple[str, str | None]:
 def load_asset(file: Path) -> dict[str, Any]:
     """Lit l'asset `file` (`<clé>.schema.yaml`) et son `.extend.yaml` voisin.
     Lève SchemaReadError / OSError comme `load_schema`."""
-    schema = load_schema(file.read_text(encoding="utf-8"))
+    try:
+        text = file.read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        # Ticket cd2326e5 : un fichier non UTF-8 est illisible comme un YAML faux ; même
+        # erreur, que les lecteurs d'assets rattrapent déjà (la règle « fichier lisible »
+        # le nomme). Non convertie, elle faisait échouer toute la règle `asset_checks`.
+        raise SchemaReadError(f"asset: pas de l'UTF-8 ({exc.reason})") from None
+    schema = load_schema(text)
     if not isinstance(schema, dict):
         raise SchemaReadError("asset: pas un objet")
     ext_file = file.with_name(extend_name(file.name))
     extend: dict[str, Any] | None = None
-    if ext_file.is_file():
+    # Ticket 062d6258 (règle de `tree_guard`, 15e80eea) : un `.extend.yaml` poussé comme
+    # lien symbolique ferait lire un fichier du serveur, rendu ensuite comme travail
+    # humain ; il compte comme absent. Seul le dernier segment est examiné : ses dossiers
+    # sont ceux de l'asset, que l'appelant a atteint (`asset_file` pour les domaines).
+    if is_plain_file(file.parent, ext_file):
         try:
             loaded = load_schema(ext_file.read_text(encoding="utf-8"))
-        except SchemaReadError:
-            loaded = None  # extension illisible : le schéma reste lisible
+        except (SchemaReadError, UnicodeDecodeError):
+            loaded = None  # extension illisible (ou non UTF-8) : le schéma reste lisible
         extend = loaded if isinstance(loaded, dict) else None
     return join_asset(schema, extend)
 
@@ -177,12 +189,15 @@ def remove_asset(file: Path) -> None:
 
 def read_asset_dir(directory: Path) -> dict[str, dict[str, Any]]:
     """Tous les assets d'un dossier `assets/` (nom du schéma → asset en mémoire).
-    Un fichier illisible est ignoré."""
+    Un fichier illisible est ignoré. Le dossier lui-même est gardé par l'appelant
+    (`paths.plain_assets_dir`)."""
     out: dict[str, dict[str, Any]] = {}
     if not directory.is_dir():
         return out
     for file in sorted(directory.iterdir()):
-        if file.is_file() and is_schema_name(file.name):
+        # Ticket e0083d39 : `is_file()` suit un lien symbolique poussé dans le dépôt et
+        # rendrait un fichier du serveur comme un asset ; il compte comme absent.
+        if is_plain_file(directory, file) and is_schema_name(file.name):
             try:
                 out[file.name] = load_asset(file)
             except (SchemaReadError, OSError):

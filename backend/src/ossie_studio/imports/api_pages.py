@@ -41,9 +41,10 @@ from dataclasses import dataclass, replace
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from urban_http import AuthSpec, ExecuteResult, HttpRequestModel, execute
+from urban_http import AuthSpec, ExecuteResult, HttpRequestModel
 
 from ossie_studio.imports import graphql_api, rest
+from ossie_studio.imports.api_send import execute
 from ossie_studio.imports.graphql_request import GraphQLRequest, operation_of, parse_document
 from ossie_studio.imports.pagination import (
     CURSOR,
@@ -214,7 +215,10 @@ def first_request(request: RestRequest, p: Pagination) -> RestRequest:
     return request
 
 
-def _origin(url: str) -> tuple[str, str, int | None]:
+def origin_of(url: str) -> tuple[str, str, int | None]:
+    """L'origine d'une adresse (schéma, hôte, port), sous une forme comparable : là où part
+    le secret. Sert à la page suivante (`_rest_step`) et à la requête affichée d'un import
+    (`import_routes._same_destination`, ticket 1491e6ba)."""
     parts = urlsplit(url)
     default = {"http": 80, "https": 443}.get(parts.scheme)
     return parts.scheme, (parts.hostname or "").lower(), parts.port or default
@@ -261,9 +265,9 @@ def _rest_step(p: Pagination, origin: str) -> Step[RestRequest]:
             if target is None:
                 return None
             shown = scrub_text(target, forms)
-            if _origin(target) != _origin(origin):
+            if origin_of(target) != origin_of(origin):
                 # Le secret partirait ailleurs : refusé, aucun appel vers cette adresse.
-                scheme, host, port = _origin(target)
+                scheme, host, port = origin_of(target)
                 raise RestError(
                     "import_api_next_foreign",
                     502,

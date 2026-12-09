@@ -842,14 +842,29 @@ def test_the_explorer_reads_a_salesforce_object() -> None:
 
 
 def test_the_explorer_detail_resolves_a_relation_to_its_object() -> None:
+    from ossie_studio.sources.explorer import ExplorerObject, SourceEntries
     from ossie_studio.sources.explorer_detail import SpaceObjects
 
-    # `by_table` retrouve le fichier de l'objet visé par son nom d'API.
-    space = SpaceObjects([], "origin")
-    space._by_table["account"] = "cible"  # type: ignore[assignment]
-    space._by_table["facture__c"] = "facture"  # type: ignore[assignment]
-    assert space.by_table("Account") == "cible"
-    assert space.by_table("Facture__c") == "facture"
+    # `by_table` retrouve le fichier de l'objet visé par son nom d'API, dans la source
+    # de l'objet qui porte la relation (ticket d12754d7).
+    def obj(file: str, title: str) -> ExplorerObject:
+        return ExplorerObject(
+            file=file,
+            title=title,
+            kind="object",
+            fields=0,
+            origin="",
+            parser="salesforce",
+            badges=(),
+            excluded_by="",
+            schema_id=file,
+        )
+
+    objects = [obj("Account.schema.yaml", "Account"), obj("Facture__c.schema.yaml", "Facture__c")]
+    org = SourceEntries("org", "Org", "salesforce", "", True, objects, [])
+    space = SpaceObjects([org], "origin")
+    assert (found := space.by_table("Account", "org")) and found.file == "Account.schema.yaml"
+    assert (found := space.by_table("Facture__c", "org")) and found.file == "Facture__c.schema.yaml"
 
 
 def test_curation_reads_and_retains_a_salesforce_object() -> None:

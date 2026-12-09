@@ -10,6 +10,10 @@ import { withCurrentNames } from './SequenceLinks'
 //
 // Aucune ne se relit au retour sur la fenêtre : l'éditeur garde le dessin en cours, on ne
 // le recharge pas dans son dos (règle déjà posée par chaque écran d'édition).
+// Ces options ne suffisent pas à tenir la règle : une invalidation générale (compagnon,
+// changement de vue, fusion) relit une lecture affichée quelles qu'elles soient. L'écran
+// d'édition d'un processus, d'une décision ou d'une séquence lit donc par `useEditorContent`
+// (ticket 8e1b1bc0), qui ne passe un autre contenu à l'éditeur que s'il n'a rien à perdre.
 
 /** Le modèle hydraté, tel que le composant urban-archimate le reçoit (avant `forEditor`). */
 export function cartoModelHydratedQuery(spaceId: string, branchId: string, slug: string) {
@@ -39,8 +43,9 @@ export function cartoDecisionContentQuery(spaceId: string, branchId: string, key
   }
 }
 
-/** Le Mermaid et l'annexe d'une séquence. Hors de la clé de la séquence : un rattachement ou
- *  un enregistrement ne recharge pas l'éditeur dans le dos de la personne. */
+/** Le Mermaid et l'annexe d'une séquence. Hors de la clé de la séquence : un rattachement ne
+ *  relit pas le contenu ; après un enregistrement, l'écran le relit lui-même, sans recharger
+ *  l'éditeur (`useEditorContent`). */
 export function cartoSequenceContentQuery(spaceId: string, branchId: string, key: string) {
   return {
     queryKey: ['carto-sequence-contenu', spaceId, branchId, key],

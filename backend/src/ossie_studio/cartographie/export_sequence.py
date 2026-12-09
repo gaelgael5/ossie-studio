@@ -95,7 +95,17 @@ def _plantuml_text(value: str) -> str:
 def _alias(value: str) -> str:
     """Un identifiant PlantUML : l'alias Mermaid s'il en a la forme, sinon entre
     guillemets (un alias Mermaid peut contenir des espaces ou des accents)."""
-    return value if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", value) else f'"{value}"'
+    if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", value):
+        return value
+    return f'"{_quoted_text(value)}"'
+
+
+def _quoted_text(value: str) -> str:
+    """Un texte placé entre guillemets doubles PlantUML (libellé ou alias d'un participant).
+    Ticket 8b848f61 : PlantUML n'a pas d'échappement dans une chaîne entre guillemets, un
+    `"` du texte la fermait trop tôt ; remplacé par `'`, comme `label_text` de l'export
+    d'un modèle. Les messages et notes, hors guillemets, gardent les leurs."""
+    return value.replace('"', "'")
 
 
 class _PlantUmlWriter:
@@ -157,7 +167,7 @@ def sequence_to_plantuml(mermaid: str, name: str, version: str) -> SequenceExpor
         out.append("autonumber")
     for p in model["participants"]:
         keyword = "actor" if p.get("type") == "actor" else "participant"
-        label = _plantuml_text(str(p.get("label") or p["id"]))
+        label = _quoted_text(_plantuml_text(str(p.get("label") or p["id"])))
         out.append(f'{keyword} "{label}" as {_alias(p["id"])}')
     children = {
         c

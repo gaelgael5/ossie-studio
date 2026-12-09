@@ -298,3 +298,82 @@ async def test_sans_lire_la_cartographie_la_reference_seule(app: FastAPI, space:
         assert [(o["ref"], o["name"], o["found"]) for o in detail["objects"]] == [(CRM, "", None)]
     finally:
         await reader.aclose()
+
+
+# --- On n'ajoute que ce qu'on peut lire (ticket 518727da) ------------------------------------
+
+
+def test_sans_lire_la_cartographie_aucun_objet_ne_s_ajoute(tmp_path: Path) -> None:
+    """Le refus est le même que l'objet existe ou non : il ne dit rien de la cartographie.
+    Un lien déjà présent, renvoyé tel quel, n'est pas un ajout ; un lien se retire."""
+    _carto(tmp_path)
+    for ref in (CRM, "application/APP-X"):
+        with pytest.raises(DefinitionError) as refused:
+            save_definition(
+                tmp_path,
+                Definition("a", "A", "x", objects=(ref,)),
+                create=True,
+                reads_objects=False,
+            )
+        assert refused.value.code == "forbidden", ref
+    assert not (tmp_path / "definitions/a.yaml").exists()
+
+    save_definition(tmp_path, Definition("a", "A", "x", objects=(CRM,)), create=True)
+    # L'objet déjà cité a même disparu : gardé sans regarder s'il existe.
+    (tmp_path / "cartographie/objets/application/app-crm.yaml").unlink()
+    kept = save_definition(
+        tmp_path, Definition("a", "A", "y", objects=(CRM,)), create=False, reads_objects=False
+    )
+    assert (kept.text, kept.objects) == ("y", (CRM,))
+    for ref in ("application/APP-ERP", "application/APP-X"):
+        with pytest.raises(DefinitionError) as added:
+            save_definition(
+                tmp_path,
+                Definition("a", "A", "y", objects=(CRM, ref)),
+                create=False,
+                reads_objects=False,
+            )
+        assert added.value.code == "forbidden", ref
+    removed = save_definition(
+        tmp_path, Definition("a", "A", "y"), create=False, reads_objects=False
+    )
+    assert removed.objects == ()
+
+
+async def test_sans_lire_la_cartographie_ajouter_un_objet_repond_403(
+    app: FastAPI, space: ApiSpace
+) -> None:
+    forge_edit(
+        space,
+        {
+            "definitions/publiee.yaml": (
+                "cle: publiee\nterme: Publiée\ndefinition: x\nobjets:\n- " + CRM + "\n"
+            )
+        },
+    )
+    writer = await _as(
+        app, "ana@example.org", ["spaces:read", "definitions:read", "definitions:write"]
+    )
+    try:
+        # Création : objet existant ou non, la même réponse.
+        for ref in (CRM, "application/APP-X"):
+            refused = await writer.post(_url(space), json=CLIENT_ACTIF | {"objects": [ref]})
+            assert (refused.status_code, refused.json()) == (
+                403,
+                {"error": "forbidden", "error_args": {}},
+            ), ref
+        # Modification : le lien déjà là reste, le texte change.
+        fields = {"term": "Publiée", "text": "Nouveau texte."}
+        kept = await writer.put(_url(space, "/publiee"), json=fields | {"objects": [CRM]})
+        assert kept.status_code == 200, kept.text
+        assert [(o["ref"], o["found"]) for o in kept.json()["objects"]] == [(CRM, None)]
+        for ref in ("application/APP-ERP", "application/APP-X"):
+            added = await writer.put(_url(space, "/publiee"), json=fields | {"objects": [CRM, ref]})
+            assert (added.status_code, added.json()["error"]) == (403, "forbidden"), ref
+        # Rien d'autre que la modification permise n'est au brouillon.
+        draft = (await writer.get(f"{space.base}/draft")).json()
+        assert [o["path"] for o in draft["objects"]] == ["definitions/publiee.yaml"]
+        removed = await writer.put(_url(space, "/publiee"), json=fields | {"objects": []})
+        assert removed.status_code == 200 and removed.json()["objects"] == []
+    finally:
+        await writer.aclose()

@@ -1,7 +1,8 @@
 """Explorateur raw : détail d'un objet sélectionné (panneau d'aperçu).
 
 Tout se lit dans le schéma de l'objet et dans l'index de l'espace (pour
-résoudre les références vers les autres objets, toutes sources confondues).
+résoudre les références vers les autres objets : dans la source de l'objet
+d'abord, voir `SpaceObjects`).
 L'héritage n'est **pas aplati** : les schémas ne le sont pas (collecte
 incrémentale exacte), l'aperçu montre les champs propres et le parent comme
 référence d'héritage.
@@ -14,7 +15,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
-from ossie_studio.parsers.conventions import schema_key
+from ossie_studio.parsers.conventions import required_names, schema_key
 from ossie_studio.parsers.enum_members import enum_members_of
 from ossie_studio.sources.explorer import (
     VISIBILITY_SOURCE_KEY,
@@ -46,11 +47,16 @@ class Target:
 
 class SpaceObjects:
     """Les objets de toutes les sources d'un espace, pour résoudre `$ref`
-    (par `$id`) et `x-references` (par `schéma.table`)."""
+    (par `$id`) et `x-references` (par `schéma.table`).
+
+    Les index sont rangés par source (ticket d12754d7) : deux sources aux objets
+    homonymes (la même base en deux environnements, le même dépôt sur deux
+    branches) sont courantes, et un index commun « première source gagnante »
+    faisait viser à une référence l'objet de l'autre source."""
 
     def __init__(self, sources: Iterable[SourceEntries], mode: str) -> None:
-        self._by_id: dict[str, Target] = {}
-        self._by_table: dict[str, Target] = {}
+        self._by_id: dict[str, dict[str, Target]] = {}
+        self._by_table: dict[str, dict[str, Target]] = {}
         self._by_title: dict[str, list[Target]] = {}
         for entries in sources:
             for obj in entries.objects:
@@ -59,24 +65,48 @@ class SpaceObjects:
                 )
                 for key in {obj.schema_id, obj.file}:
                     if key:
-                        self._by_id.setdefault(key, target)
+                        self._by_id.setdefault(key, {}).setdefault(entries.slug, target)
                 # Une table SQL `schéma.table` a pour fichier `schéma.table.schema.yaml`.
-                self._by_table.setdefault(schema_key(obj.file).casefold(), target)
+                table = schema_key(obj.file).casefold()
+                self._by_table.setdefault(table, {}).setdefault(entries.slug, target)
                 self._by_title.setdefault(obj.title, []).append(target)
 
-    def by_ref(self, ref: str) -> Target | None:
-        return self._by_id.get(ref) or self._by_id.get(ref.rsplit("/", 1)[-1])
+    def by_ref(self, ref: str, slug: str) -> Target | None:
+        """Cible d'un `$ref` porté par un objet de la source `slug` : par `$id`
+        exact, puis par nom de fichier ; pour chaque clé, dans sa source d'abord.
+        La clé exacte passe avant la source : un `$ref` qui nomme
+        `autre/ligne.schema.yaml` vise cet objet, pas un `ligne.schema.yaml` local."""
+        for key in (ref, ref.rsplit("/", 1)[-1]):
+            in_sources = self._by_id.get(key, {})
+            if slug in in_sources:
+                return in_sources[slug]
+            # Repli vers une autre source (bibliothèque commune collectée à part),
+            # règle définitive (décision de Gael du 9/12/2026, ticket d12754d7,
+            # critère 4) : gardé quand une seule autre source porte la cible ; plusieurs
+            # candidates ne se départagent pas (l'ordre des slugs est interdit par le
+            # ticket) et la référence reste non résolue — pas de flèche fausse.
+            if in_sources:
+                return next(iter(in_sources.values())) if len(in_sources) == 1 else None
+        return None
 
-    def by_table(self, table: str) -> Target | None:
+    def by_table(self, table: str, slug: str) -> Target | None:
+        """Table visée par une clé étrangère ou une dépendance de vue d'un objet de
+        la source `slug`. Jamais dans une autre source (ticket d12754d7) : une base
+        ne vise pas les tables d'une autre base par ce biais, et la table homonyme
+        d'une autre source donnerait une flèche fausse, pire qu'une flèche absente."""
         key = table.casefold()
         # Le fichier d'une table SQL est `_slug("SCHEMA.TABLE")` : tout ce qui
         # n'est ni lettre ni chiffre devient « - » (carrier-dim-account). Sans
         # cette normalisation, `CARRIER.DIM_ACCOUNT` ne se résolvait pas.
-        return (
-            self._by_table.get(key)
-            or self._by_table.get(key.replace("_", "-"))
-            or self._by_table.get(re.sub(r"[^a-z0-9]+", "-", key).strip("-"))
-        )
+        for candidate in (
+            key,
+            key.replace("_", "-"),
+            re.sub(r"[^a-z0-9]+", "-", key).strip("-"),
+        ):
+            found = self._by_table.get(candidate, {}).get(slug)
+            if found is not None:
+                return found
+        return None
 
     def by_title(self, title: str) -> list[Target]:
         return self._by_title.get(title, [])
@@ -104,22 +134,23 @@ def _annotations(node: dict[str, Any]) -> list[str]:
     return []
 
 
-def _field_type(prop: dict[str, Any], space: SpaceObjects) -> dict[str, Any]:
+def _field_type(prop: dict[str, Any], space: SpaceObjects, slug: str) -> dict[str, Any]:
     """Type affichable d'un champ : type JSON Schema, objet référencé (cliquable)
-    ou type non résolu tel qu'écrit (« externe », non cliquable)."""
+    ou type non résolu tel qu'écrit (« externe », non cliquable). `slug` : la
+    source de l'objet qui porte le champ."""
     if "$ref" in prop:
         ref = str(prop["$ref"])
-        target = space.by_ref(ref)
+        target = space.by_ref(ref, slug)
         return {"label": target.title if target else ref, "target": _target_payload(target)}
     if "x-unresolved-type" in prop:
         return {"label": str(prop["x-unresolved-type"]), "external": True}
     items = prop.get("items")
     if prop.get("type") == "array" and isinstance(items, dict):
-        inner = _field_type(items, space)
+        inner = _field_type(items, space, slug)
         return {**inner, "label": f"{inner['label']}[]"}
     extra = prop.get("additionalProperties")
     if prop.get("type") == "object" and isinstance(extra, dict):
-        inner = _field_type(extra, space)
+        inner = _field_type(extra, space, slug)
         return {**inner, "label": f"map<{inner['label']}>"}
     if "enum" in prop:
         return {"label": "enum"}
@@ -130,7 +161,7 @@ def _field_type(prop: dict[str, Any], space: SpaceObjects) -> dict[str, Any]:
     return {"label": label}
 
 
-def _references(schema: dict[str, Any], space: SpaceObjects) -> list[dict[str, Any]]:
+def _references(schema: dict[str, Any], space: SpaceObjects, slug: str) -> list[dict[str, Any]]:
     refs: list[dict[str, Any]] = []
     for part in schema.get("allOf") or []:
         if isinstance(part, dict) and "$ref" in part:
@@ -140,7 +171,7 @@ def _references(schema: dict[str, Any], space: SpaceObjects) -> list[dict[str, A
                     "field": "",
                     "kind": REF_INHERITS,
                     "label": ref,
-                    "target": _target_payload(space.by_ref(ref)),
+                    "target": _target_payload(space.by_ref(ref, slug)),
                 }
             )
         elif isinstance(part, dict) and "x-unresolved-type" in part:
@@ -155,7 +186,7 @@ def _references(schema: dict[str, Any], space: SpaceObjects) -> list[dict[str, A
     for name, prop in (schema.get("properties") or {}).items():
         if not isinstance(prop, dict):
             continue
-        found = _prop_reference(name, prop, space)
+        found = _prop_reference(name, prop, space, slug)
         if found is not None:
             refs.append(found)
         fks = prop.get("x-references")
@@ -167,13 +198,15 @@ def _references(schema: dict[str, Any], space: SpaceObjects) -> list[dict[str, A
                     "field": name,
                     "kind": REF_FOREIGN_KEY,
                     "label": f"{table}.{column}" if column else table,
-                    "target": _target_payload(space.by_table(table)),
+                    "target": _target_payload(space.by_table(table, slug)),
                 }
             )
     return refs
 
 
-def _prop_reference(name: str, prop: dict[str, Any], space: SpaceObjects) -> dict[str, Any] | None:
+def _prop_reference(
+    name: str, prop: dict[str, Any], space: SpaceObjects, slug: str
+) -> dict[str, Any] | None:
     node, kind = prop, REF_FIELD
     if prop.get("type") == "array" and isinstance(prop.get("items"), dict):
         node, kind = prop["items"], REF_LIST
@@ -185,7 +218,7 @@ def _prop_reference(name: str, prop: dict[str, Any], space: SpaceObjects) -> dic
             "field": name,
             "kind": kind,
             "label": ref,
-            "target": _target_payload(space.by_ref(ref)),
+            "target": _target_payload(space.by_ref(ref, slug)),
         }
     if "x-unresolved-type" in node:
         return {
@@ -256,7 +289,9 @@ def object_detail(
     space: SpaceObjects,
     asset: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    required = set(schema.get("required") or [])
+    # Pas de `set(schema.get("required"))` : un raw déjà en base peut porter
+    # `required: true` (ticket 4bda1580), et l'aperçu de l'objet répondait en 500.
+    required = required_names(schema)
     exposed = exposed_fields(asset) or set()
     # Classifications posées par règle (ticket cfc33d51), par champ.
     classes: dict[str, list[dict[str, Any]]] = {}
@@ -271,7 +306,7 @@ def object_detail(
         fields.append(
             {
                 "name": name,
-                "type": _field_type(prop, space),
+                "type": _field_type(prop, space, entries.slug),
                 "required": name in required,
                 "description": str(prop.get("description") or ""),
                 "annotations": _annotations(prop),
@@ -286,7 +321,7 @@ def object_detail(
     cardinality = {(r.field, r.kind): r.cardinality for r in obj.refs if not r.virtual}
     references = [
         {**ref, "cardinality": cardinality.get((ref["field"], ref["kind"]), "")}
-        for ref in _references(schema, space)
+        for ref in _references(schema, space, entries.slug)
     ]
     # Relations virtuelles (ticket b5f333b4) : absentes du schéma, posées par un
     # profil à la construction de l'index ; marquées pour l'affichage.
@@ -295,7 +330,7 @@ def object_detail(
             "field": r.field,
             "kind": REF_FOREIGN_KEY,
             "label": f"{r.target}.{r.column}" if r.column else r.target,
-            "target": _target_payload(space.by_table(r.target)),
+            "target": _target_payload(space.by_table(r.target, entries.slug)),
             "cardinality": r.cardinality,
             "virtual": r.virtual,
         }

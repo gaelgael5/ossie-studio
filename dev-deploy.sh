@@ -252,8 +252,10 @@ fi
 
 # --- 8 + 9. Schéma à jour et santé, via /api/health ---------------------------
 # /api/health ne répond 200 que si la base est joignable, le schéma à la
-# dernière version de migration ET les deux volumes inscriptibles ; sinon 503
-# avec le détail. On vérifie le résultat, pas un code de retour de commande.
+# dernière version de migration ET les deux volumes inscriptibles ; sinon 503.
+# Sans session, la réponse ne dit que l'état (décision de Gael, ticket 412b059a) :
+# la cause est dans les journaux du backend, affichés en cas d'échec.
+# On vérifie le résultat, pas un code de retour de commande.
 step 8 "schéma et santé : /api/health sur le port ${BACKEND_DEV_PORT} (max ${HEALTH_TIMEOUT}s)"
 deadline=$(( $(date +%s) + HEALTH_TIMEOUT ))
 body=""

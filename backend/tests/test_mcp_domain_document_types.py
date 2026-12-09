@@ -306,3 +306,27 @@ async def test_ce_que_le_service_ne_garde_pas_est_refuse(app: FastAPI, space: Ap
     error, body = await _write(app, space, DOMAIN, lost)
     assert error and body["errors"][0]["path"] == "$.documents[1].content.ossie"
     assert "ai_context" in body["errors"][0]["message"]
+
+
+@pytest.mark.parametrize(
+    ("source", "path", "where"),
+    [
+        ("app", "../../../autre/sources/crm/assets/client.schema.yaml", "path"),
+        ("app", "sub/client.schema.yaml", "path"),
+        ("app", "/srv/autre/sources/crm/assets/client.schema.yaml", "path"),
+        ("app", "client.yaml", "path"),
+        ("../autre", "client.schema.yaml", "source"),
+    ],
+)
+async def test_dataset_derive_asset_hors_des_assets_refuse(
+    app: FastAPI, space: ApiSpace, source: str, path: str, where: str
+) -> None:
+    """Ticket df6793fa : un agent ne peut pas écrire un dataset dérivé dont l'asset sort
+    de `sources/<source>/assets/` ; refus nommé, rien d'écrit."""
+    derived = _dataset("client", True, "id", derived=True, asset={"source": source, "path": path})
+    error, body = await _write(app, space, DOMAIN, derived)
+    assert error, body
+    [problem] = body["errors"]
+    assert problem["code"] == "write_content_invalid"
+    assert problem["path"] == f"$.documents[1].content.extension.asset.{where}"
+    assert await _files(app, space) == {}

@@ -189,3 +189,77 @@ async def test_referentiel_ordinaire_inchange(app: FastAPI, space: ApiSpace) -> 
         ],
     )
     assert not error, body
+
+
+def _code(error: bool, body: dict[str, Any]) -> str:
+    assert error, body
+    code: str = body["errors"][0]["code"] if "errors" in body else body["error"]
+    return code
+
+
+async def test_identite_non_textuelle_refusee_sans_contourner_la_garde(
+    app: FastAPI, space: ApiSpace
+) -> None:
+    """Ticket 5dd1972e : la garde ne regardait que les noms textuels et le localisateur
+    convertissait tout par `str()` : le nombre 2026 lisait le modèle du référentiel
+    interne « 2026 ». Une identité non textuelle est refusée, en lecture comme en
+    écriture, jamais une erreur interne ; « 2025 » (ordinaire, en texte) reste lisible."""
+    forge_edit(
+        space,
+        {
+            "referentiels/2026/modele.schema.yaml": yaml.safe_dump(_model("Millésime", True)),
+            "referentiels/2026/valeurs.json": json.dumps([{"code": "A", "nom": "secret"}]),
+            "referentiels/2025/modele.schema.yaml": yaml.safe_dump(_model("Année")),
+            "referentiels/2025/valeurs.json": json.dumps([{"code": "A", "nom": "Année"}]),
+        },
+    )
+    error, body = await _call(
+        app,
+        "read_document",
+        space,
+        document_type="referentiel_modele",
+        identity={"referentiel": 2026},
+    )
+    assert _code(error, body) == "write_identity_invalid"
+    assert "Millésime" not in json.dumps(body, ensure_ascii=False)
+    for bad in (2026, True, ["pays"], {"a": 1}):
+        model, value = {"referentiel": bad}, {"referentiel": bad, "key": "A"}
+        reads = [("referentiel_modele", model), ("referentiel_valeur", value)]
+        for kind, identity in reads:
+            error, body = await _call(
+                app, "read_document", space, document_type=kind, identity=identity
+            )
+            assert _code(error, body) == "write_identity_invalid", (kind, bad, body)
+            error, body = await _call(
+                app,
+                "patch_document",
+                space,
+                document_type=kind,
+                identity=identity,
+                version="x",
+                operations=[{"op": "add", "path": "$.nom", "value": "x"}],
+            )
+            assert _code(error, body) == "write_identity_invalid", (kind, bad, body)
+        error, body = await _call(
+            app,
+            "write_documents",
+            space,
+            message="x",
+            documents=[
+                {"document_type": "referentiel_modele", "identity": model, "content": _model("X")},
+                {
+                    "document_type": "referentiel_valeur",
+                    "identity": value,
+                    "content": {"code": "A", "nom": "x"},
+                },
+            ],
+        )
+        assert error and {e["code"] for e in body["errors"]} == {"write_identity_invalid"}, body
+    error, body = await _call(
+        app,
+        "read_document",
+        space,
+        document_type="referentiel_modele",
+        identity={"referentiel": "2025"},
+    )
+    assert not error and body["content"]["title"] == "Année"

@@ -14,7 +14,8 @@ Décisions (feature « Écran et procédure de publication sous verrou ») : le
 bouton n'est actif que si rien ne bloque (droit sur l'espace, conflits,
 impacts, erreurs liées au brouillon, identifiant valide, aucune publication en
 cours) ; le serveur revérifie tout. Le verrou est un verrou consultatif
-PostgreSQL tenu par une connexion dédiée : il se relâche si le backend tombe."""
+PostgreSQL de session, tenu par la connexion de la requête (ticket 91befa23) : il se
+relâche si le backend tombe."""
 
 from __future__ import annotations
 
@@ -23,6 +24,7 @@ from dataclasses import dataclass, field
 from typing import Annotated, Any
 
 import asyncpg
+import httpx
 import structlog
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict
@@ -48,6 +50,7 @@ from ossie_studio.drafts.publications import (
     OUTCOME_READY,
     Publication,
     db_create_publication,
+    db_mark_merged_at_once,
     db_pending_for_user,
     db_pending_queue,
     db_save_snapshot,
@@ -56,21 +59,24 @@ from ossie_studio.drafts.publications import (
 from ossie_studio.drafts.settle import (
     ShelfState,
     branch_access,
-    clear_published,
     reconcile,
+    settle_merged,
     shelf_state,
 )
 from ossie_studio.drafts.store import (
     COMMIT_MESSAGE_MAX,
+    Draft,
+    DraftObject,
     clean_commit_message,
     db_clear_commit_message,
     db_decision_agents,
     db_get_draft,
+    db_get_draft_with_objects,
     db_list_objects,
 )
 from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.errors import ApiError
-from ossie_studio.forges.base import ForgeError, PullRequest
+from ossie_studio.forges.base import PR_OPEN, ForgeError, ForgeStrategy, PullRequest
 from ossie_studio.forges.registry import get_strategy
 from ossie_studio.models import User
 from ossie_studio.profiles.service import load_capabilities
@@ -125,20 +131,23 @@ def _lock_key(branch_id: uuid.UUID) -> str:
     return f"publish:{branch_id}"
 
 
-async def _publish_in_progress(pool: asyncpg.Pool, branch_id: uuid.UUID) -> bool:
+async def _publish_in_progress(conn: asyncpg.Connection, branch_id: uuid.UUID) -> bool:
     """Une publication tient-elle le verrou de la branche ? Lecture de pg_locks,
     sans jamais prendre le verrou : une simple vérification ne doit pas faire
-    échouer une vraie publication (clé bigint = classid haut, objid bas)."""
-    async with pool.acquire() as conn:
-        return bool(
-            await conn.fetchval(
-                "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' "
-                "AND granted AND objsubid = 1 "
-                "AND classid::bigint = ((hashtextextended($1, 0) >> 32) & 4294967295) "
-                "AND objid::bigint = (hashtextextended($1, 0) & 4294967295))",
-                _lock_key(branch_id),
-            )
+    échouer une vraie publication (clé bigint = classid haut, objid bas).
+
+    Sur la connexion de la requête (ticket 91befa23) : en prendre une seconde au pool
+    pendant que la requête tient la sienne figeait l'application dès que dix pages de
+    publication s'ouvraient en même temps (chacune attendait la connexion d'une autre)."""
+    return bool(
+        await conn.fetchval(
+            "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' "
+            "AND granted AND objsubid = 1 "
+            "AND classid::bigint = ((hashtextextended($1, 0) >> 32) & 4294967295) "
+            "AND objid::bigint = (hashtextextended($1, 0) & 4294967295))",
+            _lock_key(branch_id),
         )
+    )
 
 
 async def _credential_reason(
@@ -157,7 +166,6 @@ async def _credential_reason(
 
 
 async def publish_readiness(
-    pool: asyncpg.Pool,
     conn: asyncpg.Connection,
     crypto: CryptoService,
     workdir: DraftWorkdir,
@@ -184,7 +192,8 @@ async def publish_readiness(
     ready.shelf = await shelf_state(conn, user, space_id, branch_id)
     state = await draft_state(conn, workdir.user_id, space_id, branch_id)
     ready.validation = state.summary()
-    draft = await db_get_draft(conn, user.id, branch_id)
+    # Un brouillon sans objet laissé en base est vide (ticket a89957b6).
+    draft = await db_get_draft_with_objects(conn, user.id, branch_id)
     if draft is None or draft.space_id != space_id:
         ready.reasons.append("empty_draft")
         return ready
@@ -203,7 +212,7 @@ async def publish_readiness(
     reason = await _credential_reason(conn, user, space["connection_id"])
     if reason:
         ready.reasons.append(reason)
-    if await _publish_in_progress(pool, branch_id):
+    if await _publish_in_progress(conn, branch_id):
         ready.reasons.append("publish_in_progress")
     return ready
 
@@ -221,9 +230,7 @@ async def get_readiness(
 ) -> dict[str, object]:
     # Une PR fusionnée ou fermée sur la forge est réglée avant d'afficher (e1825225).
     await reconcile(request.app.state, conn, crypto, space_id, branch_id, user)
-    ready = await publish_readiness(
-        request.app.state.pool, conn, crypto, workdir, user, space_id, branch_id
-    )
+    ready = await publish_readiness(conn, crypto, workdir, user, space_id, branch_id)
     return ready.payload()
 
 
@@ -295,6 +302,58 @@ def _pr_payload(pr: PullRequest | None) -> dict[str, object] | None:
     return {"id": pr.id, "number": pr.number, "url": pr.url, "state": pr.state}
 
 
+async def _open_or_adopt_pr(
+    strategy: ForgeStrategy,
+    client: httpx.AsyncClient,
+    url: str,
+    secret: str,
+    repo: str,
+    *,
+    source: str,
+    target: str,
+    title: str,
+    description: str,
+) -> PullRequest:
+    """Ouvre la PR de la branche personnelle vers la base ; si la forge refuse, reprend
+    celle qu'une publication interrompue y a laissée (ticket c0e5d9c0)."""
+    try:
+        return await strategy.open_pull_request(
+            client,
+            url,
+            secret,
+            repo,
+            source=source,
+            target=target,
+            title=title,
+            description=description,
+        )
+    except ForgeError as refused:
+        if refused.code != "forge_refused":
+            raise
+        # Une publication interrompue entre l'ouverture de la PR et son enregistrement
+        # laisse une PR ouverte qu'aucune ligne `publications` ne connaît : la forge
+        # refuse alors d'en ouvrir une seconde, à chaque essai. Elle est cherchée après
+        # le refus, et non avant chaque ouverture : le cas nominal ne paie pas un appel
+        # de plus à la forge.
+        opened = await strategy.list_pull_requests(client, url, secret, repo, target=target)
+        # Sécurité : seule LA PR ouverte de cette branche, dans ce dépôt, vers cette base
+        # est reprise. Une PR venue d'un fork peut porter le même nom de branche : la
+        # reprendre ferait fusionner, sans règle d'or, un contenu qui n'est pas celui
+        # qu'on vient de pousser. Dans le doute (aucune, plusieurs), le refus reste.
+        ours = [
+            pr
+            for pr in opened
+            if pr.state == PR_OPEN
+            and pr.source == source
+            and pr.target == target
+            and not pr.from_fork
+        ]
+        if len(ours) != 1:
+            raise
+        log.info("publication_pr_adopted", branch=source, pr=ours[0].id)
+        return ours[0]
+
+
 @router.post("/publish")
 async def publish_draft(
     request: Request,
@@ -312,21 +371,55 @@ async def publish_draft(
         raise ApiError("invalid_request", status_code=400, fields=["comment_required"])
     if len(comment) > COMMIT_MESSAGE_MAX:
         raise ApiError("invalid_request", status_code=400, fields=["comment_too_long"])
-    pool: asyncpg.Pool = request.app.state.pool
-    async with pool.acquire() as lock_conn:
-        got = await lock_conn.fetchval(
-            "SELECT pg_try_advisory_lock(hashtextextended($1, 0))", _lock_key(branch_id)
+    # Ticket 91befa23 : le verrou de publication se prend sur la connexion de la requête,
+    # plus sur une seconde prise au pool. Avec une connexion dédiée, cinq publications
+    # simultanées tenaient les dix connexions de l'application, puis chacune en attendait
+    # une troisième que personne ne rendait. Verrou de SESSION : aucune transaction de la
+    # requête n'en dépend, il tombe avec la connexion si le backend tombe, et le rendu de
+    # la connexion au pool le relâche de toute façon (`pg_advisory_unlock_all` d'asyncpg).
+    got = await conn.fetchval(
+        "SELECT pg_try_advisory_lock(hashtextextended($1, 0))", _lock_key(branch_id)
+    )
+    if not got:
+        raise ApiError("publish_in_progress", status_code=409)
+    try:
+        return await _publish_locked(
+            request, conn, crypto, workdir, user, space_id, branch_id, comment
         )
-        if not got:
-            raise ApiError("publish_in_progress", status_code=409)
-        try:
-            return await _publish_locked(
-                request, conn, crypto, workdir, user, space_id, branch_id, comment
-            )
-        finally:
-            await lock_conn.execute(
-                "SELECT pg_advisory_unlock(hashtextextended($1, 0))", _lock_key(branch_id)
-            )
+    finally:
+        await conn.execute(
+            "SELECT pg_advisory_unlock(hashtextextended($1, 0))", _lock_key(branch_id)
+        )
+
+
+async def _objects_as_verified(
+    conn: asyncpg.Connection, user_id: uuid.UUID, branch_id: uuid.UUID, verified: Draft | None
+) -> tuple[Draft, list[DraftObject]]:
+    """Le brouillon et ses objets à pousser, s'il est resté celui qui a été vérifié
+    (`verified`, relevé avant la passe de validation) ; sinon la publication s'arrête.
+
+    Ticket db72c656 : entre la vérification et cette lecture, la publication ne tient pas
+    le verrou de la vue ; une écriture dans le même brouillon (agent, autre onglet) s'y
+    glissait et partait sans avoir été validée. La révision est comparée plutôt que le
+    verrou tenu : la passe et la lecture des impacts le prennent elles-mêmes (il n'est
+    pas réentrant), et le tenir pendant la poussée ferait attendre toutes les lectures de
+    la personne. La publication s'arrête (le nouvel état n'a pas été validé) : la page
+    relit ce qui bloque et la personne republie. « Revérifier puis publier » à sa place
+    est un choix que le ticket réserve à Gael."""
+    # Révision et objets dans un même instantané : lus en deux temps, une écriture
+    # validée entre les deux donnerait l'ancienne révision avec les nouveaux objets.
+    async with conn.transaction(isolation="repeatable_read", readonly=True):
+        draft = await db_get_draft(conn, user_id, branch_id)
+        objects = await db_list_objects(conn, draft.id) if draft is not None else []
+    # L'identifiant en plus de la révision : un brouillon vidé puis recréé repart à une
+    # révision déjà vue.
+    if (
+        draft is None
+        or verified is None
+        or (draft.id, draft.revision) != (verified.id, verified.revision)
+    ):
+        raise ApiError("publish_not_ready", status_code=409, reasons=["draft_changed"])
+    return draft, objects
 
 
 async def _publish_locked(
@@ -343,19 +436,21 @@ async def _publish_locked(
     if branch is None or branch.space_id != space_id:
         raise ApiError("branch_not_found", status_code=404)
     await _automerge(conn, crypto, workdir, space_id, branch_id, branch.git_ref)
+    # Ticket db72c656 : le brouillon tel qu'il est AVANT la passe et la vérification,
+    # relu avec les objets à pousser (`_objects_as_verified`). La fusion automatique
+    # l'écrit : il se relève après elle.
+    verified = await db_get_draft(conn, user.id, branch_id)
     # Le serveur revérifie : une passe à jour sur la vue, après la fusion automatique,
     # avant de lire ce qui bloque (on ne se fie pas à l'écran, ticket 48618517).
-    await ensure_validated(request.app.state.validation, ViewKey(space_id, branch_id, user.id))
-    ready = await publish_readiness(
-        request.app.state.pool, conn, crypto, workdir, user, space_id, branch_id
+    await ensure_validated(
+        request.app.state.validation, ViewKey(space_id, branch_id, user.id), conn
     )
+    ready = await publish_readiness(conn, crypto, workdir, user, space_id, branch_id)
     # Le verrou est le nôtre : « publication en cours » ne bloque pas ici.
     reasons = [r for r in ready.reasons if r != "publish_in_progress"]
     if reasons:
         raise ApiError("publish_not_ready", status_code=409, reasons=reasons)
-    draft = await db_get_draft(conn, user.id, branch_id)
-    assert draft is not None
-    objects = await db_list_objects(conn, draft.id)
+    draft, objects = await _objects_as_verified(conn, user.id, branch_id, verified)
     _d, _o, impacts = await draft_impacts(conn, crypto, workdir, space_id, branch_id)
     space, read_username, read_token = await space_credentials(conn, crypto, space_id)
     connection = await db_get_connection(conn, space.connection_id)
@@ -381,6 +476,7 @@ async def _publish_locked(
             read_token,
             branch=personal,
             from_base=True,
+            conn=conn,
         ) as ws:
             if await ws.moved(publish_objects):
                 raise WorkdirError("branch_changed_conflict")
@@ -393,11 +489,39 @@ async def _publish_locked(
         raise _publish_error(exc) from None
     capabilities = await load_capabilities(conn, user, space_id)
     repo = strategy.repo_name(connection.url, space.repo_url)
-    outcome, pr, merge_refused = OUTCOME_READY, None, ""
-    try:
-        if {"spaces:pr_merge", "spaces:pr_open"} & capabilities:
+    target_ref, draft_id, commit_sha = branch.git_ref, draft.id, sha
+
+    async def record(opened: PullRequest | None) -> Publication:
+        """La publication, en attente, avec ce qui a été publié (pour la mise de côté,
+        le retour au brouillon, et la sortie du brouillon à la fusion)."""
+        async with conn.transaction():
+            created = await db_create_publication(
+                conn,
+                space_id=space_id,
+                branch_id=branch_id,
+                user_id=user.id,
+                personal_branch=personal,
+                target_ref=target_ref,
+                outcome=OUTCOME_PR if opened else OUTCOME_READY,
+                pr_id=opened.id if opened else None,
+                pr_url=opened.url if opened else None,
+                comment=comment,
+                commit_sha=commit_sha,
+            )
+            # La publication garde son commentaire ; la suivante repart d'un commentaire vide.
+            await db_clear_commit_message(conn, draft_id)
+            await db_save_snapshot(conn, created.id, objects)
+        return created
+
+    pr: PullRequest | None = None
+    merged, merge_refused = False, ""
+    if not {"spaces:pr_merge", "spaces:pr_open"} & capabilities:
+        publication = await record(None)
+    else:
+        try:
             async with request.app.state.http_client_factory() as client:
-                pr = await strategy.open_pull_request(
+                pr = await _open_or_adopt_pr(
+                    strategy,
                     client,
                     connection.url,
                     secret,
@@ -407,61 +531,59 @@ async def _publish_locked(
                     title=_pr_title(comment),
                     description=message,
                 )
-                outcome = OUTCOME_PR
+                # Ticket c0e5d9c0 : la publication est enregistrée (et validée en base)
+                # dès que la PR existe, AVANT la demande de fusion. Enregistrée après,
+                # un échec de la fusion autre qu'un refus (délai, 5xx, 403) laissait sur
+                # la forge une PR qu'aucun écran ne connaissait : « Publier » était refusé
+                # à chaque essai, et « Retirer ma publication » ne la trouvait pas.
+                publication = await record(pr)
                 if "spaces:pr_merge" in capabilities:
                     try:
                         pr = await strategy.merge_pull_request(
                             client, connection.url, secret, repo, pr.id, _pr_title(comment)
                         )
-                        outcome = OUTCOME_MERGED
+                        merged = True
                     except ForgeError as exc:
+                        # Tout autre échec remonte tel quel (la réponse ne change pas) ; la
+                        # publication reste en attente avec sa PR : « Fusionner
+                        # maintenant » et « Retirer ma publication » la règlent, et une PR
+                        # fusionnée malgré l'erreur l'est par la relecture de la forge.
                         if exc.code != "forge_merge_refused":
                             raise
                         # La forge refuse (protection de branche) : la PR reste ouverte,
                         # la publication entre dans la file.
                         merge_refused = exc.reason or exc.code
-                if outcome == OUTCOME_MERGED:
+                if merged:
                     try:
                         await strategy.delete_branch(client, connection.url, secret, repo, personal)
                     except ForgeError as exc:
                         log.info("personal_branch_kept", branch=personal, code=exc.code)
-    except ForgeError as exc:
-        raise _forge_error(exc) from None
-    async with conn.transaction():
-        publication = await db_create_publication(
-            conn,
-            space_id=space_id,
-            branch_id=branch_id,
-            user_id=user.id,
-            personal_branch=personal,
-            target_ref=branch.git_ref,
-            outcome=outcome,
-            pr_id=pr.id if pr else None,
-            pr_url=pr.url if pr else None,
-            comment=comment,
-            commit_sha=sha,
-        )
-        # La publication garde son commentaire ; la suivante repart d'un commentaire vide.
-        await db_clear_commit_message(conn, draft.id)
-        if outcome != OUTCOME_MERGED:
-            # Ce qui a été publié, pour la mise de côté et le retour au brouillon.
-            await db_save_snapshot(conn, publication.id, objects)
-    result: dict[str, object] = {
+        except ForgeError as exc:
+            raise _forge_error(exc) from None
+    if merged:
+        # Fusionnée par la forge : ce qui vient d'être publié tel quel sort du brouillon,
+        # par la même règle qu'une fusion faite plus tard (ticket e1825225). Déjà réglée
+        # (une relecture de la forge est passée entre-temps) : rien de plus à faire.
+        access = await branch_access(conn, crypto, space_id, branch_id)
+        try:
+            await settle_merged(request.app.state, conn, access, publication)
+        except WorkdirError as exc:
+            # Ticket f9816660 : repli volontaire. La fusion est faite sur la forge ; seule
+            # la sortie du brouillon échoue (copie non réalignée). Répondre 500 dirait la
+            # publication ratée alors qu'elle a eu lieu : la publication reste en attente
+            # avec sa PR fusionnée, et la relecture suivante de la forge la règle.
+            log.info("publication_settle_deferred", publication=str(publication.id), code=exc.code)
+        publication = await db_mark_merged_at_once(conn, publication.id) or publication
+        log.info("draft_publication_done", space_id=str(space_id), objects=len(objects))
+    else:
+        # Publication en attente : le brouillon est figé tel quel (ticket ee6b9813).
+        log.info("draft_publication_pending", space_id=str(space_id), outcome=publication.outcome)
+    return {
         "commit": sha,
         "published": len(objects),
-        "outcome": outcome,
+        "outcome": OUTCOME_MERGED if merged else publication.outcome,
         "branch": personal,
         "pull_request": _pr_payload(pr),
         "publication": publication.payload(),
         "merge_refused": merge_refused or None,
     }
-    if outcome != OUTCOME_MERGED:
-        # Publication en attente : le brouillon est figé tel quel (ticket ee6b9813).
-        log.info("draft_publication_pending", space_id=str(space_id), outcome=outcome)
-        return result
-    # Fusionnée par la forge : ce qui vient d'être publié tel quel sort du brouillon,
-    # par la même règle qu'une fusion faite plus tard (ticket e1825225).
-    access = await branch_access(conn, crypto, space_id, branch_id)
-    await clear_published(request.app.state, conn, access, user.id, objects)
-    log.info("draft_publication_done", space_id=str(space_id), objects=len(objects))
-    return result

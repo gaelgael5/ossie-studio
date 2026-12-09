@@ -115,6 +115,50 @@ def _effective_tags(objects: dict[tuple[str, ...], TagMap], schema: str, name: s
     return dict(sorted(merged.items()))
 
 
+# Domaines d'objet que l'Explorateur résout par `SCHÉMA.NOM` parmi les objets de la
+# source (`x-depends-on`) : les tables et les vues, sous leurs formes Snowflake.
+_TABLE_DOMAINS = frozenset(
+    {"TABLE", "VIEW", "MATERIALIZED VIEW", "EXTERNAL TABLE", "DYNAMIC TABLE"}
+)
+
+
+def _local_table_dependency(dep: dict[str, Any]) -> bool:
+    """La dépendance désigne-t-elle une table ou une vue de la base collectée ?
+
+    `x-depends-on` s'écrit `SCHÉMA.NOM`, résolu par nom parmi les objets de la source :
+    une dépendance vers une autre base (`RAW.PUBLIC.CUSTOMERS` pour la vue
+    `PROD.PUBLIC.CUSTOMERS`) était reliée à l'homonyme local, parfois la vue elle-même ;
+    une fonction ou un stage devenait un nœud de table (ticket dcde576b). Elles sont
+    écartées : un lien faux est pire qu'un lien absent. Les montrer comme références
+    externes changerait le format de `x-depends-on` : décision laissée à Gael.
+    Une ligne sans ces champs (lecture d'avant, test) est gardée comme avant."""
+    if dep.get("ref_local") is False:
+        return False
+    domain = dep.get("ref_domain")
+    return domain is None or str(domain).upper() in _TABLE_DOMAINS
+
+
+def imported_key_row(r: dict[str, Any]) -> dict[str, Any]:
+    """Une ligne de `SHOW IMPORTED KEYS` en ligne de clef étrangère pour `build_catalog`.
+
+    `ref_local` dit si la table référencée est dans la base collectée (ticket 0e6fdcd3) :
+    la référence s'écrit `SCHÉMA.TABLE`, sans la base. Comparer à `fk_database_name`
+    plutôt qu'à `CURRENT_DATABASE()` : les deux viennent de la même ligne. Base absente :
+    `None`, la clef est gardée comme avant."""
+    pk_db, fk_db = r.get("pk_database_name"), r.get("fk_database_name")
+    return {
+        "schema": r.get("fk_schema_name"),
+        "table": r.get("fk_table_name"),
+        "column": r.get("fk_column_name"),
+        "ref_schema": r.get("pk_schema_name"),
+        "ref_table": r.get("pk_table_name"),
+        "ref_column": r.get("pk_column_name"),
+        "seq": r.get("key_sequence", 0),
+        "fk_name": r.get("fk_name"),
+        "ref_local": None if pk_db is None or fk_db is None else pk_db == fk_db,
+    }
+
+
 def build_catalog(
     *,
     tables: list[dict[str, Any]],
@@ -163,15 +207,26 @@ def build_catalog(
 
     pk = grouped_keys([r for r in (primary_keys or []) if kept(str(r["schema"]))], "constraint")
     uq = grouped_keys([r for r in (unique_keys or []) if kept(str(r["schema"]))], "constraint")
+    # Une clef vers une autre base désignerait l'homonyme local : écartée, comme les
+    # dépendances (ticket 0e6fdcd3, même règle que dcde576b). La montrer comme référence
+    # externe changerait le format du raw : décision laissée à Gael.
     fks_by_obj = fk_groups(
-        [r for r in (foreign_keys or []) if kept(str(r["schema"]))], enforced=False
+        [
+            r
+            for r in (foreign_keys or [])
+            if kept(str(r["schema"])) and r.get("ref_local") is not False
+        ],
+        enforced=False,
     )
     deps_by_obj: dict[tuple[str, str], list[str]] = {}
     for d in dependencies or []:
-        if kept(str(d["schema"])):
-            deps_by_obj.setdefault((str(d["schema"]), str(d["name"])), []).append(
-                f"{d['ref_schema']}.{d['ref_name']}"
-            )
+        if kept(str(d["schema"])) and _local_table_dependency(d):
+            found = deps_by_obj.setdefault((str(d["schema"]), str(d["name"])), [])
+            ref = f"{d['ref_schema']}.{d['ref_name']}"
+            # OBJECT_DEPENDENCIES rend une ligne par façon de dépendre (par nom, par
+            # identifiant) : une seule entrée par objet référencé (ticket dcde576b).
+            if ref not in found:
+                found.append(ref)
 
     objects: list[CatalogObject] = []
     for t in tables:
@@ -383,16 +438,7 @@ class SnowflakeEngine(DatabaseEngine):
                     for r in safe("SHOW UNIQUE KEYS IN DATABASE", "unique_keys")
                 ]
                 fks = [
-                    {
-                        "schema": r.get("fk_schema_name"),
-                        "table": r.get("fk_table_name"),
-                        "column": r.get("fk_column_name"),
-                        "ref_schema": r.get("pk_schema_name"),
-                        "ref_table": r.get("pk_table_name"),
-                        "ref_column": r.get("pk_column_name"),
-                        "seq": r.get("key_sequence", 0),
-                        "fk_name": r.get("fk_name"),
-                    }
+                    imported_key_row(r)
                     for r in safe("SHOW IMPORTED KEYS IN DATABASE", "foreign_keys")
                 ]
                 deps = [
@@ -401,10 +447,16 @@ class SnowflakeEngine(DatabaseEngine):
                         "name": r.get("referencing_object_name"),
                         "ref_schema": r.get("referenced_schema_name"),
                         "ref_name": r.get("referenced_object_name"),
+                        "ref_local": bool(r.get("ref_local")),
+                        "ref_domain": r.get("referenced_object_domain"),
                     }
                     for r in safe(
+                        # Base et domaine de l'objet référencé (ticket dcde576b) : le tri
+                        # se fait dans `build_catalog`, testable sans instance.
                         "SELECT referencing_schema_name, referencing_object_name, "
-                        "referenced_schema_name, referenced_object_name "
+                        "referenced_schema_name, referenced_object_name, "
+                        "referenced_object_domain, "
+                        "referenced_database = CURRENT_DATABASE() AS ref_local "
                         "FROM SNOWFLAKE.ACCOUNT_USAGE.OBJECT_DEPENDENCIES "
                         "WHERE referencing_database = CURRENT_DATABASE()",
                         "dependencies",

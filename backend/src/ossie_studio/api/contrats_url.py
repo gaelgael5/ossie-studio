@@ -20,6 +20,7 @@ authentification. Les protections réseau (SSRF) sont dans `contrats/url_fetch.p
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from pathlib import Path
 
@@ -44,6 +45,7 @@ from ossie_studio.contrats.format import (
     converted_deposit,
     deposit_version,
     original_path,
+    read_content,
     received_format,
     version_content_path,
 )
@@ -136,7 +138,10 @@ async def analyze_url(
     if isinstance(found, UrlChoice):
         return {"choices": [{"url": c.url, "name": c.name} for c in found.candidates]}
     recognized(found)
-    return {**analysis_payload(contract, found.filename, found.content), "url": found.url}
+    # Conversion et analyse du contrat lu (jusqu'à 5 Mo) : dans un fil, comme l'analyse
+    # d'un fichier déposé (ticket cec00d29).
+    analysis = await asyncio.to_thread(analysis_payload, contract, found.filename, found.content)
+    return {**analysis, "url": found.url}
 
 
 @router.put("/{key}/versions/{name}/url")
@@ -158,7 +163,8 @@ async def add_url_version(
     found = await read_url(body.url)
     if isinstance(found, UrlChoice):
         raise ApiError("contract_url_choice_required", status_code=422)
-    checked_contract(contract, found)
+    # Conversion et contrôle du contrat lu : dans un fil (ticket cec00d29).
+    await asyncio.to_thread(checked_contract, contract, found)
 
     def write(root: Path, _raw: RawContracts) -> None:
         if _require(root, key).version(name) is not None and not body.replace:
@@ -196,11 +202,14 @@ async def _stored(
             raise url_error(ContractError("contract_version_no_url", name))
         stored = version_content_path(root, raw, contract, version)
         rel = original_path(contract, version) or stored
+        # `original_path` ne dit pas si le fichier est là : lu par `read_content`, qui
+        # rend None pour un fichier manquant et ne suit aucun lien symbolique du dépôt
+        # (ticket 15e80eea) — ces octets sont comparés à l'URL puis rendus à l'écran.
         return (
             contract,
             version.url,
-            (root / rel).read_bytes() if rel else None,
-            (root / stored).read_bytes() if stored else None,
+            read_content(root, raw, rel) if rel else None,
+            read_content(root, raw, stored) if stored else None,
         )
 
     return await _read(conn, crypto, workdir, space_id, branch_id, user, read)
@@ -239,8 +248,9 @@ async def refresh_url_version(
     found = await read_url(url)
     if isinstance(found, UrlChoice):
         raise ApiError("contract_url_choice_required", status_code=422)
-    checked_contract(contract, found)
-    changed = _changed(contract, found, current, stored_file)
+    # Conversion, contrôle et comparaison du contrat lu : dans un fil (ticket cec00d29).
+    await asyncio.to_thread(checked_contract, contract, found)
+    changed = await asyncio.to_thread(_changed, contract, found, current, stored_file)
 
     def write(root: Path, _raw: RawContracts) -> None:
         # Même contenu : on n'écrit rien, pas même la date (sinon un commit vide de sens).
@@ -279,5 +289,6 @@ async def url_version_state(
         return {"state": "unreadable", "code": exc.code}
     if isinstance(found, UrlChoice):
         return {"state": "unreadable", "code": "contract_url_choice_required"}
-    changed = _changed(contract_read, found, current, stored_file)
+    # La comparaison convertit le contrat lu : dans un fil (ticket cec00d29).
+    changed = await asyncio.to_thread(_changed, contract_read, found, current, stored_file)
     return {"state": "changed" if changed else "current", "code": None}

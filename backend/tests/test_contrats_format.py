@@ -18,20 +18,26 @@ from pathlib import Path, PurePosixPath
 import pytest
 import yaml
 
+from ossie_studio.api.contrats import _version_payload
 from ossie_studio.contrats.format import (
     Contract,
     ContractDocument,
     ContractError,
     ContractVersion,
     add_document,
+    check_contract,
     check_deposit,
     clean_version_name,
     contract_domains,
     contract_file,
+    contract_files,
+    contract_manifests,
     delete_contract,
     deposit_version,
     detect_format,
+    document_content_path,
     dump_contract,
+    find_manifest,
     move_contract,
     next_version_name,
     parse_contract,
@@ -39,19 +45,23 @@ from ossie_studio.contrats.format import (
     read_content,
     read_contract,
     read_contracts,
+    read_manifest,
     remove_document,
     remove_version,
     save_contract,
     save_document_text,
+    source_exists,
     suggest_version_name,
     version_content_path,
 )
+from ossie_studio.contrats.operations import version_operations
 from ossie_studio.contrats.raw import (
     RawContracts,
     db_raw_contracts,
     db_with_contents,
     split_raw_path,
 )
+from ossie_studio.contrats.schema_model import OperationSchema, SchemaVersion
 from ossie_studio.models import GitSpace
 from ossie_studio.parsers.contract_copies import (
     GRAPHQL_COPIES,
@@ -62,6 +72,7 @@ from ossie_studio.parsers.contract_copies import (
 from ossie_studio.sources.collect import SourceCollector
 from ossie_studio.sources.exclusion_prune import prune_excluded
 from ossie_studio.sources.raw_store import db_list_raw_objects
+from tests.link_repo import SECRET_TEXT, linked_tree
 from tests.test_collect_service import _base_branch, _make_bare_with, _push, setup
 from tests.test_contracts_graphql_wsdl import _SDL, _WSDL11
 
@@ -330,6 +341,88 @@ def test_deposer_un_autre_format_refuse(tmp_path: Path) -> None:
     assert (exc.value.code, exc.value.detail) == ("contract_version_format_mismatch", "")
     assert [f.name for f in (root / "contrats").iterdir()] == ["ventes.ctr-a.contrat.yaml"]
     assert (root / "contrats/ventes.ctr-a.contrat.yaml").read_bytes() == before
+
+
+_SECRET_URL = "https://jean:motdepasse@portail.exemple.test/openapi.yaml"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        # Mal formées (ticket d0290bb2) : refus nommé, pas d'exception.
+        "http://[::1",
+        "http://[foo]/x",
+        "https://api..example.com/openapi.yaml",
+        # Identifiant dans l'URL (ticket 3ca21178), avec ou sans mot de passe.
+        _SECRET_URL,
+        "https://jean@portail.exemple.test/openapi.yaml",
+        # Les autres règles de la lecture par URL.
+        "ftp://portail.exemple.test/openapi.yaml",
+        "https://portail.exemple.test:99999/openapi.yaml",
+        "https://portail.exemple.test/" + "a" * 2000,
+    ],
+)
+def test_depot_url_refusee_contract_version_url_invalid_rien_ecrit(
+    tmp_path: Path, url: str
+) -> None:
+    root = tmp_path / "espace"
+    root.mkdir()
+    assert save_contract(root, Contract("API", "A", "openapi", domain="ventes"), create=True) == []
+    before = {f.name: f.read_bytes() for f in (root / "contrats").iterdir()}
+    with pytest.raises(ContractError) as exc:
+        deposit_version(root, "API", "v1", "api.yaml", _OPENAPI_V1.encode(), url=url)
+    assert exc.value.code == "contract_version_url_invalid"
+    # Le détail rendu à l'écran (et journalisé) ne porte pas le secret.
+    assert "motdepasse" not in exc.value.detail
+    assert {f.name: f.read_bytes() for f in (root / "contrats").iterdir()} == before
+
+
+@pytest.mark.parametrize(
+    "url", ["https://portail.exemple.test/openapi.yaml", "http://10.0.0.5/openapi.yaml"]
+)
+def test_depot_url_sans_identifiant_acceptee_meme_privee(tmp_path: Path, url: str) -> None:
+    # Ticket 3ca21178, critère 3 : le serveur ne lit pas l'URL d'un dépôt (portail SSO
+    # interne ouvert dans le navigateur) ; une adresse privée y reste acceptée.
+    root = tmp_path / "espace"
+    root.mkdir()
+    assert save_contract(root, Contract("API", "A", "openapi", domain="ventes"), create=True) == []
+    updated, _ = deposit_version(root, "API", "v1", "api.yaml", _OPENAPI_V1.encode(), url=url)
+    assert updated.versions[0].url == url
+
+
+@pytest.mark.parametrize("url", ["http://[::1", _SECRET_URL])
+def test_manifeste_a_url_invalide_lisible_version_signalee(tmp_path: Path, url: str) -> None:
+    """Tickets d0290bb2 et 3ca21178 : un manifeste écrit à la main se lit, la version est
+    signalée, sans exception ni secret dans le détail."""
+    root = tmp_path / "espace"
+    root.mkdir()
+    assert save_contract(root, Contract("API", "A", "openapi", domain="ventes"), create=True) == []
+    good = "https://portail.exemple.test/openapi.yaml"
+    deposit_version(root, "API", "v1", "api.yaml", _OPENAPI_V1.encode(), url=good)
+    manifest = root / "contrats/ventes.api.contrat.yaml"
+    manifest.write_text(manifest.read_text("utf-8").replace(good, url), "utf-8")
+    found = read_contracts(root)
+    [problem] = [p for p in found.problems if p.code == "contract_version_url_invalid"]
+    assert "motdepasse" not in problem.detail
+    assert [c.key for c in found.contracts] == ["API"]
+    # Ce que la fiche du contrat reçoit : l'URL sans l'identifiant (critère 5 de 3ca21178).
+    payload = _version_payload(root, RawContracts(), found.contracts[0], 0, found.problems)
+    assert "motdepasse" not in payload["url"]
+    assert payload["problems"][0]["code"] == "contract_version_url_invalid"
+
+
+def test_url_a_jeton_acceptee_masquee_a_l_ecran_intacte_dans_git(tmp_path: Path) -> None:
+    """Décision de Gael (ticket 3ca21178) : un paramètre qui ressemble à un jeton est masqué
+    dans ce que la fiche reçoit ; le manifeste garde l'URL saisie (rien n'est réécrit)."""
+    root = tmp_path / "espace"
+    root.mkdir()
+    assert save_contract(root, Contract("API", "A", "openapi", domain="ventes"), create=True) == []
+    url = "https://portail.exemple.test/openapi.yaml?version=2&api_key=cle-secrete"
+    deposit_version(root, "API", "v1", "api.yaml", _OPENAPI_V1.encode(), url=url)
+    found = read_contracts(root)
+    payload = _version_payload(root, RawContracts(), found.contracts[0], 0, found.problems)
+    assert payload["url"] == "https://portail.exemple.test/openapi.yaml?version=2&api_key=***"
+    assert url in (root / "contrats/ventes.api.contrat.yaml").read_text("utf-8")
 
 
 def test_date_de_mise_a_jour_au_depot(tmp_path: Path) -> None:
@@ -618,3 +711,156 @@ def test_un_json_recu_est_range_en_yaml() -> None:
     assert yaml.safe_load(text) == json.loads(raw)
     as_yaml = b"openapi: 3.0.3\ninfo: {title: A, version: '1'}\npaths: {}\n"
     assert converted_deposit("openapi", "api.yaml", as_yaml).content == as_yaml
+
+
+# --- Liens symboliques du dépôt (ticket 15e80eea) ---------------------------------------------
+# Un lien poussé sur la forge n'est jamais suivi : la version, le document, le schéma ou
+# le manifeste qu'il remplace sont absents, et rien n'est écrit à travers lui.
+
+_API = Contract(
+    key="API",
+    name="Mon API",
+    format="openapi",
+    domain="d",
+    versions=(
+        ContractVersion("v1", file="versions/v1.yaml"),
+        ContractVersion("v2", file="versions/v2.yaml", original="versions/swagger2/v2.yaml"),
+    ),
+    documents=(ContractDocument("guide", "Le guide"),),
+    schemas=(
+        OperationSchema(
+            "evt",
+            "Événement",
+            "GET /x",
+            "json-schema",
+            versions=(SchemaVersion("1", "schemas/evt/1.json"),),
+        ),
+    ),
+)
+_API_MANIFEST = "contrats/d.api.contrat.yaml"
+_API_V1 = "contrats/d.api.v1.version.yaml"
+_LINKED_NAMES = {
+    "v1": _API_V1,
+    "v2": "contrats/d.api.v2.version.yaml",
+    "original": "contrats/d.api.v2.swagger2.yaml",
+    "document": "contrats/d.api.guide.document.md",
+    "schema": "contrats/d.api.evt.1.schema.json",
+}
+
+
+def test_noms_a_plat_du_contrat_des_tests_de_liens() -> None:
+    """Les chemins liés ci-dessous sont bien ceux que le manifeste désigne."""
+    assert _API_MANIFEST == contract_file("d", "API", "contrat.yaml")
+    assert _LINKED_NAMES == {
+        "v1": contract_file("d", "API", "versions/v1.yaml"),
+        "v2": contract_file("d", "API", "versions/v2.yaml"),
+        "original": contract_file("d", "API", "versions/swagger2/v2.yaml"),
+        "document": contract_file("d", "API", "documents/guide.md"),
+        "schema": contract_file("d", "API", "schemas/evt/1.json"),
+    }
+
+
+@pytest.mark.parametrize(
+    "target",
+    ["{secret}", "../../serveur/secret.env", "d.api.contrat.yaml", "nulle-part.yaml", "chaine"],
+    ids=["cible_absolue", "relatif_sortant", "cible_dans_la_vue", "lien_casse", "chaine_de_liens"],
+)
+def test_fichiers_d_un_contrat_derriere_un_lien_absents_et_jamais_lus(
+    tmp_path: Path, target: str
+) -> None:
+    links = {rel: ("maillon" if target == "chaine" else target) for rel in _LINKED_NAMES.values()}
+    if target == "chaine":
+        links["contrats/maillon"] = "{secret}"
+    tree = linked_tree(tmp_path, {_API_MANIFEST: dump_contract(_API)}, links)
+    root, raw = tree.root, RawContracts()
+    contract = read_contract(root, "API")
+    assert contract is not None
+    for version in contract.versions:
+        assert version_content_path(root, raw, contract, version) is None
+        assert version_operations(root, raw, contract, version) == set()
+    assert document_content_path(root, raw, contract, contract.documents[0]) is None
+    for rel in _LINKED_NAMES.values():
+        assert read_content(root, raw, rel) is None, rel
+    # Signalé comme un fichier manquant, sans erreur et sans lire la cible (aucune version
+    # lisible : l'opération du schéma n'est donc pas connue non plus).
+    codes = sorted(p.code for p in check_contract(root, contract, _API_MANIFEST, raw))
+    assert codes == [
+        "contract_document_file_missing",
+        "contract_schema_operation_unknown",
+        "contract_schema_version_file_missing",
+        "contract_version_file_invalid",
+        "contract_version_file_missing",
+    ]
+    assert contract_files(root, "d", "API") == [_API_MANIFEST]
+    assert SECRET_TEXT.strip() not in repr(read_contracts(root, raw))
+    assert tree.intact()
+
+
+def test_manifeste_derriere_un_lien_n_est_pas_un_contrat(tmp_path: Path) -> None:
+    tree = linked_tree(
+        tmp_path,
+        {_API_MANIFEST: dump_contract(_API)},
+        {
+            "contrats/d.lie.contrat.yaml": "d.api.contrat.yaml",
+            "contrats/d.dehors.contrat.yaml": "{outside}/manifeste.yaml",
+            "sources/crm/manifest.yaml": "{secret}",
+        },
+        outside_files={"manifeste.yaml": "cle: DEHORS\nnom: SECRET\nformat: openapi\n"},
+    )
+    root = tree.root
+    assert contract_manifests(root) == [_API_MANIFEST]
+    assert find_manifest(root, "LIE") is None and find_manifest(root, "DEHORS") is None
+    assert read_contract(root, "DEHORS") is None
+    assert [c.key for c in read_contracts(root).contracts] == ["API"]
+    with pytest.raises(OSError):
+        read_manifest(root, "contrats/d.dehors.contrat.yaml")
+    # Le manifeste lié d'une source ne fait pas exister la source.
+    assert source_exists(root, "crm") is False
+
+
+def test_dossier_contrats_derriere_un_lien_vide_et_non_lu(tmp_path: Path) -> None:
+    tree = linked_tree(
+        tmp_path,
+        {"README.txt": "x\n"},
+        {"contrats": "{outside}"},
+        outside_files={"d.api.contrat.yaml": dump_contract(_API), "d.api.v1.version.yaml": "x\n"},
+    )
+    root = tree.root
+    assert (root / _API_MANIFEST).is_file()  # sans garde, le dossier lié est lu
+    assert contract_manifests(root) == []
+    assert find_manifest(root, "API") is None
+    assert contract_files(root, "d", "API") == []
+    assert read_contracts(root).contracts == []
+
+
+def test_ecritures_d_un_contrat_a_travers_un_lien_refusees(tmp_path: Path) -> None:
+    openapi = _OPENAPI_V1.encode()
+    tree = linked_tree(
+        tmp_path,
+        {_API_MANIFEST: dump_contract(replace(_API, versions=(), documents=(), schemas=()))},
+        {
+            _API_V1: "{secret}",
+            "contrats/d.api.guide.document.md": "{outside}/neuf.md",
+            "contrats/d.autre.contrat.yaml": "{outside}/neuf.yaml",
+            "contrats/e.api.contrat.yaml": "{secret}",
+        },
+    )
+    root = tree.root
+    refusals = [
+        lambda: deposit_version(root, "API", "v1", "api.yaml", openapi),
+        lambda: add_document(root, RawContracts(), "API", ContractDocument("guide", "Le guide")),
+        lambda: move_contract(root, "API", "e"),
+    ]
+    for attempt in refusals:
+        with pytest.raises(ContractError) as exc:
+            attempt()
+        assert exc.value.code == "draft_path_invalid"
+    with pytest.raises(ContractError) as exc:
+        save_contract(root, Contract("AUTRE", "Autre", "openapi", domain="d"), create=True)
+    assert exc.value.code == "draft_path_invalid"
+    assert tree.intact()
+    for rel in (_API_V1, "contrats/e.api.contrat.yaml"):
+        assert (root / rel).is_symlink()
+    # Un fichier ordinaire s'écrit toujours.
+    deposit_version(root, "API", "v3", "api.yaml", openapi)
+    assert (root / "contrats/d.api.v3.version.yaml").read_bytes() == openapi

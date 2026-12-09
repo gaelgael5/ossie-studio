@@ -248,6 +248,11 @@ function ExposeContractDialog({
             onChange={(e) => {
               setPickedDomain(e.target.value)
               setVersion(null)
+              // Chaque domaine repart sur « Un nouveau contrat » (Gael, 07/12/2026 ; ticket
+              // c43ce3e4) : gardé, le mode « existant » visait d'office le premier contrat du
+              // nouveau domaine, que la personne n'a pas choisi. Nom et clé saisis restent.
+              setMode('new')
+              setChosen('')
             }}
             autoFocus
           >

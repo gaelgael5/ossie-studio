@@ -13,12 +13,15 @@ import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient
 
+from ossie_studio.companions.catalog import GITHUB_COPILOT
 from ossie_studio.mcp_surface.caller import McpCaller
 from ossie_studio.mcp_surface.document_types import DOCUMENT_TYPES
 from ossie_studio.mcp_surface.page_links import ROUTES, document_path, page_document
 from tests.mcp_helpers import call_tool
 from tests.space_fixture import ApiSpace, make_api_space
+from tests.test_companions import FakeRuntime, _accept, _events, _ready
 
+MESSAGES = f"/api/companions/{GITHUB_COPILOT}/messages"
 KEY = "test-key"
 AGENT = "test-agent"
 
@@ -150,3 +153,85 @@ async def test_la_page_regardee_vient_du_dernier_message_au_compagnon(
     assert page["selected"] == {"type": "contrat", "key": "CTR-ESD-PUDO-TO-COLLECT"}
     # Une clé d'API n'a personne derrière : pas de page regardée.
     assert (await call_tool(app, KEY, "get_current_page", {})).is_error
+
+
+async def test_la_page_regardee_ne_revele_pas_un_espace_invisible(
+    app: FastAPI, space: ApiSpace
+) -> None:
+    """Ticket 66be96c1 : l'espace envoyé par le navigateur n'est pas fiable. Un espace que
+    la personne ne voit pas n'est ni mémorisé ni rendu — à l'écriture comme à la lecture
+    (accès perdu après coup) ; son message part quand même."""
+    fake = FakeRuntime(app)
+    app.state.companion_runtimes[GITHUB_COPILOT] = fake
+    await _accept(app)
+    # Paul ne lit qu'un autre espace, par son équipe : `carto-pickup` lui est invisible.
+    paul = await _ready(app, "paul@example.org", [])
+    async with app.state.pool.acquire() as conn:
+        paul_id = await conn.fetchval("SELECT id FROM users WHERE email = 'paul@example.org'")
+        lecture = await conn.fetchval("SELECT id FROM agent_profiles WHERE slug = 'lecture'")
+        other = await conn.fetchval(
+            "INSERT INTO git_spaces (name, slug, connection_id, repo_url, last_probe_status) "
+            "SELECT 'autre', 'autre', connection_id, 'https://github.com/o/a', 'valid' "
+            "FROM git_spaces WHERE id = $1 RETURNING id",
+            uuid.UUID(space.space_id),
+        )
+        team = await conn.fetchval(
+            "INSERT INTO teams (name, slug, origin) VALUES ('t', 't', 'manual') RETURNING id"
+        )
+        await conn.execute(
+            "INSERT INTO user_teams (user_id, team_id, origin) VALUES ($1, $2, 'manual')",
+            paul_id,
+            team,
+        )
+        reader = await conn.fetchval(
+            "INSERT INTO profiles (name, capabilities) VALUES ('lecteur', '{spaces:read}') "
+            "RETURNING id"
+        )
+        await conn.execute(
+            "INSERT INTO space_team_profiles (space_id, team_id, profile_id) VALUES ($1, $2, $3)",
+            other,
+            team,
+            reader,
+        )
+    paul_agent = McpCaller(
+        kind="oauth", ref="p", agent_profile_id=lecture, user_id=paul_id, client_id="claude"
+    )
+
+    async def resolver(_conn: asyncpg.Connection, token: str, _res: str) -> McpCaller | None:
+        return paul_agent if token == "paul-agent" else None
+
+    app.state.mcp_resolvers.append(resolver)
+    context = {"screen": "/cartographie", "space_id": space.space_id}
+    _events(await paul.post(MESSAGES, json={"text": "où suis-je ?", "context": context}))
+    page = (await _ok(app, "paul-agent", "get_current_page", {}))["page"]
+    assert page["path"] == "/cartographie"
+    assert page["space"] is None and page["url"] == "https://carto.example.org/cartographie"
+    leaked = json.dumps(page)
+    assert "carto-pickup" not in leaked and space.space_id not in leaked
+
+    # Visible, il est rendu ; l'accès perdu ensuite, il ne l'est plus (contrôle à la
+    # lecture, la page mémorisée porte encore l'espace).
+    async def attach(attached: bool) -> None:
+        async with app.state.pool.acquire() as conn:
+            if attached:
+                await conn.execute(
+                    "INSERT INTO space_team_profiles (space_id, team_id, profile_id) "
+                    "VALUES ($1, $2, $3)",
+                    uuid.UUID(space.space_id),
+                    team,
+                    reader,
+                )
+            else:
+                await conn.execute(
+                    "DELETE FROM space_team_profiles WHERE space_id = $1",
+                    uuid.UUID(space.space_id),
+                )
+
+    await attach(True)
+    _events(await paul.post(MESSAGES, json={"text": "et là ?", "context": context}))
+    page = (await _ok(app, "paul-agent", "get_current_page", {}))["page"]
+    assert page["space"]["slug"] == "carto-pickup"
+    assert page["url"] == "https://carto.example.org/cartographie?espace=carto-pickup"
+    await attach(False)
+    page = (await _ok(app, "paul-agent", "get_current_page", {}))["page"]
+    assert page["space"] is None and page["url"] == "https://carto.example.org/cartographie"

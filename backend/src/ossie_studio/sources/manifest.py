@@ -95,7 +95,11 @@ def _validate(data: dict[str, Any]) -> list[str]:
     """Rend la liste des champs fautifs d'un manifeste (vide = valide)."""
     errors: list[str] = []
     unknown = set(data) - _TOP_KEYS
-    errors += [f"unknown_key:{k}" for k in sorted(unknown)]
+    # `key=str` (ticket 68c4c00a) : YAML lit `on`, `null`, `1` comme booléen, nul ou
+    # entier ; trier des clés de types différents levait TypeError au lieu du refus
+    # nommé. Même ordre qu'avant quand toutes les clés sont du texte. Idem plus bas
+    # pour les clés de `parameters`.
+    errors += [f"unknown_key:{k}" for k in sorted(unknown, key=str)]
 
     if data.get("version") != MANIFEST_VERSION:
         errors.append("version_unsupported")
@@ -131,7 +135,7 @@ def _validate(data: dict[str, Any]) -> list[str]:
 
 def _validate_git_params(params: dict[str, Any]) -> list[str]:
     errors: list[str] = []
-    errors += [f"unknown_key:parameters.{k}" for k in sorted(set(params) - _GIT_KEYS)]
+    errors += [f"unknown_key:parameters.{k}" for k in sorted(set(params) - _GIT_KEYS, key=str)]
     if not isinstance(params.get("repository"), str) or not str(params.get("repository")).strip():
         errors.append("repository_required")
     if not isinstance(params.get("branch"), str) or not str(params.get("branch")).strip():
@@ -160,7 +164,7 @@ def _validate_git_params(params: dict[str, Any]) -> list[str]:
 
 def _validate_db_params(params: dict[str, Any]) -> list[str]:
     errors: list[str] = []
-    errors += [f"unknown_key:parameters.{k}" for k in sorted(set(params) - _DB_KEYS)]
+    errors += [f"unknown_key:parameters.{k}" for k in sorted(set(params) - _DB_KEYS, key=str)]
     if not isinstance(params.get("database"), str) or not str(params.get("database")).strip():
         errors.append("database_required")
     for key in ("schemas", "exclusions", "relation_profiles"):
@@ -171,7 +175,8 @@ def _validate_db_params(params: dict[str, Any]) -> list[str]:
 
 def _validate_salesforce_params(params: dict[str, Any]) -> list[str]:
     errors: list[str] = []
-    errors += [f"unknown_key:parameters.{k}" for k in sorted(set(params) - _SALESFORCE_KEYS)]
+    unknown = sorted(set(params) - _SALESFORCE_KEYS, key=str)
+    errors += [f"unknown_key:parameters.{k}" for k in unknown]
     reserve = params.get("quota_reserve_percent")
     if "quota_reserve_percent" in params and (
         isinstance(reserve, bool) or not isinstance(reserve, int) or not 0 <= reserve <= 100

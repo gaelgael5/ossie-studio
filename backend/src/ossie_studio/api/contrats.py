@@ -16,6 +16,7 @@ en base après la lecture de la vue (`_raw_bytes`), sans tenir la vue pendant ce
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import Callable
 from dataclasses import replace
@@ -84,7 +85,7 @@ from ossie_studio.contrats.operations import (
     contract_reading,
     flow_uses,
 )
-from ossie_studio.contrats.owner import resolve_owner
+from ossie_studio.contrats.owner import resolve_owner, resolve_owner_unread
 from ossie_studio.contrats.pdf import pdf_renderer
 from ossie_studio.contrats.pdf.avro import AvroView, avro_view
 from ossie_studio.contrats.pdf.graphql import GraphqlView, graphql_view
@@ -93,6 +94,7 @@ from ossie_studio.contrats.raw import RawContracts, db_with_contents, split_raw_
 from ossie_studio.contrats.schema_model import SCHEMA_FORMATS
 from ossie_studio.contrats.schemas import flow_payload, schemas_payload
 from ossie_studio.contrats.tags import inherited_tags, resolve_tags, tags_payload, vocabulary
+from ossie_studio.contrats.url_fetch import masked_url
 from ossie_studio.deps import ConnDep
 from ossie_studio.drafts.store import db_get_draft, db_list_object_states
 from ossie_studio.errors import ApiError
@@ -101,6 +103,7 @@ from ossie_studio.parsers import avro, graphql, openapi, wsdl
 from ossie_studio.parsers.base import ParserError
 from ossie_studio.parsers.openapi_full import readable_contract
 from ossie_studio.problems import Problem
+from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.sources.explorer_service import ensure_index
 from ossie_studio.spaces.workdir import WorkdirError
 
@@ -124,6 +127,8 @@ _STATUS = {
     "contract_domain_link_invalid": 422,
     "contract_version_taken": 409,
     "contract_version_already_exposed": 409,
+    # Propriétaire choisi sans lire la cartographie (ticket 518727da).
+    "forbidden": 403,
     "contract_version_frozen": 409,
     "contract_files_item_not_found": 404,
 }
@@ -295,8 +300,9 @@ def _version_payload(
         "file": version.file,
         "source": version.source,
         "path": version.path,
-        # Version par URL (ticket 88b24cc4) : une version déposée qui garde son URL.
-        "url": version.url,
+        # Version par URL (ticket 88b24cc4) : une version déposée qui garde son URL. Une
+        # URL à identifiant écrite à la main n'arrive pas telle quelle (ticket 3ca21178).
+        "url": masked_url(version.url),
         "fetched_at": version.fetched_at,
         # Swagger 2.0 converti (ticket 88b24cc4) : le fichier reçu, gardé à côté.
         "original": version.original,
@@ -477,7 +483,10 @@ async def _write(
         return _detail(root, used, key)
 
     try:
-        detail, revision = await target.write(intent, write)
+        # Hors de la boucle d'événements (ticket cec00d29) : un dépôt de quelques Mo et la
+        # fiche relue qui le suit (conversion, analyse, opérations) figeaient tout le
+        # serveur. Le verrou de la vue reste tenu pendant l'écriture.
+        detail, revision = await target.write(intent, write, offload=True)
     except ContractError as exc:
         raise _error(exc) from None
     except WorkdirError as exc:
@@ -498,7 +507,8 @@ async def _read[T](
     target = await _target(conn, crypto, workdir, space_id, branch_id, user)
     raw = _raw(target)
     try:
-        return await target.read(lambda root: fn(root, raw))
+        # Hors de la boucle d'événements, comme les écritures (ticket cec00d29).
+        return await target.read(lambda root: fn(root, raw), offload=True)
     except WorkdirError as exc:
         raise ApiError(exc.code, status_code=502) from None
 
@@ -791,11 +801,17 @@ async def save_contract_owner(
     body: OwnerBody,
 ) -> dict[str, object]:
     """Choisit, change ou retire le propriétaire du contrat (ticket 1ec36a9e) : un objet
-    existant de la cartographie de la vue, désigné « type/CLÉ »."""
+    existant de la cartographie de la vue, désigné « type/CLÉ ». Sans `cartographie:read`,
+    seulement le retirer ou garder celui en place (ticket 518727da) : 403 sinon."""
+    reads_cartographie = "cartographie:read" in await load_capabilities(conn, user, space_id)
 
     def write(root: Path, _raw: RawContracts) -> None:
-        owner = resolve_owner(read_cartographie(root), body.owner)
-        problems = save_contract(root, replace(_require(root, key), owner=owner), create=False)
+        contract = _require(root, key)
+        if reads_cartographie:
+            owner = resolve_owner(read_cartographie(root), body.owner)
+        else:
+            owner = resolve_owner_unread(contract.owner, body.owner)
+        problems = save_contract(root, replace(contract, owner=owner), create=False)
         if problems:
             raise _problems_error(problems)
 
@@ -951,7 +967,8 @@ async def analyze_version(
     contract = await _read(
         conn, crypto, workdir, space_id, branch_id, user, lambda r, _raw: _require(r, key)
     )
-    return analysis_payload(contract, body.filename, raw)
+    # Conversion et analyse d'un fichier jusqu'à 5 Mo : dans un fil (ticket cec00d29).
+    return await asyncio.to_thread(analysis_payload, contract, body.filename, raw)
 
 
 def analysis_payload(contract: Contract, filename: str, raw: bytes) -> dict[str, object]:

@@ -46,7 +46,9 @@ from ossie_studio.parsers.conventions import dump_schema, schema_file
 from ossie_studio.parsers.openapi import FoundContract, path_prefix
 
 GRAPHQL_PARSER_ID = "graphql"
-GRAPHQL_PARSER_VERSION = "1.0"
+# 1.1 : introspection mal formée signalée (ticket 9c8a4ede) et `.graphql` sans type
+# (requêtes clientes) non retenu comme contrat (ticket e7b390cc) : relu une fois.
+GRAPHQL_PARSER_VERSION = "1.1"
 _REPO_GLOBS = ["**/*.graphql", "**/*.graphqls", "**/*.json"]
 _SDL_SUFFIXES = (".graphql", ".graphqls")
 _ROOTS = ("query", "mutation", "subscription")
@@ -117,13 +119,35 @@ class GraphQLSchema:
         return set(self.roots.values())
 
 
+def _declares_schema(raw: bytes) -> bool:
+    """Un `.graphql` est un contrat s'il porte au moins une définition ou extension du
+    système de types (type, `schema`, directive…) — ticket e7b390cc. L'extension sert
+    aussi aux requêtes d'un client, qui ne sont pas des contrats ; le nom du fichier
+    ou du dossier n'est pas une convention fiable, d'où le contenu.
+
+    Vide ou fait de commentaires : rien à lire, ignoré sans erreur. Illisible : retenu,
+    pour être signalé à la collecte plutôt que de disparaître."""
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return True
+    if all(not line.strip() or line.lstrip().startswith("#") for line in text.splitlines()):
+        return False
+    try:
+        document = parse(text, no_location=True)
+    except (GraphQLSyntaxError, RecursionError):
+        return True
+    systems = (ast.TypeSystemDefinitionNode, ast.TypeSystemExtensionNode)
+    return any(isinstance(node, systems) for node in document.definitions)
+
+
 def sniff_contract(path: str, raw: bytes) -> str | None:
     """`graphql` si le fichier est un contrat GraphQL, None sinon (ignoré). Un SDL se
     reconnaît à son extension ; un JSON, à `__schema` à sa racine (ou sous `data`).
     Un JSON illisible qui porte `__schema` est retenu, pour être signalé."""
     lower = path.lower()
     if lower.endswith(_SDL_SUFFIXES):
-        return CONTRACT_GRAPHQL
+        return CONTRACT_GRAPHQL if _declares_schema(raw) else None
     if not lower.endswith(".json"):
         return None
     try:
@@ -191,6 +215,9 @@ _SDL_KINDS: dict[type, str] = {
 }
 
 
+TOO_DEEP = "imbrication trop profonde"
+
+
 def read_sdl(text: str) -> GraphQLSchema:
     """Lit un SDL (sans le valider : un type absent est signalé, pas refusé). Lève
     ParserError « syntax » pour un SDL mal formé."""
@@ -198,6 +225,11 @@ def read_sdl(text: str) -> GraphQLSchema:
         document = parse(text, no_location=True)
     except GraphQLSyntaxError as exc:
         raise ParserError("syntax", exc.message) from None
+    except RecursionError:
+        # graphql-core lit le SDL récursivement : un fichier très imbriqué épuise la pile.
+        # Refus de syntaxe qui le dit, comme `yaml_too_deep`, plutôt que `parser_crashed`
+        # qui accuse le parseur (ticket aeaf6ab4).
+        raise ParserError("syntax", TOO_DEEP) from None
     schema = GraphQLSchema()
     for node in document.definitions:
         if isinstance(node, ast.SchemaDefinitionNode | ast.SchemaExtensionNode):
@@ -223,15 +255,30 @@ def read_sdl(text: str) -> GraphQLSchema:
     return schema
 
 
-def _intro_ref(node: Any) -> TypeRef:
+def _intro_ref(node: Any, where: str) -> TypeRef:
+    # Type absent, ou NON_NULL / LIST sans `ofType` : refusé comme mal formé (ticket
+    # 9c8a4ede) plutôt que lu comme un type sans nom, qui donnait une note
+    # `unresolved_type` au nom vide.
     if not isinstance(node, dict):
-        return TypeRef("named", "")
+        raise ParserError("syntax", f"{where} : type absent ou mal formé")
     kind = node.get("kind")
     if kind == "NON_NULL":
-        return TypeRef("non_null", of=_intro_ref(node.get("ofType")))
+        return TypeRef("non_null", of=_intro_ref(node.get("ofType"), where))
     if kind == "LIST":
-        return TypeRef("list", of=_intro_ref(node.get("ofType")))
+        return TypeRef("list", of=_intro_ref(node.get("ofType"), where))
     return TypeRef("named", str(node.get("name") or ""))
+
+
+def _intro_objects(value: Any, where: str) -> list[dict[str, Any]]:
+    """Une liste d'objets de l'introspection (`fields`, `args`, `enumValues`…), ou
+    ParserError « syntax » qui dit laquelle (ticket 9c8a4ede) : un élément texte ou nul
+    levait AttributeError, et toute la collecte de la source échouait. Contrôle au cas
+    par cas, pas de `except Exception` : un vrai défaut du parseur doit rester visible."""
+    if value is None:
+        return []
+    if isinstance(value, list) and all(isinstance(v, dict) for v in value):
+        return value
+    raise ParserError("syntax", f"{where} : liste d'objets attendue")
 
 
 _INTRO_KINDS = {
@@ -257,34 +304,42 @@ def read_introspection(text: str) -> GraphQLSchema:
         root = intro.get(f"{op}Type")
         if isinstance(root, dict) and root.get("name"):
             schema.roots[op] = str(root["name"])
-    for item in intro.get("types") or ():
+    types = intro.get("types")
+    if types is not None and not isinstance(types, list):
+        raise ParserError("syntax", "__schema.types : liste attendue")
+    for item in types or ():
         if not isinstance(item, dict):
             continue
         name, kind = str(item.get("name") or ""), _INTRO_KINDS.get(str(item.get("kind")))
         if not name or kind is None or name.startswith("__"):
             continue
         found = TypeDef(name, kind, str(item.get("description") or ""))
-        fields = item.get("inputFields") if kind == "input" else item.get("fields")
-        for f in fields or ():
+        list_name = "inputFields" if kind == "input" else "fields"
+        for f in _intro_objects(item.get(list_name), f"type {name}, {list_name}"):
+            field_name = str(f.get("name"))
+            where = f"type {name}, champ {field_name}"
             args = [
                 FieldDef(
-                    str(a.get("name")), _intro_ref(a.get("type")), str(a.get("description") or "")
+                    str(a.get("name")),
+                    _intro_ref(a.get("type"), f"{where}, args"),
+                    str(a.get("description") or ""),
                 )
-                for a in f.get("args") or ()
+                for a in _intro_objects(f.get("args"), f"{where}, args")
             ]
             found.fields.append(
-                FieldDef(
-                    str(f.get("name")),
-                    _intro_ref(f.get("type")),
-                    str(f.get("description") or ""),
-                    args,
-                )
-            )
-        found.values = [str(v.get("name")) for v in item.get("enumValues") or ()]
-        found.members = (
-            [str(t.get("name")) for t in item.get("possibleTypes") or ()] if kind == "union" else []
-        )
-        found.interfaces = [str(t.get("name")) for t in item.get("interfaces") or ()]
+                FieldDef(field_name, _intro_ref(f.get("type"), where),
+                         str(f.get("description") or ""), args)
+            )  # fmt: skip
+        found.values = [
+            str(v.get("name"))
+            for v in _intro_objects(item.get("enumValues"), f"type {name}, enumValues")
+        ]
+        members = _intro_objects(item.get("possibleTypes"), f"type {name}, possibleTypes")
+        found.members = [str(t.get("name")) for t in members] if kind == "union" else []
+        found.interfaces = [
+            str(t.get("name"))
+            for t in _intro_objects(item.get("interfaces"), f"type {name}, interfaces")
+        ]
         schema.types[name] = found
     return schema
 
@@ -317,6 +372,8 @@ def executable_schema(path: str, raw: bytes) -> graphql.GraphQLSchema:
         return graphql.build_ast_schema(parse(text))
     except GraphQLSyntaxError as exc:
         raise ParserError("syntax", exc.message) from None
+    except RecursionError:
+        raise ParserError("syntax", TOO_DEEP) from None  # même refus que `read_sdl`
     except ValueError as exc:
         raise ParserError("syntax", str(exc)) from None
     except (graphql.GraphQLError, TypeError, KeyError, AttributeError) as exc:

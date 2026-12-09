@@ -4,6 +4,7 @@ import uuid
 from collections.abc import Callable
 from typing import Annotated
 
+import asyncpg
 import httpx
 import structlog
 from fastapi import APIRouter, Depends
@@ -31,13 +32,19 @@ from ossie_studio.connections.service import (
     db_update_connection_status,
     resolve_connection_token,
 )
+from ossie_studio.connections.usage import FORGES, db_citing_counts, refuse_if_cited
 from ossie_studio.crypto import CryptoService
 from ossie_studio.deps import ConnDep, get_crypto, get_http_client_factory
 from ossie_studio.errors import ApiError
 from ossie_studio.forges.base import ForgeError
 from ossie_studio.forges.registry import get_strategy, list_form_specs
 from ossie_studio.models import Connection, User
-from ossie_studio.secretstore.access import db_remove_secret_with_object
+from ossie_studio.secretstore.access import (
+    SecretActor,
+    can_remove_with_object,
+    db_remove_secret_with_object,
+    secret_actor,
+)
 from ossie_studio.secretstore.service import db_get_secret, resolve_secret_value
 from ossie_studio.secretstore.usages import db_count_secret_usages
 from ossie_studio.slugs import is_valid_slug
@@ -105,7 +112,13 @@ async def _visible(
     return found, who
 
 
-async def _row(conn: ConnDep, c: Connection, who: ownership.Viewer) -> dict[str, object]:
+async def _row(
+    conn: ConnDep,
+    c: Connection,
+    who: ownership.Viewer,
+    citing: dict[str, int],
+    actor: SecretActor,
+) -> dict[str, object]:
     secret = await db_get_secret(conn, c.secret_slug)
     others = await db_count_secret_usages(conn, c.secret_slug, exclude=("connections", c.id))
     spaces = await db_spaces_using_connection(conn, c.id)
@@ -114,10 +127,13 @@ async def _row(conn: ConnDep, c: Connection, who: ownership.Viewer) -> dict[str,
         "secret_slug": c.secret_slug,
         "secret_label": secret.label if secret is not None else c.secret_slug,
         "secret_used_by_others": others,
-        # « Utilisée par » : espaces Git réels ; les sources n'existent pas encore
-        # dans le code → 0, sans erreur.
+        # La case « supprimer aussi le secret » n'est proposée que si elle aura un
+        # effet (ticket 0c59c37d) : la suppression répond 204 quelle que soit l'issue.
+        "secret_deletable": secret is not None and can_remove_with_object(secret, actor),
+        # « Utilisée par » : les espaces Git, et les sources publiées qui la citent
+        # (`citing`, lu dans l'index des documents — ticket 7d7afcd3).
         "used_by_spaces": len(spaces),
-        "used_by_sources": 0,
+        "used_by_sources": citing.get(c.slug, 0),
         **ownership.kind(c.owner_id, c.shared, who),
     }
 
@@ -128,7 +144,9 @@ async def list_connections(conn: ConnDep, user: ConnectionsRead) -> dict[str, ob
     connections = [
         c for c in await db_list_connections(conn) if ownership.can_see(c.owner_id, c.shared, who)
     ]
-    return {"connections": [await _row(conn, c, who) for c in connections]}
+    citing = await db_citing_counts(conn, FORGES)
+    actor = await secret_actor(conn, user)
+    return {"connections": [await _row(conn, c, who, citing, actor) for c in connections]}
 
 
 @router.get("/forges")
@@ -163,7 +181,9 @@ async def list_connection_repositories(
         try:
             repos = await strategy.list_repositories(client, connection.url, token)
         except ForgeError as exc:
-            raise ApiError(exc.code, status_code=400) from None
+            # `reason` toujours présent (vide ici) : le message de `forge_permission_denied`
+            # l'insère, absent l'écran montrerait « {{reason}} » (ticket 35a8631e).
+            raise ApiError(exc.code, status_code=400, reason=exc.reason) from None
     return {
         # clone_url : l'adresse à rattacher à un espace (calculée par la forge),
         # url : la page web du dépôt.
@@ -199,7 +219,7 @@ async def list_connection_branches(
         try:
             branches = await strategy.list_branches(client, connection.url, token, repo.strip())
         except ForgeError as exc:
-            raise ApiError(exc.code, status_code=400) from None
+            raise ApiError(exc.code, status_code=400, reason=exc.reason) from None
         declared = await strategy.default_branch(client, connection.url, token, repo.strip())
     return {"branches": branches, "default": pick_default_branch(branches, declared)}
 
@@ -284,16 +304,19 @@ async def update_connection(
     errors = validate_connection(body.label, current.forge, body.url, body.secret_slug)
     if errors:
         raise ApiError("invalid_request", status_code=400, fields=errors)
+    url = body.url.strip().rstrip("/")
     # Le secret déjà enregistré reste accepté ; un autre doit pouvoir être choisi par
-    # l'appelant (ticket 8b109524).
+    # l'appelant (ticket 8b109524). Vers une autre adresse, le secret en place doit lui
+    # aussi pouvoir être choisi (ticket 381fa462) : la vérification ci-dessous lui
+    # enverrait le jeton.
+    same_url = url == current.url.rstrip("/")
     secret = await ownership.db_connection_secret(
-        conn, user, body.secret_slug.strip(), saved=current.secret_slug
+        conn, user, body.secret_slug.strip(), saved=current.secret_slug if same_url else None
     )
     if secret is None or secret.category != current.forge:
         raise ApiError("connection_secret_invalid", status_code=400, slug=body.secret_slug.strip())
     token = (await resolve_secret_value(conn, crypto, secret.slug)).reveal()
 
-    url = body.url.strip().rstrip("/")
     # Vérification AVANT d'écrire : une modification refusée par la forge laisse
     # la connexion telle qu'elle était (les espaces qui s'en servent continuent).
     async with http_client_factory() as client:
@@ -342,9 +365,18 @@ async def test_connection(
             updated = await db_get_connection(conn, connection_id)
             assert updated is not None
             return _payload(updated)
-    await db_update_connection_status(
-        conn, connection_id, status="valid", identity=identity.username, error_code=None
-    )
+    try:
+        await db_update_connection_status(
+            conn, connection_id, status="valid", identity=identity.username, error_code=None
+        )
+    except asyncpg.UniqueViolationError:
+        # Ticket 4d787096 : le jeton désigne désormais le compte d'une autre connexion du
+        # même propriétaire (unicité de la migration 0092). On le dit, comme
+        # `test_db_connection`, sans réécrire l'identité. Hors transaction : la connexion
+        # PostgreSQL reste utilisable pour ce second UPDATE.
+        await db_update_connection_status(
+            conn, connection_id, status="error", identity=None, error_code="connection_duplicate"
+        )
     updated = await db_get_connection(conn, connection_id)
     assert updated is not None
     return _payload(updated)
@@ -354,12 +386,14 @@ async def test_connection(
 async def delete_connection(
     conn: ConnDep, user: ConnectionsWrite, connection_id: uuid.UUID, delete_secret: bool = False
 ) -> None:
-    await _visible(conn, user, connection_id, manage=True)
+    found, _who = await _visible(conn, user, connection_id, manage=True)
     # Une connexion utilisée par un ou plusieurs espaces Git ne se supprime pas :
     # le refus nomme les espaces.
     spaces = await db_spaces_using_connection(conn, connection_id)
     if spaces:
         raise ApiError("connection_in_use", status_code=409, spaces=spaces)
+    # Ni une connexion citée par des sources publiées (ticket 7d7afcd3).
+    await refuse_if_cited(conn, user, FORGES, found.slug)
     current = await db_get_connection(conn, connection_id)
     secret_outcome = "kept"  # noqa: S105  (état journalisé, pas un secret)
     async with audited(
@@ -392,4 +426,5 @@ async def set_connection_shared(
         await ownership.db_set_shared(conn, "connections", connection_id, body.shared)
     updated = await db_get_connection(conn, connection_id)
     assert updated is not None
-    return await _row(conn, updated, who)
+    citing = await db_citing_counts(conn, FORGES)
+    return await _row(conn, updated, who, citing, await secret_actor(conn, user))

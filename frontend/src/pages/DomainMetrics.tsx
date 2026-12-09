@@ -8,6 +8,7 @@ import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { IconButton } from '../components/IconButton'
 import { WikiHelp } from '../components/WikiHelp'
+import { refreshAfterDraftWrite } from '../draftRefresh'
 
 // Métriques de modèle d'un domaine (ticket 68acadff ; Gael, 29/11 : métriques de
 // modèle seulement). Une métrique : un nom, les datasets sur lesquels elle porte (un
@@ -54,7 +55,7 @@ function MetricForm({
         ? api.saveDomainMetric(spaceId, branchId, domain.name, current.name, body)
         : api.createDomainMetric(spaceId, branchId, domain.name, body),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['domain'] })
+      await refreshAfterDraftWrite(queryClient, ['domain']) // compteur du brouillon (ticket aa63e0f2)
       onDone()
     },
   })
@@ -142,7 +143,7 @@ export function DomainMetrics({
   const metrics = domain.metrics ?? []
   const drop = useMutation({
     mutationFn: (name: string) => api.deleteDomainMetric(spaceId, branchId, domain.name, name),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['domain'] }),
+    onSuccess: () => refreshAfterDraftWrite(queryClient, ['domain']),
   })
   return (
     <section className="panel stack stack-tight" aria-label={t('domainMetricsTitle', { count: metrics.length })}>
@@ -159,6 +160,10 @@ export function DomainMetrics({
       <p className="muted small">{t('domainMetricsHint')}</p>
       {editing !== null ? (
         <MetricForm
+          // Un formulaire par ligne (ticket 8c15da0a) : `draft` ne lit `current` qu'au montage ;
+          // sans clé, le crayon d'une autre métrique gardait l'ancien contenu et l'enregistrait
+          // sous le nouveau nom. Préfixe : une métrique peut s'appeler « new ».
+          key={editing === 'new' ? 'new' : `edit:${editing.name}`}
           spaceId={spaceId}
           branchId={branchId}
           domain={domain}

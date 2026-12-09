@@ -1,6 +1,6 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import '../i18n'
@@ -34,6 +34,13 @@ let companions: object[] = []
 let stored: Stored[] = []
 let nextReply: ReturnType<typeof controlledStream> | null = null
 let refuse: { status: number; body: object } | null = null
+// Retient la réponse d'un refus (ticket 86fb1727) : la personne tape pendant l'attente.
+let refuseGate: Promise<void> | null = null
+// Tour en cours côté serveur (page rouverte pendant un tour, ticket 84a2fc7b).
+let turnState: object = { state: 'idle' }
+let turnStream: ReturnType<typeof controlledStream> | null = null
+// « Nouvelle conversation » refusée par le serveur (ticket 81da3cb6).
+let resetFails = false
 const posts: { path: string; body: { text: string; context: unknown; attachments?: unknown } }[] = []
 
 function jsonResponse(status: number, body: unknown) {
@@ -47,6 +54,10 @@ beforeEach(() => {
   stored = []
   nextReply = null
   refuse = null
+  refuseGate = null
+  turnState = { state: 'idle' }
+  turnStream = null
+  resetFails = false
   posts.length = 0
   localStorage.clear()
   vi.stubGlobal(
@@ -56,8 +67,13 @@ beforeEach(() => {
       if (path === '/api/companions') return jsonResponse(200, companions)
       if (path.endsWith('/conversation') && method === 'GET') return jsonResponse(200, { messages: stored })
       if (path.endsWith('/conversation') && method === 'DELETE') {
+        if (resetFails) return jsonResponse(500, { error: 'internal_error', error_args: {} })
         stored = []
         return jsonResponse(204, null)
+      }
+      if (path.endsWith('/turn')) return jsonResponse(200, turnState)
+      if (path.includes('/turn/events') && turnStream) {
+        return Promise.resolve(new Response(turnStream.body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } }))
       }
       if (path.includes('/confirmations/')) {
         posts.push({ path, body: JSON.parse(String(init!.body)) })
@@ -66,7 +82,10 @@ beforeEach(() => {
       if (path.endsWith('/messages')) {
         const body = JSON.parse(String(init!.body))
         posts.push({ path, body })
-        if (refuse) return jsonResponse(refuse.status, refuse.body)
+        if (refuse) {
+          const { status, body: refusal } = refuse
+          return (refuseGate ?? Promise.resolve()).then(() => jsonResponse(status, refusal))
+        }
         stored = [...stored, { id: stored.length + 1, role: 'user', content: body.text, tools: [], error: null }]
         const reply = nextReply ?? controlledStream()
         if (!nextReply) {
@@ -210,6 +229,8 @@ describe('Volet du compagnon', () => {
     await user.type(within(panel).getByLabelText('Message au compagnon'), 'bonjour{Enter}')
     expect(await within(panel).findByText(/ne répond pas/)).toBeInTheDocument()
     refuse = null
+    // Le texte refusé revient dans la saisie (ticket 86fb1727) : on le remplace.
+    await user.clear(within(panel).getByLabelText('Message au compagnon'))
     await user.type(within(panel).getByLabelText('Message au compagnon'), 'encore{Enter}')
     expect(await within(panel).findByText('Réponse')).toBeInTheDocument()
   })
@@ -367,5 +388,296 @@ describe('Volet du compagnon : actions d’un message (08/12/2026)', () => {
     await user.click(within(panel).getByRole('button', { name: 'Renvoyer ce message' }))
     await waitFor(() => expect(posts).toHaveLength(1))
     expect(posts[0]!.body.text).toBe('oui je confirme')
+  })
+})
+
+describe('Volet du compagnon : envoi refusé, la saisie est rendue (ticket 86fb1727)', () => {
+  const input = (panel: HTMLElement) => within(panel).getByLabelText('Message au compagnon')
+
+  it.each([
+    [409, 'companion_busy', 'Le compagnon répond encore au message précédent.'],
+    [502, 'companion_provider_unavailable', /ne répond pas/],
+  ])('refus %i %s : le texte envoyé revient tel quel dans la saisie', async (status, error, message) => {
+    refuse = { status, body: { error, error_args: {} } }
+    setup()
+    const { user, panel } = await openPanel()
+    await user.type(input(panel), 'bonjour  !{Enter}')
+    expect(await within(panel).findByText(message)).toBeInTheDocument()
+    await waitFor(() => expect(input(panel)).toHaveValue('bonjour  !'))
+  })
+
+  it('refus sur un fichier : texte et fichiers rendus ; retirer le fautif puis renvoyer fonctionne', async () => {
+    refuse = { status: 400, body: { error: 'invalid_request', error_args: {} } }
+    setup()
+    const { user, panel } = await openPanel()
+    await user.upload(within(panel).getByTestId('companion-file-input'), [
+      new File(['PK\u0003\u0004'], 'revue.pptx'),
+      new File(['a;b'], 'notes.csv'),
+    ])
+    await within(panel).findByRole('button', { name: 'Retirer notes.csv' })
+    await user.type(input(panel), 'résume{Enter}')
+    await waitFor(() => expect(posts).toHaveLength(1))
+    await waitFor(() => expect(input(panel)).toHaveValue('résume'))
+    const files = within(panel).getByRole('list', { name: 'Fichiers joints' })
+    expect(within(files).getByText('revue.pptx')).toBeInTheDocument()
+    expect(within(files).getByText('notes.csv')).toBeInTheDocument()
+    refuse = null
+    await user.click(within(panel).getByRole('button', { name: 'Retirer revue.pptx' }))
+    await user.click(within(panel).getByRole('button', { name: 'Envoyer' }))
+    await waitFor(() => expect(posts).toHaveLength(2))
+    expect(posts[1]!.body.text).toBe('résume')
+    expect(posts[1]!.body.attachments).toEqual([{ name: 'notes.csv', content: 'a;b' }])
+  })
+
+  it('texte tapé pendant l’attente : le texte refusé est placé avant, rien n’est écrasé', async () => {
+    let release: () => void = () => {}
+    refuseGate = new Promise((resolve) => {
+      release = resolve
+    })
+    refuse = { status: 409, body: { error: 'companion_busy', error_args: {} } }
+    setup()
+    const { user, panel } = await openPanel()
+    await user.type(input(panel), 'premier{Enter}')
+    await waitFor(() => expect(posts).toHaveLength(1))
+    await user.type(input(panel), 'second')
+    await act(async () => release())
+    expect(await within(panel).findByText('Le compagnon répond encore au message précédent.')).toBeInTheDocument()
+    await waitFor(() => expect(input(panel)).toHaveValue('premier\n\nsecond'))
+  })
+
+  it('envoi accepté dont la réponse porte une erreur : la saisie reste vide', async () => {
+    nextReply = controlledStream()
+    setup()
+    const { user, panel } = await openPanel()
+    await user.type(input(panel), 'bonjour{Enter}')
+    await waitFor(() => expect(posts).toHaveLength(1))
+    expect(input(panel)).toHaveValue('')
+    act(() => {
+      nextReply!.push(sse([{ type: 'error', code: 'companion_turn_failed' }, { type: 'done' }]))
+      nextReply!.close()
+    })
+    await waitFor(() => expect(within(panel).getByText('Prêt')).toBeInTheDocument())
+    expect(input(panel)).toHaveValue('')
+  })
+
+  it('« Renvoyer » refusé : la saisie en cours n’est pas touchée', async () => {
+    stored = [{ id: 1, role: 'user', content: 'ancien', tools: [], error: null }]
+    refuse = { status: 409, body: { error: 'companion_busy', error_args: {} } }
+    setup()
+    const { user, panel } = await openPanel()
+    await within(panel).findByText('ancien')
+    await user.type(input(panel), 'brouillon')
+    await user.click(within(panel).getByRole('button', { name: 'Renvoyer ce message' }))
+    expect(await within(panel).findByText('Le compagnon répond encore au message précédent.')).toBeInTheDocument()
+    expect(input(panel)).toHaveValue('brouillon')
+  })
+})
+
+describe('Volet du compagnon : le message du tour en cours affiché une seule fois (ticket 84a2fc7b)', () => {
+  // Ce que fait TanStack au retour sur l'onglet : la conversation est relue.
+  const refocus = () =>
+    act(() => {
+      focusManager.setFocused(false)
+      focusManager.setFocused(true)
+    })
+  const conversationReads = () =>
+    vi.mocked(fetch).mock.calls.filter(([path, init]) => String(path).endsWith('/conversation') && !init?.method).length
+
+  afterEach(() => focusManager.setFocused(undefined))
+
+  it('page rouverte pendant un tour : une seule bulle pour le message et ses fichiers, puis la réponse', async () => {
+    stored = [
+      { id: 1, role: 'user', content: 'question en cours', tools: [], error: null, attachments: [{ name: 'a.csv', size: 3 }] } as Stored,
+    ]
+    turnState = {
+      state: 'running',
+      turn_id: 't1',
+      client_turn_id: 'c1',
+      text: 'question en cours',
+      attachments: [{ name: 'a.csv', size: 3 }],
+      events: 1,
+    }
+    turnStream = controlledStream()
+    setup()
+    const { panel } = await openPanel()
+    act(() => turnStream!.push(sse([{ type: 'delta', text: 'Je réponds', seq: 0 }])))
+    expect(await within(panel).findByText('Je réponds')).toBeInTheDocument()
+    expect(within(panel).getAllByText('question en cours')).toHaveLength(1)
+    expect(within(panel).getAllByText('a.csv')).toHaveLength(1)
+    act(() => {
+      turnStream!.push(sse([{ type: 'done', seq: 1 }]))
+      turnStream!.close()
+    })
+  })
+
+  it('conversation relue pendant le tour (retour sur l’onglet) : une seule bulle, avant comme après', async () => {
+    nextReply = controlledStream()
+    setup()
+    const { user, panel } = await openPanel()
+    await user.type(within(panel).getByLabelText('Message au compagnon'), 'ma question{Enter}')
+    act(() => nextReply!.push(sse([{ type: 'delta', text: 'Je réponds' }])))
+    await within(panel).findByText('Je réponds')
+    expect(within(panel).getAllByText('ma question')).toHaveLength(1)
+    const before = conversationReads()
+    refocus()
+    await waitFor(() => expect(conversationReads()).toBeGreaterThan(before))
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+    expect(within(panel).getAllByText('ma question')).toHaveLength(1)
+    expect(within(panel).getByText('Je réponds')).toBeInTheDocument()
+    act(() => {
+      nextReply!.push(sse([{ type: 'done' }]))
+      nextReply!.close()
+    })
+  })
+
+  it('deux messages au même texte (« ok », réponse, « ok ») : deux bulles, la seconde suivie de la réponse en cours', async () => {
+    stored = [
+      { id: 1, role: 'user', content: 'ok', tools: [], error: null },
+      { id: 2, role: 'assistant', content: 'Bien noté.', tools: [], error: null },
+    ]
+    nextReply = controlledStream()
+    setup()
+    const { user, panel } = await openPanel()
+    await within(panel).findByText('Bien noté.')
+    await user.type(within(panel).getByLabelText('Message au compagnon'), 'ok{Enter}')
+    act(() => nextReply!.push(sse([{ type: 'delta', text: 'Je réponds' }])))
+    await within(panel).findByText('Je réponds')
+    expect(within(panel).getAllByText('ok')).toHaveLength(2)
+    const before = conversationReads()
+    refocus()
+    await waitFor(() => expect(conversationReads()).toBeGreaterThan(before))
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+    expect(within(panel).getAllByText('ok')).toHaveLength(2)
+    act(() => {
+      nextReply!.push(sse([{ type: 'done' }]))
+      nextReply!.close()
+    })
+  })
+
+  it('tour précédent resté sans réponse, même texte renvoyé : le nouveau message n’est pas masqué', async () => {
+    stored = [{ id: 1, role: 'user', content: 'ok', tools: [], error: null }]
+    nextReply = controlledStream()
+    setup()
+    const { user, panel } = await openPanel()
+    await within(panel).findByText('ok')
+    await user.type(within(panel).getByLabelText('Message au compagnon'), 'ok{Enter}')
+    await waitFor(() => expect(posts).toHaveLength(1))
+    expect(within(panel).getAllByText('ok')).toHaveLength(2)
+    const before = conversationReads()
+    refocus()
+    await waitFor(() => expect(conversationReads()).toBeGreaterThan(before))
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+    expect(within(panel).getAllByText('ok')).toHaveLength(2)
+    act(() => {
+      nextReply!.push(sse([{ type: 'done' }]))
+      nextReply!.close()
+    })
+  })
+})
+
+describe('Volet du compagnon : Entrée pendant une composition (IME) n’envoie pas (ticket 223f2395)', () => {
+  const input = (panel: HTMLElement) => within(panel).getByLabelText('Message au compagnon')
+
+  it.each([
+    ['composition en cours (Chrome, Edge)', { key: 'Enter', keyCode: 229, isComposing: true }],
+    ['validation de composition sous Safari (code 229, isComposing faux)', { key: 'Enter', keyCode: 229 }],
+  ])('%s : rien n’est envoyé, la saisie reste', async (_name, keyEvent) => {
+    setup()
+    const { user, panel } = await openPanel()
+    await user.type(input(panel), 'にほんご')
+    const allowed = fireEvent.keyDown(input(panel), keyEvent)
+    // L'action par défaut (valider la proposition) n'est pas empêchée.
+    expect(allowed).toBe(true)
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+    expect(posts).toHaveLength(0)
+    expect(input(panel)).toHaveValue('にほんご')
+  })
+
+  it('après la composition, l’Entrée suivante envoie le message complet, une seule fois', async () => {
+    setup()
+    const { user, panel } = await openPanel()
+    await user.type(input(panel), '日本語')
+    fireEvent.keyDown(input(panel), { key: 'Enter', keyCode: 229, isComposing: true })
+    await user.type(input(panel), 'です{Enter}')
+    await waitFor(() => expect(posts).toHaveLength(1))
+    expect(posts[0]!.body.text).toBe('日本語です')
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+    expect(posts).toHaveLength(1)
+  })
+})
+
+describe('Volet du compagnon : « Nouvelle conversation » pendant un tour, et son échec (ticket 81da3cb6)', () => {
+  const OLD: Stored = { id: 1, role: 'user', content: 'ancien message', tools: [], error: null }
+  const confirmButton = () => within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Effacer' })
+  const deletes = () =>
+    vi.mocked(fetch).mock.calls.filter(([path, init]) => String(path).endsWith('/conversation') && init?.method === 'DELETE')
+
+  it('confirmation ouverte puis envoi : impossible de vider pendant le tour, raison affichée ; possible ensuite', async () => {
+    stored = [OLD]
+    nextReply = controlledStream()
+    setup()
+    const { user, panel } = await openPanel()
+    await within(panel).findByText('ancien message')
+    await user.click(within(panel).getByRole('button', { name: 'Nouvelle conversation' }))
+    await user.type(within(panel).getByLabelText('Message au compagnon'), 'question{Enter}')
+    await waitFor(() => expect(confirmButton()).toBeDisabled())
+    expect(within(screen.getByRole('alertdialog')).getByText(/Attendez la fin de la réponse/)).toBeInTheDocument()
+    await user.click(confirmButton())
+    expect(deletes()).toHaveLength(0)
+    act(() => {
+      nextReply!.push(sse([{ type: 'done' }]))
+      nextReply!.close()
+    })
+    await waitFor(() => expect(confirmButton()).toBeEnabled())
+    await user.click(confirmButton())
+    await waitFor(() => expect(deletes()).toHaveLength(1))
+    await waitFor(() => expect(within(panel).queryByText('ancien message')).not.toBeInTheDocument())
+  })
+
+  it('tour lancé par « Renvoyer » : la confirmation ouverte est désactivée aussi', async () => {
+    stored = [OLD]
+    nextReply = controlledStream()
+    setup()
+    const { user, panel } = await openPanel()
+    await within(panel).findByText('ancien message')
+    await user.click(within(panel).getByRole('button', { name: 'Nouvelle conversation' }))
+    await user.click(within(panel).getByRole('button', { name: 'Renvoyer ce message' }))
+    await waitFor(() => expect(confirmButton()).toBeDisabled())
+    act(() => {
+      nextReply!.push(sse([{ type: 'done' }]))
+      nextReply!.close()
+    })
+  })
+
+  it('remise à zéro refusée : erreur affichée, on peut réessayer ou annuler', async () => {
+    stored = [OLD]
+    resetFails = true
+    setup()
+    const { user, panel } = await openPanel()
+    await within(panel).findByText('ancien message')
+    await user.click(within(panel).getByRole('button', { name: 'Nouvelle conversation' }))
+    await user.click(confirmButton())
+    const dialog = screen.getByRole('alertdialog')
+    expect(await within(dialog).findByRole('alert')).toBeInTheDocument()
+    expect(within(panel).getByText('ancien message')).toBeInTheDocument()
+    resetFails = false
+    await user.click(confirmButton())
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    await waitFor(() => expect(within(panel).queryByText('ancien message')).not.toBeInTheDocument())
+  })
+
+  it('« Annuler » après un échec : le bandeau se ferme, l’erreur ne revient pas à la réouverture', async () => {
+    stored = [OLD]
+    resetFails = true
+    setup()
+    const { user, panel } = await openPanel()
+    await within(panel).findByText('ancien message')
+    await user.click(within(panel).getByRole('button', { name: 'Nouvelle conversation' }))
+    await user.click(confirmButton())
+    expect(await within(screen.getByRole('alertdialog')).findByRole('alert')).toBeInTheDocument()
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Annuler' }))
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    await user.click(within(panel).getByRole('button', { name: 'Nouvelle conversation' }))
+    expect(within(screen.getByRole('alertdialog')).queryByRole('alert')).not.toBeInTheDocument()
   })
 })

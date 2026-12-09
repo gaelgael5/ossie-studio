@@ -32,7 +32,7 @@ from ossie_studio.domains.documents import (
     is_valid_domain_name,
     parse_file_name,
 )
-from ossie_studio.parsers.conventions import SchemaReadError, load_schema
+from ossie_studio.parsers.conventions import SchemaReadError, check_json_types, load_schema
 
 
 def file_facts(path: str, data: bytes) -> dict[str, Any] | None:
@@ -45,6 +45,9 @@ def file_facts(path: str, data: bytes) -> dict[str, Any] | None:
         return None
     try:
         doc = load_schema(data.decode("utf-8"))
+        # Ticket f19d34e8 : hors JSON, le document est illisible (comme à la lecture des
+        # fichiers, `documents._load`), sinon ses faits ne se rangent pas en base.
+        check_json_types(doc)
     except (UnicodeDecodeError, SchemaReadError) as exc:
         return {"domain_file": {"ok": False, "error": str(exc)}}
     return {"domain_file": {"ok": True, "doc": doc}}

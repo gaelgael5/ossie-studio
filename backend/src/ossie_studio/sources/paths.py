@@ -3,6 +3,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from ossie_studio.tree_guard import LinkedPathError, crosses_link, is_plain_file, plain_path
+
 # Toutes les sources vivent sous ce répertoire de la copie de travail.
 SOURCES_DIR = "sources"
 MANIFEST_FILENAME = "manifest.yaml"
@@ -22,7 +24,9 @@ def is_valid_source_slug(slug: str) -> bool:
         return False
     if ".." in slug or "/" in slug or "\\" in slug:
         return False
-    return bool(_SLUG_RE.match(slug))
+    # `fullmatch`, pas `match` (ticket 9f2c134d, comme 8f1b381c pour les domaines) : le
+    # `$` accepte un saut de ligne final, « crm\n » deviendrait un nom de dossier.
+    return bool(_SLUG_RE.fullmatch(slug))
 
 
 # Ce que la collecte écrivait sous `sources/<slug>/raw/` du dépôt de travail avant
@@ -51,9 +55,19 @@ def source_rel_dir(slug: str) -> str:
 def safe_source_path(workdir: Path, slug: str) -> Path:
     """Chemin absolu du répertoire d'une source dans une copie de travail, avec
     garantie qu'il reste **sous `sources/`** : défense en profondeur contre une
-    traversée, même si le slug a échappé à la validation en amont."""
+    traversée, même si le slug a échappé à la validation en amont. Un `sources/` ou
+    `sources/<slug>/` du dépôt qui est un lien symbolique lève `LinkedPathError`."""
+    unresolved = workdir / SOURCES_DIR / slug
+    # Règle de sécurité (ticket 2d2b77d2, règle de `tree_guard`) : le lien se contrôle sur
+    # le chemin NON résolu, avant `resolve()`. Résoudre d'abord masquait un `sources/` lié
+    # hors de la vue (l'écriture de curation y aboutissait) ; un `sources/<slug>/` lié
+    # n'était arrêté que par un `path_escape` anonyme (erreur 500). `LinkedPathError` est
+    # rendue `draft_path_invalid` par `commit_to_branch`. Une traversée (`..`) garde son
+    # refus `path_escape` ci-dessous.
+    if ".." not in Path(slug).parts and crosses_link(workdir, unresolved):
+        raise LinkedPathError(unresolved)
     base = (workdir / SOURCES_DIR).resolve()
-    target = (workdir / SOURCES_DIR / slug).resolve()
+    target = unresolved.resolve()
     if target != base and base not in target.parents:
         raise ValueError("path_escape")
     if target == base:
@@ -63,5 +77,42 @@ def safe_source_path(workdir: Path, slug: str) -> Path:
 
 def safe_assets_path(workdir: Path, slug: str) -> Path:
     """Répertoire `assets/` d'une source, sous `sources/<slug>/` (garde de
-    traversée héritée de safe_source_path)."""
-    return safe_source_path(workdir, slug) / ASSETS_DIR
+    traversée héritée de safe_source_path). Un `assets/` lié lève `LinkedPathError`."""
+    source = safe_source_path(workdir, slug)
+    # Ticket 2d2b77d2 : `write_document` refusait déjà un `assets/` lié, mais pas
+    # `remove_asset` (un `unlink` à travers le lien supprimait le fichier visé) ; le
+    # dossier se contrôle donc ici, pour tous les écrivains à la fois.
+    plain_path(workdir, workdir / SOURCES_DIR / slug / ASSETS_DIR)
+    return source / ASSETS_DIR
+
+
+# Ticket e0083d39 (règle de `tree_guard`, 15e80eea) : le dossier `assets/` d'une source et
+# ses fichiers se contrôlent sur le chemin NON résolu. `safe_source_path` rend un chemin
+# résolu (et lève `LinkedPathError` sur un dossier lié depuis 2d2b77d2, ce qu'un lecteur
+# lit comme « absent ») ; comparer un chemin résolu à une racine qui ne l'est pas rendrait
+# tous les assets absents.
+
+
+def plain_assets_dir(workdir: Path, slug: str) -> Path | None:
+    """`sources/<slug>/assets/` de la vue, atteint sans aucun lien symbolique (le dossier
+    peut ne pas exister) ; None si le slug est refusé par `safe_source_path` ou si le
+    chemin passe par un lien : les lecteurs le traitent comme une source sans asset."""
+    # Même acceptation du slug qu'avant ce ticket (`safe_source_path`, pas
+    # `is_valid_source_slug`) : un dossier de source au nom hors règle, poussé à la main,
+    # reste listé par la page Curation et les règles d'assets.
+    try:
+        safe_source_path(workdir, slug)
+    except (ValueError, LinkedPathError):
+        return None
+    directory = workdir / SOURCES_DIR / slug / ASSETS_DIR
+    return None if crosses_link(workdir, directory) else directory
+
+
+def plain_asset_file(workdir: Path, slug: str, path: str) -> Path | None:
+    """Le fichier `assets/<path>` de la source, s'il existe et est atteint sans lien
+    symbolique (ni lui ni un dossier parent) ; sinon None, lu comme un asset absent."""
+    directory = plain_assets_dir(workdir, slug)
+    if directory is None:
+        return None
+    file = directory / path
+    return file if is_plain_file(workdir, file) else None

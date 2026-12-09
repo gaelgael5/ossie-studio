@@ -87,6 +87,28 @@ def test_plantuml_alias_hors_forme_entre_guillemets_et_blocs_imbriques() -> None
     assert "title" not in out.text
 
 
+def test_plantuml_guillemets_d_un_libelle_ou_d_un_alias_remplaces() -> None:
+    """Ticket 8b848f61 : un guillemet double dans un libellé ou un alias entre guillemets
+    fermait la chaîne trop tôt ; messages, notes et titre gardent les leurs."""
+    text = (
+        'sequenceDiagram\n  participant S as Service "paiement"\n  participant C as Client\n'
+        '  participant Le "bon" as B\n  C->>S: Payer "vite" ; fin\n  C->>Le "bon": ok\n'
+        "  Note over C,S: une note\n"
+    )
+    lines = sequence_to_plantuml(text, 'Titre "x"', "1.2023+").text.splitlines()
+    assert lines == [
+        "@startuml",
+        'title Titre "x"',
+        "participant \"Service 'paiement'\" as S",
+        'participant "Client" as C',
+        "participant \"B\" as \"Le 'bon'\"",
+        'C -> S : Payer "vite" ; fin',
+        "C -> \"Le 'bon'\" : ok",
+        "note over C, S : une note",
+        "@enduml",
+    ]
+
+
 @pytest.fixture
 async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
     built = await make_api_space(client, app, tmp_path)

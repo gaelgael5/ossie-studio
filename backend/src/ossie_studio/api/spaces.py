@@ -8,8 +8,9 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict
 
 from ossie_studio.api.branches import space_credentials
-from ossie_studio.api.common import CurrentUser, SpacesCreate, SpacesRead
-from ossie_studio.authz.catalog import SPACE_SCOPED
+from ossie_studio.api.common import CurrentUser, SpacesCreate, SpacesDelete, SpacesRead
+from ossie_studio.audit.service import CREATED, DELETED, audited
+from ossie_studio.authz.catalog import SPACE_PERSONAL_RIGHTS, SPACE_SCOPED
 from ossie_studio.branch_watch.service import KnownCommits, badge_payload
 from ossie_studio.branch_watch.store import (
     KIND_SPACE,
@@ -31,10 +32,14 @@ from ossie_studio.deps import (
 from ossie_studio.errors import ApiError
 from ossie_studio.forges.registry import get_strategy
 from ossie_studio.models import GitSpace
-from ossie_studio.profiles.service import load_capabilities
+from ossie_studio.profiles.service import is_admin, load_capabilities
 from ossie_studio.slugs import free_slug, is_valid_slug, slugify
 from ossie_studio.spaces.branch_service import db_get_viewed_branch, db_list_branches
-from ossie_studio.spaces.forms import normalize_repo_url, validate_space
+from ossie_studio.spaces.forms import (
+    is_repo_under_connection,
+    normalize_repo_url,
+    validate_space,
+)
 from ossie_studio.spaces.git_probe import ProbeResult
 from ossie_studio.spaces.railmap import RailMap
 from ossie_studio.spaces.service import (
@@ -44,9 +49,11 @@ from ossie_studio.spaces.service import (
     db_create_space,
     db_delete_space,
     db_get_space,
+    db_space_on_same_repo,
     db_update_space_probe,
     list_visible_spaces,
 )
+from ossie_studio.spaces.user_rights import db_grant_creator_rights, db_personal_rights_by_space
 from ossie_studio.spaces.workdir import WorkdirError, WorkdirManager
 
 log = structlog.get_logger(__name__)
@@ -82,6 +89,17 @@ def _payload(space: GitSpace) -> dict[str, object]:
     }
 
 
+def _audit_detail(space: GitSpace) -> dict[str, object]:
+    # Ticket 19a24032 : l'adresse repasse par `normalize_repo_url` — un espace enregistré
+    # avant ce nettoyage peut garder un identifiant dans la sienne, et le journal ne doit
+    # jamais en recopier un.
+    return {
+        "slug": space.slug,
+        "repo_url": normalize_repo_url(space.repo_url),
+        "connection_id": str(space.connection_id),
+    }
+
+
 def _probe_detail(result: ProbeResult) -> dict[str, object]:
     return {
         "ok": result.ok,
@@ -104,6 +122,12 @@ async def _run_probe(
     connection = await db_get_connection(conn, connection_id)
     if connection is None:
         raise ApiError("invalid_request", status_code=400, fields=["connection_required"])
+    # Règle de sécurité (ticket d1a2c1c4) : contrôlé ici, avant de déchiffrer le jeton,
+    # pour la création comme pour une nouvelle épreuve d'un espace déjà enregistré —
+    # la sonde remettrait le jeton à l'hôte de `repo_url`. Code de champ existant
+    # (`repo_url_invalid`) : un code dédié, visible à l'écran, reste à décider avec Gael.
+    if not is_repo_under_connection(repo_url, connection.url):
+        raise ApiError("invalid_request", status_code=400, fields=["repo_url_invalid"])
     token = (await resolve_connection_token(conn, crypto, connection)).reveal()
     username = get_strategy(connection.forge).git_username()
     return await git_probe(repo_url, username=username, token=token)
@@ -114,6 +138,11 @@ async def list_spaces(request: Request, conn: ConnDep, user: CurrentUser) -> dic
     # `spaces:read` du profil de base → tous les espaces ; sinon, seulement ceux
     # où une équipe de la personne est rattachée avec ce droit (droits par espace).
     spaces = await list_visible_spaces(conn, user)
+    # Droits de la personne sur chaque espace (ticket 19a24032) : l'écran ne montre
+    # « Supprimer » qu'à qui tient `spaces:delete` ; la liste ne garde déjà que les espaces
+    # vus, la seconde condition de la suppression. Le serveur refait le contrôle.
+    admin = await is_admin(conn, user)
+    personal = {} if admin else await db_personal_rights_by_space(conn, user.id)
     # Badge « À mettre à jour » de la surveillance de la base (ticket ccb505f1) ; une base
     # réalignée sur la forge depuis la vérification n'est plus signalée.
     known: KnownCommits = request.app.state.branch_known
@@ -122,7 +151,16 @@ async def list_spaces(request: Request, conn: ConnDep, user: CurrentUser) -> dic
         if watch.outdated and await known.refresh(conn, watch):
             watch = await db_get_watch(conn, watch.space_id, KIND_SPACE) or watch
         watches[watch.space_id] = watch
-    return {"spaces": [{**_payload(s), "watch": badge_payload(watches.get(s.id))} for s in spaces]}
+    return {
+        "spaces": [
+            {
+                **_payload(s),
+                "watch": badge_payload(watches.get(s.id)),
+                "my_rights": sorted(SPACE_PERSONAL_RIGHTS if admin else personal.get(s.id, set())),
+            }
+            for s in spaces
+        ]
+    }
 
 
 @router.get("/{space_id}/me")
@@ -134,7 +172,9 @@ async def my_space_capabilities(
     if await db_get_space(conn, space_id) is None:
         raise ApiError("space_not_found", status_code=404)
     caps = await load_capabilities(conn, user, space_id)
-    return {"capabilities": sorted(caps & SPACE_SCOPED)}
+    # Les droits tenus par personne (administrer, supprimer ; ticket 19a24032) aussi :
+    # la fiche de l'espace en dépend pour montrer la section des administrateurs.
+    return {"capabilities": sorted(caps & (SPACE_SCOPED | SPACE_PERSONAL_RIGHTS))}
 
 
 @router.post("", status_code=201)
@@ -167,6 +207,13 @@ async def create_space(
     if chosen is None or not ownership.can_see(chosen.owner_id, chosen.shared, who):
         raise ApiError("invalid_request", status_code=400, fields=["connection_required"])
     repo_url = normalize_repo_url(body.repo_url)
+    # Ticket 921333b4 : la sonde ci-dessous ÉCRIT sur la forge (branche et commit
+    # d'essai) ; un dépôt déjà rattaché est refusé avant elle, par une simple lecture.
+    # Le contrôle sous verrou de `db_create_space` (2636e3cf) reste : lui seul tient
+    # contre deux créations simultanées.
+    taken = await db_space_on_same_repo(conn, connection_id, repo_url)
+    if taken is not None:
+        raise ApiError("space_repo_taken", status_code=409, space=taken)
 
     result = await _run_probe(conn, crypto, git_probe, connection_id, repo_url)
     if not result.ok:
@@ -181,14 +228,22 @@ async def create_space(
             verify_tag=result.verify_tag,
         )
     try:
-        space = await db_create_space(
-            conn,
-            name=body.name.strip(),
-            connection_id=connection_id,
-            repo_url=repo_url,
-            probe_status="valid",
-            slug=slug,
-        )
+        # Décision de Gael, ticket 19a24032 : le créateur administre l'espace et peut le
+        # supprimer dès la création ; l'espace, ces droits et la ligne d'audit s'écrivent
+        # dans une même transaction (jamais d'espace sans administrateur, ni de trace sans
+        # acte). La sonde, qui écrit sur la forge, reste avant et hors de la transaction.
+        async with audited(conn, user, CREATED, "space") as entry:
+            space = await db_create_space(
+                conn,
+                name=body.name.strip(),
+                connection_id=connection_id,
+                repo_url=repo_url,
+                probe_status="valid",
+                slug=slug,
+            )
+            await db_grant_creator_rights(conn, space.id, user.id)
+            entry.target(space.id, space.name)
+            entry.detail = _audit_detail(space)
     except SpaceSlugTakenError:
         raise ApiError("space_slug_taken", status_code=409, slug=slug) from None
     except SpaceNameTakenError:
@@ -216,11 +271,18 @@ async def reprobe_space(
 
 
 @router.delete("/{space_id}", status_code=204)
-async def delete_space(conn: ConnDep, _: SpacesCreate, space_id: uuid.UUID) -> None:
-    # Supprimer un espace ne touche pas au dépôt.
-    deleted = await db_delete_space(conn, space_id)
-    if not deleted:
-        raise ApiError("space_not_found", status_code=404)
+async def delete_space(conn: ConnDep, user: SpacesDelete, space_id: uuid.UUID) -> None:
+    """Supprimer un espace ne touche pas au dépôt, mais emporte les brouillons de tout le
+    monde : la garde exige `spaces:read` ET `spaces:delete` sur cet espace, et non plus
+    `spaces:create` (décision de Gael, ticket 19a24032), et la suppression est inscrite au
+    journal d'audit."""
+    async with audited(conn, user, DELETED, "space", space_id) as entry:
+        # Relu dans la transaction : un espace supprimé entre-temps rend 404 sans ligne.
+        space = await db_get_space(conn, space_id)
+        if space is None or not await db_delete_space(conn, space_id):
+            raise ApiError("space_not_found", status_code=404)
+        entry.target(space.id, space.name)
+        entry.detail = _audit_detail(space)
 
 
 def _railmap_payload(rm: RailMap) -> dict[str, object]:
@@ -307,7 +369,14 @@ async def get_railmap(
     except WorkdirError as exc:
         status = 503 if exc.code == "repo_access_lost" else 502
         raise ApiError(exc.code, status_code=status) from None
-    return _railmap_payload(rm)
+    payload = _railmap_payload(rm)
+    # Au plafond, rien de plus ne sera dessiné (ticket df547680) : l'écran redemande tout
+    # depuis le début avec une limite plus grande, ramenée au plafond ; `has_more` vrai y
+    # faisait relire tout le dépôt pour le même dessin, sans fin. `total` dit toujours le
+    # nombre réel de commits : l'écran peut savoir que l'historique est tronqué.
+    if start + window >= _RAILMAP_MAX:
+        payload["has_more"] = False
+    return payload
 
 
 @router.get("/{space_id}/commits/{sha}")

@@ -165,6 +165,7 @@ export function SplitPane({ id, defaultRatio = 0.5, left, right, className, coll
     // Replié : une bande étroite à la place du côté, qui le rouvre.
     const strip = (
       <button
+        key="strip"
         type="button"
         className={`split-pane-strip split-pane-strip-${collapsible}`}
         aria-label={t('splitExpand', { name: collapseLabel })}
@@ -185,8 +186,11 @@ export function SplitPane({ id, defaultRatio = 0.5, left, right, className, coll
         }}
         data-testid={`split-${id}`}
       >
-        {collapsible === 'left' ? strip : <div className="split-pane-side">{left}</div>}
-        {collapsible === 'left' ? <div className="split-pane-side">{right}</div> : strip}
+        {/* Ticket 38acf87b : les côtés portent la même clé dans les deux rendus. React
+            rapproche les enfants par position : sans clé, le côté droit (3e enfant déplié,
+            2e replié) était démonté, et avec lui l'éditeur et son dessin non enregistré. */}
+        {collapsible === 'left' ? strip : <div key="left" className="split-pane-side">{left}</div>}
+        {collapsible === 'left' ? <div key="right" className="split-pane-side">{right}</div> : strip}
       </div>
     )
   }
@@ -212,9 +216,11 @@ export function SplitPane({ id, defaultRatio = 0.5, left, right, className, coll
       style={stacked ? undefined : { gridTemplateColumns: `${Math.round(width)}px ${GUTTER}px minmax(${SPLIT_MIN}px, 1fr)` }}
       data-testid={`split-${id}`}
     >
-      <div className="split-pane-side">{left}</div>
+      {/* Mêmes clés que le rendu replié (ticket 38acf87b). */}
+      <div key="left" className="split-pane-side">{left}</div>
       {stacked ? null : (
         <div
+          key="bar"
           role="separator"
           aria-orientation="vertical"
           aria-label={t('splitLabel')}
@@ -235,7 +241,7 @@ export function SplitPane({ id, defaultRatio = 0.5, left, right, className, coll
           {collapseButton}
         </div>
       )}
-      <div className="split-pane-side">{right}</div>
+      <div key="right" className="split-pane-side">{right}</div>
     </div>
   )
 }

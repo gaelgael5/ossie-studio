@@ -56,6 +56,24 @@ async def test_recherche_insensible_casse_et_accents(admin: AsyncClient, app: Fa
     assert [u["email"] for u in by_email.json()["users"]] == ["jose@example.org"]
 
 
+async def test_identifiant_ou_parametre_mal_forme_refus_nomme(admin: AsyncClient) -> None:
+    """Ticket c8d91e9d : un identifiant d'adresse qui n'est pas un UUID, ou un paramètre
+    de requête d'un type faux, est refusé au format de l'application, champ nommé, et non
+    au format `{"detail": [...]}` de FastAPI que l'écran ne savait pas lire."""
+    malformed = await admin.delete("/api/users/pas-un-uuid/pin")
+    assert malformed.status_code == 422
+    assert malformed.json() == {
+        "error": "invalid_request",
+        "error_args": {"problems": [{"field": "user_id", "type": "uuid_parsing"}]},
+    }
+    paged = await admin.get("/api/users", params={"limit": "beaucoup"})
+    assert paged.status_code == 422
+    assert paged.json() == {
+        "error": "invalid_request",
+        "error_args": {"problems": [{"field": "limit", "type": "int_parsing"}]},
+    }
+
+
 async def test_aucun_resultat(admin: AsyncClient) -> None:
     response = await admin.get("/api/users", params={"q": "introuvable-xyz"})
     assert response.status_code == 200
@@ -107,3 +125,219 @@ async def user_client(admin: AsyncClient, app: FastAPI) -> AsyncIterator[AsyncCl
 
 async def test_non_admin_refuse(user_client: AsyncClient) -> None:
     assert (await user_client.get("/api/users")).status_code == 403
+
+
+# --- Donner des droits (décision de Gael, ticket a3d3957d) ---------------------------------
+# « exiger profiles:write : users:write ne suffit plus, 403 pour rattacher à une équipe
+# porteuse d'un profil ou attribuer un profil administrateur » et « un non-administrateur ne
+# peut attribuer qu'un profil dont il a lui-même toutes les capacités ».
+
+_MANAGER_PASSWORD = "mot-de-passe-gestion"
+
+
+async def _db_profile(app: FastAPI, name: str, caps: list[str]) -> uuid.UUID:
+    async with app.state.pool.acquire() as conn:
+        value = await conn.fetchval(
+            "INSERT INTO profiles (name, capabilities) VALUES ($1, $2) RETURNING id", name, caps
+        )
+    assert isinstance(value, uuid.UUID)
+    return value
+
+
+async def _admin_profile_id(app: FastAPI) -> uuid.UUID:
+    async with app.state.pool.acquire() as conn:
+        value = await conn.fetchval("SELECT id FROM profiles WHERE is_admin")
+    assert isinstance(value, uuid.UUID)
+    return value
+
+
+async def _manager(app: FastAPI, client: AsyncClient, caps: list[str]) -> uuid.UUID:
+    """Un compte qui porte un profil aux capacités `caps`, connecté sur `client`."""
+    profile_id = await _db_profile(app, f"Gestion {uuid.uuid4().hex[:6]}", caps)
+    email = f"gest-{uuid.uuid4().hex[:6]}@example.org"
+    await create_plain_user(app, email, _MANAGER_PASSWORD)
+    async with app.state.pool.acquire() as conn:
+        user_id = await conn.fetchval(
+            "UPDATE users SET profile_id = $2 WHERE email = $1 RETURNING id", email, profile_id
+        )
+    await login(client, email, _MANAGER_PASSWORD)
+    assert isinstance(user_id, uuid.UUID)
+    return user_id
+
+
+async def _profile_of(app: FastAPI, user_id: uuid.UUID) -> uuid.UUID | None:
+    async with app.state.pool.acquire() as conn:
+        return await conn.fetchval("SELECT profile_id FROM users WHERE id = $1", user_id)
+
+
+async def _team(app: FastAPI, profile_id: uuid.UUID | None = None) -> uuid.UUID:
+    async with app.state.pool.acquire() as conn:
+        value = await conn.fetchval(
+            "INSERT INTO teams (name, slug, profile_id) VALUES ($1, $1, $2) RETURNING id",
+            f"equipe-{uuid.uuid4().hex[:8]}",
+            profile_id,
+        )
+    assert isinstance(value, uuid.UUID)
+    return value
+
+
+async def _attach_team_to_space(app: FastAPI, team_id: uuid.UUID, profile_id: uuid.UUID) -> None:
+    async with app.state.pool.acquire() as conn:
+        connection_id = await conn.fetchval("SELECT id FROM connections LIMIT 1")
+        if connection_id is None:
+            await conn.execute(
+                "INSERT INTO secrets (slug, label, category, value_encrypted) "
+                "VALUES ('gh-users', 'x', 'github', '\\x00')"
+            )
+            connection_id = await conn.fetchval(
+                "INSERT INTO connections (label, slug, forge, url, secret_slug, identity, "
+                "last_status) VALUES ('GH', 'gh-users', 'github', 'https://github.com', "
+                "'gh-users', 'moi', 'valid') RETURNING id"
+            )
+        space_id = await conn.fetchval(
+            "INSERT INTO git_spaces (name, connection_id, repo_url, last_probe_status) "
+            "VALUES ($1, $2, $3, 'valid') RETURNING id",
+            f"espace-{uuid.uuid4().hex[:8]}",
+            connection_id,
+            f"https://github.com/o/{uuid.uuid4().hex[:8]}",
+        )
+        await conn.execute(
+            "INSERT INTO space_team_profiles (space_id, team_id, profile_id) VALUES ($1, $2, $3)",
+            space_id,
+            team_id,
+            profile_id,
+        )
+
+
+async def _teams_of(app: FastAPI, user_id: uuid.UUID) -> list[uuid.UUID]:
+    async with app.state.pool.acquire() as conn:
+        rows = await conn.fetch("SELECT team_id FROM user_teams WHERE user_id = $1", user_id)
+    return [r["team_id"] for r in rows]
+
+
+async def test_assign_profile_administrateur_sans_profiles_write_refuse_403(
+    admin: AsyncClient, app: FastAPI
+) -> None:
+    admin_profile = await _admin_profile_id(app)
+    me = await _manager(app, admin, ["users:read", "users:write"])
+    response = await admin.put(f"/api/users/{me}/profile", json={"profile_id": str(admin_profile)})
+    assert response.status_code == 403
+    assert response.json()["error"] == "grant_needs_profiles_write"
+    assert await _profile_of(app, me) != admin_profile
+    # Ni pour soi, ni pour un autre.
+    other = await _insert_user(app, "autre-compte@example.org")
+    response = await admin.put(
+        f"/api/users/{other}/profile", json={"profile_id": str(admin_profile)}
+    )
+    assert response.status_code == 403
+    assert await _profile_of(app, other) is None
+
+
+async def test_assign_profile_administrateur_non_admin_avec_profiles_write_refuse_403(
+    admin: AsyncClient, app: FastAPI
+) -> None:
+    # Le droit fort ne suffit pas : un non-administrateur n'a pas « toutes les capacités »
+    # du profil Administrateur (qui les a toutes, y compris celles ajoutées après coup).
+    admin_profile = await _admin_profile_id(app)
+    me = await _manager(app, admin, ["users:read", "users:write", "profiles:write"])
+    response = await admin.put(f"/api/users/{me}/profile", json={"profile_id": str(admin_profile)})
+    assert response.status_code == 403
+    assert response.json()["error"] == "grant_exceeds_own_rights"
+    assert await _profile_of(app, me) != admin_profile
+
+
+async def test_assign_profile_capacite_que_l_auteur_n_a_pas_refuse_403(
+    admin: AsyncClient, app: FastAPI
+) -> None:
+    wider = await _db_profile(app, "Plus large", ["users:read", "secrets:write"])
+    await _manager(app, admin, ["users:read", "users:write", "profiles:write"])
+    other = await _insert_user(app, "cible@example.org")
+    response = await admin.put(f"/api/users/{other}/profile", json={"profile_id": str(wider)})
+    assert response.status_code == 403
+    assert response.json()["error"] == "grant_exceeds_own_rights"
+    assert await _profile_of(app, other) is None
+
+
+async def test_assign_profile_inclus_dans_les_capacites_de_l_auteur_permis(
+    admin: AsyncClient, app: FastAPI
+) -> None:
+    narrower = await _db_profile(app, "Plus étroit", ["users:read"])
+    empty = await _db_profile(app, "Sans capacité", [])
+    await _manager(app, admin, ["users:read", "users:write"])
+    other = await _insert_user(app, "cible-ok@example.org")
+    for profile in (narrower, empty):
+        response = await admin.put(f"/api/users/{other}/profile", json={"profile_id": str(profile)})
+        assert response.status_code == 200, response.text
+        assert await _profile_of(app, other) == profile
+
+
+async def test_assign_profile_administrateur_par_un_administrateur_permis(
+    admin: AsyncClient, app: FastAPI
+) -> None:
+    admin_profile = await _admin_profile_id(app)
+    wider = await _db_profile(app, "Large", ["secrets:write", "profiles:write"])
+    other = await _insert_user(app, "promu@example.org")
+    for profile in (wider, admin_profile):
+        response = await admin.put(f"/api/users/{other}/profile", json={"profile_id": str(profile)})
+        assert response.status_code == 200, response.text
+        assert await _profile_of(app, other) == profile
+
+
+async def test_add_team_porteuse_d_un_profil_sans_profiles_write_refuse_403(
+    admin: AsyncClient, app: FastAPI
+) -> None:
+    admin_team = await _team(app, await _admin_profile_id(app))
+    reader_team = await _team(app, await _db_profile(app, "Lecture", ["users:read"]))
+    me = await _manager(app, admin, ["users:read", "users:write"])
+    for team in (admin_team, reader_team):
+        response = await admin.post(f"/api/users/{me}/teams", json={"team_id": str(team)})
+        assert response.status_code == 403
+        assert response.json()["error"] == "grant_needs_profiles_write"
+    assert await _teams_of(app, me) == []
+    # Toujours pas administrateur : la gestion des utilisateurs reste refusée hors de son
+    # profil (les réglages, par exemple).
+    assert (await admin.get("/api/secrets")).status_code == 403
+
+
+async def test_add_team_rattachee_a_un_espace_sans_profiles_write_refuse_403(
+    admin: AsyncClient, app: FastAPI
+) -> None:
+    # Écueil du ticket : un rattachement d'espace donne des droits (sur cet espace) ; ne pas
+    # regarder seulement `teams.profile_id`.
+    team = await _team(app)
+    await _attach_team_to_space(app, team, await _admin_profile_id(app))
+    me = await _manager(app, admin, ["users:read", "users:write"])
+    response = await admin.post(f"/api/users/{me}/teams", json={"team_id": str(team)})
+    assert response.status_code == 403
+    assert response.json()["error"] == "grant_needs_profiles_write"
+    assert await _teams_of(app, me) == []
+
+
+async def test_add_team_sans_profil_ni_espace_permis_avec_users_write(
+    admin: AsyncClient, app: FastAPI
+) -> None:
+    team = await _team(app)
+    me = await _manager(app, admin, ["users:read", "users:write"])
+    response = await admin.post(f"/api/users/{me}/teams", json={"team_id": str(team)})
+    assert response.status_code == 200, response.text
+    assert await _teams_of(app, me) == [team]
+
+
+async def test_add_team_porteuse_d_un_profil_avec_profiles_write_permis(
+    admin: AsyncClient, app: FastAPI
+) -> None:
+    team = await _team(app, await _db_profile(app, "Lecture seule", ["users:read"]))
+    spaced = await _team(app)
+    await _attach_team_to_space(app, spaced, await _db_profile(app, "Espace", ["curation:read"]))
+    me = await _manager(app, admin, ["users:read", "users:write", "profiles:write"])
+    for target in (team, spaced):
+        response = await admin.post(f"/api/users/{me}/teams", json={"team_id": str(target)})
+        assert response.status_code == 200, response.text
+    assert sorted(await _teams_of(app, me)) == sorted([team, spaced])
+
+
+async def test_add_team_inconnue_reste_404(admin: AsyncClient, app: FastAPI) -> None:
+    me = await _manager(app, admin, ["users:read", "users:write"])
+    response = await admin.post(f"/api/users/{me}/teams", json={"team_id": str(uuid.uuid4())})
+    assert response.status_code == 404
+    assert response.json()["error"] == "team_not_found"

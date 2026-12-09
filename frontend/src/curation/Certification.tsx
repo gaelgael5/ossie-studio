@@ -5,6 +5,7 @@ import { api } from '../apiClient'
 import type { AssetCertification, CertificationChoice } from '../apiClient'
 import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
+import { refreshAfterDraftWrite } from '../draftRefresh'
 
 // Certification d'un asset (ticket bee7bfb1, reste de 7f2cd9ef) : un niveau par asset,
 // écrit comme tag `certification/…` dans `x-tags`. Un niveau restreint demande
@@ -57,10 +58,7 @@ export function CertificationPanel({
   const queryClient = useQueryClient()
   const assign = useMutation({
     mutationFn: (certification: string) => api.certifyAsset(spaceId, branchId, source, path, certification),
-    onSuccess: () =>
-      Promise.all(
-        ['curationAsset', 'curationAssets', 'enrichment'].map((key) => queryClient.invalidateQueries({ queryKey: [key] })),
-      ),
+    onSuccess: () => refreshAfterDraftWrite(queryClient, ['curationAsset', 'curationAssets', 'enrichment']),
   })
   return (
     <section className="panel stack stack-tight" aria-label={t('certPanelTitle')}>

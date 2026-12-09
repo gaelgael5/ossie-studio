@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import type { TFunction } from 'i18next'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { BranchHistory } from '../components/BranchHistory'
 import { useTranslation } from 'react-i18next'
@@ -12,7 +13,7 @@ import type {
   RecallResult,
   RestoreResult,
 } from '../apiClient'
-import { errorMessages } from '../errors'
+import { ApiRequestError, errorMessages } from '../errors'
 import { CredentialBlock } from '../components/CredentialBlock'
 import { DraftBlocks } from '../components/DraftTree'
 import { DraftRevertProvider, RevertButton } from '../components/DraftRevert'
@@ -64,6 +65,18 @@ function reasonText(t: Translate, reason: string, readiness: PublishReadiness | 
       : t('publishReason_validation_pending', { count: v.to_validate })
   if (reason === 'publication_queue') return t('publishReason_publication_queue', { count: readiness?.queue ?? 0 })
   return t(`publishReason_${reason}`)
+}
+
+/** Refus de « Publier ». Décision de Gael (ticket db72c656) : le serveur arrête la
+ * publication quand le brouillon a changé entre la vérification et la lecture des objets
+ * (`publish_not_ready`, raison `draft_changed`) ; l'écran le dit par un message dédié, pas
+ * par le texte général « voir ce qui bloque », qui ne montrerait rien de bloquant. */
+function publishErrorMessages(t: TFunction, err: unknown): string[] {
+  if (err instanceof ApiRequestError && err.body.error === 'publish_not_ready') {
+    const reasons = err.body.error_args?.reasons
+    if (Array.isArray(reasons) && reasons.includes('draft_changed')) return [t('publishDraftChanged')]
+  }
+  return errorMessages(t, err)
 }
 
 /** Ce que la publication a donné : fusionnée, PR ouverte (avec son lien), prête pour la fusion. */
@@ -246,7 +259,7 @@ export function PublishPage() {
     },
     onError: async (err) => {
       setResult(null)
-      setMessages(errorMessages(t, err))
+      setMessages(publishErrorMessages(t, err))
       await comment.flush()
       await queryClient.invalidateQueries({ queryKey: ['readiness', spaceId, branchId] })
     },

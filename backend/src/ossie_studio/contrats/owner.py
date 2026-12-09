@@ -31,3 +31,15 @@ def resolve_owner(space: Cartographie, value: str | None) -> str:
     if ref not in space.objects:
         raise ContractError("contract_owner_unknown", ref)
     return ref
+
+
+def resolve_owner_unread(current: str, value: str | None) -> str:
+    """Le propriétaire à ranger pour qui ne lit pas la cartographie (ticket 518727da) :
+    retiré, ou celui déjà en place renvoyé tel quel. Tout autre choix lève ContractError
+    `forbidden`, **avant** forme et existence : `contract_owner_unknown` dirait sinon
+    quels objets existent, ce que la lecture de la cartographie protège. Celui en place
+    n'est pas revérifié : ce n'est pas un choix, et son existence n'est pas à révéler."""
+    ref = (value or "").strip()
+    if ref and ref != current:
+        raise ContractError("forbidden")
+    return ref

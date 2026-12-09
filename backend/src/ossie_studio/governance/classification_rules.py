@@ -38,13 +38,14 @@ from __future__ import annotations
 
 import fnmatch
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 import yaml
 
 from ossie_studio.governance.repo import GOVERNANCE_DIR, Scheme
+from ossie_studio.governance.tag_rules import is_valid_pattern
 from ossie_studio.repo_files import DiskFiles, RepoFiles
 from ossie_studio.roundtrip import write_yaml
 
@@ -125,7 +126,11 @@ def parse_rule(
         # Un fichier du dépôt ne peut pas masquer une règle fournie.
         errors.append("classification_rule_id_reserved")
     files, ok = _patterns(data.get("files"))
-    if not ok:
+    # Un `/…/` de `files` est une expression régulière, appliquée par `path_matches` des
+    # règles de tags : même contrôle qu'elles (ticket a25d5ee4). Sans lui, un motif
+    # illisible ne correspondait jamais, sans message, et un motif explosif figeait
+    # l'index.
+    if not ok or any(not is_valid_pattern(f) for f in files):
         errors.append("classification_rule_files_invalid")
     match = str(data.get("match") or MATCH_ALL)
     if match not in (MATCH_ANY, MATCH_ALL):
@@ -232,6 +237,53 @@ def write_classification_rule(root: Path, rule: ClassificationRule) -> None:
     target = root / rule_path(rule.id)
     target.parent.mkdir(parents=True, exist_ok=True)
     write_yaml(target, rule_document(rule))
+
+
+def rename_level_in_rules(root: Path, scheme: Scheme, old: str, new: str) -> int:
+    """Réécrit `old` en `new` dans les règles du dépôt qui posent ce niveau du schéma
+    `scheme` (déjà renommé) ; rend le nombre de règles réécrites.
+
+    Ticket 3f9c7583 : une règle stocke le nom du niveau, et une valeur inconnue la rend
+    invalide, donc retire la classification de tous ses champs d'un coup. Une règle
+    illisible, ou qui resterait invalide après réécriture, n'est pas touchée : on ne
+    réécrit que ce qu'on rend juste. Les règles fournies par Ossie (dans le code) ne
+    se réécrivent pas : `update_level` exige qu'on confirme les avoir vues cesser de
+    s'appliquer (`builtin_rules_on_level`, décision de Gael, ticket 3f9c7583)."""
+    if old == new:
+        return 0
+    changed = 0
+    for found in read_classification_rules(root):
+        rule = found.rule
+        if rule is None or rule.scheme != scheme.id or old not in rule.values:
+            continue
+        values = tuple(dict.fromkeys(new if v == old else v for v in rule.values))
+        renamed = replace(rule, values=values)
+        if effect_errors(renamed, [scheme]):
+            continue
+        write_classification_rule(root, renamed)
+        changed += 1
+    return changed
+
+
+def rules_using(root: Path, scheme_id: str, name: str | None = None) -> list[ClassificationRule]:
+    """Règles qui posent une valeur du schéma — ou la seule valeur `name` : celles du
+    dépôt lisibles (désactivées comprises : réactivées, elles redeviendraient
+    invalides) et celles fournies par Ossie que l'espace n'a pas désactivées.
+
+    Décision de Gael (ticket 3f9c7583) : un niveau ou un schéma encore utilisé par une
+    règle ne se supprime pas. Une règle fournie désactivée ne classe rien et ne bloque
+    donc pas ; une règle illisible ne dit pas ce qu'elle vise et ne bloque pas non plus."""
+    return [
+        r
+        for r in active_classification_rules(root)
+        if r.scheme == scheme_id and (name is None or name in r.values)
+    ]
+
+
+def builtin_rules_on_level(root: Path, scheme_id: str, name: str) -> list[ClassificationRule]:
+    """Règles fournies par Ossie, actives dans l'espace, qui posent ce niveau : elles
+    vivent dans le code, un renommage ne peut pas les suivre (ticket 3f9c7583)."""
+    return [r for r in rules_using(root, scheme_id, name) if r.id.startswith(BUILTIN_PREFIX)]
 
 
 def delete_classification_rule(root: Path, rule_id: str) -> bool:

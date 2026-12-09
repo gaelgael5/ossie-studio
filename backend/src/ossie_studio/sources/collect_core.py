@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import hashlib
+import traceback
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+import structlog
 import yaml
 
 from ossie_studio.parsers.application import extend_file, is_extend_name, validate_functions
@@ -13,6 +15,7 @@ from ossie_studio.parsers.base import (
     STATUT_INCHANGE,
     STATUT_TRAITE,
     OutputAction,
+    ParsedObject,
     ParseNote,
     Parser,
     ParserError,
@@ -36,6 +39,44 @@ from ossie_studio.parsers.conventions import (
 TECH_MANIFEST_VERSION = 2
 RAW_DIR = "raw"
 TECH_MANIFEST_NAME = "manifest.yaml"
+# Cause d'erreur : deux objets distincts de la source ont la même clé, donc le même
+# fichier raw (tickets 9b0ebec0 et 37a9e957).
+KEY_COLLISION = "key_collision"
+
+# Cause d'une exception **inattendue** d'un parseur ou du validateur sur un groupe de
+# fichiers (ticket d9de1dd8) : un défaut du parseur, pas du fichier — l'écran le dit.
+PARSER_CRASHED = "parser_crashed"
+# Le message d'une exception peut recopier le contenu d'un fichier : le compte rendu et
+# la table de travail n'en gardent que le début, le journal garde tout.
+CRASH_DETAIL_MAX = 300
+# La garde des exceptions inattendues couvre TOUS les parseurs, ceux de code compris
+# (tree-sitter : TypeScript, Kotlin/Java, C#, Python, Apex). Décision de Gael (ticket
+# 5a768c0b) : une exception imprévue met le fichier en erreur (`parser_crashed`, pile au
+# journal par `log_crash`) et le reste de la source est collecté. Le défaut du parseur
+# n'est pas masqué : la ligne d'erreur le dit, le journal porte la pile. Ne pas rétablir
+# d'exception par parseur : un fichier tiers à moitié écrit bloquait toute la source.
+
+log = structlog.get_logger(__name__)
+
+
+def crash_detail(exc: Exception) -> str:
+    """Ce que le compte rendu dit d'une exception inattendue : son type et son message."""
+    text = f"{type(exc).__name__}: {exc}"
+    return text if len(text) <= CRASH_DETAIL_MAX else f"{text[: CRASH_DETAIL_MAX - 1]}…"
+
+
+def log_crash(event: str, exc: Exception, **context: object) -> None:
+    """Journalise une exception inattendue d'un parseur : la ligne d'erreur du compte
+    rendu ne doit pas masquer le défaut (ticket d9de1dd8). Type, message et pile sont
+    des champs explicites plutôt que `log.exception` : hors terminal, la configuration
+    des journaux n'a pas de mise en forme de `exc_info` et n'écrirait que `true`."""
+    log.error(
+        event,
+        error_type=type(exc).__name__,
+        error=str(exc),
+        traceback="".join(traceback.format_exception(exc)),
+        **context,
+    )
 
 
 def checksum(data: bytes) -> str:
@@ -128,6 +169,42 @@ def _destination_name(key: str) -> str:
     return schema_file(key)
 
 
+def _key_collision(objects: list[ParsedObject]) -> str:
+    """Les objets d'une même lecture qui ont la même clé, donc le même fichier raw :
+    `fichier: Nom (origines), Nom (origines)` par fichier disputé ; "" s'il n'y en a pas.
+
+    Un parseur rend **un** objet par nom, ses parts déjà réunies (une classe partielle
+    sur trois fichiers est un objet à trois origines) : deux objets de même clé sont
+    donc toujours deux noms différents que la clé confond, jamais deux parts."""
+    by_dest: dict[str, list[ParsedObject]] = {}
+    for obj in objects:
+        by_dest.setdefault(_destination_name(obj.key), []).append(obj)
+    return " ; ".join(
+        f"{dest}: " + ", ".join(f"{_object_title(o)} ({', '.join(o.sources)})" for o in same)
+        for dest, same in sorted(by_dest.items())
+        if len(same) > 1
+    )
+
+
+def _object_title(obj: ParsedObject) -> str:
+    """Le nom d'un objet tel que sa source l'écrit (le titre de son schéma, déjà validé)."""
+    return str(load_schema(obj.schema).get("title") or obj.key)
+
+
+def _carry_failed_entries(manifest: TechManifest, previous: TechManifest, group: set[str]) -> None:
+    """Reconduit l'entrée précédente des fichiers d'un groupe en erreur (ticket
+    5b034905), avec une empreinte vide pour qu'ils soient relus à chaque collecte.
+
+    Leurs objets restent dans raw (dernier état lisible) ; sans entrée, plus rien ne
+    les reliait à un fichier, et ni la suppression du fichier ni le retrait d'un objet
+    ne les retiraient plus jamais. Un fichier en erreur dès sa première lecture n'a
+    pas d'entrée précédente : rien n'est inventé."""
+    for source in group:
+        old = previous.entries.get(source)
+        if old is not None:
+            manifest.entries[source] = TechEntry("", list(old.destinations), old.branch, old.parser)
+
+
 def run_collection(
     source_files: dict[str, bytes],
     parsers: tuple[Parser, ...],
@@ -190,14 +267,28 @@ def run_collection(
     dest_of: dict[str, set[str]] = {}
     for path in handled:
         old = previous.entries.get(path)
-        if old is not None:
+        if old is not None and old.checksum == checks[path]:
             dest_of[path] = set(old.destinations)
         elif path in dirty:
             try:
                 produced = handled[path].parse({path: source_files[path]})
             except ParserError:
                 produced = []
+            except Exception:
+                # Exception inattendue (ticket d9de1dd8), parseurs de code compris
+                # (ticket 5a768c0b) : le fichier n'est groupé avec aucun autre. Rien n'est
+                # dit ici : la lecture de son groupe, plus bas, lèvera de nouveau et
+                # portera l'erreur et sa trace.
+                produced = []
             dest_of[path] = {_destination_name(o.key) for o in produced}
+            if old is not None:
+                # Un fichier déjà vu dont le contenu a changé est parsé lui aussi, au
+                # prix d'une lecture de plus : il peut viser maintenant l'objet d'un
+                # fichier inchangé (une part de classe partielle ajoutée, ou un autre
+                # objet de même clé, ticket 9b0ebec0). Sans cela il était relu seul, et
+                # son objet écrasait l'autre sans rien dire. Ses anciennes destinations
+                # restent : un objet partagé qu'il ne produit plus doit être réécrit.
+                dest_of[path] |= set(old.destinations)
         else:
             dest_of[path] = set()
 
@@ -206,14 +297,26 @@ def run_collection(
         for dest in dests:
             dest_to_sources.setdefault(dest, set()).add(source)
 
+    # Un groupe réunit les fichiers reliés **de proche en proche** par une destination
+    # commune (ticket dc828bc7), pas seulement ceux à un saut du fichier à relire. Un
+    # groupe réécrit tous les objets qu'il produit : s'il lui manque un fichier d'un de
+    # ces objets (l'autre part d'une classe portée par un fichier voisin), l'objet est
+    # réécrit sans cette part, sans erreur. Le fichier disparu d'un objet partagé
+    # (bug 58995a14) suit la même règle : ses voisins sont des points de départ.
     groups: list[set[str]] = []
     seen: set[str] = set()
     for source in sorted(dirty):
         if source in seen:
             continue
-        group: set[str] = {source}
-        for dest in dest_of.get(source, set()):
-            group |= {s for s in dest_to_sources.get(dest, set()) if s in handled}
+        group: set[str] = set()
+        pending = [source]
+        while pending:
+            current = pending.pop()
+            if current in group:
+                continue
+            group.add(current)
+            for dest in dest_of.get(current, set()):
+                pending.extend(dest_to_sources.get(dest, set()))
         groups.append(group)
         seen |= group
 
@@ -244,33 +347,53 @@ def run_collection(
     for group in groups:
         parser = handled[next(iter(group))]
         files = {s: source_files[s] for s in sorted(group)}
+        # Une seule garde pour la lecture et la validation (ticket d9de1dd8) : un parseur
+        # peut lever lui-même une `ConventionError`, le validateur une exception
+        # inattendue. Ce qui est rattrapé ne met en erreur que ce groupe, rien n'en est écrit.
+        failure: tuple[str, str] | None = None
+        # Pour tous les parseurs, ceux de code compris (décision de Gael, ticket
+        # 5a768c0b) : une `ConventionError` levée par `parse` lui-même (fonctions sans
+        # nom…) est dite comme à la validation.
         try:
             objects, notes = parse_with_notes(parser, files)
-        except ParserError as exc:
-            for source in sorted(group):
-                plan.errors.append(CollectError(source=source, cause=exc.code, detail=exc.detail))
-                plan.statuses[source] = STATUT_ERREUR
-            continue
-        # Validateur partagé des conventions : un schéma non conforme fait échouer
-        # la lecture du fichier concerné ; il n'est jamais écrit.
-        try:
+            # Validateur partagé des conventions : un schéma non conforme fait échouer
+            # la lecture du fichier concerné ; il n'est jamais écrit.
             for obj in objects:
                 validate_schema(load_schema(obj.schema))
                 if obj.extend is not None:
                     validate_functions(load_schema(obj.extend))
+        except ParserError as exc:
+            failure = (exc.code, exc.detail)
         except ConventionError as exc:
-            for source in sorted(group):
-                plan.errors.append(
-                    CollectError(source=source, cause=f"convention:{exc.rule}", detail=exc.detail)
-                )
-                plan.statuses[source] = STATUT_ERREUR
-            continue
+            failure = (f"convention:{exc.rule}", exc.detail)
         except SchemaReadError as exc:
+            failure = ("convention:unreadable", str(exc))
+        except Exception as exc:
+            # Défaut du parseur sur un fichier tiers (AttributeError, RecursionError…) :
+            # rattrapé au plus près pour ne perdre que ce groupe, pas la collecte de la
+            # source. `Exception` et non `BaseException` : une annulation n'est pas avalée.
+            log_crash("parser_crashed", exc, parser=parser.id, files=sorted(group))
+            failure = (PARSER_CRASHED, crash_detail(exc))
+        if failure is not None:
+            for source in sorted(group):
+                plan.errors.append(CollectError(source=source, cause=failure[0], detail=failure[1]))
+                plan.statuses[source] = STATUT_ERREUR
+            _carry_failed_entries(plan.manifest, previous, group)
+            continue
+        # Deux objets distincts pour une même clé (« URL » et « Url », `RAW.SALES_ORDERS`
+        # et `RAW_SALES.ORDERS`) : tous les fichiers du groupe sont en erreur et rien
+        # n'est écrit, comme pour un schéma non conforme (tickets 9b0ebec0, 37a9e957).
+        # Écrire le premier ou le dernier ferait disparaître l'autre sans rien dire ;
+        # les départager par un suffixe changerait la forme des clés, que citent les
+        # assets et les domaines : décision laissée à Gael.
+        collision = _key_collision(objects)
+        if collision:
             for source in sorted(group):
                 plan.errors.append(
-                    CollectError(source=source, cause="convention:unreadable", detail=str(exc))
+                    CollectError(source=source, cause=KEY_COLLISION, detail=collision)
                 )
                 plan.statuses[source] = STATUT_ERREUR
+            _carry_failed_entries(plan.manifest, previous, group)
             continue
         plan.notes.extend(notes)
         by_source: dict[str, list[str]] = {s: [] for s in group}

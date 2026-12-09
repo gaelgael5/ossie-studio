@@ -145,6 +145,14 @@ function SecretRow({
               />
               {t('secretSharedWithAll')}
             </label>
+            {/* Décision de Gael (ticket 1491e6ba) : un secret d'import au partage jamais
+                réglé ne sert plus les imports des autres personnes ; marqué ici pour que
+                l'administrateur le règle (partager, ou partager puis retirer). */}
+            {secret.sharing_unsettled ? (
+              <span className="badge badge-warn" title={t('secretSharingUnsettledHint')}>
+                {t('secretSharingUnsettled')}
+              </span>
+            ) : null}
           </td>
         </>
       ) : null}

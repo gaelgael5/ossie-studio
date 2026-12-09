@@ -40,6 +40,8 @@ afterEach(() => vi.unstubAllGlobals())
 
 describe('GovernanceTagsPage : usages sur les assets (ticket db130ab5)', () => {
   it('compte, usages du tag choisi, tags non gérés à adopter', async () => {
+    // Ticket aa63e0f2 : l'écriture relit aussi le compteur du brouillon de l'en-tête.
+    const invalidated = vi.spyOn(QueryClient.prototype, 'invalidateQueries')
     const calls = setup()
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: /pii/ }))
@@ -54,5 +56,75 @@ describe('GovernanceTagsPage : usages sur les assets (ticket db130ab5)', () => {
     await user.click(within(unmanaged).getByRole('button', { name: 'Créer le tag géré' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === BASE)).toBe(true))
     expect(JSON.parse(calls.find((c) => c.method === 'POST')!.body!)).toMatchObject({ id: 'finance' })
+    await waitFor(() => expect(invalidated).toHaveBeenCalledWith({ queryKey: ['draft'] }))
+    expect(invalidated).toHaveBeenCalledWith({ queryKey: ['draftChanges'] })
+    invalidated.mockRestore()
+  })
+})
+
+// Ticket b094a85b : la zone « clé: valeur » devinait le type de chaque valeur à
+// l'enregistrement, et coupait les liens au premier « : » de leur libellé.
+describe('GovernanceTagsPage : modifier un tag garde ce qui n’a pas été touché (ticket b094a85b)', () => {
+  const TYPED = {
+    ...TAG,
+    links: { 'RGPD: article 9': 'https://exemple.org/rgpd', Wiki: 'https://wiki/pii' },
+    properties: { code: '0042', actif: 'true', version: '1.10', seuil: 3, ouvert: false },
+  }
+
+  function setupTyped() {
+    const calls: { method: string; path: string; body?: string }[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string, init?: RequestInit) => {
+        const method = init?.method ?? 'GET'
+        calls.push({ method, path, body: init?.body as string | undefined })
+        let body: unknown = {}
+        if (path === BASE && method === 'GET') body = { tags: [TYPED], unmanaged: [] }
+        else if (path === `${BASE}/usages`) body = { usages: {} }
+        else if (method === 'PUT') body = TYPED
+        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
+      }),
+    )
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter>
+          <GovernanceTagsPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    return calls
+  }
+
+  async function editAndSave(calls: { method: string; body?: string }[], change: (user: ReturnType<typeof userEvent.setup>) => Promise<void>) {
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: /pii/ }))
+    await user.click(screen.getByRole('button', { name: 'Modifier' }))
+    await change(user)
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
+    return JSON.parse(calls.find((c) => c.method === 'PUT')!.body!)
+  }
+
+  it('description seule modifiée : propriétés de même type et liens intacts', async () => {
+    const calls = setupTyped()
+    const sent = await editAndSave(calls, async (user) => {
+      const desc = screen.getByLabelText('Description')
+      await user.clear(desc)
+      await user.type(desc, 'Données personnelles sensibles.')
+    })
+    expect(sent.description).toBe('Données personnelles sensibles.')
+    expect(sent.properties).toEqual({ code: '0042', actif: 'true', version: '1.10', seuil: 3, ouvert: false })
+    expect(sent.links).toEqual({ 'RGPD: article 9': 'https://exemple.org/rgpd', Wiki: 'https://wiki/pii' })
+  })
+
+  it('saisie nouvelle : type deviné comme avant ; ligne retirée : supprimée', async () => {
+    const calls = setupTyped()
+    const sent = await editAndSave(calls, async (user) => {
+      const props = screen.getByLabelText('Propriétés (une ligne « clé: valeur »)')
+      await user.clear(props)
+      await user.type(props, 'code: 0042{Enter}limite: 7{Enter}strict: true')
+    })
+    // `code` retapé à l'identique garde son texte ; les autres lignes ont disparu.
+    expect(sent.properties).toEqual({ code: '0042', limite: 7, strict: true })
   })
 })

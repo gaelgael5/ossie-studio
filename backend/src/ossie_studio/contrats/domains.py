@@ -35,8 +35,11 @@ from ossie_studio.contrats.format import (
     contract_domains,
     domain_slug,
     is_valid_domain,
+    plain_target,
 )
 from ossie_studio.referentiels.model import dump_model
+from ossie_studio.slugs import SLUG_MAX_LENGTH
+from ossie_studio.tree_guard import crosses_link, is_plain_dir, is_plain_file
 
 DOMAIN_SUFFIX = ".yaml"
 _LABEL = "libelle"
@@ -139,12 +142,14 @@ def _read(path: Path, slug: str) -> ContractDomain:
 def file_domains(root: Path) -> dict[str, ContractDomain]:
     """Les domaines décrits par un fichier (libellé et liens ; sans compte de contrats)."""
     base = root / CONTRATS_DIR
-    if not base.is_dir():
+    # Aucun lien symbolique du dépôt n'est suivi (ticket 15e80eea) : ni le dossier, ni
+    # un fichier de domaine, dont le libellé et les liens partent à l'écran.
+    if not is_plain_dir(root, base):
         return {}
     return {
         f.name[: -len(DOMAIN_SUFFIX)]: _read(f, f.name[: -len(DOMAIN_SUFFIX)])
         for f in sorted(base.iterdir())
-        if f.is_file() and is_domain_file(f"{CONTRATS_DIR}/{f.name}")
+        if f.is_file() and not f.is_symlink() and is_domain_file(f"{CONTRATS_DIR}/{f.name}")
     }
 
 
@@ -173,7 +178,7 @@ def list_domains(root: Path, contracts: list[Contract]) -> list[ContractDomain]:
 def read_domain(root: Path, slug: str) -> ContractDomain:
     """Le domaine tel que son fichier le décrit ; sans fichier : son slug, sans lien."""
     path = root / domain_file(slug)
-    return _read(path, slug) if path.is_file() else ContractDomain(slug, slug)
+    return _read(path, slug) if is_plain_file(root, path) else ContractDomain(slug, slug)
 
 
 def domain_label(root: Path, slug: str) -> str:
@@ -183,7 +188,8 @@ def domain_label(root: Path, slug: str) -> str:
 def file_write_domain(
     root: Path, slug: str, label: str, links: tuple[DomainLink, ...] = ()
 ) -> None:
-    target = root / domain_file(slug)
+    # Jamais à travers un lien symbolique du dépôt (ticket 15e80eea) : `plain_target`.
+    target = plain_target(root, domain_file(slug))
     target.parent.mkdir(parents=True, exist_ok=True)
     data: dict[str, Any] = {_LABEL: label.strip()}
     if links:
@@ -196,7 +202,12 @@ def save_domain_links(root: Path, slug: str, raw: list[tuple[str, str]]) -> Cont
     contrat ; sans fichier, il en reçoit un, libellé = slug). Lève
     `contract_domain_not_found` pour un domaine inconnu, `contract_domain_link_invalid`
     pour une adresse refusée ; rien n'est écrit alors."""
-    if not (root / domain_file(slug)).is_file() and slug not in contract_domains(root):
+    # Ticket 799adf87 : le slug vient tel quel de l'URL. Avec un point il nommerait le
+    # manifeste ou la version d'un contrat (`contrats/<d>.<clé>.contrat.yaml`), que
+    # l'écriture des liens remplacerait : la règle de nommage s'applique avant tout.
+    if not is_valid_domain(slug) or len(slug) > SLUG_MAX_LENGTH:
+        raise ContractError("contract_domain_not_found", slug)
+    if not is_plain_file(root, root / domain_file(slug)) and slug not in contract_domains(root):
         raise ContractError("contract_domain_not_found", slug)
     links = check_links(raw)
     current = read_domain(root, slug)
@@ -211,7 +222,7 @@ def resolve_create_domain(root: Path, label: str) -> ContractDomain:
     slug = domain_slug(label)
     if not slug:
         raise ContractError("contract_domain_invalid", label)
-    if (root / domain_file(slug)).is_file() or slug in contract_domains(root):
+    if is_plain_file(root, root / domain_file(slug)) or slug in contract_domains(root):
         raise ContractError("contract_domain_taken", slug)
     file_write_domain(root, slug, label)
     return ContractDomain(slug, label.strip())
@@ -221,5 +232,9 @@ def ensure_domain_file(root: Path, slug: str, label: str) -> None:
     """Un contrat rangé dans un domaine qui n'a pas encore de fichier le crée avec le
     libellé saisi (Gael, 07/12/2026) : sans quoi le libellé tapé serait perdu et le
     domaine n'aurait que son slug à l'écran. Un fichier existant n'est pas touché."""
-    if not (root / domain_file(slug)).is_file():
+    target = root / domain_file(slug)
+    # Un lien symbolique à cet emplacement n'est ni suivi ni remplacé (ticket 15e80eea),
+    # et ne fait pas refuser le contrat pour autant : seul le libellé saisi n'est pas
+    # gardé, le domaine garde son slug à l'écran.
+    if not target.is_file() and not crosses_link(root, target):
         file_write_domain(root, slug, label)

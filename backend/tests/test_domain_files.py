@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 from jsonschema import Draft202012Validator
 
+from ossie_studio.definitions.links import DatasetRef
 from ossie_studio.domains.derive import dataset_from_asset, dataset_name, remove_dataset
 from ossie_studio.domains.documents import (
     DOMAIN_SCHEMA,
@@ -34,14 +35,19 @@ from ossie_studio.domains.documents import (
     dataset_slug,
     delete_domain,
     domain_documents,
+    is_valid_domain_name,
     list_domain_names,
     list_domains,
     parse_file_name,
     read_domain,
+    read_layout,
+    render_domain,
     write_domain,
+    write_layout,
 )
 from ossie_studio.domains.manual import DatasetInput, FieldInput, save_manual_dataset
 from ossie_studio.parsers.conventions import dump_schema, load_schema
+from tests.link_repo import linked_tree
 
 _OSSIE = Draft202012Validator(
     json.loads(
@@ -143,8 +149,35 @@ def test_un_nom_de_fichier_se_decoupe_sans_ambiguite() -> None:
         "ventes.Client.dataset.yaml",
         "ventes.client.dataset.yml",
         "README.md",
+        # Saut de ligne final (ticket 8f1b381c) : `$` de `re.match` l'acceptait.
+        "ventes\n.domain.yaml",
+        "ventes.clients\n.dataset.yaml",
     ):
         assert parse_file_name(other) is None, other
+
+
+@pytest.mark.parametrize(
+    ("name", "valid"),
+    [
+        ("ventes\n", False),
+        ("\nventes", False),
+        ("ventes\r", False),
+        ("", False),
+        ("a" * 65, False),
+        ("ventes", True),
+        ("ventes-b2b", True),
+        ("a1", True),
+        ("a" * 64, True),
+    ],
+)
+def test_is_valid_domain_name_forme_exacte(name: str, valid: bool) -> None:
+    # Ticket 8f1b381c : le nom devient un nom de fichier, écrit dans Git.
+    assert is_valid_domain_name(name) is valid
+
+
+def test_dataset_ref_au_domaine_termine_par_un_saut_de_ligne_invalide() -> None:
+    assert not DatasetRef("ventes\n", "clients").is_valid()
+    assert DatasetRef("ventes", "clients").is_valid()
 
 
 def test_slug_d_un_nom_de_dataset() -> None:
@@ -769,3 +802,84 @@ def test_document_ossie_complet_toujours_assemble() -> None:
     assert [d["name"] for d in virtual["semantic_model"][0]["datasets"]] == ["Panier"]
     assert "metrics" not in virtual["semantic_model"][0]
     assert _ossie_document(Domain(name="vide"), True) is None
+
+
+# --- Liens symboliques du dépôt (ticket 15e80eea) ---------------------------------------------
+
+_POSITIONS = "version: 1\npositions:\n  Client web: {x: 111, y: 222}\n"
+
+
+def _ventes_files() -> dict[str, str]:
+    return {f"domaines/{name}": text for name, text in render_domain(_ventes()).items()}
+
+
+def test_fichiers_d_un_domaine_derriere_un_lien_jamais_lus(tmp_path: Path) -> None:
+    tree = linked_tree(
+        tmp_path,
+        _ventes_files(),
+        {
+            "domaines/secret.domain.yaml": "{secret}",
+            "domaines/casse.domain.yaml": "nulle-part.yaml",
+            "domaines/copie.domain.yaml": "ventes.domain.yaml",
+            "domaines/ventes.fantome.dataset.yaml": "{secret}",
+            "domaines/ventes.class.yaml": "{outside}/positions.yaml",
+        },
+        outside_files={"positions.yaml": _POSITIONS},
+    )
+    root = tree.root
+    assert list_domain_names(root) == ["ventes"]
+    for linked in ("secret", "casse", "copie"):
+        assert read_domain(root, linked) is None
+    domain = read_domain(root, "ventes")
+    assert domain is not None
+    assert [d.name for d in domain.datasets] == ["Client web", "Commande"]
+    # La mise en page liée n'est pas lue : sans garde, elle rend la position 111, 222.
+    layout = read_layout(root, domain)
+    assert (layout.positions, layout.ignored) == ({}, [])
+    assert [d.name for d in list_domains(root)] == ["ventes"]
+
+
+def test_dossier_domaines_derriere_un_lien_vide_et_jamais_ecrit(tmp_path: Path) -> None:
+    outside = {name.removeprefix("domaines/"): text for name, text in _ventes_files().items()}
+    outside["ventes.class.yaml"] = _POSITIONS
+    tree = linked_tree(
+        tmp_path, {"README.txt": "x\n"}, {"domaines": "{outside}"}, outside_files=outside
+    )
+    root = tree.root
+    assert (root / "domaines/ventes.domain.yaml").is_file()  # sans garde : lu
+    assert list_domain_names(root) == []
+    assert read_domain(root, "ventes") is None
+    assert read_layout(root, _ventes()).positions == {}
+    for attempt in (
+        lambda: write_domain(root, _ventes()),
+        lambda: write_layout(root, _ventes(), {"Client web": {"x": 1, "y": 2}}),
+    ):
+        with pytest.raises(DomainError) as exc:
+            attempt()
+        assert exc.value.code == "draft_path_invalid"
+    assert delete_domain(root, "ventes") is False
+    assert tree.intact()
+
+
+def test_ecriture_d_un_domaine_sur_un_fichier_lie_refusee(tmp_path: Path) -> None:
+    tree = linked_tree(
+        tmp_path,
+        {"domaines/autre.domain.yaml": render_domain(Domain(name="autre"))["autre.domain.yaml"]},
+        {
+            "domaines/ventes.domain.yaml": "{secret}",
+            "domaines/autre.class.yaml": "{outside}/neuf.yaml",
+        },
+    )
+    root = tree.root
+    with pytest.raises(DomainError) as exc:
+        write_domain(root, _ventes())
+    assert exc.value.code == "draft_path_invalid"
+    # Rien d'écrit avant le refus : aucun fichier du domaine n'est apparu.
+    assert sorted(p.name for p in (root / "domaines").iterdir() if not p.is_symlink()) == [
+        "autre.domain.yaml"
+    ]
+    with pytest.raises(DomainError) as exc:
+        write_layout(root, Domain(name="autre", datasets=[Dataset("A", "a", True, False)]),
+                     {"A": {"x": 1, "y": 2}})  # fmt: skip
+    assert exc.value.code == "draft_path_invalid"
+    assert tree.intact()

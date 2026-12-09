@@ -154,6 +154,56 @@ async def test_tester_remet_a_jour_l_etat(admin_client: AsyncClient, app: FastAP
     assert response.json()["last_status"] == "valid"
 
 
+async def _twin(app: FastAPI, source: uuid.UUID, owner: str) -> None:
+    """Une seconde connexion, même forge et même adresse, au compte `GITHUB_LOGIN`.
+    `owner` : `'same'` (même propriétaire que `source`) ou `'other'` (aucun)."""
+    async with app.state.pool.acquire() as conn:
+        await conn.execute(
+            "INSERT INTO connections (label, slug, forge, url, secret_slug, identity, "
+            "last_status, owner_id) SELECT 'B', 'b-conn', forge, url, secret_slug, $2, "
+            "'valid', CASE WHEN $3 = 'same' THEN owner_id END FROM connections WHERE id = $1",
+            source,
+            GITHUB_LOGIN,
+            owner,
+        )
+
+
+async def test_tester_signale_un_compte_devenu_celui_d_une_autre_connexion(
+    admin_client: AsyncClient, app: FastAPI
+) -> None:
+    """Ticket 4d787096 : le jeton de A désigne désormais le compte de B (même propriétaire,
+    même forge, même adresse). « Tester » le dit en 200, sans réécrire l'identité de A ;
+    avant, l'unicité levait `UniqueViolationError` (500)."""
+    await _create(admin_client, label="A")
+    first = await db_fetchval(app, "SELECT id FROM connections WHERE label = 'A'")
+    async with app.state.pool.acquire() as conn:
+        await conn.execute("UPDATE connections SET identity = 'ancien' WHERE id = $1", first)
+    await _twin(app, first, "same")
+    response = await admin_client.post(f"/api/connections/{first}/test")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert (body["last_status"], body["last_error_code"]) == ("error", "connection_duplicate")
+    assert body["identity"] == "ancien"
+
+
+async def test_tester_ignore_la_connexion_d_un_autre_proprietaire(
+    admin_client: AsyncClient, app: FastAPI
+) -> None:
+    """Ticket 4d787096, critère 4 : l'unicité est par propriétaire ; le même compte chez
+    un autre propriétaire ne fait pas un doublon."""
+    await _create(admin_client, label="A")
+    first = await db_fetchval(app, "SELECT id FROM connections WHERE label = 'A'")
+    async with app.state.pool.acquire() as conn:
+        await conn.execute("UPDATE connections SET identity = 'ancien' WHERE id = $1", first)
+    await _twin(app, first, "other")
+    response = await admin_client.post(f"/api/connections/{first}/test")
+    assert response.status_code == 200, response.text
+    assert (response.json()["last_status"], response.json()["identity"]) == (
+        "valid",
+        GITHUB_LOGIN,
+    )
+
+
 async def test_suppression_sans_secret_le_conserve(admin_client: AsyncClient, app: FastAPI) -> None:
     await _create(admin_client, secret_slug=await _secret(admin_client, "gh-garde"))
     connection_id = await db_fetchval(app, "SELECT id FROM connections")
@@ -259,6 +309,77 @@ async def test_depots_lisibles_pagines(admin_client: AsyncClient, app: FastAPI) 
     assert any(r["full_name"].endswith("/last") for r in body["repositories"])
     # Adresse de clone fournie : c'est elle qu'un espace rattache (choisie dans la liste).
     assert body["repositories"][0]["clone_url"].startswith("https://github.com/")
+
+
+def _forge_answers(app: FastAPI, handler: object) -> None:
+    """La forge de la connexion répond par `handler` (ou ne répond pas)."""
+    from httpx import MockTransport
+
+    app.state.http_client_factory = lambda: AsyncClient(transport=MockTransport(handler))  # type: ignore[arg-type]
+
+
+async def test_listes_forge_injoignable_ou_refus_erreur_nommee(
+    admin_client: AsyncClient, app: FastAPI
+) -> None:
+    """Ticket 35a8631e : la forge ne répond pas → 400 `connection_url_unreachable`, pas
+    500 ; elle refuse le droit (403) → 400 `forge_permission_denied`, pas « jeton
+    invalide », avec une raison vide (l'écran l'insère dans son message)."""
+    import httpx
+
+    await _create(admin_client)
+    connection_id = await db_fetchval(app, "SELECT id FROM connections")
+    routes = (
+        f"/api/connections/{connection_id}/repositories",
+        f"/api/connections/{connection_id}/branches?repo=octocat/r",
+    )
+
+    def down(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("forge injoignable", request=request)
+
+    _forge_answers(app, down)
+    for route in routes:
+        response = await admin_client.get(route)
+        assert response.status_code == 400, response.text
+        assert response.json()["error"] == "connection_url_unreachable"
+    _forge_answers(app, lambda _r: httpx.Response(403, json={"message": "rate limit"}))
+    for route in routes:
+        response = await admin_client.get(route)
+        assert response.status_code == 400, response.text
+        assert response.json() == {
+            "error": "forge_permission_denied",
+            "error_args": {"reason": ""},
+        }
+
+
+async def test_adresse_qui_n_est_pas_une_forge_refus_nomme_a_la_creation_et_au_test(
+    admin_client: AsyncClient, app: FastAPI
+) -> None:
+    """Ticket cfc6baf5, critères 1 et 4 : l'adresse répond 200 avec une page HTML
+    (portail de connexion, autre site). Création : 400 nommé, rien d'enregistré. Test
+    d'une connexion existante : 200, la connexion passe en erreur avec le code."""
+    import httpx
+
+    def portal(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text="<html>Connexion</html>")
+
+    slug = await _secret(admin_client, slug="gh-portail")
+    wired = app.state.http_client_factory
+    _forge_answers(app, portal)
+    refused = await admin_client.post(
+        "/api/connections",
+        json={"label": "Portail", "forge": "github", "url": URL, "secret_slug": slug},
+    )
+    assert refused.status_code == 400, refused.text
+    assert refused.json()["error"] == "connection_url_unreachable"
+    assert await db_fetchval(app, "SELECT count(*) FROM connections") == 0
+    app.state.http_client_factory = wired
+    await _create(admin_client)
+    connection_id = await db_fetchval(app, "SELECT id FROM connections")
+    _forge_answers(app, portal)
+    tested = await admin_client.post(f"/api/connections/{connection_id}/test")
+    assert tested.status_code == 200, tested.text
+    body = tested.json()
+    assert (body["last_status"], body["last_error_code"]) == ("error", "connection_url_unreachable")
 
 
 async def test_payload_utilisee_par(admin_client: AsyncClient) -> None:

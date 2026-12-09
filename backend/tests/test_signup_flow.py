@@ -3,16 +3,20 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
+from ossie_studio.signup import service as signup_service
 from tests.conftest import ADMIN_EMAIL, ADMIN_PASSWORD, bootstrap_admin, db_fetchval, login
 from tests.fake_listmonk import FakeListmonk, configure
 
 PASSWORD = "un-mot-de-passe-solide"
+_HOUR = timedelta(hours=1)
+_FIVE_MINUTES = timedelta(minutes=5)
 APP = "https://studio.exemple.fr"
 
 
@@ -89,11 +93,12 @@ async def test_inscription_confirmee_cree_le_compte_avec_le_profil_et_ouvre_la_s
     confirmed = await client.post("/api/auth/signup/confirm", json={"token": token})
     assert confirmed.status_code == 200, confirmed.text
     session = (await client.get("/api/session")).json()
-    assert session["user"]["email"] == "Marie@exemple.fr"
+    # Rangée en minuscules à la création (décision de Gael, ticket 75931cee).
+    assert session["user"]["email"] == "marie@exemple.fr"
     profile = await db_fetchval(
         app,
         "SELECT p.name FROM users u JOIN profiles p ON p.id = u.profile_id WHERE u.email = $1",
-        "Marie@exemple.fr",
+        "marie@exemple.fr",
     )
     assert profile == "Lecteur inscrit"
     # Le lien ne sert qu'une fois.
@@ -105,6 +110,21 @@ async def test_inscription_confirmee_cree_le_compte_avec_le_profil_et_ouvre_la_s
         "/api/login", json={"email": "Marie@exemple.fr", "password": PASSWORD}
     )
     assert login.status_code == 200
+
+
+async def test_nom_trop_long_refus_nomme_sans_message_ni_saisie(client: AsyncClient) -> None:
+    """Ticket c8d91e9d : le nom dépasse 120 caractères (pas de limite à l'écran) ; le
+    refus nomme le champ au format de l'application, sans renvoyer la saisie."""
+    response = await client.post(
+        "/api/auth/signup",
+        json={"email": "long@exemple.fr", "display_name": "x" * 121, "password": PASSWORD},
+    )
+    assert response.status_code == 422
+    assert response.json() == {
+        "error": "invalid_request",
+        "error_args": {"problems": [{"field": "display_name", "type": "string_too_long"}]},
+    }
+    assert PASSWORD not in response.text
 
 
 async def test_domaine_non_permis_refuse_sans_liste(
@@ -349,3 +369,140 @@ async def test_adresse_publique_de_la_page_prioritaire_et_sans_redemarrage(
     cleared = await client.put("/api/public-url", json={"public_url": ""})
     assert cleared.json()["public_url_source"] == "relevee"
     assert app.state.settings.public_base_url == public_url.configured(app) == ""
+
+
+# --- Une adresse désigne le même compte quelle que soit la casse (ticket 75931cee) ---------
+
+
+async def _requested(client: AsyncClient, fake: FakeListmonk, email: str) -> str:
+    asked = await client.post(
+        "/api/auth/signup", json={"email": email, "display_name": "N", "password": PASSWORD}
+    )
+    assert asked.status_code == 200, asked.text
+    return _token(fake.last_to(email))
+
+
+async def test_compte_inscrit_avec_des_majuscules_se_connecte_dans_une_autre_casse(
+    client: AsyncClient, ready: FakeListmonk
+) -> None:
+    token = await _requested(client, ready, "Jean.Dupont@exemple.fr")
+    confirmed = await client.post("/api/auth/signup/confirm", json={"token": token})
+    assert confirmed.status_code == 200, confirmed.text
+    for typed in ("jean.dupont@exemple.fr", "JEAN.DUPONT@EXEMPLE.FR", "Jean.Dupont@exemple.fr"):
+        await client.post("/api/logout")
+        opened = await client.post("/api/login", json={"email": typed, "password": PASSWORD})
+        assert opened.status_code == 200, typed
+        # Rangée en minuscules à la création (décision de Gael, ticket 75931cee).
+        assert opened.json()["user"]["email"] == "jean.dupont@exemple.fr"
+
+
+async def test_inscription_range_l_adresse_en_minuscules(
+    client: AsyncClient, app: FastAPI, ready: FakeListmonk
+) -> None:
+    # Décision de Gael, ticket 75931cee : « tu corriges les adresses email en lowercase avant
+    # de les mettre dans la base ». Le lien part à l'adresse saisie ; le compte la range en
+    # minuscules, et c'est elle qui signera ses publications.
+    token = await _requested(client, ready, "Marie.Curie@exemple.fr")
+    confirmed = await client.post("/api/auth/signup/confirm", json={"token": token})
+    assert confirmed.status_code == 200, confirmed.text
+    stored = await db_fetchval(
+        app, "SELECT array_agg(email) FROM users WHERE lower(email) = 'marie.curie@exemple.fr'"
+    )
+    assert stored == ["marie.curie@exemple.fr"]
+
+
+async def test_confirmation_refusee_par_la_base_quand_l_adresse_est_prise_a_la_casse_pres(
+    client: AsyncClient, app: FastAPI, ready: FakeListmonk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    token = await _requested(client, ready, "Marie@exemple.fr")
+    # Le compte « marie@exemple.fr » naît entre la lecture et l'écriture : la lecture ne
+    # le voit pas, c'est l'index unique insensible à la casse qui refuse le second compte.
+    await db_fetchval(
+        app,
+        "INSERT INTO users (email, password_hash, role) "
+        "VALUES ('marie@exemple.fr', NULL, 'user') RETURNING id",
+    )
+
+    async def blind(_conn: object, _email: str) -> None:
+        return None
+
+    monkeypatch.setattr(signup_service, "_existing", blind)
+    confirmed = await client.post("/api/auth/signup/confirm", json={"token": token})
+    assert confirmed.status_code == 400, confirmed.text
+    assert confirmed.json()["error"] == "signup_token_invalid"
+    taken = await db_fetchval(
+        app, "SELECT count(*) FROM users WHERE lower(email) = 'marie@exemple.fr'"
+    )
+    assert taken == 1
+
+
+async def _token_row(
+    app: FastAPI, name: str, expires: timedelta, used: timedelta | None
+) -> None:
+    """Une ligne d'`account_tokens` ; `expires`, `used` : décalages depuis maintenant."""
+    async with app.state.pool.acquire() as conn:
+        await conn.execute(
+            "INSERT INTO account_tokens (kind, token_hash, email, password_hash, expires_at, "
+            "used_at) VALUES ('signup', $1, $2, 'empreinte', now() + $3, "
+            "now() + $4)",
+            f"h-{name}",
+            f"{name}@exemple.fr",
+            expires,
+            used,
+        )
+
+
+async def test_menage_supprime_les_liens_utilises_ou_expires(
+    client: AsyncClient, app: FastAPI, ready: FakeListmonk
+) -> None:
+    """Ticket 2cfe1aa6 : le ménage périodique supprime les liens qui ne peuvent plus
+    servir (utilisés ou expirés) passé un délai de grâce ; un lien valable reste. Avant,
+    rien ne supprimait ces lignes (adresse, nom, empreinte du mot de passe)."""
+    from ossie_studio.app import _purge_once
+
+    await _token_row(app, "utilise", _HOUR, -2 * _HOUR)
+    await _token_row(app, "expire", -2 * _HOUR, None)
+    await _token_row(app, "valable", _HOUR, None)
+    await _token_row(app, "utilise-recent", _HOUR, -_FIVE_MINUTES)
+    await _token_row(app, "expire-recent", -_FIVE_MINUTES, None)
+    token = await _requested(client, ready, "tard@exemple.fr")
+    async with app.state.pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE account_tokens SET expires_at = now() - interval '2 hours' "
+            "WHERE email = 'tard@exemple.fr'"
+        )
+    await _purge_once(app)
+    async with app.state.pool.acquire() as conn:
+        left = {r["email"] for r in await conn.fetch("SELECT email FROM account_tokens")}
+    assert left == {
+        "valable@exemple.fr",
+        "utilise-recent@exemple.fr",
+        "expire-recent@exemple.fr",
+    }
+    # Présenté après la suppression : le même refus qu'un lien expiré (critère 3).
+    late = await client.post("/api/auth/signup/confirm", json={"token": token})
+    assert (late.status_code, late.json()["error"]) == (400, "signup_token_invalid")
+
+
+async def test_menage_des_liens_en_echec_les_autres_continuent(
+    app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ticket 2cfe1aa6, critère 5 : un échec de cette purge ne lève pas et n'empêche pas
+    les ménages suivants."""
+    from ossie_studio import app as app_module
+
+    called: list[int] = []
+    later: list[int] = []
+
+    async def broken(_conn: object) -> int:
+        called.append(1)
+        raise OSError("base injoignable")
+
+    async def companion_tokens(_conn: object) -> int:
+        later.append(1)
+        return 0
+
+    monkeypatch.setattr(app_module, "db_purge_account_tokens", broken, raising=False)
+    monkeypatch.setattr(app_module, "db_purge_companion_tokens", companion_tokens)
+    await app_module._purge_once(app)
+    assert called == [1] and later == [1]

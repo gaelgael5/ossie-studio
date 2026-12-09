@@ -8,6 +8,7 @@ import { ErrorList } from '../components/ErrorList'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import type { LabelSlug } from '../components/LabelSlugFields'
 import { GovernanceFrame } from '../components/GovernanceFrame'
+import { refreshAfterDraftWrite } from '../draftRefresh'
 
 const EMPTY: CertificationInput = {
   name: '',
@@ -70,7 +71,8 @@ export function GovernanceCertificationsPage() {
   const pair = useLabelSlug()
 
   const certs = useQuery({ queryKey: ['certifications'], queryFn: api.listCertifications })
-  const invalidate = () => queryClient.invalidateQueries({ queryKey: ['certifications'] })
+  // La gouvernance s'écrit dans le brouillon de la branche : son compteur aussi (ticket aa63e0f2).
+  const invalidate = () => refreshAfterDraftWrite(queryClient, ['certifications'])
   const onError = (err: unknown) => setMessages(errorMessages(t, err))
   const set = <K extends keyof CertificationInput>(key: K, value: CertificationInput[K]) =>
     setForm((f) => ({ ...f, [key]: value }))

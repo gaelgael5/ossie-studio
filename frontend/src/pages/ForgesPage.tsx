@@ -99,7 +99,14 @@ export function ForgesPage() {
     setEditing(null)
   }
 
-  const test = useMutation({ mutationFn: (id: string) => api.testConnection(id), onSuccess: invalidate })
+  // Une erreur de requête (504 du relais, panne) s'affiche (ticket 153d3873) ; un refus de
+  // la forge, lui, est une réponse 200 qui met la ligne à jour, sans message.
+  const test = useMutation({
+    mutationFn: (id: string) => api.testConnection(id),
+    onMutate: () => setMessages([]),
+    onSuccess: invalidate,
+    onError,
+  })
   const remove = useMutation({
     mutationFn: ({ id, deleteSecret }: { id: string; deleteSecret: boolean }) =>
       api.deleteConnection(id, deleteSecret),
@@ -258,7 +265,9 @@ export function ForgesPage() {
                                   count: c.secret_used_by_others,
                                 })}
                               </span>
-                            ) : (
+                            ) : !c.secret_deletable ? null : (
+                              // Ticket 0c59c37d : la case n'est proposée que si le secret partira
+                              // (le serveur répond 204 même quand il le garde).
                               <label className="check">
                                 <input
                                   type="checkbox"

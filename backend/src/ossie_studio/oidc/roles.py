@@ -40,6 +40,10 @@ def roles_from_claims(claims: object, path: str) -> list[str]:
         return []
     value = navigate_claim(claims, path)
     if value is None:
+        # Claim réglé mais absent du jeton : aucun rôle, donc retour au profil par défaut
+        # sur un connecteur à correspondances (décision de Gael, ticket 577667cd). Signalé,
+        # car un fournisseur qui omet le claim rétrograde ainsi tous ses comptes.
+        log.warning("oidc_roles_claim_absent", path=path)
         return []
     roles = extract_roles(value)
     if not roles and not isinstance(value, (list, dict)):

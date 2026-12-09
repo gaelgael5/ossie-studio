@@ -39,6 +39,7 @@ import { RefMenu } from './RawRefMenu'
 import { setReadingMode, useReadingMode } from '../readingMode'
 import { RawGraph } from './RawGraph'
 import { RawDocumentPage, RawExclusive } from './RawExclusive'
+import { RawReadOnlyContext } from './rawReadOnly'
 import { CONTRACT_GLYPHS, RawContractPage, fullContractName, isContractSelection } from './RawContractPage'
 import { DIAGRAM_GLYPHS, RawDiagramPage, diagramName, isDiagramSelection } from './RawDiagramPage'
 import { ExposedBadges, useContratExposures } from '../contrats/Exposure'
@@ -358,6 +359,9 @@ export function RawExplorer({
   })
   const sourceList = useMemo(() => sources.data?.sources ?? [], [sources.data])
   const current: RawExplorerSource | undefined = sourceList.find((s) => s.slug === sourceSlug)
+  // Collectée dans l'espace mais déclarée dans le brouillon d'un autre (ticket 490a4b3c) :
+  // explorable par qui a `sources:read`, sans aucun geste d'écriture.
+  const readOnly = current?.declared === false
 
   // Configuration de la source (manifeste) : ses répertoires exclus se voient
   // dans l'arbre et se règlent d'ici. Les exclusions ne valent que pour une
@@ -687,6 +691,7 @@ export function RawExplorer({
     const back = () => go({ open: null, sel: opened })
     if (isDiagramSelection(opened)) {
       return (
+        <RawReadOnlyContext.Provider value={readOnly}>
         <RawDiagramPage
           spaceId={spaceId}
           branchId={branchId}
@@ -696,10 +701,12 @@ export function RawExplorer({
           // objets et les documents.
           onBack={() => go({ open: null, sel: null })}
         />
+        </RawReadOnlyContext.Provider>
       )
     }
     if (isContractSelection(opened)) {
       return (
+        <RawReadOnlyContext.Provider value={readOnly}>
         <RawContractPage
           spaceId={spaceId}
           branchId={branchId}
@@ -710,10 +717,12 @@ export function RawExplorer({
           onBack={() => go({ open: null, sel: null })}
           onOpenObject={(file) => go({ open: file, sel: file })}
         />
+        </RawReadOnlyContext.Provider>
       )
     }
     if (!isObjectSelection(opened)) {
       return (
+        <RawReadOnlyContext.Provider value={readOnly}>
         <RawDocumentPage
           spaceId={spaceId}
           branchId={branchId}
@@ -721,23 +730,33 @@ export function RawExplorer({
           path={opened}
           onBack={back}
         />
+        </RawReadOnlyContext.Provider>
       )
     }
     const folderParams = new URLSearchParams(params)
     folderParams.delete('open')
     return (
+      <RawReadOnlyContext.Provider value={readOnly}>
       <RawExclusive
-        key={opened}
+        // La source dans la clé (ticket 81530fc2) : deux sources peuvent avoir un objet du
+        // même nom ; sans elle, l'onglet choisi passait de l'un à l'autre.
+        key={`${sourceSlug}/${opened}`}
         spaceId={spaceId}
         branchId={branchId}
         slug={sourceSlug}
         mode={mode}
         file={opened}
-        siblings={shownObjects.map((o) => o.file)}
+        siblings={shownObjects.map((o) => ({ source: o.source ?? sourceSlug, file: o.file }))}
         folderHref={`/sources?${folderParams.toString()}`}
         markdownParser={(sourceParsers(declaredSource) ?? []).includes('markdown')}
         onBack={back}
-        onNavigate={(file) => go({ open: file, sel: file }, true)}
+        onNavigate={({ source, file }) =>
+          // Voisin d'une autre source (recherche sur plusieurs sources, ticket 81530fc2) : on
+          // passe dans sa source et son dossier, comme le clic sur un résultat.
+          source !== sourceSlug
+            ? go({ source, path: resultFolder.get(`${source}/${file}`) || null, open: file, sel: file }, true)
+            : go({ open: file, sel: file }, true)
+        }
         onOpenTarget={(target) =>
           isObjectSelection(target.file)
             ? go({
@@ -750,11 +769,12 @@ export function RawExplorer({
         }
         onGraph={() => go({ open: null, sel: opened, ...graphEntry() })}
       />
+      </RawReadOnlyContext.Provider>
     )
   }
 
   return (
-    <>
+    <RawReadOnlyContext.Provider value={readOnly}>
       <ErrorList messages={messages} />
       <div
         ref={frame}
@@ -803,6 +823,11 @@ export function RawExplorer({
                 >
                   <span className="raw-tree-glyph">SRC</span>
                   {s.label}
+                  {s.declared === false ? (
+                    <span className="pill raw-undeclared-pill" title={t('rawUndeclared', { who: s.collected_by || '?' })}>
+                      {t('rawUndeclaredPill')}
+                    </span>
+                  ) : null}
                   <span className="raw-count">
                     {treeCounts?.[s.slug]
                       ? (treeCounts[s.slug][''] ?? 0)
@@ -1093,6 +1118,11 @@ export function RawExplorer({
                 </p>
               ) : null}
               <CollectLine source={tree.data ?? current} />
+              {readOnly ? (
+                <p className="raw-undeclared muted" role="note">
+                  {t('rawUndeclared', { who: current.collected_by || '?' })}
+                </p>
+              ) : null}
               {exclusionsApply && path && declaredSource ? (
                 <ExclusionBar
                   key={`${sourceSlug}/${path}`}
@@ -1108,7 +1138,7 @@ export function RawExplorer({
           ) : null}
 
           {/* Retenir un schéma de base entier (08/12/2026) : dossier d'une base de données. */}
-          {!searching && current?.collected && current.type !== 'git' && path && folder.data && (view === 'tiles' || view === 'list') ? (
+          {!searching && !readOnly && current?.collected && current.type !== 'git' && path && folder.data && (view === 'tiles' || view === 'list') ? (
             <RetainFolderBar
               key={`${sourceSlug}/${mode}/${path}`}
               spaceId={spaceId}
@@ -1269,7 +1299,7 @@ export function RawExplorer({
           />
         ) : null}
       </div>
-    </>
+    </RawReadOnlyContext.Provider>
   )
 }
 

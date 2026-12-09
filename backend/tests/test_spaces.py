@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 import pytest
 from fastapi import FastAPI
@@ -11,6 +13,8 @@ from ossie_studio.spaces.git_probe import ProbeResult
 from tests.conftest import (
     bootstrap_admin,
     create_plain_user,
+    db_fetch,
+    db_fetchrow,
     db_fetchval,
     login,
     wire_fake_idp,
@@ -271,3 +275,435 @@ def test_url_de_depot_sans_identifiant_integre() -> None:
         == "https://dev.azure.com/pickupsa/Pickup/_git/Colis21"
     )
     assert normalize_repo_url("https://github.com/o/r.git") == "https://github.com/o/r.git"
+
+
+@pytest.mark.parametrize(
+    ("connection", "repo"),
+    [
+        ("https://github.com", "https://github.com/org/depot"),
+        ("https://github.com", "https://github.com/org/depot.git"),
+        ("https://github.com/", "https://GitHub.com/org/depot/"),
+        ("https://ghe.exemple.fr", "https://ghe.exemple.fr/org/depot"),
+        ("https://gitlab.exemple.fr", "https://gitlab.exemple.fr/groupe/sous/projet.git"),
+        ("https://dev.azure.com/org", "https://dev.azure.com/org/Projet/_git/depot"),
+        ("https://dev.azure.com/org", "https://dev.azure.com/Org/Projet/_git/depot"),
+        ("https://github.com:443", "https://github.com/org/depot"),
+    ],
+)
+def test_depot_sous_la_connexion_accepte(connection: str, repo: str) -> None:
+    from ossie_studio.spaces.forms import is_repo_under_connection, normalize_repo_url
+
+    assert is_repo_under_connection(normalize_repo_url(repo), connection)
+
+
+@pytest.mark.parametrize(
+    ("connection", "repo"),
+    [
+        ("https://github.com", "https://hote-de-bob.example/x.git"),
+        ("https://github.com", "https://github.com.exemple.fr/org/depot"),
+        ("https://github.com", "http://github.com/org/depot"),
+        ("https://github.com", "https://github.com:8443/org/depot"),
+        ("https://github.com", "http://127.0.0.1:8080/x.git"),
+        ("https://github.com", "https://github.com"),
+        ("https://dev.azure.com/org", "https://dev.azure.com/autre-org/P/_git/d"),
+        ("https://dev.azure.com/org", "https://dev.azure.com/organisation/P/_git/d"),
+        ("https://dev.azure.com/org", "https://dev.azure.com/org/../autre/P/_git/d"),
+    ],
+)
+def test_depot_hors_de_la_connexion_refuse(connection: str, repo: str) -> None:
+    """Ticket d1a2c1c4 : le jeton de la connexion ne part que vers sa forge."""
+    from ossie_studio.spaces.forms import is_repo_under_connection, normalize_repo_url
+
+    assert not is_repo_under_connection(normalize_repo_url(repo), connection)
+
+
+def _probe_spy(app: FastAPI) -> list[str]:
+    """Sonde factice qui retient les adresses vers lesquelles elle serait partie."""
+    called: list[str] = []
+
+    async def _probe(repo_url: str, *, username: str, token: str | None) -> ProbeResult:
+        called.append(repo_url)
+        return _ok_probe()
+
+    app.state.git_probe = _probe
+    return called
+
+
+async def test_creation_sur_un_hote_hors_de_la_connexion_refusee_sans_sonde(
+    admin_client: AsyncClient, app: FastAPI
+) -> None:
+    """Ticket d1a2c1c4 : une adresse de dépôt hors de l'adresse de la connexion est
+    refusée (400) avant tout appel sortant — le jeton ne part pas — et rien n'est
+    enregistré."""
+    connection_id = await _make_connection(admin_client)
+    called = _probe_spy(app)
+    for repo in ("https://hote-de-bob.example/x.git", "https://github.com.exemple.fr/a/b"):
+        response = await admin_client.post(
+            "/api/spaces", json={"name": "x", "connection_id": connection_id, "repo_url": repo}
+        )
+        assert response.status_code == 400, response.text
+        assert response.json()["error"] == "invalid_request"
+        assert response.json()["error_args"]["fields"] == ["repo_url_invalid"]
+    assert called == []
+    assert await db_fetchval(app, "SELECT count(*) FROM git_spaces") == 0
+    # L'adresse de la forge de la connexion passe toujours.
+    ok = await admin_client.post(
+        "/api/spaces", json={"name": "x", "connection_id": connection_id, "repo_url": REPO}
+    )
+    assert ok.status_code == 201, ok.text
+    assert called == [REPO]
+
+
+async def test_reprouver_un_espace_hors_de_sa_connexion_refuse_sans_sonde(
+    admin_client: AsyncClient, app: FastAPI
+) -> None:
+    """Ticket d1a2c1c4 : un espace déjà enregistré dont l'adresse n'est pas sous celle
+    de sa connexion ne fait pas partir le jeton à la nouvelle épreuve (refus nommé)."""
+    connection_id = await _make_connection(admin_client)
+    called = _probe_spy(app)
+    created = await admin_client.post(
+        "/api/spaces", json={"name": "x", "connection_id": connection_id, "repo_url": REPO}
+    )
+    assert created.status_code == 201, created.text
+    space_id = await db_fetchval(app, "SELECT id FROM git_spaces")
+    # Un espace enregistré avant la correction, avec une adresse libre.
+    await db_fetchval(
+        app,
+        "UPDATE git_spaces SET repo_url = 'https://hote-de-bob.example/x.git' RETURNING 1",
+    )
+    called.clear()
+    response = await admin_client.post(f"/api/spaces/{space_id}/probe")
+    assert response.status_code == 400, response.text
+    assert response.json()["error_args"]["fields"] == ["repo_url_invalid"]
+    assert called == []
+
+
+# --- Un dépôt, un espace, quelle que soit la forme de son adresse (ticket 2636e3cf) --------
+
+
+_GH = ("github", "https://github.com")
+_GL = ("gitlab", "https://gitlab.exemple.fr")
+_AZ = ("azure_devops", "https://dev.azure.com/org")
+
+
+@pytest.mark.parametrize(
+    ("forge", "connection", "first", "second"),
+    [
+        (*_GH, "https://github.com/org/modele", "https://github.com/org/modele.git"),
+        (*_GH, "https://GitHub.com/Org/Modele", "https://github.com/org/modele"),
+        (*_GL, "https://gitlab.exemple.fr/g/s/p.git", "https://GITLAB.exemple.fr/G/S/P"),
+        (*_AZ, "https://dev.azure.com/org/depot/_git/depot", "https://dev.azure.com/org/_git/depot"),
+        (
+            *_AZ,
+            "https://dev.azure.com/org/Mon%20Projet/_git/d",
+            "https://dev.azure.com/Org/mon projet/_git/D",
+        ),
+    ],
+)
+def test_meme_depot_sous_deux_formes_meme_identite(
+    forge: str, connection: str, first: str, second: str
+) -> None:
+    """Critères 1 à 3 : `.git`, casse de l'hôte et du chemin, forme courte Azure."""
+    from ossie_studio.spaces.forms import normalize_repo_url, repo_identity
+
+    one = repo_identity(normalize_repo_url(first), connection, forge)
+    assert one is not None
+    assert one == repo_identity(normalize_repo_url(second), connection, forge)
+
+
+@pytest.mark.parametrize(
+    ("forge", "connection", "first", "second"),
+    [
+        (*_GH, "https://github.com/org/modele", "https://github.com/org/autre"),
+        (*_GH, "https://github.com/org/modele", "https://github.com/autre-org/modele"),
+        (*_AZ, "https://dev.azure.com/org/P1/_git/d", "https://dev.azure.com/org/P2/_git/d"),
+        (*_AZ, "https://dev.azure.com/org/P/_git/d", "https://dev.azure.com/org/_git/d"),
+    ],
+)
+def test_depots_differents_identites_differentes(
+    forge: str, connection: str, first: str, second: str
+) -> None:
+    """Critère 4 : deux dépôts différents de la même forge restent distincts (le projet
+    Azure compte ; la forme courte vaut le projet du même nom que le dépôt)."""
+    from ossie_studio.spaces.forms import repo_identity
+
+    assert repo_identity(first, connection, forge) != repo_identity(second, connection, forge)
+
+
+@pytest.mark.parametrize(
+    "second", [REPO + ".git", "https://GitHub.com/Acme/App", "https://github.com/acme/app/"]
+)
+async def test_meme_depot_autre_forme_refuse_en_nommant_l_espace(
+    admin_client: AsyncClient, app: FastAPI, second: str
+) -> None:
+    """Critères 1 et 2 : le même dépôt saisi sous une autre forme → 409
+    `space_repo_taken` avec le nom du premier espace ; rien n'est enregistré."""
+    connection_id = await _make_connection(admin_client)
+    wire_git_probe(app, _ok_probe())
+    first = await admin_client.post(
+        "/api/spaces", json={"name": "premier", "connection_id": connection_id, "repo_url": REPO}
+    )
+    assert first.status_code == 201, first.text
+    response = await admin_client.post(
+        "/api/spaces", json={"name": "second", "connection_id": connection_id, "repo_url": second}
+    )
+    assert response.status_code == 409, response.text
+    assert response.json() == {"error": "space_repo_taken", "error_args": {"space": "premier"}}
+    assert await db_fetchval(app, "SELECT count(*) FROM git_spaces") == 1
+
+
+async def test_depot_deja_pris_refuse_avant_la_sonde(
+    admin_client: AsyncClient, app: FastAPI
+) -> None:
+    """Ticket 921333b4 : la sonde des droits écrit sur la forge (branche et commit
+    d'essai) ; un dépôt déjà rattaché est refusé avant elle. Dépôt libre : sondé."""
+    connection_id = await _make_connection(admin_client)
+    called = _probe_spy(app)
+    first = await admin_client.post(
+        "/api/spaces", json={"name": "premier", "connection_id": connection_id, "repo_url": REPO}
+    )
+    assert first.status_code == 201, first.text
+    for name, url in (("second", REPO), ("troisieme", REPO + ".git")):
+        response = await admin_client.post(
+            "/api/spaces", json={"name": name, "connection_id": connection_id, "repo_url": url}
+        )
+        assert response.status_code == 409, response.text
+        assert response.json() == {"error": "space_repo_taken", "error_args": {"space": "premier"}}
+    assert len(called) == 1  # la seule sonde : celle du premier espace
+    free = {"name": "libre", "connection_id": connection_id, "repo_url": REPO + "-2"}
+    created = await admin_client.post("/api/spaces", json=free)
+    assert created.status_code == 201, created.text
+    assert len(called) == 2
+
+
+async def test_autre_depot_de_la_meme_forge_accepte(
+    admin_client: AsyncClient, app: FastAPI
+) -> None:
+    """Critère 4 : un autre dépôt de la même forge se rattache."""
+    connection_id = await _make_connection(admin_client)
+    wire_git_probe(app, _ok_probe())
+    for name, url in (("premier", REPO), ("second", REPO + "-bis.git")):
+        response = await admin_client.post(
+            "/api/spaces", json={"name": name, "connection_id": connection_id, "repo_url": url}
+        )
+        assert response.status_code == 201, response.text
+
+
+async def test_deux_creations_simultanees_du_meme_depot_une_seule_reussit(
+    admin_client: AsyncClient, app: FastAPI
+) -> None:
+    """Critère 5 : deux créations simultanées du même dépôt sous deux formes."""
+    connection_id = await _make_connection(admin_client)
+
+    async def slow_probe(repo_url: str, *, username: str, token: str | None) -> ProbeResult:
+        await asyncio.sleep(0.2)  # les deux demandes passent la sonde avant d'enregistrer
+        return _ok_probe()
+
+    app.state.git_probe = slow_probe
+    responses = await asyncio.gather(
+        *(
+            admin_client.post(
+                "/api/spaces", json={"name": name, "connection_id": connection_id, "repo_url": url}
+            )
+            for name, url in (("premier", REPO), ("second", REPO + ".git"))
+        )
+    )
+    assert sorted(r.status_code for r in responses) == [201, 409]
+    assert await db_fetchval(app, "SELECT count(*) FROM git_spaces") == 1
+
+
+# --- Suppression : `spaces:delete` par espace, et audit (décision de Gael, ticket 19a24032)
+
+
+async def _person(app: FastAPI, email: str, caps: list[str]) -> uuid.UUID:
+    """Une personne dont le profil personnel porte `caps` (aucune équipe)."""
+    await create_plain_user(app, email, "mot-de-passe-simple")
+    async with app.state.pool.acquire() as conn:
+        profile_id = await conn.fetchval(
+            "INSERT INTO profiles (name, capabilities) VALUES ($1, $2) RETURNING id",
+            f"profil {email}",
+            caps,
+        )
+        user_id = await conn.fetchval(
+            "UPDATE users SET profile_id = $2 WHERE email = $1 RETURNING id", email, profile_id
+        )
+    assert isinstance(user_id, uuid.UUID)
+    return user_id
+
+
+async def _shared_connection(admin_client: AsyncClient, app: FastAPI) -> str:
+    """La connexion de l'administrateur, partagée : une autre personne peut la choisir."""
+    connection_id = await _make_connection(admin_client)
+    async with app.state.pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE connections SET shared = true WHERE id = $1", uuid.UUID(connection_id)
+        )
+    return connection_id
+
+
+async def _space_by(client: AsyncClient, connection_id: str, name: str) -> str:
+    response = await client.post(
+        "/api/spaces",
+        json={"name": name, "connection_id": connection_id, "repo_url": f"{REPO}-{name}"},
+    )
+    assert response.status_code == 201, response.text
+    return str(response.json()["id"])
+
+
+@asynccontextmanager
+async def _as(app: FastAPI, email: str) -> AsyncIterator[AsyncClient]:
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as other:
+        await login(other, email, "mot-de-passe-simple")
+        yield other
+
+
+async def _space_audit_count(app: FastAPI, action: str) -> object:
+    return await db_fetchval(
+        app,
+        "SELECT count(*) FROM audit_log WHERE object_type = 'space' AND action = $1",
+        action,
+    )
+
+
+async def test_suppression_avec_spaces_create_et_lecture_refusee_403(
+    admin_client: AsyncClient, app: FastAPI
+) -> None:
+    """Le défaut du ticket : `spaces:create`, même avec la lecture, ne supprime plus."""
+    connection_id = await _shared_connection(admin_client, app)
+    wire_git_probe(app, _ok_probe())
+    space_id = await _space_by(admin_client, connection_id, "modele")
+    await _person(app, "createur@example.org", ["spaces:read", "spaces:create"])
+    async with _as(app, "createur@example.org") as other:
+        response = await other.delete(f"/api/spaces/{space_id}")
+    assert response.status_code == 403
+    assert response.json()["error"] == "forbidden"
+    assert await db_fetchval(app, "SELECT count(*) FROM git_spaces") == 1
+    assert await _space_audit_count(app, "deleted") == 0
+
+
+async def test_suppression_ecrit_une_ligne_d_audit_sans_identifiant_dans_l_adresse(
+    admin_client: AsyncClient, app: FastAPI
+) -> None:
+    connection_id = await _make_connection(admin_client)
+    wire_git_probe(app, _ok_probe())
+    space_id = await _space_by(admin_client, connection_id, "modele")
+    # Un espace ancien a pu garder un identifiant dans son adresse : la ligne ne le recopie pas.
+    async with app.state.pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE git_spaces SET repo_url = 'https://moi@github.com/acme/app-modele' "
+            "WHERE id = $1",
+            uuid.UUID(space_id),
+        )
+    response = await admin_client.delete(f"/api/spaces/{space_id}")
+    assert response.status_code == 204
+    row = await db_fetchrow(
+        app,
+        "SELECT actor_label, object_id, object_label, detail FROM audit_log "
+        "WHERE object_type = 'space' AND action = 'deleted'",
+    )
+    assert row is not None
+    assert row["object_id"] == space_id
+    assert row["object_label"] == "modele"
+    assert row["actor_label"].endswith("gael@example.org")
+    assert row["detail"]["repo_url"] == "https://github.com/acme/app-modele"
+
+
+async def test_suppression_espace_inconnu_404_sans_audit(
+    admin_client: AsyncClient, app: FastAPI
+) -> None:
+    response = await admin_client.delete(f"/api/spaces/{uuid.uuid4()}")
+    assert response.status_code == 404
+    assert response.json()["error"] == "space_not_found"
+    assert await _space_audit_count(app, "deleted") == 0
+
+
+async def test_creation_ecrit_une_ligne_d_audit_et_fait_du_createur_l_administrateur(
+    admin_client: AsyncClient, app: FastAPI
+) -> None:
+    connection_id = await _make_connection(admin_client)
+    wire_git_probe(app, _ok_probe())
+    space_id = await _space_by(admin_client, connection_id, "modele")
+    row = await db_fetchrow(
+        app,
+        "SELECT object_id, object_label, detail FROM audit_log "
+        "WHERE object_type = 'space' AND action = 'created'",
+    )
+    assert row is not None
+    assert (row["object_id"], row["object_label"]) == (space_id, "modele")
+    assert row["detail"]["repo_url"] == f"{REPO}-modele"
+    rights = await db_fetch(
+        app,
+        "SELECT u.email, r.right_key FROM space_user_rights r JOIN users u ON u.id = r.user_id "
+        "WHERE r.space_id = $1 ORDER BY r.right_key",
+        uuid.UUID(space_id),
+    )
+    assert [(r["email"], r["right_key"]) for r in rights] == [
+        ("gael@example.org", "spaces:admin"),
+        ("gael@example.org", "spaces:delete"),
+    ]
+
+
+async def test_creation_sonde_en_echec_ni_audit_ni_droits(
+    admin_client: AsyncClient, app: FastAPI
+) -> None:
+    connection_id = await _make_connection(admin_client)
+    wire_git_probe(app, _ko_probe())
+    response = await admin_client.post(
+        "/api/spaces", json={"name": "modele", "connection_id": connection_id, "repo_url": REPO}
+    )
+    assert response.status_code == 400
+    assert await _space_audit_count(app, "created") == 0
+    assert await db_fetchval(app, "SELECT count(*) FROM space_user_rights") == 0
+
+
+async def test_createur_supprime_son_espace_mais_pas_celui_d_un_autre(
+    admin_client: AsyncClient, app: FastAPI
+) -> None:
+    connection_id = await _shared_connection(admin_client, app)
+    wire_git_probe(app, _ok_probe())
+    other_space = await _space_by(admin_client, connection_id, "autre")
+    await _person(app, "createur@example.org", ["spaces:read", "spaces:create"])
+    async with _as(app, "createur@example.org") as creator:
+        mine = await _space_by(creator, connection_id, "mien")
+        spaces = (await creator.get("/api/spaces")).json()["spaces"]
+        me = (await creator.get(f"/api/spaces/{mine}/me")).json()["capabilities"]
+        refused = await creator.delete(f"/api/spaces/{other_space}")
+        allowed = await creator.delete(f"/api/spaces/{mine}")
+    assert {s["id"]: s["my_rights"] for s in spaces} == {
+        mine: ["spaces:admin", "spaces:delete"],
+        other_space: [],
+    }
+    assert {"spaces:admin", "spaces:delete"} <= set(me)
+    assert refused.status_code == 403
+    assert allowed.status_code == 204
+    assert await db_fetchval(app, "SELECT count(*) FROM git_spaces") == 1
+
+
+async def test_createur_sans_lecture_ne_supprime_pas_son_espace(
+    admin_client: AsyncClient, app: FastAPI
+) -> None:
+    """Supprimer exige aussi de voir l'espace : le créateur sans `spaces:read` garde son
+    droit de suppression sans pouvoir s'en servir."""
+    connection_id = await _shared_connection(admin_client, app)
+    wire_git_probe(app, _ok_probe())
+    await _person(app, "aveugle@example.org", ["spaces:create"])
+    async with _as(app, "aveugle@example.org") as creator:
+        mine = await _space_by(creator, connection_id, "mien")
+        response = await creator.delete(f"/api/spaces/{mine}")
+    assert response.status_code == 403
+    assert await db_fetchval(app, "SELECT count(*) FROM git_spaces") == 1
+
+
+async def test_admin_global_supprime_un_espace_sans_createur_connu(
+    admin_client: AsyncClient, app: FastAPI
+) -> None:
+    """Espace d'avant le ticket 19a24032 : aucune ligne de droits ; l'administrateur
+    global le supprime, et la liste le lui dit."""
+    connection_id = await _make_connection(admin_client)
+    wire_git_probe(app, _ok_probe())
+    space_id = await _space_by(admin_client, connection_id, "ancien")
+    async with app.state.pool.acquire() as conn:
+        await conn.execute("DELETE FROM space_user_rights")
+    spaces = (await admin_client.get("/api/spaces")).json()["spaces"]
+    assert spaces[0]["my_rights"] == ["spaces:admin", "spaces:delete"]
+    assert (await admin_client.delete(f"/api/spaces/{space_id}")).status_code == 204

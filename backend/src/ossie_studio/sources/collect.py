@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import time
+import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import asyncpg
 import structlog
@@ -37,7 +39,13 @@ from ossie_studio.parsers.openapi import FoundContract, inspect_contract
 from ossie_studio.parsers.registry import contract_plugins, diagram_plugins, select_code_plugins
 from ossie_studio.parsers.salesforce_format import object_to_source as object_to_sf_source
 from ossie_studio.parsers.wsdl import inspect_contract as inspect_wsdl
-from ossie_studio.sources.collect_core import checksum, parse_tech_manifest, schema_index_name
+from ossie_studio.sources.collect_core import (
+    checksum,
+    crash_detail,
+    log_crash,
+    parse_tech_manifest,
+    schema_index_name,
+)
 from ossie_studio.sources.contract_links import sync_contract_links
 from ossie_studio.sources.csharp_modules import csharp_module_actions
 from ossie_studio.sources.download import SourceDownloader, SourceDownloadError
@@ -50,12 +58,15 @@ from ossie_studio.sources.python_modules import python_module_actions, read_pyth
 from ossie_studio.sources.raw_index import db_refresh_raw_facts
 from ossie_studio.sources.raw_store import (
     CollectionInfo,
+    RawRemovedError,
     db_delete_raw,
+    db_get_raw_collection,
     db_load_raw_files,
     db_store_collection,
 )
 from ossie_studio.sources.salesforce_extract import EXTRACTOR_ID, SalesforceExtractor
 from ossie_studio.sources.salesforce_org import DESCRIBE_REFUSED, QUOTA_RESERVED, OrgReader
+from ossie_studio.sources.scan_service import db_replace_scan_files
 from ossie_studio.sources.schema_resolve import (
     ProjectMap,
     SchemaIndex,
@@ -65,8 +76,16 @@ from ossie_studio.sources.schema_resolve import (
 )
 from ossie_studio.sources.sql_extract import object_to_source, source_key, sql_extractor
 from ossie_studio.spaces.workdir import WorkdirError
+from ossie_studio.tree_guard import crosses_link
 
 log = structlog.get_logger(__name__)
+
+# Cause, dans le compte rendu, d'un parseur entier arrêté par une exception inattendue
+# (ticket d9de1dd8). Distincte de `PARSER_CRASHED` (un groupe de fichiers, les autres
+# fichiers du parseur sont lus) : ici aucun fichier du parseur n'a été lu cette fois.
+PLUGIN_CRASHED = "plugin_crashed"
+# Le raw de la source a quitté la base pendant la collecte (décision de Gael, 4e64ba7b).
+RAW_REMOVED = "raw_removed"
 
 
 class CollectionError(Exception):
@@ -76,6 +95,22 @@ class CollectionError(Exception):
     def __init__(self, code: str) -> None:
         super().__init__(code)
         self.code = code
+
+
+@dataclass(frozen=True)
+class SourceMeta:
+    """Ce que la collecte inscrit du manifeste collecté, avec son raw : libellé et type,
+    montrés à qui ne voit pas ce manifeste (ticket 490a4b3c) ; connexion et paramètres,
+    auxquels une déclaration sur une autre branche doit se conformer (décision de Gael,
+    ticket e59f8a26). `parameters` None : non inscrits (collecteur appelé sans manifeste)."""
+
+    label: str = ""
+    type: str = ""
+    connection: str = ""
+    parameters: dict[str, Any] | None = None
+
+
+NO_SOURCE_META = SourceMeta()
 
 
 @dataclass(frozen=True)
@@ -150,7 +185,9 @@ def is_excluded(rel: str, exclusions: list[str] | None) -> bool:
         return True
     if any(rel == p or rel.startswith(f"{p}/") for p in paths):
         return True
-    return any(matches_globs([p], rel) for p in patterns)
+    # Sensible à la casse, comme avant le ticket ae2183f4 : seuls les motifs des
+    # parseurs ignorent la casse, une exclusion saisie garde son sens exact.
+    return any(matches_globs([p], rel, case_sensitive=True) for p in patterns)
 
 
 def _read_source_files(
@@ -170,7 +207,11 @@ def _read_source_files(
         return files
     roots = [r.strip("/") for r in (directories or []) if r.strip("/")]
     for path in sorted(root.rglob("*")):
-        if not path.is_file():
+        # Règle de sécurité (ticket dc80d3d8) : le dépôt d'une source est un contenu
+        # tiers et git y recrée les liens symboliques ; en suivre un copierait dans le
+        # raw un fichier du serveur. Tout chemin qui passe par un lien est ignoré, même
+        # celui dont la cible reste dans le clone (`tree_guard`, même règle que la vue).
+        if crosses_link(root, path) or not path.is_file():
             continue
         rel = path.relative_to(root).as_posix()
         if is_excluded(rel, exclusions):
@@ -274,6 +315,35 @@ class _Aggregate:
         self.retained += result.retained
 
 
+def _run_plugin(plugin: Plugin, context: PluginContext, **log_context: str) -> PluginResult:
+    """Lance le parseur, dans son fil. Le journal y connaît la source et le parseur :
+    une exception rattrapée au plus près (un groupe de fichiers, dans `run_collection`)
+    est journalisée là-bas, où la source n'est pas connue (ticket d9de1dd8). Le fil
+    travaille sur une copie du contexte : rien ne déborde sur la tâche de collecte."""
+    with structlog.contextvars.bound_contextvars(plugin=plugin.id, **log_context):
+        return plugin.run(context)
+
+
+def _own_files(plugin: Plugin, matching: dict[str, bytes]) -> list[str]:
+    """Parmi les fichiers de ses motifs, ceux que le parseur aurait pris. Un parseur qui
+    reconnaît ses fichiers par leur contenu (`claims`) partage ses motifs avec d'autres
+    (`**/*.json`) : sans ce tri, son échec serait porté par des fichiers qui ne sont pas
+    à lui. Une reconnaissance qui lève compte pour un oui : c'est peut-être le fichier
+    fautif."""
+    recognize = getattr(plugin, "claims", None)
+    if recognize is None:
+        return list(matching)
+    own: list[str] = []
+    for path, data in matching.items():
+        try:
+            mine = bool(recognize(path, data))
+        except Exception:
+            mine = True
+        if mine:
+            own.append(path)
+    return own
+
+
 class SourceCollector:
     """Orchestre une collecte : état raw de la source en base → inventaire des
     fichiers → exécution des plugins **en série** → nouvel état raw, inscrit en base.
@@ -322,7 +392,10 @@ class SourceCollector:
         plugin_params: dict[str, dict[str, str]],
         progress: CollectProgress | None = None,
         require_manifest: bool = False,
+        source_meta: SourceMeta = NO_SOURCE_META,
         conn: asyncpg.Connection | None = None,
+        extra_files: list[FileStatus] | None = None,
+        had_collection: bool = False,
     ) -> CollectReport:
         progress = progress or CollectProgress()
         progress.scanned = len(source_files)
@@ -362,7 +435,35 @@ class SourceCollector:
             )
             # Hors de la boucle d'événements : un parseur peut prendre des minutes,
             # et le serveur doit continuer de répondre (dont l'état de la collecte).
-            result = await asyncio.to_thread(plugin.run, context)
+            try:
+                result = await asyncio.to_thread(
+                    _run_plugin, plugin, context, space_id=str(space.id), slug=source_slug
+                )
+            except Exception as exc:
+                # Garde commune (ticket d9de1dd8) : une source est faite de fichiers tiers,
+                # le défaut d'un parseur sur l'un d'eux ne doit pas priver la personne des
+                # autres parseurs. Parseurs de code compris : décision de Gael (ticket
+                # 5a768c0b), ne pas rétablir d'exception par parseur. Rien de ce parseur
+                # n'est appliqué : ses sorties de la collecte précédente (schémas, index,
+                # copies) restent telles quelles.
+                # `Exception` et non `BaseException` : une collecte annulée s'arrête.
+                log_crash(
+                    "collect_plugin_crashed",
+                    exc,
+                    plugin=plugin.id,
+                    space_id=str(space.id),
+                    slug=source_slug,
+                )
+                progress.processed += len(matching)
+                detail = crash_detail(exc)
+                agg.errors.append(PluginError(plugin.id, PLUGIN_CRASHED, detail))
+                # « En attente » et non « erreur » : ces fichiers ne sont pas fautifs (on
+                # ignore lequel l'est), ils gardent leur dernier schéma et seront relus.
+                # « Erreur » marquerait dans l'explorateur tous les objets du parseur.
+                for path in _own_files(plugin, matching):
+                    statuts[path] = STATUT_EN_ATTENTE
+                    messages[path] = f"{PLUGIN_CRASHED}\n{plugin.id}: {detail}"
+                continue
             progress.processed += len(matching)
             agg.merge(result)
             for src, statut in result.statuses.items():
@@ -445,25 +546,59 @@ class SourceCollector:
             for path, content in _next_raw_state(raw_files, writes, deletes).items()
             if not is_view_name(path)
         }
+        files = [
+            FileStatus(
+                path=path,
+                crc=working[path],
+                cible=CIBLE_RAW,
+                statut=statuts[path],
+                message=messages.get(path, ""),
+            )
+            for path in sorted(working)
+        ]
+        # Lignes que la source ajoute pour ce qu'elle n'a pas pu lire (Salesforce).
+        files = sorted([*files, *(extra_files or [])], key=lambda row: row.path)
         progress.enter("write")
         async with self._db(conn) as db:
-            await db_store_collection(
-                db,
-                space.id,
-                source_slug,
-                before=raw_files,
-                after=after,
-                info=CollectionInfo(
-                    source_head=source_commit,
-                    branch_slug=branch_slug,
-                    collected_by=author_email,
-                    added=agg.added,
-                    modified=agg.modified,
-                    deleted=agg.deleted,
-                    unchanged=agg.unchanged,
-                    reevaluated=agg.read,
-                ),
-            )
+            try:
+                # Raw et index de travail dans UNE transaction : une collecte n'en laisse
+                # jamais un sans l'autre (abandon, arrêt, ticket 3abe7ca7), et la ligne de
+                # la collecte, verrouillée, sérialise l'écriture de l'index (par espace).
+                async with db.transaction():
+                    await db_store_collection(
+                        db,
+                        space.id,
+                        source_slug,
+                        before=raw_files,
+                        after=after,
+                        info=CollectionInfo(
+                            source_head=source_commit,
+                            branch_slug=branch_slug,
+                            collected_by=author_email,
+                            added=agg.added,
+                            modified=agg.modified,
+                            deleted=agg.deleted,
+                            unchanged=agg.unchanged,
+                            reevaluated=agg.read,
+                            # Libellé et type du manifeste collecté (ticket 490a4b3c),
+                            # inscrits avec le raw : l'Explorateur les montre à qui ne voit
+                            # pas ce manifeste, sans jamais le lire pour elle. Connexion et
+                            # paramètres : la règle de déclaration (ticket e59f8a26).
+                            source_label=source_meta.label,
+                            source_type=source_meta.type,
+                            source_connection=source_meta.connection,
+                            source_parameters=source_meta.parameters,
+                        ),
+                        require_existing=had_collection,
+                    )
+                    await db_replace_scan_files(
+                        db, space_id=space.id, source_slug=source_slug, files=files
+                    )
+            except RawRemovedError:
+                # Décision de Gael (ticket 4e64ba7b) : la collecte abandonne et le dit, au
+                # lieu de réinscrire le raw d'une source retirée pour tout l'espace.
+                log.info("collect_abandoned_raw_removed", space_id=str(space.id), slug=source_slug)
+                raise CollectionError(RAW_REMOVED) from None
             # Faits des fichiers changés (Explorateur, curation, listes de l'agent) :
             # calculés ici, dans la tâche de collecte, plutôt qu'à la première lecture.
             await db_refresh_raw_facts(db, space.id, source_slug)
@@ -493,16 +628,6 @@ class SourceCollector:
             deleted=agg.deleted,
             resolved=resolved,
         )
-        files = [
-            FileStatus(
-                path=path,
-                crc=working[path],
-                cible=CIBLE_RAW,
-                statut=statuts[path],
-                message=messages.get(path, ""),
-            )
-            for path in sorted(working)
-        ]
         return CollectReport(
             source_commit=source_commit,
             added=agg.added,
@@ -517,6 +642,16 @@ class SourceCollector:
             files=files,
             notes=agg.notes,
         )
+
+    async def _had_collection(
+        self, conn: asyncpg.Connection | None, space_id: uuid.UUID, source_slug: str
+    ) -> bool:
+        """Une collecte précédente existe au départ de celle-ci. Lu dès la prise du verrou,
+        avant la descente du code ou la lecture du catalogue : un retrait du raw pendant
+        n'importe quelle étape (source supprimée dans un brouillon, qui retire aussi le code
+        descendu) fait abandonner l'inscription (décision de Gael, ticket 4e64ba7b)."""
+        async with self._db(conn) as db:
+            return await db_get_raw_collection(db, space_id, source_slug) is not None
 
     async def collect(
         self,
@@ -540,12 +675,14 @@ class SourceCollector:
         plugin_params: dict[str, dict[str, str]] | None = None,
         progress: CollectProgress | None = None,
         require_manifest: bool = False,
+        source_meta: SourceMeta = NO_SOURCE_META,
         conn: asyncpg.Connection | None = None,
     ) -> CollectReport:
         progress = progress or CollectProgress()
         key = f"{space.id}/{source_slug}"
         async with self._lock(key):
             start = time.monotonic()
+            had_collection = await self._had_collection(conn, space.id, source_slug)
             progress.enter("download")
             try:
                 source_commit = await self._downloader.download(
@@ -584,7 +721,9 @@ class SourceCollector:
                 plugin_params=plugin_params or {},
                 progress=progress,
                 require_manifest=require_manifest,
+                source_meta=source_meta,
                 conn=conn,
+                had_collection=had_collection,
             )
 
     async def _repo_files(
@@ -722,6 +861,7 @@ class SourceCollector:
         force: bool,
         progress: CollectProgress | None = None,
         require_manifest: bool = False,
+        source_meta: SourceMeta = NO_SOURCE_META,
         conn: asyncpg.Connection | None = None,
     ) -> CollectReport:
         """Collecte une source base : lit le catalogue (lecture seule, structure
@@ -732,6 +872,7 @@ class SourceCollector:
         async with self._lock(key):
             start = time.monotonic()
             progress = progress or CollectProgress()
+            had_collection = await self._had_collection(conn, space.id, source_slug)
             progress.enter("download")
             try:
                 read = await engine.read_catalog(
@@ -757,7 +898,9 @@ class SourceCollector:
                 plugin_params={},
                 progress=progress,
                 require_manifest=require_manifest,
+                source_meta=source_meta,
                 conn=conn,
+                had_collection=had_collection,
             )
             # Schémas inaccessibles (droits insuffisants) : signalés, sans bloquer.
             for schema_name, cause in read.errors:
@@ -781,6 +924,7 @@ class SourceCollector:
         force: bool,
         progress: CollectProgress | None = None,
         require_manifest: bool = False,
+        source_meta: SourceMeta = NO_SOURCE_META,
         conn: asyncpg.Connection | None = None,
     ) -> CollectReport:
         """Collecte une org Salesforce (ticket 8ee7db0e) : lit la description de tous
@@ -797,6 +941,7 @@ class SourceCollector:
         async with self._lock(key):
             start = time.monotonic()
             progress = progress or CollectProgress()
+            had_collection = await self._had_collection(conn, space.id, source_slug)
             progress.enter("download")
             # Ce qui est déjà collecté : les objets jamais lus passent les premiers.
             async with self._db(conn) as db:
@@ -820,6 +965,25 @@ class SourceCollector:
                 raise CollectionError(exc.code) from None
             source_files = {name: object_to_sf_source(obj) for name, obj in read.objects.items()}
             unread = {*read.pending, *read.failed}
+            # Ce qui n'a pas été lu : dans la table de travail, inscrite par `_run` avec le
+            # raw (même transaction, ticket e59f8a26), donc donné avant l'inscription.
+            unread_rows: list[FileStatus] = []
+            for name in sorted(unread):
+                failed = name in read.failed
+                # En attente : la réserve de quota est atteinte, ou Salesforce a refusé
+                # un appel (limite de requêtes).
+                waiting = QUOTA_EXHAUSTED if read.refused else QUOTA_RESERVED
+                cause = DESCRIBE_REFUSED if failed else waiting
+                detail = read.failed.get(name, "")
+                unread_rows.append(
+                    FileStatus(
+                        path=name,
+                        crc=known[name].checksum if name in known else "",
+                        cible=CIBLE_RAW,
+                        statut=STATUT_ERREUR if failed else STATUT_EN_ATTENTE,
+                        message=f"{cause}\n{detail}" if detail else cause,
+                    )
+                )
             report = await self._run(
                 workdir=workdir,
                 space=space,
@@ -837,30 +1001,16 @@ class SourceCollector:
                 plugin_params={},
                 progress=progress,
                 require_manifest=require_manifest,
+                source_meta=source_meta,
                 conn=conn,
+                extra_files=unread_rows,
+                had_collection=had_collection,
             )
-            # Ce qui n'a pas été lu : dit dans le compte rendu et dans la table de travail.
+            # Ce qui n'a pas été lu : dit aussi dans le compte rendu.
             for name, detail in sorted(read.failed.items()):
                 report.errors.append(
                     PluginError(source=name, cause=DESCRIBE_REFUSED, detail=detail)
                 )
-            for name in sorted(unread):
-                failed = name in read.failed
-                # En attente : la réserve de quota est atteinte, ou Salesforce a refusé
-                # un appel (limite de requêtes).
-                waiting = QUOTA_EXHAUSTED if read.refused else QUOTA_RESERVED
-                cause = DESCRIBE_REFUSED if failed else waiting
-                detail = read.failed.get(name, "")
-                report.files.append(
-                    FileStatus(
-                        path=name,
-                        crc=known[name].checksum if name in known else "",
-                        cible=CIBLE_RAW,
-                        statut=STATUT_ERREUR if failed else STATUT_EN_ATTENTE,
-                        message=f"{cause}\n{detail}" if detail else cause,
-                    )
-                )
-            report.files.sort(key=lambda row: row.path)
             report.notes += [ParseNote(n.source, n.cause, n.detail) for n in read.notes]
             report.api_usage = read.usage()
             return report

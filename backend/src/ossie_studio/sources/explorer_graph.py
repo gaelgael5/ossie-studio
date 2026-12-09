@@ -53,26 +53,28 @@ class ReferenceGraph:
         self._incoming: dict[NodeKey, list[tuple[NodeKey, SchemaRef]]] = {}
         for key, located in self._objects.items():
             for ref in located.obj.refs:
-                target = self._resolve(ref)
+                target = self._resolve(ref, key[0])
                 if target is not None:
                     self._incoming.setdefault(target, []).append((key, ref))
 
-    def resolve(self, ref: SchemaRef) -> NodeKey | None:
-        """Objet de l'espace visé par une référence (None : externe ou introuvable)."""
-        return self._resolve(ref)
+    def resolve(self, ref: SchemaRef, slug: str) -> NodeKey | None:
+        """Objet de l'espace visé par une référence que porte un objet de la source
+        `slug` (None : externe ou introuvable). La source de l'objet est exigée
+        (ticket d12754d7) : sans elle, deux sources homonymes se croisaient."""
+        return self._resolve(ref, slug)
 
     def located(self, key: NodeKey) -> tuple[SourceEntries, ExplorerObject] | None:
         """Source et entrée d'index d'un objet de l'espace."""
         found = self._objects.get(key)
         return (found.entries, found.obj) if found else None
 
-    def _resolve(self, ref: SchemaRef) -> NodeKey | None:
+    def _resolve(self, ref: SchemaRef, slug: str) -> NodeKey | None:
         if ref.external:
             return None
         found: Target | None = (
-            self.space.by_table(ref.target)
+            self.space.by_table(ref.target, slug)
             if ref.kind in self._TABLE_KINDS
-            else self.space.by_ref(ref.target)
+            else self.space.by_ref(ref.target, slug)
         )
         return (found.slug, found.file) if found else None
 
@@ -105,13 +107,16 @@ class ReferenceGraph:
         queue = deque([key])
         out: list[dict[str, Any]] = []
         while queue:
-            located = self._objects.get(queue.popleft())
+            current = queue.popleft()
+            located = self._objects.get(current)
             if located is None:
                 continue
             for ref in located.obj.refs:
                 if ref.kind not in self._CHILD_KINDS:
                     continue
-                child = self._resolve(ref)
+                # La source de l'objet parcouru, pas celle de la racine : un `$ref`
+                # replié vers une bibliothèque commune se poursuit dans celle-ci.
+                child = self._resolve(ref, current[0])
                 if child is None or child in seen or child not in self._objects:
                     continue
                 seen.add(child)
@@ -234,7 +239,7 @@ class ReferenceGraph:
             out_level = level + 1 if level >= 0 else level - 1
             in_level = level - 1 if level <= 0 else level + 1
             for ref in self._objects[key].obj.refs if direction != "incoming" else ():
-                target = self._resolve(ref)
+                target = self._resolve(ref, key[0])
                 if target is None:
                     target = ("", f"ext:{ref.target.rsplit('/', 1)[-1]}")
                 if place(target, out_level):

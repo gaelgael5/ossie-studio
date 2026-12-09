@@ -35,3 +35,14 @@ def test_le_service_ne_connait_ni_fastapi_ni_mcp() -> None:
     imports = _imports(SRC / "sources" / "source_actions.py")
     assert not {i for i in imports if i.startswith(("fastapi", "mcp", "ossie_studio.mcp_surface"))}
     assert not {i for i in imports if i.startswith("ossie_studio.api.sources")}
+
+
+def test_raw_retire_pendant_la_collecte_refus_nomme_et_non_echec_generique() -> None:
+    """Décision de Gael (ticket 4e64ba7b) : la collecte qui abandonne le dit par un code à
+    elle (409), pas par `collect_failed` (502)."""
+    from ossie_studio.sources.collect import RAW_REMOVED
+    from ossie_studio.sources.source_actions import collect_error
+
+    error = collect_error(RAW_REMOVED)
+    assert (error.code, error.status, error.args_dict) == ("collect_raw_removed", 409, {})
+    assert collect_error("autre").code == "collect_failed"

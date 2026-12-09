@@ -17,6 +17,10 @@ une connexion inconnue : son existence n'est pas révélée.
 Ce qui est déjà en place n'est pas cassé : un espace ou une source qui cite une connexion
 continue de s'en servir côté serveur (collecte, sonde), même pour une personne qui ne la
 voit pas ; seuls la liste, le choix et la gestion suivent la règle.
+
+Le choix comprend ce que la connexion lit (ticket 3bd09538) : une personne qui ne voit pas
+la connexion d'une source ne change ni son dépôt, ni sa branche, ni sa base, ni ses
+schémas, et ne s'en sert que pour la cible publiée (`sources/connection_use.py`).
 """
 
 from __future__ import annotations
@@ -84,6 +88,17 @@ async def db_visible_slug(conn: asyncpg.Connection, table: str, slug: str, who: 
         slug,
     )
     return row is not None and can_see(row["owner_id"], bool(row["shared"]), who)
+
+
+async def db_hidden_slug(conn: asyncpg.Connection, table: str, slug: str, who: Viewer) -> bool:
+    """La connexion de ce slug existe-t-elle **sans** que `who` la voie ? Une connexion
+    absente n'est pas cachée : elle garde son refus à elle (`connection_invalid`)."""
+    assert table in TABLES
+    row = await conn.fetchrow(
+        f"SELECT owner_id, shared FROM {table} WHERE slug = $1",  # noqa: S608 — table fixe
+        slug,
+    )
+    return row is not None and not can_see(row["owner_id"], bool(row["shared"]), who)
 
 
 async def db_connection_secret(

@@ -55,6 +55,12 @@ dependencies = [
     # Appels des imports « API REST » (epic Imports par API, ticket cca4fc61) : modèle de
     # requête, authentification Bearer / Basic, exécution par la bibliothèque standard.
     "urban-http==0.2.0",
+    # Moteur d'expressions régulières sans retour arrière (décision de Gael, ticket
+    # a25d5ee4) : les motifs `/…/` des règles de tags, des profils de relations et des
+    # règles de classification sont saisis par des personnes et appliqués à chaque objet à
+    # chaque reconstruction d'index ; avec `re`, un seul motif mal écrit pouvait la bloquer
+    # des minutes. RE2 garantit un temps linéaire. Épinglé : la syntaxe admise en dépend.
+    "google-re2==1.1.20251105",
     "weasyprint>=66",
     "markdown-it-py>=3",
 ]

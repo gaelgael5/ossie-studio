@@ -87,11 +87,30 @@ request:                    # la requête, forme du modèle d'urban-http
   vérifié pour elle à chaque appel (Tester, essai, import) : le secret d'un autre, ou un
   secret dont le partage a été retiré, répond comme un secret supprimé
   (`import_rest_secret_missing`, `secret_missing` dans le détail de l'import), sans rien
-  dire de plus. Tolérance en attente d'une décision : un secret d'avant le ticket, dont
-  le partage n'a jamais été réglé, sert encore l'import qui le citait déjà.
+  dire de plus. Plus de tolérance (décision de Gael, ticket 1491e6ba) : un secret d'avant
+  le ticket 8b109524, dont le partage n'a jamais été réglé, ne sert plus que
+  l'administrateur des secrets. L'import qui le cite répond, pour l'appel enregistré
+  (même origine et mêmes réglages d'authentification que la déclaration),
+  `import_rest_secret_unshared` (409, `secret_unshared` dans le détail) : faire régler le
+  partage par l'administrateur. Ces secrets sont nommés au journal au démarrage
+  (`secrets_sharing_unsettled`) et marqués « Partage à régler » sur la page Secrets ;
+  chaque refus nomme l'import (`import_secret_sharing_unsettled`). Vers une autre
+  destination, la personne doit pouvoir choisir le secret (sinon `import_rest_secret_missing`).
+- **Droit exigé** (décision de Gael, tickets 1491e6ba et 5172f09c) : « Tester », l'essai et
+  le compte rendu d'erreurs se font avec le droit de lecture pour la requête enregistrée
+  (sans corps, ou renvoyée telle quelle) ; une requête modifiée (requête, secret, réglages
+  d'authentification, pagination) exige le droit d'écriture de la cible, sinon
+  `import_api_call_write_required` (403), avant tout appel.
 - **L'appel part toujours du serveur** : Tester, essai (`…/essai`) et import (`…/import`
   sans fichier) refont l'appel ; la réponse JSON passe par le template comme un fichier
-  JSON. Pas de redirection suivie (urllib renverrait `Authorization` à l'hôte cible).
+  JSON. urban-http prépare la requête ; l'envoi est fait par `imports/api_send.py` (ticket
+  5172f09c) : **adresses publiques seulement** (le nom est résolu par le serveur, toutes
+  ses adresses doivent être publiques, la connexion part vers l'adresse vérifiée ; cela
+  vaut pour chaque page et pour l'adresse du jeton OAuth2), aucune redirection suivie
+  (`Authorization` partirait vers l'hôte cible), réponse bornée pendant la lecture,
+  `timeout_ms` pour l'appel entier, pas de mandataire de l'environnement, ni identifiant
+  ni mot de passe dans l'adresse. Aucun réglage ne lève ces règles : une API sur un
+  réseau privé n'est pas appelée (`import_api_address_forbidden`, 422).
   Échecs nommés (502) : `import_rest_status` (statut, motif, extrait), `import_rest_not_json`,
   `import_rest_timeout`, `import_rest_unreachable` (cause) ; rien n'est importé ni journalisé.
 - **Le secret ne sort jamais** : la déclaration porte son slug ; toute occurrence de sa

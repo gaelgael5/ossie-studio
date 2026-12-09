@@ -44,6 +44,7 @@ from ossie_studio.domains.documents import DomainError, is_valid_domain_name, re
 from ossie_studio.parsers.conventions import SchemaReadError, is_schema_name
 from ossie_studio.sources.asset_files import load_asset
 from ossie_studio.sources.paths import ASSETS_DIR, SOURCES_DIR, is_valid_source_slug
+from ossie_studio.tree_guard import is_plain_file
 
 # `<slug du type>/<CLÉ>` : le type est obligatoire (une clé seule n'est unique que dans son
 # type depuis le ticket 421832ee).
@@ -220,7 +221,9 @@ class DataReader:
             data: dict[str, Any] | None = None
             if is_valid_source_slug(source) and is_schema_name(name):
                 file = self.root / SOURCES_DIR / source / ASSETS_DIR / name
-                if file.is_file():
+                # Ticket e0083d39 : un asset atteint par un lien symbolique (lui-même ou
+                # un dossier parent) est introuvable, jamais lu (`tree_guard`).
+                if is_plain_file(self.root, file):
                     try:
                         data = load_asset(file)
                     except (SchemaReadError, OSError, UnicodeDecodeError):

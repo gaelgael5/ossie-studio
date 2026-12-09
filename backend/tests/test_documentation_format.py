@@ -48,8 +48,9 @@ from ossie_studio.documentation.format import (
 )
 from ossie_studio.drafts.validation import ParseableRule
 from ossie_studio.sources.collect_core import checksum
+from tests.link_repo import SECRET_TEXT, LinkedTree, linked_tree
 
-GUIDE = "# Guide d'architecture\n\nLe texte.\n"
+GUIDE ="# Guide d'architecture\n\nLe texte.\n"
 README = "# Lisez-moi\n\nVersion 1.\n"
 ORIGIN = Origin("crm", "README.md", checksum(README.encode()))
 
@@ -451,6 +452,176 @@ def test_supprimer_un_repertoire_non_vide_demande_confirmation(tmp_path: Path) -
     create_directory(tmp_path, "vide")
     delete_directory(tmp_path, "vide")
     assert read_tree(tmp_path).directories == []
+
+
+def test_repertoire_de_fichiers_non_reconnus_demande_confirmation(tmp_path: Path) -> None:
+    """Ticket 56d1bf8f : « un fichier que rien ne reconnaît est signalé, jamais supprimé »
+    — le compte annoncé porte sur tout ce que la suppression effacerait."""
+    create_directory(tmp_path, "archi", "Architecture")
+    folder = tmp_path / "documentation/archi"
+    (folder / "schema.png").write_bytes(b"\x89PNG")
+    (folder / "Guide.md").write_text("# Guide\n")
+    with pytest.raises(DocumentationError) as refused:
+        delete_directory(tmp_path, "archi")
+    assert refused.value.args_dict == {"directory": "archi", "count": "2"}
+    assert sorted(f.name for f in folder.iterdir()) == ["Guide.md", "repertoire.yaml", "schema.png"]
+    delete_directory(tmp_path, "archi", recursive=True)
+    assert not folder.exists()
+
+
+@pytest.mark.parametrize(
+    "layout",
+    [
+        {"notes.txt": "x"},  # autre extension
+        {"Mal_Nomme.md": "# x\n"},  # nom invalide
+        {"orpheline.extend.yaml": "version: 1\n"},  # annexe seule
+        {".gitkeep": ""},  # fichier caché
+        {"Sous_Dossier/a.md": "# a\n"},  # sous-répertoire au nom invalide
+        {"sous/image.png": "x"},  # sous-répertoire de fichiers non reconnus
+    ],
+)
+def test_contenu_non_reconnu_compte_rien_supprime(tmp_path: Path, layout: dict[str, str]) -> None:
+    create_directory(tmp_path, "archi")
+    folder = tmp_path / "documentation/archi"
+    for rel, text in layout.items():
+        (folder / rel).parent.mkdir(parents=True, exist_ok=True)
+        (folder / rel).write_text(text)
+    with pytest.raises(DocumentationError) as refused:
+        delete_directory(tmp_path, "archi")
+    assert _code(refused) == "documentation_directory_not_empty"
+    assert int(refused.value.args_dict["count"]) >= 1
+    for rel in layout:
+        assert (folder / rel).exists()
+
+
+def test_lien_symbolique_compte_sans_etre_suivi(tmp_path: Path) -> None:
+    create_directory(tmp_path, "archi")
+    outside = tmp_path / "ailleurs"
+    (outside / "sous").mkdir(parents=True)
+    (outside / "sous/a.md").write_text("# a\n")
+    (tmp_path / "documentation/archi/lien.md").symlink_to(outside / "sous/a.md")
+    (tmp_path / "documentation/archi/dossier").symlink_to(outside / "sous")
+    with pytest.raises(DocumentationError) as refused:
+        delete_directory(tmp_path, "archi")
+    # Les deux liens, pas le contenu de leur cible.
+    assert refused.value.args_dict["count"] == "2"
+
+
+def test_repertoire_au_seul_manifeste_supprime_sans_confirmation(tmp_path: Path) -> None:
+    create_directory(tmp_path, "archi", "Architecture")
+    delete_directory(tmp_path, "archi")
+    assert not (tmp_path / "documentation/archi").exists()
+    (tmp_path / "documentation/nu").mkdir(parents=True)
+    delete_directory(tmp_path, "nu")
+    assert not (tmp_path / "documentation/nu").exists()
+
+
+# --- Liens symboliques du dépôt (ticket 15e80eea) ---------------------------------------------
+# Un lien poussé sur la forge n'est jamais suivi : ni lu, ni écrit, ni supprimé.
+
+
+def _linked_documentation(tmp_path: Path) -> LinkedTree:
+    return linked_tree(
+        tmp_path,
+        files={"documentation/ok/guide.md": GUIDE},
+        links={
+            "documentation/secret.md": "{secret}",  # cible absolue
+            "documentation/relatif.md": "../../serveur/secret.env",  # relatif, sort de la vue
+            "documentation/interne.md": "ok/guide.md",  # la cible reste dans la vue
+            "documentation/casse.md": "nulle-part.md",  # lien cassé
+            "documentation/chaine.md": "secret.md",  # chaîne de liens
+            "documentation/lie": "{outside}",  # répertoire lié
+            "documentation/ok/repertoire.yaml": "{outside}/titre.yaml",  # manifeste lié
+        },
+        outside_files={"passwd.md": "# root:x:0:0\n", "titre.yaml": "titre: TITRE SECRET\n"},
+    )
+
+
+LINKED_IDS = ("secret", "relatif", "interne", "casse", "chaine", "lie/passwd")
+
+
+def test_document_derriere_un_lien_introuvable_et_jamais_lu(tmp_path: Path) -> None:
+    tree = _linked_documentation(tmp_path)
+    # Sans garde, ces lectures suivent le lien : le fichier du serveur est bien là.
+    assert (tree.root / "documentation/secret.md").read_text() == SECRET_TEXT
+    assert (tree.root / "documentation/lie/passwd.md").is_file()
+    for doc_id in LINKED_IDS:
+        assert find_document(tree.root, doc_id) is None, doc_id
+        with pytest.raises(DocumentationError) as refused:
+            read_document(tree.root, doc_id)
+        assert _code(refused) == "documentation_not_found", doc_id
+    read = read_tree(tree.root)
+    assert [d.id for d in read.documents] == ["ok/guide"]
+    # Le manifeste lié d'un répertoire n'est pas lu : son slug reste son nom.
+    assert [(d.id, d.title) for d in read.directories] == [("ok", "ok")]
+    assert "SECRET" not in repr(read)
+
+
+def test_documentation_derriere_un_repertoire_lie_vide_et_non_lue(tmp_path: Path) -> None:
+    tree = linked_tree(
+        tmp_path,
+        files={"README.txt": "x\n"},
+        links={"documentation": "{outside}"},
+        outside_files={"passwd.md": "# root:x:0:0\n"},
+    )
+    assert (tree.root / "documentation/passwd.md").is_file()
+    read = read_tree(tree.root)
+    assert (read.documents, read.directories, read.problems) == ([], [], [])
+    assert find_document(tree.root, "passwd") is None
+
+
+def test_ecritures_a_travers_un_lien_refusees_sans_rien_toucher_dehors(tmp_path: Path) -> None:
+    tree = _linked_documentation(tmp_path)
+    refusals = [
+        lambda: save_local(tree.root, "lie/nouveau", "# X\n", create=True),
+        lambda: save_local(tree.root, "secret", "# X\n", create=True),
+        lambda: save_local(tree.root, "casse", "# X\n", create=True),
+        lambda: save_link(tree.root, "lie/wiki", "W", "https://x.example", create=True),
+        lambda: save_raw_copy(tree.root, "lie/copie", ORIGIN, README, create=True),
+        lambda: create_directory(tree.root, "lie"),
+        lambda: create_directory(tree.root, "lie/sous"),
+    ]
+    for attempt in refusals:
+        with pytest.raises(DocumentationError) as refused:
+            attempt()
+        assert _code(refused) == "draft_path_invalid"
+    # Le répertoire lié n'existe pas pour l'espace : ni renommé, ni supprimé, ni cible
+    # d'un déplacement.
+    not_found = [
+        lambda: rename_directory(tree.root, "lie", "Autre nom"),
+        lambda: delete_directory(tree.root, "lie", recursive=True),
+        lambda: move_document(tree.root, "ok/guide", "lie"),
+    ]
+    for attempt in not_found:
+        with pytest.raises(DocumentationError) as refused:
+            attempt()
+        assert _code(refused) == "documentation_directory_not_found"
+    # Un document lié est introuvable : ni modifié, ni déplacé, ni supprimé.
+    for attempt in (
+        lambda: save_local(tree.root, "secret", "# X\n", create=False),
+        lambda: move_document(tree.root, "secret", "ok"),
+        lambda: delete_document(tree.root, "secret"),
+    ):
+        with pytest.raises(DocumentationError) as refused:
+            attempt()
+        assert _code(refused) == "documentation_not_found"
+    assert tree.intact()
+    assert (tree.root / "documentation/lie").is_symlink()
+    assert (tree.root / "documentation/secret.md").is_symlink()
+
+
+def test_deplacer_sur_un_lien_refuse(tmp_path: Path) -> None:
+    """Le fichier d'arrivée est un lien : le déplacement ne le remplace pas."""
+    tree = linked_tree(
+        tmp_path,
+        files={"documentation/guide.md": GUIDE, "documentation/ok/repertoire.yaml": "titre: OK\n"},
+        links={"documentation/ok/guide.md": "{secret}"},
+    )
+    with pytest.raises(DocumentationError) as refused:
+        move_document(tree.root, "guide", "ok")
+    assert _code(refused) == "draft_path_invalid"
+    assert tree.intact()
+    assert (tree.root / "documentation/guide.md").is_file()
 
 
 # --- Fichiers écrits à la main ---------------------------------------------------------------

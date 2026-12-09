@@ -51,10 +51,12 @@ from ossie_studio.sources.explorer import (
     contracts_of,
     docs_of,
     function_counts,
+    git_blob_id,
     is_tech_manifest_name,
     read_tech_manifest,
     sort_diagrams,
     source_meta,
+    sql_schema_names,
     tech_origins,
 )
 from ossie_studio.sources.manifest import ManifestError, SourceManifest, parse_manifest
@@ -65,12 +67,14 @@ from ossie_studio.sources.paths import (
     VIEWS_DIR,
 )
 from ossie_studio.sources.service import SourceEntry, entry_of
-from ossie_studio.sources.tri import TriRule, compile_rules
+from ossie_studio.sources.tri import TriRule, compile_rules, with_sql_schema
 
 EXTEND_SUFFIX = ".extend.yaml"
 VIEW_SUFFIX = ".view.yaml"
 # Ce que lisent l'état de rétention (noms des propriétés) et les règles de tri
-# (`_object_values` : titre, `$id`, nature, fichiers d'origine) d'un schéma.
+# (`_object_values` : titre, `$id`, nature, fichiers d'origine) d'un schéma. Le schéma
+# SQL que lit aussi la règle « Schéma SQL » n'est pas une clé du schéma raw : il est
+# ajouté à la lecture (`IndexedSource.raw_docs`).
 _REDUCED_KEYS = ("title", "$id", "x-kind", "x-source")
 
 
@@ -306,6 +310,25 @@ def file_facts(path: str, data: bytes) -> dict[str, Any] | None:
     return out or None
 
 
+FACTS_ERROR_KEY = "facts_error"
+
+
+def failed_facts(path: str, data: bytes, detail: str) -> dict[str, Any]:
+    """Les faits d'un fichier dont le calcul a levé (ticket 4bda1580) : le motif, et pour
+    un schéma raw la forme d'un schéma illisible (résumé en erreur, pas de `doc`), que
+    l'Explorateur montre déjà avec le badge « erreur ». Même forme que l'existant : ni
+    nouvelle version d'extraction, ni migration. Les autres rôles manquent, comme pour
+    un fichier illisible ; `facts_error` garde la trace en base."""
+    out: dict[str, Any] = {FACTS_ERROR_KEY: detail}
+    parts = path.split("/")
+    rel = "/".join(parts[2:])
+    folder, _sep, name = rel.partition("/")
+    if folder == RAW_DIR and name and "/" not in name and is_schema_name(name):
+        error = SchemaSummary("", "", 0, (), git_blob_id(data), True)
+        out["raw_schema"] = {"summary": _summary_json(error), "doc": None}
+    return out
+
+
 # --- Les sources reconstruites depuis l'index ----------------------------------------------
 
 
@@ -351,6 +374,35 @@ class IndexedSource:
     def _collected(self) -> bool:
         return any(rel.startswith(f"{RAW_DIR}/") for rel in self.files)
 
+    def _tech_manifests(self) -> list[tuple[str, TechManifest | None]]:
+        """Les manifestes techniques de `raw/`, par (nom de fichier, manifeste lu)."""
+        return [
+            (name, _tech_from_json(self._facts(f"{RAW_DIR}/{name}", "tech_manifest")))
+            for name in self._top(RAW_DIR)
+            if is_tech_manifest_name(name)
+        ]
+
+    def raw_docs(self) -> dict[str, dict[str, Any]]:
+        """Les schémas lisibles posés à la racine de `raw/`, réduits à ce que lisent
+        l'état de rétention et les règles de tri (`reduced_schema`), par nom de fichier.
+
+        Chacun porte en plus le nom de son schéma SQL quand il vient d'une base
+        (ticket ad8e0181) : ce nom n'est pas dans le schéma raw, donc pas dans ses
+        faits ; il se lit dans le manifeste technique de la collecte. Les faits gardés
+        ne changent pas : la règle « Schéma SQL » vaut pour les sources déjà
+        collectées, sans nouvelle collecte ni nouvelle extraction de l'index."""
+        docs = {
+            name: doc
+            for name in self._top(RAW_DIR)
+            if is_schema_name(name)
+            and isinstance(
+                doc := (self._facts(f"{RAW_DIR}/{name}", "raw_schema") or {}).get("doc"), dict
+            )
+        }
+        titles = {name: str(doc.get("title") or "") for name, doc in docs.items()}
+        sql = sql_schema_names(self._tech_manifests(), titles)
+        return {name: with_sql_schema(doc, sql.get(name, "")) for name, doc in docs.items()}
+
     def layer(self) -> RawLayer | None:
         if not self._collected():
             return None
@@ -360,12 +412,11 @@ class IndexedSource:
             return self._facts(f"{RAW_DIR}/{name}", role)
 
         schemas = []
-        docs: dict[str, dict[str, Any]] = {}
         for name in raw:
             found = facts(name, "raw_schema")
             if is_schema_name(name) and found is not None:
                 schemas.append((name, _summary_from_json(found["summary"])))
-                docs[name] = found.get("doc") or {}
+        docs = self.raw_docs()
 
         def stem(name: str) -> str:
             return name[: -len(SCHEMA_SUFFIX)]
@@ -379,14 +430,9 @@ class IndexedSource:
             found = facts(f"{stem(name)}{EXTEND_SUFFIX}", "raw_extend")
             return FunctionCounts.from_json(found["counts"]) if found else FunctionCounts()
 
-        manifests = [
-            (name, _tech_from_json(facts(name, "tech_manifest")))
-            for name in raw
-            if is_tech_manifest_name(name)
-        ]
         return RawLayer(
             schemas=schemas,
-            origins=tech_origins(manifests),
+            origins=tech_origins(self._tech_manifests()),
             retained=set(self._top(ASSETS_DIR)),
             full_schema=lambda name: docs.get(name, {}),
             anchors=anchors,
@@ -477,13 +523,7 @@ class IndexedSource:
     def curation(self, rules: list[TriRule], show_excluded: bool) -> list[CurationObject]:
         """La liste de curation (`curation_objects`) d'après les faits : schémas raw
         (en base) et assets de la vue."""
-        raws = {
-            name: doc
-            for name in self._top(RAW_DIR)
-            if is_schema_name(name)
-            and (doc := (self._facts(f"{RAW_DIR}/{name}", "raw_schema") or {}).get("doc"))
-            is not None
-        }
+        raws = self.raw_docs()
         assets = {
             name: doc
             for name in self._top(ASSETS_DIR)

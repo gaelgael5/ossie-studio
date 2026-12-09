@@ -52,14 +52,19 @@ def check(colors: dict[str, Any]) -> dict[str, str]:
     """Les couleurs reçues de la page : clés connues, couleurs « #rgb » ou « #rrggbb »
     (une couleur nommée ou une fonction CSS ne passe pas toujours dans Mermaid). Celles
     égales au thème d'Ossie ne sont pas gardées : elles le suivent."""
-    bad = [k for k, v in colors.items() if k not in OSSIE_THEME or not _COLOR.match(str(v))]
+    # Ticket 3535728a : `fullmatch`, pas `match` — `$` admet un saut de ligne final, et la
+    # couleur est recopiée telle quelle dans `classDef` (la ligne coupée perd ses couleurs).
+    bad = [k for k, v in colors.items() if k not in OSSIE_THEME or not _COLOR.fullmatch(str(v))]
     if bad:
         raise ThemeError(sorted(bad))
     return {k: str(v).lower() for k, v in colors.items() if str(v).lower() != OSSIE_THEME[k]}
 
 
 def merged(changed: dict[str, str]) -> dict[str, str]:
-    return {**OSSIE_THEME, **{k: v for k, v in changed.items() if k in OSSIE_THEME}}
+    # Repli volontaire (ticket 3535728a) : une valeur hors forme déjà rangée en base, d'avant
+    # le contrôle exact, cède la place au thème d'Ossie au lieu de casser chaque export.
+    kept = {k: v for k, v in changed.items() if k in OSSIE_THEME and _COLOR.fullmatch(v)}
+    return {**OSSIE_THEME, **kept}
 
 
 async def db_changed(conn: asyncpg.Connection, fmt: str = FORMAT_MERMAID) -> dict[str, str]:

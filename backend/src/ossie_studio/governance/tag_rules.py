@@ -45,6 +45,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+import re2  # type: ignore[import-untyped]
 import yaml
 
 from ossie_studio.governance.repo import GOVERNANCE_DIR, Tag, read_tags, write_tag
@@ -363,13 +364,27 @@ def short_name(name: str) -> str:
 # (fullmatch) ; sans barres, c'est un glob, comme avant — les règles existantes
 # ne changent pas de sens.
 #
-# Garde contre les expressions catastrophiques : le motif est saisi par une
-# personne et appliqué à chaque objet à chaque reconstruction d'index, et le
-# module `re` n'a pas de délai. On borne la longueur, on refuse les
-# quantificateurs imbriqués (`(a+)+`, `(a*)*`, `(\d{2,})+`…, cause classique du
-# retour arrière exponentiel) et on compile une seule fois.
+# Règle de sécurité (décision de Gael, ticket a25d5ee4) : le motif est saisi par une
+# personne et appliqué à chaque objet à chaque reconstruction d'index. Il est compilé et
+# évalué par RE2 (`google-re2`), moteur SANS retour arrière : temps linéaire garanti,
+# quel que soit le motif. Ne pas revenir au module `re` : il n'a pas de délai, et un seul
+# motif comme `(.|\w)+_dto` bloquait l'index des minutes ; l'analyse heuristique qui
+# tentait de reconnaître ces motifs (`regex_guard`) en laissait passer et refusait des
+# motifs sains. Conséquence assumée : ce que RE2 ne sait pas compiler (référence arrière,
+# regard avant ou arrière, groupe atomique, quantificateur possessif, conditionnel,
+# `(?x)`, `(?#…)`, `\Z`, `é` — RE2 écrit `\z` et `\x{e9}`) est refusé par le code
+# de chaque règle, et `\w`, `\d`, `\s`, `\b` ne lisent que l'ASCII (`\pL` pour une lettre
+# accentuée).
+#
+# Bornes gardées : 200 caractères de motif, 512 de texte comparé. La garde textuelle des
+# quantificateurs imbriqués (`(a+)+`) reste aussi, par prudence : sans danger sous RE2,
+# elle évite qu'une règle montrée invalide jusqu'ici se mette à s'appliquer sans que
+# personne l'ait décidé.
 REGEX_MAX_LENGTH = 200
 _TEXT_MAX_LENGTH = 512
+# Entre dans la version des index de l'Explorateur : changer de moteur change ce que les
+# règles reconnaissent, les index se recalculent.
+PATTERN_ENGINE = "re2"
 _NESTED_QUANTIFIER = re.compile(r"\([^()]*(?:[+*]|\{\d*,?\d*\})[^()]*\)\s*(?:[+*]|\{)")
 
 
@@ -377,14 +392,24 @@ def is_regex(pattern: str) -> bool:
     return len(pattern) >= 2 and pattern.startswith("/") and pattern.endswith("/")
 
 
+def _options(*, fold: bool) -> re2.Options:
+    options = re2.Options()
+    # Un motif refusé est un refus nommé, pas une ligne sur la sortie d'erreur du serveur.
+    options.log_errors = False
+    options.case_sensitive = not fold
+    return options
+
+
 @functools.lru_cache(maxsize=1024)
-def _compiled(pattern: str) -> re.Pattern[str] | None:
+def _compiled(pattern: str, fold: bool = False) -> Any | None:
+    """Le motif `/…/` compilé par RE2 (sans la casse si `fold`), ou None s'il est refusé :
+    vide, trop long, quantificateurs imbriqués, illisible ou hors de la syntaxe RE2."""
     body = pattern[1:-1]
     if not body or len(body) > REGEX_MAX_LENGTH or _NESTED_QUANTIFIER.search(body):
         return None
     try:
-        return re.compile(body)
-    except re.error:
+        return re2.compile(body, _options(fold=fold))
+    except re2.error:
         return None
 
 
@@ -395,13 +420,10 @@ def is_valid_pattern(pattern: str) -> bool:
 def pattern_matches(text: str, pattern: str, *, fold: bool = False) -> bool:
     """Le motif (glob ou /regex/) reconnaît-il tout le texte ?"""
     if is_regex(pattern):
-        rx = _compiled(pattern)
+        rx = _compiled(pattern, fold)
         if rx is None:
             return False
-        flags_text = text[:_TEXT_MAX_LENGTH]
-        if fold:
-            return re.fullmatch(rx.pattern, flags_text, rx.flags | re.IGNORECASE) is not None
-        return rx.fullmatch(flags_text) is not None
+        return rx.fullmatch(text[:_TEXT_MAX_LENGTH]) is not None
     if fold:
         return fnmatch.fnmatchcase(text.casefold(), pattern.casefold())
     return fnmatch.fnmatchcase(text, pattern)
