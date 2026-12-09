@@ -364,6 +364,23 @@ async def test_note_de_version_et_mise_a_jour_le(space: ApiSpace) -> None:
     _refused(await _put(space, "/note", {"note": "trop tard"}), 409, "contract_version_frozen")
 
 
+async def test_retirer_la_derniere_version_rend_l_avant_derniere_modifiable(
+    space: ApiSpace,
+) -> None:
+    """Ticket 7a284a06, critère 8 (Gael, 9 décembre 2026) : la dernière version, créée par
+    erreur, se retire ; l'avant-dernière redevient la dernière et se modifie. Une version
+    figée ne se retire pas."""
+    await _example(space)
+    await _version(space, "1.1")
+    _refused(await space.client.delete(_url(space, "/versions/1.0")),
+             409, "contract_version_frozen")  # fmt: skip
+    removed = _ok(await space.client.delete(_url(space, "/versions/1.1")))
+    assert [v["name"] for v in removed["versions"]] == ["1.0"]
+    assert (await space.client.get(_url(space, "/versions/1.1/specification"))).status_code == 404
+    assert (await _spec(space, "1.0"))["frozen"] is False
+    _ok(await _put(space, "/parties/partie-c", {"name": "C", "create": True}))
+
+
 # --- Colonne qui commande et règles par valeur (ticket ec7c80e2) -----------------------------
 
 

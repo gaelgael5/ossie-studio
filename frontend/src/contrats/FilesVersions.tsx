@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { api } from '../apiClient'
 import type { ContratDetail, ContratVersionItem } from '../apiClient'
@@ -8,7 +8,7 @@ import { formatDateTime } from '../format'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { Dialog } from './FilesDialogs'
-import { useApplyWrite } from './filesSpec'
+import { specQueryKey, useApplyDetail, useApplyWrite, useRefreshSpec } from './filesSpec'
 
 // Versions d'un contrat de fichiers (ticket docflow 7a284a06, epic « Contrats de fichiers ») :
 // une spécification d'échange vit par versions, chacune avec sa note ; pendant une migration,
@@ -16,7 +16,9 @@ import { useApplyWrite } from './filesSpec'
 // une nouvelle version part d'une copie de la dernière ; « on ne fige que les anciennes
 // versions » (la dernière reste modifiable, même publiée) ; la note est écrite à la main ;
 // « mise à jour le … » est affiché, puisque la dernière peut bouger après publication. Pas de
-// comparaison entre versions (plus tard).
+// comparaison entre versions (plus tard). La dernière version, créée par erreur, se retire
+// (Gael, 9 décembre 2026) : l'avant-dernière redevient la dernière, donc modifiable, ce que la
+// confirmation dit en clair.
 
 export function VersionsPanel({
   spaceId,
@@ -36,15 +38,19 @@ export function VersionsPanel({
 }) {
   const { t, i18n } = useTranslation()
   const apply = useApplyWrite(spaceId, branchId, contract.key)
+  const refreshSpec = useRefreshSpec(spaceId, branchId, contract.key)
   const versions = contract.versions
   const latest = versions[versions.length - 1]
   const [creating, setCreating] = useState(false)
   const [name, setName] = useState('')
   const [noting, setNoting] = useState(false)
+  const [removing, setRemoving] = useState(false)
   const create = useMutation({
     mutationFn: () => api.createContratFilesVersion(spaceId, branchId, contract.key, name.trim()),
     onSuccess: async (written) => {
       await apply(written)
+      // L'ancienne dernière est désormais figée.
+      await refreshSpec(latest.name)
       setCreating(false)
       onShow(written.specification.version)
     },
@@ -130,9 +136,19 @@ export function VersionsPanel({
                       </button>
                     )}
                     {isLatest && editable ? (
-                      <button type="button" className="btn btn-sm" onClick={() => setNoting(true)}>
-                        {t('contratFilesEditNote')}
-                      </button>
+                      <>
+                        <button type="button" className="btn btn-sm" onClick={() => setNoting(true)}>
+                          {t('contratFilesEditNote')}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-danger"
+                          aria-label={t('contratFilesRemoveVersionLabel', { name: version.name })}
+                          onClick={() => setRemoving(true)}
+                        >
+                          {t('contratFilesRemoveVersion')}
+                        </button>
+                      </>
                     ) : null}
                   </td>
                 </tr>
@@ -147,6 +163,18 @@ export function VersionsPanel({
         </p>
       ) : null}
       {noting ? <NoteDialog spaceId={spaceId} branchId={branchId} contract={contract} version={latest} onClose={() => setNoting(false)} /> : null}
+      {removing ? (
+        <RemoveDialog
+          spaceId={spaceId}
+          branchId={branchId}
+          contract={contract}
+          onRemoved={(previous) => {
+            setRemoving(false)
+            onShow(previous)
+          }}
+          onClose={() => setRemoving(false)}
+        />
+      ) : null}
     </section>
   )
 }
@@ -182,6 +210,56 @@ function NoteDialog({
         <textarea className="input" rows={5} value={note} autoFocus onChange={(e) => setNote(e.target.value)} />
         <span className="field-hint">{t('contratFilesNoteHelp')}</span>
       </label>
+    </Dialog>
+  )
+}
+
+/** Retirer la dernière version : son contenu est supprimé et l'avant-dernière redevient la
+ * dernière, modifiable même si elle a déjà été diffusée. */
+function RemoveDialog({
+  spaceId,
+  branchId,
+  contract,
+  onRemoved,
+  onClose,
+}: {
+  spaceId: string
+  branchId: string
+  contract: ContratDetail
+  /** Rend le nom de la version qui devient la dernière (vide s'il n'en reste aucune). */
+  onRemoved: (previous: string) => void
+  onClose: () => void
+}) {
+  const { t } = useTranslation()
+  const queryClient = useQueryClient()
+  const applyDetail = useApplyDetail(spaceId, branchId, contract.key)
+  const refreshSpec = useRefreshSpec(spaceId, branchId, contract.key)
+  const latest = contract.versions[contract.versions.length - 1]
+  const previous = contract.versions.length > 1 ? contract.versions[contract.versions.length - 2] : null
+  const remove = useMutation({
+    mutationFn: () => api.removeContratVersion(spaceId, branchId, contract.key, latest.name),
+    onSuccess: async (detail) => {
+      await applyDetail(detail)
+      queryClient.removeQueries({ queryKey: specQueryKey(spaceId, branchId, contract.key, latest.name), exact: true })
+      // L'avant-dernière redevient modifiable.
+      if (previous) await refreshSpec(previous.name)
+      onRemoved(previous?.name ?? '')
+    },
+  })
+  return (
+    <Dialog
+      title={t('contratFilesRemoveTitle', { name: latest.name })}
+      busy={remove.isPending}
+      canSave
+      error={remove.error}
+      saveLabel={t('contratFilesRemoveVersionConfirm')}
+      onSave={() => remove.mutate()}
+      onClose={onClose}
+    >
+      <p>{t('contratFilesRemoveBody', { name: latest.name })}</p>
+      <p className="contrat-files-frozen-note" role="alert">
+        {previous ? t('contratFilesRemoveReopens', { previous: previous.name }) : t('contratFilesRemoveNoneLeft')}
+      </p>
     </Dialog>
   )
 }

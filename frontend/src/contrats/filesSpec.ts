@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
 import type { TFunction } from 'i18next'
-import type { ContratFilesProblem, ContratFilesSpec, ContratSpecification, ContratSpecificationWrite } from '../apiClient'
+import type { ContratDetail, ContratFilesProblem, ContratFilesSpec, ContratSpecification, ContratSpecificationWrite } from '../apiClient'
 import { translateError } from '../errors'
 
 // Ce que partagent la fiche d'un contrat de fichiers et ses fenêtres de saisie (ticket
@@ -25,10 +25,27 @@ export function specQueryKey(spaceId: string, branchId: string, key: string, ver
 /** Après une écriture : la fiche et le contenu rendus remplacent ceux de l'écran. */
 export function useApplyWrite(spaceId: string, branchId: string, contractKey: string) {
   const queryClient = useQueryClient()
+  const applyDetail = useApplyDetail(spaceId, branchId, contractKey)
   return async (written: ContratSpecificationWrite) => {
     const { specification, ...detail } = written
-    queryClient.setQueryData(['contrat', spaceId, branchId, contractKey], detail)
     queryClient.setQueryData(specQueryKey(spaceId, branchId, contractKey, specification.version), specification)
+    await applyDetail(detail)
+  }
+}
+
+/** Après une nouvelle version ou un retrait, une autre version change d'état (figée ou
+ * modifiable) : son contenu en cache est relu, pour ne jamais afficher l'ancien état. */
+export function useRefreshSpec(spaceId: string, branchId: string, contractKey: string) {
+  const queryClient = useQueryClient()
+  return (version: string) => queryClient.resetQueries({ queryKey: specQueryKey(spaceId, branchId, contractKey, version), exact: true })
+}
+
+/** Après une écriture qui ne rend que la fiche (retrait d'une version) : elle remplace celle
+ * de l'écran. */
+export function useApplyDetail(spaceId: string, branchId: string, contractKey: string) {
+  const queryClient = useQueryClient()
+  return async (detail: ContratDetail) => {
+    queryClient.setQueryData(['contrat', spaceId, branchId, contractKey], detail)
     await Promise.all(['contrats', 'draft', 'draftChanges'].map((key) => queryClient.invalidateQueries({ queryKey: [key] })))
   }
 }

@@ -141,7 +141,8 @@ type Call = { method: string; path: string; body: unknown }
 function setup(options: { capabilities?: string[]; versions?: string[]; spec?: ContratFilesSpec; refuse?: { error: string; detail: string } } = {}) {
   const calls: Call[] = []
   const capabilities = options.capabilities ?? ['contrats:read', 'contrats:write']
-  const versions = options.versions ?? ['1.0']
+  // Le retrait de la dernière version la retire aussi des réponses suivantes.
+  let versions = options.versions ?? ['1.0']
   vi.stubGlobal(
     'fetch',
     vi.fn((path: string, init?: RequestInit) => {
@@ -158,7 +159,11 @@ function setup(options: { capabilities?: string[]; versions?: string[]; spec?: C
       else if (method !== 'GET' && options.refuse) {
         const refused = { error: options.refuse.error, error_args: { detail: options.refuse.detail } }
         return Promise.resolve({ ok: false, status: 422, text: () => Promise.resolve(JSON.stringify(refused)) })
-      } else if (path === `${BASE}/versions` && method === 'POST') answer = { ...detail(['v1']), specification: { ...specification({ parties: [], files: [], lists: [] }), version: 'v1' } }
+      } else if (method === 'DELETE' && path === `${BASE}/versions/${encodeURIComponent(versions[versions.length - 1])}`) {
+        versions = versions.slice(0, -1)
+        answer = detail(versions)
+      }
+      else if (path === `${BASE}/versions` && method === 'POST') answer = { ...detail(['v1']), specification: { ...specification({ parties: [], files: [], lists: [] }), version: 'v1' } }
       else if (method !== 'GET') answer = { ...detail(versions), specification: specification(options.spec) }
       else if (path === BASE) answer = detail(versions)
       return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(answer)) })
@@ -808,6 +813,36 @@ describe('Versions d’un contrat de fichiers (ticket 7a284a06)', () => {
     const panel = await screen.findByRole('region', { name: 'Versions' })
     expect(within(panel).queryByRole('button', { name: 'Nouvelle version' })).toBeNull()
     expect(within(panel).queryByRole('button', { name: 'Modifier la note' })).toBeNull()
+    expect(within(panel).queryByRole('button', { name: /^Retirer/ })).toBeNull()
     expect(within(panel).getByRole('button', { name: 'Afficher la version 1.0' })).toBeInTheDocument()
+  })
+
+  it('retirer la dernière version après confirmation : l’avant-dernière redevient la dernière, modifiable', async () => {
+    const calls = setup({ versions: ['1.0', '1.1'] })
+    const panel = await screen.findByRole('region', { name: 'Versions' })
+    // Seule la dernière se retire.
+    expect(within(panel).getAllByRole('button', { name: /^Retirer la version/ })).toHaveLength(1)
+    await userEvent.click(within(panel).getByRole('button', { name: 'Retirer la version 1.1' }))
+    const dialog = screen.getByRole('dialog', { name: 'Retirer la version 1.1 ?' })
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('La version 1.0 redeviendra la dernière : elle sera de nouveau modifiable')
+    // Annuler ne retire rien.
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Annuler' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(calls).toHaveLength(0)
+    await userEvent.click(within(panel).getByRole('button', { name: 'Retirer la version 1.1' }))
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Retirer la version' }))
+    await waitFor(() => expect(calls).toEqual([{ method: 'DELETE', path: `${BASE}/versions/1.1`, body: undefined }]))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    const rows = within(within(panel).getByRole('table', { name: 'Versions du contrat' })).getAllByRole('row').slice(1)
+    expect(rows.map((r) => within(r).getAllByRole('cell')[0].textContent)).toEqual(['1.0 dernière'])
+    expect(within(panel).queryByRole('note')).toBeNull()
+    expect(await screen.findByRole('button', { name: '+ Ajouter un fichier' })).toBeInTheDocument()
+  })
+
+  it('retirer la seule version : la confirmation dit que le contrat n’aura plus de version', async () => {
+    setup({ versions: ['1.0'] })
+    const panel = await screen.findByRole('region', { name: 'Versions' })
+    await userEvent.click(within(panel).getByRole('button', { name: 'Retirer la version 1.0' }))
+    expect(within(screen.getByRole('dialog')).getByRole('alert')).toHaveTextContent('le contrat n’aura plus aucune version')
   })
 })
