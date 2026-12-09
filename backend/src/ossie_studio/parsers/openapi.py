@@ -392,6 +392,32 @@ def _check_schema_names(schemas: dict[Any, Any]) -> None:
                 f"components/schemas : un nom est lu comme {name!r} ({type(name).__name__}),"
                 " pas comme un texte ; mettez-le entre guillemets",
             )
+    # Appelé d'ici pour que les trois chemins (analyse, recherche, collecte) refusent
+    # aussi les noms de propriétés sans en oublier un.
+    for name, schema in schemas.items():
+        _check_property_names(name, schema)
+
+
+def _check_property_names(schema_name: str, node: Any) -> None:
+    """Même refus pour un nom de propriété, à toute profondeur (ticket aeaf6ab4) :
+    `on:` ou `200:` étaient écrits `true` ou `200` dans le raw. Un lecteur YAML aux
+    clés toujours textuelles a été écarté : il changerait les noms déjà collectés."""
+    if isinstance(node, dict):
+        properties = node.get("properties")
+        if isinstance(properties, dict):
+            for prop in properties:
+                if not isinstance(prop, str):
+                    raise OpenApiError(
+                        "property_name_not_text",
+                        f"components/schemas/{schema_name} : un nom de propriété est lu"
+                        f" comme {prop!r} ({type(prop).__name__}), pas comme un texte ;"
+                        " mettez-le entre guillemets",
+                    )
+        for value in node.values():
+            _check_property_names(schema_name, value)
+    elif isinstance(node, list):
+        for item in node:
+            _check_property_names(schema_name, item)
 
 
 def _check_internal_refs(schemas: dict[str, Any]) -> None:

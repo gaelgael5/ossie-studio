@@ -25,9 +25,15 @@ URBAN_NS = "https://github.com/gaelgael5/urban-bpmn/schema/1.0"
 _TAG_BODY = r"""(?:[^>"']|"[^"]*"|'[^']*')*"""
 _TAG_END = re.compile(_TAG_BODY + ">")
 _START_TAG = r"<(?:(?P<prefix>[A-Za-z_][\w.-]*):)?{name}(?=[\s/>])" + _TAG_BODY + ">"
-_ID_ATTR = re.compile(r"""(\sid\s*=\s*)(["'])(.*?)\2""", re.DOTALL)
-_NAME_ATTR = re.compile(r"""(\sname\s*=\s*)(["'])(.*?)\2""", re.DOTALL)
+# Un attribut entier, valeur comprise (groupe 3) : parcourus dans l'ordre, chacun consomme
+# sa valeur, si bien qu'un ` id="x"` écrit DANS une valeur n'est jamais pris pour un
+# attribut (ticket 04660086 ; une recherche directe de `\sid=` le trouvait).
+_ATTR = re.compile(r"""\s([A-Za-z_][\w.:-]*)\s*=\s*(["'])(.*?)\2""", re.DOTALL)
 _COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+
+
+def _attribute(tag: str, name: str) -> re.Match[str] | None:
+    return next((m for m in _ATTR.finditer(tag) if m.group(1) == name), None)
 
 
 def start_tag(text: str, name: str, start: int = 0) -> re.Match[str] | None:
@@ -83,7 +89,7 @@ def with_id(text: str, element: str, key: str, missing: str) -> str:
     if tag is None:
         raise CartographieError(missing)
     original = tag.group(0)
-    found = _ID_ATTR.search(original)
+    found = _attribute(original, "id")
     if found:
         changed = original[: found.start(3)] + key + original[found.end(3) :]
     else:
@@ -100,7 +106,7 @@ def with_name(text: str, element: str, name: str, missing: str) -> str:
         raise CartographieError(missing)
     original = tag.group(0)
     value = escape_attr(name)
-    found = _NAME_ATTR.search(original)
+    found = _attribute(original, "name")
     if found:
         changed = original[: found.start(3)] + value + original[found.end(3) :]
     else:

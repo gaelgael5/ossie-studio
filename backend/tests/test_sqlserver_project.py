@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 
+import pytest
 import yaml
 
 from ossie_studio.parsers.base import FileRow, PluginContext, PluginResult
@@ -289,6 +290,43 @@ def test_ordre_non_reconnu_signale() -> None:
     }
     result = _run(files)
     assert any(e.source == "db/bad.sql" for e in result.errors)
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "ALTER TABLE [dbo].[Commande] WITH CHECK CHECK CONSTRAINT [FK_Commande_Client];",
+        "ALTER TABLE [dbo].[Commande] CHECK CONSTRAINT [FK_Commande_Client];",
+        "ALTER TABLE dbo.Commande WITH NOCHECK NOCHECK CONSTRAINT ALL;",
+    ],
+)
+def test_reactivation_de_contrainte_ssdt_ignoree_sans_note(statement: str) -> None:
+    """Bug aeaf6ab4 (1) : SSDT écrit `WITH CHECK CHECK CONSTRAINT` après chaque clef
+    étrangère ; sqlglot le rend en `Command`, signalé `sql_unrecognized` à chaque collecte."""
+    files = {
+        "db/db.sqlproj": _PROJ,
+        "db/cmd.sql": f"CREATE TABLE dbo.Commande ([x] INT NOT NULL);\nGO\n{statement}",
+    }
+    result = _run(files)
+    assert [e for e in result.errors if e.cause == "sql_unrecognized"] == []
+    assert "dbo-commande.schema.yaml" in _schemas(result)
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "ALTER TABLE dbo.T SWITCH TO dbo.U;",
+        # Sans point-virgule, sqlglot range le CREATE TABLE suivant dans le même `Command` :
+        # la table perdue doit rester signalée.
+        "ALTER TABLE dbo.T CHECK CONSTRAINT fk\nCREATE TABLE dbo.U ([x] INT NOT NULL)",
+    ],
+)
+def test_autre_alter_non_reconnu_toujours_signale(statement: str) -> None:
+    files = {
+        "db/db.sqlproj": _PROJ,
+        "db/cmd.sql": f"CREATE TABLE dbo.T ([x] INT NOT NULL);\nGO\n{statement}",
+    }
+    assert any(e.cause == "sql_unrecognized" for e in _run(files).errors)
 
 
 def test_split_batches() -> None:

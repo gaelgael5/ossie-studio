@@ -457,3 +457,41 @@ def test_nom_de_schema_non_textuel_analyse_et_recherche_le_signalent() -> None:
     assert refused.value.code == "schema_name_not_text"
     found = inspect_contract("api.yaml", _contract_named("404"))
     assert found is not None and (found.status, found.error) == ("invalid", "schema_name_not_text")
+
+
+# Ticket aeaf6ab4 (2) : un nom de propriété que YAML ne lit pas comme un texte (`on` →
+# True, `200` → entier) était écrit tel quel dans le raw (« true », « 200 »).
+def _contract_with_property(prop: str, *, nested: bool = False) -> bytes:
+    flat = f"      properties:\n        {prop}: {{type: string}}\n"
+    deep = (
+        "      properties:\n        lignes:\n          type: array\n          items:\n"
+        "            type: object\n            properties:\n"
+        f"              {prop}: {{type: string}}\n"
+    )
+    head = _HEAD + "paths: {}\ncomponents:\n  schemas:\n    Commande:\n      type: object\n"
+    return (head + (deep if nested else flat)).encode()
+
+
+@pytest.mark.parametrize(("prop", "read_as"), [("on", "True"), ("200", "200"), ("No", "False")])
+@pytest.mark.parametrize("nested", [False, True])
+def test_nom_de_propriete_non_textuel_refus_nomme(prop: str, read_as: str, nested: bool) -> None:
+    from ossie_studio.sources.collect_core import TechManifest, run_collection
+
+    files = {"api.yaml": _contract_with_property(prop, nested=nested)}
+    plan = run_collection(files, (OpenApiParser(),), TechManifest(), {})
+    cause, detail = {e.source: (e.cause, e.detail) for e in plan.errors}["api.yaml"]
+    assert cause == "syntax" and detail.startswith("property_name_not_text")
+    assert read_as in detail and "Commande" in detail
+    assert not plan.writes
+    with pytest.raises(OpenApiError) as refused:
+        analyze(_contract_with_property(prop, nested=nested))
+    assert refused.value.code == "property_name_not_text"
+
+
+def test_nom_de_propriete_entre_guillemets_accepte() -> None:
+    from ossie_studio.sources.collect_core import TechManifest, run_collection
+
+    files = {"api.yaml": _contract_with_property("'on'", nested=True)}
+    plan = run_collection(files, (OpenApiParser(),), TechManifest(), {})
+    assert plan.errors == [] and len(plan.writes) == 1
+    assert analyze(files["api.yaml"]).schema_count == 1

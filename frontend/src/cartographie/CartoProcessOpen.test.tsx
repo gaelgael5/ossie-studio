@@ -39,6 +39,8 @@ const BASE = '/api/spaces/s1/branches/b1/cartographie'
 const XML = '<bpmn:definitions id="PRC-VENTE"/>'
 const SAVED_XML = '<bpmn:definitions id="PRC-VENTE"><!-- modifié --></bpmn:definitions>'
 const REFERENCES = [{ cle: 'OBJ-COMMANDE', nom: 'Commande client', type: 'objet-metier' }]
+// Les objets référencés rendus par `…/contenu` (ticket 933068ae : deux objets de même clé).
+let references: { cle: string; nom: string; type: string }[] = REFERENCES
 const ICON = '<svg viewBox="0 0 16 16"></svg>'
 
 function summary(detail: boolean) {
@@ -121,7 +123,7 @@ function setup(options: { capabilities?: string[]; detail?: boolean; saveRefused
         detail = true
         body = { ...summary(true), revision: 'draft:2' }
       } else if (p === `${BASE}/processus/PRC-VENTE`) body = summary(detail)
-      else if (p === `${BASE}/processus/PRC-VENTE/contenu`) body = { key: 'PRC-VENTE', content: XML, references: REFERENCES }
+      else if (p === `${BASE}/processus/PRC-VENTE/contenu`) body = { key: 'PRC-VENTE', content: XML, references }
       else if (p === `${BASE}/processus/PRC-VENTE/outils`) {
         body = {
           detail_of: 'PRC-PRISE-COMMANDE',
@@ -151,6 +153,7 @@ function setup(options: { capabilities?: string[]; detail?: boolean; saveRefused
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  references = REFERENCES
 })
 
 async function editor(): Promise<FakeBpmn> {
@@ -287,5 +290,64 @@ describe('Cartographie — ouvrir et enregistrer un processus (ticket 48335b93)'
     expect(element.readOnly).toBe(true)
     expect(screen.queryByRole('button', { name: 'Enregistrer' })).not.toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Rattacher ce processus à un processus métier' })).not.toBeInTheDocument()
+  })
+})
+
+// Ticket 933068ae, comme cfd71bdf pour les décisions : une clé n'est unique que dans son
+// type ; la table des noms de la recherche était indexée par la clé seule, et deux éléments
+// rattachés à `application/CRM` et `objet-metier/CRM` prenaient le même nom.
+describe('Cartographie — noms des objets rattachés de même clé (ticket 933068ae)', () => {
+  const CRM = [
+    { cle: 'CRM', nom: 'CRM', type: 'application' },
+    { cle: 'CRM', nom: 'Fiche client CRM', type: 'objet-metier' },
+  ]
+  type Search = (text: string, candidates: unknown[]) => Promise<string[]>
+  const attachedTo = (type: string) => ({ cle: 'CRM', libelle: 'Donnée client', trouve: false, objet: { cle: 'CRM', type } })
+
+  it('chaque élément est trouvé par le nom de l’objet de son type, pas de l’autre (critère 1)', async () => {
+    references = CRM
+    setup()
+    const search = (await editor()).delegates.search as Search
+    expect(await search('fiche', [attachedTo('objet-metier')])).toEqual(['CRM'])
+    expect(await search('fiche', [attachedTo('application')])).toEqual([])
+  })
+
+  it('clé unique : trouvé par sa clé seule, même sous un type que la liste ne porte pas (critère 2)', async () => {
+    setup()
+    const search = (await editor()).delegates.search as Search
+    const candidate = { cle: 'OBJ-COMMANDE', libelle: 'Tâche', trouve: false, objet: { cle: 'OBJ-COMMANDE', type: 'autre-espace' } }
+    expect(await search('commande client', [candidate])).toEqual(['OBJ-COMMANDE'])
+  })
+
+  it('un objet rattaché depuis l’ouverture est retenu sous son type', async () => {
+    references = [{ cle: 'ROL-VENDEUR', nom: 'Vendeur (ancien)', type: 'acteur' }]
+    setup()
+    const element = await editor()
+    act(() => {
+      void element.delegates.attach!({ elementId: 'Lane_1', type: 'bpmn:Lane' })
+    })
+    const dialog = await screen.findByRole('dialog', { name: 'Rattacher l’élément à un objet' })
+    const user = userEvent.setup()
+    await user.click(within(dialog).getByRole('option', { name: /Vendeur/ }))
+    await user.click(within(dialog).getByRole('button', { name: 'Rattacher' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    const search = element.delegates.search as Search
+    const lane = (type: string) => ({ cle: 'ROL-VENDEUR', libelle: 'Couloir', trouve: false, objet: { cle: 'ROL-VENDEUR', type } })
+    // `role/ROL-VENDEUR` (rattaché) et `acteur/ROL-VENDEUR` (référencé) gardent chacun leur nom.
+    expect(await search('ancien', [lane('role')])).toEqual([])
+    expect(await search('ancien', [lane('acteur')])).toEqual(['ROL-VENDEUR'])
+  })
+
+  it('un objet posé, et les membres d’une collaboration posée, sont retenus sous leur type', async () => {
+    references = [{ cle: 'ROL-VENDEUR', nom: 'Vendeur (ancien)', type: 'acteur' }]
+    setup()
+    const element = await editor()
+    await element.delegates.drop!('ROL-VENDEUR')
+    await element.delegates.drop!('COL-VENTE-EN-LIGNE')
+    const search = element.delegates.search as Search
+    const placed = (cle: string, type: string) => ({ cle, libelle: 'Forme', trouve: false, objet: { cle, type } })
+    expect(await search('ancien', [placed('ROL-VENDEUR', 'role')])).toEqual([])
+    expect(await search('ancien', [placed('ROL-VENDEUR', 'acteur')])).toEqual(['ROL-VENDEUR'])
+    expect(await search('boutique', [placed('ORG-BOUTIQUE', 'acteur')])).toEqual(['ORG-BOUTIQUE'])
   })
 })

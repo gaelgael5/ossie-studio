@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
@@ -313,5 +313,26 @@ describe('Connexions de modèles', () => {
     expect(screen.queryByRole('button', { name: 'Enregistrer' })).not.toBeInTheDocument()
     expect(writes(calls)).toEqual([])
     expect(probes(calls)).toEqual([])
+  })
+})
+
+// Ticket 61153ea5, comme 223f2395 pour le compagnon : pendant une composition (japonais,
+// chinois, coréen), Entrée valide la proposition de caractères, pas le champ.
+describe('Connexions : Entrée pendant une composition (IME) n’ajoute pas de modèle (ticket 61153ea5)', () => {
+  it.each([
+    ['composition en cours (Chrome, Edge)', { key: 'Enter', keyCode: 229, isComposing: true }],
+    ['validation de composition sous Safari (code 229, isComposing faux)', { key: 'Enter', keyCode: 229 }],
+  ] as const)('%s : rien n’est ajouté ; l’Entrée suivante ajoute le modèle', async (_name, keyEvent) => {
+    setup()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Nouvelle connexion' }))
+    const field = screen.getByLabelText('Nom d’un modèle')
+    await user.type(field, 'モデル')
+    // L'action par défaut (valider la proposition de caractères) n'est pas empêchée.
+    expect(fireEvent.keyDown(field, keyEvent)).toBe(true)
+    expect(screen.queryByRole('list', { name: 'Modèles retenus' })).not.toBeInTheDocument()
+    expect(field).toHaveValue('モデル')
+    await user.type(field, '{Enter}')
+    expect(screen.getByRole('list', { name: 'Modèles retenus' })).toHaveTextContent('モデル')
   })
 })

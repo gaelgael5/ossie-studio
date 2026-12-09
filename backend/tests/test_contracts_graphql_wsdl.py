@@ -342,6 +342,34 @@ def test_graphql_mal_forme() -> None:
     assert exc.value.code == "syntax"
 
 
+# Ticket aeaf6ab4 (3) : un SDL très imbriqué faisait lever RecursionError à graphql-core,
+# rattrapé en `parser_crashed` sans rien dire d'utile.
+_DEEP_SDL = ("type Query { a: " + "[" * 5000 + "String" + "]" * 5000 + " }").encode()
+
+
+def test_graphql_sdl_trop_imbrique_refuse_en_syntaxe() -> None:
+    with pytest.raises(ParserError) as exc:
+        graphql.contract_schemas("api/profond.graphql", _DEEP_SDL)
+    assert (exc.value.code, exc.value.detail) == ("syntax", "imbrication trop profonde")
+    found = graphql.inspect_contract("api/profond.graphql", _DEEP_SDL)
+    assert found is not None and (found.status, found.error) == (
+        "invalid",
+        "imbrication trop profonde",
+    )
+
+
+def test_graphql_sdl_trop_imbrique_schema_executable_refuse_en_syntaxe() -> None:
+    with pytest.raises(ParserError) as exc:
+        graphql.executable_schema("api/profond.graphql", _DEEP_SDL)
+    assert (exc.value.code, exc.value.detail) == ("syntax", "imbrication trop profonde")
+
+
+def test_graphql_sdl_imbrique_raisonnablement_lu() -> None:
+    sdl = ("type Commande { a: " + "[" * 50 + "String" + "]" * 50 + " }").encode()
+    objects, _notes = graphql.contract_schemas("api/listes.graphql", sdl)
+    assert len(objects) == 1
+
+
 class _Raw:
     """Le raw d'une source en mémoire, comme le socle le présente à un plugin."""
 

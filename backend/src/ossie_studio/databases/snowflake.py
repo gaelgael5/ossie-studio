@@ -138,6 +138,27 @@ def _local_table_dependency(dep: dict[str, Any]) -> bool:
     return domain is None or str(domain).upper() in _TABLE_DOMAINS
 
 
+def imported_key_row(r: dict[str, Any]) -> dict[str, Any]:
+    """Une ligne de `SHOW IMPORTED KEYS` en ligne de clef étrangère pour `build_catalog`.
+
+    `ref_local` dit si la table référencée est dans la base collectée (ticket 0e6fdcd3) :
+    la référence s'écrit `SCHÉMA.TABLE`, sans la base. Comparer à `fk_database_name`
+    plutôt qu'à `CURRENT_DATABASE()` : les deux viennent de la même ligne. Base absente :
+    `None`, la clef est gardée comme avant."""
+    pk_db, fk_db = r.get("pk_database_name"), r.get("fk_database_name")
+    return {
+        "schema": r.get("fk_schema_name"),
+        "table": r.get("fk_table_name"),
+        "column": r.get("fk_column_name"),
+        "ref_schema": r.get("pk_schema_name"),
+        "ref_table": r.get("pk_table_name"),
+        "ref_column": r.get("pk_column_name"),
+        "seq": r.get("key_sequence", 0),
+        "fk_name": r.get("fk_name"),
+        "ref_local": None if pk_db is None or fk_db is None else pk_db == fk_db,
+    }
+
+
 def build_catalog(
     *,
     tables: list[dict[str, Any]],
@@ -186,8 +207,16 @@ def build_catalog(
 
     pk = grouped_keys([r for r in (primary_keys or []) if kept(str(r["schema"]))], "constraint")
     uq = grouped_keys([r for r in (unique_keys or []) if kept(str(r["schema"]))], "constraint")
+    # Une clef vers une autre base désignerait l'homonyme local : écartée, comme les
+    # dépendances (ticket 0e6fdcd3, même règle que dcde576b). La montrer comme référence
+    # externe changerait le format du raw : décision laissée à Gael.
     fks_by_obj = fk_groups(
-        [r for r in (foreign_keys or []) if kept(str(r["schema"]))], enforced=False
+        [
+            r
+            for r in (foreign_keys or [])
+            if kept(str(r["schema"])) and r.get("ref_local") is not False
+        ],
+        enforced=False,
     )
     deps_by_obj: dict[tuple[str, str], list[str]] = {}
     for d in dependencies or []:
@@ -409,16 +438,7 @@ class SnowflakeEngine(DatabaseEngine):
                     for r in safe("SHOW UNIQUE KEYS IN DATABASE", "unique_keys")
                 ]
                 fks = [
-                    {
-                        "schema": r.get("fk_schema_name"),
-                        "table": r.get("fk_table_name"),
-                        "column": r.get("fk_column_name"),
-                        "ref_schema": r.get("pk_schema_name"),
-                        "ref_table": r.get("pk_table_name"),
-                        "ref_column": r.get("pk_column_name"),
-                        "seq": r.get("key_sequence", 0),
-                        "fk_name": r.get("fk_name"),
-                    }
+                    imported_key_row(r)
                     for r in safe("SHOW IMPORTED KEYS IN DATABASE", "foreign_keys")
                 ]
                 deps = [

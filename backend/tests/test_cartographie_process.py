@@ -299,6 +299,27 @@ def test_aligner_l_id_quand_un_attribut_precedent_contient_un_chevron() -> None:
     assert aligned == text.replace('id="PRC-X"', 'id="PRC-NEUF"')  # un seul `id`
 
 
+# Ticket 04660086 (3) : ` id="…"` ou ` name="…"` écrit DANS la valeur d'un attribut
+# précédent était pris pour l'attribut de l'élément.
+
+
+def test_aligner_l_id_quand_une_valeur_d_attribut_contient_id() -> None:
+    text = new_process_xml("PRC-X", "Test").replace(
+        "xmlns:dc=", "exporterVersion=' id=\"faux\"' xmlns:dc="
+    )
+    aligned = with_definitions_id(text, "PRC-NEUF")
+    assert aligned == text.replace('id="PRC-X"', 'id="PRC-NEUF"')
+    assert parse_process(aligned).id == "PRC-NEUF"
+
+
+def test_renommer_quand_une_valeur_d_attribut_contient_name() -> None:
+    text = new_process_xml("PRC-X", "Test").replace(
+        '<bpmn:process id="Process_1"', '<bpmn:process id="Process_1" note=\' name="faux"\''
+    )
+    renamed = with_process_name(text, "Nouveau")
+    assert renamed == text.replace('name="Test"', 'name="Nouveau"')
+
+
 @pytest.mark.parametrize(
     "attr", ["name='Dit \"oui\" > non'", "name=\"Dit 'oui' > non\"", 'name="a/>b"']
 )

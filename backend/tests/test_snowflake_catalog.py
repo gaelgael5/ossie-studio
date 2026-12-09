@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from ossie_studio.databases.snowflake import build_catalog
+from ossie_studio.databases.snowflake import build_catalog, imported_key_row
 from ossie_studio.parsers.conventions import load_schema, validate_schema
 from ossie_studio.sources.sql_extract import SqlExtractor, object_to_source, source_key
 
@@ -168,6 +168,78 @@ def test_dependance_locale_gardee_une_seule_fois() -> None:
 @pytest.mark.parametrize("domain", ["FUNCTION", "STAGE", "ROW ACCESS POLICY"])
 def test_dependance_hors_tables_et_vues_ignoree(domain: str) -> None:
     assert _view_deps([_dep("UTIL.F", domain=domain), _dep("SALES.ORDERS")]) == ("SALES.ORDERS",)
+
+
+# Bug 0e6fdcd3 : une clef étrangère vers une autre base n'est pas rattachée à l'homonyme local.
+
+
+def _fk(name: str, *, local: bool | None) -> dict[str, object]:
+    row: dict[str, object] = {
+        "schema": "PUBLIC",
+        "table": "ORDERS",
+        "column": "CLIENT_ID",
+        "ref_schema": "PUBLIC",
+        "ref_table": "CLIENT",
+        "ref_column": "ID",
+        "seq": 1,
+        "fk_name": name,
+    }
+    if local is not None:
+        row["ref_local"] = local
+    return row
+
+
+def _orders(fks: list[dict[str, object]]):
+    tables = [
+        {"schema": "PUBLIC", "name": "ORDERS", "table_type": "BASE TABLE"},
+        {"schema": "PUBLIC", "name": "CLIENT", "table_type": "BASE TABLE"},
+    ]
+    cols = [
+        _col("PUBLIC", "ORDERS", "CLIENT_ID", "NUMBER", 1, precision=38, scale=0),
+        _col("PUBLIC", "CLIENT", "ID", "NUMBER", 1, precision=38, scale=0),
+    ]
+    return _objects(build_catalog(tables=tables, columns=cols, foreign_keys=fks))["PUBLIC.ORDERS"]
+
+
+def test_clef_etrangere_locale_gardee() -> None:
+    fks = _orders([_fk("fk_local", local=True)]).foreign_keys
+    assert [(f.ref_schema, f.ref_object) for f in fks] == [("PUBLIC", "CLIENT")]
+
+
+def test_clef_etrangere_sans_indication_de_base_gardee() -> None:
+    assert len(_orders([_fk("fk", local=None)]).foreign_keys) == 1
+
+
+def test_clef_etrangere_vers_une_autre_base_ecartee() -> None:
+    """`VENTES.PUBLIC.ORDERS` → `REFERENTIEL.PUBLIC.CLIENT` : sans la base, la clef
+    désignait la table locale `PUBLIC.CLIENT`."""
+    obj = _orders([_fk("fk_ext", local=False), _fk("fk_local", local=True)])
+    assert len(obj.foreign_keys) == 1
+    only_ext = _orders([_fk("fk_ext", local=False)])
+    assert only_ext.foreign_keys == ()
+    assert "x-enforced" not in only_ext.extra
+
+
+@pytest.mark.parametrize(
+    ("pk_db", "fk_db", "expected"),
+    [("VENTES", "VENTES", True), ("REFERENTIEL", "VENTES", False), (None, "VENTES", None)],
+)
+def test_ligne_show_imported_keys_porte_la_base_referencee(pk_db, fk_db, expected) -> None:
+    row = {
+        "fk_database_name": fk_db,
+        "fk_schema_name": "PUBLIC",
+        "fk_table_name": "ORDERS",
+        "fk_column_name": "CLIENT_ID",
+        "pk_database_name": pk_db,
+        "pk_schema_name": "PUBLIC",
+        "pk_table_name": "CLIENT",
+        "pk_column_name": "ID",
+        "key_sequence": 1,
+        "fk_name": "fk",
+    }
+    mapped = imported_key_row(row)
+    assert mapped["ref_local"] is expected
+    assert mapped["table"] == "ORDERS" and mapped["ref_table"] == "CLIENT"
 
 
 def test_schemas_inclus_exclus() -> None:

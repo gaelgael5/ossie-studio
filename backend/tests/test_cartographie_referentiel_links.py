@@ -16,7 +16,13 @@ import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient
 
-from ossie_studio.cartographie.display import display_section, kept_display, parse_display
+from ossie_studio.cartographie.display import (
+    DisplayRule,
+    check_rules,
+    display_section,
+    kept_display,
+    parse_display,
+)
 from ossie_studio.cartographie.errors import CartographieError
 from ossie_studio.cartographie.import_target import target_of
 from ossie_studio.cartographie.model import CartoObject, CartoType
@@ -619,3 +625,14 @@ def test_affichage_suit_le_renommage_et_disparait_avec_le_lien() -> None:
     assert kept_display(rules, {}, set()) == []
     with pytest.raises(CartographieError):
         parse_display({"affichage": {"pays": {"FR": "valide"}}})
+
+
+@pytest.mark.parametrize("color", ["#2E7D32\n", "#2E7D32\r\n", "vert"])
+def test_regle_d_affichage_couleur_hors_forme_refusee(color: str) -> None:
+    """Ticket 04660086 (1), comme 3535728a : `COLOR.match` sur un motif terminé par `$`
+    acceptait `#2E7D32\\n`."""
+    icons = {"valide": {"svg": "<svg/>"}}
+    check_rules("pays", [DisplayRule("pays", "FR", "valide", "#2E7D32")], icons)
+    with pytest.raises(CartographieError) as refused:
+        check_rules("pays", [DisplayRule("pays", "FR", "valide", color)], icons)
+    assert refused.value.code == "display_color_invalid"

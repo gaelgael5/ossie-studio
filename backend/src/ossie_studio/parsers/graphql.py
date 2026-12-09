@@ -215,6 +215,9 @@ _SDL_KINDS: dict[type, str] = {
 }
 
 
+TOO_DEEP = "imbrication trop profonde"
+
+
 def read_sdl(text: str) -> GraphQLSchema:
     """Lit un SDL (sans le valider : un type absent est signalé, pas refusé). Lève
     ParserError « syntax » pour un SDL mal formé."""
@@ -222,6 +225,11 @@ def read_sdl(text: str) -> GraphQLSchema:
         document = parse(text, no_location=True)
     except GraphQLSyntaxError as exc:
         raise ParserError("syntax", exc.message) from None
+    except RecursionError:
+        # graphql-core lit le SDL récursivement : un fichier très imbriqué épuise la pile.
+        # Refus de syntaxe qui le dit, comme `yaml_too_deep`, plutôt que `parser_crashed`
+        # qui accuse le parseur (ticket aeaf6ab4).
+        raise ParserError("syntax", TOO_DEEP) from None
     schema = GraphQLSchema()
     for node in document.definitions:
         if isinstance(node, ast.SchemaDefinitionNode | ast.SchemaExtensionNode):
@@ -364,6 +372,8 @@ def executable_schema(path: str, raw: bytes) -> graphql.GraphQLSchema:
         return graphql.build_ast_schema(parse(text))
     except GraphQLSyntaxError as exc:
         raise ParserError("syntax", exc.message) from None
+    except RecursionError:
+        raise ParserError("syntax", TOO_DEEP) from None  # même refus que `read_sdl`
     except ValueError as exc:
         raise ParserError("syntax", str(exc)) from None
     except (graphql.GraphQLError, TypeError, KeyError, AttributeError) as exc:

@@ -4,6 +4,7 @@ contrat partagé avec `urban-archimate` (le modèle hydraté passe son JSON Sche
 
 from __future__ import annotations
 
+import json
 import subprocess
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from ossie_studio.cartographie.catalog import catalog
 from ossie_studio.cartographie.diagram import (
     Graphic,
     Rules,
+    _shape,
     contract_schema,
     diagram_path,
     dump_diagram,
@@ -244,6 +246,29 @@ def test_fichiers_vides_illisibles_ou_hors_forme(root: Path) -> None:
     with pytest.raises(CartographieError) as missing:
         read_diagram(root, "absent")
     assert missing.value.code == "model_not_found" and missing.value.status == 404
+
+
+@pytest.mark.parametrize("bad", [".nan", ".inf", "-.inf", "1.0e+999"])
+def test_graphique_coordonnee_non_finie_lue_comme_zero(bad: str) -> None:
+    """Ticket 04660086 (2), comme 9fd73cf5 pour BPMN et DMN : un nombre non fini du
+    graphique partait dans l'aperçu des modèles, impossible à écrire en JSON. Une taille
+    non finie est retirée (taille par défaut) : 0 serait refusé par le contrat, et le
+    modèle ne pourrait plus être enregistré. (Une largeur négative est déjà refusée par
+    le contrat : `l` reçoit la valeur positive.)"""
+    size = bad.lstrip("-")
+    text = (
+        f"vues: {{V: {{noeuds: {{N1: {{x: {bad}, y: 60, l: {size}, h: 70}}}},"
+        f" connexions: {{C1: {{points: [{{x: {bad}, y: 95}}],"
+        f" libelle: {{position: 0.5, dx: {bad}, dy: -12}}}}}}}}}}"
+    )
+    graphic = parse_graphic(text)
+    view = graphic.views["V"]
+    assert view.nodes["N1"] == {"x": 0.0, "y": 60, "h": 70}
+    assert view.connections["C1"]["points"] == [{"x": 0.0, "y": 95}]
+    assert view.connections["C1"]["libelle"]["dx"] == 0.0
+    json.dumps(graphic.document(), allow_nan=False)
+    # Ce qui est relu s'enregistre : `save_diagram` repasse le document par le contrat.
+    assert _shape("graphic", "", graphic.document()) == []
 
 
 # --- Critère 2 : chacun des cinq contrôles, avec l'identifiant en cause ------------------

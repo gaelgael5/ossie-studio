@@ -42,6 +42,7 @@ sur une ligne : déplacer un nœud ne change qu'une ligne, du seul fichier graph
 from __future__ import annotations
 
 import json
+import math
 import re
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
@@ -97,6 +98,7 @@ CLEANED_ON_OPEN = frozenset({"model_document_unused"})
 
 # Ordre d'écriture des clés (celui du contrat).
 _NODE_GEOMETRY = ("x", "y", "relatif", "dx", "dy", "l", "h")
+_SIZES = frozenset({"l", "h"})
 _CONNECTION_GEOMETRY = ("ancre_source", "ancre_cible", "points", "libelle", "libelles")
 # `largeur` : une étiquette élargie à la souris (urban-archimate 0.2.4, ticket 4500481f).
 _LABEL = ("position", "dx", "dy", "largeur")
@@ -478,7 +480,27 @@ class Graphic:
 def parse_graphic(text: str, path: str = "") -> Graphic:
     """Lit un fichier graphique (vide : aucun dessin). Lève CartographieError
     « graphic_unreadable » ou « graphic_invalid »."""
-    return graphic_from(_load("graphic", path, text))
+    return graphic_from(_finite(_load("graphic", path, text)))
+
+
+def _finite(value: Any) -> Any:
+    """Ticket 04660086, comme 9fd73cf5 pour BPMN et DMN : YAML lit `.nan`, `.inf` et
+    `1.0e999` comme des nombres que le contrat accepte, et un nombre non fini dans
+    l'aperçu des modèles fait échouer sa réponse JSON. Repli à 0 à la lecture : la forme
+    est déplacée, le fichier reste intact tant qu'on ne déplace rien. Une largeur ou une
+    hauteur non finie est retirée (taille par défaut) : 0 serait refusé par le contrat
+    (`exclusiveMinimum`) et le modèle ne pourrait plus être enregistré."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return 0.0
+    if isinstance(value, dict):
+        return {
+            k: _finite(v)
+            for k, v in value.items()
+            if not (k in _SIZES and isinstance(v, float) and not math.isfinite(v))
+        }
+    if isinstance(value, list):
+        return [_finite(v) for v in value]
+    return value
 
 
 def graphic_from(data: dict[str, Any]) -> Graphic:

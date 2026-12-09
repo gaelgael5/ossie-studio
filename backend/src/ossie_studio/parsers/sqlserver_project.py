@@ -81,6 +81,17 @@ _SCHEMA_JSON_RE = re.compile(
     r"^(?:(?P<schema>[^.]+)\.)?(?P<table>[^.]+)\.(?P<col>[^.]+)\.schema\.json$", re.IGNORECASE
 )
 _GO_RE = re.compile(r"^\s*GO\s*(--.*)?$", re.IGNORECASE)
+# `ALTER TABLE t [WITH CHECK|NOCHECK] CHECK|NOCHECK CONSTRAINT c`, que SSDT écrit après
+# chaque clef étrangère : sqlglot ne le connaît pas et le rend en `Command`. Il n'active
+# ou ne suspend qu'une contrainte déjà lue : ignoré sans note (ticket aeaf6ab4). Ancré sur
+# toute l'instruction : sans point-virgule, sqlglot range l'ordre suivant dans le même
+# `Command`, et ce `CREATE TABLE` perdu doit rester signalé.
+_SQL_NAME = r"""(?:\[[^\]]*\]|"[^"]*"|[\w@#$]+)"""
+_CONSTRAINT_TOGGLE_RE = re.compile(
+    rf"^\s*TABLE\s+{_SQL_NAME}(?:\s*\.\s*{_SQL_NAME})*\s+(?:WITH\s+(?:NO)?CHECK\s+)?"
+    rf"(?:NO)?CHECK\s+CONSTRAINT\s+(?:ALL|{_SQL_NAME}(?:\s*,\s*{_SQL_NAME})*)\s*;?\s*$",
+    re.IGNORECASE,
+)
 
 # Ordres connus mais sans intérêt pour les schémas (ignorés sans signalement).
 _IGNORABLE = tuple(
@@ -198,6 +209,12 @@ def _raw_type(batch: str, col_name: str) -> str:
     )
     match = pattern.search(batch)
     return match.group(1).strip() if match else ""
+
+
+def _is_constraint_toggle(expr: exp.Expression) -> bool:
+    if not isinstance(expr, exp.Command) or str(expr.this).upper() != "ALTER":
+        return False
+    return bool(_CONSTRAINT_TOGGLE_RE.match(str(expr.expression or "")))
 
 
 @dataclass
@@ -973,7 +990,7 @@ class SqlServerProjectParser:
         if isinstance(expr, exp.Execute):
             _handle_extended_property(expr, path, line, objs)
             return True
-        if isinstance(expr, _IGNORABLE):
+        if isinstance(expr, _IGNORABLE) or _is_constraint_toggle(expr):
             return False  # grant, insert, set, use… : connu, ignoré
         # Ordre non reconnu (ni table/vue/contrainte/propriété, ni DDL connu).
         try:
