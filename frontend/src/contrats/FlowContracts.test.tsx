@@ -16,7 +16,7 @@ function summary(key: string, name: string) {
   return { key, name, format: 'openapi', path: 'p', versions_deposited: 1, versions_raw: 0, versions_signaled: 0, documents: 0, problems: [], state: null }
 }
 
-function setup(value: unknown, capabilities = ['contrats:read', 'cartographie:write']) {
+function setup(value: unknown, capabilities = ['contrats:read', 'cartographie:write'], editable = true) {
   const onChange = vi.fn()
   vi.stubGlobal(
     'fetch',
@@ -26,6 +26,20 @@ function setup(value: unknown, capabilities = ['contrats:read', 'cartographie:wr
       else if (url === BASE) body = { contracts: [summary('CTR-COMMANDES', 'API Commandes'), summary('CTR-CLIENTS', 'API Clients')], problems: [], formats: [] }
       else if (url === `${BASE}/CTR-COMMANDES`) {
         body = { ...summary('CTR-COMMANDES', 'API Commandes'), versions: [], document_list: [], flows: [], operations: ['GET /commandes', 'POST /commandes'] }
+      } else if (url === `${BASE}/CTR-TEST`) {
+        // Un contrat de fichiers (ticket 9d0054a7) : des fichiers, pas d'opération.
+        body = {
+          ...summary('CTR-TEST', 'Contrat de test'),
+          format: 'fichiers',
+          versions: [],
+          document_list: [],
+          flows: [],
+          operations: [],
+          files: [
+            { key: 'fichier-a', name: 'FICHIER_A' },
+            { key: 'fichier-b', name: 'FICHIER_B' },
+          ],
+        }
       } else if (url === `${BASE}/CTR-CLIENTS`) {
         body = { ...summary('CTR-CLIENTS', 'API Clients'), versions: [], document_list: [], flows: [], operations: ['GET /clients'] }
       }
@@ -35,7 +49,7 @@ function setup(value: unknown, capabilities = ['contrats:read', 'cartographie:wr
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <MemoryRouter>
-        <FlowContractsEditor value={value} editable onChange={onChange} />
+        <FlowContractsEditor value={value} editable={editable} onChange={onChange} />
       </MemoryRouter>
     </QueryClientProvider>,
   )
@@ -79,5 +93,30 @@ describe('Relation Flux → contrats (ticket 38b57b11)', () => {
     const onChange = setup([{ contrat: 'CTR-CLIENTS' }])
     await userEvent.click(await screen.findByRole('button', { name: 'Retirer le contrat CTR-CLIENTS' }))
     expect(onChange).toHaveBeenCalledWith(undefined)
+  })
+})
+
+describe('Relation Flux → contrat de fichiers et fichier (ticket 9d0054a7)', () => {
+  it('un contrat de fichiers propose ses fichiers par leur nom, pas d’opération', async () => {
+    const onChange = setup([{ contrat: 'CTR-TEST' }])
+    const file = await screen.findByLabelText('Fichier du contrat CTR-TEST')
+    expect(within(file).getAllByRole('option').map((o) => o.textContent)).toEqual(['Tous les fichiers (contrat entier)', 'FICHIER_A', 'FICHIER_B'])
+    expect(screen.queryByLabelText('Opération du contrat CTR-TEST')).not.toBeInTheDocument()
+    await userEvent.selectOptions(file, 'FICHIER_B')
+    expect(onChange).toHaveBeenCalledWith([{ contrat: 'CTR-TEST', fichier: 'fichier-b' }])
+  })
+
+  it('un fichier disparu du contrat reste proposé par sa clé ; revenir au contrat entier retire le fichier', async () => {
+    const onChange = setup([{ contrat: 'CTR-TEST', fichier: 'fichier-z' }])
+    const file = await screen.findByLabelText('Fichier du contrat CTR-TEST')
+    expect(file).toHaveValue('fichier-z')
+    await userEvent.selectOptions(file, '')
+    expect(onChange).toHaveBeenCalledWith([{ contrat: 'CTR-TEST' }])
+  })
+
+  it('en lecture, le flux affiche le nom du fichier cité', async () => {
+    setup([{ contrat: 'CTR-TEST', fichier: 'fichier-b' }], ['contrats:read'], false)
+    expect(await screen.findByText('· FICHIER_B')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Fichier du contrat CTR-TEST')).not.toBeInTheDocument()
   })
 })

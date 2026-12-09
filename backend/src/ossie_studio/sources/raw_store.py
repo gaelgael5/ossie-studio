@@ -45,11 +45,11 @@ class RawCollection:
     unchanged: int
     reevaluated: int
     # Libellé et type de la source à sa collecte (ticket 490a4b3c) : ce que l'Explorateur
-    # montre d'une source que la vue de la personne ne déclare pas. Vides avant 0094.
+    # montre d'une source que la vue de la personne ne déclare pas. Vides avant 0095.
     source_label: str = ""
     source_type: str = ""
     # Connexion et paramètres du manifeste collecté (décision de Gael, ticket e59f8a26) :
-    # une autre branche ne déclare pas la même source autrement. None avant 0097.
+    # une autre branche ne déclare pas la même source autrement. None avant 0098.
     source_connection: str = ""
     source_parameters: dict[str, Any] | None = None
 

@@ -1,5 +1,5 @@
 """Index de travail des collectes (`scan_files`), par (espace, source) depuis la décision de
-Gael (ticket e59f8a26, migration 0097) : écriture, lecture, nettoyage, et la migration
+Gael (ticket e59f8a26, migration 0098) : écriture, lecture, nettoyage, et la migration
 devant une base où l'index était par branche."""
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from ossie_studio.sources.scan_service import (
 from tests.test_raw_store import _space
 
 MIGRATION = (
-    Path(__file__).parents[1] / "src/ossie_studio/db/migrations/0097_scan_files_per_space.sql"
+    Path(__file__).parents[1] / "src/ossie_studio/db/migrations/0098_scan_files_per_space.sql"
 ).read_text(encoding="utf-8")
 
 
@@ -55,7 +55,7 @@ async def test_remise_a_plat_par_espace_la_derniere_collecte_remplace_l_index(
 async def test_un_meme_chemin_deux_fois_pour_une_source_est_refuse_par_la_base(
     conn: asyncpg.Connection,
 ) -> None:
-    """La clé (espace, source, chemin) est unique en base (migration 0097)."""
+    """La clé (espace, source, chemin) est unique en base (migration 0098)."""
     space_id = await _space(conn)
     with pytest.raises(asyncpg.UniqueViolationError):
         await db_replace_scan_files(
@@ -79,11 +79,11 @@ async def test_nettoyage_a_la_publication_garde_l_index_d_une_source_encore_coll
     assert await _paths(conn, space_id, "orpheline") == []
 
 
-# --- La migration 0097 devant un index par branche ----------------------------------------
+# --- La migration 0098 devant un index par branche ----------------------------------------
 
 
 async def _back_to_branch_key(conn: asyncpg.Connection) -> None:
-    """Le schéma d'avant 0097, comme le trouve une base existante."""
+    """Le schéma d'avant 0098, comme le trouve une base existante."""
     await conn.execute(
         """
         DROP INDEX scan_files_source_path;

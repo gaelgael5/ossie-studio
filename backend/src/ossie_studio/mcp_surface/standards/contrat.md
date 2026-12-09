@@ -2,7 +2,8 @@
 
 A contract is **an API and its versions**, in one format: `openapi` (OpenAPI 3.x), `graphql`
 (SDL, or a JSON introspection result), `wsdl` (WSDL 1.1) or `avro` (an `.avsc` schema or an
-`.avpr` protocol, JSON; the IDL `.avdl` is not read). It lives in the Contracts space and is
+`.avpr` protocol, JSON; the IDL `.avdl` is not read) — or **a files contract** (`fichiers`),
+written in Ossie (see « Files contracts » below). It lives in the Contracts space and is
 filed in a **domain** (required): its files are named flat under `contrats/`, prefixed with
 the domain and the key in lowercase (`contrats/<domain>.<key>.contrat.yaml`,
 `<domain>.<key>.<version>.version.<ext>`, `<domain>.<key>.<document>.document.md`…);
@@ -31,7 +32,7 @@ cle: CTR-COMMANDES
 nom: API Commandes
 description: |                  # optional, Markdown: what the API is for, who uses it
   Les commandes passées en ligne, pour la logistique et la facturation.
-format: openapi                 # openapi | graphql | wsdl | avro, frozen
+format: openapi                 # openapi | graphql | wsdl | avro | fichiers, frozen
 versions:
   - version: v1
     fichier: versions/v1.yaml   # deposited (written by contrat_version / deposit_contract)
@@ -154,6 +155,101 @@ schemas:
   other formats are not analysed.
 - A schema used by several contracts is duplicated in each: there is no shared catalogue.
 
+## Files contracts (format `fichiers`)
+
+A **files contract** describes files exchanged between parties (CSV-like files with a
+separator): several files, their columns, value lists, and optionally a **controlling column**
+whose value decides, line by line, which party emits it and what the other columns may hold. It
+is **written in Ossie**: nothing is deposited (`contract_version_not_depositable`), and only the
+**latest** version is written; the older ones are frozen (`contract_version_frozen`).
+
+1. Create the contract with `write_documents` (document type `contrat`, `format: fichiers`, no
+   `versions`).
+2. `create_files_contract_version` (e.g. `1.0`): the first version is empty; a next version is a
+   full copy of the latest one, which becomes frozen.
+3. `write_files_contract`: add or replace, **in one call**, `parties`, `listes` and whole
+   `fichiers` (a file with all its columns and rules). What is not given is kept; nothing is ever
+   removed by it. Remove with `remove_files_contract_items` (files, lists, parties, by key).
+4. `set_files_contract_version_note`: what changed in the version, for the partners.
+
+Read with `read_document`: document type `contrat` for the versions (`note`, `mis_a_jour_le`), and
+`contrat_version` for a version's content, in **the same shape** as `write_files_contract`
+writes. Same checks and refusal codes as the screen (`contract_files_…`); the first blocking
+problem refuses the whole call and nothing is written; the message says what to fix. A file
+without columns is only reported (`contract_files_file_no_column`). Replaying a write changes
+nothing.
+
+The content of a version — `parties`, `listes`, `fichiers` (an invented example):
+
+```yaml
+parties:
+  - cle: partie-a                 # lowercase, digits, hyphens; frozen
+    nom: Partie A
+  - cle: partie-b
+    nom: Partie B
+listes:
+  - cle: type-ligne
+    nom: Type de ligne
+    valeurs:
+      - valeur: TYPE_1
+        description: Ligne d'ouverture
+      - valeur: TYPE_2
+  - cle: codes
+    nom: Codes
+    valeurs: [{valeur: C1}, {valeur: C2}, {valeur: C3}]
+fichiers:
+  - cle: fichier-b                # frozen: Flows of the map point to it
+    nom: FICHIER_B
+    emetteurs: [partie-a, partie-b]
+    modele_nom: FICHIER_B_<AAAAMMJJ>_<NNN>.csv
+    forme:
+      type: separateur            # the only shape today
+      separateur: ","             # "\t" for a tab
+      encodage: utf-8
+      bom: true
+      entete: true                # first line = column names
+      guillemet: '"'
+      echappement: '"'            # one character each
+    colonnes:                     # in order: the column number follows the order
+      - nom: TypeLigne
+        type: texte               # texte | entier | decimal | date | date-heure | booleen
+        longueur: 20
+        obligation: obligatoire   # default obligation: obligatoire | facultative | vide
+        liste: type-ligne
+      - nom: Code
+        type: texte
+        obligation: facultative
+        liste: codes
+      - nom: Attributs            # a column holding a list of key-value pairs
+        type: texte
+        obligation: facultative
+        plusieurs:
+          separateur: "|"
+          paire: "="              # omit for plain values (V1|V2)
+          cles:
+            - {cle: CLE_A, type: texte, liste: codes}
+            - {cle: CLE_B, type: decimal}
+            - {cle: CLE_C, type: texte, format: "[A-Z]{2}[0-9]{4}"}
+    commande: TypeLigne           # optional: the controlling column (it needs a list)
+    regles:                       # one per value of its list
+      - valeur: TYPE_2
+        emetteur: partie-b
+        colonnes:                 # only what changes for this value
+          - colonne: Code
+            obligation: obligatoire
+            valeurs: [C1, C2]     # allowed values, from the column's list
+          - colonne: Attributs
+            cles: [CLE_A]         # allowed keys, from the column's catalog
+```
+
+- A rule cites a column of the file (`contract_files_rule_column_unknown`) and a value of the
+  controlling column's list (`contract_files_rule_value_unknown`); its allowed values belong to
+  the column's list (`contract_files_value_not_allowed`), its keys to the catalog
+  (`contract_files_key_not_allowed`). A party, a list must be declared (same call or before).
+- Replacing a value list removes, from the rules, the values it no longer has.
+- Point Flows of the map to the contract and one of its files (`fichier`, see `carto-objet`),
+  never to values of a column.
+
 ## Searching
 
 `list_documents` lists contracts and their documents from the index, without reading the files.
@@ -162,6 +258,13 @@ documents; on `contrat_document`, the subject and the text of a written document
 marked from raw is listed once, under the contract that exposes it (`source`, `chemin`), found by
 its subject; its text stays the raw document's and is not indexed again. A deposited contract is
 not collected in raw: this is the only way to find it by search.
+
+A files contract (format `fichiers`) is also found by what its **latest version** describes: the
+key, name, name pattern and description of a file; the name, example and description of a column;
+the keys of a column's catalog; the key, name and description of a list, and each of its values
+with its description; a rule's value, description and notes. Older versions are not searched: a
+value removed since no longer finds the contract, and a contract is listed once, whatever its
+number of versions.
 
 ## Flows
 

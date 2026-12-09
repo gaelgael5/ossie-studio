@@ -1,5 +1,5 @@
 """Une adresse désigne le même compte quelle que soit la casse (ticket 75931cee) : l'index
-unique insensible à la casse (migration 0093), ce que fait la migration devant des comptes
+unique insensible à la casse (migration 0094), ce que fait la migration devant des comptes
 déjà en double, la reprise au démarrage, et la lecture tant que des doublons existent.
 
 La connexion, l'inscription et l'OIDC dans le cas courant (pas de doublon) sont dans
@@ -32,7 +32,7 @@ from ossie_studio.users.emails import (
 from tests.conftest import bootstrap_admin, create_plain_user, db_fetchval, make_settings
 
 MIGRATION = (
-    Path(__file__).parents[1] / "src/ossie_studio/db/migrations/0093_users_email_lower_unique.sql"
+    Path(__file__).parents[1] / "src/ossie_studio/db/migrations/0094_users_email_lower_unique.sql"
 ).read_text(encoding="utf-8")
 UPPER, LOWER = "Jean.Dupont@exemple.fr", "jean.dupont@exemple.fr"
 PASSWORD_UPPER, PASSWORD_LOWER = "motdepasse-solide-1", "motdepasse-solide-2"

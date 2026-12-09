@@ -31,7 +31,7 @@ def _canonical(value: Any) -> str:
 def settings_differences(collected: RawCollection, manifest: SourceManifest) -> list[str]:
     """Les réglages de `manifest` qui diffèrent de la collecte de l'espace, nommés comme
     dans le manifeste (`type`, `connection`, `parameters.<clé>`). Vide : la déclaration
-    est conforme, ou la collecte n'a pas inscrit ses réglages (avant la migration 0097),
+    est conforme, ou la collecte n'a pas inscrit ses réglages (avant la migration 0098),
     auquel cas rien ne permet de comparer et la déclaration passe."""
     if collected.source_parameters is None:
         return []

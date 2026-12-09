@@ -79,6 +79,6 @@ def test_parametre_ajoute_ou_retire_et_type_change_sont_des_differences() -> Non
 
 
 def test_collecte_d_avant_la_migration_rien_a_comparer() -> None:
-    """Paramètres non inscrits (collecte d'avant 0097) : la déclaration passe."""
+    """Paramètres non inscrits (collecte d'avant 0098) : la déclaration passe."""
     manifest = _manifest(connection="gitlab", parameters={"repository": "x"})
     assert settings_differences(_collected(source_parameters=None), manifest) == []

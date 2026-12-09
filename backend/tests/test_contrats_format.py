@@ -288,9 +288,13 @@ def test_creer_deposer_rediger_retirer(tmp_path: Path) -> None:
     created = Contract("CTR-COLIS", "API Colis", "graphql", domain="ventes")
     assert save_contract(root, created, create=True) == []
     assert [p.code for p in save_contract(root, created, create=True)] == ["contract_key_duplicate"]
-    updated, replaced = deposit_version(root, "CTR-COLIS", "v1", "schema.graphql", _SDL.encode())
+    updated, replaced = deposit_version(
+        root, "CTR-COLIS", "v1", "schema.graphql", _SDL.encode(), now="2026-01-02T03:04:05Z"
+    )
     assert not replaced
-    assert updated.versions == (ContractVersion("v1", file="versions/v1.graphql"),)
+    assert updated.versions == (
+        ContractVersion("v1", file="versions/v1.graphql", updated_at="2026-01-02T03:04:05Z"),
+    )
     assert (root / "contrats/ventes.ctr-colis.v1.version.graphql").read_text("utf-8") == _SDL
     # Un fichier déposé ne produit rien dans raw : aucune source n'est touchée.
     assert not (root / "sources").exists()
@@ -421,6 +425,36 @@ def test_url_a_jeton_acceptee_masquee_a_l_ecran_intacte_dans_git(tmp_path: Path)
     assert url in (root / "contrats/ventes.api.contrat.yaml").read_text("utf-8")
 
 
+def test_date_de_mise_a_jour_au_depot(tmp_path: Path) -> None:
+    """Ticket 4fe25600 : « Mise à jour le » = le dernier dépôt qui a changé le fichier."""
+    root = tmp_path / "espace"
+    root.mkdir()
+    save_contract(root, Contract("CTR-A", "A", "openapi", domain="ventes"), create=True)
+    first, _ = deposit_version(
+        root, "CTR-A", "v1", "v1.yaml", _OPENAPI_V1.encode(), now="2026-01-02T03:04:05Z"
+    )
+    assert first.versions[0].updated_at == "2026-01-02T03:04:05Z"
+    manifest = yaml.safe_load((root / "contrats/ventes.ctr-a.contrat.yaml").read_text("utf-8"))
+    assert manifest["versions"][0]["mis_a_jour_le"] == "2026-01-02T03:04:05Z"
+    assert read_contracts(root).contracts[0].versions[0].updated_at == "2026-01-02T03:04:05Z"
+    # Le même fichier redéposé : la version n'a pas changé, elle garde sa date.
+    same, replaced = deposit_version(
+        root, "CTR-A", "v1", "v1.yaml", _OPENAPI_V1.encode(), now="2026-03-04T05:06:07Z"
+    )
+    assert replaced
+    assert same.versions[0].updated_at == "2026-01-02T03:04:05Z"
+    # Un contenu différent : la date suit.
+    changed = _OPENAPI_V1.replace("version: 1.0.0", "version: 1.0.1")
+    other, _ = deposit_version(
+        root, "CTR-A", "v1", "v1.yaml", changed.encode(), now="2026-03-04T05:06:07Z"
+    )
+    assert other.versions[0].updated_at == "2026-03-04T05:06:07Z"
+    # Sans date fournie, l'horloge (UTC, à la seconde).
+    third, _ = deposit_version(root, "CTR-A", "v2", "v2.yaml", _OPENAPI_V1.encode())
+    assert len(third.versions[1].updated_at) == len("2026-01-02T03:04:05Z")
+    assert third.versions[1].updated_at.endswith("Z")
+
+
 def test_formats_reconnus_au_depot() -> None:
     assert detect_format("v1.yaml", _OPENAPI_V1.encode()) == "openapi"
     assert detect_format("s.graphql", _SDL.encode()) == "graphql"
@@ -441,7 +475,10 @@ def test_deux_ecritures_identiques_memes_octets(tmp_path: Path) -> None:
             save_contract(root, Contract("CTR-A", "A", "openapi", domain="ventes"), create=True)
             == []
         )
-        deposit_version(root, "CTR-A", "v1", "v1.yaml", _OPENAPI_V1.encode())
+        # La date du dépôt est fixée : seule l'horloge pourrait faire différer les octets.
+        deposit_version(
+            root, "CTR-A", "v1", "v1.yaml", _OPENAPI_V1.encode(), now="2026-01-02T03:04:05Z"
+        )
     for rel in ("contrats/ventes.ctr-a.contrat.yaml", "contrats/ventes.ctr-a.v1.version.yaml"):
         assert (first / rel).read_bytes() == (second / rel).read_bytes()
     assert dump_contract(_COMMANDES) == dump_contract(parse_contract(dump_contract(_COMMANDES)))

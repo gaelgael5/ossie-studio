@@ -85,6 +85,8 @@ describe('Schémas complémentaires sur la fiche du contrat (ticket 91d29a37)', 
     // L'opération disparue vient après, et son schéma est signalé, pas supprimé.
     expect(within(zone).getByRole('heading', { name: 'POST /anciens' })).toBeInTheDocument()
     expect(within(zone).getByText(/L’opération n’existe dans aucune version du contrat/)).toBeInTheDocument()
+    // Ticket 93a2df79 : seul un contrat de fichiers a son PDF aujourd'hui.
+    expect(screen.queryByRole('link', { name: /PDF/ })).toBeNull()
   })
 
   it('ajouter un schéma : seules les opérations du contrat sont proposées, JSON Schema par défaut', async () => {

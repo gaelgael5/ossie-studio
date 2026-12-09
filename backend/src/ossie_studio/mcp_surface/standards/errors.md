@@ -57,6 +57,13 @@ fields at the top level (`error` for the code, `path` in your request, `message`
   lists the possible ones); `list_filter_invalid`: a filter value of the wrong form.
 - `schema_document_type_untyped`: the content of that document type depends on no type; read its standard.
 
+## Actions
+
+The other writing primitives (actions such as `deposit_contract` or `write_files_contract`)
+return one error at a time: `error` (the screen's code, e.g. `contract_files_rule_column_unknown`),
+`detail` (the element at fault, e.g. `1.0 · fichier-b · TYPE_2 · Inconnue`) and, for the Contracts
+space, `message` (in French: what is wrong and what to fix). Nothing is written.
+
 ## Space, branch and view
 
 Every primitive refuses these before anything else, with what to pass instead:

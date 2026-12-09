@@ -32,6 +32,12 @@ Content — the object's file, keys in this order:
   (Avro), looked up in every version of the contract. A reference to an unknown contract or a missing operation is **not refused**: it is
   reported on the relationship (`flow_contract_unknown`, `flow_operation_unknown`) and at
   publication.
+  For a files contract (format `fichiers`), an entry cites a **file** instead of an operation:
+  `{contrat: CTR-KEY, fichier: file-key}`, `fichier` optional and never together with
+  `operation`. The file is looked up in every version of the contract. Citing a file key that no
+  version holds is **refused** when the reference is new (`flow_file_unknown`); a file removed
+  from the contract later only makes the existing reference reported, never removed. Point to the
+  contract and the file only, never to values of a column.
 
 An object used by a relationship or kept by a model cannot be deleted: delete the relationships in
 the same batch, or remove it from the models first.

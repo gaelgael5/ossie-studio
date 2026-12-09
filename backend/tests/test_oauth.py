@@ -969,7 +969,7 @@ async def test_client_jamais_connecte_purge_au_bout_de_30_jours(
 async def test_client_d_avant_le_suivi_des_connexions_jamais_purge(
     app: FastAPI, admin: AsyncClient
 ) -> None:
-    """Ticket 9685c84c, lecture prudente : un client enregistré avant la migration 0099 dont la
+    """Ticket 9685c84c, lecture prudente : un client enregistré avant la migration 0100 dont la
     connexion a déjà été purgée est indiscernable d'un client jamais utilisé (marque inconnue,
     nulle) ; il n'est pas supprimé, une suppression étant irréversible."""
     from ossie_studio.oauth.service import db_purge_oauth

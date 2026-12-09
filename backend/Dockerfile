@@ -2,8 +2,12 @@ FROM python:3.12-slim
 
 # git est requis dans l'image du backend : il descend et versionne les sources
 # et les espaces de travail (volumes mappés).
+# Pango, HarfBuzz et les polices DejaVu : WeasyPrint met en pages le PDF d'une version de
+# contrat (ticket docflow 93a2df79). libharfbuzz-subset0 allège les polices embarquées et
+# rend le PDF d'une version figée identique d'un téléchargement à l'autre.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends git ca-certificates \
+        libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=ghcr.io/astral-sh/uv:0.11.32 /uv /usr/local/bin/uv

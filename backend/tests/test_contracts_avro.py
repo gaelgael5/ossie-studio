@@ -495,13 +495,17 @@ def test_deposer_un_avsc_et_un_avpr(tmp_path: Path) -> None:
     contract = Contract("CTR-EVENEMENTS", "Évènements commandes", "avro", domain="ventes")
     assert save_contract(root, contract, create=True) == []
     assert suggest_version_name(contract, _COMMANDE_AVSC.encode()) == "v1"
-    deposit_version(root, "CTR-EVENEMENTS", "v1", "commande.avsc", _COMMANDE_AVSC.encode())
-    deposit_version(root, "CTR-EVENEMENTS", "v2", "commandes.avpr", _PROTOCOLE_AVPR.encode())
+    # La date du dépôt est enregistrée (« mise à jour le », ticket 4fe25600) : fixée ici.
+    now = "2026-01-01T00:00:00Z"
+    deposit_version(root, "CTR-EVENEMENTS", "v1", "commande.avsc", _COMMANDE_AVSC.encode(), now=now)
+    deposit_version(
+        root, "CTR-EVENEMENTS", "v2", "commandes.avpr", _PROTOCOLE_AVPR.encode(), now=now
+    )
     written = read_contract(root, "CTR-EVENEMENTS")
     assert written is not None
     assert written.versions == (
-        ContractVersion("v1", file="versions/v1.avsc"),
-        ContractVersion("v2", file="versions/v2.avpr"),
+        ContractVersion("v1", file="versions/v1.avsc", updated_at=now),
+        ContractVersion("v2", file="versions/v2.avpr", updated_at=now),
     )
     assert (root / "contrats/ventes.ctr-evenements.v2.version.avpr").read_text(
         "utf-8"

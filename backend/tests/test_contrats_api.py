@@ -321,6 +321,10 @@ def test_capacites_au_catalogue() -> None:
     """Ticket 68127c0e : deux capacités, déclinables par espace."""
     assert {"contrats:read", "contrats:write"} <= ALL_CAPABILITIES
     assert {"contrats:read", "contrats:write"} <= SPACE_SCOPED
+    # Ticket a5207031 : « Contrats : diffuser » (lien public), déclinable par espace ;
+    # seul Administrateur l'a d'office (il a tout le catalogue).
+    assert "contrats:share" in ALL_CAPABILITIES
+    assert "contrats:share" in SPACE_SCOPED
 
 
 async def _as(app: FastAPI, email: str, capabilities: list[str]) -> AsyncClient:

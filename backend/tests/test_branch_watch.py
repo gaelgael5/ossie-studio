@@ -46,7 +46,7 @@ FORGE_URLS = {
     "azure_devops": "https://dev.azure.com/org",
 }
 FEED_URL_MIGRATION = (
-    Path(__file__).parents[1] / "src/ossie_studio/db/migrations/0095_branch_watch_feed_url.sql"
+    Path(__file__).parents[1] / "src/ossie_studio/db/migrations/0096_branch_watch_feed_url.sql"
 ).read_text()
 
 
@@ -1140,7 +1140,7 @@ async def test_jeton_de_flux_d_un_espace_ne_suit_pas_l_adresse_de_sa_connexion(
 async def test_migration_adresse_du_jeton_de_flux_reprend_celle_de_la_connexion(
     env: Env,
 ) -> None:
-    """La migration 0095 donne aux flux existants l'adresse actuelle de leur connexion
+    """La migration 0096 donne aux flux existants l'adresse actuelle de leur connexion
     (source : par son slug ; espace : la connexion de l'espace). Rejouable."""
     async with env.app.state.pool.acquire() as conn:
         gitlab_id = await conn.fetchval(

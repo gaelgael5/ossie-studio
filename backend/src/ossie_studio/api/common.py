@@ -187,6 +187,8 @@ CartographieAccess = Annotated[
 ]
 ContratsRead = Annotated[User, Depends(require_capability("contrats:read"))]
 ContratsWrite = Annotated[User, Depends(require_capability("contrats:write"))]
+# Créer et désactiver le lien public d'un contrat (ticket a5207031).
+ContratsShare = Annotated[User, Depends(require_capability("contrats:share"))]
 DefinitionsRead = Annotated[User, Depends(require_capability("definitions:read"))]
 DefinitionsWrite = Annotated[User, Depends(require_capability("definitions:write"))]
 DocumentationRead = Annotated[User, Depends(require_capability("documentation:read"))]

@@ -34,7 +34,7 @@ class ScanFile:
         )
 
 
-# Décision de Gael (ticket e59f8a26, migration 0097) : l'index de travail est par
+# Décision de Gael (ticket e59f8a26, migration 0098) : l'index de travail est par
 # (espace, source), comme le raw qu'il décrit. Par branche, la collecte l'écrivait pour la
 # branche qui lançait et l'Explorateur le lisait pour la branche regardée : « dernière
 # collecte » et badges d'erreur contredisaient les objets montrés.

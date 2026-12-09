@@ -1,5 +1,5 @@
 """Droits tenus par personne sur un espace : l'administrer, le supprimer (décision de
-Gael, ticket 19a24032 ; table `space_user_rights`, migration 0096).
+Gael, ticket 19a24032 ; table `space_user_rights`, migration 0097).
 
 La lecture qui décide d'un accès est dans `profiles/service.load_capabilities` ; ce
 module porte les écritures et les listes que montrent l'écran et la liste des espaces."""
@@ -95,7 +95,7 @@ async def db_find_user_by_email(conn: asyncpg.Connection, email: str) -> asyncpg
     administrateur d'espace n'a pas forcément `users:read` : il désigne par l'adresse,
     sans parcourir la liste des comptes.
 
-    L'index unique `lower(email)` (migration 0093) n'est pas créé sur une base où deux
+    L'index unique `lower(email)` (migration 0094) n'est pas créé sur une base où deux
     adresses ne diffèrent que par la casse : l'adresse exacte l'emporte alors, et deux
     candidats sans adresse exacte ne désignent personne (jamais un compte au hasard)."""
     wanted = email.strip()

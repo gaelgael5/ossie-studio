@@ -710,7 +710,7 @@ async def _ana_declares_and_collects(app: FastAPI, sp: ApiSpace) -> None:
             "erp",
             before={},
             after=raw,
-            # Ce que la collecte inscrit avec le raw (migration 0094) : le libellé lu dans le
+            # Ce que la collecte inscrit avec le raw (migration 0095) : le libellé lu dans le
             # manifeste à ce moment-là — différent de celui du brouillon, pour le distinguer.
             info=CollectionInfo(
                 branch_slug="work/principale",

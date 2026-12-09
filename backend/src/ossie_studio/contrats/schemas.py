@@ -248,6 +248,8 @@ def flow_payload(use: FlowUse) -> dict[str, object]:
         "operation": use.operation,
         "schema": use.schema,
         "version": use.version,
+        # Le fichier cité d'un contrat de fichiers (ticket 9d0054a7), vide sinon.
+        "fichier": use.fichier,
         "broken": use.broken,
     }
 

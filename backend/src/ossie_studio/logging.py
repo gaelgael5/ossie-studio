@@ -41,10 +41,47 @@ def protect_http_logs() -> None:
             logger.addFilter(_UrlSecretFilter())
 
 
+# L'adresse d'une page publique de contrat porte le secret du lien (ticket a5207031) : il ne
+# doit figurer dans aucun journal du serveur. Uvicorn écrit l'adresse de chaque requête
+# dans son journal d'accès.
+_PUBLIC_LINK = re.compile(r"(/public/contrats/)[^/?#\s\"']+")
+_ACCESS_LOGGERS = ("uvicorn.access", "uvicorn.error")
+
+
+def redact_public_links(text: str) -> str:
+    """Le texte, avec le secret de chaque adresse de page publique remplacé par ***."""
+    return _PUBLIC_LINK.sub(r"\1***", text)
+
+
+class _PublicLinkFilter(logging.Filter):
+    """Masque le secret des pages publiques dans le message et dans chacun de ses
+    arguments. Les arguments gardent leur forme : le format d'accès d'uvicorn les
+    déballe un à un (client, méthode, adresse, version, statut)."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.msg, str):
+            record.msg = redact_public_links(record.msg)
+        if isinstance(record.args, tuple):
+            record.args = tuple(
+                redact_public_links(a) if isinstance(a, str) else a for a in record.args
+            )
+        return True
+
+
+def protect_access_logs() -> None:
+    """Pose (une seule fois) le masque des secrets de lien public sur les journaux
+    d'uvicorn."""
+    for name in _ACCESS_LOGGERS:
+        logger = logging.getLogger(name)
+        if not any(isinstance(f, _PublicLinkFilter) for f in logger.filters):
+            logger.addFilter(_PublicLinkFilter())
+
+
 def setup_logging() -> None:
     """Configure structlog : JSON hors terminal, rendu lisible en console."""
     logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="%(message)s")
     protect_http_logs()
+    protect_access_logs()
     renderer: structlog.typing.Processor
     if sys.stderr.isatty():
         renderer = structlog.dev.ConsoleRenderer()

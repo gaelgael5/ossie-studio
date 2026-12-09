@@ -61,6 +61,8 @@ dependencies = [
     # chaque reconstruction d'index ; avec `re`, un seul motif mal écrit pouvait la bloquer
     # des minutes. RE2 garantit un temps linéaire. Épinglé : la syntaxe admise en dépend.
     "google-re2==1.1.20251105",
+    "weasyprint>=66",
+    "markdown-it-py>=3",
 ]
 
 [dependency-groups]
@@ -77,6 +79,7 @@ dev = [
     "types-PyYAML>=6.0",
     "types-jsonschema>=4.26.0.20261006",
     "pytest-xdist>=3.6",
+    "pypdf>=5",
 ]
 
 [build-system]
@@ -137,5 +140,7 @@ module = [
     "openpyxl.*",
     "lxml",
     "lxml.*",
+    "weasyprint",
+    "weasyprint.*",
 ]
 ignore_missing_imports = true

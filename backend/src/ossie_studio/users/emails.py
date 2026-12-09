@@ -3,7 +3,7 @@
 Une seule règle pour la connexion, l'analyse de l'adresse, l'inscription, le mot de passe
 oublié et le rattachement OIDC : la comparaison se fait en base, `lower(email) = lower($1)`
 des deux côtés — la même expression que l'index unique `uq_users_email_lower` (migration
-0093), pour que la lecture et la contrainte ne divergent jamais.
+0094), pour que la lecture et la contrainte ne divergent jamais.
 
 Depuis la décision de Gael du 9 décembre 2026, un compte **créé** range son adresse en
 minuscules (`stored_email`) ; les comptes existants gardent la casse saisie (aucune reprise) :
@@ -58,7 +58,7 @@ async def db_email_case_duplicates(conn: asyncpg.Connection) -> list[list[str]]:
 async def db_ensure_email_unique_index(conn: asyncpg.Connection) -> bool:
     """Au démarrage : crée l'index unique s'il manque et que plus rien ne s'y oppose.
 
-    La migration 0093 ne le crée pas quand des comptes ne diffèrent que par la casse
+    La migration 0094 ne le crée pas quand des comptes ne diffèrent que par la casse
     (elle n'échoue pas, et ne fusionne rien : le sort de ces comptes revient à Gael).
     Une migration ne se rejoue pas : sans cette reprise, l'index ne viendrait jamais,
     même une fois les doublons résolus. Rend False tant qu'il manque.
@@ -68,7 +68,7 @@ async def db_ensure_email_unique_index(conn: asyncpg.Connection) -> bool:
     duplicates = await db_email_case_duplicates(conn)
     if not duplicates:
         try:
-            # Même définition que la migration 0093.
+            # Même définition que la migration 0094.
             await conn.execute(
                 "CREATE UNIQUE INDEX IF NOT EXISTS uq_users_email_lower ON users (lower(email))"
             )

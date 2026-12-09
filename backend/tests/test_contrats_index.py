@@ -43,6 +43,59 @@ documents:
 """
 _STOCK = "cle: CTR-STOCK\nnom: Stock\nformat: graphql\n"
 _FONCTIONNEL = "# Fonctionnel\n\nChaque commande est rejouable : idempotence garantie.\n"
+# Un contrat de fichiers (ticket 65146a30), exemple abstrait et inventé : deux versions ; la
+# première a encore une valeur retirée depuis (TYPE_ANCIEN).
+_TEST_MANIFEST = """\
+cle: CTR-TEST
+nom: Contrat de test
+format: fichiers
+versions:
+  - version: '1.0'
+    contenu: fichiers/1.0.yaml
+  - version: '1.1'
+    contenu: fichiers/1.1.yaml
+"""
+
+
+def _files_content(types: list[str]) -> str:
+    values = "".join(f"  - valeur: {t}\n" for t in types)
+    return f"""\
+parties:
+- cle: partie-a
+  nom: Partie A
+fichiers:
+- cle: fichier-a
+  nom: FICHIER_A
+  colonnes:
+  - nom: Identifiant
+- cle: fichier-b
+  nom: FICHIER_B
+  description: Les lignes échangées.
+  colonnes:
+  - nom: TypeLigne
+    liste: type-ligne
+  - nom: Horodatage
+    type: date-heure
+  commande: TypeLigne
+  regles:
+  - valeur: TYPE_4
+    emetteur: partie-a
+listes:
+- cle: type-ligne
+  nom: Type de ligne
+  valeurs:
+{values}"""
+
+
+_FILES_CONTRACT = {
+    "contrats/tests.ctr-test.contrat.yaml": _TEST_MANIFEST,
+    "contrats/tests.ctr-test.1.0.fichiers.yaml": _files_content(
+        ["TYPE_1", "TYPE_2", "TYPE_3", "TYPE_4", "TYPE_ANCIEN"]
+    ),
+    "contrats/tests.ctr-test.1.1.fichiers.yaml": _files_content(
+        ["TYPE_1", "TYPE_2", "TYPE_3", "TYPE_4"]
+    ),
+}
 _FILES = {
     "contrats/ventes.ctr-commandes.contrat.yaml": _COMMANDES,
     "contrats/ventes.ctr-commandes.fonctionnel.document.md": _FONCTIONNEL,
@@ -126,6 +179,55 @@ async def test_un_contrat_supprime_disparait_de_l_index(
     assert await _list(app, space, "contrat_document") == []
 
 
+async def _found(app: FastAPI, at: ApiSpace, search: str) -> list[str]:
+    return [d["identity"]["key"] for d in await _list(app, at, "contrat", search=search)]
+
+
+async def test_un_contrat_de_fichiers_se_retrouve_par_ce_qu_il_decrit(
+    app: FastAPI,
+    space: ApiSpace,  # noqa: F811
+) -> None:
+    """Ticket 65146a30, critères 1 à 4 : par un fichier, une colonne, une valeur de liste
+    (une seule fois) ; pas par une valeur qui n'est plus que dans une ancienne version. Il
+    est listé avec son format."""
+    forge_edit(space, {**_FILES, **_FILES_CONTRACT})
+    assert await _found(app, space, "FICHIER_B") == ["CTR-TEST"]
+    assert await _found(app, space, "Horodatage") == ["CTR-TEST"]
+    assert await _found(app, space, "TYPE_4") == ["CTR-TEST"]
+    assert await _found(app, space, "lignes échangées") == ["CTR-TEST"]
+    assert await _found(app, space, "TYPE_ANCIEN") == []
+    [listed] = await _list(app, space, "contrat", filters={"format": "fichiers"})
+    assert (listed["identity"], listed["name"], listed["versions"]) == (
+        {"key": "CTR-TEST"},
+        "Contrat de test",
+        ["1.0", "1.1"],
+    )
+    # Les contrats d'API se retrouvent comme avant (critère 7).
+    assert await _found(app, space, "idempotence") == ["CTR-COMMANDES"]
+
+
+async def test_un_contrat_de_fichiers_supprime_ou_deplace(
+    app: FastAPI,
+    space: ApiSpace,  # noqa: F811
+) -> None:
+    """Ticket 65146a30, critère 5 : supprimé, il disparaît ; changé de domaine, il reste
+    trouvable par ce qu'il décrit."""
+    forge_edit(space, {**_FILES_CONTRACT})
+    moved: dict[str, str | None] = {rel: None for rel in _FILES_CONTRACT}
+    moved.update(
+        {
+            rel.replace("contrats/tests.", "contrats/autre."): text
+            for rel, text in _FILES_CONTRACT.items()
+        }
+    )
+    forge_edit(space, moved)
+    [found] = await _list(app, space, "contrat", search="Horodatage")
+    assert (found["identity"], found["domaine"]) == ({"key": "CTR-TEST"}, "autre")
+    forge_edit(space, {rel: None for rel in moved if rel.startswith("contrats/autre.")})
+    assert await _found(app, space, "Horodatage") == []
+    assert await _list(app, space, "contrat") == []
+
+
 def _snapshot(root: Path) -> Snapshot:
     """Ce que l'index garde des fichiers de la copie de travail."""
     files = {}
@@ -146,7 +248,7 @@ def test_meme_liste_avec_ou_sans_index(tmp_path: Path) -> None:
     de l'objet en base pour un document marqué depuis raw (dans la portée raw des
     primitives) — comme sans portée, où ni l'une ni l'autre ne le voit."""
     root, raw = _root(tmp_path)
-    for rel, text in _FILES.items():
+    for rel, text in {**_FILES, **_FILES_CONTRACT}.items():
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
         (root / rel).write_text(text)
     snap = _snapshot(root)
@@ -171,5 +273,7 @@ def test_meme_liste_avec_ou_sans_index(tmp_path: Path) -> None:
     assert [d.version for d in docs if d.path.startswith("sources/")] == [
         checksum("# Dépôt\n".encode())
     ]
-    [commandes, _stock] = contrats(root, ListQuery({}, {}))
+    [commandes, _stock, files_contract] = contrats(root, ListQuery({}, {}))
     assert commandes.text.endswith("idempotence garantie.\n")
+    # Le contrat de fichiers : ce que décrit sa dernière version seulement (ticket 65146a30).
+    assert "Horodatage" in files_contract.text and "TYPE_ANCIEN" not in files_contract.text

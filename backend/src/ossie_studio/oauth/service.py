@@ -264,7 +264,7 @@ async def db_purge_oauth(conn: asyncpg.Connection) -> dict[str, int]:
             "WHERE coalesce(revoked_at, expires_at) < now() - $1::interval RETURNING token_hash",
             RETENTION,
         ),
-        # `ever_connected = false` seulement : NUL (client d'avant la migration 0099, peut-être
+        # `ever_connected = false` seulement : NUL (client d'avant la migration 0100, peut-être
         # connecté puis purgé) est gardé, une suppression étant irréversible. Les NOT EXISTS
         # restent malgré la marque : la suppression emporte en cascade connexions, demandes et
         # codes, et un client en cours de connexion ne doit pas disparaître sous la personne.

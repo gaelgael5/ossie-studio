@@ -23,7 +23,7 @@ import { DomainLinksSection } from './DomainLinksSection'
 // versions signalées. Filtres : recherche, format. Rangés par domaine (Gael, 07/12/2026 :
 // domaines propres aux contrats, obligatoires) ; « + Nouveau contrat » dans un domaine.
 
-export const CONTRAT_FORMATS: ContratFormat[] = ['openapi', 'graphql', 'wsdl', 'avro']
+export const CONTRAT_FORMATS: ContratFormat[] = ['openapi', 'graphql', 'wsdl', 'avro', 'fichiers']
 
 export function ContratsPage() {
   const { t } = useTranslation()
@@ -275,6 +275,7 @@ function ContratCard({ contract, owners }: { contract: ContratSummary; owners: M
   const counts = [
     contract.versions_deposited ? t('contratVersionsDeposited', { count: contract.versions_deposited }) : null,
     contract.versions_raw ? t('contratVersionsRaw', { count: contract.versions_raw }) : null,
+    contract.versions_written ? t('contratVersionsWritten', { count: contract.versions_written }) : null,
     contract.documents ? t('contratDocumentsCount', { count: contract.documents }) : null,
     contract.flow_count ? t('contratFlowsCount', { count: contract.flow_count }) : null,
   ].filter((c): c is string => c !== null)

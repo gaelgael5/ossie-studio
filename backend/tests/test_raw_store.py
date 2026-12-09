@@ -501,7 +501,7 @@ async def test_retrait_du_raw_emporte_l_index_de_travail_de_la_source(
 async def test_connexion_et_parametres_inscrits_avec_la_collecte(
     conn: asyncpg.Connection,
 ) -> None:
-    """Décision de Gael (ticket e59f8a26, migration 0097) : la collecte inscrit la
+    """Décision de Gael (ticket e59f8a26, migration 0098) : la collecte inscrit la
     connexion et les paramètres de la source, rendus tels quels (JSON) ; une collecte qui
     n'en donne pas laisse les paramètres inconnus (None)."""
     space_id = await _space(conn)
@@ -577,7 +577,7 @@ async def test_objet_inscrit_par_ailleurs_pendant_une_collecte_ne_reste_pas(
 async def test_libelle_et_type_de_la_source_inscrits_avec_la_collecte(
     conn: asyncpg.Connection,
 ) -> None:
-    """Ticket 490a4b3c (migration 0094) : la collecte inscrit le libellé et le type de la
+    """Ticket 490a4b3c (migration 0095) : la collecte inscrit le libellé et le type de la
     source, que l'Explorateur montre à qui ne voit pas son manifeste ; la collecte
     suivante les remplace ; une collecte qui n'en donne pas les laisse vides."""
     space_id = await _space(conn)

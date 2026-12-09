@@ -79,7 +79,11 @@ from ossie_studio.api.companions_admin import router as api_companions_admin_rou
 from ossie_studio.api.companions_me import router as api_companions_me_router
 from ossie_studio.api.connections import router as api_connections_router
 from ossie_studio.api.contrats import router as api_contrats_router
+from ossie_studio.api.contrats_files import router as api_contrats_files_router
 from ossie_studio.api.contrats_migrate import router as api_contrats_migrate_router
+from ossie_studio.api.contrats_pdf import router as api_contrats_pdf_router
+from ossie_studio.api.contrats_public import public_router as contrats_public_page_router
+from ossie_studio.api.contrats_public import router as api_contrats_public_router
 from ossie_studio.api.contrats_schemas import router as api_contrats_schemas_router
 from ossie_studio.api.contrats_url import router as api_contrats_url_router
 from ossie_studio.api.credentials import router as api_credentials_router
@@ -275,7 +279,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         async with pool.acquire() as conn:
             await public_url.load(app, conn)
             # Index unique des adresses à la casse près (ticket 75931cee) : la migration
-            # 0093 s'abstient devant des comptes en double ; le démarrage les nomme dans
+            # 0094 s'abstient devant des comptes en double ; le démarrage les nomme dans
             # le journal et crée l'index dès qu'ils sont résolus.
             await db_ensure_email_unique_index(conn)
             # Équipes d'inscription déjà administratrices (ticket ffdb14e7) : la route
@@ -444,7 +448,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_cartographie_sequences_router)
     app.include_router(api_cartographie_liaisons_router)
     app.include_router(api_contrats_router)
+    app.include_router(api_contrats_files_router)
     app.include_router(api_contrats_migrate_router)
+    # PDF d'une version de contrat (ticket 93a2df79).
+    app.include_router(api_contrats_pdf_router)
+    # Lien public d'un contrat (ticket a5207031) : la diffusion sur la fiche, et la page
+    # publique, lue sans compte (aucune session n'y est lue ni exigée).
+    app.include_router(api_contrats_public_router)
+    app.include_router(contrats_public_page_router)
     # Version par URL (ticket 88b24cc4).
     app.include_router(api_contrats_url_router)
     # Schémas complémentaires d'une opération (tickets 937bfcea, 91d29a37).

@@ -676,9 +676,9 @@ async def test_equipe_inseree_sans_libelle_affiche_son_nom(
 
 
 async def test_migration_0098_libelle_initial_egal_au_nom(app: FastAPI) -> None:
-    # Migration 0098 (décision de Gael, ticket 9b3c392d) : libellé initial = nom actuel.
+    # Migration 0099 (décision de Gael, ticket 9b3c392d) : libellé initial = nom actuel.
     # Rejouée ici sur une équipe sans libellé : elle doit rester rejouable.
-    sql = (MIGRATIONS / "0098_team_label.sql").read_text(encoding="utf-8")
+    sql = (MIGRATIONS / "0099_team_label.sql").read_text(encoding="utf-8")
     async with app.state.pool.acquire() as conn:
         team_id = await conn.fetchval(
             "INSERT INTO teams (name, label) VALUES ('Équipe ancienne', '') RETURNING id"

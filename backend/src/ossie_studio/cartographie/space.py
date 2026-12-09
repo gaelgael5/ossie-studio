@@ -754,6 +754,50 @@ def _flow_contract_problems(root: Path, space: Cartographie) -> list[Problem]:
     return out
 
 
+def _new_flow_file_problems(
+    root: Path, space: Cartographie, items: list[tuple[str, CartoObject, CartoObject | None]]
+) -> list[tuple[int, Problem]]:
+    """Une relation Flux qui cite une clé de fichier inconnue du contrat de fichiers
+    (ticket 9d0054a7, critère 5) est **refusée à l'écriture**, quand la référence est
+    nouvelle. Celle que la relation avait déjà (fichier retiré depuis du contrat) reste
+    signalée à la lecture, jamais retirée ni refusée : sinon retirer un fichier d'un
+    contrat empêcherait de modifier quoi que ce soit d'autre sur la relation.
+    `items` : (chemin, objet écrit, objet avant) ; rend (rang dans `items`, problème)."""
+    # Import tardif : l'espace Contrats lit la cartographie (clés), pas l'inverse.
+    from ossie_studio.contrats.files_model import is_valid_item_key
+    from ossie_studio.contrats.operations import ContractIndex, flow_refs, ref_detail
+
+    index: ContractIndex | None = None
+    out: list[tuple[int, Problem]] = []
+    for rank, (path, obj, before) in enumerate(items):
+        if space.archimate_of(obj.type) != FLOW_ARCHIMATE:
+            continue
+        # Une clé mal formée est déjà refusée par le schéma de la propriété : pas deux fois.
+        refs = [
+            r
+            for r in flow_refs(obj.properties.get(FLOW_CONTRACTS))
+            if r.fichier and is_valid_item_key(r.fichier)
+        ]
+        if not refs:
+            continue
+        known = (
+            {(r.contract, r.fichier) for r in flow_refs(before.properties.get(FLOW_CONTRACTS))}
+            if before is not None
+            else set()
+        )
+        for ref in refs:
+            if (ref.contract, ref.fichier) in known:
+                continue
+            # Les fichiers se lisent sans raw : un contrat de fichiers n'a que des versions
+            # écrites dans Ossie.
+            index = index or ContractIndex(root, None)
+            for broken in index.broken([ref]):
+                if broken.code == "flow_file_unknown":
+                    problem = Problem(path, broken.code, ref_detail(ref), field=FLOW_CONTRACTS)
+                    out.append((rank, problem))
+    return out
+
+
 def _uses_domains(groups: Iterable[list[Constraint]]) -> bool:
     return any(c.kind == DOMAIN for group in groups for c in group)
 
@@ -1410,6 +1454,9 @@ def save_object(
         problems += absent_constraint_problems(
             obj, path, constrained, constraint_index(root, space), before
         )
+    if obj.properties.get(FLOW_CONTRACTS):
+        before = existing[1] if existing is not None else None
+        problems += [p for _rank, p in _new_flow_file_problems(root, space, [(path, obj, before)])]
     if problems:
         raise CartographieError("object_invalid", problems=problems)
     target = root / path
@@ -1437,6 +1484,21 @@ def save_objects(
         if not create and existing is None:
             raise CartographieError("object_not_found", status=404, key=obj.ref)
     problems, written = _check_batch(space, [obj for obj, _create in objects], cat)
+    # La clé de fichier inconnue, nouvelle sur une relation Flux (ticket 9d0054a7), comme
+    # `save_object`. `written` suit l'ordre du lot, doublons écartés : on retrouve le rang
+    # de chaque objet par sa désignation.
+    ranks = {obj.ref: index for index, (obj, _create) in reversed(list(enumerate(objects)))}
+    flows: list[tuple[str, CartoObject, CartoObject | None]] = []
+    for obj in written:
+        if obj.properties.get(FLOW_CONTRACTS):
+            existing = space.objects.get(obj.ref)
+            before = existing[1] if existing is not None else None
+            flows.append((object_path(obj.type, obj.key), obj, before))
+    if flows:
+        problems += [
+            replace(problem, index=ranks[flows[rank][1].ref])
+            for rank, problem in _new_flow_file_problems(root, space, flows)
+        ]
     if problems:
         # Les problèmes du premier objet refusé, comme `save_object` sur cet objet.
         first = min(p.index for p in problems)
