@@ -17,14 +17,14 @@ const SPACE = {
 type Reply = { status: number; body: string }
 
 /** `probes` : les réponses successives de `POST /api/spaces/s1/probe`. */
-function setup(probes: Reply[]): string[] {
+function setup(probes: Reply[], spaces: object[] = [SPACE]): string[] {
   const calls: string[] = []
   vi.stubGlobal('fetch', vi.fn((path: string, init?: RequestInit) => {
     const method = init?.method ?? 'GET'
     calls.push(`${method} ${path}`)
     let reply: Reply = { status: 200, body: '{}' }
     if (path === '/api/spaces/s1/probe') reply = probes.shift() ?? reply
-    else if (path === '/api/spaces') reply = { status: 200, body: JSON.stringify({ spaces: [SPACE] }) }
+    else if (path === '/api/spaces') reply = { status: 200, body: JSON.stringify({ spaces }) }
     else if (path === '/api/connections') reply = { status: 200, body: JSON.stringify({ connections: [] }) }
     return Promise.resolve({ ok: reply.status < 400, status: reply.status, text: () => Promise.resolve(reply.body) })
   }))
@@ -76,5 +76,36 @@ describe('SpacesPage : « Éprouver »', () => {
     await screen.findByText(/Épreuve échouée/)
     await userEvent.click(screen.getByRole('button', { name: 'Éprouver' }))
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+  })
+})
+
+// Décision de Gael, ticket 19a24032 : « Supprimer » n'est montré qu'à qui tient
+// `spaces:delete` sur l'espace (rendu par la liste, `my_rights`) ; le serveur refait le contrôle.
+describe('SpacesPage : « Supprimer »', () => {
+  const MINE = { ...SPACE, id: 's2', name: 'Mien', slug: 'mien', my_rights: ['spaces:admin', 'spaces:delete'] }
+  const ADMINISTERED = { ...SPACE, id: 's3', name: 'Administré', slug: 'administre', my_rights: ['spaces:admin'] }
+
+  it('montre « Supprimer » sur l’espace où la personne tient spaces:delete, et seulement là', async () => {
+    await i18n.changeLanguage('fr')
+    setup([], [{ ...SPACE, my_rights: [] }, MINE, ADMINISTERED])
+    await screen.findByText('Mien')
+    const deletes = screen.getAllByRole('button', { name: 'Supprimer' })
+    expect(deletes).toHaveLength(1)
+    expect(deletes[0]?.closest('tr')).toHaveTextContent('Mien')
+  })
+
+  it('sans droits rendus par le serveur, aucun « Supprimer »', async () => {
+    await i18n.changeLanguage('fr')
+    setup([])
+    await screen.findByText('Ossie')
+    expect(screen.queryByRole('button', { name: 'Supprimer' })).toBeNull()
+  })
+
+  it('supprime après confirmation l’espace où le droit est tenu', async () => {
+    await i18n.changeLanguage('fr')
+    vi.stubGlobal('confirm', vi.fn(() => true))
+    const calls = setup([], [MINE])
+    await userEvent.click(await screen.findByRole('button', { name: 'Supprimer' }))
+    await waitFor(() => expect(calls).toContain('DELETE /api/spaces/s2'))
   })
 })

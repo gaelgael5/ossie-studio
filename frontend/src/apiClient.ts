@@ -560,6 +560,17 @@ export interface GitSpace {
   last_probe_at: string | null
   /** Surveillance de la branche de base (ticket ccb505f1) ; null : pas de flux. */
   watch?: WatchBadge | null
+  /** Droits de la personne sur cet espace, tenus par personne (ticket 19a24032) :
+   * `spaces:admin`, `spaces:delete`. « Supprimer » n'est montré qu'avec le second. */
+  my_rights?: string[]
+}
+
+/** Une personne qui tient un droit sur un espace (ticket 19a24032). */
+export interface SpaceUserRight {
+  user_id: string
+  email: string
+  display_name: string
+  rights: string[]
 }
 
 export interface SourceConnectionRef {
@@ -5564,6 +5575,15 @@ export const api = {
     }),
   detachSpaceTeam: (spaceId: string, teamId: string) =>
     apiFetch(`/api/spaces/${spaceId}/teams/${teamId}`, { method: 'DELETE' }),
+  // Administration de l'espace et droit de le supprimer, par personne (ticket 19a24032).
+  listSpaceRights: (spaceId: string) => apiFetch<{ rights: SpaceUserRight[] }>(`/api/spaces/${spaceId}/rights`),
+  grantSpaceRight: (spaceId: string, email: string, right: string) =>
+    apiFetch<{ rights: SpaceUserRight[] }>(`/api/spaces/${spaceId}/rights`, {
+      method: 'POST',
+      body: JSON.stringify({ email, right }),
+    }),
+  revokeSpaceRight: (spaceId: string, userId: string, right: string) =>
+    apiFetch(`/api/spaces/${spaceId}/rights/${userId}/${right}`, { method: 'DELETE' }),
   listBranches: (spaceId: string) =>
     apiFetch<{
       branches: { id: string; label: string; slug: string; kind: string; git_ref: string }[]

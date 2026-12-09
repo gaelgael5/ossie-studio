@@ -2024,6 +2024,18 @@ export const en = {
     spaceTeamChooseProfile: 'Choose a profile',
     spaceTeamAttach: 'Attach',
     spaceTeamDetach: 'Remove',
+    // Administering a space and the right to delete it, per person (ticket 19a24032).
+    spaceRightsTitle: 'Administrators of the space',
+    spaceRightsIntro:
+      'Rights granted per person on this space: administering it (granting or removing these rights) and deleting it, along with everyone’s drafts. Deleting also requires seeing the space. The creator of the space receives them on creation; the global administrator holds them on every space.',
+    spaceRightsEmpty: 'No right granted on this space.',
+    spaceRightsColPerson: 'Person',
+    spaceRightsColRights: 'Rights',
+    spaceRightsEmail: 'Email of the person',
+    spaceRightsRight: 'Right',
+    spaceRightsGrant: 'Grant',
+    spaceRightRevokeNamed: 'Remove “{{right}}” from {{who}}',
+    spaceRightLabel: { admin: 'Administer the space', delete: 'Delete the space' },
     userSpaceRight: '{{space}}: {{profile}} (via {{team}})',
     accountOidc: 'OIDC',
     accountLocal: 'Local',
@@ -5689,7 +5701,7 @@ export const en = {
       'Total size of the files attached to one message in the conversation with the companion. The content is sent as is to the companion provider: beyond it, sending is refused.',
     historyTitle: 'History',
     historySubtitle:
-      'Who did what, when: settings kept in the database (secrets, connections, OIDC, profiles, API keys, teams, users) and the published governance of the branch in view.',
+      'Who did what, when: settings kept in the database (secrets, connections, OIDC, profiles, API keys, teams, users, spaces and their rights) and the published governance of the branch in view.',
     historyFilters: 'History filters',
     historyFilterType: 'Object type',
     historyAllTypes: 'All types',
@@ -5739,6 +5751,8 @@ export const en = {
       carto_object: 'Cartography object',
       carto_model: 'Cartography model',
       carto_process: 'BPMN process',
+      space: 'Space',
+      space_right: 'Right on a space',
     },
     // Domains (tickets a7baaaa3, 36d35a88).
     navDomains: 'Models',

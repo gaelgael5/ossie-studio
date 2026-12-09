@@ -65,6 +65,10 @@ DB_TYPES = (
     "carto_import",
     # Les paramètres généraux de la page « Paramètres » (ticket ae8fc4b6).
     "app_setting",
+    # Création et suppression d'un espace, attribution et retrait de son administration
+    # et du droit de le supprimer (décision de Gael, ticket 19a24032).
+    "space",
+    "space_right",
 )
 # Types d'objets tenus dans Git : leur historique est celui des commits publiés.
 GIT_TYPES = (*GOVERNANCE_TYPES, *REFERENTIEL_TYPES, *CARTOGRAPHIE_TYPES)

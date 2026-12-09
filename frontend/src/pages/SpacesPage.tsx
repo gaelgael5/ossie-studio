@@ -214,15 +214,19 @@ export function SpacesPage() {
                         >
                           {t('prove')}
                         </BusyButton>
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-danger"
-                          onClick={() => {
-                            if (window.confirm(t('deleteSpaceConfirm'))) remove.mutate(s.id)
-                          }}
-                        >
-                          {t('delete')}
-                        </button>
+                        {/* Décision de Gael, ticket 19a24032 : « Supprimer » seulement avec
+                            `spaces:delete` sur cet espace ; le serveur refait le contrôle. */}
+                        {s.my_rights?.includes('spaces:delete') ? (
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-danger"
+                            onClick={() => {
+                              if (window.confirm(t('deleteSpaceConfirm'))) remove.mutate(s.id)
+                            }}
+                          >
+                            {t('delete')}
+                          </button>
+                        ) : null}
                       </div>
                     </td>
                   </tr>

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 import pytest
 from fastapi import FastAPI
@@ -12,6 +13,8 @@ from ossie_studio.spaces.git_probe import ProbeResult
 from tests.conftest import (
     bootstrap_admin,
     create_plain_user,
+    db_fetch,
+    db_fetchrow,
     db_fetchval,
     login,
     wire_fake_idp,
@@ -507,3 +510,200 @@ async def test_deux_creations_simultanees_du_meme_depot_une_seule_reussit(
     )
     assert sorted(r.status_code for r in responses) == [201, 409]
     assert await db_fetchval(app, "SELECT count(*) FROM git_spaces") == 1
+
+
+# --- Suppression : `spaces:delete` par espace, et audit (décision de Gael, ticket 19a24032)
+
+
+async def _person(app: FastAPI, email: str, caps: list[str]) -> uuid.UUID:
+    """Une personne dont le profil personnel porte `caps` (aucune équipe)."""
+    await create_plain_user(app, email, "mot-de-passe-simple")
+    async with app.state.pool.acquire() as conn:
+        profile_id = await conn.fetchval(
+            "INSERT INTO profiles (name, capabilities) VALUES ($1, $2) RETURNING id",
+            f"profil {email}",
+            caps,
+        )
+        user_id = await conn.fetchval(
+            "UPDATE users SET profile_id = $2 WHERE email = $1 RETURNING id", email, profile_id
+        )
+    assert isinstance(user_id, uuid.UUID)
+    return user_id
+
+
+async def _shared_connection(admin_client: AsyncClient, app: FastAPI) -> str:
+    """La connexion de l'administrateur, partagée : une autre personne peut la choisir."""
+    connection_id = await _make_connection(admin_client)
+    async with app.state.pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE connections SET shared = true WHERE id = $1", uuid.UUID(connection_id)
+        )
+    return connection_id
+
+
+async def _space_by(client: AsyncClient, connection_id: str, name: str) -> str:
+    response = await client.post(
+        "/api/spaces",
+        json={"name": name, "connection_id": connection_id, "repo_url": f"{REPO}-{name}"},
+    )
+    assert response.status_code == 201, response.text
+    return str(response.json()["id"])
+
+
+@asynccontextmanager
+async def _as(app: FastAPI, email: str) -> AsyncIterator[AsyncClient]:
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as other:
+        await login(other, email, "mot-de-passe-simple")
+        yield other
+
+
+async def _space_audit_count(app: FastAPI, action: str) -> object:
+    return await db_fetchval(
+        app,
+        "SELECT count(*) FROM audit_log WHERE object_type = 'space' AND action = $1",
+        action,
+    )
+
+
+async def test_suppression_avec_spaces_create_et_lecture_refusee_403(
+    admin_client: AsyncClient, app: FastAPI
+) -> None:
+    """Le défaut du ticket : `spaces:create`, même avec la lecture, ne supprime plus."""
+    connection_id = await _shared_connection(admin_client, app)
+    wire_git_probe(app, _ok_probe())
+    space_id = await _space_by(admin_client, connection_id, "modele")
+    await _person(app, "createur@example.org", ["spaces:read", "spaces:create"])
+    async with _as(app, "createur@example.org") as other:
+        response = await other.delete(f"/api/spaces/{space_id}")
+    assert response.status_code == 403
+    assert response.json()["error"] == "forbidden"
+    assert await db_fetchval(app, "SELECT count(*) FROM git_spaces") == 1
+    assert await _space_audit_count(app, "deleted") == 0
+
+
+async def test_suppression_ecrit_une_ligne_d_audit_sans_identifiant_dans_l_adresse(
+    admin_client: AsyncClient, app: FastAPI
+) -> None:
+    connection_id = await _make_connection(admin_client)
+    wire_git_probe(app, _ok_probe())
+    space_id = await _space_by(admin_client, connection_id, "modele")
+    # Un espace ancien a pu garder un identifiant dans son adresse : la ligne ne le recopie pas.
+    async with app.state.pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE git_spaces SET repo_url = 'https://moi@github.com/acme/app-modele' "
+            "WHERE id = $1",
+            uuid.UUID(space_id),
+        )
+    response = await admin_client.delete(f"/api/spaces/{space_id}")
+    assert response.status_code == 204
+    row = await db_fetchrow(
+        app,
+        "SELECT actor_label, object_id, object_label, detail FROM audit_log "
+        "WHERE object_type = 'space' AND action = 'deleted'",
+    )
+    assert row is not None
+    assert row["object_id"] == space_id
+    assert row["object_label"] == "modele"
+    assert row["actor_label"].endswith("gael@example.org")
+    assert row["detail"]["repo_url"] == "https://github.com/acme/app-modele"
+
+
+async def test_suppression_espace_inconnu_404_sans_audit(
+    admin_client: AsyncClient, app: FastAPI
+) -> None:
+    response = await admin_client.delete(f"/api/spaces/{uuid.uuid4()}")
+    assert response.status_code == 404
+    assert response.json()["error"] == "space_not_found"
+    assert await _space_audit_count(app, "deleted") == 0
+
+
+async def test_creation_ecrit_une_ligne_d_audit_et_fait_du_createur_l_administrateur(
+    admin_client: AsyncClient, app: FastAPI
+) -> None:
+    connection_id = await _make_connection(admin_client)
+    wire_git_probe(app, _ok_probe())
+    space_id = await _space_by(admin_client, connection_id, "modele")
+    row = await db_fetchrow(
+        app,
+        "SELECT object_id, object_label, detail FROM audit_log "
+        "WHERE object_type = 'space' AND action = 'created'",
+    )
+    assert row is not None
+    assert (row["object_id"], row["object_label"]) == (space_id, "modele")
+    assert row["detail"]["repo_url"] == f"{REPO}-modele"
+    rights = await db_fetch(
+        app,
+        "SELECT u.email, r.right_key FROM space_user_rights r JOIN users u ON u.id = r.user_id "
+        "WHERE r.space_id = $1 ORDER BY r.right_key",
+        uuid.UUID(space_id),
+    )
+    assert [(r["email"], r["right_key"]) for r in rights] == [
+        ("gael@example.org", "spaces:admin"),
+        ("gael@example.org", "spaces:delete"),
+    ]
+
+
+async def test_creation_sonde_en_echec_ni_audit_ni_droits(
+    admin_client: AsyncClient, app: FastAPI
+) -> None:
+    connection_id = await _make_connection(admin_client)
+    wire_git_probe(app, _ko_probe())
+    response = await admin_client.post(
+        "/api/spaces", json={"name": "modele", "connection_id": connection_id, "repo_url": REPO}
+    )
+    assert response.status_code == 400
+    assert await _space_audit_count(app, "created") == 0
+    assert await db_fetchval(app, "SELECT count(*) FROM space_user_rights") == 0
+
+
+async def test_createur_supprime_son_espace_mais_pas_celui_d_un_autre(
+    admin_client: AsyncClient, app: FastAPI
+) -> None:
+    connection_id = await _shared_connection(admin_client, app)
+    wire_git_probe(app, _ok_probe())
+    other_space = await _space_by(admin_client, connection_id, "autre")
+    await _person(app, "createur@example.org", ["spaces:read", "spaces:create"])
+    async with _as(app, "createur@example.org") as creator:
+        mine = await _space_by(creator, connection_id, "mien")
+        spaces = (await creator.get("/api/spaces")).json()["spaces"]
+        me = (await creator.get(f"/api/spaces/{mine}/me")).json()["capabilities"]
+        refused = await creator.delete(f"/api/spaces/{other_space}")
+        allowed = await creator.delete(f"/api/spaces/{mine}")
+    assert {s["id"]: s["my_rights"] for s in spaces} == {
+        mine: ["spaces:admin", "spaces:delete"],
+        other_space: [],
+    }
+    assert {"spaces:admin", "spaces:delete"} <= set(me)
+    assert refused.status_code == 403
+    assert allowed.status_code == 204
+    assert await db_fetchval(app, "SELECT count(*) FROM git_spaces") == 1
+
+
+async def test_createur_sans_lecture_ne_supprime_pas_son_espace(
+    admin_client: AsyncClient, app: FastAPI
+) -> None:
+    """Supprimer exige aussi de voir l'espace : le créateur sans `spaces:read` garde son
+    droit de suppression sans pouvoir s'en servir."""
+    connection_id = await _shared_connection(admin_client, app)
+    wire_git_probe(app, _ok_probe())
+    await _person(app, "aveugle@example.org", ["spaces:create"])
+    async with _as(app, "aveugle@example.org") as creator:
+        mine = await _space_by(creator, connection_id, "mien")
+        response = await creator.delete(f"/api/spaces/{mine}")
+    assert response.status_code == 403
+    assert await db_fetchval(app, "SELECT count(*) FROM git_spaces") == 1
+
+
+async def test_admin_global_supprime_un_espace_sans_createur_connu(
+    admin_client: AsyncClient, app: FastAPI
+) -> None:
+    """Espace d'avant le ticket 19a24032 : aucune ligne de droits ; l'administrateur
+    global le supprime, et la liste le lui dit."""
+    connection_id = await _make_connection(admin_client)
+    wire_git_probe(app, _ok_probe())
+    space_id = await _space_by(admin_client, connection_id, "ancien")
+    async with app.state.pool.acquire() as conn:
+        await conn.execute("DELETE FROM space_user_rights")
+    spaces = (await admin_client.get("/api/spaces")).json()["spaces"]
+    assert spaces[0]["my_rights"] == ["spaces:admin", "spaces:delete"]
+    assert (await admin_client.delete(f"/api/spaces/{space_id}")).status_code == 204

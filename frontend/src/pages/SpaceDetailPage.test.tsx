@@ -19,13 +19,15 @@ afterEach(() => {
   localStorage.clear()
 })
 
-function stub(branches: unknown[], viewed: string | null): string[] {
+function stub(branches: unknown[], viewed: string | null, spaceCaps: string[] = ['spaces:read']): string[] {
   const calls: string[] = []
   vi.stubGlobal('fetch', vi.fn((path: string, init?: RequestInit) => {
     const method = init?.method ?? 'GET'
     calls.push(`${method} ${path}`)
     let body: unknown = {}
-    if (path === '/api/session') body = { bootstrap_required: false, authenticated: true, user: { email: 'a@b.fr', role: 'admin' }, capabilities: ['spaces:read'] }
+    if (path === '/api/spaces/s1/me') body = { capabilities: spaceCaps }
+    else if (path === '/api/spaces/s1/rights') body = { rights: [] }
+    else if (path === '/api/session') body = { bootstrap_required: false, authenticated: true, user: { email: 'a@b.fr', role: 'admin' }, capabilities: ['spaces:read'] }
     else if (path === '/api/spaces') body = { spaces: [SPACE] }
     else if (path === '/api/spaces/s1/branches') body = { branches, viewed_branch_id: viewed }
     else if (path === '/api/spaces/s1/teams') body = { teams: [] }
@@ -193,5 +195,32 @@ describe('SpaceDetailPage : revenir à une version (ticket 35c565de)', () => {
     expect(restores(calls)).toHaveLength(1)
     expect(screen.queryByRole('dialog')).toBeNull()
     vi.restoreAllMocks()
+  })
+})
+
+// Ticket 19a24032 : la section des administrateurs suit `spaces:admin` sur l'espace, et
+// apparaît même sur un espace tout juste créé, sans branche encore.
+describe('SpaceDetailPage : administrateurs de l’espace', () => {
+  it('espace sans branche, administré par la personne : la section est montrée', async () => {
+    await i18n.changeLanguage('fr')
+    stub([], null, ['spaces:read', 'spaces:admin'])
+    renderPage()
+    expect(await screen.findByRole('heading', { name: 'Administrateurs de l’espace' })).toBeInTheDocument()
+  })
+
+  it('espace à une branche, administré par la personne : la section est montrée sous l’onglet Branches', async () => {
+    await i18n.changeLanguage('fr')
+    stub([MAIN], null, ['spaces:read', 'spaces:admin'])
+    renderPage()
+    expect(await screen.findByRole('heading', { name: 'Administrateurs de l’espace' })).toBeInTheDocument()
+  })
+
+  it('sans spaces:admin : pas de section', async () => {
+    await i18n.changeLanguage('fr')
+    const calls = stub([MAIN], null)
+    renderPage()
+    await shownBranch()
+    await waitFor(() => expect(calls).toContain('GET /api/spaces/s1/me'))
+    expect(screen.queryByRole('heading', { name: 'Administrateurs de l’espace' })).toBeNull()
   })
 })

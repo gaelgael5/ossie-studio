@@ -2030,6 +2030,18 @@ export const fr = {
     spaceTeamChooseProfile: 'Choisir un profil',
     spaceTeamAttach: 'Rattacher',
     spaceTeamDetach: 'Retirer',
+    // Administration d'un espace et droit de le supprimer, par personne (ticket 19a24032).
+    spaceRightsTitle: 'Administrateurs de l’espace',
+    spaceRightsIntro:
+      'Droits accordés par personne sur cet espace : l’administrer (accorder ou retirer ces droits) et le supprimer, avec les brouillons de tout le monde. Supprimer exige aussi de voir l’espace. Le créateur de l’espace les reçoit à la création ; l’administrateur général les a sur tous les espaces.',
+    spaceRightsEmpty: 'Aucun droit accordé sur cet espace.',
+    spaceRightsColPerson: 'Personne',
+    spaceRightsColRights: 'Droits',
+    spaceRightsEmail: 'Adresse de la personne',
+    spaceRightsRight: 'Droit',
+    spaceRightsGrant: 'Accorder',
+    spaceRightRevokeNamed: 'Retirer « {{right}} » à {{who}}',
+    spaceRightLabel: { admin: 'Administrer l’espace', delete: 'Supprimer l’espace' },
     userSpaceRight: '{{space}} : {{profile}} (via {{team}})',
     accountOidc: 'OIDC',
     accountLocal: 'Local',
@@ -5702,7 +5714,7 @@ export const fr = {
       'Taille cumulée des fichiers joints à un même message dans la conversation avec le compagnon. Le contenu part tel quel chez le fournisseur du compagnon : au-delà, l’envoi est refusé.',
     historyTitle: 'Historique',
     historySubtitle:
-      'Qui a fait quoi, quand : réglages tenus en base (secrets, connexions, OIDC, profils, clés d’API, équipes, utilisateurs) et gouvernance publiée de la branche regardée.',
+      'Qui a fait quoi, quand : réglages tenus en base (secrets, connexions, OIDC, profils, clés d’API, équipes, utilisateurs, espaces et leurs droits) et gouvernance publiée de la branche regardée.',
     historyFilters: 'Filtres de l’historique',
     historyFilterType: 'Type d’objet',
     historyAllTypes: 'Tous les types',
@@ -5752,6 +5764,8 @@ export const fr = {
       carto_object: 'Objet de cartographie',
       carto_model: 'Modèle de cartographie',
       carto_process: 'Processus BPMN',
+      space: 'Espace',
+      space_right: 'Droit sur un espace',
     },
     // Domaines (tickets a7baaaa3, 36d35a88).
     navDomains: 'Modèles',

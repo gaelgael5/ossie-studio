@@ -137,6 +137,18 @@ SPACE_SCOPED: frozenset[str] = frozenset(
 )
 
 
+# Droits tenus par personne et par espace (décision de Gael, ticket 19a24032) :
+# administrer un espace (accorder ces deux droits sur lui) et le supprimer. Ils sont
+# VOLONTAIREMENT hors du catalogue et de `SPACE_SCOPED` : seuls l'administrateur global
+# et un administrateur de l'espace les accordent, alors qu'un profil (grille, copie du
+# profil administrateur, rattachement d'équipe) se règle avec `profiles:write`. Les
+# ajouter au catalogue ouvrirait ces trois chemins. Table `space_user_rights` ;
+# l'administrateur global les tient sur tout espace (`profiles/service.load_capabilities`).
+SPACE_ADMIN = "spaces:admin"
+SPACE_DELETE = "spaces:delete"
+SPACE_PERSONAL_RIGHTS: frozenset[str] = frozenset({SPACE_ADMIN, SPACE_DELETE})
+
+
 def is_known_capability(capability: str) -> bool:
     return capability in ALL_CAPABILITIES
 
