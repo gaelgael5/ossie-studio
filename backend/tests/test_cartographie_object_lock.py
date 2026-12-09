@@ -10,10 +10,11 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
 from ossie_studio.cartographie.model import CartoObject, parse_object
+from ossie_studio.cartographie.process import new_process_xml
 from ossie_studio.cartographie.space import keep_lock
 from ossie_studio.cartographie.type_lock_rules import ObjectLock
 from tests.conftest import create_plain_user, login
-from tests.space_fixture import ApiSpace
+from tests.space_fixture import ApiSpace, forge_edit
 from tests.test_cartographie_imports import (  # noqa: F401 — même espace que les imports
     APP_TEMPLATE,
     PASSWORD,
@@ -153,6 +154,70 @@ async def test_rattacher_un_processus_a_un_objet_verrouille(space: ApiSpace) -> 
     _refused(await space.client.post(f"{url}/BPMN-A/rattacher", json={"detail_of": ""}), "object")
 
 
+async def test_importer_un_processus_vers_un_objet_verrouille(space: ApiSpace) -> None:  # noqa: F811
+    """Bug 8e3d90ce (critère 4) : importer en choisissant un objet détaillé le rattache,
+    comme « Créer » ; verrouillé, c'est refusé et rien n'est écrit. Le fichier peut aussi
+    porter lui-même le rattachement."""
+    url = f"{space.base}/cartographie/processus"
+    plain = new_process_xml("AUTRE", "Importé")
+    await _lock(space, "processus/PRC-X", True)
+    chosen = {"key": "BPMN-I", "name": "I", "content": plain, "detail_of": "processus/PRC-X"}
+    _refused(await space.client.post(f"{url}/importer", json=chosen), "object")
+    carried = new_process_xml("AUTRE", "Importé", "PRC-X", "processus")
+    in_file = {"key": "BPMN-I", "name": "I", "content": carried}
+    _refused(await space.client.post(f"{url}/importer", json=in_file), "object")
+    assert (await space.client.get(f"{url}/BPMN-I")).status_code == 404
+    # Sans objet détaillé, l'import passe comme avant, verrou ou non.
+    free = await space.client.post(
+        f"{url}/importer", json={"key": "BPMN-I", "name": "I", "content": plain}
+    )
+    assert free.status_code == 201, free.text
+    assert free.json()["detail_of"] is None
+    # Verrou levé : le même import rattaché passe.
+    await _lock(space, "processus/PRC-X", False)
+    attached = await space.client.post(f"{url}/importer", json={**chosen, "key": "BPMN-J"})
+    assert attached.status_code == 201, attached.text
+    assert attached.json()["detail_of"]["key"] == "PRC-X"
+
+
+async def test_enregistrer_ou_supprimer_un_processus_d_un_objet_verrouille(
+    space: ApiSpace,  # noqa: F811
+) -> None:
+    """Décision de Gael (ticket 8e3d90ce) : l'enregistrement de l'éditeur qui détache ou
+    rattache vers un objet verrouillé est refusé, éditer le contenu reste libre ; la
+    suppression d'un processus rattaché à un objet verrouillé est refusée."""
+    url = f"{space.base}/cartographie/processus"
+    created = await space.client.post(
+        url, json={"key": "BPMN-A", "name": "A", "detail_of": "processus/PRC-X"}
+    )
+    assert created.status_code == 201, created.text
+    assert (await space.client.post(url, json={"key": "BPMN-B", "name": "B"})).status_code == 201
+    await _lock(space, "processus/PRC-X", True)
+    # Contenu édité, rattachement inchangé : libre.
+    kept = new_process_xml("BPMN-A", "A modifié", "PRC-X", "processus")
+    edited = await space.client.put(f"{url}/BPMN-A", json={"content": kept})
+    assert edited.status_code == 200, edited.text
+    # Détacher par le contenu, ou rattacher un autre processus : refusé, rien n'est écrit.
+    detached = new_process_xml("BPMN-A", "A")
+    _refused(await space.client.put(f"{url}/BPMN-A", json={"content": detached}), "object")
+    assert (await space.client.get(f"{url}/BPMN-A")).json()["detail_of"]["key"] == "PRC-X"
+    carried = new_process_xml("BPMN-B", "B", "PRC-X", "processus")
+    _refused(await space.client.put(f"{url}/BPMN-B", json={"content": carried}), "object")
+    assert (await space.client.get(f"{url}/BPMN-B")).json()["detail_of"] is None
+    free = new_process_xml("BPMN-B", "B modifié")
+    assert (await space.client.put(f"{url}/BPMN-B", json={"content": free})).status_code == 200
+    # Supprimer : le rattaché est refusé et reste, le libre part.
+    _refused(await space.client.delete(f"{url}/BPMN-A"), "object")
+    assert (await space.client.get(f"{url}/BPMN-A")).status_code == 200
+    assert (await space.client.delete(f"{url}/BPMN-B")).status_code == 200
+    # Absent : toujours 404, avant tout contrôle de verrou.
+    assert (await space.client.delete(f"{url}/BPMN-Z")).status_code == 404
+    # Verrou levé : le détachement et la suppression passent.
+    await _lock(space, "processus/PRC-X", False)
+    assert (await space.client.put(f"{url}/BPMN-A", json={"content": detached})).status_code == 200
+    assert (await space.client.delete(f"{url}/BPMN-A")).status_code == 200
+
+
 async def test_lecteur_ne_pose_pas_le_verrou(app: FastAPI, space: ApiSpace) -> None:  # noqa: F811
     await create_plain_user(app, "lea@example.org", PASSWORD)
     async with app.state.pool.acquire() as conn:
@@ -188,3 +253,26 @@ def test_le_type_est_cite_avant_la_fiche() -> None:
     assert ObjectLock(by_object=True, by_type=True).by == "type"
     assert ObjectLock(by_object=True, ends=("a/B",)).by == "object"
     assert ObjectLock(ends=("a/B",)).by == "end"
+
+
+# Ticket fdcd642c : une section `verrous` qui n'est pas un dictionnaire rend le fichier
+# d'extension du type illisible.
+_BAD_LOCKS = {"cartographie/types/processus.extend.yaml": "verrous: pas-un-dictionnaire\n"}
+
+
+def _extend_refused(answer: Any) -> None:
+    assert answer.status_code == 400, answer.text
+    assert answer.json()["error"] == "carto_type_extend_unreadable"
+    assert answer.json()["error_args"]["detail"]
+
+
+async def test_extension_illisible_verrou_et_fiche_refus_nomme(space: ApiSpace) -> None:  # noqa: F811
+    """Ticket fdcd642c, critères 2 et 3 : poser le verrou d'une fiche, ou ouvrir la fiche,
+    quand le fichier d'extension du type est illisible rend un refus nommé, pas un 500.
+    Un objet d'un autre type, lisible, garde son comportement (critère 5)."""
+    forge_edit(space, _BAD_LOCKS)
+    put = await space.client.put(_objets(space, "/processus/PRC-X/verrou"), json={"locked": True})
+    _extend_refused(put)
+    _extend_refused(await space.client.get(_objets(space, "/processus/PRC-X")))
+    other = await _object(space, "document/DOC-Y") or {}
+    assert other["locked"] is False

@@ -44,6 +44,7 @@ from ossie_studio.branch_watch.store import (
     db_align_known,
     db_get_watch,
     db_save_settings,
+    same_address,
 )
 from ossie_studio.connections.service import db_get_connection, db_get_connection_by_slug
 from ossie_studio.crypto import CryptoService
@@ -53,6 +54,7 @@ from ossie_studio.errors import ApiError
 from ossie_studio.models import User
 from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.sources import source_actions as actions
+from ossie_studio.sources.connection_use import check_connection_use
 from ossie_studio.sources.manifest import GIT_TYPE, SourceManifest
 from ossie_studio.spaces.branch_service import db_get_base, db_get_branch
 from ossie_studio.spaces.service import db_get_space
@@ -98,7 +100,11 @@ async def _git_manifest(
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     slug: str,
+    *,
+    watched_by: User | None = None,
 ) -> SourceManifest:
+    """Le manifeste de la source Git, dans la vue de la personne. `watched_by` : la
+    personne qui en règle la surveillance."""
     branch = await db_get_branch(conn, branch_id)
     if branch is None or branch.space_id != space_id:
         raise ApiError("branch_not_found", status_code=404)
@@ -106,11 +112,31 @@ async def _git_manifest(
         manifest = await actions.existing_manifest(
             conn, crypto, workdir, space_id, branch.git_ref, slug
         )
+        if manifest.type != GIT_TYPE:
+            raise ApiError("invalid_request", status_code=400, fields=["not_git_source"])
+        if watched_by is not None:
+            # Ticket 3bd09538 : le flux enregistré fait interroger la forge par le
+            # travailleur avec la connexion du manifeste — même garde que la collecte,
+            # sinon un manifeste de brouillon ferait suivre le dépôt privé d'un autre.
+            space, username, token = await space_credentials(conn, crypto, space_id)
+            await check_connection_use(
+                conn, watched_by, workdir, space, branch.git_ref, username, token, manifest
+            )
     except WorkdirError as exc:
         raise ApiError(exc.code, status_code=502) from None
-    if manifest.type != GIT_TYPE:
-        raise ApiError("invalid_request", status_code=400, fields=["not_git_source"])
     return manifest
+
+
+def _saved_feed_secret(current: BranchWatch | None, target_url: str | None) -> str | None:
+    """Le jeton de flux en place, accepté tel quel au réenregistrement : seulement si la
+    connexion visée a l'adresse à laquelle il a été confié (barre finale près). Ticket
+    ef4ca39b, même règle que 381fa462 : vers une autre adresse, le jeton en place doit
+    pouvoir être choisi par la personne, sinon la vérification suivante l'enverrait chez
+    l'opérateur de l'autre connexion. Ticket e88b2f7b : comparé à l'adresse retenue au
+    réglage (`feed_url`), la même connexion pouvant avoir changé d'adresse."""
+    if current is None or not current.feed_secret_slug or target_url is None:
+        return None
+    return current.feed_secret_slug if same_address(current.feed_url, target_url) else None
 
 
 async def _forge_of(conn: ConnDep, connection_slug: str) -> str | None:
@@ -150,8 +176,12 @@ async def save_source_watch(
     slug: str,
     body: WatchBody,
 ) -> dict[str, object]:
-    manifest = await _git_manifest(conn, crypto, workdir, space_id, branch_id, slug)
-    forge = await _forge_of(conn, manifest.connection)
+    manifest = await _git_manifest(
+        conn, crypto, workdir, space_id, branch_id, slug, watched_by=user
+    )
+    target = await db_get_connection_by_slug(conn, manifest.connection)
+    forge = target.forge if target else None
+    target_url = target.url if target else None
     current = await db_get_watch(conn, space_id, KIND_SOURCE, slug)
     feed_secret = await validate_settings(
         conn,
@@ -159,7 +189,7 @@ async def save_source_watch(
         enabled=body.enabled,
         interval_minutes=body.interval_minutes,
         feed_secret_slug=body.feed_secret_slug,
-        saved_feed_secret_slug=current.feed_secret_slug if current else None,
+        saved_feed_secret_slug=_saved_feed_secret(current, target_url),
         forge=forge,
     )
     watch = await db_save_settings(
@@ -171,6 +201,8 @@ async def save_source_watch(
         enabled=body.enabled,
         interval_minutes=body.interval_minutes,
         feed_secret_slug=feed_secret,
+        # Ticket e88b2f7b : l'adresse à laquelle le jeton est confié par ce réglage.
+        feed_url=target_url,
         connection_slug=manifest.connection,
         repository=str(manifest.parameters.get("repository", "")),
         branch=str(manifest.parameters.get("branch", "")),
@@ -271,7 +303,9 @@ async def save_space_watch(
         enabled=body.enabled,
         interval_minutes=body.interval_minutes,
         feed_secret_slug=body.feed_secret_slug,
-        saved_feed_secret_slug=current.feed_secret_slug if current else None,
+        # Ticket e88b2f7b : la connexion de l'espace a pu changer d'adresse (ou l'espace
+        # de connexion) depuis le réglage ; même règle que pour une source.
+        saved_feed_secret_slug=_saved_feed_secret(current, connection.url),
         forge=forge,
     )
     watch = await db_save_settings(
@@ -283,6 +317,7 @@ async def save_space_watch(
         enabled=body.enabled,
         interval_minutes=body.interval_minutes,
         feed_secret_slug=feed_secret,
+        feed_url=connection.url,
         # Relue sur l'espace à chaque vérification ; gardée ici pour l'affichage.
         connection_slug=connection.slug,
         repository=repository,

@@ -9,11 +9,14 @@ import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
+from ossie_studio.parsers.profiles import ProfileError, check_profile
 from ossie_studio.sources.manifest import ManifestError, manifest_from_mapping
 from tests.conftest import bootstrap_admin, create_plain_user, login
 from tests.test_sources import _declare_local_git, _git_body, branch  # noqa: F401
+from tests.test_space_rights import _as, _attach, _profile, _space, _user_in_team
 
 PROFILES = "/api/parsing/profiles"
+SPACE_SOURCE_CAPS = ["sources:read", "sources:declare"]
 
 
 async def test_profil_cree_modifie_supprime(client: AsyncClient) -> None:
@@ -84,6 +87,31 @@ async def test_profils_lus_avec_les_sources_ecrits_avec_parsing_manage(
     # d'écriture.
     assert read.status_code == 403
     assert write.status_code == 403
+
+
+async def test_listes_du_formulaire_lisibles_avec_les_droits_d_un_espace(
+    client: AsyncClient, app: FastAPI
+) -> None:
+    """Ticket aa688624 : `sources:read` gagné par une équipe rattachée à un espace ouvre
+    les deux listes globales du formulaire d'une source ; l'écriture reste globale."""
+    await bootstrap_admin(client)
+    space = await _space(app, "finance")
+    _user_id, team = await _user_in_team(app, "zoe@example.org", "Data")
+    await _attach(app, space, team, await _profile(app, "Sources", SPACE_SOURCE_CAPS))
+    async with _as(app, "zoe@example.org") as zoe:
+        for path in ("/api/parsing/code-plugins", PROFILES):
+            listed = await zoe.get(path)
+            assert listed.status_code == 200, (path, listed.text)
+        write = await zoe.post(PROFILES, json={"slug": "x", "label": "X", "parsers": ["apex"]})
+        assert write.status_code == 403
+    # Sans aucun droit nulle part : 403 ; non connecté : 401.
+    await create_plain_user(app, "rien@example.org", "motdepasse-solide")
+    async with _as(app, "rien@example.org") as nobody:
+        for path in ("/api/parsing/code-plugins", PROFILES):
+            assert (await nobody.get(path)).status_code == 403
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as anon:
+        for path in ("/api/parsing/code-plugins", PROFILES):
+            assert (await anon.get(path)).status_code == 401
 
 
 def _git_manifest(**params: object) -> dict[str, object]:
@@ -165,3 +193,11 @@ async def test_la_source_suit_son_profil(
     refused = await client.post(f"{base}/api-paiement/collect?force=true")
     assert refused.status_code == 400
     assert refused.json()["error"] == "parsing_profile_not_found"
+
+
+def test_check_profile_slug_a_saut_de_ligne_final_refuse() -> None:
+    # Ticket 8ac28bd1 : avec `match`, le `$` du motif acceptait « java\n » comme clé.
+    with pytest.raises(ProfileError) as refused:
+        check_profile("java\n", "Java", ["markdown"])
+    assert refused.value.detail == {"fields": ["slug_invalid"]}
+    assert check_profile("java-17", " Java ", ["markdown"]) == ("Java", ("markdown",))

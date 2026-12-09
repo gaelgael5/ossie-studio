@@ -21,6 +21,7 @@ import type { LinkableProperty } from '../curation/ReferentielLink'
 import { RawRuleTags } from '../curation/RawRuleTags'
 import { IconButton } from '../components/IconButton'
 import { CitingDefinitions, useDatasetDefinitions } from '../definitions/DefinitionData'
+import { refreshAfterDraftWrite } from '../draftRefresh'
 
 // Domaines (tickets docflow a7baaaa3 et 36d35a88). Gael, 23/11/2026 : un
 // domaine = un modèle sémantique Ossie ; on y regroupe des assets retenus, un
@@ -162,7 +163,7 @@ function DomainList({ spaceId, branchId }: { spaceId: string; branchId: string }
       }),
     onMutate: () => setMessages([]),
     onSuccess: async (created) => {
-      await queryClient.invalidateQueries({ queryKey: ['domains'] })
+      await refreshAfterDraftWrite(queryClient, ['domains']) // compteur du brouillon (ticket aa63e0f2)
       navigate(`/domaines/${encodeURIComponent(created.name)}`)
     },
     onError: (err) => setMessages(errorMessages(t, err)),

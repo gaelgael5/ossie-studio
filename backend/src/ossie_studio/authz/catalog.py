@@ -60,8 +60,10 @@ CATALOG: tuple[Domain, ...] = (
     Domain("cartographie", ("cartographie:read", "cartographie:write")),
     # Contrats : l'espace Contrats, API et leurs versions (epic « Contrats », ticket
     # 68127c0e). `read` voit l'espace et les badges « Exposé » de l'explorateur raw ;
-    # `write` crée, dépose, rédige, expose.
-    Domain("contrats", ("contrats:read", "contrats:write")),
+    # `write` crée, dépose, rédige, expose. `share` (« Contrats : diffuser », ticket
+    # a5207031) crée et désactive le lien public d'un contrat : ouvrir un lien rend le
+    # contrat lisible hors de l'entreprise, ce qui va plus loin que le modifier (Gael).
+    Domain("contrats", ("contrats:read", "contrats:write", "contrats:share")),
     # Définitions d'entreprise : le glossaire métier de l'espace (epic b4ec4298, ticket
     # 2b3be079). `read` voit la section ; `write` crée, modifie, supprime.
     Domain("definitions", ("definitions:read", "definitions:write")),
@@ -135,6 +137,18 @@ SPACE_SCOPED: frozenset[str] = frozenset(
         for cap in domain.capabilities
     }
 )
+
+
+# Droits tenus par personne et par espace (décision de Gael, ticket 19a24032) :
+# administrer un espace (accorder ces deux droits sur lui) et le supprimer. Ils sont
+# VOLONTAIREMENT hors du catalogue et de `SPACE_SCOPED` : seuls l'administrateur global
+# et un administrateur de l'espace les accordent, alors qu'un profil (grille, copie du
+# profil administrateur, rattachement d'équipe) se règle avec `profiles:write`. Les
+# ajouter au catalogue ouvrirait ces trois chemins. Table `space_user_rights` ;
+# l'administrateur global les tient sur tout espace (`profiles/service.load_capabilities`).
+SPACE_ADMIN = "spaces:admin"
+SPACE_DELETE = "spaces:delete"
+SPACE_PERSONAL_RIGHTS: frozenset[str] = frozenset({SPACE_ADMIN, SPACE_DELETE})
 
 
 def is_known_capability(capability: str) -> bool:

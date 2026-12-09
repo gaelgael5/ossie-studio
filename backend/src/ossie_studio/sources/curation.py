@@ -26,6 +26,7 @@ from ossie_studio.governance.tags import normalize_tag_id
 from ossie_studio.parsers.conventions import (
     SchemaReadError,
     is_schema_name,
+    required_names,
 )
 from ossie_studio.parsers.enum_members import ENUM_MEMBERS_KEY
 from ossie_studio.roundtrip import write_document
@@ -41,6 +42,8 @@ from ossie_studio.sources.collect_core import RAW_DIR
 from ossie_studio.sources.manifest import ManifestError, dump_manifest, parse_manifest
 from ossie_studio.sources.paths import (
     MANIFEST_FILENAME,
+    plain_asset_file,
+    plain_assets_dir,
     safe_assets_path,
     safe_source_path,
 )
@@ -155,11 +158,17 @@ def _retained_state(raw: dict[str, Any], asset: dict[str, Any] | None) -> str:
 
 def read_source_assets(workdir: Path, slug: str) -> dict[str, dict[str, Any]]:
     """Les assets d'une source dans la vue (nom → asset joint à son `.extend.yaml`) ;
-    vide pour un slug hors règle."""
-    try:
-        return read_asset_dir(safe_assets_path(workdir, slug))
-    except ValueError:
-        return {}
+    vide pour un slug hors règle ou un dossier atteint par un lien symbolique (ticket
+    e0083d39)."""
+    directory = plain_assets_dir(workdir, slug)
+    return read_asset_dir(directory) if directory is not None else {}
+
+
+def is_retained(workdir: Path, slug: str, path: str) -> bool:
+    """L'objet `path` a-t-il déjà son asset dans la vue ?"""
+    # Ticket aa40657e : un asset atteint à travers un lien symbolique compte comme absent
+    # (`is_file()` le suivait) ; et un dossier lié rend « non retenu » au lieu de lever.
+    return plain_asset_file(workdir, slug, path) is not None
 
 
 def curation_objects(
@@ -173,7 +182,8 @@ def curation_objects(
     (`raw_reads.db_raw_docs`) ou dans ses faits (ticket 4618ee38) ; jamais dans un
     `raw/` resté dans le dépôt (ticket 1e5b3664). Il suffit de ce que lisent l'état de
     rétention et les règles de tri (titre, `$id`, nature, `x-source`, noms des
-    propriétés)."""
+    propriétés, et le schéma SQL que ces deux lecteurs posent sur un objet d'une base :
+    `tri.SQL_SCHEMA_KEY`, ticket ad8e0181)."""
     rule_list = list(rules)
     objects: list[CurationObject] = []
     for name, raw in sorted(raws.items()):
@@ -225,12 +235,10 @@ def _field_type(prop: dict[str, Any]) -> tuple[str, bool]:
 
 
 def _asset_properties(workdir: Path, slug: str, path: str) -> dict[str, Any]:
-    """Les propriétés de l'asset `assets/<path>` ({} s'il n'existe pas ou se lit mal)."""
-    try:
-        asset_file = safe_assets_path(workdir, slug) / path
-    except ValueError:
-        return {}
-    if not asset_file.is_file():
+    """Les propriétés de l'asset `assets/<path>` ({} s'il n'existe pas, se lit mal, ou
+    n'est atteint qu'à travers un lien symbolique : ticket e0083d39)."""
+    asset_file = plain_asset_file(workdir, slug, path)
+    if asset_file is None:
         return {}
     try:
         props = load_asset(asset_file).get("properties") or {}
@@ -299,13 +307,27 @@ def build_asset(
         existing_props = (existing or {}).get("properties") or {}
         kept: dict[str, Any] = {}
         for field in selected:
-            prop = dict(raw_props[field])
-            for key, value in (existing_props.get(field) or {}).items():
+            raw_prop, old = raw_props[field], existing_props.get(field)
+            if not isinstance(raw_prop, dict):
+                # Propriété qui n'est pas un schéma (`id: string`, contrat tiers écrit à
+                # la main) : `dict(...)` levait et faisait échouer tout un lot « retenir le
+                # dossier » (ticket 6d90adf8). Reprise telle quelle, sans deviner
+                # `type: string` (les lecteurs d'assets ignorent déjà une propriété qui
+                # n'est pas un objet : `_properties`, `_scope_view`). Un champ déjà
+                # enrichi (`x-`) est gardé tel quel : l'enrichissement ne se pose pas sur
+                # une valeur qui n'est pas un objet, et ne doit pas se perdre.
+                human = isinstance(old, dict) and any(k.startswith("x-") for k in old)
+                kept[field] = old if human else raw_prop
+                continue
+            prop = dict(raw_prop)
+            for key, value in (old if isinstance(old, dict) else {}).items():
                 if key.startswith("x-"):
                     prop[key] = value
             kept[field] = prop
         asset["properties"] = kept
-        required = [r for r in (raw.get("required") or []) if r in kept]
+        # `required_names` et non `raw.get("required")` : un raw déjà en base peut porter
+        # `required: true` ou des dictionnaires (ticket 4bda1580), la rétention levait.
+        required = [r for r in required_names(raw) if r in kept]
         if required:
             asset["required"] = sorted(required)
         else:
@@ -378,12 +400,10 @@ def _scope_view(name: str, node: dict[str, Any]) -> EnrichScope:
 
 def read_enrichment(workdir: Path, slug: str, path: str) -> EnrichView | None:
     """Enrichissement courant d'un asset (objet et champs) + contexte en lecture
-    seule. None si l'asset n'a pas été retenu."""
-    try:
-        asset_file = safe_assets_path(workdir, slug) / path
-    except ValueError:
-        return None
-    if not asset_file.is_file():
+    seule. None si l'asset n'a pas été retenu, ou n'est atteint qu'à travers un lien
+    symbolique (ticket e0083d39 : la fiche rendrait le fichier visé)."""
+    asset_file = plain_asset_file(workdir, slug, path)
+    if asset_file is None:
         return None
     asset = load_asset(asset_file)
     fields = [
@@ -521,7 +541,7 @@ def refresh_asset(raw: dict[str, Any], asset: dict[str, Any]) -> dict[str, Any]:
             else:
                 kept[name] = aprop  # champ disparu : gardé tel quel
         refreshed["properties"] = kept
-        required = sorted(r for r in (raw.get("required") or []) if r in kept)
+        required = sorted(r for r in required_names(raw) if r in kept)  # ticket 4bda1580
         if required:
             refreshed["required"] = required
     return refreshed
@@ -753,7 +773,7 @@ def apply_review_fn(
                     props[field_name] = dict(rprops[field_name])
             for field_name in decisions.remove_fields.get(path, []):
                 props.pop(field_name, None)
-            required = sorted(r for r in (raw.get("required") or []) if r in props)
+            required = sorted(r for r in required_names(raw) if r in props)  # ticket 4bda1580
             if required:
                 asset["required"] = required
             else:

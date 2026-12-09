@@ -11,10 +11,15 @@ import pytest
 import yaml
 from jsonschema import Draft202012Validator
 
+from ossie_studio.api.cartographie import api_error
 from ossie_studio.cartographie.diagram import contract_schema, hydrate, read_diagram
 from ossie_studio.cartographie.errors import CartographieError
 from ossie_studio.cartographie.model import CartoObject, dump_object, object_path, parse_object
-from ossie_studio.cartographie.object_tags import file_save_object_tags, resolve_tags
+from ossie_studio.cartographie.object_tags import (
+    file_read_object,
+    file_save_object_tags,
+    resolve_tags,
+)
 from ossie_studio.cartographie.space import keep_tags, read_cartographie
 from tests.space_fixture import ApiSpace, forge_edit
 from tests.test_cartographie_diagram import SLUG
@@ -157,3 +162,43 @@ def test_modele_avec_objet_tague_s_ouvre_dans_le_composant(diagram_root: Path) -
     validator = Draft202012Validator(contract_schema())
     assert [e.message for e in validator.iter_errors(hydrated)] == []
     assert all("tags" not in d["data"] for d in hydrated["documents"])
+
+
+# Ticket fdcd642c : marqueurs de conflit Git restés dans le fichier d'un objet.
+_CONFLICT = "<<<<<<< HEAD\nnom: A\n=======\nnom: B\n>>>>>>> autre\n"
+
+
+def test_objet_illisible_refus_d_api_connu_de_l_ecran() -> None:
+    """Ticket fdcd642c : `object_unreadable` qui atteint `api_error` devient une erreur
+    d'API nommée, avec le détail de lecture (avant : `ValueError`, code inconnu, 500)."""
+    with pytest.raises(CartographieError) as refused:
+        parse_object(_CONFLICT)
+    error = api_error(refused.value)
+    assert (error.code, error.status_code) == ("carto_object_unreadable", 400)
+    assert error.args_dict["detail"]
+
+
+def test_objet_non_utf8_refus_nomme(tmp_path: Path) -> None:
+    """Ticket fdcd642c : un fichier d'objet qui n'est pas de l'UTF-8 est illisible lui
+    aussi ; refus nommé, jamais `UnicodeDecodeError` (500)."""
+    file = tmp_path / object_path("processus", "PRC-X")
+    file.parent.mkdir(parents=True)
+    file.write_bytes(b"nom: caf\xe9\n")
+    with pytest.raises(CartographieError) as refused:
+        file_read_object(tmp_path, "processus", "PRC-X")
+    assert refused.value.code == "object_unreadable"
+
+
+async def test_tags_d_un_objet_illisible_refus_nomme(space: ApiSpace) -> None:  # noqa: F811
+    """Ticket fdcd642c, critères 1 et 5 : lire ou poser les tags d'un objet dont le fichier
+    est illisible rend un refus nommé ; un objet absent garde son 404."""
+    forge_edit(space, {object_path("processus", "PRC-X"): _CONFLICT})
+    for answer in (
+        await space.client.get(_tags_url(space, "processus/PRC-X")),
+        await space.client.put(_tags_url(space, "processus/PRC-X"), json={"tags": []}),
+    ):
+        assert answer.status_code == 400, answer.text
+        assert answer.json()["error"] == "carto_object_unreadable"
+        assert answer.json()["error_args"]["detail"]
+    absent = await space.client.get(_tags_url(space, "processus/PRC-ABSENT"))
+    assert (absent.status_code, absent.json()["error"]) == (404, "carto_object_not_found")

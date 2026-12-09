@@ -95,6 +95,20 @@ def vanished(diagram: Diagram, space: Cartographie) -> list[Vanished]:
     return out
 
 
+def stray_documents(diagram: Diagram, space: Cartographie, gone: list[Vanished]) -> list[str]:
+    """Les documents cités par le modèle, absents de la cartographie, qu'aucun élément
+    disparu ne réclame : chargés sans clé retenue (ticket 246a3bfb).
+
+    Un tel document était « inutile » (`model_document_unused`, ignoré à l'ouverture)
+    avant que son objet ne soit supprimé — ce que rien ne refuse, puisqu'il n'est pas
+    retenu. Il est traité comme avant : ni transmis, ni bloquant à l'ouverture, retiré
+    au geste « Retirer les éléments disparus ». Pas nommé parmi les disparus : la
+    personne ne le voyait pas dans le modèle."""
+    by_path = space.by_path()
+    claimed = {v.document for v in gone if v.document is not None}
+    return [d for d in dict.fromkeys(diagram.documents) if d not in by_path and d not in claimed]
+
+
 def _prune_nodes(nodes: list[Node], keys: set[str], removed: set[str]) -> list[Node]:
     """Les nœuds sans ceux des éléments retirés ; les enfants d'un nœud retiré
     remontent à sa place (ils restent dans le modèle)."""
@@ -120,11 +134,14 @@ def _prune_view(view: View, keys: set[str]) -> View:
     return replace(view, nodes=nodes, connections=connections)
 
 
-def prune_vanished(diagram: Diagram, items: list[Vanished]) -> Diagram:
+def prune_vanished(
+    diagram: Diagram, items: list[Vanished], stray: Iterable[str] = ()
+) -> Diagram:
     """Le modèle sans les éléments disparus : documents, clés retenues, nœuds et
-    connexions des vues. Le graphique se taille ensuite seul (`Graphic.pruned`)."""
+    connexions des vues ; sans les documents `stray` (`stray_documents`) non plus. Le
+    graphique se taille ensuite seul (`Graphic.pruned`)."""
     keys = {v.key for v in items}
-    docs = {v.document for v in items if v.document is not None}
+    docs = {v.document for v in items if v.document is not None} | set(stray)
     return replace(
         diagram,
         documents=[d for d in diagram.documents if d not in docs],

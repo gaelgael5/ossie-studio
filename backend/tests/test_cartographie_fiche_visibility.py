@@ -4,9 +4,12 @@ Les critères d'acceptation sont cités."""
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
+import asyncpg
 import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient
@@ -14,6 +17,9 @@ from httpx import AsyncClient
 from ossie_studio.authz.kind_rights import KindRights, ProfileGrant
 from ossie_studio.cartographie.visibility import CartoVisibility
 from ossie_studio.errors import ApiError
+from ossie_studio.mcp_surface import document_types
+from ossie_studio.mcp_surface.caller import McpCaller
+from tests.mcp_helpers import call_tool
 from tests.space_fixture import ApiSpace, forge_edit, make_api_space
 from tests.test_kind_rights_cartographie import READ, SRV, _as, _profile, _team_member
 
@@ -130,6 +136,156 @@ async def test_critere_5_sans_reglage_aucun_changement(app: FastAPI, space: ApiS
         assert all(o["viewable"] for o in objects)
         fiche = await dan.get(f"{space.base}/cartographie/objets/serveur/SRV-1")
         assert fiche.status_code == 200, fiche.text
+
+
+# --- Par la surface MCP : l'agent ne lit pas plus que la personne (ticket 18ccd1a9) ----
+
+API_KEY = "fiche-cle"
+
+
+async def _agents(app: FastAPI, **people: str) -> None:
+    """Pour chaque personne (jeton → adresse) : un agent connecté en OAuth et son compagnon
+    (jeton `<jeton>-compagnon`) ; plus une clé d'API, qui n'agit pour personne. Profil
+    agent : toutes les lectures."""
+    async with app.state.pool.acquire() as conn:
+        profile = await conn.fetchval(
+            "INSERT INTO agent_profiles (name, primitives, all_read) VALUES ('fiche', '{}', true) "
+            "RETURNING id"
+        )
+        users = {
+            token: await conn.fetchval("SELECT id FROM users WHERE email = $1", email)
+            for token, email in people.items()
+        }
+    callers = {
+        token: McpCaller(
+            kind="oauth", ref=token, agent_profile_id=profile, user_id=user_id, client_id="claude"
+        )
+        for token, user_id in users.items()
+    }
+    for token, user_id in users.items():
+        callers[f"{token}-compagnon"] = McpCaller(
+            kind="companion",
+            ref=f"github-copilot:{user_id}",
+            agent_profile_id=profile,
+            user_id=user_id,
+            client_id="github-copilot",
+        )
+    callers[API_KEY] = McpCaller(kind="key", ref="k", agent_profile_id=profile)
+
+    async def resolver(_conn: asyncpg.Connection, token: str, _res: str) -> McpCaller | None:
+        return callers.get(token)
+
+    app.state.mcp_resolvers.append(resolver)
+
+
+async def _mcp(
+    app: FastAPI, space: ApiSpace, token: str, tool: str, **args: Any
+) -> tuple[bool, dict[str, Any]]:
+    result = await call_tool(app, token, tool, {"space": space.space_id, **args})
+    body = result.structured_content if not result.is_error else json.loads(result.content[0].text)
+    return result.is_error, body
+
+
+async def _read_fiche(
+    app: FastAPI, space: ApiSpace, token: str, identity: dict[str, str], **args: Any
+) -> tuple[bool, dict[str, Any]]:
+    return await _mcp(
+        app, space, token, "read_document", document_type="carto_objet", identity=identity, **args
+    )
+
+
+def _refusal(body: dict[str, Any]) -> tuple[Any, Any, Any]:
+    return body.get("error"), body.get("kind"), body.get("action")
+
+
+async def test_mcp_fiche_d_un_type_non_visible_refusee_comme_a_l_ecran(
+    app: FastAPI, space: ApiSpace
+) -> None:
+    await _blind_to_servers(app, "ana@example.org")
+    await _agents(app, ana="ana@example.org")
+    server = {"type": "serveur", "key": "SRV-1"}
+    for view in ({}, {"view": "draft"}):
+        error, body = await _read_fiche(app, space, "ana", server, **view)
+        assert error, body
+        assert _refusal(body) == ("kind_forbidden", SRV, "view")
+        # Rien du contenu de la fiche ne sort avec le refus.
+        assert "content" not in body and "version" not in body
+        error, body = await _read_fiche(
+            app, space, "ana", {"type": "application", "key": "APP-A"}, **view
+        )
+        assert not error, body
+        assert body["content"]["cle"] == "APP-A"
+    # Le refus ne dépend pas de la façon de désigner l'objet : identité partielle.
+    error, body = await _read_fiche(app, space, "ana", {"key": "SRV-1"})
+    assert error and _refusal(body) == ("kind_forbidden", SRV, "view")
+    # Ni du chemin par lequel l'agent arrive : son compagnon reçoit le même refus.
+    error, body = await _read_fiche(app, space, "ana-compagnon", server)
+    assert error and _refusal(body) == ("kind_forbidden", SRV, "view")
+    error, body = await _read_fiche(
+        app, space, "ana-compagnon", {"type": "application", "key": "APP-A"}
+    )
+    assert not error and body["content"]["cle"] == "APP-A"
+    # Un objet inconnu reste « introuvable », comme le 404 de l'écran.
+    error, body = await _read_fiche(app, space, "ana", {"type": "serveur", "key": "SRV-9"})
+    assert error and body["error"] == "document_not_found"
+
+
+async def test_mcp_relation_lue_si_une_extremite_est_visible_refusee_sinon(
+    app: FastAPI, space: ApiSpace
+) -> None:
+    await _blind_to_servers(app, "bob@example.org")
+    await _agents(app, bob="bob@example.org")
+    error, body = await _read_fiche(app, space, "bob", {"type": "flux", "key": "FLX-AS"})
+    assert not error, body
+    assert body["content"]["source"] == "application/APP-A"
+    error, body = await _read_fiche(app, space, "bob", {"type": "flux", "key": "FLX-SS"})
+    assert error and _refusal(body) == ("kind_forbidden", "cartographie-relation:flux", "view")
+
+
+async def test_mcp_la_liste_montre_toujours_l_objet_sans_le_contenu_de_sa_fiche(
+    app: FastAPI, space: ApiSpace
+) -> None:
+    """Décision de Gael (06/12/2026) : « ce qui est interdit c'est de consulter la fiche,
+    pas de le voir dans une liste »."""
+    await _blind_to_servers(app, "cyd@example.org")
+    await _agents(app, cyd="cyd@example.org")
+    error, body = await _mcp(app, space, "cyd", "list_documents", document_type="carto_objet")
+    assert not error, body
+    listed = {(d["identity"]["type"], d["identity"]["key"]): d for d in body["documents"]}
+    assert ("serveur", "SRV-1") in listed and ("application", "APP-A") in listed
+    # Ce qu'une liste dit d'un objet : son identité, son nom, sa nature — pas sa fiche.
+    assert set(listed[("serveur", "SRV-1")]) <= {
+        "document_type",
+        "identity",
+        "name",
+        "path",
+        "version",
+        "archimate",
+        "nature",
+    }
+
+
+async def test_mcp_sans_reglage_par_type_et_par_cle_d_api_rien_ne_change(
+    app: FastAPI, space: ApiSpace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _team_member(app, "dan@example.org", await _profile(app, READ, {}))
+    await _agents(app, dan="dan@example.org")
+    # Sans réglage par type d'objet, la cartographie n'est pas relue pour décider.
+    reads: list[Path] = []
+    real = document_types.read_cartographie
+    monkeypatch.setattr(
+        document_types, "read_cartographie", lambda root: reads.append(root) or real(root)
+    )
+    server = {"type": "serveur", "key": "SRV-1"}
+    error, body = await _read_fiche(app, space, "dan", server)
+    assert not error, body
+    assert body["content"]["cle"] == "SRV-1"
+    # Une seule lecture : celle du registre, qui vérifie que le type existe.
+    assert len(reads) == 1
+    # Une clé d'API n'agit pour personne : aucun droit par type ne s'applique à elle.
+    error, body = await _read_fiche(app, space, API_KEY, server)
+    assert not error, body
+    assert body["content"]["cle"] == "SRV-1"
 
 
 # --- La règle seule, sans base -------------------------------------------------------

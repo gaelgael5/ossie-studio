@@ -13,7 +13,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from ossie_studio.parsers.conventions import SchemaReadError, load_schema, schema_key
+from ossie_studio.parsers.conventions import (
+    SchemaReadError,
+    load_schema,
+    required_names,
+    schema_key,
+)
 
 
 def _load(text: str | None) -> dict[str, Any] | None:
@@ -61,7 +66,9 @@ def schema_changes(before_text: str | None, after_text: str | None) -> list[dict
         changes.append({"code": "description_changed"})
     old_props = _props(before)
     new_props = _props(after)
-    old_req, new_req = set(before.get("required") or []), set(after.get("required") or [])
+    # `required` mal formé (raw d'avant le refus du validateur, ticket 4bda1580) : lu
+    # comme « aucun champ requis » plutôt que de faire lever l'historique.
+    old_req, new_req = required_names(before), required_names(after)
     for name in new_props:
         if name not in old_props:
             changes.append({"code": "field_added", "field": name})

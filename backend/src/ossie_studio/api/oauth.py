@@ -26,6 +26,7 @@ from ossie_studio.errors import ApiError
 from ossie_studio.mcp_surface.authz import capabilities_anywhere
 from ossie_studio.mcp_surface.catalog import BY_ID
 from ossie_studio.models import User
+from ossie_studio.oauth.redirects import redirect_uri_allowed, redirect_uri_scheme
 from ossie_studio.oauth.service import (
     AuthorizationRequest,
     db_claim_request,
@@ -102,6 +103,24 @@ async def _consume(conn: ConnDep, request: AuthorizationRequest) -> None:
         raise ApiError("oauth_request_not_found", status_code=404)
 
 
+async def _refuse_unsafe_redirect(conn: ConnDep, user: User, request: AuthorizationRequest) -> None:
+    """Jamais de retour vers une adresse hors liste, qu'on autorise ou qu'on refuse."""
+    if redirect_uri_allowed(request.redirect_uri):
+        return
+    # Ticket 6c684154 : le contrôle de l'enregistrement ne couvre pas les clients déjà
+    # en base, et c'est d'ici que l'adresse part vers `window.location.assign` de
+    # l'écran. La demande est consommée : aucune réponse de la personne ne la sauverait.
+    await _consume(conn, request)
+    log.warning(
+        "oauth_redirect_uri_refused",
+        author=user.email,
+        client_id=request.client_id,
+        client_name=request.client_name,
+        scheme=redirect_uri_scheme(request.redirect_uri),
+    )
+    raise ApiError("oauth_redirect_uri_refused", status_code=400)
+
+
 @router.get("/{request_id}")
 async def get_request(conn: ConnDep, user: CurrentUser, request_id: str) -> dict[str, object]:
     request = await _request(conn, user, request_id)
@@ -127,6 +146,8 @@ async def approve_request(
     conn: ConnDep, user: CurrentUser, request_id: str, body: ApproveBody
 ) -> dict[str, object]:
     request = await _request(conn, user, request_id)
+    # Avant le choix du profil : aucun code n'est émis pour une adresse refusée.
+    await _refuse_unsafe_redirect(conn, user, request)
     profile = await usable_profile(conn, user, body.agent_profile_id)
     async with conn.transaction():
         await _consume(conn, request)
@@ -145,6 +166,8 @@ async def approve_request(
 @router.post("/{request_id}/deny")
 async def deny_request(conn: ConnDep, user: CurrentUser, request_id: str) -> dict[str, object]:
     request = await _request(conn, user, request_id)
+    # « Refuser » renvoie aussi vers l'adresse du client : même garde que pour autoriser.
+    await _refuse_unsafe_redirect(conn, user, request)
     await _consume(conn, request)
     log.info(
         "oauth_consent_denied",

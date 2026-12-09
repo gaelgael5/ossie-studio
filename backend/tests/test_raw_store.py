@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from typing import Any
 
 import asyncpg
 import pytest
@@ -16,6 +17,7 @@ from ossie_studio.sources.raw_store import (
     STATE_NEW,
     STATE_UNCHANGED,
     CollectionInfo,
+    RawRemovedError,
     db_delete_raw,
     db_get_raw_collection,
     db_get_raw_object,
@@ -211,6 +213,108 @@ async def test_index_raw_faits_et_version_precedente(conn: asyncpg.Connection) -
     assert only.files == {}
 
 
+# --- Bug 4bda1580 : un fichier dont les faits ne se calculent pas ne bloque plus l'espace ---
+
+_OK = "$id: ok.schema.yaml\ntitle: Ok\ntype: object\n"
+_CASSE = "$id: casse.schema.yaml\ntitle: Casse\ntype: object\n"
+
+
+class _FakeRawConn:
+    """Ce que `db_refresh_raw_facts` demande à la base : les lignes à recalculer, puis
+    les mises à jour (gardées pour être relues par le test)."""
+
+    def __init__(self, rows: list[dict[str, str]]) -> None:
+        self.rows = rows
+        self.updates: list[tuple[Any, ...]] = []
+
+    async def fetch(self, *_args: object) -> list[dict[str, str]]:
+        return self.rows
+
+    async def executemany(self, _query: str, args: list[tuple[Any, ...]]) -> None:
+        self.updates.extend(args)
+
+
+def _row(path: str, content: str, crc: str) -> dict[str, str]:
+    return {"source_slug": "api", "path": path, "content": content, "checksum": crc}
+
+
+def _failing_facts(monkeypatch: pytest.MonkeyPatch, failing: str) -> object:
+    """`file_facts` qui lève sur `failing` (tout défaut, présent ou futur, du calcul)."""
+    from ossie_studio.sources import raw_facts
+
+    real = raw_facts.file_facts
+
+    def file_facts(path: str, data: bytes) -> object:
+        if path.endswith(failing):
+            raise TypeError("'bool' object is not iterable")
+        return real(path, data)
+
+    monkeypatch.setattr(raw_facts, "file_facts", file_facts)
+    return real
+
+
+async def test_refresh_raw_facts_fichier_qui_leve_recoit_des_faits_d_erreur(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ossie_studio.doc_index.extract import INDEXER_VERSION
+    from ossie_studio.sources.raw_index import db_refresh_raw_facts
+
+    real = _failing_facts(monkeypatch, "casse.schema.yaml")
+    rows = [_row("ok.schema.yaml", _OK, "c1"), _row("casse.schema.yaml", _CASSE, "c2")]
+    conn = _FakeRawConn(rows)
+    assert await db_refresh_raw_facts(conn, uuid.uuid4()) == 2  # type: ignore[arg-type]
+    by_path = {u[2]: u for u in conn.updates}
+    assert by_path["ok.schema.yaml"][3] == real("sources/api/raw/ok.schema.yaml", _OK.encode())  # type: ignore[operator]
+    facts = by_path["casse.schema.yaml"][3]
+    # Même forme qu'un schéma illisible (badge « erreur ») : pas de format nouveau.
+    assert facts["raw_schema"]["summary"]["error"] is True
+    assert facts["raw_schema"]["summary"]["blob"]
+    assert facts["raw_schema"]["doc"] is None
+    assert facts["facts_error"] == "TypeError: 'bool' object is not iterable"
+    # Version courante (plus recalculé à chaque lecture), garde sur l'empreinte conservée.
+    assert {u[4] for u in conn.updates} == {INDEXER_VERSION}
+    assert by_path["casse.schema.yaml"][5] == "c2"
+
+
+async def test_refresh_raw_facts_fichier_hors_schema_qui_leve_garde_la_trace(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ossie_studio.sources.raw_index import db_refresh_raw_facts
+
+    _failing_facts(monkeypatch, "manifest-openapi.yaml")
+    conn = _FakeRawConn([_row("manifest-openapi.yaml", "version: 2\n", "c")])
+    assert await db_refresh_raw_facts(conn, uuid.uuid4()) == 1  # type: ignore[arg-type]
+    assert conn.updates[0][3] == {"facts_error": "TypeError: 'bool' object is not iterable"}
+
+
+async def test_refresh_raw_facts_schema_required_true_ne_leve_plus() -> None:
+    """Le contrat du ticket : `required: true` à la racine d'un schéma déjà en base."""
+    from ossie_studio.sources.raw_index import db_refresh_raw_facts
+
+    bad = _CASSE + "required: true\nproperties:\n  id: {type: string}\n"
+    conn = _FakeRawConn([_row("casse.schema.yaml", bad, "c")])
+    assert await db_refresh_raw_facts(conn, uuid.uuid4()) == 1  # type: ignore[arg-type]
+    summary = conn.updates[0][3]["raw_schema"]["summary"]
+    assert (summary["error"], summary["fields"]) == (False, 1)
+
+
+async def test_raw_empoisonne_en_base_recoit_des_faits_d_erreur_une_fois(
+    conn: asyncpg.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Critère 3 : une ligne déjà en base dont le calcul lève ne bloque plus les lectures,
+    reçoit des faits d'erreur à la version courante et n'est plus recalculée."""
+    from ossie_studio.sources.raw_index import db_raw_index, db_refresh_raw_facts
+
+    space_id = await _space(conn)
+    after = {"ok.schema.yaml": _OK, "casse.schema.yaml": _CASSE}
+    await db_store_collection(conn, space_id, "api", before={}, after=after, info=CollectionInfo())
+    _failing_facts(monkeypatch, "casse.schema.yaml")
+    index = await db_raw_index(conn, space_id)
+    assert index.files["sources/api/raw/casse.schema.yaml"][1]["raw_schema"]["summary"]["error"]
+    assert not index.files["sources/api/raw/ok.schema.yaml"][1]["raw_schema"]["summary"]["error"]
+    assert await db_refresh_raw_facts(conn, space_id) == 0
+
+
 async def test_lecture_groupee_des_versions(conn: asyncpg.Connection) -> None:
     """Ticket 8e38a05e : retenir ou rafraîchir plusieurs objets lit leurs versions en une
     requête ; un chemin absent n'y est pas."""
@@ -282,6 +386,214 @@ async def test_l_empreinte_suit_le_retrait_hors_collecte(conn: asyncpg.Connectio
     # Rien à retirer ni à réécrire : l'empreinte ne bouge pas.
     await db_prune_raw(conn, space_id, "api", rewritten={}, removed=[])
     assert await db_raw_digest(conn, space_id) == after
+
+
+# --- Bug 4e64ba7b : le raw de la source change pendant qu'une collecte tourne ---------------
+#
+# Une collecte lit l'état raw à son départ, travaille plusieurs minutes, puis l'inscrit.
+# Entre-temps une autre requête peut retirer ce raw (source supprimée dans un autre
+# brouillon, exclusion enregistrée). Ces tests rejouent cet ordre d'écritures en base.
+
+_RAW_V1 = {"manifest-x.yaml": "v1\n", "a.schema.yaml": "title: A\n", "b.schema.yaml": "title: B\n"}
+_RAW_V2 = {**_RAW_V1, "manifest-x.yaml": "v2\n", "a.schema.yaml": "title: A2\n"}
+
+
+async def test_raw_retire_pendant_une_collecte_l_etat_inscrit_est_complet(
+    conn: asyncpg.Connection,
+) -> None:
+    """Critère 1 : `b` n'a pas changé entre les deux collectes, mais il a été retiré de
+    la base entre la lecture du départ et l'inscription — il doit y être à la fin. Sans
+    `require_existing` (collecteur sans collecte lue au départ) ; la collecte qui en avait
+    lu une abandonne, test suivant (décision de Gael)."""
+    space_id = await _space(conn)
+    await db_store_collection(
+        conn, space_id, "api", before={}, after=_RAW_V1, info=CollectionInfo(source_head="1")
+    )
+    before = await db_load_raw_files(conn, space_id, "api")  # départ de la 2e collecte
+    await db_delete_raw(conn, space_id, "api")  # suppression depuis un autre brouillon
+    await db_store_collection(
+        conn, space_id, "api", before=before, after=_RAW_V2, info=CollectionInfo(source_head="2")
+    )
+    assert await db_load_raw_files(conn, space_id, "api") == _RAW_V2
+    # Les états restent ceux de l'écart entre le départ de la collecte et son résultat.
+    found = await db_get_raw_objects(conn, space_id, "api", list(_RAW_V2))
+    assert {path: v.current.state for path, v in found.items()} == {
+        "manifest-x.yaml": STATE_MODIFIED,
+        "a.schema.yaml": STATE_MODIFIED,
+        "b.schema.yaml": STATE_UNCHANGED,
+    }
+    assert found["a.schema.yaml"].previous == "title: A\n"
+    assert found["b.schema.yaml"].previous == "title: B\n"
+    collection = await db_get_raw_collection(conn, space_id, "api")
+    assert collection is not None and collection.source_head == "2"
+
+
+async def test_raw_retire_pendant_une_collecte_qui_l_avait_lu_rien_n_est_inscrit(
+    conn: asyncpg.Connection,
+) -> None:
+    """Décision de Gael (ticket 4e64ba7b) : la collecte a lu une collecte précédente ; le
+    raw a quitté la base depuis (source supprimée dans un brouillon). L'inscription lève
+    `RawRemovedError` et n'écrit rien : ni objets, ni ligne de collecte, ni index."""
+    space_id = await _space(conn)
+    await db_store_collection(
+        conn, space_id, "api", before={}, after=_RAW_V1, info=CollectionInfo(source_head="1")
+    )
+    before = await db_load_raw_files(conn, space_id, "api")
+    await db_delete_raw(conn, space_id, "api")
+    with pytest.raises(RawRemovedError):
+        await db_store_collection(
+            conn,
+            space_id,
+            "api",
+            before=before,
+            after=_RAW_V2,
+            info=CollectionInfo(source_head="2"),
+            require_existing=True,
+        )
+    assert await db_load_raw_files(conn, space_id, "api") == {}
+    assert await db_get_raw_collection(conn, space_id, "api") is None
+
+
+async def test_collecte_qui_avait_lu_un_raw_toujours_present_s_inscrit(
+    conn: asyncpg.Connection,
+) -> None:
+    """Même règle, cas nominal : la collecte lue au départ est toujours là."""
+    space_id = await _space(conn)
+    await db_store_collection(
+        conn, space_id, "api", before={}, after=_RAW_V1, info=CollectionInfo(source_head="1")
+    )
+    before = await db_load_raw_files(conn, space_id, "api")
+    await db_store_collection(
+        conn,
+        space_id,
+        "api",
+        before=before,
+        after=_RAW_V2,
+        info=CollectionInfo(source_head="2"),
+        require_existing=True,
+    )
+    assert await db_load_raw_files(conn, space_id, "api") == _RAW_V2
+    collection = await db_get_raw_collection(conn, space_id, "api")
+    assert collection is not None and collection.source_head == "2"
+
+
+async def test_retrait_du_raw_emporte_l_index_de_travail_de_la_source(
+    conn: asyncpg.Connection,
+) -> None:
+    """Décision de Gael (ticket e59f8a26) : l'index de travail, par espace, décrit le raw
+    et part avec lui ; celui d'une autre source reste."""
+    space_id = await _space(conn)
+    for slug in ("api", "crm"):
+        await db_store_collection(
+            conn, space_id, slug, before={}, after=_RAW_V1, info=CollectionInfo()
+        )
+        await conn.execute(
+            "INSERT INTO scan_files (space_id, source_slug, path, crc, statut) "
+            "VALUES ($1, $2, 'a.cs', 'c', 'traite')",
+            space_id,
+            slug,
+        )
+    await db_delete_raw(conn, space_id, "api")
+    rows = await conn.fetch("SELECT source_slug FROM scan_files WHERE space_id = $1", space_id)
+    assert [r["source_slug"] for r in rows] == ["crm"]
+
+
+async def test_connexion_et_parametres_inscrits_avec_la_collecte(
+    conn: asyncpg.Connection,
+) -> None:
+    """Décision de Gael (ticket e59f8a26, migration 0098) : la collecte inscrit la
+    connexion et les paramètres de la source, rendus tels quels (JSON) ; une collecte qui
+    n'en donne pas laisse les paramètres inconnus (None)."""
+    space_id = await _space(conn)
+    params = {"repository": "o/api", "branch": "main", "exclusions": ["docs", "tests"]}
+    info = CollectionInfo(source_connection="github", source_parameters=params)
+    await db_store_collection(conn, space_id, "api", before={}, after=_RAW_V1, info=info)
+    found = await db_get_raw_collection(conn, space_id, "api")
+    assert found is not None
+    assert (found.source_connection, found.source_parameters) == ("github", params)
+    await db_store_collection(
+        conn, space_id, "api", before=_RAW_V1, after=_RAW_V1, info=CollectionInfo()
+    )
+    found = await db_get_raw_collection(conn, space_id, "api")
+    assert found is not None and found.source_parameters is None
+
+
+@pytest.mark.parametrize(
+    "after",
+    [_RAW_V2, {**_RAW_V1, "a.schema.yaml": "title: A2\n"}],
+    ids=["index-modifie-par-la-collecte", "index-inchange-pour-la-collecte"],
+)
+async def test_raw_elague_pendant_une_collecte_l_etat_inscrit_est_complet(
+    conn: asyncpg.Connection, after: dict[str, str]
+) -> None:
+    """Critère 2 : une exclusion enregistrée pendant la collecte retire `b` et réécrit
+    l'index. La collecte, partie avec les anciennes exclusions, inscrit ce qu'elle a
+    calculé — l'objet et l'index qui le cite, jamais l'un sans l'autre."""
+    space_id = await _space(conn)
+    await db_store_collection(
+        conn, space_id, "api", before={}, after=_RAW_V1, info=CollectionInfo(source_head="1")
+    )
+    before = await db_load_raw_files(conn, space_id, "api")
+    await db_prune_raw(
+        conn,
+        space_id,
+        "api",
+        rewritten={"manifest-x.yaml": "v1 sans b\n"},
+        removed=["b.schema.yaml"],
+    )
+    await db_store_collection(
+        conn, space_id, "api", before=before, after=after, info=CollectionInfo(source_head="2")
+    )
+    assert await db_load_raw_files(conn, space_id, "api") == after
+    found = await db_get_raw_objects(conn, space_id, "api", ["b.schema.yaml", "manifest-x.yaml"])
+    assert found["b.schema.yaml"].current.state == STATE_UNCHANGED
+    index_changed = after["manifest-x.yaml"] != _RAW_V1["manifest-x.yaml"]
+    assert found["manifest-x.yaml"].current.state == (
+        STATE_MODIFIED if index_changed else STATE_UNCHANGED
+    )
+    assert found["manifest-x.yaml"].previous == "v1\n"
+
+
+async def test_objet_inscrit_par_ailleurs_pendant_une_collecte_ne_reste_pas(
+    conn: asyncpg.Connection,
+) -> None:
+    """L'état après une collecte est celui qu'elle a calculé : un fichier arrivé en base
+    entre son départ et son inscription, qu'elle ne connaît pas, n'y reste pas."""
+    space_id = await _space(conn)
+    await db_store_collection(
+        conn, space_id, "api", before={}, after=_RAW_V1, info=CollectionInfo(source_head="1")
+    )
+    before = await db_load_raw_files(conn, space_id, "api")
+    elsewhere = {**_RAW_V1, "c.schema.yaml": "title: C\n"}
+    await db_store_collection(
+        conn, space_id, "api", before=before, after=elsewhere, info=CollectionInfo(source_head="x")
+    )
+    await db_store_collection(
+        conn, space_id, "api", before=before, after=_RAW_V2, info=CollectionInfo(source_head="2")
+    )
+    assert await db_load_raw_files(conn, space_id, "api") == _RAW_V2
+
+
+async def test_libelle_et_type_de_la_source_inscrits_avec_la_collecte(
+    conn: asyncpg.Connection,
+) -> None:
+    """Ticket 490a4b3c (migration 0095) : la collecte inscrit le libellé et le type de la
+    source, que l'Explorateur montre à qui ne voit pas son manifeste ; la collecte
+    suivante les remplace ; une collecte qui n'en donne pas les laisse vides."""
+    space_id = await _space(conn)
+    info = CollectionInfo(source_head="1", source_label="ERP", source_type="git")
+    await db_store_collection(conn, space_id, "erp", before={}, after=_RAW_V1, info=info)
+    found = await db_get_raw_collection(conn, space_id, "erp")
+    assert found is not None and (found.source_label, found.source_type) == ("ERP", "git")
+    renamed = CollectionInfo(source_head="2", source_label="ERP Ventes", source_type="git")
+    await db_store_collection(conn, space_id, "erp", before=_RAW_V1, after=_RAW_V1, info=renamed)
+    (listed,) = await db_list_raw_collections(conn, space_id)
+    assert listed.source_label == "ERP Ventes"
+    await db_store_collection(
+        conn, space_id, "erp", before=_RAW_V1, after=_RAW_V1, info=CollectionInfo()
+    )
+    found = await db_get_raw_collection(conn, space_id, "erp")
+    assert found is not None and (found.source_label, found.source_type) == ("", "")
 
 
 def test_fusion_d_une_vue_avec_le_raw_de_la_base() -> None:

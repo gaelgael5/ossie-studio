@@ -406,6 +406,30 @@ async def test_ou_apparait_un_objet(app: FastAPI, with_model: ApiSpace) -> None:
     )
     alone = await _list(app, with_model, "carto_modele", filters={"contains": "OBJ-FACTURE"})
     assert alone["documents"] == []
+    # Décision de Gael (ticket 3b52c6c7) : `contains` désigne un objet par `type/CLÉ` ; la
+    # clé seule, portée par deux types, est refusée en nommant les deux objets.
+    forge_edit(
+        with_model,
+        {
+            "cartographie/objets/document-metier/app-boutique.yaml": (
+                "cle: APP-BOUTIQUE\ntype: document-metier\nnom: Fiche boutique\n"
+            )
+        },
+    )
+    by_ref = await _list(
+        app, with_model, "carto_modele", filters={"contains": "application/APP-BOUTIQUE"}
+    )
+    assert [m["identity"]["slug"] for m in by_ref["documents"]] == ["boutique-applicatif"]
+    other = await _list(
+        app, with_model, "carto_modele", filters={"contains": "document-metier/APP-BOUTIQUE"}
+    )
+    assert other["documents"] == []
+    ambiguous = await _refused(
+        app, KEY, "list_documents", with_model,
+        document_type="carto_modele", filters={"contains": "APP-BOUTIQUE"},
+    )  # fmt: skip
+    assert (ambiguous["error"], ambiguous["path"]) == ("list_filter_invalid", "$.filters.contains")
+    assert ambiguous["expected"] == ["application/APP-BOUTIQUE", "document-metier/APP-BOUTIQUE"]
     rules = await _list(app, with_model, "carto_regles")
     assert [r["identity"] for r in rules["documents"]] == [{"slug": "standard"}]
     graphics = await _list(app, with_model, "carto_graphique")

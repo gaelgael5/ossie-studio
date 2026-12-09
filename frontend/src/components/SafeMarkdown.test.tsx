@@ -1,8 +1,44 @@
 import { render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+
+// Garde du ticket 10e0e82c : une boucle synchrone sans fin ne s'interrompt pas par le délai
+// de vitest (le fil ne rend jamais la main). On compte donc les éléments React créés et on
+// lève au-delà d'un plafond : si le défaut revient, le test échoue au lieu de geler vitest.
+const guard = vi.hoisted(() => ({ calls: 0, limit: 200_000 }))
+vi.mock('react/jsx-dev-runtime', async (original) => {
+  const mod = await original<Record<string, (...args: unknown[]) => unknown>>()
+  return {
+    ...mod,
+    jsxDEV: (...args: unknown[]) => {
+      guard.calls += 1
+      if (guard.calls > guard.limit) throw new Error('BOUCLE SANS FIN : trop d’éléments créés')
+      return mod.jsxDEV(...args)
+    },
+  }
+})
+
 import '../i18n'
 import { SafeMarkdown, sectionsMentioning } from './SafeMarkdown'
+
+const showGuarded = (markdown: string) => {
+  guard.calls = 0
+  return render(
+    <MemoryRouter>
+      <SafeMarkdown markdown={markdown} appLinks />
+    </MemoryRouter>,
+  )
+}
+
+// Chaque ligne non vide doit laisser son texte dans le rendu (marqueurs de titre, de liste
+// et de citation mis à part) : c'est la preuve que chaque tour de boucle consomme sa ligne.
+const expectEveryLineRendered = (markdown: string, rendered: string) => {
+  const flat = rendered.replace(/\s+/g, ' ')
+  for (const line of markdown.split('\n')) {
+    const text = line.replace(/^\s*(#{1,6}(?=\s|$)|[-*+]\s|\d+[.)]\s|>)?/, '').trim()
+    if (text) expect(flat).toContain(text.replace(/\s+/g, ' '))
+  }
+}
 
 describe('SafeMarkdown', () => {
   it('ne rend jamais de HTML ni de script : tout reste du texte', () => {
@@ -52,5 +88,50 @@ describe('SafeMarkdown', () => {
     expect(theme).not.toHaveAttribute('target')
     expect(screen.getByRole('link', { name: 'absolu' })).toHaveAttribute('href', '/contrats/CTR-A')
     expect(screen.getByRole('link', { name: 'ailleurs' })).toHaveAttribute('target', '_blank')
+  })
+
+  describe('ligne « # » que ni le titre ni le paragraphe ne prend (ticket 10e0e82c)', () => {
+    it.each([
+      ['commentaire shell d’un bloc indenté', 'Lancez :\n\n    # installe les dépendances\n    npm install', 'installe les dépendances'],
+      ['titre indenté dans une liste', '1. Étape\n   ## Détail', 'Détail'],
+      ['« ## » en fin de flux', 'Voici le plan :\n\n## ', 'Voici le plan'],
+    ])('%s : le rendu se termine et garde le texte', (_name, markdown, expected) => {
+      const { container } = showGuarded(markdown)
+      expect(container.textContent).toContain(expected)
+      expectEveryLineRendered(markdown, container.textContent ?? '')
+    })
+
+    it.each([
+      ['dièse seul', '#'],
+      ['dièse et espace', '# '],
+      ['dièse et tabulation', '#\t'],
+      ['dièse entouré de blancs', '   #   '],
+      ['sept dièses puis un texte', '####### sept'],
+      ['ligne # indentée en dernière ligne', 'texte\n  # fin'],
+      ['ligne # indentée en première ligne', '  # début\ntexte'],
+    ])('cas limite « %s » : rendu sans boucler, aucune ligne perdue', (_name, markdown) => {
+      const { container } = showGuarded(markdown)
+      expectEveryLineRendered(markdown, container.textContent ?? '')
+    })
+
+    it('texte de 5 000 lignes mêlant ces formes : rendu sans boucler', () => {
+      const forms = ['#', '# ', '#\t', '   #   ', '####### sept', '  ## indenté', 'texte', '', '- item']
+      const markdown = Array.from({ length: 5000 }, (_, n) => forms[n % forms.length]).join('\n')
+      const { container } = showGuarded(markdown)
+      expect(container.textContent).toContain('indenté')
+      expect(container.textContent).toContain('sept')
+    })
+
+    it('réponse en cours qui finit par « ## », puis complétée : titre rendu', () => {
+      const { container, rerender } = showGuarded('Voici le plan :\n\n## ')
+      expect(container.textContent).toContain('Voici le plan')
+      guard.calls = 0
+      rerender(
+        <MemoryRouter>
+          <SafeMarkdown markdown={'Voici le plan :\n\n## Résumé'} appLinks />
+        </MemoryRouter>,
+      )
+      expect(container.querySelector('h4')?.textContent).toBe('Résumé')
+    })
   })
 })

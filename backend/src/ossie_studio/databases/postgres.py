@@ -18,12 +18,41 @@ from ossie_studio.databases.base import (
     DbFormField,
     DbIdentity,
     DbTable,
+    checked_port,
 )
 
 _TLS_MODES = ("prefer", "require", "disable")
 
 # Schémas système toujours écartés.
 _SYSTEM_SCHEMAS = ("pg_catalog", "information_schema")
+# Cause d'un schéma demandé par le manifeste mais absent de la base (ou système).
+SCHEMA_NOT_FOUND = "schema_not_found"
+
+
+def is_system_schema(name: str) -> bool:
+    """Schéma réservé à PostgreSQL : `information_schema`, ou préfixe `pg_` (catalogue,
+    toast, schémas temporaires). Un nom qui commence par « pg » sans souligné (`pgi`,
+    `pgboss`) est un schéma comme un autre (ticket 8278c222)."""
+    return name in _SYSTEM_SCHEMAS or name.startswith("pg_")
+
+
+def choose_schemas(
+    present: list[str], schemas: list[str] | None, exclusions: list[str] | None
+) -> tuple[list[str], list[str]]:
+    """(schémas à lire, schémas demandés introuvables). Un schéma demandé qui n'est pas
+    lisible était écarté sans rien dire, et la source restait vide sans erreur : il est
+    rendu pour être signalé au compte rendu, sans bloquer les autres (ticket 8278c222)."""
+    available = [name for name in present if not is_system_schema(name)]
+    excluded = set(exclusions or ())
+    if not schemas:
+        return [name for name in available if name not in excluded], []
+    wanted = [name for name in schemas if name not in excluded]
+    return (
+        [name for name in wanted if name in available],
+        [name for name in wanted if name not in available],
+    )
+
+
 _RELKIND = {"r": "table", "p": "table", "v": "view", "m": "materialized-view"}
 
 # (clef primaire, clefs d'unicité, clefs étrangères) d'un objet.
@@ -103,10 +132,12 @@ class PostgresEngine(DatabaseEngine):
     async def _connect(self, params: dict[str, str], password: str) -> asyncpg.Connection:
         tls = params.get("tls") or "prefer"
         ssl: object = {"disable": False, "require": "require"}.get(tls, "prefer")
+        # Hors du `try` : un port invalide est une erreur de saisie, pas un hôte injoignable.
+        port = checked_port(params, 5432)
         try:
             return await asyncpg.connect(
                 host=params.get("host") or "",
-                port=int(params.get("port") or 5432),
+                port=port,
                 database=params.get("database") or "",
                 user=params.get("username") or "",
                 password=password,
@@ -126,6 +157,11 @@ class PostgresEngine(DatabaseEngine):
         try:
             version = await conn.fetchval("SELECT version()")
             user = await conn.fetchval("SELECT current_user")
+        except asyncpg.PostgresError:
+            # Ticket e55b1c64, comme SQL Server (c0f93a50) : une requête refusée après une
+            # connexion réussie devient `db_query_failed` ; `from None` : le texte du
+            # serveur ne suit pas l'erreur jusqu'à la réponse.
+            raise DbEngineError("db_query_failed") from None
         finally:
             await conn.close()
         return DbIdentity(username=str(user), server_version=str(version))
@@ -138,6 +174,10 @@ class PostgresEngine(DatabaseEngine):
                 "WHERE table_schema NOT IN ('pg_catalog', 'information_schema') "
                 "ORDER BY table_schema, table_name"
             )
+        except asyncpg.PostgresError:
+            # Ticket 29c0e047, comme `verify` (e55b1c64) : `db_query_failed`, sans le texte
+            # du serveur (`from None`).
+            raise DbEngineError("db_query_failed") from None
         finally:
             await conn.close()
         return [DbTable(schema=r["table_schema"], name=r["table_name"]) for r in rows]
@@ -198,19 +238,13 @@ class PostgresEngine(DatabaseEngine):
         exclusions: list[str] | None,
         read: CatalogRead,
     ) -> list[str]:
-        rows = await conn.fetch(
-            "SELECT nspname FROM pg_namespace "
-            "WHERE nspname <> ALL($1::text[]) AND nspname NOT LIKE 'pg_%' "
-            "ORDER BY nspname",
-            list(_SYSTEM_SCHEMAS),
-        )
+        # Tous les schémas, le tri des schémas système se fait en Python (ticket 8278c222) :
+        # `NOT LIKE 'pg_%'` écartait aussi `pgi`, `pgboss`, `pg2` (`_` est un joker de LIKE).
+        rows = await conn.fetch("SELECT nspname FROM pg_namespace ORDER BY nspname")
         read.queries += 1
-        available = [r["nspname"] for r in rows]
-        excluded = set(exclusions or ())
-        if schemas:
-            wanted = [s for s in schemas if s not in excluded]
-            return [s for s in wanted if s in available]
-        return [s for s in available if s not in excluded]
+        targets, missing = choose_schemas([r["nspname"] for r in rows], schemas, exclusions)
+        read.errors.extend((name, SCHEMA_NOT_FOUND) for name in missing)
+        return targets
 
     async def _columns(
         self, conn: asyncpg.Connection, oids: list[int], read: CatalogRead

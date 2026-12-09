@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
+import re
+import signal
 from pathlib import Path
 
 # Le jeton n'est remis à git que par l'environnement de son propre processus
@@ -36,7 +39,20 @@ def git_env(home: Path, askpass: Path | None, username: str, token: str | None) 
     return env
 
 
-async def run_git(args: list[str], cwd: Path, env: dict[str, str]) -> tuple[int, str, str]:
+class GitTimeoutError(Exception):
+    """git n'a pas rendu dans le délai donné à `run_git` ; son processus a été tué."""
+
+
+async def run_git(
+    args: list[str], cwd: Path, env: dict[str, str], *, time_limit: float | None = None
+) -> tuple[int, str, str]:
+    """Lance git. `time_limit` (secondes, None : aucun) : au-delà, le processus est tué
+    puis attendu, et `GitTimeoutError` est levée. Avec un délai, l'annulation de la tâche
+    (« Arrêter la collecte ») tue aussi git avant de se propager.
+
+    Paramètre plutôt que délai par défaut (ticket 3abe7ca7) : les copies de travail des
+    espaces partagent cette fonction et gardent leur comportement ; seuls les appels qui
+    dépendent d'une forge tierce (descente des sources) bornent leur durée."""
     proc = await asyncio.create_subprocess_exec(
         "git",
         # Protocole v0 : la négociation v2 échoue sur le transport local ; v0
@@ -52,8 +68,32 @@ async def run_git(args: list[str], cwd: Path, env: dict[str, str]) -> tuple[int,
         env=env,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
+        # Groupe de processus à part quand un délai est donné : git délègue le transfert
+        # à `git-remote-http`, qui garde la connexion et les tubes ; seul le groupe
+        # entier peut être tué.
+        start_new_session=time_limit is not None,
     )
-    out, err = await proc.communicate()
+    try:
+        out, err = await asyncio.wait_for(proc.communicate(), time_limit)
+    except TimeoutError:
+        # Tué puis attendu, jamais seulement abandonné : un git orphelin continuerait
+        # d'écrire dans la copie que la tâche suivante va reprendre (ticket 3abe7ca7).
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(proc.pid, signal.SIGKILL)
+        await proc.wait()
+        raise GitTimeoutError(args[0] if args else "git") from None
+    except asyncio.CancelledError:
+        # Collecte arrêtée (décision de Gael, ticket 3abe7ca7) : même garantie que le délai,
+        # sinon le verrou de la source serait rendu pendant que git écrit encore la copie.
+        # Seulement en mode borné (son propre groupe de processus) : les copies de travail
+        # des espaces, sans délai, gardent leur comportement — un git tué en plein commit
+        # y laisserait une copie à réparer.
+        if time_limit is None:
+            raise
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(proc.pid, signal.SIGKILL)
+        await proc.wait()
+        raise
     return proc.returncode or 0, out.decode(errors="replace"), err.decode(errors="replace")
 
 
@@ -92,6 +132,74 @@ async def show_blobs(
                 result[path] = out[pos : pos + size]
             pos += size + 1  # contenu puis saut de ligne final
         # « missing » : une seule ligne, rien à sauter
+    return result
+
+
+_BLOB_SHA = re.compile(r"^[0-9a-f]{4,64}$")
+
+# Octets de chemins par appel de `ls-tree` (ticket b74745bf) : très en dessous d'`ARG_MAX`
+# (2 Mio sous Linux, environnement compris), quelle que soit la longueur des chemins.
+_LS_TREE_BUDGET = 128 * 1024
+
+
+async def tree_blobs(cwd: Path, env: dict[str, str], rev: str, paths: list[str]) -> dict[str, str]:
+    """Blob de chaque chemin dans l'arbre `rev` (absent : il n'y existe pas).
+
+    Ticket b74745bf : tous les chemins en arguments d'un seul `git ls-tree` dépassaient
+    `ARG_MAX` au-delà d'environ 25 000 (« Argument list too long », donc 500 sur la
+    lecture des versions et Publier). Lots bornés en octets : un processus par lot, même
+    sémantique de chemin qu'avant. Alternative écartée : lister tout l'arbre et filtrer
+    en Python, qui changerait le sens d'un chemin de dossier."""
+    found: dict[str, str] = {}
+    batch: list[str] = []
+    size = 0
+    for index, path in enumerate(paths):
+        batch.append(path)
+        size += len(path.encode()) + 1
+        if size < _LS_TREE_BUDGET and index < len(paths) - 1:
+            continue
+        code, out, _ = await run_git(["ls-tree", "-r", "-z", rev, "--", *batch], cwd, env)
+        for line in out.split("\0") if code == 0 else []:
+            if line:
+                meta, name = line.split("\t", 1)
+                found[name] = meta.split()[2]
+        batch, size = [], 0
+    return found
+
+
+async def read_blobs(cwd: Path, env: dict[str, str], shas: list[str]) -> dict[str, bytes | None]:
+    """Octets de chaque blob désigné par son empreinte (None s'il est absent de la copie,
+    ou si ce n'est pas un blob), en UN seul processus `git cat-file --batch` (ticket
+    e8ad7ffa : deux `git cat-file blob` par objet du brouillon, sous le verrou de la
+    copie, figeaient la branche pour des milliers de fichiers)."""
+    # Seules des empreintes hexadécimales sont demandées : `--batch` lit aussi des
+    # expressions (`HEAD:chemin`) qui désigneraient autre chose que le blob attendu.
+    asked = list(dict.fromkeys(s for s in shas if _BLOB_SHA.fullmatch(s)))
+    result: dict[str, bytes | None] = dict.fromkeys(shas)
+    if not asked:
+        return result
+    proc = await asyncio.create_subprocess_exec(
+        "git",
+        "cat-file",
+        "--batch",
+        cwd=str(cwd),
+        env=env,
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    out, _ = await proc.communicate("".join(f"{sha}\n" for sha in asked).encode())
+    pos = 0
+    for sha in asked:
+        end = out.index(b"\n", pos)
+        header = out[pos:end].decode(errors="replace").split()
+        pos = end + 1
+        if len(header) == 3 and header[2].isdigit():
+            size = int(header[2])
+            if header[1] == "blob":
+                result[sha] = out[pos : pos + size]
+            pos += size + 1
+        # « missing » ou « ambiguous » : une seule ligne, rien à sauter
     return result
 
 

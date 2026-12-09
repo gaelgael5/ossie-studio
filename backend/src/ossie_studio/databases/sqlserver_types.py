@@ -7,11 +7,18 @@ from __future__ import annotations
 from typing import Any
 
 STRING_TYPES = ("nvarchar", "varchar", "char", "nchar", "text", "ntext")
+# Types sans longueur déclarable : le catalogue (`sys.columns.max_length`) y range 16, la
+# taille du pointeur vers le contenu, pas une longueur (ticket f95f6be8). En poser une
+# annonçait une contrainte de 16 caractères qui n'existe pas. Un fichier `.sql` ne peut
+# pas en écrire non plus : le parseur de projet n'est pas touché.
+LOB_TYPES = ("text", "ntext", "image")
 
 
 def db_type(data_type: str, max_len: int | None, precision: int | None, scale: int | None) -> str:
     """Type d'origine reconstruit (utilisé quand on n'a pas le texte brut)."""
     dt = data_type.lower()
+    if dt in LOB_TYPES:
+        return dt
     if dt in STRING_TYPES:
         if max_len == -1:
             return f"{dt}(max)"
@@ -35,7 +42,7 @@ def type_fragment(
     frag: dict[str, Any]
     if dt in STRING_TYPES:
         frag = {"type": "string"}
-        if max_len is not None and max_len > 0:
+        if max_len is not None and max_len > 0 and dt not in LOB_TYPES:
             frag["maxLength"] = max_len
     elif dt == "int":
         frag = {"type": "integer", "format": "int32"}

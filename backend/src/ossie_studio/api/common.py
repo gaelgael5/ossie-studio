@@ -1,16 +1,16 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from typing import Annotated
 
 from fastapi import Depends, Request
 
-from ossie_studio.authz.catalog import SPACE_SCOPED
+from ossie_studio.authz.catalog import SPACE_PERSONAL_RIGHTS, SPACE_SCOPED
 from ossie_studio.deps import ConnDep, get_current_user
 from ossie_studio.errors import ApiError
 from ossie_studio.models import User
-from ossie_studio.profiles.service import load_capabilities
+from ossie_studio.profiles.service import load_capabilities, load_capabilities_by_space
 
 
 def user_payload(user: User) -> dict[str, str]:
@@ -50,7 +50,22 @@ def require_any_capability(*capabilities: str) -> Callable[..., Awaitable[User]]
     """Comme `require_capability`, mais **une** des capacités suffit : la page
     « Connecteurs Imports » du menu Réglages (ticket 7b164d3f) suit la capacité qui protège
     les imports, celle des référentiels ou celle de la cartographie."""
-    scoped = any(c in SPACE_SCOPED for c in capabilities)
+    return _capability_guard(capabilities, any)
+
+
+def require_all_capabilities(*capabilities: str) -> Callable[..., Awaitable[User]]:
+    """Comme `require_capability`, mais **toutes** les capacités sont exigées, lues en une
+    fois dans le contexte de l'espace du chemin. Supprimer un espace exige de le voir
+    (`spaces:read`) ET le droit de le supprimer (décision de Gael, ticket 19a24032)."""
+    return _capability_guard(capabilities, all)
+
+
+def _capability_guard(
+    capabilities: tuple[str, ...], combine: Callable[[Iterable[bool]], bool]
+) -> Callable[..., Awaitable[User]]:
+    # Les droits tenus par personne sur un espace (ticket 19a24032) ne se lisent que dans
+    # le contexte d'un espace : sans `space_id`, personne ne les tient.
+    scoped = any(c in SPACE_SCOPED or c in SPACE_PERSONAL_RIGHTS for c in capabilities)
 
     async def dependency(request: Request, conn: ConnDep) -> User:
         user = await get_current_user(request, conn)
@@ -58,6 +73,29 @@ def require_any_capability(*capabilities: str) -> Callable[..., Awaitable[User]]
             raise ApiError("unauthenticated", status_code=401)
         space_id = await _space_from_path(request, conn) if scoped else None
         held = await load_capabilities(conn, user, space_id)
+        if not combine(c in held for c in capabilities):
+            raise ApiError("forbidden", status_code=403)
+        return user
+
+    return dependency
+
+
+def require_capability_anywhere(*capabilities: str) -> Callable[..., Awaitable[User]]:
+    """Comme `require_any_capability`, mais une capacité gagnée sur **au moins un**
+    espace (rattachement d'équipe) compte aussi, sur une route sans `space_id`.
+
+    Réservée aux lectures globales qui ne révèlent rien d'un espace et dont un écran
+    d'espace a besoin (ticket aa688624 : parseurs et profils de parsing du formulaire
+    d'une source). Ne pas en faire la règle de `require_any_capability` : une capacité
+    d'espace ouvrirait alors des routes d'administration globales."""
+
+    async def dependency(request: Request, conn: ConnDep) -> User:
+        user = await get_current_user(request, conn)
+        if user is None:
+            raise ApiError("unauthenticated", status_code=401)
+        held = await load_capabilities(conn, user)
+        for space_caps in (await load_capabilities_by_space(conn, user.id)).values():
+            held |= space_caps
         if not any(c in held for c in capabilities):
             raise ApiError("forbidden", status_code=403)
         return user
@@ -97,10 +135,18 @@ OidcRead = Annotated[User, Depends(require_capability("oidc:read"))]
 OidcWrite = Annotated[User, Depends(require_capability("oidc:write"))]
 SpacesRead = Annotated[User, Depends(require_capability("spaces:read"))]
 SpacesCreate = Annotated[User, Depends(require_capability("spaces:create"))]
+# Supprimer un espace (décision de Gael, ticket 19a24032) : `spaces:create` ne le permet
+# plus ; il faut voir l'espace et y tenir `spaces:delete` (créateur, attribution, ou
+# administrateur global).
+SpacesDelete = Annotated[User, Depends(require_all_capabilities("spaces:read", "spaces:delete"))]
+# Accorder et retirer, sur un espace, son administration et le droit de le supprimer.
+SpacesAdmin = Annotated[User, Depends(require_all_capabilities("spaces:read", "spaces:admin"))]
 SpacesBranch = Annotated[User, Depends(require_capability("spaces:branch"))]
 SpacesPublish = Annotated[User, Depends(require_capability("spaces:publish"))]
 SpacesVersion = Annotated[User, Depends(require_capability("spaces:version"))]
 SourcesRead = Annotated[User, Depends(require_capability("sources:read"))]
+# `sources:read` tenu globalement ou sur au moins un espace (ticket aa688624).
+SourcesReadAnywhere = Annotated[User, Depends(require_capability_anywhere("sources:read"))]
 SourcesDeclare = Annotated[User, Depends(require_capability("sources:declare"))]
 SourcesCollect = Annotated[User, Depends(require_capability("sources:collect"))]
 ParsingRead = Annotated[User, Depends(require_capability("parsing:read"))]
@@ -141,6 +187,8 @@ CartographieAccess = Annotated[
 ]
 ContratsRead = Annotated[User, Depends(require_capability("contrats:read"))]
 ContratsWrite = Annotated[User, Depends(require_capability("contrats:write"))]
+# Créer et désactiver le lien public d'un contrat (ticket a5207031).
+ContratsShare = Annotated[User, Depends(require_capability("contrats:share"))]
 DefinitionsRead = Annotated[User, Depends(require_capability("definitions:read"))]
 DefinitionsWrite = Annotated[User, Depends(require_capability("definitions:write"))]
 DocumentationRead = Annotated[User, Depends(require_capability("documentation:read"))]

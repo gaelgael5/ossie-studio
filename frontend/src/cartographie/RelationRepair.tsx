@@ -2,6 +2,7 @@ import { useTranslation } from 'react-i18next'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
+import { RELATIONS, readDeviations, writeDeviations } from './TypeRelations'
 
 // Les écarts `x-relations` devenus caducs (ticket 18f04aa8, Gael : « transforme le
 // message en bouton, à l'appui dessus ça corrige le document ») : une relation ou une
@@ -13,6 +14,28 @@ type FileProblem = { code: string; detail: string; field: string }
 
 export function isRepairable(p: FileProblem): boolean {
   return REPAIRABLE_RELATION_CODES.includes(p.code)
+}
+
+/** Le document en cours d'édition sans les écarts que « Corriger » vient de retirer du
+ *  fichier (`fields` : `x-relations/<sorte>/<relation>[/<cible>]`, ceux du serveur). Ticket
+ *  c945c778 : seuls ces chemins partent, comme côté serveur (`repair_relations`) ; un
+ *  remplacement de `x-relations` en bloc perdrait un écart modifié et non enregistré. */
+export function withoutRepaired(model: Record<string, unknown>, fields: readonly string[]): Record<string, unknown> {
+  const drop = new Set(fields)
+  const deviations = readDeviations(model)
+  const kept = (kind: string, couples: Record<string, string[]>) => {
+    const out: Record<string, string[]> = {}
+    for (const [relation, targets] of Object.entries(couples)) {
+      const base = `${RELATIONS}/${kind}/${relation}`
+      if (drop.has(base)) continue
+      out[relation] = targets.filter((target) => !drop.has(`${base}/${target}`))
+    }
+    return out
+  }
+  const next = writeDeviations({ disabled: kept('desactivees', deviations.disabled), added: kept('ajoutees', deviations.added) })
+  const rest = { ...model }
+  delete rest[RELATIONS]
+  return next ? { ...rest, [RELATIONS]: next } : rest
 }
 
 export function RelationRepair({

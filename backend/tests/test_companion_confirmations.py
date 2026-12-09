@@ -5,6 +5,7 @@ chaque écriture confirmée à part, rien sans profil qui le permet, demande ann
 
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
 from collections.abc import AsyncIterator
@@ -173,6 +174,25 @@ async def test_personne_ne_tranche_la_demande_du_compagnon_d_un_autre(
     assert await _decide(bob, asked.tool_call_id or "", True) == 404
     assert await _decide(ana, asked.tool_call_id or "", False) == 204
     await _until(events, "done")
+
+
+async def test_session_fermee_pendant_une_demande_la_demande_est_refusee_et_le_tour_clos(
+    app: FastAPI, fake_runtime: FakeRuntime, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Ticket 1c640278 : la session fermée pendant qu'une écriture attend sa confirmation
+    (« Délier », « Nouvelle conversation » d'un autre onglet, retrait du compagnon)."""
+    await _writer_profile(app)
+    user_id, ana = await _ready(app, "ana@example.org")
+    events = await _turn(app, user_id, f"call {WRITE}")
+    asked = (await _until(events, "confirm"))[-1]
+    capsys.readouterr()
+    await app.state.companion_sessions.reset(user_id, GITHUB_COPILOT)
+    rest = await asyncio.wait_for(_until(events, "done"), 5)
+    # Le tour se termine en le disant, sans attendre la suite du moteur.
+    assert [(e.type, e.code) for e in rest] == [("error", "companion_turn_failed"), ("done", None)]
+    # La demande est refusée, jamais acceptée par défaut : aucune écriture n'est partie.
+    assert await _decide(ana, asked.tool_call_id or "", True) == 404
+    assert '"mcp_call"' not in capsys.readouterr().out
 
 
 # --- Le pont avec le moteur Copilot ---------------------------------------------------

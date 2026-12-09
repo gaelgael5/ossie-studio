@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { api, sessionCapabilities } from '../apiClient'
+import { useRawReadOnly } from '../pages/rawReadOnly'
 import type { ClassificationRemoval, FieldClassification } from '../apiClient'
 import { errorMessages } from '../errors'
 import { useSession } from '../hooks'
@@ -43,7 +44,9 @@ function useRefresh() {
 
 export function useCanRemoveClasses(): boolean {
   const session = useSession()
-  return sessionCapabilities(session.data).includes('governance:write')
+  // Pas sur une source déclarée dans le brouillon d'un autre (ticket 490a4b3c).
+  const readOnly = useRawReadOnly()
+  return !readOnly && sessionCapabilities(session.data).includes('governance:write')
 }
 
 export function FieldRuleClasses({

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
@@ -20,6 +21,8 @@ from ossie_studio.teams.service import (
     slugify,
 )
 from tests.conftest import bootstrap_admin, create_plain_user, login
+
+MIGRATIONS = Path(__file__).parents[1] / "src/ossie_studio/db/migrations"
 
 # --- Espion de journalisation (déterministe, indépendant de la config structlog)
 
@@ -537,6 +540,161 @@ async def test_api_renommer_et_supprimer_equipe(admin: AsyncClient, app: FastAPI
     assert "Trois" not in names and "Deux" in names
 
 
+async def _listed_team(admin: AsyncClient, team_id: object) -> dict[str, object]:
+    teams = (await admin.get("/api/teams")).json()["teams"]
+    found: dict[str, object] = next(t for t in teams if t["id"] == str(team_id))
+    return found
+
+
+async def test_api_renommer_equipe_oidc_change_le_libelle_pas_le_nom_les_droits_restent(
+    admin: AsyncClient, app: FastAPI
+) -> None:
+    # Décision de Gael (ticket 9b3c392d) : « On ne renomme pas un slug juste le label ».
+    # Le nom (valeur du claim) porte les droits ; le renommage ne change que le libellé.
+    cid = await _connector(app)
+    editor = await _profile(app, "Éditeur", ["curation:read"])
+    user = await _user(app, "membre-oidc@example.org")
+    async with app.state.pool.acquire() as conn:
+        await apply_team_mapping(conn, cid, "g", {"g": ["grp-data"]}, user)
+        team_id = await conn.fetchval("SELECT id FROM teams WHERE name = 'grp-data'")
+        await db_set_team_profile(conn, team_id, editor)
+        before = await conn.fetchval("SELECT count(*) FROM teams")
+    renamed = await admin.put(f"/api/teams/{team_id}", json={"name": "  Data  "})
+    assert renamed.status_code == 200, renamed.text
+    listed = await _listed_team(admin, team_id)
+    assert (listed["name"], listed["label"]) == ("grp-data", "Data")
+    async with app.state.pool.acquire() as conn:
+        await apply_team_mapping(conn, cid, "g", {"g": ["grp-data"]}, user)
+        assert await conn.fetchval("SELECT count(*) FROM teams") == before
+    assert await _memberships(app, user) == [("grp-data", "oidc")]
+    assert "curation:read" in await _caps(app, user)
+
+
+async def test_api_renommer_equipe_manuelle_aux_membres_oidc_change_le_libelle(
+    admin: AsyncClient, app: FastAPI
+) -> None:
+    # Décision de Gael (ticket 9b3c392d) : une équipe créée à la main dont des membres
+    # entrent par le claim garde aussi son nom ; seul le libellé change.
+    cid = await _connector(app)
+    async with app.state.pool.acquire() as conn:
+        team = await db_create_team_manual(conn, "grp-mixte")
+    user = await _user(app, "mixte@example.org")
+    async with app.state.pool.acquire() as conn:
+        await apply_team_mapping(conn, cid, "g", {"g": ["grp-mixte"]}, user)
+    renamed = await admin.put(f"/api/teams/{team.id}", json={"name": "Mixte"})
+    assert renamed.status_code == 200, renamed.text
+    listed = await _listed_team(admin, team.id)
+    assert (listed["name"], listed["label"]) == ("grp-mixte", "Mixte")
+    async with app.state.pool.acquire() as conn:
+        await apply_team_mapping(conn, cid, "g", {"g": ["grp-mixte"]}, user)
+    assert await _memberships(app, user) == [("grp-mixte", "oidc")]
+
+
+async def test_libelle_deja_affiche_par_une_autre_equipe_refuse(
+    admin: AsyncClient, app: FastAPI
+) -> None:
+    # Deux équipes ne s'affichent pas sous le même libellé : on ne saurait plus laquelle
+    # porte quels droits. Refus `team_name_taken`, rien ne change.
+    cid = await _connector(app)
+    user = await _user(app, "libelle@example.org")
+    async with app.state.pool.acquire() as conn:
+        await apply_team_mapping(conn, cid, "g", {"g": ["grp-x"]}, user)
+        team_id = await conn.fetchval("SELECT id FROM teams WHERE name = 'grp-x'")
+    other = (await admin.post("/api/teams", json={"name": "Deux"})).json()["id"]
+    refused = await admin.put(f"/api/teams/{team_id}", json={"name": "Deux"})
+    assert (refused.status_code, refused.json()["error"]) == (409, "team_name_taken")
+    assert (await _listed_team(admin, team_id))["label"] == "grp-x"
+    # Le libellé d'une autre équipe compte aussi, pas seulement son nom.
+    assert (await admin.put(f"/api/teams/{team_id}", json={"name": "Ixe"})).status_code == 200
+    refused = await admin.put(f"/api/teams/{other}", json={"name": "Ixe"})
+    assert (refused.status_code, refused.json()["error"]) == (409, "team_name_taken")
+    # Remettre son propre libellé est permis.
+    assert (await admin.put(f"/api/teams/{team_id}", json={"name": "Ixe"})).status_code == 200
+    unknown = await admin.put(f"/api/teams/{uuid.uuid4()}", json={"name": "Zed"})
+    assert unknown.status_code == 404
+
+
+async def test_creer_une_equipe_sous_le_libelle_d_une_autre_refuse(
+    admin: AsyncClient, app: FastAPI
+) -> None:
+    # Même règle qu'au renommage : la création ne fait pas naître une seconde « Data ».
+    cid = await _connector(app)
+    user = await _user(app, "creation@example.org")
+    async with app.state.pool.acquire() as conn:
+        await apply_team_mapping(conn, cid, "g", {"g": ["grp-c"]}, user)
+        team_id = await conn.fetchval("SELECT id FROM teams WHERE name = 'grp-c'")
+    assert (await admin.put(f"/api/teams/{team_id}", json={"name": "Data"})).is_success
+    async with app.state.pool.acquire() as conn:
+        before = await conn.fetchval("SELECT count(*) FROM teams")
+    refused = await admin.post("/api/teams", json={"name": "Data"})
+    assert (refused.status_code, refused.json()["error"]) == (409, "team_name_taken")
+    async with app.state.pool.acquire() as conn:
+        assert await conn.fetchval("SELECT count(*) FROM teams") == before
+    # Recréer une équipe sous son propre nom : refus nommé sur la page Équipes, l'équipe
+    # existante rendue (200) pour la page Utilisateurs (décision de Gael, ticket acf2b3cc).
+    again = await admin.post("/api/teams", json={"name": "grp-c"})
+    assert (again.status_code, again.json()["error"]) == (409, "team_name_taken")
+    reused = await admin.post("/api/teams", json={"name": "grp-c", "reuse_existing": True})
+    assert reused.status_code == 200 and reused.json()["id"] == str(team_id)
+    assert reused.json()["created"] is False
+
+
+async def test_libelle_affiche_partout_ou_l_equipe_est_nommee(
+    admin: AsyncClient, app: FastAPI
+) -> None:
+    # Décision de Gael (ticket 9b3c392d) : « partout où le nom d'une équipe est affiché ».
+    cid = await _connector(app)
+    user = await _user(app, "partout@example.org")
+    async with app.state.pool.acquire() as conn:
+        await apply_team_mapping(conn, cid, "g", {"g": ["grp-partout"]}, user)
+        team_id = await conn.fetchval("SELECT id FROM teams WHERE name = 'grp-partout'")
+    assert (await admin.put(f"/api/teams/{team_id}", json={"name": "Partout"})).is_success
+    me = next(u for u in (await admin.get("/api/users")).json()["users"] if u["id"] == str(user))
+    assert [(t["name"], t["label"]) for t in me["teams"]] == [("grp-partout", "Partout")]
+    connectors = (await admin.get("/api/oidc/connectors")).json()["connectors"]
+    connector = next(c for c in connectors if c["id"] == str(cid))
+    assert [t["label"] for t in connector["teams"]] == ["Partout"]
+    saved = await admin.put(
+        "/api/signup/configs",
+        json={"configs": [{"domains": ["partout.test"], "team_id": str(team_id)}]},
+    )
+    assert saved.status_code == 200, saved.text
+    signup = (await admin.get("/api/signup/configs")).json()
+    assert signup["configs"][0]["team_name"] == "Partout"
+    assert [t["label"] for t in signup["teams"] if t["id"] == str(team_id)] == ["Partout"]
+
+
+async def test_equipe_inseree_sans_libelle_affiche_son_nom(
+    admin: AsyncClient, app: FastAPI
+) -> None:
+    # Une équipe écrite sans libellé (SQL direct, ancienne version) s'affiche sous son nom.
+    async with app.state.pool.acquire() as conn:
+        team_id = await conn.fetchval(
+            "INSERT INTO teams (name, origin) VALUES ('grp-brut', 'oidc') RETURNING id"
+        )
+    assert (await _listed_team(admin, team_id))["label"] == "grp-brut"
+
+
+async def test_migration_0098_libelle_initial_egal_au_nom(app: FastAPI) -> None:
+    # Migration 0099 (décision de Gael, ticket 9b3c392d) : libellé initial = nom actuel.
+    # Rejouée ici sur une équipe sans libellé : elle doit rester rejouable.
+    sql = (MIGRATIONS / "0099_team_label.sql").read_text(encoding="utf-8")
+    async with app.state.pool.acquire() as conn:
+        team_id = await conn.fetchval(
+            "INSERT INTO teams (name, label) VALUES ('Équipe ancienne', '') RETURNING id"
+        )
+        kept = await conn.fetchval(
+            "INSERT INTO teams (name, label) VALUES ('grp-y', 'Libellé choisi') RETURNING id"
+        )
+        await conn.execute(sql)
+        assert await conn.fetchval("SELECT label FROM teams WHERE id = $1", team_id) == (
+            "Équipe ancienne"
+        )
+        assert await conn.fetchval("SELECT label FROM teams WHERE id = $1", kept) == (
+            "Libellé choisi"
+        )
+
+
 async def test_creation_manuelle_avec_slug_et_renommage_qui_le_garde(
     client: AsyncClient, app: FastAPI
 ) -> None:
@@ -549,7 +707,8 @@ async def test_creation_manuelle_avec_slug_et_renommage_qui_le_garde(
     assert renamed.status_code in (200, 204), renamed.text
     listing = (await client.get("/api/teams")).json()["teams"]
     team = next(t for t in listing if t["id"] == team_id)
-    assert (team["name"], team["slug"]) == ("Data & IA", "data")
+    # Équipe à la main sans membre OIDC : le nom suit, et le libellé avec lui.
+    assert (team["name"], team["label"], team["slug"]) == ("Data & IA", "Data & IA", "data")
 
 
 async def test_slug_d_equipe_invalide_ou_pris(client: AsyncClient, app: FastAPI) -> None:
@@ -561,3 +720,64 @@ async def test_slug_d_equipe_invalide_ou_pris(client: AsyncClient, app: FastAPI)
     taken = await client.post("/api/teams", json={"name": "Autre", "slug": "pris"})
     assert taken.status_code == 409
     assert taken.json()["error"] == "team_slug_taken"
+
+
+async def _team_audit(app: FastAPI) -> list[tuple[str, str]]:
+    async with app.state.pool.acquire() as conn:
+        rows = await conn.fetch(
+            "SELECT action, object_label FROM audit_log WHERE object_type = 'team' ORDER BY id"
+        )
+    return [(r["action"], r["object_label"]) for r in rows]
+
+
+async def test_creer_une_equipe_au_nom_pris_refuse_409_sans_audit(
+    admin: AsyncClient, app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Décision de Gael, ticket acf2b3cc : sur la page Équipes, créer une équipe sous un nom
+    déjà pris répond 409 `team_name_taken` ; plus de fausse ligne d'audit « créée », plus de
+    journal `team_created_manually`, et l'équipe existante n'est pas touchée."""
+    spy = _LogSpy()
+    monkeypatch.setattr("ossie_studio.api.teams.log", spy)
+    first = await admin.post("/api/teams", json={"name": "Finance", "slug": "finance"})
+    assert first.status_code == 201, first.text
+    assert first.json()["created"] is True
+    again = await admin.post("/api/teams", json={"name": "Finance", "slug": "autre-slug"})
+    assert again.status_code == 409, again.text
+    assert again.json()["error"] == "team_name_taken"
+    assert await _team_audit(app) == [("created", "Finance")]
+    assert spy.names().count("team_created_manually") == 1
+    teams = [t for t in (await admin.get("/api/teams")).json()["teams"] if t["name"] == "Finance"]
+    assert [(t["slug"], t["origin"]) for t in teams] == [("finance", "manual")]
+
+
+async def test_page_utilisateurs_rattache_en_silence_a_l_equipe_existante(
+    admin: AsyncClient, app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Décision de Gael, ticket acf2b3cc : la page Utilisateurs (`reuse_existing`) garde le
+    rattachement silencieux : l'équipe existante est rendue (200, `created: false`), sans
+    ligne d'audit « créée » ; un nom nouveau est créé (201) et audité une fois."""
+    spy = _LogSpy()
+    monkeypatch.setattr("ossie_studio.api.teams.log", spy)
+    user = await _user(app, "rattache@example.org")
+    existing = (await admin.post("/api/teams", json={"name": "Ops"})).json()
+    reused = await admin.post("/api/teams", json={"name": "Ops", "reuse_existing": True})
+    assert reused.status_code == 200, reused.text
+    assert reused.json()["id"] == existing["id"] and reused.json()["created"] is False
+    attached = await admin.post(f"/api/users/{user}/teams", json={"team_id": existing["id"]})
+    assert attached.status_code in (200, 201, 204), attached.text
+    fresh = await admin.post("/api/teams", json={"name": "Data", "reuse_existing": True})
+    assert fresh.status_code == 201 and fresh.json()["created"] is True
+    assert await _team_audit(app) == [("created", "Ops"), ("created", "Data")]
+    assert spy.names().count("team_created_manually") == 2
+
+
+async def test_service_creation_dit_si_la_ligne_est_nouvelle(app: FastAPI) -> None:
+    """Ticket acf2b3cc : la base tranche (pas une lecture préalable) ; l'idempotence sur le
+    nom reste (OIDC, page Utilisateurs)."""
+    from ossie_studio.teams.service import db_insert_team_manual
+
+    async with app.state.pool.acquire() as conn:
+        team, created = await db_insert_team_manual(conn, "Unique")
+        same, again = await db_insert_team_manual(conn, "Unique", "autre")
+    assert created is True and again is False
+    assert same.id == team.id and same.slug == team.slug

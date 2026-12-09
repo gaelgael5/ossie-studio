@@ -60,7 +60,7 @@ const HYDRATED = {
 }
 const SUMMARY = {
   slug: 'boutique', id: 'MOD-BOUTIQUE', name: 'Boutique', description: '', path: 'p', graphic: 'g', rules: 'r',
-  rules_name: 'standard', views: [], elements: 0, relationships: 0, keys: [], unused_documents: 0, errors: 0,
+  rules_name: 'standard', views: [], elements: 0, relationships: 0, keys: [], refs: [], unused_documents: 0, errors: 0,
   preview: { boxes: [], links: [] }, dates: null, state: null, problems: [],
 }
 

@@ -24,6 +24,7 @@ from ossie_studio.contrats.schemas import (
     remove_schema_version,
     schema_version_path,
 )
+from ossie_studio.contrats.url_fetch import masked_url
 from ossie_studio.drafts.store import git_blob_sha
 from ossie_studio.mcp_surface.contrat_documents import _bad, _key, _refusal
 from ossie_studio.mcp_surface.document_type_base import (
@@ -114,7 +115,9 @@ def contrat_schema_versions(root: Path, query: ListQuery) -> list[Item]:
                     "name": schema.name,
                 }
                 if version.url:
-                    summary.update(url=version.url, recupere_le=version.fetched_at)
+                    # Sans identifiant ni jeton, comme à l'écran (décision de Gael, ticket
+                    # 3ca21178) ; rien n'est réécrit dans Git.
+                    summary.update(url=masked_url(version.url), recupere_le=version.fetched_at)
                 out.append(
                     Item(
                         {"key": key, "schema": schema.key, "version": version.name},

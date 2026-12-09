@@ -13,6 +13,7 @@ import urban_dmn
 import urban_json_editor
 import urban_sequence
 from fastapi import FastAPI, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.middleware.sessions import SessionMiddleware
 
@@ -78,7 +79,11 @@ from ossie_studio.api.companions_admin import router as api_companions_admin_rou
 from ossie_studio.api.companions_me import router as api_companions_me_router
 from ossie_studio.api.connections import router as api_connections_router
 from ossie_studio.api.contrats import router as api_contrats_router
+from ossie_studio.api.contrats_files import router as api_contrats_files_router
 from ossie_studio.api.contrats_migrate import router as api_contrats_migrate_router
+from ossie_studio.api.contrats_pdf import router as api_contrats_pdf_router
+from ossie_studio.api.contrats_public import public_router as contrats_public_page_router
+from ossie_studio.api.contrats_public import router as api_contrats_public_router
 from ossie_studio.api.contrats_schemas import router as api_contrats_schemas_router
 from ossie_studio.api.contrats_url import router as api_contrats_url_router
 from ossie_studio.api.credentials import router as api_credentials_router
@@ -126,6 +131,7 @@ from ossie_studio.api.sources import router as api_sources_router
 from ossie_studio.api.sources import source_error_handler
 from ossie_studio.api.space_plugins import router as api_space_plugins_router
 from ossie_studio.api.space_teams import router as api_space_teams_router
+from ossie_studio.api.space_user_rights import router as api_space_user_rights_router
 from ossie_studio.api.spaces import router as api_spaces_router
 from ossie_studio.api.tag_rules import removals_router as api_tag_removals_router
 from ossie_studio.api.tag_rules import router as api_tag_rules_router
@@ -145,16 +151,24 @@ from ossie_studio.companions.turns import TurnJobs
 from ossie_studio.config import Settings
 from ossie_studio.contrats import rules as _contract_rules  # noqa: F401 — règle de publication des contrats
 from ossie_studio.crypto import CryptoService
-from ossie_studio.db import create_pool
+from ossie_studio.db import PoolBusyError, create_pool
 from ossie_studio.db.migrate import run_migrations
 from ossie_studio.definitions import rules as _definition_rules  # noqa: F401 — règle de publication des définitions
 from ossie_studio.diagram_text import CLASS_EDITOR_PATH
 from ossie_studio.doc_index.passes import Validation
+from ossie_studio.doc_index.store import db_purge_unused_contents
 from ossie_studio.domains import rules as _domain_rules  # noqa: F401 — règle de publication des domaines
 from ossie_studio.editor_assets import NoCacheAssets
-from ossie_studio.errors import ApiError, api_error_handler
+from ossie_studio.errors import (
+    ApiError,
+    api_error_handler,
+    pool_busy_handler,
+    request_validation_handler,
+)
 from ossie_studio.governance import rules as _governance_rules  # noqa: F401 — enregistre les règles
-from ossie_studio.health import resolve_health
+from ossie_studio.health import resolve_health, resolve_viewer_is_admin
+from ossie_studio.imports.rest import SECRET_AUTH
+from ossie_studio.json_guard import NonFiniteJsonGuard
 from ossie_studio.logging import setup_logging
 from ossie_studio.mcp_surface.caller import CallerResolver
 from ossie_studio.mcp_surface.guard import McpSurfaceMiddleware
@@ -163,7 +177,10 @@ from ossie_studio.oauth.routes import OAuthEndpoints
 from ossie_studio.oauth.service import db_purge_oauth, resolve_oauth_token
 from ossie_studio.oidc.login_routes import router as oidc_login_router
 from ossie_studio.read_timing import ReadTimingLabelMiddleware
+from ossie_studio.secretstore.access import db_report_unsettled_secrets
 from ossie_studio.signup import public_url
+from ossie_studio.signup.configs import db_report_admin_signup_teams
+from ossie_studio.signup.service import db_purge_account_tokens
 from ossie_studio.sources.collect import SourceCollector
 from ossie_studio.sources.download import SourceDownloader
 from ossie_studio.sources.jobs import CollectJobs
@@ -172,6 +189,7 @@ from ossie_studio.spaces.git_probe import prove_five_rights
 from ossie_studio.spaces.views import DraftViewManager
 from ossie_studio.spaces.workdir import WorkdirManager
 from ossie_studio.spaces.worktrees import TempWorkspaces, pg_base_lock
+from ossie_studio.users.emails import db_ensure_email_unique_index
 
 log = structlog.get_logger(__name__)
 
@@ -199,7 +217,9 @@ async def _purge_once(app: FastAPI) -> None:
             log.info("api_keys_purged", count=purged)
     except Exception:
         log.warning("api_keys_purge_failed", exc_info=True)
-    # OAuth : connexions révoquées depuis plus de 24 h, demandes, codes et jetons périmés.
+    # OAuth : connexions révoquées depuis plus de 24 h, demandes, codes et jetons périmés,
+    # puis clients jamais connectés depuis 30 jours (décision de Gael, ticket 9685c84c) :
+    # ils passent en dernier, un échec de leur ménage laisse les autres faits.
     try:
         async with app.state.pool.acquire() as conn:
             counts = await db_purge_oauth(conn)
@@ -207,6 +227,23 @@ async def _purge_once(app: FastAPI) -> None:
             log.info("oauth_purged", **counts)
     except Exception:
         log.warning("oauth_purge_failed", exc_info=True)
+    # Index des documents : contenus qu'aucune vue ne contient plus (ticket c2c0cc82).
+    try:
+        async with app.state.pool.acquire() as conn:
+            purged = await db_purge_unused_contents(conn)
+        if purged:
+            log.info("doc_index_contents_purged", count=purged)
+    except Exception:
+        log.warning("doc_index_purge_failed", exc_info=True)
+    # Liens d'inscription et de réinitialisation utilisés ou expirés (ticket 2cfe1aa6) :
+    # seul le nombre est journalisé, jamais une adresse.
+    try:
+        async with app.state.pool.acquire() as conn:
+            purged = await db_purge_account_tokens(conn)
+        if purged:
+            log.info("account_tokens_purged", count=purged)
+    except Exception:
+        log.warning("account_tokens_purge_failed", exc_info=True)
     # Compagnons : sessions inactives fermées (jeton MCP révoqué), jetons périmés supprimés.
     try:
         await app.state.companion_sessions.close_idle()
@@ -241,6 +278,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # sur PUBLIC_BASE_URL.
         async with pool.acquire() as conn:
             await public_url.load(app, conn)
+            # Index unique des adresses à la casse près (ticket 75931cee) : la migration
+            # 0094 s'abstient devant des comptes en double ; le démarrage les nomme dans
+            # le journal et crée l'index dès qu'ils sont résolus.
+            await db_ensure_email_unique_index(conn)
+            # Équipes d'inscription déjà administratrices (ticket ffdb14e7) : la route
+            # refuse désormais ce cas ; ceux qui précèdent la règle sont signalés ici.
+            await db_report_admin_signup_teams(conn)
+            # Secrets d'import au partage jamais réglé (décision de Gael, ticket 1491e6ba) :
+            # la tolérance est retirée, les imports qui les citent sont refusés aux autres
+            # personnes tant que l'administrateur n'a pas réglé leur partage.
+            await db_report_unsettled_secrets(conn, tuple(SECRET_AUTH))
         # Espaces de travail temporaires (enabler 7111d6f7) : verrou PostgreSQL par branche
         # de base ; ce qu'un arrêt brutal a laissé est supprimé au démarrage.
         app.state.worktrees = TempWorkspaces(
@@ -300,6 +348,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # L'API renvoie des codes d'erreur traduits par l'interface, jamais un
     # message rédigé côté backend.
     app.add_exception_handler(ApiError, api_error_handler)
+    # Pool de connexions épuisé (ticket 924b77ee) : toute route, où que la prise échoue
+    # (dépendance, corps de la route, seconde connexion), répond 503 `database_busy`.
+    app.add_exception_handler(PoolBusyError, pool_busy_handler)
+    # Refus de forme de FastAPI (corps, adresse, paramètres) au même format (ticket
+    # c8d91e9d). `/mcp` et les points d'entrée OAuth sont aiguillés avant (garde MCP) et
+    # gardent les formats de leurs protocoles.
+    app.add_exception_handler(RequestValidationError, request_validation_handler)
     # Refus du service des sources, commun à l'écran et à l'agent (ticket 1920df67).
     app.add_exception_handler(SourceError, source_error_handler)
     app.state.settings = settings
@@ -313,7 +368,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         settings.work_volume_path, read_follows_forge=settings.git_read_follows_forge
     )
     app.state.draft_views = DraftViewManager(app.state.workdir_manager)
-    app.state.source_downloader = SourceDownloader(settings.sources_volume_path)
+    app.state.source_downloader = SourceDownloader(
+        settings.sources_volume_path,
+        git_timeout=settings.source_git_timeout_seconds,
+        git_stall_seconds=settings.source_git_stall_seconds,
+    )
     app.state.collect_jobs = CollectJobs()
     # Commit que connaît Ossie-studio pour un flux surveillé (ticket ccb505f1).
     app.state.branch_known = KnownCommits(app.state.workdir_manager, app.state.source_downloader)
@@ -334,9 +393,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/health")
     async def health(request: Request) -> Response:
-        report = await resolve_health(request.app.state.pool, settings)
+        pool = request.app.state.pool
+        report = await resolve_health(pool, settings)
         status_code = 200 if report.ok else 503
-        return JSONResponse(report.to_dict(), status_code=status_code)
+        # Décision de Gael (ticket 412b059a) : route publique (sonde, `dev-deploy.sh`), donc
+        # réponse sobre ; le détail complet seulement pour un administrateur connecté. Base
+        # injoignable ou saturée : on ne tente pas de l'identifier (seconde attente sous le
+        # délai de la sonde) ; la cause est alors au journal.
+        detailed = report.database.reachable and await resolve_viewer_is_admin(pool, request)
+        body = report.to_dict() if detailed else report.public_dict()
+        return JSONResponse(body, status_code=status_code)
 
     app.add_middleware(
         SessionMiddleware,
@@ -382,7 +448,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_cartographie_sequences_router)
     app.include_router(api_cartographie_liaisons_router)
     app.include_router(api_contrats_router)
+    app.include_router(api_contrats_files_router)
     app.include_router(api_contrats_migrate_router)
+    # PDF d'une version de contrat (ticket 93a2df79).
+    app.include_router(api_contrats_pdf_router)
+    # Lien public d'un contrat (ticket a5207031) : la diffusion sur la fiche, et la page
+    # publique, lue sans compte (aucune session n'y est lue ni exigée).
+    app.include_router(api_contrats_public_router)
+    app.include_router(contrats_public_page_router)
     # Version par URL (ticket 88b24cc4).
     app.include_router(api_contrats_url_router)
     # Schémas complémentaires d'une opération (tickets 937bfcea, 91d29a37).
@@ -438,6 +511,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_welcome_router)
     app.include_router(api_teams_router)
     app.include_router(api_space_teams_router)
+    app.include_router(api_space_user_rights_router)
     app.include_router(api_kind_rights_router)
     app.include_router(api_credentials_router)
     app.include_router(api_drafts_router)
@@ -477,6 +551,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Ajouté en dernier, donc le plus à l'extérieur : `/mcp` est aiguillé avant
     # la session et le routeur de l'IHM (voir mcp_surface/guard.py).
     app.add_middleware(McpSurfaceMiddleware)
+    # Plus à l'extérieur encore que la garde MCP, pour couvrir `/mcp` comme l'API :
+    # `NaN` / `Infinity` refusés dès la lecture du corps JSON (décision de Gael, ticket
+    # c2fd0ee1). Une requête MCP sans jeton refusée ici reçoit l'erreur d'analyse avant
+    # le 401 : elle n'apprend rien de plus (aucune donnée n'est lue).
+    app.add_middleware(NonFiniteJsonGuard)
     # Étiquette des mesures de lecture (ticket b1063fe5) : gabarit de la route HTTP.
     app.add_middleware(ReadTimingLabelMiddleware)
     return app

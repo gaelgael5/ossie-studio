@@ -26,6 +26,7 @@ from mcp.client.streamable_http import streamable_http_client
 from mcp.shared.auth import OAuthClientInformationFull, OAuthClientMetadata, OAuthToken
 
 from ossie_studio.mcp_surface.catalog import CATALOG, READ_PRIMITIVES
+from ossie_studio.oauth.redirects import redirect_uri_allowed
 from ossie_studio.oidc.redirect import safe_next
 from tests.conftest import ADMIN_EMAIL, ADMIN_PASSWORD, bootstrap_admin, create_plain_user, login
 from tests.mcp_helpers import tool_names
@@ -482,6 +483,230 @@ async def test_pkce_absent_ou_non_s256_et_redirect_uri_inconnue_refuses(
         assert await conn.fetchval("SELECT count(*) FROM oauth_authorization_requests") == 0
 
 
+# --- Adresse de retour : jamais un schéma qui exécute du script (ticket 6c684154) --------
+
+# L'écran de consentement navigue vers l'adresse rendue, dans l'origine d'Ossie-studio.
+EXECUTABLE_REDIRECTS = [
+    "javascript:fetch(`/api/session`).then(r=>r.text()).then(alert)//",
+    "JavaScript:alert(1)",
+    " javascript:alert(1)",
+    "\tjavascript:alert(1)",
+    "java\tscript:alert(1)",
+    "javascript://https://claude.ai/%0aalert(1)",
+    "data:text/html,<script>alert(1)</script>",
+    "vbscript:msgbox(1)",
+    "file:///etc/passwd",
+    "blob:https://ossie.example.org/1b2c",
+    "about:blank",
+]
+ALLOWED_REDIRECTS = [
+    "https://claude.ai/api/mcp/auth_callback",
+    "http://localhost:3118/callback",
+    "http://127.0.0.1:53211/callback",
+    "http://[::1]:53211/callback",
+    # Application native de la liste fermée (décision de Gael, ticket 6c684154) : Cursor.
+    "cursor://anysphere.cursor-mcp/oauth/callback",
+    "CURSOR://Anysphere.Cursor-MCP/oauth/callback",
+]
+
+
+@pytest.mark.parametrize("uri", ALLOWED_REDIRECTS)
+def test_adresse_de_retour_https_ou_boucle_locale_admise(uri: str) -> None:
+    assert redirect_uri_allowed(uri)
+
+
+@pytest.mark.parametrize(
+    "uri",
+    [
+        *EXECUTABLE_REDIRECTS,
+        # http hors de la boucle locale, y compris les noms qui lui ressemblent.
+        "http://example.org/callback",
+        "http://localhost.attaquant.example.org/callback",
+        "http://127.0.0.1.attaquant.example.org/callback",
+        "http://attaquant.example.org\\@localhost/callback",
+        # Application native : seuls le schéma ET l'autorité de la liste fermée passent
+        # (décision de Gael, ticket 6c684154). Autre autorité, schéma hors liste, sans
+        # autorité, ou sous-domaine d'une autorité admise : refusés.
+        "cursor://anysphere.cursor-retrieval/oauth/callback",
+        "cursor://attaquant.example.org/oauth/callback",
+        "cursor://anysphere.cursor-mcp.attaquant.example.org/oauth/callback",
+        "cursor:anysphere.cursor-mcp/oauth/callback",
+        "cursor:///oauth/callback",
+        "vscode://vscode.github-authentication/did-authenticate",
+        "vscode-insiders://vscode.github-authentication/did-authenticate",
+        "windsurf://codeium.windsurf/oauth/callback",
+        # Sans hôte, relative, vide.
+        "https:alert(1)",
+        "//attaquant.example.org/callback",
+        "/oauth/consent",
+        "",
+    ],
+)
+def test_adresse_de_retour_hors_liste_refusee(uri: str) -> None:
+    assert not redirect_uri_allowed(uri)
+
+
+async def _register_raw(http: AsyncClient, redirect_uris: list[str]) -> Any:
+    return await http.post(
+        f"{BASE}/register",
+        json={
+            "client_name": "Claude",
+            "redirect_uris": redirect_uris,
+            "token_endpoint_auth_method": "none",
+        },
+    )
+
+
+async def test_enregistrement_refuse_une_adresse_de_retour_executable(
+    app: FastAPI, admin: AsyncClient
+) -> None:
+    async with AsyncClient(transport=ASGITransport(app=app), base_url=BASE) as http:
+        for uri in EXECUTABLE_REDIRECTS:
+            response = await _register_raw(http, [uri])
+            assert response.status_code == 400, uri
+            assert response.json()["error"] == "invalid_redirect_uri", uri
+        # Une seule adresse fautive suffit à refuser tout l'enregistrement.
+        mixed = await _register_raw(http, [REDIRECT, "javascript:alert(1)"])
+        assert mixed.status_code == 400 and mixed.json()["error"] == "invalid_redirect_uri"
+        # Schéma natif admis, mais autorité hors de la liste fermée (ticket 6c684154).
+        native = await _register_raw(http, ["cursor://anysphere.cursor-retrieval/oauth/callback"])
+        assert native.status_code == 400 and native.json()["error"] == "invalid_redirect_uri"
+        # Schéma natif hors liste parmi des adresses admises : tout l'enregistrement tombe.
+        unknown = await _register_raw(
+            http, [REDIRECT, "vscode://vscode.github-authentication/did-authenticate"]
+        )
+        assert unknown.status_code == 400 and unknown.json()["error"] == "invalid_redirect_uri"
+    async with app.state.pool.acquire() as conn:
+        assert await conn.fetchval("SELECT count(*) FROM oauth_clients") == 0
+
+
+async def test_enregistrement_accepte_https_et_boucle_locale(
+    app: FastAPI, admin: AsyncClient
+) -> None:
+    async with AsyncClient(transport=ASGITransport(app=app), base_url=BASE) as http:
+        for uri in ALLOWED_REDIRECTS:
+            response = await _register_raw(http, [uri])
+            assert response.status_code == 201, (uri, response.text)
+            registered = response.json()["redirect_uris"]
+            if uri.startswith("CURSOR://"):
+                # Seul cas où l'adresse rendue diffère : schéma et hôte d'une URL non http
+                # rangés en minuscules par le SDK ; la comparaison reste insensible à la casse.
+                assert [u.lower() for u in registered] == [uri.lower()]
+            else:
+                assert registered == [uri]
+        together = await _register_raw(http, ALLOWED_REDIRECTS)
+        assert together.status_code == 201, together.text
+    async with app.state.pool.acquire() as conn:
+        registered = await conn.fetchval("SELECT count(*) FROM oauth_clients")
+    assert registered == len(ALLOWED_REDIRECTS) + 1
+
+
+async def test_enregistrement_aux_metadonnees_trop_grandes_refuse(
+    app: FastAPI, admin: AsyncClient
+) -> None:
+    """Ticket 9685c84c : `/register` est public et la ligne `oauth_clients` gardait tout
+    ce qui était reçu (près de 1 Mo par appel) ; un client réel tient en quelques Ko."""
+    normal = {
+        "client_name": "Claude Desktop",
+        "redirect_uris": ALLOWED_REDIRECTS,
+        "token_endpoint_auth_method": "none",
+        "contacts": [f"equipe{i}@exemple.org" for i in range(5)],
+    }
+    async with AsyncClient(transport=ASGITransport(app=app), base_url=BASE) as http:
+        accepted = await http.post(f"{BASE}/register", json=normal)
+        assert accepted.status_code == 201, accepted.text
+        for oversized in (
+            {**normal, "client_name": "x" * 20_000},
+            {**normal, "contacts": [f"c{i}@exemple.org" for i in range(2_000)]},
+        ):
+            refused = await http.post(f"{BASE}/register", json=oversized)
+            assert refused.status_code == 400
+            assert refused.json()["error"] == "invalid_client_metadata"
+    async with app.state.pool.acquire() as conn:
+        assert await conn.fetchval("SELECT count(*) FROM oauth_clients") == 1
+
+
+async def _legacy_request(app: FastAPI, http: AsyncClient, redirect_uri: str) -> str:
+    """Demande de consentement d'un client enregistré avant le contrôle des adresses."""
+    info = OAuthClientInformationFull.model_validate(
+        {
+            "client_id": str(uuid.uuid4()),
+            "client_name": "Claude",
+            "redirect_uris": [redirect_uri],
+            "token_endpoint_auth_method": "none",
+            "grant_types": ["authorization_code", "refresh_token"],
+            "response_types": ["code"],
+            "scope": "mcp",
+        }
+    )
+    async with app.state.pool.acquire() as conn:
+        await conn.execute(
+            "INSERT INTO oauth_clients (client_id, client_name, metadata) VALUES ($1, $2, $3)",
+            info.client_id,
+            "Claude",
+            info.model_dump(mode="json", exclude_none=True),
+        )
+    # Sans `redirect_uri` : l'unique adresse enregistrée est retenue.
+    response = await http.get(
+        f"{BASE}/authorize",
+        params={
+            "response_type": "code",
+            "client_id": info.client_id,
+            "code_challenge": _challenge(secrets.token_urlsafe(48)),
+            "code_challenge_method": "S256",
+            "state": "etat-1",
+        },
+    )
+    assert response.status_code == 302, response.text
+    return _query(response.headers["location"])["request"]
+
+
+@pytest.mark.parametrize("action", ["approve", "deny"])
+async def test_client_deja_en_base_avec_adresse_executable_jamais_rendue(
+    app: FastAPI, admin: AsyncClient, capsys: pytest.CaptureFixture[str], action: str
+) -> None:
+    hostile = "javascript:fetch(`/api/session`).then(r=>r.text()).then(alert)//"
+    lecture = await _profile_id(app)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url=BASE) as http:
+        request_id = await _legacy_request(app, http, hostile)
+    capsys.readouterr()
+
+    response = await admin.post(
+        f"/api/oauth/requests/{request_id}/{action}",
+        json={"agent_profile_id": lecture} if action == "approve" else None,
+    )
+
+    assert response.status_code == 400, response.text
+    assert response.json() == {"error": "oauth_redirect_uri_refused", "error_args": {}}
+    async with app.state.pool.acquire() as conn:
+        # Aucun code émis, et la demande est consommée.
+        assert await conn.fetchval("SELECT count(*) FROM oauth_codes") == 0
+        assert await conn.fetchval("SELECT count(*) FROM oauth_authorization_requests") == 0
+    again = await admin.post(f"/api/oauth/requests/{request_id}/deny")
+    assert again.status_code == 404 and again.json()["error"] == "oauth_request_not_found"
+    refused = _events(capsys.readouterr().out, "oauth_redirect_uri_refused")
+    assert len(refused) == 1 and refused[0]["author"] == ADMIN_EMAIL
+    assert refused[0]["scheme"] == "javascript"
+
+
+@pytest.mark.parametrize(("action", "param"), [("approve", "code"), ("deny", "error")])
+async def test_client_cursor_de_la_liste_fermee_renvoye_vers_l_application(
+    app: FastAPI, admin: AsyncClient, action: str, param: str
+) -> None:
+    # Décision de Gael, ticket 6c684154 : l'adresse native de Cursor est rendue à l'écran,
+    # au clic sur « Autoriser » comme sur « Refuser ».
+    native = "cursor://anysphere.cursor-mcp/oauth/callback"
+    lecture = await _profile_id(app)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url=BASE) as http:
+        request_id = await _legacy_request(app, http, native)
+    response = await admin.post(
+        f"/api/oauth/requests/{request_id}/{action}",
+        json={"agent_profile_id": lecture} if action == "approve" else None,
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["redirect_url"].startswith(f"{native}?{param}=")
+
+
 async def test_codes_et_jetons_stockes_par_empreinte(app: FastAPI, admin: AsyncClient) -> None:
     tokens = await _connect(app, admin, await _profile_id(app))
     async with app.state.pool.acquire() as conn:
@@ -677,3 +902,102 @@ async def test_jetons_perimes_depuis_plus_de_24_heures_supprimes(
         assert await conn.fetchval("SELECT count(*) FROM oauth_tokens") == before - 2
     # Les jetons en cours continuent de servir.
     assert (await _mcp_status(app, refreshed.json()["access_token"]))[0] == 200
+
+
+async def _age_client(app: FastAPI, client_id: str, days: int) -> None:
+    async with app.state.pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE oauth_clients SET created_at = now() - $2::interval WHERE client_id = $1",
+            client_id,
+            timedelta(days=days),
+        )
+
+
+async def test_client_jamais_connecte_purge_au_bout_de_30_jours(
+    app: FastAPI, admin: AsyncClient, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Décision de Gael, ticket 9685c84c : un client enregistré qui n'a jamais abouti à une
+    connexion est supprimé au bout de 30 jours ; un client qui a déjà abouti à une connexion
+    est gardé, même quand cette connexion a été révoquée puis purgée (il peut revenir avec
+    son `client_id`). Une demande d'autorisation en cours garde aussi le client."""
+    from ossie_studio.app import _purge_once
+
+    lecture = await _profile_id(app)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url=BASE) as http:
+        old_unused = await _register(http)
+        young_unused = await _register(http)
+        pending = (await _authorize(http)).client_id
+    active = (await _connect(app, admin, lecture))["client_id"]
+    await _person(app, "ana@example.org", ["spaces:read"])
+    async with _as(app, "ana@example.org") as ana:
+        revoked = (await _connect(app, ana, lecture))["client_id"]
+    for client_id, days in (
+        (old_unused, 31),
+        (young_unused, 29),
+        (pending, 31),
+        (active, 90),
+        (revoked, 90),
+    ):
+        await _age_client(app, client_id, days)
+    async with app.state.pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE oauth_connections SET revoked_at = now() - interval '25 hours' "
+            "WHERE client_id = $1",
+            revoked,
+        )
+    capsys.readouterr()
+
+    await _purge_once(app)
+    await _purge_once(app)  # la connexion révoquée est partie au premier passage
+
+    async with app.state.pool.acquire() as conn:
+        left = {r["client_id"] for r in await conn.fetch("SELECT client_id FROM oauth_clients")}
+        gone = await conn.fetchval(
+            "SELECT count(*) FROM oauth_connections WHERE client_id = $1", revoked
+        )
+        still_active = await conn.fetchval(
+            "SELECT count(*) FROM oauth_connections WHERE client_id = $1 AND revoked_at IS NULL",
+            active,
+        )
+    assert gone == 0 and still_active == 1
+    assert old_unused not in left
+    assert {young_unused, pending, active, revoked} <= left
+    purged = _events(capsys.readouterr().out, "oauth_purged")
+    assert sum(event.get("clients", 0) for event in purged) == 1
+
+
+async def test_client_d_avant_le_suivi_des_connexions_jamais_purge(
+    app: FastAPI, admin: AsyncClient
+) -> None:
+    """Ticket 9685c84c, lecture prudente : un client enregistré avant la migration 0100 dont la
+    connexion a déjà été purgée est indiscernable d'un client jamais utilisé (marque inconnue,
+    nulle) ; il n'est pas supprimé, une suppression étant irréversible."""
+    from ossie_studio.oauth.service import db_purge_oauth
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url=BASE) as http:
+        unknown = await _register(http)
+    await _age_client(app, unknown, 365)
+    async with app.state.pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE oauth_clients SET ever_connected = NULL WHERE client_id = $1", unknown
+        )
+        counts = await db_purge_oauth(conn)
+        kept = await conn.fetchval(
+            "SELECT count(*) FROM oauth_clients WHERE client_id = $1", unknown
+        )
+    assert counts["clients"] == 0 and kept == 1
+
+
+async def test_connexion_aboutie_marque_le_client(app: FastAPI, admin: AsyncClient) -> None:
+    """Ticket 9685c84c : la marque est posée à l'échange du code (connexion aboutie), jamais
+    à l'enregistrement ni à la simple demande d'autorisation."""
+    async with AsyncClient(transport=ASGITransport(app=app), base_url=BASE) as http:
+        asked = (await _authorize(http)).client_id
+    connected = (await _connect(app, admin, await _profile_id(app)))["client_id"]
+    async with app.state.pool.acquire() as conn:
+        marks = {
+            r["client_id"]: r["ever_connected"]
+            for r in await conn.fetch("SELECT client_id, ever_connected FROM oauth_clients")
+        }
+    assert marks[asked] is False
+    assert marks[connected] is True

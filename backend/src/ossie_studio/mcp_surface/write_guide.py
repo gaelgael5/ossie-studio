@@ -201,6 +201,35 @@ _BY_CODE: dict[str, dict[str, str]] = {
     "list_filter_unknown": _KINDS_AIDE,
     "list_filter_invalid": _KINDS_AIDE,
     "standard_unknown": {"primitive": "describe_standard"},
+    # Contrat de fichiers (ticket 5a6c232e) : la forme d'une version et ses renvois (une
+    # règle cite une colonne, une valeur de la liste…) sont décrits dans le standard des
+    # contrats. Pas « introuvable » ni « autre format » : ce ne sont pas des erreurs de forme.
+    **{
+        code: _standard("contrat")
+        for code in (
+            "contract_files_key_invalid",
+            "contract_files_value_invalid",
+            "contract_files_name_missing",
+            "contract_files_duplicate",
+            "contract_files_shape_invalid",
+            "contract_files_separator_missing",
+            "contract_files_encoding_unknown",
+            "contract_files_column_type_unknown",
+            "contract_files_length_invalid",
+            "contract_files_obligation_unknown",
+            "contract_files_file_no_column",
+            "contract_files_list_unknown",
+            "contract_files_party_unknown",
+            "contract_files_control_column_unknown",
+            "contract_files_control_column_no_list",
+            "contract_files_rule_without_control",
+            "contract_files_rule_value_unknown",
+            "contract_files_rule_column_unknown",
+            "contract_files_value_not_allowed",
+            "contract_files_key_not_allowed",
+            "contract_version_not_depositable",
+        )
+    },
 }
 # Des arguments mal formés, par le domaine de la primitive : ce qui décrit ce domaine.
 _BY_DOMAIN: dict[str, dict[str, str]] = {

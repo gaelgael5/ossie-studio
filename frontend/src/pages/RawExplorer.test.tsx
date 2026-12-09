@@ -443,18 +443,6 @@ function mockApi(sources = SOURCES, declared: unknown = DECLARED) {
       else if (u.pathname.endsWith('/document/content'))
         body = { path: 'docs/guide.md', title: 'Guide', markdown: '# Guide\n\n<!-- note interne -->\n\n## Commandes\n\nUne Order se crée.' }
       else if (u.pathname.endsWith('/object/changes')) body = COLLECT.value
-      else if (u.pathname.endsWith('/object/history'))
-        body = {
-          commits: [
-            {
-              sha: 'abcdef123',
-              author: 'gael',
-              date: '2026-11-22',
-              message: 'collecte',
-              changes: [{ code: 'field_type', field: 'total', before: 'decimal', after: 'Money' }],
-            },
-          ],
-        }
       else if (u.pathname.endsWith('/object')) body = { ...DETAIL, ...DETAIL_OVERRIDE.value }
       else if (u.pathname.endsWith('/document'))
         body = { path: 'docs/guide.md', title: 'Guide', sections: 2, mentions: ['Order'], objects: [] }
@@ -706,6 +694,57 @@ describe('RawExplorer', () => {
     expect(loc).toContain('sel=client.schema.yaml')
   })
 
+  // Ticket 1ba0e611 : le lien de la légende visait la vue `view=review`, supprimée ; il
+  // ramenait aux vignettes de la racine. Il ouvre maintenant l'onglet « Changements ».
+  it.each([
+    ['aperçu latéral', '/sources?tab=raw&source=app&path=src%2FDomain&sel=order.schema.yaml'],
+    ['fiche pleine page', '/sources?tab=raw&source=app&path=src%2FDomain&sel=order.schema.yaml&open=order.schema.yaml'],
+  ])('légende « champ(s) exposé(s) absent(s) » (%s) : « Voir les changements » ouvre l’onglet Changements', async (_where, entry) => {
+    DETAIL_OVERRIDE.value = { exposure: { retained: true, exposed: 2, hidden: 0, missing: ['ancien_champ'] } }
+    mockApi()
+    const user = userEvent.setup()
+    renderExplorer(entry)
+    const legend = (await screen.findByText('1 champ(s) exposé(s) absent(s) du raw')).closest('p')!
+    const before = screen.getByTestId('loc').textContent
+    await user.click(within(legend).getByText('Voir les changements'))
+    expect(screen.getByTestId('loc').textContent).toBe(before)
+    expect(screen.getByRole('tab', { name: /^Changements/ })).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('un ancien lien `view=review` reçu de l’extérieur ouvre les vignettes (ticket 1ba0e611)', async () => {
+    mockApi()
+    renderExplorer('/sources?tab=raw&source=app&path=src%2FDomain&view=review')
+    expect(await screen.findByText('Order')).toBeInTheDocument()
+    expect(screen.getByText('Status')).toBeInTheDocument()
+  })
+
+  // Ticket 81530fc2 : les voisins de la fiche n'étaient que des noms de fichier, la fiche
+  // suivante était demandée dans la source ouverte (« Cet objet n'existe plus »).
+  it('recherche sur plusieurs sources : « Objet suivant › » ouvre le résultat dans sa source', async () => {
+    const calls = mockApi({
+      sources: [...SOURCES.sources, { ...SOURCES.sources[0], slug: 'crm', label: 'CRM' }],
+    })
+    const user = userEvent.setup()
+    renderExplorer('/sources?tab=raw&source=app&fsrc=all&ftag=technique%2Fservice&open=order.schema.yaml&sel=order.schema.yaml')
+    // Le bouton est remplacé quand les résultats arrivent : toujours le relire.
+    const next = () => screen.getByRole('button', { name: 'Objet suivant ›' })
+    await waitFor(() => expect(next()).toBeEnabled())
+    expect(screen.getByRole('button', { name: '‹ Objet précédent' })).toBeDisabled()
+    await user.click(next())
+    const loc = screen.getByTestId('loc').textContent ?? ''
+    expect(loc).toContain('source=crm')
+    expect(loc).toContain('open=client.schema.yaml')
+    await waitFor(() =>
+      expect(calls.some((c) => c.includes('/raw-explorer/crm/object') && c.includes('client.schema.yaml'))).toBe(true),
+    )
+    // Dernier résultat : « suivant » grisé, « précédent » revient sur Order dans app.
+    await waitFor(() => expect(next()).toBeDisabled())
+    await user.click(screen.getByRole('button', { name: '‹ Objet précédent' }))
+    const back = screen.getByTestId('loc').textContent ?? ''
+    expect(back).toContain('source=app')
+    expect(back).toContain('open=order.schema.yaml')
+  })
+
   it('les filtres proposés sont ceux du dossier', async () => {
     mockApi()
     renderExplorer('/sources?tab=raw&source=app&path=src%2FDomain')
@@ -745,15 +784,17 @@ describe('RawExplorer', () => {
     expect(loc).toContain('sel=customer.schema.yaml')
   })
 
-  it('aperçu : onglets JSON et Historique', async () => {
-    mockApi()
+  it('aperçu : onglet JSON, et plus d’onglet Historique lu dans Git (26d6e7a4)', async () => {
+    const calls = mockApi()
     const user = userEvent.setup()
     renderExplorer('/sources?tab=raw&source=app&path=src%2FDomain&sel=order.schema.yaml')
     await screen.findByText('Une commande du client.')
     await user.click(screen.getByRole('tab', { name: 'YAML' }))
     expect(screen.getByText('{"title": "Order"}')).toBeInTheDocument()
-    await user.click(screen.getByRole('tab', { name: /Historique/ }))
-    expect(await screen.findByText('collecte')).toBeInTheDocument()
+    // Décision de Gael : l'écart avec la collecte d'avant est l'onglet « Changements ».
+    expect(screen.queryByRole('tab', { name: /Historique/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: /Changements/ })).toBeInTheDocument()
+    expect(calls.some((c) => c.includes('/object/history'))).toBe(false)
   })
 
   it('aperçu repliable, sans sélection il résume le dossier', async () => {
@@ -882,6 +923,8 @@ describe('RawExplorer', () => {
   it('retirer un tag : confirmation avec les dérivées touchées, puis remettre un tag retiré', async () => {
     SESSION_CAPS.value = ['governance:write']
     const calls = mockApi()
+    // Ticket aa63e0f2 : l'écriture relit aussi le compteur du brouillon de l'en-tête.
+    const invalidated = vi.spyOn(QueryClient.prototype, 'invalidateQueries')
     const user = userEvent.setup()
     renderExplorer('/sources?tab=raw&source=app&path=src%2FDomain&sel=order.schema.yaml')
     const section = (await screen.findByText('Tags de gouvernance (posés par règle)')).closest('section')!
@@ -898,6 +941,9 @@ describe('RawExplorer', () => {
     const sent = calls.bodies.find((b) => b.url.endsWith('/governance/tag-removals'))!
     expect(sent.url).toBe('/api/spaces/s1/branches/b1/governance/tag-removals')
     expect(JSON.parse(sent.body!)).toEqual({ object: 'app/order.schema.yaml', tag: 'technique/service', title: 'Order' })
+    await waitFor(() => expect(invalidated).toHaveBeenCalledWith({ queryKey: ['draft'] }))
+    expect(invalidated).toHaveBeenCalledWith({ queryKey: ['draftChanges'] })
+    invalidated.mockRestore()
     await user.click(within(section).getByRole('button', { name: 'remettre' }))
     await waitFor(() => expect(calls.bodies.some((b) => b.url.endsWith('/tag-removals/restore'))).toBe(true))
   })
@@ -997,6 +1043,8 @@ describe('RawExplorer', () => {
     SESSION_CAPS.value = ['curation:write']
     DETAIL_OVERRIDE.value = { exposure: { retained: false, exposed: 0, hidden: 3, missing: [] } }
     const calls = mockApi()
+    // Ticket aa63e0f2 : relit le compteur du brouillon, et la Curation sous ses vraies clés.
+    const invalidated = vi.spyOn(QueryClient.prototype, 'invalidateQueries')
     const user = userEvent.setup()
     renderExplorer('/sources?tab=raw&source=app&path=src%2FDomain&sel=order.schema.yaml')
     await screen.findByText('Une commande du client.')
@@ -1004,6 +1052,48 @@ describe('RawExplorer', () => {
     await waitFor(() => expect(calls.bodies.some((b) => b.url.endsWith('/curation/retain'))).toBe(true))
     const sent = calls.bodies.find((b) => b.url.endsWith('/curation/retain'))!
     expect(JSON.parse(sent.body!)).toEqual({ path: 'order.schema.yaml', fields: null })
+    await waitFor(() => expect(invalidated).toHaveBeenCalledWith({ queryKey: ['draft'] }))
+    for (const key of ['draftChanges', 'curationAssets', 'curationAsset'])
+      expect(invalidated).toHaveBeenCalledWith({ queryKey: [key] })
+    invalidated.mockRestore()
+  })
+
+  // Ticket 490a4b3c : source collectée dans l'espace, déclarée dans le brouillon d'un autre.
+  it('source d’un autre brouillon : marquée « non publiée », explorée sans aucun geste d’écriture', async () => {
+    SESSION_CAPS.value = ['curation:write', 'governance:write', 'sources:collect']
+    DETAIL_OVERRIDE.value = { exposure: { retained: false, exposed: 0, hidden: 3, missing: [] } }
+    const undeclared = { ...SOURCES.sources[0], declared: false, collected_by: 'ana@example.org' }
+    mockApi({ sources: [undeclared] }, { sources: [] })
+    renderExplorer('/sources?tab=raw&source=app&path=src%2FDomain&sel=order.schema.yaml')
+    await screen.findByText('Une commande du client.')
+    expect(screen.getByText('non publiée')).toBeInTheDocument()
+    expect(screen.getByRole('note')).toHaveTextContent(
+      'Source collectée par ana@example.org, pas encore publiée : vous l’explorez en lecture seule.',
+    )
+    // Lecture : l'aperçu et ses tags sont là ; écriture : ni asset, ni retrait de tag.
+    const section = (await screen.findByText('Tags de gouvernance (posés par règle)')).closest('section')!
+    expect(within(section).queryByRole('button', { name: 'retirer' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Créer un asset' })).not.toBeInTheDocument()
+    // Classifications posées par règle : visibles, ni retrait ni rétablissement.
+    expect(screen.getByText('customer · gdpr : retirée, la règle ne la repose plus')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Retirer la valeur posée par règle sur id (gdpr)' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Rétablir la classification gdpr de customer' })).not.toBeInTheDocument()
+  })
+
+  it('source déclarée, mêmes droits : les gestes d’écriture sont là (témoin du test précédent)', async () => {
+    SESSION_CAPS.value = ['curation:write', 'governance:write', 'sources:collect']
+    DETAIL_OVERRIDE.value = { exposure: { retained: false, exposed: 0, hidden: 3, missing: [] } }
+    const declaredSource = { ...SOURCES.sources[0], declared: true, collected_by: 'ana@example.org' }
+    mockApi({ sources: [declaredSource] })
+    renderExplorer('/sources?tab=raw&source=app&path=src%2FDomain&sel=order.schema.yaml')
+    await screen.findByText('Une commande du client.')
+    expect(screen.queryByText('non publiée')).not.toBeInTheDocument()
+    expect(screen.queryByRole('note')).not.toBeInTheDocument()
+    const section = (await screen.findByText('Tags de gouvernance (posés par règle)')).closest('section')!
+    expect((await within(section).findAllByRole('button', { name: 'retirer' })).length).toBeGreaterThan(0)
+    expect(await screen.findByRole('button', { name: 'Créer un asset' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Retirer la valeur posée par règle sur id (gdpr)' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Rétablir la classification gdpr de customer' })).toBeInTheDocument()
   })
 
   it('onglet Enrichissement : le panneau de la curation, sur l’asset de l’objet', async () => {
@@ -1028,7 +1118,8 @@ describe('RawExplorer', () => {
     await screen.findByText('Une commande du client.')
     expect(await screen.findByRole('tab', { name: 'Changements (2)' })).toBeInTheDocument()
     // « Voir les changements » ouvre cet onglet.
-    await user.click(screen.getByRole('button', { name: 'Voir les changements' }))
+    // Le bouton de tête ; celui de la légende des champs absents fait de même (ticket 1ba0e611).
+    await user.click(screen.getAllByRole('button', { name: 'Voir les changements' })[0]!)
     expect(screen.getByText('Enrichissements perdus : x-businessName')).toBeInTheDocument()
     await user.click(screen.getByRole('checkbox', { name: /changé\s*id/ }))
     await user.click(screen.getByRole('button', { name: 'Appliquer les décisions de cet objet' }))
@@ -1177,8 +1268,8 @@ describe('RawExplorer', () => {
     expect(calls.filter((c) => c.includes('/graph')).length).toBe(before)
   })
 
-  it('vue exclusive : double-clic, onglets comptés, documentation rendue, historique lisible', async () => {
-    mockApi()
+  it('vue exclusive : double-clic, onglets comptés, documentation rendue, sans historique Git', async () => {
+    const calls = mockApi()
     const user = userEvent.setup()
     renderExplorer('/sources?tab=raw&source=app&path=src%2FDomain')
     await user.dblClick(await screen.findByRole('button', { name: /^CLS\s*Order/ }))
@@ -1201,8 +1292,10 @@ describe('RawExplorer', () => {
     const shown = await screen.findByLabelText('document Guide')
     expect(shown.textContent).toContain('Une Order se crée.')
     expect(shown.textContent).not.toContain('note interne')
-    await user.click(screen.getByRole('tab', { name: /Historique/ }))
-    expect(await screen.findByText('type de total : decimal → Money')).toBeInTheDocument()
+    // Ni onglet ni panneau « Historique », ni appel de sa route retirée (ticket 26d6e7a4).
+    expect(screen.queryByRole('tab', { name: /Historique/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Historique' })).not.toBeInTheDocument()
+    expect(calls.some((c) => c.includes('/object/history'))).toBe(false)
     await user.click(screen.getByRole('button', { name: '← Retour aux vignettes' }))
     const loc = screen.getByTestId('loc').textContent ?? ''
     expect(loc).not.toContain('open=')

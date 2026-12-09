@@ -39,10 +39,11 @@ import asyncpg
 import structlog
 
 from ossie_studio.doc_index import store
-from ossie_studio.doc_index.extract import INDEXER_VERSION, index_file
+from ossie_studio.doc_index.extract import INDEXER_VERSION, IndexedFile, index_file, path_key
 from ossie_studio.doc_index.store import View, ViewKey
 from ossie_studio.drafts.store import git_blob_sha
-from ossie_studio.sources.paths import is_raw_path
+from ossie_studio.sources.collect_core import crash_detail, log_crash
+from ossie_studio.sources.paths import SOURCES_DIR, is_raw_path
 
 log = structlog.get_logger(__name__)
 
@@ -126,6 +127,29 @@ def blob_reader(cwd: Path, env: dict[str, str]) -> BlobReader:
 # --- Contenu ---------------------------------------------------------------------------------
 
 
+def index_guarded(path: str, data: bytes) -> IndexedFile:
+    """Ce que l'index retient du fichier, ou une entrée d'erreur s'il fait lever
+    l'extraction.
+
+    Garde par fichier (ticket 3423ad99, comme `parser_crashed` d9de1dd8 et les faits du
+    raw 4bda1580) : sans elle, un seul fichier inattendu faisait échouer la comparaison
+    de toute la vue, donc Validation, Publier et la recherche de l'espace. Le fichier
+    n'est pas avalé : il reste dans la vue (sa clé de chemin), le journal garde son
+    chemin et la pile, jamais son contenu ; un fichier de source garde `facts_error`."""
+    try:
+        return index_file(path, data)
+    except Exception as exc:  # `Exception` : une annulation n'est pas rattrapée.
+        log_crash("doc_index_file_failed", exc, path=path)
+        facts = None
+        if path.startswith(f"{SOURCES_DIR}/"):
+            # Import local, comme dans `index_file` : les faits des sources importent
+            # eux-mêmes des modules proches de l'index.
+            from ossie_studio.sources.raw_facts import failed_facts
+
+            facts = failed_facts(path, data, crash_detail(exc))
+        return IndexedFile(keys=[path_key(path)], facts=facts)
+
+
 async def ensure_contents(
     conn: asyncpg.Connection,
     space_id: uuid.UUID,
@@ -154,7 +178,7 @@ async def ensure_contents(
     # Analyse hors de la boucle du serveur (bug c6a4ab74) : le premier remplissage lit
     # des milliers de fichiers, et toutes les requêtes attendaient pendant ce temps.
     indexed_all = await asyncio.to_thread(
-        lambda: [index_file(path, data) for path, _blob, data in readable]
+        lambda: [index_guarded(path, data) for path, _blob, data in readable]
     )
     for (path, blob, _data), indexed in zip(readable, indexed_all, strict=True):
         content_id = await store.db_put_content(conn, space_id, path, blob, indexed)
@@ -191,9 +215,13 @@ async def compare_view(
         for p, row in indexed.items()
         if p not in stale and p in listing and row.indexer_version != INDEXER_VERSION
     }
-    if outdated:
-        await ensure_contents(conn, key.space_id, outdated, read, known)
-    contents = await ensure_contents(conn, key.space_id, stale, read, known)
+    # Les contenus trouvés ou rangés ne sont rattachés à la vue qu'à `db_set_files` :
+    # jusque-là, à l'abri de la purge (ticket c2c0cc82).
+    async with store.contents_in_use(conn, key.space_id):
+        if outdated:
+            await ensure_contents(conn, key.space_id, outdated, read, known)
+        contents = await ensure_contents(conn, key.space_id, stale, read, known)
+        await store.db_set_files(conn, view.id, {p: contents[p][0] for p in stale if p in contents})
     keys: set[str] = set()
     for path in stale:
         (result.changed if path in indexed else result.added).append(path)
@@ -203,7 +231,6 @@ async def compare_view(
             keys.update(contents[path][1])
     for path in gone:
         keys.update(indexed[path].keys)
-    await store.db_set_files(conn, view.id, {p: contents[p][0] for p in stale if p in contents})
     await store.db_remove_files(conn, view.id, gone)
     result.removed = sorted(gone)
     result.dependents = await store.db_mark_dependents(conn, view.id, keys)
@@ -261,14 +288,18 @@ async def _apply(conn: asyncpg.Connection, view: View, writes: Mapping[str, byte
     async def nothing(_blobs: list[str]) -> dict[str, bytes]:
         return {}
 
-    contents = await ensure_contents(conn, view.key.space_id, entries, nothing, known)
+    # À l'abri de la purge jusqu'au rattachement (ticket c2c0cc82).
+    async with store.contents_in_use(conn, view.key.space_id):
+        contents = await ensure_contents(conn, view.key.space_id, entries, nothing, known)
+        await store.db_set_files(
+            conn, view.id, {p: contents[p][0] for p in entries if p in contents}
+        )
     keys: set[str] = set()
     for path in writes:
         if path in before:
             keys.update(before[path].keys)
         if path in contents:
             keys.update(contents[path][1])
-    await store.db_set_files(conn, view.id, {p: contents[p][0] for p in entries if p in contents})
     await store.db_remove_files(conn, view.id, [p for p, c in writes.items() if c is None])
     return await store.db_mark_dependents(conn, view.id, keys)
 

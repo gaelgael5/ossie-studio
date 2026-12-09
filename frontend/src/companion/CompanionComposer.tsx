@@ -1,6 +1,16 @@
-import { type DragEvent, type FormEvent, type KeyboardEvent, useEffect, useRef, useState } from 'react'
+import {
+  type Dispatch,
+  type DragEvent,
+  type FormEvent,
+  type KeyboardEvent,
+  type SetStateAction,
+  useEffect,
+  useRef,
+  useState,
+} from 'react'
 import { useTranslation } from 'react-i18next'
 import type { CompanionAttachment } from '../apiClient'
+import { isComposing } from '../keyboard'
 import { useCompanion } from './CompanionProvider'
 
 // Saisie du volet : le message, et les fichiers joints pour donner du contexte au
@@ -59,7 +69,13 @@ function readBase64(file: File): Promise<string> {
   })
 }
 
-export function CompanionComposer({ draft, setDraft }: { draft: string; setDraft: (value: string) => void }) {
+export function CompanionComposer({
+  draft,
+  setDraft,
+}: {
+  draft: string
+  setDraft: Dispatch<SetStateAction<string>>
+}) {
   const { t } = useTranslation()
   const companion = useCompanion()
   const [files, setFiles] = useState<Picked[]>([])
@@ -133,20 +149,32 @@ export function CompanionComposer({ draft, setDraft }: { draft: string; setDraft
     setFiles(next)
   }
 
-  const submit = (e?: FormEvent) => {
+  const submit = async (e?: FormEvent) => {
     e?.preventDefault()
     if (!canSend) return
-    companion.send(
-      draft,
-      files.map(({ name, content, encoding }) => ({ name, content, ...(encoding ? { encoding } : {}) })),
-    )
+    const sentText = draft
+    const sentFiles = files
+    // La saisie se vide dès l'envoi (Gael, 07/12/2026 : le fil descend tout de suite).
     setDraft('')
     setFiles([])
     setFileError('')
+    const received = await companion.send(
+      sentText,
+      sentFiles.map(({ name, content, encoding }) => ({ name, content, ...(encoding ? { encoding } : {}) })),
+    )
+    if (received) return
+    // Ticket 86fb1727 : message pas arrivé, il n'existe nulle part ailleurs ; on le rend.
+    // Un texte tapé pendant l'attente n'est pas écrasé : le message refusé se place devant.
+    setDraft((current) => (current.trim() ? `${sentText}\n\n${current}` : sentText))
+    setFiles((current) => [...sentFiles, ...current.filter((f) => !sentFiles.some((s) => s.name === f.name))])
   }
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     // Entrée envoie, Maj+Entrée va à la ligne (comme dans une messagerie).
-    if (e.key === 'Enter' && !e.shiftKey) submit(e)
+    // Sauf pendant une composition (japonais, chinois, coréen ; ticket 223f2395) : Entrée y
+    // valide la proposition de caractères, on laisse son action par défaut. Règle commune
+    // (`keyboard.ts`, ticket f54b76a5) plutôt qu'une copie de la condition.
+    if (isComposing(e)) return
+    if (e.key === 'Enter' && !e.shiftKey) void submit(e)
   }
   const onDrop = (e: DragEvent<HTMLFormElement>) => {
     e.preventDefault()
@@ -157,7 +185,7 @@ export function CompanionComposer({ draft, setDraft }: { draft: string; setDraft
   return (
     <form
       className={`companion-input${dragging ? ' companion-input-dragging' : ''}`}
-      onSubmit={submit}
+      onSubmit={(e) => void submit(e)}
       onDragOver={(e) => {
         e.preventDefault()
         setDragging(true)

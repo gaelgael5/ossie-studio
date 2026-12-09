@@ -5,6 +5,7 @@ des écrans qui écrivent ces fichiers."""
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -16,7 +17,7 @@ from ossie_studio.authz.paths import (
     referentiel_name,
     write_capabilities,
 )
-from ossie_studio.drafts.archive import forbidden_paths, internal_referentiel_paths
+from ossie_studio.drafts.archive import forbidden_paths, internal_referentiel_paths, linked_paths
 from ossie_studio.drafts.store import DraftObject
 
 
@@ -106,4 +107,28 @@ def test_referentiel_rendu_interne_par_l_archive(tmp_path: Path) -> None:
     assert internal_referentiel_paths(tmp_path, archived) == [
         "referentiels/neuf/modele.schema.yaml",
         "referentiels/neuf/valeurs.json",
+    ]
+
+
+def test_chemins_de_l_archive_qui_passent_par_un_lien_de_la_vue(tmp_path: Path) -> None:
+    """Ticket 280c9dc9 : un chemin de l'archive qui passe par un lien symbolique de la vue
+    (le fichier, ou un dossier parent) fait refuser la restauration ; une suppression
+    aussi."""
+    outside = tmp_path / "serveur"
+    outside.mkdir()
+    view = tmp_path / "vue"
+    (view / "governance" / "tags").mkdir(parents=True)
+    os.symlink(str(outside / "askpass.sh"), view / "governance" / "regles.yaml")
+    os.symlink(str(outside), view / "contrats")
+    archived = [
+        _obj("governance/regles.yaml"),
+        _obj("governance/tags/pii.yaml"),
+        _obj("contrats/ventes.ctr-x.contrat.yaml"),
+        _obj("contrats/ventes.ctr-y.contrat.yaml", None),
+        _obj("domaines/neuf.domain.yaml"),
+    ]
+    assert linked_paths(view, archived) == [
+        "governance/regles.yaml",
+        "contrats/ventes.ctr-x.contrat.yaml",
+        "contrats/ventes.ctr-y.contrat.yaml",
     ]

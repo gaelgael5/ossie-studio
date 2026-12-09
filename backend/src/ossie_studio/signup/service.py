@@ -37,6 +37,7 @@ from ossie_studio.models import ROLE_USER
 from ossie_studio.security import hash_password, waste_time_like_a_verification
 from ossie_studio.signup import arrival as signup_arrival
 from ossie_studio.signup import settings as signup_settings
+from ossie_studio.users.emails import db_find_users_by_email, stored_email
 from ossie_studio.users.service import search_key
 
 log = structlog.get_logger(__name__)
@@ -104,11 +105,29 @@ async def _throttled(conn: asyncpg.Connection, kind: str, email: str, ip: str) -
 
 
 async def _existing(conn: asyncpg.Connection, email: str) -> asyncpg.Record | None:
-    return await conn.fetchrow(
-        "SELECT id, email, display_name, password_hash, language FROM users "
-        "WHERE lower(email) = lower($1)",
-        email,
+    """Le compte de cette adresse, à la casse près : même règle que la connexion (ticket
+    75931cee). Entre des doublons à la casse près, la saisie exacte, sinon le plus ancien —
+    ici il suffit de savoir que l'adresse est prise, et à qui écrire."""
+    rows = await db_find_users_by_email(conn, email)
+    return rows[0] if rows else None
+
+
+# Ticket 2cfe1aa6 : un lien utilisé, remplacé ou expiré n'est plus jamais relu, mais sa
+# ligne porte l'adresse, le nom et l'empreinte du mot de passe. Supprimée passé ce délai
+# (le ménage tourne toutes les 5 min) ; un lien encore valable n'est jamais touché.
+TOKEN_RETENTION = timedelta(hours=1)
+
+
+async def db_purge_account_tokens(conn: asyncpg.Connection) -> int:
+    """Supprime les liens utilisés ou expirés depuis plus de `TOKEN_RETENTION` ; rend le
+    nombre supprimé (jamais les adresses : rien de personnel ne sort d'ici)."""
+    deleted = await conn.fetchval(
+        "WITH gone AS (DELETE FROM account_tokens "
+        "WHERE coalesce(used_at, expires_at) < now() - $1::interval "
+        "OR expires_at < now() - $1::interval RETURNING 1) SELECT count(*) FROM gone",
+        TOKEN_RETENTION,
     )
+    return int(deleted or 0)
 
 
 async def _new_token(
@@ -251,18 +270,26 @@ async def confirm_signup(conn: asyncpg.Connection, token: str) -> uuid.UUID:
         # de second compte.
         if await _existing(conn, row["email"]) is not None:
             raise SignupError("token_invalid")
-        user_id = await conn.fetchval(
-            "INSERT INTO users (email, password_hash, role, profile_id, display_name, "
-            "search_key, language) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id",
-            row["email"],
-            row["password_hash"],
-            ROLE_USER,
-            # Configuration à profil : ce profil ; sinon le « Profil attribué » de la page.
-            arrival.profile_id or found.profile_id,
-            row["display_name"],
-            search_key(row["display_name"], row["email"]),
-            row["language"],
-        )
+        try:
+            user_id = await conn.fetchval(
+                "INSERT INTO users (email, password_hash, role, profile_id, display_name, "
+                "search_key, language) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id",
+                # En minuscules (ticket 75931cee) ; le jeton garde l'adresse saisie, à
+                # laquelle le lien de confirmation est parti.
+                stored_email(row["email"]),
+                row["password_hash"],
+                ROLE_USER,
+                # Configuration à profil : ce profil ; sinon le « Profil attribué » de la page.
+                arrival.profile_id or found.profile_id,
+                row["display_name"],
+                search_key(row["display_name"], row["email"]),
+                row["language"],
+            )
+        except asyncpg.UniqueViolationError:
+            # La base a tranché (index unique à la casse près, ticket 75931cee) : le compte
+            # est né entre la lecture ci-dessus et cette écriture. Même réponse que si la
+            # lecture l'avait vu, jamais une erreur 500 ; la transaction est annulée.
+            raise SignupError("token_invalid") from None
         # Équipe de la configuration (tickets 462a6bf1, 572f1c2e) : dans la même
         # transaction que la création, donc jamais avant la confirmation de l'adresse.
         await signup_arrival.db_join_arrival_team(conn, user_id, arrival)

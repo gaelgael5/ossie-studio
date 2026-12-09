@@ -6,12 +6,14 @@ démarrage, et une seule opération à la fois par branche de base."""
 from __future__ import annotations
 
 import asyncio
+import os
 import shutil
 import subprocess
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 import asyncpg
 import pytest
@@ -19,7 +21,7 @@ from fastapi import FastAPI
 
 from ossie_studio.spaces.workdir import PublishObject, WorkdirError, WorkdirManager
 from ossie_studio.spaces.worktrees import TempWorkspaces, base_lock_key, pg_base_lock
-from tests.test_workdir import _refs, _seed_bare
+from tests.test_workdir import _refs, _seed_bare, _seed_bare_with
 
 BASE = "main"
 
@@ -44,7 +46,7 @@ def _file(url: str, ref: str, path: str) -> str:
 
 
 @asynccontextmanager
-async def _no_lock(_key: str) -> AsyncIterator[None]:
+async def _no_lock(_key: str, _conn: asyncpg.Connection | None = None) -> AsyncIterator[None]:
     yield
 
 
@@ -222,3 +224,96 @@ async def test_meme_base_serialisee_bases_differentes_en_parallele(
 async def test_le_service_de_l_application_est_nettoye_au_demarrage(app: FastAPI) -> None:
     service: TempWorkspaces = app.state.worktrees
     assert service.root.is_dir() and service.open_paths() == []
+
+
+async def test_objet_publie_sur_un_lien_du_depot_refuse_hors_de_l_espace(tmp_path: Path) -> None:
+    """Ticket 280c9dc9 : un lien poussé sur la forge est recréé par git dans l'espace de
+    travail temporaire ; un objet publié ne s'écrit jamais à travers lui (fichier lié,
+    dossier parent lié), rien n'est commité et l'espace est fermé."""
+    outside = tmp_path / "serveur"
+    outside.mkdir()
+    (outside / "askpass.sh").write_text("intact\n")
+
+    def populate(seed: Path) -> None:
+        os.symlink(str(outside / "askpass.sh"), seed / "governance" / "regles.yaml")
+        os.symlink(str(outside), seed / "lie")
+
+    url = _seed_bare_with(tmp_path, populate)
+    service, _manager = _service(tmp_path)
+    for path in ("governance/regles.yaml", "lie/a.yaml"):
+        with pytest.raises(WorkdirError) as exc:
+            async with service.open(uuid.uuid4(), BASE, url, "x", None, branch="ossie/bob") as ws:
+                assert (ws.path / "governance" / "regles.yaml").is_symlink()
+                ws.write([PublishObject(path, None, b"#!/bin/sh\necho PWNED\n")])
+        assert exc.value.code == "draft_path_invalid"
+    assert (outside / "askpass.sh").read_text() == "intact\n"
+    assert sorted(p.name for p in outside.iterdir()) == ["askpass.sh"]
+    assert "refs/heads/ossie/bob" not in _refs(url)
+    assert service.open_paths() == []
+
+
+# --- Le verrou de base sur la connexion de l'appelant (ticket 91befa23) ----------------------
+
+
+async def test_l_ouverture_passe_la_connexion_de_l_appelant_au_verrou(tmp_path: Path) -> None:
+    url = _seed_bare(tmp_path)
+    seen: list[object] = []
+
+    @asynccontextmanager
+    async def recording(_key: str, conn: asyncpg.Connection | None = None) -> AsyncIterator[None]:
+        seen.append(conn)
+        yield
+
+    service = TempWorkspaces(WorkdirManager(tmp_path / "work"), tmp_path / "worktrees", recording)
+    space_id = uuid.uuid4()
+    caller: Any = object()
+    async with service.open(space_id, BASE, url, "x", None, branch="ossie/a", conn=caller):
+        pass
+    async with service.open(space_id, BASE, url, "x", None, branch="ossie/a"):
+        pass
+    assert seen == [caller, None]
+
+
+async def test_verrou_de_base_pris_sur_la_connexion_de_l_appelant(app: FastAPI) -> None:
+    """Avec la connexion de l'appelant, le verrou n'en prend aucune au pool (pool vide :
+    il aboutit quand même), tient pour les autres (`worktree_busy` après l'attente), se
+    relâche en sortie, et laisse `lock_timeout` comme il l'a trouvé."""
+    pool: asyncpg.Pool = app.state.pool
+    lock = pg_base_lock(pool, wait_seconds=1)
+    key = base_lock_key(uuid.uuid4(), BASE)
+    async with pool.acquire() as mine, pool.acquire() as rival:
+        held = [await pool.acquire() for _ in range(pool.get_max_size() - 2)]
+        try:
+            async with asyncio.timeout(15):
+                async with lock(key, mine):
+                    with pytest.raises(WorkdirError) as exc:
+                        async with lock(key, rival):
+                            pass
+                    assert exc.value.code == "worktree_busy"
+                    # Le rival, refusé, retrouve sa connexion en état (délai remis).
+                    assert await rival.fetchval("SHOW lock_timeout") == "0"
+                assert await mine.fetchval("SHOW lock_timeout") == "0"
+                async with lock(key, rival):  # relâché : le rival l'obtient
+                    pass
+        finally:
+            for conn in held:
+                await pool.release(conn)
+        advisory = "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND granted"
+        assert await mine.fetchval(advisory) == 0
+
+
+async def test_branche_absente_dont_le_nom_termine_une_autre_part_de_la_base(
+    tmp_path: Path,
+) -> None:
+    """Ticket 983e89f0, critère 5 : `work/ossie/alice` existe, `ossie/alice` non. La
+    branche personnelle est tenue pour absente : elle part de la base, pas de l'autre."""
+    url = _seed_bare(tmp_path)
+    service, manager = _service(tmp_path)
+    space_id = uuid.uuid4()
+    env = manager.env_for("alice", None)
+    async with service.open(space_id, BASE, url, "x", None, branch="work/ossie/alice") as ws:
+        ws.write([PublishObject("autre.yaml", None, b"autre\n")])
+        await ws.commit("autre branche", "Alice", "alice@exemple.org")
+        await ws.push(env)
+    async with service.open(space_id, BASE, url, "x", None, branch="ossie/alice") as ws:
+        assert ws.created and not (ws.path / "autre.yaml").exists()

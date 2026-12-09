@@ -59,6 +59,7 @@ import yaml
 from jsonschema import SchemaError
 from jsonschema.validators import validator_for
 
+from ossie_studio.contrats.url_fetch import is_acceptable_url
 from ossie_studio.problems import Problem
 
 SCHEMAS_DIR = "schemas"
@@ -202,15 +203,29 @@ def check_schema_content(fmt: str, filename: str, raw: bytes) -> str | None:
         document = yaml.safe_load(text) if is_yaml else json.loads(text)
     except (UnicodeDecodeError, ValueError, yaml.YAMLError) as exc:
         return str(exc).splitlines()[0] if str(exc) else type(exc).__name__
+    except RecursionError:
+        return _TOO_DEEP
     if isinstance(document, bool):
         return None  # `true` / `false` : schémas valides (tout accepter, tout refuser)
     if not isinstance(document, dict):
         return "objet JSON attendu"
+    # Ticket 90979ac6 : `validator_for` cherche `$schema` dans un dictionnaire d'URI et
+    # lève (AttributeError, TypeError) sur une valeur qui n'est pas un texte, avant toute
+    # validation : erreur 500 au dépôt, et liste des contrats tombée à la lecture.
+    if "$schema" in document and not isinstance(document["$schema"], str):
+        return "$schema : l'URI d'un méta-schéma (un texte) est attendue"
     try:
         validator_for(document).check_schema(document)
     except SchemaError as exc:
         return exc.message
+    except RecursionError:
+        return _TOO_DEEP
     return None
+
+
+# Un document imbriqué sur des milliers de niveaux épuise la pile du lecteur ou du
+# validateur : refusé avec un motif plutôt qu'en erreur 500 (ticket 90979ac6).
+_TOO_DEEP = "document trop profondément imbriqué"
 
 
 # --- Contrôles à la lecture ------------------------------------------------------------------
@@ -221,7 +236,7 @@ SIGNALED = frozenset({"contract_schema_operation_unknown"})
 
 
 def _version_problems(
-    locate: Callable[[str], Path], path: str, rank: int, schema: OperationSchema
+    locate: Callable[[str], Path | None], path: str, rank: int, schema: OperationSchema
 ) -> list[Problem]:
     def problem(code: str, detail: str) -> Problem:
         return Problem(path, code, detail, index=rank, field=f"schemas[{rank}]")
@@ -236,29 +251,31 @@ def _version_problems(
         seen.add(version.name)
         if not is_valid_schema_version(version.name):
             out.append(problem("contract_schema_version_name_invalid", label))
-        elif version.url and not version.url.startswith(("http://", "https://")):
+        # Même règle qu'au dépôt (`check_url`) : un identifiant dans l'URL est signalé
+        # (ticket 3ca21178), pas seulement un schéma autre que http(s).
+        elif version.url and not is_acceptable_url(version.url):
             out.append(problem("contract_version_url_invalid", label))
         elif version.file not in expected_schema_files(schema, version.name):
             out.append(problem("contract_schema_version_file_invalid", label))
-        elif not locate(version.file).is_file():
+        elif (target := locate(version.file)) is None:
             out.append(problem("contract_schema_version_file_missing", label))
         else:
-            why = check_schema_content(
-                schema.format, version.file, locate(version.file).read_bytes()
-            )
+            why = check_schema_content(schema.format, version.file, target.read_bytes())
             if why is not None:
                 out.append(problem("contract_schema_content_invalid", f"{label} : {why}"))
     return out
 
 
 def schema_problems(
-    locate: Callable[[str], Path],
+    locate: Callable[[str], Path | None],
     path: str,
     schemas: tuple[OperationSchema, ...],
     operations: set[str] | None,
 ) -> list[Problem]:
     """Les problèmes des schémas d'un contrat, chacun avec la clé en cause. `locate` : le
-    fichier d'un chemin interne du manifeste ; `operations` : celles du contrat, toutes
+    fichier ordinaire d'un chemin interne du manifeste, None s'il manque ou n'est atteint
+    qu'à travers un lien symbolique (jamais lu, ticket 15e80eea : c'est l'appelant, qui
+    connaît la racine de la vue, qui en décide) ; `operations` : celles du contrat, toutes
     versions confondues, None si elles ne sont pas vérifiables ici (une version marquée
     depuis raw sans raw connu) — l'opération n'est alors pas contrôlée."""
     out: list[Problem] = []

@@ -215,8 +215,8 @@ async def test_annexe_du_composant_en_entree(sp: ApiSpace) -> None:
     ("dataset", "position"),
     [
         ("Commande", b'{"x": "12", "y": 3}'),  # texte à la place d'un nombre
-        ("Commande", b'{"x": 1e999, "y": 3}'),  # nombres non finis
-        ("Commande", b'{"x": NaN, "y": 3}'),
+        # Nombres non finis (`NaN`, `1e999`) : refusés dès la lecture du corps, pour toute
+        # l'API (décision de Gael, ticket c2fd0ee1), voir le test suivant.
         ("Commande", b'{"x": 1}'),
         ("Commande", b'"ici"'),
         ("Fantome", b'{"x": true, "y": 3}'),  # refusée même pour un dataset inconnu
@@ -245,6 +245,24 @@ async def test_valeur_invalide_refusee_rien_ecrit(
         "domaines/ventes.class.yaml": "created",
         "domaines/ventes.commande.class.yaml": "created",
     }
+
+
+@pytest.mark.parametrize("position", [b'{"x": 1e999, "y": 3}', b'{"x": NaN, "y": 3}'])
+async def test_position_non_finie_refusee_a_la_lecture_rien_ecrit(
+    sp: ApiSpace, position: bytes
+) -> None:
+    """Décision de Gael (ticket c2fd0ee1) : refus nommé dès la lecture du corps."""
+    domain = await _ventes(sp)
+    layout = f"{domain}/diagram/layout"
+    assert (await sp.client.put(layout, json={"positions": DOMAIN})).is_success
+    kept = (await sp.client.get(layout)).json()
+    payload = b'{"positions": {"Commande": %s}}' % position
+    refused = await sp.client.put(layout, content=payload, headers=JSON)
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["error_args"]["problems"] == [
+        {"field": "", "type": "json_number_not_finite"}
+    ]
+    assert (await sp.client.get(layout)).json() == kept
 
 
 @pytest.mark.parametrize(

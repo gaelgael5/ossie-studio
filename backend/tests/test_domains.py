@@ -40,6 +40,7 @@ from ossie_studio.domains.documents import (
     render_domain,
     write_domain,
 )
+from ossie_studio.domains.indexed import file_facts as domain_file_facts
 from ossie_studio.parsers.conventions import dump_schema, load_schema
 from ossie_studio.sources.explorer import SchemaRef, clear_caches
 from tests.raw_helpers import forge_collect
@@ -192,6 +193,44 @@ def test_domaine_vide_seul_domain_yaml(tmp_path: Path) -> None:
     assert read_domain(tmp_path, "vide") == Domain(name="vide")
 
 
+_NON_JSON_YAML = {
+    "binary": "x-logo: !!binary aGVsbG8=\n",
+    "set": "x-tags: !!set {a: null, b: null}\n",
+    "alias_recursif": "x-boucle: &a\n  soi: *a\n",
+}
+
+
+@pytest.mark.parametrize("extra", _NON_JSON_YAML.values(), ids=_NON_JSON_YAML.keys())
+def test_domaine_aux_formes_yaml_hors_json_illisible(tmp_path: Path, extra: str) -> None:
+    """Ticket f19d34e8 : `!!binary`, `!!set` ou un alias récursif donnaient des faits que
+    l'enregistrement en base refusait (`json.dumps`). Le fichier est illisible, avec son
+    nom, par l'index comme par la lecture des fichiers."""
+    write_domain(tmp_path, Domain(name="vide"))
+    file = tmp_path / "domaines" / "vide.domain.yaml"
+    text = file.read_text(encoding="utf-8") + extra
+    file.write_text(text, encoding="utf-8")
+
+    facts = domain_file_facts("domaines/vide.domain.yaml", text.encode())
+    assert facts is not None and facts["domain_file"]["ok"] is False
+    json.dumps(facts)
+    with pytest.raises(DomainError) as exc:
+        read_domain(tmp_path, "vide")
+    assert exc.value.code == "document_unreadable"
+    assert "vide.domain.yaml" in exc.value.detail
+
+
+def test_domaine_aux_ancres_ordinaires_lu_comme_avant(tmp_path: Path) -> None:
+    write_domain(tmp_path, Domain(name="vide"))
+    file = tmp_path / "domaines" / "vide.domain.yaml"
+    text = file.read_text(encoding="utf-8") + "label: &d Ventes\ndescription: *d\n"
+    file.write_text(text, encoding="utf-8")
+    facts = domain_file_facts("domaines/vide.domain.yaml", text.encode())
+    assert facts is not None and facts["domain_file"]["doc"]["description"] == "Ventes"
+    json.dumps(facts)
+    read = read_domain(tmp_path, "vide")
+    assert read is not None and (read.label, read.description) == ("Ventes", "Ventes")
+
+
 def test_retirer_un_dataset_retire_ses_liens(tmp_path: Path) -> None:
     domain = Domain(
         name="d",
@@ -317,7 +356,7 @@ class _Graph:
     def located(self, key: tuple[str, str]) -> Any:
         return (None, SimpleNamespace(refs=self._refs.get(key, []))) if key in self._refs else None
 
-    def resolve(self, ref: SchemaRef) -> tuple[str, str] | None:
+    def resolve(self, ref: SchemaRef, slug: str) -> tuple[str, str] | None:
         return self._targets.get(ref.target)
 
     def descendants(self, key: tuple[str, str]) -> list[dict[str, Any]]:
@@ -471,6 +510,11 @@ async def test_regrouper_dans_un_domaine_neuf_en_un_commit(sp: ApiSpace) -> None
     # L'aperçu ne crée rien.
     preview = await sp.client.post(f"{api}/expedition/preview", json=body)
     assert preview.status_code == 200, preview.text
+    assert (await sp.client.get(api)).json() == {"domains": []}
+    # Ticket 8f1b381c : un saut de ligne final (`%0A`) n'est pas un nom de domaine.
+    for action in ("preview", "assets"):
+        r = await sp.client.post(f"{api}/expedition%0A/{action}", json=body)
+        assert (r.status_code, r.json()["error"]) == (400, "domain_name_invalid")
     assert (await sp.client.get(api)).json() == {"domains": []}
     # Sans `create`, un domaine absent est introuvable.
     r = await sp.client.post(f"{api}/expedition/assets", json={**body, "create": False})

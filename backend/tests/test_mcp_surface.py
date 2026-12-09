@@ -393,6 +393,41 @@ async def test_session_de_l_ihm_n_ouvre_pas_la_surface_mcp(client: AsyncClient) 
     assert response.status_code == 401
 
 
+async def test_nombre_non_fini_refuse_par_la_surface_mcp_en_erreur_json_rpc(
+    app: FastAPI, client: AsyncClient
+) -> None:
+    """Décision de Gael (ticket c2fd0ee1) : la surface MCP lit son JSON par
+    `pydantic_core.from_json`, qui accepte `NaN` ; elle suit la règle de l'API, au format
+    de son protocole (erreur JSON-RPC « Parse error », 400)."""
+    _wire(app, KEY_TOKEN, _key(await _lecture_profile(app)))
+    body = (
+        b'{"jsonrpc": "2.0", "id": 1, "method": "tools/call",'
+        b' "params": {"name": "list_spaces", "arguments": {"limit": Infinity}}}'
+    )
+    headers = {
+        "Authorization": f"Bearer {KEY_TOKEN}",
+        "Content-Type": "application/json",
+        "Accept": "application/json, text/event-stream",
+    }
+    response = await client.post("/mcp", content=body, headers=headers)
+    assert response.status_code == 400, response.text
+    assert response.json()["error"]["code"] == -32700
+
+
+async def test_nombre_non_fini_refuse_par_une_route_de_l_api(client: AsyncClient) -> None:
+    """Décision de Gael (ticket c2fd0ee1) : refus nommé dès la lecture du corps, avant la
+    session et la route (une route qui exige d'être connecté n'est même pas atteinte)."""
+    response = await client.post(
+        "/api/login",
+        content=b'{"email": "a@b.test", "password": "x", "n": NaN}',
+        headers={"Content-Type": "application/json"},
+    )
+    assert response.status_code == 422, response.text
+    assert response.json()["error_args"]["problems"] == [
+        {"field": "", "type": "json_number_not_finite"}
+    ]
+
+
 async def test_jeton_mcp_n_ouvre_aucune_route_de_l_ihm(app: FastAPI, client: AsyncClient) -> None:
     await bootstrap_admin(client)
     _wire(app, KEY_TOKEN, _key(await _lecture_profile(app)))

@@ -16,8 +16,15 @@ import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient
 
-from ossie_studio.cartographie.display import display_section, kept_display, parse_display
+from ossie_studio.cartographie.display import (
+    DisplayRule,
+    check_rules,
+    display_section,
+    kept_display,
+    parse_display,
+)
 from ossie_studio.cartographie.errors import CartographieError
+from ossie_studio.cartographie.import_target import target_of
 from ossie_studio.cartographie.model import CartoObject, CartoType
 from ossie_studio.cartographie.referentiel_links import (
     ReferentielLink,
@@ -209,6 +216,75 @@ def test_cle_composee(tmp_path: Path) -> None:
     assert caught.value.problems[0].detail == "sites : FR+NICE"
     with pytest.raises(CartographieError):  # une partie seulement : absente
         save_object(root, _app("APP-05", site="LYON"), create=True)
+
+
+# --- Valeur non simple (ticket 3fdce9f3) ------------------------------------------------------
+
+
+def _only_codes(caught: pytest.ExceptionInfo[CartographieError]) -> list[tuple[str, str]]:
+    return sorted((p.code, p.field) for p in caught.value.problems)
+
+
+def test_valeur_non_simple_a_la_lecture_signalee_par_le_schema(tmp_path: Path) -> None:
+    root = _root(
+        tmp_path,
+        **{
+            "cartographie/objets/application/app-02.yaml": (
+                "cle: APP-02\ntype: application\nnom: Liste\nproprietes:\n  pays: [FR, DE]\n"
+            ),
+            "cartographie/objets/application/app-03.yaml": (
+                "cle: APP-03\ntype: application\nnom: Dico\nproprietes:\n  pays: {code: FR}\n"
+            ),
+        },
+    )
+    space = read_cartographie(root)
+    mine = [p for p in space.problems if p.path.startswith("cartographie/objets/")]
+    assert _codes(mine) == [
+        ("cartographie/objets/application/app-02.yaml", "property_invalid", "pays"),
+        ("cartographie/objets/application/app-03.yaml", "property_invalid", "pays"),
+    ]
+    assert {o.key for _, o in space.objects.values()} >= {"APP-01", "APP-02", "APP-03"}
+
+
+@pytest.mark.parametrize("value", [["FR"], {"code": "FR"}])
+def test_valeur_non_simple_a_l_ecriture_refusee_par_le_schema(tmp_path: Path, value: Any) -> None:
+    root = _root(tmp_path)
+    before = (root / "cartographie/objets/application/app-01.yaml").read_text("utf-8")
+    with pytest.raises(CartographieError) as caught:
+        save_object(root, _app("APP-01", "Caisse", pays=value), create=False)
+    assert caught.value.code == "object_invalid"
+    assert _only_codes(caught) == [("property_invalid", "pays")]
+    assert (root / "cartographie/objets/application/app-01.yaml").read_text("utf-8") == before
+    # Liste vide : une valeur absente, comme avant (rien à vérifier, l'objet s'enregistre).
+    save_object(root, _app("APP-06", pays=[]), create=True)
+
+
+def test_valeur_non_simple_dans_une_cle_composee(tmp_path: Path) -> None:
+    root = _root(tmp_path)
+    save_links(
+        root, "application", [ReferentielLink("sites", {"site_pays": "pays", "site": "site"})]
+    )
+    with pytest.raises(CartographieError) as caught:
+        save_object(root, _app("APP-07", site_pays=["FR"], site="LYON"), create=True)
+    # Le schéma nomme le défaut ; le référentiel se tait (pas de second message).
+    assert _only_codes(caught) == [("property_invalid", "site_pays")]
+
+
+def test_valeur_non_simple_a_l_essai_d_import_sans_plantage(tmp_path: Path) -> None:
+    root = _root(tmp_path)
+    target = target_of(read_cartographie(root), "application", root)
+    produced = [
+        {"cle": "APP-10", "nom": "Liste", "proprietes": {"pays": ["FR", "DE"]}},
+        {"cle": "APP-11", "nom": "Dico", "proprietes": {"pays": {"code": "FR"}}},
+        {"cle": "APP-12", "nom": "Absente", "proprietes": {"pays": "IT"}},
+    ]
+    assert list(target.tags(produced)) == [2]  # seule la valeur simple absente est taguée
+    # Refusées par le contrôle du schéma (`property_invalid`, traduit pour l'import).
+    refused = sorted((p.index, p.code, p.field) for p in target.check(produced))
+    assert refused == [
+        (0, "carto_object_invalid", "$.proprietes.pays"),
+        (1, "carto_object_invalid", "$.proprietes.pays"),
+    ]
 
 
 def test_type_renomme_retire_ou_supprime(tmp_path: Path) -> None:
@@ -549,3 +625,14 @@ def test_affichage_suit_le_renommage_et_disparait_avec_le_lien() -> None:
     assert kept_display(rules, {}, set()) == []
     with pytest.raises(CartographieError):
         parse_display({"affichage": {"pays": {"FR": "valide"}}})
+
+
+@pytest.mark.parametrize("color", ["#2E7D32\n", "#2E7D32\r\n", "vert"])
+def test_regle_d_affichage_couleur_hors_forme_refusee(color: str) -> None:
+    """Ticket 04660086 (1), comme 3535728a : `COLOR.match` sur un motif terminé par `$`
+    acceptait `#2E7D32\\n`."""
+    icons = {"valide": {"svg": "<svg/>"}}
+    check_rules("pays", [DisplayRule("pays", "FR", "valide", "#2E7D32")], icons)
+    with pytest.raises(CartographieError) as refused:
+        check_rules("pays", [DisplayRule("pays", "FR", "valide", color)], icons)
+    assert refused.value.code == "display_color_invalid"

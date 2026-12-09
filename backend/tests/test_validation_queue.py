@@ -10,10 +10,12 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+import asyncpg
 import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient
 
+from ossie_studio.db import create_pool
 from ossie_studio.doc_index import queue
 from ossie_studio.doc_index.passes import PassResult, Validation
 from ossie_studio.doc_index.store import ViewKey
@@ -303,3 +305,249 @@ async def test_passe_sans_changement_ne_relance_pas_les_regles(
     await _request(app, _key(space, admin), queue.PUBLICATION_PAGE)
     assert await validation.run_next() is not None
     assert len(calls) == 3  # un fichier a changé : passe complète
+
+
+# --- Passe laissée « en cours » par un processus arrêté (ticket 649c96a5) ------------------
+
+
+async def _states(app: FastAPI) -> list[str]:
+    return [r["state"] for r in await _rows(app)]
+
+
+# Toute attente d'une tâche de fond est bornée : un travailleur qui avale son annulation
+# boucle sans fin, et un `await worker` nu a tenu le banc 1 h 40 le 8/12.
+STOP_SECONDS = 10
+
+
+async def _stopped(task: asyncio.Task[Any]) -> asyncio.Task[Any]:
+    """Annule `task` et attend sa fin au plus STOP_SECONDS ; échoue si elle continue."""
+    task.cancel()
+    done, _ = await asyncio.wait({task}, timeout=STOP_SECONDS)
+    assert task in done, "la tâche de fond ne s'arrête pas après son annulation"
+    return task
+
+
+def _quick(validation: Validation) -> list[uuid.UUID | None]:
+    """Remplace la passe par une passe immédiate ; rend la liste des vues servies."""
+    served: list[uuid.UUID | None] = []
+
+    async def quick(request: queue.Request) -> PassResult:
+        served.append(request.key.user_id)
+        return PassResult(request.key, 0, 0, 0)
+
+    validation.run = quick  # type: ignore[method-assign]
+    return served
+
+
+async def test_passe_d_un_processus_arrete_reprise_sans_attendre(
+    app: FastAPI, space: ApiSpace
+) -> None:
+    """Critères 1 et 3 : le serveur s'est arrêté en pleine passe ; la ligne est restée
+    « en cours » avec un signe de vie frais, que la reprise par ancienneté ignore. Elle
+    est reprise dès la passe suivante, sans attendre ni les 300 secondes ni le tic
+    périodique (réglé ici à 24 heures), et la demande suivante est servie ensuite."""
+    admin = await admin_workdir(app, space)
+    lea = await _lea(app, admin)
+    await _request(app, _key(space, admin))
+    await _request(app, _key(space, lea))
+    async with app.state.pool.acquire() as conn:
+        assert await queue.claim_next(conn) is not None
+        assert await queue.recover(conn) == 0  # trop fraîche pour la reprise par ancienneté
+    changed = await space.client.put(
+        "/api/settings/validation_interval_minutes", json={"value": 1440}
+    )
+    assert changed.status_code == 200, changed.text
+    validation = _validation(app)
+    served = _quick(validation)
+    first = await validation.run_next()
+    assert first is not None and first.key.user_id == admin.user_id
+    second = await validation.run_next()
+    assert second is not None and second.key.user_id == lea.user_id
+    assert served == [admin.user_id, lea.user_id]
+    assert await _rows(app) == []
+
+
+async def test_passe_d_un_processus_arrete_retiree_si_la_vue_a_une_demande(
+    app: FastAPI, space: ApiSpace
+) -> None:
+    """Critère 1 : la vue de la passe interrompue a déjà une demande en attente ;
+    l'interrompue est retirée, la vue n'est validée qu'une fois."""
+    admin = await admin_workdir(app, space)
+    key = _key(space, admin)
+    await _request(app, key)
+    async with app.state.pool.acquire() as conn:
+        assert await queue.claim_next(conn) is not None
+    assert await _request(app, key)
+    assert await _states(app) == ["running", "pending"]
+    validation = _validation(app)
+    served = _quick(validation)
+    assert await validation.run_next() is not None
+    assert await validation.run_next() is None
+    assert served == [admin.user_id] and await _rows(app) == []
+
+
+async def test_passe_en_cours_dans_ce_processus_jamais_reprise(
+    app: FastAPI, space: ApiSpace
+) -> None:
+    """Critère 4 : pendant qu'une passe tourne vraiment, une autre tentative ne la
+    remet pas en attente (pas de double passe sur la vue)."""
+    admin = await admin_workdir(app, space)
+    await _request(app, _key(space, admin))
+    validation = _validation(app)
+    started, release = asyncio.Event(), asyncio.Event()
+    runs: list[int] = []
+
+    async def slow(request: queue.Request) -> PassResult:
+        runs.append(request.id)
+        started.set()
+        await release.wait()
+        return PassResult(request.key, 0, 0, 0)
+
+    validation.run = slow  # type: ignore[method-assign]
+    task = asyncio.create_task(validation.run_next())
+    try:
+        await asyncio.wait_for(started.wait(), timeout=10)
+        assert await asyncio.wait_for(validation.run_next(), timeout=10) is None
+        assert await _states(app) == ["running"]
+    finally:
+        release.set()
+    assert await asyncio.wait_for(task, timeout=STOP_SECONDS) is not None
+    assert len(runs) == 1 and await _rows(app) == []
+
+
+async def test_passe_d_un_autre_processus_vivant_jamais_reprise(
+    app: FastAPI, space: ApiSpace
+) -> None:
+    """Critère 4, avec plusieurs processus : un autre processus, vivant, fait la passe
+    (il tient le verrou de passe par sa connexion). Sa ligne, même fraîche, n'est pas
+    reprise ; son processus arrêté (connexion fermée), elle l'est."""
+    admin = await admin_workdir(app, space)
+    await _request(app, _key(space, admin))
+    validation = _validation(app)
+    served = _quick(validation)
+    other = await asyncpg.connect(app.state.settings.asyncpg_dsn())
+    try:
+        assert await queue.hold_pass(other)
+        assert await queue.claim_next(other) is not None
+        assert await validation.run_next() is None
+        assert await _states(app) == ["running"] and served == []
+    finally:
+        await other.close()
+    assert await validation.run_next() is not None
+    assert served == [admin.user_id] and await _rows(app) == []
+
+
+async def test_arret_propre_pendant_une_passe_la_ligne_est_rendue(
+    app: FastAPI, space: ApiSpace
+) -> None:
+    """Critère 2 : le serveur s'arrête pendant une passe, dans l'ordre de `lifespan`
+    (annulation du travailleur demandée, puis fermeture du pool). Le travailleur rend sa
+    ligne : il ne reste aucune passe « en cours »."""
+    admin = await admin_workdir(app, space)
+    await _request(app, _key(space, admin))
+    pool = await create_pool(app.state.settings.asyncpg_dsn())
+    validation = Validation(
+        pool,
+        app.state.crypto,
+        app.state.workdir_manager,
+        app.state.draft_views,
+        app.state.settings,
+    )
+    started = asyncio.Event()
+
+    async def endless(request: queue.Request) -> PassResult:
+        started.set()
+        await asyncio.Event().wait()
+        return PassResult(request.key, 0, 0, 0)
+
+    validation.run = endless  # type: ignore[method-assign]
+    worker = asyncio.create_task(validation.forever())
+    try:
+        await asyncio.wait_for(started.wait(), timeout=10)
+        assert await _states(app) == ["running"]
+        # L'ordre de `lifespan` : l'annulation est demandée, puis le pool se ferme aussitôt.
+        worker.cancel()
+        await asyncio.wait_for(pool.close(), timeout=10)
+        stopped = await _stopped(worker)
+        assert stopped.cancelled()
+    finally:
+        worker.cancel()
+        pool.terminate()
+    assert await _rows(app) == []
+
+
+async def test_reprise_en_echec_au_demarrage_le_travailleur_continue(
+    app: FastAPI, space: ApiSpace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Critère 5 : la base ne répond pas à la reprise du démarrage ; le travailleur ne
+    meurt pas, et sert la demande suivante."""
+    admin = await admin_workdir(app, space)
+    await _request(app, _key(space, admin))
+    original = queue.recover
+    calls: list[int] = []
+
+    async def flaky(conn: asyncpg.Connection, *args: Any, **kwargs: Any) -> int:
+        calls.append(1)
+        if len(calls) == 1:
+            raise OSError("base injoignable")
+        return await original(conn, *args, **kwargs)
+
+    monkeypatch.setattr(queue, "recover", flaky)
+    # Attendre la ligne retirée, pas l'entrée dans la passe : arrêté dès cette entrée, le
+    # travailleur pouvait l'être en plein retrait de la ligne.
+    original_finish, finished = queue.finish, asyncio.Event()
+
+    async def finish(conn: asyncpg.Connection, request_id: int) -> None:
+        await original_finish(conn, request_id)
+        finished.set()
+
+    monkeypatch.setattr(queue, "finish", finish)
+    validation = _validation(app)
+    served = _quick(validation)
+    worker = asyncio.create_task(validation.forever())
+    try:
+        await asyncio.wait_for(finished.wait(), timeout=10)
+    finally:
+        await _stopped(worker)
+    assert calls == [1] and served == [admin.user_id]
+    assert await _rows(app) == []
+
+
+# --- La passe sur la connexion de la requête (ticket ef5af30c) -----------------------------
+
+
+async def test_attente_dans_une_transaction_refusee_sans_rien_demander(
+    app: FastAPI, space: ApiSpace
+) -> None:
+    """Interdit du ticket : la passe ne s'attend pas dans la transaction de la requête
+    (longue, ses écritures invisibles aux autres jusqu'à la fin). Refusée d'emblée,
+    sans demande laissée dans la file."""
+    async with app.state.pool.acquire() as conn, conn.transaction():
+        with pytest.raises(RuntimeError):
+            await _validation(app).ensure(_key(space), conn=conn)
+    assert await _rows(app) == []
+
+
+async def test_progression_d_une_passe_pour_une_requete_visible_des_autres(
+    app: FastAPI, space: ApiSpace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Critère 2 : faite sur la connexion de la requête qui attend, la passe écrit sa
+    progression (son signe de vie) hors transaction : un autre processus la lit au fil
+    de l'eau. Cachée, `recover` prendrait au bout de 300 s la passe vivante pour morte."""
+    seen: list[tuple[tuple[int, int], tuple[int, int]]] = []
+    original = queue.report_progress
+
+    async def watched(conn: asyncpg.Connection, request_id: int, done: int, total: int) -> None:
+        await original(conn, request_id, done, total)
+        async with app.state.pool.acquire() as other:
+            row = await other.fetchrow(
+                "SELECT done, total FROM validation_requests WHERE id = $1", request_id
+            )
+        assert row is not None
+        seen.append(((done, total), (row["done"], row["total"])))
+
+    monkeypatch.setattr(queue, "report_progress", watched)
+    async with app.state.pool.acquire() as conn:
+        await _validation(app).ensure(_key(space), conn=conn)
+    assert any(total > 0 for (_done, total), _read in seen)
+    assert all(written == read for written, read in seen)

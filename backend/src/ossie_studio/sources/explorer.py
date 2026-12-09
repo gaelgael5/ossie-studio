@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import hashlib
 import threading
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -39,6 +39,7 @@ from ossie_studio.parsers.conventions import (
     SchemaReadError,
     is_schema_name,
     load_schema,
+    required_names,
 )
 from ossie_studio.parsers.diagrams import DIAGRAMS_DIR, DiagramFacts, analyze_copy
 from ossie_studio.parsers.markdown import DOCS_INDEX, parse_docs_index
@@ -50,14 +51,22 @@ from ossie_studio.sources.collect_core import (
 )
 from ossie_studio.sources.manifest import SALESFORCE_TYPE, ManifestError, parse_manifest
 from ossie_studio.sources.paths import (
-    ASSETS_DIR,
     MANIFEST_FILENAME,
     SOURCES_DIR,
     VIEWS_DIR,
+    plain_assets_dir,
     safe_source_path,
 )
+from ossie_studio.sources.sql_extract import sql_schemas
 from ossie_studio.sources.text_search import query_words, text_matches
-from ossie_studio.sources.tri import TriRule, compile_rules, object_excluded, rule_label
+from ossie_studio.sources.tri import (
+    TriRule,
+    compile_rules,
+    object_excluded,
+    rule_label,
+    with_sql_schema,
+)
+from ossie_studio.tree_guard import is_plain_file
 
 MODES: tuple[str, ...] = ("origin", "kind", "parser")
 GIT_SOURCE_TYPE = "git"
@@ -401,6 +410,16 @@ def _ref_of(node: dict[str, Any]) -> tuple[str, bool] | None:
     return None
 
 
+def _min_items(prop: dict[str, Any]) -> float:
+    """`minItems` d'une propriété tableau, 0 s'il n'est pas un nombre (ticket 4bda1580) :
+    un contrat tiers peut écrire `minItems: plusieurs`, et `int(...)` levait dans le
+    calcul des faits, mettant tout l'espace en 500. `True` n'est pas un nombre ici."""
+    value = prop.get("minItems")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0
+    return value
+
+
 def schema_refs(schema: dict[str, Any]) -> tuple[SchemaRef, ...]:
     """Références sortantes d'un schéma, cardinalités selon les règles du ticket
     « vue graphe » : `$ref` direct → 1 (requis) ou 0..1 ; tableau d'items `$ref`
@@ -411,7 +430,7 @@ def schema_refs(schema: dict[str, Any]) -> tuple[SchemaRef, ...]:
     for part in schema.get("allOf") or []:
         if isinstance(part, dict) and (found := _ref_of(part)) is not None:
             out.append(SchemaRef("", "inherits", found[0], "", found[1]))
-    required = set(schema.get("required") or [])
+    required = required_names(schema)
     props = schema.get("properties")
     for name, prop in props.items() if isinstance(props, dict) else []:
         if not isinstance(prop, dict):
@@ -419,7 +438,7 @@ def schema_refs(schema: dict[str, Any]) -> tuple[SchemaRef, ...]:
         items, extra = prop.get("items"), prop.get("additionalProperties")
         if prop.get("type") == "array" and isinstance(items, dict):
             if (found := _ref_of(items)) is not None:
-                many = "1..N" if int(prop.get("minItems") or 0) >= 1 else "0..N"
+                many = "1..N" if _min_items(prop) >= 1 else "0..N"
                 out.append(SchemaRef(name, "list", found[0], many, found[1]))
         elif prop.get("type") == "object" and isinstance(extra, dict):
             if (found := _ref_of(extra)) is not None:
@@ -682,9 +701,9 @@ def _lenient_meta(text: str, slug: str) -> _SourceMeta:
     )
 
 
-def _tech_origins(raw_dir: Path) -> dict[str, tuple[str, str, str, str]]:
-    """Schéma → (fichier d'origine, parseur, checksum, branche), d'après les manifestes techniques
-    de `raw/` (`manifest.yaml` et un `manifest-<parseur>.yaml` par plugin)."""
+def _read_tech_manifests(raw_dir: Path) -> list[tuple[str, TechManifest | None]]:
+    """Les manifestes techniques de `raw/` (`manifest.yaml` et un `manifest-<parseur>.yaml`
+    par plugin), par (nom de fichier, manifeste lu), dans l'ordre des noms."""
     manifests = []
     for index_file in sorted(raw_dir.glob("manifest*.yaml")):
         try:
@@ -692,7 +711,7 @@ def _tech_origins(raw_dir: Path) -> dict[str, tuple[str, str, str, str]]:
         except OSError:
             continue
         manifests.append((index_file.name, read_tech_manifest(text)))
-    return tech_origins(manifests)
+    return manifests
 
 
 def is_tech_manifest_name(name: str) -> bool:
@@ -726,6 +745,22 @@ def tech_origins(
                     dest, (source, entry.parser or default_parser, entry.checksum, entry.branch)
                 )
     return out
+
+
+def sql_schema_names(
+    manifests: Iterable[tuple[str, TechManifest | None]], titles: Mapping[str, str]
+) -> dict[str, str]:
+    """Schéma raw → nom de son schéma SQL, pour les objets collectés dans une base
+    (`sql_extract.sql_schemas`), d'après les mêmes manifestes techniques que
+    `tech_origins` et le titre de chaque schéma. Toutes les entrées sont données, pas
+    seulement la première par fichier : deux objets d'origine peuvent viser le même."""
+    entries = [
+        (source, entry.parser, entry.destinations)
+        for _name, tech in manifests
+        if tech is not None
+        for source, entry in tech.entries.items()
+    ]
+    return sql_schemas(entries, titles)
 
 
 def _read_docs(raw_dir: Path) -> list[ExplorerDocument]:
@@ -879,6 +914,11 @@ class SourceEntries:
     documents: list[ExplorerDocument]
     contracts: list[ExplorerContract] = field(default_factory=list)
     diagrams: list[ExplorerDiagram] = field(default_factory=list)
+    # Faux pour une source que seule la base connaît : collectée dans l'espace, mais
+    # déclarée dans le brouillon de quelqu'un d'autre (ticket 490a4b3c). Elle s'explore
+    # en lecture ; rien ne s'écrit dessus. `collected_by` : l'auteur de sa collecte.
+    declared: bool = True
+    collected_by: str = ""
 
 
 @dataclass(frozen=True)
@@ -912,18 +952,27 @@ def collect_source_entries(workdir: Path, slug: str) -> SourceEntries:
     raw_dir = source_dir / RAW_DIR
     if not raw_dir.is_dir():
         return build_source_entries(slug, meta, None)
-    assets_dir = source_dir / ASSETS_DIR
+    # Ticket aa40657e (règle de `tree_guard`) : un asset atteint à travers un lien
+    # symbolique n'est pas retenu (`is_file()` le suivait).
+    assets_dir = plain_assets_dir(workdir, slug)
+    schemas = [
+        (path.name, schema_summary(path))
+        for path in sorted(raw_dir.iterdir())
+        if path.is_file() and is_schema_name(path.name)
+    ]
+    manifests = _read_tech_manifests(raw_dir)
+    # Le schéma SQL de chaque objet d'une base, pour la règle de tri « Schéma SQL » :
+    # il n'est pas dans le schéma raw, le manifeste technique le garde (ticket ad8e0181).
+    sql = sql_schema_names(manifests, {name: summary.title for name, summary in schemas})
     layer = RawLayer(
-        schemas=[
-            (path.name, schema_summary(path))
-            for path in sorted(raw_dir.iterdir())
-            if path.is_file() and is_schema_name(path.name)
-        ],
-        origins=_tech_origins(raw_dir),
+        schemas=schemas,
+        origins=tech_origins(manifests),
         retained=(
-            {p.name for p in assets_dir.iterdir() if p.is_file()} if assets_dir.is_dir() else set()
+            {p.name for p in assets_dir.iterdir() if is_plain_file(workdir, p)}
+            if assets_dir is not None and assets_dir.is_dir()
+            else set()
         ),
-        full_schema=lambda name: _full_schema(raw_dir / name),
+        full_schema=lambda name: with_sql_schema(_full_schema(raw_dir / name), sql.get(name, "")),
         anchors=lambda name: view_anchors(source_dir / VIEWS_DIR / _view_name(name)),
         functions=lambda name: extend_counts(raw_dir / _extend_name(name)),
         documents=_read_docs(raw_dir),

@@ -52,7 +52,20 @@ from ossie_studio.parsers.params_service import db_get_plugin_params
 from ossie_studio.parsers.profiles import ProfileError, db_get_profile, resolve_source_parsers
 from ossie_studio.parsers.registry import conflicting_glob, unknown_code_parseur
 from ossie_studio.secretstore.service import resolve_secret_value
-from ossie_studio.sources.collect import CollectionError, CollectReport, SourceCollector
+from ossie_studio.sources.collect import (
+    RAW_REMOVED,
+    CollectionError,
+    CollectReport,
+    SourceCollector,
+    SourceMeta,
+)
+from ossie_studio.sources.collected_settings import settings_differences
+from ossie_studio.sources.connection_use import (
+    TARGET_LOCKED,
+    check_connection_use,
+    connection_table,
+    source_target,
+)
 from ossie_studio.sources.download import SourceDownloader
 from ossie_studio.sources.jobs import CollectJob, CollectJobs, JobKey
 from ossie_studio.sources.manifest import (
@@ -67,8 +80,9 @@ from ossie_studio.sources.manifest import (
 )
 from ossie_studio.sources.paths import MANIFEST_FILENAME, SOURCES_DIR, is_valid_source_slug
 from ossie_studio.sources.progress import CollectProgress
+from ossie_studio.sources.raw_store import db_get_raw_collection
 from ossie_studio.sources.salesforce_org import DEFAULT_RESERVE_PERCENT
-from ossie_studio.sources.scan_service import db_delete_scan_files, db_replace_scan_files
+from ossie_studio.sources.scan_service import db_delete_orphan_scan_files
 from ossie_studio.sources.service import SourceEntry, list_sources, read_sources_tree
 from ossie_studio.sources.source_error import SourceError
 from ossie_studio.spaces.workdir import WorkdirManager
@@ -184,7 +198,8 @@ async def validate_git_branch(
         try:
             branches = await strategy.list_branches(client, connection.url, token, repository)
         except ForgeError as exc:
-            raise SourceError(exc.code, 400) from None
+            # Même raison toujours présente que la liste des branches (ticket 35a8631e).
+            raise SourceError(exc.code, 400, reason=exc.reason) from None
     if branch not in branches:
         raise SourceError("invalid_request", 400, fields=["branch_not_found"])
 
@@ -201,23 +216,37 @@ async def prepare_manifest(
     parameters: dict[str, Any],
     triage: list[dict[str, Any]] | None = None,
     user: User | None = None,
-    kept_connection: str = "",
+    existing: SourceManifest | None = None,
 ) -> tuple[SourceManifest, dict[str, object] | None]:
     """Le manifeste d'une déclaration ou d'une modification, validé : type, slug,
     connexion, paramètres ; pour une source Git, ses parseurs et sa branche.
 
     `user` : qui déclare. Il ne peut choisir qu'une connexion qu'il voit (connexions par
-    personne, 08/12/2026) ; la connexion déjà citée par la source (`kept_connection`)
-    reste acceptée, pour qu'une source d'un espace partagé reste modifiable."""
+    personne, 08/12/2026) ; la connexion déjà citée par la source (`existing`, son
+    manifeste avant la modification) reste acceptée, pour qu'une source d'un espace
+    partagé reste modifiable — mais sans en changer la cible s'il ne la voit pas."""
     check_source_type(source_type)
-    if user is not None and connection.strip() != kept_connection:
-        table = "connections" if source_type == GIT_TYPE else "db_connections"
+    kept = existing if existing is not None and connection.strip() == existing.connection else None
+    locked_target: tuple[object, ...] | None = None
+    if user is not None:
+        table = connection_table(source_type)
         who = await ownership.viewer(conn, user)
-        if not await ownership.db_visible_slug(conn, table, connection.strip(), who):
-            raise SourceError("invalid_request", 400, fields=["connection_invalid"])
+        if kept is None:
+            if not await ownership.db_visible_slug(conn, table, connection.strip(), who):
+                raise SourceError("invalid_request", 400, fields=["connection_invalid"])
+        elif await ownership.db_hidden_slug(conn, table, kept.connection, who):
+            # Ticket 3bd09538 : la connexion gardée est celle d'un autre. La source reste
+            # modifiable (ticket 2539ed94), sauf ce que la connexion lit : sans ce verrou,
+            # changer le dépôt ou la base ferait lire au jeton d'un autre une cible que
+            # son propriétaire n'a pas choisie.
+            locked_target = source_target(kept)
     manifest, connection_info = await build_manifest(
         conn, slug, label, source_type, connection, parameters, triage
     )
+    # Avant la sonde de branche ci-dessous, qui interroge la forge avec ce jeton : un
+    # refus placé après elle laisserait sonder les dépôts et les branches qu'il voit.
+    if locked_target is not None and source_target(manifest) != locked_target:
+        raise SourceError("invalid_request", 400, fields=[TARGET_LOCKED])
     if manifest.type == GIT_TYPE:
         await check_git_parsers(conn, manifest)
         await validate_git_branch(
@@ -229,6 +258,40 @@ async def prepare_manifest(
             str(manifest.parameters["branch"]),
         )
     return manifest, connection_info
+
+
+async def check_declaration_matches_collected(
+    conn: asyncpg.Connection,
+    workdir: DraftWorkdir,
+    space: GitSpace,
+    branch_slug: str,
+    username: str,
+    token: str | None,
+    manifest: SourceManifest,
+) -> None:
+    """Refuse de déclarer une source dont le nom a déjà été collecté dans l'espace avec
+    d'autres réglages (décision de Gael, ticket e59f8a26) : le raw est commun à l'espace,
+    une autre collecte l'écraserait pour toutes les branches. Appelée par l'écran et par
+    l'agent avant `declare_source`, qui élague déjà ce raw selon les exclusions déclarées.
+    Seule la déclaration est contrôlée : modifier la source qui a été collectée reste
+    possible, sa collecte suivante inscrit ses nouveaux réglages."""
+    collected = await db_get_raw_collection(conn, space.id, manifest.slug)
+    differ = settings_differences(collected, manifest) if collected is not None else []
+    if not differ:
+        return
+    # Déjà déclarée sur cette branche : le refus habituel garde sa priorité.
+    entries = await list_sources(workdir, space, branch_slug, username, token)
+    if any(e.slug == manifest.slug for e in entries):
+        raise SourceError("source_slug_taken", 409, slug=manifest.slug)
+    log.info(
+        "source_declaration_refused",
+        space_id=str(space.id),
+        slug=manifest.slug,
+        fields=differ,
+    )
+    raise SourceError(
+        "source_collected_with_other_settings", 409, slug=manifest.slug, fields=", ".join(differ)
+    )
 
 
 # --- Lectures (ticket 29e685a2) ----------------------------------------------------------
@@ -286,14 +349,16 @@ async def forget_source(
     slug: str,
 ) -> None:
     """Une source a quitté la branche : le code descendu sur le volume des sources et
-    l'index de collecte partent avec elle. Jamais appelée à la suppression d'une
-    source publiée, qui n'existe encore que dans un brouillon (ticket 822c2080) :
-    l'index est partagé par la branche, et la source doit le garder tant que sa
-    suppression n'est pas publiée. Sa surveillance part aussi (ticket ccb505f1) : le
-    flux suivait la copie descendue. Son raw, lui, a quitté la base dès la suppression
-    dans le brouillon (`delete_source`, ticket 1e5b3664)."""
+    sa surveillance (ticket ccb505f1, le flux suivait la copie descendue) partent avec
+    elle. Jamais appelée à la suppression d'une source publiée, qui n'existe encore que
+    dans un brouillon (ticket 822c2080) : la surveillance est partagée par la branche et
+    attend la publication. Son raw, lui, a quitté la base dès la suppression dans le
+    brouillon (`delete_source`, ticket 1e5b3664), avec l'index de travail de sa
+    collecte (par espace, décision de Gael, ticket e59f8a26)."""
     await downloader.remove(space_id, slug)
-    await db_delete_scan_files(conn, space_id=space_id, branch_slug=branch_slug, source_slug=slug)
+    # L'index est par espace et part avec le raw (`db_delete_raw`, ticket e59f8a26) : seul
+    # un index resté sans raw s'efface ici, jamais celui d'une recollecte d'une autre branche.
+    await db_delete_orphan_scan_files(conn, space_id=space_id, source_slug=slug)
     await db_delete_source_watch(conn, space_id, slug)
 
 
@@ -322,10 +387,10 @@ async def after_source_deleted(
     de `forget_source` (ticket 822c2080). Son raw a quitté la base avec la suppression
     (`delete_source`) ; son code descendu quitte le volume des sources tout de suite
     aussi, publiée ou non (ticket 1e5b3664, décision de Gael : annuler la suppression
-    demande une recollecte, qui redescend le code). Jamais publiée : personne d'autre
-    ne voit ses autres données (index de collecte, surveillance), elles partent aussi.
-    Publiée : celles-là attendent la publication (`forget_published_removals`). Rend
-    True si tout le nettoyage a eu lieu."""
+    demande une recollecte, qui redescend le code) ; l'index de travail est parti avec
+    le raw (ticket e59f8a26). Jamais publiée : personne d'autre ne voit sa surveillance,
+    elle part aussi. Publiée : elle attend la publication (`forget_published_removals`).
+    Rend True si tout le nettoyage a eu lieu."""
     manager = workdir.manager
     head = await manager.published_head(space.id, branch_slug, space.repo_url, username, token)
     rel = f"{SOURCES_DIR}/{slug}/{MANIFEST_FILENAME}"
@@ -351,7 +416,7 @@ async def forget_published_removals(
 ) -> list[str]:
     """Après une publication arrivée sur la branche (fusion immédiate ou plus tard) :
     les sources dont elle retire le manifeste, et que la tête publiée n'a plus,
-    quittent le volume et l'index (ticket 822c2080). Vérifier la tête et non le seul
+    quittent le volume et la surveillance (ticket 822c2080). Vérifier la tête et non le seul
     brouillon : une autre publication a pu redéclarer la source entre-temps. Rejouable :
     un nettoyage déjà fait ne fait rien."""
     slugs = removed_source_slugs(deleted_paths)
@@ -390,6 +455,10 @@ def collect_error(code: str) -> SourceError:
     if code == "source_not_found":
         # Supprimée dans le brouillon pendant la collecte (ticket 8d1c07a3).
         return SourceError("source_not_found", 404)
+    if code == RAW_REMOVED:
+        # Décision de Gael (ticket 4e64ba7b) : raw retiré pendant la collecte, qui a
+        # abandonné sans rien écrire. Refus nommé, et non `collect_failed` (502).
+        return SourceError("collect_raw_removed", 409)
     if code == "branch_behind":
         return SourceError("collect_branch_behind", 409)
     if code == "branch_not_found":
@@ -487,6 +556,12 @@ async def collect(
     if entry is None or entry.manifest is None:
         raise SourceError("source_not_found", 404, slug=slug)
     manifest = entry.manifest
+    # Ticket 3bd09538 : avant toute lecture du jeton ou du mot de passe de la connexion.
+    # La personne voit la connexion, ou elle collecte la cible publiée ; un manifeste de
+    # son brouillon qui vise autre chose ne lit rien avec la connexion d'un autre.
+    await check_connection_use(
+        conn, user, workdir, space, branch_slug, space_username, space_token, manifest
+    )
     plugin_params = await db_get_plugin_params(conn)
     if manifest.type == GIT_TYPE:
         connection = await db_get_connection_by_slug(conn, manifest.connection)
@@ -524,6 +599,7 @@ async def collect(
                 plugin_params=plugin_params,
                 # Source supprimée pendant la collecte : rien écrit (ticket 8d1c07a3).
                 require_manifest=True,
+                source_meta=_source_meta(manifest),
                 conn=conn,
             )
         except CollectionError as exc:
@@ -567,6 +643,7 @@ async def collect(
                 progress=progress,
                 # Source supprimée pendant la collecte : rien écrit (ticket 8d1c07a3).
                 require_manifest=True,
+                source_meta=_source_meta(manifest),
                 conn=conn,
             )
         except CollectionError as exc:
@@ -594,6 +671,7 @@ async def collect(
                 progress=progress,
                 # Source supprimée pendant la collecte : rien écrit (ticket 8d1c07a3).
                 require_manifest=True,
+                source_meta=_source_meta(manifest),
                 conn=conn,
             )
         except (CollectionError, DbEngineError) as exc:
@@ -611,8 +689,15 @@ async def collect(
             raise collect_error(exc.code) from None
     else:
         raise SourceError("invalid_request", 400, fields=["collect_unsupported"])
-    # Index de travail : l'inventaire des fichiers vus et leur statut de traitement.
-    await db_replace_scan_files(
-        conn, space_id=space_id, branch_slug=branch_slug, source_slug=slug, files=report.files
-    )
+    # L'index de travail (fichiers vus, statut de traitement) est inscrit par la collecte
+    # avec le raw, dans la même transaction (tickets e59f8a26 et 3abe7ca7).
     return report_payload(report)
+
+
+def _source_meta(manifest: SourceManifest) -> SourceMeta:
+    return SourceMeta(
+        label=manifest.label,
+        type=manifest.type,
+        connection=manifest.connection,
+        parameters=dict(manifest.parameters),
+    )

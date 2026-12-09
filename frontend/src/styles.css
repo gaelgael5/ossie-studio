@@ -1726,6 +1726,15 @@ body.resizing-x {
   margin: 0 0 12px;
   font-size: 0.85rem;
 }
+/* Source déclarée dans le brouillon d'un autre (ticket 490a4b3c). */
+.raw-undeclared {
+  margin: -8px 0 12px;
+  font-size: 0.85rem;
+}
+.raw-undeclared-pill {
+  margin-left: 6px;
+  font-size: 0.7rem;
+}
 .raw-sections > section + section {
   margin-top: 18px;
 }
@@ -3070,6 +3079,19 @@ td .raw-ref-menu {
 .ref-values-tools {
   flex-wrap: wrap;
   gap: 8px;
+}
+/* Les valeurs en conflit et leur choix (décision de Gael, ticket 24b501cf). */
+.ref-conflicts {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+.ref-conflicts li + li {
+  margin-top: 4px;
+}
+.ref-conflict-choice {
+  display: inline-flex;
+  gap: 6px;
+  vertical-align: middle;
 }
 .ref-panel .ref-panel-crumbs .link-button {
   background: none;
@@ -4571,6 +4593,18 @@ td.cell-error {
   border-radius: var(--radius);
   background: var(--panel);
   overflow: hidden;
+}
+
+/* Dessin inerte pendant l'enregistrement et le rechargement du modèle (décision de Gael,
+   ticket 8ec42b4f) : estompé, pour que la lecture seule se voie. */
+.diagram-frame-host-frozen {
+  opacity: 0.6;
+  cursor: progress;
+}
+.carto-model-frozen {
+  margin: 0 0 6px;
+  color: var(--muted);
+  font-size: 0.85rem;
 }
 
 /* Raccord du composant urban-archimate (son contrat, « Thème ») : un changement de la
@@ -9832,4 +9866,389 @@ a.theme-row-label:hover {
 }
 .contract-paste-toggle {
   align-self: flex-start;
+}
+
+/* Contrat de fichiers (ticket c568a195) : la fiche décrit ses fichiers, leurs colonnes et
+   les listes de valeurs. */
+.contrat-files-file,
+.contrat-files-list {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+.contrat-files-file-title {
+  margin: 0;
+  font-size: 1rem;
+}
+.contrat-files-subtitle {
+  margin: 0;
+  font-size: 0.85rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+.contrat-files-text {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.contrat-files-props {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 16px;
+  margin: 0;
+}
+.contrat-files-props dt {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+.contrat-files-props dd {
+  margin: 0;
+}
+/* Plusieurs dizaines de colonnes (critère 10) : le tableau défile dans son bloc, en-tête
+   fixe, lignes serrées ; les textes longs sont coupés, entiers au survol. */
+.contrat-files-columns-wrap {
+  max-height: 560px;
+  overflow: auto;
+}
+.contrat-files-columns thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--panel);
+  white-space: nowrap;
+}
+.contrat-files-columns th,
+.contrat-files-columns td {
+  padding: 6px 8px;
+}
+.contrat-files-num {
+  width: 3em;
+  text-align: right;
+  color: var(--muted);
+}
+.contrat-files-name {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.contrat-files-clip {
+  max-width: 18ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.contrat-files-description {
+  max-width: 32ch;
+}
+.contrat-files-actions {
+  white-space: nowrap;
+}
+/* La ligne d'une colonne et ce qui la précise (liste, clés, problèmes) se lisent ensemble. */
+.contrat-files-row-has-sub td {
+  border-bottom: none;
+}
+.contrat-files-subrow td {
+  padding-top: 0;
+  font-size: 0.85rem;
+}
+.contrat-files-row-warn td:first-child {
+  box-shadow: inset 3px 0 0 var(--warn);
+}
+.contrat-files-keys {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+.contrat-files-filter {
+  max-width: 260px;
+}
+.contrat-files-values {
+  max-width: 720px;
+}
+.contrat-files-values th,
+.contrat-files-values td {
+  padding: 6px 8px;
+}
+/* Règles par valeur (ticket ec7c80e2) : une grille valeurs × colonnes qui défile dans son
+   bloc ; la ligne des colonnes et la colonne des valeurs restent visibles. Une case réglée
+   est marquée par son obligation ; une case par défaut est en gris, en italique. */
+.contrat-files-rules {
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+.contrat-files-rules-head {
+  align-items: center;
+  gap: 16px;
+}
+.contrat-files-inline-field {
+  align-items: center;
+  gap: 8px;
+}
+.contrat-files-inline-field .input {
+  width: auto;
+  min-width: 180px;
+}
+.contrat-files-legend {
+  font-size: 0.85rem;
+  margin: 0;
+}
+.contrat-files-grid-wrap {
+  max-height: 560px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.contrat-files-grid {
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 0.85rem;
+}
+.contrat-files-grid th,
+.contrat-files-grid td {
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  padding: 4px 6px;
+  text-align: left;
+  vertical-align: top;
+  background: var(--panel);
+}
+.contrat-files-grid thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  white-space: nowrap;
+  font-weight: 600;
+  background: var(--surface-muted);
+}
+.contrat-files-grid .rule-corner,
+.contrat-files-grid .rule-value {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  min-width: 170px;
+  max-width: 220px;
+  box-shadow: inset -2px 0 0 var(--border-strong);
+}
+.contrat-files-grid thead .rule-corner {
+  z-index: 3;
+}
+.rule-sub {
+  display: block;
+  font-weight: 400;
+  font-size: 0.78rem;
+}
+.rule-value-name {
+  display: block;
+  font-weight: 600;
+}
+.rule-emitter {
+  font-size: 0.75rem;
+}
+.rule-cell {
+  min-width: 96px;
+}
+.rule-cell-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+.rule-cell-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  min-height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.rule-cell-btn:hover .rule-mark,
+.rule-cell-btn:focus-visible .rule-mark {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+.rule-mark {
+  display: inline-block;
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+.rule-mark.is-obligatoire {
+  background: var(--chip-bg);
+  color: var(--chip-fg);
+  border-color: var(--primary);
+  font-weight: 600;
+}
+.rule-mark.is-facultative {
+  background: var(--panel);
+}
+.rule-mark.is-vide {
+  background: var(--surface-muted);
+  color: var(--muted);
+  text-decoration: line-through;
+}
+.rule-mark.is-default {
+  border-style: dashed;
+  color: var(--muted);
+  font-style: italic;
+  background: transparent;
+}
+.rule-values {
+  font-size: 0.78rem;
+  word-break: break-word;
+}
+.rule-note {
+  color: var(--warn-fg);
+}
+.rule-by-default {
+  font-style: italic;
+}
+.contrat-files-reading {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  max-width: 1000px;
+}
+.contrat-files-reading-title {
+  margin: 0;
+  font-size: 1rem;
+}
+/* Coller des colonnes depuis un tableur : l'aperçu a autant de colonnes que le collage. */
+.contrat-files-paste-dialog {
+  width: min(1200px, 100%);
+}
+.contrat-files-paste-text {
+  width: 100%;
+  resize: vertical;
+  white-space: pre;
+}
+.contrat-files-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 12px;
+}
+.contrat-files-fieldset {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  margin: 0;
+}
+.contrat-files-inline-form,
+.contrat-files-confirm {
+  flex-wrap: wrap;
+}
+/* Saisie des règles par valeur (ticket ec7c80e2) : la valeur s'ouvre comme une case. */
+.rule-value-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.rule-value-btn:hover .rule-value-name,
+.rule-value-btn:focus-visible .rule-value-name {
+  color: var(--primary);
+  text-decoration: underline;
+}
+.contrat-files-checks {
+  flex-wrap: wrap;
+  gap: 6px 14px;
+}
+.contrat-files-fieldset:disabled {
+  opacity: 0.55;
+}
+.contrat-files-losses {
+  padding: 10px 12px;
+  border: 1px solid var(--danger);
+  background: var(--danger-bg);
+  border-radius: var(--radius-sm);
+}
+.contrat-files-losses ul {
+  margin: 0;
+  padding-left: 18px;
+}
+/* Versions d'un contrat de fichiers (ticket 7a284a06) : la dernière se modifie, les
+   anciennes sont figées. */
+.contrat-files-versions-head {
+  justify-content: space-between;
+}
+.contrat-files-latest {
+  color: var(--success);
+  background: var(--success-bg);
+  border-color: var(--success);
+}
+.contrat-files-frozen {
+  background: var(--warn-bg);
+}
+.contrat-files-table tr.is-selected td {
+  background: var(--bg);
+  font-weight: 600;
+}
+.contrat-files-version-note {
+  white-space: pre-line;
+  max-width: 48ch;
+}
+.contrat-files-frozen-note {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--warn-bg);
+}
+.contrat-files-new-version .input {
+  width: 12rem;
+  flex: 0 0 auto;
+}
+.contrat-files-versions .contrat-files-actions > * + * {
+  margin-left: 8px;
+}
+
+/* Lecture facile d'un contrat GraphQL (ticket 9a218c2b) : les cartes d'opération reprennent
+   celles d'OpenAPI ; les descriptions sont du HTML rendu par le serveur. */
+.gql-op-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.gql-desc {
+  margin: 4px 0;
+  overflow-wrap: anywhere;
+}
+.gql-desc > :first-child {
+  margin-top: 0;
+}
+.gql-desc > :last-child {
+  margin-bottom: 0;
+}
+.gql-type code {
+  overflow-wrap: anywhere;
+}
+.gql-type .pill {
+  margin-left: 6px;
+}
+.gql-type-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel);
+  padding: 10px 12px;
+  scroll-margin-top: 12px;
+}
+.gql-type-card h5 {
+  margin: 0 0 6px;
+}
+.gql-fields td:first-child {
+  white-space: nowrap;
 }

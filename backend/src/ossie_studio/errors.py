@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from fastapi import Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 # Codes d'erreur stables émis par l'API. Le backend ne rédige jamais le message
@@ -35,6 +36,8 @@ ERROR_CODES: tuple[str, ...] = (
     "signup_config_team_unknown",
     "signup_config_profile_unknown",
     "signup_config_profile_admin",
+    # Équipe d'arrivée qui porte le profil Administrateur (ticket ffdb14e7).
+    "signup_config_team_admin",
     "signup_disabled",
     "signup_domain_refused",
     "signup_rate_limited",
@@ -49,6 +52,8 @@ ERROR_CODES: tuple[str, ...] = (
     "oidc_email_unverified",
     "oidc_signup_refused",
     "oidc_flow_invalid",
+    # Ticket 35e6323c : secret du client OIDC indéchiffrable au retour du fournisseur.
+    "oidc_client_secret_unreadable",
     "connection_token_invalid",
     "connection_token_scope_insufficient",
     "connection_url_unreachable",
@@ -71,6 +76,7 @@ ERROR_CODES: tuple[str, ...] = (
     "credential_write_unverifiable",
     "connection_not_found",
     "connection_in_use",
+    "connection_used_by_sources",
     "connection_secret_invalid",
     "space_name_taken",
     "space_repo_taken",
@@ -86,6 +92,8 @@ ERROR_CODES: tuple[str, ...] = (
     "nothing_to_version",
     "version_taken",
     "version_not_found",
+    "version_restore_created_lost",
+    "draft_migration_failed",
     "commit_not_found",
     "export_theme_invalid",
     "repo_access_lost",
@@ -97,6 +105,9 @@ ERROR_CODES: tuple[str, ...] = (
     "relation_profile_invalid",
     "relation_profile_not_found",
     "classification_rule_not_found",
+    "tag_rule_id_taken",
+    "classification_rule_id_taken",
+    "relation_profile_id_taken",
     "tag_import_invalid",
     "certification_tag_taken",
     "certification_not_found",
@@ -106,6 +117,9 @@ ERROR_CODES: tuple[str, ...] = (
     "level_not_found",
     "level_name_taken",
     "level_short_name_taken",
+    "level_in_use",
+    "scheme_in_use",
+    "level_rename_breaks_builtin_rules",
     "profile_name_taken",
     "profile_not_found",
     "profile_admin_protected",
@@ -120,6 +134,13 @@ ERROR_CODES: tuple[str, ...] = (
     "mapping_not_found",
     "team_not_found",
     "team_name_taken",
+    "team_in_signup_config",
+    "team_oidc_rename_refused",
+    # Donner des droits depuis la page Utilisateurs (décision de Gael, ticket a3d3957d).
+    "grant_needs_profiles_write",
+    "grant_exceeds_own_rights",
+    # Profil Administrateur refusé à une équipe d'inscription (décision de Gael, ffdb14e7).
+    "team_profile_admin_in_signup_config",
     "db_connection_duplicate",
     "db_connection_slug_taken",
     "db_connection_not_found",
@@ -159,6 +180,12 @@ ERROR_CODES: tuple[str, ...] = (
     "source_not_found",
     "collect_branch_behind",
     "collect_failed",
+    # Raw retiré pendant la collecte, qui abandonne (décision de Gael, ticket 4e64ba7b).
+    "collect_raw_removed",
+    # Arrêt demandé quand la collecte inscrit déjà son résultat (ticket 3abe7ca7).
+    "collect_stop_too_late",
+    # Même nom, autres réglages qu'une source collectée dans l'espace (ticket e59f8a26).
+    "source_collected_with_other_settings",
     "contract_version_taken",
     "contract_not_found",
     "plugin_not_found",
@@ -250,6 +277,7 @@ ERROR_CODES: tuple[str, ...] = (
     "draft_archive_invalid",
     "draft_archive_too_large",
     "draft_restore_forbidden",
+    "draft_restore_connection",
     "merge_collected_readonly",
     "merge_choice_invalid",
     "merge_value_invalid",
@@ -373,12 +401,21 @@ ERROR_CODES: tuple[str, ...] = (
     "property_display_bit",
     "property_display_bit_duplicate",
     "carto_type_not_found",
+    # Bug 29dcd999 : fichier d'un type ou son fichier d'extension illisible (abîmé dans
+    # Git). `api_error` de la cartographie fabrique ces codes par préfixe : absents d'ici,
+    # le refus devenait une réponse 500.
+    "carto_type_unreadable",
+    "carto_type_extend_unreadable",
     "carto_type_archimate_frozen",
     "carto_type_details_in_use",
     "carto_property_in_use",
+    "carto_property_read",
     "carto_type_objects_invalid",
     "carto_type_in_use",
     "carto_object_not_found",
+    # Ticket fdcd642c : fichier d'un objet illisible (abîmé dans Git), relu directement
+    # par les tags ; fabriqué par préfixe dans `api_error`, absent d'ici il donnait un 500.
+    "carto_object_unreadable",
     "carto_object_key_taken",
     "carto_object_type_frozen",
     "carto_object_invalid",
@@ -462,6 +499,8 @@ ERROR_CODES: tuple[str, ...] = (
     "setting_not_found",
     "setting_value_invalid",
     "example_encoding",
+    "example_separator",
+    "example_csv",
     "example_json",
     "example_xlsx",
     "example_sheet_required",
@@ -492,6 +531,8 @@ ERROR_CODES: tuple[str, ...] = (
     "agent_profile_not_found",
     "agent_profile_beyond_rights",
     "oauth_request_not_found",
+    # Adresse de retour d'un client OAuth hors liste admise (ticket 6c684154).
+    "oauth_redirect_uri_refused",
     "agent_profile_not_usable",
     "agent_connection_not_found",
     "agent_connection_revoked",
@@ -573,6 +614,40 @@ ERROR_CODES: tuple[str, ...] = (
     "contract_schema_version_name_invalid",
     "contract_schema_version_file_invalid",
     "contract_schema_version_file_missing",
+    "contract_files_duplicate",
+    "contract_files_key_invalid",
+    "contract_files_value_invalid",
+    "contract_files_name_missing",
+    "contract_files_party_unknown",
+    "contract_files_file_no_column",
+    "contract_files_shape_invalid",
+    "contract_files_separator_missing",
+    "contract_files_encoding_unknown",
+    "contract_files_column_type_unknown",
+    "contract_files_length_invalid",
+    "contract_files_obligation_unknown",
+    "contract_files_list_unknown",
+    "contract_files_control_column_unknown",
+    "contract_files_control_column_no_list",
+    "contract_files_rule_without_control",
+    "contract_files_rule_value_unknown",
+    "contract_files_rule_column_unknown",
+    "contract_files_value_not_allowed",
+    "contract_files_key_not_allowed",
+    "contract_files_format_required",
+    "contract_files_item_not_found",
+    "contract_files_rename_invalid",
+    # PDF d'une version (ticket 93a2df79) : un format sans rendu de contenu n'a pas de PDF.
+    "contract_pdf_unsupported",
+    # Lien public (ticket a5207031) : seul un contrat publié se diffuse, et seulement dans un
+    # format qui a son rendu (PDF et page publique).
+    "contract_not_published",
+    "contract_share_unsupported",
+    "contract_version_content_invalid",
+    "contract_version_content_missing",
+    "contract_version_content_unreadable",
+    "contract_version_frozen",
+    "contract_version_not_depositable",
     "contract_schema_content_invalid",
     "contract_schema_not_found",
     "contract_schema_version_not_found",
@@ -669,6 +744,8 @@ ERROR_CODES: tuple[str, ...] = (
     "import_rest_format_required",
     "import_rest_contract_not_openapi",
     "import_rest_secret_missing",
+    "import_rest_secret_unshared",
+    "import_api_call_write_required",
     "import_rest_secret_unsupported",
     "import_rest_status",
     "import_rest_not_json",
@@ -705,6 +782,8 @@ ERROR_CODES: tuple[str, ...] = (
     "import_api_oauth2_token_http_error",
     "import_api_oauth2_token_invalid_response",
     "import_api_oauth2_token_unreachable",
+    # Imports par API : adresse qui ne mène pas à une machine publique (ticket 5172f09c).
+    "import_api_address_forbidden",
     "companion_unknown",
     "companion_not_accepted",
     "companion_token_missing",
@@ -787,7 +866,13 @@ ERROR_CODES: tuple[str, ...] = (
     # Droits par genre (ticket e33f145d) : l'action n'est pas permise sur ce type par le
     # réglage d'un profil (`kind` : `cartographie-objet:application`…, `action`).
     "kind_forbidden",
+    # Pool de connexions épuisé au-delà du délai d'attente (ticket 924b77ee) : 503, le
+    # serveur est occupé et la requête peut être retentée.
+    "database_busy",
 )
+
+# Le code ci-dessus, nommé pour ceux qui le rendent hors des routes (garde MCP).
+DATABASE_BUSY = "database_busy"
 
 
 class ApiError(Exception):
@@ -811,4 +896,52 @@ async def api_error_handler(_: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, ApiError)
     return JSONResponse(
         {"error": exc.code, "error_args": exc.args_dict}, status_code=exc.status_code
+    )
+
+
+async def pool_busy_handler(_: Request, _exc: Exception) -> JSONResponse:
+    """Aucune connexion du pool dans le délai (`db.PoolBusyError`, ticket 924b77ee) : 503
+    et un code traduit plutôt qu'un 500 muet — rien n'est cassé, le serveur est occupé,
+    et l'écran peut dire de réessayer."""
+    return JSONResponse({"error": DATABASE_BUSY, "error_args": {}}, status_code=503)
+
+
+# Premier élément de `loc` dans une erreur de validation : où était la valeur, pas son nom.
+_VALIDATION_SOURCES = frozenset({"body", "query", "path", "header", "cookie"})
+
+
+def _validation_field(error: dict[str, object]) -> str:
+    """Le champ en cause, en chemin pointé (`items.0.k`) ; « » quand l'erreur ne
+    désigne pas un champ (corps absent, JSON illisible)."""
+    loc = error.get("loc")
+    parts = list(loc) if isinstance(loc, (list, tuple)) else []
+    if parts and parts[0] in _VALIDATION_SOURCES:
+        parts = parts[1:]
+    # JSON illisible : `loc` porte la position de l'erreur dans le texte, pas un champ.
+    if error.get("type") == "json_invalid":
+        return ""
+    return ".".join(str(p) for p in parts)
+
+
+async def request_validation_handler(_: Request, exc: Exception) -> JSONResponse:
+    """Refus de forme de FastAPI (corps, adresse, paramètres) au format de l'application.
+
+    Ticket c8d91e9d : sans lui, FastAPI répondait `{"detail": [...]}`, que l'écran
+    affichait « Une erreur est survenue () » et que les agents recevaient dans un
+    autre format que tous les autres refus. Code `invalid_request` ; chaque problème
+    donne le champ et le type pydantic (codes stables). Pas sous `fields` : ce sont
+    des codes de message traduits par l'écran, pas des noms de champ.
+    """
+    assert isinstance(exc, RequestValidationError)
+    # Jamais `msg` (message anglais rédigé par pydantic : le serveur ne rédige pas le
+    # message affiché), ni `input` ni `ctx` (la saisie refusée : un mot de passe trop
+    # long reviendrait en clair dans la réponse).
+    problems = [
+        {"field": _validation_field(error), "type": str(error.get("type", ""))}
+        for error in exc.errors()
+    ]
+    # 422 gardé : des appelants extérieurs (agents, scripts) s'y fient ; le changer est
+    # réservé à Gael (latitude du ticket).
+    return JSONResponse(
+        {"error": "invalid_request", "error_args": {"problems": problems}}, status_code=422
     )

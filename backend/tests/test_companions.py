@@ -388,6 +388,14 @@ async def test_compagnon_retire_en_cours_de_session_coupe_son_acces(
 async def test_sans_session_de_l_ihm_401(app: FastAPI, runtime: FakeRuntime) -> None:
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http:
         assert (await _say(http, "bonjour")).status_code == 401
+        # L'identification précède la validation du corps : un anonyme n'apprend rien du
+        # format attendu (ticket 924b77ee, la route n'a plus la connexion de la requête).
+        malformed = await http.post(
+            f"/api/companions/{GITHUB_COPILOT}/messages", json={"texte": "bonjour"}
+        )
+        assert malformed.status_code == 401
+        events = await http.get(f"/api/companions/{GITHUB_COPILOT}/turn/events")
+        assert events.status_code == 401
 
 
 # --- Vérification GitHub et options du moteur -----------------------------------------

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
 
 import asyncpg
 import structlog
@@ -97,11 +98,61 @@ async def resolve_mapped_profile(
     return None
 
 
+async def db_connector_maps_roles(conn: asyncpg.Connection, connector_id: uuid.UUID) -> bool:
+    """Le connecteur a-t-il une correspondance de rôles en état de servir : un claim de
+    rôles réglé ET au moins une correspondance ?"""
+    found = await conn.fetchval(
+        # `btrim` : même lecture que `roles_from_claims` (`path.strip()`), pour qu'un claim
+        # fait d'espaces compte comme non réglé ici aussi.
+        "SELECT btrim(c.roles_claim) <> '' AND EXISTS "
+        "(SELECT 1 FROM oidc_role_mappings m WHERE m.connector_id = c.id) "
+        "FROM oidc_connectors c WHERE c.id = $1",
+        connector_id,
+    )
+    return bool(found)
+
+
+@dataclass(frozen=True)
+class _Target:
+    """Profil imposé par les rôles du jeton. `profile_id` None : aucun profil personnel ;
+    `by_role` : choisi par une correspondance (sinon : retour au profil par défaut)."""
+
+    profile_id: uuid.UUID | None
+    by_role: bool
+
+
+async def _db_resolve_target(
+    conn: asyncpg.Connection, connector_id: uuid.UUID, roles: list[str]
+) -> _Target | None:
+    """Le profil que les rôles du jeton imposent ; None quand ils n'imposent rien.
+
+    Décision de Gael, ticket 577667cd : sans rôle correspondant, retour au profil par
+    défaut « à chaque connexion » — le fournisseur reprend ce qu'il a donné par un rôle.
+    Claim absent ou de forme inattendue compte comme « aucun rôle » : garder le profil
+    reviendrait à laisser un jeton illisible conserver l'Administrateur. Exception : un
+    connecteur sans correspondance (aucune ligne, ou aucun claim de rôles réglé) n'impose
+    rien, sinon tous les comptes d'un connecteur non configuré seraient rétrogradés."""
+    mapped = await resolve_mapped_profile(conn, connector_id, roles)
+    if mapped is not None:
+        return _Target(mapped, by_role=True)
+    if not await db_connector_maps_roles(conn, connector_id):
+        return None
+    # Repli volontaire : sans profil marqué « par défaut » (état anormal), le compte n'a plus
+    # de profil personnel (NULL), comme un compte créé à la première connexion dans ce même
+    # état (`oidc/service.py`, `_db_provision_user`) ; garder l'ancien profil serait le défaut
+    # que corrige le ticket.
+    default: uuid.UUID | None = await conn.fetchval(
+        "SELECT id FROM profiles WHERE is_default LIMIT 1"
+    )
+    return _Target(default, by_role=False)
+
+
 async def apply_role_mapping(
     conn: asyncpg.Connection, connector_id: uuid.UUID, roles: list[str], user_id: uuid.UUID
 ) -> None:
     """Choisit le profil selon les correspondances, sauf si fixé à la main, sans
-    jamais retirer l'Administrateur au dernier administrateur actif."""
+    jamais retirer l'Administrateur au dernier administrateur actif. Sans rôle
+    correspondant, le profil par défaut (voir `_db_resolve_target`)."""
     row = await conn.fetchrow(
         "SELECT u.profile_pinned, u.profile_id, p.is_admin "
         "FROM users u LEFT JOIN profiles p ON p.id = u.profile_id WHERE u.id = $1",
@@ -109,10 +160,13 @@ async def apply_role_mapping(
     )
     if row is None or row["profile_pinned"]:
         return
-    target = await resolve_mapped_profile(conn, connector_id, roles)
-    if target is None or target == row["profile_id"]:
+    resolved = await _db_resolve_target(conn, connector_id, roles)
+    if resolved is None or resolved.profile_id == row["profile_id"]:
         return
-    target_is_admin = await conn.fetchval("SELECT is_admin FROM profiles WHERE id = $1", target)
+    target = resolved.profile_id
+    target_is_admin = target is not None and bool(
+        await conn.fetchval("SELECT is_admin FROM profiles WHERE id = $1", target)
+    )
     if row["is_admin"] and not target_is_admin and await db_count_admin_users(conn) <= 1:
         log.warning("oidc_mapping_admin_lockout_skipped", user_id=str(user_id))
         return
@@ -121,5 +175,7 @@ async def apply_role_mapping(
         "oidc_mapping_applied",
         user_id=str(user_id),
         old_profile=str(row["profile_id"]) if row["profile_id"] else None,
-        new_profile=str(target),
+        new_profile=str(target) if target else None,
+        # Distingue, dans le journal, le retour au défaut d'un rôle qui a choisi le profil.
+        role_matched=resolved.by_role,
     )

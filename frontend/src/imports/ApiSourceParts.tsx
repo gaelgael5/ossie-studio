@@ -43,7 +43,10 @@ export function useApiSecret(detail: ReferentielImportDetail, secret: string) {
     return found && usable[found] ? usable[found] : 'other'
   }
   const auth = kindOf(secret)
-  const missing = secret !== '' && secret === detail.secret && detail.secret_missing === true
+  // Partage jamais réglé (décision de Gael, ticket 1491e6ba) : bloquant comme un secret
+  // disparu, mais dit à part, avec ce qu'il faut faire.
+  const unshared = secret !== '' && secret === detail.secret && detail.secret_unshared === true
+  const missing = (secret !== '' && secret === detail.secret && detail.secret_missing === true) || unshared
   const [creating, setCreating] = useState(false)
   return {
     usable,
@@ -54,6 +57,7 @@ export function useApiSecret(detail: ReferentielImportDetail, secret: string) {
     auth,
     kindOf,
     missing,
+    unshared,
     secret,
     creating,
     setCreating,
@@ -179,7 +183,9 @@ export function ApiSecretPanel({
     <>
       {state.missing ? (
         <p className="text-warn" role="alert">
-          {t('refImportRestSecretMissing', { secret: state.secret })}
+          {state.unshared
+            ? t('refImportRestSecretUnshared', { secret: state.secret })
+            : t('refImportRestSecretMissing', { secret: state.secret })}
         </p>
       ) : null}
       {state.creating ? (

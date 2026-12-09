@@ -14,9 +14,12 @@ réponses** (mêmes identités, mêmes champs, même chemin `sources/<source>/ra
 
 Règles communes :
 
-- **Sources déclarées** : la vue lue ne voit le raw que des sources qu'elle déclare
-  (un manifeste dans la vue), comme quand raw vivait dans leur dossier — une source
-  déclarée sur une autre branche, ou retirée dans le brouillon, n'apparaît pas.
+- **Sources lues** : les types raw en lecture seule (schéma raw, extension raw, point
+  d'entrée) lisent le raw de **toutes les sources collectées dans l'espace**, comme
+  l'Explorateur (ticket 490a4b3c) : le droit de lire le raw est la capacité de lire les
+  sources, pas le fait d'avoir déclaré la source. Les autres lecteurs (vue d'un module,
+  qui s'écrit ; assets) ne voient que les sources que la vue déclare (un manifeste dans
+  la vue) : une source déclarée ailleurs ou retirée dans le brouillon n'y apparaît pas.
 - **Version** : l'empreinte du contenu gardée en base (`raw_objects.checksum`, sha256),
   stable tant que le contenu ne change pas et différente dès qu'une collecte le change.
   C'est celle que l'index du raw donne déjà aux listes (`db_raw_index`) : liste et
@@ -79,16 +82,23 @@ def raw_rel(path: str) -> tuple[str, str]:
     return source, rel
 
 
-async def with_space_raw(conn: asyncpg.Connection, space_id: uuid.UUID, snap: Snapshot) -> Snapshot:
+async def with_space_raw(
+    conn: asyncpg.Connection, space_id: uuid.UUID, snap: Snapshot, *, everything: bool = False
+) -> Snapshot:
     """L'instantané d'une vue de l'index, ses fichiers de `raw/` pris en base : ceux des
-    sources que la vue déclare (voir le module)."""
-    declared = IndexedSources(snap.files).declared()
+    sources que la vue déclare, ou de toutes les sources de l'espace avec `everything`
+    (voir le module)."""
+    declared = None if everything else IndexedSources(snap.files).declared()
     raw = await db_raw_index(conn, space_id, sources=declared)
     return Snapshot(snap.docs, with_raw(snap.files, raw))
 
 
 async def raw_snapshot(
-    conn: asyncpg.Connection, bv: BranchView, source: str | None = None
+    conn: asyncpg.Connection,
+    bv: BranchView,
+    source: str | None = None,
+    *,
+    everything: bool = False,
 ) -> Snapshot:
     """Les fichiers des sources de la vue lue (ou d'une seule), avec leurs faits et le raw
     de la base : ce que lisent les listes des types raw."""
@@ -96,7 +106,7 @@ async def raw_snapshot(
     # Une lecture mesurée : l'index de la vue et le raw en base (ticket 558ea09f).
     async with measured_read("raw_snapshot", space_id=str(bv.space.id)):
         snap = await search.snapshot(conn, await bv.indexed_view(), (), facts_prefix=prefix)
-        return await with_space_raw(conn, bv.space.id, snap)
+        return await with_space_raw(conn, bv.space.id, snap, everything=everything)
 
 
 async def source_declared(conn: asyncpg.Connection, bv: BranchView, source: str) -> bool:
@@ -106,12 +116,13 @@ async def source_declared(conn: asyncpg.Connection, bv: BranchView, source: str)
 
 
 async def raw_object(
-    conn: asyncpg.Connection, bv: BranchView, source: str, rel: str
+    conn: asyncpg.Connection, bv: BranchView, source: str, rel: str, *, everything: bool = False
 ) -> RawObject | None:
-    """Un fichier raw d'une source déclarée dans la vue lue, en base ; None sinon. Une
+    """Un fichier raw d'une source déclarée dans la vue lue (de toute source collectée
+    dans l'espace avec `everything`, ticket 490a4b3c), en base ; None sinon. Une
     lecture mesurée : la vue (manifeste) et le raw en base (ticket 558ea09f)."""
     async with measured_read("raw_object", space_id=str(bv.space.id)):
-        if not await source_declared(conn, bv, source):
+        if not everything and not await source_declared(conn, bv, source):
             return None
         found = await db_get_raw_object(conn, bv.space.id, source, rel)
         return found.current if found is not None else None
@@ -127,7 +138,7 @@ async def read_raw_file(
     le YAML/JSON, texte s'il est illisible) et l'empreinte de son contenu."""
     assert location.path is not None
     source, rel = raw_rel(location.path)
-    found = await raw_object(conn, bv, source, rel)
+    found = await raw_object(conn, bv, source, rel, everything=True)
     if found is None:
         return None
     return ReadOnlyStore.readable(found.content.encode("utf-8"), found.checksum, location.path)
@@ -139,7 +150,8 @@ async def read_entry_point(
     """Un point d'entrée, calculé comme la liste le calcule (`entry_points_indexed`) :
     sa version est celle de son contenu."""
     source = str(location.identity["source"])
-    return lists.entry_point_indexed(await raw_snapshot(conn, bv, source), location)
+    snap = await raw_snapshot(conn, bv, source, everything=True)
+    return lists.entry_point_indexed(snap, location)
 
 
 async def read_module_view(
@@ -167,3 +179,9 @@ async def read_module_view(
     return module_view_document(
         location.path, schema.content.encode("utf-8"), present.__contains__, view
     )
+
+
+# Lecteurs des types raw en lecture seule : leurs listes et leurs lectures voient le raw
+# de toutes les sources collectées dans l'espace (ticket 490a4b3c). La vue d'un module
+# n'y est pas : elle s'écrit (ancres dans le brouillon), sur une source déclarée.
+SPACE_WIDE_READERS: frozenset[RawReader] = frozenset({read_raw_file, read_entry_point})

@@ -9,6 +9,7 @@ import httpx
 import structlog
 
 from ossie_studio.forges.base import (
+    MALFORMED_BODY,
     PR_CLOSED,
     PR_MERGED,
     PR_OPEN,
@@ -19,6 +20,8 @@ from ossie_studio.forges.base import (
     ForgeRepo,
     PullRequest,
     WriteCheck,
+    check_listing,
+    listing_body,
     pr_error,
     repo_path,
 )
@@ -90,6 +93,8 @@ def _azure_pr(data: dict[str, Any], url: str, repo: str) -> PullRequest:
         target=str(data.get("targetRefName") or "").removeprefix(_HEADS),
         author=str(author.get("uniqueName") or author.get("displayName") or ""),
         title=str(data.get("title") or ""),
+        # Azure ne renseigne `forkSource` que pour une PR venue d'un fork.
+        from_fork=bool(data.get("forkSource")),
     )
 
 
@@ -140,28 +145,33 @@ class AzureDevOpsStrategy:
         org = url.rstrip("/")
         repos: list[ForgeRepo] = []
         for project in await self._list_projects(client, org, token):
-            response = await client.get(
-                f"{org}/{project}/_apis/git/repositories",
-                headers=_headers(token),
-                params={"api-version": _API_VERSION},
-            )
-            _classify(response.status_code)
-            for repo in response.json().get("value", []):
-                repos.append(ForgeRepo(full_name=f"{project}/{repo['name']}", url=repo["webUrl"]))
+            # Ticket 35a8631e : `_send` traduit la forge injoignable ; `check_listing` ne dit
+            # « jeton invalide » que pour un jeton refusé (un 403 de quota ne l'est pas).
+            response = await _send(client, "GET", f"{org}/{project}/_apis/git/repositories", token)
+            check_listing(response)
+            try:
+                repos.extend(
+                    ForgeRepo(full_name=f"{project}/{repo['name']}", url=str(repo["webUrl"]))
+                    for repo in listing_body(response, "value")
+                )
+            except MALFORMED_BODY as exc:
+                raise ForgeError("connection_url_unreachable") from exc
         return repos
 
     async def _list_projects(self, client: httpx.AsyncClient, org: str, token: str) -> list[str]:
         projects: list[str] = []
         continuation: str | None = None
         while True:
-            params: dict[str, str | int] = {"api-version": _API_VERSION, "$top": _TOP}
+            params: dict[str, str | int] = {"$top": _TOP}
             if continuation:
                 params["continuationToken"] = continuation
-            response = await client.get(
-                f"{org}/_apis/projects", headers=_headers(token), params=params
-            )
-            _classify(response.status_code)
-            projects.extend(p["name"] for p in response.json().get("value", []))
+            response = await _send(client, "GET", f"{org}/_apis/projects", token, params=params)
+            # Un 404 sur les projets : l'organisation n'existe pas (comme au test de connexion).
+            check_listing(response, not_found="connection_azure_org_not_found")
+            try:
+                projects.extend(str(p["name"]) for p in listing_body(response, "value"))
+            except MALFORMED_BODY as exc:
+                raise ForgeError("connection_url_unreachable") from exc
             continuation = response.headers.get(_CONTINUATION_HEADER)
             if not continuation:
                 return projects
@@ -174,17 +184,23 @@ class AzureDevOpsStrategy:
         project, _, repo_name = repo.partition("/")
         if not project or not repo_name:
             raise ForgeError("connection_url_unreachable")
-        response = await client.get(
+        # Ticket 35a8631e : même lecture que la liste des dépôts.
+        response = await _send(
+            client,
+            "GET",
             f"{org}/{project}/_apis/git/repositories/{repo_name}/refs",
-            headers=_headers(token),
-            params={"filter": "heads", "api-version": _API_VERSION},
+            token,
+            params={"filter": "heads"},
         )
-        _classify(response.status_code)
+        check_listing(response)
         names: list[str] = []
-        for ref in response.json().get("value", []):
-            name = str(ref.get("name", ""))
-            if name.startswith("refs/heads/"):
-                names.append(name.removeprefix("refs/heads/"))
+        try:
+            for ref in listing_body(response, "value"):
+                name = str(ref.get("name", ""))
+                if name.startswith("refs/heads/"):
+                    names.append(name.removeprefix("refs/heads/"))
+        except MALFORMED_BODY as exc:
+            raise ForgeError("connection_url_unreachable") from exc
         return names
 
     async def default_branch(
@@ -204,7 +220,10 @@ class AzureDevOpsStrategy:
             return None
         if response.status_code >= 400:
             return None
-        value = response.json().get("defaultBranch")
+        try:
+            value = response.json().get("defaultBranch")
+        except MALFORMED_BODY:
+            return None  # corps inattendu : même repli que toute erreur (ticket bb744827)
         return str(value).removeprefix("refs/heads/") if value else None
 
     async def verify_write(

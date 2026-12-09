@@ -31,7 +31,7 @@ import asyncpg
 
 from ossie_studio.parsers.conventions import SchemaReadError, is_schema_name, load_schema
 from ossie_studio.read_timing import raw_db_read
-from ossie_studio.sources.raw_index import db_raw_index, raw_index_path
+from ossie_studio.sources.raw_index import db_raw_index
 from ossie_studio.sources.raw_store import (
     STATE_NEW,
     db_get_raw_objects,
@@ -135,18 +135,16 @@ async def db_raw_docs(conn: asyncpg.Connection, space_id: uuid.UUID, slug: str) 
     """Les schémas posés à la racine du raw d'une source, réduits à ce que lisent l'état
     de rétention et les règles de tri (titre, `$id`, nature, fichiers d'origine, noms
     des propriétés) : tirés des faits gardés en base, sans relire les contenus. Un
-    schéma illisible n'y est pas."""
+    schéma illisible n'y est pas. Un objet d'une base porte aussi le nom de son schéma
+    SQL, que lit la règle de tri « Schéma SQL » (ticket ad8e0181)."""
+    # Import paresseux, comme dans `raw_index` : `raw_facts` lit les modules des
+    # sources, dont certains lisent le raw par ce module.
+    from ossie_studio.sources.raw_facts import IndexedSources
+
     index = await db_raw_index(conn, space_id, sources=[slug])
-    prefix = raw_index_path(slug, "")
-    out: Schemas = {}
-    for key, (_blob, facts) in index.files.items():
-        name = key[len(prefix) :]
-        if "/" in name or not is_schema_name(name):
-            continue
-        doc = ((facts or {}).get("raw_schema") or {}).get("doc")
-        if isinstance(doc, dict):
-            out[name] = doc
-    return out
+    # Une seule règle pour l'Explorateur, la curation et la revue : les mêmes schémas
+    # réduits que `IndexedSource` donne aux deux premiers, schéma SQL compris.
+    return IndexedSources(index.files).source(slug).raw_docs()
 
 
 @raw_db_read

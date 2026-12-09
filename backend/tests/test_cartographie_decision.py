@@ -13,6 +13,7 @@ Fichiers d'exemple (`tests/fixtures/dmn`) :
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -24,13 +25,16 @@ from ossie_studio.cartographie.decision import (
     decision_path,
     decisions_detailing,
     parse_decision,
+    preview,
     read_decision,
     save_decision,
+    with_decision_name,
     with_definitions_id,
     with_detail,
 )
 from ossie_studio.cartographie.errors import CartographieError
 from ossie_studio.cartographie.format import FORMAT_PATH
+from ossie_studio.cartographie.space import read_cartographie
 from ossie_studio.cartographie.xml_text import URBAN_NS
 from ossie_studio.doc_index.rules import CartoRule
 from tests.space_fixture import ApiSpace, forge_edit, make_api_space
@@ -103,6 +107,38 @@ def test_fichiers_dmnjs_et_kie_se_lisent(text: str, version: str) -> None:
     assert decision.has_diagram
     assert decision.counts["decisions"] > 0 and decision.counts["inputs"] > 0
     assert decision.detail_of is None  # non rattaché : permis
+
+
+@pytest.mark.parametrize("bad", ["NaN", "INF", "-INF", "1e999"])
+def test_coordonnee_non_finie_lue_comme_zero(tmp_path: Path, bad: str) -> None:
+    """Ticket 9fd73cf5 : comme pour le BPMN, un nombre non fini dans l'aperçu rendait
+    la liste des décisions impossible à écrire en JSON (500)."""
+    text = (
+        DISH.replace('x="303"', f'x="{bad}"')
+        .replace('height="45" width="125" x="105"', f'height="45" width="{bad}" x="105"')
+        .replace('<di:waypoint x="510"', f'<di:waypoint x="{bad}"')
+    )
+    decision = parse_decision(text)
+    assert (decision.shapes[0].x, decision.shapes[1].width) == (0.0, 0.0)
+    assert decision.edges[0].points[0] == (0.0, 226.0)
+    json.dumps(preview(decision, read_cartographie(tmp_path)), allow_nan=False)
+    # Non numérique : 0, comme avant ; fichier sain : même aperçu qu'avant.
+    assert parse_decision(DISH.replace('x="303"', 'x="abc"')).shapes[0].x == 0.0
+    assert parse_decision(DISH).shapes[0].x == 303.0
+
+
+def test_retouches_quand_le_nom_contient_un_chevron() -> None:
+    """Ticket ebc23784 : `>` est permis tel quel dans une valeur d'attribut ; la balise
+    `definitions` coupée au premier `>` rendait le texte retouché illisible."""
+    text = DISH.replace('id="dish" name="Dish"', 'name="Score > 700" id="dish"')
+    attached = with_detail(text, "OBJ-CLIENT", "objet-metier")
+    assert parse_decision(attached).detail_of == "OBJ-CLIENT"
+    assert with_detail(attached, None) == text
+    aligned = with_definitions_id(text, "DEC-NEUF")
+    assert aligned == text.replace('id="dish"', 'id="DEC-NEUF"')  # un seul `id`
+    assert parse_decision(aligned).id == "DEC-NEUF"
+    renamed = with_decision_name(text, "Plat")
+    assert renamed == text.replace('name="Score > 700"', 'name="Plat"')
 
 
 @pytest.mark.parametrize("text", [DISH, LOAN_12, LOAN_15])

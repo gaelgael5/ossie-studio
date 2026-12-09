@@ -16,6 +16,9 @@ ordinaire du brouillon :
 - si l'archive touche un domaine où la personne n'a pas le droit d'écrire (le droit de
   l'écran qui écrit ce fichier, `authz/paths.py`, référentiel interne compris), la
   restauration est refusée en entier ;
+- de même si elle apporte une source dont la personne ne voit pas la connexion, avec une
+  autre cible que celle qui est publiée (ticket 3bd09538) : l'écran des sources ne
+  l'aurait pas laissée l'écrire ;
 - un objet identique à la tête du moment n'a rien à faire au brouillon (il en sort
   s'il y était), comme pour toute écriture ;
 - sinon il y entre avec sa base d'origine : une base qui a changé depuis le signale
@@ -66,7 +69,11 @@ from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.referentiels.errors import ReferentielError
 from ossie_studio.referentiels.model import load_model, model_internal
 from ossie_studio.referentiels.repo import is_internal, model_path
+from ossie_studio.sources.connection_use import foreign_manifests
+from ossie_studio.sources.manifest import ManifestError, SourceManifest, parse_manifest
+from ossie_studio.sources.paths import MANIFEST_FILENAME, SOURCES_DIR
 from ossie_studio.spaces.views import DraftState, ViewContext
+from ossie_studio.tree_guard import crosses_link
 
 log = structlog.get_logger(__name__)
 
@@ -380,6 +387,36 @@ def internal_referentiel_paths(root: Path, archived: list[DraftObject]) -> list[
     return [o.path for o in archived if referentiel_name(o.path) in internal]
 
 
+def linked_paths(root: Path, archived: list[DraftObject]) -> list[str]:
+    """Les chemins de l'archive qui passent par un lien symbolique de la vue (le fichier
+    lui-même, ou un dossier parent)."""
+    return [o.path for o in archived if crosses_link(root, root / o.path)]
+
+
+def archived_manifests(archived: list[DraftObject]) -> dict[str, SourceManifest]:
+    """Les manifestes de source qu'une archive apporte, par slug de leur répertoire. Un
+    manifeste illisible n'y figure pas : la collecte ne le lit pas non plus
+    (`sources.service.read_sources_tree`), il ne fait donc rien lire à aucune connexion."""
+    out: dict[str, SourceManifest] = {}
+    for obj in archived:
+        parts = obj.path.split("/")
+        if obj.content is None or len(parts) != 3:
+            continue
+        if parts[0] != SOURCES_DIR or parts[2] != MANIFEST_FILENAME:
+            continue
+        try:
+            out[parts[1]] = parse_manifest(obj.content.decode("utf-8"))
+        except (ManifestError, UnicodeDecodeError):
+            continue
+    return out
+
+
+def _refuse_connections(slugs: list[str]) -> None:
+    if slugs:
+        path = f"{SOURCES_DIR}/{slugs[0]}/{MANIFEST_FILENAME}"
+        raise ApiError("draft_restore_connection", status_code=403, path=path, count=len(slugs))
+
+
 async def restore_draft_archive(
     conn: asyncpg.Connection,
     crypto: CryptoService,
@@ -391,15 +428,40 @@ async def restore_draft_archive(
 ) -> RestorePlan:
     """Restaure des objets lus par `read_draft_archive` dans le brouillon de `user`
     (`workdir` est sa vue) ; une passe de validation est demandée ensuite. Refusé en
-    entier si un objet touche un domaine où la personne n'a pas le droit d'écrire."""
+    entier si un objet touche un domaine où la personne n'a pas le droit d'écrire, ou
+    apporte une source dont elle ne voit pas la connexion."""
     user_id = workdir.user_id
     capabilities = await load_capabilities(conn, user, space_id)
     _refuse(forbidden_paths(archived, capabilities))
     access = await branch_access(conn, crypto, space_id, branch_id)
+    # Ticket 3bd09538 : le droit d'écrire le chemin (`sources:declare`) ne dit rien du
+    # contenu du manifeste. Sans ce contrôle, une archive fabriquée déclare une source
+    # avec la connexion privée d'un autre et le dépôt de son choix, que la publication
+    # rendrait ensuite collectable. Refus en entier, comme pour un chemin interdit.
+    _refuse_connections(
+        await foreign_manifests(
+            conn,
+            user,
+            workdir,
+            space_id,
+            access.slug,
+            access.repo_url,
+            access.read_username,
+            access.read_token,
+            archived_manifests(archived),
+        )
+    )
 
     async def plan(
         ctx: ViewContext, before: DraftState, _tx: asyncpg.Connection
     ) -> tuple[RestorePlan, list[DraftObject] | None]:
+        # Règle de sécurité (ticket 280c9dc9) : l'archive choisit ses chemins et leur
+        # contenu ; un chemin qui est, dans le dépôt, un lien symbolique poussé sur la
+        # forge ferait écrire ce contenu dans un fichier du serveur. Refusé ici, par un
+        # code nommé, plutôt que laissé à la vue qui ignorerait l'objet en silence
+        # (`views._apply`) : la personne sait que son archive n'est pas restaurée.
+        if linked_paths(ctx.path, archived):
+            raise ApiError("draft_path_invalid", status_code=400)
         if REFERENTIEL_INTERNAL_WRITE not in capabilities:
             _refuse(internal_referentiel_paths(ctx.path, archived))
         heads = await tree_listing(ctx.path, ctx.env, ctx.head)

@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { companionMcpApi } from '../../apiClient'
 import type { CompanionMcpEntry, CompanionMcpProposal, MyCompanionMcp } from '../../apiClient'
 import { errorMessages } from '../../errors'
+import { isComposing } from '../../keyboard'
 import { BusyButton } from '../../components/BusyButton'
 import { ErrorList } from '../../components/ErrorList'
 import { MY_MCP_KEY, McpAccess, McpAccessBadge, accessInTrouble } from '../McpAccess'
@@ -179,8 +180,9 @@ function ProposeForm({ data, onChanged }: { data: MyCompanionMcp; onChanged: (ne
     propose.mutate()
   }
   const onEnter = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    // Entrée propose le MCP, sans envoyer le formulaire de la page.
-    if (e.key !== 'Enter') return
+    // Entrée propose le MCP, sans envoyer le formulaire de la page ; pas pendant une
+    // composition, où elle valide les caractères (61153ea5).
+    if (e.key !== 'Enter' || isComposing(e)) return
     e.preventDefault()
     send()
   }

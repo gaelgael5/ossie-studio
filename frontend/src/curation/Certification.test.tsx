@@ -42,12 +42,17 @@ afterEach(() => vi.unstubAllGlobals())
 
 describe('Certification d’un asset (ticket bee7bfb1)', () => {
   it('niveau restreint grisé sans la capacité ; un niveau ouvert s’assigne', async () => {
+    // Ticket aa63e0f2 : l'écriture relit aussi le compteur du brouillon de l'en-tête.
+    const invalidated = vi.spyOn(QueryClient.prototype, 'invalidateQueries')
     const calls = panel(false)
     expect(screen.getByRole('radio', { name: /Or/ })).toBeDisabled()
     await userEvent.setup().click(screen.getByRole('radio', { name: /Argent/ }))
     await waitFor(() => expect(calls.length).toBe(1))
     expect(calls[0].path).toBe('/api/spaces/s1/branches/b1/sources/app/curation/certification')
     expect(JSON.parse(calls[0].body!)).toEqual({ path: 'order.schema.yaml', certification: 'argent' })
+    await waitFor(() => expect(invalidated).toHaveBeenCalledWith({ queryKey: ['draft'] }))
+    expect(invalidated).toHaveBeenCalledWith({ queryKey: ['draftChanges'] })
+    invalidated.mockRestore()
   })
 
   it('avec la capacité, le niveau restreint est proposé', () => {

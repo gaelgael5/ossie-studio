@@ -1,4 +1,5 @@
 import { createContext, useContext, useState, type ReactNode } from 'react'
+import { useRawReadOnly } from './rawReadOnly'
 import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
@@ -11,6 +12,7 @@ import { EnrichPanel } from '../components/EnrichPanel'
 import { ErrorList } from '../components/ErrorList'
 import { ASSET, CREATE, DELETE, UPDATE, useKindRights } from '../kindRights'
 import { EyeIcon } from './RawPreview'
+import { refreshAfterDraftWrite } from '../draftRefresh'
 
 // Gestion de l'asset depuis l'explorateur raw (demande de Gael, 22/11/2026) :
 // créer l'asset d'un objet, le retirer, et choisir les champs exposés d'un clic
@@ -59,8 +61,10 @@ export function AssetEditorProvider({
   // Droits par genre (ticket 6aee9bd6), comme le serveur : sur un objet pas encore retenu,
   // l'œil et « Créer un asset » créent l'asset ; sur un asset retenu, ils le modifient.
   const can = useKindRights(spaceId)
-  const canWrite = detail.exposure.retained ? can(ASSET, UPDATE) : can(ASSET, CREATE)
-  const canDelete = can(ASSET, DELETE)
+  // Source déclarée dans le brouillon d'un autre (ticket 490a4b3c) : lecture seule.
+  const readOnly = useRawReadOnly()
+  const canWrite = !readOnly && (detail.exposure.retained ? can(ASSET, UPDATE) : can(ASSET, CREATE))
+  const canDelete = !readOnly && can(ASSET, DELETE)
   const queryClient = useQueryClient()
   const [messages, setMessages] = useState<string[]>([])
   const [confirming, setConfirming] = useState<'asset' | 'lastField' | null>(null)
@@ -71,11 +75,10 @@ export function AssetEditorProvider({
   const refresh = async (result?: { domain_changes?: DomainChange[] }) => {
     setMessages([])
     setDomainChanges(result?.domain_changes ?? [])
-    await Promise.all(
-      ['rawObject', 'rawFolder', 'rawSearch', 'curation', 'domain', 'domains'].map((key) =>
-        queryClient.invalidateQueries({ queryKey: [key] }),
-      ),
-    )
+    // Compteur du brouillon (ticket aa63e0f2) ; « curation » ne nommait aucune lecture.
+    await refreshAfterDraftWrite(queryClient, [
+      'rawObject', 'rawFolder', 'rawSearch', 'curationAssets', 'curationAsset', 'domain', 'domains',
+    ])
   }
   const onError = (err: unknown) => setMessages(errorMessages(t, err))
   const retain = useMutation({
@@ -362,11 +365,7 @@ export function EnrichTab({
         }}
         onSaved={() => {
           setNotice(t('rawEnrichSaved'))
-          void Promise.all(
-            ['enrichment', 'rawObject', 'curation'].map((key) =>
-              queryClient.invalidateQueries({ queryKey: [key] }),
-            ),
-          )
+          void refreshAfterDraftWrite(queryClient, ['enrichment', 'rawObject', 'curationAssets', 'curationAsset'])
         }}
       />
     </div>

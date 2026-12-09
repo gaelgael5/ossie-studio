@@ -54,6 +54,21 @@ const LIST = [
   summary('CTR-SOAP', 'Service SOAP', 'wsdl'),
 ]
 
+// Un contrat de fichiers cité par des flux (ticket 9d0054a7) : le flux nomme le fichier.
+const FILES_DETAIL = {
+  ...summary('CTR-FICHIERS', 'Contrat de test', 'fichiers'),
+  tags: [],
+  tag_vocabulary: [],
+  versions: [],
+  document_list: [],
+  operations: [],
+  files: [{ key: 'fichier-b', name: 'FICHIER_B' }],
+  flows: [
+    { ref: 'flux/REL-TRANSPORTE', name: 'Transporte le fichier', path: 'p', operation: '', fichier: 'fichier-b', broken: '' },
+    { ref: 'flux/REL-ANCIEN', name: 'Ancien flux', path: 'p', operation: '', fichier: 'fichier-z', broken: 'flow_file_unknown' },
+  ],
+}
+
 const DETAIL = {
   ...summary('CTR-COMMANDES', 'API Commandes', 'openapi'),
   tags: [],
@@ -114,7 +129,7 @@ const RAW_PICKUP = {
   in_source: 'colis-21',
 }
 
-function setup(options: { capabilities?: string[]; at?: string; analysis?: Record<string, unknown> } = {}) {
+function setup(options: { capabilities?: string[]; at?: string; analysis?: Record<string, unknown>; shareable?: boolean } = {}) {
   const calls: { method: string; path: string; body?: string }[] = []
   const capabilities = options.capabilities ?? ['contrats:read', 'contrats:write']
   // État des contrats (domaine compris) : un changement de domaine est relu par la liste.
@@ -156,7 +171,9 @@ function setup(options: { capabilities?: string[]; at?: string; analysis?: Recor
         body = { key: 'readme', subject: 'README du dépôt', version: 'v2', origin: 'raw', source: 'depot-commandes', path: 'docs/README.md', editable: false, available: true, text: '# Dépôt\n' }
       } else if (path === `${BASE}/CTR-COMMANDES/documents/authentification`) {
         body = { key: 'authentification', subject: 'Authentification', version: '', origin: 'written', source: '', path: '', editable: true, available: true, text: '' }
-      } else if (path.startsWith(`${BASE}/CTR-COMMANDES`)) body = DETAIL
+      } else if (path === `${BASE}/CTR-COMMANDES/diffusion`) body = { published: true, can_share: false, link: null }
+      else if (path.startsWith(`${BASE}/CTR-COMMANDES`)) body = { ...DETAIL, shareable: options.shareable ?? false }
+      else if (path === `${BASE}/CTR-FICHIERS`) body = FILES_DETAIL
       // Fiche d'un contrat qui vient d'être créé : vide.
       else if (path.startsWith(`${BASE}/CTR-`)) {
         body = { ...summary(path.split('/').pop() ?? '', 'Nouveau', 'wsdl'), tags: [], tag_vocabulary: [], versions: [], document_list: [], operations: [], flows: [] }
@@ -270,6 +287,18 @@ describe('Espace Contrats — liste (ticket 872a2cd7)', () => {
     await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === BASE)).toBe(true))
     const post = calls.find((c) => c.method === 'POST' && c.path === BASE)!
     expect(JSON.parse(post.body!)).toMatchObject({ name: 'Évènements commandes', format: 'avro', domain: 'evenements' })
+  })
+
+  it('créer un contrat au format Fichiers (ticket c568a195)', async () => {
+    const calls = setup({ at: '/contrats/domaines/ventes' })
+    await userEvent.click(await screen.findByRole('button', { name: '+ Nouveau contrat' }))
+    const dialog = screen.getByRole('dialog', { name: 'Nouveau contrat' })
+    await userEvent.type(within(dialog).getByLabelText('Nom'), 'Contrat de test')
+    await userEvent.selectOptions(within(dialog).getByLabelText('Format'), 'Fichiers')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Créer le contrat' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === BASE)).toBe(true))
+    const post = calls.find((c) => c.method === 'POST' && c.path === BASE)!
+    expect(JSON.parse(post.body!)).toMatchObject({ name: 'Contrat de test', format: 'fichiers', domain: 'ventes' })
   })
 
   it('sans « Contrats : modifier », pas de création', async () => {
@@ -435,6 +464,34 @@ describe('Espace Contrats — fiche (ticket 872a2cd7)', () => {
       '/cartographie/objets/flux/REL-ENVOIE',
     )
     expect(within(flows).getByText(/n’existe dans aucune version du contrat/)).toBeInTheDocument()
+  })
+
+  it('un contrat de fichiers : chaque flux nomme le fichier cité ; un fichier disparu est signalé (ticket 9d0054a7)', async () => {
+    setup({ at: '/contrats/CTR-FICHIERS' })
+    const flows = await screen.findByRole('region', { name: 'Flux qui l’utilisent' })
+    const transporte = within(flows).getByRole('link', { name: 'Transporte le fichier' }).closest('li') as HTMLElement
+    expect(within(transporte).getByText('FICHIER_B')).toBeInTheDocument()
+    expect(within(flows).getByText(/le fichier « fichier-z » n’existe dans aucune version du contrat/)).toBeInTheDocument()
+  })
+
+  // Contrat OpenAPI diffusable (ticket 4fe25600) : un lien « PDF » par version lisible, pour
+  // toute personne qui lit le contrat ; aucun pour une version signalée ou indisponible.
+  it('un lien PDF par version lisible quand le format a son rendu', async () => {
+    setup({ at: '/contrats/CTR-COMMANDES', capabilities: ['contrats:read'], shareable: true })
+    await screen.findByRole('heading', { level: 1, name: 'API Commandes' })
+    const versions = screen.getByRole('region', { name: 'Versions' })
+    expect(within(versions).getByRole('link', { name: 'Télécharger le PDF de la version v1' })).toHaveAttribute(
+      'href',
+      `${BASE}/CTR-COMMANDES/versions/v1/pdf`,
+    )
+    expect(within(versions).queryByRole('link', { name: 'Télécharger le PDF de la version v2' })).toBeNull()
+  })
+
+  it('sans rendu pour le format : aucun lien PDF', async () => {
+    setup({ at: '/contrats/CTR-COMMANDES', shareable: false })
+    await screen.findByRole('heading', { level: 1, name: 'API Commandes' })
+    const versions = screen.getByRole('region', { name: 'Versions' })
+    expect(within(versions).queryByRole('link', { name: /PDF/ })).toBeNull()
   })
 
   it('sans « Contrats : modifier » : lecture seule', async () => {

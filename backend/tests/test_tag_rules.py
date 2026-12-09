@@ -3,6 +3,7 @@ héritage, API (création automatique des tags manquants) et explorateur raw."""
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import pytest
@@ -21,11 +22,17 @@ from ossie_studio.governance.tag_rules import (
     short_name,
 )
 from ossie_studio.parsers.conventions import dump_schema
-from ossie_studio.sources.explorer import SourceEntries, clear_caches, collect_source_entries
+from ossie_studio.sources.explorer import (
+    ExplorerObject,
+    SchemaRef,
+    SourceEntries,
+    clear_caches,
+    collect_source_entries,
+)
 from ossie_studio.sources.explorer_tags import apply_tag_rules
 from tests.conftest import create_plain_user, login
 from tests.raw_helpers import forge_collect, store_raw
-from tests.space_fixture import ApiSpace, make_api_space
+from tests.space_fixture import ApiSpace, forge_edit, make_api_space
 from tests.test_raw_explorer import _manifest, _tech
 
 
@@ -181,6 +188,31 @@ def test_chaine_qui_traverse_deux_sources(tmp_path: Path) -> None:
     got = _tags(apply_tag_rules(_sources(tmp_path), [rule]))
     assert got["BaseEntity"] == {"technique/entite": ("name", "BaseEntity", "")}
     assert got["Customer"] == {"technique/entite": ("", "", "BaseEntity")}
+
+
+def test_tag_transmis_par_la_mere_de_la_meme_source_quand_deux_sources_ont_le_meme_id() -> None:
+    # Ticket d12754d7 : le même dépôt sur deux branches donne deux `base.schema.yaml`.
+    # La fille de `b` hérite du tag par la mère de `b`, pas par celle de `a` (retirée).
+    def repo(slug: str) -> SourceEntries:
+        def obj(name: str, refs: tuple[SchemaRef, ...] = ()) -> ExplorerObject:
+            return ExplorerObject(
+                file=f"{name.lower()}.schema.yaml", title=name, kind="class", fields=0,
+                origin=f"src/{name}.cs", parser="csharp", badges=(), excluded_by="",
+                schema_id=f"{name.lower()}.schema.yaml", refs=refs,
+            )  # fmt: skip
+
+        child = obj("Child", (SchemaRef("", "inherits", "base.schema.yaml", ""),))
+        return SourceEntries(slug, slug, "git", "", True, [obj("Base"), child], [])
+
+    rule = _rule(when={"name": ["Base"]}, inherit_tags=True)
+    tagged = apply_tag_rules([repo("a"), repo("b")], [rule], {("a/base.schema.yaml", "service")})
+    got = {(s.slug, o.title): [t.via_title for t in o.tags] for s in tagged for o in s.objects}
+    assert got == {
+        ("a", "Base"): [],
+        ("a", "Child"): [],
+        ("b", "Base"): [""],
+        ("b", "Child"): ["Base"],
+    }
 
 
 def test_correspondance_directe_prime_sur_l_heritage(tmp_path: Path) -> None:
@@ -353,6 +385,93 @@ async def test_api_regle_invalide_et_suppression(sp: ApiSpace, no_builtin: None)
     assert (await sp.client.put(f"{url}/x", json=ok)).status_code == 200
     assert (await sp.client.delete(f"{url}/x")).status_code == 204
     assert (await sp.client.get(url)).json()["rules"] == []
+
+
+# --- Créer ne remplace jamais (ticket d86cb6ef) ------------------------------------
+
+
+async def test_api_creation_sur_un_id_pris_refusee_sans_rien_ecrire(
+    sp: ApiSpace, no_builtin: None
+) -> None:
+    url = f"{sp.base}/governance/tag-rules"
+    first = {"name": "Essai", "files": ["*.cs"], "tags": ["a"], "when": {"name": ["A"]}}
+    # Identifiant libre : même corps qu'un enregistrement sans le drapeau.
+    r = await sp.client.put(f"{url}/essai", params={"create": "true"}, json=first)
+    assert r.status_code == 200, r.text
+    assert r.json()["id"] == "essai" and r.json()["created_tags"] == ["a"]
+    assert r.json()["path"] == "governance/tag-rules/essai.yaml"
+
+    other = {"name": "Autre", "files": ["*.java"], "tags": ["b"], "when": {"name": ["B"]}}
+    r = await sp.client.put(f"{url}/essai", params={"create": "true"}, json=other)
+    assert r.status_code == 409, r.text
+    assert r.json() == {"error": "tag_rule_id_taken", "error_args": {"rule_id": "essai"}}
+    # Rien n'est écrit : ni la règle, ni le tag que la règle refusée citait.
+    (kept,) = (await sp.client.get(url)).json()["rules"]
+    assert kept["rule"]["name"] == "Essai" and kept["rule"]["tags"] == ["a"]
+    tags = {t["id"] for t in (await sp.client.get(f"{sp.base}/governance/tags")).json()["tags"]}
+    assert "a" in tags and "b" not in tags
+
+
+async def test_api_modification_sans_drapeau_remplace_toujours(
+    sp: ApiSpace, no_builtin: None
+) -> None:
+    """Le crayon et « Activer / Désactiver » renvoient la règle entière par la même
+    route, sans le drapeau : inchangés."""
+    url = f"{sp.base}/governance/tag-rules"
+    body = {"name": "Essai", "files": ["*.cs"], "tags": ["a"], "when": {"name": ["A"]}}
+    assert (await sp.client.put(f"{url}/essai", json=body)).status_code == 200
+    r = await sp.client.put(f"{url}/essai", json={**body, "enabled": False})
+    assert r.status_code == 200, r.text
+    r = await sp.client.put(
+        f"{url}/essai", params={"create": "false"}, json={**body, "name": "Renommée"}
+    )
+    assert r.status_code == 200, r.text
+    (kept,) = (await sp.client.get(url)).json()["rules"]
+    assert kept["rule"]["name"] == "Renommée" and kept["rule"]["enabled"] is True
+
+
+async def test_api_creation_refusee_sur_une_regle_publiee_ou_un_fichier_illisible(
+    sp: ApiSpace, no_builtin: None
+) -> None:
+    """L'identifiant est pris dès que le fichier existe dans la branche vue, même
+    hors du brouillon (posé par quelqu'un d'autre) et même s'il ne se lit pas."""
+    forge_edit(
+        sp,
+        {
+            "governance/tag-rules/publiee.yaml": yaml.safe_dump(
+                {"id": "publiee", "files": ["*.cs"], "tags": ["a"], "when": {"name": ["A"]}}
+            ),
+            "governance/tag-rules/cassee.yaml": "ceci: [n'est pas: une règle",
+        },
+    )
+    url = f"{sp.base}/governance/tag-rules"
+    body = {"files": ["*.java"], "tags": ["b"], "when": {"name": ["B"]}}
+    for rule_id in ("publiee", "cassee"):
+        r = await sp.client.put(f"{url}/{rule_id}", params={"create": "true"}, json=body)
+        assert r.status_code == 409, r.text
+        assert r.json()["error_args"] == {"rule_id": rule_id}
+    by_id = {x["id"]: x for x in (await sp.client.get(url)).json()["rules"]}
+    assert by_id["publiee"]["rule"]["files"] == ["*.cs"]
+    assert by_id["cassee"]["rule"] is None
+
+
+async def test_api_creation_sur_l_id_d_une_regle_fournie_ou_invalide(sp: ApiSpace) -> None:
+    url = f"{sp.base}/governance/tag-rules"
+    body = {"files": ["*.cs"], "tags": ["s"], "when": {"name": ["X"]}}
+    r = await sp.client.put(
+        f"{url}/ossie-csharp-aspnet-controllers", params={"create": "true"}, json=body
+    )
+    assert r.status_code == 409, r.text
+    assert r.json() == {
+        "error": "tag_rule_id_taken",
+        "error_args": {"rule_id": "ossie-csharp-aspnet-controllers"},
+    }
+    # Préfixe réservé sans règle fournie de ce nom, majuscules, espaces : l'identifiant
+    # reste refusé pour ce qu'il est, pas pour une collision.
+    for bad in ("ossie-perso", "Essai", "mon essai"):
+        r = await sp.client.put(f"{url}/{bad}", params={"create": "true"}, json=body)
+        assert r.status_code == 400 and r.json()["error"] == "tag_rule_invalid", r.text
+    assert all(x["builtin"] for x in (await sp.client.get(url)).json()["rules"])
 
 
 async def test_api_decompte_et_apercu_sur_l_index(
@@ -694,3 +813,140 @@ def test_motifs_glob_et_regex() -> None:
     assert path_matches("src/Api/X.cs", ("/src/.*\\.cs/",)) == "/src/.*\\.cs/"
     assert is_valid_pattern("*.cs") and is_valid_pattern("/(FACT|FCT)_[A-Z]{2,}/")
     assert not is_valid_pattern("/(a+)+$/") and not is_valid_pattern("/" + "a" * 201 + "/")
+
+
+# --- Expressions à retour arrière explosif (ticket a25d5ee4) ------------------------
+
+# Les trois motifs du ticket, et les autres familles qui font exploser le moteur `re`
+# sur un texte de 512 caractères qui ne correspond pas : alternatives qui se recouvrent
+# sous une répétition, répétitions imbriquées à travers deux groupes, répétition d'un
+# élément facultatif, plus de deux répétitions larges qui lisent les mêmes caractères.
+CATASTROPHIC = [
+    r"/(.|\w)+_dto/",
+    r"/(a|aa)+b/",
+    r"/(_|__)+x/",
+    r"/((a+))+b/",
+    r"/(?:a?){30}a{30}/",
+    r"/.*_.*_.*_.*x/",
+    r"/\w*\w*\w*x/",
+    # Ambigu seulement sans la casse (critère 6).
+    r"/(ab|AB)+c/",
+    # La forme déroulée de `(?:a?){30}` : trente façons de plus, en chaîne.
+    "/" + "a?" * 30 + "a{30}/",
+    # Un intervalle de lettres grecques, que `\w` lit aussi.
+    "/([\u03b1-\u03b4]|\\w\\w)+z/",
+    r"/\w+_\w+_\w+x/",
+    # Trois `\w+` séparés par des `\s*` facultatifs : une seule chaîne.
+    r"/\w+\s*\w+\s*\w+x/",
+]
+# Textes qui ne correspondent pas : c'est l'échec qui déclenche le retour arrière.
+_HOSTILE = ["a" * 511 + "-", "_" * 511 + "-", "ab" * 255 + "--", "\u03b1" * 511 + "-"]
+
+
+@pytest.mark.parametrize("pattern", CATASTROPHIC)
+def test_motif_a_retour_arriere_explosif_evalue_en_temps_lineaire(pattern: str) -> None:
+    """Décision de Gael (ticket a25d5ee4) : moteur RE2, sans retour arrière. Un motif qui
+    figeait `re` s'évalue en moins de 50 ms sur un texte hostile de 512 caractères, avec
+    ou sans la casse — qu'il soit accepté ou refusé par la garde des quantificateurs
+    imbriqués, gardée (`(a+)+`)."""
+    from tests.test_import_contracts import deadline
+
+    with deadline(5):
+        started = time.perf_counter()
+        for text in _HOSTILE:
+            assert not pattern_matches(text, pattern)
+            assert not pattern_matches(text, pattern, fold=True)
+            assert path_matches(text, (pattern,)) is None
+        assert time.perf_counter() - started < 0.05 * len(_HOSTILE)
+
+
+def test_motifs_du_ticket_acceptes_avec_leur_sens() -> None:
+    """Les trois motifs du ticket, refusés par l'ancienne analyse heuristique, sont
+    acceptés sous RE2 (ils n'y explosent plus) et gardent leur sens."""
+    cases = {r"/(.|\w)+_dto/": "user_dto", r"/(a|aa)+b/": "aaab", r"/(_|__)+x/": "___x"}
+    for pattern, text in cases.items():
+        assert is_valid_pattern(pattern), pattern
+        data = {"files": ["*.cs"], "tags": ["t"], "when": {"name": [pattern]}}
+        _rule, errors = parse_rule("r", data)
+        assert errors == [], pattern
+        assert pattern_matches(text, pattern) and not pattern_matches(text + "-", pattern)
+
+
+# Constructions que `re` accepte et que RE2 ne sait pas compiler (pas de retour arrière) :
+# référence arrière, regards avant et arrière, groupe atomique, quantificateur possessif,
+# `\Z`, répétition au-delà de 1 000.
+UNSUPPORTED = [
+    r"/(\w)\1/",
+    r"/(?P<x>a)(?P=x)/",
+    r"/(?<=a)b/",
+    r"/(?<!a)b/",
+    r"/a(?=b)\w/",
+    r"/a(?!b)\w/",
+    r"/(?>a+)b/",
+    r"/a++b/",
+    r"/a\Z/",
+    r"/a{1,1001}/",
+]
+
+
+@pytest.mark.parametrize("pattern", UNSUPPORTED)
+def test_motif_que_re2_ne_compile_pas_refuse(pattern: str) -> None:
+    """Décision de Gael (ticket a25d5ee4) : refusé à l'enregistrement par le code de la
+    règle (`tag_rule_pattern_invalid`, en condition comme en motif de fichiers), et une
+    règle déjà écrite avec lui ne correspond jamais."""
+    import re
+
+    re.compile(pattern[1:-1])  # lisible par `re` : c'est bien RE2 qui le refuse
+    assert not is_valid_pattern(pattern)
+    for data in ({"when": {"name": [pattern]}}, {"files": [pattern], "when": {"kind": ["*"]}}):
+        _rule, errors = parse_rule("r", {"files": ["*.cs"], "tags": ["t"], **data})
+        assert "tag_rule_pattern_invalid" in errors
+    assert not pattern_matches("aab", pattern) and path_matches("aab", (pattern,)) is None
+
+
+def test_motif_sans_la_casse_et_classes_de_caracteres_sous_re2() -> None:
+    """`fold=True` passe par RE2 sans la casse. Sous RE2, `\\w`, `\\d`, `\\s` ne lisent que
+    l'ASCII (changement assumé, annoncé) ; une lettre accentuée s'écrit `\\pL`."""
+    assert pattern_matches("FACT_PARCEL", "/fact_[a-z]+/", fold=True)
+    assert not pattern_matches("FACT_PARCEL", "/fact_[a-z]+/")
+    assert pattern_matches("aBabC", "/(ab|AB)+c/", fold=True)
+    assert not pattern_matches("café", r"/\w+/")
+    assert pattern_matches("café", r"/\pL+/")
+    assert pattern_matches("CAFÉ_X", r"/\pL+_x/", fold=True)
+
+
+LEGITIMATE = [
+    r"/FACT_[A-Z]+/",
+    r"/(?P<nom>[A-Za-z0-9_]+?)_HK/",
+    r"/(Get|Set)Handler/",
+    r"/(FACT|FCT)_[A-Z]{2,}/",
+    r"/.*EMAIL/",
+    r"/src/.*\.cs/",
+    r"/.*Service.*/",
+    r"/[A-Z][a-z]+(Dto|DTO)/",
+    r"/(\w|-)+_v[0-9]+/",
+    r"/[a-z]+_[a-z]+_id/",
+    # Trois répétitions, séparées par un caractère qu'elles ne lisent pas : linéaire.
+    r"/[A-Z]+_[A-Z]+_[A-Z]+/",
+    "/" + "a?" * 8 + "a{8}/",
+    r"/\w+\s+\w+/",
+    r"/\d+\s*[a-z]+/",
+    r"/.*Generated.*/",
+]
+
+
+@pytest.mark.parametrize("pattern", LEGITIMATE)
+def test_motif_legitime_toujours_accepte(pattern: str) -> None:
+    """Critère 4 : accepté, avec son sens, et évalué vite sur un texte hostile."""
+    from tests.test_import_contracts import deadline
+
+    assert is_valid_pattern(pattern)
+    with deadline(5):
+        started = time.perf_counter()
+        for text in _HOSTILE:
+            pattern_matches(text, pattern, fold=True)
+        assert time.perf_counter() - started < 0.05 * len(_HOSTILE)
+    assert pattern_matches("FACT_PARCEL", r"/FACT_[A-Z]+/")
+    assert pattern_matches("GetHandler", r"/(Get|Set)Handler/")
+    assert not pattern_matches("PutHandler", r"/(Get|Set)Handler/")
+    assert pattern_matches("customer_email", r"/.*EMAIL/", fold=True)

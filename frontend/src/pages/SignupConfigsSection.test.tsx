@@ -144,6 +144,17 @@ describe('Configurations d’inscription', () => {
     expect(await screen.findByText(/« exemple.fr » figure dans deux configurations/)).toBeInTheDocument()
   })
 
+  // Ticket ffdb14e7 : le serveur refuse une équipe qui porte le profil administrateur.
+  it('équipe au profil administrateur : affiche le refus du serveur, qui la nomme', async () => {
+    setup({ refuse: { error: 'signup_config_team_admin', error_args: { team: 'Direction' } } })
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: '+ Ajouter une configuration' }))
+    await user.selectOptions(screen.getByLabelText('Équipe d’arrivée (facultatif)'), 't1')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer les configurations' }))
+    expect(await screen.findByText(/L’équipe « Direction » porte le profil administrateur/)).toBeInTheDocument()
+    expect(screen.queryByText('Configurations enregistrées.')).not.toBeInTheDocument()
+  })
+
   it('sans droit de modifier : lecture seule', async () => {
     setup({ configs: [TEAM_CONFIG], readOnly: true })
     expect(await screen.findByDisplayValue('exemple.fr')).toBeDisabled()

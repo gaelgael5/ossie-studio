@@ -29,7 +29,7 @@ from urllib.parse import quote, unquote, urlencode, urlsplit
 import asyncpg
 from pydantic import Field
 
-from ossie_studio.mcp_surface.branch import BranchArgs, ViewParam
+from ossie_studio.mcp_surface.branch import BranchArgs, ViewParam, visible_spaces
 from ossie_studio.mcp_surface.core import PrimitiveContext, PrimitiveError
 from ossie_studio.mcp_surface.document_reads import require_read, resolve_document_type
 from ossie_studio.spaces.service import db_get_space
@@ -251,7 +251,13 @@ async def get_current_page(ctx: PrimitiveContext, _args: ViewParam) -> dict[str,
             ),
         }
     path = str(row["path"])
-    space = await db_get_space(ctx.conn, row["space_id"]) if row["space_id"] else None
+    # Revu à la lecture, pour la personne (ticket 66be96c1) : un accès perdu depuis le
+    # message (équipe détachée) ne laisse pas la page rendre le slug et le nom de l'espace.
+    # La primitive ne prend pas d'espace : le contrôle par espace du serveur ne la couvre pas.
+    space = None
+    if row["space_id"] and ctx.user is not None:
+        visible = await visible_spaces(ctx.conn, ctx.user)
+        space = next((s for s in visible if s.id == row["space_id"]), None)
     selected = row["selected"]
     if isinstance(selected, str):
         selected = json.loads(selected)

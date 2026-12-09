@@ -178,3 +178,29 @@ def test_parseable_lit_cartographie_referentiels_domaines(tmp_path: Path) -> Non
         "domaines/x.domain.yaml",
         "referentiels/r/valeurs.json",
     ]
+
+
+def test_asset_hors_du_dossier_des_assets_compte_comme_absent(tmp_path: Path) -> None:
+    # Ticket df6793fa : la règle ne teste l'existence d'aucun fichier hors de
+    # `sources/<source>/assets/` ; un chemin invalide est un asset absent.
+    outside = tmp_path / "secret.schema.yaml"
+    outside.write_text("title: secret\n")
+    _present(tmp_path, "site")
+    (tmp_path / "sources/colis/assets/sub").mkdir()
+    (tmp_path / "sources/colis/assets/sub/site.schema.yaml").write_text("title: site\n")
+    (tmp_path / "sources/colis/assets/lien.schema.yaml").symlink_to(outside)
+    paths = [
+        "../../../secret.schema.yaml",
+        str(outside),
+        "sub/site.schema.yaml",
+        "lien.schema.yaml",
+    ]
+    datasets = [_dataset("site")]
+    for i, path in enumerate(paths):
+        ds = _dataset(f"d{i}")
+        ds.asset = AssetRef("colis", path)
+        datasets.append(ds)
+    write_domain(tmp_path, Domain(name="pudo", label="Pudo", datasets=datasets))
+    [finding] = DomainRule().check(tmp_path)
+    assert finding.message_code == "domain_assets_missing"
+    assert finding.args["count"] == str(len(paths))

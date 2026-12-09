@@ -74,10 +74,19 @@ class ExportResult:
 
 def label_text(value: str) -> str:
     """Un libellé sûr dans une chaîne Mermaid entre guillemets : entités pour `"`, `<`,
-    `>`, `#` ; retours à la ligne aplatis."""
+    `>`, `#`, `\\` et l'accent grave ; retours à la ligne aplatis."""
     flat = " ".join(value.split())
+    # Ticket e19129ab : `\` ouvre un échappement dans la chaîne YAML du bloc `@{ … }` de la
+    # 11, et `"` suivi d'un accent grave une chaîne Markdown dans la 10. L'entité garde le
+    # nom tel quel au dessin, là où `/` (choix de `diagram_text.quoted`) le changerait.
+    # `#` passe en premier : sinon le `#` des entités ajoutées serait échappé à son tour.
     return (
-        flat.replace("#", "#35;").replace('"', "#quot;").replace("<", "#lt;").replace(">", "#gt;")
+        flat.replace("#", "#35;")
+        .replace('"', "#quot;")
+        .replace("<", "#lt;")
+        .replace(">", "#gt;")
+        .replace("\\", "#92;")
+        .replace("`", "#96;")
     )
 
 
@@ -216,7 +225,9 @@ def _node(
         return
     if node.frame is not None:
         mid = out.node_id(node.id)
-        out.lines.append(f'{indent}subgraph {mid}["{label_text(node.frame or " ")}"]')
+        # Ticket e19129ab : `[""]` est une erreur d'analyse Mermaid ; le repli vient après
+        # `label_text`, qui aplatit les espaces (un repli `" "` passé avant y disparaît).
+        out.lines.append(f'{indent}subgraph {mid}["{label_text(node.frame) or " "}"]')
         for child in node.children:
             _node(child, indent + "  ", out, objects, archimate_of, cat, result, layers, placed)
         out.lines.append(f"{indent}end")

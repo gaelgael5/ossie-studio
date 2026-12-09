@@ -9,12 +9,15 @@ import { PageHeader } from '../components/PageHeader'
 import { BranchHistory } from '../components/BranchHistory'
 import { useSession } from '../hooks'
 import { SpaceTeamsSection } from './SpaceTeamsSection'
+import { SpaceRightsSection } from './SpaceRightsSection'
 import { CreateButton, CreatePanel } from '../components/CreatePanel'
 import { BaseBranchPicker } from '../components/BaseBranchPicker'
 import { BusyButton } from '../components/BusyButton'
+import { RestoreLostDialog, restoreLostPaths } from '../components/RestoreLostDialog'
 import { CredentialBlock } from '../components/CredentialBlock'
 import { SpacePlugins } from './SpacePlugins'
 import { WatchPanel } from '../components/BranchWatch'
+import { useOptionalWorkspace } from '../workspace'
 
 export function SpaceDetailPage() {
   const { t, i18n } = useTranslation()
@@ -47,7 +50,18 @@ export function SpaceDetailPage() {
     setMessages(errorMessages(t, err))
   }
 
-  const viewedId = branches.data?.viewed_branch_id ?? null
+  // Repli quand rien de valide n'est enregistré (ticket 86597a46) : la même branche que
+  // WorkspaceProvider retient — la sienne si cette fiche est celle de l'espace de travail,
+  // sinon la première. Sans lui, la liste montrait la première branche comme regardée et
+  // les sections « Mon brouillon » et « Versions » manquaient. Repli purement d'écran,
+  // volontaire : enregistrer une branche regardée sans geste de la personne, ou changer le
+  // sens de `viewed_branch_id: null` côté serveur, est réservé à Gael.
+  const ws = useOptionalWorkspace()
+  const listed = branches.data?.branches ?? []
+  const valid = (id: string | null | undefined): id is string => !!id && listed.some((b) => b.id === id)
+  const recorded = branches.data?.viewed_branch_id
+  const wsBranch = ws?.spaceId === spaceId ? ws.branchId : null
+  const viewedId = valid(recorded) ? recorded : valid(wsBranch) ? wsBranch : (listed[0]?.id ?? null)
   // Mon brouillon sur la branche regardée : ce que j'ai modifié, pas encore publié.
   const draft = useQuery({
     queryKey: ['draft', spaceId, viewedId],
@@ -98,9 +112,14 @@ export function SpaceDetailPage() {
     },
     onError,
   })
+  // Décision de Gael (ticket 35c565de) : un retour qui ferait perdre des fichiers créés est
+  // refusé par le serveur avec leur liste ; la fenêtre la montre et renvoie la demande avec.
+  const [lostAsked, setLostAsked] = useState<{ number: number; paths: string[] } | null>(null)
   const restoreVersion = useMutation({
-    mutationFn: (number: number) => api.restoreVersion(spaceId, viewedId as string, number),
+    mutationFn: ({ number, createdLost }: { number: number; createdLost: string[] }) =>
+      api.restoreVersion(spaceId, viewedId as string, number, createdLost),
     onSuccess: async (res) => {
+      setLostAsked(null)
       setMessages([])
       setNotice(
         res.already_current
@@ -109,7 +128,16 @@ export function SpaceDetailPage() {
       )
       await refreshVersionArea()
     },
-    onError,
+    onError: (err, { number }) => {
+      const lost = restoreLostPaths(err)
+      if (lost) {
+        setMessages([])
+        setLostAsked({ number, paths: lost })
+        return
+      }
+      setLostAsked(null)
+      onError(err)
+    },
   })
 
   // Onglet dans l'URL (?onglet=historique) : un lien ou un rechargement y ramène.
@@ -243,7 +271,7 @@ export function SpaceDetailPage() {
               <select
                 id="viewed"
                 className="select"
-                value={data.viewed_branch_id ?? ''}
+                value={viewedId ?? ''}
                 onChange={(e) => {
                   setNotice('')
                   setViewed.mutate(e.target.value)
@@ -372,7 +400,7 @@ export function SpaceDetailPage() {
                                   onClick={() => {
                                     setMessages([])
                                     if (window.confirm(t('restoreVersionConfirm', { number: v.number }))) {
-                                      restoreVersion.mutate(v.number)
+                                      restoreVersion.mutate({ number: v.number, createdLost: [] })
                                     }
                                   }}
                                 >
@@ -423,6 +451,18 @@ export function SpaceDetailPage() {
           <div className="empty-note">{t('noBranches')}</div>
         </div>
       )}
+      {lostAsked ? (
+        <RestoreLostDialog
+          number={lostAsked.number}
+          paths={lostAsked.paths}
+          busy={restoreVersion.isPending}
+          onConfirm={() => restoreVersion.mutate({ number: lostAsked.number, createdLost: lostAsked.paths })}
+          onCancel={() => setLostAsked(null)}
+        />
+      ) : null}
+      {/* Ticket 19a24032 : hors du bloc des branches, pour qu'un espace tout juste créé,
+          sans branche encore, laisse déjà son créateur nommer d'autres administrateurs. */}
+      {tab === 'branches' || !(data && data.branches.length > 0) ? <SpaceRightsSection spaceId={spaceId} /> : null}
 
     </main>
   )

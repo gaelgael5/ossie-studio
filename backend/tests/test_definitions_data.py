@@ -25,9 +25,19 @@ from ossie_studio.definitions.format import (
     read_definitions,
     save_definition,
 )
-from ossie_studio.definitions.links import DatasetRef, FieldRef
+from ossie_studio.definitions.links import DataReader, DatasetRef, FieldRef
 from ossie_studio.definitions.rules import DefinitionRule
 from ossie_studio.domains.documents import Dataset, Domain, DomainField, render_domain
+from tests.linked_assets import (
+    LEAK_MARK,
+    LEAK_NAME,
+    LEAK_SOURCE,
+    LINK_FORMS,
+    PLAIN_NAME,
+    PLAIN_SOURCE,
+    has_plain,
+    linked_assets,
+)
 from tests.space_fixture import (
     ApiSpace,
     draft_write,
@@ -291,3 +301,109 @@ async def test_sans_lire_les_donnees_la_reference_seule(app: FastAPI, space: Api
         ]
     finally:
         await reader.aclose()
+
+
+# --- On n'ajoute que ce qu'on peut lire (ticket 518727da) ------------------------------------
+
+ABSENT_DATASET = DatasetRef("ventes", "inconnu")
+ABSENT_FIELD = FieldRef("crm", "clients.schema.yaml", "iban")
+
+
+def test_sans_lire_les_donnees_aucun_dataset_ni_champ_ne_s_ajoute(tmp_path: Path) -> None:
+    """Le refus est le même que la cible existe ou non ; un lien déjà présent, renvoyé tel
+    quel, n'est pas un ajout ; un lien se retire."""
+    _seed(tmp_path)
+    for dataset in (CLIENTS, ABSENT_DATASET):
+        with pytest.raises(DefinitionError) as refused:
+            save_definition(
+                tmp_path, Definition("a", "A", "x", datasets=(dataset,)), create=True,
+                reads_data=False,
+            )  # fmt: skip
+        assert refused.value.code == "forbidden", dataset
+    for ref in (STATUT, ABSENT_FIELD):
+        with pytest.raises(DefinitionError) as refused:
+            save_definition(
+                tmp_path, Definition("a", "A", "x", fields=(ref,)), create=True, reads_data=False
+            )
+        assert refused.value.code == "forbidden", ref
+    assert not (tmp_path / "definitions/a.yaml").exists()
+
+    cited = Definition("a", "A", "x", datasets=(CLIENTS,), fields=(STATUT,))
+    save_definition(tmp_path, cited, create=True)
+    # Les cibles déjà citées ont même disparu : gardées sans regarder si elles existent.
+    (tmp_path / ASSET).unlink()
+    kept = save_definition(
+        tmp_path,
+        Definition("a", "A", "y", datasets=(CLIENTS,), fields=(STATUT,)),
+        create=False,
+        reads_data=False,
+    )
+    assert (kept.text, kept.datasets, kept.fields) == ("y", (CLIENTS,), (STATUT,))
+    with pytest.raises(DefinitionError) as added:
+        save_definition(
+            tmp_path,
+            Definition("a", "A", "y", datasets=(CLIENTS,), fields=(STATUT, ABSENT_FIELD)),
+            create=False,
+            reads_data=False,
+        )
+    assert added.value.code == "forbidden"
+    removed = save_definition(tmp_path, Definition("a", "A", "y"), create=False, reads_data=False)
+    assert (removed.datasets, removed.fields) == ((), ())
+
+
+async def test_sans_lire_les_donnees_ajouter_un_dataset_ou_un_champ_repond_403(
+    app: FastAPI, space: ApiSpace
+) -> None:
+    forge_edit(
+        space,
+        {
+            "definitions/publiee.yaml": (
+                "cle: publiee\nterme: Publiée\ndefinition: x\n"
+                "datasets:\n- domaine: ventes\n  dataset: clients\n"
+                "champs:\n- source: crm\n  asset: clients.schema.yaml\n  champ: statut_client\n"
+            )
+        },
+    )
+    # Elle lit la cartographie, pas les données : chaque périmètre a son droit.
+    writer = await _as(
+        app,
+        "ana@example.org",
+        ["spaces:read", "definitions:read", "definitions:write", "cartographie:read"],
+    )
+    forbidden = (403, {"error": "forbidden", "error_args": {}})
+    try:
+        for links in (
+            {"datasets": [DATASET_BODY]},
+            {"datasets": [{"domain": "ventes", "dataset": "inconnu"}]},
+            {"fields": [FIELD_BODY]},
+            {"fields": [FIELD_BODY | {"field": "iban"}]},
+        ):
+            refused = await writer.post(_url(space), json=CLIENT_ACTIF | links)
+            assert (refused.status_code, refused.json()) == forbidden, links
+        fields = {"term": "Publiée", "text": "Nouveau texte."}
+        cited = {"datasets": [DATASET_BODY], "fields": [FIELD_BODY]}
+        kept = await writer.put(_url(space, "/publiee"), json=fields | cited)
+        assert kept.status_code == 200, kept.text
+        assert [f["found"] for f in kept.json()["fields"]] == [None]
+        more = cited | {"fields": [FIELD_BODY, FIELD_BODY | {"field": "id"}]}
+        added = await writer.put(_url(space, "/publiee"), json=fields | more)
+        assert (added.status_code, added.json()) == forbidden
+        removed = await writer.put(_url(space, "/publiee"), json=fields)
+        assert removed.status_code == 200, removed.text
+        assert (removed.json()["datasets"], removed.json()["fields"]) == ([], [])
+    finally:
+        await writer.aclose()
+
+
+@pytest.mark.parametrize("form", LINK_FORMS)
+def test_champ_d_asset_en_lien_symbolique_introuvable(tmp_path: Path, form: str) -> None:
+    # Ticket e0083d39 : la fiche d'une définition lisait l'asset à travers le lien.
+    tree = linked_assets(tmp_path, form)
+    reader = DataReader(tree.root)
+    assert reader.asset(LEAK_SOURCE, LEAK_NAME) is None
+    entry = reader.field_entry(FieldRef(LEAK_SOURCE, LEAK_NAME, "mot_de_passe_serveur"))
+    assert entry["found"] is False and LEAK_MARK not in str(entry)
+    if has_plain(form):
+        plain = reader.field_entry(FieldRef(PLAIN_SOURCE, PLAIN_NAME, "montant"))
+        assert (plain["found"], plain["asset_title"]) == (True, "Commande")
+    assert tree.intact()

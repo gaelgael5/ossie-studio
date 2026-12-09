@@ -43,6 +43,7 @@ function model(slug: string, name: string, extra: Record<string, unknown> = {}) 
     elements: 0,
     relationships: 0,
     keys: [],
+    refs: [],
     unused_documents: 0,
     errors: 0,
     preview: { boxes: [], links: [] },
@@ -62,6 +63,7 @@ const MODELS = [
     elements: 2,
     relationships: 1,
     keys: ['APP-BOUTIQUE', 'OBJ-COMMANDE', 'REL-ECRIT'],
+    refs: ['t/APP-BOUTIQUE', 't/OBJ-COMMANDE', 't/REL-ECRIT'],
     preview: {
       boxes: [
         { x: 40, y: 60, l: 200, h: 80, label: 'Boutique en ligne', kind: 'element' },
@@ -72,6 +74,7 @@ const MODELS = [
   }),
   model('reclamations', 'Réclamations', {
     keys: ['SRV-CLIENT'],
+    refs: ['t/SRV-CLIENT'],
     elements: 1,
     unused_documents: 1,
     errors: 1,
@@ -79,13 +82,21 @@ const MODELS = [
     dates: null,
   }),
 ]
-const OBJECTS = [
-  { key: 'APP-BOUTIQUE', name: 'Boutique en ligne' },
-  { key: 'SRV-CLIENT', name: 'Service client' },
-  { key: 'OBJ-FACTURE', name: 'Facture' },
-].map((o) => ({ ...o, type: 't', type_title: 'T', archimate: '', excerpt: '', properties: [], relations: 0, is_relation: false, source: null, target: null, path: 'p', dates: null, state: null }))
+function cartoObject(type: string, key: string, name: string, extra: Record<string, unknown> = {}) {
+  return { key, name, type, ref: `${type}/${key}`, type_title: 'T', archimate: '', excerpt: '', properties: [], relations: 0, is_relation: false, source: null, target: null, path: 'p', dates: null, state: null, ...extra }
+}
 
-function setup(options: { capabilities?: string[]; at?: string } = {}) {
+const OBJECTS = [
+  cartoObject('t', 'APP-BOUTIQUE', 'Boutique en ligne'),
+  cartoObject('t', 'SRV-CLIENT', 'Service client'),
+  cartoObject('t', 'OBJ-FACTURE', 'Facture'),
+]
+
+function setup(
+  options: { capabilities?: string[]; at?: string; models?: unknown[]; objects?: unknown[] } = {},
+) {
+  const models = options.models ?? MODELS
+  const objects = options.objects ?? OBJECTS
   const calls: { method: string; path: string; body?: string }[] = []
   const capabilities = options.capabilities ?? ['cartographie:read', 'cartographie:write']
   vi.stubGlobal(
@@ -97,8 +108,8 @@ function setup(options: { capabilities?: string[]; at?: string } = {}) {
       if (path === '/api/session') body = { authenticated: true, capabilities }
       else if (path === `${BASE}/catalogue`) body = CATALOG
       else if (path === `${BASE}/types`) body = { readonly: false, types: [] }
-      else if (path === `${BASE}/objets`) body = { readonly: false, objects: OBJECTS }
-      else if (path === `${BASE}/modeles` && method === 'GET') body = { readonly: false, models: MODELS, rules: ['metier', 'standard'] }
+      else if (path === `${BASE}/objets`) body = { readonly: false, objects }
+      else if (path === `${BASE}/modeles` && method === 'GET') body = { readonly: false, models, rules: ['metier', 'standard'] }
       else if (path === `${BASE}/processus`) body = { readonly: false, processes: [] }
       else if (path === `${BASE}/modeles` && method === 'POST') {
         const req = JSON.parse(String(init?.body)) as { slug: string; label: string }
@@ -176,13 +187,64 @@ describe('Cartographie — onglet Modèles (ticket 5a05c7bb)', () => {
     const contains = screen.getByRole('combobox', { name: 'Contient l’objet' })
     // Seuls les objets retenus par un modèle sont proposés.
     expect(within(contains).queryByRole('option', { name: /Facture/ })).not.toBeInTheDocument()
-    await user.selectOptions(contains, 'APP-BOUTIQUE')
+    await user.selectOptions(contains, 't/APP-BOUTIQUE')
     expect(screen.getByRole('link', { name: 'Boutique — vue applicative' })).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'Réclamations' })).not.toBeInTheDocument()
     await user.selectOptions(contains, '')
     await user.type(screen.getByRole('searchbox', { name: 'Rechercher un modèle…' }), 'reclam')
     expect(screen.queryByRole('link', { name: 'Boutique — vue applicative' })).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Réclamations' })).toBeInTheDocument()
+  })
+
+  // Bug 3b52c6c7 : une clé n'est unique que dans son type (ticket 421832ee).
+  const CRM = cartoObject('application', 'CRM', 'CRM')
+  const FICHE_CRM = cartoObject('objet-metier', 'CRM', 'Fiche client CRM')
+  const FLUX = cartoObject('flux', 'CRM', 'Flux CRM', { is_relation: true })
+
+  async function containsFilter() {
+    await screen.findByRole('link', { name: 'Vue applicative' })
+    return screen.getByRole('combobox', { name: 'Contient l’objet' })
+  }
+
+  it('même clé dans deux types, un seul retenu : seul celui-là est proposé, et il liste son modèle (bug 3b52c6c7)', async () => {
+    setup({
+      objects: [CRM, FICHE_CRM, FLUX],
+      models: [
+        model('vue-applicative', 'Vue applicative', { keys: ['CRM'], refs: ['application/CRM', 'flux/CRM'] }),
+        model('autre', 'Autre'),
+      ],
+    })
+    const contains = await containsFilter()
+    const values = within(contains).getAllByRole('option').map((o) => (o as HTMLOptionElement).value)
+    expect(values).toEqual(['', 'application/CRM', 'flux/CRM'])
+    expect(within(contains).queryByRole('option', { name: /Fiche client CRM/ })).not.toBeInTheDocument()
+    const user = userEvent.setup()
+    await user.selectOptions(contains, 'application/CRM')
+    expect(screen.getByRole('link', { name: 'Vue applicative' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Autre' })).not.toBeInTheDocument()
+    expect(contains).toHaveValue('application/CRM')
+    // Une relation retenue se filtre de la même façon (critère 3).
+    await user.selectOptions(contains, 'flux/CRM')
+    expect(screen.getByRole('link', { name: 'Vue applicative' })).toBeInTheDocument()
+  })
+
+  it('même clé dans deux types, chacun retenu par un modèle : deux choix, chacun liste le sien (bug 3b52c6c7)', async () => {
+    setup({
+      objects: [CRM, FICHE_CRM],
+      models: [
+        model('vue-applicative', 'Vue applicative', { keys: ['CRM'], refs: ['application/CRM'] }),
+        model('vue-metier', 'Vue métier', { keys: ['CRM'], refs: ['objet-metier/CRM'] }),
+      ],
+    })
+    const contains = await containsFilter()
+    const user = userEvent.setup()
+    await user.selectOptions(contains, 'objet-metier/CRM')
+    expect(contains).toHaveValue('objet-metier/CRM')
+    expect(screen.getByRole('link', { name: 'Vue métier' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Vue applicative' })).not.toBeInTheDocument()
+    await user.selectOptions(contains, 'application/CRM')
+    expect(screen.getByRole('link', { name: 'Vue applicative' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Vue métier' })).not.toBeInTheDocument()
   })
 
   it('créer un modèle : fichiers affichés, « Créer et ouvrir » ouvre le modèle (critère 1)', async () => {

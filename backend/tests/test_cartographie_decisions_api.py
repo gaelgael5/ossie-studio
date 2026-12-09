@@ -139,6 +139,71 @@ async def test_creer_le_detail_depuis_la_fiche_puis_rattacher(space: ApiSpace) -
     assert obj.status_code == 200 and obj.json()["decisions"] == []
 
 
+async def test_importer_une_decision_vers_un_objet_verrouille(space: ApiSpace) -> None:
+    """Bug 8e3d90ce (critère 4) : l'import rattache comme « Créer » ; vers un objet
+    verrouillé (choisi à l'import, ou porté par le fichier), refusé, rien n'est écrit."""
+    lock = f"{space.base}/cartographie/objets/decision/DEC-REMISE/verrou"
+    assert (await space.client.put(lock, json={"locked": True})).status_code == 200
+    plain = new_decision_xml("AUTRE", "Importée")
+    chosen = {"key": "DMN-I", "name": "I", "content": plain, "detail_of": "decision/DEC-REMISE"}
+    carried = {
+        "key": "DMN-I",
+        "name": "I",
+        "content": new_decision_xml("AUTRE", "Importée", "DEC-REMISE", "decision"),
+    }
+    for body in (chosen, carried):
+        refused = await space.client.post(_url(space, "/importer"), json=body)
+        assert (refused.status_code, refused.json()["error"]) == (403, "carto_object_locked")
+        assert refused.json()["error_args"]["key"] == "decision/DEC-REMISE"
+    assert (await space.client.get(_url(space, "/DMN-I"))).status_code == 404
+    # Sans objet détaillé, l'import passe comme avant ; verrou levé, le rattaché aussi.
+    free = await space.client.post(
+        _url(space, "/importer"), json={"key": "DMN-I", "name": "I", "content": plain}
+    )
+    assert free.status_code == 201, free.text
+    assert (await space.client.put(lock, json={"locked": False})).status_code == 200
+    attached = await space.client.post(_url(space, "/importer"), json={**chosen, "key": "DMN-J"})
+    assert attached.status_code == 201, attached.text
+    assert attached.json()["detail_of"]["ref"] == "decision/DEC-REMISE"
+
+
+async def test_enregistrer_ou_supprimer_une_decision_d_un_objet_verrouille(
+    space: ApiSpace,
+) -> None:
+    """Décision de Gael (ticket 8e3d90ce) : l'enregistrement de l'éditeur qui détache ou
+    rattache vers un objet verrouillé est refusé, éditer le contenu reste libre ; la
+    suppression d'une décision rattachée à un objet verrouillé est refusée."""
+    lock = f"{space.base}/cartographie/objets/decision/DEC-REMISE/verrou"
+    created = await space.client.post(
+        _url(space), json={"key": "DMN-A", "name": "A", "detail_of": "decision/DEC-REMISE"}
+    )
+    assert created.status_code == 201, created.text
+    plain = await space.client.post(_url(space), json={"key": "DMN-B", "name": "B"})
+    assert plain.status_code == 201, plain.text
+    assert (await space.client.put(lock, json={"locked": True})).status_code == 200
+
+    def refused(answer: Any) -> None:
+        assert (answer.status_code, answer.json()["error"]) == (403, "carto_object_locked")
+        assert answer.json()["error_args"]["key"] == "decision/DEC-REMISE"
+
+    kept = new_decision_xml("DMN-A", "A modifiée", "DEC-REMISE", "decision")
+    edited = await space.client.put(_url(space, "/DMN-A"), json={"content": kept})
+    assert edited.status_code == 200, edited.text
+    detached = new_decision_xml("DMN-A", "A")
+    refused(await space.client.put(_url(space, "/DMN-A"), json={"content": detached}))
+    carried = new_decision_xml("DMN-B", "B", "DEC-REMISE", "decision")
+    refused(await space.client.put(_url(space, "/DMN-B"), json={"content": carried}))
+    assert (await space.client.get(_url(space, "/DMN-B"))).json()["detail_of"] is None
+    free = new_decision_xml("DMN-B", "B modifiée")
+    saved = await space.client.put(_url(space, "/DMN-B"), json={"content": free})
+    assert saved.status_code == 200, saved.text
+    refused(await space.client.delete(_url(space, "/DMN-A")))
+    assert (await space.client.get(_url(space, "/DMN-A"))).status_code == 200
+    assert (await space.client.delete(_url(space, "/DMN-B"))).status_code == 200
+    assert (await space.client.put(lock, json={"locked": False})).status_code == 200
+    assert (await space.client.delete(_url(space, "/DMN-A"))).status_code == 200
+
+
 async def test_creer_refus_nommes(space: ApiSpace) -> None:
     nameless = await space.client.post(_url(space), json={"key": "DMN-A", "name": " "})
     assert nameless.json()["error"] == "carto_decision_name_missing"

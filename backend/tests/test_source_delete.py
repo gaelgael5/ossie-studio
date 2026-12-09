@@ -22,6 +22,16 @@ from ossie_studio.sources.service import (
     _write_manifest_fn,
     read_sources_tree,
 )
+from ossie_studio.tree_guard import LinkedPathError, writing_under
+from tests.link_repo import linked_tree
+from tests.linked_assets import (
+    LEAK_SOURCE,
+    LINK_FORMS,
+    PLAIN_NAME,
+    PLAIN_SOURCE,
+    has_plain,
+    linked_assets,
+)
 from tests.raw_helpers import forge_collect, raw_in_repo
 from tests.space_fixture import (
     ApiSpace,
@@ -57,6 +67,27 @@ def test_suppression_sans_asset_retire_tout(tmp_path: Path) -> None:
     src = _source(tmp_path, with_asset=False)
     _remove_source_fn("app")(tmp_path)
     assert not src.exists()
+
+
+@pytest.mark.parametrize(
+    ("links", "target"),
+    [({"sources": "{outside}"}, "app"), ({"sources/app": "../stockage"}, None)],
+    ids=["sources_lie_hors_de_la_vue", "source_liee_dans_le_depot"],
+)
+def test_suppression_a_travers_un_dossier_lie_refusee(
+    tmp_path: Path, links: dict[str, str], target: str | None
+) -> None:
+    """Ticket 2d2b77d2 : `safe_source_path` résolvait le lien, et `rmtree` supprimait le
+    dossier visé (hors de la vue, ou un autre dossier du dépôt)."""
+    files = {"LISEZMOI.md": "x"} if target else {"stockage/manifest.yaml": _manifest("app")}
+    tree = linked_tree(tmp_path, files, links)
+    victim = tree.outside / target if target else tree.root / "stockage"
+    if target:
+        victim.mkdir()
+        (victim / "manifest.yaml").write_text(_manifest("app"), encoding="utf-8")
+    with writing_under(tree.root), pytest.raises(LinkedPathError):
+        _remove_source_fn("app")(tree.root)
+    assert (victim / "manifest.yaml").is_file()
 
 
 def test_orphelins_anciens_ignores_et_redeclaration_acceptee(tmp_path: Path) -> None:
@@ -206,13 +237,13 @@ async def _scan_count(app: FastAPI, sp: ApiSpace) -> int:
 async def _index_app(app: FastAPI, sp: ApiSpace) -> None:
     async with app.state.pool.acquire() as conn:
         await conn.execute(
-            "INSERT INTO scan_files (space_id, branch_slug, source_slug, path, crc, statut) "
-            "VALUES ($1, 'work/principale', 'app', 'a.cs', 'c', 'ok')",
+            "INSERT INTO scan_files (space_id, source_slug, path, crc, statut) "
+            "VALUES ($1, 'app', 'a.cs', 'c', 'ok')",
             uuid.UUID(sp.space_id),
         )
 
 
-async def test_source_publiee_index_garde_jusqu_a_la_publication(
+async def test_source_publiee_index_part_avec_le_raw_code_tout_de_suite(
     app: FastAPI, sp: ApiSpace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     removed: list[str] = []
@@ -226,15 +257,16 @@ async def test_source_publiee_index_garde_jusqu_a_la_publication(
 
     r = await sp.client.delete(f"{sp.base}/sources/app")
     assert r.status_code == 204, r.text
-    # Suppression dans le brouillon seulement : l'index reste (partagé) ; le code
-    # descendu part tout de suite, comme le raw (ticket 1e5b3664).
-    assert await _scan_count(app, sp) == 1 and removed == ["app"]
+    # Suppression dans le brouillon seulement : le raw quitte la base (ticket 1e5b3664) et
+    # l'index de travail, par espace, part avec lui (décision de Gael, ticket e59f8a26) ;
+    # le code descendu part tout de suite aussi.
+    assert await _scan_count(app, sp) == 0 and removed == ["app"]
 
     await set_credential(app, sp)
     r = await sp.client.post(f"{sp.base}/draft/publish", json={"comment": "retire app"})
     assert r.status_code == 200, r.text
     assert forge_read(sp, "sources/app/manifest.yaml") is None
-    # La publication retire de nouveau le code (sans effet) avec l'index.
+    # La publication retire de nouveau le code et l'index restés (sans effet ici).
     assert await _scan_count(app, sp) == 0 and set(removed) == {"app"}
 
 
@@ -383,6 +415,21 @@ def test_impacts_assets_contrats_et_domaines(tmp_path: Path) -> None:
     ]
     empty = source_impacts(tmp_path, "inconnue").payload()
     assert empty == {"assets": [], "contracts": [], "datasets": []}
+
+
+@pytest.mark.parametrize("form", LINK_FORMS)
+def test_impacts_asset_en_lien_symbolique_absent(tmp_path: Path, form: str) -> None:
+    # Ticket aa40657e : la fenêtre de suppression comptait (et nommait) un asset atteint à
+    # travers un lien du dépôt.
+    from ossie_studio.sources.source_impacts import source_impacts
+
+    tree = linked_assets(tmp_path, form)
+    leak = source_impacts(tree.root, LEAK_SOURCE).payload()["assets"]
+    # Forme « fichier » : seul le voisin ordinaire `autre.schema.yaml` de `crm` reste.
+    assert leak == ([{"path": "autre.schema.yaml", "enriched": False}] if form == "fichier" else [])
+    plain = source_impacts(tree.root, PLAIN_SOURCE).payload()["assets"]
+    assert plain == ([{"path": PLAIN_NAME, "enriched": False}] if has_plain(form) else [])
+    assert tree.intact()
 
 
 async def test_route_des_impacts(sp: ApiSpace) -> None:

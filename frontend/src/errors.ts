@@ -25,10 +25,40 @@ export function isLostResponse(err: unknown): boolean {
 }
 
 /**
+ * Le corps d'une réponse en erreur, tel que l'écran le lit (ticket c8d91e9d). Un JSON qui
+ * n'est pas au format de l'application (`{"detail": …}` de FastAPI, route inconnue après un
+ * déploiement partiel, proxy) affichait « Une erreur est survenue () » : il devient
+ * `server_response_unexpected` avec le statut. Code distinct de `server_unreadable`
+ * (volontaire) : celui-ci dit « réponse perdue, l'opération a pu aboutir » et fait relire
+ * l'état (`isLostResponse`) ; une réponse lisible qui refuse n'a rien fait.
+ */
+export function apiErrorBody(body: unknown, status: number): ApiErrorBody {
+  if (typeof body === 'object' && body !== null && !Array.isArray(body)) {
+    const error = (body as { error?: unknown }).error
+    if (typeof error === 'string' && error !== '') return body as ApiErrorBody
+  }
+  return { error: 'server_response_unexpected', error_args: { status } }
+}
+
+/** Les champs nommés par un refus de forme du serveur (`invalid_request` et
+ * `error_args.problems`, ticket c8d91e9d), chacun une fois ; vide sans champ désigné. */
+function refusedFields(body: ApiErrorBody): string[] {
+  const problems = body.error === 'invalid_request' ? body.error_args?.problems : undefined
+  if (!Array.isArray(problems)) return []
+  const fields = problems.map((p) => (p as { field?: unknown }).field)
+  return [...new Set(fields.filter((f): f is string => typeof f === 'string' && f !== ''))]
+}
+
+/**
  * Traduit un code d'erreur renvoyé par l'API. Un code sans traduction retombe
  * sur un message générique qui affiche le code, jamais une clef brute.
  */
 export function translateError(t: TFunction, body: ApiErrorBody): string {
+  // Ici et non dans `errorMessages` : plusieurs écrans appellent `translateError` sur le
+  // corps reçu. Le nom du champ est un identifiant du serveur (pas de libellé par modèle,
+  // réservé à Gael) : mieux que « Requête invalide. » seul pour savoir quoi corriger.
+  const fields = refusedFields(body)
+  if (fields.length > 0) return t('errors.invalid_request_fields', { fields: fields.join(', ') })
   return t(`errors.${body.error}`, {
     ...body.error_args,
     defaultValue: t('errors.generic', { code: body.error }),

@@ -5,11 +5,16 @@ réglée."""
 
 from __future__ import annotations
 
+import uuid
+from types import SimpleNamespace
+from typing import Any
+
 import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient
 
 from ossie_studio.app_settings.service import COMPANION_JOURNAL_DAYS, db_set
+from ossie_studio.companions import journal
 from ossie_studio.companions.catalog import GITHUB_COPILOT
 from ossie_studio.companions.journal import RESULT_MAX_CHARS, clipped
 from tests.conftest import bootstrap_admin
@@ -108,3 +113,101 @@ def test_un_resultat_trop_long_est_coupe_et_marque() -> None:
     assert kept.startswith("x" * RESULT_MAX_CHARS)
     assert kept.endswith(f"[coupé : {RESULT_MAX_CHARS + 10} caractères au total]")
     assert clipped("court") == "court"
+
+
+# --- Rattachement des appels d'outils au bon tour (ticket 88e928a7) --------------------
+
+
+class _Conn:
+    """Connexion simulée : garde les lignes insérées dans le journal."""
+
+    def __init__(self) -> None:
+        self.rows: list[tuple[Any, ...]] = []
+
+    async def execute(self, sql: str, *args: Any) -> str:
+        if sql.startswith("INSERT"):
+            self.rows.append(args)
+        return "DELETE 0"
+
+
+async def _tool(conn: _Conn, state: Any, user: uuid.UUID) -> uuid.UUID:
+    """Un appel d'outil arrivé par la surface MCP : le tour sous lequel il est rangé."""
+    await journal.record_tool(
+        conn,  # type: ignore[arg-type]
+        state,
+        user_id=user,
+        companion_id=GITHUB_COPILOT,
+        tool="write_documents",
+        arguments={},
+        result="{}",
+        outcome="ok",
+        duration_ms=5,
+    )
+    turn: uuid.UUID = conn.rows[-1][0]
+    return turn
+
+
+async def test_appel_d_outil_range_sous_son_tour_jamais_sous_un_envoi_refuse() -> None:
+    state, conn, user = SimpleNamespace(), _Conn(), uuid.uuid4()
+    common: dict[str, Any] = {
+        "user_id": user,
+        "companion_id": GITHUB_COPILOT,
+        "context": None,
+        "attachments": [],
+        "keep_days": 90,
+    }
+    first = await journal.start_turn(conn, text="fais", prompt="p1", **common)  # type: ignore[arg-type]
+    journal.follow_turn(state, user, GITHUB_COPILOT, first)
+    # Second envoi refusé (« compagnon occupé ») : rangé, jamais suivi.
+    await journal.start_turn(conn, text="où ?", prompt="p2", **common)  # type: ignore[arg-type]
+    assert await _tool(conn, state, user) == first
+    # Le tour fini, un appel hors tour reçoit son propre tour, jamais l'ancien.
+    journal.unfollow_turn(state, user, GITHUB_COPILOT, first)
+    assert journal.current_turn(state, user, GITHUB_COPILOT) is None
+    late, later = await _tool(conn, state, user), await _tool(conn, state, user)
+    assert first not in (late, later) and late != later
+
+
+def test_la_fin_d_un_tour_ancien_ne_retire_pas_un_tour_plus_recent() -> None:
+    state, user = SimpleNamespace(), uuid.uuid4()
+    older, newer = uuid.uuid4(), uuid.uuid4()
+    journal.follow_turn(state, user, GITHUB_COPILOT, older)
+    journal.follow_turn(state, user, GITHUB_COPILOT, newer)
+    journal.unfollow_turn(state, user, GITHUB_COPILOT, older)
+    assert journal.current_turn(state, user, GITHUB_COPILOT) == newer
+
+
+async def test_apres_un_tour_range_plus_aucun_tour_suivi(
+    app: FastAPI, fake_runtime: FakeRuntime
+) -> None:
+    await _accept(app)
+    ana = await _ready(app, "ana@example.org", ["spaces:read"])
+    _events(await ana.post(MESSAGES, json={"text": "bonjour"}))
+    async with app.state.pool.acquire() as conn:
+        user = await conn.fetchval("SELECT id FROM users WHERE email = 'ana@example.org'")
+    assert journal.current_turn(app.state, user, GITHUB_COPILOT) is None
+
+
+async def test_filtres_texte_et_adresse_litteraux_sans_jokers(app: FastAPI) -> None:
+    """Ticket f1d77c93 : `_` et `%` saisis dans les filtres du journal (adresse, texte) sont
+    cherchés tels quels, dans la liste comme dans l'export ; la casse reste ignorée."""
+    await _ready(app, "ana@example.org", ["spaces:read"])
+    async with app.state.pool.acquire() as conn:
+        user = await conn.fetchval("SELECT id FROM users WHERE email = 'ana@example.org'")
+        common = {"user_id": user, "companion_id": GITHUB_COPILOT, "context": None}
+        for text in ("lance read_document", "lance read-document", "remise de 50% ici"):
+            await journal.start_turn(
+                conn, text=text, prompt="p", attachments=[], keep_days=30, **common
+            )
+
+        async def messages(f: journal.TurnFilter) -> list[str]:
+            turns, total = await journal.list_turns(conn, f, limit=50, offset=0)
+            exported = await journal.export_turns(conn, f, 50)
+            assert total == len(turns) and len({e["turn_id"] for e in exported}) == total
+            return sorted(t["message"] for t in turns)
+
+        assert await messages(journal.TurnFilter(text="READ_document")) == ["lance read_document"]
+        assert await messages(journal.TurnFilter(text="50%")) == ["remise de 50% ici"]
+        assert await messages(journal.TurnFilter(text="%")) == ["remise de 50% ici"]
+        assert await messages(journal.TurnFilter(email="_")) == []
+        assert len(await messages(journal.TurnFilter(email="ANA@"))) == 3

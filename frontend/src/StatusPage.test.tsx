@@ -41,3 +41,30 @@ test('affiche « dégradé » quand un volume est non inscriptible', async () =>
   renderWithQuery()
   await waitFor(() => expect(screen.getByText('Service dégradé')).toBeInTheDocument())
 })
+
+// Décision de Gael (ticket 412b059a) : la réponse publique ne porte que l'état ; la page
+// l'affiche sans version ni cause, et montre le détail quand un administrateur la consulte.
+test('réponse publique : l’état sans version ni cause', async () => {
+  mockHealth({
+    ok: false,
+    database: { reachable: true, up_to_date: false },
+    volumes: [{ name: 'work', writable: false }],
+  })
+  renderWithQuery()
+  await waitFor(() => expect(screen.getByText('Base joignable, schéma non à jour')).toBeInTheDocument())
+  expect(screen.getByText('Volume work : non inscriptible')).toBeInTheDocument()
+  expect(screen.queryByText(/undefined|\(\)/)).toBeNull()
+})
+
+test('réponse détaillée (administrateur) : versions et cause', async () => {
+  mockHealth({
+    ok: false,
+    database: { reachable: true, schema_version: 3, expected_version: 4, up_to_date: false, detail: 'x' },
+    volumes: [{ name: 'work', path: '/w', writable: false, detail: 'écriture refusée : EROFS' }],
+  })
+  renderWithQuery()
+  await waitFor(() =>
+    expect(screen.getByText('Base joignable, schéma non à jour (version 3, attendu 4)')).toBeInTheDocument(),
+  )
+  expect(screen.getByText('Volume work : non inscriptible (écriture refusée : EROFS)')).toBeInTheDocument()
+})

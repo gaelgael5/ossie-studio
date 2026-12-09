@@ -5,13 +5,18 @@ from __future__ import annotations
 
 import difflib
 import json
+import random
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
+from ruamel.yaml import YAML
 
 from ossie_studio.drafts.merge import merge_object, serialize
 from ossie_studio.roundtrip import render, update_json, update_yaml, write_document
+from ossie_studio.tree_guard import LinkedPathError, writing_under
+from tests.link_repo import linked_tree
 
 
 def _fresh(value: Any) -> str:
@@ -304,3 +309,303 @@ def test_declaration_d_import_commentee(tmp_path: Path) -> None:
                  "{}", b"a;b\n", create=False)  # fmt: skip
     after = target.read_text()
     assert _changed(before, after) == ["-label: Pays", "+label: Pays ISO"]
+
+
+@pytest.mark.parametrize("kind", ["cible_existante", "lien_casse"])
+def test_ecriture_sur_un_lien_symbolique_refusee_sans_toucher_la_cible(
+    tmp_path: Path, kind: str
+) -> None:
+    """Tickets 280c9dc9 et 15e80eea : l'écrivain commun à la gouvernance, la
+    cartographie, les domaines et les référentiels n'écrit jamais à travers un lien
+    symbolique du dépôt (il lirait puis réécrirait un fichier du serveur)."""
+    tree = linked_tree(
+        tmp_path,
+        {"governance/tags/pii.yaml": "label: PII\n"},
+        {"governance/tags/lie.yaml": "{secret}" if kind == "cible_existante" else "{outside}/x"},
+    )
+    with pytest.raises(LinkedPathError):
+        write_document(tree.root / "governance/tags/lie.yaml", {"label": "PWNED"}, _fresh)
+    assert tree.intact()
+    assert (tree.root / "governance/tags/lie.yaml").is_symlink()
+    # Un fichier ordinaire s'écrit toujours.
+    write_document(tree.root / "governance/tags/pii.yaml", {"label": "Autre"}, _fresh)
+    assert (tree.root / "governance/tags/pii.yaml").read_text() == "label: Autre\n"
+
+
+def test_ecriture_sous_un_dossier_lie_refusee_pendant_une_ecriture_du_brouillon(
+    tmp_path: Path,
+) -> None:
+    """Tickets 280c9dc9 et 15e80eea : pendant une écriture du brouillon (racine de la
+    vue connue), un dossier parent lié est refusé aussi — c'est le cas des écrivains de
+    la cartographie, qui ne reçoivent qu'un chemin."""
+    tree = linked_tree(
+        tmp_path, {"cartographie/a.yaml": "a: 1\n"}, {"cartographie/lie": "{outside}"}
+    )
+    target = tree.root / "cartographie/lie/x.yaml"
+    with writing_under(tree.root), pytest.raises(LinkedPathError):
+        write_document(target, {"label": "PWNED"}, _fresh)
+    assert tree.intact()
+    with writing_under(tree.root):
+        write_document(tree.root / "cartographie/b.yaml", {"label": "B"}, _fresh)
+    assert (tree.root / "cartographie/b.yaml").read_text() == "label: B\n"
+
+
+# --- Textes que YAML 1.1 lit autrement (ticket e7237858) ----------------------------
+
+# Textes que PyYAML écrit sans guillemets et que ruamel (YAML 1.2) relit comme des
+# nombres : un seul dans le document faisait perdre leurs guillemets aux autres valeurs.
+_TRIGGERS = [
+    "08", "09", "08000", "0612345678", "1e3", "1E5", "2e10", "12e03", "1.5e3", "1.e3",
+    "4e2", "6E-3", "1e-3", "0o17", "+.5",
+]  # fmt: skip
+# Textes que `yaml.safe_load` lit comme un booléen ou un nombre s'ils n'ont pas de
+# guillemets.
+_AMBIGUOUS = [
+    "yes", "Yes", "YES", "no", "No", "NO", "on", "On", "ON", "off", "Off", "OFF", "12:30",
+]  # fmt: skip
+
+
+def _typed(value: Any) -> Any:
+    """La valeur avec ses types : `True` n'est pas `1`, `"8"` n'est pas `8`."""
+    if isinstance(value, dict):
+        return {(type(k).__name__, k): _typed(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_typed(v) for v in value]
+    return (type(value).__name__, value)
+
+
+def _read_ruamel(text: str) -> Any:
+    return YAML(typ="safe", pure=True).load(text)
+
+
+def _assert_read_back(text: str, expected: Any) -> None:
+    """Les deux lectures (PyYAML, ruamel) rendent la valeur écrite, types compris."""
+    assert _typed(yaml.safe_load(text)) == _typed(expected), text
+    assert _typed(_read_ruamel(text)) == _typed(expected), text
+
+
+def test_texte_ambigu_enregistre_a_cote_d_un_code_postal_reste_un_texte(tmp_path: Path) -> None:
+    """Le scénario du ticket : un objet de cartographie qui porte `08000`."""
+    from ossie_studio.referentiels.model import dump_model
+
+    target = tmp_path / "CRM.yaml"
+    head = {"cle": "CRM", "nom": "CRM Ventes"}
+    first = head | {"proprietes": {"code_postal": "08000", "pays": "FR"}}
+    write_document(target, first, dump_model)
+    changed = {"code_postal": "08000", "pays": "NO", "astreinte": "Yes", "ouverture": "12:30"}
+    second = head | {"proprietes": changed}
+    write_document(target, second, dump_model)
+    text = target.read_text(encoding="utf-8")
+    assert "pays: 'NO'" in text and "astreinte: 'Yes'" in text and "ouverture: '12:30'" in text
+    _assert_read_back(text, second)
+
+
+@pytest.mark.parametrize("trigger", _TRIGGERS)
+def test_texte_ambigu_ajoute_ou_modifie_dans_un_document_a_declencheur(trigger: str) -> None:
+    """Valeur de dictionnaire, élément de liste, clé : relus tels qu'écrits."""
+    old = _fresh({"cle": "APP", "ref": trigger, "pays": "FR", "zones": ["FR"], "sous": {"a": "b"}})
+    for text in _AMBIGUOUS:
+        new = {
+            "cle": "APP",
+            "ref": trigger,
+            "pays": text,  # valeur modifiée
+            "zones": ["FR", text],  # élément ajouté
+            "sous": {"a": "b", text: "clé ajoutée"},
+            "ajout": text,  # valeur ajoutée
+            "bloc": {"x": [text], "y": {text: text}},  # partie entière ajoutée
+        }
+        _assert_read_back(update_yaml(old, new, _fresh), new)
+
+
+@pytest.mark.parametrize("trigger", _TRIGGERS)
+def test_declencheur_en_cle_ou_en_element_de_liste(trigger: str) -> None:
+    old = _fresh({"codes": {trigger: "Ardennes"}, "liste": [trigger], "pays": "FR"})
+    new = {
+        "codes": {trigger: "Ardennes", "on": "No", "off": {"no": "YES"}},
+        "liste": [trigger, "Off"],
+        "pays": "NO",
+    }
+    _assert_read_back(update_yaml(old, new, _fresh), new)
+
+
+def test_nombre_a_exposant_ajoute_a_cote_d_un_declencheur_reste_un_nombre() -> None:
+    """ruamel écrit `1e+16`, que PyYAML relit comme un texte : même famille."""
+    old = _fresh({"code": "08000"})
+    new = {"code": "08000", "seuil": 1e16, "pas": 1e-07, "liste": [1e22, -1e-10]}
+    new["sous"] = {"x": 1e16}
+    _assert_read_back(update_yaml(old, new, _fresh), new)
+    # Sous une clé que ruamel relit autrement, la partie n'a plus de rendu neuf à suivre.
+    keyed = {"code": "08000", "08": {"seuil": 1e16, "infini": float("inf"), "pays": "NO"}}
+    _assert_read_back(update_yaml(old, keyed, _fresh), keyed)
+
+
+def test_texte_ambigu_garde_ses_guillemets_quelle_que_soit_la_cause_du_repli() -> None:
+    """Le rendu neuf peut ne pas se relire à l'identique pour d'autres raisons."""
+    import datetime
+    import math
+
+    old = "pays: FR\n"
+    # NaN n'est jamais égal à lui-même.
+    out = update_yaml(old, {"pays": "NO", "mesure": float("nan"), "mode": "on"}, _fresh)
+    read = yaml.safe_load(out)
+    assert read["pays"] == "NO" and read["mode"] == "on" and math.isnan(read["mesure"])
+    # Une date avec fuseau : ruamel la relit dans un type à lui.
+    moment = datetime.datetime(2026, 12, 8, 10, 0, tzinfo=datetime.UTC)
+    stamped = {"pays": "NO", "vu": moment, "mode": "Off"}
+    assert yaml.safe_load(update_yaml(old, stamped, _fresh)) == stamped
+    # Un rendu neuf qui ne dit pas tout, ou que ruamel ne relit pas.
+    new = {"pays": "NO", "mode": {"on": "Yes"}, "liste": ["No", 1e16]}
+    partial = update_yaml(old, new, lambda value: _fresh({"pays": value["pays"]}))
+    _assert_read_back(partial, new)
+    _assert_read_back(update_yaml(old, new, lambda _value: "a: [cassé\n"), new)
+
+
+def test_document_sans_declencheur_memes_octets_qu_avant() -> None:
+    """Le témoin du ticket : sans `08000`, le texte écrit ne change pas."""
+    old = "cle: CRM\nnom: CRM Ventes\nproprietes:\n  pays: FR\n"
+    new = {
+        "cle": "CRM",
+        "nom": "CRM Ventes",
+        "proprietes": {"pays": "NO", "astreinte": "Yes", "ouverture": "12:30", "seuil": 1e16},
+    }
+    assert update_yaml(old, new, _fresh) == (
+        "cle: CRM\nnom: CRM Ventes\nproprietes:\n  pays: 'NO'\n  astreinte: 'Yes'\n"
+        "  ouverture: '12:30'\n  seuil: 1.0e+16\n"
+    )
+
+
+def test_avec_ou_sans_declencheur_seule_sa_ligne_differe() -> None:
+    """Une partie ajoutée garde le style de l'application (ici un point par ligne)
+    même quand le document porte un déclencheur."""
+
+    def flow(value: Any) -> str:
+        return yaml.safe_dump(value, sort_keys=False, default_flow_style=None)
+
+    old = "noeuds:\n  A: {x: 1, y: 2}\n"
+    new = {"noeuds": {"A": {"x": 1, "y": 2}, "B": {"x": 3, "y": 4, "pays": "NO"}}}
+    plain = update_yaml(old, new, flow)
+    assert plain == "noeuds:\n  A: {x: 1, y: 2}\n  B: {x: 3, y: 4, pays: 'NO'}\n"
+    for trigger in _TRIGGERS:
+        with_trigger = update_yaml(old + f"code: {trigger}\n", new | {"code": trigger}, flow)
+        assert with_trigger == plain + f"code: '{trigger}'\n"
+
+
+def test_fusion_ecrite_sur_le_brouillon_texte_ambigu_reste_un_texte() -> None:
+    """Critère 5 : `serialize(..., like=)` a la même garantie."""
+    like = b"# brouillon\ncle: CRM\ncode_postal: 08000\npays: FR\n"
+    value = {"cle": "CRM", "code_postal": "08000", "pays": "NO", "astreinte": "Yes", "on": "12:30"}
+    out = serialize("x.yaml", value, like=like).decode("utf-8")
+    assert out.startswith("# brouillon\n")
+    _assert_read_back(out, value)
+
+
+def test_json_inchange_par_les_textes_ambigus() -> None:
+    old = '{\n  "code": "08000",\n  "pays": "FR"\n}\n'
+    out = update_json(old, {"code": "08000", "pays": "NO", "seuil": 1e16}, json.dumps)
+    assert out == '{\n  "code": "08000",\n  "pays": "NO",\n  "seuil": 1e+16\n}\n'
+
+
+_TEXTS = [
+    *_TRIGGERS, *_AMBIGUOUS, "FR", "CRM Ventes", "é", "a: b", "", "x\ny", "- x", "#x", "true",
+    "null", "~", "y", "N", "42", "010", "0x1F", "1_000", "2026-12-08", "=", ".inf", "1.",
+]  # fmt: skip
+# Aucun des nombres que ruamel lit dans un déclencheur (`08` -> 8, `1e3` -> 1000.0) :
+# quand un tel nombre remplace le texte, l'ancienne écriture est gardée (défaut voisin,
+# hors du ticket e7237858 : il tient à la lecture de l'ancien texte, pas à l'écriture).
+_NUMBERS = [0, 1, -7, 42, 10**20, 1.5, 40.0, 1e22, 1e-07, 1.5e300, float("inf")]
+_KEYS = ["nom", "pays", "code", "mode", "liste", "sous", "on", "no", "yes", "off", "08", "1e3"]
+
+
+def _random_scalar(rng: random.Random) -> Any:
+    roll = rng.random()
+    if roll < 0.65:
+        return rng.choice(_TEXTS)
+    if roll < 0.85:
+        return rng.choice(_NUMBERS)
+    return rng.choice([True, False, None])
+
+
+def _random_value(rng: random.Random, depth: int) -> Any:
+    roll = rng.random()
+    if depth >= 3 or roll < 0.55:
+        return _random_scalar(rng)
+    if roll < 0.8:
+        return {rng.choice(_KEYS): _random_value(rng, depth + 1) for _ in range(rng.randint(0, 4))}
+    # Jamais d'élément nul dans une liste : ruamel l'écrit `- ` seul, et une liste qui
+    # commence ainsi fait lever IndexError à l'écriture suivante (autre défaut voisin).
+    items = [_random_value(rng, depth + 1) for _ in range(rng.randint(0, 4))]
+    return [item for item in items if item is not None]
+
+
+def _retouched(rng: random.Random, node: Any) -> Any:
+    """Une copie de `node` avec des valeurs ajoutées, modifiées ou retirées."""
+    if isinstance(node, dict):
+        kept = {k: v for k, v in node.items() if rng.random() > 0.1}
+        out = {
+            k: _random_value(rng, 2) if rng.random() < 0.2 else _retouched(rng, v)
+            for k, v in kept.items()
+        }
+        for _ in range(rng.choice([0, 0, 1, 2])):
+            out.setdefault(rng.choice(_KEYS), _random_value(rng, 2))
+        return out
+    if isinstance(node, list):
+        items = [_retouched(rng, v) for v in node if rng.random() > 0.1]
+        if rng.random() < 0.3:
+            items.insert(rng.randint(0, len(items)), _random_value(rng, 2))
+        return [item for item in items if item is not None]
+    return _random_scalar(rng) if rng.random() < 0.2 else node
+
+
+def test_tirage_aleatoire_relecture_egale_a_la_valeur_ecrite() -> None:
+    """Critère 3 : le cycle réel — premier rendu, puis deux enregistrements de valeurs
+    retouchées — avec les trois rendus neufs de l'application. Graine fixe."""
+    from ossie_studio.parsers.conventions import dump_schema
+    from ossie_studio.referentiels.model import dump_model
+
+    rng = random.Random(20261208)  # noqa: S311 — tirage rejouable, pas un secret
+    for index in range(240):
+        fresh = (_fresh, dump_schema, dump_model)[index % 3]
+        value = {rng.choice(_KEYS): _random_value(rng, 1) for _ in range(rng.randint(1, 6))}
+        text = fresh(value)
+        for _ in range(2):
+            value = _retouched(rng, value)
+            text = render("objet.yaml", text, value, fresh)
+            _assert_read_back(text, value)
+
+
+# Ticket ab5e8cf9 : ruamel écrit une valeur vide en tête de liste sous la forme d'une
+# ligne `- ` seule, que sa devinette d'indentation (`load_yaml_guess_indent`) ne sait
+# pas lire : l'écriture suivante du fichier levait IndexError.
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"valeurs": [None, "a"]},
+        {"valeurs": [None, None]},
+        {"l": [[None, "a"], ["b"]]},
+        {"l": [{"x": [None, 1]}]},
+        {"valeurs": ["a", None, "b"]},
+    ],
+    ids=["en_tete", "seuls_null", "tete_imbriquee", "sous_une_cle_imbriquee", "au_milieu"],
+)
+def test_liste_a_valeur_vide_se_reecrit_sans_erreur(value: dict[str, Any]) -> None:
+    text = render("f.yaml", "x: 1\n", value, _fresh)
+    assert yaml.safe_load(text) == value
+    changed = {**value, "y": 2}
+    again = render("f.yaml", text, changed, _fresh)
+    assert yaml.safe_load(again) == changed
+    assert yaml.safe_load(render("f.yaml", again, value, _fresh)) == value
+
+
+@pytest.mark.parametrize("eol", ["\n", "\r\n"], ids=["lf", "crlf"])
+def test_fichier_deja_ecrit_avec_une_ligne_tiret_seule_reste_modifiable(eol: str) -> None:
+    """Un fichier écrit avant la correction (`- ` seul) s'écrit de nouveau, et seule la
+    ligne modifiée change, fins de ligne comprises."""
+    old = eol.join(["nom: liste", "valeurs:", "- ", "- a", ""])
+    out = update_yaml(old, {"nom": "autre", "valeurs": [None, "a"]}, _fresh)
+    assert out == old.replace("nom: liste", "nom: autre")
+
+
+def test_indentation_devinee_inchangee_sans_valeur_vide() -> None:
+    old = "valeurs:\n    -   a\n    -   b\nnom: x\n"
+    out = update_yaml(old, {"valeurs": ["a", "b", "c"], "nom": "x"}, _fresh)
+    assert out == "valeurs:\n    -   a\n    -   b\n    -   c\nnom: x\n"

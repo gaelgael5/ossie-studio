@@ -56,9 +56,15 @@ from tests.test_import_rest import (
     MODEL,
     TOKEN,
     FakeApi,
+    Person,
     _closed_port,
     _draft,
     _everything_stored,
+    _missing,
+    _publish,
+    elsewhere,
+    loopback_api,
+    person,  # noqa: F401 — fixture de pytest, reprise des imports « API REST »
 )
 
 SDL = '''"""Un pays du référentiel."""
@@ -139,6 +145,7 @@ def graphql_api(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeApi]:
     # Jamais de mandataire pour l'adresse locale, quel que soit l'environnement.
     for name in ("http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY"):
         monkeypatch.delenv(name, raising=False)
+    loopback_api(monkeypatch)
     received: list[dict[str, Any]] = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -442,7 +449,8 @@ def test_reponse_qui_renvoie_le_secret_masquee(graphql_api: FakeApi) -> None:
     assert answer.data == {"auth": "Bearer ***"}
 
 
-def test_hote_injoignable() -> None:
+def test_hote_injoignable(monkeypatch: pytest.MonkeyPatch) -> None:
+    loopback_api(monkeypatch)
     request = parse_graphql_request(
         {"url": f"http://127.0.0.1:{_closed_port()}/graphql", "query": PAYS_QUERY}
     )
@@ -742,3 +750,66 @@ async def test_secret_supprime_aucun_appel(space: ApiSpace, graphql_api: FakeApi
     tested = await space.client.post(_ref(space, "/gql/graphql/tester"))
     assert (tested.status_code, tested.json()["error"]) == (409, "import_rest_secret_missing")
     assert len(graphql_api.received) == calls
+
+
+async def test_secret_en_place_ne_part_pas_vers_une_autre_adresse(
+    app: FastAPI,
+    space: ApiSpace,
+    graphql_api: FakeApi,
+    person: Person,  # noqa: F811 — la fixture importée
+) -> None:
+    """Ticket 1491e6ba, critère 3 : par « Tester » d'un import GraphQL aussi, le secret
+    d'avant le ticket 8b109524 ne part que vers l'adresse enregistrée quand la personne ne
+    peut pas le choisir."""
+    request = await _declare(space, _ref(space), graphql_api, "/graphql", "pays", PAYS_TEMPLATE)
+    async with app.state.pool.acquire() as conn:
+        await conn.execute("UPDATE secrets SET shared = NULL")
+    await _publish(app, space)
+    ana = await person("ana@example.org")
+    tester = _ref(space, "/gql/graphql/tester")
+    # Décision de Gael (ticket 1491e6ba) : plus de tolérance pour l'appel enregistré non plus.
+    saved = await ana.post(tester)
+    assert (saved.status_code, saved.json()["error"]) == (409, "import_rest_secret_unshared")
+    calls = len(graphql_api.received)
+    moved = {
+        "secret": "jeton-pays",
+        "request": {**request, "url": f"{elsewhere(graphql_api)}/echo"},
+    }
+    refused = await ana.post(tester, json=moved)
+    assert (refused.status_code, refused.json()) == (409, _missing("jeton-pays"))
+    assert len(graphql_api.received) == calls
+
+
+async def test_lecture_seule_teste_la_requete_graphql_enregistree_renvoyee_telle_quelle(
+    app: FastAPI,
+    space: ApiSpace,
+    graphql_api: FakeApi,
+    person: Person,  # noqa: F811 — la fixture importée
+) -> None:
+    """Décision de Gael (tickets 1491e6ba et 5172f09c) : la requête GraphQL enregistrée,
+    renvoyée telle que l'écran l'a reçue (requête, variables, sans réglage d'authentification
+    ni pagination), se teste en lecture ; modifiée, elle exige le droit d'écriture."""
+    await _declare(space, _ref(space), graphql_api, "/graphql", "pays", PAYS_TEMPLATE)
+    changed = await space.client.put("/api/secrets/jeton-pays/shared", json={"shared": True})
+    assert changed.status_code == 200, changed.text
+    await _publish(app, space)
+    ana = await person("ana@example.org")
+    async with app.state.pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE profiles SET capabilities = $2 WHERE name = $1",
+            "ana@example.org",
+            ["spaces:read", "referentiels:read"],
+        )
+    detail = (await ana.get(_ref(space, "/gql"))).json()
+    echoed = {
+        "contract": detail["contract"],
+        "operation": detail["operation"],
+        "secret": detail["secret"],
+        "request": detail["request"],
+    }
+    tester = _ref(space, "/gql/graphql/tester")
+    tested = await ana.post(tester, json=echoed)
+    assert tested.status_code == 200, tested.text
+    moved = {**echoed, "request": {**detail["request"], "variables": {"autre": 1}}}
+    refused = await ana.post(tester, json=moved)
+    assert (refused.status_code, refused.json()["error"]) == (403, "import_api_call_write_required")

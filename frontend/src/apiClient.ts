@@ -1,5 +1,5 @@
-import { ApiRequestError, type ApiErrorBody } from './errors'
-import { mergeViewBeforeWrite, withDraftView } from './draftView'
+import { ApiRequestError, apiErrorBody } from './errors'
+import { mergeViewBeforeWrite, resetDraftViewWhenEmpty, withDraftView } from './draftView'
 
 // La gouvernance vit dans le dépôt de chaque espace, par branche : les appels
 // « /api/governance/… » visent l'espace et la branche choisis dans l'en-tête
@@ -67,31 +67,39 @@ async function readJson(response: Response): Promise<unknown> {
 }
 
 async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
-  mergeViewBeforeWrite(path, init?.method)
-  const response = await send(withDraftView(governancePath(path), init?.method), {
+  // Le chemin développé d'abord (ticket c15d4366) : « /api/governance/… » ne nomme pas la
+  // branche, et la bascule en vue « Fusionnée » la lit dans le chemin ; sur le chemin brut,
+  // une écriture de gouvernance restait invisible en vue « Publiée ». `no_branch_selected`
+  // part donc avant toute bascule.
+  const target = governancePath(path)
+  mergeViewBeforeWrite(target, init?.method)
+  const response = await send(withDraftView(target, init?.method), {
     ...init,
     headers: { 'Content-Type': 'application/json', ...init?.headers },
   })
   if (response.status === 204) return undefined as T
   const body = await readJson(response)
-  if (!response.ok) throw new ApiRequestError(body as ApiErrorBody, response.status)
+  // Corps vérifié (ticket c8d91e9d) : un JSON hors du format de l'application devient une
+  // erreur nommée au lieu d'un code `undefined`. Même garde aux trois autres lectures d'erreur.
+  if (!response.ok) throw new ApiRequestError(apiErrorBody(body, response.status), response.status)
   return body as T
 }
 
 /** Envoi d'un fichier (multipart) : le navigateur pose lui-même l'en-tête et sa
  * frontière, jamais `application/json`. */
 async function apiUpload<T>(path: string, form: FormData, method = 'PUT'): Promise<T> {
-  mergeViewBeforeWrite(path, method)
-  const response = await send(withDraftView(governancePath(path), method), { method, body: form })
+  const target = governancePath(path) // développé avant la bascule, comme apiFetch (ticket c15d4366)
+  mergeViewBeforeWrite(target, method)
+  const response = await send(withDraftView(target, method), { method, body: form })
   const body = await readJson(response)
-  if (!response.ok) throw new ApiRequestError(body as ApiErrorBody, response.status)
+  if (!response.ok) throw new ApiRequestError(apiErrorBody(body, response.status), response.status)
   return body as T
 }
 
 /** Un fichier rendu par le serveur (compte rendu CSV…) ; une erreur reste du JSON. */
 async function apiDownload(path: string, form: FormData): Promise<Blob> {
   const response = await send(withDraftView(governancePath(path), 'POST'), { method: 'POST', body: form })
-  if (!response.ok) throw new ApiRequestError((await readJson(response)) as ApiErrorBody, response.status)
+  if (!response.ok) throw new ApiRequestError(apiErrorBody(await readJson(response), response.status), response.status)
   return reached(() => response.blob())
 }
 
@@ -407,15 +415,20 @@ export interface SpaceTeam {
   profile_name: string
 }
 
+// `name` : valeur du claim OIDC, identité de l'équipe (porte ses droits) ; `label` :
+// ce qu'on affiche, seul modifiable pour une équipe liée au claim (décision de Gael,
+// ticket 9b3c392d). Facultatif : un serveur plus ancien ne le rend pas.
 export interface UserTeam {
   id: string
   name: string
+  label?: string
   origin: string
 }
 
 export interface TeamItem {
   id: string
   name: string
+  label?: string
   slug: string
   origin: string
   profile_id?: string | null
@@ -431,6 +444,7 @@ export interface RoleMapping {
 export interface ConnectorTeam {
   id: string
   name: string
+  label?: string
   slug: string
 }
 export interface OidcConnectorItem {
@@ -469,6 +483,9 @@ export interface Connection {
   secret_slug: string
   secret_label: string
   secret_used_by_others: number
+  /** La case « supprimer aussi le secret » aura un effet : secret de l'appelant, ou sans
+   * propriétaire avec `secrets:write` (ticket 0c59c37d). */
+  secret_deletable?: boolean
   used_by_spaces: number
   used_by_sources: number
   /** Connexions par personne (08/12/2026) : à moi, à l'application (sans propriétaire), ou
@@ -501,6 +518,12 @@ export interface DbConnectionItem {
   secret_slug: string
   secret_label: string
   secret_used_by_others: number
+  /** La case « supprimer aussi le secret » aura un effet : secret de l'appelant, ou sans
+   * propriétaire avec `secrets:write` (ticket 0c59c37d). */
+  secret_deletable?: boolean
+  /** Sources publiées qui citent la connexion, tous espaces confondus (ticket 7d7afcd3).
+   * Absent d'une réponse d'avant ce compteur. */
+  used_by_sources?: number
   /** Salesforce : mode (`client_credentials` | `user`), org et version d'API. Vide pour
    * les autres moteurs. */
   details?: Record<string, string>
@@ -543,6 +566,17 @@ export interface GitSpace {
   last_probe_at: string | null
   /** Surveillance de la branche de base (ticket ccb505f1) ; null : pas de flux. */
   watch?: WatchBadge | null
+  /** Droits de la personne sur cet espace, tenus par personne (ticket 19a24032) :
+   * `spaces:admin`, `spaces:delete`. « Supprimer » n'est montré qu'avec le second. */
+  my_rights?: string[]
+}
+
+/** Une personne qui tient un droit sur un espace (ticket 19a24032). */
+export interface SpaceUserRight {
+  user_id: string
+  email: string
+  display_name: string
+  rights: string[]
 }
 
 export interface SourceConnectionRef {
@@ -640,7 +674,8 @@ export interface SourceInput {
 }
 
 export interface CollectJobStatus {
-  state: 'idle' | 'running' | 'done' | 'failed'
+  /** `stopped` : arrêtée à la demande de la personne, rien d'inscrit (ticket 3abe7ca7). */
+  state: 'idle' | 'running' | 'done' | 'failed' | 'stopped'
   started_at?: string
   finished_at?: string | null
   report?: CollectReport | null
@@ -688,13 +723,6 @@ export interface CollectApiUsage {
   stopped: boolean
   refused?: boolean
   pending: number
-}
-/** Un commit publié qui a touché la source (l'historique est porté par Git). */
-export interface CollectionRun {
-  sha: string
-  author: string
-  date: string
-  message: string
 }
 
 export interface PluginParamItem {
@@ -754,6 +782,13 @@ export interface RawExplorerSource {
   objects: number
   documents: number
   last_collect: RawCollectState | null
+  /**
+   * Faux pour une source que seule la base connaît : collectée dans l'espace, déclarée
+   * dans le brouillon d'un autre (ticket 490a4b3c). Absent de la réponse d'un arbre.
+   */
+  declared?: boolean
+  /** Auteur de la dernière collecte (pour la marque « pas encore publiée »). */
+  collected_by?: string
 }
 
 export interface RawFolderItem {
@@ -1059,14 +1094,6 @@ export interface RawHistoryChange {
   before?: string
   after?: string
   required?: boolean
-}
-
-export interface RawHistoryCommit {
-  sha: string
-  author: string
-  date: string
-  message: string
-  changes: RawHistoryChange[]
 }
 
 /** Onglet « Changements » : ce que la dernière collecte a changé dans un objet, par
@@ -1532,13 +1559,6 @@ export interface ReviewApplyBody {
   remove_fields: ReviewFieldRef[]
   remove_objects: string[]
   retain_objects: string[]
-}
-
-export interface ReviewHistoryCommit {
-  sha: string
-  author: string
-  date: string
-  message: string
 }
 
 export interface RailLine {
@@ -2937,8 +2957,11 @@ export interface CartoModelSummary {
   views: { id: string; name: string; viewpoint: string }[]
   elements: number
   relationships: number
-  /** Les clés retenues (objets puis relations), pour « contient l'objet ». */
+  /** Les clés retenues (objets puis relations), telles que le modèle les écrit. */
   keys: string[]
+  /** Les mêmes, en `type/CLÉ` lus par les documents du modèle, pour « contient l'objet »
+   *  (bug 3b52c6c7) ; une clé sans document lisible n'y est pas. */
+  refs: CartoRef[]
   /** Documents chargés sans objet retenu : le modèle est à nettoyer. */
   unused_documents: number
   errors: number
@@ -3633,7 +3656,7 @@ async function streamCompanionTurn(id: string, after: number, onEvent: (event: C
 }
 
 async function readEvents(response: Response, onEvent: (event: CompanionEvent) => void): Promise<void> {
-  if (!response.ok) throw new ApiRequestError((await readJson(response)) as ApiErrorBody, response.status)
+  if (!response.ok) throw new ApiRequestError(apiErrorBody(await readJson(response), response.status), response.status)
   if (!response.body) return
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
   let buffer = ''
@@ -3715,7 +3738,7 @@ export interface SignupConfig {
 
 export interface SignupConfigs {
   configs: SignupConfig[]
-  teams: { id: string; name: string; spaces: TeamSpaceAccess[] }[]
+  teams: { id: string; name: string; label?: string; spaces: TeamSpaceAccess[] }[]
   profiles: { id: string; name: string }[]
 }
 
@@ -4228,7 +4251,7 @@ export interface ThemeMemberships {
 
 // Espace Contrats (epic « Contrats », tickets c6725ef9, 872a2cd7) : une API et ses
 // versions, déposées ou marquées depuis raw, et ses documents.
-export type ContratFormat = 'openapi' | 'graphql' | 'wsdl' | 'avro'
+export type ContratFormat = 'openapi' | 'graphql' | 'wsdl' | 'avro' | 'fichiers'
 
 export interface ContratProblem {
   path: string
@@ -4263,6 +4286,8 @@ export interface ContratSummary {
   path: string
   versions_deposited: number
   versions_raw: number
+  /** Contrat de fichiers (ticket c568a195) : les versions écrites dans Ossie. */
+  versions_written?: number
   versions_signaled: number
   /** La dernière version ajoutée au manifeste (vignette), null sans version. */
   latest_version?: string | null
@@ -4298,16 +4323,20 @@ export interface ContratFlowUse {
   path: string
   /** Vide : le contrat entier. */
   operation: string
-  /** flow_contract_unknown | flow_operation_unknown | flow_schema_*, vide si la référence tient. */
+  /** flow_contract_unknown | flow_operation_unknown | flow_file_unknown | flow_schema_*, vide
+   *  si la référence tient. */
   broken: string
   /** Schéma complémentaire cité et sa version (ticket 3d6e0c06), vides sinon. */
   schema?: string
   version?: string
+  /** Fichier cité d'un contrat de fichiers (sa clé, ticket 9d0054a7), vide sinon. */
+  fichier?: string
 }
 
 export interface ContratVersionItem {
   name: string
-  origin: 'deposited' | 'raw'
+  /** written : version d'un contrat de fichiers, écrite dans Ossie (ticket dd1813f8). */
+  origin: 'deposited' | 'raw' | 'written'
   file: string
   source: string
   path: string
@@ -4317,6 +4346,9 @@ export interface ContratVersionItem {
   fetched_at?: string
   /** Swagger 2.0 converti en OpenAPI 3 (ticket 88b24cc4) : le fichier reçu, gardé à côté ; vide sinon. */
   original?: string
+  /** Contrat de fichiers (ticket dd1813f8) : note de version et date de mise à jour (ISO 8601, UTC). */
+  note?: string
+  updated_at?: string
   available: boolean
   problems: ContratProblem[]
 }
@@ -4383,11 +4415,152 @@ export interface ContratDetail extends Omit<ContratSummary, 'tags'> {
   document_list: ContratDocumentItem[]
   /** Les opérations du contrat, toutes versions confondues (ticket 38b57b11). */
   operations: string[]
+  /** Les fichiers d'un contrat de fichiers, toutes versions confondues (ticket 9d0054a7) :
+   *  ce qu'une relation Flux cite à la place d'une opération. Vide pour un contrat d'API. */
+  files?: { key: string; name: string }[]
   flows: ContratFlowUse[]
   /** Schémas complémentaires (ticket 937bfcea) et les formats qu'on peut déclarer. */
   schemas?: ContratSchema[]
   schema_formats?: string[]
+  /** Le nom proposé pour la prochaine version (la suite de la dernière), modifiable. */
+  next_version?: string
+  /** Le format a son rendu (PDF et page publique) : le contrat se diffuse par un lien
+   *  public (ticket a5207031). Aujourd'hui, les contrats de fichiers. */
+  shareable?: boolean
   revision?: string | null
+}
+
+/** La diffusion d'un contrat (ticket a5207031) : publié ou non, lien public actif (par qui,
+ *  quand) ; l'adresse (`path`, sans l'origine) seulement pour qui a le droit de diffuser. */
+export interface ContratDiffusion {
+  published: boolean
+  can_share: boolean
+  link: { created_at: string; created_by: string; path: string | null } | null
+}
+
+// Contrat de fichiers (epic « Contrats de fichiers », tickets dd1813f8 et c568a195) : le
+// contenu d'une version, tel que le format le décrit (`contrats/files_model.py`).
+export interface ContratFilesParty {
+  key: string
+  name: string
+}
+
+export interface ContratFilesListValue {
+  value: string
+  description: string
+}
+
+export interface ContratFilesValueList {
+  key: string
+  name: string
+  description: string
+  values: ContratFilesListValue[]
+}
+
+/** Une clé du catalogue d'une colonne de paires clé-valeur. */
+export interface ContratFilesCatalogKey {
+  key: string
+  type: string
+  format: string
+  list_key: string
+  description: string
+}
+
+/** Une colonne qui contient une liste : valeurs simples, ou paires clé-valeur (`pair`). */
+export interface ContratFilesMultiple {
+  separator: string
+  pair: string
+  keys: ContratFilesCatalogKey[]
+}
+
+export interface ContratFilesColumn {
+  name: string
+  type: string
+  length: number | null
+  format: string
+  example: string
+  description: string
+  obligation: string
+  list_key: string
+  multiple: ContratFilesMultiple | null
+}
+
+export interface ContratFilesShape {
+  kind: string
+  separator: string
+  encoding: string
+  bom: boolean
+  header: boolean
+  quote: string
+  escape: string
+}
+
+export interface ContratFilesCell {
+  column: string
+  obligation: string
+  values: string[]
+  keys: string[]
+  note: string
+}
+
+export interface ContratFilesRule {
+  value: string
+  emitter: string
+  description: string
+  cells: ContratFilesCell[]
+}
+
+export interface ContratFilesFile {
+  key: string
+  name: string
+  description: string
+  emitters: string[]
+  name_pattern: string
+  shape: ContratFilesShape
+  columns: ContratFilesColumn[]
+  controlled_by: string
+  rules: ContratFilesRule[]
+}
+
+export interface ContratFilesSpec {
+  parties: ContratFilesParty[]
+  files: ContratFilesFile[]
+  lists: ContratFilesValueList[]
+}
+
+/** Un problème du contenu ; `where` désigne l'élément (« fichiers[1].colonnes[2] »). */
+export interface ContratFilesProblem {
+  code: string
+  detail: string
+  where: string
+}
+
+export interface ContratSpecification {
+  version: string
+  /** Une ancienne version : figée, elle ne s'écrit plus. */
+  frozen: boolean
+  note: string
+  updated_at: string
+  spec: ContratFilesSpec
+  problems: ContratFilesProblem[]
+  column_types: string[]
+  obligations: string[]
+  shapes: string[]
+}
+
+/** Ce que rend une écriture : la fiche relue et le contenu écrit. */
+export interface ContratSpecificationWrite extends ContratDetail {
+  specification: ContratSpecification
+}
+
+export type ContratFilesFileBody = Pick<ContratFilesFile, 'name' | 'description' | 'emitters' | 'name_pattern' | 'shape'> & {
+  create: boolean
+}
+
+export type ContratFilesListBody = Pick<ContratFilesValueList, 'name' | 'description' | 'values'> & {
+  create: boolean
+  /** Les valeurs renommées (ticket a7bf1580) : leurs règles suivent le nouveau nom. */
+  renames?: { old: string; new: string }[]
 }
 
 export interface ContratVersionAnalysis {
@@ -4415,8 +4588,62 @@ export interface ContratVersionContent {
   format: ContratFormat
   file: string
   text: string
+  /** Lecture facile d'une version OpenAPI (celle de l'explorateur raw). */
   readable: RawContractDetail['readable']
+  /** Lecture facile des autres formats d'API (GraphQL, ticket 9a218c2b) : la même vue que
+   * la page publique et le PDF (`backend/src/ossie_studio/contrats/pdf/graphql.py`). */
+  view: ContratReadableView | null
+  /** Le fichier ne se lit pas : pourquoi (la fiche le dit à la place de la lecture facile). */
+  readable_error: string | null
 }
+
+/** Un type écrit comme en GraphQL : `before` + nom + `after` (`[`, `Element`, `!]!`). */
+export interface GraphqlTypeText {
+  before: string
+  name: string
+  after: string
+  /** Ancre de sa description dans la vue ; vide : pas de lien (scalaire natif, non décrit). */
+  anchor: string
+  undescribed: boolean
+}
+
+export interface GraphqlArgument {
+  name: string
+  type: GraphqlTypeText
+  required: boolean
+  /** HTML produit par le serveur à partir du Markdown : sans HTML brut ni image. */
+  description: string
+}
+
+export interface GraphqlField extends GraphqlArgument {
+  arguments: GraphqlArgument[]
+}
+
+export interface GraphqlOperation extends GraphqlField {
+  /** « Query.elements » : le nom des opérations du contrat et des schémas complémentaires. */
+  label: string
+}
+
+export type GraphqlRoot = 'query' | 'mutation' | 'subscription'
+export type GraphqlKind = 'object' | 'interface' | 'input' | 'enum' | 'union' | 'scalar'
+
+export interface GraphqlView {
+  kind: 'graphql'
+  roots: { root: GraphqlRoot; type_name: string; anchor: string; description: string; operations: GraphqlOperation[] }[]
+  types: {
+    name: string
+    kind: GraphqlKind
+    anchor: string
+    description: string
+    fields: GraphqlField[]
+    values: string[]
+    members: GraphqlTypeText[]
+    interfaces: GraphqlTypeText[]
+  }[]
+}
+
+/** Lecture facile servie par le serveur, selon le format (WSDL et Avro suivront). */
+export type ContratReadableView = GraphqlView
 
 /** Un contrat ou un document de raw exposé dans un contrat (ticket 072448de). */
 export interface ContratExposure {
@@ -4836,6 +5063,9 @@ export interface ReferentielImportDetail extends ReferentielImportSummary {
   secret?: string
   /** Le secret désigné n'existe plus : ni essai ni import ne partent. */
   secret_missing?: boolean
+  /** Le secret désigné existe mais son partage n'a jamais été réglé : il ne sert plus la
+   * personne (décision de Gael, ticket 1491e6ba) ; à faire régler par l'administrateur. */
+  secret_unshared?: boolean
   secret_category?: string | null
   /** Catégories de secrets utilisables, et l'authentification que chacune porte (clé
    * d'API et client OAuth2 : ticket 9f2bbf44). */
@@ -4929,6 +5159,8 @@ export interface ImportPreview {
   comparison?: { column: string; property: string | null; chosen?: boolean; proposed: string }[]
   /** Les propriétés du modèle, à choisir pour chaque colonne (ticket 47716786). */
   properties?: string[]
+  /** Colonnes renommées à la lecture du fichier (ticket a05d54fb). */
+  notes?: ImportReadingNote[]
 }
 
 export interface TemplateProblem {
@@ -5026,6 +5258,17 @@ export interface ImportTrial {
   differences?: ImportTrialDifference[]
   /** Les modèles qui citent un objet que l'import va supprimer (ticket c2639308). */
   models_citing?: ImportModelCiting[]
+  /** Colonnes renommées à la lecture du fichier (ticket a05d54fb). */
+  reading_notes?: ImportReadingNote[]
+}
+
+/** Un en-tête en double, la colonne lue sous un autre nom (ticket a05d54fb) ;
+ * `position` : son rang dans le fichier, 1 = la première. */
+export interface ImportReadingNote {
+  code: 'header_renamed'
+  column: string
+  renamed: string
+  position: number
 }
 
 export interface ImportModelCiting {
@@ -5158,6 +5401,9 @@ export type SecretRow = {
   category: string
   updated_at: string
   shared: boolean
+  /** Secret d'import dont le partage n'a jamais été réglé (décision de Gael, ticket
+   * 1491e6ba) : la page Secrets le marque pour que l'administrateur le règle. */
+  sharing_unsettled?: boolean
 }
 
 type SecretCatalog = {
@@ -5182,6 +5428,25 @@ type SecretCreated = { slug: string; identity?: string; server_version?: string 
 
 const secretValueBody = (value: string, username?: string) =>
   JSON.stringify(username === undefined ? { value } : { value, username })
+
+// Règles de tags, règles de classification, profils de relations : un seul `PUT`
+// sert à créer et à modifier (ticket d86cb6ef). `create` dit au serveur que
+// l'appelant CRÉE : un identifiant déjà pris est alors refusé (409) au lieu d'être
+// remplacé. Sans lui, l'URL est celle d'avant : une modification ne change pas.
+interface SaveOptions {
+  create?: boolean
+}
+const createFlag = (options?: SaveOptions) => (options?.create ? '?create=true' : '')
+
+/** Le chemin d'un contrat dans l'API de l'espace Contrats. */
+function contratPath(spaceId: string, branchId: string, key: string): string {
+  return `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}`
+}
+
+/** Le chemin du contenu d'une version d'un contrat de fichiers. */
+function specPath(spaceId: string, branchId: string, key: string, version: string): string {
+  return `${contratPath(spaceId, branchId, key)}/versions/${encodeURIComponent(version)}`
+}
 
 export const api = {
   getLicences: () => apiFetch<{ server: LicenceFile | null }>('/api/licences'),
@@ -5515,6 +5780,15 @@ export const api = {
     }),
   detachSpaceTeam: (spaceId: string, teamId: string) =>
     apiFetch(`/api/spaces/${spaceId}/teams/${teamId}`, { method: 'DELETE' }),
+  // Administration de l'espace et droit de le supprimer, par personne (ticket 19a24032).
+  listSpaceRights: (spaceId: string) => apiFetch<{ rights: SpaceUserRight[] }>(`/api/spaces/${spaceId}/rights`),
+  grantSpaceRight: (spaceId: string, email: string, right: string) =>
+    apiFetch<{ rights: SpaceUserRight[] }>(`/api/spaces/${spaceId}/rights`, {
+      method: 'POST',
+      body: JSON.stringify({ email, right }),
+    }),
+  revokeSpaceRight: (spaceId: string, userId: string, right: string) =>
+    apiFetch(`/api/spaces/${spaceId}/rights/${userId}/${right}`, { method: 'DELETE' }),
   listBranches: (spaceId: string) =>
     apiFetch<{
       branches: { id: string; label: string; slug: string; kind: string; git_ref: string }[]
@@ -5627,9 +5901,12 @@ export const api = {
     ),
   getCollectStatus: (spaceId: string, branchId: string, slug: string) =>
     apiFetch<CollectJobStatus>(`/api/spaces/${spaceId}/branches/${branchId}/sources/${slug}/collect`),
-  listCollections: (spaceId: string, branchId: string, slug: string) =>
-    apiFetch<{ collections: CollectionRun[] }>(
-      `/api/spaces/${spaceId}/branches/${branchId}/sources/${slug}/collections`,
+  // « Arrêter la collecte » (décision de Gael, ticket 3abe7ca7) : rend l'état une fois la
+  // tâche arrêtée ; refus `collect_stop_too_late` si l'inscription a commencé.
+  stopCollect: (spaceId: string, branchId: string, slug: string) =>
+    apiFetch<CollectJobStatus>(
+      `/api/spaces/${spaceId}/branches/${branchId}/sources/${slug}/collect/stop`,
+      { method: 'POST' },
     ),
   listSourceScan: (spaceId: string, branchId: string, slug: string) =>
     apiFetch<{ fichiers: ScanFileItem[] }>(
@@ -5676,10 +5953,6 @@ export const api = {
   getRawObject: (spaceId: string, branchId: string, slug: string, mode: RawExplorerMode, file: string) =>
     apiFetch<RawObjectDetail>(
       `/api/spaces/${spaceId}/branches/${branchId}/raw-explorer/${slug}/object?mode=${mode}&file=${encodeURIComponent(file)}`,
-    ),
-  getRawObjectHistory: (spaceId: string, branchId: string, slug: string, file: string) =>
-    apiFetch<{ commits: RawHistoryCommit[] }>(
-      `/api/spaces/${spaceId}/branches/${branchId}/raw-explorer/${slug}/object/history?file=${encodeURIComponent(file)}`,
     ),
   getRawObjectChanges: (spaceId: string, branchId: string, slug: string, file: string) =>
     apiFetch<RawObjectChanges>(
@@ -5915,10 +6188,6 @@ export const api = {
     apiFetch<{ ok: boolean; commit: string | null; domain_changes?: DomainChange[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/sources/${slug}/curation/review/apply`,
       { method: 'POST', body: JSON.stringify(body) },
-    ),
-  getReviewHistory: (spaceId: string, branchId: string, slug: string, path: string) =>
-    apiFetch<{ commits: ReviewHistoryCommit[] }>(
-      `/api/spaces/${spaceId}/branches/${branchId}/sources/${slug}/curation/review/history?path=${encodeURIComponent(path)}`,
     ),
   // « Rechercher les contrats » d'une source Git (ticket 56be38c6) : rien n'est
   // écrit dans le brouillon, le dépôt est seulement descendu.
@@ -6606,6 +6875,124 @@ export const api = {
       `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/documents/${encodeURIComponent(documentKey)}/migrate`,
       { method: 'POST' },
     ),
+  // Contrat de fichiers (ticket c568a195) : le contenu d'une version, écrit élément par élément.
+  getContratSpecification: (spaceId: string, branchId: string, key: string, version: string) =>
+    apiFetch<ContratSpecification>(
+      `${contratPath(spaceId, branchId, key)}/versions/${encodeURIComponent(version)}/specification`,
+    ),
+  createContratFilesVersion: (spaceId: string, branchId: string, key: string, name: string) =>
+    apiFetch<ContratSpecificationWrite>(`${contratPath(spaceId, branchId, key)}/versions`, {
+      method: 'POST',
+      body: JSON.stringify({ name }),
+    }),
+  /** Pose la note de la dernière version (ticket 7a284a06) ; une ancienne version est figée. */
+  setContratFilesVersionNote: (spaceId: string, branchId: string, key: string, version: string, note: string) =>
+    apiFetch<ContratSpecificationWrite>(`${specPath(spaceId, branchId, key, version)}/note`, {
+      method: 'PUT',
+      body: JSON.stringify({ note }),
+    }),
+  putContratFilesParty: (
+    spaceId: string,
+    branchId: string,
+    key: string,
+    version: string,
+    partyKey: string,
+    body: { name: string; create: boolean },
+  ) =>
+    apiFetch<ContratSpecificationWrite>(`${specPath(spaceId, branchId, key, version)}/parties/${encodeURIComponent(partyKey)}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  dropContratFilesParty: (spaceId: string, branchId: string, key: string, version: string, partyKey: string) =>
+    apiFetch<ContratSpecificationWrite>(`${specPath(spaceId, branchId, key, version)}/parties/${encodeURIComponent(partyKey)}`, {
+      method: 'DELETE',
+    }),
+  putContratFilesFile: (spaceId: string, branchId: string, key: string, version: string, fileKey: string, body: ContratFilesFileBody) =>
+    apiFetch<ContratSpecificationWrite>(`${specPath(spaceId, branchId, key, version)}/fichiers/${encodeURIComponent(fileKey)}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  dropContratFilesFile: (spaceId: string, branchId: string, key: string, version: string, fileKey: string) =>
+    apiFetch<ContratSpecificationWrite>(`${specPath(spaceId, branchId, key, version)}/fichiers/${encodeURIComponent(fileKey)}`, {
+      method: 'DELETE',
+    }),
+  /** Ajoute une colonne (`previous` vide, à la fin ou au rang `position`) ou modifie la colonne `previous`. */
+  putContratFilesColumn: (
+    spaceId: string,
+    branchId: string,
+    key: string,
+    version: string,
+    fileKey: string,
+    body: { column: ContratFilesColumn; previous: string; position?: number },
+  ) =>
+    apiFetch<ContratSpecificationWrite>(`${specPath(spaceId, branchId, key, version)}/fichiers/${encodeURIComponent(fileKey)}/colonnes`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  /** Ajoute plusieurs colonnes à la fin du fichier, en une écriture : toutes ou aucune (coller depuis un tableur). */
+  addContratFilesColumns: (
+    spaceId: string,
+    branchId: string,
+    key: string,
+    version: string,
+    fileKey: string,
+    columns: ContratFilesColumn[],
+  ) =>
+    apiFetch<ContratSpecificationWrite>(
+      `${specPath(spaceId, branchId, key, version)}/fichiers/${encodeURIComponent(fileKey)}/colonnes/ajouter`,
+      { method: 'POST', body: JSON.stringify({ columns }) },
+    ),
+  /** Choisit la colonne qui commande d'un fichier (vide : aucune) ; en changer supprime les règles. */
+  setContratFilesControl: (spaceId: string, branchId: string, key: string, version: string, fileKey: string, column: string) =>
+    apiFetch<ContratSpecificationWrite>(`${specPath(spaceId, branchId, key, version)}/fichiers/${encodeURIComponent(fileKey)}/commande`, {
+      method: 'PUT',
+      body: JSON.stringify({ column }),
+    }),
+  /** Règle une valeur de la colonne qui commande : partie émettrice, description, cases (remplacées en entier). */
+  putContratFilesRule: (spaceId: string, branchId: string, key: string, version: string, fileKey: string, rule: ContratFilesRule) =>
+    apiFetch<ContratSpecificationWrite>(`${specPath(spaceId, branchId, key, version)}/fichiers/${encodeURIComponent(fileKey)}/regles`, {
+      method: 'PUT',
+      body: JSON.stringify(rule),
+    }),
+  /** Efface les règles d'une valeur : elle revient aux obligations par défaut. */
+  dropContratFilesRule: (spaceId: string, branchId: string, key: string, version: string, fileKey: string, value: string) =>
+    apiFetch<ContratSpecificationWrite>(
+      `${specPath(spaceId, branchId, key, version)}/fichiers/${encodeURIComponent(fileKey)}/regles?valeur=${encodeURIComponent(value)}`,
+      { method: 'DELETE' },
+    ),
+  /** Copie les cases d'une valeur vers d'autres, en une écriture. */
+  copyContratFilesRule: (spaceId: string, branchId: string, key: string, version: string, fileKey: string, source: string, targets: string[]) =>
+    apiFetch<ContratSpecificationWrite>(
+      `${specPath(spaceId, branchId, key, version)}/fichiers/${encodeURIComponent(fileKey)}/regles/copier`,
+      { method: 'POST', body: JSON.stringify({ source, targets }) },
+    ),
+  moveContratFilesColumn: (
+    spaceId: string,
+    branchId: string,
+    key: string,
+    version: string,
+    fileKey: string,
+    column: string,
+    position: number,
+  ) =>
+    apiFetch<ContratSpecificationWrite>(
+      `${specPath(spaceId, branchId, key, version)}/fichiers/${encodeURIComponent(fileKey)}/colonnes/deplacer`,
+      { method: 'POST', body: JSON.stringify({ column, position }) },
+    ),
+  dropContratFilesColumn: (spaceId: string, branchId: string, key: string, version: string, fileKey: string, column: string) =>
+    apiFetch<ContratSpecificationWrite>(
+      `${specPath(spaceId, branchId, key, version)}/fichiers/${encodeURIComponent(fileKey)}/colonnes?colonne=${encodeURIComponent(column)}`,
+      { method: 'DELETE' },
+    ),
+  putContratFilesList: (spaceId: string, branchId: string, key: string, version: string, listKey: string, body: ContratFilesListBody) =>
+    apiFetch<ContratSpecificationWrite>(`${specPath(spaceId, branchId, key, version)}/listes/${encodeURIComponent(listKey)}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  dropContratFilesList: (spaceId: string, branchId: string, key: string, version: string, listKey: string) =>
+    apiFetch<ContratSpecificationWrite>(`${specPath(spaceId, branchId, key, version)}/listes/${encodeURIComponent(listKey)}`, {
+      method: 'DELETE',
+    }),
   removeContratVersion: (spaceId: string, branchId: string, key: string, name: string) =>
     apiFetch<ContratDetail>(
       `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/versions/${encodeURIComponent(name)}`,
@@ -6615,6 +7002,19 @@ export const api = {
     apiFetch<ContratVersionContent>(
       `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/versions/${encodeURIComponent(name)}`,
     ),
+  getContratDiffusion: (spaceId: string, branchId: string, key: string) =>
+    apiFetch<ContratDiffusion>(`/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/diffusion`),
+  shareContrat: (spaceId: string, branchId: string, key: string) =>
+    apiFetch<ContratDiffusion>(`/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/diffusion`, {
+      method: 'POST',
+    }),
+  unshareContrat: (spaceId: string, branchId: string, key: string) =>
+    apiFetch<ContratDiffusion>(`/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/diffusion`, {
+      method: 'DELETE',
+    }),
+  /** Le PDF d'une version (ticket 93a2df79), mis en pages par le serveur. */
+  contratVersionPdfUrl: (spaceId: string, branchId: string, key: string, name: string) =>
+    `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/versions/${encodeURIComponent(name)}/pdf`,
   contratVersionDownloadUrl: (spaceId: string, branchId: string, key: string, name: string) =>
     `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/versions/${encodeURIComponent(name)}/telecharger`,
   addContratDocument: (
@@ -7263,7 +7663,10 @@ export const api = {
   listDraftChanges: (spaceId: string, branchId: string) =>
     apiFetch<DraftChanges>(`/api/spaces/${spaceId}/branches/${branchId}/raw-explorer/changes`),
   myDraft: (spaceId: string, branchId: string) =>
-    apiFetch<DraftSummary>(`/api/spaces/${spaceId}/branches/${branchId}/draft`),
+    apiFetch<DraftSummary>(`/api/spaces/${spaceId}/branches/${branchId}/draft`).then((draft) => {
+      resetDraftViewWhenEmpty(branchId, draft.count)
+      return draft
+    }),
   /** Enregistre le commentaire du commit, gardé avec le brouillon (404 draft_empty sans brouillon). */
   setCommitMessage: (spaceId: string, branchId: string, message: string) =>
     apiFetch<{ commit_message: string }>(`/api/spaces/${spaceId}/branches/${branchId}/draft/commit-message`, {
@@ -7287,10 +7690,12 @@ export const api = {
       `/api/spaces/${spaceId}/branches/${branchId}/versions`,
       { method: 'POST', body: JSON.stringify({ label }) },
     ),
-  restoreVersion: (spaceId: string, branchId: string, number: number) =>
-    apiFetch<{ number: number; label: string; already_current: boolean; created: boolean }>(
+  /** `createdLost` : fichiers créés au brouillon dont la perte est confirmée (ticket
+   * 35c565de) ; s'il en manque, refus 409 `version_restore_created_lost` avec la liste. */
+  restoreVersion: (spaceId: string, branchId: string, number: number, createdLost: string[] = []) =>
+    apiFetch<{ number: number; label: string; already_current: boolean; created: boolean; created_lost: string[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/versions/${number}/restore`,
-      { method: 'POST' },
+      { method: 'POST', body: JSON.stringify({ created_lost: createdLost }) },
     ),
   getRailmap: (spaceId: string, limit: number) =>
     apiFetch<RailMapData>(`/api/spaces/${spaceId}/railmap?limit=${limit}`),
@@ -7305,8 +7710,12 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  /** Un droit en échec est une réponse 200 `ok: false` qui dit lequel et pourquoi. */
   probeSpace: (id: string) =>
-    apiFetch<{ ok: boolean }>(`/api/spaces/${id}/probe`, { method: 'POST' }),
+    apiFetch<{ ok: boolean; failed_right?: string; cause?: string; residuals?: string[] }>(
+      `/api/spaces/${id}/probe`,
+      { method: 'POST' },
+    ),
   deleteSpace: (id: string) => apiFetch(`/api/spaces/${id}`, { method: 'DELETE' }),
 
   listGovernedTags: () =>
@@ -7338,8 +7747,8 @@ export const api = {
     }),
   listRelationProfiles: () =>
     apiFetch<{ profiles: RelationProfileFile[] }>('/api/governance/relation-profiles'),
-  saveRelationProfile: (id: string, body: RelationProfileInput) =>
-    apiFetch<RelationProfileFile>(`/api/governance/relation-profiles/${id}`, {
+  saveRelationProfile: (id: string, body: RelationProfileInput, options?: SaveOptions) =>
+    apiFetch<RelationProfileFile>(`/api/governance/relation-profiles/${id}${createFlag(options)}`, {
       method: 'PUT',
       body: JSON.stringify(body),
     }),
@@ -7351,8 +7760,8 @@ export const api = {
       { method: 'POST', body: JSON.stringify(body) },
     ),
   listTagRules: () => apiFetch<{ rules: TagRuleFile[] }>('/api/governance/tag-rules'),
-  saveTagRule: (id: string, body: TagRuleInput) =>
-    apiFetch<TagRuleFile & { created_tags: string[] }>(`/api/governance/tag-rules/${id}`, {
+  saveTagRule: (id: string, body: TagRuleInput, options?: SaveOptions) =>
+    apiFetch<TagRuleFile & { created_tags: string[] }>(`/api/governance/tag-rules/${id}${createFlag(options)}`, {
       method: 'PUT',
       body: JSON.stringify(body),
     }),
@@ -7364,8 +7773,8 @@ export const api = {
   deleteTagRule: (id: string) => apiFetch(`/api/governance/tag-rules/${id}`, { method: 'DELETE' }),
   listClassificationRules: () =>
     apiFetch<{ rules: ClassificationRuleFile[] }>('/api/governance/classification-rules'),
-  saveClassificationRule: (id: string, body: ClassificationRuleInput) =>
-    apiFetch<ClassificationRuleFile>(`/api/governance/classification-rules/${id}`, {
+  saveClassificationRule: (id: string, body: ClassificationRuleInput, options?: SaveOptions) =>
+    apiFetch<ClassificationRuleFile>(`/api/governance/classification-rules/${id}${createFlag(options)}`, {
       method: 'PUT',
       body: JSON.stringify(body),
     }),
@@ -7443,9 +7852,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
-  updateLevel: (schemeId: string, levelId: string, body: LevelInput) =>
+  // `confirmBuiltinRules` : la personne a vu les règles fournies par Ossie qui cesseront
+  // de classer après le renommage (décision de Gael, ticket 3f9c7583).
+  updateLevel: (schemeId: string, levelId: string, body: LevelInput, confirmBuiltinRules = false) =>
     apiFetch<ClassificationLevel>(
-      `/api/governance/classifications/${schemeId}/levels/${levelId}`,
+      `/api/governance/classifications/${schemeId}/levels/${levelId}${confirmBuiltinRules ? '?confirm_builtin_rules=true' : ''}`,
       { method: 'PUT', body: JSON.stringify(body) },
     ),
   deleteLevel: (schemeId: string, levelId: string) =>
@@ -7511,11 +7922,16 @@ export const api = {
       body: JSON.stringify({ profile_id: profileId }),
     }),
   listTeams: () => apiFetch<{ teams: TeamItem[] }>('/api/teams'),
-  createTeam: (name: string, slug = '') =>
-    apiFetch<{ id: string; name: string; slug: string; origin: string }>('/api/teams', {
-      method: 'POST',
-      body: JSON.stringify({ name, slug }),
-    }),
+  // Nom déjà pris : 409 `team_name_taken` (page Équipes) ; `reuseExisting` (page
+  // Utilisateurs) rend l'équipe existante, `created: false` (décision de Gael, ticket acf2b3cc).
+  createTeam: (name: string, slug = '', reuseExisting = false) =>
+    apiFetch<{ id: string; name: string; slug: string; origin: string; created: boolean }>(
+      '/api/teams',
+      {
+        method: 'POST',
+        body: JSON.stringify({ name, slug, reuse_existing: reuseExisting }),
+      },
+    ),
   renameTeam: (teamId: string, name: string) =>
     apiFetch<{ ok: boolean }>(`/api/teams/${teamId}`, {
       method: 'PUT',

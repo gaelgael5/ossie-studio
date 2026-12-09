@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import type { DiagramExport } from '../apiClient'
@@ -136,6 +136,9 @@ function OptionField({
   )
 }
 
+/** Le compte des ouvertures de la fenêtre d'export (ticket f4422779). */
+let openings = 0
+
 export function ExportDialog({
   title,
   queryKey,
@@ -151,6 +154,15 @@ export function ExportDialog({
   onClose: () => void
 }) {
   const { t } = useTranslation()
+  const queryClient = useQueryClient()
+  const [opening] = useState(() => (openings += 1))
+  // Les exports de cette ouverture (une image peut peser lourd) ne servent plus après elle.
+  useEffect(
+    () => () => queryClient.removeQueries({ queryKey: ['diagram-export', ...queryKey, opening] }),
+    // `queryKey` est recréé à chaque rendu par l'appelant : seule la fermeture compte.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [queryClient, opening],
+  )
   const formats = useQuery({ queryKey: ['diagram-export-formats', ...queryKey.slice(0, 1)], queryFn: loadFormats })
   const [picked, setPicked] = useState<Partial<Pick<ExportChoice, 'format' | 'genre' | 'version' | 'view'>>>({})
   // Valeurs d'options choisies, par format : revenir à un format retrouve ses réglages.
@@ -174,7 +186,11 @@ export function ExportDialog({
     options,
   }
   const exported = useQuery({
-    queryKey: ['diagram-export', ...queryKey, choice],
+    // Ticket f4422779 : `opening` rend le cache propre à cette ouverture de la fenêtre. Sans
+    // lui, un export d'avant le dernier enregistrement était remontré à la réouverture,
+    // téléchargeable, le temps du recalcul. Dans une même ouverture, revenir à un choix
+    // retrouve son résultat (le document enregistré n'a pas changé entre-temps).
+    queryKey: ['diagram-export', ...queryKey, opening, choice],
     queryFn: () => loadExport(choice),
     enabled: Boolean(version),
     // Le refus d'un composant (option hors bornes, vue inconnue…) est le même à chaque

@@ -40,9 +40,12 @@ from ossie_studio.sources.explorer_detail import SpaceObjects
 ObjKey = tuple[str, str]  # (slug, fichier)
 
 
-def _base_names(obj: ExplorerObject, titles: dict[ObjKey, str], space: SpaceObjects) -> list[str]:
+def _base_names(
+    key: ObjKey, obj: ExplorerObject, titles: dict[ObjKey, str], space: SpaceObjects
+) -> list[str]:
     """Noms des bases directes : le titre de l'objet visé si la base est dans
-    l'espace, le nom tel qu'écrit si elle est externe (`ControllerBase`)."""
+    l'espace (dans la source de l'objet d'abord), le nom tel qu'écrit si elle est
+    externe (`ControllerBase`)."""
     names: list[str] = []
     for ref in obj.refs:
         if ref.kind != "inherits":
@@ -50,7 +53,7 @@ def _base_names(obj: ExplorerObject, titles: dict[ObjKey, str], space: SpaceObje
         if ref.external:
             names.append(ref.target)
             continue
-        found = space.by_ref(ref.target)
+        found = space.by_ref(ref.target, key[0])
         names.append(titles.get((found.slug, found.file), "") if found else ref.target)
     return [n for n in names if n]
 
@@ -113,7 +116,7 @@ def apply_tag_rules(
     }
     titles = {key: obj.title for key, obj in objects.items()}
     source_types = {s.slug: s.type for s in source_list}
-    bases = {key: _base_names(obj, titles, space) for key, obj in objects.items()}
+    bases = {key: _base_names(key, obj, titles, space) for key, obj in objects.items()}
 
     def is_removed(key: ObjKey, tag: str) -> bool:
         return (f"{key[0]}/{key[1]}", tag) in removed_set
@@ -123,7 +126,9 @@ def apply_tag_rules(
     for key, obj in objects.items():
         for ref in obj.refs:
             if ref.kind == "inherits" and not ref.external:
-                found = space.by_ref(ref.target)
+                # La mère dans la source de la fille d'abord (ticket d12754d7) : sinon
+                # deux sources au même `$id` transmettaient le tag par l'autre source.
+                found = space.by_ref(ref.target, key[0])
                 if found is not None and (found.slug, found.file) != key:
                     children.setdefault((found.slug, found.file), []).append(key)
 

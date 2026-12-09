@@ -21,7 +21,7 @@ from httpx import AsyncClient
 from ossie_studio.mcp_surface.caller import McpCaller
 from ossie_studio.mcp_surface.catalog import BY_ID
 from tests.mcp_helpers import call_tool, mcp_client, tool_names
-from tests.space_fixture import ApiSpace, make_api_space
+from tests.space_fixture import ApiSpace, draft_write, make_api_space
 
 AGENT = "agent-gouvernance"
 KEY = "cle-gouvernance"
@@ -301,6 +301,44 @@ async def test_classification_et_niveaux(app: FastAPI, space: ApiSpace) -> None:
     assert await _listed(app, space, "classification", view="draft") == []
 
 
+async def test_agent_renommer_ou_supprimer_niveau_vise_par_regle_fournie_refuse_rien_ecrit(
+    app: FastAPI, space: ApiSpace
+) -> None:
+    """Décision de Gael (ticket 3f9c7583) : l'agent ne confirme pas à la place d'une
+    personne la perte des règles fournies ; un niveau utilisé par une règle ne se
+    supprime pas. Le refus est nommé et rien n'est écrit, même la partie valide."""
+    rgpd = {"id": "rgpd"}
+    await _write(
+        app,
+        space,
+        [
+            {
+                "document_type": "classification",
+                "identity": rgpd,
+                "content": {
+                    "id": "rgpd",
+                    "name": "RGPD",
+                    "levels": [{"name": "Donnée personnelle", "short_name": "DP"}],
+                },
+            }
+        ],
+    )
+    error, refused = await _patch(
+        app, space, "classification", rgpd,
+        [{"op": "set", "path": "$.levels[0].name", "value": "Données personnelles"}],
+    )  # fmt: skip
+    assert error and refused["errors"][0]["code"] == "level_rename_breaks_builtin_rules"
+    error, refused = await _patch(
+        app, space, "classification", rgpd,
+        [{"op": "set", "path": "$.description", "value": "Changée"},
+         {"op": "remove", "path": "$.levels[0]"}],
+    )  # fmt: skip
+    assert error and refused["errors"][0]["code"] == "level_in_use"
+    content = (await _read(app, space, "classification", rgpd))["content"]
+    assert [lv["name"] for lv in content["levels"]] == ["Donnée personnelle"]
+    assert content.get("description", "") != "Changée"
+
+
 async def test_certification_creer_modifier_supprimer(app: FastAPI, space: ApiSpace) -> None:
     assert await _listed(app, space, "certification") == []
     created = await _write(
@@ -413,6 +451,81 @@ async def test_refus_nommes_sans_ecriture(app: FastAPI, space: ApiSpace) -> None
     assert taken["errors"][0]["code"] == "certification_tag_taken"
     # Aucune de ces tentatives n'a écrit : le brouillon n'a pas bougé.
     assert await _draft_paths(app, space) == before
+
+
+async def test_classification_identite_non_canonique_refusee(app: FastAPI, space: ApiSpace) -> None:
+    """Ticket 3378fc8e : l'identité d'une classification est celle sous laquelle elle est
+    rangée. Non canonique, le service la dérivait et la primitive annonçait un fichier
+    qui n'existait pas ; elle est refusée en nommant le champ, sans rien écrire."""
+    for given in ("Niveau de Confidentialité", "RGPD", "rgpd ", " rgpd", "sénsibilite", "a" * 65):
+        doc = {
+            "document_type": "classification",
+            "identity": {"id": given},
+            "content": {"id": given, "name": "Confidentialité"},
+        }
+        refused = await _refused(app, space, [doc])
+        error = refused["errors"][0]
+        assert error["code"] == "write_identity_invalid", (given, refused)
+        assert error["path"].endswith("identity.id"), (given, error)
+    assert await _draft_paths(app, space) == []
+
+    canonical = {"id": "niveau-de-confidentialite"}
+    created = await _write(
+        app,
+        space,
+        [
+            {
+                "document_type": "classification",
+                "identity": canonical,
+                "content": {"name": "Confidentialité"},
+            }
+        ],
+    )
+    [result] = created["documents"]
+    assert result["path"] == "governance/classifications/niveau-de-confidentialite.yaml"
+    assert result["version"] is not None
+    stored = await _read(app, space, "classification", canonical)
+    again = await _write(
+        app,
+        space,
+        [{"document_type": "classification", "identity": canonical, "content": stored["content"]}],
+    )
+    assert again["documents"][0]["action"] == "unchanged"
+
+    # Identité porteuse d'un caractère de contrôle, d'une tabulation ou d'un espace, ou
+    # qui n'est pas du texte : refus nommé en lecture et en modification, jamais une
+    # erreur interne.
+    for bad in ("a\nb", "x\x00y", "a\tb", "a b", 12):
+        identity = {"id": bad}
+        error, body = await _call(
+            app, space, "read_document", document_type="classification", identity=identity
+        )
+        assert error and body["error"] == "write_identity_invalid", (bad, body)
+        error, body = await _call(
+            app,
+            space,
+            "patch_document",
+            document_type="classification",
+            identity=identity,
+            version=stored["version"],
+            operations=[{"op": "set", "path": "$.description", "value": "x"}],
+        )
+        assert error and body["errors"][0]["code"] == "write_identity_invalid", (bad, body)
+        listed = await _listed(app, space, "classification", view="draft", identity=identity)
+        assert listed == []
+
+    # Un fichier existant au nom non canonique (écrit à la main) se lit et se modifie
+    # comme avant : seule la création exige l'identité canonique.
+    legacy = {"id": "RGPD"}
+    await draft_write(
+        app, space, "governance/classifications/RGPD.yaml", {"id": "RGPD", "name": "RGPD"}
+    )
+    assert (await _read(app, space, "classification", legacy))["content"]["name"] == "RGPD"
+    error, body = await _patch(
+        app, space, "classification", legacy, [{"op": "add", "path": "$.description", "value": "x"}]
+    )
+    assert not error, body
+    assert (await _read(app, space, "classification", legacy))["content"]["description"] == "x"
 
 
 # --- Droits -------------------------------------------------------------------------------

@@ -372,6 +372,20 @@ describe('Imports — format « API REST » (ticket cca4fc61)', () => {
     ).toBeInTheDocument()
   })
 
+  it('partage du secret jamais réglé : dit à part, « Tester » désactivé (décision de Gael, ticket 1491e6ba)', async () => {
+    setup({
+      detail: { secret: 'ancien', secret_missing: false, secret_unshared: true, secret_category: null },
+      run: { status: 409, body: { error: 'import_rest_secret_unshared', error_args: { secret: 'ancien' } } },
+    })
+    const user = userEvent.setup()
+    expect(await screen.findByText(/Le partage du secret « ancien » n’a jamais été réglé/)).toBeInTheDocument()
+    expect(screen.queryByText(/n’existe plus ou ne vous est pas accessible/)).toBeNull()
+    expect(screen.getByRole('button', { name: 'Tester' })).toBeDisabled()
+    await user.click(screen.getByRole('tab', { name: /Template JSLT/ }))
+    await user.click(screen.getByRole('button', { name: 'Importer depuis l’API' }))
+    expect(await screen.findByText(/Demandez à l’administrateur des secrets de régler son partage \(page Secrets\) ; aucun appel/)).toBeInTheDocument()
+  })
+
   it('import : « Importer depuis l’API », sans fichier, avec la requête affichée', async () => {
     const calls = setup()
     const user = userEvent.setup()

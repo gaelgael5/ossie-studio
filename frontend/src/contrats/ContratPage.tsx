@@ -13,6 +13,7 @@ import { NoBranchNote } from '../components/NoBranchNote'
 import { useSession } from '../hooks'
 import { OriginBack, useOrigin } from '../navigation/origin'
 import { ContractReadableView } from '../pages/RawContractPage'
+import { GraphqlReadableView } from './GraphqlReadableView'
 import { useWorkspace } from '../workspace'
 import { cartoObjectPath } from '../cartographie/ObjectsTab'
 import { CONTRAT_DOCUMENT_PARAM, CONTRATS_PATH, contratDomainPath } from './paths'
@@ -24,9 +25,11 @@ import { ContractTagsSection } from './ContractTagsSection'
 import { ContractDomainSection } from './ContractDomainSection'
 import { ContractOwnerSection } from './ContractOwnerSection'
 import { ContractDescriptionSection } from './ContractDescriptionSection'
+import { ContractDiffusionSection } from './ContractDiffusionSection'
 import { UrlVersionDialog } from './UrlVersionDialog'
 import { RefreshUrlVersion, UrlOrigin } from './UrlVersionParts'
 import { SchemasSection, scrollToSchemas } from './SchemasSection'
+import { FilesSpecSections } from './FilesSpecSections'
 
 // Fiche d'un contrat (ticket 872a2cd7) : ses versions (déposées, ou marquées depuis raw
 // avec leur source et leur chemin), « Déposer une version » sur le modèle de l'onglet
@@ -179,22 +182,32 @@ function ContratScreen({ spaceId, branchId, contratKey }: { spaceId: string; bra
           <ContractDomainSection spaceId={spaceId} branchId={branchId} contract={data} editable={editable} />
           <ContractOwnerSection spaceId={spaceId} branchId={branchId} contract={data} editable={editable} />
           <ContractTagsSection spaceId={spaceId} branchId={branchId} contract={data} editable={editable} />
-          <VersionsSection
-            spaceId={spaceId}
-            branchId={branchId}
-            contract={data}
-            editable={editable}
-            shown={shownVersion}
-            onShow={setShownVersion}
-            onDeposit={(name) => setDepositing({ name })}
-            onDropFile={(file) => setDepositing({ name: null, file })}
-            onPickRaw={() => setPickingRaw(true)}
-            onAddUrl={() => setAddingUrl(true)}
-          />
-          {shownVersion ? (
-            <VersionView spaceId={spaceId} branchId={branchId} contract={data} name={shownVersion} />
-          ) : null}
-          <SchemasSection spaceId={spaceId} branchId={branchId} contract={data} editable={editable} />
+          {/* Lien public (ticket a5207031) : seulement pour un format qui a son rendu. */}
+          {data.shareable ? <ContractDiffusionSection spaceId={spaceId} branchId={branchId} contract={data} /> : null}
+          {data.format === 'fichiers' ? (
+            // Contrat de fichiers (ticket c568a195) : le corps décrit des fichiers, écrits
+            // dans Ossie ; ni dépôt, ni version marquée depuis raw, ni schéma d'opération.
+            <FilesSpecSections spaceId={spaceId} branchId={branchId} contract={data} editable={editable} />
+          ) : (
+            <>
+              <VersionsSection
+                spaceId={spaceId}
+                branchId={branchId}
+                contract={data}
+                editable={editable}
+                shown={shownVersion}
+                onShow={setShownVersion}
+                onDeposit={(name) => setDepositing({ name })}
+                onDropFile={(file) => setDepositing({ name: null, file })}
+                onPickRaw={() => setPickingRaw(true)}
+                onAddUrl={() => setAddingUrl(true)}
+              />
+              {shownVersion ? (
+                <VersionView spaceId={spaceId} branchId={branchId} contract={data} name={shownVersion} />
+              ) : null}
+              <SchemasSection spaceId={spaceId} branchId={branchId} contract={data} editable={editable} />
+            </>
+          )}
           <FlowsSection contract={data} />
           <DocumentsSection
             spaceId={spaceId}
@@ -357,6 +370,13 @@ function VersionsSection({
                   version={v}
                   shown={shown === v.name}
                   downloadUrl={api.contratVersionDownloadUrl(spaceId, branchId, contract.key, v.name)}
+                  pdfUrl={
+                    // Diffusion d'un contrat d'API (ticket 4fe25600) : le PDF de chaque version
+                    // qui se lit ; une version indisponible ou signalée n'en propose pas.
+                    contract.shareable && v.available && v.problems.length === 0
+                      ? api.contratVersionPdfUrl(spaceId, branchId, contract.key, v.name)
+                      : null
+                  }
                   editable={editable}
                   removing={remove.isPending && remove.variables === v.name}
                   onShow={() => onShow(shown === v.name ? null : v.name)}
@@ -381,6 +401,7 @@ function VersionRow({
   version,
   shown,
   downloadUrl,
+  pdfUrl,
   editable,
   removing,
   onShow,
@@ -395,6 +416,8 @@ function VersionRow({
   version: ContratVersionItem
   shown: boolean
   downloadUrl: string
+  /** Le PDF de la version (null : pas de PDF pour elle). */
+  pdfUrl: string | null
   editable: boolean
   removing: boolean
   onShow: () => void
@@ -413,6 +436,8 @@ function VersionRow({
           <UrlOrigin spaceId={spaceId} branchId={branchId} contractKey={contractKey} version={version} />
         ) : version.origin === 'deposited' ? (
           t('contratOriginDeposited')
+        ) : version.origin === 'written' ? (
+          t('contratVersionOriginWritten')
         ) : (
           <span>
             {t('contratOriginRaw')} <span className="mono small">{version.source}</span> ·{' '}
@@ -436,6 +461,16 @@ function VersionRow({
           {version.available ? (
             <a className="btn btn-sm" href={downloadUrl} download>
               {t('contratDownload')}
+            </a>
+          ) : null}
+          {pdfUrl ? (
+            <a
+              className="btn btn-sm"
+              href={pdfUrl}
+              download
+              aria-label={t('contratVersionPdfLabel', { name: version.name })}
+            >
+              {t('contratVersionPdf')}
             </a>
           ) : null}
           {editable && version.origin === 'deposited' ? (
@@ -495,7 +530,18 @@ function VersionView({
   })
   const data = version.data
   const readable = data?.readable ?? null
-  const showText = !readable || tab === 'text'
+  // Lecture facile servie par le serveur pour GraphQL (ticket 9a218c2b) ; un fichier qui ne
+  // se lit pas garde l'onglet « Lecture facile », qui le dit.
+  const view = data?.view ?? null
+  const unreadable = data?.readable_error ?? null
+  const hasReadable = Boolean(readable || view || unreadable)
+  const showText = !hasReadable || tab === 'text'
+  const schemasLink = (operation: string) =>
+    schemaCount(operation) > 0 ? (
+      <button type="button" className="btn btn-sm" onClick={() => scrollToSchemas(operation)}>
+        {t('contratSchemaSee', { count: schemaCount(operation) })}
+      </button>
+    ) : null
   return (
     <section className="panel oas" aria-label={t('contratVersionView', { name })}>
       <div className="row">
@@ -509,7 +555,7 @@ function VersionView({
       <ErrorList messages={version.error ? errorMessages(t, version.error) : []} />
       {data ? (
         <>
-          {readable ? (
+          {hasReadable ? (
             <div className="tabs" role="tablist">
               <button
                 type="button"
@@ -533,19 +579,20 @@ function VersionView({
           ) : null}
           {showText ? (
             <CodeViewer value={data.text} label={`${contractKey} ${name}`} maxHeight={760} />
-          ) : (
+          ) : readable ? (
             <ContractReadableView
-              view={readable!}
+              view={readable}
               onOpenObject={() => undefined}
               schemaCount={schemaCount}
-              operationExtra={(operation) =>
-                schemaCount(operation) > 0 ? (
-                  <button type="button" className="btn btn-sm" onClick={() => scrollToSchemas(operation)}>
-                    {t('contratSchemaSee', { count: schemaCount(operation) })}
-                  </button>
-                ) : null
-              }
+              operationExtra={schemasLink}
             />
+          ) : view?.kind === 'graphql' ? (
+            <GraphqlReadableView view={view} operationExtra={schemasLink} />
+          ) : (
+            <div className="banner banner-warn stack stack-tight" role="status">
+              <p>{t('contratReadableUnreadable')}</p>
+              {unreadable ? <p className="muted small">{t('contratReadableUnreadableDetail', { detail: unreadable })}</p> : null}
+            </div>
           )}
         </>
       ) : null}
@@ -701,9 +748,11 @@ function DepositDialog({
 }
 
 /** Les relations Flux qui citent le contrat (ticket 38b57b11), avec l'opération citée
- * et, si elle ne tient plus, la raison (signalée, jamais bloquante). */
+ * — ou, pour un contrat de fichiers, le fichier, par son nom (ticket 9d0054a7) — et, si
+ * elle ne tient plus, la raison (signalée, jamais bloquante). */
 function FlowsSection({ contract }: { contract: ContratDetail }) {
   const { t } = useTranslation()
+  const fileName = (key: string) => contract.files?.find((f) => f.key === key)?.name ?? key
   return (
     <section className="panel stack stack-tight" aria-label={t('contratFlows')}>
       <p className="panel-label">{t('contratFlows')}</p>
@@ -711,13 +760,13 @@ function FlowsSection({ contract }: { contract: ContratDetail }) {
       {contract.flows.length > 0 ? (
         <ul className="contrat-flows">
           {contract.flows.map((f, index) => (
-            <li key={`${f.ref}-${f.operation}-${index}`}>
+            <li key={`${f.ref}-${f.operation}-${f.fichier ?? ''}-${index}`}>
               <Link to={cartoObjectPath(f.ref)}>{f.name}</Link>{' '}
-              <span className="mono small muted">{f.operation || t('flowContractWhole')}</span>
+              <span className="mono small muted">{f.operation || (f.fichier ? fileName(f.fichier) : t('flowContractWhole'))}</span>
               {f.broken ? (
                 <span className="carto-model-warn small">
                   {' '}
-                  {t(`cartoProblem_${f.broken}`, { detail: f.operation || contract.key })}
+                  {t(`cartoProblem_${f.broken}`, { detail: f.operation || f.fichier || contract.key })}
                 </span>
               ) : null}
             </li>

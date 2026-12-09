@@ -94,3 +94,38 @@ def test_liens_du_fichier_de_domaine(tmp_path: Path) -> None:
     saved = save_domain_links(tmp_path, "logistique", [("", "https://log.example.com")])
     assert (saved.label, saved.links[0].label) == ("logistique", "https://log.example.com")
     assert (tmp_path / "contrats/logistique.yaml").is_file()
+    # La liste vide retire les liens (ticket 799adf87, critère 3).
+    assert save_domain_links(tmp_path, "logistique", []).links == ()
+
+
+@pytest.mark.parametrize(
+    "slug",
+    [
+        "ventes.api.contrat",
+        "ventes.api.v1.version",
+        "Ventes",
+        "",
+        "---",
+        "a" * 65,
+        "ventés",
+        "ventes\n",
+    ],
+)
+def test_liens_d_un_slug_qui_n_est_pas_un_domaine_refuses_rien_ecrit(
+    tmp_path: Path, slug: str
+) -> None:
+    """Ticket 799adf87 : le slug d'un domaine n'a pas de point ; sinon il nommerait le
+    manifeste ou la version d'un contrat, que l'écriture des liens écraserait."""
+    from ossie_studio.contrats.domains import save_domain_links
+
+    _contract(tmp_path, "API", "ventes")
+    (tmp_path / "contrats/ventes.api.v1.version.yaml").write_text("openapi: 3.1.0\n")
+    # Le fichier que viserait chaque slug existe : seule la validation du slug l'écarte.
+    for name in {f"{slug}.yaml", "Ventes.yaml", f"{'a' * 65}.yaml"}:
+        if "/" not in name and "\n" not in name:
+            (tmp_path / "contrats" / name).write_text("libelle: x\n")
+    before = {f.name: f.read_bytes() for f in (tmp_path / "contrats").iterdir()}
+    with pytest.raises(ContractError) as caught:
+        save_domain_links(tmp_path, slug, [("Portail", "https://dev.example.com")])
+    assert caught.value.code == "contract_domain_not_found"
+    assert {f.name: f.read_bytes() for f in (tmp_path / "contrats").iterdir()} == before

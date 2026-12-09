@@ -97,6 +97,12 @@ def object_columns(root: Path, space: Cartographie) -> dict[str, Any]:
             # Deux genres différents pour un même nom : le texte, qui accepte tout.
             if entry["kind"] != kind:
                 entry["kind"], entry["enum"] = TEXT, None
+            elif entry["enum"] is not None and enum is not None:
+                # Ticket ed94d38e : la colonne est commune aux types listés, son filtre
+                # « est parmi » propose donc l'union de leurs valeurs (ordre des types,
+                # puis de chaque énumération), pas celles du premier type seul. Une
+                # liste sans `enum` (référentiel lié) n'est pas touchée.
+                entry["enum"] += [v for v in enum if v not in entry["enum"]]
             entry["array"] = entry["array"] or array
     values: dict[str, dict[str, Any]] = {}
     for ref, (_path, obj) in space.objects.items():

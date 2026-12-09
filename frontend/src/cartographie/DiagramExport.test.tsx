@@ -589,3 +589,70 @@ describe('Fenêtre d’export — composant au standard (ticket 13c856d1)', () =
     expect(within(dialog).queryByRole('combobox')).not.toBeInTheDocument()
   })
 })
+
+// Ticket f4422779 : l'export gardé en cache après la fermeture était remontré à la
+// réouverture, boutons actifs, pendant le recalcul — le fichier d'avant l'enregistrement.
+describe('Fenêtre d’export : rouvrir après un enregistrement (ticket f4422779)', () => {
+  /** Le serveur : l'export rend la révision enregistrée ; `hold` retient sa réponse. */
+  function server() {
+    const state = { revision: 1, hold: false, release: () => undefined as void, exports: [] as string[] }
+    const answer = (body: unknown) => ({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string) => {
+        if (path.endsWith('/export/formats')) return Promise.resolve(answer({ formats: OSSIE_FORMATS.processus }))
+        if (path.includes('/export?')) {
+          state.exports.push(path)
+          const q = new URL(path, 'http://t').searchParams
+          const body = { text: `révision ${state.revision} en ${q.get('version')}`, filename: 'prc.mmd', nodes: 3, connections: 2, skipped: {} }
+          if (!state.hold) return Promise.resolve(answer(body))
+          return new Promise((resolve) => {
+            state.release = () => resolve(answer(body))
+          })
+        }
+        return Promise.resolve(answer({}))
+      }),
+    )
+    return state
+  }
+  const open = (client: QueryClient) =>
+    render(
+      <QueryClientProvider client={client}>
+        <DiagramExportDialog spaceId="s1" branchId="b1" kind="processus" diagramKey="PRC-A" name="Paiement" onClose={() => undefined} />
+      </QueryClientProvider>,
+    )
+
+  it('l’export d’avant n’est ni montré, ni téléchargeable, ni copiable avant le nouveau (critère 1)', async () => {
+    const state = server()
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const first = open(client)
+    expect(await screen.findByText('révision 1 en 11')).toBeInTheDocument()
+    first.unmount()
+    // Le diagramme est modifié et enregistré ; la fenêtre est rouverte avec les mêmes choix.
+    state.revision = 2
+    state.hold = true
+    open(client)
+    await waitFor(() => expect(state.exports).toHaveLength(2))
+    expect(screen.queryByText('révision 1 en 11')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Télécharger/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Copier/ })).not.toBeInTheDocument()
+    expect(screen.getByText('Préparation de l’export…')).toBeInTheDocument()
+    state.release()
+    expect(await screen.findByText('révision 2 en 11')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Télécharger prc.mmd' })).toBeInTheDocument()
+  })
+
+  it('dans une même ouverture, revenir à un choix déjà calculé le montre aussitôt (critère 2)', async () => {
+    const state = server()
+    open(new QueryClient({ defaultOptions: { queries: { retry: false } } }))
+    expect(await screen.findByText('révision 1 en 11')).toBeInTheDocument()
+    const user = userEvent.setup()
+    await user.selectOptions(screen.getByLabelText('Version'), '10')
+    expect(await screen.findByText('révision 1 en 10')).toBeInTheDocument()
+    // Le serveur ne répond plus : ce qui s'affiche vient du calcul fait depuis l'ouverture.
+    state.hold = true
+    await user.selectOptions(screen.getByLabelText('Version'), '11')
+    expect(screen.getByText('révision 1 en 11')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Télécharger prc.mmd' })).toBeInTheDocument()
+  })
+})

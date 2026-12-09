@@ -13,6 +13,10 @@ _STRICT_SLUG = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 
 
 def is_valid_slug(slug: str) -> bool:
+    # Une valeur non textuelle (identité MCP mal typée) n'est pas un slug : faux plutôt
+    # que `TypeError`, rendu à l'agent comme une erreur interne (ticket 5dd1972e).
+    if not isinstance(slug, str):
+        return False
     return len(slug) <= SLUG_MAX_LENGTH and bool(_STRICT_SLUG.fullmatch(slug))
 
 

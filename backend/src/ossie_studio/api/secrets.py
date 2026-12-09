@@ -32,8 +32,14 @@ from ossie_studio.audit.service import CREATED, DELETED, UPDATED, audited
 from ossie_studio.crypto import CryptoService, SecretValue
 from ossie_studio.deps import ConnDep, get_crypto
 from ossie_studio.errors import ApiError
+from ossie_studio.imports.rest import SECRET_AUTH
 from ossie_studio.models import Secret, User
-from ossie_studio.secretstore.access import db_list_selectable_secrets, secret_actor
+from ossie_studio.profiles.service import load_capabilities
+from ossie_studio.secretstore.access import (
+    db_list_selectable_secrets,
+    is_sharing_unsettled,
+    secret_actor,
+)
 from ossie_studio.secretstore.categories import (
     PERSONAL_CATEGORIES,
     SECRET_CATEGORIES,
@@ -166,6 +172,11 @@ def _payload(secret: Secret) -> dict[str, object]:
         "updated_at": secret.updated_at.isoformat(),
         # Partagé avec tout le monde par l'administrateur (jamais le secret d'une personne).
         "shared": secret.shared is True,
+        # Décision de Gael (ticket 1491e6ba) : un secret d'import dont le partage n'a jamais
+        # été réglé ne sert plus les imports des autres personnes ; la page Secrets le marque
+        # pour que l'administrateur règle son partage. Les autres catégories ne servent que
+        # des objets de l'application, que le partage ne concerne pas.
+        "sharing_unsettled": is_sharing_unsettled(secret) and secret.category in SECRET_AUTH,
     }
 
 
@@ -403,6 +414,11 @@ async def create_my_secret(
 ) -> dict[str, object]:
     if is_known_category(body.category) and not is_personal_category(body.category):
         raise ApiError("invalid_request", status_code=400, fields=["secret_category_not_personal"])
+    # Ticket 3f0e7a70 : `verify` fait ouvrir au serveur une connexion vers l'adresse saisie
+    # (balayage du réseau interne, essai d'identifiants). Éprouver une connexion est un
+    # geste de gestion des connexions : `connections:write`, comme les routes de connexion.
+    if body.verify is not None and "connections:write" not in await load_capabilities(conn, user):
+        raise ApiError("forbidden", status_code=403)
     return await _create(conn, crypto, user, body, user.id)
 
 

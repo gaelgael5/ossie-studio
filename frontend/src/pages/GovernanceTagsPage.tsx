@@ -7,6 +7,7 @@ import type { GovernedTag, TaggedAsset } from '../apiClient'
 import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { GovernanceFrame } from '../components/GovernanceFrame'
+import { refreshAfterDraftWrite } from '../draftRefresh'
 
 function linksToText(links: Record<string, string>): string {
   return Object.entries(links)
@@ -28,13 +29,30 @@ function parsePairs(text: string): [string, string][] {
       return i === -1 ? [line, ''] : [line.slice(0, i).trim(), line.slice(i + 1).trim()]
     })
 }
-function textToLinks(text: string): Record<string, string> {
-  return Object.fromEntries(parsePairs(text))
+// Ticket b094a85b : la zone « clé: valeur » ne dit pas le type d'une valeur, et un libellé de
+// lien peut contenir « : ». Une ligne laissée telle que « Modifier » l'a écrite rend donc la
+// valeur d'origine (« 0042 » reste un texte, le lien « RGPD: article 9 » reste entier) ; seule
+// une ligne tapée ou changée est relue, et son type deviné comme avant. Alternative écartée :
+// une syntaxe visible (guillemets) pour forcer un texte, réservée à Gael par le ticket.
+function textToLinks(text: string, original: Record<string, string> = {}): Record<string, string> {
+  const kept = new Map(Object.entries(original).map(([k, v]) => [`${k}: ${v}`.trim(), [k, v] as const]))
+  const out: Record<string, string> = {}
+  for (const line of text.split('\n').map((l) => l.trim()).filter((l) => l.length > 0)) {
+    const same = kept.get(line)
+    const [k, v] = same ?? parsePairs(line)[0] ?? [line, '']
+    out[k] = v
+  }
+  return out
 }
-function textToProps(text: string): Record<string, string | number | boolean> {
+function textToProps(
+  text: string,
+  original: Record<string, string | number | boolean> = {},
+): Record<string, string | number | boolean> {
   const out: Record<string, string | number | boolean> = {}
   for (const [k, v] of parsePairs(text)) {
-    if (/^-?\d+(\.\d+)?$/.test(v)) out[k] = Number(v)
+    const before = original[k]
+    if (before !== undefined && String(before).trim() === v) out[k] = before
+    else if (/^-?\d+(\.\d+)?$/.test(v)) out[k] = Number(v)
     else if (v === 'true' || v === 'false') out[k] = v === 'true'
     else out[k] = v
   }
@@ -88,9 +106,8 @@ export function GovernanceTagsPage() {
   // Les assets qui portent chaque tag (ticket db130ab5).
   const usages = useQuery({ queryKey: ['governed-tag-usages'], queryFn: api.governedTagUsages })
   const invalidate = () =>
-    Promise.all(
-      ['governed-tags', 'governed-tag-usages'].map((key) => queryClient.invalidateQueries({ queryKey: [key] })),
-    )
+    // La gouvernance s'écrit dans le brouillon de la branche : son compteur aussi (ticket aa63e0f2).
+    refreshAfterDraftWrite(queryClient, ['governed-tags', 'governed-tag-usages'])
   const adopt = useMutation({
     mutationFn: (tagId: string) =>
       api.createGovernedTag({ id: tagId, owner: '', description: '', links: {}, properties: {} }),
@@ -118,11 +135,13 @@ export function GovernanceTagsPage() {
     setMode({ kind: 'view' })
     resetForm()
   }
+  // Le tag tel que « Modifier » l'a chargé : ses lignes non retouchées gardent leur valeur.
+  const editedTag = mode.kind === 'edit' ? tags.data?.tags.find((tag) => tag.id === mode.id) : undefined
   const formBody = () => ({
     owner,
     description,
-    links: textToLinks(linksText),
-    properties: textToProps(propsText),
+    links: textToLinks(linksText, editedTag?.links),
+    properties: textToProps(propsText, editedTag?.properties),
   })
 
   const create = useMutation({

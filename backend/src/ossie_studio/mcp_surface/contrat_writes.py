@@ -33,6 +33,7 @@ from ossie_studio.contrats.schemas import deposit_schema_version
 from ossie_studio.contrats.url_contract import UrlChoice, is_html, read_contract_url
 from ossie_studio.contrats.url_fetch import UrlFetchError, fetch
 from ossie_studio.mcp_surface.branch import BranchArgs
+from ossie_studio.mcp_surface.contrat_documents import contract_message
 from ossie_studio.mcp_surface.core import PrimitiveContext, PrimitiveError
 from ossie_studio.mcp_surface.source_writes import _changed, _snapshot
 from ossie_studio.mcp_surface.writes import open_for_write
@@ -70,8 +71,10 @@ class DepositContractArgs(ContractVersionArgs):
 
 
 def _refusal(exc: ContractError) -> PrimitiveError:
+    """Le refus de l'espace Contrats : son code (celui de l'écran), son détail et le message
+    en français qui dit quoi corriger (ticket 5a6c232e)."""
     extra: dict[str, object] = {"detail": exc.detail} if exc.detail else {}
-    return PrimitiveError(exc.code, **extra)
+    return PrimitiveError(exc.code, **extra, message=contract_message(exc.code, exc.detail))
 
 
 async def _write(

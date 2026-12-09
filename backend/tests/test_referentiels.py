@@ -19,8 +19,12 @@ from ossie_studio.api.branches import space_credentials
 from ossie_studio.drafts.validation import run_rules
 from ossie_studio.imports.declaration import ImportDeclaration
 from ossie_studio.referentiels.errors import Problem, ReferentielError
-from ossie_studio.referentiels.model import SEPARATOR, check_model, dump_model
+from ossie_studio.referentiels.indexed import file_facts as referentiel_file_facts
+from ossie_studio.referentiels.model import SEPARATOR, check_model, dump_model, load_model
 from ossie_studio.referentiels.repo import (
+    MODEL_FILE,
+    delete_referentiel,
+    is_internal,
     list_referentiels,
     model_path,
     read_imports,
@@ -30,6 +34,7 @@ from ossie_studio.referentiels.repo import (
     write_referentiel,
 )
 from ossie_studio.referentiels.service import ReferentielTarget
+from tests.link_repo import linked_tree
 from tests.space_fixture import ApiSpace, admin_workdir, forge_read, make_api_space
 
 S = SEPARATOR
@@ -83,6 +88,37 @@ BE_DOMICILE: dict[str, Any] = {
 
 def _codes(exc: ReferentielError) -> set[tuple[str, str]]:
     return {(p.path, p.code) for p in exc.problems}
+
+
+# --- Formes YAML hors JSON (ticket docflow f19d34e8) -------------------------------------
+
+NON_JSON_YAML = {
+    "binary": "title: X\ntype: object\nx-logo: !!binary aGVsbG8=\n",
+    "set": "title: X\ntype: object\nx-tags: !!set {a: null, b: null}\n",
+    "timestamp": "title: X\ntype: object\nx-date: !!timestamp 2026-12-09\n",
+    "alias_recursif": "title: X\ntype: object\nx-boucle: &a\n  soi: *a\n",
+}
+
+
+@pytest.mark.parametrize("text", NON_JSON_YAML.values(), ids=NON_JSON_YAML.keys())
+def test_modele_aux_formes_yaml_hors_json_illisible(text: str) -> None:
+    """Ticket f19d34e8 : `!!binary`, `!!set` ou un alias récursif donnaient des faits que
+    l'enregistrement en base refusait (`json.dumps`), sans nommer le fichier. Le modèle
+    est illisible, comme un YAML invalide ; ses faits se rangent."""
+    facts = referentiel_file_facts(f"referentiels/delais/{MODEL_FILE}", text.encode())
+    assert facts == {"referentiel_model": {"ok": False}}
+    json.dumps(facts)
+    with pytest.raises(ReferentielError) as exc:
+        load_model(text)
+    assert exc.value.code == "model_unreadable"
+
+
+def test_modele_aux_ancres_ordinaires_lu_comme_avant() -> None:
+    text = "title: X\ntype: object\nx-a: &d {type: string}\nx-b: *d\nx-c: [*d, *d]\n"
+    facts = referentiel_file_facts(f"referentiels/delais/{MODEL_FILE}", text.encode())
+    assert facts is not None and facts["referentiel_model"]["ok"] is True
+    assert facts["referentiel_model"]["model"]["x-c"] == [{"type": "string"}] * 2
+    json.dumps(facts)
 
 
 # --- Critère 1 : clé de deux propriétés et tableau d'objets : écrit, relu, identique ----------
@@ -364,3 +400,73 @@ async def test_branche_racine_ecrit_dans_le_brouillon(target: ReferentielTarget)
         lambda root: write_referentiel(root, "delais", MODEL, [], create=True),
     )
     assert await on_root.read(lambda root: read_referentiel(root, "delais").values) == []
+
+
+# --- Liens symboliques du dépôt (ticket 15e80eea) ---------------------------------------------
+
+
+def _delais_files(tmp_path: Path) -> dict[str, str]:
+    """Le modèle et les valeurs d'un référentiel, tels que l'application les écrit."""
+    staging = tmp_path / "gabarit"
+    write_referentiel(staging, "delais", MODEL, [FR_SITE], create=True)
+    return {
+        rel: (staging / rel).read_text(encoding="utf-8")
+        for rel in (model_path("delais"), values_path("delais"))
+    }
+
+
+def test_referentiel_derriere_un_lien_jamais_lu_ni_ecrit(tmp_path: Path) -> None:
+    files = _delais_files(tmp_path)
+    outside = {
+        "modele.schema.yaml": files[model_path("delais")],
+        "valeurs.json": files[values_path("delais")],
+    }
+    tree = linked_tree(
+        tmp_path,
+        {**files, model_path("valeurs-liees"): files[model_path("delais")]},
+        {
+            model_path("modele-lie"): "{outside}/modele.schema.yaml",
+            "referentiels/dossier-lie": "{outside}",
+            model_path("casse"): "nulle-part.yaml",
+            values_path("valeurs-liees"): "{outside}/valeurs.json",
+        },
+        outside_files=outside,
+    )
+    root = tree.root
+    assert (root / model_path("dossier-lie")).is_file()  # sans garde : lu
+    assert list_referentiels(root) == ["delais", "valeurs-liees"]
+    for name in ("modele-lie", "dossier-lie", "casse"):
+        assert is_internal(root, name) is False
+        with pytest.raises(ReferentielError) as exc:
+            read_referentiel(root, name)
+        assert exc.value.code == "referentiel_not_found"
+        with pytest.raises(ReferentielError) as exc:
+            write_referentiel(root, name, MODEL, [FR_SITE], create=True)
+        assert exc.value.code == "draft_path_invalid"
+        with pytest.raises(ReferentielError) as exc:
+            delete_referentiel(root, name)
+        assert exc.value.code == "referentiel_not_found"
+    # Des valeurs liées ne sont pas lues (le référentiel se lit sans valeur), ni écrites.
+    assert read_referentiel(root, "valeurs-liees").values == []
+    with pytest.raises(ReferentielError) as exc:
+        write_referentiel(root, "valeurs-liees", MODEL, [FR_SITE], create=False)
+    assert exc.value.code == "draft_path_invalid"
+    assert read_referentiel(root, "delais").values == [FR_SITE]
+    assert tree.intact()
+
+
+def test_dossier_referentiels_derriere_un_lien_vide_et_jamais_ecrit(tmp_path: Path) -> None:
+    files = _delais_files(tmp_path)
+    tree = linked_tree(tmp_path, {"README.txt": "x\n"}, {"referentiels": "{outside}"})
+    (tree.outside / "delais").mkdir()
+    (tree.outside / "delais" / "modele.schema.yaml").write_text(files[model_path("delais")])
+    root = tree.root
+    assert (root / model_path("delais")).is_file()  # sans garde : lu
+    assert list_referentiels(root) == []
+    with pytest.raises(ReferentielError) as exc:
+        read_referentiel(root, "delais")
+    assert exc.value.code == "referentiel_not_found"
+    with pytest.raises(ReferentielError) as exc:
+        write_referentiel(root, "neuf", MODEL, [], create=True)
+    assert exc.value.code == "draft_path_invalid"
+    assert not (tree.outside / "neuf").exists()

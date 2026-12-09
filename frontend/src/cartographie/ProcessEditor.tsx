@@ -4,7 +4,7 @@ import type { CartoBpmnObject } from '../apiClient'
 import { DiagramFrame } from '../components/DiagramFrame'
 import { ErrorList } from '../components/ErrorList'
 import type { DiagramNavigator, RelatedNames } from '../diagramNavigator'
-import { BPMN_TAG, bpmnLinkedSearch, bpmnNavigator, loadUrbanBpmn } from './urbanBpmn'
+import { BPMN_TAG, bpmnLinkedSearch, bpmnNavigator, bpmnObjectName, loadUrbanBpmn } from './urbanBpmn'
 import type { BpmnDelegates, BpmnElement } from './urbanBpmn'
 
 // L'éditeur d'un processus (ticket 48335b93) : l'élément `<urban-bpmn>`, qui reçoit le
@@ -52,24 +52,25 @@ export function ProcessEditor({ xml, references, delegates, readOnly, onChanged,
         // Avant l'ajout au document : le mode est lu à la création de l'éditeur.
         element.readOnly = readOnly
         // Le nom, dans la cartographie, des objets rattachés : ceux de l'ouverture, puis
-        // ceux posés ou rattachés depuis (la clé d'un outil peut être `type/CLÉ`).
-        const names = new Map(references.map((r) => [r.cle, r.nom]))
+        // ceux posés ou rattachés depuis (la clé d'un outil peut être `type/CLÉ`). Indexés
+        // par `type/CLÉ` (ticket 933068ae : une clé n'est unique que dans son type).
+        const names = new Map(references.map((r) => [`${r.type}/${r.cle}`, r.nom]))
         const linked = bpmnLinkedSearch(
-          (cle) => names.get(cle),
+          (ref) => bpmnObjectName(names, ref),
           (objects) => latest.current.related?.(objects) ?? Promise.resolve({}),
         )
         element.delegates = {
           toolbox: (context) => latest.current.delegates.toolbox?.(context) ?? Promise.resolve([]),
           drop: async (cle) => {
             const dropped = await latest.current.delegates.drop!(cle)
-            names.set(cle.slice(cle.lastIndexOf('/') + 1), dropped.nom)
-            for (const member of dropped.membres ?? []) names.set(member.cle, member.nom)
+            names.set(cle.includes('/') ? cle : `${dropped.type ?? ''}/${cle}`, dropped.nom)
+            for (const member of dropped.membres ?? []) names.set(`${member.type}/${member.cle}`, member.nom)
             return dropped
           },
           action: (cle, action) => latest.current.delegates.action?.(cle, action),
           attach: async (context) => {
             const chosen = (await latest.current.delegates.attach?.(context)) ?? null
-            if (chosen) names.set(chosen.cle, chosen.nom)
+            if (chosen) names.set(`${chosen.type}/${chosen.cle}`, chosen.nom)
             return chosen
           },
           search: linked.delegate,

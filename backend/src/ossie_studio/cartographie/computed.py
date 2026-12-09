@@ -33,6 +33,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from ossie_studio import jslt_sandbox
 from ossie_studio.cartographie.errors import CartographieError, Problem
 from ossie_studio.cartographie.model import CartoObject, split_ref
 from ossie_studio.imports.jslt_engine import (
@@ -57,6 +58,10 @@ KEY, NAME, DOCUMENTATION = "cle", "nom", "documentation"
 BASE_FIELDS = (KEY, NAME, DOCUMENTATION)
 # Même borne que les imports : un template ne fait jamais tourner le serveur sans fin.
 BUDGET = 100_000
+# Délai du processus d'évaluation (ticket f285aac7) pour les champs calculés d'un appel,
+# plus une part par objet d'un lot : un template ordinaire prend moins d'une milliseconde.
+COMPUTED_SECONDS = 3.0
+COMPUTED_SECONDS_PER_OBJECT = 0.02
 
 
 @dataclass(frozen=True, order=True)
@@ -192,6 +197,22 @@ def _bare(value: str | None) -> dict[str, Any] | None:
     return {KEY: key, "type": type_slug}
 
 
+def evaluate_rules(rules: list[tuple[str, str]], context: Any) -> list[tuple[str, bool, Any]]:
+    """Chaque règle (propriété, template) évaluée sur l'entrée : `(propriété, True, valeur)`
+    ou `(propriété, False, motif de l'erreur)`. Évaluation DANS le processus appelant : le
+    serveur passe par `apply_computed`, qui l'exécute dans un processus d'évaluation."""
+    out: list[tuple[str, bool, Any]] = []
+    for prop, source in rules:
+        try:
+            template: Template = compile_template(source)
+            out.append((prop, True, evaluate(template, context, BUDGET)))
+        except EvaluationError as exc:
+            out.append((prop, False, exc.message or exc.code))
+        except (TemplateSyntaxError, UnknownFunctionError, UnsupportedConstructError):
+            out.append((prop, False, template_problem(source) or "template"))
+    return out
+
+
 def apply_computed(
     space: Cartographie,
     obj: CartoObject,
@@ -201,24 +222,53 @@ def apply_computed(
     path: str,
 ) -> tuple[CartoObject, list[Problem]]:
     """L'objet avec ses valeurs calculées, et les problèmes (`computed_failed` : erreur
-    d'évaluation ou résultat de base non textuel ; `computed_key_changed` : clé
-    recalculée différente sur un objet existant)."""
-    active = [r for r in rules if r.mode == EACH_SAVE or create]
-    if not active:
-        return obj, []
-    context = context_of(space, obj)
+    d'évaluation, dépassement du délai ou de la mémoire, ou résultat de base non textuel ;
+    `computed_key_changed` : clé recalculée différente sur un objet existant)."""
+    [result] = apply_computed_many(space, [(obj, rules, create, path)])
+    return result
+
+
+def apply_computed_many(
+    space: Cartographie, items: list[tuple[CartoObject, list[Computed], bool, str]]
+) -> list[tuple[CartoObject, list[Problem]]]:
+    """`apply_computed` pour chaque (objet, règles, création ?, chemin) d'un lot (un
+    import), en UN appel au processus d'évaluation.
+
+    Règle de sécurité (décision de Gael, ticket f285aac7) : un template est écrit par une
+    personne ; il s'évalue dans un processus séparé qu'on tue au-delà du délai, jamais
+    dans celui du serveur, où un seul appel de fonction (expression régulière à retour
+    arrière) le figeait pour tout le monde. Ne pas revenir à `evaluate` ici. Un dépassement
+    refuse chaque objet du lot par `computed_failed`, sur chacune de ses propriétés."""
+    actives = [[r for r in rules if r.mode == EACH_SAVE or new] for _o, rules, new, _p in items]
+    jobs = [
+        ([(r.property, r.template) for r in active], context_of(space, obj))
+        for (obj, _r, _c, _p), active in zip(items, actives, strict=True)
+        if active
+    ]
+    outcomes: list[list[tuple[str, bool, Any]]] = []
+    if jobs:
+        seconds = COMPUTED_SECONDS + COMPUTED_SECONDS_PER_OBJECT * len(jobs)
+        try:
+            outcomes = jslt_sandbox.run("computed", (jobs,), seconds)
+        except jslt_sandbox.SandboxError as exc:
+            outcomes = [[(prop, False, exc.message) for prop, _s in rules] for rules, _c in jobs]
+    found = iter(outcomes)
+    return [
+        _merged(obj, next(found), create, path) if active else (obj, [])
+        for (obj, _r, create, path), active in zip(items, actives, strict=True)
+    ]
+
+
+def _merged(
+    obj: CartoObject, outcome: list[tuple[str, bool, Any]], create: bool, path: str
+) -> tuple[CartoObject, list[Problem]]:
     problems: list[Problem] = []
     values: dict[str, Any] = {}
-    for rule in active:
-        try:
-            template: Template = compile_template(rule.template)
-            values[rule.property] = evaluate(template, context, BUDGET)
-        except EvaluationError as exc:
-            detail = exc.message or exc.code
-            problems.append(Problem(path, "computed_failed", detail, field=rule.property))
-        except (TemplateSyntaxError, UnknownFunctionError, UnsupportedConstructError):
-            reason = template_problem(rule.template) or "template"
-            problems.append(Problem(path, "computed_failed", reason, field=rule.property))
+    for prop, ok, value in outcome:
+        if ok:
+            values[prop] = value
+        else:
+            problems.append(Problem(path, "computed_failed", value, field=prop))
     properties = dict(obj.properties)
     changes: dict[str, Any] = {}
     for prop, value in values.items():

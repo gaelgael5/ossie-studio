@@ -16,10 +16,14 @@ en v2 donnent deux schémas distincts, parce que les deux versions coexistent.
 
 from __future__ import annotations
 
+import functools
+import hashlib
 import json
 import re
-from collections.abc import Iterable
-from dataclasses import dataclass, field
+import threading
+from collections import OrderedDict
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass, field, replace
 from pathlib import PurePosixPath
 from typing import Any
 
@@ -48,6 +52,61 @@ _REPO_GLOBS = ["**/*.yaml", "**/*.yml", "**/*.json"]
 _SCHEMA_REF_PREFIX = "#/components/schemas/"
 _HTTP_METHODS = ("get", "put", "post", "delete", "patch", "options", "head", "trace")
 _NAME_CLEAN = re.compile(r"[^a-zA-Z0-9]+")
+
+# Lecteur YAML en C (libyaml) quand l'image l'a, comme `parsers/conventions.py` et la
+# passe de validation : 0,2 s au lieu de 1,5 s pour un contrat de 530 Ko, calcul qui
+# tenait la boucle du serveur (ticket cec00d29). Même constructeur, donc mêmes valeurs.
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def load_yaml(text: str) -> Any:
+    """Le document YAML (ou JSON) d'un contrat. Lève yaml.YAMLError (texte illisible) ou
+    OpenApiError (forme dépliée hors de proportion, voir `check_shape`)."""
+    try:
+        # Une fabrique plutôt qu'une classe : `yaml.load` appelle `Loader(texte)`.
+        loader: Any = functools.partial(_CHECKED[_YAML_LOADER], size=len(text))
+        return yaml.load(text, Loader=loader)  # noqa: S506 — chargeur sûr (Safe)
+    except yaml.YAMLError:
+        if _YAML_LOADER is yaml.SafeLoader:
+            raise
+        # Repli volontaire : libyaml refuse des textes que le lecteur Python accepte (des
+        # paires de substitution échappées `"\ud83d\ude00"`, que produit un JSON écrit en
+        # ASCII). Un contrat accepté hier l'est encore ; seul un texte invalide paie la
+        # seconde lecture, comme avant.
+        loader = functools.partial(_CHECKED[yaml.SafeLoader], size=len(text))
+        return yaml.load(text, Loader=loader)  # noqa: S506 — chargeur sûr
+
+
+def _checked_loader(base: type) -> type:
+    """Le chargeur `base`, qui contrôle le graphe des nœuds YAML **avant** de construire
+    les valeurs (ticket 6b54d76f) : une clé de fusion `<<: [*a, *a, …]` se déplie dès la
+    construction, sur des milliers de paires, avant que la valeur existe."""
+
+    class Checked(base):  # type: ignore[misc]
+        def __init__(self, stream: str, size: int) -> None:
+            super().__init__(stream)
+            self.shape_size = size
+
+        def construct_document(self, node: Any) -> Any:
+            check_shape(node, self.shape_size)
+            return super().construct_document(node)
+
+    return Checked
+
+
+# Forme dépliée d'un contrat (ticket 6b54d76f). Le chargement YAML partage le nœud d'une
+# ancre entre toutes ses citations ; les parcours qui suivent (références, conversion,
+# écriture du schéma) le déplient. Huit citations par ancre sur douze niveaux : moins de
+# 800 octets, des milliards de nœuds, des heures de calcul. Sans ancres, un document a au
+# plus un nœud par octet ; les ancres peuvent en ajouter `_ALIAS_ALLOWANCE` (une réponse
+# d'erreur de vingt nœuds citée par cinquante opérations en ajoute mille) : le coût
+# d'analyse suit alors la taille du fichier, quelle que soit la façon dont il se cite.
+# Écarté : refuser les ancres (des contrats réels s'en servent) ; se contenter d'un fil
+# d'exécution (il resterait occupé des heures).
+_ALIAS_ALLOWANCE = 100_000
+# Profondeur d'imbrication : les parcours sont récursifs, et libyaml lit sans broncher
+# des milliers de niveaux. Un vrai contrat en compte quelques dizaines.
+MAX_NESTING = 200
 
 
 class OpenApiError(Exception):
@@ -147,8 +206,9 @@ def inspect_contract(path: str, raw: bytes) -> FoundContract | None:
         return None
     if kind == CONTRACT_SWAGGER:
         try:
-            doc = yaml.safe_load(raw.decode("utf-8-sig"))
-        except (UnicodeDecodeError, yaml.YAMLError):
+            doc = load_yaml(raw.decode("utf-8-sig"))
+        except (UnicodeDecodeError, yaml.YAMLError, OpenApiError):
+            # Illisible, ou ancres refusées (ticket 6b54d76f) : décrit sans ses infos.
             doc = None
         info = doc.get("info") if isinstance(doc, dict) else None
         info = info if isinstance(info, dict) else {}
@@ -176,6 +236,69 @@ def _slug(name: str) -> str:
     return _NAME_CLEAN.sub("-", name).strip("-").lower() or "objet"
 
 
+def check_shape(root: Any, size: int) -> None:
+    """Refuse un document YAML (le graphe de ses nœuds, avant construction) dont la forme
+    dépliée est hors de proportion avec sa taille (`size`), qui se cite lui-même par une
+    ancre, ou trop imbriqué. Chaque nœud distinct est visité une fois (sa taille dépliée
+    est retenue par identité) : le contrôle coûte la taille du fichier, pas celle de sa
+    forme dépliée. Lève OpenApiError : `yaml_alias_recursive`, `yaml_alias_expansion`,
+    `yaml_too_deep`."""
+    budget = size + _ALIAS_ALLOWANCE
+    unfolded: dict[int, int] = {}
+    # Pile explicite, jamais d'appel récursif : c'est la profondeur qu'on contrôle.
+    # Une entrée : le nœud, ses enfants restant à voir, sa taille dépliée cumulée.
+    stack: list[tuple[Any, Iterator[Any], list[int]]] = []
+    on_path: set[int] = set()
+
+    def enter(node: Any) -> None:
+        if len(stack) >= MAX_NESTING:
+            raise OpenApiError("yaml_too_deep", f"plus de {MAX_NESTING} niveaux")
+        # Une paire de dictionnaire compte sa clé et sa valeur ; une clé de fusion compte
+        # le dictionnaire fusionné (ou la liste de ceux-ci) : c'est ce que la
+        # construction recopie.
+        if isinstance(node, yaml.MappingNode):
+            children: Iterable[Any] = (part for pair in node.value for part in pair)
+        else:
+            children = node.value
+        stack.append((node, iter(children), [1]))
+        on_path.add(id(node))
+
+    if isinstance(root, yaml.CollectionNode):
+        enter(root)
+    while stack:
+        node, items, total = stack[-1]
+        child = next(items, _END)
+        if child is _END:
+            stack.pop()
+            on_path.discard(id(node))
+            unfolded[id(node)] = total[0]
+            if stack:
+                _add(stack[-1][2], total[0], budget)
+            continue
+        if not isinstance(child, yaml.CollectionNode):
+            _add(total, 1, budget)
+        elif id(child) in on_path:
+            raise OpenApiError("yaml_alias_recursive", "une ancre YAML se cite elle-même")
+        elif id(child) in unfolded:
+            _add(total, unfolded[id(child)], budget)
+        else:
+            enter(child)
+
+
+_END = object()
+
+# Les deux chargeurs possibles, contrôlés (voir `load_yaml`).
+_CHECKED = {base: _checked_loader(base) for base in {_YAML_LOADER, yaml.SafeLoader}}
+
+
+def _add(total: list[int], count: int, budget: int) -> None:
+    total[0] += count
+    if total[0] > budget:
+        raise OpenApiError(
+            "yaml_alias_expansion", f"ancres YAML : plus de {budget} nœuds une fois dépliées"
+        )
+
+
 def load_document(raw: bytes) -> dict[str, Any]:
     """Charge un contrat (YAML ou JSON — YAML est un sur-ensemble de JSON) et
     s'assure que c'est un document OpenAPI 3.x. Lève OpenApiError sinon."""
@@ -184,7 +307,7 @@ def load_document(raw: bytes) -> dict[str, Any]:
     except UnicodeDecodeError as exc:
         raise OpenApiError("yaml_invalid") from exc
     try:
-        doc = yaml.safe_load(text)
+        doc = load_yaml(text)
     except yaml.YAMLError as exc:
         raise OpenApiError("yaml_invalid") from exc
     if not isinstance(doc, dict):
@@ -257,6 +380,46 @@ def _external_refs(schemas: dict[str, Any]) -> list[str]:
     return sorted(externals)
 
 
+def _check_schema_names(schemas: dict[Any, Any]) -> None:
+    """Refuse un contrat dont un nom de `components/schemas` n'est pas un texte
+    (ticket 6fc642af) : YAML lit `No` comme False, `404` comme un entier, `Null` comme
+    rien. Le tri et la clé de l'objet levaient TypeError. Refus nommé plutôt que
+    `str(nom)`, qui écrirait dans le raw un nom (« False ») absent du contrat."""
+    for name in schemas:
+        if not isinstance(name, str):
+            raise OpenApiError(
+                "schema_name_not_text",
+                f"components/schemas : un nom est lu comme {name!r} ({type(name).__name__}),"
+                " pas comme un texte ; mettez-le entre guillemets",
+            )
+    # Appelé d'ici pour que les trois chemins (analyse, recherche, collecte) refusent
+    # aussi les noms de propriétés sans en oublier un.
+    for name, schema in schemas.items():
+        _check_property_names(name, schema)
+
+
+def _check_property_names(schema_name: str, node: Any) -> None:
+    """Même refus pour un nom de propriété, à toute profondeur (ticket aeaf6ab4) :
+    `on:` ou `200:` étaient écrits `true` ou `200` dans le raw. Un lecteur YAML aux
+    clés toujours textuelles a été écarté : il changerait les noms déjà collectés."""
+    if isinstance(node, dict):
+        properties = node.get("properties")
+        if isinstance(properties, dict):
+            for prop in properties:
+                if not isinstance(prop, str):
+                    raise OpenApiError(
+                        "property_name_not_text",
+                        f"components/schemas/{schema_name} : un nom de propriété est lu"
+                        f" comme {prop!r} ({type(prop).__name__}), pas comme un texte ;"
+                        " mettez-le entre guillemets",
+                    )
+        for value in node.values():
+            _check_property_names(schema_name, value)
+    elif isinstance(node, list):
+        for item in node:
+            _check_property_names(schema_name, item)
+
+
 def _check_internal_refs(schemas: dict[str, Any]) -> None:
     """Refuse un contrat dont un `$ref` interne vise un objet de
     `components/schemas` absent (critère : référence vers un objet absent)."""
@@ -268,10 +431,42 @@ def _check_internal_refs(schemas: dict[str, Any]) -> None:
                     raise OpenApiError("ref_missing", ref)
 
 
+# Analyses retenues par empreinte du contenu (ticket cec00d29) : l'analyse avant dépôt
+# passait trois fois par `analyze` (contrôle du dépôt, nom proposé, résumé), chaque fois
+# avec un chargement complet. Par contenu et jamais par nom : deux brouillons peuvent
+# porter deux contenus sous le même nom de version. Bornée : quelques Ko par entrée.
+_ANALYSES: OrderedDict[bytes, Analysis | OpenApiError] = OrderedDict()
+_ANALYSES_MAX = 128
+# Les routes appellent `analyze` depuis des fils (`asyncio.to_thread`).
+_ANALYSES_LOCK = threading.Lock()
+
+
 def analyze(raw: bytes) -> Analysis:
     """Analyse un contrat déposé. Lève OpenApiError si le contrat est à refuser."""
+    key = hashlib.sha256(raw).digest()
+    with _ANALYSES_LOCK:
+        found = _ANALYSES.get(key)
+        if found is not None:
+            _ANALYSES.move_to_end(key)
+    if found is None:
+        try:
+            found = _analyze(raw)
+        except OpenApiError as exc:
+            found = exc
+        with _ANALYSES_LOCK:
+            _ANALYSES[key] = found
+            while len(_ANALYSES) > _ANALYSES_MAX:
+                _ANALYSES.popitem(last=False)
+    if isinstance(found, OpenApiError):
+        raise OpenApiError(found.code, found.detail)
+    # Copie de la liste : un appelant qui la modifierait changerait l'analyse retenue.
+    return replace(found, external_refs=list(found.external_refs))
+
+
+def _analyze(raw: bytes) -> Analysis:
     doc = load_document(raw)
     schemas = _schemas(doc)
+    _check_schema_names(schemas)
     _check_internal_refs(schemas)
     raw_info = doc.get("info")
     info: dict[str, Any] = raw_info if isinstance(raw_info, dict) else {}
@@ -294,7 +489,7 @@ def analyze_swagger(raw: bytes) -> Analysis:
     (3.x, Swagger 2.0) »). Lève OpenApiError : `yaml_invalid`, `not_openapi` (pas un
     Swagger 2.x), `ref_missing` (un `$ref` vise une définition absente)."""
     try:
-        doc = yaml.safe_load(raw.decode("utf-8-sig"))
+        doc = load_yaml(raw.decode("utf-8-sig"))
     except (UnicodeDecodeError, yaml.YAMLError) as exc:
         raise OpenApiError("yaml_invalid") from exc
     if not isinstance(doc, dict) or not str(doc.get("swagger", "")).startswith("2."):
@@ -480,6 +675,7 @@ def _valid_contract(filename: str, raw: bytes) -> dict[str, Any] | None:
     `_contract_schemas`), None sinon."""
     try:
         doc = load_document(raw)
+        _check_schema_names(_schemas(doc))
         _check_internal_refs(_schemas(doc))
     except OpenApiError:
         return None
@@ -496,6 +692,7 @@ def _contract_schemas(filename: str, raw: bytes) -> list[ParsedObject]:
     # Une référence interne vers un objet absent rend le contrat mal formé, comme
     # dans « Rechercher les contrats » : il est signalé, pas collecté à moitié.
     try:
+        _check_schema_names(_schemas(doc))
         _check_internal_refs(_schemas(doc))
     except OpenApiError as exc:
         raise ParserError("syntax", f"{exc.code}: {exc.detail}") from exc

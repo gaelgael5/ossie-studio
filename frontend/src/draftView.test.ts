@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { mergeViewBeforeWrite, onAutoMerged, readDraftView, withDraftView, writeDraftView } from './draftView'
 
 describe('withDraftView', () => {
@@ -34,3 +34,98 @@ describe('mergeViewBeforeWrite (bug a512d8c3)', () => {
   })
 })
 
+describe('mergeViewBeforeWrite : les POST qui ne font que lire laissent la vue (ticket 8c590ff2)', () => {
+  const B = '/api/spaces/s1/branches/b1'
+  beforeEach(() => writeDraftView('b1', 'published'))
+  afterEach(() => window.localStorage.clear())
+
+  // Recensement des POST de lecture vers une branche (routes du serveur relues : « rien
+  // n'est écrit ») ; tout autre POST vers une branche est tenu pour une écriture.
+  it.each([
+    `${B}/referentiels/pays/valeurs/verification`,
+    `${B}/referentiels/pays/imports/api/graphql/verification`,
+    `${B}/referentiels/pays/imports/api/rest/tester`,
+    `${B}/referentiels/pays/imports/api/graphql/tester`,
+    `${B}/cartographie/types/serveur/imports/api/rest/tester`,
+    `${B}/contrats/CTR-X/versions/analyser`,
+    `${B}/contrats/CTR-X/versions/url/analyser`,
+    `${B}/contrats-imports/analyser`,
+    `${B}/cartographie/processus/verifier`,
+    `${B}/cartographie/decisions/verifier`,
+    `${B}/cartographie/sequences/verifier`,
+    `${B}/sources/git-api/openapi-search`,
+    `${B}/sources/git-api/diagrams-search`,
+    `${B}/cartographie/objets/relies`,
+  ])('lecture %s : vue inchangée', (path) => {
+    expect(mergeViewBeforeWrite(path, 'POST')).toBe(false)
+    expect(readDraftView('b1')).toBe('published')
+  })
+
+  it.each([
+    `${B}/cartographie/types/apercu`,
+    `${B}/referentiels/x/imports/y/apercu?q=FR&colonne=Pays`,
+    `${B}/referentiels/x/imports/y/essai`,
+    `${B}/raw-explorer/relation-profiles/preview?source=crm`,
+    `${B}/referentiels/x/imports/y/resoudre`,
+  ])('mots déjà exemptés, avec ou sans paramètres : %s', (path) => {
+    expect(mergeViewBeforeWrite(path, 'POST')).toBe(false)
+    expect(readDraftView('b1')).toBe('published')
+  })
+
+  it.each([
+    ['PUT', `${B}/referentiels/pays/valeurs`],
+    ['POST', `${B}/referentiels/pays/imports/api/import`],
+    ['PUT', `${B}/contrats/CTR-X/versions/v2`],
+    ['POST', `${B}/contrats/CTR-X/versions/v2/rafraichir`],
+    // Un objet nommé comme un mot de l'exception reste une écriture (méthode regardée).
+    ['PUT', `${B}/contrats/CTR-X/versions/analyser`],
+    ['DELETE', `${B}/referentiels/verification`],
+    ['DELETE', `${B}/referentiels/apercu`],
+  ])('écriture %s %s : la vue passe en « Fusionnée », les abonnés sont prévenus', (method, path) => {
+    const seen: string[] = []
+    const stop = onAutoMerged((b) => seen.push(b))
+    expect(mergeViewBeforeWrite(path, method)).toBe(true)
+    expect(readDraftView('b1')).toBe('merged')
+    expect(seen).toEqual(['b1'])
+    stop()
+  })
+})
+
+// Décision de Gael (ticket 8c590ff2) : « Vérifier maintenant » la surveillance d'une source
+// est une lecture ; la vue choisie ne change pas.
+describe('mergeViewBeforeWrite : « Vérifier maintenant » la surveillance (décision de Gael, ticket 8c590ff2)', () => {
+  const B = '/api/spaces/s1/branches/b1'
+  beforeEach(() => writeDraftView('b1', 'published'))
+  afterEach(() => window.localStorage.clear())
+
+  it.each([`${B}/sources/git-api/watch/check`, `${B}/sources/git%20api/watch/check?force=1`])(
+    'POST %s : vue « Publiée » gardée',
+    (path) => {
+      expect(mergeViewBeforeWrite(path, 'POST')).toBe(false)
+      expect(readDraftView('b1')).toBe('published')
+    },
+  )
+
+  it.each([
+    ['PUT', `${B}/sources/git-api/watch/check`],
+    ['POST', `${B}/sources/check`],
+    ['POST', `${B}/sources/git-api/watch/check/autre`],
+  ])('%s %s : reste une écriture, la vue passe en « Fusionnée »', (method, path) => {
+    expect(mergeViewBeforeWrite(path, method)).toBe(true)
+    expect(readDraftView('b1')).toBe('merged')
+  })
+})
+
+// Ticket c15d4366 : le chemin de gouvernance développé (`governancePath`) est un chemin de
+// branche comme un autre ; `apiFetch` le donne désormais tel quel (voir apiClient.test.ts).
+describe('mergeViewBeforeWrite : chemin de gouvernance développé (ticket c15d4366)', () => {
+  afterEach(() => window.localStorage.clear())
+
+  it('un POST de gouvernance bascule la vue, un GET non', () => {
+    writeDraftView('b1', 'published')
+    expect(mergeViewBeforeWrite('/api/spaces/s1/branches/b1/governance/tags', 'GET')).toBe(false)
+    expect(readDraftView('b1')).toBe('published')
+    expect(mergeViewBeforeWrite('/api/spaces/s1/branches/b1/governance/tags', 'POST')).toBe(true)
+    expect(readDraftView('b1')).toBe('merged')
+  })
+})

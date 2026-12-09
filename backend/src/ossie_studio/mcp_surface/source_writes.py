@@ -115,6 +115,17 @@ async def declare_source_primitive(
             parameters=args.parameters,
             user=user,
         )
+        # La règle de l'écran (décision de Gael, ticket e59f8a26) : une source déjà
+        # collectée dans l'espace ne se déclare pas sous le même nom avec d'autres réglages.
+        await actions.check_declaration_matches_collected(
+            ctx.conn,
+            bv.workdir,
+            bv.space,
+            bv.branch.git_ref,
+            bv.username,
+            bv.token,
+            manifest,
+        )
         await declare_source(
             bv.workdir,
             bv.space,
@@ -157,7 +168,7 @@ async def update_source_primitive(ctx: PrimitiveContext, args: UpdateSourceArgs)
             # Les règles de tri se gèrent à part : une modification les préserve.
             triage=existing.triage,
             user=user,
-            kept_connection=existing.connection,
+            existing=existing,
         )
         await update_source(
             bv.workdir,
@@ -198,14 +209,25 @@ async def delete_source_primitive(ctx: PrimitiveContext, args: SourceWriteArgs) 
             user.email,
             args.source,
         )
+        # Même nettoyage que l'écran, par la même fonction (ticket 2c4cb4b8) : le code
+        # descendu part tout de suite, l'index de collecte avec le raw (ticket e59f8a26) ;
+        # la surveillance aussi pour une source jamais publiée, mais pour une source
+        # publiée elle attend la publication de la suppression — elle n'est encore qu'un
+        # brouillon personnel.
+        await actions.after_source_deleted(
+            ctx.conn,
+            ctx.state.source_downloader,
+            bv.workdir,
+            bv.space,
+            bv.branch.git_ref,
+            bv.username,
+            bv.token,
+            args.source,
+        )
     except SourceNotFoundError:
         raise PrimitiveError("source_not_found", source=args.source) from None
     except WorkdirError as exc:
         raise PrimitiveError(exc.code) from None
-    # Comme l'écran : le code descendu et l'index de collecte partent avec la source.
-    await actions.forget_source(
-        ctx.conn, ctx.state.source_downloader, bv.space.id, bv.branch.git_ref, args.source
-    )
     return {"view": "draft", "changed_paths": _changed(before, await _snapshot(ctx, user, bv))}
 
 

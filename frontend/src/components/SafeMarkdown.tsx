@@ -178,7 +178,12 @@ export function SafeMarkdown({
       i += 1
       continue
     }
-    const para: string[] = []
+    // La ligne courante entre toujours dans le paragraphe (ticket 10e0e82c) : une ligne que
+    // la garde ci-dessous prend pour un début de bloc sans qu'aucun bloc l'ait prise
+    // (« ## » sans texte, « # » indenté) faisait zéro tour, `i` n'avançait plus et l'onglet
+    // gelait. Aligner les seules expressions du titre laisserait revenir le défaut à la
+    // prochaine divergence ; on garantit plutôt que chaque tour consomme une ligne.
+    const para: string[] = [lines[i++].trim()]
     while (
       i < lines.length &&
       lines[i].trim() &&

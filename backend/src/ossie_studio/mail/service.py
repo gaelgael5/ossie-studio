@@ -97,11 +97,18 @@ def normalized_url(url: str) -> str:
     return url.strip().rstrip("/")
 
 
-async def db_listmonk_secret(conn: asyncpg.Connection, user: User, slug: str) -> Secret | None:
-    """L'identifiant d'API que `user` peut régler : un secret Listmonk, celui déjà
-    enregistré ou un secret qu'il a le droit de choisir (ticket 8b109524). None sinon,
-    comme pour un slug inconnu."""
-    saved = (await db_get_server(conn)).secret_slug
+async def db_listmonk_secret(
+    conn: asyncpg.Connection, user: User, slug: str, url: str
+) -> Secret | None:
+    """L'identifiant d'API que `user` peut régler pour l'adresse `url` : un secret
+    Listmonk, celui déjà enregistré ou un secret qu'il a le droit de choisir (ticket
+    8b109524). None sinon, comme pour un slug inconnu."""
+    current = await db_get_server(conn)
+    # Choisir l'adresse où part un secret, c'est le choisir (ticket 381fa462) : le secret
+    # en place n'est toléré sans droit de le choisir que vers l'adresse enregistrée, sinon
+    # il partirait vers un serveur saisi par l'appelant.
+    same_url = normalized_url(url) == normalized_url(current.url)
+    saved = current.secret_slug if same_url else None
     secret = await db_application_secret(conn, user, slug, saved=saved)
     return secret if secret is not None and secret.category == LISTMONK_CATEGORY else None
 
@@ -115,8 +122,10 @@ async def check_server(conn: asyncpg.Connection, server: MailServer, user: User)
         errors.append("mail_url_invalid")
     if server.from_email and not _EMAIL.match(server.from_email):
         errors.append("mail_from_invalid")
-    if server.secret_slug and await db_listmonk_secret(conn, user, server.secret_slug) is None:
-        errors.append("mail_secret_invalid")
+    if server.secret_slug:
+        secret = await db_listmonk_secret(conn, user, server.secret_slug, server.url)
+        if secret is None:
+            errors.append("mail_secret_invalid")
     if server.enabled:
         if not server.url:
             errors.append("mail_url_required")

@@ -118,7 +118,9 @@ async def test_server(
         url=service.normalized_url(body.url),
         secret_slug=(body.secret_slug or "").strip() or None,
     )
-    if server.secret_slug and not await service.db_listmonk_secret(conn, user, server.secret_slug):
+    if server.secret_slug and not await service.db_listmonk_secret(
+        conn, user, server.secret_slug, server.url
+    ):
         raise _error(MailError("secret_invalid"))
     try:
         await service.test_connection(conn, crypto, http, server)

@@ -15,6 +15,7 @@ from ossie_studio.governance.classifications import (
 )
 from ossie_studio.governance.repo import Level, Scheme, Tag
 from ossie_studio.governance.tags import normalize_tag_id, validate_tag_fields
+from ossie_studio.slugs import is_valid_slug
 
 
 class TagImportError(Exception):
@@ -138,6 +139,27 @@ def export_scheme_yaml(scheme: Scheme, levels: list[Level]) -> str:
     return yaml.safe_dump(doc, sort_keys=False, allow_unicode=True, default_flow_style=False)
 
 
+def _imported_scheme_id(raw_id: object, name: str) -> str:
+    """L'identifiant d'un schéma importé (ticket be10c691). Absent ou vide : déduit du nom,
+    comme à la création. Fourni : gardé s'il a la forme d'un slug (minuscules, chiffres,
+    tirets, 64 caractères au plus), **refusé** sinon — avant, pris tel quel, il nommait
+    `governance/classifications/Sensibilité Données.yaml`, doublait `rgpd` par `RGPD`, ou
+    tombait en 404 « introuvable ». Refuser plutôt que ramener en silence : décision de
+    Gael (9 décembre 2026), la même règle qu'à la création (`actions.create_scheme`)."""
+    if raw_id is None or (isinstance(raw_id, str) and not raw_id.strip()):
+        derived = derive_scheme_id(name)
+        if not derived:
+            raise SchemeImportError(
+                f"id : aucun identifiant ne se déduit du nom « {name} » ; en donner un"
+            )
+        return derived
+    if isinstance(raw_id, str) and is_valid_slug(raw_id):
+        return raw_id
+    raise SchemeImportError(
+        f"id « {raw_id} » : minuscules, chiffres et tirets, 64 caractères au plus"
+    )
+
+
 def parse_scheme_yaml(text: str) -> ParsedScheme:
     try:
         loaded = yaml.safe_load(text)
@@ -151,9 +173,7 @@ def parse_scheme_yaml(text: str) -> ParsedScheme:
     scheme_errors = validate_scheme(name, multi_value, is_primary)
     if scheme_errors:
         raise SchemeImportError(", ".join(scheme_errors))
-    raw_id = loaded.get("id")
-    has_id = isinstance(raw_id, str) and raw_id.strip() != ""
-    scheme_id = str(raw_id) if has_id else derive_scheme_id(name)
+    scheme_id = _imported_scheme_id(loaded.get("id"), name)
     levels: list[ParsedLevel] = []
     for item in loaded.get("levels") or []:
         if not isinstance(item, dict):

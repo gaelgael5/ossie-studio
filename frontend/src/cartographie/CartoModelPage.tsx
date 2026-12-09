@@ -112,7 +112,11 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
   })
   // Le composant garde le dessin en cours : on ne le recharge pas dans son dos (lecture
   // partagée avec le volet de la Documentation, ticket 47ee3580).
-  const hydrated = useQuery(cartoModelHydratedQuery(spaceId, branchId, slug))
+  const hydratedQuery = cartoModelHydratedQuery(spaceId, branchId, slug)
+  const hydratedKey = hydratedQuery.queryKey
+  const hydrated = useQuery(hydratedQuery)
+  // De « Enregistrer » au chargement du modèle relu (décision de Gael, ticket 8ec42b4f).
+  const [awaitingReload, setAwaitingReload] = useState(false)
   // Le composant désigne un objet par sa clé seule (celle des nœuds) ; l'API par
   // `type/CLÉ` (ticket 421832ee). Un modèle ne retient pas deux objets de même clé :
   // ses documents (et les objets posés depuis l'ouverture) donnent le type.
@@ -198,16 +202,34 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
         ...(retirer ? { retirer_disparus: true } : {}),
       })
     },
-    onSuccess: async () => {
+    // Les saisies de l'inspecteur qui partent avec cet envoi (ticket 8ec42b4f), et le modèle
+    // hydraté d'avant l'envoi, pour savoir au retour si l'élément sera recréé.
+    onMutate: () => {
+      // Décision de Gael, ticket 8ec42b4f : dessin inerte de l'envoi jusqu'au chargement du
+      // modèle relu. Posé ici, et non déduit de `save.isPending` dans un effet : l'envoi et la
+      // relecture peuvent finir avant que React ait rendu l'état « en cours ».
+      setAwaitingReload(true)
+      return { sent: edits, before: queryClient.getQueryData(hydratedKey) }
+    },
+    onError: () => setAwaitingReload(false),
+    onSuccess: async (_saved, _retirer, { sent, before }) => {
       setDirty(false)
-      setEdits(new Map())
-      setInvalid(new Set())
+      // Seules les saisies parties, et inchangées depuis, sont effacées : l'inspecteur reste
+      // utilisable pendant l'aller-retour, et tout vider perdait ce qu'on y avait saisi
+      // entre-temps (ticket 8ec42b4f). Une saisie invalide encore en attente bloque toujours.
+      const unsent = ([ref, edit]: [string, ObjectEdit]) => sent.get(ref) !== edit
+      const pending = new Set([...edits].filter(unsent).map(([ref]) => ref))
+      setEdits((current) => new Map([...current].filter(unsent)))
+      setInvalid((current) => new Set([...current].filter((ref) => pending.has(ref))))
       // Les nouvelles relations sont désormais des objets : le modèle est réhydraté.
       await Promise.all(
         ['carto-model', 'carto-model-hydrated', 'carto-models', 'carto-objects', 'carto-object', 'draft', 'draftChanges'].map(
           (k) => queryClient.invalidateQueries({ queryKey: [k] }),
         ),
       )
+      // Modèle relu identique (ou relecture en échec) : l'élément n'est pas recréé, son
+      // `onReady` ne viendra pas lever l'inertie.
+      if (queryClient.getQueryData(hydratedKey) === before) setAwaitingReload(false)
     },
   })
   const changed = dirty || edits.size > 0
@@ -333,6 +355,10 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
               delegates={delegates}
               readOnly={!canWrite}
               related={related}
+              // Décision de Gael, ticket 8ec42b4f : dessin inerte pendant l'enregistrement et
+              // la relecture du modèle. `save.isPending` aussi : un élément recréé pendant
+              // l'envoi (relecture du compagnon) lève `awaitingReload` à son `onReady`.
+              frozen={save.isPending || awaitingReload}
               onChanged={() => {
                 setDirty(true)
                 if (refreshOnChange.current) {
@@ -344,6 +370,7 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
               }}
               onReady={(ready) => {
                 element.current = ready
+                setAwaitingReload(false)
                 setDirty(false)
                 setSelection(null)
                 setCounts(null)

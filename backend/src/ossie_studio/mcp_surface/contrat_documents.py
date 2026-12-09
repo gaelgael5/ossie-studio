@@ -31,6 +31,8 @@ import yaml
 from ossie_studio.cartographie.model import is_valid_key
 from ossie_studio.contrats.domains import ensure_domain_file
 from ossie_studio.contrats.format import (
+    FILES_NATURE,
+    FORMAT_FILES,
     Contract,
     ContractError,
     check_contract,
@@ -62,9 +64,16 @@ from ossie_studio.contrats.format import (
     verifiable_operations,
     version_content_path,
 )
-from ossie_studio.contrats.indexed import DOCUMENT_FACT, MANIFEST_FACT, is_manifest
+from ossie_studio.contrats.indexed import (
+    DOCUMENT_FACT,
+    FILES_FACT,
+    MANIFEST_FACT,
+    files_text,
+    is_manifest,
+)
 from ossie_studio.contrats.raw import RawContracts, scoped_raw, split_raw_path
 from ossie_studio.contrats.schema_model import is_valid_schema_key
+from ossie_studio.contrats.url_fetch import masked_url
 from ossie_studio.doc_index.search import Snapshot
 from ossie_studio.drafts.store import git_blob_sha
 from ossie_studio.mcp_surface.document_type_base import (
@@ -76,10 +85,13 @@ from ossie_studio.mcp_surface.document_type_base import (
     Location,
 )
 from ossie_studio.problems import Problem
+from ossie_studio.tree_guard import is_plain_file, read_plain_bytes, read_plain_text
 
 STANDARD = "contrat"
+# Le contenu d'une version d'un contrat de fichiers : `<domaine>.<clé>.<version>.fichiers.yaml`.
+FILES_CONTENT_SUFFIX = f".{FILES_NATURE}.yaml"
 FORMAT: ListFilter = ListFilter(
-    "format", "Format of the contract: 'openapi', 'graphql', 'wsdl' or 'avro'."
+    "format", "Format of the contract: 'openapi', 'graphql', 'wsdl', 'avro' or 'fichiers'."
 )
 
 
@@ -118,7 +130,7 @@ _MESSAGES = {
     ),
     "contract_key_invalid": "Clé de contrat invalide : {d} (majuscules, chiffres, tirets).",
     "contract_name_missing": "Le contrat doit avoir un nom (`nom`).",
-    "contract_format_unknown": "Format inconnu : {d} (openapi, graphql, wsdl ou avro).",
+    "contract_format_unknown": "Format inconnu : {d} (openapi, graphql, wsdl, avro ou fichiers).",
     "contract_unreadable": "Le manifeste du contrat est illisible : {d}.",
     "contract_version_taken": "La version {d} existe déjà : la retirer d'abord.",
     "contract_version_not_found": "La version {d} n'existe pas dans ce contrat.",
@@ -197,11 +209,86 @@ _MESSAGES = {
     ),
     "contract_schema_version_file_invalid": "Fichier de version de schéma mal placé : {d}.",
     "contract_schema_content_invalid": "Le fichier ne correspond pas au format du schéma : {d}.",
+    # Contrat de fichiers (tickets dd1813f8, 5a6c232e) : les mêmes codes que l'écran ; le
+    # détail nomme la version et l'élément en cause (`1.0 · fichier-b · Code`).
+    "contract_version_not_depositable": (
+        "Un contrat de fichiers s'écrit dans Ossie, il ne se dépose pas ({d}) : créer une "
+        "version avec create_files_contract_version, puis écrire son contenu avec "
+        "write_files_contract."
+    ),
+    "contract_version_frozen": (
+        "La version {d} est figée : seule la dernière version se modifie. Créer une nouvelle "
+        "version (create_files_contract_version), copie de la dernière, et l'écrire."
+    ),
+    "contract_files_format_required": (
+        "Le contrat {d} n'est pas un contrat de fichiers (format « fichiers ») : ces actions "
+        "ne s'appliquent qu'à lui."
+    ),
+    "contract_files_duplicate": "« {d} » apparaît deux fois : une clé ou un nom est unique.",
+    "contract_files_key_invalid": "Clé invalide : {d} (minuscules, chiffres et tirets simples).",
+    "contract_files_value_invalid": (
+        "Valeur invalide : {d} (texte sur une ligne, sans espace au début ni à la fin ; une clé "
+        "de catalogue sans espace)."
+    ),
+    "contract_files_name_missing": "Nom manquant : {d} (`nom`).",
+    "contract_files_party_unknown": (
+        "Partie inconnue : {d}. La déclarer dans `parties` (même appel ou avant)."
+    ),
+    "contract_files_file_no_column": "Le fichier n'a encore aucune colonne : {d}.",
+    "contract_files_shape_invalid": (
+        "Forme de fichier invalide : {d}. Seul `type: separateur` existe ; `guillemet` et "
+        "`echappement` tiennent en un caractère."
+    ),
+    "contract_files_separator_missing": "Séparateur manquant : {d} (`forme.separateur`).",
+    "contract_files_encoding_unknown": (
+        "Encodage inconnu : {d} (`forme.encodage`, par exemple utf-8, iso-8859-1, windows-1252)."
+    ),
+    "contract_files_column_type_unknown": (
+        "Type inconnu : {d} (texte, entier, decimal, date, date-heure ou booleen)."
+    ),
+    "contract_files_length_invalid": "Longueur invalide : {d} (`longueur`, un entier positif).",
+    "contract_files_obligation_unknown": (
+        "Obligation inconnue : {d} (obligatoire, facultative ou vide)."
+    ),
+    "contract_files_list_unknown": (
+        "Liste de valeurs inconnue : {d}. La déclarer dans `listes` (même appel ou avant)."
+    ),
+    "contract_files_control_column_unknown": (
+        "La colonne qui commande (`commande`) n'existe pas dans le fichier : {d}."
+    ),
+    "contract_files_control_column_no_list": (
+        "La colonne qui commande doit avoir une liste de valeurs (`liste`) : {d}."
+    ),
+    "contract_files_rule_without_control": (
+        "Le fichier a des règles (`regles`) mais aucune colonne qui commande (`commande`) : {d}."
+    ),
+    "contract_files_rule_value_unknown": (
+        "La valeur d'une règle n'est pas dans la liste de la colonne qui commande : {d}. "
+        "L'ajouter à la liste, ou corriger la valeur."
+    ),
+    "contract_files_rule_column_unknown": (
+        "Une règle cite une colonne absente du fichier : {d}. Corriger `colonne`, ou ajouter "
+        "la colonne au fichier."
+    ),
+    "contract_files_value_not_allowed": (
+        "Valeur permise absente de la liste de la colonne : {d}. L'ajouter à la liste, ou la "
+        "retirer de `valeurs`."
+    ),
+    "contract_files_key_not_allowed": (
+        "Clé permise absente du catalogue de la colonne (`plusieurs.cles`) : {d}."
+    ),
+    "contract_files_item_not_found": "Élément introuvable : {d}.",
 }
 
 
 def _message(code: str, detail: str) -> str:
     return _MESSAGES.get(code, "Refus de l'espace Contrats : {d}.").format(d=detail or code)
+
+
+def contract_message(code: str, detail: str) -> str:
+    """Le message en français d'un refus de l'espace Contrats : ce qui ne va pas et quoi
+    corriger (partagé par les types de document et les actions de l'espace)."""
+    return _message(code, detail)
 
 
 # --- Localisation ----------------------------------------------------------------------------
@@ -269,9 +356,11 @@ def _file(root: Path, path: str | None, parse: Any) -> Document | None:
             return None
         data = raw.content(*found)
         return Document(parse(data) if data is not None else None, version, path)
-    if not (root / path).is_file():
+    # Même règle que l'écran (ticket 15e80eea) : un fichier atteint à travers un lien
+    # symbolique du dépôt est absent, jamais lu ni rendu à l'agent.
+    if not is_plain_file(root, root / path):
         return None
-    data = (root / path).read_bytes()
+    data = read_plain_bytes(root, root / path)
     return Document(parse(data), git_blob_sha(data), path)
 
 
@@ -435,15 +524,35 @@ def _check_new_raw_targets(
             )
 
 
+def _files_content(data: bytes) -> Any:
+    text = data.decode("utf-8", errors="replace")
+    try:
+        content = yaml.safe_load(text)
+    except yaml.YAMLError:
+        return text
+    return content if isinstance(content, dict) else ({} if content is None else text)
+
+
 class ContratVersionStore:
     """Une version : déposer (création) ou remplacer (modification) un fichier, mêmes
     analyses et refus que l'écran ; rien n'est écrit dans raw. Supprimer = retirer la
     version (une version marquée depuis raw quitte seulement le contrat)."""
 
     def read(self, root: Path, location: Location) -> Document | None:
+        # Une version d'un contrat de fichiers (ticket 5a6c232e) se lit structurée : parties,
+        # fichiers (forme, colonnes, colonne qui commande, règles) et listes, sous la forme
+        # que write_files_contract écrit. Un contenu illisible est rendu tel quel, en texte.
+        if location.path is not None and location.path.endswith(FILES_CONTENT_SUFFIX):
+            return _file(root, location.path, _files_content)
         return _file(root, location.path, lambda d: d.decode("utf-8-sig", errors="replace"))
 
     def write(self, root: Path, location: Location, content: Any, *, create: bool) -> list[str]:
+        key, name = location.identity["key"], location.identity["version"]
+        contract = _require(root, key)
+        if contract.format == FORMAT_FILES:
+            # Écrire toute une version d'un coup écraserait un travail en cours : un contrat de
+            # fichiers s'écrit élément par élément (write_files_contract).
+            raise _refusal(ContractError("contract_version_not_depositable", f"{key} · {name}"))
         if not isinstance(content, str):
             raise DocumentError(
                 "write_content_invalid",
@@ -451,8 +560,6 @@ class ContratVersionStore:
                 "Le contenu d'une version est le fichier du contrat, en texte.",
                 received=type(content).__name__,
             )
-        key, name = location.identity["key"], location.identity["version"]
-        contract = _require(root, key)
         existing = contract.version(name)
         if create and existing is not None:
             raise _refusal(ContractError("contract_version_taken", name), "version")
@@ -514,7 +621,14 @@ class _FileContrats:
     def written_text(self, contract: Contract, document_key: str) -> str:
         rel = document_path(contract.domain, contract.key, document_key)
         try:
-            return (self.root / rel).read_text(encoding="utf-8")
+            # Pas à travers un lien symbolique du dépôt (15e80eea) : `LinkedPathError`.
+            return read_plain_text(self.root, self.root / rel)
+        except (OSError, UnicodeDecodeError):
+            return ""
+
+    def files_text(self, rel: str) -> str:
+        try:
+            return files_text((self.root / rel).read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError):
             return ""
 
@@ -557,6 +671,9 @@ class _IndexContrats:
         rel = document_path(contract.domain, contract.key, document_key)
         return self._text(rel, DOCUMENT_FACT) or ""
 
+    def files_text(self, rel: str) -> str:
+        return self._text(rel, FILES_FACT) or ""
+
     def raw_document(self, source: str, path: str) -> str | None:
         rel = raw_document_rel(source, path)
         if rel is None or source_manifest_path(source) not in self._files:
@@ -582,9 +699,21 @@ def _given(query: ListQuery, name: str) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
+def _latest_files_text(provider: _Contrats, contract: Contract) -> str:
+    """Ce que décrit la dernière version d'un contrat de fichiers (ticket 65146a30) ; vide
+    pour les autres formats. Les anciennes versions ne sont pas cherchées : une valeur
+    retirée depuis ne retrouve plus le contrat."""
+    if contract.format != FORMAT_FILES or not contract.versions:
+        return ""
+    last = contract.versions[-1]
+    return provider.files_text(contract_path(contract, last.content)) if last.content else ""
+
+
 def _contrats(provider: _Contrats, query: ListQuery) -> list[Item]:
     """Les contrats de l'espace : clé, nom, format, versions et documents. La recherche
-    porte sur le nom, les sujets des documents et le texte des documents rédigés."""
+    porte sur le nom, les sujets des documents et le texte des documents rédigés ; pour un
+    contrat de fichiers, aussi sur ce que décrit sa dernière version (fichiers, colonnes,
+    listes et valeurs)."""
     wanted = _given(query, "key")
     fmt = query.filters.get("format")
     out = []
@@ -600,7 +729,11 @@ def _contrats(provider: _Contrats, query: ListQuery) -> list[Item]:
             "schemas": [s.key for s in contract.schemas],
         }
         written = [provider.written_text(contract, d.key) for d in contract.documents if d.written]
-        text = " ".join([contract.name, *(d.subject for d in contract.documents), *written])
+        described = _latest_files_text(provider, contract)
+        text = " ".join(
+            [contract.name, *(d.subject for d in contract.documents), *written]
+            + ([described] if described else [])
+        )
         name = contract.name or key
         out.append(
             Item({"key": key}, name, path, summary, text=text, version=provider.version(path))
@@ -628,8 +761,10 @@ def contrat_versions(root: Path, query: ListQuery) -> list[Item]:
             if not version.deposited:
                 summary.update(source=version.source, chemin=version.path)
             if version.url:
-                # Version par URL (ticket 61508122) : l'agent lit son origine.
-                summary.update(url=version.url, recupere_le=version.fetched_at)
+                # Version par URL (ticket 61508122) : l'agent lit son origine, sans
+                # identifiant ni jeton (décision de Gael, ticket 3ca21178 : masquée comme
+                # à l'écran ; le manifeste lu par `read_document` reste celui de Git).
+                summary.update(url=masked_url(version.url), recupere_le=version.fetched_at)
             out.append(
                 Item(
                     {"key": key, "version": version.name},

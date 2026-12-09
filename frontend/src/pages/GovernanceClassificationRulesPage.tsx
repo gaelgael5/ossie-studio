@@ -17,6 +17,7 @@ import { GovernanceFrame } from '../components/GovernanceFrame'
 import { useSession } from '../hooks'
 import { slugify } from '../slug'
 import { useWorkspace } from '../workspace'
+import { refreshAfterDraftWrite } from '../draftRefresh'
 
 // Règles de classification (ticket docflow cfc33d51). Gael, 24/11/2026 : « ajoute-
 // moi une page "règle de classification" pour taguer les propriétés ». Une règle
@@ -146,11 +147,10 @@ export function GovernanceClassificationRulesPage() {
   })
 
   const invalidate = async () => {
-    await Promise.all(
-      ['classification-rules', 'classification-rules-usage', 'classification-rule-fields', 'rawObject'].map(
-        (key) => queryClient.invalidateQueries({ queryKey: [key] }),
-      ),
-    )
+    // La gouvernance s'écrit dans le brouillon de la branche : son compteur aussi (ticket aa63e0f2).
+    await refreshAfterDraftWrite(queryClient, [
+      'classification-rules', 'classification-rules-usage', 'classification-rule-fields', 'rawObject',
+    ])
   }
   const onError = (err: unknown) => {
     setNotice('')
@@ -158,8 +158,8 @@ export function GovernanceClassificationRulesPage() {
   }
 
   const save = useMutation({
-    mutationFn: ({ id, body }: { id: string; body: ClassificationRuleInput }) =>
-      api.saveClassificationRule(id, body),
+    mutationFn: ({ id, body, create }: { id: string; body: ClassificationRuleInput; create?: boolean }) =>
+      api.saveClassificationRule(id, body, { create }),
     onSuccess: async (res, { id }) => {
       setMessages([])
       setNotice(t('classRuleSaved'))
@@ -318,7 +318,12 @@ export function GovernanceClassificationRulesPage() {
               onSubmit={() => {
                 setMessages([])
                 const id = mode.kind === 'edit' ? mode.id : form.id || slugify(form.name)
-                save.mutate({ id, body: toInput(form) })
+                // Ticket d86cb6ef : l'identifiant vient du nom, la personne ne sait pas
+                // qu'il doit être unique. En création on le dit au serveur, qui refuse
+                // un identifiant déjà pris (409) au lieu de réécrire la règle existante ;
+                // le formulaire reste ouvert avec la saisie. La liste chargée ici ne
+                // suffit pas à en juger : elle peut être périmée.
+                save.mutate({ id, body: toInput(form), create: mode.kind === 'create' })
               }}
               onCancel={() => setMode({ kind: 'view' })}
             />

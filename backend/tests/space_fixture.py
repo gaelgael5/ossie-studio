@@ -70,6 +70,19 @@ def forge_edit(space: ApiSpace, edits: dict[str, str | None], ref: str = "work/p
     git(clone, "push", "-q", "origin", ref)
 
 
+def forge_symlink(space: ApiSpace, links: dict[str, str], ref: str = "work/principale") -> None:
+    """Pousse de vrais liens symboliques directement sur la forge (chemin → cible) : ce
+    que fait une personne qui a le droit de pousser sur le dépôt, hors de l'application."""
+    clone = space.tmp / f"forge-{uuid.uuid4().hex[:6]}"
+    git(space.tmp, "clone", "-q", "-b", ref, space.url.removeprefix("file://"), str(clone))
+    for rel, target in links.items():
+        (clone / rel).parent.mkdir(parents=True, exist_ok=True)
+        (clone / rel).symlink_to(target)
+    git(clone, "add", "-A")
+    git(clone, "commit", "-q", "-m", "liens")
+    git(clone, "push", "-q", "origin", ref)
+
+
 def forge_read(space: ApiSpace, rel: str, ref: str = "work/principale") -> str | None:
     out = subprocess.run(
         ["git", "--git-dir", space.url.removeprefix("file://"), "show", f"{ref}:{rel}"],

@@ -91,6 +91,12 @@ from ossie_studio.documentation import format as documents
 from ossie_studio.documentation.format import Document, DocumentationError
 from ossie_studio.referentiels.model import dump_model
 from ossie_studio.slugs import SLUG_MAX_LENGTH, is_valid_slug, slugify
+from ossie_studio.tree_guard import (
+    crosses_link,
+    is_plain_dir,
+    is_plain_file,
+    read_plain_text,
+)
 
 THEMES_DIR = "themes"
 MANIFEST = "manifest.yaml"
@@ -134,7 +140,9 @@ def _file(path_of: Callable[[str], str]) -> Callable[[Path, str], bool]:
     déduit de son identité (le même que pour l'ouvrir ou le supprimer)."""
 
     def exists(root: Path, ident: str) -> bool:
-        return (root / path_of(ident)).is_file()
+        # Un lien symbolique n'est pas l'élément (ticket 15e80eea) : répondre « présent »
+        # dirait si sa cible existe sur le serveur.
+        return is_plain_file(root, root / path_of(ident))
 
     return exists
 
@@ -394,7 +402,9 @@ def _folder(root: Path, slug: str) -> Path | None:
     if not is_valid_slug(slug):
         return None
     folder = root / theme_dir(slug)
-    if not folder.is_dir() or folder.is_symlink() or _is_trace(folder):
+    # `is_plain_dir` : le répertoire du thème n'est pas un lien, `themes/` non plus
+    # (ticket 15e80eea).
+    if not is_plain_dir(root, folder) or _is_trace(folder):
         return None
     return folder
 
@@ -403,10 +413,12 @@ def _load(root: Path, slug: str) -> tuple[Theme, list[ThemeProblem]]:
     """Le thème d'un répertoire qui existe. Lève ThemeError « theme_manifest_missing »
     (répertoire sans manifeste) ou « theme_unreadable »."""
     file = root / manifest_path(slug)
-    if not file.is_file():
+    # Un manifeste qui est un lien symbolique n'est pas lu (ticket 15e80eea) : son label
+    # et sa description, affichés, seraient le contenu d'un fichier du serveur.
+    if not is_plain_file(root, file):
         raise ThemeError("theme_manifest_missing", slug=slug)
     try:
-        text = file.read_text(encoding="utf-8")
+        text = read_plain_text(root, file)
     except (OSError, UnicodeDecodeError) as exc:
         raise ThemeError("theme_unreadable", slug=slug, detail=str(exc)) from None
     return parse_manifest(slug, text)
@@ -420,7 +432,7 @@ def _entries_of(root: Path) -> list[Path]:
     """Ce que contient `themes/`, par nom ; ni fichier caché, ni lien symbolique, ni
     répertoire sans aucun fichier (`_is_trace`)."""
     base = root / THEMES_DIR
-    if not base.is_dir():
+    if not is_plain_dir(root, base):
         return []
     return sorted(
         (
@@ -501,6 +513,10 @@ def themes_referencing(root: Path, reference: Reference) -> list[Theme]:
 
 def _write(root: Path, theme: Theme) -> Theme:
     target = root / manifest_path(theme.slug)
+    # Jamais à travers un lien symbolique du dépôt (ticket 15e80eea) : `themes/`, le
+    # répertoire du thème ou son manifeste liés feraient écrire dans un dossier du serveur.
+    if crosses_link(root, target):
+        raise ThemeError("draft_path_invalid", slug=theme.slug)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(dump_manifest(theme), encoding="utf-8")
     return theme

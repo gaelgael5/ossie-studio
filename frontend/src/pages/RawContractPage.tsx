@@ -52,6 +52,7 @@ export const CONTRACT_GLYPHS: Record<ContratFormat, string> = {
   graphql: 'GQL',
   wsdl: 'WSDL',
   avro: 'AVRO',
+  fichiers: 'FIC',
 }
 
 // Gael : « un affichage que même un enfant comprendrait ». Chaque méthode HTTP

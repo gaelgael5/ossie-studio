@@ -69,6 +69,7 @@ from ossie_studio.cartographie.computed import (
     Computed,
     RelationComputed,
     apply_computed,
+    apply_computed_many,
     check_computed,
     check_relation_computed,
     computed_section,
@@ -102,6 +103,13 @@ from ossie_studio.cartographie.display import (
 )
 from ossie_studio.cartographie.dmn_settings import DmnSettings, read_dmn_settings
 from ossie_studio.cartographie.errors import CartographieError, Problem
+from ossie_studio.cartographie.expression_renames import (
+    followed_couple_rules,
+    followed_relation_rules,
+    refuse_reading_expressions,
+    renamed_computed_templates,
+    renamed_couple_rules,
+)
 from ossie_studio.cartographie.format import effective_details, is_migrated
 from ossie_studio.cartographie.labels import (
     COMPONENT_KEY,
@@ -168,7 +176,7 @@ from ossie_studio.cartographie.views import (
     parse_views,
     views_section,
 )
-from ossie_studio.property_conditions import check_conditions
+from ossie_studio.property_conditions import check_conditions, with_renamed_conditions
 from ossie_studio.property_controls import (
     check_controls,
     check_units,
@@ -746,6 +754,50 @@ def _flow_contract_problems(root: Path, space: Cartographie) -> list[Problem]:
     return out
 
 
+def _new_flow_file_problems(
+    root: Path, space: Cartographie, items: list[tuple[str, CartoObject, CartoObject | None]]
+) -> list[tuple[int, Problem]]:
+    """Une relation Flux qui cite une clé de fichier inconnue du contrat de fichiers
+    (ticket 9d0054a7, critère 5) est **refusée à l'écriture**, quand la référence est
+    nouvelle. Celle que la relation avait déjà (fichier retiré depuis du contrat) reste
+    signalée à la lecture, jamais retirée ni refusée : sinon retirer un fichier d'un
+    contrat empêcherait de modifier quoi que ce soit d'autre sur la relation.
+    `items` : (chemin, objet écrit, objet avant) ; rend (rang dans `items`, problème)."""
+    # Import tardif : l'espace Contrats lit la cartographie (clés), pas l'inverse.
+    from ossie_studio.contrats.files_model import is_valid_item_key
+    from ossie_studio.contrats.operations import ContractIndex, flow_refs, ref_detail
+
+    index: ContractIndex | None = None
+    out: list[tuple[int, Problem]] = []
+    for rank, (path, obj, before) in enumerate(items):
+        if space.archimate_of(obj.type) != FLOW_ARCHIMATE:
+            continue
+        # Une clé mal formée est déjà refusée par le schéma de la propriété : pas deux fois.
+        refs = [
+            r
+            for r in flow_refs(obj.properties.get(FLOW_CONTRACTS))
+            if r.fichier and is_valid_item_key(r.fichier)
+        ]
+        if not refs:
+            continue
+        known = (
+            {(r.contract, r.fichier) for r in flow_refs(before.properties.get(FLOW_CONTRACTS))}
+            if before is not None
+            else set()
+        )
+        for ref in refs:
+            if (ref.contract, ref.fichier) in known:
+                continue
+            # Les fichiers se lisent sans raw : un contrat de fichiers n'a que des versions
+            # écrites dans Ossie.
+            index = index or ContractIndex(root, None)
+            for broken in index.broken([ref]):
+                if broken.code == "flow_file_unknown":
+                    problem = Problem(path, broken.code, ref_detail(ref), field=FLOW_CONTRACTS)
+                    out.append((rank, problem))
+    return out
+
+
 def _uses_domains(groups: Iterable[list[Constraint]]) -> bool:
     return any(c.kind == DOMAIN for group in groups for c in group)
 
@@ -939,6 +991,10 @@ def save_type(
         for c in (computed if computed is not None else renamed_computed(before_computed, renames))
         if c.property in computable
     ]
+    # Le template suit aussi (décision de Gael, ticket a8162553), qu'il vienne du fichier
+    # ou de l'écran (qui renvoie les calculs tels qu'il les a lus) : sinon le calcul rend
+    # `null` et efface la valeur au prochain enregistrement de chaque objet.
+    after_computed = renamed_computed_templates(after_computed, renames)
     if computed is not None:
         computed_problems = check_computed(extend_path(ctype.slug), computable, computed)
         if computed_problems:
@@ -968,6 +1024,14 @@ def save_type(
         for r in after_relation_computed
         if r.relation in changed.effective(ctype.slug, r.target, cat)
     ]
+    # Les règles par couple et par relation suivent le renommage, propriété calculée
+    # comprise (décision de Gael, ticket a8162553) ; celles des autres types sont dans
+    # leurs propres fichiers d'extension, réécrits plus bas dans le même enregistrement.
+    after_relation_computed = renamed_couple_rules(
+        ctype.slug, after_relation_computed, ctype.slug, renames
+    )
+    other_couples = followed_couple_rules(space, ctype.slug, renames)
+    other_relation_rules = followed_relation_rules(space, ctype.slug, renames)
     if categories is not None:
         refuse_invalid(extend_path(ctype.slug), ctype.properties, categories)
     after_cats = cleaned(
@@ -996,14 +1060,23 @@ def save_type(
     single_after = {p for link in after_links if len(link.properties) == 1 for p in link.properties}
     # Ce qu'il y avait, sous les noms d'après (l'ancienne section `affichage` comprise) :
     # seul ce que l'enregistrement change est revérifié.
-    renamed_settings = with_renamed_templates(
-        followed(with_legacy(before_settings, before_display), renames, ctype.properties),
+    renamed_settings = with_renamed_conditions(
+        with_renamed_templates(
+            followed(with_legacy(before_settings, before_display), renames, ctype.properties),
+            renames,
+        ),
         renames,
     )
     renamed_props = {renames.get(k, k): v for k, v in current.properties.items()} if current else {}
-    # Un gabarit de lien suit le renommage des propriétés qu'il emploie (ticket 04b3b489).
-    after_settings = with_renamed_templates(
-        followed(before_settings if settings is None else settings, renames, ctype.properties),
+    # Un gabarit de lien suit le renommage des propriétés qu'il emploie (ticket 04b3b489),
+    # une condition d'affichage aussi (décision de Gael, ticket a8162553 : sinon elle lit
+    # une propriété disparue et masque le champ sur toutes les fiches). Des deux côtés :
+    # `check_conditions` ne revérifie que ce qui change par rapport à `renamed_settings`.
+    after_settings = with_renamed_conditions(
+        with_renamed_templates(
+            followed(before_settings if settings is None else settings, renames, ctype.properties),
+            renames,
+        ),
         renames,
     )
     after_settings = without_unfit_controls(after_settings, renamed_props, ctype.properties)
@@ -1030,6 +1103,25 @@ def save_type(
             renamed_props,
             renamed_settings,
         )
+    # Décision de Gael (ticket a8162553) : une propriété qui disparaît (retirée, même avec
+    # ses valeurs, ou renommée sans que la lecture ait pu suivre) ne doit plus être lue
+    # par une expression. Refus nommé ici, avant la première écriture ; sur l'état
+    # d'après, pour qu'on puisse corriger l'expression et retirer d'un même geste.
+    gone = set(current.properties) - set(ctype.properties) - set(renames) if current else set()
+    refuse_reading_expressions(
+        space,
+        ctype.slug,
+        gone | (set(renames) - set(renames.values())),
+        settings=after_settings,
+        computed=after_computed,
+        couples={
+            **{s: other_couples.get(s, r) for s, r in space.relation_computed.items()},
+            ctype.slug: after_relation_computed,
+        },
+        relation_rules={
+            s: other_relation_rules.get(s, r) for s, r in space.object_computed.items()
+        },
+    )
     # Aller-retour (14bb8eb8) : sur un fichier existant, seules les lignes
     # changées bougent ; commentaires et mise en forme restent.
     write_document(root / type_path(ctype.slug), ctype.document(), dump_model)
@@ -1064,6 +1156,16 @@ def save_type(
             root,
             ctype.slug,
             {RELATION_COMPUTED_KEY: relation_computed_section(after_relation_computed)},
+        )
+    # Les règles des autres types qui lisent ou calculent une propriété renommée
+    # (ticket a8162553) : seuls les fichiers dont une règle a changé sont réécrits.
+    for source_slug, rules in other_couples.items():
+        write_extend_sections(
+            root, source_slug, {RELATION_COMPUTED_KEY: relation_computed_section(rules)}
+        )
+    for relation_slug, by_key in other_relation_rules.items():
+        write_extend_sections(
+            root, relation_slug, {OBJECT_COMPUTED_KEY: object_computed_section(by_key)}
         )
     # Propriétés masquées dans les grilles (ticket cfb749d4) : celles de l'écran
     # remplacent celles du fichier ; sans elles, le masquage suit le renommage et
@@ -1352,6 +1454,9 @@ def save_object(
         problems += absent_constraint_problems(
             obj, path, constrained, constraint_index(root, space), before
         )
+    if obj.properties.get(FLOW_CONTRACTS):
+        before = existing[1] if existing is not None else None
+        problems += [p for _rank, p in _new_flow_file_problems(root, space, [(path, obj, before)])]
     if problems:
         raise CartographieError("object_invalid", problems=problems)
     target = root / path
@@ -1379,6 +1484,21 @@ def save_objects(
         if not create and existing is None:
             raise CartographieError("object_not_found", status=404, key=obj.ref)
     problems, written = _check_batch(space, [obj for obj, _create in objects], cat)
+    # La clé de fichier inconnue, nouvelle sur une relation Flux (ticket 9d0054a7), comme
+    # `save_object`. `written` suit l'ordre du lot, doublons écartés : on retrouve le rang
+    # de chaque objet par sa désignation.
+    ranks = {obj.ref: index for index, (obj, _create) in reversed(list(enumerate(objects)))}
+    flows: list[tuple[str, CartoObject, CartoObject | None]] = []
+    for obj in written:
+        if obj.properties.get(FLOW_CONTRACTS):
+            existing = space.objects.get(obj.ref)
+            before = existing[1] if existing is not None else None
+            flows.append((object_path(obj.type, obj.key), obj, before))
+    if flows:
+        problems += [
+            replace(problem, index=ranks[flows[rank][1].ref])
+            for rank, problem in _new_flow_file_problems(root, space, flows)
+        ]
     if problems:
         # Les problèmes du premier objet refusé, comme `save_object` sur cet objet.
         first = min(p.index for p in problems)
@@ -1411,18 +1531,21 @@ def _check_batch(
     problems: list[Problem] = []
     # Champs calculés (ticket 3846b80d) : un objet absent de l'espace est une création.
     if space.computed or space.relation_computed:
-        objects = list(objects)
-        for index, obj in enumerate(objects):
-            rules = rules_for(space, obj)
-            if rules:
-                objects[index], found = apply_computed(
-                    space,
-                    obj,
-                    rules,
-                    create=obj.ref not in space.objects,
-                    path=object_path(obj.type, obj.key),
-                )
-                problems.extend(replace(p, index=index) for p in found)
+        # Tout le lot en un appel au processus d'évaluation (ticket f285aac7) : un import
+        # de mille objets ne fait pas mille allers-retours.
+        items = [
+            (
+                obj,
+                rules_for(space, obj),
+                obj.ref not in space.objects,
+                object_path(obj.type, obj.key),
+            )
+            for obj in objects
+        ]
+        objects = []
+        for index, (obj, found) in enumerate(apply_computed_many(space, items)):
+            objects.append(obj)
+            problems.extend(replace(p, index=index) for p in found)
     first: dict[str, int] = {}
     for index, obj in enumerate(objects):
         if obj.ref in first:

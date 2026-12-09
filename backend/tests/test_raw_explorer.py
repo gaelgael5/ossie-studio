@@ -33,6 +33,7 @@ from ossie_studio.sources.explorer import (
     SourceIndex,
     build_source_index,
     clear_caches,
+    collect_source_entries,
     git_blob_id,
     match_counts,
     search_objects,
@@ -41,7 +42,9 @@ from ossie_studio.sources.explorer import (
 from ossie_studio.sources.manifest import SourceManifest, dump_manifest
 from ossie_studio.sources.raw_facts import IndexedSources, file_facts
 from ossie_studio.sources.raw_index import RawIndex, with_raw
+from ossie_studio.tree_guard import LinkedPathError
 from tests.conftest import create_plain_user, login
+from tests.linked_assets import LEAK_NAME, LEAK_SOURCE, leak_source_dir, linked_assets
 from tests.raw_helpers import forge_collect, store_raw
 from tests.space_fixture import ApiSpace, forge_edit, make_api_space
 
@@ -205,6 +208,64 @@ def _indexed(root: Path) -> dict[str, tuple[str, dict[str, Any] | None]]:
         for file in (root / "sources").rglob("*")
         if file.is_file() and (rel := file.relative_to(root).as_posix())
     }
+
+
+def _warehouse_files(triage: list[dict[str, str]]) -> dict[str, str]:
+    """Une source Snowflake telle que l'extracteur l'écrit : `$id` et nom de fichier
+    sans point (`staging-orders`), la clé `SCHÉMA.OBJET` dans le seul manifeste
+    technique ; et un objet d'un projet SQL Server, dont le schéma n'est écrit nulle part."""
+    raw = "sources/dwh/raw"
+    return {
+        "sources/dwh/manifest.yaml": _manifest("dwh", "snowflake", triage, database="SALES"),
+        f"{raw}/staging-orders.schema.yaml": _schema(
+            "ORDERS", kind="table", **{"$id": "staging-orders.schema.yaml"}
+        ),
+        f"{raw}/app-orders.schema.yaml": _schema(
+            "ORDERS", kind="table", **{"$id": "app-orders.schema.yaml"}
+        ),
+        f"{raw}/staging-tmp.schema.yaml": _schema(
+            "Tmp", kind="table", **{"$id": "staging-tmp.schema.yaml"}
+        ),
+        f"{raw}/manifest-snowflake.yaml": _tech(
+            {
+                "STAGING.ORDERS": (["staging-orders.schema.yaml"], "snowflake"),
+                "APP.ORDERS": (["app-orders.schema.yaml"], "snowflake"),
+            }
+        ),
+        f"{raw}/manifest-sqlserver-projet.yaml": (
+            "version: 2\nparser: '1.2'\nfiles: {staging/Tmp.sql: x}\n"
+            "outputs: [staging-tmp.schema.yaml]\n"
+        ),
+    }
+
+
+def test_regle_schema_sql_ecarte_les_objets_du_schema_dans_les_deux_lectures(
+    tmp_path: Path,
+) -> None:
+    """Ticket ad8e0181 : la règle « Schéma SQL » écarte `STAGING.ORDERS` et pas
+    `APP.ORDERS`, que l'Explorateur lise des fichiers ou les faits de l'index, et dans
+    la liste de curation. Un objet sans schéma SQL connu n'est pas touché."""
+    rule = {"target": "sql-schema", "kind": "glob", "pattern": "staging"}
+    _write(tmp_path, _warehouse_files([rule]))
+    from_files = build_source_index(tmp_path, "dwh", "kind")
+    badges = {o.file: o for f in from_files.folders.values() for o in f.objects}
+    assert badges["staging-orders.schema.yaml"].badges == (BADGE_EXCLUDED,)
+    assert badges["staging-orders.schema.yaml"].excluded_by == "sql-schema glob: staging"
+    assert badges["app-orders.schema.yaml"].badges == ()
+    assert badges["staging-tmp.schema.yaml"].badges == ()
+
+    source = IndexedSources(_indexed(tmp_path)).source("dwh")
+    from_facts = {o.file: (o.badges, o.excluded_by) for o in source.entries().objects}
+    assert from_facts == {name: (o.badges, o.excluded_by) for name, o in badges.items()}
+
+    rules = source.tri_rules()
+    assert [o.path for o in source.curation(rules, False)] == [
+        "app-orders.schema.yaml",
+        "staging-tmp.schema.yaml",
+    ]
+    hidden = {o.path: (o.excluded, o.excluded_by) for o in source.curation(rules, True)}
+    assert hidden["staging-orders.schema.yaml"] == (True, "sql-schema glob: staging")
+    assert hidden["app-orders.schema.yaml"] == (False, "")
 
 
 def test_badges_nouveau_et_modifie_par_rapport_a_la_tete_publiee(tmp_path: Path) -> None:
@@ -478,6 +539,47 @@ async def test_api_erreurs(sp: ApiSpace, app: FastAPI) -> None:
     assert r.status_code == 404
 
 
+async def test_api_regle_schema_sql_ecarte_une_source_deja_collectee(
+    sp: ApiSpace, app: FastAPI
+) -> None:
+    """Le scénario du ticket ad8e0181, par les routes : la source base est déjà
+    collectée, la personne ajoute une règle « Schéma SQL » ; les objets du schéma
+    `STAGING` portent le badge « écarté » dans l'Explorateur, quittent la liste de
+    curation et les nouveautés de la revue, sans nouvelle collecte."""
+    await forge_collect(app, sp, _warehouse_files([]))
+    curation = f"{sp.base}/sources/dwh/curation"
+    rule = {"target": "sql-schema", "kind": "glob", "pattern": "STAGING", "label": "Zone de dépôt"}
+    r = await sp.client.put(f"{curation}/rules", json={"rules": [rule]})
+    assert r.status_code == 200, r.text
+
+    r = await sp.client.get(
+        f"{sp.base}/raw-explorer/dwh/folder", params={"mode": "kind", "path": "table"}
+    )
+    assert r.status_code == 200, r.text
+    objects = {o["file"]: o for o in r.json()["objects"]}
+    assert "excluded" in objects["staging-orders.schema.yaml"]["badges"]
+    assert objects["staging-orders.schema.yaml"]["excluded_by"] == "Zone de dépôt"
+    assert "excluded" not in objects["app-orders.schema.yaml"]["badges"]
+    assert "excluded" not in objects["staging-tmp.schema.yaml"]["badges"]
+
+    r = await sp.client.get(curation)
+    assert r.status_code == 200, r.text
+    assert [o["path"] for o in r.json()["objects"]] == [
+        "app-orders.schema.yaml",
+        "staging-tmp.schema.yaml",
+    ]
+    r = await sp.client.get(curation, params={"show_excluded": "true"})
+    shown = {o["path"]: o["excluded"] for o in r.json()["objects"]}
+    assert shown["staging-orders.schema.yaml"] is True
+
+    r = await sp.client.get(f"{curation}/review")
+    assert r.status_code == 200, r.text
+    assert [(o["path"], o["status"]) for o in r.json()["objects"]] == [
+        ("app-orders.schema.yaml", "new"),
+        ("staging-tmp.schema.yaml", "new"),
+    ]
+
+
 async def test_api_espace_sans_source(sp: ApiSpace) -> None:
     r = await sp.client.get(f"{sp.base}/raw-explorer")
     assert r.status_code == 200 and r.json()["sources"] == []
@@ -521,9 +623,9 @@ async def test_api_index_reutilise_puis_reconstruit(
     builds: list[object] = []
     real_build = explorer_service._build
 
-    async def counting(conn: object, view: object) -> object:
+    async def counting(conn: object, view: object, everything: bool) -> object:
         builds.append(view)
-        return await real_build(conn, view)  # type: ignore[arg-type]
+        return await real_build(conn, view, everything)  # type: ignore[arg-type]
 
     monkeypatch.setattr(explorer_service, "_build", counting)
     assert (await sp.client.get(base)).status_code == 200
@@ -559,3 +661,327 @@ def test_namespace_garde_dans_l_index(tmp_path: Path) -> None:
     order = next(o for o in reread.objects if o.title == "Order")
     assert order.namespace == "App.Domain"
     assert next(o for o in reread.objects if o.title == "Status").namespace == ""
+
+
+# --- Bug 490a4b3c : le raw des sources déclarées dans le brouillon d'un autre ---------------
+#
+# Ana (l'administrateur de l'espace) déclare `erp` dans son brouillon et la collecte : le
+# raw est en base pour l'espace. Bob a `sources:read` : il explore ce raw sans que le
+# brouillon d'Ana soit publié, en lecture, et rien du manifeste d'Ana ne lui est montré.
+
+_ANA_LABEL = "ERP du brouillon d'Ana"
+
+
+async def _ana_declares_and_collects(app: FastAPI, sp: ApiSpace) -> None:
+    import uuid as _uuid
+
+    from ossie_studio.sources.raw_store import CollectionInfo, db_store_collection
+    from tests.space_fixture import admin_workdir
+
+    manifest = dump_manifest(
+        SourceManifest(
+            slug="erp",
+            label=_ANA_LABEL,
+            type="git",
+            connection="c",
+            parameters={**_GIT_PARAMS, "repository": "org/secret-erp"},
+            triage=[],
+        )
+    )
+    workdir = await admin_workdir(app, sp)
+
+    def write(root: Path) -> None:
+        target = root / "sources/erp/manifest.yaml"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(manifest, encoding="utf-8")
+
+    await workdir.commit_to_branch(
+        _uuid.UUID(sp.space_id), "work/principale", sp.url, "x", None, "a", "a", "erp", write
+    )
+    raw = {
+        path.split("/raw/", 1)[1]: text
+        for path, text in _git_files("erp").items()
+        if "/raw/" in path
+    }
+    async with app.state.pool.acquire() as conn:
+        await db_store_collection(
+            conn,
+            _uuid.UUID(sp.space_id),
+            "erp",
+            before={},
+            after=raw,
+            # Ce que la collecte inscrit avec le raw (migration 0095) : le libellé lu dans le
+            # manifeste à ce moment-là — différent de celui du brouillon, pour le distinguer.
+            info=CollectionInfo(
+                branch_slug="work/principale",
+                collected_by="admin@example.org",
+                source_label="ERP",
+                source_type="git",
+            ),
+        )
+
+
+async def _reader(app: FastAPI, email: str, capabilities: list[str]) -> AsyncClient:
+    from tests.test_documentation_copies import _as
+
+    return await _as(app, email, capabilities)
+
+
+async def test_api_source_d_un_autre_brouillon_explorable_en_lecture(
+    sp: ApiSpace, app: FastAPI
+) -> None:
+    await _ana_declares_and_collects(app, sp)
+    base = f"{sp.base}/raw-explorer"
+    bob = await _reader(app, "bob@example.org", ["spaces:read", "sources:read"])
+    try:
+        r = await bob.get(base)
+        assert r.status_code == 200, r.text
+        (erp,) = r.json()["sources"]
+        # Critère 3 et 5 : libellé et type de la collecte en base, jamais du manifeste
+        # d'Ana ; la marque « collectée par …, pas encore publiée ».
+        assert (erp["slug"], erp["label"], erp["type"]) == ("erp", "ERP", "git")
+        assert (erp["declared"], erp["collected_by"]) == (False, "admin@example.org")
+        assert erp["collected"] is True and erp["objects"] == 3
+        # Critère 1 : arborescence (rangée par fichier d'origine, type git), dossier,
+        # recherche, fiche, graphe et diagramme de classes.
+        r = await bob.get(f"{base}/erp/tree", params={"mode": "origin"})
+        assert r.status_code == 200, r.text
+        assert "src/Domain" in {f["path"] for f in r.json()["folders"]}
+        r = await bob.get(f"{base}/erp/folder", params={"mode": "origin", "path": "src/Domain"})
+        assert [o["title"] for o in r.json()["objects"]] == ["Order", "Status"]
+        r = await bob.get(f"{base}/search", params={"q": "cust"})
+        assert [(x["source"], x["file"]) for x in r.json()["results"]] == [
+            ("erp", "customer.schema.yaml")
+        ]
+        params = {"file": "order.schema.yaml"}
+        r = await bob.get(f"{base}/erp/object", params=params)
+        assert r.status_code == 200, r.text
+        # Le manifeste d'Ana (dépôt, connexion) n'est pas lu : pas de lien vers la forge.
+        assert r.json()["title"] == "Order" and r.json()["forge_url"] is None
+        assert "secret-erp" not in r.text and _ANA_LABEL not in r.text
+        for view in ("graph", "class-diagram"):
+            r = await bob.get(f"{base}/erp/{view}", params=params)
+            assert r.status_code == 200, (view, r.text)
+    finally:
+        await bob.aclose()
+
+    # Pour Ana, qui la déclare dans sa vue : rien ne change (libellé de son manifeste).
+    (mine,) = (await sp.client.get(base)).json()["sources"]
+    assert (mine["label"], mine["declared"]) == (_ANA_LABEL, True)
+
+
+async def test_api_source_d_un_autre_brouillon_exige_sources_read_sur_l_espace(
+    sp: ApiSpace, app: FastAPI
+) -> None:
+    """Critère 2 : sans `sources:read` sur l'espace, rien ; avec `sources:read` sur un
+    autre espace seulement, rien non plus — puis l'équipe rattachée à cet espace : oui."""
+    import uuid as _uuid
+
+    from tests.test_space_rights import _attach, _profile, _space, _user_in_team
+
+    await _ana_declares_and_collects(app, sp)
+    base = f"{sp.base}/raw-explorer"
+    eve = await _reader(app, "eve@example.org", ["spaces:read", "curation:read"])
+    try:
+        assert (await eve.get(base)).status_code == 403
+        assert (await eve.get(f"{base}/erp/tree")).status_code == 403
+    finally:
+        await eve.aclose()
+
+    reader = await _profile(app, "lecteur-sources", ["spaces:read", "sources:read"])
+    plain = await _profile(app, "simple", ["spaces:read"])
+    _user, team = await _user_in_team(app, "zoe@example.org", "equipe-z", base_profile=plain)
+    await _attach(app, await _space(app, "autre"), team, reader)
+    zoe = AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
+    try:
+        await login(zoe, "zoe@example.org", "motdepasse-solide")
+        assert (await zoe.get(base)).status_code == 403
+        await _attach(app, _uuid.UUID(sp.space_id), team, reader)
+        r = await zoe.get(base)
+        assert r.status_code == 200, r.text
+        assert [s["slug"] for s in r.json()["sources"]] == ["erp"]
+    finally:
+        await zoe.aclose()
+
+
+async def test_api_source_d_un_autre_brouillon_suit_la_base(sp: ApiSpace, app: FastAPI) -> None:
+    """Critère 6 et écueil du cache : une collecte d'Ana rafraîchit l'explorateur de Bob,
+    la suppression de la source (raw retiré) l'en fait disparaître, sans erreur."""
+    import uuid as _uuid
+
+    from ossie_studio.sources.raw_store import db_delete_raw
+
+    base = f"{sp.base}/raw-explorer"
+    bob = await _reader(app, "bob@example.org", ["spaces:read", "sources:read"])
+    try:
+        assert (await bob.get(base)).json()["sources"] == []
+        await _ana_declares_and_collects(app, sp)
+        assert [s["slug"] for s in (await bob.get(base)).json()["sources"]] == ["erp"]
+        async with app.state.pool.acquire() as conn:
+            await db_delete_raw(conn, _uuid.UUID(sp.space_id), "erp")
+        r = await bob.get(base)
+        assert r.status_code == 200 and r.json()["sources"] == []
+        r = await bob.get(f"{base}/erp/tree")
+        assert r.status_code == 404 and r.json()["error"] == "source_not_found"
+    finally:
+        await bob.aclose()
+
+
+async def test_api_source_d_un_autre_brouillon_ecritures_refusees(
+    sp: ApiSpace, app: FastAPI
+) -> None:
+    """Critère 4 : retenir un objet d'une source que la vue ne déclare pas est refusé,
+    même avec tous les droits ; la collecte aussi. Rien n'est écrit dans le brouillon."""
+    from tests.raw_helpers import store_source_raw
+
+    raw = {p.split("/raw/", 1)[1]: t for p, t in _git_files("erp").items() if "/raw/" in p}
+    await store_source_raw(app, sp.space_id, "erp", raw)
+    curation = f"{sp.base}/sources/erp/curation"
+    r = await sp.client.post(f"{curation}/retain", json={"path": "order.schema.yaml"})
+    assert r.status_code == 404 and r.json()["error"] == "source_not_found", r.text
+    r = await sp.client.post(f"{curation}/retain-many", json={"paths": ["order.schema.yaml"]})
+    assert r.status_code == 404 and r.json()["error"] == "source_not_found", r.text
+    r = await sp.client.post(f"{sp.base}/sources/erp/collect")
+    assert r.status_code == 404, r.text
+    # L'explorateur la montre pourtant (lecture) : le refus vient bien de l'écriture.
+    (erp,) = (await sp.client.get(f"{sp.base}/raw-explorer")).json()["sources"]
+    assert erp["declared"] is False and erp["label"] == "erp"  # collecte sans libellé : le slug
+    folder = await sp.client.get(f"{sp.base}/raw-explorer/erp/folder", params={"path": ""})
+    assert all("retained" not in o["badges"] for o in folder.json()["objects"])
+
+
+# --- Bug e59f8a26 : « dernière collecte » et erreurs quand on regarde depuis une autre branche
+
+
+async def _collected_from(
+    app: FastAPI, sp: ApiSpace, branch: str, errors: list[str], seen: list[str]
+) -> None:
+    """Une collecte de `app` lancée depuis `branch` : le raw de l'espace et son index de
+    travail (par espace, ticket e59f8a26), comme les inscrit `SourceCollector._run`."""
+    import uuid as _uuid
+
+    from ossie_studio.parsers.base import STATUT_ERREUR, STATUT_TRAITE
+    from ossie_studio.sources.collect import FileStatus
+    from ossie_studio.sources.raw_store import (
+        CollectionInfo,
+        db_load_raw_files,
+        db_store_collection,
+    )
+    from ossie_studio.sources.scan_service import db_replace_scan_files
+
+    space = _uuid.UUID(sp.space_id)
+    raw = {p.split("/raw/", 1)[1]: t for p, t in _git_files().items() if "/raw/" in p}
+    async with app.state.pool.acquire() as conn:
+        before = await db_load_raw_files(conn, space, "app")
+        await db_store_collection(
+            conn, space, "app", before=before, after=raw, info=CollectionInfo(branch_slug=branch)
+        )
+        await db_replace_scan_files(
+            conn,
+            space_id=space,
+            source_slug="app",
+            files=[
+                FileStatus(path, "c", "", STATUT_ERREUR if path in errors else STATUT_TRAITE)
+                for path in seen
+            ],
+        )
+
+
+async def test_api_derniere_collecte_et_erreurs_d_une_collecte_lancee_d_une_autre_branche(
+    sp: ApiSpace, app: FastAPI
+) -> None:
+    forge_edit(sp, {"sources/app/manifest.yaml": _manifest("app")})
+    child = await sp.client.post(
+        f"/api/spaces/{sp.space_id}/branches/child", json={"new_ref": "work/feature"}
+    )
+    assert child.status_code == 201, child.text
+    feature = f"/api/spaces/{sp.space_id}/branches/{child.json()['id']}"
+    order, customer = "src/Domain/Order.cs", "src/Domain/Sub/Customer.cs"
+    # Une vieille collecte depuis `feature` (Customer en erreur, Order pas encore vu)…
+    await _collected_from(app, sp, "work/feature", errors=[customer], seen=[customer])
+    # … puis la dernière, depuis la branche principale : Order en erreur, Customer corrigé.
+    await _collected_from(app, sp, "work/principale", errors=[order], seen=[order, customer])
+
+    # Critère 1 : vu depuis `feature`, ce que dit la dernière collecte de l'espace.
+    for base in (sp.base, feature):
+        (source,) = (await sp.client.get(f"{base}/raw-explorer")).json()["sources"]
+        assert source["last_collect"]["files"] == 2, base
+        assert source["last_collect"]["errors"] == 1, base
+        r = await sp.client.get(f"{base}/raw-explorer/app/folder", params={"path": "src/Domain"})
+        badges = {o["file"]: o["badges"] for o in r.json()["objects"]}
+        assert BADGE_ERROR in badges["order.schema.yaml"], base
+        r = await sp.client.get(
+            f"{base}/raw-explorer/app/folder", params={"path": "src/Domain/Sub"}
+        )
+        assert all(BADGE_ERROR not in o["badges"] for o in r.json()["objects"]), base
+        scan = (await sp.client.get(f"{base}/sources/app/scan")).json()["fichiers"]
+        assert sorted(f["path"] for f in scan) == [order, customer], base
+
+    # Critère 3 : la source est retirée de l'espace puis recollectée depuis `feature`,
+    # sans erreur : les lignes laissées sur la branche principale ne se montrent plus.
+    import uuid as _uuid
+
+    from ossie_studio.sources.raw_store import db_delete_raw
+
+    async with app.state.pool.acquire() as conn:
+        await db_delete_raw(conn, _uuid.UUID(sp.space_id), "app")
+    await _collected_from(app, sp, "work/feature", errors=[], seen=[customer])
+    (source,) = (await sp.client.get(f"{sp.base}/raw-explorer")).json()["sources"]
+    assert (source["last_collect"]["files"], source["last_collect"]["errors"]) == (1, 0)
+    scan = (await sp.client.get(f"{sp.base}/sources/app/scan")).json()["fichiers"]
+    assert [f["path"] for f in scan] == [customer]
+
+
+async def test_api_raw_retire_l_index_de_travail_part_avec_lui_sur_toute_branche(
+    sp: ApiSpace, app: FastAPI
+) -> None:
+    """Décision de Gael (ticket e59f8a26) : l'index est par espace et décrit le raw ; le raw
+    retiré (suppression dans un brouillon), une source redéclarée sous le même nom ne
+    montre plus l'index de l'ancienne, ni « dernière collecte », sur aucune branche
+    (critère 3). Le garder jusqu'à la publication (ticket 822c2080) le contredisait."""
+    import uuid as _uuid
+
+    from ossie_studio.sources.raw_store import db_delete_raw
+
+    forge_edit(sp, {"sources/app/manifest.yaml": _manifest("app")})
+    await _collected_from(app, sp, "work/principale", errors=[], seen=["src/Domain/Order.cs"])
+    child = await sp.client.post(
+        f"/api/spaces/{sp.space_id}/branches/child", json={"new_ref": "work/feature"}
+    )
+    assert child.status_code == 201, child.text
+    feature = f"/api/spaces/{sp.space_id}/branches/{child.json()['id']}"
+    async with app.state.pool.acquire() as conn:
+        await db_delete_raw(conn, _uuid.UUID(sp.space_id), "app")
+    for base in (sp.base, feature):
+        scan = (await sp.client.get(f"{base}/sources/app/scan")).json()["fichiers"]
+        assert scan == [], base
+        sources = (await sp.client.get(f"{base}/raw-explorer")).json()["sources"]
+        assert [s["last_collect"] for s in sources if s["slug"] == "app"] == [None], base
+
+
+# --- Asset retenu atteint à travers un lien symbolique (ticket aa40657e) ---------------
+
+
+@pytest.mark.parametrize("form", ["fichier", "dossier_assets"])
+def test_objet_dont_l_asset_est_en_lien_symbolique_non_retenu(tmp_path: Path, form: str) -> None:
+    # `collect_source_entries` comptait comme retenu un objet dont l'asset n'existait qu'à
+    # travers un lien (`is_file()` suit le lien).
+    tree = linked_assets(tmp_path, form)
+    raw = leak_source_dir(tree, form) / "raw"
+    raw.mkdir()
+    for name in (LEAK_NAME, "autre.schema.yaml"):
+        (raw / name).write_text(_schema("Objet"), encoding="utf-8")
+    badges = {o.file: o.badges for o in collect_source_entries(tree.root, LEAK_SOURCE).objects}
+    assert BADGE_RETAINED not in badges[LEAK_NAME]
+    # Forme « fichier » : l'asset ordinaire voisin reste retenu.
+    assert (BADGE_RETAINED in badges["autre.schema.yaml"]) == (form == "fichier")
+    assert tree.intact()
+
+
+@pytest.mark.parametrize("form", ["dossier_source", "dossier_sources"])
+def test_source_en_lien_symbolique_refusee_par_l_explorateur(tmp_path: Path, form: str) -> None:
+    # Le dossier de la source lui-même passe par un lien : refusé (`safe_source_path`,
+    # ticket 2d2b77d2), rien n'est lu à travers lui.
+    tree = linked_assets(tmp_path, form)
+    with pytest.raises(LinkedPathError):
+        collect_source_entries(tree.root, LEAK_SOURCE)

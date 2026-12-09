@@ -16,10 +16,10 @@ en base après la lecture de la vue (`_raw_bytes`), sans tenir la vue pendant ce
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import Callable
 from dataclasses import replace
-from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -40,6 +40,7 @@ from ossie_studio.contrats.domains import (
 )
 from ossie_studio.contrats.format import (
     CONTRATS_DIR,
+    FORMAT_GRAPHQL,
     FORMAT_OPENAPI,
     FORMATS,
     Contract,
@@ -60,6 +61,7 @@ from ossie_studio.contrats.format import (
     is_valid_version_name,
     manifest_path,
     move_contract,
+    next_version_name,
     propose_version,
     raw_contract_format,
     read_content,
@@ -71,21 +73,33 @@ from ossie_studio.contrats.format import (
     save_contract,
     save_document_text,
     suggest_exposed_name,
+    utc_now,
     version_content_path,
 )
-from ossie_studio.contrats.operations import ContractIndex, FlowUse, contract_operations, flow_uses
-from ossie_studio.contrats.owner import resolve_owner
+from ossie_studio.contrats.operations import (
+    ContractIndex,
+    FlowUse,
+    contract_data_files,
+    contract_reading,
+    flow_uses,
+)
+from ossie_studio.contrats.owner import resolve_owner, resolve_owner_unread
+from ossie_studio.contrats.pdf import pdf_renderer
+from ossie_studio.contrats.pdf.graphql import GraphqlView, graphql_view
 from ossie_studio.contrats.raw import RawContracts, db_with_contents, split_raw_path
 from ossie_studio.contrats.schema_model import SCHEMA_FORMATS
 from ossie_studio.contrats.schemas import flow_payload, schemas_payload
 from ossie_studio.contrats.tags import inherited_tags, resolve_tags, tags_payload, vocabulary
+from ossie_studio.contrats.url_fetch import masked_url
 from ossie_studio.deps import ConnDep
 from ossie_studio.drafts.store import db_get_draft, db_list_object_states
 from ossie_studio.errors import ApiError
 from ossie_studio.models import User
-from ossie_studio.parsers import openapi
+from ossie_studio.parsers import graphql, openapi
+from ossie_studio.parsers.base import ParserError
 from ossie_studio.parsers.openapi_full import readable_contract
 from ossie_studio.problems import Problem
+from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.sources.explorer_service import ensure_index
 from ossie_studio.spaces.workdir import WorkdirError
 
@@ -109,6 +123,10 @@ _STATUS = {
     "contract_domain_link_invalid": 422,
     "contract_version_taken": 409,
     "contract_version_already_exposed": 409,
+    # Propriétaire choisi sans lire la cartographie (ticket 518727da).
+    "forbidden": 403,
+    "contract_version_frozen": 409,
+    "contract_files_item_not_found": 404,
 }
 
 
@@ -273,15 +291,20 @@ def _version_payload(
     own = [p.payload() for p in problems if p.field == f"versions[{rank}]"]
     return {
         "name": version.name,
-        "origin": "deposited" if version.deposited else "raw",
+        # Contrat de fichiers (ticket dd1813f8) : une version écrite dans Ossie.
+        "origin": "written" if version.written else "deposited" if version.deposited else "raw",
         "file": version.file,
         "source": version.source,
         "path": version.path,
-        # Version par URL (ticket 88b24cc4) : une version déposée qui garde son URL.
-        "url": version.url,
+        # Version par URL (ticket 88b24cc4) : une version déposée qui garde son URL. Une
+        # URL à identifiant écrite à la main n'arrive pas telle quelle (ticket 3ca21178).
+        "url": masked_url(version.url),
         "fetched_at": version.fetched_at,
         # Swagger 2.0 converti (ticket 88b24cc4) : le fichier reçu, gardé à côté.
         "original": version.original,
+        # Note de version et date de mise à jour (contrat de fichiers, ticket dd1813f8).
+        "note": version.note,
+        "updated_at": version.updated_at,
         "available": version_content_path(root, raw, contract, version) is not None,
         "problems": own,
     }
@@ -331,6 +354,8 @@ def _summary(
         "path": manifest_path(contract.domain, contract.key),
         "versions_deposited": sum(1 for v in versions if v["origin"] == "deposited"),
         "versions_raw": sum(1 for v in versions if v["origin"] == "raw"),
+        # Contrat de fichiers (ticket c568a195) : les versions écrites dans Ossie.
+        "versions_written": sum(1 for v in versions if v["origin"] == "written"),
         "versions_signaled": sum(1 for v in versions if v["problems"]),
         # La dernière version, sur la vignette (Gael, 08/12/2026) : la dernière ajoutée au
         # manifeste, dépôt, raw ou URL confondus.
@@ -348,12 +373,17 @@ def _summary(
 def _detail(root: Path, raw: RawContracts, key: str) -> dict[str, Any]:
     contract = _require(root, key)
     problems = check_contract(root, contract, raw=raw)
+    operations, unreadable = contract_reading(root, raw, contract)
+    problems += _unreadable_problems(contract, problems, unreadable)
     flows = [u for u in _flows(root, raw) if u.contract == contract.key]
     return {
         **_summary(root, raw, contract, problems),
         # Relation Flux → contrats (ticket 38b57b11) : les opérations du contrat, toutes
         # versions confondues (ce qu'une relation peut citer), et les flux qui le citent.
-        "operations": contract_operations(root, raw, contract),
+        "operations": operations,
+        # Pour un contrat de fichiers (ticket 9d0054a7), ses fichiers, toutes versions
+        # confondues : ce qu'une relation Flux cite à la place d'une opération.
+        "files": contract_data_files(root, contract),
         "flows": [_flow_payload(u) for u in flows],
         "flow_count": len({u.ref for u in flows}),
         # Tags gouvernés (ticket c4377242) : posés, chacun signalé s'il a quitté le
@@ -372,7 +402,30 @@ def _detail(root: Path, raw: RawContracts, key: str) -> dict[str, Any]:
         # flux qui citent chacun (ticket 3d6e0c06), et les formats déclarables.
         "schemas": schemas_payload(root, contract, problems, flows),
         "schema_formats": list(SCHEMA_FORMATS),
+        # Le nom proposé pour la prochaine version (la suite de la dernière), modifiable :
+        # une nouvelle version d'un contrat de fichiers (ticket c568a195).
+        "next_version": next_version_name(contract),
+        # Diffusion (tickets a5207031, 4fe25600) : un format qui a son rendu (PDF et page
+        # publique) se diffuse par un lien public ; les contrats de fichiers et OpenAPI.
+        "shareable": pdf_renderer(contract) is not None,
     }
+
+
+def _unreadable_problems(
+    contract: Contract, problems: list[Problem], unreadable: tuple[str, ...]
+) -> list[Problem]:
+    """Une version déposée dont le fichier ne se lit pas (modifié hors d'Ossie : un dépôt
+    est vérifié), signalée sur la fiche seulement — la lire demande de charger tout le
+    fichier, ce que la liste des contrats ne fait pas. Une version déjà signalée garde son
+    problème."""
+    path = manifest_path(contract.domain, contract.key)
+    out = []
+    for rank, version in enumerate(contract.versions):
+        field = f"versions[{rank}]"
+        if version.name in unreadable and not any(p.field == field for p in problems):
+            code = "contract_version_content_unreadable"
+            out.append(Problem(path, code, version.name, index=rank, field=field))
+    return out
 
 
 def _domain(label: str) -> str:
@@ -426,7 +479,10 @@ async def _write(
         return _detail(root, used, key)
 
     try:
-        detail, revision = await target.write(intent, write)
+        # Hors de la boucle d'événements (ticket cec00d29) : un dépôt de quelques Mo et la
+        # fiche relue qui le suit (conversion, analyse, opérations) figeaient tout le
+        # serveur. Le verrou de la vue reste tenu pendant l'écriture.
+        detail, revision = await target.write(intent, write, offload=True)
     except ContractError as exc:
         raise _error(exc) from None
     except WorkdirError as exc:
@@ -447,7 +503,8 @@ async def _read[T](
     target = await _target(conn, crypto, workdir, space_id, branch_id, user)
     raw = _raw(target)
     try:
-        return await target.read(lambda root: fn(root, raw))
+        # Hors de la boucle d'événements, comme les écritures (ticket cec00d29).
+        return await target.read(lambda root: fn(root, raw), offload=True)
     except WorkdirError as exc:
         raise ApiError(exc.code, status_code=502) from None
 
@@ -466,7 +523,7 @@ async def _raw_bytes(
 
 def now_utc() -> str:
     """L'instant d'une récupération par URL (ticket 88b24cc4), à la seconde, en UTC."""
-    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return utc_now()
 
 
 def _checked(content: str, limit: int) -> bytes:
@@ -740,11 +797,17 @@ async def save_contract_owner(
     body: OwnerBody,
 ) -> dict[str, object]:
     """Choisit, change ou retire le propriétaire du contrat (ticket 1ec36a9e) : un objet
-    existant de la cartographie de la vue, désigné « type/CLÉ »."""
+    existant de la cartographie de la vue, désigné « type/CLÉ ». Sans `cartographie:read`,
+    seulement le retirer ou garder celui en place (ticket 518727da) : 403 sinon."""
+    reads_cartographie = "cartographie:read" in await load_capabilities(conn, user, space_id)
 
     def write(root: Path, _raw: RawContracts) -> None:
-        owner = resolve_owner(read_cartographie(root), body.owner)
-        problems = save_contract(root, replace(_require(root, key), owner=owner), create=False)
+        contract = _require(root, key)
+        if reads_cartographie:
+            owner = resolve_owner(read_cartographie(root), body.owner)
+        else:
+            owner = resolve_owner_unread(contract.owner, body.owner)
+        problems = save_contract(root, replace(contract, owner=owner), create=False)
         if problems:
             raise _problems_error(problems)
 
@@ -900,7 +963,8 @@ async def analyze_version(
     contract = await _read(
         conn, crypto, workdir, space_id, branch_id, user, lambda r, _raw: _require(r, key)
     )
-    return analysis_payload(contract, body.filename, raw)
+    # Conversion et analyse d'un fichier jusqu'à 5 Mo : dans un fil (ticket cec00d29).
+    return await asyncio.to_thread(analysis_payload, contract, body.filename, raw)
 
 
 def analysis_payload(contract: Contract, filename: str, raw: bytes) -> dict[str, object]:
@@ -1040,24 +1104,35 @@ async def get_version(
     key: str,
     name: str,
 ) -> dict[str, object]:
-    """Le contenu d'une version : le texte brut et, pour OpenAPI, la « lecture facile »
-    de l'explorateur raw. Une version marquée depuis raw se lit dans la copie que la
-    collecte tient à jour, en base."""
+    """Le contenu d'une version : le texte brut et sa « lecture facile » — celle de
+    l'explorateur raw pour OpenAPI (`readable`), celle de la page publique et du PDF pour
+    GraphQL (`view`, ticket 9a218c2b). Un fichier qui ne se lit pas : `readable_error` dit
+    pourquoi, la fiche l'affiche à la place de la lecture facile. Une version marquée
+    depuis raw se lit dans la copie que la collecte tient à jour, en base."""
     contract, rel, raw = await _version_content(
         conn, crypto, workdir, space_id, branch_id, user, key, name
     )
     readable = None
+    view: GraphqlView | None = None
+    error: str | None = None
     if contract.format == FORMAT_OPENAPI:
         try:
             readable = readable_contract(openapi.load_document(raw), {})
-        except openapi.OpenApiError:
-            readable = None
+        except openapi.OpenApiError as exc:
+            error = str(exc)
+    elif contract.format == FORMAT_GRAPHQL:
+        try:
+            view = graphql_view(graphql.read_contract(rel, raw))
+        except ParserError as exc:
+            error = exc.detail or exc.code
     return {
         "name": name,
         "format": contract.format,
         "file": rel,
         "text": raw.decode("utf-8-sig", errors="replace"),
         "readable": readable,
+        "view": view,
+        "readable_error": error,
     }
 
 

@@ -29,3 +29,21 @@ describe('ProblemSummary (bug af5b30cf)', () => {
     expect(screen.getByText('et 54 autres')).toBeInTheDocument()
   })
 })
+
+// Décision de Gael (ticket fdcd642c, question 2) : ces deux problèmes s'affichaient en code brut.
+describe('ProblemSummary : fichiers illisibles (ticket fdcd642c)', () => {
+  it('libelle un fichier d’objet et un fichier de type illisibles, jamais le code brut', () => {
+    render(
+      <ProblemSummary
+        problems={[
+          { path: 'cartographie/objets/application/app-1.yaml', code: 'object_unreadable', field: '' },
+          { path: 'cartographie/types/application.schema.yaml', code: 'type_unreadable', field: '' },
+        ]}
+      />,
+    )
+    const [object, type] = screen.getAllByRole('listitem').map((li) => li.textContent ?? '')
+    expect(object).toMatch(/^Fichier d’objet illisible/)
+    expect(type).toMatch(/^Fichier de type illisible/)
+    expect(`${object} ${type}`).not.toMatch(/object_unreadable|type_unreadable/)
+  })
+})

@@ -256,3 +256,14 @@ async def test_la_liste_publique_ne_montre_que_les_connecteurs_sans_domaine(
     # Domaine d'un connecteur : lui seul, jamais la liste.
     body = await _analyze(admin_client, "jean@pickup.fr")
     assert body["next"] == "oidc" and [c["label"] for c in body["connectors"]] == ["Pickup"]
+
+
+async def test_analyse_identique_quelle_que_soit_la_casse_saisie(admin_client: AsyncClient) -> None:
+    # Ticket 75931cee : le compte (ici l'administrateur, qui a un mot de passe local) est le
+    # même quelle que soit la casse ; « oidc » au lieu de « password_oidc » le lui cacherait.
+    domain = ADMIN_EMAIL.split("@")[1]
+    await _connector(admin_client, "Pickup", "http://idp.test/realms/test", domain)
+    typed = (ADMIN_EMAIL, ADMIN_EMAIL.upper(), f"  {ADMIN_EMAIL.title()} ")
+    answers = [await _analyze(admin_client, email) for email in typed]
+    assert answers[0]["next"] == "password_oidc"
+    assert answers[1] == answers[0] and answers[2] == answers[0]

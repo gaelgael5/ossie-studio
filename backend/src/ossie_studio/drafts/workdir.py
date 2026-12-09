@@ -26,7 +26,8 @@ from ossie_studio.doc_index.service import (
     record_draft_write,
 )
 from ossie_studio.doc_index.store import View, ViewKey, db_get_view, db_view_outdated
-from ossie_studio.drafts.migrations import apply_write
+from ossie_studio.drafts.migrations import DraftMigrationError, apply_write
+from ossie_studio.drafts.review_store import db_renew_reviews_of
 from ossie_studio.drafts.store import (
     DraftChange,
     DraftObject,
@@ -37,6 +38,7 @@ from ossie_studio.drafts.store import (
     db_replace_draft,
     db_set_objects,
 )
+from ossie_studio.errors import ApiError
 from ossie_studio.read_timing import (
     DRAFT_DB,
     GIT_BLOB,
@@ -46,7 +48,7 @@ from ossie_studio.read_timing import (
     note,
     step,
 )
-from ossie_studio.spaces.gitcli import run_git, show_blobs
+from ossie_studio.spaces.gitcli import read_blobs, run_git, show_blobs, tree_blobs
 from ossie_studio.spaces.views import (
     DraftState,
     DraftViewManager,
@@ -62,7 +64,9 @@ from ossie_studio.spaces.workdir import (
     VersionRestored,
     WorkdirError,
     WorkdirManager,
+    run_to_end,
 )
+from ossie_studio.tree_guard import LinkedPathError, writing_under
 
 log = structlog.get_logger(__name__)
 
@@ -74,23 +78,6 @@ class ObjectVersions:
     current_blob: str | None
     theirs: bytes | None
     base: bytes | None
-
-
-async def _blob_bytes(copy: Path, env: dict[str, str], blob: str | None) -> bytes | None:
-    if blob is None:
-        return None
-    proc = await asyncio.create_subprocess_exec(
-        "git",
-        "cat-file",
-        "blob",
-        blob,
-        cwd=str(copy),
-        env=env,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    out, _ = await proc.communicate()
-    return out if proc.returncode == 0 else None
 
 
 async def _stale(conn: asyncpg.Connection, view: View | None, head: str) -> bool:
@@ -260,7 +247,9 @@ class DraftWorkdir:
                         )
                 if row is not None:
                     content = row["content"]
-                    return bytes(content).decode("utf-8", "replace") if content else None
+                    # `is None`, pas un test de vérité (ticket 61e73494) : un fichier
+                    # vidé dans le brouillon est vide, pas supprimé.
+                    return None if content is None else bytes(content).decode("utf-8", "replace")
             with step(GIT_BLOB):
                 return await self._manager.local_file_at(space_id, slug, head, rel_path)
 
@@ -290,6 +279,7 @@ class DraftWorkdir:
                     changes=changes,
                 )
                 await self._index(conn, space_id, ctx, before, changes)
+                await self._renew_review(conn)
                 if draft is None:
                     return True, DraftState(draft_id=None, revision=0, objects=[])
                 objects = await db_list_objects(conn, draft.id)
@@ -337,6 +327,23 @@ class DraftWorkdir:
                 await record_draft_write(conn, key, ctx.head, writes, overrides)
         except Exception:  # un cache ne fait jamais échouer une écriture
             log.exception("doc_index_write_failed", space_id=str(space_id))
+
+    async def _renew_review(self, conn: asyncpg.Connection) -> None:
+        """Ticket 0e6d9c61 : une écriture dans le brouillon de la personne sur la
+        branche renouvelle le bail du traitement qu'elle y tient. « Éditer » l'envoie
+        corriger hors de la page Publier, dont le battement s'arrête alors ; après 10
+        minutes, un autre relecteur reprenait et vidait ses corrections. L'écriture
+        plutôt qu'un battement porté par l'écran : elle prouve qu'il travaille (un
+        onglet oublié bat aussi) et couvre l'agent qui écrit pour lui. Jamais sur une
+        lecture : les pages relisent seules, un onglet ouvert garderait le traitement
+        indéfiniment."""
+        try:
+            # Point de sauvegarde dans `replace_objects` : un échec ici n'annule pas la
+            # transaction de l'écriture.
+            async with conn.transaction():
+                await db_renew_reviews_of(conn, self.user_id, self.branch_id)
+        except asyncpg.PostgresError:  # le bail ne fait jamais échouer l'écriture rangée
+            log.exception("review_lease_renew_failed", branch_id=str(self.branch_id))
 
     # --- Lectures ------------------------------------------------------------
 
@@ -465,9 +472,13 @@ class DraftWorkdir:
         read_fn: Callable[[Path], _T],
         *,
         published: bool = False,
+        offload: bool = False,
     ) -> _T:
         """Lit la branche telle que la voit l'utilisateur (avec son brouillon),
-        ou telle qu'elle est publiée (`published=True`, ou pas de brouillon)."""
+        ou telle qu'elle est publiée (`published=True`, ou pas de brouillon).
+        `offload` : `read_fn` tourne dans un fil, sous le verrou de la vue — pour une
+        lecture lourde (espace Contrats, ticket cec00d29) ; les autres modules lisent
+        toujours dans la boucle (changement transversal laissé à Gael)."""
         async with measured_read(
             "read_branch",
             space_id=str(space_id),
@@ -476,12 +487,14 @@ class DraftWorkdir:
         ):
             if published or self.published_only or not await self.has_draft():
                 return await self._manager.read_branch(
-                    space_id, slug, repo_url, username, token, read_fn
+                    space_id, slug, repo_url, username, token, read_fn, offload=offload
                 )
             note(has_draft=True)
 
             async def fn(ctx: ViewContext) -> tuple[_T, DraftState | None]:
                 with step(READ_FN):
+                    if offload:
+                        return await run_to_end(read_fn, ctx.path), None
                     return read_fn(ctx.path), None
 
             return await self._views.run(
@@ -563,13 +576,9 @@ class DraftWorkdir:
             env,
             _head,
         ):
-            code, out, _ = await run_git(["ls-tree", "-r", "-z", "HEAD", "--", *paths], copy, env)
-        blobs: dict[str, str] = {}
-        for line in out.split("\0") if code == 0 else []:
-            if line:
-                meta, path = line.split("\t", 1)
-                blobs[path] = meta.split()[2]
-        return blobs
+            # Par lots bornés (ticket b74745bf) : un brouillon très volumineux dépassait
+            # la limite des arguments d'un seul processus.
+            return await tree_blobs(copy, env, "HEAD", paths)
 
     async def object_versions(
         self,
@@ -590,19 +599,18 @@ class DraftWorkdir:
             env,
             _head,
         ):
-            paths = [o.path for o in objects]
-            code, tree, _ = await run_git(["ls-tree", "-r", "-z", "HEAD", "--", *paths], copy, env)
-            current: dict[str, str] = {}
-            for line in tree.split("\0") if code == 0 else []:
-                if line:
-                    meta, path = line.split("\t", 1)
-                    current[path] = meta.split()[2]
+            # Par lots bornés (ticket b74745bf), comme `published_blobs`.
+            current = await tree_blobs(copy, env, "HEAD", [o.path for o in objects])
+            # Ticket e8ad7ffa : tous les contenus en une lecture groupée, au lieu de deux
+            # processus par objet tenus sous le verrou de la copie, partagé par la branche.
+            wanted = [*current.values(), *(o.base_blob for o in objects if o.base_blob)]
+            contents = await read_blobs(copy, env, wanted)
             for obj in objects:
                 blob = current.get(obj.path)
                 out[obj.path] = ObjectVersions(
                     current_blob=blob,
-                    theirs=await _blob_bytes(copy, env, blob),
-                    base=await _blob_bytes(copy, env, obj.base_blob),
+                    theirs=contents.get(blob) if blob else None,
+                    base=contents.get(obj.base_blob) if obj.base_blob else None,
                 )
         return out
 
@@ -663,19 +671,45 @@ class DraftWorkdir:
         write_fn: Callable[[Path], None],
         *,
         expect_head: str | None = None,
+        offload: bool = False,
     ) -> str | None:
         """Applique `write_fn` dans la vue de l'utilisateur et range le résultat
         dans son brouillon. Rend un repère de révision (`draft:<n>`) si le
         brouillon a changé, None sinon (jamais de « commit vide »). Aucun commit,
         aucun push. `expect_head` : tête publiée attendue (revue) ; si elle a
-        bougé, refus `review_stale` avant d'écrire."""
+        bougé, refus `review_stale` avant d'écrire. `offload` : `write_fn` tourne dans
+        un fil (voir `read_branch`)."""
 
         async def fn(ctx: ViewContext) -> tuple[str | None, DraftState | None]:
             if expect_head is not None and ctx.head != expect_head:
                 raise WorkdirError("review_stale")
             before = await self._state()
             # Encadrée par les migrations de format (`drafts/migrations.py`).
-            apply_write(ctx.path, write_fn)
+            try:
+                with writing_under(ctx.path):
+                    if offload:
+                        # Dans un fil mais toujours sous le verrou de la vue : `fn` est
+                        # attendue par `self._views.run`, qui le tient jusqu'au retour
+                        # (ticket cec00d29). Le fil hérite du contexte, donc de la garde
+                        # `writing_under` contre les liens symboliques (ticket 280c9dc9).
+                        await run_to_end(apply_write, ctx.path, write_fn)
+                    else:
+                        apply_write(ctx.path, write_fn)
+            except LinkedPathError:
+                # Un écrivain a refusé un lien symbolique du dépôt (tickets 280c9dc9,
+                # 15e80eea) : refus nommé, comme un chemin de brouillon invalide, plutôt
+                # qu'une OSError qui finirait en erreur 500.
+                raise WorkdirError("draft_path_invalid") from None
+            except DraftMigrationError as exc:
+                # Décision de Gael (ticket 29dcd999) : refus nommé qui désigne le fichier,
+                # rendu par le gestionnaire global d'`ApiError` sur toute route d'écriture
+                # (pas une `WorkdirError` : chaque route la traduit à sa façon, sans ses
+                # arguments, et le fichier ne serait pas nommé). Rien n'est rangé : la vue
+                # sera reconstruite (`DraftViewManager.run`).
+                log.warning("draft_migration_failed", path=exc.path, detail=exc.detail)
+                raise ApiError(
+                    "draft_migration_failed", status_code=409, path=exc.path, detail=exc.detail
+                ) from None
             changed, state = await self._store(space_id, ctx, before)
             log.info(
                 "draft_write",
@@ -740,6 +774,7 @@ class DraftWorkdir:
                     if o.content is not None or o.base_blob is not None
                 ]
                 await self._index(conn, space_id, ctx, before, changes)
+                await self._renew_review(conn)
             # La vue sur le disque ne reflète pas encore le brouillon : sans nouveau
             # témoin, elle est reconstruite au prochain usage.
             return result, None
@@ -765,9 +800,12 @@ class DraftWorkdir:
         number: int,
         author_name: str,
         author_email: str,
+        accepted_lost: frozenset[str] = frozenset(),
     ) -> VersionRestored:
         """Revenir à une version = remettre son arbre **dans le brouillon** (il se
-        publie ensuite comme toute modification). L'historique n'est pas réécrit."""
+        publie ensuite comme toute modification). L'historique n'est pas réécrit.
+        `accepted_lost` : les fichiers créés au brouillon dont la personne a confirmé la
+        perte ; s'il en manque un, rien n'est fait (`needs_confirmation`)."""
 
         async def fn(ctx: ViewContext) -> tuple[VersionRestored, DraftState | None]:
             await run_git(["fetch", "-q", "origin", _VERSION_FETCH_REFSPEC], ctx.path, ctx.env)
@@ -785,17 +823,43 @@ class DraftWorkdir:
             )
             label = subject.strip()
             before = await self._state()
+            # Décision de Gael (ticket 35c565de) : la perte des fichiers créés au brouillon
+            # est confirmée avant, comme `created_lost` à l'annulation. Lue ici, sous le
+            # verrou de la vue : un fichier créé entre l'écran et ce point redemande la
+            # confirmation au lieu de partir en silence. Tous les fichiers créés sont
+            # listés, même ceux que la version porte au même chemin : leur contenu de
+            # brouillon est remplacé (lecture prudente). Rendu sans état plutôt que levé :
+            # une exception ferait reconstruire la vue pour un simple « à confirmer ».
+            lost = tuple(sorted(o.path for o in before.objects if o.base_blob is None))
+            if not set(lost) <= accepted_lost:
+                return VersionRestored(
+                    number,
+                    label,
+                    already_current=False,
+                    created=False,
+                    created_lost=lost,
+                    needs_confirmation=True,
+                ), None
+            # Ticket 35c565de : `read-tree --reset -u` ne retire que les fichiers connus
+            # de l'index. Un fichier créé par le brouillon n'y entre qu'à la première
+            # écriture dans la vue : une vue reconstruite le gardait, une vue déjà écrite
+            # le retirait. L'indexer d'abord donne toujours l'arbre de la version.
+            await run_git(["add", "-A"], ctx.path, ctx.env)
             await run_git(["read-tree", "--reset", "-u", f"{tag}^{{tree}}"], ctx.path, ctx.env)
             changed, state = await self._store(space_id, ctx, before)
             if not changed and not state.objects:
-                return VersionRestored(number, label, already_current=True, created=False), state
+                return VersionRestored(
+                    number, label, already_current=True, created=False, created_lost=lost
+                ), state
             log.info(
                 "version_restored_to_draft",
                 space_id=str(space_id),
                 number=number,
                 intent=f"{_COMMIT_PREFIX}Retour à la version {number}",
             )
-            return VersionRestored(number, label, already_current=False, created=changed), state
+            return VersionRestored(
+                number, label, already_current=False, created=changed, created_lost=lost
+            ), state
 
         return await self._views.run(
             space_id=space_id,

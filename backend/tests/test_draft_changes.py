@@ -13,6 +13,16 @@ from fastapi import FastAPI
 from httpx import AsyncClient
 
 from ossie_studio.parsers.conventions import load_schema
+from ossie_studio.sources.draft_changes import asset_names
+from tests.linked_assets import (
+    LEAK_SOURCE,
+    LINK_FORMS,
+    PLAIN_NAME,
+    PLAIN_SOURCE,
+    has_plain,
+    leak_source_dir,
+    linked_assets,
+)
 from tests.raw_helpers import forge_collect, is_raw, recollect, store_raw
 from tests.space_fixture import ApiSpace, draft_write, forge_edit, make_api_space
 from tests.test_raw_explorer import _manifest, _schema
@@ -130,3 +140,22 @@ async def test_vue_modifications_sans_brouillon(sp: ApiSpace) -> None:
     assert source["raw_removed"] == 0 and [o["file"] for o in source["orphans"]] == [
         "ghost.schema.yaml"
     ]
+
+
+@pytest.mark.parametrize("form", LINK_FORMS)
+def test_noms_d_assets_en_lien_symbolique_absents(tmp_path: Path, form: str) -> None:
+    # Ticket aa40657e : `asset_names` listait les fichiers d'un `assets/` atteint à travers
+    # un lien du dépôt (et un fichier lié), qui devenaient des assets « orphelins ».
+    tree = linked_assets(tmp_path, form)
+    (leak_source_dir(tree, form) / "manifest.yaml").write_text(
+        _manifest(LEAK_SOURCE), encoding="utf-8"
+    )
+    if has_plain(form):
+        (tree.root / "sources" / PLAIN_SOURCE / "manifest.yaml").write_text(
+            _manifest(PLAIN_SOURCE), encoding="utf-8"
+        )
+    expected = {PLAIN_SOURCE: {PLAIN_NAME}} if has_plain(form) else {}
+    if form == "fichier":
+        expected[LEAK_SOURCE] = {"autre.schema.yaml"}
+    assert asset_names(tree.root) == expected
+    assert tree.intact()

@@ -62,7 +62,9 @@ class RelationRule:
     target_column: str  # gabarit, ex. "{nom}_HK"
     kinds: tuple[str, ...] = ()
 
-    def regex(self) -> re.Pattern[str] | None:
+    def regex(self) -> Any | None:
+        """La colonne compilée par RE2, comme les motifs des règles de tags (décision de
+        Gael, ticket a25d5ee4) : `fullmatch`, `groupindex`, `groupdict` comme `re`."""
         return _compiled(f"/{_python_groups(self.column)}/")
 
 

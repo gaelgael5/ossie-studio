@@ -38,7 +38,10 @@ class ConfigsBody(BaseModel):
 
 
 async def _payload(conn: Any) -> dict[str, Any]:
-    teams = await conn.fetch("SELECT id, name FROM teams ORDER BY lower(name)")
+    teams = await conn.fetch(
+        "SELECT id, name, COALESCE(NULLIF(label, ''), name) AS label FROM teams "
+        "ORDER BY lower(COALESCE(NULLIF(label, ''), name))"
+    )
     access = await configs.db_team_access(conn, [t["id"] for t in teams])
     profiles = await conn.fetch("SELECT id, name, is_admin FROM profiles ORDER BY lower(name)")
     return {
@@ -46,7 +49,13 @@ async def _payload(conn: Any) -> dict[str, Any]:
         # Les équipes à proposer, avec ce qu'elles donnent : la page montre l'effet d'une
         # configuration dès qu'on choisit l'équipe, avant d'enregistrer.
         "teams": [
-            {"id": str(t["id"]), "name": t["name"], "spaces": access.get(t["id"], [])}
+            # `label` : ce que la page affiche (ticket 9b3c392d).
+            {
+                "id": str(t["id"]),
+                "name": t["name"],
+                "label": t["label"],
+                "spaces": access.get(t["id"], []),
+            }
             for t in teams
         ],
         # Les profils à appliquer : l'administrateur n'en fait pas partie.
@@ -85,7 +94,12 @@ async def _journal_lines(conn: Any, kept: list[ConfigInput]) -> list[str]:
     """Le journal ne garde que des textes, lisibles dans l'Historique :
     « exemple.fr, filiale.fr → équipe Lecteurs », « (tous) → profil Invité »,
     « exemple.fr → sans équipe »."""
-    teams = {r["id"]: r["name"] for r in await conn.fetch("SELECT id, name FROM teams")}
+    teams = {
+        r["id"]: r["label"]
+        for r in await conn.fetch(
+            "SELECT id, COALESCE(NULLIF(label, ''), name) AS label FROM teams"
+        )
+    }
     profiles = {r["id"]: r["name"] for r in await conn.fetch("SELECT id, name FROM profiles")}
     lines = []
     for c in kept:

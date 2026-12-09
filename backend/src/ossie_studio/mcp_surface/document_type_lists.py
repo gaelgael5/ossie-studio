@@ -59,6 +59,7 @@ from ossie_studio.governance.relation_profiles import profile_path as relation_p
 from ossie_studio.governance.repo import (
     cert_path,
     certs_from,
+    path_or_none,
     scheme_path,
     schemes_from,
     tag_path,
@@ -140,7 +141,8 @@ CIBLE = ListFilter(
 )
 CONTAINS = ListFilter(
     "contains",
-    "An object or relationship, as 'type/KEY' (or its key alone): the models that keep it.",
+    "An object or relationship, as 'type/KEY': the models that keep it. Its key alone is "
+    "accepted only when a single type has that key (refused, naming the objects, otherwise).",
 )
 DETAIL_OF = ListFilter(
     "detail_of", "Key of a business process of the map: the BPMN processes that detail it."
@@ -437,7 +439,7 @@ _Carto = _FileCarto | _IndexCarto
 
 def _carto_models(provider: _Carto, query: ListQuery) -> list[Item]:
     cat = catalog()
-    wanted = _given(query, "contains")
+    wanted = _contained_object(provider, _given(query, "contains"))
     out = []
     for slug in diagram_slugs(provider.files):
         read = read_diagram_from(provider.files, slug, provider.space, cat)
@@ -471,6 +473,32 @@ def _carto_models(provider: _Carto, query: ListQuery) -> list[Item]:
         name = diagram.name or diagram.id
         out.append(Item({"slug": slug}, name, read.path, summary, related=related, version=version))
     return out
+
+
+def _contained_object(provider: _Carto, wanted: str | None) -> str | None:
+    """L'objet du filtre `contains`. Décision de Gael (ticket 3b52c6c7) : il se désigne par
+    `type/CLÉ` ; la clé seule reste admise quand un seul type la porte (compatible avec les
+    agents qui l'envoient déjà) et garde alors son sens d'avant, exact puisqu'elle ne
+    désigne qu'un objet — sans la convertir en `type/CLÉ`, dont le chemin déduit pourrait
+    différer du nom réel du fichier. Portée par plusieurs types, elle est refusée en
+    nommant les objets : sinon la liste mêlerait les modèles de deux objets différents
+    (identité par type, ticket 421832ee). Une clé qu'aucun objet ne porte garde aussi
+    l'ancien sens (la clé retenue par le modèle)."""
+    if not wanted:
+        return None
+    type_slug, key = split_ref(wanted)
+    if type_slug is not None:
+        return wanted
+    types = sorted({obj.type for obj in provider.space().by_path().values() if obj.key == key})
+    if len(types) > 1:
+        raise DocumentError(
+            "list_filter_invalid",
+            f"$.filters.{CONTAINS.name}",
+            f"« {key} » est la clé de plusieurs objets : désigner l'objet par type/CLÉ.",
+            received=wanted,
+            expected=[object_ref(t, key) for t in types],
+        )
+    return wanted
 
 
 def _keeps(retained: list[str], documents: list[str], wanted: str) -> bool:
@@ -1409,8 +1437,12 @@ def _relation_profile_items(provider: _Governance, query: ListQuery) -> list[Ite
 def _tags(provider: _Governance, query: ListQuery) -> list[Item]:
     out = []
     for tag in tags_from(provider.files):
+        # Même écart que les classifications (ticket cd5968b4) : un identifiant écrit à
+        # la main inutilisable (`A B`) est signalé par la validation, pas listé.
+        path = path_or_none(tag_path, tag.id)
+        if path is None:
+            continue
         summary = {k: v for k, v in asdict(tag).items() if k != "id"}
-        path = tag_path(tag.id)
         out.append(
             Item(
                 {"id": tag.id},
@@ -1427,8 +1459,12 @@ def _tags(provider: _Governance, query: ListQuery) -> list[Item]:
 def _classifications(provider: _Governance, query: ListQuery) -> list[Item]:
     out = []
     for scheme in schemes_from(provider.files):
+        # Identifiant écrit à la main inutilisable (`a/b`, ticket a1f86c01) : écarté de la
+        # liste, signalé par la validation, au lieu de faire échouer toute la liste.
+        path = path_or_none(scheme_path, scheme.id)
+        if path is None:
+            continue
         summary = {k: v for k, v in asdict(scheme).items() if k not in ("id", "name")}
-        path = scheme_path(scheme.id)
         out.append(
             Item(
                 {"id": scheme.id},
@@ -1445,8 +1481,10 @@ def _classifications(provider: _Governance, query: ListQuery) -> list[Item]:
 def _certifications(provider: _Governance, query: ListQuery) -> list[Item]:
     out = []
     for cert in certs_from(provider.files):
+        path = path_or_none(cert_path, cert.id)  # même écart que les classifications
+        if path is None:
+            continue
         summary = {k: v for k, v in asdict(cert).items() if k not in ("slug", "name")}
-        path = cert_path(cert.id)
         out.append(
             Item(
                 {"slug": cert.slug},

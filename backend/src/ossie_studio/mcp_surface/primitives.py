@@ -7,6 +7,7 @@ from collections.abc import Mapping
 
 from ossie_studio.mcp_surface import (
     admin_tools,
+    contrat_files,
     contrat_writes,
     document_reads,
     document_writes,
@@ -102,5 +103,18 @@ IMPLEMENTATIONS: Mapping[str, Implementation] = {
     # Version par URL, d'un contrat ou d'un schéma complémentaire (ticket 61508122).
     "deposit_contract_from_url": Implementation(
         contrat_writes.DepositFromUrlArgs, contrat_writes.deposit_contract_from_url
+    ),
+    # Contrat de fichiers, écrit élément par élément (ticket 5a6c232e).
+    "create_files_contract_version": Implementation(
+        contrat_files.CreateFilesVersionArgs, contrat_files.create_files_contract_version
+    ),
+    "set_files_contract_version_note": Implementation(
+        contrat_files.FilesVersionNoteArgs, contrat_files.set_files_contract_version_note
+    ),
+    "write_files_contract": Implementation(
+        contrat_files.WriteFilesContractArgs, contrat_files.write_files_contract
+    ),
+    "remove_files_contract_items": Implementation(
+        contrat_files.RemoveFilesItemsArgs, contrat_files.remove_files_contract_items
     ),
 }

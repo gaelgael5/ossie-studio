@@ -74,7 +74,13 @@ def file_read_object(root: Path, type_slug: str, key: str) -> CartoObject:
     file = root / object_path(type_slug, key)
     if not file.is_file():
         raise CartographieError("object_not_found", status=404, key=object_ref(type_slug, key))
-    return parse_object(file.read_text(encoding="utf-8"))
+    try:
+        text = file.read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        # Ticket fdcd642c : un fichier non UTF-8 est illisible comme un YAML faux ; même
+        # refus nommé, plutôt qu'une exception non rattrapée (500).
+        raise CartographieError("object_unreadable", detail=str(exc)) from None
+    return parse_object(text)
 
 
 def file_object_tags(root: Path, type_slug: str, key: str) -> dict[str, Any]:

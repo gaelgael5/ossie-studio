@@ -88,6 +88,8 @@ _STATUS = {
     "definition_term_duplicate": 409,
     "definition_term_is_synonym": 409,
     "definition_synonym_is_term": 409,
+    # Lien vers un périmètre que la personne ne lit pas (ticket 518727da).
+    "forbidden": 403,
 }
 
 
@@ -251,13 +253,14 @@ async def _write(
     user: User,
     intent: str,
     key: str,
-    fn: Callable[[Path], object],
+    fn: Callable[[Path, Sight], object],
 ) -> dict[str, object]:
-    """Écrit dans le brouillon, puis rend la fiche relue et la révision du brouillon."""
+    """Écrit dans le brouillon, puis rend la fiche relue et la révision du brouillon.
+    `fn` reçoit ce que la personne lit : la fiche le cache, l'écriture le respecte."""
     sight = await _sight(conn, user, space_id)
 
     def write(root: Path) -> dict[str, Any]:
-        fn(root)
+        fn(root, sight)
         return _detail(root, key, sight)
 
     target = await _target(conn, crypto, workdir, space_id, branch_id, user)
@@ -370,13 +373,16 @@ async def create_definition(
     de la cartographie, datasets et champs) dans le brouillon. Refusée si la clé est prise,
     si le terme ou le texte sont vides, si le terme ou un synonyme heurte une autre
     définition (le refus la nomme), ou si un objet, un dataset ou un champ cité n'existe
-    pas."""
+    pas. Sans `cartographie:read` (objets) ou `curation:read` (datasets, champs), ajouter
+    un lien vers ce périmètre répond 403, que la cible existe ou non."""
     key = body.key.strip()
     definition = _definition(key, body)
     return await _write(
         conn, crypto, workdir, space_id, branch_id, user,
         f"crée la définition {key}", key,
-        lambda root: save_definition(root, definition, create=True),
+        lambda root, sight: save_definition(
+            root, definition, create=True, reads_objects=sight.objects, reads_data=sight.data
+        ),
     )  # fmt: skip
 
 
@@ -459,12 +465,15 @@ async def update_definition(
     body: DefinitionFields,
 ) -> dict[str, object]:
     """Modifie une définition (la clé est figée), mêmes refus qu'à la création ; un
-    objet déjà cité et disparu depuis peut rester cité."""
+    objet déjà cité et disparu depuis peut rester cité, y compris par qui ne lit pas son
+    périmètre (garder n'est pas ajouter)."""
     definition = _definition(key, body)
     return await _write(
         conn, crypto, workdir, space_id, branch_id, user,
         f"modifie la définition {key}", key,
-        lambda root: save_definition(root, definition, create=False),
+        lambda root, sight: save_definition(
+            root, definition, create=False, reads_objects=sight.objects, reads_data=sight.data
+        ),
     )  # fmt: skip
 
 

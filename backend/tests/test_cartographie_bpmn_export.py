@@ -146,6 +146,40 @@ def test_mermaid_evenement_de_bord_et_message_comptes() -> None:
     assert out.losses == {"boundary": 1, "messages": 1}
 
 
+# Ticket b0dd2c32 : identifiants BPMN qui ne diffèrent que par `.`, `-`, `_` ou un accent.
+NEIGHBOURS = _bpmn(
+    """
+  <laneSet><lane id="L1" name="Couloir"><flowNodeRef>T.1</flowNodeRef></lane></laneSet>
+  <task id="T.1" name="Saisir"/>
+  <task id="T_1" name="Autre"/>
+  <task id="T-1" name="Encore"/>
+  <task id="Tâche" name="Accent"/>
+  <task id="Täche" name="Tréma"/>
+  <boundaryEvent id="B.1" attachedToRef="T-1" name="Bord"/>
+  <boundaryEvent id="B_1" attachedToRef="T_1" name="Bord bis"/>
+  <sequenceFlow id="F1" sourceRef="T.1" targetRef="T_1"/>
+  <sequenceFlow id="F2" sourceRef="T_1" targetRef="T-1"/>
+  <sequenceFlow id="F3" sourceRef="Tâche" targetRef="Täche"/>
+""",
+    '<collaboration id="C1"><messageFlow id="M1" sourceRef="T-1" targetRef="T.1"/>'
+    "</collaboration>\n",
+)
+
+
+def test_mermaid_identifiants_voisins_restent_des_noeuds_distincts() -> None:
+    lines = process_to_mermaid(NEIGHBOURS, "11").text.splitlines()
+    # Le premier venu garde l'identifiant nu, les suivants prennent un rang.
+    assert '    n_T_1("Saisir")' in lines
+    assert '  n_T_1_2("Autre")' in lines
+    assert '  n_T_1_3("Encore")' in lines
+    assert '  n_T_che("Accent")' in lines and '  n_T_che_2("Tréma")' in lines
+    assert "  n_T_1 --> n_T_1_2" in lines and "  n_T_1_2 --> n_T_1_3" in lines
+    assert "  n_T_che --> n_T_che_2" in lines
+    # Bords et messages désignent les nœuds de leurs déclarations.
+    assert "  n_T_1_3 -.- n_B_1" in lines and "  n_T_1_2 -.- n_B_1_2" in lines
+    assert "  n_T_1_3 -.-> n_T_1" in lines
+
+
 WHILE = _bpmn(
     """
   <startEvent id="S"/>

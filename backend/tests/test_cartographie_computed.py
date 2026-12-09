@@ -307,3 +307,41 @@ async def test_renommer_une_propriete_garde_son_calcul(space: ApiSpace) -> None:
     after = (await space.client.get(_url(space, "/types/application"))).json()
     assert [c["property"] for c in after["computed"]] == ["intitule"]
     assert not [p for p in after["problems"] if p["code"] == "computed_field"]
+
+
+async def test_renommer_une_propriete_lue_fait_suivre_les_expressions(space: ApiSpace) -> None:
+    """Décision de Gael (ticket a8162553) : la condition d'affichage et le template qui
+    lisent `premier` suivent son renommage ; la retirer ensuite, encore lue, est refusé
+    (409 `carto_property_read`, expressions nommées) et rien n'est écrit."""
+    detail = (await space.client.get(_url(space, "/types/application"))).json()
+    saved = await space.client.put(
+        _url(space, "/types/application"),
+        json={
+            "schema": detail["document"],
+            "computed": [{"property": "libelle", "template": "$.proprietes.premier"}],
+            "proprietes": {"niveau": {"condition": '$.premier == "x"'}},
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    detail = (await space.client.get(_url(space, "/types/application"))).json()
+    document = dict(detail["document"])
+    document["properties"] = {
+        ("debut" if k == "premier" else k): v for k, v in document["properties"].items()
+    }
+    renamed = await space.client.put(_url(space, "/types/application"), json={"schema": document})
+    assert renamed.status_code == 200, renamed.text
+    after = (await space.client.get(_url(space, "/types/application"))).json()
+    assert [c["template"] for c in after["computed"]] == ["$.proprietes.debut"]
+    assert after["proprietes"]["niveau"]["condition"] == '$.debut == "x"'
+
+    document = dict(after["document"])
+    document["properties"] = {k: v for k, v in document["properties"].items() if k != "debut"}
+    refused = await space.client.put(_url(space, "/types/application"), json={"schema": document})
+    assert refused.status_code == 409, refused.text
+    body = refused.json()
+    assert body["error"] == "carto_property_read"
+    assert body["error_args"]["properties"] == "debut"
+    assert "calculs.libelle" in body["error_args"]["expressions"]
+    assert "proprietes.niveau.condition" in body["error_args"]["expressions"]
+    kept = (await space.client.get(_url(space, "/types/application"))).json()
+    assert "debut" in kept["document"]["properties"]

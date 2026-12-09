@@ -222,7 +222,7 @@ def deduce_links(
         for ref in located[1].refs:
             if ref.field not in field_names:
                 continue
-            target_key = graph.resolve(ref)
+            target_key = graph.resolve(ref, key[0])
             target = datasets.get(target_key) if target_key else None
             if target is None or target_key is None:
                 continue

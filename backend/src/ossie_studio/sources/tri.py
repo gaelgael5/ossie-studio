@@ -21,6 +21,15 @@ from ossie_studio.parsers.conventions import schema_key
 TRI_TARGETS = ("object-name", "object-type", "field-name", "file-path", "sql-schema")
 TRI_KINDS = ("glob", "regex")
 _RULE_KEYS = {"target", "pattern", "kind", "label"}
+# Où la cible `sql-schema` lit le nom du schéma SQL d'un objet. Cette clé n'est PAS
+# écrite dans le schéma raw : le lecteur la pose sur le schéma réduit qu'il donne aux
+# règles (`with_sql_schema`), d'après le manifeste technique de la collecte, qui garde
+# la clé `schéma.objet` de chaque objet d'une base (`sql_extract.sql_schemas`). Le `$id`
+# ne peut pas servir (ticket ad8e0181) : l'extracteur y remplace le point par `-`, et
+# `raw-sales-orders` est aussi bien `RAW.SALES_ORDERS` que `RAW_SALES.ORDERS`. L'écrire
+# dans raw changerait le format et ferait recollecter toutes les sources base :
+# décision laissée à Gael.
+SQL_SCHEMA_KEY = "x-sql-schema"
 
 
 @dataclass(frozen=True)
@@ -93,11 +102,19 @@ def rule_label(rule: TriRule) -> str:
 def _matches(rule: TriRule, value: str) -> bool:
     if not value:
         return False
+    # Un schéma SQL se compare sans tenir compte de la casse, à la différence des autres
+    # cibles (ticket ad8e0181) : un nom sans guillemets est rendu en majuscules par
+    # Snowflake et en minuscules par PostgreSQL, et la personne qui écrit `staging` n'a
+    # pas à savoir ce que fait son moteur. Deux schémas qui ne diffèrent que par la
+    # casse sont écartés ensemble : sans gravité, une règle ne supprime rien.
+    fold = rule.target == "sql-schema"
     if rule.kind == "regex":
         try:
-            return re.search(rule.pattern, value) is not None
+            return re.search(rule.pattern, value, re.IGNORECASE if fold else 0) is not None
         except re.error:
             return False
+    if fold:
+        return fnmatch.fnmatchcase(value.lower(), rule.pattern.lower())
     return fnmatch.fnmatchcase(value, rule.pattern)
 
 
@@ -123,10 +140,18 @@ def _source_files(schema: dict[str, Any]) -> list[str]:
     return out
 
 
+def with_sql_schema(schema: dict[str, Any], sql_schema: str) -> dict[str, Any]:
+    """Le schéma donné aux règles, avec le nom de son schéma SQL s'il est connu. Rend
+    une copie : le schéma réduit vient des faits gardés en base, partagés entre les
+    lectures."""
+    return {**schema, SQL_SCHEMA_KEY: sql_schema} if sql_schema else schema
+
+
 def _sql_schema_of(schema: dict[str, Any]) -> str:
-    """Nom de schéma SQL d'un objet, déduit du `$id` (`<schema>.<table>.schema.yaml`)."""
-    sid = _strip_json(str(schema.get("$id") or ""))
-    return sid.rsplit(".", 1)[0] if "." in sid else ""
+    """Nom du schéma SQL d'un objet, tel que le catalogue le donne ; "" quand il n'est
+    pas connu (objet d'une source Git, asset dont le brut a disparu) : la règle ne s'y
+    applique alors pas, plutôt que de deviner un nom dans le `$id`."""
+    return str(schema.get(SQL_SCHEMA_KEY) or "")
 
 
 def _object_values(schema: dict[str, Any], target: str) -> list[str]:

@@ -23,12 +23,18 @@ class CollectProgress:
     total: int = 0
     processed: int = 0
     current: str = ""
+    # Vrai dès que la collecte inscrit son résultat, et jusqu'à la fin de la tâche : elle
+    # ne s'arrête plus (ticket 3abe7ca7), sans quoi un arrêt pourrait laisser le raw
+    # inscrit sans la suite (faits, surveillance, passe de validation).
+    committing: bool = False
 
     def enter(self, step: str) -> None:
         if self.step and self.step not in self.done:
             self.done.append(self.step)
         self.step = step
         self.current = ""
+        if step == "write":
+            self.committing = True
 
     def finish(self) -> None:
         self.enter("")

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { PropertySheet, sheetPath } from './PropertySheet'
@@ -177,6 +177,53 @@ describe('fiche en lecture d’abord', () => {
   it('en lecture seule, aucun champ ne s’ouvre', () => {
     render(<Sheet readOnly />)
     expect(screen.queryByRole('button', { name: /^Modifier / })).toBeNull()
+  })
+})
+
+// Ticket 61153ea5, comme 223f2395 pour le compagnon : pendant une composition (japonais,
+// chinois, coréen), Entrée valide la proposition de caractères, pas le champ.
+const COMPOSING = [
+  ['composition en cours (Chrome, Edge)', { key: 'Enter', keyCode: 229, isComposing: true }],
+  ['validation de composition sous Safari (code 229, isComposing faux)', { key: 'Enter', keyCode: 229 }],
+] as const
+
+describe('Entrée pendant une composition (IME) ne valide pas le champ (ticket 61153ea5)', () => {
+  it.each(COMPOSING)('pastilles, %s : aucune pastille ajoutée, la saisie reste', async (_name, keyEvent) => {
+    const user = userEvent.setup()
+    let last: Record<string, unknown> = {}
+    render(<Sheet onValues={(v) => (last = v)} />)
+    await user.click(screen.getByRole('button', { name: 'Modifier perimetres' }))
+    const input = screen.getByRole('textbox', { name: 'Ajouter à perimetres' })
+    await user.type(input, 'にほん')
+    // L'action par défaut (valider la proposition) n'est pas empêchée.
+    expect(fireEvent.keyDown(input, keyEvent)).toBe(true)
+    expect(last.perimetres).toBeUndefined()
+    expect(screen.getByRole('textbox', { name: 'Ajouter à perimetres' })).toHaveValue('にほん')
+    await user.type(input, '{Enter}')
+    await waitFor(() => expect(last.perimetres).toEqual(['にほん']))
+  })
+
+  it.each(COMPOSING)('champ texte, %s : la ligne reste ouverte', async (_name, keyEvent) => {
+    const user = userEvent.setup()
+    render(<Sheet />)
+    await user.click(screen.getByRole('button', { name: 'Modifier responsable' }))
+    const field = screen.getByRole('textbox', { name: 'responsable' })
+    await user.type(field, 'やまだ')
+    expect(fireEvent.keyDown(field, keyEvent)).toBe(true)
+    expect(screen.getByRole('textbox', { name: 'responsable' })).toHaveValue('やまだ')
+    await user.keyboard('{Enter}')
+    expect(screen.queryByRole('textbox', { name: 'responsable' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Modifier responsable' })).toHaveTextContent('やまだ')
+  })
+
+  it('champ texte : Échap pendant une composition l’abandonne sans refermer ni annuler la ligne', async () => {
+    const user = userEvent.setup()
+    render(<Sheet />)
+    await user.click(screen.getByRole('button', { name: 'Modifier responsable' }))
+    const field = screen.getByRole('textbox', { name: 'responsable' })
+    await user.type(field, 'やまだ')
+    expect(fireEvent.keyDown(field, { key: 'Escape', keyCode: 229, isComposing: true })).toBe(true)
+    expect(screen.getByRole('textbox', { name: 'responsable' })).toHaveValue('やまだ')
   })
 })
 

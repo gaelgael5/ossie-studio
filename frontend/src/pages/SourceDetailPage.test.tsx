@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -77,5 +77,93 @@ describe('SourceDetailPage — bouton Collecter', () => {
     const button = await screen.findByRole('button', { name: 'Collecter' })
     await vi.waitFor(() => expect(button).toBeEnabled())
     expect(screen.getByText('org-acme · Salesforce · Acme · tous les objets de l’org')).toBeInTheDocument()
+  })
+})
+
+describe('SourceDetailPage — onglet Collectes', () => {
+  it('ne montre plus d’historique des collectes lu dans Git, ni ne le demande (26d6e7a4)', async () => {
+    const body = JSON.stringify({
+      sources: [
+        {
+          slug: 'app',
+          label: 'App',
+          type: 'git',
+          ok: true,
+          connection: { slug: 'c', label: 'C' },
+          parameters: { repository: 'o/app', branch: 'main' },
+        },
+      ],
+    })
+    renderAt('/sources/app?tab=collectes', body)
+    await screen.findByRole('button', { name: 'Collecter' })
+    // Décision de Gael : la base ne garde que la dernière collecte, le panneau est retiré.
+    expect(screen.queryByText('Historique des collectes')).not.toBeInTheDocument()
+    const urls = vi.mocked(fetch).mock.calls.map(([u]) => String(u))
+    expect(urls.some((u) => u.endsWith('/collect'))).toBe(true) // l'état de la collecte reste lu
+    expect(urls.some((u) => u.endsWith('/collections'))).toBe(false)
+  })
+})
+
+describe('SourceDetailPage — Arrêter la collecte (3abe7ca7)', () => {
+  const SOURCES = JSON.stringify({
+    sources: [
+      {
+        slug: 'app',
+        label: 'App',
+        type: 'git',
+        ok: true,
+        connection: { slug: 'c', label: 'C' },
+        parameters: { repository: 'o/app', branch: 'main' },
+      },
+    ],
+  })
+
+  function stubApi(collectState: string) {
+    const started = '2026-12-09T11:00:00Z'
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: RequestInit) => {
+        let body: unknown = {}
+        if (url.endsWith('/sources')) body = JSON.parse(SOURCES)
+        else if (url.endsWith('/collect/stop') && init?.method === 'POST')
+          body = { state: 'stopped', started_at: started, error: null }
+        else if (url.endsWith('/collect')) body = { state: collectState, started_at: started }
+        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
+      }),
+    )
+  }
+
+  function renderPage() {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    return render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/sources/app']}>
+          <Routes>
+            <Route path="/sources/:slug" element={<SourceDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+  }
+
+  it('une collecte en cours s’arrête par son bouton ; l’écran dit que rien n’a été inscrit', async () => {
+    stubApi('running')
+    renderPage()
+    const stop = await screen.findByRole('button', { name: 'Arrêter la collecte' })
+    fireEvent.click(stop)
+    expect(await screen.findByText('Collecte arrêtée : rien n’a été inscrit.')).toBeInTheDocument()
+    const posted = vi
+      .mocked(fetch)
+      .mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === 'POST')
+      .map(([u]) => String(u))
+    expect(posted).toEqual(['/api/spaces/s1/branches/b1/sources/app/collect/stop'])
+    expect(screen.queryByRole('button', { name: 'Arrêter la collecte' })).not.toBeInTheDocument()
+  })
+
+  it('sans collecte en cours, pas de bouton d’arrêt', async () => {
+    stubApi('idle')
+    renderPage()
+    await screen.findByRole('button', { name: 'Collecter' })
+    expect(screen.queryByRole('button', { name: 'Arrêter la collecte' })).not.toBeInTheDocument()
   })
 })

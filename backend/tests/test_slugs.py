@@ -96,3 +96,10 @@ def test_slug_letters_les_etapes_1_a_4_sans_nettoyage_des_bords_ni_coupe() -> No
     assert slug_letters("Straße n² ﬁche") == "strasse-n2-fiche"
     assert slug_letters("") == "" and slug_letters("???") == "-"
     assert slug_letters("a" * 200) == "a" * 200
+
+
+@pytest.mark.parametrize("value", [2026, True, None, ["pays"], {"a": 1}, b"pays"])
+def test_is_valid_slug_rend_faux_pour_une_valeur_non_textuelle(value: object) -> None:
+    """Ticket 5dd1972e : une identité MCP mal typée (un nombre au lieu d'un texte) faisait
+    lever `TypeError` ici, rendu à l'agent comme une erreur interne."""
+    assert is_valid_slug(value) is False  # type: ignore[arg-type]

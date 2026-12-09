@@ -7,6 +7,7 @@ import type { DomainDetail, DomainRelationship } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
+import { refreshAfterDraftWrite } from '../draftRefresh'
 
 // Relations et références d'un domaine, à la main (ticket 4e856094). Gael : les
 // relations restent modifiables au niveau du modèle, y compris pour les datasets
@@ -47,7 +48,7 @@ function RelationshipForm({
         ? api.saveDomainRelationship(spaceId, branchId, domain.name, current.name, draft)
         : api.createDomainRelationship(spaceId, branchId, domain.name, draft),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['domain'] })
+      await refreshAfterDraftWrite(queryClient, ['domain']) // compteur du brouillon (ticket aa63e0f2)
       onDone()
     },
   })
@@ -154,7 +155,7 @@ export function DomainLinks({
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const [editing, setEditing] = useState<DomainRelationship | 'new' | null>(null)
-  const done = () => queryClient.invalidateQueries({ queryKey: ['domain'] })
+  const done = () => refreshAfterDraftWrite(queryClient, ['domain'])
   const dropRel = useMutation({
     mutationFn: (name: string) => api.deleteDomainRelationship(spaceId, branchId, domain.name, name),
     onSuccess: done,
@@ -176,6 +177,10 @@ export function DomainLinks({
       </div>
       {editing !== null ? (
         <RelationshipForm
+          // Un formulaire par ligne (ticket 8c15da0a) : `draft` ne lit `current` qu'au montage ;
+          // sans clé, le crayon d'une autre ligne gardait l'ancien contenu et l'enregistrait
+          // sous le nouveau nom. Préfixe : une relation peut s'appeler « new ».
+          key={editing === 'new' ? 'new' : `edit:${editing.name}`}
           spaceId={spaceId}
           branchId={branchId}
           domain={domain}

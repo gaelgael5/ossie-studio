@@ -12,6 +12,8 @@ import { contratPath } from './paths'
 // les met à la main ou un agent ». La propriété de base `contrats` d'une relation Flux,
 // dans la fiche : chaque entrée montre son contrat (lien) et son opération ; on ajoute
 // en choisissant un contrat, puis une opération parmi les siennes (toutes versions).
+// Un contrat de fichiers (ticket 9d0054a7) n'a pas d'opération : on y choisit l'un de ses
+// fichiers (toutes versions), jamais une valeur d'une colonne.
 
 export interface FlowContractRef {
   contrat: string
@@ -20,6 +22,8 @@ export interface FlowContractRef {
   schema?: string
   /** Version du schéma ; absente = la dernière. */
   version?: string
+  /** Fichier d'un contrat de fichiers (sa clé, ticket 9d0054a7), à la place de l'opération. */
+  fichier?: string
 }
 
 /** L'entrée sans ses champs vides (le YAML n'écrit que ce qui est choisi). Un schéma
@@ -28,6 +32,7 @@ export interface FlowContractRef {
 function cleaned(ref: FlowContractRef): FlowContractRef {
   const out: FlowContractRef = { contrat: ref.contrat }
   if (ref.operation) out.operation = ref.operation
+  else if (ref.fichier) out.fichier = ref.fichier
   if (ref.operation && ref.schema) out.schema = ref.schema
   if (ref.operation && ref.schema && ref.version) out.version = ref.version
   return out
@@ -79,20 +84,19 @@ export function FlowContractsEditor({
                 <span className="mono">{ref.contrat}</span>
               )}
               {editable && scope ? (
-                <>
-                  <OperationChoice
-                    {...scope}
-                    entry={ref}
-                    // Changer d'opération retire le schéma : il est rattaché à l'ancienne.
-                    onChange={(operation) => set(refs.map((r, i) => (i === index ? cleaned({ contrat: r.contrat, operation }) : r)))}
-                  />
-                  {ref.operation ? (
-                    <SchemaChoice {...scope} entry={ref} onChange={(next) => set(refs.map((r, i) => (i === index ? cleaned(next) : r)))} />
-                  ) : null}
-                </>
+                <EntryChoice {...scope} entry={ref} onChange={(next) => set(refs.map((r, i) => (i === index ? cleaned(next) : r)))} />
               ) : (
                 <span className="muted">
-                  {ref.operation ? `· ${ref.operation}` : t('flowContractWhole')}
+                  {ref.fichier ? (
+                    <>
+                      {'· '}
+                      <FileName scope={scope} contrat={ref.contrat} fichier={ref.fichier} />
+                    </>
+                  ) : ref.operation ? (
+                    `· ${ref.operation}`
+                  ) : (
+                    t('flowContractWhole')
+                  )}
                   {ref.schema ? (
                     <>
                       {' · '}
@@ -136,6 +140,76 @@ export function FlowContractsEditor({
   )
 }
 
+function useContratDetail(spaceId: string, branchId: string, key: string, enabled = true) {
+  return useQuery({
+    queryKey: ['contrat', spaceId, branchId, key],
+    queryFn: () => api.getContrat(spaceId, branchId, key),
+    enabled,
+  })
+}
+
+/** Le second niveau d'une entrée : l'opération (et son schéma) d'un contrat d'API, ou le
+ *  fichier d'un contrat de fichiers (ticket 9d0054a7). Changer d'opération ou de fichier
+ *  repart de l'entrée seule : le schéma est rattaché à l'ancienne opération. */
+function EntryChoice({
+  spaceId,
+  branchId,
+  entry,
+  onChange,
+}: {
+  spaceId: string
+  branchId: string
+  entry: FlowContractRef
+  onChange: (next: FlowContractRef) => void
+}) {
+  const detail = useContratDetail(spaceId, branchId, entry.contrat)
+  // Rien tant que le format n'est pas connu : sinon le choix d'opération s'afficherait
+  // un instant avant celui du fichier.
+  if (detail.isPending) return null
+  if (detail.data?.format === 'fichiers' || entry.fichier) {
+    return <FileChoice entry={entry} files={detail.data?.files ?? []} onChange={(fichier) => onChange({ contrat: entry.contrat, fichier })} />
+  }
+  return (
+    <>
+      <OperationChoice spaceId={spaceId} branchId={branchId} entry={entry} onChange={(operation) => onChange({ contrat: entry.contrat, operation })} />
+      {entry.operation ? <SchemaChoice spaceId={spaceId} branchId={branchId} entry={entry} onChange={onChange} /> : null}
+    </>
+  )
+}
+
+/** Le fichier d'une entrée : ceux de son contrat de fichiers, toutes versions confondues,
+ *  nommés ; vide = contrat entier. Un fichier enregistré absent du contrat reste proposé
+ *  (par sa clé), pour ne pas l'effacer en silence : le serveur le signale. */
+function FileChoice({
+  entry,
+  files,
+  onChange,
+}: {
+  entry: FlowContractRef
+  files: { key: string; name: string }[]
+  onChange: (fichier: string) => void
+}) {
+  const { t } = useTranslation()
+  const shown = entry.fichier && !files.some((f) => f.key === entry.fichier) ? [{ key: entry.fichier, name: entry.fichier }, ...files] : files
+  return (
+    <select className="input" aria-label={t('flowFileOf', { key: entry.contrat })} value={entry.fichier ?? ''} onChange={(e) => onChange(e.target.value)}>
+      <option value="">{t('flowFileWholeOption')}</option>
+      {shown.map((f) => (
+        <option key={f.key} value={f.key}>
+          {f.name}
+        </option>
+      ))}
+    </select>
+  )
+}
+
+/** Le nom du fichier cité, lu sur le contrat ; sa clé quand le contrat n'est pas lisible
+ *  ici ou que le fichier en a disparu. */
+function FileName({ scope, contrat, fichier }: { scope: { spaceId: string; branchId: string } | null; contrat: string; fichier: string }) {
+  const detail = useContratDetail(scope?.spaceId ?? '', scope?.branchId ?? '', contrat, scope !== null)
+  return <>{detail.data?.files?.find((f) => f.key === fichier)?.name ?? fichier}</>
+}
+
 /** L'opération d'une entrée : celles de son contrat, toutes versions confondues ; vide =
  *  contrat entier. Une opération enregistrée absente du contrat reste proposée, pour ne
  *  pas l'effacer en silence. */
@@ -151,10 +225,7 @@ function OperationChoice({
   onChange: (operation: string) => void
 }) {
   const { t } = useTranslation()
-  const detail = useQuery({
-    queryKey: ['contrat', spaceId, branchId, entry.contrat],
-    queryFn: () => api.getContrat(spaceId, branchId, entry.contrat),
-  })
+  const detail = useContratDetail(spaceId, branchId, entry.contrat)
   const operations = detail.data?.operations ?? []
   const shown = entry.operation && !operations.includes(entry.operation) ? [entry.operation, ...operations] : operations
   return (
@@ -189,10 +260,7 @@ function SchemaChoice({
   onChange: (next: FlowContractRef) => void
 }) {
   const { t } = useTranslation()
-  const detail = useQuery({
-    queryKey: ['contrat', spaceId, branchId, entry.contrat],
-    queryFn: () => api.getContrat(spaceId, branchId, entry.contrat),
-  })
+  const detail = useContratDetail(spaceId, branchId, entry.contrat)
   const schemas = (detail.data?.schemas ?? []).filter((s) => s.operation === entry.operation)
   const keys = schemas.map((s) => s.key)
   const shownKeys = entry.schema && !keys.includes(entry.schema) ? [entry.schema, ...keys] : keys

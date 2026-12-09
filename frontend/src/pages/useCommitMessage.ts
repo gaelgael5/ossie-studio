@@ -37,9 +37,16 @@ export function useCommitMessage(spaceId: string, branchId: string, draft: Draft
       const saved = await api.setCommitMessage(spaceId, branchId, value)
       setError(null)
       if (unsaved.current === value) unsaved.current = null
-      queryClient.setQueryData<DraftSummary>(['draft', spaceId, branchId], (old) =>
+      // Une lecture du brouillon partie avant ce PUT a lu l'ancien commentaire : revenue
+      // après, elle vidait le champ, qui suit de nouveau le serveur (ticket 0bea232e). On
+      // l'annule avant d'écrire le cache, puis on relit : la pastille de l'en-tête garde
+      // des données à jour, et un texte de l'agent écrit depuis arrive quand même.
+      const key = ['draft', spaceId, branchId]
+      await queryClient.cancelQueries({ queryKey: key, exact: true })
+      queryClient.setQueryData<DraftSummary>(key, (old) =>
         old ? { ...old, commit_message: saved.commit_message } : old,
       )
+      void queryClient.invalidateQueries({ queryKey: key, exact: true })
     } catch (err) {
       // Le texte reste dans le champ ; la frappe suivante réessaie.
       setError(err)

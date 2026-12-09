@@ -61,7 +61,7 @@ const HYDRATED = {
 }
 const SUMMARY = {
   slug: 'boutique', id: 'MOD-BOUTIQUE', name: 'Boutique', description: '', path: 'p', graphic: 'g', rules: 'r',
-  rules_name: 'standard', views: [], elements: 2, relationships: 1, keys: [], unused_documents: 0, errors: 0,
+  rules_name: 'standard', views: [], elements: 2, relationships: 1, keys: [], refs: [], unused_documents: 0, errors: 0,
   preview: { boxes: [], links: [] }, dates: null, state: null, problems: [],
 }
 const APP = {
@@ -104,7 +104,15 @@ const REL = {
   relations: { outgoing: [], incoming: [] }, dates: null, state: null, problems: [], models: [],
 }
 
-function setup(options: { capabilities?: string[]; refuse?: boolean } = {}) {
+function setup(
+  options: {
+    capabilities?: string[]
+    refuse?: boolean
+    /** Ce que la fiche de l'application ou de la relation rend en plus (verrou…). */
+    app?: Record<string, unknown>
+    rel?: Record<string, unknown>
+  } = {},
+) {
   const puts: Record<string, unknown>[] = []
   const capabilities = options.capabilities ?? ['cartographie:read', 'cartographie:write']
   vi.stubGlobal(
@@ -124,8 +132,8 @@ function setup(options: { capabilities?: string[]; refuse?: boolean } = {}) {
       } else if (path === '/api/session') body = { authenticated: true, capabilities }
       else if (path === `${BASE}/modeles/boutique`) body = SUMMARY
       else if (path === `${BASE}/modeles/boutique/hydrate`) body = HYDRATED
-      else if (path === `${BASE}/objets/application/APP-BOUTIQUE`) body = APP
-      else if (path === `${BASE}/objets/acces/REL-ECRIT`) body = REL
+      else if (path === `${BASE}/objets/application/APP-BOUTIQUE`) body = { ...APP, ...options.app }
+      else if (path === `${BASE}/objets/acces/REL-ECRIT`) body = { ...REL, ...options.rel }
       else if (path === `${BASE}/types/application/referentiels/valeurs`)
         body = {
           slug: 'application',
@@ -317,5 +325,30 @@ describe('Diagramme d’un modèle — inspecteur (ticket 5468fbed)', () => {
     await pick('APP-BOUTIQUE')
     expect(row('criticite')).toHaveTextContent('3 / 5')
     expect(within(inspector()).queryByRole('button', { name: /^Modifier / })).not.toBeInTheDocument()
+  })
+
+  it('un objet verrouillé sur sa fiche : inspecteur en lecture seule, avec le message de la fiche (bug 8e3d90ce)', async () => {
+    setup({ app: { locked: true, lock: { object: true, type: false, ends: [], by: 'object' } } })
+    await pick('APP-BOUTIQUE')
+    expect(within(inspector()).getByRole('status')).toHaveTextContent('Objet verrouillé sur sa fiche : levez le verrou pour le modifier.')
+    expect(row('criticite')).toHaveTextContent('3 / 5')
+    expect(within(inspector()).queryByRole('button', { name: /^Modifier / })).not.toBeInTheDocument()
+    expect(screen.queryByText('modifié, non enregistré')).not.toBeInTheDocument()
+  })
+
+  it('une relation dont une extrémité est verrouillée : en lecture seule, l’extrémité nommée (bug 8e3d90ce)', async () => {
+    const ends = ['document-metier/OBJ-COMMANDE']
+    setup({ rel: { locked: true, lock: { object: false, type: false, ends, by: 'end' } } })
+    await pick('REL-ECRIT', 'connection')
+    expect(within(inspector()).getByRole('status')).toHaveTextContent('Relation verrouillée : elle touche un objet verrouillé (document-metier/OBJ-COMMANDE).')
+    expect(within(inspector()).queryByRole('button', { name: /^Modifier / })).not.toBeInTheDocument()
+    expect(within(inspector()).queryByRole('button', { name: '+ Ajouter un contrat' })).not.toBeInTheDocument()
+  })
+
+  it('un objet non verrouillé : aucun message de verrou, il reste modifiable (bug 8e3d90ce)', async () => {
+    setup({ app: { locked: false, lock: { object: false, type: false, ends: [], by: null } } })
+    await pick('APP-BOUTIQUE')
+    expect(within(inspector()).queryByRole('status')).not.toBeInTheDocument()
+    expect(within(inspector()).getByRole('button', { name: 'Modifier criticite' })).toBeInTheDocument()
   })
 })

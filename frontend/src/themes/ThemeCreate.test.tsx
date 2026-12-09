@@ -1,7 +1,7 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { MemoryRouter, Route, RouterProvider, Routes, createMemoryRouter, useLocation } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ThemePage } from './ThemePage'
 
@@ -68,7 +68,12 @@ interface Options {
   documents?: LocalDoc[]
   /** Le refus d'une écriture, par adresse ; `once` : seulement la première fois. */
   refuse?: Record<string, Refusal & { once?: boolean }>
+  /** Un historique sous un routeur de données : la garde de sortie y est montée, et
+   *  `router` permet « Précédent » et « Suivant » (ticket 633ea4ea). */
+  history?: { entries: string[]; index: number }
 }
+
+let router: ReturnType<typeof createMemoryRouter> | null = null
 
 function Where() {
   const location = useLocation()
@@ -80,7 +85,10 @@ function setup(options: Options = {}) {
   const refuse = { ...(options.refuse ?? {}) }
   let elements = options.elements ?? []
   let documents = options.documents ?? []
-  const texts: Record<string, string> = { notes: '# Notes de cadrage\n\nPremier jet.\n' }
+  const texts: Record<string, string> = {
+    notes: '# Notes de cadrage\n\nPremier jet.\n',
+    atelier: '# Atelier\n\nCompte rendu.\n',
+  }
   const theme = () => ({
     slug: 'parcours-client',
     label: 'Parcours client',
@@ -150,6 +158,24 @@ function setup(options: Options = {}) {
       })
     }),
   )
+  if (options.history) {
+    const page = (
+      <>
+        <ThemePage />
+        <Where />
+      </>
+    )
+    router = createMemoryRouter([{ path: '/themes/:slug', element: page }], {
+      initialEntries: options.history.entries,
+      initialIndex: options.history.index,
+    })
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    )
+    return calls
+  }
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <MemoryRouter initialEntries={['/themes/parcours-client']}>
@@ -379,5 +405,80 @@ describe('Thèmes — document local au thème (ticket 628de858)', () => {
     const pane = await screen.findByRole('region', { name: 'Notes de cadrage' })
     expect(await within(pane).findByLabelText('lecture Notes de cadrage')).toBeInTheDocument()
     expect(within(pane).queryByRole('button', { name: 'Modifier' })).not.toBeInTheDocument()
+  })
+})
+
+describe('Thèmes — « Précédent » pendant la rédaction d’un document (ticket 633ea4ea)', () => {
+  // Deux documents locaux : on rédige « Atelier », on revient vers « Notes » par l'historique.
+  const DOCS: LocalDoc[] = [
+    { slug: 'notes', title: 'Notes de cadrage', path: 'themes/parcours-client/notes.md', state: null },
+    { slug: 'atelier', title: 'Atelier', path: 'themes/parcours-client/atelier.md', state: null },
+  ]
+  const A = '/themes/parcours-client?doc=notes'
+  const B = '/themes/parcours-client?doc=atelier'
+
+  function history(entries: string[], index = entries.length - 1) {
+    const calls = setup({ documents: DOCS, history: { entries, index } })
+    return { calls, r: router! }
+  }
+  const editor = () => screen.findByRole('textbox', { name: 'éditeur Texte de « Atelier »' })
+  async function write() {
+    const pane = await screen.findByRole('region', { name: 'Atelier' })
+    await userEvent.click(await within(pane).findByRole('button', { name: 'Modifier' }))
+    await userEvent.type(await editor(), ' Ajout.')
+  }
+  const go = (r: ReturnType<typeof createMemoryRouter>, to: number | string) =>
+    act(async () => {
+      await (typeof to === 'number' ? r.navigate(to) : r.navigate(to))
+    })
+  const guardDialog = () => screen.findByRole('dialog', { name: 'Modifications non enregistrées' })
+  const location = (r: ReturnType<typeof createMemoryRouter>) => r.state.location.pathname + r.state.location.search
+
+  it('texte modifié, « Précédent » : la question est posée ; « Rester » garde le texte et l’adresse', async () => {
+    const { r } = history([A, B])
+    await write()
+    await go(r, -1)
+    await userEvent.click(within(await guardDialog()).getByRole('button', { name: 'Rester' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(await editor()).toHaveValue('# Atelier\n\nCompte rendu.\n Ajout.')
+    await waitFor(() => expect(location(r)).toBe(B))
+  })
+
+  it('« Continuer sans enregistrer » : l’autre document s’affiche, rien n’est écrit', async () => {
+    const { calls, r } = history([A, B])
+    await write()
+    await go(r, -1)
+    await userEvent.click(within(await guardDialog()).getByRole('button', { name: 'Continuer sans enregistrer' }))
+    expect(await screen.findByRole('region', { name: 'Notes de cadrage' })).toBeInTheDocument()
+    expect(location(r)).toBe(A)
+    expect(written(calls)).toEqual([])
+  })
+
+  it('« Enregistrer et continuer » : le texte est enregistré, puis l’autre document s’affiche', async () => {
+    const { calls, r } = history([A, B])
+    await write()
+    await go(r, -1)
+    await userEvent.click(within(await guardDialog()).getByRole('button', { name: 'Enregistrer et continuer' }))
+    expect(await screen.findByRole('region', { name: 'Notes de cadrage' })).toBeInTheDocument()
+    expect(written(calls)).toEqual([`PUT ${THEME}/documents/atelier`])
+    expect(bodyOf(calls, 'PUT', `${THEME}/documents/atelier`)).toEqual({ text: '# Atelier\n\nCompte rendu.\n Ajout.' })
+    expect(location(r)).toBe(A)
+  })
+
+  it('sans modification, « Précédent » ne demande rien', async () => {
+    const { r } = history([A, B])
+    await screen.findByRole('region', { name: 'Atelier' })
+    await go(r, -1)
+    expect(await screen.findByRole('region', { name: 'Notes de cadrage' })).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('texte modifié, un autre paramètre de l’adresse change (filtre) : rien n’est demandé', async () => {
+    const { r } = history([B])
+    await write()
+    await go(r, `${B}&q=atelier`)
+    await waitFor(() => expect(location(r)).toBe(`${B}&q=atelier`))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(await editor()).toHaveValue('# Atelier\n\nCompte rendu.\n Ajout.')
   })
 })

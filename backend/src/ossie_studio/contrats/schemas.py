@@ -23,7 +23,9 @@ from ossie_studio.contrats.format import (
     dump_contract,
     is_http_url,
     next_version_name,
+    plain_target,
     read_contract,
+    unlink_own_file,
 )
 from ossie_studio.contrats.operations import FlowUse
 from ossie_studio.contrats.schema_model import (
@@ -37,11 +39,14 @@ from ossie_studio.contrats.schema_model import (
     schema_extension,
     schema_version_file,
 )
+from ossie_studio.contrats.url_fetch import masked_url
 from ossie_studio.problems import Problem
+from ossie_studio.tree_guard import is_plain_file
 
 
 def _write(root: Path, rel: str, content: str | bytes) -> None:
-    target = root / rel
+    # Jamais à travers un lien symbolique du dépôt (ticket 15e80eea) : `plain_target`.
+    target = plain_target(root, rel)
     target.parent.mkdir(parents=True, exist_ok=True)
     if isinstance(content, bytes):
         target.write_bytes(content)
@@ -156,7 +161,8 @@ def deposit_schema_version(
     existing = schema.version(version)
     kept = url if url is not None else (existing.url if existing is not None else "")
     if kept and not is_http_url(kept):
-        raise ContractError("contract_version_url_invalid", kept)
+        # Détail rendu à l'écran : sans l'identifiant refusé (ticket 3ca21178).
+        raise ContractError("contract_version_url_invalid", masked_url(kept)[:200])
     entry = SchemaVersion(
         version,
         schema_version_file(schema_key, version, extension),
@@ -179,7 +185,7 @@ def _unlink(
     """Supprime le fichier d'une version — seulement à l'emplacement que son nom désigne
     (un manifeste modifié à la main ne fait rien supprimer ailleurs)."""
     if version.file in expected_schema_files(schema, version.name):
-        (root / contract_path(contract, version.file)).unlink(missing_ok=True)
+        unlink_own_file(root, contract_path(contract, version.file))
 
 
 def remove_schema_version(root: Path, key: str, schema_key: str, version: str) -> Contract:
@@ -218,7 +224,9 @@ def schemas_payload(
                     {
                         "name": v.name,
                         "file": v.file,
-                        "url": v.url,
+                        # Une URL à identifiant écrite à la main n'arrive pas telle
+                        # quelle à l'écran (ticket 3ca21178).
+                        "url": masked_url(v.url),
                         "fetched_at": v.fetched_at,
                         "available": schema_version_path(root, contract, schema, v) is not None,
                     }
@@ -240,6 +248,8 @@ def flow_payload(use: FlowUse) -> dict[str, object]:
         "operation": use.operation,
         "schema": use.schema,
         "version": use.version,
+        # Le fichier cité d'un contrat de fichiers (ticket 9d0054a7), vide sinon.
+        "fichier": use.fichier,
         "broken": use.broken,
     }
 
@@ -247,8 +257,10 @@ def flow_payload(use: FlowUse) -> dict[str, object]:
 def schema_version_path(
     root: Path, contract: Contract, schema: OperationSchema, version: SchemaVersion
 ) -> str | None:
-    """Le fichier d'une version (relatif à la copie de travail), s'il est là."""
+    """Le fichier d'une version (relatif à la copie de travail), s'il est là. Un lien
+    symbolique n'est pas ce fichier (ticket 15e80eea) : l'appelant lit ce chemin et le
+    rend dans sa réponse."""
     if version.file not in expected_schema_files(schema, version.name):
         return None
     rel = contract_path(contract, version.file)
-    return rel if (root / rel).is_file() else None
+    return rel if is_plain_file(root, root / rel) else None

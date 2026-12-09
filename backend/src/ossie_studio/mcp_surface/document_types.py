@@ -42,6 +42,7 @@ from ossie_studio.authz.kind_rights import (
     DOMAIN,
     RULES,
     UPDATE,
+    KindRights,
     carto_kind,
     diagram_kind,
 )
@@ -53,14 +54,16 @@ from ossie_studio.cartographie.diagram import (
     graphic_path,
     rules_path,
 )
-from ossie_studio.cartographie.model import is_valid_key, object_path, type_path
+from ossie_studio.cartographie.model import is_valid_key, object_path, object_ref, type_path
 from ossie_studio.cartographie.process import PROCESSES_DIR, process_path
 from ossie_studio.cartographie.rights import is_relation_type
 from ossie_studio.cartographie.sequence import SEQUENCES_DIR, sequence_path
-from ossie_studio.cartographie.space import read_cartographie
+from ossie_studio.cartographie.space import Cartographie, read_cartographie
+from ossie_studio.cartographie.visibility import CartoVisibility, space_lookup
 from ossie_studio.contrats.format import CONTRATS_DIR
 from ossie_studio.documentation.format import DOCUMENTATION_DIR
 from ossie_studio.domains.documents import DOMAINS_DIR
+from ossie_studio.errors import ApiError
 from ossie_studio.governance import classification_rules as classification_rule_service
 from ossie_studio.governance import tag_rules as tag_rule_service
 from ossie_studio.governance.builtin_classification_rules import builtin_classification_rules
@@ -70,6 +73,7 @@ from ossie_studio.governance.repo import (
     GOVERNANCE_DIR,
     InvalidGovernanceId,
     cert_path,
+    path_or_none,
     read_certs,
     scheme_path,
     tag_path,
@@ -193,6 +197,14 @@ class DocumentType:
     # ou une métrique sont des parties du domaine (« modifier » sur Domaine, comme à
     # l'écran), les règles de tri se gèrent par « gérer les règles » sur Asset.
     kind_actions: Mapping[str, str] | None = None
+    # Le pendant de `kind_of` pour la lecture (ticket 18ccd1a9) : le refus de consulter CE
+    # document — (genre, action) — ou None. Appelé par `read_document` seulement, dans la
+    # lecture même du document, pour la personne derrière une connexion : un agent ne lit
+    # pas une fiche que l'écran refuse à la personne. Ni `list_documents` ni les autres
+    # lectures ne l'appellent, volontairement : ce qui est fermé, c'est la fiche, pas la
+    # présence dans une liste (décision de Gael, 06/12/2026). None : aucun droit « voir »
+    # ne se règle pour ce type de document.
+    view_refusal: Callable[[Path, Location, KindRights], tuple[str, str] | None] | None = None
 
     def kind_action(self, action: str) -> str:
         return (self.kind_actions or {}).get(action, action)
@@ -299,6 +311,35 @@ def _carto_objet_kind(root: Path, identity: Mapping[str, Any]) -> str:
     return carto_kind(slug, is_relation_type(root, slug))
 
 
+def _carto_objet_view(root: Path, location: Location, rights: KindRights) -> tuple[str, str] | None:
+    """Le refus de consulter la fiche d'un objet ou d'une relation, s'il y en a un (ticket
+    18ccd1a9). La règle n'est pas refaite ici : c'est celle de l'écran
+    (`cartographie/visibility.py`), sur la cartographie de la vue lue — une relation se lit
+    dès qu'une de ses extrémités est visible, et le refus porte le même genre et la même
+    action que le 403 de la fiche."""
+    read: list[Cartographie] = []
+
+    def space() -> Cartographie:
+        if not read:
+            read.append(read_cartographie(root))
+        return read[0]
+
+    visibility = CartoVisibility(rights, lambda value: space_lookup(space())(value))
+    # Sans réglage par type d'objet, rien n'est refusé et la cartographie n'est pas lue.
+    if not visibility.active:
+        return None
+    # L'objet que la cartographie tient pour CE fichier : c'est le fichier qui est rendu,
+    # quelle que soit la façon dont l'agent l'a désigné. Un fichier qu'elle ne connaît pas
+    # (illisible pour elle) est refusé par défaut, comme une extrémité pendante.
+    known = next((ref for ref, (path, _) in space().objects.items() if path == location.path), None)
+    identity = location.identity
+    try:
+        visibility.require(known or object_ref(str(identity["type"]), str(identity["key"])))
+    except ApiError as exc:
+        return str(exc.args_dict["kind"]), str(exc.args_dict["action"])
+    return None
+
+
 def _fixed_kind(kind: str) -> Callable[[Path, Mapping[str, Any]], str]:
     """Un genre qui ne dépend pas du document (domaine, dataset, type de diagramme…)."""
     return lambda _root, _identity: kind
@@ -353,13 +394,19 @@ def _sequence(root: Path | None, identity: Mapping[str, Any]) -> Location:
 
 def _referentiel(doc_type: str, identity: Mapping[str, Any]) -> str:
     name = identity["referentiel"]
+    # Un texte, jamais converti (ticket 5dd1972e) : la garde des référentiels internes
+    # (`internal.hidden`) ne reconnaît que des noms textuels ; le nombre 2026 converti
+    # ici en « 2026 » lisait le modèle d'un référentiel interne qu'elle n'avait pas vu.
+    # Garde et chemin décident ainsi sur la même valeur.
+    if not isinstance(name, str):
+        raise _bad(doc_type, "referentiel", name, "le slug d'un référentiel (ex. « pays »)")
     try:
-        model_path(str(name))
+        model_path(name)
     except ReferentielError:
         raise _bad(
             doc_type, "referentiel", name, "le slug d'un référentiel (ex. « pays »)"
         ) from None
-    return str(name)
+    return name
 
 
 def _referentiel_modele(root: Path | None, identity: Mapping[str, Any]) -> Location:
@@ -422,11 +469,22 @@ def _entry(doc_type: str, given: Any, fields: list[str] | None) -> tuple[Any, ..
     return (given,)
 
 
+_UNSAFE_GOVERNANCE_ID = re.compile(r"[\s\x00-\x1f\x7f]")
+
+
 def _governance(doc_type: str, path_of: Callable[[str], str], example: str) -> Locator:
     def locate(root: Path | None, identity: Mapping[str, Any]) -> Location:
         value = identity["id"]
+        # Refusé avant tout accès au disque (ticket 3378fc8e) : une valeur non textuelle
+        # était convertie par `str()`, et un espace, une tabulation, un retour à la ligne
+        # ou un caractère nul passaient dans le nom du fichier (un nul fait lever l'accès
+        # au disque : erreur interne). `_safe_name` refuse aussi espaces et caractères de
+        # contrôle depuis la décision de Gael (même ticket) ; ce contrôle reste pour la
+        # valeur non textuelle, et pour refuser avant tout calcul de chemin.
+        if not isinstance(value, str) or _UNSAFE_GOVERNANCE_ID.search(value):
+            raise _bad(doc_type, "id", value, f"un identifiant sûr (ex. « {example} »)")
         try:
-            path = path_of(str(value))
+            path = path_of(value)
         except InvalidGovernanceId:
             raise _bad(doc_type, "id", value, f"un identifiant sûr (ex. « {example} »)") from None
         return Location(doc_type, _ids(identity, "id"), path)
@@ -439,7 +497,11 @@ def _certification(root: Path | None, identity: Mapping[str, Any]) -> Location:
     pour une nouvelle (le service le nomme)."""
     slug = _slug("certification", "slug", identity)
     found = next((c for c in read_certs(root) if c.slug == slug), None) if root else None
-    return Location("certification", {"slug": slug}, cert_path(found.id) if found else None)
+    # Ticket 3378fc8e : un fichier écrit à la main dont l'identifiant ne fait pas un nom de
+    # fichier (espace, contrôle, `/`) est écarté comme dans les listes, au lieu de lever une
+    # erreur interne ; une création sur ce slug est refusée par `certification_slug_taken`.
+    path = path_or_none(cert_path, found.id) if found else None
+    return Location("certification", {"slug": slug}, path)
 
 
 def _source(root: Path | None, identity: Mapping[str, Any]) -> Location:
@@ -626,6 +688,7 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
         typed_by="type",
         schema_document_type="carto_type",
         kind_of=_carto_objet_kind,
+        view_refusal=_carto_objet_view,
     ),
     DocumentType(
         name="carto_modele",
@@ -1159,7 +1222,8 @@ DOCUMENT_TYPES = (
         validation=(_READABLE,),
         description=(
             "A contract of the Contracts space (an API and its versions, one format: openapi, "
-            "graphql, wsdl or avro), filed in a domain: 'domaine' (a free label, slugified; "
+            "graphql, wsdl or avro — or a files contract, format 'fichiers', written in Ossie "
+            "with write_files_contract), filed in a domain: 'domaine' (a free label, slugified; "
             "required when creating; another domain on update moves the contract, its files "
             "are renamed). Its manifest — name, format, versions (deposited file, or a "
             "contract found in a Git source: 'source' + 'chemin', nothing is copied) and the "
@@ -1196,7 +1260,10 @@ DOCUMENT_TYPES = (
             "the collection keeps in raw for a version exposed from a Git source). Writing "
             "deposits a file in the contract's format (same analysis and refusals as the "
             "screen; nothing is written to raw); a version exposed from raw is not replaced. "
-            "Deleting removes the version (raw is untouched)."
+            "Deleting removes the version (raw is untouched). A version of a files contract "
+            "(format 'fichiers') reads structured — parties, files with their columns, "
+            "controlling column and rules, value lists — in the shape write_files_contract "
+            "writes; it is written with that action, not here."
         ),
         label="version de contrat",
         identity=(

@@ -19,7 +19,7 @@ from ossie_studio.governance.yaml_io import (
     parse_tags_yaml,
 )
 from tests.conftest import create_plain_user, login
-from tests.space_fixture import Rebased, make_api_space
+from tests.space_fixture import Rebased, forge_symlink, make_api_space
 
 # --- Partie pure (normalisation, hiérarchie, YAML) ---------------------------
 
@@ -121,6 +121,25 @@ async def test_creer_et_lister_un_tag(admin: Rebased) -> None:
     assert _stored(listing.json()) == ["gouvernance/donnees-personnelles"]
 
 
+async def test_tag_ecrit_sur_un_lien_du_depot_refuse_sans_toucher_la_cible(
+    admin: Rebased,
+) -> None:
+    """Tickets 280c9dc9 et 15e80eea : le fichier du tag est, sur la forge, un lien
+    symbolique vers un fichier du serveur. Le tag n'est pas lu (il n'existe pas), et
+    l'écrire est refusé par un code nommé — pas une erreur 500 — sans toucher la cible."""
+    victim = admin.space.tmp / "secret-du-serveur.env"
+    victim.write_text("SECRET=hunter2\n")
+    forge_symlink(admin.space, {"governance/tags/gouvernance/pii.yaml": str(victim)})
+    assert "gouvernance/pii" not in _stored((await admin.get("/api/governance/tags")).json())
+    created = await admin.post("/api/governance/tags", json={"id": "gouvernance/pii"})
+    assert created.status_code == 502, created.text
+    assert created.json()["error"] == "draft_path_invalid"
+    assert victim.read_text() == "SECRET=hunter2\n"
+    # Un tag ordinaire s'écrit toujours.
+    other = await admin.post("/api/governance/tags", json={"id": "gouvernance/autre"})
+    assert other.status_code == 201, other.text
+
+
 async def test_casse_designe_le_meme_tag(admin: Rebased) -> None:
     await admin.post("/api/governance/tags", json={"id": "Gouvernance/PII"})
     again = await admin.post("/api/governance/tags", json={"id": "gouvernance/pii"})
@@ -188,3 +207,98 @@ async def test_non_admin_refuse(user_client: Rebased) -> None:
     assert (await user_client.get("/api/governance/tags")).status_code == 403
     created = await user_client.post("/api/governance/tags", json={"id": "x"})
     assert created.status_code == 403
+
+
+# --- Fichiers de tags écrits à la main (ticket cd5968b4) -----------------------
+
+
+def _put(root: Path, rel: str, data: bytes) -> None:
+    (root / rel).parent.mkdir(parents=True, exist_ok=True)
+    (root / rel).write_bytes(data)
+
+
+def _unsafe_tag_tree(root: Path) -> None:
+    """Un tag écrit à la main dont l'identifiant ne peut pas devenir un chemin (`A B`), à
+    côté d'un tag sain."""
+    _put(root, "governance/tags/casse.yaml", b'id: "A B"\ninfo: {description: X}\n')
+    _put(root, "governance/tags/sain.yaml", b"id: sain\n")
+
+
+def test_tag_id_invalide_signale_le_fichier_sans_faire_echouer_la_validation(
+    tmp_path: Path,
+) -> None:
+    """Ticket cd5968b4, constat 1, comme a1f86c01 pour les classifications : `tag_path`
+    levait et faisait échouer la validation de tout l'espace."""
+    from ossie_studio.governance.rules import GovernanceRule
+
+    _unsafe_tag_tree(tmp_path)
+    findings = {(f.path, f.message_code) for f in GovernanceRule().check(tmp_path)}
+    assert ("governance/tags/casse.yaml", "governance_id_invalid") in findings
+    assert not any(path.endswith("sain.yaml") for path, _code in findings)
+
+
+def test_tag_id_invalide_ecarte_de_la_liste_mcp(tmp_path: Path) -> None:
+    """Ticket cd5968b4, constat 1 : la liste MCP des tags rend les autres tags au lieu
+    d'échouer."""
+    from ossie_studio.mcp_surface import document_type_lists
+    from ossie_studio.mcp_surface.document_type_base import ListQuery
+
+    _unsafe_tag_tree(tmp_path)
+    listed = document_type_lists.tags(tmp_path, ListQuery({}, {}))
+    assert [i.path for i in listed] == ["governance/tags/sain.yaml"]
+
+
+def test_tag_mal_range_a_cote_d_un_fichier_non_utf8_la_passe_va_au_bout(
+    tmp_path: Path,
+) -> None:
+    """Ticket cd5968b4, constat 2, comme cd2326e5 : chercher le fichier d'un tag mal rangé
+    relisait tous les fichiers de tags en UTF-8 ; un fichier Latin-1 faisait lever la
+    règle. Il est nommé par « fichier illisible » et le tag mal rangé reste signalé."""
+    from ossie_studio.drafts.validation import ParseableRule, run_rules
+    from ossie_studio.governance.rules import GovernanceRule
+
+    # Identifiant `beta` écrit par un échappement YAML : le fichier ne contient pas
+    # « beta » en clair, la recherche les parcourt donc tous, quel que soit l'ordre.
+    _put(tmp_path, "governance/tags/alpha.yaml", b'id: "\\x62eta"\n')
+    _put(
+        tmp_path,
+        "governance/tags/latin.yaml",
+        "id: latin\ninfo: {description: Été}\n".encode("latin-1"),
+    )
+    findings = run_rules(tmp_path, [ParseableRule(), GovernanceRule()])
+    codes = {(f.path, f.message_code) for f in findings}
+    assert ("governance/tags/latin.yaml", "file_unreadable") in codes
+    assert any(code == "tag_id_mismatch" for _path, code in codes)
+
+
+def test_tag_sans_id_dans_un_sous_dossier_constat_sur_le_fichier(tmp_path: Path) -> None:
+    """Ticket 29c0e047, constat 1 : sans clé `id`, l'identifiant d'un tag est son chemin
+    sous `governance/tags/` (`sous/A B`) ; `_file_declaring` le comparait au seul nom du
+    fichier (`A B`) et posait `governance_id_invalid` sur le dossier."""
+    from ossie_studio.governance.rules import GovernanceRule
+
+    _put(tmp_path, "governance/tags/sous/A B.yaml", b"info: {description: X}\n")
+    _put(tmp_path, "governance/tags/sain.yaml", b"id: sain\n")
+    findings = {(f.path, f.message_code) for f in GovernanceRule().check(tmp_path)}
+    assert findings == {("governance/tags/sous/A B.yaml", "governance_id_invalid")}
+
+
+def test_tag_mal_range_rattache_a_son_fichier_par_l_id_exact(tmp_path: Path) -> None:
+    """Ticket 29c0e047, constat 2 : la recherche par sous-chaîne rattachait le tag `rgpd`
+    au fichier de `rgpd-sensible`. L'identifiant `rgpd` est écrit par un échappement YAML :
+    seul le fichier voisin contient « rgpd » en clair."""
+    from ossie_studio.governance.rules import GovernanceRule
+
+    _put(tmp_path, "governance/tags/rgpd-sensible.yaml", b"id: rgpd-sensible\n")
+    _put(tmp_path, "governance/tags/autre.yaml", b'id: "\\x72gpd"\n')
+    findings = {(f.path, f.message_code) for f in GovernanceRule().check(tmp_path)}
+    assert findings == {("governance/tags/autre.yaml", "tag_id_mismatch")}
+
+
+def test_fichier_d_un_tag_introuvable_aucun_chemin_invente(tmp_path: Path) -> None:
+    """Ticket 29c0e047, constat 2 : sans correspondance, le constat nommait
+    `governance/tags/<id>.yaml`, un fichier qui n'existe pas ; il tombe sur le dossier."""
+    from ossie_studio.governance.rules import _tag_file_of
+
+    _put(tmp_path, "governance/tags/rgpd-sensible.yaml", b"id: rgpd-sensible\n")
+    assert _tag_file_of(tmp_path, "rgpd") == "governance/tags"

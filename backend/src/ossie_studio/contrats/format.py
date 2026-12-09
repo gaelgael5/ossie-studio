@@ -26,6 +26,7 @@ contrats/<domaine>.<clé>.<version>.version.<ext>       ← fichiers déposés, 
 contrats/<domaine>.<clé>.<version>.swagger2.<ext>      ← Swagger 2.0 reçu, quand converti
 contrats/<domaine>.<clé>.<document>.document.md        ← documents rédigés
 contrats/<domaine>.<clé>.<schéma>.<version>.schema.<ext> ← schémas complémentaires
+contrats/<domaine>.<clé>.<version>.fichiers.yaml        ← contrat de fichiers : une version
 ```
 
 `<clé>` est en minuscules. Ni un domaine (slug) ni une clé ne contiennent de point :
@@ -37,6 +38,12 @@ Le manifeste garde des chemins **internes** (`versions/v1.yaml`, `documents/x.md
 traduits en noms à plat par `contract_file` : changer de domaine renomme les fichiers
 sans réécrire le manifeste. L'ancien rangement en répertoire (`contrats/<clé>/`) n'est
 plus lu (aucun contrat existant à reprendre, Gael, 07/12/2026).
+
+Contrat de fichiers (ticket dd1813f8, format `fichiers`) : il **s'écrit dans Ossie**, il
+n'est pas déposé. Chaque version a son contenu dans un fichier à elle (`files_model.py`) ;
+le manifeste garde sa note et sa date de mise à jour. **Seules les anciennes versions sont
+figées** (Gael : « on ne fige que les anciennes versions ») : toute écriture sur une version
+qui n'est pas la dernière est refusée ; la dernière reste modifiable, même publiée.
 
 Les contrôles se font à la lecture, chacun avec la clé en cause ; une version ou un
 document marqué depuis raw dont la cible a disparu est **signalé, pas supprimé**.
@@ -53,13 +60,15 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
-from urllib.parse import urlsplit
 
 import yaml
 
 from ossie_studio.cartographie.model import is_valid_key
+from ossie_studio.contrats.files_model import SIGNALED as FILES_SIGNALED
+from ossie_studio.contrats.files_model import FilesUnreadable, parse_files, spec_problems
 from ossie_studio.contrats.raw import RawContracts, raw_path, split_raw_path
 from ossie_studio.contrats.schema_model import (
     SCHEMAS_DIR,
@@ -68,12 +77,20 @@ from ossie_studio.contrats.schema_model import (
     schema_problems,
 )
 from ossie_studio.contrats.schema_model import SIGNALED as SCHEMA_SIGNALED
+from ossie_studio.contrats.url_fetch import is_acceptable_url, masked_url
 from ossie_studio.parsers import avro, graphql, openapi, swagger2, wsdl
 from ossie_studio.parsers.markdown import DOCS_DIR
 from ossie_studio.problems import Problem
 from ossie_studio.referentiels.model import dump_model
 from ossie_studio.slugs import slugify
 from ossie_studio.sources.paths import MANIFEST_FILENAME, SOURCES_DIR, is_valid_source_slug
+from ossie_studio.tree_guard import (
+    crosses_link,
+    is_plain_dir,
+    is_plain_file,
+    read_plain_bytes,
+    read_plain_text,
+)
 
 CONTRATS_DIR = "contrats"
 MANIFEST_NAME = "contrat.yaml"
@@ -89,7 +106,11 @@ FORMAT_OPENAPI = "openapi"
 FORMAT_GRAPHQL = "graphql"
 FORMAT_WSDL = "wsdl"
 FORMAT_AVRO = "avro"
-FORMATS = (FORMAT_OPENAPI, FORMAT_GRAPHQL, FORMAT_WSDL, FORMAT_AVRO)
+# Contrat de fichiers (ticket dd1813f8) : écrit dans Ossie, jamais déposé.
+FORMAT_FILES = "fichiers"
+FORMATS = (FORMAT_OPENAPI, FORMAT_GRAPHQL, FORMAT_WSDL, FORMAT_AVRO, FORMAT_FILES)
+# Le contenu d'une version d'un contrat de fichiers : `fichiers/<version>.yaml` (interne).
+FILES_DIR = "fichiers"
 
 # Extension d'un fichier déposé → extension rangée, par format. Le fichier est gardé
 # tel quel : JSON reste JSON (un JSON d'introspection pour GraphQL) ; un schéma Avro
@@ -112,6 +133,7 @@ VERSION_SUFFIX = "version"
 ORIGINAL_SUFFIX = "swagger2"
 DOCUMENT_NATURE = "document"
 SCHEMA_SUFFIX = "schema"
+FILES_NATURE = "fichiers"
 # Un chemin interne de forme inconnue (manifeste retouché à la main) ne désigne aucun
 # fichier : ce nom, sans barre oblique, n'existe jamais et ne sort pas de `contrats/`.
 _NOWHERE = "!inconnu"
@@ -140,12 +162,29 @@ class ContractVersion:
     # (`versions/swagger2/<version>.<ext>`) ; `file` porte la conversion OpenAPI 3, que
     # tout l'espace lit. Vide pour une version reçue directement en OpenAPI 3.
     original: str = ""
+    # Contrat de fichiers (ticket dd1813f8) : le contenu écrit dans Ossie
+    # (`fichiers/<version>.yaml`), la note de version écrite à la main et la date de la
+    # dernière modification (ISO 8601 UTC), affichée « mise à jour le … ».
+    content: str = ""
+    note: str = ""
+    updated_at: str = ""
 
     @property
     def deposited(self) -> bool:
         return bool(self.file)
 
+    @property
+    def written(self) -> bool:
+        return bool(self.content)
+
     def mapping(self) -> dict[str, Any]:
+        if self.content:
+            written: dict[str, Any] = {"version": self.name, "contenu": self.content}
+            if self.note:
+                written["note"] = self.note
+            if self.updated_at:
+                written["mis_a_jour_le"] = self.updated_at
+            return written
         if self.file:
             out: dict[str, Any] = {"version": self.name, "fichier": self.file}
             if self.original:
@@ -154,6 +193,10 @@ class ContractVersion:
                 out["url"] = self.url
                 if self.fetched_at:
                     out["recupere_le"] = self.fetched_at
+            # Contrat d'API diffusé (ticket 4fe25600) : la date du dernier dépôt qui a
+            # changé le fichier, affichée « mise à jour le … » sur la page publique et le PDF.
+            if self.updated_at:
+                out["mis_a_jour_le"] = self.updated_at
             return out
         return {"version": self.name, "source": self.source, "chemin": self.path}
 
@@ -278,12 +321,15 @@ def _flat_name(inner: str) -> str:
         return f"{stem}.{DOCUMENT_NATURE}.{ext}"
     if len(parts) == 3 and parts[0] == SCHEMAS_DIR:
         return f"{parts[1]}.{stem}.{SCHEMA_SUFFIX}.{ext}"
+    if len(parts) == 2 and parts[0] == FILES_DIR and ext == "yaml":
+        return f"{stem}.{FILES_NATURE}.{ext}"
     return _NOWHERE
 
 
 def contract_file(domain: str, key: str, inner: str) -> str:
     """Le fichier à plat (relatif à la racine) d'un chemin interne du manifeste
-    (`contrat.yaml`, `versions/…`, `versions/swagger2/…`, `documents/…`, `schemas/…`)."""
+    (`contrat.yaml`, `versions/…`, `versions/swagger2/…`, `documents/…`, `schemas/…`,
+    `fichiers/…`)."""
     return f"{contract_prefix(domain, key)}.{_flat_name(inner)}"
 
 
@@ -316,16 +362,30 @@ def is_manifest_file(rel: str) -> bool:
     return found is not None and rel == manifest_path(*found)
 
 
+def _is_own_file(entry: Path) -> bool:
+    """Un fichier de `contrats/` qui n'est pas un lien symbolique. Règle de sécurité
+    (ticket 15e80eea) : un lien poussé sur la forge désigne un fichier du serveur ; il
+    n'est ni listé ni lu (`tree_guard`). Le dossier lui-même est contrôlé par l'appelant
+    (`is_plain_dir`), une fois, plutôt qu'à chaque fichier."""
+    return entry.is_file() and not entry.is_symlink()
+
+
+def _own_file(root: Path, rel: str) -> Path | None:
+    """Le fichier ordinaire de ce chemin, None s'il manque ou passe par un lien."""
+    target = root / rel
+    return target if is_plain_file(root, target) else None
+
+
 def find_manifest(root: Path, key: str) -> str | None:
     """Le manifeste du contrat de cette clé, quel que soit son domaine, ou None."""
     if not is_valid_key(key):
         return None
     base = root / CONTRATS_DIR
-    if not base.is_dir():
+    if not is_plain_dir(root, base):
         return None
     for found in sorted(base.glob(f"*.{key.lower()}.{MANIFEST_SUFFIX}")):
         rel = f"{CONTRATS_DIR}/{found.name}"
-        if found.is_file() and is_manifest_file(rel):
+        if _is_own_file(found) and is_manifest_file(rel):
             return rel
     return None
 
@@ -333,19 +393,34 @@ def find_manifest(root: Path, key: str) -> str | None:
 def contract_files(root: Path, domain: str, key: str) -> list[str]:
     """Tous les fichiers d'un contrat (préfixe `<domaine>.<clé>.`), triés."""
     base = root / CONTRATS_DIR
-    if not base.is_dir():
+    if not is_plain_dir(root, base):
         return []
     prefix = f"{domain}.{key.lower()}."
     return sorted(
         f"{CONTRATS_DIR}/{f.name}"
         for f in base.iterdir()
-        if f.is_file() and f.name.startswith(prefix)
+        if _is_own_file(f) and f.name.startswith(prefix)
     )
 
 
 def version_file(name: str, extension: str) -> str:
     """Le chemin interne d'une version déposée (traduit par `contract_file`)."""
     return f"{VERSIONS_DIR}/{name}.{extension}"
+
+
+def files_content_file(name: str) -> str:
+    """Le chemin interne du contenu d'une version d'un contrat de fichiers."""
+    return f"{FILES_DIR}/{name}.yaml"
+
+
+def is_frozen(contract: Contract, name: str) -> bool:
+    """Une version figée : d'un contrat de fichiers, et pas la dernière du manifeste (Gael :
+    « on ne fige que les anciennes versions »)."""
+    return (
+        contract.format == FORMAT_FILES
+        and bool(contract.versions)
+        and contract.versions[-1].name != name
+    )
 
 
 def is_valid_version_name(name: str) -> bool:
@@ -420,6 +495,9 @@ def parse_contract(text: str) -> Contract:
                 url=_text(row.get("url")),
                 fetched_at=_text(row.get("recupere_le")),
                 original=_text(row.get("original")),
+                content=_text(row.get("contenu")),
+                note=_text(row.get("note")),
+                updated_at=_text(row.get("mis_a_jour_le")),
             )
             for row in versions
             if isinstance(row, dict)
@@ -449,7 +527,9 @@ def dump_contract(contract: Contract) -> str:
 
 def source_exists(root: Path, source: str) -> bool:
     """La source est dans la vue : son manifeste, travail humain, reste dans le dépôt."""
-    return is_valid_source_slug(source) and (root / source_manifest_path(source)).is_file()
+    return is_valid_source_slug(source) and is_plain_file(
+        root, root / source_manifest_path(source)
+    )
 
 
 def raw_contract_path(
@@ -509,10 +589,16 @@ def version_content_path(
     root: Path, raw: RawContracts | None, contract: Contract, version: ContractVersion
 ) -> str | None:
     """Le fichier qui porte le contenu d'une version : le fichier déposé, ou la copie
-    tenue dans raw ; None s'il manque."""
+    tenue dans raw, ou le contenu écrit d'une version d'un contrat de fichiers ; None s'il
+    manque."""
+    if version.written:
+        rel = contract_path(contract, version.content)
+        return rel if (root / rel).is_file() else None
     if version.deposited:
         rel = contract_path(contract, version.file)
-        return rel if (root / rel).is_file() else None
+        # Fichier ordinaire seulement (ticket 15e80eea) : les lecteurs de ce chemin
+        # (téléchargement, opérations, comparaison à l'URL) lisent ce qu'il désigne.
+        return rel if is_plain_file(root, root / rel) else None
     return raw_contract_path(root, raw, contract.format, version.source, version.path)
 
 
@@ -528,7 +614,7 @@ def document_content_path(
 ) -> str | None:
     if document.written:
         rel = document_path(contract.domain, contract.key, document.key)
-        return rel if (root / rel).is_file() else None
+        return rel if is_plain_file(root, root / rel) else None
     return raw_document_path(root, raw, document.source, document.path)
 
 
@@ -539,8 +625,11 @@ def read_content(root: Path, raw: RawContracts | None, rel: str) -> bytes | None
     found = split_raw_path(rel)
     if found is not None:
         return raw.content(*found) if raw is not None else None
+    # Règle de sécurité (ticket 15e80eea) : ce contenu part tel quel dans la réponse
+    # (aperçu, téléchargement). Un chemin qui passe par un lien symbolique du dépôt, ou
+    # qui sort de la vue (clé de manifeste écrite à la main avec des « / »), n'est pas lu.
     target = root / rel
-    return target.read_bytes() if target.is_file() else None
+    return read_plain_bytes(root, target) if is_plain_file(root, target) else None
 
 
 # --- Format d'un fichier -------------------------------------------------------------------
@@ -645,7 +734,11 @@ def check_deposit(fmt: str, filename: str, raw: bytes) -> str:
     """L'extension rangée d'un fichier déposé dans un contrat de format `fmt`. Lève
     ContractError : « contract_version_format_mismatch » (un autre format que celui du
     contrat — le détail dit lequel, vide s'il n'est pas un contrat reconnu) ou
-    « contract_version_malformed » (du bon format, mais mal formé)."""
+    « contract_version_malformed » (du bon format, mais mal formé) ;
+    « contract_version_not_depositable » pour un contrat de fichiers, qui s'écrit dans
+    Ossie."""
+    if fmt == FORMAT_FILES:
+        raise ContractError("contract_version_not_depositable", filename)
     extension = deposit_extension(fmt, filename)
     found = detect_format(filename, raw)
     if extension is None or found != fmt:
@@ -765,6 +858,10 @@ def _version_problems(
 
     if not is_valid_version_name(version.name):
         return [problem("contract_version_name_invalid")]
+    if contract.format == FORMAT_FILES:
+        return _written_version_problems(root, contract, path, rank, version)
+    if version.written:
+        return [problem("contract_version_origin_invalid")]
     has_raw = bool(version.source or version.path)
     if version.deposited == has_raw or (has_raw and not (version.source and version.path)):
         return [problem("contract_version_origin_invalid")]
@@ -772,19 +869,21 @@ def _version_problems(
     if version.url and not version.deposited:
         return [problem("contract_version_origin_invalid")]
     if version.url and not is_http_url(version.url):
-        return [problem("contract_version_url_invalid", version.url)]
+        return [problem("contract_version_url_invalid", masked_url(version.url)[:200])]
     if version.original and not version.deposited:
         return [problem("contract_version_origin_invalid")]
     if version.original and (
         version.original not in _expected_originals(contract.format, version.name)
-        or not (root / contract_path(contract, version.original)).is_file()
+        or not is_plain_file(root, root / contract_path(contract, version.original))
     ):
         return [problem("contract_version_file_invalid", version.original)]
     if version.deposited:
         if version.file not in _expected_files(contract.format, version.name):
             return [problem("contract_version_file_invalid", version.file)]
         target = root / contract_path(contract, version.file)
-        if not target.is_file():
+        # Un lien n'est pas le fichier de la version : manquant, et jamais ouvert pour en
+        # détecter le format (ticket 15e80eea).
+        if not is_plain_file(root, target):
             return [problem("contract_version_file_missing")]
         if detect_format(version.file, target.read_bytes()) != contract.format:
             return [problem("contract_version_format_mismatch")]
@@ -798,6 +897,35 @@ def _version_problems(
     if raw is not None and copy is None:
         return [problem("contract_version_raw_missing", version.path)]
     return []
+
+
+def _written_version_problems(
+    root: Path, contract: Contract, path: str, rank: int, version: ContractVersion
+) -> list[Problem]:
+    """Une version d'un contrat de fichiers : son contenu écrit, puis ce qu'il porte."""
+
+    def problem(code: str, detail: str = version.name) -> Problem:
+        return Problem(path, code, detail, index=rank, field=f"versions[{rank}]")
+
+    if (
+        not version.written
+        or version.deposited
+        or version.source
+        or version.path
+        or version.url
+        or version.original
+    ):
+        return [problem("contract_version_origin_invalid")]
+    if version.content != files_content_file(version.name):
+        return [problem("contract_version_content_invalid", version.content)]
+    target = root / contract_path(contract, version.content)
+    if not target.is_file():
+        return [problem("contract_version_content_missing")]
+    try:
+        spec = parse_files(target.read_text(encoding="utf-8"))
+    except (FilesUnreadable, UnicodeDecodeError) as exc:
+        return [problem("contract_version_content_unreadable", f"{version.name} · {exc}")]
+    return spec_problems(spec, path, rank, version.name)
 
 
 def _document_problems(
@@ -821,7 +949,8 @@ def _document_problems(
     if not document.written and not (document.source and document.path):
         out.append(problem("contract_document_origin_invalid"))
     elif document.written:
-        if not (root / document_path(contract.domain, contract.key, document.key)).is_file():
+        written = root / document_path(contract.domain, contract.key, document.key)
+        if not is_plain_file(root, written):
             out.append(problem("contract_document_file_missing"))
     elif raw is not None and raw_document_path(root, raw, document.source, document.path) is None:
         out.append(problem("contract_document_raw_missing", document.path))
@@ -869,7 +998,7 @@ def check_contract(
     if contract.schemas:
         problems.extend(
             schema_problems(
-                lambda inner: root / contract_path(contract, inner),
+                lambda inner: _own_file(root, contract_path(contract, inner)),
                 path,
                 contract.schemas,
                 verifiable_operations(root, raw, contract),
@@ -901,8 +1030,11 @@ def verifiable_operations(
 
 
 def is_http_url(url: str) -> bool:
-    parts = urlsplit(url)
-    return parts.scheme in ("http", "https") and bool(parts.hostname)
+    """L'URL qu'une version peut garder : la règle de la lecture par URL (`check_url`),
+    sans juger l'adresse. Avant, schéma et hôte seulement : un identifiant passait (puis
+    écrit dans Git, ticket 3ca21178) et un crochet mal fermé levait (500, ticket
+    d0290bb2)."""
+    return is_acceptable_url(url)
 
 
 @dataclass
@@ -920,19 +1052,20 @@ class ContractsRead:
 def contract_manifests(root: Path) -> list[str]:
     """Les manifestes `<domaine>.<clé>.contrat.yaml` de l'espace (chemins relatifs), triés."""
     base = root / CONTRATS_DIR
-    if not base.is_dir():
+    if not is_plain_dir(root, base):
         return []
     return sorted(
         rel
         for f in base.iterdir()
-        if f.is_file() and is_manifest_file(rel := f"{CONTRATS_DIR}/{f.name}")
+        if _is_own_file(f) and is_manifest_file(rel := f"{CONTRATS_DIR}/{f.name}")
     )
 
 
 def read_manifest(root: Path, path: str) -> Contract:
     """Le contrat d'un manifeste, avec le domaine lu dans son nom. Lève comme
-    `parse_contract` (et OSError, UnicodeDecodeError)."""
-    contract = parse_contract((root / path).read_text(encoding="utf-8"))
+    `parse_contract` (et OSError, UnicodeDecodeError ; un manifeste atteint à travers un
+    lien symbolique n'est pas lu : `LinkedPathError`, une OSError, ticket 15e80eea)."""
+    contract = parse_contract(read_plain_text(root, root / path))
     found = split_contract_file(path)
     return replace(contract, domain=found[0] if found else "")
 
@@ -993,8 +1126,18 @@ def contract_domains(root: Path) -> list[str]:
 # --- Écritures (déterministes, dans la copie de travail du brouillon) ---------------------
 
 
-def _write(root: Path, rel: str, content: str | bytes) -> None:
+def plain_target(root: Path, rel: str) -> Path:
+    """Le chemin à écrire ou à déplacer. Règle de sécurité (ticket 15e80eea) : un chemin
+    qui passe par un lien symbolique du dépôt ferait écrire le contenu déposé dans un
+    fichier du serveur ; il est refusé (`draft_path_invalid`), jamais suivi."""
     target = root / rel
+    if crosses_link(root, target):
+        raise ContractError("draft_path_invalid", rel)
+    return target
+
+
+def _write(root: Path, rel: str, content: str | bytes) -> None:
+    target = plain_target(root, rel)
     target.parent.mkdir(parents=True, exist_ok=True)
     if isinstance(content, bytes):
         target.write_bytes(content)
@@ -1002,14 +1145,43 @@ def _write(root: Path, rel: str, content: str | bytes) -> None:
         target.write_text(content, encoding="utf-8")
 
 
+def unlink_own_file(root: Path, rel: str) -> None:
+    """Supprime un fichier du contrat. Un lien symbolique n'est pas un fichier du
+    contrat : il est laissé en place (ticket 15e80eea) — retiré, il entrerait dans le
+    brouillon comme une suppression que la publication refuserait ensuite."""
+    target = root / rel
+    if not crosses_link(root, target):
+        target.unlink(missing_ok=True)
+
+
+def utc_now() -> str:
+    """L'instant présent, à la seconde, en UTC (ISO 8601)."""
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _same_deposit(
+    root: Path, contract: Contract, existing: ContractVersion, new: ContractVersion, got: Received
+) -> bool:
+    """Le dépôt `new` porte exactement les fichiers déjà rangés pour `existing`."""
+    if existing.file != new.file or existing.original != new.original:
+        return False
+    current = root / contract_path(contract, existing.file)
+    if not current.is_file() or current.read_bytes() != got.content:
+        return False
+    if got.original is None:
+        return True
+    kept = root / contract_path(contract, existing.original)
+    return kept.is_file() and kept.read_bytes() == got.original
+
+
 def _unlink_version_file(root: Path, contract: Contract, version: ContractVersion) -> None:
     """Supprime le fichier d'une version déposée — seulement s'il est à l'emplacement
     que son nom désigne (un manifeste modifié à la main ne fait rien supprimer
     ailleurs)."""
     if version.file in _expected_files(contract.format, version.name):
-        (root / contract_path(contract, version.file)).unlink(missing_ok=True)
+        unlink_own_file(root, contract_path(contract, version.file))
     if version.original in _expected_originals(contract.format, version.name):
-        (root / contract_path(contract, version.original)).unlink(missing_ok=True)
+        unlink_own_file(root, contract_path(contract, version.original))
 
 
 def _blocking(problems: list[Problem]) -> list[Problem]:
@@ -1017,7 +1189,7 @@ def _blocking(problems: list[Problem]) -> list[Problem]:
     signalée à la lecture, jamais bloquante (la collecte peut la faire revenir) : écrire
     un manifeste n'a donc pas besoin de raw."""
     signaled = {"contract_version_source_missing", "contract_version_raw_missing",
-                "contract_document_raw_missing", *SCHEMA_SIGNALED}  # fmt: skip
+                "contract_document_raw_missing", *SCHEMA_SIGNALED, *FILES_SIGNALED}  # fmt: skip
     return [p for p in problems if p.code not in signaled]
 
 
@@ -1049,6 +1221,7 @@ def deposit_version(
     *,
     url: str | None = None,
     fetched_at: str = "",
+    now: str | None = None,
 ) -> tuple[Contract, bool]:
     """Dépose un fichier comme version `name` du contrat (le remplace s'il existe) et
     met à jour le manifeste. Rend le contrat écrit et vrai si la version existait.
@@ -1064,10 +1237,16 @@ def deposit_version(
     Swagger 2.0 (ticket 88b24cc4) : converti en OpenAPI 3, rangé comme fichier de la
     version ; le fichier reçu est gardé tel quel sous `versions/swagger2/` (`original`) —
     l'espace garde une copie fidèle de ce qu'il a reçu, et « Rafraîchir » compare l'URL à
-    cette copie, pas à la conversion."""
+    cette copie, pas à la conversion.
+
+    « Mise à jour le » (ticket 4fe25600) : la version porte l'instant du dépôt (`now`,
+    l'instant présent par défaut) ; un dépôt qui ne change aucun fichier (même fichier
+    redéposé, « Rafraîchir » sans changement) garde la date d'avant."""
     contract = read_contract(root, key)
     if contract is None:
         raise ContractError("contract_not_found", key)
+    if contract.format == FORMAT_FILES:
+        raise ContractError("contract_version_not_depositable", filename)
     if not is_valid_version_name(name):
         raise ContractError("contract_version_name_invalid", name)
     existing = contract.version(name)
@@ -1077,7 +1256,8 @@ def deposit_version(
     extension = check_deposit(contract.format, received.filename, received.content)
     kept = url if url is not None else (existing.url if existing is not None else "")
     if kept and not is_http_url(kept):
-        raise ContractError("contract_version_url_invalid", kept)
+        # Détail rendu à l'écran : sans l'identifiant refusé (ticket 3ca21178).
+        raise ContractError("contract_version_url_invalid", masked_url(kept)[:200])
     version = ContractVersion(
         name=name,
         file=version_file(name, extension),
@@ -1088,6 +1268,11 @@ def deposit_version(
         )
         if received.original is not None
         else "",
+    )
+    unchanged = existing is not None and _same_deposit(root, contract, existing, version, received)
+    version = replace(
+        version,
+        updated_at=existing.updated_at if existing is not None and unchanged else now or utc_now(),
     )
     if existing is not None:
         # Les fichiers de la version remplacée sont retirés avant d'écrire : autre
@@ -1112,7 +1297,9 @@ def expose_version(
     dans la source Git, qui reste dans raw (rien n'est copié). Lève ContractError :
     nom invalide ou déjà pris, source disparue, contrat absent de raw (en base), ou d'un
     autre format que celui du contrat. Le manifeste est écrit (le contrat peut être
-    nouveau)."""
+    nouveau). Un contrat de fichiers s'écrit dans Ossie : rien ne s'y expose."""
+    if contract.format == FORMAT_FILES:
+        raise ContractError("contract_version_not_depositable", path)
     if not is_valid_version_name(name):
         raise ContractError("contract_version_name_invalid", name)
     if contract.version(name) is not None:
@@ -1209,16 +1396,22 @@ def exposures(root: Path, source: str | None = None) -> list[Exposure]:
 
 
 def remove_version(root: Path, key: str, name: str) -> Contract:
-    """Retire une version du manifeste ; supprime le fichier d'une version déposée,
-    jamais ce qui est dans raw. Les documents qui la désignaient ne la désignent plus."""
+    """Retire une version du manifeste ; supprime le fichier d'une version déposée ou le
+    contenu écrit d'une version d'un contrat de fichiers, jamais ce qui est dans raw. Les
+    documents qui la désignaient ne la désignent plus. Une version figée (contrat de
+    fichiers, pas la dernière) ne se retire pas : « contract_version_frozen »."""
     contract = read_contract(root, key)
     if contract is None:
         raise ContractError("contract_not_found", key)
     version = contract.version(name)
     if version is None:
         raise ContractError("contract_version_not_found", name)
+    if is_frozen(contract, name):
+        raise ContractError("contract_version_frozen", name)
     if version.deposited:
         _unlink_version_file(root, contract, version)
+    if version.written and version.content == files_content_file(name):
+        (root / contract_path(contract, version.content)).unlink(missing_ok=True)
     updated = replace(
         contract,
         versions=tuple(v for v in contract.versions if v.name != name),
@@ -1259,7 +1452,7 @@ def add_document(root: Path, raw: RawContracts, key: str, document: ContractDocu
     ):
         raise ContractError("contract_document_raw_missing", document.path)
     written = document_path(contract.domain, contract.key, document.key)
-    if document.written and not (root / written).is_file():
+    if document.written and not is_plain_file(root, root / written):
         _write(root, written, "")
     _write(root, contract_path(contract, MANIFEST_NAME), dump_contract(updated))
     return updated
@@ -1275,7 +1468,7 @@ def remove_document(root: Path, key: str, document_key: str) -> Contract:
     if document is None:
         raise ContractError("contract_document_not_found", document_key)
     if document.written and is_valid_document_key(document_key):
-        (root / document_path(contract.domain, contract.key, document_key)).unlink(missing_ok=True)
+        unlink_own_file(root, document_path(contract.domain, contract.key, document_key))
     updated = replace(
         contract, documents=tuple(d for d in contract.documents if d.key != document_key)
     )
@@ -1323,7 +1516,13 @@ def move_contract(root: Path, key: str, domain: str) -> Contract:
         return contract
     old = f"{contract.domain}.{contract.key.lower()}."
     new = f"{domain}.{contract.key.lower()}."
-    for rel in contract_files(root, contract.domain, contract.key):
-        name = rel.split("/", 1)[1]
-        (root / rel).rename(root / CONTRATS_DIR / f"{new}{name[len(old) :]}")
+    moves = [
+        (rel, f"{CONTRATS_DIR}/{new}{rel.split('/', 1)[1][len(old) :]}")
+        for rel in contract_files(root, contract.domain, contract.key)
+    ]
+    # Tous les fichiers d'arrivée sont contrôlés avant le premier renommage : un lien à
+    # l'arrivée refuse le tout (`plain_target`), sans contrat à moitié déplacé.
+    targets = [plain_target(root, to) for _rel, to in moves]
+    for (rel, _to), target in zip(moves, targets, strict=True):
+        (root / rel).rename(target)
     return replace(contract, domain=domain)

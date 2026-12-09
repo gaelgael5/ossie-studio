@@ -21,7 +21,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from ossie_studio.companions.office import OfficeError, pptx_text
+from ossie_studio.companions.office import OfficeError, PptxTextTooLarge, pptx_text
 
 # Au-delà, l'envoi ressemble plus à un dépôt de fichiers qu'à du contexte pour une
 # question ; la taille cumulée reste bornée par le paramètre de la page « Paramètres ».
@@ -59,10 +59,16 @@ def extension(name: str) -> str:
     return name.rsplit(".", 1)[-1].lower() if "." in name else ""
 
 
-def decode(attachments: Sequence[Attachment]) -> tuple[list[Attachment], str | None]:
+def decode(
+    attachments: Sequence[Attachment], max_bytes: int
+) -> tuple[list[Attachment], str | None]:
     """Les fichiers en texte : un .pptx devient le texte de ses diapositives. Refus
-    nommé (et liste vide) pour un .ppt, un binaire que le serveur ne sait pas lire, ou
-    un .pptx illisible."""
+    nommé (et liste vide) pour un .ppt, un binaire que le serveur ne sait pas lire, un
+    .pptx illisible, ou dès que le texte cumulé dépasse `max_bytes`."""
+    # Le nombre de fichiers avant tout décodage (ticket 0f44e233) : `check` ne passe
+    # qu'après, et chaque .pptx décodé coûte de la mémoire et du temps.
+    if len(attachments) > MAX_ATTACHMENTS:
+        return [], TOO_MANY
     out: list[Attachment] = []
     for attachment in attachments:
         ext = extension(attachment.name)
@@ -73,9 +79,14 @@ def decode(attachments: Sequence[Attachment]) -> tuple[list[Attachment], str | N
             continue
         if ext not in BINARY_EXTENSIONS:
             return [], NOT_TEXT
+        # Le texte extrait est borné par ce qui reste de la borne cumulée du message : un
+        # .pptx dont le texte la dépasse s'arrête là, sans être construit en entier.
+        left = max_bytes - sum(size_of(a) for a in out)
         try:
             raw = base64.b64decode(attachment.content, validate=True)
-            text = pptx_text(raw)
+            text = pptx_text(raw, max_text_bytes=max(left, 0))
+        except PptxTextTooLarge:
+            return [], TOO_LARGE
         except (binascii.Error, ValueError, OfficeError):
             return [], UNREADABLE
         out.append(Attachment(name=attachment.name, content=text))
@@ -92,7 +103,9 @@ def check(attachments: Sequence[Attachment], max_bytes: int) -> str | None:
     if len(attachments) > MAX_ATTACHMENTS:
         return TOO_MANY
     for attachment in attachments:
-        if not _NAME.match(attachment.name) or not attachment.name.strip():
+        # `fullmatch`, pas `match` (ticket 8ac28bd1, comme 9f2c134d) : le `$` accepte un
+        # saut de ligne final, « rapport.pptx\n » passait malgré l'exclusion des contrôles.
+        if not _NAME.fullmatch(attachment.name) or not attachment.name.strip():
             return NAME_INVALID
         # Un caractère nul n'apparaît pas dans un fichier texte : c'est un binaire que le
         # navigateur a lu comme du texte.

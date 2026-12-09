@@ -30,6 +30,7 @@ from pathlib import Path
 
 import structlog
 
+from ossie_studio.cartographie.errors import CartographieError
 from ossie_studio.cartographie.model import (
     BPMN,
     BUSINESS_PROCESS,
@@ -41,8 +42,10 @@ from ossie_studio.cartographie.model import (
     CartoType,
     parse_type,
 )
+from ossie_studio.drafts.migrations import migrating
 from ossie_studio.referentiels.model import dump_model
 from ossie_studio.roundtrip import write_document
+from ossie_studio.tree_guard import crosses_link, is_plain_file
 
 log = structlog.get_logger(__name__)
 
@@ -57,7 +60,8 @@ _FORMAT_TEXT = (
 
 def is_migrated(root: Path) -> bool:
     """La vue porte le repère : seul `x-details` dit le standard de détail."""
-    return (root / FORMAT_PATH).is_file()
+    # Un repère lié n'en est pas un (ticket 15e80eea) : il désignerait un fichier du serveur.
+    return is_plain_file(root, root / FORMAT_PATH)
 
 
 def effective_details(
@@ -80,10 +84,20 @@ def _legacy_types(root: Path) -> list[tuple[Path, CartoType]]:
     types_dir = root / TYPES_DIR
     out: list[tuple[Path, CartoType]] = []
     for file in sorted(types_dir.glob(f"*{TYPE_SUFFIX}")) if types_dir.is_dir() else []:
+        # Un type lié n'est ni lu ni migré (tickets 280c9dc9, 15e80eea) : sa réécriture
+        # serait refusée (`write_document`), et ce refus ferait échouer toute écriture
+        # de l'espace, puisque cette migration précède chacune.
+        if crosses_link(root, file):
+            continue
         try:
             ctype = parse_type(file.name[: -len(TYPE_SUFFIX)], file.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, ValueError):
-            continue  # illisible : signalé par la lecture de la cartographie
+        # Bug 29dcd999 : `parse_type` lève `CartographieError` (« type_unreadable »), qui
+        # n'est pas une `ValueError`. Sans elle ici, un seul type abîmé dans Git (YAML
+        # cassé, marqueurs de fusion) faisait échouer toute écriture du brouillon, dans
+        # tous les domaines. Le fichier est sauté, jamais réécrit : la lecture de la
+        # cartographie le signale, sa réparation se fait dans Git.
+        except (CartographieError, OSError, UnicodeDecodeError, ValueError):
+            continue
         if ctype.archimate == BUSINESS_PROCESS and ctype.details is None:
             out.append((file, ctype))
     return out
@@ -91,6 +105,11 @@ def _legacy_types(root: Path) -> list[tuple[Path, CartoType]]:
 
 def _stamp(root: Path) -> None:
     target = root / FORMAT_PATH
+    # Jamais à travers un lien (ticket 280c9dc9). Le repère manque alors : la migration
+    # se rejoue à chaque écriture, sans effet, plutôt que de bloquer l'espace.
+    if crosses_link(root, target):
+        log.warning("cartographie_format_stamp_skipped_link")
+        return
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(_FORMAT_TEXT, encoding="utf-8")
 
@@ -106,8 +125,10 @@ def migrate_before_write(root: Path) -> None:
         return
     for file, ctype in legacy:
         ctype.details = (BPMN,)
-        # Aller-retour (14bb8eb8) : seule la ligne ajoutée bouge.
-        write_document(file, ctype.document(), dump_model)
+        # Aller-retour (14bb8eb8) : seule la ligne ajoutée bouge. Un échec nomme ce type
+        # (décision de Gael, ticket 29dcd999 : refus nommé, jamais une erreur 500).
+        with migrating(root, file):
+            write_document(file, ctype.document(), dump_model)
     _stamp(root)
     log.info("cartographie_format_migrated", types=[c.slug for _f, c in legacy])
 

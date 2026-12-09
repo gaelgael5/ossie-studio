@@ -42,6 +42,7 @@ from ossie_studio.domains.documents import (
     Dataset,
     Domain,
     DomainError,
+    asset_file,
     domain_file_names,
     list_domains,
     write_domain,
@@ -51,7 +52,6 @@ from ossie_studio.governance.tags import normalize_tag_id
 from ossie_studio.parsers.conventions import SchemaReadError
 from ossie_studio.parsers.enum_members import enum_members_of
 from ossie_studio.sources.asset_files import load_asset
-from ossie_studio.sources.paths import safe_assets_path
 from ossie_studio.sources.referentiel_links import link_of
 
 if TYPE_CHECKING:
@@ -193,18 +193,15 @@ def _domain_files(root: Path, name: str) -> dict[str, bytes]:
 
 
 def _asset_loader(root: Path, source: str) -> Callable[[str], dict[str, Any] | None]:
-    """Lit (une fois) les assets d'une source ; None : absent ou illisible."""
+    """Lit (une fois) les assets d'une source ; None : absent, illisible, ou chemin
+    hors de `sources/<source>/assets/` (ticket df6793fa, contrôlé par `asset_file`)."""
     cache: dict[str, dict[str, Any] | None] = {}
-    try:
-        assets_dir: Path | None = safe_assets_path(root, source)
-    except ValueError:
-        assets_dir = None
 
     def load(path: str) -> dict[str, Any] | None:
         if path not in cache:
-            file = assets_dir / path if assets_dir is not None else None
+            file = asset_file(root, AssetRef(source, path))
             try:
-                cache[path] = load_asset(file) if file is not None and file.is_file() else None
+                cache[path] = load_asset(file) if file is not None else None
             except (SchemaReadError, OSError):
                 cache[path] = None
         return cache[path]

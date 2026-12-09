@@ -55,7 +55,11 @@ from ossie_studio.cartographie.history import FileDates
 from ossie_studio.cartographie.model import CARTO_DIR, CartoObject
 from ossie_studio.cartographie.rights import require_drawing_rights
 from ossie_studio.cartographie.space import Cartographie, read_cartographie
-from ossie_studio.cartographie.type_lock_rules import locked_ends, refuse_locked_ends
+from ossie_studio.cartographie.type_lock_rules import (
+    locked_ends,
+    refuse_locked,
+    refuse_locked_ends,
+)
 from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
 from ossie_studio.profiles.kind_guard import require_kind
@@ -110,6 +114,17 @@ def _rules_name(path: str) -> str:
     return path.rsplit("/", 1)[-1].removesuffix(RULES_SUFFIX)
 
 
+def _retained_refs(diagram: Diagram, space: Cartographie) -> list[str]:
+    """Les objets et relations retenus par un modèle, en `type/CLÉ`, dans l'ordre de ses
+    `documents` (bug 3b52c6c7). Le fichier du modèle n'écrit que des clés nues (format du
+    composant, inchangé) : seul le document chargé dit le type. Une clé sans document
+    lisible dans la vue n'y figure pas ; la lecture du modèle la signale déjà."""
+    retained = {*diagram.elements, *diagram.relationships}
+    by_path = {path: obj for path, obj in space.objects.values()}
+    found = (by_path[d] for d in diagram.documents if d in by_path)
+    return list(dict.fromkeys(obj.ref for obj in found if obj.key in retained))
+
+
 def _summary(read: DiagramRead, space: Cartographie) -> dict[str, Any]:
     """Ce que montre la vignette d'un modèle (sans dates ni état du brouillon)."""
     diagram = read.diagram
@@ -131,6 +146,7 @@ def _summary(read: DiagramRead, space: Cartographie) -> dict[str, Any]:
             "elements": 0,
             "relationships": 0,
             "keys": [],
+            "refs": [],
             "unused_documents": 0,
             "preview": {"boxes": [], "links": []},
         }
@@ -145,6 +161,7 @@ def _summary(read: DiagramRead, space: Cartographie) -> dict[str, Any]:
         "elements": len(diagram.elements),
         "relationships": len(diagram.relationships),
         "keys": [*diagram.elements, *diagram.relationships],
+        "refs": _retained_refs(diagram, space),
         "unused_documents": sum(1 for p in read.problems if p.code == "model_document_unused"),
         "preview": preview(diagram, read.graphic, space),
     }
@@ -303,6 +320,14 @@ def _refuse_locked_relation(root: Path, relation: CartoObject) -> None:
     refuse_locked_ends(root, relation.ref, relation.source, relation.target)
 
 
+def _refuse_locked_object(root: Path, obj: CartoObject) -> None:
+    """Un objet verrouillé modifié dans l'inspecteur du diagramme (bug 8e3d90ce) : refusé
+    comme sur sa fiche, par la même règle (`refuse_locked` : verrou de fiche, verrou du type
+    sur un objet importé, relation dont une extrémité est verrouillée). L'inspecteur ne
+    passe pas par la route de la fiche : sans ce refus, il contournait le verrou."""
+    refuse_locked(root, obj.type, obj.key)
+
+
 @router.put("/{slug}")
 async def save_model(
     conn: ConnDep,
@@ -345,6 +370,7 @@ async def save_model(
             changes=changes,
             prune=body.retirer_disparus,
             refuse_relation=_refuse_locked_relation,
+            refuse_object=_refuse_locked_object,
         )
         space = read_cartographie(root)
         return {

@@ -85,7 +85,8 @@ def _style(raw: object) -> tuple[NodeStyle | None, str]:
         value = raw.get(name)
         if value in (None, ""):
             continue
-        if not isinstance(value, str) or not COLOR.match(value):
+        # `fullmatch` (ticket 3535728a) : `$` laissait passer un saut de ligne final.
+        if not isinstance(value, str) or not COLOR.fullmatch(value):
             return None, f"{name}:{value}"
         values[name] = value.lower()
     motif = raw.get("motif")

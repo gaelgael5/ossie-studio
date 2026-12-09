@@ -24,7 +24,8 @@ from ossie_studio.contrats.format import load_contracts
 from ossie_studio.domains.documents import list_domains
 from ossie_studio.parsers.conventions import SCHEMA_SUFFIX, SchemaReadError, load_schema
 from ossie_studio.sources.asset_files import extend_name
-from ossie_studio.sources.paths import ASSETS_DIR, safe_source_path
+from ossie_studio.sources.paths import plain_assets_dir
+from ossie_studio.tree_guard import is_plain_file
 
 
 @dataclass(frozen=True)
@@ -67,8 +68,8 @@ class SourceImpacts:
         }
 
 
-def _enriched(extend: Path) -> bool:
-    if not extend.is_file():
+def _enriched(root: Path, extend: Path) -> bool:
+    if not is_plain_file(root, extend):
         return False
     try:
         data = load_schema(extend.read_text(encoding="utf-8"))
@@ -78,13 +79,18 @@ def _enriched(extend: Path) -> bool:
 
 
 def _assets(root: Path, slug: str) -> list[AssetImpact]:
-    assets = safe_source_path(root, slug) / ASSETS_DIR
-    if not assets.is_dir():
+    # Ticket aa40657e (règle de `tree_guard`) : un asset atteint à travers un lien
+    # symbolique (fichier, `assets/`, dossier de la source, `sources/`) compte comme absent ;
+    # la fenêtre de suppression ne l'annonce pas. `rglob` rend les fichiers liés.
+    assets = plain_assets_dir(root, slug)
+    if assets is None or not assets.is_dir():
         return []
     out: list[AssetImpact] = []
     for schema in sorted(assets.rglob(f"*{SCHEMA_SUFFIX}")):
+        if not is_plain_file(root, schema):
+            continue
         rel = schema.relative_to(assets).as_posix()
-        out.append(AssetImpact(rel, _enriched(schema.parent / extend_name(schema.name))))
+        out.append(AssetImpact(rel, _enriched(root, schema.parent / extend_name(schema.name))))
     return out
 
 

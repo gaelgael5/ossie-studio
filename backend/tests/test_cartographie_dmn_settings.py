@@ -180,6 +180,15 @@ def test_ecriture_refuse_une_couleur_invalide(tmp_path: Path) -> None:
     assert parse_dmn_settings({"admis": {"decision": []}}).admitted == {}
 
 
+def test_couleur_suivie_d_un_saut_de_ligne_refusee(tmp_path: Path) -> None:
+    """Ticket 3535728a : `$` admettait un saut de ligne final, recopié ensuite tel quel."""
+    root = _root(tmp_path)
+    with pytest.raises(CartographieError) as refused:
+        write_dmn_settings(root, {"styles": {"BusinessObject": {"fond": "#fff4cc\n"}}})
+    assert refused.value.code == "dmn_settings_invalid"
+    assert not (root / DMN_SETTINGS_PATH).exists()
+
+
 # --- API ------------------------------------------------------------------------------------
 
 

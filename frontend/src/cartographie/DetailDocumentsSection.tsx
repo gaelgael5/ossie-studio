@@ -32,6 +32,8 @@ export interface DetailKind {
   /** Aucun document, en lecture seule. */
   none: string
   queryKey: string
+  /** L'espace et la branche que lit `list` : ils font partie de la clé de cache. */
+  scope: readonly [spaceId: string, branchId: string]
   list: () => Promise<DetailDocument[]>
   attach: (key: string, detailOf: string) => Promise<unknown>
   pathOf: (key: string) => string
@@ -60,7 +62,11 @@ export function DetailDocumentsSection({
   const queryClient = useQueryClient()
   const [mode, setMode] = useState<'idle' | 'new' | 'attach'>('idle')
   const [picked, setPicked] = useState('')
-  const all = useQuery({ queryKey: [kind.queryKey, 'detail-section'], queryFn: kind.list })
+  // Ticket 8e1892c7 : l'espace et la branche dans la clé. Sans eux, changer de branche
+  // (simple changement d'état, la fiche n'est pas remontée) servait la liste de l'ancienne.
+  // `kind.queryKey` en tête garde l'invalidation par préfixe ; le suffixe la distingue de
+  // la liste de l'onglet, rangée sous `[queryKey, espace, branche]` dans une autre forme.
+  const all = useQuery({ queryKey: [kind.queryKey, ...kind.scope, 'detail-section'], queryFn: kind.list })
   const docs = all.data ?? []
   const nameOf = (key: string) => docs.find((d) => d.key === key)?.name || key
   const candidates = docs.filter((d) => !attached.includes(d.key))

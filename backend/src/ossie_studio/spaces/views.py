@@ -29,6 +29,7 @@ from ossie_studio.drafts.store import DraftChange, DraftObject
 from ossie_studio.read_timing import DRAFT_LOAD, VIEW_LOCK_WAIT, WORKTREE, locked, step
 from ossie_studio.spaces.gitcli import run_git
 from ossie_studio.spaces.workdir import WorkdirError, WorkdirManager
+from ossie_studio.tree_guard import LinkedPathError, crosses_link, read_plain_bytes
 
 log = structlog.get_logger(__name__)
 
@@ -209,6 +210,16 @@ def _prepare_view_dir(view: Path) -> bool:
 def _apply(view: Path, objects: list[DraftObject]) -> None:
     for obj in objects:
         target = view / obj.path
+        # Règle de sécurité (ticket 280c9dc9) : git recrée dans la vue les liens
+        # symboliques poussés sur la forge ; écrire ou supprimer à travers l'un d'eux
+        # touche un fichier du serveur, jusqu'à `askpass.sh` que git exécute avec les
+        # jetons. L'objet est ignoré, volontairement, plutôt que refusé : tout geste
+        # sur le brouillon reconstruit la vue, « Annuler » compris, et un refus ici
+        # enfermerait la personne avec un objet qu'elle ne pourrait plus retirer. La
+        # restauration d'une archive et la publication, elles, refusent.
+        if crosses_link(view, target):
+            log.warning("draft_object_skipped_link", path=obj.path)
+            continue
         if obj.content is None:
             target.unlink(missing_ok=True)
             continue
@@ -239,6 +250,16 @@ async def capture_changes(ctx: ViewContext) -> list[DraftChange]:
         blobs[path] = meta.split()[2]
     changes: list[DraftChange] = []
     for status, path in entries:
-        content = None if status.startswith("D") else (ctx.path / path).read_bytes()
+        content = None
+        if not status.startswith("D"):
+            # Un lien n'entre jamais dans le brouillon (ticket 280c9dc9) : une écriture
+            # qui déplace ou crée un lien le ferait capter comme un fichier, avec pour
+            # contenu celui de sa cible — un fichier du serveur, que la personne
+            # relirait ensuite dans son brouillon. L'écriture entière est refusée.
+            try:
+                content = read_plain_bytes(ctx.path, ctx.path / path)
+            except LinkedPathError:
+                log.warning("draft_capture_refused_link", path=path)
+                raise WorkdirError("draft_path_invalid") from None
         changes.append(DraftChange(path=path, current_blob=blobs.get(path), content=content))
     return changes

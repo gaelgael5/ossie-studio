@@ -44,7 +44,13 @@ from ossie_studio.referentiels.repo import model_path, values_path
 from ossie_studio.referentiels.values import dump_values
 from ossie_studio.secretstore.categories import SECRET_CATEGORIES
 from tests.space_fixture import ApiSpace, forge_edit, make_api_space
-from tests.test_import_rest import MODEL, _closed_port, _draft, _everything_stored
+from tests.test_import_rest import (
+    MODEL,
+    _closed_port,
+    _draft,
+    _everything_stored,
+    loopback_api,
+)
 
 API_KEY = "cle-api-tres-secrete-3131"
 CLIENT_ID = "client-ossie"
@@ -83,6 +89,7 @@ def _client_of(headers: dict[str, str], form: dict[str, str]) -> tuple[str, str,
 def provider(monkeypatch: pytest.MonkeyPatch) -> Iterator[Provider]:
     for name in ("http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY"):
         monkeypatch.delenv(name, raising=False)
+    loopback_api(monkeypatch)
     received: list[dict[str, Any]] = []
     tokens: list[dict[str, Any]] = []
     base: list[str] = []
