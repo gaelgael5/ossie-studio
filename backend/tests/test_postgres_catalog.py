@@ -232,6 +232,9 @@ class _RefusingConn:
     async def fetchval(self, _sql: str) -> object:
         raise asyncpg.InsufficientPrivilegeError("permission refusée : texte du serveur")
 
+    async def fetch(self, _sql: str) -> list[object]:
+        raise asyncpg.InsufficientPrivilegeError("permission refusée : texte du serveur")
+
     async def close(self) -> None:
         self.closed = True
 
@@ -253,5 +256,25 @@ async def test_verify_requete_refusee_code_nomme_connexion_fermee(
     assert exc.value.code == "db_query_failed"
     assert conn.closed
     # `from None` : ni cause ni contexte, le texte du serveur ne suit pas l'erreur.
+    assert exc.value.__cause__ is None and exc.value.__suppress_context__
+    assert "texte du serveur" not in str(exc.value)
+
+
+async def test_list_structure_requete_refusee_code_nomme_connexion_fermee(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ticket 29c0e047, constat 3 : comme `verify` (e55b1c64), une requête refusée en
+    listant les tables devient `db_query_failed`, connexion fermée ; avant, la
+    `PostgresError` sortait brute, avec le texte du serveur."""
+    conn = _RefusingConn()
+
+    async def connect(_self: PostgresEngine, _params: dict[str, str], _pw: str) -> _RefusingConn:
+        return conn
+
+    monkeypatch.setattr(PostgresEngine, "_connect", connect)
+    with pytest.raises(DbEngineError) as exc:
+        await PostgresEngine().list_structure({"host": "h"}, "secret")
+    assert exc.value.code == "db_query_failed"
+    assert conn.closed
     assert exc.value.__cause__ is None and exc.value.__suppress_context__
     assert "texte du serveur" not in str(exc.value)

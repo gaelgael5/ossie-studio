@@ -27,7 +27,8 @@ from ossie_studio.sources.asset_files import asset_name_of, is_extend_name
 from ossie_studio.sources.collect_core import RAW_DIR
 from ossie_studio.sources.explorer import list_source_slugs
 from ossie_studio.sources.explorer_graph import ReferenceGraph
-from ossie_studio.sources.paths import ASSETS_DIR, SOURCES_DIR, is_raw_path, safe_assets_path
+from ossie_studio.sources.paths import ASSETS_DIR, SOURCES_DIR, is_raw_path, plain_assets_dir
+from ossie_studio.tree_guard import is_plain_file
 
 
 @dataclass(frozen=True)
@@ -63,12 +64,16 @@ def asset_names(workdir: Path) -> dict[str, set[str]]:
     """Fichiers d'assets de chaque source, dans la copie lue (ma vue)."""
     out: dict[str, set[str]] = {}
     for slug in list_source_slugs(workdir):
-        try:
-            directory = safe_assets_path(workdir, slug)
-        except ValueError:
-            continue
-        if directory.is_dir():
-            out[slug] = {p.name for p in directory.iterdir() if is_schema_name(p.name)}
+        # Ticket aa40657e (règle de `tree_guard`) : un `assets/` atteint à travers un lien
+        # symbolique, ou un fichier lié, n'est pas un asset de la vue (il deviendrait un
+        # « orphelin ») ; `plain_assets_dir` refuse aussi un slug hors règle.
+        directory = plain_assets_dir(workdir, slug)
+        if directory is not None and directory.is_dir():
+            out[slug] = {
+                p.name
+                for p in directory.iterdir()
+                if is_schema_name(p.name) and is_plain_file(workdir, p)
+            }
     return out
 
 

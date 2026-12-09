@@ -1,0 +1,62 @@
+"""Gestes de curation communs à l'écran et à l'agent (`sources/curation_actions.py`) :
+ce qui se vérifie sans base, avec une cible qui applique l'écriture dans un arbre local
+comme le fait `commit_to_branch` (garde `writing_under` comprise)."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
+
+from ossie_studio.sources.curation_actions import UnknownFieldsError, enrich
+from ossie_studio.tree_guard import LinkedPathError, writing_under
+from tests.linked_assets import (
+    LEAK_NAME,
+    LEAK_SOURCE,
+    LINK_FORMS,
+    PLAIN_NAME,
+    PLAIN_SOURCE,
+    has_plain,
+    linked_assets,
+)
+
+
+@dataclass
+class _LocalTarget:
+    """Écrit dans `root` (une vue), en mode strict comme l'agent."""
+
+    root: Path
+    strict: bool = True
+
+    async def write(
+        self, intent: str, fn: Callable[[Path], None], *, expect_head: str | None = None
+    ) -> str | None:
+        with writing_under(self.root):
+            fn(self.root)
+        return None
+
+
+@pytest.mark.parametrize("form", LINK_FORMS)
+async def test_enrichir_strict_asset_en_lien_symbolique_non_lu(tmp_path: Path, form: str) -> None:
+    # Ticket aa40657e : en mode strict, `_properties` lisait les champs de l'asset à travers
+    # le lien ; le refus « champ inconnu » révélait alors le contenu du fichier visé. L'asset
+    # compte comme absent : c'est l'écriture qui est refusée (lien), jamais le champ.
+    tree = linked_assets(tmp_path, form)
+    target = _LocalTarget(tree.root)
+    with pytest.raises(LinkedPathError):
+        await enrich(target, LEAK_SOURCE, LEAK_NAME, None, {"inconnu": {"description": "x"}})  # type: ignore[arg-type]
+    assert tree.intact()
+
+
+@pytest.mark.parametrize("form", [f for f in LINK_FORMS if has_plain(f)])
+async def test_enrichir_strict_asset_ordinaire_champs_verifies(tmp_path: Path, form: str) -> None:
+    tree = linked_assets(tmp_path, form)
+    target = _LocalTarget(tree.root)
+    with pytest.raises(UnknownFieldsError) as exc:
+        await enrich(target, PLAIN_SOURCE, PLAIN_NAME, None, {"inconnu": {"description": "x"}})  # type: ignore[arg-type]
+    assert exc.value.fields == ["inconnu"]
+    await enrich(target, PLAIN_SOURCE, PLAIN_NAME, None, {"montant": {"description": "Total"}})  # type: ignore[arg-type]
+    extend = tree.root / "sources" / PLAIN_SOURCE / "assets" / "commande.extend.yaml"
+    assert "Total" in extend.read_text(encoding="utf-8")

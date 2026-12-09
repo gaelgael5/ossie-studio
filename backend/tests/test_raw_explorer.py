@@ -33,6 +33,7 @@ from ossie_studio.sources.explorer import (
     SourceIndex,
     build_source_index,
     clear_caches,
+    collect_source_entries,
     git_blob_id,
     match_counts,
     search_objects,
@@ -41,7 +42,9 @@ from ossie_studio.sources.explorer import (
 from ossie_studio.sources.manifest import SourceManifest, dump_manifest
 from ossie_studio.sources.raw_facts import IndexedSources, file_facts
 from ossie_studio.sources.raw_index import RawIndex, with_raw
+from ossie_studio.tree_guard import LinkedPathError
 from tests.conftest import create_plain_user, login
+from tests.linked_assets import LEAK_NAME, LEAK_SOURCE, leak_source_dir, linked_assets
 from tests.raw_helpers import forge_collect, store_raw
 from tests.space_fixture import ApiSpace, forge_edit, make_api_space
 
@@ -945,3 +948,31 @@ async def test_api_scan_sans_collecte_en_base_garde_celui_de_la_branche(
         await db_delete_raw(conn, _uuid.UUID(sp.space_id), "app")
     scan = (await sp.client.get(f"{sp.base}/sources/app/scan")).json()["fichiers"]
     assert [f["path"] for f in scan] == ["src/Domain/Order.cs"]
+
+
+# --- Asset retenu atteint à travers un lien symbolique (ticket aa40657e) ---------------
+
+
+@pytest.mark.parametrize("form", ["fichier", "dossier_assets"])
+def test_objet_dont_l_asset_est_en_lien_symbolique_non_retenu(tmp_path: Path, form: str) -> None:
+    # `collect_source_entries` comptait comme retenu un objet dont l'asset n'existait qu'à
+    # travers un lien (`is_file()` suit le lien).
+    tree = linked_assets(tmp_path, form)
+    raw = leak_source_dir(tree, form) / "raw"
+    raw.mkdir()
+    for name in (LEAK_NAME, "autre.schema.yaml"):
+        (raw / name).write_text(_schema("Objet"), encoding="utf-8")
+    badges = {o.file: o.badges for o in collect_source_entries(tree.root, LEAK_SOURCE).objects}
+    assert BADGE_RETAINED not in badges[LEAK_NAME]
+    # Forme « fichier » : l'asset ordinaire voisin reste retenu.
+    assert (BADGE_RETAINED in badges["autre.schema.yaml"]) == (form == "fichier")
+    assert tree.intact()
+
+
+@pytest.mark.parametrize("form", ["dossier_source", "dossier_sources"])
+def test_source_en_lien_symbolique_refusee_par_l_explorateur(tmp_path: Path, form: str) -> None:
+    # Le dossier de la source lui-même passe par un lien : refusé (`safe_source_path`,
+    # ticket 2d2b77d2), rien n'est lu à travers lui.
+    tree = linked_assets(tmp_path, form)
+    with pytest.raises(LinkedPathError):
+        collect_source_entries(tree.root, LEAK_SOURCE)

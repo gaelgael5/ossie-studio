@@ -51,10 +51,10 @@ from ossie_studio.sources.collect_core import (
 )
 from ossie_studio.sources.manifest import SALESFORCE_TYPE, ManifestError, parse_manifest
 from ossie_studio.sources.paths import (
-    ASSETS_DIR,
     MANIFEST_FILENAME,
     SOURCES_DIR,
     VIEWS_DIR,
+    plain_assets_dir,
     safe_source_path,
 )
 from ossie_studio.sources.sql_extract import sql_schemas
@@ -66,6 +66,7 @@ from ossie_studio.sources.tri import (
     rule_label,
     with_sql_schema,
 )
+from ossie_studio.tree_guard import is_plain_file
 
 MODES: tuple[str, ...] = ("origin", "kind", "parser")
 GIT_SOURCE_TYPE = "git"
@@ -951,7 +952,9 @@ def collect_source_entries(workdir: Path, slug: str) -> SourceEntries:
     raw_dir = source_dir / RAW_DIR
     if not raw_dir.is_dir():
         return build_source_entries(slug, meta, None)
-    assets_dir = source_dir / ASSETS_DIR
+    # Ticket aa40657e (règle de `tree_guard`) : un asset atteint à travers un lien
+    # symbolique n'est pas retenu (`is_file()` le suivait).
+    assets_dir = plain_assets_dir(workdir, slug)
     schemas = [
         (path.name, schema_summary(path))
         for path in sorted(raw_dir.iterdir())
@@ -965,7 +968,9 @@ def collect_source_entries(workdir: Path, slug: str) -> SourceEntries:
         schemas=schemas,
         origins=tech_origins(manifests),
         retained=(
-            {p.name for p in assets_dir.iterdir() if p.is_file()} if assets_dir.is_dir() else set()
+            {p.name for p in assets_dir.iterdir() if is_plain_file(workdir, p)}
+            if assets_dir is not None and assets_dir.is_dir()
+            else set()
         ),
         full_schema=lambda name: with_sql_schema(_full_schema(raw_dir / name), sql.get(name, "")),
         anchors=lambda name: view_anchors(source_dir / VIEWS_DIR / _view_name(name)),

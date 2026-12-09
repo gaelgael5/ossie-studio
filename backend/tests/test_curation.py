@@ -19,6 +19,7 @@ from ossie_studio.sources.curation import (
     build_review,
     curation_objects,
     enrich_asset_fn,
+    is_retained,
     read_enrichment,
     read_object_detail,
     read_source_assets,
@@ -33,13 +34,18 @@ from ossie_studio.sources.curation import (
 )
 from ossie_studio.sources.manifest import SourceManifest, dump_manifest
 from ossie_studio.sources.tri import TriRule, compile_rules
+from ossie_studio.tree_guard import LinkedPathError, writing_under
+from tests.link_repo import LinkedTree, linked_tree
 from tests.linked_assets import (
     LEAK_MARK,
     LEAK_NAME,
     LEAK_SOURCE,
+    LEAK_TEXT,
     LINK_FORMS,
     PLAIN_NAME,
+    PLAIN_PATH,
     PLAIN_SOURCE,
+    PLAIN_TEXT,
     has_plain,
     linked_assets,
 )
@@ -907,6 +913,17 @@ def test_curation_asset_ordinaire_voisin_d_un_lien_lu(tmp_path: Path, form: str)
     assert detail is not None and [f.retained for f in detail.fields] == [True]
 
 
+@pytest.mark.parametrize("form", LINK_FORMS)
+def test_curation_objet_retenu_asset_en_lien_symbolique_absent(tmp_path: Path, form: str) -> None:
+    # Ticket aa40657e : la route « retenir » lisait l'existence de l'asset à travers le lien
+    # (droit « modifier » exigé au lieu de « créer ») ; un dossier lié levait même
+    # `LinkedPathError` depuis 2d2b77d2.
+    tree = linked_assets(tmp_path, form)
+    assert is_retained(tree.root, LEAK_SOURCE, LEAK_NAME) is False
+    assert is_retained(tree.root, PLAIN_SOURCE, PLAIN_NAME) is has_plain(form)
+    assert is_retained(tree.root, PLAIN_SOURCE, "absent.schema.yaml") is False
+
+
 def test_curation_racine_derriere_un_lien_asset_ordinaire_lu(tmp_path: Path) -> None:
     # La racine de la vue n'est pas examinée (`tree_guard`) : un volume monté derrière un
     # lien ne doit pas rendre tous les assets absents.
@@ -916,3 +933,135 @@ def test_curation_racine_derriere_un_lien_asset_ordinaire_lu(tmp_path: Path) -> 
     assert list(read_source_assets(alias, PLAIN_SOURCE)) == [PLAIN_NAME]
     assert read_enrichment(alias, PLAIN_SOURCE, PLAIN_NAME) is not None
     assert read_enrichment(alias, LEAK_SOURCE, LEAK_NAME) is None
+
+
+# --- Écritures de curation à travers un dossier lié (ticket 2d2b77d2) ----------------
+#
+# `safe_source_path` résolvait le chemin, liens compris, avant de le contrôler : un
+# `sources/`, `sources/<slug>/` ou `assets/` lié faisait écrire (ou supprimer) l'asset dans
+# le dossier visé par le lien, hors de la vue. Les écrivains tournent ici sous
+# `writing_under(vue)`, comme dans `commit_to_branch`.
+
+# Forme → (lien, dossier de la cible où l'asset visé aboutirait, relatif à la cible).
+_WRITE_LINK_FORMS: dict[str, tuple[dict[str, str], str]] = {
+    "sources_lie": ({"sources": "{outside}"}, f"{LEAK_SOURCE}/assets"),
+    "source_lie": ({f"sources/{LEAK_SOURCE}": "{outside}"}, "assets"),
+    "assets_lie": ({f"sources/{LEAK_SOURCE}/assets": "{outside}"}, ""),
+}
+# Forme → dossier du manifeste de `crm` dans la cible du lien.
+_MANIFEST_FORMS = {"sources_lie": LEAK_SOURCE, "source_lie": ""}
+
+
+def _write_linked(tmp_path: Path, form: str) -> LinkedTree:
+    """Un arbre où le dossier des assets de `crm` passe par un lien vers un dossier du
+    serveur ; ce dossier contient déjà l'asset visé, et le manifeste quand la forme le
+    permet (pour qu'enrichir, supprimer ou régler le tri y trouvent quelque chose)."""
+    links, assets_rel = _WRITE_LINK_FORMS[form]
+    files = {"LISEZMOI.md": "x"} if form == "sources_lie" else {PLAIN_PATH: PLAIN_TEXT}
+    tree = linked_tree(tmp_path, files, links)
+    target = tree.outside / assets_rel
+    target.mkdir(parents=True, exist_ok=True)
+    (target / LEAK_NAME).write_text(LEAK_TEXT, encoding="utf-8")
+    if form in _MANIFEST_FORMS:
+        manifest = SourceManifest(
+            slug=LEAK_SOURCE,
+            label="CRM",
+            type="git",
+            connection="forge",
+            parameters={"repository": "o/r", "branch": "main", "parsers": ["csharp"]},
+        )
+        (tree.outside / _MANIFEST_FORMS[form] / "manifest.yaml").write_text(
+            dump_manifest(manifest), encoding="utf-8"
+        )
+    return tree
+
+
+def _snapshot(directory: Path) -> dict[str, bytes | None]:
+    """Tout ce que contient le dossier, sous-dossiers compris (None pour un dossier)."""
+    return {
+        p.relative_to(directory).as_posix(): (p.read_bytes() if p.is_file() else None)
+        for p in sorted(directory.rglob("*"))
+    }
+
+
+_WRITERS = {
+    "retenir": lambda: retain_asset_fn(LEAK_SOURCE, "neuf.schema.yaml", None, _LEAK_RAW),
+    "enrichir": lambda: enrich_asset_fn(LEAK_SOURCE, LEAK_NAME, {"description": "x"}, {}),
+    "supprimer": lambda: remove_asset_fn(LEAK_SOURCE, LEAK_NAME),
+    "rafraichir": lambda: refresh_assets_fn(LEAK_SOURCE, None, {LEAK_NAME: _LEAK_RAW}),
+}
+
+
+@pytest.mark.parametrize("writer", _WRITERS)
+@pytest.mark.parametrize("form", _WRITE_LINK_FORMS)
+def test_curation_ecriture_a_travers_un_dossier_lie_refusee(
+    tmp_path: Path, form: str, writer: str
+) -> None:
+    tree = _write_linked(tmp_path, form)
+    before = _snapshot(tree.outside)
+    with writing_under(tree.root), pytest.raises(LinkedPathError):
+        _WRITERS[writer]()(tree.root)
+    assert _snapshot(tree.outside) == before
+
+
+@pytest.mark.parametrize("form", _MANIFEST_FORMS)
+def test_curation_regles_de_tri_a_travers_un_dossier_lie_refusees(
+    tmp_path: Path, form: str
+) -> None:
+    tree = _write_linked(tmp_path, form)
+    before = _snapshot(tree.outside)
+    rules = [{"target": "object-name", "pattern": "*Dto", "kind": "glob", "label": "DTO"}]
+    with writing_under(tree.root), pytest.raises(LinkedPathError):
+        set_tri_rules_fn(LEAK_SOURCE, rules)(tree.root)
+    assert _snapshot(tree.outside) == before
+
+
+def test_curation_ecriture_lien_interne_au_depot_refusee(tmp_path: Path) -> None:
+    # Un lien vers un autre dossier du dépôt est refusé lui aussi (Latitude du ticket,
+    # règle de `tree_guard` depuis 280c9dc9) : la cible n'est pas le chemin nommé.
+    tree = linked_assets(tmp_path, "dossier_source")
+    before = _snapshot(tree.root / "stockage")
+    with writing_under(tree.root), pytest.raises(LinkedPathError):
+        retain_asset_fn(LEAK_SOURCE, "neuf.schema.yaml", None, _LEAK_RAW)(tree.root)
+    assert _snapshot(tree.root / "stockage") == before
+
+
+def test_curation_ecriture_lien_vers_une_autre_source_refusee(tmp_path: Path) -> None:
+    # `sources/crm` lié vers `sources/api` : la cible résolue restait sous `sources/`, le
+    # contrôle résolu l'acceptait et l'asset de `crm` s'écrivait dans les assets d'`api`.
+    tree = linked_tree(tmp_path, {PLAIN_PATH: PLAIN_TEXT}, {f"sources/{LEAK_SOURCE}": "api"})
+    api_dir = tree.root / "sources" / PLAIN_SOURCE
+    before = _snapshot(api_dir)
+    with writing_under(tree.root), pytest.raises(LinkedPathError):
+        retain_asset_fn(LEAK_SOURCE, "neuf.schema.yaml", None, _LEAK_RAW)(tree.root)
+    assert _snapshot(api_dir) == before
+
+
+@pytest.mark.parametrize("writer", ["retenir", "enrichir"])
+def test_curation_ecriture_racine_derriere_un_lien_et_assets_lie_refusee(
+    tmp_path: Path, writer: str
+) -> None:
+    # Vue montée derrière un lien : le chemin résolu rendu par `safe_source_path` n'était
+    # plus sous la racine non résolue, `check_write_target` ne contrôlait plus que le
+    # fichier, et l'écriture passait par l'`assets/` lié.
+    tree = _write_linked(tmp_path, "assets_lie")
+    alias = tmp_path / "alias"
+    alias.symlink_to(tree.root)
+    before = _snapshot(tree.outside)
+    with writing_under(alias), pytest.raises(LinkedPathError):
+        _WRITERS[writer]()(alias)
+    assert _snapshot(tree.outside) == before
+
+
+def test_curation_ecriture_racine_derriere_un_lien_acceptee(tmp_path: Path) -> None:
+    # La racine de la vue n'est pas examinée (volume monté derrière un lien) : l'écriture
+    # ordinaire y passe toujours, et l'asset ordinaire s'enrichit.
+    tree = linked_tree(tmp_path, {PLAIN_PATH: PLAIN_TEXT}, {"autre": "{outside}"})
+    alias = tmp_path / "alias"
+    alias.symlink_to(tree.root)
+    with writing_under(alias):
+        retain_asset_fn(PLAIN_SOURCE, "neuf.schema.yaml", None, _LEAK_RAW)(alias)
+        enrich_asset_fn(PLAIN_SOURCE, PLAIN_NAME, {"description": "Bon"}, {})(alias)
+    assert (tree.root / "sources" / PLAIN_SOURCE / "assets" / "neuf.schema.yaml").is_file()
+    view = read_enrichment(alias, PLAIN_SOURCE, PLAIN_NAME)
+    assert view is not None and view.object.description == "Bon"

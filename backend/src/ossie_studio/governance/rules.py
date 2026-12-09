@@ -156,27 +156,29 @@ def _file_declaring(view: Path, directory: str, value: str) -> str:
     """Le fichier de `directory` qui déclare l'identifiant `value` (le modèle n'en garde
     pas le chemin), avec la règle des lecteurs : la clé `id`, sinon le nom du fichier ;
     à défaut, le dossier lui-même."""
-    for file in sorted((view / directory).rglob("*.yaml")):
+    base = view / directory
+    for file in sorted(base.rglob("*.yaml")):
         try:
             data = yaml.safe_load(file.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, yaml.YAMLError):
+            # Ticket cd5968b4, comme cd2326e5 : un fichier illisible est nommé par la
+            # règle « fichier lisible » ; ici il est passé, la recherche continue.
             continue
-        if isinstance(data, dict) and str(data.get("id") or file.stem) == value:
+        # Ticket 29c0e047 : sans clé `id`, un tag a pour identifiant son chemin sous
+        # `governance/tags/` (hiérarchie par « / », `repo.tags_from`), pas son seul nom de
+        # fichier ; sinon un tag rangé dans un sous-dossier n'était jamais retrouvé.
+        default = file.relative_to(base).as_posix()[:-5] if directory == TAGS_DIR else file.stem
+        if isinstance(data, dict) and str(data.get("id") or default) == value:
             return file.relative_to(view).as_posix()
     return directory
 
 
 def _tag_file_of(view: Path, tag_id: str) -> str:
-    for file in (view / TAGS_DIR).rglob("*.yaml"):
-        try:
-            text = file.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
-            # Ticket cd5968b4, comme cd2326e5 : un fichier non UTF-8 est nommé par la
-            # règle « fichier lisible » ; ici il est passé, la recherche continue.
-            continue
-        if tag_id in text:
-            return file.relative_to(view).as_posix()
-    return tag_path(tag_id)
+    """Le fichier qui déclare le tag `tag_id`, sinon le dossier des tags. Ticket 29c0e047 :
+    la clé `id` lue, comparée exactement ; la recherche par sous-chaîne dans le texte
+    rattachait `rgpd` au fichier de `rgpd-sensible`, et se repliait sur
+    `governance/tags/<id>.yaml`, un fichier qui n'existe pas."""
+    return _file_declaring(view, TAGS_DIR, tag_id)
 
 
 def _tags_in(node: Any) -> Iterator[str]:

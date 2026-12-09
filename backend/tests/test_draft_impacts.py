@@ -6,8 +6,18 @@ import json
 import time
 from pathlib import Path
 
-from ossie_studio.drafts.impacts import compute_impacts, fingerprint
+import pytest
+
+from ossie_studio.drafts.impacts import RefRule, compute_impacts, fingerprint
 from ossie_studio.drafts.store import DraftObject
+from tests.linked_assets import (
+    LEAK_SOURCE,
+    LINK_FORMS,
+    PLAIN_PATH,
+    PLAIN_SOURCE,
+    has_plain,
+    linked_assets,
+)
 
 
 def _put(view: Path, rel: str, value: object) -> None:
@@ -78,3 +88,20 @@ def test_collecte_500_objets_temps(tmp_path: Path) -> None:
     print(f"impacts de 500 objets : {elapsed:.2f}s")
     assert len(impacts) == 500  # chaque asset référent, hors du brouillon
     assert elapsed < 5
+
+
+# --- Asset référent atteint à travers un lien symbolique (ticket aa40657e) -------------
+
+_REF_TEXT = "title: Referent\ntype: object\nproperties:\n  c: {$ref: cible.schema.yaml}\n"
+
+
+@pytest.mark.parametrize("form", LINK_FORMS)
+def test_ref_rule_asset_en_lien_symbolique_absent(tmp_path: Path, form: str) -> None:
+    # `RefRule` parcourait `sources/*/assets/*` par `glob`, qui suit les liens : un fichier
+    # du serveur (ou d'un autre dossier) devenait un objet « impacté » du brouillon.
+    tree = linked_assets(tmp_path, form, leak_text=_REF_TEXT, plain_text=_REF_TEXT)
+    changed = {f"sources/{s}/assets/cible.schema.yaml" for s in (LEAK_SOURCE, PLAIN_SOURCE)}
+    found = RefRule().dependents(tree.root, changed)
+    expected = {PLAIN_PATH: {f"sources/{PLAIN_SOURCE}/assets/cible.schema.yaml"}}
+    assert found == (expected if has_plain(form) else {})
+    assert tree.intact()

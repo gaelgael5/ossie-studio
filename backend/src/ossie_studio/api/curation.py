@@ -31,6 +31,7 @@ from ossie_studio.sources.curation import (
     ReviewDecisions,
     ReviewObject,
     curation_objects,
+    is_retained,
     is_schema_file,
     read_enrichment,
     read_object_detail,
@@ -49,7 +50,6 @@ from ossie_studio.sources.manifest import ManifestError
 from ossie_studio.sources.paths import (
     MANIFEST_FILENAME,
     is_valid_source_slug,
-    safe_assets_path,
     source_rel_dir,
 )
 from ossie_studio.sources.raw_reads import db_raw_docs, db_raw_schemas
@@ -494,7 +494,7 @@ async def retain_source_asset(
     try:
         retained = await workdir.read_branch(
             space.id, branch_slug, space.repo_url, username, token,
-            lambda wc: (safe_assets_path(wc, slug) / body.path).is_file(),
+            lambda wc: is_retained(wc, slug, body.path),
         )  # fmt: skip
     except WorkdirError as exc:
         raise _workdir_error(exc) from None

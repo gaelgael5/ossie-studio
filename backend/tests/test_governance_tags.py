@@ -269,3 +269,36 @@ def test_tag_mal_range_a_cote_d_un_fichier_non_utf8_la_passe_va_au_bout(
     codes = {(f.path, f.message_code) for f in findings}
     assert ("governance/tags/latin.yaml", "file_unreadable") in codes
     assert any(code == "tag_id_mismatch" for _path, code in codes)
+
+
+def test_tag_sans_id_dans_un_sous_dossier_constat_sur_le_fichier(tmp_path: Path) -> None:
+    """Ticket 29c0e047, constat 1 : sans clé `id`, l'identifiant d'un tag est son chemin
+    sous `governance/tags/` (`sous/A B`) ; `_file_declaring` le comparait au seul nom du
+    fichier (`A B`) et posait `governance_id_invalid` sur le dossier."""
+    from ossie_studio.governance.rules import GovernanceRule
+
+    _put(tmp_path, "governance/tags/sous/A B.yaml", b"info: {description: X}\n")
+    _put(tmp_path, "governance/tags/sain.yaml", b"id: sain\n")
+    findings = {(f.path, f.message_code) for f in GovernanceRule().check(tmp_path)}
+    assert findings == {("governance/tags/sous/A B.yaml", "governance_id_invalid")}
+
+
+def test_tag_mal_range_rattache_a_son_fichier_par_l_id_exact(tmp_path: Path) -> None:
+    """Ticket 29c0e047, constat 2 : la recherche par sous-chaîne rattachait le tag `rgpd`
+    au fichier de `rgpd-sensible`. L'identifiant `rgpd` est écrit par un échappement YAML :
+    seul le fichier voisin contient « rgpd » en clair."""
+    from ossie_studio.governance.rules import GovernanceRule
+
+    _put(tmp_path, "governance/tags/rgpd-sensible.yaml", b"id: rgpd-sensible\n")
+    _put(tmp_path, "governance/tags/autre.yaml", b'id: "\\x72gpd"\n')
+    findings = {(f.path, f.message_code) for f in GovernanceRule().check(tmp_path)}
+    assert findings == {("governance/tags/autre.yaml", "tag_id_mismatch")}
+
+
+def test_fichier_d_un_tag_introuvable_aucun_chemin_invente(tmp_path: Path) -> None:
+    """Ticket 29c0e047, constat 2 : sans correspondance, le constat nommait
+    `governance/tags/<id>.yaml`, un fichier qui n'existe pas ; il tombe sur le dossier."""
+    from ossie_studio.governance.rules import _tag_file_of
+
+    _put(tmp_path, "governance/tags/rgpd-sensible.yaml", b"id: rgpd-sensible\n")
+    assert _tag_file_of(tmp_path, "rgpd") == "governance/tags"

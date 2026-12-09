@@ -174,6 +174,10 @@ class PostgresEngine(DatabaseEngine):
                 "WHERE table_schema NOT IN ('pg_catalog', 'information_schema') "
                 "ORDER BY table_schema, table_name"
             )
+        except asyncpg.PostgresError:
+            # Ticket 29c0e047, comme `verify` (e55b1c64) : `db_query_failed`, sans le texte
+            # du serveur (`from None`).
+            raise DbEngineError("db_query_failed") from None
         finally:
             await conn.close()
         return [DbTable(schema=r["table_schema"], name=r["table_name"]) for r in rows]

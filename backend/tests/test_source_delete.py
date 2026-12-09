@@ -22,6 +22,16 @@ from ossie_studio.sources.service import (
     _write_manifest_fn,
     read_sources_tree,
 )
+from ossie_studio.tree_guard import LinkedPathError, writing_under
+from tests.link_repo import linked_tree
+from tests.linked_assets import (
+    LEAK_SOURCE,
+    LINK_FORMS,
+    PLAIN_NAME,
+    PLAIN_SOURCE,
+    has_plain,
+    linked_assets,
+)
 from tests.raw_helpers import forge_collect, raw_in_repo
 from tests.space_fixture import (
     ApiSpace,
@@ -57,6 +67,27 @@ def test_suppression_sans_asset_retire_tout(tmp_path: Path) -> None:
     src = _source(tmp_path, with_asset=False)
     _remove_source_fn("app")(tmp_path)
     assert not src.exists()
+
+
+@pytest.mark.parametrize(
+    ("links", "target"),
+    [({"sources": "{outside}"}, "app"), ({"sources/app": "../stockage"}, None)],
+    ids=["sources_lie_hors_de_la_vue", "source_liee_dans_le_depot"],
+)
+def test_suppression_a_travers_un_dossier_lie_refusee(
+    tmp_path: Path, links: dict[str, str], target: str | None
+) -> None:
+    """Ticket 2d2b77d2 : `safe_source_path` résolvait le lien, et `rmtree` supprimait le
+    dossier visé (hors de la vue, ou un autre dossier du dépôt)."""
+    files = {"LISEZMOI.md": "x"} if target else {"stockage/manifest.yaml": _manifest("app")}
+    tree = linked_tree(tmp_path, files, links)
+    victim = tree.outside / target if target else tree.root / "stockage"
+    if target:
+        victim.mkdir()
+        (victim / "manifest.yaml").write_text(_manifest("app"), encoding="utf-8")
+    with writing_under(tree.root), pytest.raises(LinkedPathError):
+        _remove_source_fn("app")(tree.root)
+    assert (victim / "manifest.yaml").is_file()
 
 
 def test_orphelins_anciens_ignores_et_redeclaration_acceptee(tmp_path: Path) -> None:
@@ -383,6 +414,21 @@ def test_impacts_assets_contrats_et_domaines(tmp_path: Path) -> None:
     ]
     empty = source_impacts(tmp_path, "inconnue").payload()
     assert empty == {"assets": [], "contracts": [], "datasets": []}
+
+
+@pytest.mark.parametrize("form", LINK_FORMS)
+def test_impacts_asset_en_lien_symbolique_absent(tmp_path: Path, form: str) -> None:
+    # Ticket aa40657e : la fenêtre de suppression comptait (et nommait) un asset atteint à
+    # travers un lien du dépôt.
+    from ossie_studio.sources.source_impacts import source_impacts
+
+    tree = linked_assets(tmp_path, form)
+    leak = source_impacts(tree.root, LEAK_SOURCE).payload()["assets"]
+    # Forme « fichier » : seul le voisin ordinaire `autre.schema.yaml` de `crm` reste.
+    assert leak == ([{"path": "autre.schema.yaml", "enriched": False}] if form == "fichier" else [])
+    plain = source_impacts(tree.root, PLAIN_SOURCE).payload()["assets"]
+    assert plain == ([{"path": PLAIN_NAME, "enriched": False}] if has_plain(form) else [])
+    assert tree.intact()
 
 
 async def test_route_des_impacts(sp: ApiSpace) -> None:

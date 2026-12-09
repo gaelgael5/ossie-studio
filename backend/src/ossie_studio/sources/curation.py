@@ -164,6 +164,13 @@ def read_source_assets(workdir: Path, slug: str) -> dict[str, dict[str, Any]]:
     return read_asset_dir(directory) if directory is not None else {}
 
 
+def is_retained(workdir: Path, slug: str, path: str) -> bool:
+    """L'objet `path` a-t-il déjà son asset dans la vue ?"""
+    # Ticket aa40657e : un asset atteint à travers un lien symbolique compte comme absent
+    # (`is_file()` le suivait) ; et un dossier lié rend « non retenu » au lieu de lever.
+    return plain_asset_file(workdir, slug, path) is not None
+
+
 def curation_objects(
     raws: Mapping[str, dict[str, Any]],
     assets: Mapping[str, dict[str, Any]],
