@@ -397,6 +397,31 @@ async def test_type_illisible_les_ecritures_de_l_espace_passent(space: ApiSpace)
     assert "casse" not in {t["slug"] for t in listed["types"]}
 
 
+async def test_migration_en_echec_refus_nomme_sur_toutes_les_routes_d_ecriture(
+    space: ApiSpace,
+) -> None:
+    """Décision de Gael (29dcd999) : une migration du brouillon qui échoue (ici, le repère
+    `cartographie/format.yaml` est un dossier dans Git) refuse l'écriture par un refus nommé
+    qui désigne le fichier, sur une route de cartographie comme sur une autre ; rien n'est
+    rangé au brouillon. Avant : `IsADirectoryError`, réponse 500."""
+    forge_edit(space, {f"{FORMAT_PATH}/note.txt": "un dossier à la place du repère\n"})
+    obj = await space.client.post(
+        _url(space, "/objets"), json={"key": "ROL-VENDEUR", "type": "role", "name": "Vendeur"}
+    )
+    referentiel = await space.client.post(
+        f"{space.base}/referentiels", json={"label": "Pays", "slug": "pays"}
+    )
+    for refused in (obj, referentiel):
+        assert refused.status_code == 409, refused.text
+        body = refused.json()
+        assert body["error"] == "draft_migration_failed"
+        assert body["error_args"]["path"] == FORMAT_PATH
+        assert body["error_args"]["detail"]
+        assert str(space.tmp) not in body["error_args"]["detail"]
+    draft = (await space.client.get(f"{space.base}/draft")).json()
+    assert draft["objects"] == []
+
+
 def test_type_illisible_refus_d_api_connu_de_l_ecran() -> None:
     """Critère 4 : un refus `type_unreadable` qui atteint une route de cartographie devient
     une erreur d'API nommée (avant : `ValueError`, code inconnu, donc 500)."""

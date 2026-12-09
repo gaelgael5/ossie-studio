@@ -38,6 +38,14 @@ function shownPanes(container: HTMLElement): string[] {
   return editors.map((e) => e.CodeMirror.getValue())
 }
 
+// Décision de Gael (ticket ff573cb2) : message quand la vue change après des retouches.
+const REPLACED = 'L’objet a changé, vos retouches ont été remplacées.'
+
+function middleEditor(container: HTMLElement): { setValue(v: string): void } {
+  const editors = [...container.querySelectorAll('.CodeMirror')] as (HTMLElement & { CodeMirror: { setValue(v: string): void } })[]
+  return editors[1]!.CodeMirror
+}
+
 async function validatedContent(calls: Call[]): Promise<string> {
   await userEvent.click(screen.getByRole('button', { name: 'Valider la fusion' }))
   await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true))
@@ -76,6 +84,85 @@ describe('MergeDialog : la vue de fusion change pendant que la fenêtre est affi
     await waitFor(() => expect(shownPanes(container)[1]).toBe(V2.texts.proposed))
     expect(screen.getByText(/Conflits résolus/)).toBeInTheDocument()
     expect(await validatedContent(calls)).toBe(V2.texts.proposed)
+  })
+
+  it('vue changée après des retouches du milieu : repart de la nouvelle proposition et le dit (décision de Gael)', async () => {
+    const calls = stubServer([V1, V2])
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const { container } = render(
+      <QueryClientProvider client={client}>
+        <MergeDialog spaceId="s1" branchId="b1" path={PATH} onClose={() => {}} />
+      </QueryClientProvider>,
+    )
+    await waitFor(() => expect(shownPanes(container)[1]).toBe(V1.texts.proposed))
+    act(() => middleEditor(container).setValue('a: 2\nb: 1\nd: 4\n'))
+    expect(screen.queryByText(REPLACED)).toBeNull()
+    await act(() => client.invalidateQueries({ queryKey: ['merge'] }))
+    await waitFor(() => expect(shownPanes(container)[1]).toBe(V2.texts.proposed))
+    expect(screen.getByText(REPLACED)).toBeInTheDocument()
+    // Ce qui part est ce qui est affiché : la nouvelle proposition, pas les retouches.
+    expect(await validatedContent(calls)).toBe(V2.texts.proposed)
+  })
+
+  it('retouches puis vue devenue lecture seule : le message est dit aussi', async () => {
+    stubServer([V1, { ...V2, readonly: true }])
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const { container } = render(
+      <QueryClientProvider client={client}>
+        <MergeDialog spaceId="s1" branchId="b1" path={PATH} onClose={() => {}} />
+      </QueryClientProvider>,
+    )
+    await waitFor(() => expect(shownPanes(container)[1]).toBe(V1.texts.proposed))
+    act(() => middleEditor(container).setValue('a: 2\nb: 1\nd: 4\n'))
+    await act(() => client.invalidateQueries({ queryKey: ['merge'] }))
+    expect(await screen.findByText(REPLACED)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Valider la fusion' })).toBeNull()
+  })
+
+  it('vue changée sans retouche du milieu : aucun message', async () => {
+    stubServer([V1, V2])
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const { container } = render(
+      <QueryClientProvider client={client}>
+        <MergeDialog spaceId="s1" branchId="b1" path={PATH} onClose={() => {}} />
+      </QueryClientProvider>,
+    )
+    await waitFor(() => expect(shownPanes(container)[1]).toBe(V1.texts.proposed))
+    await act(() => client.invalidateQueries({ queryKey: ['merge'] }))
+    await waitFor(() => expect(shownPanes(container)[1]).toBe(V2.texts.proposed))
+    expect(screen.queryByText(REPLACED)).toBeNull()
+  })
+
+  it('retouches revenues au texte proposé, puis vue changée : aucun message', async () => {
+    stubServer([V1, V2])
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const { container } = render(
+      <QueryClientProvider client={client}>
+        <MergeDialog spaceId="s1" branchId="b1" path={PATH} onClose={() => {}} />
+      </QueryClientProvider>,
+    )
+    await waitFor(() => expect(shownPanes(container)[1]).toBe(V1.texts.proposed))
+    act(() => middleEditor(container).setValue('a: 2\nb: 1\nd: 4\n'))
+    act(() => middleEditor(container).setValue(V1.texts.proposed))
+    await act(() => client.invalidateQueries({ queryKey: ['merge'] }))
+    await waitFor(() => expect(shownPanes(container)[1]).toBe(V2.texts.proposed))
+    expect(screen.queryByText(REPLACED)).toBeNull()
+  })
+
+  it('relecture qui rend la même vue après des retouches : elles restent et partent, sans message', async () => {
+    const calls = stubServer([V1, V1])
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const { container } = render(
+      <QueryClientProvider client={client}>
+        <MergeDialog spaceId="s1" branchId="b1" path={PATH} onClose={() => {}} />
+      </QueryClientProvider>,
+    )
+    await waitFor(() => expect(shownPanes(container)[1]).toBe(V1.texts.proposed))
+    act(() => middleEditor(container).setValue('a: 2\nb: 1\nd: 4\n'))
+    await act(() => client.invalidateQueries({ queryKey: ['merge'] }))
+    expect(shownPanes(container)[1]).toBe('a: 2\nb: 1\nd: 4\n')
+    expect(screen.queryByText(REPLACED)).toBeNull()
+    expect(await validatedContent(calls)).toBe('a: 2\nb: 1\nd: 4\n')
   })
 
   it('relecture qui rend la même vue : le milieu n’est pas reconstruit', async () => {

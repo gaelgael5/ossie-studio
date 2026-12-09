@@ -117,6 +117,7 @@ function mockApi(
     leftover?: unknown
     restore?: unknown
     restoreError?: { status: number; body: unknown }
+    publishError?: { status: number; body: unknown }
   } = {},
 ) {
   const calls: { method: string; path: string; body?: BodyInit | null }[] = []
@@ -128,6 +129,10 @@ function mockApi(
       let body: unknown = {}
       if (method === 'POST' && path.endsWith('/draft/archive') && options.restoreError) {
         const { status, body: error } = options.restoreError
+        return Promise.resolve({ ok: false, status, text: () => Promise.resolve(JSON.stringify(error)) })
+      }
+      if (method === 'POST' && path.endsWith('/draft/publish') && options.publishError) {
+        const { status, body: error } = options.publishError
         return Promise.resolve({ ok: false, status, text: () => Promise.resolve(JSON.stringify(error)) })
       }
       if (path.endsWith('/raw-explorer/changes') && options.changesFail)
@@ -270,6 +275,40 @@ describe('PublishPage', () => {
     await waitFor(() => expect(screen.getByText('Publié et fusionné sur la base : 1 objet.')).toBeInTheDocument())
     const post = calls.find((c) => c.method === 'POST' && c.path.endsWith('/publish'))
     expect(JSON.parse((post?.body as string | undefined) ?? '{}')).toEqual({ comment: 'Ma modif' })
+  })
+
+  it('brouillon changé pendant « Publier » : le message dédié est affiché (décision de Gael, ticket db72c656)', async () => {
+    const calls = mockApi(
+      { ok: true, reasons: [], conflicts: [] },
+      { publishError: { status: 409, body: { error: 'publish_not_ready', error_args: { reasons: ['draft_changed'] } } } },
+    )
+    const user = userEvent.setup()
+    renderPage()
+    await screen.findByRole('button', { name: 'Déplier Sources' })
+    await user.type(screen.getByLabelText('Commentaire du commit'), 'Ma modif')
+    await user.click(screen.getByRole('button', { name: 'Publier' }))
+    expect(
+      await screen.findByText('Votre brouillon a changé pendant la publication, vérifiez puis republiez.'),
+    ).toBeInTheDocument()
+    expect(screen.queryByText('La publication n’est pas possible pour l’instant (voir ce qui bloque).')).toBeNull()
+    // Ce qui bloque est relu, comme pour tout refus de publication.
+    await waitFor(() => expect(calls.filter((c) => c.path.endsWith('/readiness')).length).toBeGreaterThan(1))
+  })
+
+  it('autre motif de refus (validation) : le message général reste (ticket db72c656)', async () => {
+    mockApi(
+      { ok: true, reasons: [], conflicts: [] },
+      { publishError: { status: 409, body: { error: 'publish_not_ready', error_args: { reasons: ['validation_errors'] } } } },
+    )
+    const user = userEvent.setup()
+    renderPage()
+    await screen.findByRole('button', { name: 'Déplier Sources' })
+    await user.type(screen.getByLabelText('Commentaire du commit'), 'Ma modif')
+    await user.click(screen.getByRole('button', { name: 'Publier' }))
+    expect(
+      await screen.findByText('La publication n’est pas possible pour l’instant (voir ce qui bloque).'),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/Votre brouillon a changé pendant la publication/)).toBeNull()
   })
 
   it('commentaire du commit : celui gardé avec le brouillon remplit le champ (écrit par l’agent)', async () => {

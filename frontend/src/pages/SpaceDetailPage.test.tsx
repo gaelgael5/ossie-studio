@@ -115,3 +115,83 @@ describe('SpaceDetailPage : aucune branche regardée enregistrée', () => {
     await waitFor(() => expect(calls).toContain('GET /api/spaces/s1/branches/b2/versions'))
   })
 })
+
+// Décision de Gael (ticket 35c565de) : « Revenir à une version » demande confirmation avant
+// de perdre les fichiers créés au brouillon, listés par le serveur.
+const VERSION = { number: 1, label: 'Première', commit: 'abcdef123456', author: 'a@b.fr', date: '2026-12-01T10:00:00Z' }
+
+type Call = { method: string; path: string; body?: string }
+
+function stubRestore(lost: string[]): Call[] {
+  const calls: Call[] = []
+  vi.stubGlobal('fetch', vi.fn((path: string, init?: RequestInit) => {
+    const method = init?.method ?? 'GET'
+    const body = init?.body as string | undefined
+    calls.push({ method, path, body })
+    let response: unknown = {}
+    if (path === '/api/session') response = { bootstrap_required: false, authenticated: true, user: { email: 'a@b.fr', role: 'admin' }, capabilities: ['spaces:read'] }
+    else if (path === '/api/spaces') response = { spaces: [SPACE] }
+    else if (path === '/api/spaces/s1/branches') response = { branches: [MAIN], viewed_branch_id: 'b1' }
+    else if (path === '/api/spaces/s1/teams') response = { teams: [] }
+    else if (path.endsWith('/versions') && method === 'GET') response = { versions: [VERSION] }
+    else if (path.endsWith('/versions/1/restore')) {
+      const accepted = body ? (JSON.parse(body) as { created_lost: string[] }).created_lost : []
+      if (!lost.every((p) => accepted.includes(p))) {
+        const error = { error: 'version_restore_created_lost', error_args: { created_lost: lost } }
+        return Promise.resolve({ ok: false, status: 409, text: () => Promise.resolve(JSON.stringify(error)) })
+      }
+      response = { number: 1, label: 'Première', already_current: false, created: true, created_lost: lost }
+    } else if (path.endsWith('/draft')) response = { count: 0, items: [] }
+    return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(response)) })
+  }))
+  return calls
+}
+
+const restores = (calls: Call[]) => calls.filter((c) => c.method === 'POST' && c.path.endsWith('/versions/1/restore'))
+
+describe('SpaceDetailPage : revenir à une version (ticket 35c565de)', () => {
+  it('fichiers créés perdus : la liste est montrée, la confirmation renvoie la demande avec elle', async () => {
+    await i18n.changeLanguage('fr')
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const calls = stubRestore(['domaines/nouveau.yaml', 'modeles/client.modele.yaml'])
+    renderPage()
+    await userEvent.click(await screen.findByRole('button', { name: 'Revenir à cette version' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Revenir à la version 1' })
+    expect(dialog).toHaveTextContent('domaines/nouveau.yaml')
+    expect(dialog).toHaveTextContent('modeles/client.modele.yaml')
+    expect(dialog).toHaveTextContent('2 fichiers créés dans votre brouillon seront perdus définitivement.')
+    expect(restores(calls)).toHaveLength(1)
+    await userEvent.click(screen.getByRole('button', { name: 'Revenir et perdre 2 fichiers' }))
+    await waitFor(() => expect(restores(calls)).toHaveLength(2))
+    expect(JSON.parse(restores(calls)[1]!.body!)).toEqual({ created_lost: ['domaines/nouveau.yaml', 'modeles/client.modele.yaml'] })
+    expect(await screen.findByText('Retour à la version 1 préparé : un commit est à publier.')).toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: 'Revenir à la version 1' })).toBeNull()
+    vi.restoreAllMocks()
+  })
+
+  it('annulé dans la fenêtre : rien n’est renvoyé, la fenêtre se ferme', async () => {
+    await i18n.changeLanguage('fr')
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const calls = stubRestore(['domaines/nouveau.yaml'])
+    renderPage()
+    await userEvent.click(await screen.findByRole('button', { name: 'Revenir à cette version' }))
+    await screen.findByRole('dialog', { name: 'Revenir à la version 1' })
+    await userEvent.click(screen.getByRole('button', { name: 'Annuler' }))
+    expect(screen.queryByRole('dialog', { name: 'Revenir à la version 1' })).toBeNull()
+    expect(restores(calls)).toHaveLength(1)
+    expect(screen.queryByText(/Retour à la version 1 préparé/)).toBeNull()
+    vi.restoreAllMocks()
+  })
+
+  it('aucun fichier créé : un seul envoi, sans fenêtre de perte', async () => {
+    await i18n.changeLanguage('fr')
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const calls = stubRestore([])
+    renderPage()
+    await userEvent.click(await screen.findByRole('button', { name: 'Revenir à cette version' }))
+    expect(await screen.findByText('Retour à la version 1 préparé : un commit est à publier.')).toBeInTheDocument()
+    expect(restores(calls)).toHaveLength(1)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    vi.restoreAllMocks()
+  })
+})

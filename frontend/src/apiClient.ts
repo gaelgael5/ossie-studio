@@ -7339,10 +7339,12 @@ export const api = {
       `/api/spaces/${spaceId}/branches/${branchId}/versions`,
       { method: 'POST', body: JSON.stringify({ label }) },
     ),
-  restoreVersion: (spaceId: string, branchId: string, number: number) =>
-    apiFetch<{ number: number; label: string; already_current: boolean; created: boolean }>(
+  /** `createdLost` : fichiers créés au brouillon dont la perte est confirmée (ticket
+   * 35c565de) ; s'il en manque, refus 409 `version_restore_created_lost` avec la liste. */
+  restoreVersion: (spaceId: string, branchId: string, number: number, createdLost: string[] = []) =>
+    apiFetch<{ number: number; label: string; already_current: boolean; created: boolean; created_lost: string[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/versions/${number}/restore`,
-      { method: 'POST' },
+      { method: 'POST', body: JSON.stringify({ created_lost: createdLost }) },
     ),
   getRailmap: (spaceId: string, limit: number) =>
     apiFetch<RailMapData>(`/api/spaces/${spaceId}/railmap?limit=${limit}`),

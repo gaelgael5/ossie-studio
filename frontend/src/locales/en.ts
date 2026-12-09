@@ -755,6 +755,7 @@ export const en = {
     mergeTakeMineBlock: 'Take your version',
     mergeHint: '→ / ←: copy a block into the result. The middle column can be edited directly; the merge can be validated once no “{{marker}}” remains.',
     mergeValidate: 'Validate the merge',
+    mergeViewReplaced: 'The object has changed; your edits have been replaced.',
     mergeDeletedUpstream: 'This object was deleted on the published side while you changed it.',
     mergeDeletedInDraft: 'You deleted this object while it was changed on the published side.',
     mergeKeepMine: 'Keep my version',
@@ -909,6 +910,7 @@ export const en = {
     publishComment: 'Commit comment',
     publishCommentHint: 'Kept with your draft: the companion agent can read and write it. You review it before publishing.',
     publishBlocked: 'What blocks publishing',
+    publishDraftChanged: 'Your draft changed while it was being published: check it, then publish again.',
     publishReason_publication_pending: 'You already have a pending publication: it must be merged, refused or withdrawn before you publish another one.',
     publishReason_publication_queue_one: '{{count}} publication is waiting on this branch: handle it first, in order.',
     publishReason_publication_queue_other: '{{count}} publications are waiting on this branch: handle them first, in order.',
@@ -1841,6 +1843,13 @@ export const en = {
     versionCreated: 'Version {{number}} saved.',
     versionAlreadyExists: 'Version {{number}}: already saved (same state, same label).',
     versionRestored: 'Return to version {{number}} prepared: a commit is to be published.',
+    restoreLostTitle: 'Return to version {{number}}',
+    restoreLostWarning_one: '{{count}} file created in your draft will be lost for good.',
+    restoreLostWarning_other: '{{count}} files created in your draft will be lost for good.',
+    restoreLostList: 'Created files that will be lost',
+    restoreLostConfirm_one: 'Return and lose {{count}} file',
+    restoreLostConfirm_other: 'Return and lose {{count}} files',
+    restoreLostBusy: 'Returning…',
     versionAlreadyCurrent: 'Already at version {{number}}.',
     railmapTitle: 'Versions diagram',
     railmapIntro:
@@ -1850,6 +1859,7 @@ export const en = {
     versionsOnly: 'Versions only',
     showAll: 'Show all',
     loadOlder: 'Older',
+    railmapCapped: 'Older commits are not shown (beyond 5,000).',
     noVersionsYet: 'No version saved yet.',
     railStationShort: 'v{{number}} · {{label}}',
     railmapCommits: 'Commits',
@@ -7724,6 +7734,10 @@ export const en = {
       version_taken:
         'This version number was just taken on the forge; try again to get a new one.',
       version_not_found: 'Version not found on this branch.',
+      version_restore_created_lost:
+        'Returning to this version would lose files created in your draft: confirm their loss to continue.',
+      draft_migration_failed:
+        'The draft could not be brought to the current format because of the file “{{path}}” ({{detail}}): nothing was saved. Fix this file in Git.',
       export_theme_invalid: 'Invalid colour (expected “#rrggbb”): {{fields}}.',
       commit_not_found: 'Commit “{{sha}}” not found in the repository.',
       repo_access_lost: 'Repository access is lost; try again when it returns.',

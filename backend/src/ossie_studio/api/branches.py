@@ -74,6 +74,13 @@ class VersionLabelBody(BaseModel):
     label: str = ""
 
 
+class RestoreVersionBody(BaseModel):
+    """Fichiers créés au brouillon dont la personne a confirmé la perte (ticket 35c565de)."""
+
+    model_config = ConfigDict(extra="forbid")
+    created_lost: list[str] = []
+
+
 def _payload(branch: SpaceBranch) -> dict[str, object]:
     return {
         "id": str(branch.id),
@@ -376,9 +383,11 @@ async def restore_version(
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     number: int,
+    body: RestoreVersionBody | None = None,
 ) -> dict[str, object]:
     branch = await _branch_in_space(conn, space_id, branch_id)
     space, username, token = await space_credentials(conn, crypto, space_id)
+    accepted = frozenset(body.created_lost) if body is not None else frozenset()
     try:
         result = await workdir.restore_version(
             space_id,
@@ -389,14 +398,23 @@ async def restore_version(
             number,
             user.email,
             user.email,
+            accepted_lost=accepted,
         )
     except WorkdirError as exc:
         raise _version_error(exc) from None
+    if result.needs_confirmation:
+        # Décision de Gael (ticket 35c565de) : demander confirmation avant de perdre des
+        # fichiers créés. L'écran affiche la liste et renvoie la demande avec elle ; une
+        # liste périmée (fichier créé depuis) revient ici avec la liste à jour.
+        raise ApiError(
+            "version_restore_created_lost", status_code=409, created_lost=list(result.created_lost)
+        )
     return {
         "number": result.number,
         "label": result.label,
         "already_current": result.already_current,
         "created": result.created,
+        "created_lost": list(result.created_lost),
     }
 
 

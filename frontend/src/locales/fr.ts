@@ -758,6 +758,7 @@ export const fr = {
     mergeTakeMineBlock: 'Prendre votre version',
     mergeHint: '→ / ← : copier un bloc dans le résultat. La colonne du milieu se modifie directement ; la fusion se valide quand il ne reste plus de « {{marker}} ».',
     mergeValidate: 'Valider la fusion',
+    mergeViewReplaced: 'L’objet a changé, vos retouches ont été remplacées.',
     mergeDeletedUpstream: 'Cet objet a été supprimé côté publié alors que vous l’avez modifié.',
     mergeDeletedInDraft: 'Vous avez supprimé cet objet alors qu’il a été modifié côté publié.',
     mergeKeepMine: 'Garder ma version',
@@ -912,6 +913,7 @@ export const fr = {
     publishComment: 'Commentaire du commit',
     publishCommentHint: 'Gardé avec votre brouillon : l’agent du compagnon peut le lire et le rédiger. Vous le relisez avant de publier.',
     publishBlocked: 'Ce qui bloque la publication',
+    publishDraftChanged: 'Votre brouillon a changé pendant la publication, vérifiez puis republiez.',
     publishReason_publication_pending: 'Vous avez déjà une publication en attente : elle doit être fusionnée, refusée ou retirée avant d’en publier une autre.',
     publishReason_publication_queue_one: '{{count}} publication attend d’être traitée sur cette branche : traitez-la d’abord, dans l’ordre.',
     publishReason_publication_queue_other: '{{count}} publications attendent d’être traitées sur cette branche : traitez-les d’abord, dans l’ordre.',
@@ -1846,6 +1848,13 @@ export const fr = {
     versionCreated: 'Version {{number}} enregistrée.',
     versionAlreadyExists: 'Version {{number}} : déjà enregistrée (même état, même libellé).',
     versionRestored: 'Retour à la version {{number}} préparé : un commit est à publier.',
+    restoreLostTitle: 'Revenir à la version {{number}}',
+    restoreLostWarning_one: '{{count}} fichier créé dans votre brouillon sera perdu définitivement.',
+    restoreLostWarning_other: '{{count}} fichiers créés dans votre brouillon seront perdus définitivement.',
+    restoreLostList: 'Fichiers créés qui seront perdus',
+    restoreLostConfirm_one: 'Revenir et perdre {{count}} fichier',
+    restoreLostConfirm_other: 'Revenir et perdre {{count}} fichiers',
+    restoreLostBusy: 'Retour en cours…',
     versionAlreadyCurrent: 'Déjà à la version {{number}}.',
     railmapTitle: 'Diagramme des versions',
     railmapIntro:
@@ -1855,6 +1864,7 @@ export const fr = {
     versionsOnly: 'Versions seulement',
     showAll: 'Tout afficher',
     loadOlder: 'Plus ancien',
+    railmapCapped: 'Les commits plus anciens ne sont pas montrés (au-delà de 5 000).',
     noVersionsYet: 'Aucune version enregistrée pour l’instant.',
     railStationShort: 'v{{number}} · {{label}}',
     railmapCommits: 'Commits',
@@ -7745,6 +7755,10 @@ export const fr = {
       version_taken:
         'Ce numéro de version vient d’être pris sur la forge ; réessayez pour en obtenir un nouveau.',
       version_not_found: 'Version introuvable sur cette branche.',
+      version_restore_created_lost:
+        'Revenir à cette version ferait perdre des fichiers créés dans votre brouillon : confirmez leur perte pour continuer.',
+      draft_migration_failed:
+        'Le brouillon n’a pas pu être mis au format actuel à cause du fichier « {{path}} » ({{detail}}) : rien n’a été enregistré. Corrigez ce fichier dans Git.',
       export_theme_invalid: 'Couleur invalide (attendu « #rrggbb ») : {{fields}}.',
       commit_not_found: 'Commit « {{sha}} » introuvable dans le dépôt.',
       repo_access_lost: "L'accès au dépôt est perdu ; réessayez quand il revient.",

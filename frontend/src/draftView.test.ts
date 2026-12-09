@@ -91,6 +91,31 @@ describe('mergeViewBeforeWrite : les POST qui ne font que lire laissent la vue (
   })
 })
 
+// Décision de Gael (ticket 8c590ff2) : « Vérifier maintenant » la surveillance d'une source
+// est une lecture ; la vue choisie ne change pas.
+describe('mergeViewBeforeWrite : « Vérifier maintenant » la surveillance (décision de Gael, ticket 8c590ff2)', () => {
+  const B = '/api/spaces/s1/branches/b1'
+  beforeEach(() => writeDraftView('b1', 'published'))
+  afterEach(() => window.localStorage.clear())
+
+  it.each([`${B}/sources/git-api/watch/check`, `${B}/sources/git%20api/watch/check?force=1`])(
+    'POST %s : vue « Publiée » gardée',
+    (path) => {
+      expect(mergeViewBeforeWrite(path, 'POST')).toBe(false)
+      expect(readDraftView('b1')).toBe('published')
+    },
+  )
+
+  it.each([
+    ['PUT', `${B}/sources/git-api/watch/check`],
+    ['POST', `${B}/sources/check`],
+    ['POST', `${B}/sources/git-api/watch/check/autre`],
+  ])('%s %s : reste une écriture, la vue passe en « Fusionnée »', (method, path) => {
+    expect(mergeViewBeforeWrite(path, method)).toBe(true)
+    expect(readDraftView('b1')).toBe('merged')
+  })
+})
+
 // Ticket c15d4366 : le chemin de gouvernance développé (`governancePath`) est un chemin de
 // branche comme un autre ; `apiFetch` le donne désormais tel quel (voir apiClient.test.ts).
 describe('mergeViewBeforeWrite : chemin de gouvernance développé (ticket c15d4366)', () => {

@@ -248,6 +248,8 @@ async def test_revenir_a_une_version(
     assert restore.status_code == 200, restore.text
     assert restore.json()["created"] is True
     assert restore.json()["already_current"] is False
+    # Aucun fichier créé au brouillon : rien à confirmer (décision de Gael, 35c565de).
+    assert restore.json()["created_lost"] == []
     # Le retour va dans le brouillon de la personne (rien n'est poussé).
     draft = await client.get(f"/api/spaces/{space_id}/branches/{branch_id}/draft")
     assert draft.json()["objects"] == [
@@ -293,12 +295,139 @@ async def test_revenir_a_une_version_meme_brouillon_quel_que_soit_l_etat_de_la_v
         # Comme après un redémarrage ou la purge des vues inactives.
         await app.state.draft_views.discard(uuid.UUID(space_id), "work/principale", admin_id)
 
-    restore = await client.post(f"/api/spaces/{space_id}/branches/{branch_id}/versions/1/restore")
+    route = f"/api/spaces/{space_id}/branches/{branch_id}/versions/1/restore"
+    # Décision de Gael (35c565de) : le fichier créé serait perdu, la route le dit avant.
+    refused = await client.post(route)
+    assert refused.status_code == 409, refused.text
+    assert refused.json() == {
+        "error": "version_restore_created_lost",
+        "error_args": {"created_lost": ["domaines/nouveau.yaml"]},
+    }
+    restore = await client.post(route, json={"created_lost": ["domaines/nouveau.yaml"]})
     assert restore.status_code == 200, restore.text
+    assert restore.json()["created_lost"] == ["domaines/nouveau.yaml"]
     draft = await client.get(f"/api/spaces/{space_id}/branches/{branch_id}/draft")
     assert draft.json()["objects"] == [
         {"path": "sources/data.txt", "state": "deleted", "changed_upstream": False}
     ]
+
+
+def _draft_workdir(app: FastAPI, admin_id: uuid.UUID, branch_id: str) -> DraftWorkdir:
+    return DraftWorkdir(
+        app.state.workdir_manager,
+        app.state.draft_views,
+        app.state.pool,
+        admin_id,
+        uuid.UUID(branch_id),
+    )
+
+
+async def _version_then_created_file(
+    client: AsyncClient, app: FastAPI, space_id: str, url: str, tmp_path: Path
+) -> tuple[str, DraftWorkdir]:
+    """Version 1, la tête avance, puis le brouillon crée `domaines/nouveau.yaml` et
+    modifie `sources/data.txt`."""
+    base = await client.post(
+        f"/api/spaces/{space_id}/branches/base", json={"new_ref": "work/principale"}
+    )
+    branch_id = base.json()["id"]
+    await client.post(
+        f"/api/spaces/{space_id}/branches/{branch_id}/versions", json={"label": "Première"}
+    )
+    _push_commit(url, "work/principale", "v2", tmp_path)
+    async with app.state.pool.acquire() as conn:
+        admin_id = await conn.fetchval("SELECT id FROM users WHERE is_bootstrap")
+    workdir = _draft_workdir(app, admin_id, branch_id)
+
+    def write(root: Path) -> None:
+        (root / "domaines").mkdir(exist_ok=True)
+        (root / "domaines" / "nouveau.yaml").write_text("x: 1\n")
+        (root / "sources" / "data.txt").write_text("brouillon")
+
+    await workdir.commit_to_branch(
+        uuid.UUID(space_id), "work/principale", url, "x", None, "a", "a", "écrit", write
+    )
+    return branch_id, workdir
+
+
+_DRAFT_BEFORE = [
+    {"path": "domaines/nouveau.yaml", "state": "created", "changed_upstream": False},
+    {"path": "sources/data.txt", "state": "modified", "changed_upstream": False},
+]
+
+
+@pytest.mark.parametrize(
+    "accepted",
+    [None, [], ["autre.yaml"]],
+    ids=["sans_corps", "liste_vide", "liste_perimee"],
+)
+async def test_revenir_a_une_version_perte_non_confirmee_refus_brouillon_intact(
+    space: tuple[AsyncClient, str, str], app: FastAPI, tmp_path: Path, accepted: list[str] | None
+) -> None:
+    """Décision de Gael (35c565de) : sans la confirmation de chaque fichier créé perdu, le
+    retour est refusé avec la liste, et le brouillon n'est pas touché (contenu compris)."""
+    client, space_id, url = space
+    branch_id, workdir = await _version_then_created_file(client, app, space_id, url, tmp_path)
+    route = f"/api/spaces/{space_id}/branches/{branch_id}/versions/1/restore"
+    refused = await (
+        client.post(route)
+        if accepted is None
+        else client.post(route, json={"created_lost": accepted})
+    )
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["error"] == "version_restore_created_lost"
+    assert refused.json()["error_args"]["created_lost"] == ["domaines/nouveau.yaml"]
+    draft = await client.get(f"/api/spaces/{space_id}/branches/{branch_id}/draft")
+    assert draft.json()["objects"] == _DRAFT_BEFORE
+    read = await workdir.read_file(
+        uuid.UUID(space_id), "work/principale", url, "x", None, "domaines/nouveau.yaml"
+    )
+    assert read == "x: 1\n"
+
+
+async def test_revenir_a_une_version_confirmation_plus_large_acceptee(
+    space: tuple[AsyncClient, str, str], app: FastAPI, tmp_path: Path
+) -> None:
+    """Un fichier confirmé qui n'est plus au brouillon ne bloque pas : seule compte la
+    perte réelle, entièrement confirmée."""
+    client, space_id, url = space
+    branch_id, _ = await _version_then_created_file(client, app, space_id, url, tmp_path)
+    restore = await client.post(
+        f"/api/spaces/{space_id}/branches/{branch_id}/versions/1/restore",
+        json={"created_lost": ["domaines/nouveau.yaml", "domaines/parti.yaml"]},
+    )
+    assert restore.status_code == 200, restore.text
+    assert restore.json()["created_lost"] == ["domaines/nouveau.yaml"]
+
+
+async def test_revenir_a_une_version_inconnue_refus_avant_la_confirmation(
+    space: tuple[AsyncClient, str, str], app: FastAPI, tmp_path: Path
+) -> None:
+    """Version inconnue : `version_not_found`, pas une demande de confirmation."""
+    client, space_id, url = space
+    branch_id, _ = await _version_then_created_file(client, app, space_id, url, tmp_path)
+    refused = await client.post(f"/api/spaces/{space_id}/branches/{branch_id}/versions/9/restore")
+    assert refused.status_code == 404, refused.text
+    assert refused.json()["error"] == "version_not_found"
+    draft = await client.get(f"/api/spaces/{space_id}/branches/{branch_id}/draft")
+    assert draft.json()["objects"] == _DRAFT_BEFORE
+
+
+@pytest.mark.parametrize(
+    "body", [{"created_lost": "domaines/nouveau.yaml"}, {"created_lost": [], "force": True}]
+)
+async def test_revenir_a_une_version_corps_mal_forme_refus(
+    space: tuple[AsyncClient, str, str], app: FastAPI, tmp_path: Path, body: dict[str, object]
+) -> None:
+    client, space_id, url = space
+    branch_id, _ = await _version_then_created_file(client, app, space_id, url, tmp_path)
+    refused = await client.post(
+        f"/api/spaces/{space_id}/branches/{branch_id}/versions/1/restore", json=body
+    )
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["error"] == "invalid_request"
+    draft = await client.get(f"/api/spaces/{space_id}/branches/{branch_id}/draft")
+    assert draft.json()["objects"] == _DRAFT_BEFORE
 
 
 def _push_files(url: str, ref: str, files: dict[str, str | None], tmp: Path) -> None:
@@ -357,7 +486,13 @@ async def test_revenir_a_une_version_fichiers_modifie_supprime_et_recree(
     if fresh_view:
         await app.state.draft_views.discard(uuid.UUID(space_id), "work/principale", admin_id)
 
-    restore = await client.post(f"/api/spaces/{space_id}/branches/{branch_id}/versions/1/restore")
+    route = f"/api/spaces/{space_id}/branches/{branch_id}/versions/1/restore"
+    # Lecture prudente de la décision (35c565de) : un fichier créé dont le chemin existe
+    # dans la version perd aussi son contenu de brouillon ; il est listé.
+    refused = await client.post(route)
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["error_args"]["created_lost"] == ["b.yaml"]
+    restore = await client.post(route, json={"created_lost": ["b.yaml"]})
     assert restore.status_code == 200, restore.text
     draft = await client.get(f"/api/spaces/{space_id}/branches/{branch_id}/draft")
     assert draft.json()["objects"] == [

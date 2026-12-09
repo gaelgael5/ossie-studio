@@ -83,6 +83,10 @@ const READ_ONLY_POST = [
   /\/cartographie\/(processus|decisions|sequences)\/verifier$/,
   /\/sources\/[^/]+\/(openapi|diagrams)-search$/,
   /\/cartographie\/objets\/relies$/,
+  // Décision de Gael (ticket 8c590ff2) : « Vérifier maintenant » la surveillance d'une
+  // source est une lecture. La route range l'état de la surveillance en base, jamais dans
+  // le brouillon : rien ne serait invisible en vue « Publiée ».
+  /\/sources\/[^/]+\/watch\/check$/,
 ]
 
 function isReadOnlyPost(path: string, method: string): boolean {

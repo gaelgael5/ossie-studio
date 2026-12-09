@@ -42,6 +42,7 @@ from ossie_studio.cartographie.model import (
     CartoType,
     parse_type,
 )
+from ossie_studio.drafts.migrations import migrating
 from ossie_studio.referentiels.model import dump_model
 from ossie_studio.roundtrip import write_document
 from ossie_studio.tree_guard import crosses_link, is_plain_file
@@ -124,8 +125,10 @@ def migrate_before_write(root: Path) -> None:
         return
     for file, ctype in legacy:
         ctype.details = (BPMN,)
-        # Aller-retour (14bb8eb8) : seule la ligne ajoutée bouge.
-        write_document(file, ctype.document(), dump_model)
+        # Aller-retour (14bb8eb8) : seule la ligne ajoutée bouge. Un échec nomme ce type
+        # (décision de Gael, ticket 29dcd999 : refus nommé, jamais une erreur 500).
+        with migrating(root, file):
+            write_document(file, ctype.document(), dump_model)
     _stamp(root)
     log.info("cartographie_format_migrated", types=[c.slug for _f, c in legacy])
 

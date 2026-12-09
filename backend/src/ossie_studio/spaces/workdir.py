@@ -170,6 +170,10 @@ class VersionRestored:
     label: str
     already_current: bool
     created: bool
+    # Fichiers créés au brouillon que le retour fait perdre (décision de Gael, ticket
+    # 35c565de) ; `needs_confirmation` : ils n'ont pas tous été confirmés, rien n'est fait.
+    created_lost: tuple[str, ...] = ()
+    needs_confirmation: bool = False
 
 
 @dataclass(frozen=True)

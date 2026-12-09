@@ -26,7 +26,7 @@ from ossie_studio.doc_index.service import (
     record_draft_write,
 )
 from ossie_studio.doc_index.store import View, ViewKey, db_get_view, db_view_outdated
-from ossie_studio.drafts.migrations import apply_write
+from ossie_studio.drafts.migrations import DraftMigrationError, apply_write
 from ossie_studio.drafts.review_store import db_renew_reviews_of
 from ossie_studio.drafts.store import (
     DraftChange,
@@ -38,6 +38,7 @@ from ossie_studio.drafts.store import (
     db_replace_draft,
     db_set_objects,
 )
+from ossie_studio.errors import ApiError
 from ossie_studio.read_timing import (
     DRAFT_DB,
     GIT_BLOB,
@@ -699,6 +700,16 @@ class DraftWorkdir:
                 # 15e80eea) : refus nommé, comme un chemin de brouillon invalide, plutôt
                 # qu'une OSError qui finirait en erreur 500.
                 raise WorkdirError("draft_path_invalid") from None
+            except DraftMigrationError as exc:
+                # Décision de Gael (ticket 29dcd999) : refus nommé qui désigne le fichier,
+                # rendu par le gestionnaire global d'`ApiError` sur toute route d'écriture
+                # (pas une `WorkdirError` : chaque route la traduit à sa façon, sans ses
+                # arguments, et le fichier ne serait pas nommé). Rien n'est rangé : la vue
+                # sera reconstruite (`DraftViewManager.run`).
+                log.warning("draft_migration_failed", path=exc.path, detail=exc.detail)
+                raise ApiError(
+                    "draft_migration_failed", status_code=409, path=exc.path, detail=exc.detail
+                ) from None
             changed, state = await self._store(space_id, ctx, before)
             log.info(
                 "draft_write",
@@ -789,9 +800,12 @@ class DraftWorkdir:
         number: int,
         author_name: str,
         author_email: str,
+        accepted_lost: frozenset[str] = frozenset(),
     ) -> VersionRestored:
         """Revenir à une version = remettre son arbre **dans le brouillon** (il se
-        publie ensuite comme toute modification). L'historique n'est pas réécrit."""
+        publie ensuite comme toute modification). L'historique n'est pas réécrit.
+        `accepted_lost` : les fichiers créés au brouillon dont la personne a confirmé la
+        perte ; s'il en manque un, rien n'est fait (`needs_confirmation`)."""
 
         async def fn(ctx: ViewContext) -> tuple[VersionRestored, DraftState | None]:
             await run_git(["fetch", "-q", "origin", _VERSION_FETCH_REFSPEC], ctx.path, ctx.env)
@@ -809,6 +823,23 @@ class DraftWorkdir:
             )
             label = subject.strip()
             before = await self._state()
+            # Décision de Gael (ticket 35c565de) : la perte des fichiers créés au brouillon
+            # est confirmée avant, comme `created_lost` à l'annulation. Lue ici, sous le
+            # verrou de la vue : un fichier créé entre l'écran et ce point redemande la
+            # confirmation au lieu de partir en silence. Tous les fichiers créés sont
+            # listés, même ceux que la version porte au même chemin : leur contenu de
+            # brouillon est remplacé (lecture prudente). Rendu sans état plutôt que levé :
+            # une exception ferait reconstruire la vue pour un simple « à confirmer ».
+            lost = tuple(sorted(o.path for o in before.objects if o.base_blob is None))
+            if not set(lost) <= accepted_lost:
+                return VersionRestored(
+                    number,
+                    label,
+                    already_current=False,
+                    created=False,
+                    created_lost=lost,
+                    needs_confirmation=True,
+                ), None
             # Ticket 35c565de : `read-tree --reset -u` ne retire que les fichiers connus
             # de l'index. Un fichier créé par le brouillon n'y entre qu'à la première
             # écriture dans la vue : une vue reconstruite le gardait, une vue déjà écrite
@@ -817,14 +848,18 @@ class DraftWorkdir:
             await run_git(["read-tree", "--reset", "-u", f"{tag}^{{tree}}"], ctx.path, ctx.env)
             changed, state = await self._store(space_id, ctx, before)
             if not changed and not state.objects:
-                return VersionRestored(number, label, already_current=True, created=False), state
+                return VersionRestored(
+                    number, label, already_current=True, created=False, created_lost=lost
+                ), state
             log.info(
                 "version_restored_to_draft",
                 space_id=str(space_id),
                 number=number,
                 intent=f"{_COMMIT_PREFIX}Retour à la version {number}",
             )
-            return VersionRestored(number, label, already_current=False, created=changed), state
+            return VersionRestored(
+                number, label, already_current=False, created=changed, created_lost=lost
+            ), state
 
         return await self._views.run(
             space_id=space_id,

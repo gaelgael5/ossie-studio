@@ -92,6 +92,8 @@ ERROR_CODES: tuple[str, ...] = (
     "nothing_to_version",
     "version_taken",
     "version_not_found",
+    "version_restore_created_lost",
+    "draft_migration_failed",
     "commit_not_found",
     "export_theme_invalid",
     "repo_access_lost",

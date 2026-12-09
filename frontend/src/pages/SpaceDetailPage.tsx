@@ -12,6 +12,7 @@ import { SpaceTeamsSection } from './SpaceTeamsSection'
 import { CreateButton, CreatePanel } from '../components/CreatePanel'
 import { BaseBranchPicker } from '../components/BaseBranchPicker'
 import { BusyButton } from '../components/BusyButton'
+import { RestoreLostDialog, restoreLostPaths } from '../components/RestoreLostDialog'
 import { CredentialBlock } from '../components/CredentialBlock'
 import { SpacePlugins } from './SpacePlugins'
 import { WatchPanel } from '../components/BranchWatch'
@@ -110,9 +111,14 @@ export function SpaceDetailPage() {
     },
     onError,
   })
+  // Décision de Gael (ticket 35c565de) : un retour qui ferait perdre des fichiers créés est
+  // refusé par le serveur avec leur liste ; la fenêtre la montre et renvoie la demande avec.
+  const [lostAsked, setLostAsked] = useState<{ number: number; paths: string[] } | null>(null)
   const restoreVersion = useMutation({
-    mutationFn: (number: number) => api.restoreVersion(spaceId, viewedId as string, number),
+    mutationFn: ({ number, createdLost }: { number: number; createdLost: string[] }) =>
+      api.restoreVersion(spaceId, viewedId as string, number, createdLost),
     onSuccess: async (res) => {
+      setLostAsked(null)
       setMessages([])
       setNotice(
         res.already_current
@@ -121,7 +127,16 @@ export function SpaceDetailPage() {
       )
       await refreshVersionArea()
     },
-    onError,
+    onError: (err, { number }) => {
+      const lost = restoreLostPaths(err)
+      if (lost) {
+        setMessages([])
+        setLostAsked({ number, paths: lost })
+        return
+      }
+      setLostAsked(null)
+      onError(err)
+    },
   })
 
   // Onglet dans l'URL (?onglet=historique) : un lien ou un rechargement y ramène.
@@ -384,7 +399,7 @@ export function SpaceDetailPage() {
                                   onClick={() => {
                                     setMessages([])
                                     if (window.confirm(t('restoreVersionConfirm', { number: v.number }))) {
-                                      restoreVersion.mutate(v.number)
+                                      restoreVersion.mutate({ number: v.number, createdLost: [] })
                                     }
                                   }}
                                 >
@@ -435,6 +450,15 @@ export function SpaceDetailPage() {
           <div className="empty-note">{t('noBranches')}</div>
         </div>
       )}
+      {lostAsked ? (
+        <RestoreLostDialog
+          number={lostAsked.number}
+          paths={lostAsked.paths}
+          busy={restoreVersion.isPending}
+          onConfirm={() => restoreVersion.mutate({ number: lostAsked.number, createdLost: lostAsked.paths })}
+          onCancel={() => setLostAsked(null)}
+        />
+      ) : null}
 
     </main>
   )
