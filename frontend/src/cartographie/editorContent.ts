@@ -37,6 +37,12 @@ export interface EditorContent<T> {
    *  Documentation, montre alors la version enregistrée dès la réouverture) et tient cette
    *  relecture pour ce que l'éditeur porte déjà — il n'est pas rechargé. */
   saved: () => Promise<void>
+  /** Le serveur porte un autre contenu que celui de l'éditeur, gardé parce qu'il a des
+   *  modifications non enregistrées : l'écran le signale (décision de Gael, ticket 8e1b1bc0). */
+  changedElsewhere: boolean
+  /** Passe à l'éditeur la version du serveur : ses modifications non enregistrées sont
+   *  abandonnées. La confirmation est à demander avant. */
+  reload: () => void
 }
 
 /**
@@ -84,7 +90,21 @@ export function useEditorContent<T>(options: ContentQuery<T>, dirty: boolean): E
     }
   }
 
-  return { query, opened: session.identity === identity ? session.opened : data, saved }
+  // Décision de Gael, ticket 8e1b1bc0 : le dessin en cours est gardé ET le changement venu
+  // d'ailleurs (compagnon, fusion, changement de vue) est signalé — garder sans rien dire
+  // laissait « Enregistrer » écraser cette écriture sans que personne le sache. Écarté :
+  // recharger d'office (interdit : le dessin non enregistré serait perdu). Pas de signal
+  // pendant la relecture d'après enregistrement : son contenu est celui qu'on vient d'envoyer.
+  const changedElsewhere =
+    session.identity === identity &&
+    session.opened !== undefined &&
+    data !== undefined &&
+    data !== session.read &&
+    data !== kept.current &&
+    rereading.current === 0
+  const reload = () => setSession({ identity, opened: data, read: data })
+
+  return { query, opened: session.identity === identity ? session.opened : data, saved, changedElsewhere, reload }
 }
 
 // L'indicateur « modifié » des mêmes écrans (ticket 8ec42b4f). Un enregistrement envoie

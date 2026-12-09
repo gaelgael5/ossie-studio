@@ -39,6 +39,8 @@ interface Props {
   /** De quoi lire les objets que la cartographie relie à ceux du diagramme : la recherche
    *  les trouve aussi par leur nom (`useRelatedNames`). Absent : pas de recherche par là. */
   related?: RelatedNames
+  /** Enregistrement en cours ou modèle en relecture : le dessin est inerte et le dit. */
+  frozen?: boolean
 }
 
 export function ModelDiagram({
@@ -50,6 +52,7 @@ export function ModelDiagram({
   onDetached,
   onSelection,
   related,
+  frozen = false,
 }: Props) {
   const { t } = useTranslation()
   const host = useRef<HTMLDivElement | null>(null)
@@ -58,6 +61,18 @@ export function ModelDiagram({
   // Les rappels changent à chaque rendu : on garde les derniers sans recréer l'élément.
   const latest = useRef({ delegates, onChanged, onReady, onDetached, onSelection, related })
   latest.current = { delegates, onChanged, onReady, onDetached, onSelection, related }
+  // Décision de Gael, ticket 8ec42b4f : dessin inerte pendant l'enregistrement et la relecture
+  // (la page dit quand, `frozen`). Un modèle relu qui ne s'ouvre pas montre son erreur au
+  // lieu de laisser croire à un enregistrement sans fin.
+  const inert = frozen && error === null
+
+  // `inert` sur la zone de l'élément : ni souris ni clavier n'y entrent (le composant est
+  // dans une racine d'ombre, on ne peut pas le désactiver de l'intérieur). La barre du cadre
+  // (rechercher, recentrer) reste utilisable : elle ne modifie pas le dessin.
+  useEffect(() => {
+    host.current?.toggleAttribute('inert', inert)
+    host.current?.classList.toggle('diagram-frame-host-frozen', inert)
+  }, [inert])
 
   useEffect(() => {
     let cancelled = false
@@ -109,6 +124,12 @@ export function ModelDiagram({
   return (
     <>
       <ErrorList messages={error ? [t('cartoDiagramError', { message: error })] : []} />
+      {/* La lecture seule se voit : sinon un geste sans effet passerait pour une panne. */}
+      {inert ? (
+        <p className="carto-model-frozen" role="status">
+          {t('cartoModelFrozen')}
+        </p>
+      ) : null}
       <DiagramFrame className="carto-model-canvas" label={t('cartoDiagram')} hostRef={host} navigator={navigator} />
     </>
   )

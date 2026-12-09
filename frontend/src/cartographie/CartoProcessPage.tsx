@@ -23,6 +23,7 @@ import { RelateDialog } from './RelateDialog'
 import { DiagramExportDialog } from './DiagramExport'
 import { cartoProcessContentQuery } from './diagramQueries'
 import { useEditorContent, useEditorDirty } from './editorContent'
+import { ChangedElsewhereNotice } from './ChangedElsewhereNotice'
 import { useRelatedNames } from './relatedNames'
 import type { BpmnDelegates, BpmnElement } from './urbanBpmn'
 import { WikiHelp } from '../components/WikiHelp'
@@ -248,6 +249,8 @@ function ProcessScreen({ spaceId, branchId, processKey }: { spaceId: string; bra
       </div>
       <ErrorList messages={process.error ? errorMessages(t, process.error) : []} />
       <ErrorList messages={content.query.error ? errorMessages(t, content.query.error) : []} />
+      {/* Décision de Gael, ticket 8e1b1bc0 : dessin gardé, changement venu d'ailleurs signalé. */}
+      <ChangedElsewhereNotice show={content.changedElsewhere} onReload={content.reload} />
       {data && data.problems.length > 0 ? (
         <ErrorList messages={data.problems.map((p) => fileProblemLine(t, p))} />
       ) : null}

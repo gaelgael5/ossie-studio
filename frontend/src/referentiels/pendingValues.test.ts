@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { NOTHING, mergeRows, serverRows, settled, withApplied, withRemoved } from './pendingValues'
+import { NOTHING, mergeRows, serverRows, settled, withApplied, withMineKept, withRemoved, withServerTaken } from './pendingValues'
 
 // Les modifications en attente de l'onglet Valeurs, hors écran (ticket 24b501cf) : l'identité
 // des valeurs et la fusion avec la liste du serveur. L'onglet lui-même est éprouvé dans
@@ -118,5 +118,58 @@ describe('pendingValues — fusion avec la liste du serveur', () => {
     const second = settled(withRemoved(first, server, { uid: fr, base: FR }), [AT])
     expect(second.since).toBe(values)
     expect(settled({ ...second, changes: new Map() }, values)).toBe(NOTHING)
+  })
+})
+
+// Décision de Gael (9 décembre 2026, ticket 24b501cf) : chaque conflit se tranche, sa
+// version ou celle du serveur, avant d'enregistrer.
+describe('pendingValues — trancher un conflit (décision de Gael, ticket 24b501cf)', () => {
+  const server = serverRows([BE, FR], undefined, KEY)
+  const [be, fr] = server.map((r) => r.uid)
+  const mine = { ...FR, libelle: 'République' }
+  const modified = withApplied(NOTHING, server, { uid: fr, base: FR }, mine, undefined, newUid)!
+  const changedFr = serverRows([BE, { ...FR, libelle: 'Frankreich' }], undefined, KEY)
+  const withoutFr = serverRows([BE], undefined, KEY)
+
+  it('modifiée ici et ailleurs, ma version gardée : la saisie reste, rapportée à la version du serveur, plus de conflit', () => {
+    expect(mergeRows(changedFr, modified)[1].elsewhere).toBe('changed')
+    const kept = withMineKept(modified, changedFr, fr, newUid)
+    expect(mergeRows(changedFr, kept)[1]).toEqual({
+      uid: fr, value: mine, origin: 1, modified: true, deleted: false, conditions: undefined, elsewhere: undefined,
+    })
+    // Le serveur change encore cette valeur : c'est un nouveau conflit.
+    const again = serverRows([BE, { ...FR, libelle: 'Francia' }], undefined, KEY)
+    expect(mergeRows(again, kept)[1].elsewhere).toBe('changed')
+  })
+
+  it('modifiée ici et ailleurs, version du serveur prise : la modification est abandonnée, la ligne est celle du serveur', () => {
+    const taken = withServerTaken(modified, fr)
+    expect(taken.changes.size).toBe(0)
+    expect(mergeRows(changedFr, taken)[1]).toEqual({
+      uid: fr, value: { ...FR, libelle: 'Frankreich' }, origin: 1, modified: false, deleted: false, conditions: undefined,
+    })
+    expect(settled(taken, [BE])).toBe(NOTHING)
+  })
+
+  it('supprimée ici, modifiée ailleurs : ma version garde la suppression ; celle du serveur rend la valeur', () => {
+    const removed = withRemoved(NOTHING, server, { uid: be, base: BE })
+    const changedBe = serverRows([{ ...BE, libelle: 'België' }, FR], undefined, KEY)
+    expect(mergeRows(changedBe, withMineKept(removed, changedBe, be, newUid))[0]).toMatchObject({ deleted: true, elsewhere: undefined })
+    expect(mergeRows(changedBe, withServerTaken(removed, be))[0]).toMatchObject({
+      deleted: false, modified: false, value: { libelle: 'België' },
+    })
+  })
+
+  it('modifiée ici, supprimée ailleurs : ma version devient une valeur nouvelle ; celle du serveur retire la ligne', () => {
+    expect(mergeRows(withoutFr, modified)[1].elsewhere).toBe('removed')
+    const kept = withMineKept(modified, withoutFr, fr, newUid)
+    expect(kept.changes.size).toBe(0)
+    expect(mergeRows(withoutFr, kept)[1]).toEqual({ uid: 'n1', value: mine, origin: null, modified: true, deleted: false, conditions: undefined })
+    expect(mergeRows(withoutFr, withServerTaken(modified, fr))).toHaveLength(1)
+  })
+
+  it('une valeur sans modification en attente : rien ne change', () => {
+    expect(withMineKept(modified, changedFr, be, newUid)).toBe(modified)
+    expect(withServerTaken(modified, be)).toBe(modified)
   })
 })

@@ -287,3 +287,58 @@ describe('séquence : replier la boîte à outils avec des modifications non enr
     await waitFor(() => expect(server.puts).toEqual([`${MERMAID}  a->>a: nouveau message\n`]))
   })
 })
+
+// Décision de Gael (9 décembre 2026, ticket 8e1b1bc0) : le diagramme en cours est gardé ET
+// le changement venu d'ailleurs est signalé, avec de quoi recharger la version du serveur
+// (modifications locales abandonnées après confirmation).
+const ELSEWHERE = `${MERMAID}  a->>a: écrit par le compagnon\n`
+const notice = () => screen.queryByText('Ce diagramme a changé ailleurs.')
+const reloadButton = () => screen.getByRole('button', { name: 'Recharger la version du serveur' })
+
+/** Enregistré, modifié encore, puis le compagnon écrit cette même séquence. */
+async function changedElsewhere() {
+  const context = await savedThenEdited()
+  context.server.stored = ELSEWHERE
+  await act(async () => {
+    await context.client.invalidateQueries()
+  })
+  await settle()
+  return context
+}
+
+describe('séquence : contenu changé ailleurs pendant des modifications en cours (décision de Gael, ticket 8e1b1bc0)', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  it('l’écran le signale et garde le diagramme ; « Enregistrer » y met le diagramme de la personne', async () => {
+    const { server, element } = await changedElsewhere()
+    expect(notice()).toBeInTheDocument()
+    expect(FakeSequence.instances).toEqual([element])
+    await userEvent.setup().click(saveButton())
+    await waitFor(() => expect(server.puts).toHaveLength(2))
+    expect(server.puts[1]).toBe(`${MERMAID}  a->>a: premier\n  a->>a: second\n`)
+    await waitFor(() => expect(saveButton()).toBeDisabled())
+    expect(notice()).toBeNull()
+    expect(FakeSequence.instances).toEqual([element])
+  })
+
+  it('« Recharger la version du serveur », confirmé : l’éditeur charge cette version, plus rien à enregistrer', async () => {
+    await changedElsewhere()
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    await userEvent.setup().click(reloadButton())
+    await waitFor(() => expect(FakeSequence.instances.at(-1)?.loaded).toBe(ELSEWHERE))
+    expect(FakeSequence.instances).toHaveLength(2)
+    await waitFor(() => expect(saveButton()).toBeDisabled())
+    expect(notice()).toBeNull()
+  })
+
+  it('confirmation refusée : rien ne change, l’avis reste', async () => {
+    const { element } = await changedElsewhere()
+    vi.spyOn(window, 'confirm').mockReturnValue(false)
+    await userEvent.setup().click(reloadButton())
+    await settle()
+    expect(FakeSequence.instances).toEqual([element])
+    expect(element.drawing).toBe(`${MERMAID}  a->>a: premier\n  a->>a: second\n`)
+    expect(saveButton()).toBeEnabled()
+    expect(notice()).toBeInTheDocument()
+  })
+})

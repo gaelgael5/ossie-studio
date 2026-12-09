@@ -172,6 +172,39 @@ export function withApplied(
   return null
 }
 
+// Décision de Gael (9 décembre 2026, ticket 24b501cf) : une valeur en conflit (modifiée ou
+// supprimée ici, et changée ou supprimée ailleurs) ne part pas sans que la personne ait
+// choisi, valeur par valeur, sa version ou celle du serveur — « Enregistrer » attend ce
+// choix. Écarté : fusionner avec un simple avis (ce qui était en place) ; la liste envoyée
+// écrasait alors la version venue d'ailleurs dès qu'on enregistrait sans avoir regardé.
+
+/** Le conflit de `uid` tranché pour la version de la personne. Changée ailleurs : sa
+ *  modification (ou sa suppression) est gardée, rapportée à la version que le serveur porte
+ *  maintenant. Supprimée ailleurs : sa saisie devient une valeur nouvelle, que
+ *  l'enregistrement recréera. */
+export function withMineKept(pending: Pending, server: ServerRow[], uid: string, newUid: () => string): Pending {
+  const change = pending.changes.get(uid)
+  if (!change) return pending
+  const current = server.find((row) => row.uid === uid)
+  const changes = new Map(pending.changes)
+  if (current) {
+    changes.set(uid, { ...change, base: current.value })
+    return { ...pending, changes }
+  }
+  changes.delete(uid)
+  if (change.value === undefined) return { ...pending, changes }
+  return { ...pending, changes, added: [...pending.added, { uid: newUid(), value: change.value, conditions: change.conditions }] }
+}
+
+/** Le conflit de `uid` tranché pour la version du serveur : la modification en attente est
+ *  abandonnée ; la ligne montre la valeur du serveur, ou disparaît si elle n'y est plus. */
+export function withServerTaken(pending: Pending, uid: string): Pending {
+  if (!pending.changes.has(uid)) return pending
+  const changes = new Map(pending.changes)
+  changes.delete(uid)
+  return { ...pending, changes }
+}
+
 /** « Supprimer » du panneau : une valeur nouvelle disparaît, une valeur du serveur est
  *  marquée (elle part à l'enregistrement). */
 export function withRemoved(pending: Pending, server: ServerRow[], target: Target): Pending {

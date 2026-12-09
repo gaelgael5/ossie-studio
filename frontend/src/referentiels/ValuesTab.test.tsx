@@ -5,6 +5,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ValuesTab } from './ValuesTab'
 import type { RefModel } from './modelRules'
 import { readDraftView, writeDraftView } from '../draftView'
+import type { ReactNode } from 'react'
+import { UnsavedProvider, useSaveShortcut } from './unsaved'
 
 const BASE = '/api/spaces/s1/branches/b1/referentiels/delais/valeurs'
 const MODEL: RefModel = {
@@ -393,7 +395,13 @@ const BE = { code: 'BE', libelle: 'Belgique' }
 const FR = { code: 'FR', libelle: 'France' }
 const AT = { code: 'AT', libelle: 'Autriche' }
 
-function setupLive(initial: Record<string, unknown>[], model: RefModel = COUNTRIES) {
+/** L'onglet dans la garde des modifications, avec Ctrl+S, comme dans la page. */
+function ShortcutHost({ children }: { children: ReactNode }) {
+  useSaveShortcut(() => 'values')
+  return <>{children}</>
+}
+
+function setupLive(initial: Record<string, unknown>[], model: RefModel = COUNTRIES, shortcut = false) {
   // La liste côté serveur : rendue par GET, remplacée par PUT. `failReads` : GET en erreur.
   const server = { values: initial, puts: [] as Record<string, unknown>[][], failReads: false }
   vi.stubGlobal(
@@ -416,9 +424,16 @@ function setupLive(initial: Record<string, unknown>[], model: RefModel = COUNTRI
     }),
   )
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const tab = <ValuesTab spaceId="s1" branchId="b1" name="delais" model={model} readOnly={false} onErrorCount={() => undefined} />
   render(
     <QueryClientProvider client={client}>
-      <ValuesTab spaceId="s1" branchId="b1" name="delais" model={model} readOnly={false} onErrorCount={() => undefined} />
+      {shortcut ? (
+        <UnsavedProvider>
+          <ShortcutHost>{tab}</ShortcutHost>
+        </UnsavedProvider>
+      ) : (
+        tab
+      )}
     </QueryClientProvider>,
   )
   /** Une écriture venue d'ailleurs, puis ce que fait le volet du compagnon : tout relire. */
@@ -735,6 +750,174 @@ describe('Référentiels — onglet Valeurs : modifications en attente et relect
     expect(server.puts[0]).toHaveLength(320)
     expect(server.puts[0].map((v) => v.code)).not.toContain('P007')
     expect(server.puts[0][0]).toEqual({ code: 'A000', libelle: 'ajoutée ailleurs' })
+  })
+})
+
+// Décision de Gael (9 décembre 2026, ticket 24b501cf) : pour chaque valeur en conflit
+// (modifiée ailleurs, supprimée ailleurs), la personne choisit sa version ou celle du
+// serveur ; « Enregistrer » attend ce choix.
+const choice = (text: string) => within(rowOf(text)).getByRole('group', { name: 'Version à garder' })
+const keepMine = (user: User, text: string) => user.click(within(choice(text)).getByRole('button', { name: 'Garder ma version' }))
+const takeServer = (user: User, text: string) =>
+  user.click(within(choice(text)).getByRole('button', { name: 'Prendre celle du serveur' }))
+/** Laisse passer la vérification en continu (300 ms) : un bouton encore grisé l'est alors
+ *  pour le conflit, pas pour une vérification en attente. */
+async function verified() {
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 400))
+  })
+}
+
+describe('Référentiels — onglet Valeurs : trancher chaque conflit avant d’enregistrer (décision de Gael, ticket 24b501cf)', () => {
+  /** FR modifiée ici (« République »), puis modifiée ailleurs (« Frankreich »). */
+  async function modifiedBothSides() {
+    const context = setupLive([BE, FR])
+    const user = userEvent.setup()
+    await user.click(await screen.findByText('FR'))
+    await setLibelle(user, 'République')
+    await applyValue(user)
+    await context.elsewhere([BE, { code: 'FR', libelle: 'Frankreich' }])
+    await waitFor(() => expect(within(rowOf('FR')).getByText('modifiée ailleurs')).toBeInTheDocument())
+    return { ...context, user }
+  }
+
+  it('modifiée ici et ailleurs : « Enregistrer » attend le choix ; « Garder ma version » l’envoie', async () => {
+    const { server, user } = await modifiedBothSides()
+    await verified()
+    expect(saveValues()).toBeDisabled()
+    expect(screen.getByRole('alert')).toHaveTextContent('choisissez votre version ou celle du serveur avant d’enregistrer')
+    await keepMine(user, 'FR')
+    // Le choix n'ouvre pas la valeur.
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(within(rowOf('FR')).queryByText('modifiée ailleurs')).not.toBeInTheDocument()
+    expect(within(rowOf('FR')).getByText('République')).toBeInTheDocument()
+    expect(screen.getByRole('alert')).not.toHaveTextContent('a aussi changé ailleurs')
+    await waitFor(() => expect(saveValues()).toBeEnabled())
+    await user.click(saveValues())
+    await waitFor(() => expect(server.puts).toHaveLength(1))
+    expect(server.puts[0]).toEqual([BE, { code: 'FR', libelle: 'République' }])
+  })
+
+  it('modifiée ici et ailleurs : « Prendre celle du serveur » abandonne la saisie, plus rien à enregistrer', async () => {
+    const { server, user } = await modifiedBothSides()
+    await takeServer(user, 'FR')
+    expect(within(rowOf('FR')).getByText('Frankreich')).toBeInTheDocument()
+    expect(screen.queryByText('République')).not.toBeInTheDocument()
+    expect(within(rowOf('FR')).queryByText('modifiée')).not.toBeInTheDocument()
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: 'Version à garder' })).not.toBeInTheDocument()
+    await verified()
+    expect(saveValues()).toBeDisabled()
+    expect(server.puts).toHaveLength(0)
+  })
+
+  it('valeur ouverte dans le panneau : « Prendre celle du serveur » ferme le panneau avec la saisie abandonnée', async () => {
+    const { user } = await modifiedBothSides()
+    await user.click(screen.getByText('FR'))
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    // Le panneau montre aussi « FR » : la ligne se cherche dans la table.
+    const line = within(screen.getByRole('table')).getByText('FR').closest('tr') as HTMLElement
+    await user.click(within(line).getByRole('button', { name: 'Prendre celle du serveur' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(within(rowOf('FR')).getByText('Frankreich')).toBeInTheDocument()
+  })
+
+  it('deux conflits (supprimée ici / modifiée ailleurs, modifiée ici / supprimée ailleurs) : « Enregistrer » attend le dernier choix', async () => {
+    const { server, elsewhere } = setupLive([AT, BE, FR])
+    const user = userEvent.setup()
+    await user.click(await screen.findByText('BE'))
+    await user.click(screen.getByRole('button', { name: 'Supprimer' }))
+    await user.click(screen.getByText('FR'))
+    await setLibelle(user, 'République')
+    await applyValue(user)
+    await elsewhere([AT, { code: 'BE', libelle: 'België' }])
+    await waitFor(() => expect(within(rowOf('République')).getByText('supprimée ailleurs')).toBeInTheDocument())
+    // Garder ma suppression de BE : un conflit reste.
+    await keepMine(user, 'België')
+    expect(within(rowOf('België')).getByText('supprimée')).toBeInTheDocument()
+    expect(within(rowOf('België')).queryByText('modifiée ailleurs')).not.toBeInTheDocument()
+    await verified()
+    expect(saveValues()).toBeDisabled()
+    // Prendre la version du serveur pour FR : elle n'y est plus, la ligne disparaît.
+    await takeServer(user, 'République')
+    expect(screen.queryByText('République')).not.toBeInTheDocument()
+    await waitFor(() => expect(saveValues()).toBeEnabled())
+    await user.click(saveValues())
+    await waitFor(() => expect(server.puts).toHaveLength(1))
+    expect(server.puts[0]).toEqual([AT])
+  })
+
+  /** 320 valeurs ; P007 modifiée ici, puis modifiée ailleurs. */
+  async function conflictInLongList() {
+    const many = Array.from({ length: 320 }, (_, i) => ({ code: `P${String(i).padStart(3, '0')}`, libelle: `pays ${i}` }))
+    const context = setupLive(many)
+    const user = userEvent.setup()
+    await user.click(await screen.findByText('P007'))
+    await setLibelle(user, 'modifié ici')
+    await applyValue(user)
+    await context.elsewhere(many.map((v) => (v.code === 'P007' ? { ...v, libelle: 'modifié ailleurs' } : v)))
+    await waitFor(() => expect(within(rowOf('P007')).getByText('modifiée ailleurs')).toBeInTheDocument())
+    return { ...context, user }
+  }
+  const inNotice = () => within(screen.getByRole('alert'))
+
+  it('valeur en conflit hors de la page affichée : l’avis la nomme et permet de garder sa version (critère 7)', async () => {
+    const { server, user } = await conflictInLongList()
+    await user.click(screen.getByRole('button', { name: 'Suivante' }))
+    expect(screen.queryByText('P007')).not.toBeInTheDocument()
+    expect(inNotice().getByText('« P007 »')).toBeInTheDocument()
+    await user.click(inNotice().getByRole('button', { name: 'Garder ma version' }))
+    await waitFor(() => expect(saveValues()).toBeEnabled())
+    await user.click(saveValues())
+    await waitFor(() => expect(server.puts).toHaveLength(1))
+    expect(server.puts[0].find((v) => v.code === 'P007')).toEqual({ code: 'P007', libelle: 'modifié ici' })
+  })
+
+  it('valeur en conflit masquée par la recherche : l’avis permet de prendre celle du serveur', async () => {
+    const { server, user } = await conflictInLongList()
+    await user.type(screen.getByRole('searchbox', { name: 'Rechercher' }), 'P1')
+    expect(screen.queryByText('P007')).not.toBeInTheDocument()
+    await user.click(inNotice().getByRole('button', { name: 'Prendre celle du serveur' }))
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    await verified()
+    expect(saveValues()).toBeDisabled()
+    expect(server.puts).toHaveLength(0)
+  })
+
+  it('Ctrl+S n’enregistre pas tant qu’un conflit n’est pas tranché, puis enregistre', async () => {
+    const { server, elsewhere } = setupLive([BE, FR], COUNTRIES, true)
+    const user = userEvent.setup()
+    await user.click(await screen.findByText('FR'))
+    await setLibelle(user, 'République')
+    await applyValue(user)
+    await elsewhere([BE, { code: 'FR', libelle: 'Frankreich' }])
+    await waitFor(() => expect(within(rowOf('FR')).getByText('modifiée ailleurs')).toBeInTheDocument())
+    await verified()
+    await user.keyboard('{Control>}s{/Control}')
+    await verified()
+    expect(server.puts).toHaveLength(0)
+    await keepMine(user, 'FR')
+    await waitFor(() => expect(saveValues()).toBeEnabled())
+    await user.keyboard('{Control>}s{/Control}')
+    await waitFor(() => expect(server.puts).toHaveLength(1))
+    expect(server.puts[0]).toEqual([BE, { code: 'FR', libelle: 'République' }])
+  })
+
+  it('modifiée ici, supprimée ailleurs, « Garder ma version » : la valeur devient nouvelle et l’enregistrement la recrée', async () => {
+    const { server, elsewhere } = setupLive([BE, FR])
+    const user = userEvent.setup()
+    await user.click(await screen.findByText('FR'))
+    await setLibelle(user, 'République')
+    await applyValue(user)
+    await elsewhere([BE])
+    await waitFor(() => expect(within(rowOf('République')).getByText('supprimée ailleurs')).toBeInTheDocument())
+    await keepMine(user, 'République')
+    expect(within(rowOf('République')).getByText('nouvelle')).toBeInTheDocument()
+    expect(within(rowOf('République')).queryByText('supprimée ailleurs')).not.toBeInTheDocument()
+    await waitFor(() => expect(saveValues()).toBeEnabled())
+    await user.click(saveValues())
+    await waitFor(() => expect(server.puts).toHaveLength(1))
+    expect(server.puts[0]).toEqual([BE, { code: 'FR', libelle: 'République' }])
   })
 })
 

@@ -95,3 +95,58 @@ describe('useEditorContent — le contenu passé à l’éditeur d’un diagramm
     await waitFor(() => expect(opened()).toEqual({ content: 'A2' }))
   })
 })
+
+// Décision de Gael (9 décembre 2026, ticket 8e1b1bc0) : un contenu changé ailleurs pendant
+// des modifications en cours est gardé hors de l'éditeur ET signalé ; `reload` le lui passe.
+describe('useEditorContent — changement venu d’ailleurs (décision de Gael, ticket 8e1b1bc0)', () => {
+  it('signalé avec des modifications en cours ; reload le passe à l’éditeur et éteint le signal', async () => {
+    const { server, client, hook, opened } = setup({ name: 'a', dirty: false })
+    await waitFor(() => expect(opened()).toEqual({ content: 'A1' }))
+    expect(hook.result.current.changedElsewhere).toBe(false)
+    const first = opened()
+    hook.rerender({ name: 'a', dirty: true })
+    server.a = 'A2'
+    await act(() => client.invalidateQueries())
+    await waitFor(() => expect(hook.result.current.changedElsewhere).toBe(true))
+    expect(opened()).toBe(first)
+    act(() => hook.result.current.reload())
+    expect(opened()).toEqual({ content: 'A2' })
+    expect(hook.result.current.changedElsewhere).toBe(false)
+  })
+
+  it('jamais signalé sans modification en cours : l’éditeur suit le serveur', async () => {
+    const { server, client, hook, opened } = setup({ name: 'a', dirty: false })
+    await waitFor(() => expect(opened()).toEqual({ content: 'A1' }))
+    server.a = 'A2'
+    await act(() => client.invalidateQueries())
+    await waitFor(() => expect(opened()).toEqual({ content: 'A2' }))
+    expect(hook.result.current.changedElsewhere).toBe(false)
+  })
+
+  it('pas de signal pour la relecture d’après enregistrement, même rendue avant la fin de saved', async () => {
+    notifyManager.setScheduler((callback) => callback())
+    const { server, hook, opened } = setup({ name: 'a', dirty: false })
+    await waitFor(() => expect(opened()).toEqual({ content: 'A1' }))
+    const first = opened()
+    hook.rerender({ name: 'a', dirty: true })
+    server.a = 'A2'
+    const seen: boolean[] = []
+    const saving = hook.result.current.saved()
+    await act(async () => {
+      await saving
+    })
+    seen.push(hook.result.current.changedElsewhere)
+    hook.rerender({ name: 'a', dirty: true })
+    seen.push(hook.result.current.changedElsewhere)
+    expect(seen).toEqual([false, false])
+    expect(opened()).toBe(first)
+  })
+
+  it('un autre diagramme n’est pas un changement venu d’ailleurs', async () => {
+    const { client, hook, opened } = setup({ name: 'a', dirty: false })
+    await waitFor(() => expect(opened()).toEqual({ content: 'A1' }))
+    client.setQueryData(['contenu', 'b'], { content: 'B0' })
+    hook.rerender({ name: 'b', dirty: true })
+    expect(hook.result.current.changedElsewhere).toBe(false)
+  })
+})

@@ -3587,7 +3587,13 @@ export const en = {
     cartoVanishedRemove: 'Remove missing elements and save',
     cartoVanishedName: '⚠ Missing: {{key}}',
     cartoModelSaveBusy: 'Saving…',
+    cartoModelFrozen: 'Saving: the diagram is read-only until the saved model has been reloaded.',
     cartoModelChanged: 'modified, not saved',
+    diagramChangedElsewhere: 'This diagram has changed elsewhere.',
+    diagramChangedElsewhereHint:
+      'Your unsaved drawing is kept. “Save” will replace the server version with your drawing.',
+    diagramReloadServer: 'Reload the server version',
+    diagramReloadConfirm: 'Reload the server version? Your unsaved changes to this diagram will be discarded.',
     cartoTabProcesses: 'Processes',
     cartoProcessesSubtitle: 'The BPMN detail of business processes: who takes part, who does what, which data flows.',
     cartoImportProcess: '⇪ Import a BPMN file',
@@ -5177,12 +5183,15 @@ export const en = {
     refRowError: 'error',
     refRowChangedElsewhere: 'changed elsewhere',
     refRowRemovedElsewhere: 'deleted elsewhere',
+    refConflictChoice: 'Version to keep',
+    refConflictKeepMine: 'Keep my version',
+    refConflictTakeServer: 'Take the server’s',
     refValuesChangedElsewhere:
       'The list changed elsewhere while you were editing: your pending changes are kept, on top of the up-to-date list.',
     refValuesConflicts_one:
-      '{{count}} value changed or deleted here was also changed elsewhere: check it before saving.',
+      '{{count}} value changed or deleted here was also changed elsewhere: choose your version or the server’s before saving.',
     refValuesConflicts_other:
-      '{{count}} values changed or deleted here were also changed elsewhere: check them before saving.',
+      '{{count}} values changed or deleted here were also changed elsewhere: choose, for each one, your version or the server’s before saving.',
     refValueGone:
       'This value is no longer in the list: it was deleted or replaced elsewhere. Your input can no longer be applied to it.',
     refSummaryItems_one: '{{count}} item ›',

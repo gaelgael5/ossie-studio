@@ -35,6 +35,7 @@ import { SequenceToolbox } from './SequenceToolbox'
 import { DiagramExportDialog } from './DiagramExport'
 import { cartoSequenceContentQuery, sequenceOpening, sequenceServerReferences } from './diagramQueries'
 import { useEditorContent, useEditorDirty } from './editorContent'
+import { ChangedElsewhereNotice } from './ChangedElsewhereNotice'
 import { useRelatedNames } from './relatedNames'
 import { SEQUENCES_TAB_PATH, SEQUENCE_INVALIDATED } from './SequencesTab'
 import { participantAlias, sequenceErrorOf } from './urbanSequence'
@@ -423,6 +424,8 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
       <ErrorList
         messages={[sequence.error, content.query.error, detach.error, remove.error].flatMap((e) => (e ? errorMessages(t, e) : []))}
       />
+      {/* Décision de Gael, ticket 8e1b1bc0 : dessin gardé, changement venu d'ailleurs signalé. */}
+      <ChangedElsewhereNotice show={content.changedElsewhere} onReload={content.reload} />
       <ErrorList
         messages={
           save.error

@@ -3080,6 +3080,19 @@ td .raw-ref-menu {
   flex-wrap: wrap;
   gap: 8px;
 }
+/* Les valeurs en conflit et leur choix (décision de Gael, ticket 24b501cf). */
+.ref-conflicts {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+.ref-conflicts li + li {
+  margin-top: 4px;
+}
+.ref-conflict-choice {
+  display: inline-flex;
+  gap: 6px;
+  vertical-align: middle;
+}
 .ref-panel .ref-panel-crumbs .link-button {
   background: none;
   border: 0;
@@ -4580,6 +4593,18 @@ td.cell-error {
   border-radius: var(--radius);
   background: var(--panel);
   overflow: hidden;
+}
+
+/* Dessin inerte pendant l'enregistrement et le rechargement du modèle (décision de Gael,
+   ticket 8ec42b4f) : estompé, pour que la lecture seule se voie. */
+.diagram-frame-host-frozen {
+  opacity: 0.6;
+  cursor: progress;
+}
+.carto-model-frozen {
+  margin: 0 0 6px;
+  color: var(--muted);
+  font-size: 0.85rem;
 }
 
 /* Raccord du composant urban-archimate (son contrat, « Thème ») : un changement de la

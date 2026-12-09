@@ -271,3 +271,84 @@ describe('processus : une modification faite pendant l’enregistrement (ticket 
     expect(saveButton()).toBeEnabled()
   })
 })
+
+// Décision de Gael (9 décembre 2026, ticket 8e1b1bc0) : le dessin en cours est gardé ET le
+// changement venu d'ailleurs est signalé, avec de quoi recharger la version du serveur
+// (modifications locales abandonnées après confirmation).
+const ELSEWHERE = '<bpmn:definitions id="PRC-VENTE"><!-- écrit par le compagnon --></bpmn:definitions>'
+const notice = () => screen.queryByText('Ce diagramme a changé ailleurs.')
+const reloadButton = () => screen.getByRole('button', { name: 'Recharger la version du serveur' })
+
+/** Enregistré, modifié encore, puis le compagnon écrit ce même processus. */
+async function changedElsewhere() {
+  const context = await savedThenEdited()
+  context.server.stored = ELSEWHERE
+  await act(async () => {
+    await context.client.invalidateQueries()
+  })
+  await settle()
+  return context
+}
+
+describe('processus : contenu changé ailleurs pendant des modifications en cours (décision de Gael, ticket 8e1b1bc0)', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  it('l’écran le signale et garde le dessin ; « Enregistrer » y met le dessin de la personne', async () => {
+    const { server, element } = await changedElsewhere()
+    expect(notice()).toBeInTheDocument()
+    expect(FakeBpmn.instances).toEqual([element])
+    expect(element.drawing).toBe(`${XML}<!-- premier --><!-- second -->`)
+    await userEvent.setup().click(saveButton())
+    await waitFor(() => expect(server.puts).toHaveLength(2))
+    expect(server.puts[1]).toBe(`${XML}<!-- premier --><!-- second -->`)
+    await waitFor(() => expect(saveButton()).toBeDisabled())
+    expect(notice()).toBeNull()
+    expect(FakeBpmn.instances).toEqual([element])
+  })
+
+  it('« Recharger la version du serveur », confirmé : l’éditeur charge cette version, plus rien à enregistrer', async () => {
+    const { element } = await changedElsewhere()
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    await userEvent.setup().click(reloadButton())
+    expect(confirm).toHaveBeenCalledWith(
+      'Recharger la version du serveur ? Vos modifications non enregistrées de ce diagramme seront abandonnées.',
+    )
+    await waitFor(() => expect(FakeBpmn.instances.at(-1)?.loaded).toBe(ELSEWHERE))
+    expect(FakeBpmn.instances).toHaveLength(2)
+    expect(FakeBpmn.instances[0]).toBe(element)
+    await waitFor(() => expect(saveButton()).toBeDisabled())
+    expect(notice()).toBeNull()
+    expect(screen.queryByText('modifié, non enregistré')).toBeNull()
+  })
+
+  it('confirmation refusée : rien ne change, l’avis reste', async () => {
+    const { element } = await changedElsewhere()
+    vi.spyOn(window, 'confirm').mockReturnValue(false)
+    await userEvent.setup().click(reloadButton())
+    await settle()
+    expect(FakeBpmn.instances).toEqual([element])
+    expect(element.drawing).toBe(`${XML}<!-- premier --><!-- second -->`)
+    expect(saveButton()).toBeEnabled()
+    expect(notice()).toBeInTheDocument()
+  })
+
+  it('pas d’avis quand la relecture rend ce que la personne a enregistré', async () => {
+    const { client } = await savedThenEdited()
+    await act(async () => {
+      await client.invalidateQueries()
+    })
+    await settle()
+    expect(notice()).toBeNull()
+  })
+
+  it('pas d’avis sans modification en cours : l’éditeur suit le serveur', async () => {
+    const { server, client } = setup()
+    await opened()
+    server.stored = ELSEWHERE
+    await act(async () => {
+      await client.invalidateQueries()
+    })
+    await waitFor(() => expect(FakeBpmn.instances.at(-1)?.loaded).toBe(ELSEWHERE))
+    expect(notice()).toBeNull()
+  })
+})

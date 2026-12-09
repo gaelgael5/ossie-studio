@@ -22,6 +22,7 @@ import type { GridCommit } from './decisionWriter'
 import { DiagramExportDialog } from './DiagramExport'
 import { cartoDecisionContentQuery } from './diagramQueries'
 import { useEditorContent, useEditorDirty } from './editorContent'
+import { ChangedElsewhereNotice } from './ChangedElsewhereNotice'
 import { useRelatedNames } from './relatedNames'
 import type { DecisionView } from './DecisionEditor'
 import { DecisionToolbox } from './DecisionToolbox'
@@ -297,6 +298,8 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
       </div>
       <ErrorList messages={decision.error ? errorMessages(t, decision.error) : []} />
       <ErrorList messages={content.query.error ? errorMessages(t, content.query.error) : []} />
+      {/* Décision de Gael, ticket 8e1b1bc0 : dessin gardé, changement venu d'ailleurs signalé. */}
+      <ChangedElsewhereNotice show={content.changedElsewhere} onReload={content.reload} />
       <ErrorList
         messages={
           save.error

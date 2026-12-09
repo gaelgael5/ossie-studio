@@ -3598,7 +3598,14 @@ export const fr = {
     cartoVanishedRemove: 'Retirer les éléments disparus et enregistrer',
     cartoVanishedName: '⚠ Disparu : {{key}}',
     cartoModelSaveBusy: 'Enregistrement…',
+    cartoModelFrozen: "Enregistrement en cours : le diagramme est en lecture seule jusqu'à ce que le modèle enregistré soit rechargé.",
     cartoModelChanged: 'modifié, non enregistré',
+    diagramChangedElsewhere: 'Ce diagramme a changé ailleurs.',
+    diagramChangedElsewhereHint:
+      'Votre dessin non enregistré est gardé. « Enregistrer » remplacera la version du serveur par votre dessin.',
+    diagramReloadServer: 'Recharger la version du serveur',
+    diagramReloadConfirm:
+      'Recharger la version du serveur ? Vos modifications non enregistrées de ce diagramme seront abandonnées.',
     cartoTabProcesses: 'Processus',
     cartoProcessesSubtitle: 'Le détail BPMN des processus métier : qui participe, qui fait quoi, quelles données circulent.',
     cartoImportProcess: '⇪ Importer un fichier BPMN',
@@ -5190,12 +5197,15 @@ export const fr = {
     refRowError: 'erreur',
     refRowChangedElsewhere: 'modifiée ailleurs',
     refRowRemovedElsewhere: 'supprimée ailleurs',
+    refConflictChoice: 'Version à garder',
+    refConflictKeepMine: 'Garder ma version',
+    refConflictTakeServer: 'Prendre celle du serveur',
     refValuesChangedElsewhere:
       'La liste a changé ailleurs pendant votre saisie : vos modifications en attente sont conservées, sur la liste à jour.',
     refValuesConflicts_one:
-      '{{count}} valeur modifiée ou supprimée ici a aussi changé ailleurs : vérifiez-la avant d’enregistrer.',
+      '{{count}} valeur modifiée ou supprimée ici a aussi changé ailleurs : choisissez votre version ou celle du serveur avant d’enregistrer.',
     refValuesConflicts_other:
-      '{{count}} valeurs modifiées ou supprimées ici ont aussi changé ailleurs : vérifiez-les avant d’enregistrer.',
+      '{{count}} valeurs modifiées ou supprimées ici ont aussi changé ailleurs : choisissez, pour chacune, votre version ou celle du serveur avant d’enregistrer.',
     refValueGone:
       'Cette valeur n’existe plus dans la liste : elle a été supprimée ou remplacée ailleurs. Votre saisie ne peut plus lui être appliquée.',
     refSummaryItems_one: '{{count}} élément ›',

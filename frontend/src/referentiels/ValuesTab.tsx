@@ -11,7 +11,18 @@ import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import type { RefModel } from './modelRules'
 import { type FieldProblems, ValuePanel } from './ValuePanel'
-import { NOTHING, type Pending, mergeRows, serverRows, settled, withApplied, withRemoved } from './pendingValues'
+import {
+  NOTHING,
+  type Pending,
+  mergeRows,
+  serverRows,
+  settled,
+  withApplied,
+  withMineKept,
+  withRemoved,
+  withServerTaken,
+} from './pendingValues'
+import { ConflictChoice, ConflictList, valueLabel } from './ConflictChoice'
 import { SplitPane } from '../components/SplitPane'
 import { CompactValue, type PropertySettings, kindKeyOf } from '../propertyGrid/valueKinds'
 import { HelpIcon, helpOf } from '../propertyGrid/HelpIcon'
@@ -122,6 +133,10 @@ export function ValuesTab({
   }, [rows, panel])
 
   const dirty = rows.some((r) => r.modified || r.deleted || r.origin === null)
+  // Décision de Gael, ticket 24b501cf : tant qu'une valeur en conflit n'est pas tranchée
+  // (sa version ou celle du serveur), rien ne s'enregistre — ni le bouton, ni la garde de
+  // sortie (« Enregistrer et quitter »), ni Ctrl+S.
+  const conflicts = rows.filter((r) => r.elsewhere).length
 
   useEffect(() => {
     if (!loaded.data) return
@@ -183,7 +198,7 @@ export function ValuesTab({
   })
   useUnsaved(
     'values',
-    { label: t('refTab_values'), dirty: !readOnly && dirty, saveable: problemCount === 0 && panel === null },
+    { label: t('refTab_values'), dirty: !readOnly && dirty, saveable: problemCount === 0 && panel === null && conflicts === 0 },
     () => save.mutateAsync(),
   )
 
@@ -221,7 +236,12 @@ export function ValuesTab({
   // La liste a changé ailleurs depuis la première modification en attente ; parmi elles,
   // celles qui touchent une valeur elle-même changée ailleurs.
   const changedElsewhere = pending.since !== undefined && loaded.data !== undefined && loaded.data.values !== pending.since
-  const conflicts = rows.filter((r) => r.elsewhere).length
+  const keepMine = (uid: string) => setPending(withMineKept(pending, server, uid, newUid))
+  const takeServer = (uid: string) => {
+    setPending(withServerTaken(pending, uid))
+    // La saisie ouverte sur cette valeur est abandonnée avec le reste de sa version.
+    if (panel?.uid === uid) setPanel(null)
+  }
   const summary = (value: unknown, kind: string) => {
     if (kind === 'array') {
       const n = Array.isArray(value) ? value.length : 0
@@ -281,6 +301,9 @@ export function ValuesTab({
                     {row.deleted ? <span className="badge badge-muted">{t('refRowDeleted')}</span> : null}
                     {row.elsewhere === 'changed' ? <span className="badge badge-danger">{t('refRowChangedElsewhere')}</span> : null}
                     {row.elsewhere === 'removed' ? <span className="badge badge-danger">{t('refRowRemovedElsewhere')}</span> : null}
+                    {row.elsewhere && !readOnly ? (
+                      <ConflictChoice onKeepMine={() => keepMine(row.uid)} onTakeServer={() => takeServer(row.uid)} />
+                    ) : null}
                     {errors ? <span className="badge badge-danger">{t('refRowError')}</span> : null}
                   </td>
                 </tr>
@@ -336,9 +359,11 @@ export function ValuesTab({
         </p>
       ) : null}
       {/* L'écran dit que la liste a changé ailleurs pendant la saisie (ticket 24b501cf) : rien
-          n'est perdu d'un côté ni de l'autre, mais la personne enregistre en le sachant. */}
+          n'est perdu d'un côté ni de l'autre. Chaque conflit y est nommé avec son choix
+          (décision de Gael) : sa ligne peut être sur une autre page, ou masquée par la
+          recherche, et « Enregistrer » attend quand même ce choix. */}
       {changedElsewhere || gone || conflicts > 0 ? (
-        <p className={`empty-note${gone || conflicts > 0 ? ' text-danger' : ''}`} role="alert">
+        <div className={`empty-note${gone || conflicts > 0 ? ' text-danger' : ''}`} role="alert">
           {[
             gone ? t('refValueGone') : '',
             changedElsewhere ? t('refValuesChangedElsewhere') : '',
@@ -346,7 +371,15 @@ export function ValuesTab({
           ]
             .filter(Boolean)
             .join(' ')}
-        </p>
+          {!readOnly ? (
+            <ConflictList
+              rows={rows.filter((r) => r.elsewhere)}
+              labelOf={(value) => valueLabel(value, key, columns.map(([c]) => c))}
+              onKeepMine={keepMine}
+              onTakeServer={takeServer}
+            />
+          ) : null}
+        </div>
       ) : null}
       {loaded.isLoading ? <p className="muted">{t('loading')}</p> : null}
       {loaded.data && rows.length === 0 ? <p className="empty-note">{t('refValuesEmpty')}</p> : null}
@@ -410,7 +443,7 @@ export function ValuesTab({
             className="btn btn-primary"
             busy={save.isPending}
             busyText={t('refValuesSaveBusy')}
-            disabled={!dirty || problemCount > 0 || panel !== null}
+            disabled={!dirty || problemCount > 0 || panel !== null || conflicts > 0}
             onClick={() => save.mutate()}
           >
             {t('refValuesSave')}
