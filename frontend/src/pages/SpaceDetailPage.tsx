@@ -15,6 +15,7 @@ import { BusyButton } from '../components/BusyButton'
 import { CredentialBlock } from '../components/CredentialBlock'
 import { SpacePlugins } from './SpacePlugins'
 import { WatchPanel } from '../components/BranchWatch'
+import { useOptionalWorkspace } from '../workspace'
 
 export function SpaceDetailPage() {
   const { t, i18n } = useTranslation()
@@ -47,7 +48,18 @@ export function SpaceDetailPage() {
     setMessages(errorMessages(t, err))
   }
 
-  const viewedId = branches.data?.viewed_branch_id ?? null
+  // Repli quand rien de valide n'est enregistré (ticket 86597a46) : la même branche que
+  // WorkspaceProvider retient — la sienne si cette fiche est celle de l'espace de travail,
+  // sinon la première. Sans lui, la liste montrait la première branche comme regardée et
+  // les sections « Mon brouillon » et « Versions » manquaient. Repli purement d'écran,
+  // volontaire : enregistrer une branche regardée sans geste de la personne, ou changer le
+  // sens de `viewed_branch_id: null` côté serveur, est réservé à Gael.
+  const ws = useOptionalWorkspace()
+  const listed = branches.data?.branches ?? []
+  const valid = (id: string | null | undefined): id is string => !!id && listed.some((b) => b.id === id)
+  const recorded = branches.data?.viewed_branch_id
+  const wsBranch = ws?.spaceId === spaceId ? ws.branchId : null
+  const viewedId = valid(recorded) ? recorded : valid(wsBranch) ? wsBranch : (listed[0]?.id ?? null)
   // Mon brouillon sur la branche regardée : ce que j'ai modifié, pas encore publié.
   const draft = useQuery({
     queryKey: ['draft', spaceId, viewedId],
@@ -243,7 +255,7 @@ export function SpaceDetailPage() {
               <select
                 id="viewed"
                 className="select"
-                value={data.viewed_branch_id ?? ''}
+                value={viewedId ?? ''}
                 onChange={(e) => {
                   setNotice('')
                   setViewed.mutate(e.target.value)

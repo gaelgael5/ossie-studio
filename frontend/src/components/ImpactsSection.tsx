@@ -21,7 +21,16 @@ export function ImpactsSection({ spaceId, branchId }: { spaceId: string; branchI
   })
   const verify = useMutation({
     mutationFn: (path: string) => api.verifyImpact(spaceId, branchId, path),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['impacts', spaceId, branchId] }),
+    // L'état de publication est relu aussi (ticket b77bcb5b) : la raison `impacts_pending`
+    // en vient, et sa clé porte un tampon de validation qu'une vérification ne fait pas
+    // bouger — « Publier » restait inactif. Préfixe sans tampon ; sans page Publier ouverte,
+    // aucune requête ne correspond et rien ne part. Pas de relecture périodique : coûteuse.
+    onSuccess: () =>
+      Promise.all(
+        ['impacts', 'readiness', 'publication-state'].map((key) =>
+          queryClient.invalidateQueries({ queryKey: [key, spaceId, branchId] }),
+        ),
+      ),
     onError: (err) => setMessages(errorMessages(t, err)),
   })
   const list = impacts.data?.impacts ?? []

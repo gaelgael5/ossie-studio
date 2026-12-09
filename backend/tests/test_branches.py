@@ -280,6 +280,33 @@ async def test_railmap_lignes_gare_et_non_publie(
     assert not any(n["kind"] == "unpublished" for n in body["nodes"])
 
 
+async def test_railmap_plafond_atteint_has_more_faux(
+    space: tuple[AsyncClient, str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ticket df547680 : au plafond, « Charger plus anciens » relisait le même dessin."""
+    from ossie_studio.api import spaces as spaces_api
+
+    client, space_id, url = space
+    await client.post(f"/api/spaces/{space_id}/branches/base", json={"new_ref": "work/principale"})
+    for text in ("v1", "v2", "v3"):
+        _push_commit(url, "work/principale", text, tmp_path)
+    monkeypatch.setattr(spaces_api, "_RAILMAP_MAX", 2)
+
+    under = (await client.get(f"/api/spaces/{space_id}/railmap?limit=1")).json()
+    assert len(under["nodes"]) == 1
+    assert under["has_more"] is True
+    for limit in (2, 3, 10**9):
+        body = (await client.get(f"/api/spaces/{space_id}/railmap?limit={limit}")).json()
+        assert len(body["nodes"]) == 2, limit
+        assert body["total"] > 2
+        assert body["has_more"] is False, limit
+    # Limite nulle ou négative : fenêtre bornée, pas d'erreur (critère 4).
+    for limit in (0, -5):
+        response = await client.get(f"/api/spaces/{space_id}/railmap?limit={limit}")
+        assert response.status_code == 200, response.text
+        assert len(response.json()["nodes"]) == 1
+
+
 async def test_detail_d_un_commit_du_diagramme(
     space: tuple[AsyncClient, str, str], app: FastAPI, tmp_path: Path
 ) -> None:

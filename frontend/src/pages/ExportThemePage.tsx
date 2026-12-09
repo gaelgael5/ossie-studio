@@ -49,6 +49,13 @@ export function ExportThemePage() {
     mutationFn: api.resetMermaidTheme,
     onSuccess: (data) => done(data, t('exportThemeResetDone')),
   })
+  // Chaque geste efface le résultat de l'autre (ticket 3e90f679) : l'erreur d'une mutation
+  // reste posée jusqu'à son propre prochain envoi, et s'affichait à côté de la réussite de
+  // l'autre geste.
+  const startGesture = (other: typeof save | typeof reset) => {
+    setNotice('')
+    other.reset()
+  }
   const error = theme.error ?? save.error ?? reset.error
   const defaults = theme.data?.defaults ?? {}
   const dirty = theme.data ? Object.keys(colors).some((k) => colors[k] !== theme.data.colors[k]) : false
@@ -103,7 +110,10 @@ export function ExportThemePage() {
                 disabled={!dirty}
                 busy={save.isPending}
                 busyText={t('exportThemeBusy')}
-                onClick={() => save.mutate()}
+                onClick={() => {
+                  startGesture(reset)
+                  save.mutate()
+                }}
               >
                 {t('exportThemeSave')}
               </BusyButton>
@@ -113,7 +123,10 @@ export function ExportThemePage() {
                 disabled={(theme.data.changed.length === 0 && !dirty) || reset.isPending}
                 busy={reset.isPending}
                 busyText={t('exportThemeBusy')}
-                onClick={() => reset.mutate()}
+                onClick={() => {
+                  startGesture(save)
+                  reset.mutate()
+                }}
               >
                 {t('exportThemeReset')}
               </BusyButton>

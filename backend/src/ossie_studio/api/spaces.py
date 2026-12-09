@@ -317,7 +317,14 @@ async def get_railmap(
     except WorkdirError as exc:
         status = 503 if exc.code == "repo_access_lost" else 502
         raise ApiError(exc.code, status_code=status) from None
-    return _railmap_payload(rm)
+    payload = _railmap_payload(rm)
+    # Au plafond, rien de plus ne sera dessiné (ticket df547680) : l'écran redemande tout
+    # depuis le début avec une limite plus grande, ramenée au plafond ; `has_more` vrai y
+    # faisait relire tout le dépôt pour le même dessin, sans fin. `total` dit toujours le
+    # nombre réel de commits : l'écran peut savoir que l'historique est tronqué.
+    if start + window >= _RAILMAP_MAX:
+        payload["has_more"] = False
+    return payload
 
 
 @router.get("/{space_id}/commits/{sha}")

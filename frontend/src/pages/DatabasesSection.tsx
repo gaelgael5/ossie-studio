@@ -308,7 +308,13 @@ export function DatabasesSection() {
   const onError = (err: unknown) => setMessages(errorMessages(t, err))
   const closePopup = () => setPopupEngine(null)
 
-  const test = useMutation({ mutationFn: (id: string) => api.testDbConnection(id), onSuccess: invalidate })
+  // Comme « Tester » d'une forge (ticket 153d3873) : une erreur de requête s'affiche.
+  const test = useMutation({
+    mutationFn: (id: string) => api.testDbConnection(id),
+    onMutate: () => setMessages([]),
+    onSuccess: invalidate,
+    onError,
+  })
   const reconnect = useMutation({
     mutationFn: (id: string) => api.startSalesforceOAuth({ reconnect: id }),
     onSuccess: (res) => salesforceNavigation.go(res.url),

@@ -13,20 +13,25 @@ import { CreateButton, CreatePanel } from '../components/CreatePanel'
 import { PageHeader } from '../components/PageHeader'
 import { WatchBadge } from '../components/BranchWatch'
 
+/** Un droit en échec mis en phrases : à la création (erreur `space_probe_failed`) comme à
+ * l'épreuve d'un espace existant (réponse 200 `ok: false`, ticket 153d3873). */
+function rightFailureMessages(t: TFunction, right: unknown, cause: unknown, residuals: string[] | undefined): string[] {
+  const messages = [
+    t('probeFailed', {
+      right: t(`rights.${right}`, { defaultValue: String(right) }),
+      cause: t(`causes.${cause}`, { defaultValue: String(cause) }),
+    }),
+  ]
+  if (residuals && residuals.length > 0) {
+    messages.push(t('probeResiduals', { names: residuals.join(', ') }))
+  }
+  return messages
+}
+
 function probeFailureMessages(t: TFunction, err: unknown): string[] {
   if (err instanceof ApiRequestError && err.body.error === 'space_probe_failed') {
     const a = err.body.error_args ?? {}
-    const messages = [
-      t('probeFailed', {
-        right: t(`rights.${a.right}`, { defaultValue: String(a.right) }),
-        cause: t(`causes.${a.cause}`, { defaultValue: String(a.cause) }),
-      }),
-    ]
-    const residuals = a.residuals as string[] | undefined
-    if (residuals && residuals.length > 0) {
-      messages.push(t('probeResiduals', { names: residuals.join(', ') }))
-    }
-    return messages
+    return rightFailureMessages(t, a.right, a.cause, a.residuals as string[] | undefined)
   }
   return errorMessages(t, err)
 }
@@ -67,7 +72,22 @@ export function SpacesPage() {
     },
     onError: (err) => setMessages(probeFailureMessages(t, err)),
   })
-  const prove = useMutation({ mutationFn: (id: string) => api.probeSpace(id), onSuccess: invalidate })
+  // L'épreuve ne finit jamais en silence (ticket 153d3873) : un droit en échec est une
+  // réponse 200 `ok: false` que l'écran ignorait, et une erreur de requête était perdue.
+  // Après une erreur (504 du relais…), l'épreuve a pu aboutir côté serveur : la liste est
+  // relue pour montrer le statut réel.
+  const prove = useMutation({
+    mutationFn: (id: string) => api.probeSpace(id),
+    onMutate: () => setMessages([]),
+    onSuccess: async (r) => {
+      setMessages(r.ok ? [] : rightFailureMessages(t, r.failed_right, r.cause, r.residuals))
+      await invalidate()
+    },
+    onError: async (err) => {
+      setMessages(errorMessages(t, err))
+      await invalidate()
+    },
+  })
   const remove = useMutation({
     mutationFn: (id: string) => api.deleteSpace(id),
     onSuccess: invalidate,

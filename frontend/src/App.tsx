@@ -54,6 +54,7 @@ import { ReferentielsPage } from './pages/ReferentielsPage'
 import { SourceDetailPage } from './pages/SourceDetailPage'
 import { ParsingPluginsPage } from './pages/ParsingPluginsPage'
 import { WorkspaceProvider } from './workspace'
+import { IdentityBoundary } from './identityBoundary'
 import { Toaster } from './components/Toast'
 import { ProfilesPage } from './pages/ProfilesPage'
 import { TeamsPage } from './pages/TeamsPage'
@@ -85,11 +86,15 @@ function RequireLogin({ authenticated, children }: { authenticated: boolean; chi
 }
 
 export function App() {
+  // Au-dessus de WorkspaceProvider : son espace et sa branche repartent de zéro quand la
+  // personne change (ticket a351fa03).
   return (
-    <WorkspaceProvider>
-      <AppRoutes />
-      <Toaster />
-    </WorkspaceProvider>
+    <IdentityBoundary>
+      <WorkspaceProvider>
+        <AppRoutes />
+        <Toaster />
+      </WorkspaceProvider>
+    </IdentityBoundary>
   )
 }
 

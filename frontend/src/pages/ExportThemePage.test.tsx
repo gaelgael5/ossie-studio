@@ -26,9 +26,12 @@ const DEFAULTS: Record<string, string> = {
   layer_other: '#4f626e',
 }
 const calls: { method: string; body?: unknown }[] = []
+// Méthodes refusées par le serveur (ticket 3e90f679) ; la liste peut changer en cours de test.
+const failing: string[] = []
 
 beforeEach(() => {
   calls.length = 0
+  failing.length = 0
   vi.stubGlobal(
     'fetch',
     vi.fn((path: string, init?: RequestInit) => {
@@ -40,6 +43,9 @@ beforeEach(() => {
       }
       const body = init?.body ? JSON.parse(String(init.body)) : undefined
       calls.push({ method, body })
+      if (failing.includes(method)) {
+        return Promise.resolve(new Response(JSON.stringify({ error: 'internal' }), { status: 500 }))
+      }
       const colors = method === 'PUT' ? { ...DEFAULTS, ...body.colors } : DEFAULTS
       const changed = method === 'PUT' ? Object.keys(body.colors).filter((k) => body.colors[k] !== DEFAULTS[k]) : []
       return Promise.resolve(new Response(JSON.stringify({ colors, defaults: DEFAULTS, changed })))
@@ -72,5 +78,35 @@ describe('ExportThemePage', () => {
     expect(await screen.findByText('Couleurs enregistrées : elles valent pour les prochains exports.')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Revenir au thème d’Ossie' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'DELETE')).toBe(true))
+  })
+
+  it('« Enregistrer » en échec puis « Revenir au thème » réussi : seule la réussite est affichée, et l’inverse', async () => {
+    const { fireEvent } = await import('@testing-library/react')
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter>
+          <ExportThemePage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    const app = await screen.findByLabelText('Application')
+    failing.push('PUT')
+    fireEvent.input(app, { target: { value: '#123456' } })
+    await userEvent.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Revenir au thème d’Ossie' }))
+    expect(await screen.findByText('Retour au thème d’Ossie.')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).toBeNull()
+    // L'inverse : le retour au thème refusé efface la réussite d'avant.
+    failing.splice(0, failing.length, 'DELETE')
+    fireEvent.input(app, { target: { value: '#654321' } })
+    await userEvent.click(screen.getByRole('button', { name: 'Revenir au thème d’Ossie' }))
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(screen.queryByText('Retour au thème d’Ossie.')).toBeNull()
+    failing.length = 0
+    fireEvent.input(app, { target: { value: '#abcdef' } })
+    await userEvent.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    expect(await screen.findByText('Couleurs enregistrées : elles valent pour les prochains exports.')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 })

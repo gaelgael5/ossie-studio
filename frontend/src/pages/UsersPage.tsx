@@ -55,11 +55,15 @@ export function UsersPage() {
       const team = await api.createTeam(name)
       await api.addUserTeam(userId, team.id)
     },
-    onSuccess: async () => {
+    onError: onMutationError,
+    // Relu aussi après un échec (ticket 6b4f9048) : deux appels sans transaction, l'équipe
+    // a pu être créée avant que le rattachement échoue ; la page la montre pour qu'on la
+    // choisisse au lieu d'en recréer une. La supprimer, ou une route qui fasse les deux en
+    // une fois, sont des choix réservés à Gael.
+    onSettled: async () => {
       await queryClient.invalidateQueries({ queryKey: ['teams'] })
       await invalidateUsers()
     },
-    onError: onMutationError,
   })
 
   const profileList = profiles.data?.profiles ?? []

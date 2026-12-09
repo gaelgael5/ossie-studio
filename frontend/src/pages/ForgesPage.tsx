@@ -99,7 +99,14 @@ export function ForgesPage() {
     setEditing(null)
   }
 
-  const test = useMutation({ mutationFn: (id: string) => api.testConnection(id), onSuccess: invalidate })
+  // Une erreur de requête (504 du relais, panne) s'affiche (ticket 153d3873) ; un refus de
+  // la forge, lui, est une réponse 200 qui met la ligne à jour, sans message.
+  const test = useMutation({
+    mutationFn: (id: string) => api.testConnection(id),
+    onMutate: () => setMessages([]),
+    onSuccess: invalidate,
+    onError,
+  })
   const remove = useMutation({
     mutationFn: ({ id, deleteSecret }: { id: string; deleteSecret: boolean }) =>
       api.deleteConnection(id, deleteSecret),

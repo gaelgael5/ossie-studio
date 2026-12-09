@@ -109,7 +109,18 @@ function MergeContent({
   if (data.kind === 'deleted_upstream' || data.kind === 'deleted_in_draft') {
     return <DeletionMerge data={data} busy={busy} onSubmit={onSubmit} onCancel={onCancel} />
   }
-  return <GraphicalMerge data={data} path={path} busy={busy} onSubmit={onSubmit} onCancel={onCancel} />
+  // Remonté quand la vue change (ticket ff573cb2) : `CodeMerge` reconstruit alors son
+  // éditeur avec la nouvelle proposition sans appeler `onChange`, et le texte envoyé
+  // restait celui d'avant. Clé tirée du contenu, pas de `dataUpdatedAt` : une relecture
+  // qui rend la même vue ne doit pas effacer les retouches du milieu. Si la vue change
+  // après des retouches, elles sont perdues (comme l'affichage le faisait déjà) : les
+  // garder, ou le dire, reste à trancher par Gael.
+  return <GraphicalMerge key={viewKey(data)} data={data} path={path} busy={busy} onSubmit={onSubmit} onCancel={onCancel} />
+}
+
+function viewKey(data: MergeView): string {
+  const { base, theirs, mine, proposed } = data.texts
+  return JSON.stringify([base, theirs, mine, proposed, data.marker])
 }
 
 /** Contenu binaire (classeur d'exemple d'un import…) : pas d'aperçu lisible. */

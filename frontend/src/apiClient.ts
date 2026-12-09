@@ -7344,8 +7344,12 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  /** Un droit en échec est une réponse 200 `ok: false` qui dit lequel et pourquoi. */
   probeSpace: (id: string) =>
-    apiFetch<{ ok: boolean }>(`/api/spaces/${id}/probe`, { method: 'POST' }),
+    apiFetch<{ ok: boolean; failed_right?: string; cause?: string; residuals?: string[] }>(
+      `/api/spaces/${id}/probe`,
+      { method: 'POST' },
+    ),
   deleteSpace: (id: string) => apiFetch(`/api/spaces/${id}`, { method: 'DELETE' }),
 
   listGovernedTags: () =>
