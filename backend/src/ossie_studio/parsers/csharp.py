@@ -131,6 +131,9 @@ class _TypeRef:
     nullable: bool = False
     inner: _TypeRef | None = None
     value: _TypeRef | None = None
+    # Nombre d'arguments de type (`Result<int>` → 1) : départage `Result` et `Result<T>`
+    # à la résolution (ticket d7ae0640).
+    arity: int = 0
 
 
 @dataclass
@@ -190,16 +193,20 @@ class _Type:
     methods: list[_Method] = field(default_factory=list)
     # Point d'entrée porté par le type lui-même (service d'arrière-plan).
     entry: dict[str, Any] | None = None
+    # Arité de chaque type de base générique (`: Result<int>` → {"Result": 1}).
+    base_arity: dict[str, int] = field(default_factory=dict)
+    # Clé de l'objet raw, posée par `CSharpParser.parse` une fois tous les types lus :
+    # elle dépend des homonymes de la lecture (`_object_keys`).
+    key: str = ""
 
     def merge(self, other: _Type) -> None:
+        """Fusionne une autre part de la même classe partielle (même nom qualifié et
+        même arité : `Result` et `Result<T>` ne se fusionnent plus, ticket d7ae0640)."""
         seen = {m.name for m in self.members}
         self.members += [m for m in other.members if m.name not in seen]
-        # Une part peut seule déclarer les paramètres de type (un homonyme
-        # générique `Result<T>` est fusionné avec `Result`, faute de clé à lui :
-        # ticket d7ae0640, question ouverte) ; sans eux `T` sortait comme un
-        # type à résoudre, que le socle pouvait lier à une classe nommée `T`.
         self.generics += [g for g in other.generics if g not in self.generics]
         self.bases += [b for b in other.bases if b not in self.bases]
+        self.base_arity.update(other.base_arity)
         self.attributes += other.attributes
         if not self.doc:
             self.doc = other.doc
@@ -362,7 +369,7 @@ def _type_ref(src: bytes, node: Node | None) -> _TypeRef:
             return _TypeRef("array", inner=_type_ref(src, args[0]))
         if base in _DICT_TYPES and len(args) >= 2:
             return _TypeRef("dict", value=_type_ref(src, args[1]))
-        return _TypeRef("named", name=base)
+        return _TypeRef("named", name=base, arity=len(args))
     return _TypeRef("named", name=_text(src, node))
 
 
@@ -404,12 +411,11 @@ def _walk(
     usings: tuple[str, ...],
 ) -> None:
     """`origin` : le namespace complet, englobants compris (`A.B`), écrit dans
-    `x-namespace`. `namespace` : celui qui entre dans la clé de l'objet.
-
-    Écart volontaire entre les deux (ticket d7ae0640) : pour un namespace
-    imbriqué, la clé ne porte que le plus intérieur (`b-c`, historique). La
-    faire suivre `origin` (`a-b-c`) change l'identité d'objets déjà collectés,
-    que des assets citent : décision laissée à Gael, non prise ici."""
+    `x-namespace`. `namespace` : celui qui entre dans la clé de l'objet — le même
+    depuis la décision de Gael (ticket d7ae0640) : `namespace A { namespace B {
+    class C } }` donne `a-b-c`, et non plus `b-c` qui perdait `A` et fondait
+    `A.B.C` avec `X.B.C`. Les deux noms restent distincts dans la signature pour
+    que `x-namespace` et la clé puissent encore diverger sans tout réécrire."""
     current, full = namespace, origin
     usings = _level_usings(src, node, usings)
     for child in _children(node):
@@ -418,12 +424,13 @@ def _walk(
             current = full = _text(src, child.child_by_field_name("name"))
         elif child.type == "namespace_declaration":
             ns = _text(src, child.child_by_field_name("name"))
+            nested = f"{full}.{ns}" if full else ns
             body = child.child_by_field_name("body")
             _walk(
                 src,
                 body or child,
-                namespace=ns,
-                origin=f"{full}.{ns}" if full else ns,
+                namespace=nested,
+                origin=nested,
                 enclosing="",
                 out=out,
                 usings=usings,
@@ -470,13 +477,14 @@ def _build_type(src: bytes, node: Node, *, namespace: str, origin: str, enclosin
         for tp in container.named_children
         if tp.type == "type_parameter"
     ]
-    bases = [
-        _simple_base(src, c)
+    base_nodes = [
+        c
         for container in node.named_children
         if container.type == "base_list"
         for c in container.named_children
         if c.type != "comment"
     ]
+    bases = [_simple_base(src, c) for c in base_nodes]
     info = _Type(
         qualified=qualified,
         name=name,
@@ -488,6 +496,11 @@ def _build_type(src: bytes, node: Node, *, namespace: str, origin: str, enclosin
         bases=bases,
         attributes=attributes,
         namespace=origin,
+        base_arity={
+            name: arity
+            for name, arity in ((_simple_base(src, c), _base_arity(c)) for c in base_nodes)
+            if arity
+        },
     )
     if info.kind == "enum":
         body = node.child_by_field_name("body")
@@ -528,6 +541,14 @@ def _simple_base(src: bytes, node: Node | None) -> str:
         ident = next((c for c in node.named_children if c.type == "identifier"), None)
         return _text(src, ident)
     return _text(src, node)
+
+
+def _base_arity(node: Node | None) -> int:
+    node = _unqualified(node)
+    if node is None or node.type != "generic_name":
+        return 0
+    arglist = next((c for c in node.named_children if c.type == "type_argument_list"), None)
+    return sum(1 for c in (arglist.named_children if arglist else []) if c.type != "comment")
 
 
 def _members(src: bytes, node: Node) -> list[_Member]:
@@ -725,7 +746,7 @@ def _result_ref(src: bytes, node: Node | None) -> _TypeRef | None:
     return _type_ref(src, node)
 
 
-def _function_entry(method: _Method, info: _Type, known: dict[str, str]) -> dict[str, Any]:
+def _function_entry(method: _Method, info: _Type, known: _Known) -> dict[str, Any]:
     generics = set(info.generics) | set(method.generics)
     entry: dict[str, Any] = {"name": method.name, "visibility": method.visibility}
     if method.visibility_source:
@@ -759,7 +780,7 @@ def _function_entry(method: _Method, info: _Type, known: dict[str, str]) -> dict
     return entry
 
 
-def _functions_document(info: _Type, known: dict[str, str]) -> dict[str, Any] | None:
+def _functions_document(info: _Type, known: _Known) -> dict[str, Any] | None:
     """Le `<clé>.extend.yaml` d'un type : ses méthodes et son point d'entrée ;
     None s'il n'a ni l'un ni l'autre (pas de fichier)."""
     if not info.methods and not info.entry:
@@ -921,8 +942,37 @@ def _functions_index(
 # --- Construction du schéma --------------------------------------------------
 
 
+# Types de la lecture : (nom court, arité) → clé de l'objet raw (ticket d7ae0640).
+_Known = dict[tuple[str, int], str]
+
+
+def _known_key(known: _Known, name: str, arity: int) -> str | None:
+    """La clé du type que vise `name` écrit avec `arity` arguments : l'arité exacte
+    d'abord (`Result<int>` vise `n-result-1`, pas `n-result`) ; à défaut, le seul
+    type de ce nom dans la lecture, comme avant le départage par arité."""
+    exact = known.get((name, arity))
+    if exact is not None:
+        return exact
+    same = [key for (short, _arity), key in known.items() if short == name]
+    return same[0] if len(same) == 1 else None
+
+
+def _object_keys(types: dict[tuple[str, int], _Type]) -> None:
+    """Pose la clé de chaque type. Décision de Gael (ticket d7ae0640) : un générique
+    qui a un homonyme **non générique** prend un suffixe d'arité, lui seul (`Result`
+    → `n-result`, `Result<T>` → `n-result-1`) ; un générique sans homonyme garde sa
+    clé (`Box<T>` → `n-box`). Sans le suffixe, les deux étaient fondus en un objet.
+    Deux génériques d'arités différentes sans non générique (`Result<T>`,
+    `Result<T, E>`) : la décision ne dit rien, aucune forme n'est inventée ; ils ont
+    la même clé et le moteur de collecte les met en `key_collision`."""
+    plain = {qualified for qualified, arity in types if arity == 0}
+    for (qualified, arity), info in types.items():
+        base = _slug(qualified)
+        info.key = f"{base}-{arity}" if arity and qualified in plain else base
+
+
 def _ref_schema(
-    ref: _TypeRef, *, generics: set[str], known: dict[str, str]
+    ref: _TypeRef, *, generics: set[str], known: _Known
 ) -> tuple[dict[str, Any], bool, bool]:
     """(schéma, nullable, est_type_valeur)."""
     if ref.kind == "empty":
@@ -938,13 +988,14 @@ def _ref_schema(
         return {"x-generic-type": name}, ref.nullable, False
     if name in _PRIMITIVES:
         return dict(_PRIMITIVES[name]), ref.nullable, name in _VALUE_TYPES
-    if name in known:
-        return {"$ref": schema_file(_slug(known[name]))}, ref.nullable, False
+    key = _known_key(known, name, ref.arity)
+    if key is not None:
+        return {"$ref": schema_file(key)}, ref.nullable, False
     return {"x-unresolved-type": name}, ref.nullable, False
 
 
 def _member_schema(
-    member: _Member, *, generics: set[str], known: dict[str, str]
+    member: _Member, *, generics: set[str], known: _Known
 ) -> tuple[dict[str, Any], bool]:
     schema, nullable, is_value = _ref_schema(member.type_ref, generics=generics, known=known)
     schema = dict(schema)
@@ -969,9 +1020,9 @@ def _member_schema(
     return schema, required
 
 
-def _build_schema(info: _Type, known: dict[str, str]) -> dict[str, Any]:
+def _build_schema(info: _Type, known: _Known) -> dict[str, Any]:
     schema: dict[str, Any] = {
-        "$id": schema_file(_slug(info.qualified)),
+        "$id": schema_file(info.key),
         "title": info.name,
         "x-language": "csharp",
         "x-kind": info.kind,
@@ -1015,9 +1066,10 @@ def _build_schema(info: _Type, known: dict[str, str]) -> dict[str, Any]:
     if required:
         schema["required"] = sorted(required)
     if info.bases:
+        bases = [(b, _known_key(known, b, info.base_arity.get(b, 0))) for b in info.bases]
         schema["allOf"] = [
-            {"$ref": schema_file(_slug(known[b]))} if b in known else {"x-unresolved-type": b}
-            for b in info.bases
+            {"$ref": schema_file(key)} if key is not None else {"x-unresolved-type": b}
+            for b, key in bases
         ]
     return schema
 
@@ -1033,7 +1085,9 @@ class CSharpParser:
     # version fait relire les fichiers déjà collectés, sans migration à la main.
     # 1.6 : `x-namespace` complet, constructeur primaire, propriétés d'interface,
     # blocs `#if`, types écrits avec leur namespace, `required` (ticket d7ae0640).
-    version = f"1.6-ts{grammar_version('csharp')}"
+    # 1.7 : clés des namespaces imbriqués (`a-b-c`) et des génériques homonymes
+    # (`n-result-1`), décision de Gael (ticket d7ae0640) : ces objets changent de clé.
+    version = f"1.7-ts{grammar_version('csharp')}"
 
     def globs(self) -> list[str]:
         return list(_GLOBS)
@@ -1058,8 +1112,10 @@ class CSharpParser:
         return matches_globs(_GLOBS, path)
 
     def parse(self, files: dict[str, bytes]) -> list[ParsedObject]:
-        merged: dict[str, _Type] = {}
-        sources: dict[str, set[str]] = {}
+        # Par (nom qualifié, arité) : deux parts d'une classe partielle ont la même
+        # arité ; `Result` et `Result<T>` sont deux types (ticket d7ae0640).
+        merged: dict[tuple[str, int], _Type] = {}
+        sources: dict[tuple[str, int], set[str]] = {}
         for path, raw in sorted(files.items()):
             try:
                 tree = ts_parse("csharp", raw)
@@ -1068,19 +1124,21 @@ class CSharpParser:
             for info in _extract_file(raw, tree.root_node):
                 for method in info.methods:
                     method.file = path
-                if info.qualified in merged:
-                    merged[info.qualified].merge(info)
+                ident = (info.qualified, len(info.generics))
+                if ident in merged:
+                    merged[ident].merge(info)
                 else:
-                    merged[info.qualified] = info
-                sources.setdefault(info.qualified, set()).add(path)
-        known = {info.name: info.qualified for info in merged.values()}
+                    merged[ident] = info
+                sources.setdefault(ident, set()).add(path)
+        _object_keys(merged)
+        known: _Known = {(info.name, arity): info.key for (_q, arity), info in merged.items()}
         objects: list[ParsedObject] = []
-        for qualified, info in sorted(merged.items()):
+        for ident, info in sorted(merged.items()):
             functions = _functions_document(info, known)
             objects.append(
                 ParsedObject(
-                    key=_slug(qualified),
-                    sources=sorted(sources[qualified]),
+                    key=info.key,
+                    sources=sorted(sources[ident]),
                     schema=dump_schema(_build_schema(info, known)),
                     extend=dump_functions(functions) if functions else None,
                 )

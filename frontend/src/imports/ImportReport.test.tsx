@@ -152,3 +152,18 @@ describe('compte rendu des erreurs en CSV (ticket 941de5c4)', () => {
     expect(screen.queryByRole('button', { name: 'Télécharger les erreurs (CSV)' })).not.toBeInTheDocument()
   })
 })
+
+// Décision de Gael (ticket a05d54fb) : un en-tête en double est renommé, le compte rendu le dit.
+describe('notes de lecture du fichier (ticket a05d54fb)', () => {
+  it('colonne renommée : la note nomme l’en-tête, le nouveau nom et le rang', () => {
+    const note = { code: 'header_renamed' as const, column: 'date', renamed: 'date_2', position: 4 }
+    render(<ImportReport report={{ ok: true, template_problems: [], lines: 1, reading_notes: [note] }} />)
+    const notes = screen.getByRole('list', { name: 'Notes de lecture du fichier' })
+    expect(notes).toHaveTextContent('Colonne 4 : l’en-tête « date » est en double, la colonne est lue sous le nom « date_2 ».')
+  })
+
+  it('aucun renommage : pas de note', () => {
+    render(<ImportReport report={{ ok: true, template_problems: [], lines: 1, reading_notes: [] }} />)
+    expect(screen.queryByRole('list', { name: 'Notes de lecture du fichier' })).not.toBeInTheDocument()
+  })
+})

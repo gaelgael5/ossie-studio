@@ -185,7 +185,8 @@ def test_fichier_sans_type_ne_produit_rien() -> None:
 
 def test_version_inclut_la_grammaire() -> None:
     # 1.6 : la sortie a changé (ticket d7ae0640), les fichiers collectés sont relus.
-    assert CSharpParser().version.startswith("1.6-ts")
+    # 1.7 : clés des namespaces imbriqués et des génériques homonymes (décision de Gael).
+    assert CSharpParser().version.startswith("1.7-ts")
 
 
 def test_namespace_d_origine() -> None:
@@ -303,15 +304,35 @@ def _objects(code: str) -> dict[str, tuple[dict, dict]]:
 
 def test_namespace_imbrique_x_namespace_complet() -> None:
     schemas = _parse("namespace A { namespace B { public class C { public int X {get;set;} } } }")
-    # La clé reste celle d'avant (`b-c`) : la passer à `a-b-c` change l'identité
-    # d'un objet déjà collecté, décision laissée à Gael par le ticket.
-    assert list(schemas) == ["b-c"]
-    assert schemas["b-c"]["x-namespace"] == "A.B"
+    # Décision de Gael (ticket d7ae0640) : la clé suit le namespace complet.
+    assert list(schemas) == ["a-b-c"]
+    assert schemas["a-b-c"]["x-namespace"] == "A.B"
+    assert schemas["a-b-c"]["$id"] == "a-b-c.schema.yaml"
 
 
 def test_namespace_imbrique_sur_trois_niveaux_x_namespace_complet() -> None:
     schemas = _parse("namespace A { namespace B.C { namespace D { class E {} } } }")
+    assert list(schemas) == ["a-b-c-d-e"]
     assert [s["x-namespace"] for s in schemas.values()] == ["A.B.C.D"]
+
+
+def test_namespace_imbrique_type_imbrique_et_reference_suivent_la_cle_complete() -> None:
+    schemas = _parse(
+        "namespace A { namespace B {"
+        " public class Outer { public class Inner {} public Inner I {get;set;} } } }"
+    )
+    assert set(schemas) == {"a-b-outer", "a-b-outer-inner"}
+    assert schemas["a-b-outer"]["properties"]["I"]["$ref"] == "a-b-outer-inner.schema.yaml"
+
+
+def test_deux_namespaces_imbriques_homonymes_deux_objets() -> None:
+    """`A.B.C` et `X.B.C` donnaient la même clé `b-c` : fondus en un objet."""
+    schemas = _parse(
+        "namespace A { namespace B { public class C { public int Ax {get;set;} } } }\n"
+        "namespace X { namespace B { public class C { public int Xx {get;set;} } } }"
+    )
+    assert set(schemas["a-b-c"]["properties"]) == {"Ax"}
+    assert set(schemas["x-b-c"]["properties"]) == {"Xx"}
 
 
 def test_namespace_de_portee_fichier_inchange() -> None:
@@ -320,18 +341,70 @@ def test_namespace_de_portee_fichier_inchange() -> None:
     assert schemas["n-c"]["x-namespace"] == "N"
 
 
-def test_homonyme_generique_parametre_de_type_reconnu_dans_l_objet_commun() -> None:
-    # `Result` et `Result<T>` restent un seul objet tant que la forme de la clé du
-    # générique n'est pas décidée (question à Gael du ticket) ; au moins, `T` n'y
-    # sort plus comme un type à résoudre.
+def test_homonyme_generique_deux_objets_suffixe_d_arite_sur_le_generique_seul() -> None:
+    # Décision de Gael (ticket d7ae0640) : `Result` → `n-result`, `Result<T>` → `n-result-1`.
     schemas = _parse(
         "namespace N; public class Result { public bool Ok {get;set;} }"
         " public class Result<T> { public T Value {get;set;} }"
     )
-    result = schemas["n-result"]
-    assert result["x-generic-parameters"] == ["T"]
-    assert result["properties"]["Value"] == {"x-generic-type": "T", "x-visibility": "public"}
-    assert result["properties"]["Ok"]["type"] == "boolean"
+    assert set(schemas) == {"n-result", "n-result-1"}
+    plain, generic = schemas["n-result"], schemas["n-result-1"]
+    assert set(plain["properties"]) == {"Ok"} and "x-generic-parameters" not in plain
+    assert generic["$id"] == "n-result-1.schema.yaml" and generic["title"] == "Result"
+    assert generic["x-generic-parameters"] == ["T"]
+    assert generic["properties"] == {"Value": {"x-generic-type": "T", "x-visibility": "public"}}
+
+
+def test_homonyme_generique_ordre_des_declarations_sans_effet() -> None:
+    schemas = _parse(
+        "namespace N; public class Result<T> { public T Value {get;set;} }"
+        " public class Result { public bool Ok {get;set;} }"
+    )
+    assert set(schemas["n-result"]["properties"]) == {"Ok"}
+    assert set(schemas["n-result-1"]["properties"]) == {"Value"}
+
+
+def test_generique_sans_homonyme_garde_sa_cle() -> None:
+    schemas = _parse("namespace N; public class Box<T> { public T Item {get;set;} }")
+    assert list(schemas) == ["n-box"]
+
+
+def test_classe_partielle_generique_de_meme_arite_fusionnee() -> None:
+    f1 = "namespace N; public partial class Foo<T> { public T A { get; set; } }"
+    f2 = "namespace N; public partial class Foo<T> { public int B { get; set; } }"
+    objects = CSharpParser().parse({"f1.cs": f1.encode(), "f2.cs": f2.encode()})
+    assert [o.key for o in objects] == ["n-foo"]
+    assert set(load_schema(objects[0].schema)["properties"]) == {"A", "B"}
+
+
+def test_reference_a_un_homonyme_generique_vise_l_objet_de_son_arite() -> None:
+    """Écueil du ticket : la résolution par nom court ne départageait pas les arités."""
+    schemas = _parse(
+        "namespace N; public class Result { } public class Result<T> { }"
+        " public class Use : Result<int> {"
+        " public Result<string> R {get;set;} public Result S {get;set;} }"
+    )
+    use = schemas["n-use"]
+    assert use["properties"]["R"]["$ref"] == "n-result-1.schema.yaml"
+    assert use["properties"]["S"]["$ref"] == "n-result.schema.yaml"
+    assert use["allOf"] == [{"$ref": "n-result-1.schema.yaml"}]
+
+
+def test_deux_generiques_d_arites_differentes_sans_non_generique_jamais_fondus() -> None:
+    """Cas que la décision ne couvre pas : `Result<T>` et `Result<T, E>` sans `Result`.
+    Aucune forme de clé n'est inventée ; ils ne sont plus fondus : le moteur de collecte
+    met les deux fichiers en `key_collision` et n'écrit aucun des deux."""
+    from ossie_studio.sources.collect_core import KEY_COLLISION, TechManifest, run_collection
+
+    code = (
+        b"namespace N; public class Result<T> { public T V {get;set;} }"
+        b" public class Result<T, E> { public E Err {get;set;} }"
+    )
+    keys = [o.key for o in CSharpParser().parse({"a.cs": code})]
+    assert keys == ["n-result", "n-result"]
+    plan = run_collection({"a.cs": code}, (CSharpParser(),), TechManifest(), {})
+    assert [(e.source, e.cause) for e in plan.errors] == [("a.cs", KEY_COLLISION)]
+    assert plan.writes == {}
 
 
 def test_constructeur_primaire_de_classe_ou_de_struct_parametres_pas_des_proprietes() -> None:
@@ -470,3 +543,97 @@ def test_modificateur_required_propriete_obligatoire() -> None:
     assert t["properties"]["F"] == {"type": "string", "x-visibility": "public"}
     assert t["required"] == ["F", "R"]
     assert t["properties"]["Libre"]["x-nullability"] == "unknown"
+
+
+# --- Homonymes génériques répartis sur deux fichiers (décision de Gael, ticket d7ae0640) ---
+# `run_collection` lit les fichiers par groupe : la clé du générique dépend de l'homonyme
+# présent dans le groupe lu.
+_RESULT = b"namespace N; public class Result { public bool Ok {get;set;} }"
+_RESULT_T = b"namespace N; public class Result<T> { public T Value {get;set;} }"
+
+
+def _collect(files: dict[str, bytes], previous=None, disk=None):  # type: ignore[no-untyped-def]
+    from ossie_studio.sources.collect_core import TechManifest, run_collection
+
+    plan = run_collection(files, (CSharpParser(),), previous or TechManifest(), disk or {})
+    disk = dict(disk or {})
+    disk.update(plan.writes)
+    for dest in plan.deletes:
+        disk.pop(dest, None)
+    return plan, disk
+
+
+def _props(disk: dict[str, str], dest: str) -> set[str]:
+    return set(load_schema(disk[dest])["properties"])
+
+
+def test_homonymes_generiques_dans_deux_fichiers_deux_objets_des_la_premiere_collecte() -> None:
+    plan, disk = _collect({"a.cs": _RESULT, "b.cs": _RESULT_T})
+    assert plan.errors == []
+    assert _props(disk, "n-result.schema.yaml") == {"Ok"}
+    assert _props(disk, "n-result-1.schema.yaml") == {"Value"}
+
+
+def test_homonyme_generique_seul_fichier_modifie_garde_sa_cle_suffixee() -> None:
+    first, disk = _collect({"a.cs": _RESULT, "b.cs": _RESULT_T})
+    changed = _RESULT_T.replace(b"Value", b"Other")
+    plan, disk = _collect({"a.cs": _RESULT, "b.cs": changed}, first.manifest, disk)
+    assert plan.errors == [] and plan.deletes == []
+    assert _props(disk, "n-result-1.schema.yaml") == {"Other"}
+    assert _props(disk, "n-result.schema.yaml") == {"Ok"}
+
+
+def test_homonyme_non_generique_ajoute_apres_coup_le_generique_prend_le_suffixe() -> None:
+    """À annoncer : `Result<T>` seul a la clé `n-result` ; quand `Result` arrive, il la
+    lui laisse et passe à `n-result-1` (ses assets deviennent orphelins)."""
+    first, disk = _collect({"b.cs": _RESULT_T})
+    assert _props(disk, "n-result.schema.yaml") == {"Value"}
+    plan, disk = _collect({"a.cs": _RESULT, "b.cs": _RESULT_T}, first.manifest, disk)
+    assert plan.errors == []
+    assert _props(disk, "n-result.schema.yaml") == {"Ok"}
+    assert _props(disk, "n-result-1.schema.yaml") == {"Value"}
+
+
+def test_fichier_collecte_en_1_6_relu_ancienne_cle_retiree_nouvelle_ecrite() -> None:
+    """Ce qui sera annoncé : le fichier inchangé est relu à la première collecte après la
+    mise à jour ; `b-c` part, `a-b-c` arrive."""
+    from dataclasses import replace
+
+    code = b"namespace A { namespace B { public class C { public int X {get;set;} } } }"
+    first, disk = _collect({"a.cs": code})
+    entry = replace(first.manifest.entries["a.cs"], destinations=["b-c.schema.yaml"])
+    old = replace(
+        first.manifest, parsers={"csharp": "1.6-ts0"}, entries={"a.cs": entry}
+    )
+    plan, disk = _collect({"a.cs": code}, old, {"b-c.schema.yaml": disk["a-b-c.schema.yaml"]})
+    assert plan.deletes == ["b-c.schema.yaml"]
+    assert set(disk) == {"a-b-c.schema.yaml"}
+
+
+def test_reference_entre_fichiers_a_un_homonyme_generique_jamais_liee_au_hasard() -> None:
+    """`Use` seul dans son fichier sort `x-unresolved-type: Result` (sans l'arité) ; le
+    socle voit deux objets `Result` dans `N` et ne devine pas : la référence reste non
+    résolue plutôt que de viser le mauvais objet. Limite connue (Réalisation du ticket)."""
+    from ossie_studio.parsers.base import OutputAction
+    from ossie_studio.sources.schema_resolve import resolve_source_schemas
+
+    use = b"namespace N; public class Use { public Result<int> R {get;set;} }"
+    plan, _disk = _collect({"a.cs": _RESULT, "b.cs": _RESULT_T, "c.cs": use})
+    writes = [OutputAction(path=p, content=c) for p, c in plan.writes.items()]
+    resolved, _count = resolve_source_schemas({}, writes, [])
+    final = {a.path: load_schema(a.content) for a in resolved}
+    assert final["n-use.schema.yaml"]["properties"]["R"]["x-unresolved-type"] == "Result"
+    assert "$ref" not in final["n-use.schema.yaml"]["properties"]["R"]
+
+
+def test_homonyme_non_generique_supprime_le_generique_garde_son_suffixe_jusqu_a_relecture() -> None:
+    """Limite connue : le fichier du générique, inchangé, n'est pas relu quand
+    l'homonyme disparaît ; il reprend la clé `n-result` à sa prochaine relecture."""
+    first, disk = _collect({"a.cs": _RESULT, "b.cs": _RESULT_T})
+    plan, disk = _collect({"b.cs": _RESULT_T}, first.manifest, disk)
+    assert plan.deletes == ["n-result.schema.yaml"]
+    assert _props(disk, "n-result-1.schema.yaml") == {"Value"}
+    changed = _RESULT_T + b"\n"
+    plan, disk = _collect({"b.cs": changed}, plan.manifest, disk)
+    assert _props(disk, "n-result.schema.yaml") == {"Value"}
+    assert "n-result-1.schema.yaml" not in disk

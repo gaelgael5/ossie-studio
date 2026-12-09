@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pytest
 
+from ossie_studio.parsers.apex import ApexParser
 from ossie_studio.parsers.base import (
     STATUT_ERREUR,
     STATUT_INCHANGE,
@@ -19,7 +20,6 @@ from ossie_studio.sources.collect_core import (
     CRASH_DETAIL_MAX,
     KEY_COLLISION,
     PARSER_CRASHED,
-    UNGUARDED_PARSERS,
     TechManifest,
     parse_tech_manifest,
     run_collection,
@@ -451,10 +451,9 @@ def test_erreur_inattendue_sur_un_fichier_deja_collecte_garde_son_schema() -> No
 def test_erreur_inattendue_met_en_erreur_tout_le_groupe_lu_ensemble() -> None:
     """Deux fichiers d'une même classe partielle sont lus ensemble : l'exception les met
     tous deux en erreur ; le fichier d'une autre classe, changé lui aussi, est traité.
-    Le regroupement du C# sert ici sous un autre identifiant : la garde ne couvre pas
-    encore les parseurs de code (test suivant)."""
+    Sous son propre identifiant : la garde couvre les parseurs de code (ticket 5a768c0b)."""
     crash = TypeError("unhashable type: 'list'")
-    parsers = (_Fragile(CSharpParser(), crash, parser_id="groupes"),)
+    parsers = (_Fragile(CSharpParser(), crash),)
     files = {
         "foo1.cs": _partial(_prop("A")),
         "foo2.cs": _partial(_prop("B")),
@@ -471,33 +470,92 @@ def test_erreur_inattendue_met_en_erreur_tout_le_groupe_lu_ensemble() -> None:
     assert _properties(_apply(second, disk)) == {"A", "B"}  # Foo garde son dernier schéma
 
 
-@pytest.mark.parametrize("parser_id", sorted(UNGUARDED_PARSERS))
+# Décision de Gael (ticket 5a768c0b) : les parseurs de code sont sous la garde commune.
+# Les vrais parseurs, chacun avec un fichier sain et un fichier dont la lecture lève.
+_CODE_PARSERS = [
+    (TypeScriptParser(), "good.ts", b"export interface Good { a: number }\n", "bad.ts"),
+    (KotlinJavaParser(), "Good.kt", b"package app\nclass Good(val a: Int)\n", "Bad.kt"),
+    (KotlinJavaParser(), "Good.java", b"package app;\npublic class Good { public int a; }\n",
+     "Bad.java"),
+    (CSharpParser(), "Good.cs", b"namespace App; public class Good { public int A {get;set;} }",
+     "Bad.cs"),
+    (PythonParser(), "good.py", b"class Good:\n    a: int\n", "bad.py"),
+    (ApexParser(), "Good.cls", b"public class Good { public Integer a; }\n", "Bad.cls"),
+]
+_CODE_IDS = ["typescript", "kotlin", "java", "csharp", "python", "apex"]
+
+
+def _code_files(good: str, data: bytes, bad: str) -> dict[str, bytes]:
+    return {good: data, bad: data.replace(b"Good", b"Bad")}
+
+
+@pytest.mark.parametrize(("parser", "good", "data", "bad"), _CODE_PARSERS, ids=_CODE_IDS)
 @pytest.mark.parametrize("already_collected", [False, True], ids=["nouveau", "deja-collecte"])
-def test_parseur_de_code_l_erreur_inattendue_remonte_comme_avant(
-    parser_id: str, already_collected: bool
-) -> None:
-    """Question ouverte à Gael (Latitude des tickets d9de1dd8 et 65d21f93) : la garde
-    doit-elle couvrir les parseurs de code ? Tant qu'il n'a pas répondu, leur comportement
-    est celui d'avant : l'exception remonte, qu'elle soit levée à la recherche des
-    destinations (fichier nouveau) ou à la lecture du groupe (fichier déjà collecté)."""
-    crash = TypeError("unhashable type: 'list'")
-    parsers = (_Fragile(CSharpParser(), crash, parser_id=parser_id),)
-    files = {"foo.cs": _partial(_prop("A"))}
+def test_parseur_de_code_erreur_inattendue_met_le_fichier_en_erreur_le_reste_est_collecte(
+    parser, good: str, data: bytes, bad: str, already_collected: bool
+) -> None:  # type: ignore[no-untyped-def]
+    """Que l'exception soit levée à la recherche des destinations (fichier nouveau) ou à
+    la lecture du groupe (fichier déjà collecté) : le fichier est en `parser_crashed`, le
+    fichier sain est traité, rien ne remonte. Avant, toute la collecte échouait."""
+    parsers = (_Fragile(parser, TypeError("unhashable type: 'list'")),)
+    files = _code_files(good, data, bad)
     previous, disk = TechManifest(), {}
     if already_collected:
         first = run_collection(files, parsers, previous, disk)
+        assert first.errors == []
         previous, disk = first.manifest, _apply(first, disk)
-    files["foo.cs"] += b" // " + TRAP
-    with pytest.raises(TypeError, match="unhashable"):
-        run_collection(files, parsers, previous, disk)
+        files[good] = data + b"\n"  # relu lui aussi
+    files[bad] += b"\n// " + TRAP
+    plan = run_collection(files, parsers, previous, disk)
+    assert [(e.source, e.cause) for e in plan.errors] == [(bad, PARSER_CRASHED)]
+    assert plan.errors[0].detail == "TypeError: unhashable type: 'list'"
+    assert plan.statuses == {good: STATUT_TRAITE, bad: STATUT_ERREUR}
+    assert plan.writes and all("bad" not in dest for dest in plan.writes)
+    if already_collected:  # l'objet du fichier en erreur garde son dernier schéma
+        assert plan.deletes == [] and plan.manifest.entries[bad].checksum == ""
 
 
-def test_parseur_de_code_convention_error_levee_par_parse_remonte_comme_avant() -> None:
-    """Même réserve : une `ConventionError` levée par `parse` lui-même n'était pas
-    rattrapée ; elle ne l'est toujours pas pour un parseur de code."""
-    parsers = (_Fragile(CSharpParser(), ConventionError("missing_id"), parser_id="csharp"),)
-    with pytest.raises(ConventionError):
-        run_collection({"foo.cs": _partial(_prop("A")) + TRAP}, parsers, TechManifest(), {})
+@pytest.mark.parametrize(("parser", "good", "data", "bad"), _CODE_PARSERS, ids=_CODE_IDS)
+def test_parseur_de_code_convention_error_levee_par_parse_met_le_fichier_en_erreur(
+    parser, good: str, data: bytes, bad: str
+) -> None:  # type: ignore[no-untyped-def]
+    """Critère 4 du ticket 5a768c0b : une `ConventionError` levée par `parse` (fonctions
+    sans nom, par exemple) est dite comme à la validation, `convention:<règle>`."""
+    parsers = (_Fragile(parser, ConventionError("functions_invalid", "methods/0/name")),)
+    files = _code_files(good, data, bad)
+    files[bad] += b"\n// " + TRAP
+    plan = run_collection(files, parsers, TechManifest(), {})
+    assert [(e.source, e.cause, e.detail) for e in plan.errors] == [
+        (bad, "convention:functions_invalid", "methods/0/name")
+    ]
+    assert plan.statuses[good] == STATUT_TRAITE and plan.writes
+
+
+def test_parseur_de_code_erreur_inattendue_pile_au_journal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """La ligne d'erreur ne masque pas le défaut du parseur : sa pile est au journal."""
+    from ossie_studio.sources import collect_core
+
+    events: list[tuple[str, dict[str, object]]] = []
+
+    class _Spy:
+        def error(self, event: str, **kw: object) -> None:
+            events.append((event, kw))
+
+    monkeypatch.setattr(collect_core, "log", _Spy())
+    parser, good, data, bad = _CODE_PARSERS[0]
+    files = _code_files(good, data, bad)
+    files[bad] += b"\n// " + TRAP
+    run_collection(files, (_Fragile(parser, KeyError("x")),), TechManifest(), {})
+    assert [name for name, _ in events] == ["parser_crashed"]
+    crash = events[0][1]
+    assert (crash["parser"], crash["files"], crash["error_type"]) == (
+        "typescript",
+        [bad],
+        "KeyError",
+    )
+    assert str(crash["traceback"]).startswith("Traceback")
 
 
 def test_erreur_inattendue_du_validateur_met_le_fichier_en_erreur(
@@ -929,11 +987,11 @@ def test_contrat_cle_de_schema_mal_formee_en_erreur_l_autre_collecte(schema: str
     assert [k for k in plan.writes if k.endswith(".schema.yaml")] == ["api-autre-1-ok.schema.yaml"]
 
 
-@pytest.mark.parametrize("parser_id", sorted(UNGUARDED_PARSERS))
+@pytest.mark.parametrize("parser_id", ["apex", "csharp", "kotlin-java", "python", "typescript"])
 def test_parseur_de_code_schema_mal_forme_est_une_erreur_de_fichier(parser_id: str) -> None:
-    """Hors de la question ouverte à Gael (garde large des parseurs de code) : une forme
-    refusée par le validateur est une `ConventionError` de validation, rattrapée pour
-    tous les parseurs. Avant, l'`AttributeError` du validateur arrêtait la collecte."""
+    """Une forme refusée par le validateur est une `ConventionError` de validation,
+    rattrapée pour tous les parseurs. Avant, l'`AttributeError` du validateur arrêtait
+    la collecte."""
     parsers = (_Fragile(DemoJsonSchemaParser(), AssertionError(), parser_id=parser_id),)
     files = {"bon.schema.json": _schema("Bon"), "casse.schema.json": b'{"properties": ["a"]}'}
     plan = run_collection(files, parsers, TechManifest(), {})

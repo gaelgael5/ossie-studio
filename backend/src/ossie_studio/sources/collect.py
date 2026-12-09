@@ -38,7 +38,6 @@ from ossie_studio.parsers.registry import contract_plugins, diagram_plugins, sel
 from ossie_studio.parsers.salesforce_format import object_to_source as object_to_sf_source
 from ossie_studio.parsers.wsdl import inspect_contract as inspect_wsdl
 from ossie_studio.sources.collect_core import (
-    UNGUARDED_PARSERS,
     checksum,
     crash_detail,
     log_crash,
@@ -416,14 +415,12 @@ class SourceCollector:
                     _run_plugin, plugin, context, space_id=str(space.id), slug=source_slug
                 )
             except Exception as exc:
-                # Parseur de code : hors garde tant que Gael n'a pas dit si elle doit le
-                # couvrir (`UNGUARDED_PARSERS`). Comme avant, la collecte échoue.
-                if plugin.id in UNGUARDED_PARSERS:
-                    raise
                 # Garde commune (ticket d9de1dd8) : une source est faite de fichiers tiers,
                 # le défaut d'un parseur sur l'un d'eux ne doit pas priver la personne des
-                # autres parseurs. Rien de ce parseur n'est appliqué : ses sorties de la
-                # collecte précédente (schémas, index, copies) restent telles quelles.
+                # autres parseurs. Parseurs de code compris : décision de Gael (ticket
+                # 5a768c0b), ne pas rétablir d'exception par parseur. Rien de ce parseur
+                # n'est appliqué : ses sorties de la collecte précédente (schémas, index,
+                # copies) restent telles quelles.
                 # `Exception` et non `BaseException` : une collecte annulée s'arrête.
                 log_crash(
                     "collect_plugin_crashed",

@@ -49,13 +49,12 @@ PARSER_CRASHED = "parser_crashed"
 # Le message d'une exception peut recopier le contenu d'un fichier : le compte rendu et
 # la table de travail n'en gardent que le début, le journal garde tout.
 CRASH_DETAIL_MAX = 300
-# Parseurs de code (ceux du moteur tree-sitter, `parsers/treesitter.py`) : la garde des
-# exceptions inattendues ne les couvre PAS. Écart VOLONTAIRE et provisoire : la Latitude
-# des tickets d9de1dd8 et 65d21f93 réserve à Gael de dire si elle doit les couvrir (elle
-# peut masquer un défaut de parseur derrière une ligne d'erreur). D'ici sa réponse leur
-# comportement est celui d'avant : l'exception remonte, la collecte échoue. S'il répond
-# oui, vider cet ensemble suffit (les deux gardes le consultent).
-UNGUARDED_PARSERS = frozenset({"apex", "csharp", "kotlin-java", "python", "typescript"})
+# La garde des exceptions inattendues couvre TOUS les parseurs, ceux de code compris
+# (tree-sitter : TypeScript, Kotlin/Java, C#, Python, Apex). Décision de Gael (ticket
+# 5a768c0b) : une exception imprévue met le fichier en erreur (`parser_crashed`, pile au
+# journal par `log_crash`) et le reste de la source est collecté. Le défaut du parseur
+# n'est pas masqué : la ligne d'erreur le dit, le journal porte la pile. Ne pas rétablir
+# d'exception par parseur : un fichier tiers à moitié écrit bloquait toute la source.
 
 log = structlog.get_logger(__name__)
 
@@ -276,12 +275,10 @@ def run_collection(
             except ParserError:
                 produced = []
             except Exception:
-                # Exception inattendue (ticket d9de1dd8) : le fichier n'est groupé avec
-                # aucun autre. Rien n'est dit ici : la lecture de son groupe, plus bas,
-                # lèvera de nouveau et portera l'erreur et sa trace. Sauf parseur de
-                # code, hors garde tant que Gael n'a pas répondu (`UNGUARDED_PARSERS`).
-                if handled[path].id in UNGUARDED_PARSERS:
-                    raise
+                # Exception inattendue (ticket d9de1dd8), parseurs de code compris
+                # (ticket 5a768c0b) : le fichier n'est groupé avec aucun autre. Rien n'est
+                # dit ici : la lecture de son groupe, plus bas, lèvera de nouveau et
+                # portera l'erreur et sa trace.
                 produced = []
             dest_of[path] = {_destination_name(o.key) for o in produced}
             if old is not None:
@@ -354,14 +351,11 @@ def run_collection(
         # peut lever lui-même une `ConventionError`, le validateur une exception
         # inattendue. Ce qui est rattrapé ne met en erreur que ce groupe, rien n'en est écrit.
         failure: tuple[str, str] | None = None
-        # Ce qui était déjà rattrapé le reste pour tous (`ParserError` à la lecture,
-        # conventions à la validation). Le reste est la garde nouvelle : pas pour un
-        # parseur de code tant que Gael n'a pas répondu (`UNGUARDED_PARSERS`).
-        guarded = parser.id not in UNGUARDED_PARSERS
-        validating = False
+        # Pour tous les parseurs, ceux de code compris (décision de Gael, ticket
+        # 5a768c0b) : une `ConventionError` levée par `parse` lui-même (fonctions sans
+        # nom…) est dite comme à la validation.
         try:
             objects, notes = parse_with_notes(parser, files)
-            validating = True
             # Validateur partagé des conventions : un schéma non conforme fait échouer
             # la lecture du fichier concerné ; il n'est jamais écrit.
             for obj in objects:
@@ -371,16 +365,10 @@ def run_collection(
         except ParserError as exc:
             failure = (exc.code, exc.detail)
         except ConventionError as exc:
-            if not (validating or guarded):
-                raise
             failure = (f"convention:{exc.rule}", exc.detail)
         except SchemaReadError as exc:
-            if not (validating or guarded):
-                raise
             failure = ("convention:unreadable", str(exc))
         except Exception as exc:
-            if not guarded:
-                raise
             # Défaut du parseur sur un fichier tiers (AttributeError, RecursionError…) :
             # rattrapé au plus près pour ne perdre que ce groupe, pas la collecte de la
             # source. `Exception` et non `BaseException` : une annulation n'est pas avalée.

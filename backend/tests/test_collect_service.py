@@ -32,7 +32,6 @@ from ossie_studio.sources.collect import (
     _read_source_files,
 )
 from ossie_studio.sources.collect_core import (
-    UNGUARDED_PARSERS,
     TechEntry,
     TechManifest,
     dump_tech_manifest,
@@ -1058,26 +1057,26 @@ async def test_parseur_en_echec_journalise_avec_le_parseur_la_source_et_la_pile(
     assert structlog.contextvars.get_contextvars() == {}
 
 
-@pytest.mark.parametrize("parser_id", sorted(UNGUARDED_PARSERS))
-async def test_parseur_de_code_en_echec_la_collecte_echoue_comme_avant(
+@pytest.mark.parametrize("parser_id", ["apex", "kotlin-java", "python", "typescript"])
+async def test_parseur_de_code_en_echec_les_autres_parseurs_sont_collectes(
     setup: tuple[DraftCollector, GitSpace, Path, Path],
     monkeypatch: pytest.MonkeyPatch,
     parser_id: str,
 ) -> None:
-    """Question ouverte à Gael (Latitude des tickets d9de1dd8 et 65d21f93) : la garde
-    doit-elle couvrir les parseurs de code ? Tant qu'il n'a pas répondu, leur comportement
-    est celui d'avant : l'exception remonte et rien n'est inscrit."""
+    """Décision de Gael (ticket 5a768c0b) : la garde commune couvre les parseurs de code.
+    Le parseur en échec est nommé dans le compte rendu, les autres sont inscrits ; avant,
+    l'exception remontait et rien n'était inscrit."""
     collector, space, tmp_path, _ = setup
     await _base_branch(collector, space)
 
     class _CodeParser(_FragilePlugin):
         id = parser_id
 
-    _use_plugins(monkeypatch, DemoJsonSchemaParser(), _CodeParser())
-    src, _ = _make_bare_with(tmp_path, "src", {"a.schema.json": _TRAP})
-    with pytest.raises(AttributeError, match="no attribute 'get'"):
-        await _collect(collector, space, src)
-    assert await _stored(collector, space) == {}
+    _use_plugins(monkeypatch, _CodeParser(), CSharpParser())
+    src, _ = _make_bare_with(tmp_path, "src", {"a.schema.json": _TRAP, "src/Foo.cs": _FOO_A})
+    report = await _collect(collector, space, src)
+    assert report.errors == [PluginError(source=parser_id, cause=PLUGIN_CRASHED, detail=_CRASH)]
+    assert "app-foo.schema.yaml" in await _stored(collector, space)
 
 
 async def test_fichier_graphql_mal_forme_n_empeche_pas_la_collecte_du_csharp(

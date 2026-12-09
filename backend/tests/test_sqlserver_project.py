@@ -70,7 +70,7 @@ def test_table_complete() -> None:
   CONSTRAINT [UQ] UNIQUE ([Ref])
 );"""
     schemas = _run({"db/db.sqlproj": _PROJ, "db/Commande.sql": sql})
-    s = _schemas(schemas)["ventes-commande.schema.yaml"]
+    s = _schemas(schemas)["db-ventes-commande.schema.yaml"]
     assert s["x-kind"] == "table" and s["x-engine"] == "sqlserver"
     props = s["properties"]
     assert props["Id"]["x-identity"] is True and props["Id"]["format"] == "int64"
@@ -92,9 +92,13 @@ def test_contrainte_et_description_fichiers_separes() -> None:
         "@value=N'Les commandes', @level0type=N'SCHEMA', @level0name=N'ventes', "
         "@level1type=N'TABLE', @level1name=N'Commande';",
     }
-    s = _schemas(_run(files))["ventes-commande.schema.yaml"]
+    s = _schemas(_run(files))["db-ventes-commande.schema.yaml"]
     assert s["description"] == "Les commandes"
-    assert s["properties"]["ClientId"]["x-references"] == {"table": "ventes.Client", "column": "Id"}
+    # La table visée porte le nom du projet (ticket 1986dd5d).
+    assert s["properties"]["ClientId"]["x-references"] == {
+        "table": "db.ventes.Client",
+        "column": "Id",
+    }
 
 
 def test_vue_derivee_et_calculee() -> None:
@@ -103,7 +107,7 @@ def test_vue_derivee_et_calculee() -> None:
         "db/V.sql": "CREATE VIEW ventes.Vue AS SELECT c.[Id], c.[Ref] AS R, c.[Prix]*2 AS D "
         "FROM ventes.Commande c;",
     }
-    s = _schemas(_run(files))["ventes-vue.schema.yaml"]
+    s = _schemas(_run(files))["db-ventes-vue.schema.yaml"]
     assert s["x-kind"] == "view"
     assert s["properties"]["Id"]["x-derived-from"] == "ventes.Commande.Id"
     assert s["properties"]["R"]["x-derived-from"] == "ventes.Commande.Ref"
@@ -116,7 +120,7 @@ def test_db_type_tel_quecrit() -> None:
         "db/db.sqlproj": _PROJ,
         "db/T.sql": "CREATE TABLE dbo.T ([a] DECIMAL(18,2) NULL, [b] REAL NULL, [c] NTEXT NULL);",
     }
-    props = _schemas(_run(files))["dbo-t.schema.yaml"]["properties"]
+    props = _schemas(_run(files))["db-dbo-t.schema.yaml"]["properties"]
     assert props["a"]["x-db-type"] == "DECIMAL(18,2)"
     assert props["b"]["x-db-type"] == "REAL"
     assert props["c"]["x-db-type"] == "NTEXT"
@@ -130,7 +134,7 @@ GO
 CREATE TABLE [dbo].[B] ([y] NVARCHAR($(Taille)) NULL);
 GO"""
     schemas = _schemas(_run({"db/db.sqlproj": _PROJ, "db/f.sql": sql}))
-    assert "dbo-a.schema.yaml" in schemas and "dbo-b.schema.yaml" in schemas
+    assert "db-dbo-a.schema.yaml" in schemas and "db-dbo-b.schema.yaml" in schemas
 
 
 def test_colonne_json_convention() -> None:
@@ -140,11 +144,11 @@ def test_colonne_json_convention() -> None:
         "db/ventes.Commande.Details.schema.json": '{"type":"object"}',
     }
     schemas = _schemas(_run(files))
-    col = schemas["ventes-commande.schema.yaml"]["properties"]["Details"]
+    col = schemas["db-ventes-commande.schema.yaml"]["properties"]["Details"]
     assert col["type"] == "string"
     assert col["contentMediaType"] == "application/json"
-    assert col["contentSchema"] == {"$ref": "ventes-commande-details.schema.yaml"}
-    content = schemas["ventes-commande-details.schema.yaml"]
+    assert col["contentSchema"] == {"$ref": "db-ventes-commande-details.schema.yaml"}
+    content = schemas["db-ventes-commande-details.schema.yaml"]
     assert content["x-kind"] == "json-content"
     assert content["x-json-column"] == "ventes.Commande.Details"
 
@@ -156,8 +160,8 @@ def test_colonne_json_dbo_et_insensible_casse() -> None:
         "db/commande.details.schema.json": '{"type":"object"}',  # casse différente, dbo
     }
     schemas = _schemas(_run(files))
-    assert "contentSchema" in schemas["dbo-commande.schema.yaml"]["properties"]["Details"]
-    assert "dbo-commande-details.schema.yaml" in schemas
+    assert "contentSchema" in schemas["db-dbo-commande.schema.yaml"]["properties"]["Details"]
+    assert "db-dbo-commande-details.schema.yaml" in schemas
 
 
 def test_json_schema_draft07_converti() -> None:
@@ -177,7 +181,7 @@ def test_json_schema_draft07_converti() -> None:
         "db/T.sql": "CREATE TABLE dbo.T ([d] NVARCHAR(MAX) NULL);",
         "db/T.d.schema.json": draft,
     }
-    content = _schemas(_run(files))["dbo-t-d.schema.yaml"]
+    content = _schemas(_run(files))["db-dbo-t-d.schema.yaml"]
     assert "$defs" in content and "definitions" not in content
     assert content["properties"]["items"]["items"]["$ref"] == "#/$defs/l"
     assert content["properties"]["ext"]["x-unresolved-type"] == "autre.schema.yaml#/X"
@@ -209,7 +213,7 @@ def test_doublon_colonne_json() -> None:
     assert "json_schema_duplicate" in causes
     # Aucun des deux n'est retenu : la colonne garde son type simple.
     schemas = _schemas(result)
-    assert "contentSchema" not in schemas["dbo-t.schema.yaml"]["properties"]["d"]
+    assert "contentSchema" not in schemas["db-dbo-t.schema.yaml"]["properties"]["d"]
 
 
 def test_json_invalide_signale() -> None:
@@ -232,8 +236,9 @@ def test_sqlproj_exclusions_et_ancien_format() -> None:
         "db/Donnees.sql": "CREATE TABLE dbo.Donnees ([x] INT NOT NULL);",
     }
     schemas = _schemas(_run(sdk))
-    assert "dbo-gardee.schema.yaml" in schemas
-    assert "dbo-retiree.schema.yaml" not in schemas and "dbo-donnees.schema.yaml" not in schemas
+    assert "db-dbo-gardee.schema.yaml" in schemas
+    assert "db-dbo-retiree.schema.yaml" not in schemas
+    assert "db-dbo-donnees.schema.yaml" not in schemas
 
     old = {
         "db/db.sqlproj": '<Project><ItemGroup><Build Include="Incluse.sql" /></ItemGroup></Project>',
@@ -241,12 +246,13 @@ def test_sqlproj_exclusions_et_ancien_format() -> None:
         "db/Ignoree.sql": "CREATE TABLE dbo.Ignoree ([x] INT NOT NULL);",
     }
     schemas = _schemas(_run(old))
-    assert "dbo-incluse.schema.yaml" in schemas and "dbo-ignoree.schema.yaml" not in schemas
+    assert "db-dbo-incluse.schema.yaml" in schemas and "db-dbo-ignoree.schema.yaml" not in schemas
 
 
 def test_sans_sqlproj_signale() -> None:
     result = _run({"db/T.sql": "CREATE TABLE dbo.T ([x] INT NOT NULL);"})
     assert any(e.cause == "no_sqlproj" for e in result.errors)
+    # Sans projet, pas de nom pour préfixer : la clé reste `dbo-t` (ticket 1986dd5d).
     assert "dbo-t.schema.yaml" in {w.path for w in result.writes}
 
 
@@ -266,11 +272,11 @@ def test_incrementalite() -> None:
     # 2. Une colonne ajoutée → la table est retransformée.
     changed = {**files, "db/T.sql": "CREATE TABLE dbo.T ([x] INT NOT NULL, [y] INT NULL);"}
     third = _run(changed, raw=raw)
-    assert any(w.path == "dbo-t.schema.yaml" for w in third.writes)
+    assert any(w.path == "db-dbo-t.schema.yaml" for w in third.writes)
     # 3. Une table supprimée (fichier retiré) → son schéma disparaît.
     gone = {"db/db.sqlproj": _PROJ, "db/U.sql": "CREATE TABLE dbo.U ([x] INT NOT NULL);"}
     fourth = _run(gone, raw=raw)
-    assert "dbo-t.schema.yaml" in fourth.deletes
+    assert "db-dbo-t.schema.yaml" in fourth.deletes
 
 
 def test_sortie_deterministe() -> None:
@@ -309,7 +315,7 @@ def test_reactivation_de_contrainte_ssdt_ignoree_sans_note(statement: str) -> No
     }
     result = _run(files)
     assert [e for e in result.errors if e.cause == "sql_unrecognized"] == []
-    assert "dbo-commande.schema.yaml" in _schemas(result)
+    assert "db-dbo-commande.schema.yaml" in _schemas(result)
 
 
 @pytest.mark.parametrize(
@@ -336,7 +342,8 @@ def test_split_batches() -> None:
 
 
 def test_version_inclut_sqlglot() -> None:
-    assert SqlServerProjectParser().version.startswith("1.3-sqlglot")
+    # 1.4 : clés préfixées par le projet (ticket 1986dd5d) ; tout est relu une fois.
+    assert SqlServerProjectParser().version.startswith("1.4-sqlglot")
 
 
 def test_index_ecrit_en_anglais_et_version_1_relue() -> None:
@@ -351,9 +358,9 @@ def test_index_ecrit_en_anglais_et_version_1_relue() -> None:
     assert index["version"] == 2
     assert set(index) == {"version", "parser", "files", "outputs"}
     # La table, et l'objet module du projet (cartographie applicative).
-    assert index["outputs"] == ["dbo-t.schema.yaml", "module-db-db.schema.yaml"]
+    assert index["outputs"] == ["db-dbo-t.schema.yaml", "module-db-db.schema.yaml"]
     # `x-source` de chaque schéma : clés anglaises.
-    schema = _schemas(first)["dbo-t.schema.yaml"]
+    schema = _schemas(first)["db-dbo-t.schema.yaml"]
     assert all("file" in s and "fichier" not in s for s in schema["x-source"])
     # Un index version 1 (clés françaises) reste lisible : ses anciennes sorties
     # sont retirées quand elles ne sont plus produites.
@@ -381,7 +388,7 @@ def test_erreurs_portent_un_detail() -> None:
 # Ticket f3b6c7e1 : SSDT et SSMS écrivent la clé primaire « PRIMARY KEY CLUSTERED
 # ([Id] ASC) » ; sqlglot la rend en PrimaryKeyColumnConstraint + Clustered, que la
 # contrainte de table ignorait.
-def _pk_of(sql: str, key: str = "dbo-client.schema.yaml") -> list[str] | None:
+def _pk_of(sql: str, key: str = "db-dbo-client.schema.yaml") -> list[str] | None:
     result = _run({"db/db.sqlproj": _PROJ, "db/T.sql": sql})
     assert result.errors == []
     return _schemas(result)[key].get("x-primary-key")
@@ -407,7 +414,7 @@ def test_cle_primaire_composee_sans_ordre_ni_option() -> None:
   [A] INT NOT NULL, [B] INT NOT NULL,
   CONSTRAINT [PK_L] PRIMARY KEY CLUSTERED ([A] ASC, [B] DESC) WITH (FILLFACTOR = 90)
 );"""
-    assert _pk_of(sql, "dbo-l.schema.yaml") == ["A", "B"]
+    assert _pk_of(sql, "db-dbo-l.schema.yaml") == ["A", "B"]
 
 
 def test_cle_primaire_noms_avec_espace_ou_parenthese() -> None:
@@ -428,7 +435,7 @@ def test_cle_primaire_par_alter_dans_un_autre_fichier() -> None:
     }
     result = _run(files)
     assert result.errors == []
-    assert _schemas(result)["dbo-cmd.schema.yaml"]["x-primary-key"] == ["Id"]
+    assert _schemas(result)["db-dbo-cmd.schema.yaml"]["x-primary-key"] == ["Id"]
 
 
 def test_cle_primaire_ecritures_deja_lues_inchangees() -> None:
@@ -444,7 +451,7 @@ def test_unique_nonclustered_noms_sans_ordre() -> None:
         "CONSTRAINT [UQ] UNIQUE NONCLUSTERED ([Order ID] ASC));"
     )
     result = _run({"db/db.sqlproj": _PROJ, "db/T.sql": sql})
-    assert _schemas(result)["dbo-client.schema.yaml"]["x-unique-keys"] == [["Order ID"]]
+    assert _schemas(result)["db-dbo-client.schema.yaml"]["x-unique-keys"] == [["Order ID"]]
 
 
 # Ticket 5e7bcf8f : Visual Studio enregistre en « UTF-8 avec signature », SSMS en
@@ -458,7 +465,7 @@ _CLIENT = (
 def _client_props(data: bytes) -> list[str]:
     result = _run({"db/db.sqlproj": _PROJ, "db/Client.sql": data})
     assert result.errors == []
-    return sorted(_schemas(result)["dbo-client.schema.yaml"]["properties"])
+    return sorted(_schemas(result)["db-dbo-client.schema.yaml"]["properties"])
 
 
 def test_encodage_bom_utf8_lu() -> None:
@@ -485,7 +492,7 @@ def test_encodage_sqlproj_avec_bom_lu() -> None:
     }
     result = _run(files)
     assert result.errors == []
-    assert set(_schemas(result)) == {"dbo-client.schema.yaml", "module-db-db.schema.yaml"}
+    assert set(_schemas(result)) == {"db-dbo-client.schema.yaml", "module-db-db.schema.yaml"}
 
 
 def test_encodage_fichier_vide_ou_marque_seule_sans_objet_ni_erreur() -> None:
@@ -500,7 +507,7 @@ def test_encodage_marque_hors_numeros_de_ligne() -> None:
     result = _run({"db/db.sqlproj": _PROJ, "db/bad.sql": b"\xef\xbb\xbf" + text.encode()})
     detail = next(e.detail for e in result.errors if e.source == "db/bad.sql")
     assert detail.startswith("line 3")
-    ok = _schemas(result)["dbo-ok.schema.yaml"]
+    ok = _schemas(result)["db-dbo-ok.schema.yaml"]
     assert ok["x-source"][0]["line"] == 1
 
 
@@ -530,7 +537,7 @@ def test_sqlproj_sdk_en_element_inclut_le_dossier() -> None:
         '<ItemGroup><Build Remove="dbo\\Procs\\**" /></ItemGroup></Project>'
     )
     tables, result = _tables(proj)
-    assert tables == {"dbo-client.schema.yaml", "dbo-commande.schema.yaml"}
+    assert tables == {"db-dbo-client.schema.yaml", "db-dbo-commande.schema.yaml"}
     assert result.errors == []
     assert result.statuses["Db/dbo/Tables/Client.sql"] == "traité"
 
@@ -552,18 +559,18 @@ def test_sqlproj_motifs_developpes() -> None:
     tables, result = _tables(_old_proj("dbo\\**\\*.sql"))
     assert len(tables) == 3 and result.errors == []
     tables, _ = _tables(_old_proj("dbo\\Tables\\*.sql"))
-    assert tables == {"dbo-client.schema.yaml", "dbo-commande.schema.yaml"}
+    assert tables == {"db-dbo-client.schema.yaml", "db-dbo-commande.schema.yaml"}
 
 
 def test_sqlproj_inclusion_sans_tenir_compte_de_la_casse() -> None:
     tables, result = _tables(_old_proj("DBO\\tables\\client.sql", "dbo\\Tables\\Commande.sql"))
-    assert tables == {"dbo-client.schema.yaml", "dbo-commande.schema.yaml"}
+    assert tables == {"db-dbo-client.schema.yaml", "db-dbo-commande.schema.yaml"}
     assert result.errors == []
 
 
 def test_sqlproj_inclusion_introuvable_signalee() -> None:
     tables, result = _tables(_old_proj("dbo\\Tables\\Client.sql", "dbo\\Tables\\Absente.sql"))
-    assert tables == {"dbo-client.schema.yaml"}
+    assert tables == {"db-dbo-client.schema.yaml"}
     assert [(e.source, e.cause, e.detail) for e in result.errors] == [
         ("Db/Db.sqlproj", "sqlproj_include_missing", "Db/dbo/Tables/Absente.sql")
     ]
@@ -572,7 +579,7 @@ def test_sqlproj_inclusion_introuvable_signalee() -> None:
 def test_sqlproj_chemin_remontant_retrouve() -> None:
     files = {"Db/T.sql": _T.format("T"), "Commun/Partage.sql": _T.format("Partage")}
     tables, result = _tables(_old_proj("T.sql", "..\\Commun\\Partage.sql"), files)
-    assert tables == {"dbo-t.schema.yaml", "dbo-partage.schema.yaml"}
+    assert tables == {"db-dbo-t.schema.yaml", "db-dbo-partage.schema.yaml"}
     assert result.errors == []
 
 
@@ -587,7 +594,8 @@ def test_sqlproj_projets_imbriques_regles_de_chacun() -> None:
     }
     result = _run(files)
     tables = {p for p in _schemas(result) if not p.startswith("module-")}
-    assert tables == {"dbo-a.schema.yaml", "dbo-b.schema.yaml", "dbo-hors.schema.yaml"}
+    # Chaque table sous le préfixe du projet qui la retient (ticket 1986dd5d).
+    assert tables == {"db-dbo-a.schema.yaml", "sub-dbo-b.schema.yaml", "sub-dbo-hors.schema.yaml"}
 
 
 # Ticket 2d149899 : quand le dernier .sql/.sqlproj sort de la source, la sortie
@@ -611,7 +619,7 @@ _PROJET_COMPLET = {
 def test_tous_fichiers_disparus_sorties_retirees() -> None:
     raw = _apply(FakeRaw(), _run(_PROJET_COMPLET))
     produced = {p for p in raw.list_outputs() if p.endswith(".schema.yaml")}
-    assert {"dbo-t.schema.yaml", "module-db-db.schema.yaml"} <= produced
+    assert {"db-dbo-t.schema.yaml", "module-db-db.schema.yaml"} <= produced
     assert FUNCTIONS_INDEX in raw.list_outputs()
 
     # Il ne reste que le schéma JSON de colonne (critère 5) : tout part.
@@ -637,7 +645,7 @@ def test_un_fichier_disparu_seul_retire() -> None:
     reste = {k: v for k, v in _PROJET_COMPLET.items() if k != "Db/P.sql"}
     reste["Db/Db.sqlproj"] = _old_proj("T.sql")
     second = _run(reste, raw=raw)
-    assert "dbo-t.schema.yaml" not in second.deletes
+    assert "db-dbo-t.schema.yaml" not in second.deletes
 
 
 def test_extensions_en_majuscules_lues() -> None:
@@ -647,5 +655,220 @@ def test_extensions_en_majuscules_lues() -> None:
     result = _run(files)
     assert result.errors == []
     schemas = _schemas(result)
-    assert schemas["dbo-client.schema.yaml"]["x-source"][0]["file"] == "Db/Client.SQL"
+    assert schemas["db-dbo-client.schema.yaml"]["x-source"][0]["file"] == "Db/Client.SQL"
     assert "module-db-db.schema.yaml" in schemas
+
+
+# Décision de Gael du 9 décembre 2026 (ticket 1986dd5d) : la clé d'un objet de table ou
+# de vue est **toujours** préfixée par le nom de son projet (`A/A.sqlproj` → `a-dbo-client`).
+# Deux projets d'une source sont deux bases : leurs tables homonymes étaient fondues en
+# un objet aux colonnes mélangées.
+_CLIENT_A = (
+    "CREATE TABLE [dbo].[Client] ([Id] INT NOT NULL, [Nom] NVARCHAR(100) NOT NULL, "
+    "[Email] VARCHAR(255) NULL);"
+)
+_CLIENT_B = (
+    "CREATE TABLE [dbo].[Client] ([Id] INT NOT NULL, [Nom] NVARCHAR(100) NOT NULL, "
+    "[Tel] VARCHAR(20) NULL);"
+)
+
+
+def _two_projects(**extra: str) -> dict[str, str]:
+    return {
+        "A/A.sqlproj": _PROJ,
+        "A/dbo/Tables/Client.sql": _CLIENT_A,
+        "B/B.sqlproj": _PROJ,
+        "B/dbo/Tables/Client.sql": _CLIENT_B,
+        **extra,
+    }
+
+
+def test_deux_projets_table_homonyme_deux_objets_prefixes_par_le_projet() -> None:
+    result = _run(_two_projects())
+    schemas = _schemas(result)
+    assert "dbo-client.schema.yaml" not in schemas
+    a, b = schemas["a-dbo-client.schema.yaml"], schemas["b-dbo-client.schema.yaml"]
+    assert sorted(a["properties"]) == ["Email", "Id", "Nom"]
+    assert sorted(b["properties"]) == ["Id", "Nom", "Tel"]
+    assert [s["file"] for s in a["x-source"]] == ["A/dbo/Tables/Client.sql"]
+    assert [s["file"] for s in b["x-source"]] == ["B/dbo/Tables/Client.sql"]
+    assert a["$id"] == "a-dbo-client.schema.yaml" and b["$id"] == "b-dbo-client.schema.yaml"
+    assert a["title"] == "Client"
+    assert result.errors == []
+
+
+def test_source_a_un_seul_projet_cles_prefixees_aussi() -> None:
+    """« Préfixe toujours » : une source à un seul projet change de clé elle aussi."""
+    result = _run({"db/db.sqlproj": _PROJ, "db/T.sql": _T.format("T")})
+    schemas = _schemas(result)
+    assert set(schemas) == {"db-dbo-t.schema.yaml", "module-db-db.schema.yaml"}
+    assert schemas["db-dbo-t.schema.yaml"]["$id"] == "db-dbo-t.schema.yaml"
+
+
+def test_prefixe_nom_du_projet_slugifie_sans_son_dossier() -> None:
+    files = {
+        "src/Boutique.Db/Boutique.Db.sqlproj": _PROJ,
+        "src/Boutique.Db/Client.sql": _T.format("Client"),
+    }
+    assert "boutique-db-dbo-client.schema.yaml" in _schemas(_run(files))
+
+
+def test_alter_et_propriete_etendue_restent_dans_leur_projet() -> None:
+    """Critère 2 : ce qu'un autre fichier du projet A ajoute à `dbo.Client` ne touche
+    pas la table homonyme du projet B."""
+    desc = (
+        "EXEC sp_addextendedproperty @name=N'MS_Description', @value=N'Clients de A', "
+        "@level0type=N'SCHEMA', @level0name=N'dbo', @level1type=N'TABLE', @level1name=N'Client';"
+    )
+    files = _two_projects(
+        **{
+            "A/pk.sql": "ALTER TABLE dbo.Client ADD CONSTRAINT pk PRIMARY KEY ([Id]);",
+            "A/desc.sql": desc,
+        }
+    )
+    schemas = _schemas(_run(files))
+    a, b = schemas["a-dbo-client.schema.yaml"], schemas["b-dbo-client.schema.yaml"]
+    assert a["description"] == "Clients de A" and a["x-primary-key"] == ["Id"]
+    assert "description" not in b and "x-primary-key" not in b
+
+
+def test_cle_etrangere_vise_la_table_de_son_projet() -> None:
+    """Critère 3 : `REFERENCES dbo.Client` écrit dans A se résout, par l'explorateur, vers
+    `a-dbo-client` et non vers la table homonyme de B."""
+    from ossie_studio.sources.explorer import ExplorerObject, SourceEntries
+    from ossie_studio.sources.explorer_detail import SpaceObjects
+
+    commande = (
+        "CREATE TABLE dbo.Commande ([Id] INT NOT NULL, "
+        "[ClientId] INT NOT NULL REFERENCES dbo.Client([Id]));"
+    )
+    schemas = _schemas(_run(_two_projects(**{"A/Commande.sql": commande})))
+    prop = schemas["a-dbo-commande.schema.yaml"]["properties"]["ClientId"]
+    assert prop["x-references"] == {"table": "A.dbo.Client", "column": "Id"}
+    objects = [
+        ExplorerObject(file, str(s["title"]), "table", 0, "", "sqlserver-projet", (), "")
+        for file, s in schemas.items()
+    ]
+    entries = SourceEntries("src", "Src", "git", "", True, objects, [])
+    target = SpaceObjects([entries], "origin").by_table("A.dbo.Client", "src")
+    assert target is not None and target.file == "a-dbo-client.schema.yaml"
+
+
+def test_meme_create_table_deux_fois_dans_un_projet_erreur_qui_nomme_les_deux_fichiers() -> None:
+    """Critère 5 : deux `CREATE TABLE dbo.T` dans un même projet ne sont plus fusionnés ;
+    les deux fichiers sont en erreur et l'objet n'est pas écrit."""
+    files = {"db/db.sqlproj": _PROJ, "db/T1.sql": _T.format("T"), "db/T2.sql": _T.format("T")}
+    result = _run(files)
+    assert "db-dbo-t.schema.yaml" not in _schemas(result)
+    errors = sorted((e.source, e.cause) for e in result.errors)
+    assert errors == [("db/T1.sql", "sql_object_duplicate"), ("db/T2.sql", "sql_object_duplicate")]
+    assert all("db/T1.sql" in e.detail and "db/T2.sql" in e.detail for e in result.errors)
+    assert result.statuses["db/T1.sql"] == "erreur" and result.statuses["db/T2.sql"] == "erreur"
+
+
+def test_doublon_apparu_apres_coup_l_objet_garde_son_dernier_schema() -> None:
+    """Comme `key_collision` des autres parseurs : rien n'est écrit, rien n'est retiré."""
+    first = _run({"db/db.sqlproj": _PROJ, "db/T1.sql": _T.format("T")})
+    raw = _apply(FakeRaw(), first)
+    files = {"db/db.sqlproj": _PROJ, "db/T1.sql": _T.format("T"), "db/T2.sql": _T.format("T")}
+    second = _run(files, raw=raw)
+    assert "db-dbo-t.schema.yaml" not in second.deletes
+    assert "db-dbo-t.schema.yaml" not in {w.path for w in second.writes}
+    index = next(w for w in second.writes if w.path == "manifest-sqlserver-projet.yaml")
+    assert "db-dbo-t.schema.yaml" in yaml.safe_load(index.content)["outputs"]
+
+
+def test_fichier_partage_par_deux_projets_un_objet_par_projet_procedure_une_fois() -> None:
+    """Écueil du ticket : un `.sql` inclus par deux projets leur appartient à tous deux ;
+    ses procédures et ses erreurs ne sont pas comptées deux fois."""
+    shared = (
+        _T.format("Pays")
+        + "\nGO\nCREATE PROCEDURE dbo.P @Id INT\nAS\nBEGIN\n  SELECT 1;\nEND\nGO\nFOO BAR;\n"
+    )
+    files = {
+        "A/A.sqlproj": _old_proj("..\\Commun\\Pays.sql"),
+        "B/B.sqlproj": _old_proj("..\\Commun\\Pays.sql"),
+        "Commun/Pays.sql": shared,
+    }
+    result = _run(files)
+    schemas = _schemas(result)
+    assert {"a-dbo-pays.schema.yaml", "b-dbo-pays.schema.yaml"} <= set(schemas)
+    index = yaml.safe_load(next(w for w in result.writes if w.path == FUNCTIONS_INDEX).content)
+    assert len(index["files"]["Commun/Pays.sql"]["functions"]) == 1
+    assert len(result.errors) == 1 and result.errors[0].source == "Commun/Pays.sql"
+
+
+def test_colonne_json_rattachee_au_projet_dont_le_dossier_contient_le_fichier() -> None:
+    """Critère 6 : `A/dbo.T.d.schema.json` décrit la colonne de la table de A seulement ;
+    un fichier de même cible sous B décrit celle de B, sans doublon signalé."""
+    table = "CREATE TABLE dbo.T ([d] NVARCHAR(MAX) NULL);"
+    files = {
+        "A/A.sqlproj": _PROJ,
+        "A/T.sql": table,
+        "A/dbo.T.d.schema.json": '{"type": "object", "title": "de A"}',
+        "B/B.sqlproj": _PROJ,
+        "B/T.sql": table,
+    }
+    result = _run(files)
+    schemas = _schemas(result)
+    col_a = schemas["a-dbo-t.schema.yaml"]["properties"]["d"]
+    assert col_a["contentSchema"] == {"$ref": "a-dbo-t-d.schema.yaml"}
+    assert schemas["a-dbo-t-d.schema.yaml"]["title"] == "de A"
+    assert "contentSchema" not in schemas["b-dbo-t.schema.yaml"]["properties"]["d"]
+    assert result.errors == []
+
+    files["B/sub/dbo.T.d.schema.json"] = '{"type": "object", "title": "de B"}'
+    result = _run(files)
+    schemas = _schemas(result)
+    assert schemas["b-dbo-t-d.schema.yaml"]["title"] == "de B"
+    assert schemas["a-dbo-t-d.schema.yaml"]["title"] == "de A"
+    assert result.errors == []
+
+
+def test_deux_projets_de_meme_nom_collision_signalee_rien_de_fondu() -> None:
+    """Le préfixe est le nom du projet : deux `Db.sqlproj` de dossiers différents qui
+    portent la même table donnent la même clé. Jamais de fusion : `key_collision`."""
+    files = {
+        "v1/Db.sqlproj": _PROJ,
+        "v1/Client.sql": _CLIENT_A,
+        "v2/Db.sqlproj": _PROJ,
+        "v2/Client.sql": _CLIENT_B,
+    }
+    result = _run(files)
+    assert "db-dbo-client.schema.yaml" not in _schemas(result)
+    assert sorted((e.source, e.cause) for e in result.errors) == [
+        ("v1/Client.sql", "key_collision"),
+        ("v2/Client.sql", "key_collision"),
+    ]
+    assert all("v1/Db.sqlproj" in e.detail and "v2/Db.sqlproj" in e.detail for e in result.errors)
+
+
+def test_projet_collecte_en_1_3_relu_ancienne_cle_retiree_nouvelle_ecrite() -> None:
+    """Ce qui sera annoncé : à la première collecte après la mise à jour, `dbo-t` part et
+    `db-dbo-t` arrive, sans que les fichiers aient changé."""
+    files = {"db/db.sqlproj": _PROJ, "db/T.sql": _T.format("T")}
+    first = _run(files)
+    index = yaml.safe_load(
+        next(w for w in first.writes if w.path == "manifest-sqlserver-projet.yaml").content
+    )
+    old = {**index, "parser": "1.3-sqlglot0", "outputs": ["dbo-t.schema.yaml"]}
+    index_name = "manifest-sqlserver-projet.yaml"
+    raw = FakeRaw({index_name: yaml.safe_dump(old), "dbo-t.schema.yaml": "{}"})
+    second = _run(files, raw=raw)
+    assert "dbo-t.schema.yaml" in second.deletes
+    assert "db-dbo-t.schema.yaml" in {w.path for w in second.writes}
+
+
+def test_deux_tables_d_un_projet_de_meme_cle_collision_signalee() -> None:
+    """`dbo.a_b` et `dbo.[a-b]` donnent la même clé : l'une écrasait l'autre sans rien dire."""
+    files = {
+        "db/db.sqlproj": _PROJ,
+        "db/A.sql": "CREATE TABLE dbo.a_b ([x] INT NOT NULL);",
+        "db/B.sql": "CREATE TABLE dbo.[a-b] ([y] INT NOT NULL);",
+    }
+    result = _run(files)
+    assert "db-dbo-a-b.schema.yaml" not in _schemas(result)
+    assert sorted((e.source, e.cause) for e in result.errors) == [
+        ("db/A.sql", "key_collision"),
+        ("db/B.sql", "key_collision"),
+    ]

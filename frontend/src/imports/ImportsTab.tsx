@@ -21,6 +21,7 @@ import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { ImportReport, shownCell, shownDate } from './ImportReport'
+import { ImportReadingNotes } from './ImportReadingNotes'
 import { ImportRunPanel } from './ImportRunPanel'
 import { isMac } from './jsltKeys'
 import { TemplateEditor } from './TemplateEditor'
@@ -463,6 +464,7 @@ function ExampleTab({
         </fieldset>
       ) : null}
       {preview?.sheet_required ? <p className="empty-note">{t('refImportSheetRequired')}</p> : null}
+      <ImportReadingNotes notes={preview?.notes} />
       {comparison.length > 0 ? (
         <div className="stack">
           <h4>{t('refImportColumns')}</h4>

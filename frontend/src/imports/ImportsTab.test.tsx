@@ -107,6 +107,7 @@ function setup(
     previewFails?: boolean
     detection?: Record<string, unknown>
     sheets?: string[]
+    notes?: unknown[]
   } = {},
 ) {
   let detail: Record<string, unknown> = { ...DETAIL, ...options.detail }
@@ -158,6 +159,7 @@ function setup(
                 ],
                 properties: ['pays', 'mode', 'duree'],
                 ...(options.sheets ? { sheets: options.sheets } : {}),
+                ...(options.notes ? { notes: options.notes } : {}),
               }
             : { columns: ['Pays;Mode;Delai'], rows: [{ 'Pays;Mode;Delai': 'FR;site;2' }], count: 4, paths: [] }
       } else if (path === `${BASE}/transporteur/resoudre`) body = { template: '{"pays": $.Pays}\n' }
@@ -525,6 +527,21 @@ describe('Référentiels — importer des valeurs (ticket a909dc66)', () => {
     })
     expect(await screen.findByText(/dernier import le .* par Gael <g@x.fr>/)).toBeInTheDocument()
     expect(screen.getByText(/importé le/)).toBeInTheDocument()
+  })
+})
+
+// Décision de Gael (ticket a05d54fb) : un en-tête en double est renommé ; l'aperçu le dit.
+describe('Imports — en-tête en double renommé (ticket a05d54fb)', () => {
+  it('l’aperçu montre la note de lecture de la colonne renommée', async () => {
+    setup({ notes: [{ code: 'header_renamed', column: 'Delai', renamed: 'Delai_2', position: 4 }] })
+    const notes = await screen.findByRole('list', { name: 'Notes de lecture du fichier' })
+    expect(notes).toHaveTextContent('Colonne 4 : l’en-tête « Delai » est en double, la colonne est lue sous le nom « Delai_2 ».')
+  })
+
+  it('sans renommage, aucune note', async () => {
+    setup()
+    await screen.findByRole('table', { name: 'Colonnes du fichier et propriétés du modèle' })
+    expect(screen.queryByRole('list', { name: 'Notes de lecture du fichier' })).not.toBeInTheDocument()
   })
 })
 

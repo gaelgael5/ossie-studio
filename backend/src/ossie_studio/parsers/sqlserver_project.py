@@ -72,6 +72,10 @@ FUNCTIONS_INDEX = f"functions-{_PARSER_ID}.yaml"
 _FUNCTIONS_VERSION = 1
 LANGUAGE = "tsql"
 SQL_NATURE = "sql"
+# Causes d'erreur (ticket 1986dd5d). `key_collision` est celle de `run_collection`
+# (`sources.collect_core.KEY_COLLISION`), recopiée : ce module ne dépend pas du socle.
+KEY_COLLISION = "key_collision"
+DUPLICATE = "sql_object_duplicate"
 _DSP = re.compile(r"\.(Sql\w*?)DatabaseSchemaProvider", re.IGNORECASE)
 _SLUG = re.compile(r"[^a-zA-Z0-9]+")
 
@@ -231,6 +235,9 @@ class _Obj:
     description: str = ""
     col_desc: dict[str, str] = field(default_factory=dict)
     sources: list[dict[str, Any]] = field(default_factory=list)
+    # Chaque `CREATE TABLE` / `CREATE VIEW` de l'objet (fichier, ligne) : plus d'un dans
+    # un projet est une erreur, plus une fusion (ticket 1986dd5d, critère 5).
+    created: list[tuple[str, int]] = field(default_factory=list)
 
     def add_col(self, name: str, fragment: dict[str, Any]) -> None:
         if name not in self.columns:
@@ -286,6 +293,7 @@ def _handle_table(
     obj = objs.setdefault(key, _Obj(schema=schema, name=name, kind="table"))
     obj.kind = "table"
     obj.sources.append({"file": file, "line": line})
+    obj.created.append((file, line))
     definitions = schema_node.expressions if isinstance(schema_node, exp.Schema) else []
     for item in definitions:
         if isinstance(item, exp.ColumnDef):
@@ -407,6 +415,7 @@ def _handle_view(
     obj = objs.setdefault(key, _Obj(schema=schema, name=name, kind="view"))
     obj.kind = "view"
     obj.sources.append({"file": file, "line": line})
+    obj.created.append((file, line))
     select = create.expression
     if not isinstance(select, exp.Select):
         return
@@ -689,6 +698,34 @@ class _Plan:
     errors: list[PluginError] = field(default_factory=list)
     # Procédures et fonctions par fichier d'origine (index des fonctions).
     routines: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    # Sorties non écrites cette fois pour cause d'erreur (doublon, clé en collision) :
+    # celles de la collecte précédente restent, comme le fait `key_collision` dans
+    # `run_collection` ; les retirer ferait disparaître l'objet le temps de corriger.
+    kept: set[str] = field(default_factory=set)
+
+
+@dataclass(frozen=True)
+class _Project:
+    """Un `.sqlproj` et les `.sql` qu'il retient. `name` vide : source sans projet."""
+
+    path: str
+    name: str
+    folder: str
+    files: frozenset[str]
+
+    def contains(self, path: str) -> bool:
+        return not self.folder or path.startswith(f"{self.folder}/")
+
+    def object_key(self, *parts: str) -> str:
+        """Clé d'un objet du projet : **toujours** préfixée par le nom du projet
+        (décision de Gael, ticket 1986dd5d) — `A/A.sqlproj`, `dbo.Client` →
+        `a-dbo-client`. Deux projets d'une source sont deux bases : sans le préfixe,
+        leurs tables homonymes étaient fondues en un objet aux colonnes mélangées.
+        « Toujours », et non en cas d'homonymie seulement : la clé d'une table ne
+        change pas le jour où un autre projet de la source en déclare une de même nom.
+        Le nom du projet (celui du fichier, comme le module) et non son chemin : la
+        clé reste lisible ; deux projets de même nom donnent `key_collision`."""
+        return _slug(".".join(p for p in (self.name, *parts) if p))
 
 
 class SqlServerProjectParser:
@@ -705,7 +742,9 @@ class SqlServerProjectParser:
     # UTF-8 avec marque, UTF-16 et Windows-1252 lus (ticket 5e7bcf8f), `.sqlproj` à
     # élément <Sdk>, motifs et casse différente (ticket 878222ee) ; les projets déjà
     # collectés sont relus pour retrouver ce qui manquait.
-    version = f"1.3-sqlglot{_pkg_version('sqlglot')}"
+    # 1.4 : clés préfixées par le projet (ticket 1986dd5d, décision de Gael) : toutes
+    # les tables et vues déjà collectées changent de clé, d'où la relecture.
+    version = f"1.4-sqlglot{_pkg_version('sqlglot')}"
 
     def globs(self) -> list[str]:
         return list(_GLOBS)
@@ -759,12 +798,15 @@ class SqlServerProjectParser:
             for dest, content in plan.writes.items()
             if existing.get(dest) != content
         ]
-        deletes = [d for d in old_outputs if d not in plan.writes]
+        kept = plan.kept & old_outputs
+        deletes = [d for d in old_outputs if d not in plan.writes and d not in kept]
         index = {
             "version": 2,  # 2 : clés en anglais (la version 1 était en français)
             "parser": self.version,
             "files": checks,
-            "outputs": sorted(plan.writes),
+            # Les sorties gardées restent suivies : retirées le jour où l'erreur est
+            # corrigée et que l'objet ne revient pas sous cette clé.
+            "outputs": sorted(set(plan.writes) | kept),
         }
         writes.append(OutputAction(path=_INDEX_NAME, content=yaml.safe_dump(index, sort_keys=True)))
         functions = self._functions_index(context, plan, checks)
@@ -833,30 +875,63 @@ class SqlServerProjectParser:
     ) -> _Plan:
         plan = _Plan()
         all_sql = set(sql_files)
-        included = self._included_sql(proj_files, all_sql, plan)
+        projects = self._projects(proj_files, all_sql, plan)
 
         from ossie_studio.sources.sql_extract import build_object_schema
 
-        objs: dict[tuple[str, str], _Obj] = {}
-        for path in sorted(included):
-            text = _decode_text(sql_files[path])
-            self._parse_file(path, text, objs, plan)
+        # Un dictionnaire d'objets par projet (ticket 1986dd5d) : un `ALTER TABLE` ou une
+        # propriété étendue complète la table de **son** projet, jamais l'homonyme d'un
+        # autre. Un `.sql` inclus par deux projets est lu pour chacun (il leur appartient
+        # à tous deux) ; ses procédures et ses erreurs ne sont comptées qu'à la première
+        # lecture, dans un plan jetable ensuite.
+        read: set[str] = set()
+        units: list[tuple[_Project, dict[tuple[str, str], _Obj]]] = []
+        for project in projects:
+            objs: dict[tuple[str, str], _Obj] = {}
+            for path in sorted(project.files):
+                sink = plan if path not in read else _Plan()
+                self._parse_file(path, _decode_text(sql_files[path]), objs, sink)
+                read.add(path)
+            units.append((project, objs))
 
-        # Association colonnes JSON ↔ fichiers *.schema.json (signalée une seule fois).
-        matches = self._match_json_columns(schema_jsons, objs, plan)
+        matches = self._match_json_columns(schema_jsons, units, plan)
 
-        # Schémas de table / vue.
-        for key, obj in sorted(objs.items()):
-            json_cols = {col: cid for col, (cid, _src) in matches.get(key, {}).items()}
-            data = _normalized(obj, json_cols)
-            schema = build_object_schema(data)
-            plan.writes[schema_file(_slug(f"{obj.schema}.{obj.name}"))] = dump_schema(schema)
+        # Clé de sortie → objets qui la visent. Plus d'un : `key_collision`, aucun n'est
+        # écrit (deux projets de même nom, `dbo.a_b` et `dbo.[a-b]`) ; écrire l'un
+        # effacerait l'autre sans rien dire, comme le reste de la collecte l'interdit.
+        pending: dict[str, list[tuple[_Project, _Obj]]] = {}
+        # Tables non écrites (doublon, collision) : leurs schémas de contenu restent aussi.
+        withheld: list[tuple[_Project, _Obj]] = []
+        for project, objs in units:
+            for _key, obj in sorted(objs.items()):
+                if self._duplicate_create(project, obj, plan):
+                    plan.kept.add(schema_file(project.object_key(obj.schema, obj.name)))
+                    withheld.append((project, obj))
+                    continue
+                dest = schema_file(project.object_key(obj.schema, obj.name))
+                pending.setdefault(dest, []).append((project, obj))
 
-        # Schémas de contenu JSON (un par colonne JSON reliée).
-        for key, cols in sorted(matches.items()):
-            obj = objs[key]
+        def matched(project: _Project, obj: _Obj) -> dict[str, tuple[str, str]]:
+            return matches.get((project.path, obj.schema.lower(), obj.name.lower()), {})
+
+        for dest, same in sorted(pending.items()):
+            if len(same) > 1:
+                self._key_collision(dest, same, plan)
+                withheld += same
+                continue
+            project, obj = same[0]
+            cols = matched(project, obj)
+            json_cols = {col: cid for col, (cid, _src) in cols.items()}
+            schema = build_object_schema(_normalized(obj, json_cols, project.name))
+            # `build_object_schema` (partagé avec l'extracteur des bases) tire `$id` du
+            # seul schéma.nom : il doit nommer le fichier préfixé.
+            schema["$id"] = dest
+            plan.writes[dest] = dump_schema(schema)
+            # Schémas de contenu JSON (un par colonne JSON reliée).
             for real_col, (content_id, src_path) in sorted(cols.items()):
                 self._emit_content_schema(obj, real_col, content_id, src_path, schema_jsons, plan)
+        for project, obj in withheld:
+            plan.kept |= {content_id for content_id, _src in matched(project, obj).values()}
 
         # Un objet module par `.sqlproj` lisible (cartographie applicative).
         known = set(proj_files)
@@ -899,18 +974,22 @@ class SqlServerProjectParser:
         plan.statuses[src_path] = STATUT_TRAITE
         plan.writes[content_id] = dump_schema(converted)
 
-    def _included_sql(
+    def _projects(
         self, proj_files: dict[str, bytes], all_sql: set[str], plan: _Plan
-    ) -> set[str]:
+    ) -> list[_Project]:
         if not proj_files:
             plan.errors.append(PluginError(source="(projet)", cause="no_sqlproj"))
-            return set(all_sql)
-        included: set[str] = set()
-        for proj_path, raw in proj_files.items():
+            # Sans `.sqlproj`, aucun nom de projet : les clés restent sans préfixe
+            # (`dbo-t`). Repli voulu (ticket 1986dd5d) : un préfixe inventé (le dossier,
+            # « projet ») changerait au premier `.sqlproj` ajouté, sans être plus juste.
+            return [_Project("", "", "", frozenset(all_sql))]
+        projects: list[_Project] = []
+        for proj_path, raw in sorted(proj_files.items()):
             proj_dir = proj_path.rsplit("/", 1)[0] if "/" in proj_path else ""
             missing: list[str] = []
+            included: set[str] = set()
             try:
-                included |= sqlproj_includes(_decode_text(raw), proj_dir, all_sql, missing)
+                included = sqlproj_includes(_decode_text(raw), proj_dir, all_sql, missing)
             except Exception as exc:
                 plan.errors.append(
                     PluginError(source=proj_path, cause="sqlproj_invalid", detail=str(exc)[:300])
@@ -920,7 +999,33 @@ class SqlServerProjectParser:
                 for path in missing
             ]
             plan.statuses[proj_path] = STATUT_TRAITE
-        return included
+            name = posixpath.splitext(posixpath.basename(proj_path))[0]
+            projects.append(_Project(proj_path, name, proj_dir, frozenset(included)))
+        return projects
+
+    def _duplicate_create(self, project: _Project, obj: _Obj, plan: _Plan) -> bool:
+        """Le même objet créé deux fois dans un projet (critère 5 du ticket 1986dd5d) :
+        chaque fichier est en erreur et l'objet n'est pas écrit. Les fusionner donnait
+        une table aux colonnes des deux définitions, qui n'existe dans aucune."""
+        created = sorted(set(obj.created))
+        if len(created) < 2:
+            return False
+        where = ", ".join(f"{file}:{line}" for file, line in created)
+        detail = f"{project.path or '(projet)'}: {obj.schema}.{obj.name} — {where}"
+        for file in sorted({file for file, _line in created}):
+            plan.errors.append(PluginError(source=file, cause=DUPLICATE, detail=detail))
+            plan.statuses[file] = STATUT_ERREUR
+        return True
+
+    def _key_collision(self, dest: str, same: list[tuple[_Project, _Obj]], plan: _Plan) -> None:
+        detail = f"{dest}: " + " ; ".join(
+            f"{project.path or '(projet)'}: {obj.schema}.{obj.name}" for project, obj in same
+        )
+        files = sorted({s["file"] for _project, obj in same for s in obj.sources})
+        for file in files:
+            plan.errors.append(PluginError(source=file, cause=KEY_COLLISION, detail=detail))
+            plan.statuses[file] = STATUT_ERREUR
+        plan.kept.add(dest)
 
     def _parse_file(
         self, path: str, text: str, objs: dict[tuple[str, str], _Obj], plan: _Plan
@@ -1005,38 +1110,64 @@ class SqlServerProjectParser:
     def _match_json_columns(
         self,
         schema_jsons: dict[str, bytes],
-        objs: dict[tuple[str, str], _Obj],
+        units: list[tuple[_Project, dict[tuple[str, str], _Obj]]],
         plan: _Plan,
-    ) -> dict[tuple[str, str], dict[str, tuple[str, str]]]:
-        """Associe chaque `*.schema.json` valide à {objet: {colonne: ($id, fichier)}}.
-        Signale orphelins, doublons et colonnes non-chaîne (une seule fois)."""
-        by_target: dict[tuple[str, str, str], list[str]] = {}
-        for path in schema_jsons:
-            target = _schema_json_target(path.rsplit("/", 1)[-1])
-            if target is None:
-                continue
-            schema, table, col = target
-            by_target.setdefault((schema.lower(), table.lower(), col.lower()), []).append(path)
+    ) -> dict[tuple[str, str, str], dict[str, tuple[str, str]]]:
+        """Associe chaque `*.schema.json` valide à {(projet, schéma, table): {colonne:
+        ($id, fichier)}}. Signale orphelins, doublons et colonnes non-chaîne (une seule
+        fois).
 
-        result: dict[tuple[str, str], dict[str, tuple[str, str]]] = {}
-        for (schema, table, col), paths in sorted(by_target.items()):
-            if len(paths) > 1:
-                for p in sorted(paths):
-                    plan.errors.append(PluginError(source=p, cause="json_schema_duplicate"))
-                continue
-            path = paths[0]
-            key = (schema, table)
-            obj = objs.get(key)
-            real_col = _find_col(obj, col) if obj else None
-            if obj is None or real_col is None:
-                plan.errors.append(PluginError(source=path, cause="json_schema_orphan"))
-                continue
-            if obj.columns.get(real_col, {}).get("type") != "string":
-                plan.errors.append(PluginError(source=path, cause="json_schema_not_string"))
-                continue
-            content_id = schema_file(_slug(f"{obj.schema}.{obj.name}.{real_col}"))
-            result.setdefault(key, {})[real_col] = (content_id, path)
+        Un fichier décrit la table du projet dont le dossier le contient, le plus
+        profond s'il y en a plusieurs (critère 6 du ticket 1986dd5d) : le même nom sous
+        `A/` et sous `B/` décrit deux colonnes, pas un doublon. Hors de tout dossier de
+        projet, il vaut pour chaque projet qui a la colonne, comme avant le découpage."""
+        outcomes: dict[str, set[str]] = {}
+        result: dict[tuple[str, str, str], dict[str, tuple[str, str]]] = {}
+        for project, objs in units:
+            by_target: dict[tuple[str, str, str], list[str]] = {}
+            for path in _jsons_of(project, schema_jsons, [p for p, _ in units]):
+                schema, table, col = _schema_json_target(path.rsplit("/", 1)[-1]) or ("", "", "")
+                by_target.setdefault((schema.lower(), table.lower(), col.lower()), []).append(path)
+            for (schema, table, col), paths in sorted(by_target.items()):
+                if len(paths) > 1:
+                    for p in paths:
+                        outcomes.setdefault(p, set()).add("json_schema_duplicate")
+                    continue
+                path = paths[0]
+                obj = objs.get((schema, table))
+                real_col = _find_col(obj, col) if obj else None
+                if obj is None or real_col is None:
+                    outcomes.setdefault(path, set()).add("json_schema_orphan")
+                    continue
+                if obj.columns.get(real_col, {}).get("type") != "string":
+                    outcomes.setdefault(path, set()).add("json_schema_not_string")
+                    continue
+                content_id = schema_file(project.object_key(obj.schema, obj.name, real_col))
+                result.setdefault((project.path, schema, table), {})[real_col] = (content_id, path)
+                outcomes.setdefault(path, set()).add("")
+        for path, causes in sorted(outcomes.items()):
+            if "" not in causes:  # relié dans au moins un projet : rien à signaler
+                plan.errors += [PluginError(source=path, cause=c) for c in sorted(causes)]
         return result
+
+
+def _jsons_of(
+    project: _Project, schema_jsons: dict[str, bytes], projects: list[_Project]
+) -> list[str]:
+    """Les `*.schema.json` qui décrivent les tables de `project` : ceux dont il est le
+    projet le plus profond à contenir le fichier (à égalité, chacun des projets d'un
+    même dossier) ; ceux qu'aucun projet ne contient valent pour tous."""
+    out: list[str] = []
+    for path in sorted(schema_jsons):
+        holders = [p for p in projects if p.path and p.contains(path)]
+        if not holders:
+            out.append(path)
+            continue
+        deepest = max(len(p.folder.split("/")) if p.folder else 0 for p in holders)
+        depth = len(project.folder.split("/")) if project.folder else 0
+        if project in holders and depth == deepest:
+            out.append(path)
+    return out
 
 
 def _find_col(obj: _Obj | None, col_lower: str) -> str | None:
@@ -1052,7 +1183,7 @@ def _is_schema(path: str) -> bool:
     return is_schema_name(path)
 
 
-def _normalized(obj: _Obj, json_cols: dict[str, str]) -> dict[str, Any]:
+def _normalized(obj: _Obj, json_cols: dict[str, str], project: str) -> dict[str, Any]:
     columns: list[dict[str, Any]] = []
     for i, name in enumerate(obj.order, start=1):
         fragment = dict(obj.columns[name])
@@ -1077,6 +1208,14 @@ def _normalized(obj: _Obj, json_cols: dict[str, str]) -> dict[str, Any]:
             seen.add(marker)
             sources.append(s)
     extra: dict[str, Any] = {"x-engine": "sqlserver", "x-source": sources}
+    # Une clé étrangère vise une table de **sa** base, donc de son projet (critère 3 du
+    # ticket 1986dd5d) : `x-references.table` porte le nom du projet (`A.dbo.Client`).
+    # L'explorateur et les domaines retrouvent la cible en slugifiant ce nom ; `dbo.Client`
+    # seul ne désignerait plus aucun fichier une fois les clés préfixées.
+    foreign_keys = [
+        {**fk, "ref_schema": f"{project}.{fk['ref_schema']}"} if project else fk
+        for fk in obj.foreign_keys
+    ]
     return {
         "schema": obj.schema,
         "name": obj.name,
@@ -1085,6 +1224,6 @@ def _normalized(obj: _Obj, json_cols: dict[str, str]) -> dict[str, Any]:
         "columns": columns,
         "primary_key": obj.primary_key,
         "unique_keys": obj.unique_keys,
-        "foreign_keys": obj.foreign_keys,
+        "foreign_keys": foreign_keys,
         "extra": extra,
     }

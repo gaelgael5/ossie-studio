@@ -4956,6 +4956,8 @@ export interface ImportPreview {
   comparison?: { column: string; property: string | null; chosen?: boolean; proposed: string }[]
   /** Les propriétés du modèle, à choisir pour chaque colonne (ticket 47716786). */
   properties?: string[]
+  /** Colonnes renommées à la lecture du fichier (ticket a05d54fb). */
+  notes?: ImportReadingNote[]
 }
 
 export interface TemplateProblem {
@@ -5053,6 +5055,17 @@ export interface ImportTrial {
   differences?: ImportTrialDifference[]
   /** Les modèles qui citent un objet que l'import va supprimer (ticket c2639308). */
   models_citing?: ImportModelCiting[]
+  /** Colonnes renommées à la lecture du fichier (ticket a05d54fb). */
+  reading_notes?: ImportReadingNote[]
+}
+
+/** Un en-tête en double, la colonne lue sous un autre nom (ticket a05d54fb) ;
+ * `position` : son rang dans le fichier, 1 = la première. */
+export interface ImportReadingNote {
+  code: 'header_renamed'
+  column: string
+  renamed: string
+  position: number
 }
 
 export interface ImportModelCiting {

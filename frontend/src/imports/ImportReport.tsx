@@ -1,6 +1,7 @@
 import { type ReactNode, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ImportModelsCiting } from './ImportModelsCiting'
+import { ImportReadingNotes } from './ImportReadingNotes'
 import { Link } from 'react-router-dom'
 import type { ImportDiagnosis, ImportErrorGroup, ImportTag, ImportTaggedLine, ImportTrial, ImportTrialDifference, ImportTrialError, ImportUsage } from '../apiClient'
 import { explainProblem } from './templateHint'
@@ -200,6 +201,7 @@ export function ImportReport({
   }
   return (
     <div className="stack" role="status">
+      <ImportReadingNotes notes={report.reading_notes} />
       <div className="ref-counters">
         <span>{t('refImportLines', { count: report.lines ?? 0 })}</span>
         {/* Fond primaire : sans fond, le texte blanc du badge était illisible (ticket 21e44635). */}
