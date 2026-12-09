@@ -191,9 +191,13 @@ async def compare_view(
         for p, row in indexed.items()
         if p not in stale and p in listing and row.indexer_version != INDEXER_VERSION
     }
-    if outdated:
-        await ensure_contents(conn, key.space_id, outdated, read, known)
-    contents = await ensure_contents(conn, key.space_id, stale, read, known)
+    # Les contenus trouvés ou rangés ne sont rattachés à la vue qu'à `db_set_files` :
+    # jusque-là, à l'abri de la purge (ticket c2c0cc82).
+    async with store.contents_in_use(conn, key.space_id):
+        if outdated:
+            await ensure_contents(conn, key.space_id, outdated, read, known)
+        contents = await ensure_contents(conn, key.space_id, stale, read, known)
+        await store.db_set_files(conn, view.id, {p: contents[p][0] for p in stale if p in contents})
     keys: set[str] = set()
     for path in stale:
         (result.changed if path in indexed else result.added).append(path)
@@ -203,7 +207,6 @@ async def compare_view(
             keys.update(contents[path][1])
     for path in gone:
         keys.update(indexed[path].keys)
-    await store.db_set_files(conn, view.id, {p: contents[p][0] for p in stale if p in contents})
     await store.db_remove_files(conn, view.id, gone)
     result.removed = sorted(gone)
     result.dependents = await store.db_mark_dependents(conn, view.id, keys)
@@ -261,14 +264,18 @@ async def _apply(conn: asyncpg.Connection, view: View, writes: Mapping[str, byte
     async def nothing(_blobs: list[str]) -> dict[str, bytes]:
         return {}
 
-    contents = await ensure_contents(conn, view.key.space_id, entries, nothing, known)
+    # À l'abri de la purge jusqu'au rattachement (ticket c2c0cc82).
+    async with store.contents_in_use(conn, view.key.space_id):
+        contents = await ensure_contents(conn, view.key.space_id, entries, nothing, known)
+        await store.db_set_files(
+            conn, view.id, {p: contents[p][0] for p in entries if p in contents}
+        )
     keys: set[str] = set()
     for path in writes:
         if path in before:
             keys.update(before[path].keys)
         if path in contents:
             keys.update(contents[path][1])
-    await store.db_set_files(conn, view.id, {p: contents[p][0] for p in entries if p in contents})
     await store.db_remove_files(conn, view.id, [p for p, c in writes.items() if c is None])
     return await store.db_mark_dependents(conn, view.id, keys)
 

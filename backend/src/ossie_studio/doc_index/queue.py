@@ -7,8 +7,10 @@
 - **Déduplication** : une vue qui a déjà une demande en attente n'en reçoit pas une
   seconde. Une vue en cours de passe peut en recevoir une (ce qui a changé pendant
   la passe sera vu par la suivante).
-- La file **survit à un redémarrage** (table en base) ; une passe interrompue (son
-  signe de vie est trop ancien) est remise en attente (`recover`).
+- La file **survit à un redémarrage** (table en base) ; une passe interrompue est
+  remise en attente (`recover`) : dès la passe suivante quand le processus qui la
+  faisait s'est arrêté (il ne tient plus le verrou de passe, `hold_pass`), sinon quand
+  son signe de vie est trop ancien.
 - Son **état** se lit : la passe en cours (quelle vue, combien de fichiers faits sur
   combien), les demandes en attente et la position d'une vue (`queue_state`).
 """
@@ -33,6 +35,8 @@ TRIGGERS = (IMPORT, COLLECT, WRITE_BATCH, PUBLICATION_PAGE, PERIODIC, PUBLISH)
 
 # Une passe dont le signe de vie a plus de 5 minutes est tenue pour interrompue.
 STALE_SECONDS = 300
+# Clé du verrou de passe (`hold_pass`).
+_VALIDATION_LOCK = "validation:pass"
 
 
 @dataclass(frozen=True)
@@ -134,14 +138,38 @@ async def finish(conn: asyncpg.Connection, request_id: int) -> None:
     await conn.execute("DELETE FROM validation_requests WHERE id = $1", request_id)
 
 
-async def recover(conn: asyncpg.Connection, stale_seconds: int = STALE_SECONDS) -> int:
+async def hold_pass(conn: asyncpg.Connection) -> bool:
+    """Prend le verrou de passe sur `conn`, sans attendre ; False si une passe le tient
+    (dans ce processus ou dans un autre). À garder sur la même connexion pendant toute
+    la passe, puis à rendre (`release_pass`).
+
+    Verrou consultatif de SESSION (ticket 649c96a5) : il tombe avec la connexion, donc
+    avec le processus qui faisait la passe, arrêt brutal compris. C'est ce qui distingue
+    une passe vivante d'une ligne restée « en cours » après un redémarrage, que son
+    signe de vie encore frais faisait prendre pour vivante pendant cinq minutes."""
+    got: bool = await conn.fetchval(
+        "SELECT pg_try_advisory_lock(hashtextextended($1, 0))", _VALIDATION_LOCK
+    )
+    return got
+
+
+async def release_pass(conn: asyncpg.Connection) -> None:
+    await conn.execute("SELECT pg_advisory_unlock(hashtextextended($1, 0))", _VALIDATION_LOCK)
+
+
+async def recover(conn: asyncpg.Connection, stale_seconds: int | None = STALE_SECONDS) -> int:
     """Remet en attente une passe interrompue (signe de vie trop ancien) ; si la vue a
     déjà une demande en attente, l'interrompue est simplement retirée. Rend leur
-    nombre."""
+    nombre.
+
+    `stale_seconds=None` : toute ligne « en cours », quel que soit son signe de vie. À
+    n'appeler qu'en tenant le verrou de passe (`hold_pass`) : aucun processus vivant ne
+    fait alors de passe, la ligne est celle d'un processus arrêté (ticket 649c96a5)."""
     async with conn.transaction():
         stale = await conn.fetch(
             "SELECT id, space_id, branch_id, user_id FROM validation_requests "
-            "WHERE state = 'running' AND heartbeat_at < now() - make_interval(secs => $1) "
+            "WHERE state = 'running' AND ($1::float8 IS NULL "
+            "OR heartbeat_at < now() - make_interval(secs => $1::float8)) "
             "FOR UPDATE",
             stale_seconds,
         )

@@ -44,16 +44,24 @@ def _pull_request(data: dict[str, Any]) -> PullRequest:
         state = PR_MERGED
     else:
         state = PR_OPEN if data.get("state") == "open" else PR_CLOSED
+    head, base = data.get("head") or {}, data.get("base") or {}
     return PullRequest(
         id=str(data["number"]),
         number=int(data["number"]),
         url=str(data.get("html_url") or ""),
         state=state,
-        source=str((data.get("head") or {}).get("ref") or ""),
-        target=str((data.get("base") or {}).get("ref") or ""),
+        source=str(head.get("ref") or ""),
+        target=str(base.get("ref") or ""),
         author=str((data.get("user") or {}).get("login") or ""),
         title=str(data.get("title") or ""),
+        # Dépôt de la branche source différent de celui de la cible. Un fork supprimé
+        # donne `head.repo` nul : c'est encore un autre dépôt.
+        from_fork=_repo_id(head) != _repo_id(base),
     )
+
+
+def _repo_id(side: dict[str, Any]) -> object:
+    return (side.get("repo") or {}).get("id")
 
 
 async def _send(

@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import Iterable
+from collections.abc import AsyncIterator, Iterable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -188,8 +189,37 @@ async def db_put_content(
     return content_id
 
 
+def _contents_lock(space_id: uuid.UUID) -> str:
+    return f"doc_index:contents:{space_id}"
+
+
+@asynccontextmanager
+async def contents_in_use(conn: asyncpg.Connection, space_id: uuid.UUID) -> AsyncIterator[None]:
+    """Tient les contenus de l'espace à l'abri de la purge, le temps de les trouver ou
+    de les ranger PUIS de les rattacher à une vue (`db_set_files`).
+
+    Ticket c2c0cc82 : entre les deux, un contenu retrouvé n'est rattaché à aucune vue ;
+    purgé à cet instant, le rattachement échouait sur la clé étrangère
+    `doc_index_file.content_id`, qui n'a pas de `ON DELETE` (migration 0054). Verrou
+    consultatif PARTAGÉ (les écrivains ne s'attendent pas entre eux ; la purge prend
+    le même en exclusif, sans attendre) plutôt qu'un délai de grâce sur `indexed_at`,
+    qui n'est pas posé quand un contenu ancien est retrouvé. Dans une transaction, le
+    verrou de transaction : il tombe avec elle, même annulée."""
+    key = _contents_lock(space_id)
+    if conn.is_in_transaction():
+        await conn.execute("SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))", key)
+        yield
+        return
+    await conn.execute("SELECT pg_advisory_lock_shared(hashtextextended($1, 0))", key)
+    try:
+        yield
+    finally:
+        await conn.execute("SELECT pg_advisory_unlock_shared(hashtextextended($1, 0))", key)
+
+
 async def db_purge_contents(conn: asyncpg.Connection, space_id: uuid.UUID) -> int:
-    """Retire les contenus qu'aucune vue ne contient plus ; rend leur nombre."""
+    """Retire les contenus qu'aucune vue ne contient plus ; rend leur nombre. À n'appeler
+    qu'en tenant le verrou des contenus en exclusif (`db_purge_unused_contents`)."""
     status = await conn.execute(
         """
         DELETE FROM doc_index_content c
@@ -199,6 +229,22 @@ async def db_purge_contents(conn: asyncpg.Connection, space_id: uuid.UUID) -> in
         space_id,
     )
     return int(status.split()[-1])
+
+
+async def db_purge_unused_contents(conn: asyncpg.Connection) -> int:
+    """Pour chaque espace, retire les contenus qu'aucune vue ne contient plus ; rend leur
+    nombre. Un espace dont l'index est en cours d'écriture est laissé pour le ménage
+    suivant (`contents_in_use`) : la purge n'attend jamais et ne retarde aucune
+    écriture."""
+    total = 0
+    for row in await conn.fetch("SELECT id FROM git_spaces"):
+        async with conn.transaction():
+            if await conn.fetchval(
+                "SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))",
+                _contents_lock(row["id"]),
+            ):
+                total += await db_purge_contents(conn, row["id"])
+    return total
 
 
 async def db_clear_space(conn: asyncpg.Connection, space_id: uuid.UUID) -> None:

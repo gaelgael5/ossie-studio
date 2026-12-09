@@ -87,7 +87,8 @@ _REASON_MAX = 300
 class PullRequest:
     """Une pull request (merge request chez GitLab) telle que le contrat la rend.
     `id` : l'identifiant à repasser au contrat (numéro GitHub, iid GitLab, identifiant
-    Azure) ; `state` : open, merged ou closed ; `url` : la page de la PR sur la forge."""
+    Azure) ; `state` : open, merged ou closed ; `url` : la page de la PR sur la forge ;
+    `from_fork` : la branche source vit dans un autre dépôt (un fork)."""
 
     id: str
     number: int
@@ -97,6 +98,10 @@ class PullRequest:
     target: str
     author: str
     title: str
+    # Une PR venue d'un fork peut porter le même nom de branche source qu'une branche du
+    # dépôt : `source` seul ne dit pas à qui elle est. La publication ne reprend jamais
+    # une telle PR à son compte (ticket c0e5d9c0).
+    from_fork: bool = False
 
 
 def forge_reason(response: httpx.Response, token: str) -> str:

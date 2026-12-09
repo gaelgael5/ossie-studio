@@ -62,6 +62,7 @@ def _merge_request(data: dict[str, Any]) -> PullRequest:
         target=str(data.get("target_branch") or ""),
         author=str((data.get("author") or {}).get("username") or ""),
         title=str(data.get("title") or ""),
+        from_fork=data.get("source_project_id") != data.get("target_project_id"),
     )
 
 

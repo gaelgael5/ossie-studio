@@ -90,6 +90,8 @@ def _azure_pr(data: dict[str, Any], url: str, repo: str) -> PullRequest:
         target=str(data.get("targetRefName") or "").removeprefix(_HEADS),
         author=str(author.get("uniqueName") or author.get("displayName") or ""),
         title=str(data.get("title") or ""),
+        # Azure ne renseigne `forkSource` que pour une PR venue d'un fork.
+        from_fork=bool(data.get("forkSource")),
     )
 
 

@@ -31,10 +31,11 @@ from __future__ import annotations
 import os
 import shutil
 import uuid
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Protocol
 
 import asyncpg
 import structlog
@@ -56,7 +57,14 @@ DEFAULT_MAX_BYTES = 2 * 1024 * 1024 * 1024
 # Attente maximale du verrou d'une branche de base occupée par une autre opération.
 DEFAULT_LOCK_WAIT_SECONDS = 120
 
-BaseLock = Callable[[str], AbstractAsyncContextManager[None]]
+
+class BaseLock(Protocol):
+    """Le verrou d'une branche de base, par sa clé. `conn` : la connexion que l'appelant
+    tient déjà (celle de sa requête), sur laquelle le verrou peut se prendre."""
+
+    def __call__(
+        self, key: str, conn: asyncpg.Connection | None = None
+    ) -> AbstractAsyncContextManager[None]: ...
 
 
 def base_lock_key(space_id: uuid.UUID, base: str) -> str:
@@ -68,19 +76,36 @@ def pg_base_lock(pool: asyncpg.Pool, wait_seconds: int = DEFAULT_LOCK_WAIT_SECON
     plusieurs processus), attendu au plus `wait_seconds`, puis `worktree_busy`."""
 
     @asynccontextmanager
-    async def lock(key: str) -> AsyncIterator[None]:
-        async with pool.acquire() as conn:
-            await conn.execute(f"SET lock_timeout = '{int(wait_seconds)}s'")
-            try:
-                await conn.execute("SELECT pg_advisory_lock(hashtextextended($1, 0))", key)
-            except asyncpg.exceptions.LockNotAvailableError:
-                raise WorkdirError("worktree_busy") from None
-            finally:
-                await conn.execute("RESET lock_timeout")
-            try:
+    async def held(conn: asyncpg.Connection, key: str) -> AsyncIterator[None]:
+        await conn.execute(f"SET lock_timeout = '{int(wait_seconds)}s'")
+        try:
+            await conn.execute("SELECT pg_advisory_lock(hashtextextended($1, 0))", key)
+        except asyncpg.exceptions.LockNotAvailableError:
+            raise WorkdirError("worktree_busy") from None
+        finally:
+            # La connexion peut être celle de la requête : elle retrouve son délai.
+            await conn.execute("RESET lock_timeout")
+        try:
+            yield
+        finally:
+            await conn.execute("SELECT pg_advisory_unlock(hashtextextended($1, 0))", key)
+
+    @asynccontextmanager
+    async def lock(key: str, conn: asyncpg.Connection | None = None) -> AsyncIterator[None]:
+        # Ticket 91befa23 : le verrou se prend sur la connexion de l'appelant quand il en
+        # tient une. En prendre une seconde au pool, gardée tout le temps de l'opération
+        # (attente du verrou puis commandes git), figeait l'application dès que toutes
+        # les connexions étaient tenues par des requêtes qui en attendaient une de plus.
+        # Verrou de session : il ne dépend d'aucune transaction, et le rendu de la
+        # connexion au pool le relâche de toute façon (`pg_advisory_unlock_all`). Une
+        # connexion en pleine transaction n'est PAS utilisée : un refus du verrou
+        # ferait échouer la transaction de l'appelant.
+        if conn is not None and not conn.is_in_transaction():
+            async with held(conn, key):
                 yield
-            finally:
-                await conn.execute("SELECT pg_advisory_unlock(hashtextextended($1, 0))", key)
+            return
+        async with pool.acquire() as own, held(own, key):
+            yield
 
     return lock
 
@@ -216,11 +241,15 @@ class TempWorkspaces:
         *,
         branch: str,
         from_base: bool = False,
+        conn: asyncpg.Connection | None = None,
     ) -> AsyncIterator[TempWorkspace]:
         """Ouvre un espace de travail sur `branch` : sa tête distante si elle existe,
         sinon (ou avec `from_base`, branche recréée) la tête distante de `base`, la
-        branche de base de l'espace. Fermé quoi qu'il arrive."""
-        async with self._lock(base_lock_key(space_id, base)):
+        branche de base de l'espace. Fermé quoi qu'il arrive.
+
+        `conn` : la connexion de la requête, pour le verrou de la base (ticket 91befa23) ;
+        l'appelant ne s'en sert pas tant que l'espace est ouvert."""
+        async with self._lock(base_lock_key(space_id, base), conn):
             self._check_quota()
             manager = self._manager
             env = manager.env_for(username, token)

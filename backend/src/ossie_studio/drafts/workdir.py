@@ -27,6 +27,7 @@ from ossie_studio.doc_index.service import (
 )
 from ossie_studio.doc_index.store import View, ViewKey, db_get_view, db_view_outdated
 from ossie_studio.drafts.migrations import apply_write
+from ossie_studio.drafts.review_store import db_renew_reviews_of
 from ossie_studio.drafts.store import (
     DraftChange,
     DraftObject,
@@ -291,6 +292,7 @@ class DraftWorkdir:
                     changes=changes,
                 )
                 await self._index(conn, space_id, ctx, before, changes)
+                await self._renew_review(conn)
                 if draft is None:
                     return True, DraftState(draft_id=None, revision=0, objects=[])
                 objects = await db_list_objects(conn, draft.id)
@@ -338,6 +340,23 @@ class DraftWorkdir:
                 await record_draft_write(conn, key, ctx.head, writes, overrides)
         except Exception:  # un cache ne fait jamais échouer une écriture
             log.exception("doc_index_write_failed", space_id=str(space_id))
+
+    async def _renew_review(self, conn: asyncpg.Connection) -> None:
+        """Ticket 0e6d9c61 : une écriture dans le brouillon de la personne sur la
+        branche renouvelle le bail du traitement qu'elle y tient. « Éditer » l'envoie
+        corriger hors de la page Publier, dont le battement s'arrête alors ; après 10
+        minutes, un autre relecteur reprenait et vidait ses corrections. L'écriture
+        plutôt qu'un battement porté par l'écran : elle prouve qu'il travaille (un
+        onglet oublié bat aussi) et couvre l'agent qui écrit pour lui. Jamais sur une
+        lecture : les pages relisent seules, un onglet ouvert garderait le traitement
+        indéfiniment."""
+        try:
+            # Point de sauvegarde dans `replace_objects` : un échec ici n'annule pas la
+            # transaction de l'écriture.
+            async with conn.transaction():
+                await db_renew_reviews_of(conn, self.user_id, self.branch_id)
+        except asyncpg.PostgresError:  # le bail ne fait jamais échouer l'écriture rangée
+            log.exception("review_lease_renew_failed", branch_id=str(self.branch_id))
 
     # --- Lectures ------------------------------------------------------------
 
@@ -748,6 +767,7 @@ class DraftWorkdir:
                     if o.content is not None or o.base_blob is not None
                 ]
                 await self._index(conn, space_id, ctx, before, changes)
+                await self._renew_review(conn)
             # La vue sur le disque ne reflète pas encore le brouillon : sans nouveau
             # témoin, elle est reconstruite au prochain usage.
             return result, None

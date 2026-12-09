@@ -13,6 +13,7 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 import asyncpg
 import pytest
@@ -45,7 +46,7 @@ def _file(url: str, ref: str, path: str) -> str:
 
 
 @asynccontextmanager
-async def _no_lock(_key: str) -> AsyncIterator[None]:
+async def _no_lock(_key: str, _conn: asyncpg.Connection | None = None) -> AsyncIterator[None]:
     yield
 
 
@@ -249,3 +250,53 @@ async def test_objet_publie_sur_un_lien_du_depot_refuse_hors_de_l_espace(tmp_pat
     assert sorted(p.name for p in outside.iterdir()) == ["askpass.sh"]
     assert "refs/heads/ossie/bob" not in _refs(url)
     assert service.open_paths() == []
+
+
+# --- Le verrou de base sur la connexion de l'appelant (ticket 91befa23) ----------------------
+
+
+async def test_l_ouverture_passe_la_connexion_de_l_appelant_au_verrou(tmp_path: Path) -> None:
+    url = _seed_bare(tmp_path)
+    seen: list[object] = []
+
+    @asynccontextmanager
+    async def recording(_key: str, conn: asyncpg.Connection | None = None) -> AsyncIterator[None]:
+        seen.append(conn)
+        yield
+
+    service = TempWorkspaces(WorkdirManager(tmp_path / "work"), tmp_path / "worktrees", recording)
+    space_id = uuid.uuid4()
+    caller: Any = object()
+    async with service.open(space_id, BASE, url, "x", None, branch="ossie/a", conn=caller):
+        pass
+    async with service.open(space_id, BASE, url, "x", None, branch="ossie/a"):
+        pass
+    assert seen == [caller, None]
+
+
+async def test_verrou_de_base_pris_sur_la_connexion_de_l_appelant(app: FastAPI) -> None:
+    """Avec la connexion de l'appelant, le verrou n'en prend aucune au pool (pool vide :
+    il aboutit quand même), tient pour les autres (`worktree_busy` après l'attente), se
+    relâche en sortie, et laisse `lock_timeout` comme il l'a trouvé."""
+    pool: asyncpg.Pool = app.state.pool
+    lock = pg_base_lock(pool, wait_seconds=1)
+    key = base_lock_key(uuid.uuid4(), BASE)
+    async with pool.acquire() as mine, pool.acquire() as rival:
+        held = [await pool.acquire() for _ in range(pool.get_max_size() - 2)]
+        try:
+            async with asyncio.timeout(15):
+                async with lock(key, mine):
+                    with pytest.raises(WorkdirError) as exc:
+                        async with lock(key, rival):
+                            pass
+                    assert exc.value.code == "worktree_busy"
+                    # Le rival, refusé, retrouve sa connexion en état (délai remis).
+                    assert await rival.fetchval("SHOW lock_timeout") == "0"
+                assert await mine.fetchval("SHOW lock_timeout") == "0"
+                async with lock(key, rival):  # relâché : le rival l'obtient
+                    pass
+        finally:
+            for conn in held:
+                await pool.release(conn)
+        advisory = "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND granted"
+        assert await mine.fetchval(advisory) == 0

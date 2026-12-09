@@ -6,6 +6,7 @@ seul relecteur à la fois."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import subprocess
 import uuid
@@ -19,6 +20,7 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
 from ossie_studio.drafts import settle
+from ossie_studio.drafts.store import DraftObject
 from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.parsers.conventions import load_schema
 from tests import fake_forge
@@ -32,6 +34,7 @@ from tests.space_fixture import (
     run_passes,
     set_credential,
 )
+from tests.test_draft_publish import STUCK_SECONDS, only_free
 
 # Des assets : raw n'est plus dans le brouillon ni dans l'index (ticket 1e5b3664).
 OBJ = "sources/s/assets/O.schema.yaml"
@@ -378,3 +381,140 @@ async def test_deux_relecteurs_jamais_en_meme_temps(
         assert released.status_code == 200
         assert await _draft(app, other.user_id) == {}
         assert (await _queue(app, sp, other.client))["items"][0]["reviewer"] is None
+
+
+async def _leave_for_the_editor(app: FastAPI) -> None:
+    """Le relecteur a quitté la page Publier par « Éditer » : la page ne bat plus, et son
+    dernier battement date de plus que le bail."""
+    async with app.state.pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE publication_reviews SET heartbeat_at = now() - interval '1 hour'"
+        )
+
+
+async def _lease_expired(app: FastAPI) -> bool:
+    rows = await db_fetch(
+        app, "SELECT heartbeat_at < now() - interval '10 minutes' AS old FROM publication_reviews"
+    )
+    return all(r["old"] for r in rows) and bool(rows)
+
+
+async def _start_review(app: FastAPI, sp: ApiSpace, client: AsyncClient, author: Person) -> str:
+    await _write(app, sp, author.user_id, OBJ, {"a": 1})
+    published = await _publish(app, sp, author, "Une")
+    await _reviewer_caps(app, "spaces:pr_merge")
+    pub_id: str = published["publication"]["id"]
+    assert (await client.post(f"{sp.base}/draft/publications/{pub_id}/review")).status_code == 200
+    return pub_id
+
+
+async def test_corriger_dans_l_editeur_garde_le_traitement(
+    app: FastAPI, sp: ApiSpace, client: AsyncClient, author: Person, forge: Any
+) -> None:
+    """Ticket 0e6d9c61, critère 1 : le relecteur corrige dans l'éditeur, hors de la page
+    Publier, plus longtemps que le bail ; chaque enregistrement dans son brouillon le
+    renouvelle. Un second relecteur ne peut pas reprendre, le brouillon est intact."""
+    pub_id = await _start_review(app, sp, client, author)
+    admin = await _admin_id(app)
+    await _leave_for_the_editor(app)
+    await _write(app, sp, admin, OBJ, {"a": 2})
+    async for other in _person(app, sp, "relecteur@x.org", "spaces:pr_merge"):
+        refused = await other.client.post(f"{sp.base}/draft/publications/{pub_id}/review")
+        assert refused.status_code == 409 and refused.json()["error"] == "review_in_progress"
+        assert refused.json()["error_args"]["reviewer"] == "gael@example.org"
+    assert await _draft(app, admin) == {OBJ: {"a": 2}}
+
+
+async def test_remplacer_les_objets_du_brouillon_garde_le_traitement(
+    app: FastAPI, sp: ApiSpace, client: AsyncClient, author: Person, forge: Any
+) -> None:
+    """Ticket 0e6d9c61, critère 1 par l'autre chemin d'écriture du brouillon
+    (`replace_objects` : restauration d'une archive, par exemple, permise pendant un
+    traitement) : le bail est renouvelé de même."""
+    pub_id = await _start_review(app, sp, client, author)
+    admin = await _admin_id(app)
+    await _leave_for_the_editor(app)
+    workdir = DraftWorkdir(
+        app.state.workdir_manager,
+        app.state.draft_views,
+        app.state.pool,
+        admin,
+        uuid.UUID(sp.branch_id),
+    )
+
+    async def plan(_ctx: Any, before: Any, _tx: Any) -> tuple[None, list[DraftObject]]:
+        added = DraftObject(OTHER, None, json.dumps({"c": 3}).encode())
+        return None, [*before.objects, added]
+
+    await workdir.replace_objects(uuid.UUID(sp.space_id), BASE, sp.url, "x", None, plan)
+    assert not await _lease_expired(app)
+    async for other in _person(app, sp, "relecteur@x.org", "spaces:pr_merge"):
+        refused = await other.client.post(f"{sp.base}/draft/publications/{pub_id}/review")
+        assert refused.status_code == 409 and refused.json()["error"] == "review_in_progress"
+    assert await _draft(app, admin) == {OBJ: {"a": 1}, OTHER: {"c": 3}}
+
+
+async def test_ecrire_ailleurs_ne_garde_pas_le_traitement(
+    app: FastAPI, sp: ApiSpace, client: AsyncClient, author: Person, forge: Any
+) -> None:
+    """Ticket 0e6d9c61, critères 2 et 4 : les écritures du relecteur sur une autre
+    branche, et celles d'une autre personne sur la branche du traitement, ne renouvellent
+    pas son bail ; sans activité de sa part, un second relecteur reprend."""
+    # Créée avant « Traiter » : le profil de relecteur posé ensuite n'en a plus le droit.
+    other_branch = await client.post(
+        f"/api/spaces/{sp.space_id}/branches/child", json={"new_ref": "work/autre"}
+    )
+    assert other_branch.status_code == 201, other_branch.text
+    assert other_branch.json()["id"] != sp.branch_id
+    pub_id = await _start_review(app, sp, client, author)
+    admin = await _admin_id(app)
+    await _leave_for_the_editor(app)
+    elsewhere = DraftWorkdir(
+        app.state.workdir_manager,
+        app.state.draft_views,
+        app.state.pool,
+        admin,
+        uuid.UUID(other_branch.json()["id"]),
+    )
+
+    def write(root: Path) -> None:
+        (root / OTHER).parent.mkdir(parents=True, exist_ok=True)
+        (root / OTHER).write_text(json.dumps({"b": 1}))
+
+    await elsewhere.commit_to_branch(
+        uuid.UUID(sp.space_id), "work/autre", sp.url, "x", None, "a", "a", "écrit", write
+    )
+    assert await _lease_expired(app)
+    await _write(app, sp, author.user_id, OTHER, {"b": 2})
+    assert await _lease_expired(app)
+    async for other in _person(app, sp, "relecteur@x.org", "spaces:pr_merge"):
+        taken = await other.client.post(f"{sp.base}/draft/publications/{pub_id}/review")
+        assert taken.status_code == 200, taken.text
+
+
+async def test_traiter_et_corriger_avec_une_seule_connexion_libre(
+    app: FastAPI, sp: ApiSpace, client: AsyncClient, author: Person, forge: Any
+) -> None:
+    """Ticket 91befa23 : « Traiter » et « Enregistrer les corrections » ouvrent un espace
+    de travail temporaire ; son verrou se prend sur la connexion de la requête, pas sur
+    une seconde. Avec une seule connexion libre, les deux aboutissent."""
+    await _profile(app, AUTHOR, "spaces:pr_open")
+    await _write(app, sp, author.user_id, OBJ, {"a": 1})
+    published = await _publish(app, sp, author, "À traiter")
+    await _reviewer_caps(app, "spaces:pr_merge")
+    await set_credential(app, sp)
+    pub_id = published["publication"]["id"]
+    async with only_free(app, 1):
+        started = await asyncio.wait_for(
+            client.post(f"{sp.base}/draft/publications/{pub_id}/review"), timeout=STUCK_SECONDS
+        )
+    assert started.status_code == 200, started.text
+    assert await _draft(app, await _admin_id(app)) == {OBJ: {"a": 1}}
+    await draft_write(app, sp, OBJ, {"a": 2})
+    async with only_free(app, 1):
+        committed = await asyncio.wait_for(
+            client.post(f"{sp.base}/draft/publications/review/commit"), timeout=STUCK_SECONDS
+        )
+    assert committed.status_code == 200, committed.text
+    assert load_schema(forge_read(sp, OBJ, ref=published["branch"]) or "{}") == {"a": 2}
+    assert app.state.worktrees.open_paths() == []

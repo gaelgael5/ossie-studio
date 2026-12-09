@@ -6,6 +6,7 @@ entre disque et index, reconstruction depuis Git."""
 from __future__ import annotations
 
 import uuid
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -13,8 +14,10 @@ import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient
 
+from ossie_studio import app as app_module
+from ossie_studio.doc_index import store
 from ossie_studio.doc_index.extract import index_file
-from ossie_studio.doc_index.store import ViewKey, db_clear_space
+from ossie_studio.doc_index.store import ViewKey, db_clear_space, db_purge_unused_contents
 from ossie_studio.drafts.workdir import DraftWorkdir
 from tests.conftest import create_plain_user
 from tests.space_fixture import ApiSpace, admin_workdir, forge_edit, make_api_space
@@ -349,3 +352,131 @@ async def test_brouillon_avant_toute_comparaison(app: FastAPI, space: ApiSpace) 
     assert compared is None
     await _compare(workdir, space)
     assert {APP, DOC, REL} <= set(await _files(app, draft))
+
+
+# --- Purge des contenus qu'aucune vue ne contient plus (ticket c2c0cc82) -------------------
+
+
+async def _contents(app: FastAPI, path: str) -> dict[str, tuple[Any, ...]]:
+    """empreinte → (documents, clés, citations) des contenus indexés d'un chemin."""
+    async with app.state.pool.acquire() as conn:
+        rows = await conn.fetch(
+            "SELECT blob, documents::text AS d, keys, refs FROM doc_index_content WHERE path = $1",
+            path,
+        )
+    return {r["blob"]: (r["d"], list(r["keys"]), list(r["refs"])) for r in rows}
+
+
+async def _purge(app: FastAPI) -> int:
+    async with app.state.pool.acquire() as conn:
+        return await db_purge_unused_contents(conn)
+
+
+async def test_purge_retire_seulement_les_contenus_sans_vue(app: FastAPI, space: ApiSpace) -> None:
+    """Critères 1 et 4 : une version intermédiaire du brouillon est retirée, celles que
+    montrent la vue publiée et le brouillon restent ; revue plus tard, elle est
+    simplement réindexée, à l'identique."""
+    workdir = await admin_workdir(app, space)
+    await _compare(workdir, space)
+    published, draft = _keys(app, space, workdir)
+    await _write(workdir, space, {APP: _object("APP-01", "application", "Caisse v2")})
+    middle = (await _files(app, draft))[APP][0]
+    indexed = (await _contents(app, APP))[middle]
+    await _write(workdir, space, {APP: _object("APP-01", "application", "Caisse v3")})
+    kept = {(await _files(app, published))[APP][0], (await _files(app, draft))[APP][0]}
+    assert set(await _contents(app, APP)) == kept | {middle}
+    # Par le ménage périodique du serveur (critère 2) : le défaut était l'absence d'appel.
+    await app_module._purge_once(app)
+    assert set(await _contents(app, APP)) == kept
+    async with app.state.pool.acquire() as conn:
+        orphans = await conn.fetchval(
+            "SELECT count(*) FROM doc_index_content c WHERE NOT EXISTS "
+            "(SELECT 1 FROM doc_index_file f WHERE f.content_id = c.id)"
+        )
+    assert orphans == 0
+    await _write(workdir, space, {APP: _object("APP-01", "application", "Caisse v2")})
+    files = await _files(app, draft)
+    assert files[APP][0] == middle and files[APP][1] == "a_valider"
+    assert (await _contents(app, APP))[middle] == indexed
+
+
+async def test_purge_entre_indexation_et_rattachement_l_ecriture_reussit(
+    app: FastAPI, space: ApiSpace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Critère 3 : une purge tombe entre le moment où l'enregistrement retrouve un
+    contenu déjà indexé (et rattaché à aucune vue) et celui où il le rattache au
+    brouillon. Elle ne le retire pas : le rattachement réussit, la vue montre bien la
+    version écrite."""
+    workdir = await admin_workdir(app, space)
+    await _compare(workdir, space)
+    _published, draft = _keys(app, space, workdir)
+    await _write(workdir, space, {APP: _object("APP-01", "application", "Caisse v2")})
+    reused = (await _files(app, draft))[APP][0]
+    await _write(workdir, space, {APP: _object("APP-01", "application", "Caisse v3")})
+    original, purged = store.db_set_files, []
+
+    async def purge_then_attach(conn: Any, view_id: int, rows: Mapping[str, int]) -> None:
+        if APP in rows:
+            purged.append(await _purge(app))
+        await original(conn, view_id, dict(rows))
+
+    monkeypatch.setattr(store, "db_set_files", purge_then_attach)
+    await _write(workdir, space, {APP: _object("APP-01", "application", "Caisse v2")})
+    monkeypatch.undo()
+    # L'espace est tenu par l'écriture : la purge l'a laissé.
+    assert purged and set(purged) == {0}
+    assert (await _files(app, draft))[APP][0] == reused
+    # Au ménage suivant, la version v3 (plus montrée) part, la v2 reste.
+    assert await _purge(app) >= 1
+    assert reused in await _contents(app, APP)
+
+
+async def test_purge_en_echec_les_autres_menages_continuent(
+    app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Critère 5 : la purge de l'index échoue ; le ménage périodique ne lève pas et
+    fait les ménages suivants."""
+    called: list[int] = []
+
+    async def broken(_conn: Any) -> int:
+        called.append(1)
+        raise OSError("base injoignable")
+
+    later: list[int] = []
+
+    async def companion_tokens(_conn: Any) -> int:
+        later.append(1)
+        return 0
+
+    monkeypatch.setattr(app_module, "db_purge_unused_contents", broken)
+    monkeypatch.setattr(app_module, "db_purge_companion_tokens", companion_tokens)
+    await app_module._purge_once(app)
+    assert called == [1] and later == [1]
+
+
+async def test_purge_pendant_une_comparaison_de_vue_la_comparaison_reussit(
+    app: FastAPI, space: ApiSpace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Critère 3, côté comparaison (hors transaction, comme dans une passe) : la branche
+    publiée prend sur la forge un contenu déjà indexé et rattaché à aucune vue ; une
+    purge tombe juste avant son rattachement à la vue publiée. Elle ne le retire pas."""
+    workdir = await admin_workdir(app, space)
+    await _compare(workdir, space)
+    published, draft = _keys(app, space, workdir)
+    v2 = _object("APP-01", "application", "Caisse v2")
+    await _write(workdir, space, {APP: v2})
+    reused = (await _files(app, draft))[APP][0]
+    await _write(workdir, space, {APP: _object("APP-01", "application", "Caisse v3")})
+    forge_edit(space, {APP: v2})
+    original, purged = store.db_set_files, []
+
+    async def purge_then_attach(conn: Any, view_id: int, rows: Mapping[str, int]) -> None:
+        if APP in rows:
+            purged.append(await _purge(app))
+        await original(conn, view_id, dict(rows))
+
+    monkeypatch.setattr(store, "db_set_files", purge_then_attach)
+    await _compare(workdir, space)
+    monkeypatch.undo()
+    assert purged and set(purged) == {0}
+    assert (await _files(app, published))[APP][0] == reused

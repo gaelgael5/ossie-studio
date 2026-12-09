@@ -153,7 +153,6 @@ async def get_publish_readiness(ctx: PrimitiveContext, args: BranchArgs) -> dict
         # Une PR fusionnée ou fermée sur la forge est réglée d'abord (ticket e1825225).
         await reconcile(ctx.state, ctx.conn, ctx.state.crypto, space.id, branch.id, user)
         ready = await publish_readiness(
-            ctx.state.pool,
             ctx.conn,
             ctx.state.crypto,
             person_workdir(ctx, user, branch),

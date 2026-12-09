@@ -10,16 +10,25 @@ from __future__ import annotations
 import asyncio
 import json
 import subprocess
+import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
+import asyncpg
 import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient
 
+from ossie_studio.api import publish as publish_api
+from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.parsers.conventions import load_schema
 from ossie_studio.spaces.worktrees import TempWorkspace, TempWorkspaces
+from tests.conftest import create_plain_user, db_fetchval
 from tests.space_fixture import (
     ApiSpace,
+    admin_workdir,
     draft_write,
     forge_edit,
     forge_read,
@@ -396,3 +405,205 @@ async def test_publication_efface_le_commentaire_du_brouillon(app: FastAPI, sp: 
     assert (await sp.client.get(f"{sp.base}/draft")).json()["commit_message"] == ""
     await draft_write(app, sp, OBJ, {"a": 2})
     assert (await sp.client.get(f"{sp.base}/draft")).json()["commit_message"] == ""
+
+
+# --- Une seule connexion par requête dans la chaîne de publication (ticket 91befa23) -----
+
+
+@asynccontextmanager
+async def only_free(app: FastAPI, free: int) -> AsyncIterator[None]:
+    """Ne laisse que `free` connexions libres dans le pool de l'application : les autres
+    sont tenues par le test, comme le feraient d'autres requêtes en cours."""
+    pool: asyncpg.Pool = app.state.pool
+    held = [await pool.acquire() for _ in range(pool.get_max_size() - free)]
+    try:
+        yield
+    finally:
+        for conn in held:
+            await pool.release(conn)
+
+
+# Au-delà, la requête est tenue pour bloquée : elle attendait une connexion sans fin.
+STUCK_SECONDS = 30
+
+
+async def test_readiness_ne_prend_que_la_connexion_de_la_requete(
+    app: FastAPI, sp: ApiSpace
+) -> None:
+    """Critère 1 : « une publication est-elle en cours ? » se lit sur la connexion de la
+    requête. Avec une seule connexion libre, la page de publication répond ; avant, elle
+    en attendait une seconde sans fin (et dix ouvertures simultanées figeaient tout)."""
+    await draft_write(app, sp, OBJ, {"a": 1})
+    await set_credential(app, sp)
+    async with only_free(app, 1):
+        response = await asyncio.wait_for(
+            sp.client.get(f"{sp.base}/draft/readiness"), timeout=STUCK_SECONDS
+        )
+    assert response.status_code == 200, response.text
+    assert "publish_in_progress" not in response.json()["reasons"]
+
+
+async def test_deux_publications_simultanees_avec_un_pool_reduit_aboutissent(
+    app: FastAPI, sp: ApiSpace
+) -> None:
+    """Critère 2 : quatre connexions pour deux publications lancées en même temps sur
+    deux branches. Chacune prenait une connexion de plus pour son verrou, puis en
+    attendait une troisième que personne ne rendait : elles aboutissent toutes les deux."""
+    child = await sp.client.post(
+        f"/api/spaces/{sp.space_id}/branches/child", json={"new_ref": "work/seconde"}
+    )
+    assert child.status_code == 201, child.text
+    other = ApiSpace(sp.client, sp.space_id, child.json()["id"], sp.url, sp.tmp, app)
+    await draft_write(app, sp, OBJ, {"a": 1})
+    workdir = await admin_workdir(app, other)
+
+    def write(root: Path) -> None:
+        target = root / OBJ
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps({"b": 2}))
+
+    await workdir.commit_to_branch(
+        uuid.UUID(sp.space_id), "work/seconde", sp.url, "x", None, "a", "a", "écrit", write
+    )
+    await set_credential(app, sp)
+    async with only_free(app, 4):
+        first, second = await asyncio.wait_for(
+            asyncio.gather(_publish(sp), _publish(other)), timeout=2 * STUCK_SECONDS
+        )
+    assert first.status_code == 200, first.text
+    assert second.status_code == 200, second.text
+    assert load_schema(forge_read(sp, OBJ) or "{}") == {"a": 1}
+    assert load_schema(forge_read(sp, OBJ, ref="work/seconde") or "{}") == {"b": 2}
+    # Les verrous pris sur les connexions des requêtes sont rendus avec elles.
+    locks = await db_fetchval(
+        app, "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND granted"
+    )
+    assert locks == 0
+
+
+# --- Ce qui est publié est ce qui a été vérifié (ticket db72c656) --------------------------
+
+BROKEN = "sources/vieux/manifest.yaml"
+LATE = "sources/s/raw/Tardif.schema.yaml"
+
+
+async def _write_text(app: FastAPI, sp: ApiSpace, user_id: uuid.UUID, rel: str, text: str) -> None:
+    """Une écriture dans le brouillon de `user_id`, comme en ferait un agent ou un autre
+    onglet : par sa propre connexion, sous le verrou de la vue."""
+    workdir = DraftWorkdir(
+        app.state.workdir_manager,
+        app.state.draft_views,
+        app.state.pool,
+        user_id,
+        uuid.UUID(sp.branch_id),
+    )
+
+    def write(root: Path) -> None:
+        target = root / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text)
+
+    await workdir.commit_to_branch(
+        uuid.UUID(sp.space_id), "work/principale", sp.url, "x", None, "a", "a", "écrit", write
+    )
+
+
+def _write_after_readiness(
+    monkeypatch: pytest.MonkeyPatch, app: FastAPI, sp: ApiSpace, user_id: uuid.UUID
+) -> None:
+    """Une écriture invalide arrive juste après la vérification des conditions de
+    publication, avant la lecture des objets à pousser (une seule fois)."""
+    original = publish_api.publish_readiness
+    pending = [True]
+
+    async def then_write(*args: Any, **kwargs: Any) -> Any:
+        ready = await original(*args, **kwargs)
+        if pending:
+            pending.clear()
+            await _write_text(app, sp, user_id, BROKEN, "slug: [cassé")
+        return ready
+
+    monkeypatch.setattr(publish_api, "publish_readiness", then_write)
+
+
+def _remote_refs(sp: ApiSpace) -> str:
+    return subprocess.run(
+        ["git", "ls-remote", sp.url.removeprefix("file://")],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+
+
+async def _user_id(app: FastAPI, email: str | None = None) -> uuid.UUID:
+    """L'administrateur des tests, ou la personne de ce courriel."""
+    if email is None:
+        found = await db_fetchval(app, "SELECT id FROM users WHERE is_bootstrap")
+    else:
+        found = await db_fetchval(app, "SELECT id FROM users WHERE email = $1", email)
+    return uuid.UUID(str(found))
+
+
+async def test_ecriture_pendant_le_clic_la_publication_s_arrete_rien_n_est_pousse(
+    app: FastAPI, sp: ApiSpace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Critère 1 : le brouillon change entre la vérification et la lecture des objets
+    (agent, autre onglet). La publication s'arrête (`draft_changed`) : le fichier non
+    validé n'est ni poussé ni fusionné, et il reste au brouillon. L'essai suivant vérifie
+    le nouvel état et dit ce qui bloque."""
+    await draft_write(app, sp, OBJ, {"a": 1})
+    await set_credential(app, sp)
+    _write_after_readiness(monkeypatch, app, sp, await _user_id(app))
+    stopped = await _publish(sp)
+    assert stopped.status_code == 409, stopped.text
+    assert stopped.json()["error"] == "publish_not_ready"
+    assert stopped.json()["error_args"]["reasons"] == ["draft_changed"]
+    assert forge_read(sp, BROKEN) is None and forge_read(sp, OBJ) is None
+    assert "refs/heads/ossie/" not in _remote_refs(sp)
+    assert (await sp.client.get(f"{sp.base}/draft")).json()["count"] == 2
+    assert not _leftovers(app)
+    again = await _publish(sp)
+    assert again.status_code == 409
+    assert "validation_errors" in again.json()["error_args"]["reasons"]
+    assert forge_read(sp, BROKEN) is None
+
+
+async def test_ecriture_d_une_autre_personne_pendant_le_clic_ne_bloque_pas(
+    app: FastAPI, sp: ApiSpace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Critère 4 : le brouillon d'une autre personne sur la même branche est distinct ;
+    son écriture ne retient pas la publication, et ne part pas avec elle."""
+    await create_plain_user(app, "autre@x.org", "motdepasse-solide")
+    await draft_write(app, sp, OBJ, {"a": 1})
+    await set_credential(app, sp)
+    _write_after_readiness(monkeypatch, app, sp, await _user_id(app, "autre@x.org"))
+    response = await _publish(sp)
+    assert response.status_code == 200, response.text
+    assert response.json()["outcome"] == "merged"
+    assert load_schema(forge_read(sp, OBJ) or "{}") == {"a": 1}
+    assert forge_read(sp, BROKEN) is None
+
+
+async def test_ecriture_pendant_la_poussee_reste_au_brouillon(
+    app: FastAPI, sp: ApiSpace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Critère 2 : une écriture arrivée après la lecture des objets, pendant la poussée,
+    n'est pas publiée et reste dans le brouillon après la publication."""
+    await draft_write(app, sp, OBJ, {"a": 1})
+    await set_credential(app, sp)
+    admin = await _user_id(app)
+    original = TempWorkspace.moved
+
+    async def moved_then_write(self: TempWorkspace, objects):  # type: ignore[no-untyped-def]
+        result = await original(self, objects)
+        await _write_text(app, sp, admin, LATE, json.dumps({"t": 1}))
+        return result
+
+    monkeypatch.setattr(TempWorkspace, "moved", moved_then_write)
+    response = await _publish(sp)
+    assert response.status_code == 200, response.text
+    assert response.json()["outcome"] == "merged" and response.json()["published"] == 1
+    assert load_schema(forge_read(sp, OBJ) or "{}") == {"a": 1}
+    assert forge_read(sp, LATE) is None
+    draft = (await sp.client.get(f"{sp.base}/draft")).json()
+    assert draft["count"] == 1

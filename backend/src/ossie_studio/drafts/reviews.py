@@ -360,6 +360,7 @@ async def _load(
         access.read_username,
         access.read_token,
         branch=publication.personal_branch,
+        conn=conn,
     ) as ws:
         if ws.created:
             raise ApiError("review_branch_missing", status_code=409)
@@ -458,6 +459,7 @@ async def commit_corrections(
             access.read_username,
             access.read_token,
             branch=publication.personal_branch,
+            conn=conn,
         ) as ws:
             if ws.created:
                 raise ApiError("review_branch_missing", status_code=409)

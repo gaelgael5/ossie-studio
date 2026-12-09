@@ -522,3 +522,107 @@ async def test_azure_un_conflit_n_est_jamais_contourne() -> None:
     assert [c for c in calls if c[0] == "PATCH"] and all(
         "bypassPolicy" not in c[2]["completionOptions"] for c in calls if c[0] == "PATCH"
     )
+
+
+# --- PR déjà ouverte, PR venue d'un fork (ticket c0e5d9c0) -------------------------------------
+# La publication reprend la PR qu'un essai interrompu a laissée : elle s'appuie, pour les
+# trois forges, sur le même refus (`forge_refused`) et sur `from_fork`.
+
+
+def _already_exists(status: int, payload: dict[str, Any]) -> Handler:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(status, json=payload)
+
+    return handler
+
+
+@pytest.mark.parametrize(
+    ("forge", "url", "repo", "status", "payload"),
+    [
+        (
+            GitHubStrategy(),
+            "https://github.com",
+            "o/r",
+            422,
+            {
+                "message": "Validation Failed",
+                "errors": [{"message": "A pull request already exists for o:ossie/alice."}],
+            },
+        ),
+        (
+            GitLabStrategy(),
+            "https://gitlab.exemple.org",
+            "groupe/projet",
+            409,
+            {"message": ["Another open merge request already exists for this source branch: !4"]},
+        ),
+        (
+            AzureDevOpsStrategy(),
+            "https://dev.azure.com/org",
+            "projet/depot",
+            409,
+            {"message": "TF401179: An active pull request for the source and target exists."},
+        ),
+    ],
+    ids=["github", "gitlab", "azure"],
+)
+async def test_ouvrir_une_pr_deja_ouverte_est_un_refus_de_la_forge(
+    forge: Any, url: str, repo: str, status: int, payload: dict[str, Any]
+) -> None:
+    async with _client(_already_exists(status, payload)) as client:
+        with pytest.raises(ForgeError) as exc:
+            await forge.open_pull_request(
+                client,
+                url,
+                TOKEN,
+                repo,
+                source="ossie/alice",
+                target="main",
+                title="Publication",
+                description="",
+            )
+    assert exc.value.code == "forge_refused"
+
+
+def _listing(payload: Any) -> Handler:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=payload)
+
+    return handler
+
+
+async def test_github_pr_d_un_fork_reconnue() -> None:
+    """Même nom de branche source, autre dépôt : `from_fork`. Un fork supprimé
+    (`head.repo` nul) reste un autre dépôt."""
+    same, fork, gone = _gh_pr(1), _gh_pr(2), _gh_pr(3)
+    same["head"]["repo"], same["base"]["repo"] = {"id": 10}, {"id": 10}
+    fork["head"]["repo"], fork["base"]["repo"] = {"id": 99}, {"id": 10}
+    gone["head"]["repo"], gone["base"]["repo"] = None, {"id": 10}
+    async with _client(_listing([same, fork, gone])) as client:
+        listed = await GitHubStrategy().list_pull_requests(
+            client, "https://github.com", TOKEN, "o/r", target="main"
+        )
+    assert [(p.number, p.source, p.from_fork) for p in listed] == [
+        (1, "ossie/alice", False),
+        (2, "ossie/alice", True),
+        (3, "ossie/alice", True),
+    ]
+
+
+async def test_gitlab_mr_d_un_fork_reconnue() -> None:
+    same = {**_gl_mr(1), "source_project_id": 5, "target_project_id": 5}
+    fork = {**_gl_mr(2), "source_project_id": 8, "target_project_id": 5}
+    async with _client(_listing([same, fork])) as client:
+        listed = await GitLabStrategy().list_pull_requests(
+            client, "https://gitlab.exemple.org", TOKEN, "groupe/projet", target="main"
+        )
+    assert [(p.number, p.from_fork) for p in listed] == [(1, False), (2, True)]
+
+
+async def test_azure_pr_d_un_fork_reconnue() -> None:
+    fork = {**_az_pr(13), "forkSource": {"name": "refs/heads/ossie/alice", "repository": {}}}
+    async with _client(_listing({"value": [_az_pr(12), fork]})) as client:
+        listed = await AzureDevOpsStrategy().list_pull_requests(
+            client, "https://dev.azure.com/org", TOKEN, "projet/depot", target="main"
+        )
+    assert [(p.number, p.from_fork) for p in listed] == [(12, False), (13, True)]

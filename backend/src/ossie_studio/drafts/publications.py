@@ -197,6 +197,24 @@ async def db_settle(conn: asyncpg.Connection, publication_id: uuid.UUID, status:
     return True
 
 
+async def db_mark_merged_at_once(
+    conn: asyncpg.Connection, publication_id: uuid.UUID
+) -> Publication | None:
+    """La publication a été fusionnée par la forge dans la foulée de sa publication : son
+    issue le dit (`merged`). Elle est d'abord enregistrée en attente avec sa PR (ticket
+    c0e5d9c0) ; sans cette écriture, la réponse de « Publier » et l'historique diraient
+    `pr` là où ils disaient `merged`. Rend la ligne, ou None si elle n'est pas réglée
+    comme fusionnée."""
+    row = await conn.fetchrow(
+        "UPDATE publications SET outcome = $2, updated_at = now() "
+        "WHERE id = $1 AND status = $3 RETURNING *",
+        publication_id,
+        OUTCOME_MERGED,
+        MERGED,
+    )
+    return Publication.from_row(row) if row else None
+
+
 async def db_due_for_check(
     conn: asyncpg.Connection, branch_id: uuid.UUID, every_seconds: int
 ) -> list[Publication]:

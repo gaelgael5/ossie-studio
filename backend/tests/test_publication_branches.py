@@ -15,9 +15,11 @@ import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient
 
+from ossie_studio.api import publish as publish_api
+from ossie_studio.forges.base import PR_MERGED, PR_OPEN, ForgeError, PullRequest
 from ossie_studio.parsers.conventions import load_schema
 from tests import fake_forge
-from tests.conftest import create_plain_user, wire_fake_idp
+from tests.conftest import create_plain_user, db_fetchrow, wire_fake_idp
 from tests.space_fixture import (
     ApiSpace,
     draft_write,
@@ -237,3 +239,261 @@ async def test_regle_d_or_rien_n_arrive_sur_la_forge(app: FastAPI, sp: ApiSpace)
     assert refused.status_code == 409
     assert _personal(_refs(sp)) == []
     assert await _draft_count(sp) == 1
+
+
+# --- Publication interrompue entre l'ouverture de la PR et son enregistrement (c0e5d9c0) ---
+
+
+async def _publication_row(app: FastAPI) -> Any:
+    return await db_fetchrow(app, "SELECT status, outcome, pr_id FROM publications")
+
+
+def _forge_pulls(forge: Any) -> list[dict[str, Any]]:
+    [pulls] = forge.state.pulls.values()
+    return pulls  # type: ignore[no-any-return]
+
+
+async def _publish_interrupted_before_record(sp: ApiSpace, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Une publication dont la PR s'ouvre, puis dont l'enregistrement en base échoue."""
+
+    async def boom(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("base injoignable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(publish_api, "db_create_publication", boom)
+        with pytest.raises(RuntimeError):
+            await _publish(sp)
+
+
+@pytest.mark.parametrize(
+    ("forge_status", "status", "code"),
+    [(503, 502, "connection_url_unreachable"), (403, 403, "forge_permission_denied")],
+)
+async def test_fusion_en_echec_passager_la_publication_est_enregistree_en_attente(
+    app: FastAPI,
+    sp: ApiSpace,
+    forge: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    forge_status: int,
+    status: int,
+    code: str,
+) -> None:
+    """Critère 1 : PR ouverte, puis la fusion échoue autrement que par un refus (5xx,
+    403). La réponse reste l'erreur de la forge, mais la publication est enregistrée en
+    attente avec sa PR : un nouvel essai ne bute plus sur « la forge refuse l'opération »,
+    et « Fusionner maintenant » la règle."""
+    monkeypatch.setattr(fake_forge, "MERGE_FAILURES", [forge_status])
+    await draft_write(app, sp, OBJ, {"a": 1})
+    await set_credential(app, sp)
+    await _caps(app, "spaces:pr_merge")
+    failed = await _publish(sp)
+    assert (failed.status_code, failed.json()["error"]) == (status, code)
+    [pr] = _forge_pulls(forge)
+    ready = await _readiness(app, sp)
+    assert "publication_pending" in ready["reasons"]
+    pending = ready["pending_publication"]
+    assert (pending["outcome"], pending["status"]) == ("pr", "pending")
+    assert pending["pr_id"] == str(pr["number"])
+    assert forge_read(sp, OBJ) is None and await _draft_count(sp) == 1
+    again = await _publish(sp)
+    assert again.status_code == 409 and again.json()["error"] == "publish_not_ready"
+    assert "publication_pending" in again.json()["error_args"]["reasons"]
+    merged = await sp.client.post(f"{sp.base}/draft/publication/merge")
+    assert merged.status_code == 200, merged.text
+    assert merged.json()["result"] == "merged"
+    assert load_schema(forge_read(sp, OBJ) or "{}") == {"a": 1}
+    assert await _draft_count(sp) == 0
+
+
+async def test_fusion_en_echec_passager_la_publication_se_retire(
+    app: FastAPI, sp: ApiSpace, forge: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Critère 1 : « Retirer ma publication » connaît la PR restée ouverte, la ferme, et
+    la personne republie."""
+    monkeypatch.setattr(fake_forge, "MERGE_FAILURES", [503])
+    await draft_write(app, sp, OBJ, {"a": 1})
+    await set_credential(app, sp)
+    await _caps(app, "spaces:pr_merge")
+    assert (await _publish(sp)).status_code == 502
+    withdrawn = await sp.client.post(f"{sp.base}/draft/publication/withdraw")
+    assert withdrawn.status_code == 200, withdrawn.text
+    [pr] = _forge_pulls(forge)
+    assert (pr["state"], pr["merged"]) == ("closed", False)
+    assert await _draft_count(sp) == 1
+    again = await _publish(sp)
+    assert again.status_code == 200, again.text
+    assert again.json()["outcome"] == "merged"
+
+
+@pytest.mark.parametrize(
+    ("right", "outcome"), [("spaces:pr_open", "pr"), ("spaces:pr_merge", "merged")]
+)
+async def test_pr_ouverte_puis_echec_de_l_enregistrement_la_pr_est_reprise(
+    app: FastAPI,
+    sp: ApiSpace,
+    forge: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    right: str,
+    outcome: str,
+) -> None:
+    """Critère 2 : la PR ouverte par l'essai interrompu est retrouvée et reprise ; aucune
+    seconde PR, aucun `forge_refused`."""
+    await draft_write(app, sp, OBJ, {"a": 1})
+    await set_credential(app, sp)
+    await _caps(app, right)
+    await _publish_interrupted_before_record(sp, monkeypatch)
+    pulls = _forge_pulls(forge)
+    assert [p["state"] for p in pulls] == ["open"]
+    assert await _publication_row(app) is None
+    again = await _publish(sp, "Second essai")
+    assert again.status_code == 200, again.text
+    body = again.json()
+    assert body["outcome"] == outcome
+    assert body["pull_request"]["id"] == "1" and body["publication"]["pr_id"] == "1"
+    assert body["publication"]["outcome"] == outcome
+    assert len(pulls) == 1
+    assert pulls[0]["merged"] is (outcome == "merged")
+
+
+async def test_pr_de_la_branche_personnelle_vers_une_autre_cible_n_est_pas_reprise(
+    app: FastAPI, sp: ApiSpace, forge: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Critère 3 : la même branche personnelle a une PR ouverte vers une AUTRE cible ;
+    elle n'est pas prise pour la PR de cette publication."""
+    await draft_write(app, sp, OBJ, {"a": 1})
+    await set_credential(app, sp)
+    await _caps(app, "spaces:pr_open")
+    await _publish_interrupted_before_record(sp, monkeypatch)
+    pulls = _forge_pulls(forge)
+    pulls[0]["base"] = "main"
+    refused = await _publish(sp)
+    assert refused.status_code == 409 and refused.json()["error"] == "forge_refused"
+    assert len(pulls) == 1 and await _publication_row(app) is None
+
+
+async def test_pr_d_un_fork_de_meme_nom_de_branche_n_est_pas_reprise(
+    app: FastAPI, sp: ApiSpace, forge: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Sécurité : une PR venue d'un fork porte le nom de la branche personnelle et vise
+    la même cible, et elle est plus ancienne que la nôtre. Avec le droit de fusion, la
+    reprendre la ferait fusionner sans règle d'or : c'est la nôtre qui est reprise."""
+    await draft_write(app, sp, OBJ, {"a": 1})
+    await set_credential(app, sp)
+    await _caps(app, "spaces:pr_merge")
+    await _publish_interrupted_before_record(sp, monkeypatch)
+    pulls = _forge_pulls(forge)
+    [ours] = pulls
+    intruder = {**ours, "number": 7, "title": "intrus", "fork": True}
+    pulls.insert(0, intruder)
+    again = await _publish(sp)
+    assert again.status_code == 200, again.text
+    assert again.json()["pull_request"]["id"] == str(ours["number"])
+    assert (ours["merged"], intruder["merged"], intruder["state"]) == (True, False, "open")
+
+
+async def test_fusion_faite_mais_relecture_en_echec_la_publication_est_reglee_ensuite(
+    app: FastAPI, sp: ApiSpace, forge: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Critère 4 : la forge a fusionné, mais la relecture de la PR échoue. La publication
+    est enregistrée en attente avec sa PR ; la relecture suivante de l'état de la forge
+    la règle, et le brouillon se vide comme pour une fusion immédiate."""
+    monkeypatch.setattr(fake_forge, "READ_FAILURES", [503])
+    await draft_write(app, sp, OBJ, {"a": 1})
+    await set_credential(app, sp)
+    await _caps(app, "spaces:pr_merge")
+    failed = await _publish(sp)
+    assert failed.status_code == 502
+    assert load_schema(forge_read(sp, OBJ) or "{}") == {"a": 1}  # fusionnée sur la forge
+    row = await _publication_row(app)
+    assert row is not None
+    assert (row["status"], row["outcome"], row["pr_id"]) == ("pending", "pr", "1")
+    ready = await _readiness(app, sp)
+    assert "publication_pending" not in ready["reasons"] and ready["queue"] == 0
+    assert (await _publication_row(app))["status"] == "merged"
+    assert await _draft_count(sp) == 0
+
+
+def _stub_pr(number: int, **changes: Any) -> PullRequest:
+    values: dict[str, Any] = {
+        "id": str(number),
+        "number": number,
+        "url": f"https://forge/pr/{number}",
+        "state": PR_OPEN,
+        "source": "ossie/alice/main",
+        "target": "main",
+        "author": "alice",
+        "title": "Publication",
+    }
+    return PullRequest(**{**values, **changes})
+
+
+class _StubForge:
+    """Une forge qui refuse l'ouverture avec `error` et liste `opened` sans rien filtrer :
+    le tri de ce qui se reprend est à la charge de la publication."""
+
+    def __init__(self, error: ForgeError | None, opened: list[PullRequest]) -> None:
+        self.error = error
+        self.opened = opened
+        self.listed = 0
+
+    async def open_pull_request(self, *_args: object, **_kwargs: object) -> PullRequest:
+        if self.error is not None:
+            raise self.error
+        return _stub_pr(1)
+
+    async def list_pull_requests(self, *_args: object, **_kwargs: object) -> list[PullRequest]:
+        self.listed += 1
+        return self.opened
+
+
+async def _open_or_adopt(forge: _StubForge) -> PullRequest:
+    return await publish_api._open_or_adopt_pr(
+        forge,  # type: ignore[arg-type]
+        None,  # type: ignore[arg-type]
+        "https://forge",
+        "jeton",
+        "o/r",
+        source="ossie/alice/main",
+        target="main",
+        title="Publication",
+        description="ossie: Publication\n",
+    )
+
+
+async def test_ouverture_acceptee_aucune_recherche_de_pr_existante() -> None:
+    forge = _StubForge(None, [_stub_pr(9)])
+    assert (await _open_or_adopt(forge)).number == 1
+    assert forge.listed == 0  # le cas nominal ne paie pas un appel de plus à la forge
+
+
+async def test_ouverture_refusee_la_pr_de_la_branche_est_reprise() -> None:
+    forge = _StubForge(ForgeError("forge_refused", "already exists"), [_stub_pr(4)])
+    assert (await _open_or_adopt(forge)).number == 4
+
+
+@pytest.mark.parametrize(
+    "opened",
+    [
+        [],
+        [_stub_pr(4, target="develop")],
+        [_stub_pr(4, source="ossie/bob/main")],
+        [_stub_pr(4, from_fork=True)],
+        [_stub_pr(4, state=PR_MERGED)],
+        [_stub_pr(4), _stub_pr(5)],
+    ],
+    ids=["aucune", "autre-cible", "autre-branche", "fork", "deja-fusionnee", "ambigu"],
+)
+async def test_ouverture_refusee_sans_pr_sure_le_refus_reste(opened: list[PullRequest]) -> None:
+    """Critère 3 et sécurité : dans le doute rien n'est repris ; le refus de la forge est
+    rendu tel quel, avec sa raison."""
+    forge = _StubForge(ForgeError("forge_refused", "already exists"), opened)
+    with pytest.raises(ForgeError) as exc:
+        await _open_or_adopt(forge)
+    assert (exc.value.code, exc.value.reason) == ("forge_refused", "already exists")
+
+
+async def test_ouverture_en_echec_autre_qu_un_refus_rien_n_est_cherche() -> None:
+    forge = _StubForge(ForgeError("forge_permission_denied"), [_stub_pr(4)])
+    with pytest.raises(ForgeError) as exc:
+        await _open_or_adopt(forge)
+    assert exc.value.code == "forge_permission_denied" and forge.listed == 0

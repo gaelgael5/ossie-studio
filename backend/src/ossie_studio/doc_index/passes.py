@@ -27,6 +27,7 @@ import asyncio
 import time
 import uuid
 from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -173,6 +174,13 @@ async def validate_view(
     return PassResult(view.key, len(files), total, errors)
 
 
+# La connexion qui tient le verrou de passe (`run_next`), le temps de la passe : la
+# progression s'y écrit plutôt que sur une connexion de plus, prise au pool pendant que
+# la passe en tient déjà deux (ticket 649c96a5 ; avec quatre connexions, deux « Publier »
+# simultanés s'y figeaient, test du ticket 91befa23).
+_PASS_CONN: ContextVar[asyncpg.Connection | None] = ContextVar("validation_pass_conn", default=None)
+
+
 @dataclass
 class Validation:
     """De quoi faire une passe : la base, les accès aux dépôts, les vues."""
@@ -202,6 +210,10 @@ class Validation:
         slug, repo_url, username, token = await self._access(key)
 
         async def progress(done: int, total: int) -> None:
+            held = _PASS_CONN.get()
+            if held is not None:
+                await queue.report_progress(held, request.id, done, total)
+                return
             async with self.pool.acquire() as conn:
                 await queue.report_progress(conn, request.id, done, total)
 
@@ -268,12 +280,28 @@ class Validation:
 
     async def run_next(self) -> queue.Request | None:
         """Prend la prochaine demande et fait sa passe ; None si la file est vide ou
-        qu'une passe tourne déjà (ailleurs)."""
+        qu'une passe tourne déjà (ici ou dans un autre processus)."""
+        # Ticket 649c96a5 : la passe tient le verrou de passe sur cette connexion de bout
+        # en bout. Une ligne « en cours » sans ce verrou tenu est celle d'un processus
+        # arrêté : elle est reprise tout de suite, sans attendre que son signe de vie
+        # vieillisse (300 s) ni le tic périodique. Le verrou plutôt qu'une reprise sans
+        # seuil au démarrage : celle-ci reprendrait la passe vivante d'un autre processus.
         async with self.pool.acquire() as conn:
-            request = await queue.claim_next(conn)
-        if request is None:
-            return None
+            if not await queue.hold_pass(conn):
+                return None
+            try:
+                request = await queue.claim_next(conn)
+                if request is None and await queue.recover(conn, stale_seconds=None):
+                    request = await queue.claim_next(conn)
+                if request is None:
+                    return None
+                return await self._pass(conn, request)
+            finally:
+                await queue.release_pass(conn)
+
+    async def _pass(self, conn: asyncpg.Connection, request: queue.Request) -> queue.Request:
         started = time.monotonic()
+        held = _PASS_CONN.set(conn)
         try:
             result = await self.run(request)
             log.info(
@@ -290,8 +318,11 @@ class Validation:
             log.exception("validation_pass_failed", space_id=str(request.key.space_id))
             await self._failed(request, exc)
         finally:
-            async with self.pool.acquire() as conn:
-                await queue.finish(conn, request.id)
+            # Sur la connexion déjà tenue, pas une nouvelle prise au pool : à l'arrêt,
+            # `pool.close()` refuse toute nouvelle prise mais attend que celle-ci soit
+            # rendue ; la ligne est ainsi retirée même quand la passe est annulée.
+            _PASS_CONN.reset(held)
+            await queue.finish(conn, request.id)
         return request
 
     async def _failed(self, request: queue.Request, exc: Exception) -> None:
@@ -354,13 +385,28 @@ class Validation:
             minutes = await value_of(conn, self.settings, VALIDATION_INTERVAL_MINUTES)
         return float(minutes) * 60
 
+    async def recover_stopped(self) -> int:
+        """Remet en attente la passe laissée « en cours » par un processus arrêté ; 0 si
+        une passe tourne (son processus tient le verrou de passe). Rend leur nombre."""
+        async with self.pool.acquire() as conn:
+            if not await queue.hold_pass(conn):
+                return 0
+            try:
+                return await queue.recover(conn, stale_seconds=None)
+            finally:
+                await queue.release_pass(conn)
+
     async def forever(self) -> None:
         """Le travailleur : une passe à la fois, et toutes les N minutes une demande
         pour les vues qui ont des fichiers à valider."""
-        async with self.pool.acquire() as conn:
-            recovered = await queue.recover(conn)
-        if recovered:
-            log.info("validation_passes_recovered", count=recovered)
+        try:
+            recovered = await self.recover_stopped()
+            if recovered:
+                log.info("validation_passes_recovered", count=recovered)
+        except Exception:
+            # Critère 5 du ticket 649c96a5 : une base injoignable au démarrage ne tue pas
+            # le travailleur ; la reprise se refait à chaque `run_next` de toute façon.
+            log.exception("validation_recover_failed")
         last_periodic = time.monotonic()
         while True:
             try:
@@ -375,6 +421,12 @@ class Validation:
                 raise
             except Exception:
                 log.exception("validation_worker_error")
+                # Une erreur levée pendant l'annulation (un `finally` qui échoue) remplace
+                # le CancelledError : avalée ici, le travailleur bouclait sans fin à
+                # l'arrêt au lieu de s'arrêter (ticket 649c96a5).
+                task = asyncio.current_task()
+                if task is not None and task.cancelling():
+                    raise
             await asyncio.sleep(POLL_SECONDS)
 
 

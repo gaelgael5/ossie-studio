@@ -70,6 +70,11 @@ async def _branches(request: Request) -> Response:
 # PROTECTED_BASES refuse la fusion, comme une protection de branche.
 PROTECTED_BASES: set[str] = set()
 MERGER = ("Forge Bot", "forge@exemple.org")
+# Pannes passagères (ticket c0e5d9c0) : chaque statut listé est rendu une fois, à la place
+# de la réponse normale, puis la forge répond de nouveau. MERGE_FAILURES : la demande de
+# fusion, avant toute fusion ; READ_FAILURES : la lecture d'une PR.
+MERGE_FAILURES: list[int] = []
+READ_FAILURES: list[int] = []
 
 
 def _bare(repo: str) -> str:
@@ -100,8 +105,9 @@ def _pr_json(pr: dict[str, Any]) -> dict[str, Any]:
         "state": pr["state"],
         "merged": pr["merged"],
         "merged_at": "2026-11-29T12:00:00Z" if pr["merged"] else None,
-        "head": {"ref": pr["head"]},
-        "base": {"ref": pr["base"]},
+        # Une PR marquée `fork` vient d'un autre dépôt (le même nom de branche y est possible).
+        "head": {"ref": pr["head"], "repo": {"id": 2 if pr.get("fork") else 1}},
+        "base": {"ref": pr["base"], "repo": {"id": 1}},
         "user": {"login": GITHUB_LOGIN},
         "title": pr["title"],
         "body": pr["body"],
@@ -121,7 +127,8 @@ async def _create_pull(request: Request) -> Response:
     if _sha(bare, body["head"]) is None or _sha(bare, body["base"]) is None:
         return JSONResponse({"message": "Validation Failed"}, status_code=422)
     pulls = _pulls(request).setdefault(bare, [])
-    if any(p["head"] == body["head"] and p["state"] == "open" for p in pulls):
+    mine = [p for p in pulls if not p.get("fork")]
+    if any(p["head"] == body["head"] and p["state"] == "open" for p in mine):
         return JSONResponse({"message": "A pull request already exists"}, status_code=422)
     pr = {
         "number": len(pulls) + 1,
@@ -161,6 +168,8 @@ async def _pull(request: Request) -> Response:
     pr = _find(request)
     if pr is None:
         return JSONResponse({"message": "Not Found"}, status_code=404)
+    if request.method == "GET" and READ_FAILURES:
+        return JSONResponse({"message": "Unavailable"}, status_code=READ_FAILURES.pop(0))
     if request.method == "PATCH":
         body = await request.json()
         if body.get("state") == "closed":
@@ -174,6 +183,8 @@ async def _merge_pull(request: Request) -> Response:
     pr = _find(request)
     if pr is None:
         return JSONResponse({"message": "Not Found"}, status_code=404)
+    if MERGE_FAILURES:
+        return JSONResponse({"message": "Unavailable"}, status_code=MERGE_FAILURES.pop(0))
     if pr["base"] in PROTECTED_BASES:
         message = "At least 1 approving review is required by reviewers with write access."
         return JSONResponse({"message": message}, status_code=405)

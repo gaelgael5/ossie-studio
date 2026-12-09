@@ -150,6 +150,7 @@ from ossie_studio.db.migrate import run_migrations
 from ossie_studio.definitions import rules as _definition_rules  # noqa: F401 — règle de publication des définitions
 from ossie_studio.diagram_text import CLASS_EDITOR_PATH
 from ossie_studio.doc_index.passes import Validation
+from ossie_studio.doc_index.store import db_purge_unused_contents
 from ossie_studio.domains import rules as _domain_rules  # noqa: F401 — règle de publication des domaines
 from ossie_studio.editor_assets import NoCacheAssets
 from ossie_studio.errors import ApiError, api_error_handler, pool_busy_handler
@@ -208,6 +209,14 @@ async def _purge_once(app: FastAPI) -> None:
             log.info("oauth_purged", **counts)
     except Exception:
         log.warning("oauth_purge_failed", exc_info=True)
+    # Index des documents : contenus qu'aucune vue ne contient plus (ticket c2c0cc82).
+    try:
+        async with app.state.pool.acquire() as conn:
+            purged = await db_purge_unused_contents(conn)
+        if purged:
+            log.info("doc_index_contents_purged", count=purged)
+    except Exception:
+        log.warning("doc_index_purge_failed", exc_info=True)
     # Compagnons : sessions inactives fermées (jeton MCP révoqué), jetons périmés supprimés.
     try:
         await app.state.companion_sessions.close_idle()

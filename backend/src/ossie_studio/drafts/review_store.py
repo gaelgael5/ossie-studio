@@ -12,7 +12,8 @@ from datetime import datetime
 import asyncpg
 
 # Un traitement sans activité (page fermée, backend tombé) se relâche au bout de ce
-# délai ; la page de traitement le renouvelle tant qu'elle est ouverte.
+# délai ; la page de traitement le renouvelle tant qu'elle est ouverte, et chaque
+# enregistrement du relecteur dans son brouillon de la branche aussi (ticket 0e6d9c61).
 REVIEW_LEASE_SECONDS = 600
 
 _SELECT = (
@@ -126,6 +127,21 @@ async def db_touch(
         reviewer_id,
     )
     return done != "UPDATE 0"
+
+
+async def db_renew_reviews_of(
+    conn: asyncpg.Connection, reviewer_id: uuid.UUID, branch_id: uuid.UUID
+) -> int:
+    """Renouvelle le bail des traitements que la personne tient sur cette branche ; rend
+    leur nombre (0 le plus souvent : elle ne traite rien)."""
+    done: str = await conn.execute(
+        "UPDATE publication_reviews r SET heartbeat_at = now() FROM publications p "
+        "WHERE r.reviewer_id = $1 AND p.id = r.publication_id AND p.branch_id = $2 "
+        "AND p.status = 'pending'",
+        reviewer_id,
+        branch_id,
+    )
+    return int(done.split()[-1])
 
 
 async def db_delete_review(conn: asyncpg.Connection, publication_id: uuid.UUID) -> None:
