@@ -77,6 +77,12 @@ from ossie_studio.parsers.markdown import DOCS_DIR
 from ossie_studio.referentiels.model import dump_model
 from ossie_studio.slugs import is_valid_slug
 from ossie_studio.sources.paths import is_valid_source_slug
+from ossie_studio.tree_guard import (
+    crosses_link,
+    is_plain_dir,
+    is_plain_file,
+    read_plain_text,
+)
 
 DOCUMENTATION_DIR = "documentation"
 DOC_SUFFIX = ".md"
@@ -357,9 +363,10 @@ def _mapping(text: str) -> dict[str, Any] | None:
 
 
 def _read(root: Path, rel: str) -> str | None:
-    """Le texte d'un fichier, None s'il manque ou n'est pas en UTF-8."""
+    """Le texte d'un fichier, None s'il manque, n'est pas en UTF-8, ou n'est atteint
+    qu'à travers un lien symbolique (jamais suivi, ticket 15e80eea : `tree_guard`)."""
     try:
-        return (root / rel).read_text(encoding="utf-8")
+        return read_plain_text(root, root / rel)
     except (OSError, UnicodeDecodeError):
         return None
 
@@ -413,7 +420,7 @@ def _directory_title(root: Path, base: str, dir_id: str) -> tuple[str, bool, boo
     """(nom affiché, a un manifeste, manifeste lisible) d'un répertoire."""
     slug = dir_id.rpartition("/")[2]
     manifest = directory_manifest(dir_id, base)
-    if not (root / manifest).is_file():
+    if not is_plain_file(root, root / manifest):
         return slug, False, True
     text = _read(root, manifest)
     data = _mapping(text) if text is not None else None
@@ -527,7 +534,9 @@ def read_tree(
     fichiers de la racine de `base` qui ne sont pas des documents (le manifeste d'un
     thème)."""
     out = Tree()
-    if not (root / base).is_dir():
+    # Un `documentation` (ou un dossier de thème) qui est lui-même un lien n'est pas
+    # parcouru : ses fichiers seraient ceux d'un dossier du serveur (ticket 15e80eea).
+    if not is_plain_dir(root, root / base):
         return out
     _walk(root, base, "", reserved, out)
     out.directories.sort(key=lambda d: d.id.split("/"))
@@ -545,10 +554,12 @@ def find_document(root: Path, doc_id: str, base: str = DOCUMENTATION_DIR) -> Doc
         annex_file(doc_id, base),
         link_file(doc_id, base),
     )
-    if (root / markdown).is_file():
-        has_annex = (root / annex).is_file()
+    # Lecture par identité, sans passer par `_walk` qui écarte les liens : la même règle
+    # s'applique ici, répertoires parents compris (ticket 15e80eea).
+    if is_plain_file(root, root / markdown):
+        has_annex = is_plain_file(root, root / annex)
         return _markdown_document(root, doc_id, markdown, annex if has_annex else "", out)
-    if (root / link).is_file():
+    if is_plain_file(root, root / link):
         return _link_document(root, doc_id, link, out)
     return None
 
@@ -587,8 +598,18 @@ def origin_state(root: Path, origin: Origin | None, raw: RawContracts | None) ->
 # --- Écritures (déterministes, dans la copie de travail du brouillon) ---------------------
 
 
-def _write(root: Path, rel: str, content: str) -> None:
+def _plain(root: Path, rel: str) -> Path:
+    """Le chemin à écrire ou à déplacer. Règle de sécurité (ticket 15e80eea) : un chemin
+    qui passe par un lien symbolique du dépôt (le fichier, ou un répertoire parent) ferait
+    écrire dans un dossier du serveur ; il est refusé, jamais suivi."""
     target = root / rel
+    if crosses_link(root, target):
+        raise DocumentationError("draft_path_invalid")
+    return target
+
+
+def _write(root: Path, rel: str, content: str) -> None:
+    target = _plain(root, rel)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(content, encoding="utf-8")
 
@@ -602,7 +623,12 @@ def _checked_id(doc_id: str) -> str:
 def _taken(root: Path, doc_id: str, base: str) -> bool:
     """Le slug est pris dans son répertoire, par un document de n'importe quelle nature
     (ou par une annexe restée seule, qui ferait d'un nouveau Markdown une copie)."""
-    return any((root / f(doc_id, base)).is_file() for f in (document_file, annex_file, link_file))
+    # Un lien n'occupe pas le slug : répondre « pris » dirait si sa cible existe sur le
+    # serveur. L'écriture qui suit le refuse (`_plain`).
+    return any(
+        is_plain_file(root, root / f(doc_id, base))
+        for f in (document_file, annex_file, link_file)
+    )
 
 
 def _existing(root: Path, doc_id: str, base: str) -> Document:
@@ -618,7 +644,7 @@ def _keep_directory(root: Path, base: str, dir_id: str) -> None:
     if not dir_id:
         return
     folder = root / _join(base, dir_id)
-    if folder.is_dir() and not any(folder.iterdir()):
+    if is_plain_dir(root, folder) and not any(folder.iterdir()):
         _write(root, directory_manifest(dir_id, base), dump_directory(dir_id.rpartition("/")[2]))
 
 
@@ -717,7 +743,7 @@ def move_document(
     document = _existing(root, doc_id, base)
     if not is_valid_directory(directory):
         raise DocumentationError("documentation_directory_invalid", directory=directory)
-    if directory and not (root / _join(base, directory)).is_dir():
+    if directory and not is_plain_dir(root, root / _join(base, directory)):
         raise DocumentationError("documentation_directory_not_found", directory=directory)
     if directory == document.directory:
         return document
@@ -725,7 +751,7 @@ def move_document(
     if _taken(root, moved, base):
         raise DocumentationError("documentation_document_exists", id=moved)
     for rel in document.files:
-        target = root / _join(base, directory) / PurePosixPath(rel).name
+        target = _plain(root, f"{_join(base, directory)}/{PurePosixPath(rel).name}")
         target.parent.mkdir(parents=True, exist_ok=True)
         (root / rel).rename(target)
     _keep_directory(root, base, document.directory)
@@ -755,7 +781,7 @@ def create_directory(
     affiché et le fait exister dans Git tant qu'il est vide. Refuse un chemin invalide ou
     un répertoire qui existe déjà."""
     _checked_directory(dir_id)
-    if (root / _join(base, dir_id)).exists():
+    if _plain(root, _join(base, dir_id)).exists():
         raise DocumentationError("documentation_directory_exists", directory=dir_id)
     shown = _checked_title(title, dir_id)
     _write(root, directory_manifest(dir_id, base), dump_directory(shown))
@@ -768,7 +794,7 @@ def rename_directory(
     """Change le nom affiché d'un répertoire ; son slug, donc le chemin de ses documents,
     ne change pas."""
     _checked_directory(dir_id)
-    if not (root / _join(base, dir_id)).is_dir():
+    if not is_plain_dir(root, root / _join(base, dir_id)):
         raise DocumentationError("documentation_directory_not_found", directory=dir_id)
     shown = _checked_title(title, dir_id)
     _write(root, directory_manifest(dir_id, base), dump_directory(shown))
@@ -793,7 +819,9 @@ def delete_directory(
     d'éléments qu'il contient."""
     _checked_directory(dir_id)
     folder = root / _join(base, dir_id)
-    if not folder.is_dir():
+    # Un répertoire lié n'est pas un répertoire de l'espace : introuvable, jamais
+    # supprimé (`shutil.rmtree` lève d'ailleurs sur un lien : c'était une erreur 500).
+    if not is_plain_dir(root, folder):
         raise DocumentationError("documentation_directory_not_found", directory=dir_id)
     count = directory_content(root, dir_id, base)
     if count and not recursive:

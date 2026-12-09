@@ -19,7 +19,7 @@ from ossie_studio.governance.yaml_io import (
     parse_tags_yaml,
 )
 from tests.conftest import create_plain_user, login
-from tests.space_fixture import Rebased, make_api_space
+from tests.space_fixture import Rebased, forge_symlink, make_api_space
 
 # --- Partie pure (normalisation, hiérarchie, YAML) ---------------------------
 
@@ -119,6 +119,25 @@ async def test_creer_et_lister_un_tag(admin: Rebased) -> None:
 
     listing = await admin.get("/api/governance/tags")
     assert _stored(listing.json()) == ["gouvernance/donnees-personnelles"]
+
+
+async def test_tag_ecrit_sur_un_lien_du_depot_refuse_sans_toucher_la_cible(
+    admin: Rebased,
+) -> None:
+    """Tickets 280c9dc9 et 15e80eea : le fichier du tag est, sur la forge, un lien
+    symbolique vers un fichier du serveur. Le tag n'est pas lu (il n'existe pas), et
+    l'écrire est refusé par un code nommé — pas une erreur 500 — sans toucher la cible."""
+    victim = admin.space.tmp / "secret-du-serveur.env"
+    victim.write_text("SECRET=hunter2\n")
+    forge_symlink(admin.space, {"governance/tags/gouvernance/pii.yaml": str(victim)})
+    assert "gouvernance/pii" not in _stored((await admin.get("/api/governance/tags")).json())
+    created = await admin.post("/api/governance/tags", json={"id": "gouvernance/pii"})
+    assert created.status_code == 502, created.text
+    assert created.json()["error"] == "draft_path_invalid"
+    assert victim.read_text() == "SECRET=hunter2\n"
+    # Un tag ordinaire s'écrit toujours.
+    other = await admin.post("/api/governance/tags", json={"id": "gouvernance/autre"})
+    assert other.status_code == 201, other.text
 
 
 async def test_casse_designe_le_meme_tag(admin: Rebased) -> None:

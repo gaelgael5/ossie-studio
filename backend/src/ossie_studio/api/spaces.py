@@ -34,7 +34,11 @@ from ossie_studio.models import GitSpace
 from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.slugs import free_slug, is_valid_slug, slugify
 from ossie_studio.spaces.branch_service import db_get_viewed_branch, db_list_branches
-from ossie_studio.spaces.forms import normalize_repo_url, validate_space
+from ossie_studio.spaces.forms import (
+    is_repo_under_connection,
+    normalize_repo_url,
+    validate_space,
+)
 from ossie_studio.spaces.git_probe import ProbeResult
 from ossie_studio.spaces.railmap import RailMap
 from ossie_studio.spaces.service import (
@@ -104,6 +108,12 @@ async def _run_probe(
     connection = await db_get_connection(conn, connection_id)
     if connection is None:
         raise ApiError("invalid_request", status_code=400, fields=["connection_required"])
+    # Règle de sécurité (ticket d1a2c1c4) : contrôlé ici, avant de déchiffrer le jeton,
+    # pour la création comme pour une nouvelle épreuve d'un espace déjà enregistré —
+    # la sonde remettrait le jeton à l'hôte de `repo_url`. Code de champ existant
+    # (`repo_url_invalid`) : un code dédié, visible à l'écran, reste à décider avec Gael.
+    if not is_repo_under_connection(repo_url, connection.url):
+        raise ApiError("invalid_request", status_code=400, fields=["repo_url_invalid"])
     token = (await resolve_connection_token(conn, crypto, connection)).reveal()
     username = get_strategy(connection.forge).git_username()
     return await git_probe(repo_url, username=username, token=token)

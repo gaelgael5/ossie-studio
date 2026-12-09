@@ -53,6 +53,12 @@ from ossie_studio.parsers.profiles import ProfileError, db_get_profile, resolve_
 from ossie_studio.parsers.registry import conflicting_glob, unknown_code_parseur
 from ossie_studio.secretstore.service import resolve_secret_value
 from ossie_studio.sources.collect import CollectionError, CollectReport, SourceCollector
+from ossie_studio.sources.connection_use import (
+    TARGET_LOCKED,
+    check_connection_use,
+    connection_table,
+    source_target,
+)
 from ossie_studio.sources.download import SourceDownloader
 from ossie_studio.sources.jobs import CollectJob, CollectJobs, JobKey
 from ossie_studio.sources.manifest import (
@@ -201,23 +207,37 @@ async def prepare_manifest(
     parameters: dict[str, Any],
     triage: list[dict[str, Any]] | None = None,
     user: User | None = None,
-    kept_connection: str = "",
+    existing: SourceManifest | None = None,
 ) -> tuple[SourceManifest, dict[str, object] | None]:
     """Le manifeste d'une déclaration ou d'une modification, validé : type, slug,
     connexion, paramètres ; pour une source Git, ses parseurs et sa branche.
 
     `user` : qui déclare. Il ne peut choisir qu'une connexion qu'il voit (connexions par
-    personne, 08/12/2026) ; la connexion déjà citée par la source (`kept_connection`)
-    reste acceptée, pour qu'une source d'un espace partagé reste modifiable."""
+    personne, 08/12/2026) ; la connexion déjà citée par la source (`existing`, son
+    manifeste avant la modification) reste acceptée, pour qu'une source d'un espace
+    partagé reste modifiable — mais sans en changer la cible s'il ne la voit pas."""
     check_source_type(source_type)
-    if user is not None and connection.strip() != kept_connection:
-        table = "connections" if source_type == GIT_TYPE else "db_connections"
+    kept = existing if existing is not None and connection.strip() == existing.connection else None
+    locked_target: tuple[object, ...] | None = None
+    if user is not None:
+        table = connection_table(source_type)
         who = await ownership.viewer(conn, user)
-        if not await ownership.db_visible_slug(conn, table, connection.strip(), who):
-            raise SourceError("invalid_request", 400, fields=["connection_invalid"])
+        if kept is None:
+            if not await ownership.db_visible_slug(conn, table, connection.strip(), who):
+                raise SourceError("invalid_request", 400, fields=["connection_invalid"])
+        elif await ownership.db_hidden_slug(conn, table, kept.connection, who):
+            # Ticket 3bd09538 : la connexion gardée est celle d'un autre. La source reste
+            # modifiable (ticket 2539ed94), sauf ce que la connexion lit : sans ce verrou,
+            # changer le dépôt ou la base ferait lire au jeton d'un autre une cible que
+            # son propriétaire n'a pas choisie.
+            locked_target = source_target(kept)
     manifest, connection_info = await build_manifest(
         conn, slug, label, source_type, connection, parameters, triage
     )
+    # Avant la sonde de branche ci-dessous, qui interroge la forge avec ce jeton : un
+    # refus placé après elle laisserait sonder les dépôts et les branches qu'il voit.
+    if locked_target is not None and source_target(manifest) != locked_target:
+        raise SourceError("invalid_request", 400, fields=[TARGET_LOCKED])
     if manifest.type == GIT_TYPE:
         await check_git_parsers(conn, manifest)
         await validate_git_branch(
@@ -487,6 +507,12 @@ async def collect(
     if entry is None or entry.manifest is None:
         raise SourceError("source_not_found", 404, slug=slug)
     manifest = entry.manifest
+    # Ticket 3bd09538 : avant toute lecture du jeton ou du mot de passe de la connexion.
+    # La personne voit la connexion, ou elle collecte la cible publiée ; un manifeste de
+    # son brouillon qui vise autre chose ne lit rien avec la connexion d'un autre.
+    await check_connection_use(
+        conn, user, workdir, space, branch_slug, space_username, space_token, manifest
+    )
     plugin_params = await db_get_plugin_params(conn)
     if manifest.type == GIT_TYPE:
         connection = await db_get_connection_by_slug(conn, manifest.connection)
@@ -524,6 +550,7 @@ async def collect(
                 plugin_params=plugin_params,
                 # Source supprimée pendant la collecte : rien écrit (ticket 8d1c07a3).
                 require_manifest=True,
+                source_meta=(manifest.label, manifest.type),
                 conn=conn,
             )
         except CollectionError as exc:
@@ -567,6 +594,7 @@ async def collect(
                 progress=progress,
                 # Source supprimée pendant la collecte : rien écrit (ticket 8d1c07a3).
                 require_manifest=True,
+                source_meta=(manifest.label, manifest.type),
                 conn=conn,
             )
         except CollectionError as exc:
@@ -594,6 +622,7 @@ async def collect(
                 progress=progress,
                 # Source supprimée pendant la collecte : rien écrit (ticket 8d1c07a3).
                 require_manifest=True,
+                source_meta=(manifest.label, manifest.type),
                 conn=conn,
             )
         except (CollectionError, DbEngineError) as exc:

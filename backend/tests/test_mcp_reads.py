@@ -278,22 +278,25 @@ async def test_schema_et_source_introuvables_nommes(app: FastAPI, space: ApiSpac
 
 
 async def test_le_raw_d_une_source_que_la_vue_ne_declare_pas(app: FastAPI, space: ApiSpace) -> None:
-    """Raw est par espace (ticket 69c297b7), mais une vue ne voit que le raw des sources
-    qu'elle déclare : celui d'une source déclarée ailleurs (autre branche, ou retirée du
-    brouillon) n'est ni listé ni lu, comme quand il vivait dans son dossier."""
+    """Raw est par espace (ticket 69c297b7). Depuis le ticket 490a4b3c, les types raw en
+    lecture seule lisent le raw de toute source collectée dans l'espace, comme
+    l'Explorateur : celui d'une source déclarée ailleurs (brouillon d'un autre, autre
+    branche) est listé et lu. Les écritures restent fermées : types en lecture seule, et
+    la curation de l'agent exige la source dans la vue (`writes._source_ready`)."""
     await collect_raw(app, space, {"sources/ailleurs/raw/x.schema.yaml": json.dumps(CUSTOMER)})
     listed = await _ok(app, KEY, "list_documents", _ids(space, document_type="schema_raw"))
-    assert {d["identity"]["source"] for d in listed["documents"]} == {"ventes"}
+    assert {d["identity"]["source"] for d in listed["documents"]} == {"ventes", "ailleurs"}
     identity = {"source": "ailleurs", "name": "x.schema.yaml"}
     read = _ids(space, document_type="schema_raw", identity=identity)
-    assert await _refusal(app, KEY, "read_document", read) == "document_not_found"
-    path = _ids(space, path="sources/ailleurs/raw/x.schema.yaml")
-    assert await _refusal(app, KEY, "read_schema", path) == "schema_not_found"
-    partial = _ids(space, document_type="schema_raw", identity={"name": "x.schema.yaml"})
-    assert await _refusal(app, KEY, "read_document", partial) == "document_not_found"
-    # Déclarée dans la vue : son raw y apparaît.
-    forge_edit(space, {"sources/ailleurs/manifest.yaml": _manifest("ailleurs")})
     assert (await _ok(app, KEY, "read_document", read))["content"] == CUSTOMER
+    path = _ids(space, path="sources/ailleurs/raw/x.schema.yaml")
+    assert (await _ok(app, KEY, "read_schema", path))["schema"] == CUSTOMER
+    partial = _ids(space, document_type="schema_raw", identity={"name": "x.schema.yaml"})
+    assert (await _ok(app, KEY, "read_document", partial))["content"] == CUSTOMER
+    # Un objet que la base n'a pas reste introuvable.
+    absent = {"source": "ailleurs", "name": "y.schema.yaml"}
+    missing = _ids(space, document_type="schema_raw", identity=absent)
+    assert await _refusal(app, KEY, "read_document", missing) == "document_not_found"
 
 
 # --- Assets ------------------------------------------------------------------------------

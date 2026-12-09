@@ -30,9 +30,11 @@ from ossie_studio.deps import (
 from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.errors import ApiError
 from ossie_studio.forges.registry import get_strategy
+from ossie_studio.models import User
 from ossie_studio.parsers.profiles import db_list_profiles, effective_parsers
 from ossie_studio.sources import source_actions as actions
 from ossie_studio.sources.collect import CollectionError, SourceCollector
+from ossie_studio.sources.connection_use import check_connection_use
 from ossie_studio.sources.curation_assets import source_classifications
 from ossie_studio.sources.download import SourceDownloader
 from ossie_studio.sources.explorer import DEFAULT_MODE
@@ -44,7 +46,7 @@ from ossie_studio.sources.manifest import (
 from ossie_studio.sources.paths import is_valid_source_slug
 from ossie_studio.sources.scan_service import (
     ScanFile,
-    db_list_scan_files,
+    db_list_collection_scan_files,
 )
 from ossie_studio.sources.service import (
     SourceEntry,
@@ -275,7 +277,7 @@ async def update_branch_source(
         # Les règles de tri se gèrent à part : une édition de source les préserve.
         triage=existing.triage,
         user=user,
-        kept_connection=existing.connection,
+        existing=existing,
     )
     space, username, token = await space_credentials(conn, crypto, space_id)
     try:
@@ -402,6 +404,7 @@ async def collect_status(
 async def _repo_search(
     conn: ConnDep,
     crypto: CryptoDep,
+    user: User,
     workdir: WorkdirDep,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
@@ -414,10 +417,18 @@ async def _repo_search(
     manifest = await actions.existing_manifest(conn, crypto, workdir, space_id, branch_slug, slug)
     if manifest.type != GIT_TYPE:
         raise ApiError("invalid_request", status_code=400, fields=["not_git_source"])
+    space, username, token = await space_credentials(conn, crypto, space_id)
+    # Ticket 3bd09538 : ces recherches descendent le dépôt avec le jeton de la connexion,
+    # comme une collecte — même garde, avant de lire ce jeton.
+    try:
+        await check_connection_use(
+            conn, user, workdir, space, branch_slug, username, token, manifest
+        )
+    except WorkdirError as exc:
+        raise _workdir_http_error(exc) from None
     connection = await db_get_connection_by_slug(conn, manifest.connection)
     if connection is None:
         raise ApiError("invalid_request", status_code=400, fields=["connection_invalid"])
-    space, _username, _token = await space_credentials(conn, crypto, space_id)
     strategy = get_strategy(connection.forge)
     source_token = (await resolve_connection_token(conn, crypto, connection)).reveal()
     return {
@@ -438,7 +449,7 @@ async def _repo_search(
 async def search_branch_source_contracts(
     conn: ConnDep,
     crypto: CryptoDep,
-    _: SourcesCollect,
+    user: SourcesCollect,
     workdir: WorkdirDep,
     collector: CollectorDep,
     space_id: uuid.UUID,
@@ -449,7 +460,7 @@ async def search_branch_source_contracts(
     contrats OpenAPI que la collecte prendrait, sans rien écrire dans le
     brouillon. Le dépôt est descendu (ou mis à jour) sur le volume des sources,
     comme pour une collecte : d'où la capacité de collecter."""
-    args = await _repo_search(conn, crypto, workdir, space_id, branch_id, slug)
+    args = await _repo_search(conn, crypto, user, workdir, space_id, branch_id, slug)
     try:
         found = await collector.find_contracts(**args)
     except CollectionError as exc:
@@ -474,7 +485,7 @@ async def search_branch_source_contracts(
 async def search_branch_source_diagrams(
     conn: ConnDep,
     crypto: CryptoDep,
-    _: SourcesCollect,
+    user: SourcesCollect,
     workdir: WorkdirDep,
     collector: CollectorDep,
     space_id: uuid.UUID,
@@ -484,7 +495,7 @@ async def search_branch_source_diagrams(
     """« Rechercher les diagrammes » d'une source Git (ticket ee2949c2) : les
     diagrammes PlantUML et Mermaid que la collecte prendrait, un par diagramme, sans
     rien écrire dans le brouillon (même principe que « Rechercher les contrats »)."""
-    args = await _repo_search(conn, crypto, workdir, space_id, branch_id, slug)
+    args = await _repo_search(conn, crypto, user, workdir, space_id, branch_id, slug)
     try:
         found = await collector.find_diagrams(**args)
     except CollectionError as exc:
@@ -565,7 +576,9 @@ async def list_source_scan(
     branch = await db_get_branch(conn, branch_id)
     if branch is None or branch.space_id != space_id:
         raise ApiError("branch_not_found", status_code=404)
-    files = await db_list_scan_files(
+    # Celui de la collecte qui a produit le raw de l'espace, pas forcément lancée depuis
+    # cette branche (ticket e59f8a26).
+    files = await db_list_collection_scan_files(
         conn, space_id=space_id, branch_slug=branch.git_ref, source_slug=slug
     )
     return {"fichiers": [_scan_payload(f) for f in files]}

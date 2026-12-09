@@ -38,10 +38,14 @@ from ossie_studio.domains.documents import (
     list_domains,
     parse_file_name,
     read_domain,
+    read_layout,
+    render_domain,
     write_domain,
+    write_layout,
 )
 from ossie_studio.domains.manual import DatasetInput, FieldInput, save_manual_dataset
 from ossie_studio.parsers.conventions import dump_schema, load_schema
+from tests.link_repo import linked_tree
 
 _OSSIE = Draft202012Validator(
     json.loads(
@@ -769,3 +773,84 @@ def test_document_ossie_complet_toujours_assemble() -> None:
     assert [d["name"] for d in virtual["semantic_model"][0]["datasets"]] == ["Panier"]
     assert "metrics" not in virtual["semantic_model"][0]
     assert _ossie_document(Domain(name="vide"), True) is None
+
+
+# --- Liens symboliques du dépôt (ticket 15e80eea) ---------------------------------------------
+
+_POSITIONS = "version: 1\npositions:\n  Client web: {x: 111, y: 222}\n"
+
+
+def _ventes_files() -> dict[str, str]:
+    return {f"domaines/{name}": text for name, text in render_domain(_ventes()).items()}
+
+
+def test_fichiers_d_un_domaine_derriere_un_lien_jamais_lus(tmp_path: Path) -> None:
+    tree = linked_tree(
+        tmp_path,
+        _ventes_files(),
+        {
+            "domaines/secret.domain.yaml": "{secret}",
+            "domaines/casse.domain.yaml": "nulle-part.yaml",
+            "domaines/copie.domain.yaml": "ventes.domain.yaml",
+            "domaines/ventes.fantome.dataset.yaml": "{secret}",
+            "domaines/ventes.class.yaml": "{outside}/positions.yaml",
+        },
+        outside_files={"positions.yaml": _POSITIONS},
+    )
+    root = tree.root
+    assert list_domain_names(root) == ["ventes"]
+    for linked in ("secret", "casse", "copie"):
+        assert read_domain(root, linked) is None
+    domain = read_domain(root, "ventes")
+    assert domain is not None
+    assert [d.name for d in domain.datasets] == ["Client web", "Commande"]
+    # La mise en page liée n'est pas lue : sans garde, elle rend la position 111, 222.
+    layout = read_layout(root, domain)
+    assert (layout.positions, layout.ignored) == ({}, [])
+    assert [d.name for d in list_domains(root)] == ["ventes"]
+
+
+def test_dossier_domaines_derriere_un_lien_vide_et_jamais_ecrit(tmp_path: Path) -> None:
+    outside = {name.removeprefix("domaines/"): text for name, text in _ventes_files().items()}
+    outside["ventes.class.yaml"] = _POSITIONS
+    tree = linked_tree(
+        tmp_path, {"README.txt": "x\n"}, {"domaines": "{outside}"}, outside_files=outside
+    )
+    root = tree.root
+    assert (root / "domaines/ventes.domain.yaml").is_file()  # sans garde : lu
+    assert list_domain_names(root) == []
+    assert read_domain(root, "ventes") is None
+    assert read_layout(root, _ventes()).positions == {}
+    for attempt in (
+        lambda: write_domain(root, _ventes()),
+        lambda: write_layout(root, _ventes(), {"Client web": {"x": 1, "y": 2}}),
+    ):
+        with pytest.raises(DomainError) as exc:
+            attempt()
+        assert exc.value.code == "draft_path_invalid"
+    assert delete_domain(root, "ventes") is False
+    assert tree.intact()
+
+
+def test_ecriture_d_un_domaine_sur_un_fichier_lie_refusee(tmp_path: Path) -> None:
+    tree = linked_tree(
+        tmp_path,
+        {"domaines/autre.domain.yaml": render_domain(Domain(name="autre"))["autre.domain.yaml"]},
+        {
+            "domaines/ventes.domain.yaml": "{secret}",
+            "domaines/autre.class.yaml": "{outside}/neuf.yaml",
+        },
+    )
+    root = tree.root
+    with pytest.raises(DomainError) as exc:
+        write_domain(root, _ventes())
+    assert exc.value.code == "draft_path_invalid"
+    # Rien d'écrit avant le refus : aucun fichier du domaine n'est apparu.
+    assert sorted(p.name for p in (root / "domaines").iterdir() if not p.is_symlink()) == [
+        "autre.domain.yaml"
+    ]
+    with pytest.raises(DomainError) as exc:
+        write_layout(root, Domain(name="autre", datasets=[Dataset("A", "a", True, False)]),
+                     {"A": {"x": 1, "y": 2}})  # fmt: skip
+    assert exc.value.code == "draft_path_invalid"
+    assert tree.intact()

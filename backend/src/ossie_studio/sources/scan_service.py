@@ -87,3 +87,31 @@ async def db_list_scan_files(
         source_slug,
     )
     return [ScanFile.from_row(r) for r in rows]
+
+
+async def db_list_collection_scan_files(
+    conn: asyncpg.Connection,
+    *,
+    space_id: uuid.UUID,
+    branch_slug: str,
+    source_slug: str,
+) -> list[ScanFile]:
+    """L'index de travail de la collecte qui a produit le raw de la source (ticket
+    e59f8a26). Le raw est par espace, `scan_files` par branche : on lit les lignes de la
+    branche d'où la dernière collecte de l'espace a été lancée
+    (`raw_collections.branch_slug`), pas celles de la branche regardée, qui peuvent dater
+    d'une autre collecte, manquer, ou rester d'une source supprimée puis redéclarée.
+    Sans collecte en base (source jamais collectée, ou raw retiré par une suppression
+    pas encore publiée, ticket 822c2080), ni branche notée : `branch_slug`, comme avant.
+    Écart VOLONTAIRE et provisoire avec une clé `scan_files` par espace : cette
+    migration est une question posée à Gael (Latitude du ticket)."""
+    rows = await conn.fetch(
+        "SELECT path, crc, cible, statut, message, scanned_at FROM scan_files "
+        "WHERE space_id = $1 AND source_slug = $3 AND branch_slug = COALESCE("
+        "(SELECT NULLIF(branch_slug, '') FROM raw_collections "
+        "WHERE space_id = $1 AND source_slug = $3), $2) ORDER BY path",
+        space_id,
+        branch_slug,
+        source_slug,
+    )
+    return [ScanFile.from_row(r) for r in rows]

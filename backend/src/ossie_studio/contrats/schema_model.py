@@ -221,7 +221,7 @@ SIGNALED = frozenset({"contract_schema_operation_unknown"})
 
 
 def _version_problems(
-    locate: Callable[[str], Path], path: str, rank: int, schema: OperationSchema
+    locate: Callable[[str], Path | None], path: str, rank: int, schema: OperationSchema
 ) -> list[Problem]:
     def problem(code: str, detail: str) -> Problem:
         return Problem(path, code, detail, index=rank, field=f"schemas[{rank}]")
@@ -240,25 +240,25 @@ def _version_problems(
             out.append(problem("contract_version_url_invalid", label))
         elif version.file not in expected_schema_files(schema, version.name):
             out.append(problem("contract_schema_version_file_invalid", label))
-        elif not locate(version.file).is_file():
+        elif (target := locate(version.file)) is None:
             out.append(problem("contract_schema_version_file_missing", label))
         else:
-            why = check_schema_content(
-                schema.format, version.file, locate(version.file).read_bytes()
-            )
+            why = check_schema_content(schema.format, version.file, target.read_bytes())
             if why is not None:
                 out.append(problem("contract_schema_content_invalid", f"{label} : {why}"))
     return out
 
 
 def schema_problems(
-    locate: Callable[[str], Path],
+    locate: Callable[[str], Path | None],
     path: str,
     schemas: tuple[OperationSchema, ...],
     operations: set[str] | None,
 ) -> list[Problem]:
     """Les problèmes des schémas d'un contrat, chacun avec la clé en cause. `locate` : le
-    fichier d'un chemin interne du manifeste ; `operations` : celles du contrat, toutes
+    fichier ordinaire d'un chemin interne du manifeste, None s'il manque ou n'est atteint
+    qu'à travers un lien symbolique (jamais lu, ticket 15e80eea : c'est l'appelant, qui
+    connaît la racine de la vue, qui en décide) ; `operations` : celles du contrat, toutes
     versions confondues, None si elles ne sont pas vérifiables ici (une version marquée
     depuis raw sans raw connu) — l'opération n'est alors pas contrôlée."""
     out: list[Problem] = []

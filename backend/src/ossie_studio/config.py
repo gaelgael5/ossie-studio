@@ -62,6 +62,11 @@ class Settings(BaseSettings):
     # (ticket 2daae568). Faux en service : seule l'application pousse, et la
     # publication réaligne la copie. Vrai pour les tests qui modifient la forge.
     git_read_follows_forge: bool = False
+    # Descente du code d'une source Git (ticket 3abe7ca7) : durée maximale d'une commande
+    # git vers la forge (secondes), et durée sans aucun octet reçu au-delà de laquelle git
+    # abandonne le transfert. Variables SOURCE_GIT_TIMEOUT_SECONDS, SOURCE_GIT_STALL_SECONDS.
+    source_git_timeout_seconds: float = 3600.0
+    source_git_stall_seconds: int = 120
 
     # Taille maximale d'un document écrit par un agent (octets), tel qu'il est écrit :
     # chaque entrée de write_documents, le document obtenu par patch_document, une

@@ -6,6 +6,7 @@ démarrage, et une seule opération à la fois par branche de base."""
 from __future__ import annotations
 
 import asyncio
+import os
 import shutil
 import subprocess
 import uuid
@@ -19,7 +20,7 @@ from fastapi import FastAPI
 
 from ossie_studio.spaces.workdir import PublishObject, WorkdirError, WorkdirManager
 from ossie_studio.spaces.worktrees import TempWorkspaces, base_lock_key, pg_base_lock
-from tests.test_workdir import _refs, _seed_bare
+from tests.test_workdir import _refs, _seed_bare, _seed_bare_with
 
 BASE = "main"
 
@@ -222,3 +223,29 @@ async def test_meme_base_serialisee_bases_differentes_en_parallele(
 async def test_le_service_de_l_application_est_nettoye_au_demarrage(app: FastAPI) -> None:
     service: TempWorkspaces = app.state.worktrees
     assert service.root.is_dir() and service.open_paths() == []
+
+
+async def test_objet_publie_sur_un_lien_du_depot_refuse_hors_de_l_espace(tmp_path: Path) -> None:
+    """Ticket 280c9dc9 : un lien poussé sur la forge est recréé par git dans l'espace de
+    travail temporaire ; un objet publié ne s'écrit jamais à travers lui (fichier lié,
+    dossier parent lié), rien n'est commité et l'espace est fermé."""
+    outside = tmp_path / "serveur"
+    outside.mkdir()
+    (outside / "askpass.sh").write_text("intact\n")
+
+    def populate(seed: Path) -> None:
+        os.symlink(str(outside / "askpass.sh"), seed / "governance" / "regles.yaml")
+        os.symlink(str(outside), seed / "lie")
+
+    url = _seed_bare_with(tmp_path, populate)
+    service, _manager = _service(tmp_path)
+    for path in ("governance/regles.yaml", "lie/a.yaml"):
+        with pytest.raises(WorkdirError) as exc:
+            async with service.open(uuid.uuid4(), BASE, url, "x", None, branch="ossie/bob") as ws:
+                assert (ws.path / "governance" / "regles.yaml").is_symlink()
+                ws.write([PublishObject(path, None, b"#!/bin/sh\necho PWNED\n")])
+        assert exc.value.code == "draft_path_invalid"
+    assert (outside / "askpass.sh").read_text() == "intact\n"
+    assert sorted(p.name for p in outside.iterdir()) == ["askpass.sh"]
+    assert "refs/heads/ossie/bob" not in _refs(url)
+    assert service.open_paths() == []

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
+import signal
 from pathlib import Path
 
 # Le jeton n'est remis à git que par l'environnement de son propre processus
@@ -36,7 +38,19 @@ def git_env(home: Path, askpass: Path | None, username: str, token: str | None) 
     return env
 
 
-async def run_git(args: list[str], cwd: Path, env: dict[str, str]) -> tuple[int, str, str]:
+class GitTimeoutError(Exception):
+    """git n'a pas rendu dans le délai donné à `run_git` ; son processus a été tué."""
+
+
+async def run_git(
+    args: list[str], cwd: Path, env: dict[str, str], *, time_limit: float | None = None
+) -> tuple[int, str, str]:
+    """Lance git. `time_limit` (secondes, None : aucun) : au-delà, le processus est tué
+    puis attendu, et `GitTimeoutError` est levée.
+
+    Paramètre plutôt que délai par défaut (ticket 3abe7ca7) : les copies de travail des
+    espaces partagent cette fonction et gardent leur comportement ; seuls les appels qui
+    dépendent d'une forge tierce (descente des sources) bornent leur durée."""
     proc = await asyncio.create_subprocess_exec(
         "git",
         # Protocole v0 : la négociation v2 échoue sur le transport local ; v0
@@ -52,8 +66,20 @@ async def run_git(args: list[str], cwd: Path, env: dict[str, str]) -> tuple[int,
         env=env,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
+        # Groupe de processus à part quand un délai est donné : git délègue le transfert
+        # à `git-remote-http`, qui garde la connexion et les tubes ; seul le groupe
+        # entier peut être tué.
+        start_new_session=time_limit is not None,
     )
-    out, err = await proc.communicate()
+    try:
+        out, err = await asyncio.wait_for(proc.communicate(), time_limit)
+    except TimeoutError:
+        # Tué puis attendu, jamais seulement abandonné : un git orphelin continuerait
+        # d'écrire dans la copie que la tâche suivante va reprendre (ticket 3abe7ca7).
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(proc.pid, signal.SIGKILL)
+        await proc.wait()
+        raise GitTimeoutError(args[0] if args else "git") from None
     return proc.returncode or 0, out.decode(errors="replace"), err.decode(errors="replace")
 
 

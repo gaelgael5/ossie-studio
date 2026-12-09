@@ -26,6 +26,7 @@ import yaml
 from ossie_studio.governance.tags import is_valid_tag_id
 from ossie_studio.repo_files import DiskFiles, RepoFiles
 from ossie_studio.roundtrip import write_document
+from ossie_studio.tree_guard import is_plain_file, plain_path
 
 GOVERNANCE_DIR = "governance"
 TAGS_DIR = f"{GOVERNANCE_DIR}/tags"
@@ -97,12 +98,15 @@ def _load(files: RepoFiles, rel: str) -> dict[str, Any]:
 
 def _write(root: Path, rel: str, data: Any) -> None:
     # Aller-retour (14bb8eb8) : sur un fichier existant, seules les lignes changées.
-    write_document(root / rel, data, _dump)
+    # `plain_path` : jamais à travers un lien symbolique du dépôt, dossiers parents
+    # compris (tickets 280c9dc9, 15e80eea) — `LinkedPathError`, refus nommé plus haut.
+    write_document(plain_path(root, root / rel), data, _dump)
 
 
 def _remove(root: Path, rel: str) -> bool:
     target = root / rel
-    if not target.is_file():
+    # Un lien n'est pas un fichier de la gouvernance (15e80eea) : ni lu, ni supprimé.
+    if not is_plain_file(root, target):
         return False
     target.unlink()
     return True

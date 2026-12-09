@@ -88,10 +88,20 @@ request:                    # la requête, forme du modèle d'urban-http
   secret dont le partage a été retiré, répond comme un secret supprimé
   (`import_rest_secret_missing`, `secret_missing` dans le détail de l'import), sans rien
   dire de plus. Tolérance en attente d'une décision : un secret d'avant le ticket, dont
-  le partage n'a jamais été réglé, sert encore l'import qui le citait déjà.
+  le partage n'a jamais été réglé, sert encore l'import qui le citait déjà — pour l'appel
+  enregistré seulement (ticket 1491e6ba) : même origine (schéma, hôte, port) et mêmes
+  réglages d'authentification que la déclaration. Vers une autre destination, affichée ou
+  enregistrée, la personne doit pouvoir choisir le secret.
 - **L'appel part toujours du serveur** : Tester, essai (`…/essai`) et import (`…/import`
   sans fichier) refont l'appel ; la réponse JSON passe par le template comme un fichier
-  JSON. Pas de redirection suivie (urllib renverrait `Authorization` à l'hôte cible).
+  JSON. urban-http prépare la requête ; l'envoi est fait par `imports/api_send.py` (ticket
+  5172f09c) : **adresses publiques seulement** (le nom est résolu par le serveur, toutes
+  ses adresses doivent être publiques, la connexion part vers l'adresse vérifiée ; cela
+  vaut pour chaque page et pour l'adresse du jeton OAuth2), aucune redirection suivie
+  (`Authorization` partirait vers l'hôte cible), réponse bornée pendant la lecture,
+  `timeout_ms` pour l'appel entier, pas de mandataire de l'environnement, ni identifiant
+  ni mot de passe dans l'adresse. Aucun réglage ne lève ces règles : une API sur un
+  réseau privé n'est pas appelée (`import_api_address_forbidden`, 422).
   Échecs nommés (502) : `import_rest_status` (statut, motif, extrait), `import_rest_not_json`,
   `import_rest_timeout`, `import_rest_unreachable` (cause) ; rien n'est importé ni journalisé.
 - **Le secret ne sort jamais** : la déclaration porte son slug ; toute occurrence de sa

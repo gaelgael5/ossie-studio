@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useRawReadOnly } from './rawReadOnly'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { api } from '../apiClient'
@@ -33,6 +34,8 @@ export function RetainFolderBar({
 }) {
   const { t } = useTranslation()
   const can = useKindRights(spaceId)
+  // Retenir sur une source déclarée dans le brouillon d'un autre : fermé (ticket 490a4b3c).
+  const readOnly = useRawReadOnly()
   const queryClient = useQueryClient()
   const [confirming, setConfirming] = useState(false)
   const [messages, setMessages] = useState<string[]>([])
@@ -54,7 +57,7 @@ export function RetainFolderBar({
     },
     onError: (err) => setMessages(errorMessages(t, err)),
   })
-  if (!can(ASSET, CREATE)) return null
+  if (readOnly || !can(ASSET, CREATE)) return null
   if (pending.length === 0 && !notice) return null
   return (
     <div className="banner stack stack-tight raw-retain-folder" role="region" aria-label={t('rawRetainFolderLabel')}>

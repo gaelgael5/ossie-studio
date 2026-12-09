@@ -16,6 +16,21 @@ describe('CollectErrorCause', () => {
     expect(screen.getByText('Schéma produit avec une clé non standard.')).toBeInTheDocument()
   })
 
+  // Ticket d9de1dd8 : une exception inattendue d'un parseur est dite comme un défaut du
+  // parseur, avec quoi faire — pas par le repli « Erreur « code » ».
+  it('dit le défaut d’un parseur sur un fichier', () => {
+    render(<CollectErrorCause cause="parser_crashed" detail="AttributeError: 'str' object has no attribute 'get'" />)
+    expect(screen.getByText('Le parseur a rencontré une erreur inattendue en lisant ce fichier.')).toBeInTheDocument()
+    expect(screen.getByText("AttributeError: 'str' object has no attribute 'get'")).toBeInTheDocument()
+    expect(screen.getByText(/Défaut du parseur .* signalez-le avec le nom du fichier/)).toBeInTheDocument()
+  })
+
+  it('dit l’arrêt d’un parseur entier', () => {
+    render(<CollectErrorCause cause="plugin_crashed" detail="graphql: RecursionError: maximum recursion depth" />)
+    expect(screen.getByText(/Le parseur s’est arrêté sur une erreur inattendue/)).toBeInTheDocument()
+    expect(screen.getByText(/Les autres parseurs de la source ont été collectés/)).toBeInTheDocument()
+  })
+
   it('cause inconnue : le code, jamais une clé i18n brute', () => {
     render(<CollectErrorCause cause="nouvelle_cause" />)
     expect(screen.getByText('Erreur « nouvelle_cause ».')).toBeInTheDocument()

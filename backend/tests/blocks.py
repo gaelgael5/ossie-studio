@@ -94,6 +94,7 @@ BLOCKS: dict[str, tuple[str, ...]] = {
         "test_connections.py",
         "test_db_connections.py",
         "test_connection_owners.py",
+        "test_connection_usage.py",
         "test_leftover_raw.py",
         "test_language.py",
     ),
@@ -162,6 +163,8 @@ BLOCKS: dict[str, tuple[str, ...]] = {
         "test_slugs*.py",
         "test_blocks.py",
         "test_db_passes.py",
+        "test_db_pool.py",
+        "test_tree_guard.py",
     ),
 }
 
@@ -181,6 +184,7 @@ CODE_BLOCKS: dict[str, tuple[str, ...]] = {
     _SRC + "diagram_text.py": ("cartographie",),
     _SRC + "domains/": ("domaines",),
     _SRC + "definitions/": ("domaines",),
+    _SRC + "condition_guards.py": ("domaines",),
     _SRC + "property_conditions.py": ("domaines",),
     _SRC + "property_controls.py": ("domaines",),
     _SRC + "property_display.py": ("domaines",),

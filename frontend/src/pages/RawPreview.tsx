@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useRawReadOnly } from './rawReadOnly'
 import type { ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
@@ -444,7 +445,9 @@ export function TagsSection({
 }) {
   const { t } = useTranslation()
   const session = useSession()
-  const canWrite = sessionCapabilities(session.data).includes('governance:write')
+  // Pas de retrait de tag sur une source déclarée dans le brouillon d'un autre (ticket 490a4b3c).
+  const readOnly = useRawReadOnly()
+  const canWrite = !readOnly && sessionCapabilities(session.data).includes('governance:write')
   const queryClient = useQueryClient()
   const [confirming, setConfirming] = useState<string | null>(null)
   const [messages, setMessages] = useState<string[]>([])

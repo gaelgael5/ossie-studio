@@ -2,13 +2,22 @@ from __future__ import annotations
 
 import pytest
 
-from ossie_studio.parsers.conventions import load_schema
+from ossie_studio.parsers.base import (
+    STATUT_ERREUR,
+    STATUT_INCHANGE,
+    STATUT_TRAITE,
+    ParserError,
+)
+from ossie_studio.parsers.conventions import ConventionError, load_schema
 from ossie_studio.parsers.csharp import CSharpParser
 from ossie_studio.parsers.demo import DemoJsonSchemaParser
 from ossie_studio.parsers.kotlin_java import KotlinJavaParser
 from ossie_studio.parsers.python import PythonParser
 from ossie_studio.parsers.typescript import TypeScriptParser
 from ossie_studio.sources.collect_core import (
+    CRASH_DETAIL_MAX,
+    PARSER_CRASHED,
+    UNGUARDED_PARSERS,
     TechManifest,
     parse_tech_manifest,
     run_collection,
@@ -325,3 +334,361 @@ def test_meme_objet_dans_deux_fichiers_autres_langages(
     plan, disk = _twice((parser,), files, {removed})
     assert _properties(disk, schema) == expected
     assert plan.read == 1
+
+
+# --- Bug d9de1dd8 : une erreur inattendue d'un parseur ne touche que son groupe de fichiers ---
+#
+# Une exception qui n'est pas un `ParserError` (AttributeError sur un fichier tiers mal
+# formé, RecursionError…) met en erreur les fichiers lus ensemble, comme un `ParserError` ;
+# les autres fichiers du même parseur sont traités.
+
+TRAP = b"PIEGE"
+
+
+class _Fragile:
+    """Lit comme le parseur enveloppé, sauf un lot de fichiers qui porte `PIEGE` : il
+    lève alors l'exception donnée (le défaut d'un parseur sur un fichier tiers)."""
+
+    def __init__(self, inner, exc: Exception, parser_id: str = "") -> None:  # type: ignore[no-untyped-def]
+        self._inner, self._exc = inner, exc
+        self.id, self.version = parser_id or inner.id, inner.version
+
+    def handles(self, path: str) -> bool:
+        return bool(self._inner.handles(path))
+
+    def parse(self, files: dict[str, bytes]):  # type: ignore[no-untyped-def]
+        if any(TRAP in data for data in files.values()):
+            raise self._exc
+        return self._inner.parse(files)
+
+
+def _fragile_demo(exc: Exception | None = None) -> tuple[_Fragile, ...]:
+    crash = exc or AttributeError("'str' object has no attribute 'get'")
+    return (_Fragile(DemoJsonSchemaParser(), crash),)
+
+
+def test_erreur_inattendue_du_parseur_met_en_erreur_son_seul_fichier() -> None:
+    """Critère 4, première collecte : le fichier fautif est nouveau, l'exception est donc
+    levée aussi par la lecture qui cherche ses destinations."""
+    files = {"bon.schema.json": _schema("Bon"), "casse.schema.json": TRAP}
+    plan = run_collection(files, _fragile_demo(), TechManifest(), {})
+    assert [(e.source, e.cause, e.detail) for e in plan.errors] == [
+        ("casse.schema.json", PARSER_CRASHED, "AttributeError: 'str' object has no attribute 'get'")
+    ]
+    assert plan.statuses == {"bon.schema.json": STATUT_TRAITE, "casse.schema.json": STATUT_ERREUR}
+    assert set(plan.writes) == {"bon.schema.yaml"} and plan.added == 1
+    # Comme pour un `ParserError` : pas d'entrée, le fichier sera relu à la collecte suivante.
+    assert sorted(plan.manifest.entries) == ["bon.schema.json"]
+
+
+def test_erreur_inattendue_sur_un_fichier_deja_collecte_garde_son_schema() -> None:
+    files = {"bon.schema.json": _schema("Bon"), "casse.schema.json": _schema("Avant")}
+    first = run_collection(files, _fragile_demo(), TechManifest(), {})
+    disk = _apply(first, {})
+    files["casse.schema.json"] = TRAP
+    second = run_collection(files, _fragile_demo(), first.manifest, disk)
+    assert [e.source for e in second.errors] == ["casse.schema.json"]
+    assert second.writes == {} and second.deletes == [] and second.deleted == 0
+    assert _apply(second, disk) == disk  # le schéma de la collecte précédente reste
+    assert second.unchanged == 1 and second.statuses["bon.schema.json"] == STATUT_INCHANGE
+
+
+def test_erreur_inattendue_met_en_erreur_tout_le_groupe_lu_ensemble() -> None:
+    """Deux fichiers d'une même classe partielle sont lus ensemble : l'exception les met
+    tous deux en erreur ; le fichier d'une autre classe, changé lui aussi, est traité.
+    Le regroupement du C# sert ici sous un autre identifiant : la garde ne couvre pas
+    encore les parseurs de code (test suivant)."""
+    crash = TypeError("unhashable type: 'list'")
+    parsers = (_Fragile(CSharpParser(), crash, parser_id="groupes"),)
+    files = {
+        "foo1.cs": _partial(_prop("A")),
+        "foo2.cs": _partial(_prop("B")),
+        "bar.cs": b"namespace App; public class Bar { public int X { get; set; } }",
+    }
+    first = run_collection(files, parsers, TechManifest(), {})
+    disk = _apply(first, {})
+    files["foo2.cs"] = _partial(_prop("B")) + b" // " + TRAP
+    files["bar.cs"] = b"namespace App; public class Bar { public int Y { get; set; } }"
+    second = run_collection(files, parsers, first.manifest, disk)
+    assert sorted(e.source for e in second.errors) == ["foo1.cs", "foo2.cs"]
+    assert {e.cause for e in second.errors} == {PARSER_CRASHED}
+    assert set(second.writes) == {"app-bar.schema.yaml"} and second.deletes == []
+    assert _properties(_apply(second, disk)) == {"A", "B"}  # Foo garde son dernier schéma
+
+
+@pytest.mark.parametrize("parser_id", sorted(UNGUARDED_PARSERS))
+@pytest.mark.parametrize("already_collected", [False, True], ids=["nouveau", "deja-collecte"])
+def test_parseur_de_code_l_erreur_inattendue_remonte_comme_avant(
+    parser_id: str, already_collected: bool
+) -> None:
+    """Question ouverte à Gael (Latitude des tickets d9de1dd8 et 65d21f93) : la garde
+    doit-elle couvrir les parseurs de code ? Tant qu'il n'a pas répondu, leur comportement
+    est celui d'avant : l'exception remonte, qu'elle soit levée à la recherche des
+    destinations (fichier nouveau) ou à la lecture du groupe (fichier déjà collecté)."""
+    crash = TypeError("unhashable type: 'list'")
+    parsers = (_Fragile(CSharpParser(), crash, parser_id=parser_id),)
+    files = {"foo.cs": _partial(_prop("A"))}
+    previous, disk = TechManifest(), {}
+    if already_collected:
+        first = run_collection(files, parsers, previous, disk)
+        previous, disk = first.manifest, _apply(first, disk)
+    files["foo.cs"] += b" // " + TRAP
+    with pytest.raises(TypeError, match="unhashable"):
+        run_collection(files, parsers, previous, disk)
+
+
+def test_parseur_de_code_convention_error_levee_par_parse_remonte_comme_avant() -> None:
+    """Même réserve : une `ConventionError` levée par `parse` lui-même n'était pas
+    rattrapée ; elle ne l'est toujours pas pour un parseur de code."""
+    parsers = (_Fragile(CSharpParser(), ConventionError("missing_id"), parser_id="csharp"),)
+    with pytest.raises(ConventionError):
+        run_collection({"foo.cs": _partial(_prop("A")) + TRAP}, parsers, TechManifest(), {})
+
+
+def test_erreur_inattendue_du_validateur_met_le_fichier_en_erreur(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Le validateur des conventions peut lever lui aussi (ticket 65d21f93) : même forme."""
+    from ossie_studio.sources import collect_core
+
+    def validate(schema: dict[str, object]) -> None:
+        if schema.get("title") == "Casse":
+            raise AttributeError("'list' object has no attribute 'values'")
+
+    monkeypatch.setattr(collect_core, "validate_schema", validate)
+    files = {"bon.schema.json": _schema("Bon"), "casse.schema.json": _schema("Casse")}
+    plan = run_collection(files, PARSERS, TechManifest(), {})
+    assert [(e.source, e.cause) for e in plan.errors] == [("casse.schema.json", PARSER_CRASHED)]
+    assert set(plan.writes) == {"bon.schema.yaml"}
+
+
+def test_convention_error_levee_par_le_parseur_est_dite_comme_a_la_validation() -> None:
+    files = {"bon.schema.json": _schema("Bon"), "casse.schema.json": TRAP}
+    parsers = _fragile_demo(ConventionError("missing_id", "Order"))
+    plan = run_collection(files, parsers, TechManifest(), {})
+    assert [(e.source, e.cause, e.detail) for e in plan.errors] == [
+        ("casse.schema.json", "convention:missing_id", "Order")
+    ]
+    assert set(plan.writes) == {"bon.schema.yaml"}
+
+
+class _ErrorSpy:
+    """Espion de journal, indépendant de la configuration structlog (comme test_teams)."""
+
+    def __init__(self) -> None:
+        self.events: list[tuple[str, dict[str, object]]] = []
+
+    def error(self, event: str, **kw: object) -> None:
+        self.events.append((event, kw))
+
+
+def test_erreur_inattendue_est_journalisee_avec_le_parseur_les_fichiers_et_la_pile(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Critère 3 : la ligne d'erreur du compte rendu ne remplace pas la trace du défaut."""
+    spy = _ErrorSpy()
+    monkeypatch.setattr("ossie_studio.sources.collect_core.log", spy)
+    files = {"bon.schema.json": _schema("Bon"), "casse.schema.json": TRAP}
+    parsers = _fragile_demo(RecursionError("maximum recursion depth"))
+    run_collection(files, parsers, TechManifest(), {})
+    # Une fois par groupe : la lecture qui cherche les destinations ne journalise pas.
+    assert [name for name, _ in spy.events] == ["parser_crashed"]
+    crash = spy.events[0][1]
+    assert crash["parser"] == "jsonschema-demo" and crash["files"] == ["casse.schema.json"]
+    assert crash["error_type"] == "RecursionError"
+    assert crash["error"] == "maximum recursion depth"
+    trace = str(crash["traceback"])
+    assert trace.startswith("Traceback") and "in parse" in trace
+
+
+def test_detail_d_une_erreur_inattendue_est_borne() -> None:
+    """Le message d'une exception peut recopier un fichier entier : le compte rendu et la
+    table de travail n'en gardent que le début, le journal garde tout."""
+    files = {"casse.schema.json": TRAP}
+    plan = run_collection(files, _fragile_demo(KeyError("x" * 5000)), TechManifest(), {})
+    detail = plan.errors[0].detail
+    assert detail.startswith("KeyError: 'xxx") and detail.endswith("…")
+    assert len(detail) == CRASH_DETAIL_MAX
+
+
+# --- Bug dc828bc7 : un fichier porte des parts de plusieurs classes partielles ---------------
+#
+# Chaque classe est reconstruite à partir de TOUS ses fichiers, quels que soient l'ordre
+# des fichiers et ceux qui ont changé : les fichiers reliés de proche en proche par une
+# classe commune sont lus ensemble, pas seulement ceux à un saut du fichier modifié.
+
+
+def _part(namespace: str, name: str, *members: str) -> str:
+    return f"public partial class {name} {{ {' '.join(members)} }}"
+
+
+def _cs(namespace: str, *classes: str) -> bytes:
+    return f"namespace {namespace}; {' '.join(classes)}".encode()
+
+
+def _shop() -> dict[str, bytes]:
+    """Cas A du ticket : un fichier généré déclare trois classes, complétées ailleurs."""
+    return {
+        "Model/Entities.Generated.cs": _cs(
+            "Shop",
+            _part("Shop", "Customer", _prop("Id")),
+            _part("Shop", "Order", _prop("Id")),
+            _part("Shop", "Product", _prop("Id")),
+        ),
+        "Model/Customer.cs": _cs("Shop", _part("Shop", "Customer", _prop("DisplayName"))),
+        "Model/Order.cs": _cs("Shop", _part("Shop", "Order", _prop("Total"))),
+        "Model/Product.cs": _cs("Shop", _part("Shop", "Product", _prop("Label"))),
+    }
+
+
+def _chain(a: str = "FromA", b1: str = "FromB1", b2: str = "FromB2", c: str = "FromC"):  # type: ignore[no-untyped-def]
+    """Cas B du ticket : A — Customer — B — Order — C."""
+    return {
+        "A.cs": _cs("N", _part("N", "Customer", _prop(a))),
+        "B.cs": _cs("N", _part("N", "Customer", _prop(b1)), _part("N", "Order", _prop(b2))),
+        "C.cs": _cs("N", _part("N", "Order", _prop(c))),
+    }
+
+
+def _shop_properties(disk: dict[str, str]) -> dict[str, set[str]]:
+    return {name: _properties(disk, name) for name in sorted(disk) if name.endswith(".schema.yaml")}
+
+
+SHOP_COMPLETE = {
+    "shop-customer.schema.yaml": {"Id", "DisplayName"},
+    "shop-order.schema.yaml": {"Id", "Total"},
+    "shop-product.schema.yaml": {"Id", "Label"},
+}
+
+
+def test_fichier_commun_a_plusieurs_classes_partielles_premiere_collecte_et_forcee() -> None:
+    """Critère 1."""
+    files = _shop()
+    first = run_collection(files, CSHARP, TechManifest(), {})
+    disk = _apply(first, {})
+    assert _shop_properties(disk) == SHOP_COMPLETE
+    assert first.errors == [] and first.added == 3
+    forced = run_collection(files, CSHARP, first.manifest, disk, force=True)
+    assert _apply(forced, disk) == disk  # octet pour octet
+    assert forced.modified == 0 and forced.deletes == []
+
+
+def test_classes_partielles_en_chaine_un_seul_fichier_modifie() -> None:
+    """Critère 2 : modifier A.cs seul ne fait rien perdre à la classe de B.cs et C.cs."""
+    first = run_collection(_chain(), CSHARP, TechManifest(), {})
+    disk = _apply(first, {})
+    assert _properties(disk, "n-customer.schema.yaml") == {"FromA", "FromB1"}
+    second = run_collection(_chain(a="FromA2"), CSHARP, first.manifest, disk)
+    disk = _apply(second, disk)
+    assert _properties(disk, "n-order.schema.yaml") == {"FromB2", "FromC"}
+    assert _properties(disk, "n-customer.schema.yaml") == {"FromA2", "FromB1"}
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [{"a": "X"}, {"b1": "X"}, {"b2": "X"}, {"c": "X"}],
+    ids=["A.cs", "B.cs-customer", "B.cs-order", "C.cs"],
+)
+def test_classes_partielles_meme_resultat_quel_que_soit_le_fichier_modifie(
+    changed: dict[str, str],
+) -> None:
+    """Critère 3 : la collecte incrémentale, la collecte forcée et une collecte neuve des
+    mêmes fichiers donnent le même raw, octet pour octet."""
+    first = run_collection(_chain(), CSHARP, TechManifest(), {})
+    disk = _apply(first, {})
+    files = _chain(**changed)
+    fresh = _apply(run_collection(files, CSHARP, TechManifest(), {}), {})
+    incremental = run_collection(files, CSHARP, first.manifest, disk)
+    assert _apply(incremental, disk) == fresh
+    forced = run_collection(files, CSHARP, first.manifest, disk, force=True)
+    assert _apply(forced, disk) == fresh
+
+
+def test_classes_partielles_suppression_d_une_part_ne_touche_pas_les_autres_classes() -> None:
+    """Critère 4, première moitié : `Model/Order.cs` supprimé."""
+    files = _shop()
+    plan, disk = _twice(CSHARP, files, {"Model/Order.cs"})
+    before = _apply(run_collection(files, CSHARP, TechManifest(), {}), {})
+    assert _properties(disk, "shop-order.schema.yaml") == {"Id"}
+    for untouched in ("shop-customer.schema.yaml", "shop-product.schema.yaml"):
+        assert disk[untouched] == before[untouched]
+    assert plan.deletes == [] and plan.modified == 1
+
+
+def test_classes_partielles_suppression_du_fichier_commun() -> None:
+    """Critère 4, seconde moitié : sans le fichier généré, chaque classe garde sa seule
+    propriété propre."""
+    _plan, disk = _twice(CSHARP, _shop(), {"Model/Entities.Generated.cs"})
+    assert _shop_properties(disk) == {
+        "shop-customer.schema.yaml": {"DisplayName"},
+        "shop-order.schema.yaml": {"Total"},
+        "shop-product.schema.yaml": {"Label"},
+    }
+
+
+def test_classes_partielles_en_chaine_fichier_supprime_au_bout() -> None:
+    """Le calcul des fichiers disparus suit la même règle. A.cs supprimé, B.cs est relu
+    avec C.cs (classe Order) ; C.cs porte aussi une part d'Invoice, dont l'autre part est
+    dans D.cs, à deux sauts de B.cs : Invoice ne doit pas perdre la part de D.cs."""
+    files = _chain()
+    files["C.cs"] = _cs(
+        "N", _part("N", "Order", _prop("FromC")), _part("N", "Invoice", _prop("FromC2"))
+    )
+    files["D.cs"] = _cs("N", _part("N", "Invoice", _prop("FromD")))
+    _plan, disk = _twice(CSHARP, files, {"A.cs"})
+    assert _properties(disk, "n-customer.schema.yaml") == {"FromB1"}
+    assert _properties(disk, "n-order.schema.yaml") == {"FromB2", "FromC"}
+    assert _properties(disk, "n-invoice.schema.yaml") == {"FromC2", "FromD"}
+
+
+def test_classes_partielles_les_methodes_suivent_la_meme_regle() -> None:
+    """Critère 5 : les `.extend.yaml` portent les méthodes de toutes les parts."""
+    files = {
+        "Gen.cs": _cs(
+            "Shop",
+            _part("Shop", "Customer", "public void G1() {}"),
+            _part("Shop", "Order", "public void G2() {}"),
+        ),
+        "Customer.cs": _cs("Shop", _part("Shop", "Customer", "public void C1() {}")),
+        "Order.cs": _cs("Shop", _part("Shop", "Order", "public void O1() {}")),
+    }
+    disk = _apply(run_collection(files, CSHARP, TechManifest(), {}), {})
+
+    def methods(name: str) -> set[str]:
+        return {m["name"] for m in load_schema(disk[name])["methods"]}
+
+    assert methods("shop-customer.extend.yaml") == {"G1", "C1"}
+    assert methods("shop-order.extend.yaml") == {"G2", "O1"}
+
+
+def test_classes_partielles_fichier_illisible_garde_tous_les_schemas() -> None:
+    """Critère 6 : les fichiers lus ensemble sont en erreur, aucun schéma n'est effacé."""
+    files = _shop()
+    parsers = (_Fragile(CSharpParser(), ParserError("syntax", "ligne 1")),)
+    first = run_collection(files, parsers, TechManifest(), {})
+    disk = _apply(first, {})
+    files["Model/Customer.cs"] += b" // " + TRAP
+    second = run_collection(files, parsers, first.manifest, disk)
+    assert sorted(e.source for e in second.errors) == sorted(files)
+    assert {(e.cause, e.detail) for e in second.errors} == {("syntax", "ligne 1")}
+    assert second.writes == {} and second.deletes == []
+    assert _shop_properties(_apply(second, disk)) == SHOP_COMPLETE
+
+
+def test_classes_partielles_recollecte_sans_changement_ne_relit_rien() -> None:
+    """Les groupes ne rendent pas « à relire » des fichiers inchangés."""
+    files = _shop()
+    first = run_collection(files, CSHARP, TechManifest(), {})
+    again = run_collection(files, CSHARP, first.manifest, _apply(first, {}))
+    assert again.read == 0 and again.unchanged == 4
+    assert again.writes == {} and again.deletes == []
+
+
+def test_classes_sans_part_commune_restent_lues_separement() -> None:
+    """Le regroupement ne s'étend qu'aux fichiers reliés par une classe : modifier un
+    fichier ne fait pas relire ceux d'une classe sans rapport (collecte incrémentale)."""
+    files = {**_shop(), "Other.cs": _cs("Shop", f"public class Other {{ {_prop('Z')} }}")}
+    first = run_collection(files, CSHARP, TechManifest(), {})
+    files["Other.cs"] = _cs("Shop", f"public class Other {{ {_prop('Y')} }}")
+    second = run_collection(files, CSHARP, first.manifest, _apply(first, {}))
+    assert second.read == 1 and set(second.writes) == {"shop-other.schema.yaml"}

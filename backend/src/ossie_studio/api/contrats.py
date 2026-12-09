@@ -74,7 +74,7 @@ from ossie_studio.contrats.format import (
     version_content_path,
 )
 from ossie_studio.contrats.operations import ContractIndex, FlowUse, contract_operations, flow_uses
-from ossie_studio.contrats.owner import resolve_owner
+from ossie_studio.contrats.owner import resolve_owner, resolve_owner_unread
 from ossie_studio.contrats.raw import RawContracts, db_with_contents, split_raw_path
 from ossie_studio.contrats.schema_model import SCHEMA_FORMATS
 from ossie_studio.contrats.schemas import flow_payload, schemas_payload
@@ -86,6 +86,7 @@ from ossie_studio.models import User
 from ossie_studio.parsers import openapi
 from ossie_studio.parsers.openapi_full import readable_contract
 from ossie_studio.problems import Problem
+from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.sources.explorer_service import ensure_index
 from ossie_studio.spaces.workdir import WorkdirError
 
@@ -109,6 +110,8 @@ _STATUS = {
     "contract_domain_link_invalid": 422,
     "contract_version_taken": 409,
     "contract_version_already_exposed": 409,
+    # Propriétaire choisi sans lire la cartographie (ticket 518727da).
+    "forbidden": 403,
 }
 
 
@@ -740,11 +743,17 @@ async def save_contract_owner(
     body: OwnerBody,
 ) -> dict[str, object]:
     """Choisit, change ou retire le propriétaire du contrat (ticket 1ec36a9e) : un objet
-    existant de la cartographie de la vue, désigné « type/CLÉ »."""
+    existant de la cartographie de la vue, désigné « type/CLÉ ». Sans `cartographie:read`,
+    seulement le retirer ou garder celui en place (ticket 518727da) : 403 sinon."""
+    reads_cartographie = "cartographie:read" in await load_capabilities(conn, user, space_id)
 
     def write(root: Path, _raw: RawContracts) -> None:
-        owner = resolve_owner(read_cartographie(root), body.owner)
-        problems = save_contract(root, replace(_require(root, key), owner=owner), create=False)
+        contract = _require(root, key)
+        if reads_cartographie:
+            owner = resolve_owner(read_cartographie(root), body.owner)
+        else:
+            owner = resolve_owner_unread(contract.owner, body.owner)
+        problems = save_contract(root, replace(contract, owner=owner), create=False)
         if problems:
             raise _problems_error(problems)
 

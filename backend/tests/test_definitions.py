@@ -22,15 +22,18 @@ from ossie_studio.definitions.format import (
     Definition,
     DefinitionError,
     conflicts,
+    definition_files,
     delete_definition,
     dump_definition,
     fold,
     parse_definition,
+    read_definition,
     read_definitions,
     save_definition,
 )
 from ossie_studio.definitions.rules import DefinitionRule
 from tests.conftest import create_plain_user, login
+from tests.link_repo import linked_tree
 from tests.space_fixture import ApiSpace, forge_edit, forge_read, make_api_space, set_credential
 
 PASSWORD = "motdepasse-solide"
@@ -359,3 +362,52 @@ async def test_droits(app: FastAPI, space: ApiSpace) -> None:
 async def test_liste_vide(space: ApiSpace) -> None:
     listed = (await space.client.get(_url(space))).json()
     assert listed == {"definitions": [], "problems": [], "domains": [], "total": 0}
+
+
+# --- Liens symboliques du dépôt (ticket 15e80eea) ---------------------------------------------
+
+
+def test_definition_derriere_un_lien_jamais_lue_ni_ecrite(tmp_path: Path) -> None:
+    tree = linked_tree(
+        tmp_path,
+        {ACTIF_PATH: ACTIF_FILE},
+        {
+            "definitions/secret.yaml": "{outside}/definition.yaml",
+            "definitions/copie.yaml": "client-actif.yaml",
+            "definitions/casse.yaml": "nulle-part.yaml",
+        },
+        outside_files={"definition.yaml": "cle: secret\nterme: TERME SECRET\ndefinition: x\n"},
+    )
+    root = tree.root
+    assert definition_files(root) == [ACTIF_PATH]
+    read = read_definitions(root)
+    assert [d.key for d in read.definitions] == ["client-actif"]
+    assert "SECRET" not in repr(read)
+    for key in ("secret", "copie", "casse"):
+        assert read_definition(root, key) is None
+        with pytest.raises(DefinitionError) as exc:
+            delete_definition(root, key)
+        assert exc.value.code == "definition_not_found"
+        with pytest.raises(DefinitionError) as exc:
+            save_definition(root, Definition(key, "Terme " + key, "texte"), create=True)
+        assert exc.value.code == "draft_path_invalid"
+        assert (root / f"definitions/{key}.yaml").is_symlink()
+    assert tree.intact()
+
+
+def test_dossier_definitions_derriere_un_lien_vide_et_jamais_ecrit(tmp_path: Path) -> None:
+    tree = linked_tree(
+        tmp_path,
+        {"README.txt": "x\n"},
+        {"definitions": "{outside}"},
+        outside_files={"client-actif.yaml": ACTIF_FILE},
+    )
+    root = tree.root
+    assert (root / ACTIF_PATH).is_file()  # sans garde : lue
+    assert definition_files(root) == []
+    assert read_definitions(root).definitions == []
+    assert read_definition(root, "client-actif") is None
+    with pytest.raises(DefinitionError) as exc:
+        save_definition(root, Definition("neuve", "Neuve", "texte"), create=True)
+    assert exc.value.code == "draft_path_invalid"
+    assert tree.intact()

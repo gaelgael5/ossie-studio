@@ -10,9 +10,10 @@ est à reporter de l'autre.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, time
+from time import monotonic
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -106,6 +107,33 @@ class Template:
     ast: JsltBase
 
 
+@dataclass(frozen=True)
+class Limits:
+    """Bornes d'une évaluation ouverte à toute personne connectée (conditions d'affichage,
+    ticket f285aac7), en plus du nombre de nœuds : celui-ci ne voit ni le temps ni la
+    mémoire que prend UN nœud. Vérifiées après chaque nœud : une valeur qui double à
+    chaque tour (`reduce(…, $.acc + $.acc, …)`) est arrêtée dès qu'elle dépasse
+    `max_value`, et l'évaluation s'arrête passé `deadline`. Limite assumée : un appel de
+    fonction déjà parti n'est pas interrompu (un fil Python ne s'interrompt pas) ; les
+    fonctions coûteuses connues ont leurs propres garde-fous (`condition_guards`)."""
+
+    # Instant (lu sur `clock`) après lequel l'évaluation s'arrête.
+    deadline: float
+    # Taille maximale d'une valeur intermédiaire : caractères d'un texte, éléments d'un
+    # tableau ou d'un objet.
+    max_value: int
+    # Remplaçable dans les tests : pas d'attente réelle.
+    clock: Callable[[], float] = monotonic
+
+    def check(self, value: Any) -> None:
+        if isinstance(value, (str, list, dict)) and len(value) > self.max_value:
+            raise EvaluationError(
+                "evaluation", f"valeur trop grande ({len(value)}, maximum {self.max_value})"
+            )
+        if self.clock() > self.deadline:
+            raise EvaluationError("evaluation", "délai de calcul dépassé")
+
+
 def parse_ast(source: str) -> JsltBase:
     """Arbre du moteur pour ce texte, sans vérifier le catalogue de fonctions."""
     try:
@@ -124,6 +152,10 @@ def parse_ast(source: str) -> JsltBase:
         # erreur serveur. La portée est étroite exprès : la seule chose enveloppée est
         # l'analyse d'un texte que la personne vient de taper.
         raise UnsupportedConstructError(str(exc)) from None
+    except RecursionError:
+        # Des milliers de parenthèses imbriquées épuisent la pile de l'analyseur : c'est
+        # une saisie, donc un refus nommé, jamais une erreur serveur (ticket f285aac7).
+        raise TemplateSyntaxError("expression trop imbriquée", None, None) from None
     return ast
 
 
@@ -137,14 +169,24 @@ def compile_template(source: str) -> Template:
     return Template(source, ast)
 
 
-def evaluate(template: Template, document: Any, budget: int) -> Any:
-    """Applique le template ; toute erreur est explicite, jamais un résultat partiel."""
+def evaluate(
+    template: Template,
+    document: Any,
+    budget: int,
+    *,
+    registry: FunctionRegistry | None = None,
+    limits: Limits | None = None,
+) -> Any:
+    """Applique le template ; toute erreur est explicite, jamais un résultat partiel.
+    `registry` et `limits` : les garde-fous des conditions d'affichage (ticket f285aac7) ;
+    absents, le registre et la borne de toujours (imports, champs calculés)."""
     # Sans message, la source vaut {} (Gael, 22/10/2026 : chaîne de transformations).
     # Cela remplace le refus d'une entrée vide d'abord livré (68cae2ff, critère 8) : un
     # template de constantes ou d'appels de fonctions sur {} est légitime.
     if document is None:
         document = {}
-    evaluator = _Evaluator(RuntimeContext(Sources(document), function_registry()), budget)
+    context = RuntimeContext(Sources(document), registry or function_registry())
+    evaluator = _Evaluator(context, budget, limits)
     try:
         return template.ast.accept(evaluator)
     except _BudgetExceeded:
@@ -153,6 +195,9 @@ def evaluate(template: Template, document: Any, budget: int) -> Any:
         raise
     except (JsltError, ValueError, TypeError) as exc:
         raise EvaluationError("evaluation", str(exc)) from None
+    except RecursionError:
+        # Un arbre trop profond pour la pile : refus nommé, pas une erreur serveur.
+        raise EvaluationError("evaluation", "expression trop imbriquée") from None
 
 
 class _Evaluator(JsltEvaluationVisitor):
@@ -163,19 +208,25 @@ class _Evaluator(JsltEvaluationVisitor):
     sur les données : un document énorme ferait tourner un template sans fin visible.
     """
 
-    def __init__(self, context: RuntimeContext, budget: int) -> None:
+    def __init__(self, context: RuntimeContext, budget: int, limits: Limits | None = None) -> None:
         super().__init__(context)
         self._remaining = budget
+        self._limits = limits
         for name in dir(JsltEvaluationVisitor):
             if name.startswith("visit_"):
                 setattr(self, name, self._counted(getattr(self, name)))
 
     def _counted(self, visit: Callable[[Any], Any]) -> Callable[[Any], Any]:
+        limits = self._limits
+
         def counted(node: Any) -> Any:
             self._remaining -= 1
             if self._remaining < 0:
                 raise _BudgetExceeded
-            return visit(node)
+            result = visit(node)
+            if limits is not None:
+                limits.check(result)
+            return result
 
         return counted
 
@@ -191,6 +242,35 @@ class _Evaluator(JsltEvaluationVisitor):
 def function_registry() -> FunctionRegistry:
     """Le registre unique de Miles : celui qu'évalue le moteur et que décrit le catalogue."""
     return _REGISTRY
+
+
+Wrapper = Callable[[Callable[..., Any]], Callable[..., Any]]
+
+
+def derived_registry(wrappers: Mapping[str, Wrapper]) -> FunctionRegistry:
+    """Une copie du registre où les fonctions nommées sont enveloppées (garde-fous des
+    conditions d'affichage, ticket f285aac7) ; les mêmes noms, la même description : ce
+    que le registre unique compile s'évalue ici. Un nom absent du registre est une faute
+    (une montée de version d'urban-json aurait retiré la fonction gardée)."""
+    missing = sorted(set(wrappers) - {name.lower() for name in _REGISTRY.names()})
+    if missing:
+        raise LookupError(f"fonctions à garder absentes du registre : {missing}")
+    registry = FunctionRegistry()
+    for name in _REGISTRY.names():
+        info = _REGISTRY.describe(name)
+        if info is None:
+            continue
+        wrap = wrappers.get(name.lower())
+        registry.register(
+            name,
+            wrap(info.function) if wrap is not None else info.function,
+            info.path_args,
+            info.description,
+            lazy_args=info.lazy_args,
+            description_en=info.description_en,
+            doc=info.doc,
+        )
+    return registry
 
 
 def _registry() -> FunctionRegistry:

@@ -53,6 +53,7 @@ from ossie_studio.errors import ApiError
 from ossie_studio.models import User
 from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.sources import source_actions as actions
+from ossie_studio.sources.connection_use import check_connection_use
 from ossie_studio.sources.manifest import GIT_TYPE, SourceManifest
 from ossie_studio.spaces.branch_service import db_get_base, db_get_branch
 from ossie_studio.spaces.service import db_get_space
@@ -98,7 +99,11 @@ async def _git_manifest(
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     slug: str,
+    *,
+    watched_by: User | None = None,
 ) -> SourceManifest:
+    """Le manifeste de la source Git, dans la vue de la personne. `watched_by` : la
+    personne qui en règle la surveillance."""
     branch = await db_get_branch(conn, branch_id)
     if branch is None or branch.space_id != space_id:
         raise ApiError("branch_not_found", status_code=404)
@@ -106,10 +111,18 @@ async def _git_manifest(
         manifest = await actions.existing_manifest(
             conn, crypto, workdir, space_id, branch.git_ref, slug
         )
+        if manifest.type != GIT_TYPE:
+            raise ApiError("invalid_request", status_code=400, fields=["not_git_source"])
+        if watched_by is not None:
+            # Ticket 3bd09538 : le flux enregistré fait interroger la forge par le
+            # travailleur avec la connexion du manifeste — même garde que la collecte,
+            # sinon un manifeste de brouillon ferait suivre le dépôt privé d'un autre.
+            space, username, token = await space_credentials(conn, crypto, space_id)
+            await check_connection_use(
+                conn, watched_by, workdir, space, branch.git_ref, username, token, manifest
+            )
     except WorkdirError as exc:
         raise ApiError(exc.code, status_code=502) from None
-    if manifest.type != GIT_TYPE:
-        raise ApiError("invalid_request", status_code=400, fields=["not_git_source"])
     return manifest
 
 
@@ -150,7 +163,9 @@ async def save_source_watch(
     slug: str,
     body: WatchBody,
 ) -> dict[str, object]:
-    manifest = await _git_manifest(conn, crypto, workdir, space_id, branch_id, slug)
+    manifest = await _git_manifest(
+        conn, crypto, workdir, space_id, branch_id, slug, watched_by=user
+    )
     forge = await _forge_of(conn, manifest.connection)
     current = await db_get_watch(conn, space_id, KIND_SOURCE, slug)
     feed_secret = await validate_settings(

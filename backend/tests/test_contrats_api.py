@@ -17,7 +17,7 @@ from httpx import ASGITransport, AsyncClient
 from ossie_studio.authz.catalog import ALL_CAPABILITIES, SPACE_SCOPED
 from tests.conftest import create_plain_user, login
 from tests.raw_helpers import store_source_raw
-from tests.space_fixture import ApiSpace, forge_edit, make_api_space
+from tests.space_fixture import ApiSpace, forge_edit, forge_symlink, make_api_space
 from tests.test_contracts_graphql_wsdl import _SDL, _WSDL11
 
 PASSWORD = "motdepasse-solide"
@@ -484,3 +484,26 @@ async def test_contrat_range_dans_un_domaine_cree(space: ApiSpace) -> None:
     await _create(space, "CTR-V", "openapi")
     refused = await space.client.post(_url(space, "/domaines"), json={"label": "Ventes"})
     assert (refused.status_code, refused.json()["error"]) == (409, "contract_domain_taken")
+
+
+async def test_version_liee_a_un_fichier_du_serveur_jamais_rendue(space: ApiSpace) -> None:
+    """Ticket 15e80eea, critère 1 : le fichier d'une version est, sur la forge, un lien
+    symbolique vers un fichier du serveur. La version est indisponible — ni la fiche ni
+    le téléchargement ne rendent la cible — et rien n'échoue en 500."""
+    secret = space.tmp / "secret.env"
+    secret.write_text("SECRET_DB_PASSWORD=hunter2\n")
+    forge_edit(
+        space,
+        {
+            "contrats/d.api.contrat.yaml": (
+                "cle: API\nnom: Mon API\nformat: openapi\nversions:\n"
+                "- version: v1\n  fichier: versions/v1.yaml\n"
+            )
+        },
+    )
+    forge_symlink(space, {"contrats/d.api.v1.version.yaml": str(secret)})
+    for rest in ("/API/versions/v1", "/API/versions/v1/telecharger"):
+        answer = await space.client.get(_url(space, rest))
+        assert answer.status_code < 500, answer.text
+        assert "hunter2" not in answer.text
+        assert answer.json()["error"] == "contract_version_unavailable", answer.text

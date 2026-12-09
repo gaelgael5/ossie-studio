@@ -879,6 +879,11 @@ class SourceEntries:
     documents: list[ExplorerDocument]
     contracts: list[ExplorerContract] = field(default_factory=list)
     diagrams: list[ExplorerDiagram] = field(default_factory=list)
+    # Faux pour une source que seule la base connaît : collectée dans l'espace, mais
+    # déclarée dans le brouillon de quelqu'un d'autre (ticket 490a4b3c). Elle s'explore
+    # en lecture ; rien ne s'écrit dessus. `collected_by` : l'auteur de sa collecte.
+    declared: bool = True
+    collected_by: str = ""
 
 
 @dataclass(frozen=True)

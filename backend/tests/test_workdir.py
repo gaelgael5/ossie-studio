@@ -1,12 +1,19 @@
 from __future__ import annotations
 
+import os
 import subprocess
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
-from ossie_studio.spaces.workdir import WorkdirError, WorkdirManager
+from ossie_studio.spaces.workdir import (
+    PublishObject,
+    WorkdirError,
+    WorkdirManager,
+    write_objects,
+)
 
 
 def _seed_bare(tmp_path: Path, name: str = "repo") -> str:
@@ -237,3 +244,127 @@ def _local_commit(copy: Path) -> None:
         ["-c", "user.email=a@a", "-c", "user.name=a", "commit", "-q", "-m", "hérité"],
     ):
         subprocess.run(["git", "-C", str(copy), *args], check=True, capture_output=True)
+
+
+# --- Liens symboliques du dépôt de l'espace (ticket 280c9dc9) ---------------------------
+# Un objet publié ne s'écrit jamais à travers un lien que git a recréé dans l'arbre.
+
+
+def _seed_bare_with(tmp_path: Path, populate: Callable[[Path], None]) -> str:
+    """Une forge dont `main` porte ce que `populate` pose (de vrais liens symboliques)."""
+    bare = tmp_path / "liens.git"
+    seed = tmp_path / "seed_liens"
+    subprocess.run(["git", "init", "-q", "-b", "main", "--bare", str(bare)], check=True)
+    subprocess.run(["git", "init", "-q", "-b", "main", str(seed)], check=True)
+    (seed / "governance").mkdir()
+    (seed / "governance" / "tags.yaml").write_text("tags: []\n")
+    populate(seed)
+    for args in (
+        ["add", "-A"],
+        ["-c", "user.email=a@a", "-c", "user.name=a", "commit", "-q", "-m", "i"],
+        ["push", "-q", str(bare), "main"],
+    ):
+        subprocess.run(["git", "-C", str(seed), *args], check=True, capture_output=True)
+    return f"file://{bare}"
+
+
+def _tree_with_link(tmp_path: Path) -> tuple[Path, Path]:
+    """Un arbre de travail déjà extrait avec un lien de fichier et un dossier lié, et le
+    dossier du serveur qu'ils désignent."""
+    outside = tmp_path / "serveur"
+    outside.mkdir()
+    (outside / "askpass.sh").write_text("intact\n")
+    root = tmp_path / "arbre"
+    (root / "governance").mkdir(parents=True)
+    os.symlink(str(outside / "askpass.sh"), root / "governance" / "regles.yaml")
+    os.symlink(str(outside), root / "lie")
+    os.symlink(str(outside / "pas-encore"), root / "governance" / "casse.yaml")
+    return root, outside
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["governance/regles.yaml", "lie/a.yaml", "lie/sous/a.yaml", "governance/casse.yaml"],
+    ids=["fichier_lie", "dossier_parent_lie", "sous_dossier_d_un_lien", "lien_casse"],
+)
+def test_write_objects_a_travers_un_lien_refuse_sans_rien_ecrire(
+    tmp_path: Path, path: str
+) -> None:
+    root, outside = _tree_with_link(tmp_path)
+    objects = [
+        PublishObject("governance/avant.yaml", None, b"a: 1\n"),
+        PublishObject(path, None, b"#!/bin/sh\necho PWNED\n"),
+    ]
+    with pytest.raises(WorkdirError) as exc:
+        write_objects(root, objects)
+    assert exc.value.code == "draft_path_invalid"
+    assert (outside / "askpass.sh").read_text() == "intact\n"
+    assert sorted(p.name for p in outside.iterdir()) == ["askpass.sh"]
+    # Refus en entier : l'objet sain qui précède n'est pas écrit non plus.
+    assert not (root / "governance" / "avant.yaml").exists()
+
+
+def test_write_objects_suppression_a_travers_un_lien_refusee(tmp_path: Path) -> None:
+    root, outside = _tree_with_link(tmp_path)
+    for path in ("lie/askpass.sh", "governance/regles.yaml"):
+        with pytest.raises(WorkdirError) as exc:
+            write_objects(root, [PublishObject(path, "0" * 40, None)])
+        assert exc.value.code == "draft_path_invalid"
+    assert (outside / "askpass.sh").read_text() == "intact\n"
+    assert (root / "governance" / "regles.yaml").is_symlink()
+
+
+def test_write_objects_fichiers_ordinaires_ecrits_et_supprimes(tmp_path: Path) -> None:
+    root, _outside = _tree_with_link(tmp_path)
+    (root / "governance" / "ancien.yaml").write_text("x\n")
+    write_objects(
+        root,
+        [
+            PublishObject("governance/neuf/a.yaml", None, b"a: 1\n"),
+            PublishObject("governance/ancien.yaml", "0" * 40, None),
+            PublishObject("governance/absent.yaml", "0" * 40, None),
+        ],
+    )
+    assert (root / "governance" / "neuf" / "a.yaml").read_bytes() == b"a: 1\n"
+    assert not (root / "governance" / "ancien.yaml").exists()
+
+
+async def test_push_objects_sur_un_lien_du_depot_refuse_et_ne_publie_rien(tmp_path: Path) -> None:
+    """La publication directe : le lien poussé sur la forge est recréé par git dans
+    l'arbre de publication ; l'objet publié ne le traverse pas, rien n'est poussé."""
+    victim = tmp_path / "askpass-du-serveur.sh"
+    victim.write_text("intact\n")
+    url = _seed_bare_with(
+        tmp_path, lambda seed: os.symlink(str(victim), seed / "governance" / "regles.yaml")
+    )
+    before = _refs(url), _head_of(url, "main")
+    # La base de l'objet est le lien tel que la branche le porte : sans cela, la
+    # publication s'arrête plus tôt (« la branche a changé »), avant d'écrire.
+    link_blob = _head_of(url, "main:governance/regles.yaml")
+    manager = WorkdirManager(tmp_path / "vol")
+    with pytest.raises(WorkdirError) as exc:
+        await manager.push_objects(
+            uuid.uuid4(),
+            "main",
+            url,
+            "x",
+            None,
+            "bob",
+            "jeton",
+            [PublishObject("governance/regles.yaml", link_blob, b"#!/bin/sh\necho PWNED\n")],
+            "Bob",
+            "bob@exemple.org",
+            "publie",
+        )
+    assert exc.value.code == "draft_path_invalid"
+    assert victim.read_text() == "intact\n"
+    assert (_refs(url), _head_of(url, "main")) == before
+
+
+def _head_of(url: str, ref: str) -> str:
+    return subprocess.run(
+        ["git", "--git-dir", url.removeprefix("file://"), "rev-parse", ref],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()

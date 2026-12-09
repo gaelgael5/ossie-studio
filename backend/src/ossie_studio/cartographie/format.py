@@ -43,6 +43,7 @@ from ossie_studio.cartographie.model import (
 )
 from ossie_studio.referentiels.model import dump_model
 from ossie_studio.roundtrip import write_document
+from ossie_studio.tree_guard import crosses_link, is_plain_file
 
 log = structlog.get_logger(__name__)
 
@@ -57,7 +58,8 @@ _FORMAT_TEXT = (
 
 def is_migrated(root: Path) -> bool:
     """La vue porte le repère : seul `x-details` dit le standard de détail."""
-    return (root / FORMAT_PATH).is_file()
+    # Un repère lié n'en est pas un (ticket 15e80eea) : il désignerait un fichier du serveur.
+    return is_plain_file(root, root / FORMAT_PATH)
 
 
 def effective_details(
@@ -80,6 +82,11 @@ def _legacy_types(root: Path) -> list[tuple[Path, CartoType]]:
     types_dir = root / TYPES_DIR
     out: list[tuple[Path, CartoType]] = []
     for file in sorted(types_dir.glob(f"*{TYPE_SUFFIX}")) if types_dir.is_dir() else []:
+        # Un type lié n'est ni lu ni migré (tickets 280c9dc9, 15e80eea) : sa réécriture
+        # serait refusée (`write_document`), et ce refus ferait échouer toute écriture
+        # de l'espace, puisque cette migration précède chacune.
+        if crosses_link(root, file):
+            continue
         try:
             ctype = parse_type(file.name[: -len(TYPE_SUFFIX)], file.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, ValueError):
@@ -91,6 +98,11 @@ def _legacy_types(root: Path) -> list[tuple[Path, CartoType]]:
 
 def _stamp(root: Path) -> None:
     target = root / FORMAT_PATH
+    # Jamais à travers un lien (ticket 280c9dc9). Le repère manque alors : la migration
+    # se rejoue à chaque écriture, sans effet, plutôt que de bloquer l'espace.
+    if crosses_link(root, target):
+        log.warning("cartographie_format_stamp_skipped_link")
+        return
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(_FORMAT_TEXT, encoding="utf-8")
 

@@ -47,7 +47,7 @@ from ossie_studio.imports.api_auth import (
     auth_document,
     parse_auth,
 )
-from ossie_studio.imports.api_pages import Collected, fetch_pages
+from ossie_studio.imports.api_pages import Collected, fetch_pages, origin_of
 from ossie_studio.imports.columns import (
     compare,
     effective_mapping,
@@ -399,17 +399,42 @@ class _RestCall:
         return shown_target(self.request)
 
 
+def _same_destination(decl: ImportDeclaration, request: ApiRequest, auth: AuthSettings) -> bool:
+    """Le secret part-il là où la déclaration enregistrée l'envoie ? Même origine (schéma,
+    hôte, port) que la requête enregistrée, et mêmes réglages d'authentification (adresse du
+    jeton, nom et emplacement de la clé…). Un autre chemin de la même origine reste permis :
+    « même origine » ou « requête entièrement identique », la question est posée à Gael
+    (ticket 1491e6ba). Sans requête enregistrée lisible : aucune destination enregistrée."""
+    if decl.request is None:
+        return False
+    try:
+        saved = _api_request(decl.format, decl.request)
+        saved_auth = _api_auth(decl.auth)
+    except ApiError:
+        return False
+    return origin_of(request.url) == origin_of(saved.url) and auth == saved_auth
+
+
 def _rest_settings(decl: ImportDeclaration, shown: RestBody | None) -> _RestCall:
     """La requête, le secret (et ses réglages non secrets) et le contrat à utiliser : ceux
     affichés, sinon ceux enregistrés."""
     if shown is not None:
+        request = _api_request(decl.format, shown.request)
+        auth = _api_auth(shown.auth)
         return _RestCall(
-            _api_request(decl.format, shown.request),
+            request,
             shown.secret.strip(),
             shown.contract.strip(),
-            secret_saved=shown.secret.strip() == decl.secret,
+            # Règle de sécurité (ticket 1491e6ba) : la tolérance de `access.can_use` ne
+            # vaut que pour l'appel enregistré. Choisir où part un secret, c'est le
+            # choisir : comparer le seul slug laissait une personne en lecture seule
+            # envoyer le secret en place vers l'adresse de son choix. Avec une autre
+            # destination, elle doit pouvoir choisir ce secret ; sinon il répond comme un
+            # secret inconnu (`import_rest_secret_missing`) et aucun appel ne part.
+            secret_saved=shown.secret.strip() == decl.secret
+            and _same_destination(decl, request, auth),
             pagination=_api_pagination(decl.format, shown.pagination),
-            auth=_api_auth(shown.auth),
+            auth=auth,
         )
     return _RestCall(
         _api_request(decl.format, decl.request),
@@ -1077,15 +1102,18 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         d'API dans la déclaration. La requête, les réglages et la pagination sont vérifiés
         avant d'écrire (forme, et syntaxe pour GraphQL) ; la valeur du secret n'est pas
         lue. Un secret **choisi** (autre que celui déjà enregistré) doit pouvoir l'être par
-        `user` (ticket 8b109524) : sinon refus, le même que pour un slug inconnu."""
+        `user` (ticket 8b109524) : sinon refus, le même que pour un slug inconnu. De même
+        pour un secret gardé dont la destination change (ticket 1491e6ba)."""
         owner = owner_of(request)
         secret = body.secret.strip()
         selectable = not secret or (
             await db_usable_secret(conn, await secret_actor(conn, user), secret) is not None
         )
-        shown = _api_document(_api_request(fmt, body.request)) if body.request is not None else None
+        called = _api_request(fmt, body.request) if body.request is not None else None
+        shown = _api_document(called) if called is not None else None
         pagination = pagination_document(_api_pagination(fmt, body.pagination))
-        auth = auth_document(_api_auth(body.auth))
+        auth_settings = _api_auth(body.auth)
+        auth = auth_document(auth_settings)
         contract = body.contract.strip()
         expected, wrong = _CONTRACT_FORMAT[fmt]
         handle = await adapter.open(conn, crypto, workdir, space_id, branch_id, user)
@@ -1095,6 +1123,15 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
             if imp.declaration.format != fmt:
                 raise ApiError(_FORMAT_REQUIRED[fmt], status_code=400, slug=slug)
             if not selectable and secret != imp.declaration.secret:
+                raise ApiError("import_rest_secret_missing", status_code=409, secret=secret)
+            # Ticket 1491e6ba : garder le secret en place en changeant sa destination, c'est
+            # le choisir. Sans ce refus, il suffirait d'enregistrer l'autre adresse puis
+            # d'appeler « la requête enregistrée » pour contourner `_rest_settings`.
+            if (
+                not selectable
+                and called is not None
+                and not _same_destination(imp.declaration, called, auth_settings)
+            ):
                 raise ApiError("import_rest_secret_missing", status_code=409, secret=secret)
             if contract:
                 found = read_contract(root, contract)

@@ -52,6 +52,7 @@ from ossie_studio.themes.format import (
     themes_referencing,
     update_theme,
 )
+from tests.link_repo import LinkedTree, linked_tree
 
 SLUG = "parcours-client"
 MANIFEST = f"themes/{SLUG}/manifest.yaml"
@@ -766,6 +767,80 @@ def test_ce_que_le_repertoire_d_un_theme_contient_d_autre(tmp_path: Path) -> Non
             assert _code(refused) == "theme_document_unsupported", document
     assert (tmp_path / base / "copie.md").read_text(encoding="utf-8") == "# Copie\n"
     assert (tmp_path / base / "wiki.link.yaml").is_file()
+
+
+# --- Liens symboliques du dépôt (ticket 15e80eea) ---------------------------------------------
+
+
+def _linked_themes(tmp_path: Path) -> LinkedTree:
+    manifest = dump_manifest(Theme(SLUG, "Parcours client"))
+    return linked_tree(
+        tmp_path,
+        files={MANIFEST: manifest, f"themes/{SLUG}/note.md": "# Note\n"},
+        links={
+            f"themes/{SLUG}/secret.md": "{secret}",
+            f"themes/{SLUG}/casse.md": "nulle-part.md",
+            f"themes/{SLUG}/interne.md": "note.md",
+            "themes/manifeste-lie/manifest.yaml": "{outside}/manifest.yaml",
+            "themes/manifeste-lie/note.md": "{secret}",
+            "themes/theme-lie": "{outside}",
+        },
+        outside_files={"manifest.yaml": "label: THEME SECRET\n", "passwd.md": "# root\n"},
+    )
+
+
+def test_document_local_derriere_un_lien_introuvable_et_jamais_lu(tmp_path: Path) -> None:
+    tree = _linked_themes(tmp_path)
+    assert [d.id for d in local_documents(tree.root, SLUG)] == ["note"]
+    for document in ("secret", "casse", "interne"):
+        with pytest.raises(ThemeError) as refused:
+            read_local_document(tree.root, SLUG, document)
+        assert refused.value.code == "theme_document_not_found", document
+        with pytest.raises(ThemeError) as refused:
+            delete_local_document(tree.root, SLUG, document)
+        assert refused.value.code == "theme_document_not_found", document
+        with pytest.raises(ThemeError) as refused:
+            save_local_document(tree.root, SLUG, document, "# X\n", create=True)
+        assert refused.value.code == "theme_document_refused", document
+        assert (tree.root / f"themes/{SLUG}/{document}.md").is_symlink()
+    assert tree.intact()
+
+
+def test_manifeste_de_theme_derriere_un_lien_jamais_lu(tmp_path: Path) -> None:
+    tree = _linked_themes(tmp_path)
+    read = read_themes(tree.root)
+    assert [t.slug for t in read.themes] == [SLUG]
+    assert "SECRET" not in repr(read)
+    assert ("themes/manifeste-lie", "theme_manifest_missing") in {
+        (p.path, p.code) for p in read.problems
+    }
+    with pytest.raises(ThemeError) as refused:
+        read_theme(tree.root, "manifeste-lie")
+    assert refused.value.code == "theme_manifest_missing"
+    # Un thème dont le répertoire est un lien n'existe pas ; rien n'y est écrit.
+    assert read_theme(tree.root, "theme-lie") is None
+    with pytest.raises(ThemeError) as refused:
+        update_theme(tree.root, "manifeste-lie", label="Autre")
+    assert refused.value.code in {"theme_manifest_missing", "draft_path_invalid"}
+    assert tree.intact()
+
+
+def test_dossier_themes_derriere_un_lien_vide_et_non_lu(tmp_path: Path) -> None:
+    tree = linked_tree(
+        tmp_path,
+        files={"README.txt": "x\n"},
+        links={"themes": "{outside}"},
+        outside_files={"note.md": "# x\n"},
+    )
+    (tree.outside / "dehors").mkdir()
+    (tree.outside / "dehors" / "manifest.yaml").write_text("label: DEHORS\n", encoding="utf-8")
+    assert (tree.root / "themes/dehors/manifest.yaml").is_file()  # sans garde : lu
+    assert read_themes(tree.root).themes == []
+    assert read_theme(tree.root, "dehors") is None
+    with pytest.raises(ThemeError) as refused:
+        create_theme(tree.root, "neuf", "Neuf")
+    assert refused.value.code == "draft_path_invalid"
+    assert not (tree.outside / "neuf").exists()
 
 
 # --- Droits et dossier du travail ------------------------------------------------------------

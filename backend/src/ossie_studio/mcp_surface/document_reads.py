@@ -59,6 +59,7 @@ from ossie_studio.mcp_surface.document_types import DocumentType, get_document_t
 from ossie_studio.mcp_surface.raw_documents import RawReader
 from ossie_studio.mcp_surface.suggest import did_you_mean
 from ossie_studio.mcp_surface.write_errors import DOMAIN_ERRORS, DomainError, translate
+from ossie_studio.profiles.kind_rights import load_kind_rights
 from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.sources.paths import is_valid_source_slug
 
@@ -131,7 +132,12 @@ async def _carrying(
     source = identity.get("source")
     if source is not None and not (isinstance(source, str) and is_valid_source_slug(source)):
         return []
-    snap = await raw_documents.raw_snapshot(ctx.conn, bv, source)
+    snap = await raw_documents.raw_snapshot(
+        ctx.conn,
+        bv,
+        source,
+        everything=doc_type.raw_reader in raw_documents.SPACE_WIDE_READERS,
+    )
     query = ListQuery({"source": source} if source is not None else {}, {})
     try:
         items = doc_type.index_lister(snap, query)
@@ -172,6 +178,23 @@ async def _complete_identity(
     )
 
 
+def _view_forbidden(
+    doc_type: DocumentType, location: Location, kind: str, action: str
+) -> PrimitiveError:
+    """Le refus de l'écran (`kind_forbidden`, même genre, même action), rendu à l'agent."""
+    return PrimitiveError(
+        "kind_forbidden",
+        document_type=doc_type.name,
+        identity=location.identity,
+        kind=kind,
+        action=action,
+        message=(
+            f"Le profil de la personne ne permet pas l'action « {action} » sur « {kind} » : "
+            f"ce document « {doc_type.label} » ne se lit pas, à l'écran non plus."
+        ),
+    )
+
+
 async def read_document(ctx: PrimitiveContext, args: ReadDocumentArgs) -> dict[str, Any]:
     doc_type = resolve_document_type(args.document_type)
     # Référentiel à usage interne : introuvable pour un agent (ticket a1a25b99).
@@ -183,15 +206,34 @@ async def read_document(ctx: PrimitiveContext, args: ReadDocumentArgs) -> dict[s
     partial = identity and all(n in names for n in identity) and len(identity) < len(names)
     if partial and args.path is None and all(_given_value(v) for v in identity.values()):
         identity = await _complete_identity(ctx, bv, doc_type, identity)
+    # Droit « voir » par type (ticket 18ccd1a9) : la capacité de lecture ne suffit pas, un
+    # profil peut fermer la fiche d'un type à l'écran, et l'agent qui agit pour la personne
+    # la lisait quand même ici. Relu à chaque appel, comme à l'écran. Une clé d'API n'agit
+    # pour personne : aucun droit par type ne s'applique à elle.
+    view_refusal = doc_type.view_refusal
+    rights = (
+        await load_kind_rights(ctx.conn, ctx.user, args.space_id)
+        if ctx.user is not None and view_refusal is not None
+        else None
+    )
 
     def read(root: Path) -> tuple[Location, Document | None]:
         try:
             location = doc_type.locate(root, identity, args.path)
             if guard and internal.hidden(root, doc_type.name, location.identity):
                 return location, None
-            return location, doc_type.store.read(root, location)
+            found = doc_type.store.read(root, location)
         except DOMAIN_ERRORS as exc:
             raise document_error(exc, doc_type.standard) from None
+        if found is not None and rights is not None and view_refusal is not None:
+            # Contrôlé dans la lecture même du document : sur la vue lue (une relation
+            # dépend de ses extrémités dans cette vue), une fois l'identité complétée,
+            # et avant que rien du contenu ne sorte. Un document absent garde son
+            # « introuvable », comme le 404 de l'écran.
+            refused = view_refusal(root, location, rights)
+            if refused is not None:
+                raise _view_forbidden(doc_type, location, *refused)
+        return location, found
 
     if doc_type.raw_reader is not None:
         location, found = await _read_raw(ctx, bv, doc_type, doc_type.raw_reader, identity, args)
@@ -404,7 +446,12 @@ async def list_documents(ctx: PrimitiveContext, args: ListDocumentsArgs) -> dict
         )
         if doc_type.index_raw:
             # Raw en base, par espace (ticket 69c297b7) : plus dans le dépôt.
-            snap = await raw_documents.with_space_raw(ctx.conn, bv.space.id, snap)
+            snap = await raw_documents.with_space_raw(
+                ctx.conn,
+                bv.space.id,
+                snap,
+                everything=doc_type.raw_reader in raw_documents.SPACE_WIDE_READERS,
+            )
         try:
             items = index_lister(snap, query)
         except DOMAIN_ERRORS as exc:

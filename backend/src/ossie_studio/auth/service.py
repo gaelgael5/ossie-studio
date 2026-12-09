@@ -12,6 +12,7 @@ from ossie_studio.security import (
     verify_password,
     waste_time_like_a_verification,
 )
+from ossie_studio.users.emails import db_find_users_by_email
 from ossie_studio.users.service import db_touch_login, search_key
 
 log = structlog.get_logger(__name__)
@@ -29,8 +30,15 @@ async def db_count_users(conn: asyncpg.Connection) -> int:
 
 
 async def db_get_user_by_email(conn: asyncpg.Connection, email: str) -> User | None:
-    row = await conn.fetchrow("SELECT * FROM users WHERE email = $1", email)
-    return User.from_row(row) if row is not None else None
+    """Le compte que désigne `email`, quelle que soit la casse saisie (ticket 75931cee)."""
+    rows = await db_find_users_by_email(conn, email)
+    if len(rows) > 1:
+        # Comptes en double à la casse près, et la saisie n'est exactement aucun d'eux :
+        # aucun n'est choisi. La connexion échoue comme pour une adresse inconnue (même
+        # réponse, même durée), et le journal dit pourquoi.
+        log.warning("login_email_ambiguous", accounts=len(rows))
+        return None
+    return User.from_row(rows[0]) if rows else None
 
 
 async def db_get_user_by_id(conn: asyncpg.Connection, user_id: uuid.UUID) -> User | None:

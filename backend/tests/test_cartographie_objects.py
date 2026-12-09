@@ -15,7 +15,7 @@ from httpx import ASGITransport, AsyncClient, Response
 
 from ossie_studio.spaces.branch_service import KIND_CHILD, db_create_branch
 from tests.conftest import create_plain_user, login
-from tests.space_fixture import ApiSpace, forge_edit, forge_read, make_api_space
+from tests.space_fixture import ApiSpace, forge_edit, forge_read, forge_symlink, make_api_space
 
 PASSWORD = "motdepasse-solide"
 
@@ -93,6 +93,23 @@ async def test_creer_app_boutique(space: ApiSpace) -> None:
     assert listing["APP-BOUTIQUE"]["properties"] == [{"name": "criticite", "value": "haute"}]
     # Rien n'atteint la branche avant la publication.
     assert forge_read(space, "cartographie/objets/application/app-boutique.yaml") is None
+
+
+async def test_creer_sous_un_dossier_lie_du_depot_refuse_sans_ecrire_dehors(
+    space: ApiSpace,
+) -> None:
+    """Tickets 280c9dc9 et 15e80eea : le dossier des objets d'un type est, sur la
+    forge, un lien vers un dossier du serveur. Créer un objet de ce type est refusé par
+    un code nommé (pas une erreur 500), et rien n'est écrit dans ce dossier."""
+    outside = space.tmp / "dossier-du-serveur"
+    outside.mkdir()
+    forge_symlink(space, {"cartographie/objets/application": str(outside)})
+    answer = await _create(
+        space, key="APP-X", type="application", name="X", properties={"criticite": "haute"}
+    )
+    assert answer.status_code == 502, answer.text
+    assert answer.json()["error"] == "draft_path_invalid"
+    assert list(outside.iterdir()) == []
 
 
 async def test_liste_relations_et_dates(space: ApiSpace) -> None:

@@ -348,7 +348,10 @@ def _read_file(
 
 async def _read_raw(ctx: PrimitiveContext, bv: BranchView, target: Target) -> _File:
     """Un schéma raw, lu en base (ticket 69c297b7) : mêmes refus que par fichier."""
-    found = await raw_documents.raw_object(ctx.conn, bv, target.source, target.name)
+    # Lecture seule : le raw de toute source collectée dans l'espace (ticket 490a4b3c).
+    found = await raw_documents.raw_object(
+        ctx.conn, bv, target.source, target.name, everything=True
+    )
     if found is None:
         raise PrimitiveError("schema_not_found", path=target.path)
     if len(found.content.encode("utf-8")) > MAX_SCHEMA_BYTES:

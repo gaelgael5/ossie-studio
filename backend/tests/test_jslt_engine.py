@@ -6,13 +6,33 @@ from __future__ import annotations
 import pytest
 from urban_json import default_registry
 
+from ossie_studio.cartographie.computed import template_problem
 from ossie_studio.imports.jslt_engine import (
     _CORE_MODULE,
+    TemplateSyntaxError,
     UnknownFunctionError,
     compile_template,
+    derived_registry,
     evaluate,
     function_registry,
 )
+
+
+def test_imbrication_profonde_refus_nomme_pas_une_erreur_de_pile() -> None:
+    """Ticket f285aac7 : des milliers de parenthèses épuisent la pile de l'analyseur ; les
+    imports et les champs calculés reçoivent un refus de syntaxe, pas une `RecursionError`
+    (qui devenait une erreur serveur)."""
+    deep = "(" * 3000 + "true" + ")" * 3000
+    with pytest.raises(TemplateSyntaxError, match="trop imbriquée"):
+        compile_template(deep)
+    assert template_problem(deep) == "expression trop imbriquée"
+
+
+def test_registre_derive_refuse_un_nom_absent() -> None:
+    """Un garde-fou posé sur une fonction que le moteur n'a plus ne passe pas en silence."""
+    with pytest.raises(LookupError, match="inexistante"):
+        derived_registry({"inexistante": lambda function: function})
+
 
 DOC = {
     "actif": True,

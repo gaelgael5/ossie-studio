@@ -25,6 +25,7 @@
   "signup_config_team_unknown",
   "signup_config_profile_unknown",
   "signup_config_profile_admin",
+  "signup_config_team_admin",
   "signup_disabled",
   "signup_domain_refused",
   "signup_rate_limited",
@@ -61,6 +62,7 @@
   "credential_write_unverifiable",
   "connection_not_found",
   "connection_in_use",
+  "connection_used_by_sources",
   "connection_secret_invalid",
   "space_name_taken",
   "space_repo_taken",
@@ -175,6 +177,7 @@
   "draft_archive_invalid",
   "draft_archive_too_large",
   "draft_restore_forbidden",
+  "draft_restore_connection",
   "merge_collected_readonly",
   "merge_choice_invalid",
   "merge_value_invalid",
@@ -414,6 +417,7 @@
   "agent_profile_not_found",
   "agent_profile_beyond_rights",
   "oauth_request_not_found",
+  "oauth_redirect_uri_refused",
   "agent_profile_not_usable",
   "agent_connection_not_found",
   "agent_connection_revoked",
@@ -662,6 +666,7 @@
   "import_api_oauth2_token_http_error",
   "import_api_oauth2_token_invalid_response",
   "import_api_oauth2_token_unreachable",
+  "import_api_address_forbidden",
   "companion_unknown",
   "companion_not_accepted",
   "companion_token_missing",
@@ -735,5 +740,6 @@
   "companion_mcp_oauth_state",
   "companion_mcp_oauth_failed",
   "watch_interval_too_short",
-  "kind_forbidden"
+  "kind_forbidden",
+  "database_busy"
 ]

@@ -157,7 +157,7 @@ async def update_source_primitive(ctx: PrimitiveContext, args: UpdateSourceArgs)
             # Les règles de tri se gèrent à part : une modification les préserve.
             triage=existing.triage,
             user=user,
-            kept_connection=existing.connection,
+            existing=existing,
         )
         await update_source(
             bv.workdir,

@@ -6,6 +6,7 @@ import asyncpg
 import structlog
 
 from ossie_studio.config import Settings
+from ossie_studio.db import PoolBusyError
 from ossie_studio.db.migrate import db_current_version, latest_version
 from ossie_studio.volumes import VolumeStatus, check_volume_writable
 
@@ -35,13 +36,19 @@ class HealthReport:
         }
 
 
+# La sonde Docker abandonne `/api/health` après 4 s (`deploy/compose.yaml`) : avec le délai
+# général du pool, plus long, elle ne recevrait jamais le 503 d'un pool épuisé — seulement
+# son propre dépassement (ticket 924b77ee).
+PROBE_ACQUIRE_SECONDS = 2.0
+
+
 async def _db_check(pool: asyncpg.Pool) -> DbStatus:
     expected = latest_version()
     try:
-        async with pool.acquire() as conn:
+        async with pool.acquire(timeout=PROBE_ACQUIRE_SECONDS) as conn:
             await conn.execute("SELECT 1")
             current = await db_current_version(conn)
-    except (asyncpg.PostgresError, OSError) as exc:
+    except (asyncpg.PostgresError, OSError, PoolBusyError) as exc:
         return DbStatus(False, None, expected, up_to_date=False, detail=f"base injoignable : {exc}")
     up_to_date = current == expected
     detail = None if up_to_date else f"schéma en version {current}, attendu {expected}"

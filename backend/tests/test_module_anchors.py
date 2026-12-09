@@ -262,3 +262,31 @@ def test_une_seule_entree_change() -> None:
     assert set_view_link(None, DOMAIN_ID, DEFAULT_LINK) is None
     with pytest.raises(ConventionError):
         set_view_link("links: [", DOMAIN_ID, DEFAULT_LINK)
+
+
+# --- Bug 490a4b3c : une source que la vue ne déclare pas se lit, ses ancres ne s'écrivent pas
+
+
+async def test_ancres_refusees_sur_une_source_non_declaree(app: FastAPI, sp: ApiSpace) -> None:
+    """Le raw de `erp` est en base (collectée depuis le brouillon d'un autre) mais la vue
+    ne la déclare pas : la vue « Application » s'ouvre, déplacer une ancre est refusé et
+    rien n'est écrit dans le brouillon."""
+    from tests.raw_helpers import store_raw
+
+    await store_raw(
+        app,
+        sp.space_id,
+        {
+            f"sources/erp/raw/{API_ID}": _module(API, (DOMAIN, INFRA)),
+            f"sources/erp/raw/{DOMAIN_ID}": _module(DOMAIN),
+            f"sources/erp/raw/{INFRA_ID}": _module(INFRA, (DOMAIN,)),
+        },
+    )
+    r = await sp.client.get(f"{sp.base}/raw-explorer/erp/application")
+    assert r.status_code == 200, r.text
+    assert {m["id"] for m in r.json()["modules"]} == {API_ID, DOMAIN_ID, INFRA_ID}
+    before = await _draft_paths(sp)
+    payload = {"module": API_ID, "target": DOMAIN_ID, "from": "auto", "to": TOP}
+    r = await sp.client.put(f"{sp.base}/raw-explorer/erp/module/link", json=payload)
+    assert r.status_code == 404 and r.json()["error"] == "raw_explorer_object_not_found"
+    assert await _draft_paths(sp) == before

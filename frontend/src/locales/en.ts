@@ -573,6 +573,7 @@ export const en = {
     connectionUsageHint:
       'The connection reads sources and attaches Git spaces. Write access is proven when attaching a space, not here.',
     usedByCount: 'Used by: {{sources}} source(s) · {{spaces}} Git space(s)',
+    dbUsedBySources: 'Used by: {{sources}} source(s)',
     panelError: 'This connection is in error: the repository list is unavailable.',
     repositoriesReadable: 'Readable repositories: {{count}}',
     filterRepos: 'Filter repositories…',
@@ -2237,6 +2238,8 @@ export const en = {
       primitive_unknown: 'Unknown primitive.',
       agent_profile_required: 'Choose an agent profile.',
       connection_invalid: 'Connection missing or of another kind.',
+      connection_target_locked:
+        'This source uses a connection that is not yours and is not shared: it only reads the published target (repository and branch, or database and schemas), which only the owner of the connection can change.',
       repository_required: 'The repository is required.',
       branch_required: 'The tracked branch is required.',
       branch_not_found: 'That branch does not exist in the source repository.',
@@ -6219,6 +6222,8 @@ export const en = {
     rawFilterState: 'State',
     rawFilterStateAll: 'All states',
     rawLastCollect: 'Last collection: {{date}} · {{objects}} object(s) · {{errors}} error(s)',
+    rawUndeclared: 'Source collected by {{who}}, not yet published: you are exploring it read-only. It becomes editable here once published, or declared in your draft.',
+    rawUndeclaredPill: 'unpublished',
     rawObjectsOnly: '{{objects}} object(s) · no collection tracked on this instance',
     rawSectionFolders: 'Folders',
     rawSectionObjects: 'Objects',
@@ -6629,6 +6634,8 @@ export const en = {
       too_large: 'Document too large: it was not copied.',
       unreadable: 'Unreadable file (invalid encoding or content).',
       syntax: 'The parser could not read this file (invalid syntax).',
+      parser_crashed: 'The parser hit an unexpected error while reading this file.',
+      plugin_crashed: 'The parser stopped on an unexpected error: none of its files was read in this collection.',
       convention_missing_id: 'Generated schema has no identifier ($id).',
       convention_unknown_key: 'Generated schema has a non-standard key.',
       convention_not_object: 'The parser produced a schema that is not an object.',
@@ -6682,6 +6689,8 @@ export const en = {
       too_large: 'Raise “Maximum document size” in the Markdown parser settings, or exclude this file.',
       unreadable: 'The file must be UTF-8 text. Save it as UTF-8, or exclude it from the source.',
       syntax: 'Fix the syntax at the indicated place, or exclude this file from the source.',
+      parser_crashed: 'Parser defect (the error is shown above): report it with the file name. The other files are read; this file’s object keeps its last schema.',
+      plugin_crashed: 'Parser defect (its name and the error are shown above): report it. The other parsers of the source were collected; this parser’s objects keep their last schema, and its files will be read again at the next collection.',
       convention_missing_id: 'Parser defect: report it with the file name.',
       convention_unknown_key: 'Parser defect (the key is shown above): report it with the file name.',
       convention_not_object: 'Parser defect: report it with the file name.',
@@ -7103,6 +7112,8 @@ export const en = {
         'The OAuth2 token endpoint response ({{host}}, status {{http_status}}) gives no token ({{problem}}): no API call was made, nothing is imported.',
       import_api_oauth2_token_unreachable:
         'OAuth2 token endpoint ({{host}}) unreachable ({{problem}}): no API call was made, nothing is imported.',
+      import_api_address_forbidden:
+        'The address “{{host}}” is on an internal network (loopback, private network, cloud metadata): the server does not call it, nothing is imported.',
       companion_unknown: 'This companion does not exist.',
       companion_not_accepted: 'This companion is not accepted on the application; an administrator can accept it.',
       companion_token_missing: 'Your account is not linked to this companion: link it from your profile.',
@@ -7187,6 +7198,8 @@ export const en = {
         'This agent profile is in use — keys: {{keys}}; connections: {{connections}}. Change their profile or revoke them first.',
       oauth_request_not_found:
         'This connection request no longer exists (expired or already handled). Start the connection again from the client.',
+      oauth_redirect_uri_refused:
+        'This client registered a return address that Ossie-studio does not accept (only https addresses, or http to your own machine, are): you are not sent there and the connection is not made.',
       agent_profile_not_usable: 'This agent profile gives you access to no primitive.',
       agent_connection_not_found: 'Connection not found.',
       agent_connection_revoked: 'This connection is revoked: its profile can no longer change.',
@@ -7299,6 +7312,7 @@ export const en = {
       draft_archive_invalid: 'This file is not a valid draft backup: unreadable zip, brouillon.json missing or incomplete, or an announced file missing.',
       draft_archive_too_large: 'Backup too large to restore (100 MB at most, 256 MB uncompressed).',
       draft_restore_forbidden: 'Restore refused, nothing was restored: the backup touches files you are not allowed to change ({{count}} in all, including “{{path}}”).',
+      draft_restore_connection: 'Restore refused, nothing was restored: the backup brings sources whose connection you cannot see ({{count}} in all, including “{{path}}”). Such a source can only be restored with its published target (repository and branch, or database and schemas).',
       merge_unresolved: 'Choose a value for every conflict before validating.',
       impact_not_found: 'This impact no longer exists.',
       validation_busy: 'The validation of your draft is waiting for its turn ({{position}} before it): try again in a moment.',
@@ -7537,6 +7551,7 @@ export const en = {
       server_unreadable:
         'The server did not return a readable response (status {{status}}), probably because it did not answer in time. The operation may have succeeded: check before trying again.',
       server_unreachable: 'The server could not be reached (network failure). The operation may have succeeded: check before trying again.',
+      database_busy: 'The server is momentarily overloaded: try again in a moment.',
       forbidden: 'Access denied.',
       kind_forbidden: 'Your profile does not allow this action ({{action}}) on this type ({{kind}}).',
       unauthenticated: 'You must be signed in.',
@@ -7563,6 +7578,8 @@ export const en = {
       signup_config_team_unknown: 'Unknown team in a configuration ({{team}}): it may have been deleted.',
       signup_config_profile_unknown: 'Unknown profile in a configuration ({{profile}}): it may have been deleted.',
       signup_config_profile_admin: 'The administrator profile cannot be given to a newcomer.',
+      signup_config_team_admin:
+        'The team “{{team}}” carries the administrator profile: a newcomer cannot join it. Choose another team.',
       signup_disabled: 'This feature is not offered for now.',
       signup_domain_refused: 'Sign-ups are restricted to some domains.',
       signup_rate_limited: 'Too many requests: try again in a few minutes.',
@@ -7600,6 +7617,8 @@ export const en = {
       certification_slug_taken: 'The slug “{{slug}}” is already used by another certification.',
       connection_not_found: 'Connection not found.',
       connection_in_use: 'Connection used by one or more spaces: {{spaces}}.',
+      connection_used_by_sources:
+        'Deletion refused: {{count}} published source(s) use this connection and could no longer be collected. Change their connection first, or delete them. {{sources}}',
       connection_secret_invalid: 'The chosen secret is missing or not of the forge’s category.',
       db_connection_duplicate: 'An identical connection already exists (same engine, target and identity).',
       db_connection_slug_taken: 'The slug “{{slug}}” is already used by another database connection.',

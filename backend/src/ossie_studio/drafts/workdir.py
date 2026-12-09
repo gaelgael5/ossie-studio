@@ -63,6 +63,7 @@ from ossie_studio.spaces.workdir import (
     WorkdirError,
     WorkdirManager,
 )
+from ossie_studio.tree_guard import LinkedPathError, writing_under
 
 log = structlog.get_logger(__name__)
 
@@ -675,7 +676,14 @@ class DraftWorkdir:
                 raise WorkdirError("review_stale")
             before = await self._state()
             # Encadrée par les migrations de format (`drafts/migrations.py`).
-            apply_write(ctx.path, write_fn)
+            try:
+                with writing_under(ctx.path):
+                    apply_write(ctx.path, write_fn)
+            except LinkedPathError:
+                # Un écrivain a refusé un lien symbolique du dépôt (tickets 280c9dc9,
+                # 15e80eea) : refus nommé, comme un chemin de brouillon invalide, plutôt
+                # qu'une OSError qui finirait en erreur 500.
+                raise WorkdirError("draft_path_invalid") from None
             changed, state = await self._store(space_id, ctx, before)
             log.info(
                 "draft_write",

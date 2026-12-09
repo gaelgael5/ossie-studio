@@ -1006,6 +1006,44 @@ describe('RawExplorer', () => {
     expect(JSON.parse(sent.body!)).toEqual({ path: 'order.schema.yaml', fields: null })
   })
 
+  // Ticket 490a4b3c : source collectée dans l'espace, déclarée dans le brouillon d'un autre.
+  it('source d’un autre brouillon : marquée « non publiée », explorée sans aucun geste d’écriture', async () => {
+    SESSION_CAPS.value = ['curation:write', 'governance:write', 'sources:collect']
+    DETAIL_OVERRIDE.value = { exposure: { retained: false, exposed: 0, hidden: 3, missing: [] } }
+    const undeclared = { ...SOURCES.sources[0], declared: false, collected_by: 'ana@example.org' }
+    mockApi({ sources: [undeclared] }, { sources: [] })
+    renderExplorer('/sources?tab=raw&source=app&path=src%2FDomain&sel=order.schema.yaml')
+    await screen.findByText('Une commande du client.')
+    expect(screen.getByText('non publiée')).toBeInTheDocument()
+    expect(screen.getByRole('note')).toHaveTextContent(
+      'Source collectée par ana@example.org, pas encore publiée : vous l’explorez en lecture seule.',
+    )
+    // Lecture : l'aperçu et ses tags sont là ; écriture : ni asset, ni retrait de tag.
+    const section = (await screen.findByText('Tags de gouvernance (posés par règle)')).closest('section')!
+    expect(within(section).queryByRole('button', { name: 'retirer' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Créer un asset' })).not.toBeInTheDocument()
+    // Classifications posées par règle : visibles, ni retrait ni rétablissement.
+    expect(screen.getByText('customer · gdpr : retirée, la règle ne la repose plus')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Retirer la valeur posée par règle sur id (gdpr)' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Rétablir la classification gdpr de customer' })).not.toBeInTheDocument()
+  })
+
+  it('source déclarée, mêmes droits : les gestes d’écriture sont là (témoin du test précédent)', async () => {
+    SESSION_CAPS.value = ['curation:write', 'governance:write', 'sources:collect']
+    DETAIL_OVERRIDE.value = { exposure: { retained: false, exposed: 0, hidden: 3, missing: [] } }
+    const declaredSource = { ...SOURCES.sources[0], declared: true, collected_by: 'ana@example.org' }
+    mockApi({ sources: [declaredSource] })
+    renderExplorer('/sources?tab=raw&source=app&path=src%2FDomain&sel=order.schema.yaml')
+    await screen.findByText('Une commande du client.')
+    expect(screen.queryByText('non publiée')).not.toBeInTheDocument()
+    expect(screen.queryByRole('note')).not.toBeInTheDocument()
+    const section = (await screen.findByText('Tags de gouvernance (posés par règle)')).closest('section')!
+    expect((await within(section).findAllByRole('button', { name: 'retirer' })).length).toBeGreaterThan(0)
+    expect(await screen.findByRole('button', { name: 'Créer un asset' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Retirer la valeur posée par règle sur id (gdpr)' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Rétablir la classification gdpr de customer' })).toBeInTheDocument()
+  })
+
   it('onglet Enrichissement : le panneau de la curation, sur l’asset de l’objet', async () => {
     SESSION_CAPS.value = ['curation:write']
     const calls = mockApi()

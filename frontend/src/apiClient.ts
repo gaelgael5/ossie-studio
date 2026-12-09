@@ -501,6 +501,9 @@ export interface DbConnectionItem {
   secret_slug: string
   secret_label: string
   secret_used_by_others: number
+  /** Sources publiées qui citent la connexion, tous espaces confondus (ticket 7d7afcd3).
+   * Absent d'une réponse d'avant ce compteur. */
+  used_by_sources?: number
   /** Salesforce : mode (`client_credentials` | `user`), org et version d'API. Vide pour
    * les autres moteurs. */
   details?: Record<string, string>
@@ -754,6 +757,13 @@ export interface RawExplorerSource {
   objects: number
   documents: number
   last_collect: RawCollectState | null
+  /**
+   * Faux pour une source que seule la base connaît : collectée dans l'espace, déclarée
+   * dans le brouillon d'un autre (ticket 490a4b3c). Absent de la réponse d'un arbre.
+   */
+  declared?: boolean
+  /** Auteur de la dernière collecte (pour la marque « pas encore publiée »). */
+  collected_by?: string
 }
 
 export interface RawFolderItem {

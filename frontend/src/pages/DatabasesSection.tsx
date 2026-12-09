@@ -447,6 +447,7 @@ export function DatabasesSection() {
                   <td>
                     {c.label} <OwnerBadge connection={c} />
                     <div className="mono muted small">{c.slug}</div>
+                    <div className="muted small">{t('dbUsedBySources', { sources: c.used_by_sources ?? 0 })}</div>
                   </td>
                   <td>
                     {engineName(t, c.engine)}

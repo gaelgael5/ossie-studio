@@ -8,9 +8,12 @@ synchro des groupes OIDC ne retire jamais le rattachement d'origine `domain`."""
 from __future__ import annotations
 
 import uuid
+from typing import Any
 
+import pytest
 from fastapi import FastAPI
 
+from ossie_studio.oidc import service as oidc_service
 from ossie_studio.oidc.claims import VerifiedClaims
 from ossie_studio.oidc.linking import LinkDecision, LinkOutcome
 from ossie_studio.oidc.service import resolve_federated_login
@@ -180,3 +183,51 @@ async def test_groupe_oidc_s_ajoute_et_se_retire_sans_toucher_au_domaine(app: Fa
     async with app.state.pool.acquire() as conn:
         await apply_team_mapping(conn, connector, "groups", {"groups": ["autre"]}, decision.user_id)
     assert await _teams(app, "e@exemple.fr") == {("autre", "oidc"), ("Équipe Lecteurs", "domain")}
+
+
+# --- Une adresse désigne le même compte quelle que soit la casse (ticket 75931cee) ---------
+
+
+async def _account(app: FastAPI, email: str) -> uuid.UUID:
+    value = await db_fetchval(
+        app,
+        "INSERT INTO users (email, password_hash, role) VALUES ($1, 'h', 'user') RETURNING id",
+        email,
+    )
+    assert isinstance(value, uuid.UUID)
+    return value
+
+
+async def test_adresse_verifiee_dans_une_autre_casse_se_rattache_au_compte_existant(
+    app: FastAPI,
+) -> None:
+    # Une configuration couvre le domaine : sans rattachement, un second compte naîtrait.
+    await _config(app, ["exemple.fr"])
+    owner = await _account(app, "jean.dupont@exemple.fr")
+    claims = VerifiedClaims(subject="s20", email="Jean.Dupont@exemple.fr", email_verified=True)
+    assert await _resolve(app, claims) == LinkDecision(LinkOutcome.LINKED_EXISTING, owner)
+    assert await _users(app) == 1
+    pinned = await db_fetchval(app, "SELECT user_id FROM user_identities WHERE subject = 's20'")
+    assert pinned == owner
+    # L'adresse du compte ne prend pas la casse du fournisseur.
+    assert await db_fetchval(app, "SELECT email FROM users") == "jean.dupont@exemple.fr"
+
+
+async def test_creation_refusee_par_la_base_se_rattache_au_compte_sans_erreur(
+    app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Le compte naît entre la lecture et l'écriture : la lecture ne l'a pas vu, c'est
+    # l'index unique insensible à la casse qui refuse le second compte.
+    owner = await _account(app, "jean.dupont@exemple.fr")
+    real = oidc_service.db_find_user_ids_by_email
+    asked: list[str] = []
+
+    async def blind_once(conn: Any, email: str) -> list[uuid.UUID]:
+        asked.append(email)
+        return [] if len(asked) == 1 else await real(conn, email)
+
+    monkeypatch.setattr(oidc_service, "db_find_user_ids_by_email", blind_once)
+    claims = VerifiedClaims(subject="s21", email="Jean.Dupont@exemple.fr", email_verified=True)
+    assert await _resolve(app, claims) == LinkDecision(LinkOutcome.LINKED_EXISTING, owner)
+    assert await _users(app) == 1
+    assert len(asked) == 2

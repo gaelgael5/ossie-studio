@@ -26,6 +26,7 @@ from mcp.client.streamable_http import streamable_http_client
 from mcp.shared.auth import OAuthClientInformationFull, OAuthClientMetadata, OAuthToken
 
 from ossie_studio.mcp_surface.catalog import CATALOG, READ_PRIMITIVES
+from ossie_studio.oauth.redirects import redirect_uri_allowed
 from ossie_studio.oidc.redirect import safe_next
 from tests.conftest import ADMIN_EMAIL, ADMIN_PASSWORD, bootstrap_admin, create_plain_user, login
 from tests.mcp_helpers import tool_names
@@ -480,6 +481,164 @@ async def test_pkce_absent_ou_non_s256_et_redirect_uri_inconnue_refuses(
     assert unknown_redirect.status_code == 400
     async with app.state.pool.acquire() as conn:
         assert await conn.fetchval("SELECT count(*) FROM oauth_authorization_requests") == 0
+
+
+# --- Adresse de retour : jamais un schéma qui exécute du script (ticket 6c684154) --------
+
+# L'écran de consentement navigue vers l'adresse rendue, dans l'origine d'Ossie-studio.
+EXECUTABLE_REDIRECTS = [
+    "javascript:fetch(`/api/session`).then(r=>r.text()).then(alert)//",
+    "JavaScript:alert(1)",
+    " javascript:alert(1)",
+    "\tjavascript:alert(1)",
+    "java\tscript:alert(1)",
+    "javascript://https://claude.ai/%0aalert(1)",
+    "data:text/html,<script>alert(1)</script>",
+    "vbscript:msgbox(1)",
+    "file:///etc/passwd",
+    "blob:https://ossie.example.org/1b2c",
+    "about:blank",
+]
+ALLOWED_REDIRECTS = [
+    "https://claude.ai/api/mcp/auth_callback",
+    "http://localhost:3118/callback",
+    "http://127.0.0.1:53211/callback",
+    "http://[::1]:53211/callback",
+]
+
+
+@pytest.mark.parametrize("uri", ALLOWED_REDIRECTS)
+def test_adresse_de_retour_https_ou_boucle_locale_admise(uri: str) -> None:
+    assert redirect_uri_allowed(uri)
+
+
+@pytest.mark.parametrize(
+    "uri",
+    [
+        *EXECUTABLE_REDIRECTS,
+        # http hors de la boucle locale, y compris les noms qui lui ressemblent.
+        "http://example.org/callback",
+        "http://localhost.attaquant.example.org/callback",
+        "http://127.0.0.1.attaquant.example.org/callback",
+        "http://attaquant.example.org\\@localhost/callback",
+        # Schémas propres à une application native : refusés tant que Gael n'a pas tranché.
+        "cursor://anysphere.cursor-retrieval/oauth/callback",
+        "vscode://vscode.github-authentication/did-authenticate",
+        # Sans hôte, relative, vide.
+        "https:alert(1)",
+        "//attaquant.example.org/callback",
+        "/oauth/consent",
+        "",
+    ],
+)
+def test_adresse_de_retour_hors_liste_refusee(uri: str) -> None:
+    assert not redirect_uri_allowed(uri)
+
+
+async def _register_raw(http: AsyncClient, redirect_uris: list[str]) -> Any:
+    return await http.post(
+        f"{BASE}/register",
+        json={
+            "client_name": "Claude",
+            "redirect_uris": redirect_uris,
+            "token_endpoint_auth_method": "none",
+        },
+    )
+
+
+async def test_enregistrement_refuse_une_adresse_de_retour_executable(
+    app: FastAPI, admin: AsyncClient
+) -> None:
+    async with AsyncClient(transport=ASGITransport(app=app), base_url=BASE) as http:
+        for uri in EXECUTABLE_REDIRECTS:
+            response = await _register_raw(http, [uri])
+            assert response.status_code == 400, uri
+            assert response.json()["error"] == "invalid_redirect_uri", uri
+        # Une seule adresse fautive suffit à refuser tout l'enregistrement.
+        mixed = await _register_raw(http, [REDIRECT, "javascript:alert(1)"])
+        assert mixed.status_code == 400 and mixed.json()["error"] == "invalid_redirect_uri"
+        native = await _register_raw(http, ["cursor://anysphere.cursor-retrieval/oauth/callback"])
+        assert native.status_code == 400 and native.json()["error"] == "invalid_redirect_uri"
+    async with app.state.pool.acquire() as conn:
+        assert await conn.fetchval("SELECT count(*) FROM oauth_clients") == 0
+
+
+async def test_enregistrement_accepte_https_et_boucle_locale(
+    app: FastAPI, admin: AsyncClient
+) -> None:
+    async with AsyncClient(transport=ASGITransport(app=app), base_url=BASE) as http:
+        for uri in ALLOWED_REDIRECTS:
+            response = await _register_raw(http, [uri])
+            assert response.status_code == 201, (uri, response.text)
+            assert response.json()["redirect_uris"] == [uri]
+        together = await _register_raw(http, ALLOWED_REDIRECTS)
+        assert together.status_code == 201, together.text
+    async with app.state.pool.acquire() as conn:
+        registered = await conn.fetchval("SELECT count(*) FROM oauth_clients")
+    assert registered == len(ALLOWED_REDIRECTS) + 1
+
+
+async def _legacy_request(app: FastAPI, http: AsyncClient, redirect_uri: str) -> str:
+    """Demande de consentement d'un client enregistré avant le contrôle des adresses."""
+    info = OAuthClientInformationFull.model_validate(
+        {
+            "client_id": str(uuid.uuid4()),
+            "client_name": "Claude",
+            "redirect_uris": [redirect_uri],
+            "token_endpoint_auth_method": "none",
+            "grant_types": ["authorization_code", "refresh_token"],
+            "response_types": ["code"],
+            "scope": "mcp",
+        }
+    )
+    async with app.state.pool.acquire() as conn:
+        await conn.execute(
+            "INSERT INTO oauth_clients (client_id, client_name, metadata) VALUES ($1, $2, $3)",
+            info.client_id,
+            "Claude",
+            info.model_dump(mode="json", exclude_none=True),
+        )
+    # Sans `redirect_uri` : l'unique adresse enregistrée est retenue.
+    response = await http.get(
+        f"{BASE}/authorize",
+        params={
+            "response_type": "code",
+            "client_id": info.client_id,
+            "code_challenge": _challenge(secrets.token_urlsafe(48)),
+            "code_challenge_method": "S256",
+            "state": "etat-1",
+        },
+    )
+    assert response.status_code == 302, response.text
+    return _query(response.headers["location"])["request"]
+
+
+@pytest.mark.parametrize("action", ["approve", "deny"])
+async def test_client_deja_en_base_avec_adresse_executable_jamais_rendue(
+    app: FastAPI, admin: AsyncClient, capsys: pytest.CaptureFixture[str], action: str
+) -> None:
+    hostile = "javascript:fetch(`/api/session`).then(r=>r.text()).then(alert)//"
+    lecture = await _profile_id(app)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url=BASE) as http:
+        request_id = await _legacy_request(app, http, hostile)
+    capsys.readouterr()
+
+    response = await admin.post(
+        f"/api/oauth/requests/{request_id}/{action}",
+        json={"agent_profile_id": lecture} if action == "approve" else None,
+    )
+
+    assert response.status_code == 400, response.text
+    assert response.json() == {"error": "oauth_redirect_uri_refused", "error_args": {}}
+    async with app.state.pool.acquire() as conn:
+        # Aucun code émis, et la demande est consommée.
+        assert await conn.fetchval("SELECT count(*) FROM oauth_codes") == 0
+        assert await conn.fetchval("SELECT count(*) FROM oauth_authorization_requests") == 0
+    again = await admin.post(f"/api/oauth/requests/{request_id}/deny")
+    assert again.status_code == 404 and again.json()["error"] == "oauth_request_not_found"
+    refused = _events(capsys.readouterr().out, "oauth_redirect_uri_refused")
+    assert len(refused) == 1 and refused[0]["author"] == ADMIN_EMAIL
+    assert refused[0]["scheme"] == "javascript"
 
 
 async def test_codes_et_jetons_stockes_par_empreinte(app: FastAPI, admin: AsyncClient) -> None:

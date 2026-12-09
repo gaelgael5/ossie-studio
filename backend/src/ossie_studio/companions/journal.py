@@ -60,9 +60,18 @@ async def purge(conn: asyncpg.Connection, days: int) -> int:
     return int(done.split()[-1])
 
 
+def follow_turn(state: Any, user_id: uuid.UUID, companion_id: str, turn_id: uuid.UUID) -> None:
+    """Le tour accepté devient le tour en cours de la personne avec ce compagnon : les
+    appels d'outils qui arrivent par la surface MCP s'y rattachent.
+
+    À part de `start_turn` (ticket 6c37b0a7) : un message est rangé au journal avant de
+    savoir s'il sera accepté, et un envoi refusé (« compagnon occupé ») ne doit pas
+    détourner vers lui les appels d'outils du tour qui tourne encore."""
+    _turns(state)[(user_id, companion_id)] = turn_id
+
+
 async def start_turn(
     conn: asyncpg.Connection,
-    state: Any,
     *,
     user_id: uuid.UUID,
     companion_id: str,
@@ -72,10 +81,10 @@ async def start_turn(
     prompt: str,
     keep_days: int,
 ) -> uuid.UUID:
-    """Ouvre le tour : purge ce qui a passé la durée de conservation, range le message."""
+    """Ouvre le tour : purge ce qui a passé la durée de conservation, range le message.
+    Il ne devient le tour en cours qu'une fois accepté (`follow_turn`)."""
     await purge(conn, keep_days)
     turn_id = uuid.uuid4()
-    _turns(state)[(user_id, companion_id)] = turn_id
     await conn.execute(
         "INSERT INTO companion_journal "
         "(turn_id, user_id, companion_id, kind, content, context, attachments, prompt) "

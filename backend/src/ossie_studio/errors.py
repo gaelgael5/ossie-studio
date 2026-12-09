@@ -35,6 +35,8 @@ ERROR_CODES: tuple[str, ...] = (
     "signup_config_team_unknown",
     "signup_config_profile_unknown",
     "signup_config_profile_admin",
+    # Équipe d'arrivée qui porte le profil Administrateur (ticket ffdb14e7).
+    "signup_config_team_admin",
     "signup_disabled",
     "signup_domain_refused",
     "signup_rate_limited",
@@ -71,6 +73,7 @@ ERROR_CODES: tuple[str, ...] = (
     "credential_write_unverifiable",
     "connection_not_found",
     "connection_in_use",
+    "connection_used_by_sources",
     "connection_secret_invalid",
     "space_name_taken",
     "space_repo_taken",
@@ -250,6 +253,7 @@ ERROR_CODES: tuple[str, ...] = (
     "draft_archive_invalid",
     "draft_archive_too_large",
     "draft_restore_forbidden",
+    "draft_restore_connection",
     "merge_collected_readonly",
     "merge_choice_invalid",
     "merge_value_invalid",
@@ -492,6 +496,8 @@ ERROR_CODES: tuple[str, ...] = (
     "agent_profile_not_found",
     "agent_profile_beyond_rights",
     "oauth_request_not_found",
+    # Adresse de retour d'un client OAuth hors liste admise (ticket 6c684154).
+    "oauth_redirect_uri_refused",
     "agent_profile_not_usable",
     "agent_connection_not_found",
     "agent_connection_revoked",
@@ -705,6 +711,8 @@ ERROR_CODES: tuple[str, ...] = (
     "import_api_oauth2_token_http_error",
     "import_api_oauth2_token_invalid_response",
     "import_api_oauth2_token_unreachable",
+    # Imports par API : adresse qui ne mène pas à une machine publique (ticket 5172f09c).
+    "import_api_address_forbidden",
     "companion_unknown",
     "companion_not_accepted",
     "companion_token_missing",
@@ -787,7 +795,13 @@ ERROR_CODES: tuple[str, ...] = (
     # Droits par genre (ticket e33f145d) : l'action n'est pas permise sur ce type par le
     # réglage d'un profil (`kind` : `cartographie-objet:application`…, `action`).
     "kind_forbidden",
+    # Pool de connexions épuisé au-delà du délai d'attente (ticket 924b77ee) : 503, le
+    # serveur est occupé et la requête peut être retentée.
+    "database_busy",
 )
+
+# Le code ci-dessus, nommé pour ceux qui le rendent hors des routes (garde MCP).
+DATABASE_BUSY = "database_busy"
 
 
 class ApiError(Exception):
@@ -812,3 +826,10 @@ async def api_error_handler(_: Request, exc: Exception) -> JSONResponse:
     return JSONResponse(
         {"error": exc.code, "error_args": exc.args_dict}, status_code=exc.status_code
     )
+
+
+async def pool_busy_handler(_: Request, _exc: Exception) -> JSONResponse:
+    """Aucune connexion du pool dans le délai (`db.PoolBusyError`, ticket 924b77ee) : 503
+    et un code traduit plutôt qu'un 500 muet — rien n'est cassé, le serveur est occupé,
+    et l'écran peut dire de réessayer."""
+    return JSONResponse({"error": DATABASE_BUSY, "error_args": {}}, status_code=503)

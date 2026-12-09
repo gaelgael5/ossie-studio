@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import hashlib
+import traceback
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+import structlog
 import yaml
 
 from ossie_studio.parsers.application import extend_file, is_extend_name, validate_functions
@@ -36,6 +38,42 @@ from ossie_studio.parsers.conventions import (
 TECH_MANIFEST_VERSION = 2
 RAW_DIR = "raw"
 TECH_MANIFEST_NAME = "manifest.yaml"
+
+# Cause d'une exception **inattendue** d'un parseur ou du validateur sur un groupe de
+# fichiers (ticket d9de1dd8) : un défaut du parseur, pas du fichier — l'écran le dit.
+PARSER_CRASHED = "parser_crashed"
+# Le message d'une exception peut recopier le contenu d'un fichier : le compte rendu et
+# la table de travail n'en gardent que le début, le journal garde tout.
+CRASH_DETAIL_MAX = 300
+# Parseurs de code (ceux du moteur tree-sitter, `parsers/treesitter.py`) : la garde des
+# exceptions inattendues ne les couvre PAS. Écart VOLONTAIRE et provisoire : la Latitude
+# des tickets d9de1dd8 et 65d21f93 réserve à Gael de dire si elle doit les couvrir (elle
+# peut masquer un défaut de parseur derrière une ligne d'erreur). D'ici sa réponse leur
+# comportement est celui d'avant : l'exception remonte, la collecte échoue. S'il répond
+# oui, vider cet ensemble suffit (les deux gardes le consultent).
+UNGUARDED_PARSERS = frozenset({"apex", "csharp", "kotlin-java", "python", "typescript"})
+
+log = structlog.get_logger(__name__)
+
+
+def crash_detail(exc: Exception) -> str:
+    """Ce que le compte rendu dit d'une exception inattendue : son type et son message."""
+    text = f"{type(exc).__name__}: {exc}"
+    return text if len(text) <= CRASH_DETAIL_MAX else f"{text[: CRASH_DETAIL_MAX - 1]}…"
+
+
+def log_crash(event: str, exc: Exception, **context: object) -> None:
+    """Journalise une exception inattendue d'un parseur : la ligne d'erreur du compte
+    rendu ne doit pas masquer le défaut (ticket d9de1dd8). Type, message et pile sont
+    des champs explicites plutôt que `log.exception` : hors terminal, la configuration
+    des journaux n'a pas de mise en forme de `exc_info` et n'écrirait que `true`."""
+    log.error(
+        event,
+        error_type=type(exc).__name__,
+        error=str(exc),
+        traceback="".join(traceback.format_exception(exc)),
+        **context,
+    )
 
 
 def checksum(data: bytes) -> str:
@@ -197,6 +235,14 @@ def run_collection(
                 produced = handled[path].parse({path: source_files[path]})
             except ParserError:
                 produced = []
+            except Exception:
+                # Exception inattendue (ticket d9de1dd8) : le fichier n'est groupé avec
+                # aucun autre. Rien n'est dit ici : la lecture de son groupe, plus bas,
+                # lèvera de nouveau et portera l'erreur et sa trace. Sauf parseur de
+                # code, hors garde tant que Gael n'a pas répondu (`UNGUARDED_PARSERS`).
+                if handled[path].id in UNGUARDED_PARSERS:
+                    raise
+                produced = []
             dest_of[path] = {_destination_name(o.key) for o in produced}
         else:
             dest_of[path] = set()
@@ -206,14 +252,26 @@ def run_collection(
         for dest in dests:
             dest_to_sources.setdefault(dest, set()).add(source)
 
+    # Un groupe réunit les fichiers reliés **de proche en proche** par une destination
+    # commune (ticket dc828bc7), pas seulement ceux à un saut du fichier à relire. Un
+    # groupe réécrit tous les objets qu'il produit : s'il lui manque un fichier d'un de
+    # ces objets (l'autre part d'une classe portée par un fichier voisin), l'objet est
+    # réécrit sans cette part, sans erreur. Le fichier disparu d'un objet partagé
+    # (bug 58995a14) suit la même règle : ses voisins sont des points de départ.
     groups: list[set[str]] = []
     seen: set[str] = set()
     for source in sorted(dirty):
         if source in seen:
             continue
-        group: set[str] = {source}
-        for dest in dest_of.get(source, set()):
-            group |= {s for s in dest_to_sources.get(dest, set()) if s in handled}
+        group: set[str] = set()
+        pending = [source]
+        while pending:
+            current = pending.pop()
+            if current in group:
+                continue
+            group.add(current)
+            for dest in dest_of.get(current, set()):
+                pending.extend(dest_to_sources.get(dest, set()))
         groups.append(group)
         seen |= group
 
@@ -244,32 +302,45 @@ def run_collection(
     for group in groups:
         parser = handled[next(iter(group))]
         files = {s: source_files[s] for s in sorted(group)}
+        # Une seule garde pour la lecture et la validation (ticket d9de1dd8) : un parseur
+        # peut lever lui-même une `ConventionError`, le validateur une exception
+        # inattendue. Ce qui est rattrapé ne met en erreur que ce groupe, rien n'en est écrit.
+        failure: tuple[str, str] | None = None
+        # Ce qui était déjà rattrapé le reste pour tous (`ParserError` à la lecture,
+        # conventions à la validation). Le reste est la garde nouvelle : pas pour un
+        # parseur de code tant que Gael n'a pas répondu (`UNGUARDED_PARSERS`).
+        guarded = parser.id not in UNGUARDED_PARSERS
+        validating = False
         try:
             objects, notes = parse_with_notes(parser, files)
-        except ParserError as exc:
-            for source in sorted(group):
-                plan.errors.append(CollectError(source=source, cause=exc.code, detail=exc.detail))
-                plan.statuses[source] = STATUT_ERREUR
-            continue
-        # Validateur partagé des conventions : un schéma non conforme fait échouer
-        # la lecture du fichier concerné ; il n'est jamais écrit.
-        try:
+            validating = True
+            # Validateur partagé des conventions : un schéma non conforme fait échouer
+            # la lecture du fichier concerné ; il n'est jamais écrit.
             for obj in objects:
                 validate_schema(load_schema(obj.schema))
                 if obj.extend is not None:
                     validate_functions(load_schema(obj.extend))
+        except ParserError as exc:
+            failure = (exc.code, exc.detail)
         except ConventionError as exc:
-            for source in sorted(group):
-                plan.errors.append(
-                    CollectError(source=source, cause=f"convention:{exc.rule}", detail=exc.detail)
-                )
-                plan.statuses[source] = STATUT_ERREUR
-            continue
+            if not (validating or guarded):
+                raise
+            failure = (f"convention:{exc.rule}", exc.detail)
         except SchemaReadError as exc:
+            if not (validating or guarded):
+                raise
+            failure = ("convention:unreadable", str(exc))
+        except Exception as exc:
+            if not guarded:
+                raise
+            # Défaut du parseur sur un fichier tiers (AttributeError, RecursionError…) :
+            # rattrapé au plus près pour ne perdre que ce groupe, pas la collecte de la
+            # source. `Exception` et non `BaseException` : une annulation n'est pas avalée.
+            log_crash("parser_crashed", exc, parser=parser.id, files=sorted(group))
+            failure = (PARSER_CRASHED, crash_detail(exc))
+        if failure is not None:
             for source in sorted(group):
-                plan.errors.append(
-                    CollectError(source=source, cause="convention:unreadable", detail=str(exc))
-                )
+                plan.errors.append(CollectError(source=source, cause=failure[0], detail=failure[1]))
                 plan.statuses[source] = STATUT_ERREUR
             continue
         plan.notes.extend(notes)

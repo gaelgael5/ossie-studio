@@ -43,6 +43,10 @@ class RawCollection:
     deleted: int
     unchanged: int
     reevaluated: int
+    # Libellé et type de la source à sa collecte (ticket 490a4b3c) : ce que l'Explorateur
+    # montre d'une source que la vue de la personne ne déclare pas. Vides avant 0094.
+    source_label: str = ""
+    source_type: str = ""
 
     @classmethod
     def from_row(cls, row: asyncpg.Record) -> RawCollection:
@@ -57,6 +61,8 @@ class RawCollection:
             deleted=row["deleted"],
             unchanged=row["unchanged"],
             reevaluated=row["reevaluated"],
+            source_label=row["source_label"],
+            source_type=row["source_type"],
         )
 
 
@@ -72,6 +78,8 @@ class CollectionInfo:
     deleted: int = 0
     unchanged: int = 0
     reevaluated: int = 0
+    source_label: str = ""
+    source_type: str = ""
 
 
 @dataclass(frozen=True)
@@ -142,20 +150,27 @@ async def db_store_collection(
     """Inscrit une collecte : `after` devient l'état raw de la source, `before` (l'état
     lu au départ de la collecte) devient la version précédente. Un objet modifié est
     écrasé (sa version d'avant gardée), un objet disparu est retiré, les autres passent
-    « inchangé ». Une seule transaction : l'état n'est jamais à moitié écrit."""
+    « inchangé ». Une seule transaction : l'état n'est jamais à moitié écrit.
+
+    `before` date du départ de la collecte, des minutes plus tôt : la base a pu changer
+    depuis (source supprimée dans un autre brouillon, exclusion enregistrée). Les états
+    « nouveau / modifié / inchangé » viennent de l'écart `before` → `after` ; ce qui est
+    écrit et retiré vient de l'état **réel** de la base, lu ici (ticket 4e64ba7b)."""
     diff = diff_raw(before, after)
     async with conn.transaction():
         collected_at = await conn.fetchval(
             "INSERT INTO raw_collections (space_id, source_slug, collected_at, changed_at, "
             "source_head, branch_slug, collected_by, added, modified, deleted, unchanged, "
-            "reevaluated) VALUES ($1, $2, now(), now(), $3, $4, $5, $6, $7, $8, $9, $10) "
+            "reevaluated, source_label, source_type) "
+            "VALUES ($1, $2, now(), now(), $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) "
             "ON CONFLICT (space_id, source_slug) DO UPDATE SET "
             "collected_at = EXCLUDED.collected_at, changed_at = EXCLUDED.changed_at, "
             "source_head = EXCLUDED.source_head, "
             "branch_slug = EXCLUDED.branch_slug, collected_by = EXCLUDED.collected_by, "
             "added = EXCLUDED.added, modified = EXCLUDED.modified, "
             "deleted = EXCLUDED.deleted, unchanged = EXCLUDED.unchanged, "
-            "reevaluated = EXCLUDED.reevaluated "
+            "reevaluated = EXCLUDED.reevaluated, "
+            "source_label = EXCLUDED.source_label, source_type = EXCLUDED.source_type "
             "RETURNING collected_at",
             space_id,
             source_slug,
@@ -167,7 +182,25 @@ async def db_store_collection(
             info.deleted,
             info.unchanged,
             info.reevaluated,
+            info.source_label,
+            info.source_type,
         )
+        # Ce que la base porte vraiment à cet instant (ticket 4e64ba7b). Écrire le seul
+        # écart avec `before` laissait un raw amputé quand une autre requête avait retiré
+        # des fichiers pendant la collecte : un objet « inchangé » n'était pas réécrit, et
+        # l'index le disant déjà traité, aucune collecte suivante ne le rendait. La ligne
+        # de `raw_collections` écrite ci-dessus, puis `FOR UPDATE`, tiennent les autres
+        # écritures de ce raw à l'écart jusqu'à la fin de cette transaction, qui est
+        # courte : aucun verrou n'est tenu pendant la collecte elle-même.
+        actual = {
+            row["path"]: row["checksum"]
+            for row in await conn.fetch(
+                "SELECT path, checksum FROM raw_objects "
+                "WHERE space_id = $1 AND source_slug = $2 FOR UPDATE",
+                space_id,
+                source_slug,
+            )
+        }
         # Ce qui était nouveau ou modifié à la collecte d'avant ne l'est plus : la
         # version précédente de chaque objet devient sa version actuelle.
         await conn.execute(
@@ -177,15 +210,24 @@ async def db_store_collection(
             space_id,
             source_slug,
         )
-        if diff.removed:
+        gone = sorted(path for path in actual if path not in after)
+        if gone:
             await conn.execute(
                 "DELETE FROM raw_objects WHERE space_id = $1 AND source_slug = $2 "
                 "AND path = ANY($3::text[])",
                 space_id,
                 source_slug,
-                diff.removed,
+                gone,
             )
-        rows = [
+        # Un objet inchangé pour la collecte n'est réécrit que si la base ne le porte
+        # plus tel quel (retiré ou réécrit entre-temps) : la comparaison reste par
+        # contenu, sinon tout passerait par une réécriture à chaque collecte.
+        restored = [
+            (path, after[path], digest, STATE_UNCHANGED, None, digest)
+            for path in diff.unchanged
+            if actual.get(path) != (digest := checksum(after[path].encode("utf-8")))
+        ]
+        rows = restored + [
             (path, content, checksum(content.encode("utf-8")), STATE_NEW, None, None)
             for path, content in sorted(diff.added.items())
         ] + [
@@ -343,6 +385,14 @@ async def db_prune_raw(
     qu'elle était ; un fichier réécrit garde sa version de la collecte d'avant (un
     fichier inchangé passe donc « modifié »). Une seule transaction."""
     async with conn.transaction():
+        # Même ordre de verrous que `db_store_collection` — la ligne de la collecte
+        # d'abord, ses fichiers ensuite (ticket 4e64ba7b). Sans cela les deux écritures,
+        # prises en sens inverse, peuvent s'interbloquer et la base en annule une.
+        await conn.execute(
+            "SELECT 1 FROM raw_collections WHERE space_id = $1 AND source_slug = $2 FOR UPDATE",
+            space_id,
+            source_slug,
+        )
         if removed:
             await conn.execute(
                 "DELETE FROM raw_objects WHERE space_id = $1 AND source_slug = $2 "

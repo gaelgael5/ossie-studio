@@ -14,7 +14,7 @@ from fastapi import FastAPI
 from httpx import AsyncClient
 
 from ossie_studio.drafts import archive as archive_module
-from tests.space_fixture import ApiSpace, forge_edit, make_api_space
+from tests.space_fixture import ApiSpace, forge_edit, forge_symlink, make_api_space
 
 # Un objet que l'écran écrit sans réseau : un contrat de l'espace Contrats (la source
 # `openapi` qui servait ici a quitté les Sources, ticket e3ea0336).
@@ -329,6 +329,43 @@ async def test_restaurer_sans_le_droit_du_domaine_refusee(
     response = await _restore(sp, saved)
     assert response.status_code == 200, response.text
     assert (await _draft(sp))["count"] == 1
+
+
+async def test_restaurer_sur_un_lien_du_depot_refusee_sans_ecrire_hors_de_la_vue(
+    sp: ApiSpace,
+) -> None:
+    """Ticket 280c9dc9 : le chemin de l'archive est, sur la branche, un lien symbolique
+    poussé sur la forge vers un fichier du serveur. La restauration est refusée par un
+    code nommé, et rien n'est écrit à travers le lien."""
+    await _declare(sp)
+    saved = await _backup(sp)
+    deleted = await sp.client.delete(f"{sp.base}/contrats/CTR-X")
+    assert deleted.status_code == 204, deleted.text
+    victim = sp.tmp / "askpass-du-serveur.sh"
+    victim.write_text("intact\n")
+    forge_symlink(sp, {MANIFEST: str(victim)})
+    response = await _restore(sp, saved)
+    assert response.status_code == 400, response.text
+    assert response.json()["error"] == "draft_path_invalid"
+    assert (await _draft(sp))["count"] == 0  # rien n'a été restauré
+    assert victim.read_text() == "intact\n"
+
+
+async def test_brouillon_rattrape_par_un_lien_du_depot_reste_utilisable(sp: ApiSpace) -> None:
+    """Ticket 280c9dc9 : l'objet est déjà au brouillon quand quelqu'un pousse un lien à
+    son chemin. La vue se reconstruit sans écrire à travers le lien, et la personne n'est
+    pas enfermée : elle lit toujours, et peut annuler l'objet."""
+    await _declare(sp)
+    victim = sp.tmp / "askpass-du-serveur.sh"
+    victim.write_text("intact\n")
+    forge_symlink(sp, {MANIFEST: str(victim)})
+    listed = await sp.client.get(f"{sp.base}/contrats")
+    assert listed.status_code == 200, listed.text
+    assert victim.read_text() == "intact\n"
+    reverted = await sp.client.post(f"{sp.base}/draft/revert", json={"paths": [MANIFEST]})
+    assert reverted.status_code == 200, reverted.text
+    assert (await _draft(sp))["count"] == 0
+    assert victim.read_text() == "intact\n"
 
 
 async def test_restaurer_fichier_illisible_ou_trop_gros(

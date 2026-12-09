@@ -247,3 +247,46 @@ async def test_en_direct(grid_space: ApiSpace) -> None:
         "/api/jslt-conditions", json={"conditions": conditions, "objet": {"statut": "actif"}}
     )
     assert hidden.json()["cachees"] == ["date_decommissionnement"]
+
+
+async def test_routes_bornees_jamais_d_erreur_serveur(grid_space: ApiSpace) -> None:
+    """Ticket f285aac7 : les deux routes ouvertes à toute personne connectée répondent par
+    le message de la condition (imbrication, motif à retour arrière, expression trop
+    longue), et refusent par un refus nommé trop de conditions ou un objet trop gros."""
+    client = grid_space.client
+    nested = "(" * 900 + "true" + ")" * 900
+    deep = await client.post("/api/jslt-condition", json={"expression": nested})
+    assert (deep.status_code, deep.json()) == (
+        200,
+        {"affichee": None, "erreur": "expression trop imbriquée"},
+    )
+    slow = {"expression": 'regexismatch($.s, "(a+)+$")', "objet": {"s": "a" * 24 + "!"}}
+    regex = await client.post("/api/jslt-condition", json=slow)
+    assert regex.status_code == 200 and "motif non admis" in regex.json()["erreur"]
+    long = await client.post("/api/jslt-condition", json={"expression": "true or " * 400 + "1"})
+    assert long.status_code == 200 and "expression trop longue" in long.json()["erreur"]
+    live = await client.post(
+        "/api/jslt-conditions", json={"conditions": {"p": nested, "q": "true"}, "objet": {}}
+    )
+    assert (live.status_code, live.json()) == (
+        200,
+        {"cachees": [], "erreurs": {"p": "expression trop imbriquée"}},
+    )
+
+    def refusal(field: str) -> tuple[int, dict[str, object]]:
+        return 413, {"error": "invalid_request", "error_args": {"fields": [field]}}
+
+    grid = {f"p{i}": '$.statut == "x"' for i in range(200)}
+    full = await client.post("/api/jslt-conditions", json={"conditions": grid, "objet": {}})
+    assert (full.status_code, len(full.json()["cachees"])) == (200, 200)
+    many = await client.post(
+        "/api/jslt-conditions", json={"conditions": {**grid, "de_trop": "true"}, "objet": {}}
+    )
+    assert (many.status_code, many.json()) == refusal("conditions_too_many")
+    big = {"texte": "x" * 300_000}
+    for path, body in (
+        ("/api/jslt-condition", {"expression": "true", "objet": big}),
+        ("/api/jslt-conditions", {"conditions": {"p": "true"}, "objet": big}),
+    ):
+        refused = await client.post(path, json=body)
+        assert (refused.status_code, refused.json()) == refusal("objet_too_large")

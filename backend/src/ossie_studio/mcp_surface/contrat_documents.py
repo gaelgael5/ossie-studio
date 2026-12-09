@@ -76,6 +76,7 @@ from ossie_studio.mcp_surface.document_type_base import (
     Location,
 )
 from ossie_studio.problems import Problem
+from ossie_studio.tree_guard import is_plain_file, read_plain_bytes, read_plain_text
 
 STANDARD = "contrat"
 FORMAT: ListFilter = ListFilter(
@@ -269,9 +270,11 @@ def _file(root: Path, path: str | None, parse: Any) -> Document | None:
             return None
         data = raw.content(*found)
         return Document(parse(data) if data is not None else None, version, path)
-    if not (root / path).is_file():
+    # Même règle que l'écran (ticket 15e80eea) : un fichier atteint à travers un lien
+    # symbolique du dépôt est absent, jamais lu ni rendu à l'agent.
+    if not is_plain_file(root, root / path):
         return None
-    data = (root / path).read_bytes()
+    data = read_plain_bytes(root, root / path)
     return Document(parse(data), git_blob_sha(data), path)
 
 
@@ -514,7 +517,8 @@ class _FileContrats:
     def written_text(self, contract: Contract, document_key: str) -> str:
         rel = document_path(contract.domain, contract.key, document_key)
         try:
-            return (self.root / rel).read_text(encoding="utf-8")
+            # Pas à travers un lien symbolique du dépôt (15e80eea) : `LinkedPathError`.
+            return read_plain_text(self.root, self.root / rel)
         except (OSError, UnicodeDecodeError):
             return ""
 

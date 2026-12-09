@@ -1,19 +1,38 @@
 from __future__ import annotations
 
+import asyncio
+import json
 import subprocess
+import threading
 from pathlib import Path
 
 import pytest
+import structlog
 from fastapi import FastAPI
 
 from ossie_studio.drafts.revert import Selection, plan_revert
 from ossie_studio.drafts.store import DraftObject
 from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.models import GitSpace
+from ossie_studio.parsers.base import (
+    STATUT_EN_ATTENTE,
+    STATUT_IGNORE,
+    STATUT_TRAITE,
+    PluginContext,
+    PluginError,
+    PluginResult,
+)
 from ossie_studio.parsers.conventions import load_schema
-from ossie_studio.parsers.demo import _key_from_path
-from ossie_studio.sources.collect import CollectionError, SourceCollector
+from ossie_studio.parsers.csharp import CSharpParser
+from ossie_studio.parsers.demo import DemoJsonSchemaParser, _key_from_path
+from ossie_studio.sources.collect import (
+    PLUGIN_CRASHED,
+    CollectionError,
+    SourceCollector,
+    _read_source_files,
+)
 from ossie_studio.sources.collect_core import (
+    UNGUARDED_PARSERS,
     TechEntry,
     TechManifest,
     dump_tech_manifest,
@@ -26,6 +45,7 @@ from ossie_studio.sources.raw_store import (
     STATE_MODIFIED,
     STATE_NEW,
     STATE_UNCHANGED,
+    db_delete_raw,
     db_get_raw_collection,
     db_get_raw_object,
     db_list_raw_objects,
@@ -34,6 +54,7 @@ from ossie_studio.sources.raw_store import (
 from ossie_studio.sources.service import declare_source, delete_source, update_source
 from ossie_studio.spaces.views import DraftState, DraftViewManager
 from tests.draft_helpers import DraftCollector, draft_workdir, raw_copy_dir
+from tests.link_repo import SECRET_TEXT, linked_tree
 
 
 def _git(cwd: Path, *args: str) -> str:
@@ -856,3 +877,343 @@ async def test_classe_partielle_un_fichier_exclu_comme_une_suppression(
     # Puis plus rien à relire.
     again = await _collect(collector, space, src, exclusions=["gen"])
     assert again.modified == 0 and again.deleted == 0
+
+
+def test_lecture_du_code_descendu_ne_suit_aucun_lien_symbolique(tmp_path: Path) -> None:
+    """Ticket dc80d3d8 : le dépôt d'une source porte de vrais liens symboliques (recréés
+    par git) vers des fichiers du serveur. Aucun n'est lu : ni lien absolu, ni relatif
+    qui sort du clone, ni chaîne, ni lien cassé, ni dossier lié, ni lien qui reste dans
+    le clone ; les fichiers ordinaires, exclusions et sous-répertoires comme avant."""
+    tree = linked_tree(
+        tmp_path,
+        files={"docs/guide.md": "# Guide\n", "docs/exclu.md": "x\n", "src/a.py": "a = 1\n"},
+        links={
+            "docs/README.md": "{secret}",
+            "docs/relatif.md": "../../serveur/secret.env",
+            "docs/chaine.md": "README.md",
+            "docs/interne.md": "guide.md",
+            "docs/casse.md": "nulle-part.md",
+            "docs/dossier": "{outside}",
+        },
+    )
+    files = _read_source_files(tree.root, exclusions=["docs/exclu.md"])
+    # `.git` : le fichier que `git worktree add` pose à la racine de l'arbre extrait.
+    files.pop(".git")
+    assert files == {"docs/guide.md": b"# Guide\n", "src/a.py": b"a = 1\n"}
+    assert all(SECRET_TEXT.encode() not in data for data in files.values())
+    assert _read_source_files(tree.root, directories=["docs"], patterns=["*.md"]) == {
+        "docs/exclu.md": b"x\n",
+        "docs/guide.md": b"# Guide\n",
+    }
+
+
+# --- Bug d9de1dd8 : un parseur qui lève une exception inattendue n'arrête pas la collecte ---
+#
+# Les autres parseurs de la source sont collectés et inscrits, le compte rendu nomme le
+# parseur en échec, et ce qu'il avait produit à la collecte précédente reste tel quel.
+
+_TRAP = "PIEGE"
+_CRASH = "AttributeError: 'str' object has no attribute 'get'"
+_FOO_A = "namespace App; public class Foo { public int A { get; set; } }"
+_FOO_AB = _FOO_A.replace("}", "} public int B { get; set; }", 1)
+
+
+class _FragilePlugin(DemoJsonSchemaParser):
+    """Le parseur de démonstration sous un autre nom : `run` lève une exception inattendue
+    dès qu'un de ses fichiers porte `PIEGE` (le défaut d'un parseur sur un fichier tiers)."""
+
+    id = "fragile"
+    label = "Fragile"
+
+    def __init__(self) -> None:
+        self.log_context: dict[str, object] = {}
+
+    def run(self, context: PluginContext) -> PluginResult:
+        self.log_context = dict(structlog.contextvars.get_contextvars())
+        if any(_TRAP.encode() in data for data in context.contents.values()):
+            raise AttributeError("'str' object has no attribute 'get'")
+        return super().run(context)
+
+
+class _PickyFragilePlugin(_FragilePlugin):
+    """Le même, qui reconnaît ses fichiers par leur contenu (comme un parseur de contrats)."""
+
+    def claims(self, path: str, content: bytes) -> bool:
+        if path.startswith("illisible/"):
+            raise ValueError("contenu non reconnu")
+        return not path.startswith("autre/")
+
+
+def _use_plugins(monkeypatch: pytest.MonkeyPatch, *plugins: object) -> None:
+    monkeypatch.setattr(
+        "ossie_studio.sources.collect.select_code_plugins", lambda _parsers: list(plugins)
+    )
+
+
+async def test_parseur_en_echec_les_autres_sont_inscrits_et_ses_sorties_restent(
+    setup: tuple[DraftCollector, GitSpace, Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Critères 1 et 2, avec un parseur dont le défaut ne dépend d'aucun parseur réel."""
+    collector, space, tmp_path, _ = setup
+    await _base_branch(collector, space)
+    _use_plugins(monkeypatch, _FragilePlugin(), CSharpParser())
+    src, work = _make_bare_with(
+        tmp_path, "src", {"a.schema.json": _schema("A"), "src/Foo.cs": _FOO_A}
+    )
+    first = await _collect(collector, space, src)
+    assert first.errors == []
+    before = await _stored(collector, space)
+    assert {"a.schema.yaml", "manifest-fragile.yaml", "app-foo.schema.yaml"} <= before.keys()
+
+    (work / "a.schema.json").write_text(_TRAP, encoding="utf-8")
+    (work / "src" / "Foo.cs").write_text(_FOO_AB, encoding="utf-8")
+    (work / "src" / "Bar.cs").write_text(_FOO_A.replace("Foo", "Bar"), encoding="utf-8")
+    _push(work)
+    report = await _collect(collector, space, src)
+
+    assert report.errors == [PluginError(source="fragile", cause=PLUGIN_CRASHED, detail=_CRASH)]
+    after = await _stored(collector, space)
+    # Les autres parseurs : inscrits (objet modifié, objet ajouté).
+    assert set(load_schema(after["app-foo.schema.yaml"])["properties"]) == {"A", "B"}
+    assert "app-bar.schema.yaml" in after
+    assert (report.added, report.modified, report.deleted) == (1, 1, 0)
+    # Le parseur en échec : schéma et index de la collecte précédente, octet pour octet.
+    assert after["a.schema.yaml"] == before["a.schema.yaml"]
+    assert after["manifest-fragile.yaml"] == before["manifest-fragile.yaml"]
+    async with collector._pool.acquire() as conn:
+        collection = await db_get_raw_collection(conn, space.id, "api")
+    assert collection is not None and collection.source_head == report.source_commit
+
+    # Le défaut corrigé, la collecte suivante relit le fichier.
+    (work / "a.schema.json").write_text(_schema("A2"), encoding="utf-8")
+    _push(work)
+    fixed = await _collect(collector, space, src)
+    assert fixed.errors == [] and fixed.modified == 1
+    assert load_schema((await _stored(collector, space))["a.schema.yaml"])["title"] == "A2"
+
+
+async def test_parseur_en_echec_ses_fichiers_sont_en_attente_dans_la_table_de_travail(
+    setup: tuple[DraftCollector, GitSpace, Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Un parseur qui reconnaît ses fichiers par leur contenu partage ses motifs avec
+    d'autres : seuls les fichiers qu'il aurait pris portent l'échec, pas tous ceux du motif."""
+    collector, space, tmp_path, _ = setup
+    await _base_branch(collector, space)
+    _use_plugins(monkeypatch, _PickyFragilePlugin(), CSharpParser())
+    src, _ = _make_bare_with(
+        tmp_path,
+        "src",
+        {
+            "a.schema.json": _TRAP,
+            "b.schema.json": _schema("B"),
+            "autre/c.schema.json": _schema("C"),
+            "illisible/d.schema.json": _schema("D"),
+            "src/Foo.cs": _FOO_A,
+        },
+    )
+    report = await _collect(collector, space, src)
+    rows = {f.path: (f.statut, f.message) for f in report.files}
+    waiting = (STATUT_EN_ATTENTE, f"{PLUGIN_CRASHED}\nfragile: {_CRASH}")
+    assert rows == {
+        "a.schema.json": waiting,
+        "b.schema.json": waiting,
+        # Non reconnu par le parseur : il ne l'aurait pas pris.
+        "autre/c.schema.json": (STATUT_IGNORE, ""),
+        # La reconnaissance lève : c'est peut-être le fichier fautif, il porte l'échec.
+        "illisible/d.schema.json": waiting,
+        "src/Foo.cs": (STATUT_TRAITE, ""),
+    }
+    assert [e.source for e in report.errors] == ["fragile"]
+
+
+async def test_parseur_en_echec_journalise_avec_le_parseur_la_source_et_la_pile(
+    setup: tuple[DraftCollector, GitSpace, Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Critère 3 : la ligne du compte rendu ne remplace pas la trace du défaut."""
+    collector, space, tmp_path, _ = setup
+    await _base_branch(collector, space)
+    plugin = _FragilePlugin()
+    _use_plugins(monkeypatch, plugin)
+    events: list[tuple[str, dict[str, object]]] = []
+
+    class _Spy:
+        def error(self, event: str, **kw: object) -> None:
+            events.append((event, kw))
+
+    monkeypatch.setattr("ossie_studio.sources.collect_core.log", _Spy())
+    src, _ = _make_bare_with(tmp_path, "src", {"a.schema.json": _TRAP})
+    await _collect(collector, space, src)
+    assert [name for name, _ in events] == ["collect_plugin_crashed"]
+    crash = events[0][1]
+    assert (crash["plugin"], crash["slug"], crash["space_id"]) == ("fragile", "api", str(space.id))
+    assert (crash["error_type"], crash["error"]) == (
+        "AttributeError",
+        "'str' object has no attribute 'get'",
+    )
+    assert str(crash["traceback"]).startswith("Traceback") and "in run" in str(crash["traceback"])
+    # Dans le fil du parseur, le journal connaît la source : une erreur rattrapée plus près
+    # (un groupe de fichiers, dans `run_collection`) la porte aussi.
+    assert plugin.log_context == {"space_id": str(space.id), "slug": "api", "plugin": "fragile"}
+    # Et ce contexte ne déborde pas sur la suite de la tâche.
+    assert structlog.contextvars.get_contextvars() == {}
+
+
+@pytest.mark.parametrize("parser_id", sorted(UNGUARDED_PARSERS))
+async def test_parseur_de_code_en_echec_la_collecte_echoue_comme_avant(
+    setup: tuple[DraftCollector, GitSpace, Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    parser_id: str,
+) -> None:
+    """Question ouverte à Gael (Latitude des tickets d9de1dd8 et 65d21f93) : la garde
+    doit-elle couvrir les parseurs de code ? Tant qu'il n'a pas répondu, leur comportement
+    est celui d'avant : l'exception remonte et rien n'est inscrit."""
+    collector, space, tmp_path, _ = setup
+    await _base_branch(collector, space)
+
+    class _CodeParser(_FragilePlugin):
+        id = parser_id
+
+    _use_plugins(monkeypatch, DemoJsonSchemaParser(), _CodeParser())
+    src, _ = _make_bare_with(tmp_path, "src", {"a.schema.json": _TRAP})
+    with pytest.raises(AttributeError, match="no attribute 'get'"):
+        await _collect(collector, space, src)
+    assert await _stored(collector, space) == {}
+
+
+async def test_fichier_graphql_mal_forme_n_empeche_pas_la_collecte_du_csharp(
+    setup: tuple[DraftCollector, GitSpace, Path, Path],
+) -> None:
+    """Critère 1, avec le fichier du ticket : une introspection GraphQL dont `fields` est
+    une liste de chaînes, à côté d'un fichier C# valide."""
+    collector, space, tmp_path, _ = setup
+    await _base_branch(collector, space)
+    introspection = {
+        "data": {
+            "__schema": {
+                "queryType": {"name": "Query"},
+                "types": [
+                    {"kind": "OBJECT", "name": "Query", "fields": [{"name": "user", "args": [], "type": {"kind": "OBJECT", "name": "User"}}]},  # noqa: E501
+                    {"kind": "OBJECT", "name": "User", "fields": ["id", "name"]},
+                    {"kind": "SCALAR", "name": "ID"},
+                ],
+            }
+        }
+    }
+    src, _ = _make_bare_with(
+        tmp_path, "src", {"g/b.json": json.dumps(introspection), "src/Foo.cs": _FOO_A}
+    )
+    report = await _collect(collector, space, src)
+    assert "app-foo.schema.yaml" in await _stored(collector, space)
+    # Tant que le parseur GraphQL a ce défaut, l'erreur nomme le parseur ; une fois corrigé
+    # (ticket du parseur), elle nommera le fichier. Dans les deux cas elle est dite.
+    assert [e.source for e in report.errors if e.source in ("graphql", "g/b.json")] != []
+
+
+async def test_collecte_annulee_pendant_un_parseur_n_est_pas_avalee(
+    setup: tuple[DraftCollector, GitSpace, Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Critère 5 : la garde rattrape les défauts des parseurs, pas l'annulation."""
+    collector, space, tmp_path, _ = setup
+    await _base_branch(collector, space)
+    loop = asyncio.get_running_loop()
+    started, release = asyncio.Event(), threading.Event()
+
+    class _Slow(_FragilePlugin):
+        def run(self, context: PluginContext) -> PluginResult:
+            loop.call_soon_threadsafe(started.set)
+            release.wait(timeout=30)
+            return super().run(context)
+
+    _use_plugins(monkeypatch, _Slow())
+    src, _ = _make_bare_with(tmp_path, "src", {"a.schema.json": _schema("A")})
+    task = asyncio.create_task(_collect(collector, space, src))
+    try:
+        await asyncio.wait_for(started.wait(), timeout=30)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    finally:
+        release.set()
+    assert await _stored(collector, space) == {}
+
+
+# --- Bug 4e64ba7b : le raw de la source est retiré pendant que la collecte tourne -----------
+
+
+async def test_raw_retire_ailleurs_pendant_la_collecte_le_raw_inscrit_est_complet(
+    setup: tuple[DraftCollector, GitSpace, Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Critère 1, avec la vraie course : la collecte a lu son état de départ et son parseur
+    tourne quand une autre requête retire le raw de la source (ce que fait la suppression
+    de la source dans un autre brouillon). `b` n'a pas changé depuis la collecte d'avant :
+    il doit pourtant être en base à la fin, sans collecte de plus."""
+    collector, space, tmp_path, _ = setup
+    await _base_branch(collector, space)
+    loop = asyncio.get_running_loop()
+    started, release = asyncio.Event(), threading.Event()
+    release.set()  # première collecte : sans attente
+
+    class _Pausing(DemoJsonSchemaParser):
+        def run(self, context: PluginContext) -> PluginResult:
+            loop.call_soon_threadsafe(started.set)
+            release.wait(timeout=30)
+            return super().run(context)
+
+    _use_plugins(monkeypatch, _Pausing())
+    src, work = _make_bare_with(
+        tmp_path, "src", {"a.schema.json": _schema("A"), "b.schema.json": _schema("B")}
+    )
+    await _collect(collector, space, src)
+    first = await _stored(collector, space)
+    assert {"a.schema.yaml", "b.schema.yaml", "manifest-jsonschema-demo.yaml"} <= first.keys()
+
+    (work / "a.schema.json").write_text(_schema("A2"), encoding="utf-8")
+    _push(work)
+    started.clear()
+    release.clear()
+    task = asyncio.create_task(_collect(collector, space, src))
+    try:
+        await asyncio.wait_for(started.wait(), timeout=30)
+        async with collector._pool.acquire() as other:
+            await db_delete_raw(other, space.id, "api")
+        assert await _stored(collector, space) == {}
+    finally:
+        release.set()
+    report = await task
+    stored = await _stored(collector, space)
+    assert sorted(stored) == sorted(first)
+    assert stored["b.schema.yaml"] == first["b.schema.yaml"]
+    assert load_schema(stored["a.schema.yaml"])["title"] == "A2"
+    assert report.modified == 1 and report.errors == []
+
+
+# --- Ticket 490a4b3c : libellé et type de la source inscrits avec la collecte ---------------
+
+
+async def test_collecte_inscrit_le_libelle_et_le_type_de_la_source(
+    setup: tuple[DraftCollector, GitSpace, Path, Path],
+) -> None:
+    """Ce que l'Explorateur montre d'une source à qui ne voit pas son manifeste vient de
+    la collecte : `source_meta` arrive en base avec le raw."""
+    collector, space, tmp_path, _ = setup
+    await _base_branch(collector, space)
+    src, _ = _make_bare_with(tmp_path, "src", {"a.schema.json": _schema("A")})
+    await collector.collect(
+        space=space,
+        branch_slug="work/principale",
+        branch_label="principale",
+        space_username="x",
+        space_token=None,
+        source_slug="api",
+        source_clone_url=src,
+        source_branch="main",
+        source_username="x",
+        source_token=None,
+        author_email="a@a",
+        force=False,
+        source_meta=("API Commandes", "git"),
+    )
+    async with collector._pool.acquire() as conn:
+        collection = await db_get_raw_collection(conn, space.id, "api")
+    assert collection is not None
+    assert (collection.source_label, collection.source_type) == ("API Commandes", "git")

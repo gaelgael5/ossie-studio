@@ -24,14 +24,17 @@ condition sur une propriété obligatoire (même règle que `property_hidden_req
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from functools import lru_cache
+from time import monotonic
 from typing import Any
 
 from ossie_studio.cartographie.computed import BASE_FIELDS, template_problem
+from ossie_studio.condition_guards import MAX_TEXT, guarded_registry
 from ossie_studio.errors import ApiError
 from ossie_studio.imports.jslt_engine import (
     EvaluationError,
+    Limits,
     Template,
     TemplateSyntaxError,
     UnknownFunctionError,
@@ -43,6 +46,18 @@ from ossie_studio.imports.jslt_engine import (
 CONDITION_KEY = "condition"
 # Même borne que les imports et les champs calculés.
 BUDGET = 100_000
+# Une condition est une expression d'une ligne. Bornée AVANT de compiler (ticket
+# f285aac7) : l'analyseur coûte selon la longueur, et `_compiled` garde 512 expressions.
+MAX_CONDITION_LENGTH = 2_000
+# Le temps de calcul des conditions d'UN objet (une grille, une ligne d'une liste) : une
+# condition légitime prend moins d'une milliseconde.
+CONDITIONS_SECONDS = 2.0
+
+
+def condition_limits(clock: Callable[[], float] = monotonic) -> Limits:
+    """Les bornes des conditions d'un objet : un délai commun à toutes, et la taille d'une
+    valeur intermédiaire (`jslt_engine.Limits`)."""
+    return Limits(deadline=clock() + CONDITIONS_SECONDS, max_value=MAX_TEXT, clock=clock)
 
 
 class ConditionError(Exception):
@@ -77,15 +92,40 @@ def record_of(
     return record
 
 
-def evaluate_condition(source: str, record: Mapping[str, Any]) -> bool:
+def too_long(source: str) -> str | None:
+    """Le refus d'une expression trop longue pour une condition, None sinon."""
+    if len(source) <= MAX_CONDITION_LENGTH:
+        return None
+    return f"expression trop longue ({len(source)} caractères, maximum {MAX_CONDITION_LENGTH})"
+
+
+def evaluate_condition(
+    source: str, record: Mapping[str, Any], limits: Limits | None = None
+) -> bool:
     """La propriété est-elle affichée pour cet objet ? Lève `ConditionError` si
-    l'expression ne se compile pas, échoue, ou ne rend ni vrai, ni faux, ni rien."""
+    l'expression est trop longue, ne se compile pas, échoue, dépasse une borne
+    (`limits` : celles de l'objet, communes à ses conditions ; absentes, des bornes neuves),
+    ou ne rend ni vrai, ni faux, ni rien."""
+    reason = too_long(source)
+    if reason is not None:
+        raise ConditionError(reason)
     try:
         template = _compiled(source)
     except (TemplateSyntaxError, UnknownFunctionError, UnsupportedConstructError):
         raise ConditionError(template_problem(source) or "expression illisible") from None
     try:
-        result = evaluate(template, dict(record), BUDGET)
+        # Règle de sécurité (ticket f285aac7) : une condition s'évalue pour toute personne
+        # connectée, dans le processus du serveur. Le registre gardé refuse les appels
+        # qui figent le serveur ou épuisent sa mémoire ; les bornes arrêtent le reste.
+        # Ne pas revenir à `evaluate(template, record, BUDGET)` : la borne en nœuds ne
+        # voit pas le coût d'un nœud.
+        result = evaluate(
+            template,
+            dict(record),
+            BUDGET,
+            registry=guarded_registry(),
+            limits=limits or condition_limits(),
+        )
     except EvaluationError as exc:
         raise ConditionError(exc.message or exc.code) from None
     if result is None or result is False:
@@ -102,12 +142,15 @@ def hidden_by_conditions(
     erreur (propriété → message ; elle reste affichée)."""
     hidden: list[str] = []
     errors: dict[str, str] = {}
+    # Un seul délai pour toutes les conditions de l'objet : sinon une grille de deux cents
+    # conditions lentes ferait deux cents fois le délai (ticket f285aac7).
+    limits = condition_limits()
     for name, entry in settings.items():
         source = condition_of(entry)
         if source is None:
             continue
         try:
-            if not evaluate_condition(source, record):
+            if not evaluate_condition(source, record, limits):
                 hidden.append(name)
         except ConditionError as exc:
             errors[name] = exc.message
@@ -145,6 +188,7 @@ def check_conditions(
             raise ApiError("property_condition_required", property=name)
         if before_settings is not None and condition_of(before_settings.get(name)) == value:
             continue
-        reason = template_problem(value)
+        # Trop longue, elle ne s'évaluerait jamais : refusée avant d'être analysée.
+        reason = too_long(value) or template_problem(value)
         if reason is not None:
             raise ApiError("property_condition_syntax", property=name, message=reason)

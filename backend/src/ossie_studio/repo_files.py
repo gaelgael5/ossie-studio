@@ -12,6 +12,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Protocol
 
+from ossie_studio.tree_guard import crosses_link, is_plain_dir, is_plain_file, read_plain_text
+
 
 class RepoFiles(Protocol):
     def files_in(self, folder: str, suffix: str, *, recursive: bool) -> list[str]:
@@ -28,24 +30,36 @@ class RepoFiles(Protocol):
 
 
 class DiskFiles:
-    """Les fichiers d'une copie de travail."""
+    """Les fichiers d'une copie de travail. Règle de sécurité (ticket 15e80eea) : aucun
+    lien symbolique du dépôt n'est suivi (`tree_guard`) — un fichier lié, ou atteint à
+    travers un dossier lié, n'est ni listé ni lu : il désigne un fichier du serveur."""
 
     def __init__(self, root: Path) -> None:
         self.root = root
 
     def files_in(self, folder: str, suffix: str, *, recursive: bool) -> list[str]:
         base = self.root / folder
-        if not base.is_dir():
+        if not is_plain_dir(self.root, base):
             return []
         pattern = f"*{suffix}"
         found = base.rglob(pattern) if recursive else base.glob(pattern)
-        return [p.relative_to(self.root).as_posix() for p in sorted(found)]
+        # Le dossier de chaque fichier est contrôlé une fois, pas à chaque fichier : la
+        # cartographie liste ainsi des milliers d'objets.
+        linked_dirs: dict[Path, bool] = {}
+        out: list[str] = []
+        for path in sorted(found):
+            parent = path.parent
+            if parent not in linked_dirs:
+                linked_dirs[parent] = crosses_link(self.root, parent)
+            if not linked_dirs[parent] and not path.is_symlink():
+                out.append(path.relative_to(self.root).as_posix())
+        return out
 
     def is_file(self, rel: str) -> bool:
-        return (self.root / rel).is_file()
+        return is_plain_file(self.root, self.root / rel)
 
     def read_text(self, rel: str) -> str:
-        return (self.root / rel).read_text(encoding="utf-8")
+        return read_plain_text(self.root, self.root / rel)
 
 
 Files = Mapping[str, tuple[str, dict[str, Any] | None]]

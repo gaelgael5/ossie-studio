@@ -3,7 +3,7 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router-dom'
 import { api } from '../apiClient'
-import { errorMessages } from '../errors'
+import { errorMessages, translateError } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { PageHeader } from '../components/PageHeader'
 
@@ -14,6 +14,28 @@ import { PageHeader } from '../components/PageHeader'
 /** Navigation de retour vers le client (isolée pour les tests). */
 export const consentNavigation = {
   go: (url: string) => window.location.assign(url),
+}
+
+// `URL.hostname` garde les crochets d'une adresse IPv6.
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
+
+/**
+ * Adresse de retour admise : https, ou http vers la boucle locale (clients natifs).
+ * Même liste que le serveur (`oauth/redirects.py`), à élargir avec lui. Une liste de ce
+ * qui est admis, pas de ce qui est refusé : `window.location.assign` exécute un
+ * `javascript:` dans l'origine d'Ossie-studio, avec la session (ticket 6c684154).
+ */
+function isAllowedRedirect(url: string): boolean {
+  let parsed: URL
+  try {
+    // Sans base : une adresse relative est refusée, et le schéma lu est celui que le
+    // navigateur lira (casse, espaces et tabulations compris).
+    parsed = new URL(url)
+  } catch {
+    return false
+  }
+  if (parsed.protocol === 'https:') return true
+  return parsed.protocol === 'http:' && LOOPBACK_HOSTS.has(parsed.hostname)
 }
 
 export function ConsentPage() {
@@ -31,6 +53,12 @@ export function ConsentPage() {
     retry: false,
   })
   const leave = (result: { redirect_url: string }) => {
+    // Dernière barrière, redondante à dessein avec le refus du serveur : l'adresse vient
+    // d'un client enregistré sans session, l'écran n'y navigue pas sur sa seule parole.
+    if (!isAllowedRedirect(result.redirect_url)) {
+      setMessages([translateError(t, { error: 'oauth_redirect_uri_refused' })])
+      return
+    }
     setLeaving(true)
     consentNavigation.go(result.redirect_url)
   }

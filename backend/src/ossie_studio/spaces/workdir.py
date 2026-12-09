@@ -29,6 +29,7 @@ from ossie_studio.spaces.railmap import (
     VersionAt,
     build_railmap,
 )
+from ossie_studio.tree_guard import crosses_link
 
 log = structlog.get_logger(__name__)
 
@@ -157,7 +158,19 @@ class PublishObject:
 
 
 def write_objects(root: Path, objects: list[PublishObject]) -> None:
-    """Écrit (ou supprime, contenu None) des objets dans un arbre de travail."""
+    """Écrit (ou supprime, contenu None) des objets dans un arbre de travail. Un objet
+    dont le chemin passe par un lien symbolique fait refuser le tout
+    (`draft_path_invalid`), avant toute écriture."""
+    # Règle de sécurité (ticket 280c9dc9) : git recrée dans l'arbre les liens poussés
+    # sur la forge ; écrire ou supprimer à travers l'un d'eux touche un fichier du
+    # serveur. Contrôlé pour tous les objets avant d'écrire le premier : une
+    # publication ne part jamais amputée d'un objet. Refusé ici, alors que la vue du
+    # brouillon ignore l'objet (`views._apply`) : rien n'est encore publié, et le refus
+    # nommé dit à la personne que son brouillon porte un chemin impubliable.
+    linked = [obj.path for obj in objects if crosses_link(root, root / obj.path)]
+    if linked:
+        log.warning("publish_refused_link", count=len(linked), path=linked[0])
+        raise WorkdirError("draft_path_invalid")
     for obj in objects:
         target = root / obj.path
         if obj.content is None:

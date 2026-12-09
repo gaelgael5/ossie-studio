@@ -44,6 +44,7 @@ from ossie_studio.contrats.format import (
     converted_deposit,
     deposit_version,
     original_path,
+    read_content,
     received_format,
     version_content_path,
 )
@@ -196,11 +197,14 @@ async def _stored(
             raise url_error(ContractError("contract_version_no_url", name))
         stored = version_content_path(root, raw, contract, version)
         rel = original_path(contract, version) or stored
+        # `original_path` ne dit pas si le fichier est là : lu par `read_content`, qui
+        # rend None pour un fichier manquant et ne suit aucun lien symbolique du dépôt
+        # (ticket 15e80eea) — ces octets sont comparés à l'URL puis rendus à l'écran.
         return (
             contract,
             version.url,
-            (root / rel).read_bytes() if rel else None,
-            (root / stored).read_bytes() if stored else None,
+            read_content(root, raw, rel) if rel else None,
+            read_content(root, raw, stored) if stored else None,
         )
 
     return await _read(conn, crypto, workdir, space_id, branch_id, user, read)

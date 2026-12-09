@@ -15,6 +15,7 @@ from ossie_studio.cartographie.space import Cartographie
 from ossie_studio.contrats.format import Contract, ContractError, dump_contract, parse_contract
 from ossie_studio.contrats.owner import resolve_owner
 from tests.space_fixture import ApiSpace, forge_edit, make_api_space
+from tests.test_definitions import _as
 
 _MANIFEST = "cle: CTR-A\nnom: A\nformat: openapi\n"
 _APP = "cartographie/objets/application/app-01.yaml"
@@ -96,3 +97,48 @@ def test_resolve_owner_vide_retire() -> None:
     with pytest.raises(ContractError) as unknown:
         resolve_owner(Cartographie(types={}, objects={}), "application/APP-01")
     assert unknown.value.code == "contract_owner_unknown"
+
+
+# --- On ne choisit que ce qu'on peut lire (ticket 518727da) ---------------------------------
+
+
+async def test_sans_lire_la_cartographie_le_proprietaire_ne_se_choisit_pas(
+    app: FastAPI, space: ApiSpace
+) -> None:
+    """Le refus est le même que l'objet existe ou non. Renvoyer le propriétaire déjà en
+    place n'est pas un choix ; le retirer reste permis."""
+    writer = await _as(app, "ana@example.org", ["spaces:read", "contrats:read", "contrats:write"])
+    try:
+        for owner in ("application/APP-01", "application/APP-99", "APP-01"):
+            refused = await writer.put(_url(space, "/proprietaire"), json={"owner": owner})
+            assert (refused.status_code, refused.json()) == (
+                403,
+                {"error": "forbidden", "error_args": {}},
+            ), owner
+        assert (await writer.get(f"{space.base}/draft")).json()["count"] == 0
+
+        # Un propriétaire publié, dont l'objet a disparu depuis.
+        forge_edit(
+            space,
+            {
+                "contrats/ventes.ctr-a.contrat.yaml": (
+                    _MANIFEST + "proprietaire: application/APP-77\n"
+                )
+            },
+        )
+        same = await writer.put(_url(space, "/proprietaire"), json={"owner": "application/APP-77"})
+        assert same.status_code == 200, same.text
+        assert same.json()["owner"] == "application/APP-77"
+        changed = await writer.put(
+            _url(space, "/proprietaire"), json={"owner": "application/APP-01"}
+        )
+        assert (changed.status_code, changed.json()["error"]) == (403, "forbidden")
+        cleared = await writer.put(_url(space, "/proprietaire"), json={"owner": None})
+        assert cleared.status_code == 200 and cleared.json()["owner"] is None
+    finally:
+        await writer.aclose()
+    # Qui lit la cartographie garde les réponses d'avant, y compris pour l'objet disparu.
+    unknown = await space.client.put(
+        _url(space, "/proprietaire"), json={"owner": "application/APP-77"}
+    )
+    assert (unknown.status_code, unknown.json()["error"]) == (422, "contract_owner_unknown")

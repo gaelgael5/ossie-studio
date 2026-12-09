@@ -102,7 +102,6 @@ async def test_journal_du_compagnon_lisible_par_l_agent_d_un_administrateur(
         admin_id = await conn.fetchval("SELECT id FROM users WHERE is_bootstrap")
         turn = await journal.start_turn(
             conn,
-            app.state,
             user_id=admin_id,
             companion_id="github-copilot",
             text="regarde le contrat",
@@ -111,6 +110,8 @@ async def test_journal_du_compagnon_lisible_par_l_agent_d_un_administrateur(
             prompt="regarde le contrat",
             keep_days=90,
         )
+        # Le tour accepté devient le tour en cours (ticket 6c37b0a7) : l'appel s'y rattache.
+        journal.follow_turn(app.state, admin_id, "github-copilot", turn)
         await journal.record_tool(
             conn,
             app.state,

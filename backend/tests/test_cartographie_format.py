@@ -357,3 +357,28 @@ def test_relation_en_cle_seule_ambigue_signalee_sans_bloquer(root: Path) -> None
     written = save_object(root, relation, create=False)
     assert (written.source, written.target) == ("processus-de-vente/PRC-A", "objet-metier/SMO")
     assert not {c for _p, c in _codes(root)} & {"relation_endpoint_ambiguous"}
+
+
+def test_migration_du_format_ne_suit_aucun_lien_symbolique(tmp_path: Path) -> None:
+    """Tickets 280c9dc9 et 15e80eea : la migration lancée avant chaque écriture du
+    brouillon ne lit, ne réécrit ni ne marque rien à travers un lien poussé sur la
+    forge — et un tel lien ne fait pas échouer toutes les écritures de l'espace."""
+    from ossie_studio.cartographie.format import is_migrated, migrate_before_write
+    from tests.link_repo import linked_tree
+
+    process = "title: Vente\nx-archimate: BusinessProcess\ntype: object\n"
+    tree = linked_tree(
+        tmp_path,
+        files={"cartographie/types/vente.schema.yaml": process},
+        links={
+            "cartographie/types/lie.schema.yaml": "{outside}/processus.schema.yaml",
+            "cartographie/format.yaml": "{outside}/format.yaml",
+        },
+        outside_files={"processus.schema.yaml": process, "format.yaml": "version: 0\n"},
+    )
+    assert not is_migrated(tree.root)
+    migrate_before_write(tree.root)
+    assert tree.intact()
+    # Le type ordinaire est migré ; le repère, lié, n'est pas écrit à travers le lien.
+    assert "x-details" in (tree.root / "cartographie/types/vente.schema.yaml").read_text()
+    assert (tree.root / "cartographie/format.yaml").is_symlink()

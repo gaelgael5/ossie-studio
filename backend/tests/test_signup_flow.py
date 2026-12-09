@@ -9,6 +9,7 @@ import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
+from ossie_studio.signup import service as signup_service
 from tests.conftest import ADMIN_EMAIL, ADMIN_PASSWORD, bootstrap_admin, db_fetchval, login
 from tests.fake_listmonk import FakeListmonk, configure
 
@@ -349,3 +350,52 @@ async def test_adresse_publique_de_la_page_prioritaire_et_sans_redemarrage(
     cleared = await client.put("/api/public-url", json={"public_url": ""})
     assert cleared.json()["public_url_source"] == "relevee"
     assert app.state.settings.public_base_url == public_url.configured(app) == ""
+
+
+# --- Une adresse désigne le même compte quelle que soit la casse (ticket 75931cee) ---------
+
+
+async def _requested(client: AsyncClient, fake: FakeListmonk, email: str) -> str:
+    asked = await client.post(
+        "/api/auth/signup", json={"email": email, "display_name": "N", "password": PASSWORD}
+    )
+    assert asked.status_code == 200, asked.text
+    return _token(fake.last_to(email))
+
+
+async def test_compte_inscrit_avec_des_majuscules_se_connecte_dans_une_autre_casse(
+    client: AsyncClient, ready: FakeListmonk
+) -> None:
+    token = await _requested(client, ready, "Jean.Dupont@exemple.fr")
+    confirmed = await client.post("/api/auth/signup/confirm", json={"token": token})
+    assert confirmed.status_code == 200, confirmed.text
+    for typed in ("jean.dupont@exemple.fr", "JEAN.DUPONT@EXEMPLE.FR", "Jean.Dupont@exemple.fr"):
+        await client.post("/api/logout")
+        opened = await client.post("/api/login", json={"email": typed, "password": PASSWORD})
+        assert opened.status_code == 200, typed
+        assert opened.json()["user"]["email"] == "Jean.Dupont@exemple.fr"
+
+
+async def test_confirmation_refusee_par_la_base_quand_l_adresse_est_prise_a_la_casse_pres(
+    client: AsyncClient, app: FastAPI, ready: FakeListmonk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    token = await _requested(client, ready, "Marie@exemple.fr")
+    # Le compte « marie@exemple.fr » naît entre la lecture et l'écriture : la lecture ne
+    # le voit pas, c'est l'index unique insensible à la casse qui refuse le second compte.
+    await db_fetchval(
+        app,
+        "INSERT INTO users (email, password_hash, role) "
+        "VALUES ('marie@exemple.fr', NULL, 'user') RETURNING id",
+    )
+
+    async def blind(_conn: object, _email: str) -> None:
+        return None
+
+    monkeypatch.setattr(signup_service, "_existing", blind)
+    confirmed = await client.post("/api/auth/signup/confirm", json={"token": token})
+    assert confirmed.status_code == 400, confirmed.text
+    assert confirmed.json()["error"] == "signup_token_invalid"
+    taken = await db_fetchval(
+        app, "SELECT count(*) FROM users WHERE lower(email) = 'marie@exemple.fr'"
+    )
+    assert taken == 1

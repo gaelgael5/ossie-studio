@@ -145,14 +145,14 @@ from ossie_studio.companions.turns import TurnJobs
 from ossie_studio.config import Settings
 from ossie_studio.contrats import rules as _contract_rules  # noqa: F401 — règle de publication des contrats
 from ossie_studio.crypto import CryptoService
-from ossie_studio.db import create_pool
+from ossie_studio.db import PoolBusyError, create_pool
 from ossie_studio.db.migrate import run_migrations
 from ossie_studio.definitions import rules as _definition_rules  # noqa: F401 — règle de publication des définitions
 from ossie_studio.diagram_text import CLASS_EDITOR_PATH
 from ossie_studio.doc_index.passes import Validation
 from ossie_studio.domains import rules as _domain_rules  # noqa: F401 — règle de publication des domaines
 from ossie_studio.editor_assets import NoCacheAssets
-from ossie_studio.errors import ApiError, api_error_handler
+from ossie_studio.errors import ApiError, api_error_handler, pool_busy_handler
 from ossie_studio.governance import rules as _governance_rules  # noqa: F401 — enregistre les règles
 from ossie_studio.health import resolve_health
 from ossie_studio.logging import setup_logging
@@ -172,6 +172,7 @@ from ossie_studio.spaces.git_probe import prove_five_rights
 from ossie_studio.spaces.views import DraftViewManager
 from ossie_studio.spaces.workdir import WorkdirManager
 from ossie_studio.spaces.worktrees import TempWorkspaces, pg_base_lock
+from ossie_studio.users.emails import db_ensure_email_unique_index
 
 log = structlog.get_logger(__name__)
 
@@ -241,6 +242,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # sur PUBLIC_BASE_URL.
         async with pool.acquire() as conn:
             await public_url.load(app, conn)
+            # Index unique des adresses à la casse près (ticket 75931cee) : la migration
+            # 0093 s'abstient devant des comptes en double ; le démarrage les nomme dans
+            # le journal et crée l'index dès qu'ils sont résolus.
+            await db_ensure_email_unique_index(conn)
         # Espaces de travail temporaires (enabler 7111d6f7) : verrou PostgreSQL par branche
         # de base ; ce qu'un arrêt brutal a laissé est supprimé au démarrage.
         app.state.worktrees = TempWorkspaces(
@@ -300,6 +305,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # L'API renvoie des codes d'erreur traduits par l'interface, jamais un
     # message rédigé côté backend.
     app.add_exception_handler(ApiError, api_error_handler)
+    # Pool de connexions épuisé (ticket 924b77ee) : toute route, où que la prise échoue
+    # (dépendance, corps de la route, seconde connexion), répond 503 `database_busy`.
+    app.add_exception_handler(PoolBusyError, pool_busy_handler)
     # Refus du service des sources, commun à l'écran et à l'agent (ticket 1920df67).
     app.add_exception_handler(SourceError, source_error_handler)
     app.state.settings = settings
@@ -313,7 +321,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         settings.work_volume_path, read_follows_forge=settings.git_read_follows_forge
     )
     app.state.draft_views = DraftViewManager(app.state.workdir_manager)
-    app.state.source_downloader = SourceDownloader(settings.sources_volume_path)
+    app.state.source_downloader = SourceDownloader(
+        settings.sources_volume_path,
+        git_timeout=settings.source_git_timeout_seconds,
+        git_stall_seconds=settings.source_git_stall_seconds,
+    )
     app.state.collect_jobs = CollectJobs()
     # Commit que connaît Ossie-studio pour un flux surveillé (ticket ccb505f1).
     app.state.branch_known = KnownCommits(app.state.workdir_manager, app.state.source_downloader)

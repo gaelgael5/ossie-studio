@@ -11,14 +11,16 @@ quitte jamais le serveur.
 - **Authentification** : le secret choisi est porté par le modèle d'urban-http
   (`AuthSpec`) : un jeton en `Authorization: Bearer`, un identifiant et un mot de passe
   en `Authorization: Basic`, une clé d'API en en-tête ou en paramètre d'URL, un client
-  OAuth2 (flux client credentials : urban-http obtient le jeton, le garde dans son cache
-  en mémoire et l'envoie en `Authorization: Bearer` ; ticket 9f2bbf44). Les réglages non
+  OAuth2 (flux client credentials : le jeton est obtenu, gardé en mémoire dans un cache
+  et envoyé en `Authorization: Bearer` ; ticket 9f2bbf44, `api_send`). Les réglages non
   secrets (nom et emplacement de la clé, adresse du jeton…) viennent de la déclaration
   (`api_auth`). Seules les catégories de secret faites pour ces appels sont acceptées
   (`SECRET_AUTH`) : un jeton de forge, un mot de passe de base ou un secret OIDC envoyés à
   une adresse choisie dans un import seraient divulgués à cette adresse ;
-- **Appel** : `execute` d'urban-http (bibliothèque standard), sans redirection suivie
-  (urllib renverrait l'en-tête `Authorization` à l'hôte de destination) ;
+- **Appel** : urban-http prépare la requête, `api_send.execute` l'envoie (ticket
+  5172f09c) : adresses publiques seulement, aucune redirection suivie (l'en-tête
+  `Authorization` partirait vers l'hôte de destination), taille bornée pendant la
+  lecture, délai total, pas de mandataire de l'environnement ;
 - **Réponse** : JSON attendu, statut 2xx ; sinon un refus nommé (statut et motif, cause
   de l'échec réseau, délai dépassé, réponse non JSON, jeton OAuth2 refusé). Toute
   occurrence du secret dans la réponse (une API qui renvoie les en-têtes reçus) est
@@ -58,14 +60,15 @@ from urban_http import (
     OAuth2TokenError,
     RequestOptions,
     auth_secrets,
-    execute,
     openapi_to_curl,
     parse_curl,
 )
 
 from ossie_studio.contrats.format import FORMAT_OPENAPI, Contract
 from ossie_studio.crypto import SecretValue
+from ossie_studio.imports import api_send
 from ossie_studio.imports.api_auth import NO_AUTH_SETTINGS, AuthSettings
+from ossie_studio.imports.api_send import BlockedHostError, ResponseTooLargeError, execute
 from ossie_studio.imports.contracts import version_content_path
 from ossie_studio.imports.rest_request import (
     DEFAULT_TIMEOUT_MS,
@@ -76,8 +79,9 @@ from ossie_studio.parsers import openapi
 
 log = structlog.get_logger(__name__)
 
-# La réponse d'une API pèse ce qu'un fichier importé peut peser.
-MAX_RESPONSE_BYTES = 10 * 1024 * 1024
+# La réponse d'une API pèse ce qu'un fichier importé peut peser. La borne est appliquée
+# pendant la lecture par `api_send` ; `read_json` la revérifie pour un autre exécutant.
+MAX_RESPONSE_BYTES = api_send.MAX_RESPONSE_BYTES
 # Extrait du corps d'une réponse en erreur, montré pour comprendre le refus.
 EXCERPT = 300
 MASK = "***"
@@ -241,7 +245,8 @@ def to_model(request: RestRequest, auth: AuthSpec | None) -> HttpRequestModel:
         headers=headers,
         body=body,
         auth=auth,
-        # Pas de redirection suivie : urllib renverrait `Authorization` à l'hôte cible.
+        # Pas de redirection suivie (`api_send` n'en suit jamais) : `Authorization`
+        # partirait vers l'hôte cible. `timeout_ms` borne l'appel entier.
         options=RequestOptions(timeout_ms=request.timeout_ms, follow_redirects=False),
     )
 
@@ -305,9 +310,9 @@ TOKEN_ERRORS: dict[str, str] = {
 
 
 def _token_cause(exc: OAuth2TokenError) -> str:
-    """La cause d'un refus du point d'accès du jeton telle qu'urban-http la donne (« réponse
-    non JSON », « access_token absent », la cause réseau…) : son message, sans le code, le
-    statut ni le champ `error`, rendus à part. urban-http n'y écrit jamais un secret."""
+    """La cause d'un refus du point d'accès du jeton (« réponse non JSON », « access_token
+    absent », la cause réseau, « délai dépassé »…) : son message, sans le code, le statut
+    ni le champ `error`, rendus à part. Ni urban-http ni `api_send` n'y écrivent un secret."""
     parts = str(exc).split(" — ")[1:]
     known = {f"statut {exc.status}" if exc.status is not None else "", exc.error or ""}
     return " — ".join(p for p in parts if p not in known)
@@ -337,9 +342,10 @@ def send(
     *,
     run: Callable[[HttpRequestModel], ExecuteResult] = execute,
 ) -> Exchange:
-    """Fait l'appel décrit avec urban-http (`run`, remplaçable dans les tests), sans
-    juger la réponse. RestError : délai dépassé, hôte injoignable, jeton OAuth2 refusé
-    (`token_error`). Journal applicatif : méthode, hôte, chemin, statut et durée. Le jeton
+    """Fait l'appel décrit (`run` : l'envoi gardé d'`api_send`, remplaçable dans les tests),
+    sans juger la réponse. RestError : adresse non publique, réponse trop lourde, délai
+    dépassé, hôte injoignable, jeton OAuth2 refusé (`token_error`). Journal applicatif :
+    méthode, hôte, chemin, statut et durée. Le jeton
     OAuth2 utilisé (`ExecuteResult.access_token`) rejoint les formes masquées de l'échange :
     une API qui le renverrait ne le montre pas."""
     forms = secret_forms(auth)
@@ -348,6 +354,15 @@ def send(
     started = time.monotonic()
     try:
         result = run(model)
+    except BlockedHostError as exc:
+        # Ticket 5172f09c : l'adresse (celle de la requête, d'une page ou du jeton OAuth2)
+        # ne mène pas à une machine publique ; aucune connexion n'a été ouverte. Le refus
+        # et le journal nomment l'hôte saisi, jamais l'adresse résolue.
+        log.info("import_api_address_forbidden", host=exc.host)
+        raise RestError("import_api_address_forbidden", 422, host=exc.host) from None
+    except ResponseTooLargeError as exc:
+        # La lecture a été abandonnée à la borne, sans charger la réponse (ticket 5172f09c).
+        raise RestError("import_rest_too_large", 413, limit=exc.limit) from None
     except OAuth2TokenError as exc:
         raise token_error(exc, auth, forms) from None
     except TimeoutError:

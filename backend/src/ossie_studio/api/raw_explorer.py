@@ -55,6 +55,7 @@ from ossie_studio.parsers.conventions import ConventionError, SchemaReadError, l
 from ossie_studio.parsers.markdown import DOCS_DIR
 from ossie_studio.parsers.openapi import OpenApiError, load_document, schema_files_of
 from ossie_studio.parsers.openapi_full import CONTRACTS_DIR, readable_contract
+from ossie_studio.read_timing import measured_read
 from ossie_studio.sources.class_diagram import class_diagram
 from ossie_studio.sources.curation import is_schema_file
 from ossie_studio.sources.diagrams import diagram_raw_path, search_diagrams
@@ -100,7 +101,7 @@ from ossie_studio.sources.manifest import ManifestError, parse_manifest
 from ossie_studio.sources.module_views import module_view_path
 from ossie_studio.sources.paths import is_valid_source_slug
 from ossie_studio.sources.raw_store import db_get_raw_collection, db_get_raw_object
-from ossie_studio.sources.scan_service import ScanFile, db_list_scan_files
+from ossie_studio.sources.scan_service import ScanFile, db_list_collection_scan_files
 from ossie_studio.spaces.branch_service import db_get_branch
 from ossie_studio.spaces.workdir import WorkdirError
 
@@ -198,7 +199,10 @@ def _collect_state(files: list[ScanFile]) -> dict[str, object] | None:
 
 
 async def _scan(conn: ConnDep, space_id: uuid.UUID, branch_ref: str, slug: str) -> list[ScanFile]:
-    return await db_list_scan_files(
+    """L'index de travail de la collecte qui a produit le raw affiché, quelle que soit la
+    branche regardée (ticket e59f8a26) ; c'est aussi le seul qu'ait une source déclarée
+    dans le brouillon d'un autre (ticket 490a4b3c)."""
+    return await db_list_collection_scan_files(
         conn, space_id=space_id, branch_slug=branch_ref, source_slug=slug
     )
 
@@ -209,13 +213,20 @@ async def _ensure_index(
     workdir: WorkdirDep,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
+    *,
+    everything: bool = True,
 ) -> tuple[ExplorerIndex, str]:
     """Les sources de l'Explorateur, à jour de l'index des documents, et la référence
-    git de la branche (service partagé avec la surface MCP)."""
+    git de la branche (service partagé avec la surface MCP). Par défaut avec les
+    sources collectées que la vue ne déclare pas (ticket 490a4b3c) : les routes de
+    lecture les montrent à qui a `sources:read`. Une route qui écrit passe
+    `everything=False` : elle ne doit trouver que les sources de la vue."""
     branch_ref = await _branch_ref(conn, space_id, branch_id)
     space, username, token = await space_credentials(conn, crypto, space_id)
     try:
-        explorer = await ensure_index(conn, workdir, space, branch_ref, username, token)
+        explorer = await ensure_index(
+            conn, workdir, space, branch_ref, username, token, everything=everything
+        )
     except WorkdirError as exc:
         raise _workdir_error(exc) from None
     return explorer, branch_ref
@@ -252,10 +263,16 @@ async def list_explorer_sources(
 ) -> dict[str, object]:
     """Les sources de la branche, avec ce que la couche raw en contient et l'état
     de leur dernière collecte."""
-    explorer, branch_ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
+    # Une seule lecture mesurée (ticket 558ea09f) : l'index, puis l'index de travail de
+    # chaque source (`_scan`).
+    async with measured_read("explorer_index", space_id=str(space_id)):
+        explorer, branch_ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
+        scans = {
+            s.slug: await _scan(conn, space_id, branch_ref, s.slug) for s in explorer.summaries()
+        }
     out: list[dict[str, object]] = []
     for source in explorer.summaries():
-        scan = await _scan(conn, space_id, branch_ref, source.slug)
+        scan = scans[source.slug]
         out.append(
             {
                 "slug": source.slug,
@@ -265,6 +282,10 @@ async def list_explorer_sources(
                 "objects": source.objects,
                 "documents": source.documents,
                 "last_collect": _collect_state(scan),
+                # Source que seule la base connaît (ticket 490a4b3c) : l'écran la marque
+                # « collectée par …, pas encore publiée » et n'y propose aucune écriture.
+                "declared": source.declared,
+                "collected_by": source.collected_by,
             }
         )
     return {"sources": out}
@@ -904,7 +925,11 @@ async def put_module_link(
     1e5b3664) ; les liens eux-mêmes se calculent depuis le module."""
     if not is_valid_source_slug(slug) or not is_schema_file(body.module):
         raise ApiError("raw_explorer_object_not_found", status_code=404, file=body.module)
-    explorer, branch_ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
+    # Écriture dans le brouillon : seulement sur une source que la vue déclare. Une
+    # source que seule la base connaît (ticket 490a4b3c) est introuvable ici, comme avant.
+    explorer, branch_ref = await _ensure_index(
+        conn, crypto, workdir, space_id, branch_id, everything=False
+    )
     entries = explorer.source(slug)
     module = next(
         (o for o in (entries.objects if entries else []) if o.file == body.module and o.module),

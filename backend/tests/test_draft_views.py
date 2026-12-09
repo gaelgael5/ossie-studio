@@ -4,18 +4,28 @@ modifications et lui seul, la vue se reconstruit à l'identique depuis la base."
 from __future__ import annotations
 
 import asyncio
+import os
 import subprocess
 import time
 import uuid
 from collections.abc import Callable
 from pathlib import Path
 
+import pytest
 from fastapi import FastAPI
 
 from ossie_studio.crypto import SecretValue
-from ossie_studio.drafts.store import db_get_draft, db_list_objects
+from ossie_studio.drafts.store import DraftChange, DraftObject, db_get_draft, db_list_objects
 from ossie_studio.drafts.workdir import DraftWorkdir
-from ossie_studio.spaces.views import DraftViewManager
+from ossie_studio.spaces.gitcli import ASKPASS
+from ossie_studio.spaces.views import (
+    DraftState,
+    DraftViewManager,
+    ViewContext,
+    _apply,
+    capture_changes,
+)
+from ossie_studio.spaces.workdir import WorkdirError, WorkdirManager
 from tests.draft_helpers import draft_workdir
 
 
@@ -310,3 +320,198 @@ async def test_ecriture_ratee_ne_laisse_rien_dans_la_vue(app: FastAPI, tmp_path:
         assert draft is not None
         paths = {o.path for o in await db_list_objects(conn, draft.id)}
     assert paths == {"sources/a.yaml", "sources/b.yaml"}
+
+
+# --- Liens symboliques du dépôt de l'espace (ticket 280c9dc9) ---------------------------
+# Un lien poussé sur la forge est recréé par git dans la vue : appliquer le brouillon ne
+# doit jamais écrire ni supprimer à travers lui. Tests sans base : la vue seule.
+
+
+def _seed_with_links(tmp_path: Path, populate: Callable[[Path], None]) -> str:
+    """Une forge dont `main` porte ce que `populate` pose (de vrais liens symboliques)."""
+    bare = tmp_path / "forge.git"
+    seed = tmp_path / "seed"
+    subprocess.run(["git", "init", "-q", "-b", "main", "--bare", str(bare)], check=True)
+    subprocess.run(["git", "init", "-q", "-b", "main", str(seed)], check=True)
+    (seed / "governance").mkdir()
+    (seed / "governance" / "tags.yaml").write_text("tags: []\n")
+    populate(seed)
+    _git(seed, "add", "-A")
+    _git(seed, "commit", "-q", "-m", "init")
+    _git(seed, "push", "-q", str(bare), "main")
+    return f"file://{bare}"
+
+
+async def _rebuild_view(
+    tmp_path: Path, url: str, objects: list[DraftObject]
+) -> tuple[Path, Path, list[str]]:
+    """Reconstruit la vue d'une personne avec ce brouillon ; rend (volume de travail,
+    vue, chemins captés ensuite comme modifiés)."""
+    work = tmp_path / "work"
+    views = DraftViewManager(WorkdirManager(work))
+    state = DraftState(draft_id=uuid.uuid4(), revision=1, objects=objects)
+
+    async def load() -> DraftState:
+        return state
+
+    async def fn(ctx: ViewContext) -> tuple[tuple[Path, list[str]], None]:
+        return (ctx.path, [c.path for c in await capture_changes(ctx)]), None
+
+    view, changed = await views.run(
+        space_id=uuid.uuid4(),
+        slug="main",
+        repo_url=url,
+        username="",
+        token=None,
+        user_id=uuid.uuid4(),
+        load=load,
+        fn=fn,
+    )
+    return work, view, changed
+
+
+_SCRIPT = b"#!/bin/sh\necho PWNED >&2\n"
+
+
+async def test_brouillon_sur_un_lien_vers_askpass_laisse_le_script_de_git_intact(
+    tmp_path: Path,
+) -> None:
+    """Le scénario du ticket : `governance/regles.yaml` est un lien qui remonte de la vue
+    jusqu'au script que git exécute avec les jetons ; le brouillon y dépose un script."""
+    url = _seed_with_links(
+        tmp_path,
+        lambda seed: os.symlink("../../../../askpass.sh", seed / "governance" / "regles.yaml"),
+    )
+    work, view, changed = await _rebuild_view(
+        tmp_path,
+        url,
+        [
+            DraftObject("governance/regles.yaml", "0" * 40, _SCRIPT),
+            DraftObject("governance/tags.yaml", "0" * 40, b"tags: [a]\n"),
+        ],
+    )
+    # Le lien de la vue désigne bien askpass.sh : sans garde, l'écriture le suit.
+    assert (view / "governance" / "regles.yaml").resolve() == (work / "askpass.sh").resolve()
+    assert (work / "askpass.sh").read_text() == ASKPASS
+    assert (view / "governance" / "regles.yaml").is_symlink()
+    # L'objet ordinaire du même brouillon est appliqué, lui.
+    assert (view / "governance" / "tags.yaml").read_text() == "tags: [a]\n"
+    assert changed == ["governance/tags.yaml"]
+
+
+async def test_brouillon_sous_un_dossier_lie_n_ecrit_pas_dans_la_cible(tmp_path: Path) -> None:
+    outside = tmp_path / "ailleurs"
+    outside.mkdir()
+    url = _seed_with_links(tmp_path, lambda seed: os.symlink(str(outside), seed / "lie"))
+    _work, view, changed = await _rebuild_view(
+        tmp_path, url, [DraftObject("lie/sous/a.yaml", None, b"a: 1\n")]
+    )
+    assert (view / "lie").is_symlink()
+    assert list(outside.iterdir()) == []
+    assert changed == []
+
+
+@pytest.mark.parametrize("kind", ["absolu", "relatif_sortant", "casse"])
+async def test_brouillon_sur_un_lien_ne_cree_ni_ne_modifie_la_cible(
+    tmp_path: Path, kind: str
+) -> None:
+    outside = tmp_path / "ailleurs"
+    outside.mkdir()
+    secret = outside / "secret.env"
+    if kind != "casse":
+        secret.write_text("intact\n")
+    # La vue est à <tmp>/work/<espace>/main.views/<personne>/ : le dossier `governance`
+    # de la vue est cinq niveaux sous <tmp>.
+    target = str(secret) if kind != "relatif_sortant" else "../../../../../ailleurs/secret.env"
+    url = _seed_with_links(
+        tmp_path, lambda seed: os.symlink(target, seed / "governance" / "regles.yaml")
+    )
+    _work, view, changed = await _rebuild_view(
+        tmp_path, url, [DraftObject("governance/regles.yaml", "0" * 40, _SCRIPT)]
+    )
+    if kind == "casse":
+        assert not secret.exists()
+    else:
+        assert (view / "governance" / "regles.yaml").resolve() == secret.resolve()
+        assert secret.read_text() == "intact\n"
+    assert changed == []
+
+
+async def test_suppression_du_brouillon_a_travers_un_lien_ne_supprime_rien_dehors(
+    tmp_path: Path,
+) -> None:
+    outside = tmp_path / "ailleurs"
+    outside.mkdir()
+    (outside / "a.yaml").write_text("à garder\n")
+    (outside / "seul.yaml").write_text("à garder aussi\n")
+
+    def populate(seed: Path) -> None:
+        os.symlink(str(outside), seed / "lie")
+        os.symlink(str(outside / "seul.yaml"), seed / "governance" / "regles.yaml")
+
+    url = _seed_with_links(tmp_path, populate)
+    _work, view, changed = await _rebuild_view(
+        tmp_path,
+        url,
+        [
+            DraftObject("lie/a.yaml", "0" * 40, None),
+            DraftObject("governance/regles.yaml", "0" * 40, None),
+        ],
+    )
+    assert (outside / "a.yaml").read_text() == "à garder\n"
+    assert (outside / "seul.yaml").read_text() == "à garder aussi\n"
+    # Le lien lui-même n'est pas retiré non plus : aucun lien n'est touché par le brouillon.
+    assert (view / "governance" / "regles.yaml").is_symlink()
+    assert changed == []
+
+
+def test_apply_sur_une_vue_deja_extraite_avec_ses_liens(tmp_path: Path) -> None:
+    """La garde joue au moment d'écrire : une vue extraite avant la correction, avec ses
+    liens, est couverte sans être reconstruite."""
+    view = tmp_path / "vue"
+    (view / "governance").mkdir(parents=True)
+    victim = tmp_path / "askpass.sh"
+    victim.write_text("intact\n")
+    os.symlink(str(victim), view / "governance" / "regles.yaml")
+    _apply(
+        view,
+        [
+            DraftObject("governance/regles.yaml", "0" * 40, _SCRIPT),
+            DraftObject("governance/neuf.yaml", None, b"n: 1\n"),
+        ],
+    )
+    assert victim.read_text() == "intact\n"
+    assert (view / "governance" / "neuf.yaml").read_bytes() == b"n: 1\n"
+
+
+async def test_capture_d_un_lien_deplace_dans_la_vue_refusee_sans_lire_la_cible(
+    tmp_path: Path,
+) -> None:
+    """Une écriture qui déplace un lien du dépôt le ferait capter comme un fichier
+    nouveau : son « contenu » serait celui de la cible, rangé dans le brouillon."""
+    secret = tmp_path / "secret.env"
+    secret.write_text("MOT_DE_PASSE=hunter2\n")
+    url = _seed_with_links(
+        tmp_path, lambda seed: os.symlink(str(secret), seed / "governance" / "regles.yaml")
+    )
+    views = DraftViewManager(WorkdirManager(tmp_path / "work"))
+
+    async def load() -> DraftState:
+        return DraftState(draft_id=None, revision=0, objects=[])
+
+    async def fn(ctx: ViewContext) -> tuple[list[DraftChange], None]:
+        (ctx.path / "governance" / "regles.yaml").rename(ctx.path / "governance" / "copie.yaml")
+        return await capture_changes(ctx), None
+
+    with pytest.raises(WorkdirError) as exc:
+        await views.run(
+            space_id=uuid.uuid4(),
+            slug="main",
+            repo_url=url,
+            username="",
+            token=None,
+            user_id=uuid.uuid4(),
+            load=load,
+            fn=fn,
+        )
+    assert exc.value.code == "draft_path_invalid"

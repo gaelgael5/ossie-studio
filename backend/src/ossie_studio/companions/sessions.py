@@ -69,6 +69,8 @@ class _Live:
     last_used: float = field(default_factory=time.monotonic)
     # Session neuve : le moteur ne connaît pas encore la conversation stockée.
     fresh: bool = True
+    # Session fermée (`_close`) : plus aucun tour ne peut s'y dérouler (ticket 1c640278).
+    closed: bool = False
 
 
 class CompanionSessions:
@@ -109,6 +111,13 @@ class CompanionSessions:
         # parcouru (navigateur parti avant la première ligne) ne le garde pas.
         if live.lock.locked():
             yield CompanionEvent(type="error", code=errors.COMPANION_BUSY)
+            yield CompanionEvent(type="done")
+            return
+        if live.closed:
+            # Session fermée entre l'acceptation du tour et son premier pas (ticket
+            # 1c640278) : le moteur déconnecté ne répondrait jamais. Le tour le dit et
+            # finit, au lieu d'attendre une réponse qui ne viendra pas.
+            yield CompanionEvent(type="error", code=errors.COMPANION_TURN_FAILED)
             yield CompanionEvent(type="done")
             return
         async with live.lock:
@@ -247,7 +256,20 @@ class CompanionSessions:
             await runtime.stop()
 
     async def _close(self, live: _Live, user_id: uuid.UUID, companion_id: str, reason: str) -> None:
+        live.closed = True
         live.confirmations.cancel_all()
+        if live.lock.locked():
+            # Un tour est en cours (ticket 1c640278). Une fois la session fermée, le moteur
+            # ne lui enverra plus rien — Copilot ne distribue plus d'événement après sa
+            # déconnexion — et le tour restait « en cours » jusqu'au redémarrage, volet
+            # bloqué. Il est terminé ici, quel que soit le moteur : une erreur puis la fin,
+            # dans sa propre file, pour qu'il se range par le chemin de tout tour (réponse
+            # partielle et journal, une seule fois). Écarté : annuler sa tâche, qui ne
+            # disait rien au navigateur et clôturait par un second chemin. Fait avant la
+            # fermeture du moteur et la révocation, qui peuvent échouer.
+            outbox = live.confirmations.outbox
+            outbox.put_nowait(CompanionEvent(type="error", code=errors.COMPANION_TURN_FAILED))
+            outbox.put_nowait(CompanionEvent(type="done"))
         try:
             await live.session.close()
         except Exception:

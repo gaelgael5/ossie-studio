@@ -576,6 +576,7 @@ export const fr = {
     connectionUsageHint:
       'La connexion sert à lire des sources et à rattacher des espaces Git. L’écriture est éprouvée au rattachement d’un espace, pas ici.',
     usedByCount: 'Utilisée par : {{sources}} source(s) · {{spaces}} espace(s) Git',
+    dbUsedBySources: 'Utilisée par : {{sources}} source(s)',
     panelError: 'Cette connexion est en erreur : la liste des dépôts n’est pas disponible.',
     repositoriesReadable: 'Dépôts lisibles : {{count}}',
     filterRepos: 'Filtrer les dépôts…',
@@ -2243,6 +2244,8 @@ export const fr = {
       primitive_unknown: 'Primitive inconnue.',
       agent_profile_required: 'Choisissez un profil agent.',
       connection_invalid: 'Connexion inexistante ou d’un autre genre.',
+      connection_target_locked:
+        'Cette source utilise une connexion qui n’est pas la vôtre et n’est pas partagée : elle ne lit que la cible publiée (dépôt et branche, ou base et schémas), que seul le propriétaire de la connexion peut changer.',
       repository_required: 'Le dépôt est obligatoire.',
       branch_required: 'La branche suivie est obligatoire.',
       branch_not_found: 'Cette branche n’existe pas dans le dépôt source.',
@@ -6232,6 +6235,8 @@ export const fr = {
     rawFilterState: 'État',
     rawFilterStateAll: 'Tous les états',
     rawLastCollect: 'Dernière collecte : {{date}} · {{objects}} objet(s) · {{errors}} erreur(s)',
+    rawUndeclared: 'Source collectée par {{who}}, pas encore publiée : vous l’explorez en lecture seule. Elle sera modifiable ici une fois publiée, ou déclarée dans votre brouillon.',
+    rawUndeclaredPill: 'non publiée',
     rawObjectsOnly: '{{objects}} objet(s) · aucune collecte suivie sur cette instance',
     rawSectionFolders: 'Dossiers',
     rawSectionObjects: 'Objets',
@@ -6643,6 +6648,8 @@ export const fr = {
       too_large: 'Document trop volumineux : il n’a pas été copié.',
       unreadable: 'Fichier illisible (encodage ou contenu invalide).',
       syntax: 'Le parseur n’a pas pu lire ce fichier (syntaxe invalide).',
+      parser_crashed: 'Le parseur a rencontré une erreur inattendue en lisant ce fichier.',
+      plugin_crashed: 'Le parseur s’est arrêté sur une erreur inattendue : aucun de ses fichiers n’a été lu à cette collecte.',
       convention_missing_id: 'Schéma produit sans identifiant ($id).',
       convention_unknown_key: 'Schéma produit avec une clé non standard.',
       convention_not_object: 'Le parseur a produit un schéma qui n’est pas un objet.',
@@ -6696,6 +6703,8 @@ export const fr = {
       too_large: 'Augmentez « Taille maximale d’un document » dans les paramètres du parseur Markdown, ou excluez ce fichier.',
       unreadable: 'Le fichier doit être du texte UTF-8. Ré-enregistrez-le en UTF-8, ou excluez-le de la source.',
       syntax: 'Corrigez la syntaxe à l’endroit indiqué, ou excluez ce fichier de la source.',
+      parser_crashed: 'Défaut du parseur (l’erreur est indiquée ci-dessus) : signalez-le avec le nom du fichier. Les autres fichiers sont lus ; l’objet de celui-ci garde son dernier schéma.',
+      plugin_crashed: 'Défaut du parseur (son nom et l’erreur sont indiqués ci-dessus) : signalez-le. Les autres parseurs de la source ont été collectés ; les objets de celui-ci gardent leur dernier schéma, et ses fichiers seront relus à la prochaine collecte.',
       convention_missing_id: 'Défaut du parseur : signalez-le avec le nom du fichier.',
       convention_unknown_key: 'Défaut du parseur (la clé est indiquée ci-dessus) : signalez-le avec le nom du fichier.',
       convention_not_object: 'Défaut du parseur : signalez-le avec le nom du fichier.',
@@ -7120,6 +7129,8 @@ export const fr = {
         'La réponse du point d’accès du jeton OAuth2 ({{host}}, statut {{http_status}}) ne donne pas de jeton ({{problem}}) : aucun appel à l’API n’est parti, rien n’est importé.',
       import_api_oauth2_token_unreachable:
         'Point d’accès du jeton OAuth2 ({{host}}) injoignable ({{problem}}) : aucun appel à l’API n’est parti, rien n’est importé.',
+      import_api_address_forbidden:
+        'L’adresse « {{host}} » est sur un réseau interne (boucle locale, réseau privé, métadonnées de l’hébergeur) : le serveur ne l’appelle pas, rien n’est importé.',
       companion_unknown: 'Ce compagnon n’existe pas.',
       companion_not_accepted: 'Ce compagnon n’est pas accepté sur l’application ; un administrateur peut l’accepter.',
       companion_token_missing: 'Votre compte n’est pas relié à ce compagnon : reliez-le depuis votre profil.',
@@ -7204,6 +7215,8 @@ export const fr = {
         'Ce profil agent est en service — clés : {{keys}} ; connexions : {{connections}}. Changez-leur de profil ou révoquez-les d’abord.',
       oauth_request_not_found:
         'Cette demande de connexion n’existe plus (expirée ou déjà traitée). Relancez la connexion depuis le client.',
+      oauth_redirect_uri_refused:
+        'Ce client a déclaré une adresse de retour qu’Ossie-studio n’admet pas (seules le sont les adresses https, ou http vers votre propre machine) : vous n’y êtes pas renvoyé et la connexion n’est pas établie.',
       agent_profile_not_usable: 'Ce profil agent ne vous donne accès à aucune primitive.',
       agent_connection_not_found: 'Connexion introuvable.',
       agent_connection_revoked: 'Cette connexion est révoquée : son profil ne se change plus.',
@@ -7316,6 +7329,7 @@ export const fr = {
       draft_archive_invalid: 'Ce fichier n’est pas une sauvegarde de brouillon valide : zip illisible, brouillon.json absent ou incomplet, ou fichier annoncé manquant.',
       draft_archive_too_large: 'Sauvegarde trop volumineuse pour être restaurée (100 Mo au plus, 256 Mo une fois décompressée).',
       draft_restore_forbidden: 'Restauration refusée, rien n’a été restauré : la sauvegarde touche des fichiers que vous n’avez pas le droit de modifier ({{count}} en tout, dont « {{path}} »).',
+      draft_restore_connection: 'Restauration refusée, rien n’a été restauré : la sauvegarde apporte des sources dont vous ne voyez pas la connexion ({{count}} en tout, dont « {{path}} »). Une telle source ne se restaure qu’avec la cible déjà publiée (dépôt et branche, ou base et schémas).',
       merge_unresolved: 'Choisissez une valeur pour chaque conflit avant de valider.',
       impact_not_found: 'Cet impact n’existe plus.',
       validation_busy: 'La validation de votre brouillon attend son tour ({{position}} avant elle) : réessayez dans un instant.',
@@ -7554,6 +7568,7 @@ export const fr = {
       server_unreadable:
         'Le serveur n’a pas rendu de réponse lisible (statut {{status}}), sans doute parce qu’il n’a pas répondu à temps. L’opération a pu aboutir : vérifiez avant de recommencer.',
       server_unreachable: 'Le serveur n’a pas pu être joint (coupure réseau). L’opération a pu aboutir : vérifiez avant de recommencer.',
+      database_busy: 'Le serveur est momentanément surchargé : réessayez dans un instant.',
       forbidden: 'Accès refusé.',
       kind_forbidden: 'Votre profil ne permet pas cette action ({{action}}) sur ce type ({{kind}}).',
       unauthenticated: 'Vous devez être connecté.',
@@ -7580,6 +7595,8 @@ export const fr = {
       signup_config_team_unknown: 'Équipe inconnue dans une configuration ({{team}}) : elle a peut-être été supprimée.',
       signup_config_profile_unknown: 'Profil inconnu dans une configuration ({{profile}}) : il a peut-être été supprimé.',
       signup_config_profile_admin: 'Le profil administrateur ne peut pas être donné à un nouvel arrivant.',
+      signup_config_team_admin:
+        'L’équipe « {{team}} » porte le profil administrateur : un nouvel arrivant ne peut pas y entrer. Choisissez une autre équipe.',
       signup_disabled: 'Cette fonction n’est pas proposée pour l’instant.',
       signup_domain_refused: 'Les inscriptions sont réservées à certains domaines.',
       signup_rate_limited: 'Trop de demandes : réessayez dans quelques minutes.',
@@ -7617,6 +7634,8 @@ export const fr = {
       certification_slug_taken: 'Le slug « {{slug}} » désigne déjà une autre certification.',
       connection_not_found: 'Connexion introuvable.',
       connection_in_use: 'Connexion utilisée par un ou plusieurs espaces : {{spaces}}.',
+      connection_used_by_sources:
+        'Suppression refusée : {{count}} source(s) publiée(s) citent cette connexion et ne se collecteraient plus. Changez d’abord leur connexion, ou supprimez-les. {{sources}}',
       connection_secret_invalid: 'Le secret choisi est introuvable ou n’est pas de la catégorie de la forge.',
       db_connection_duplicate: 'Une connexion identique existe déjà (même moteur, cible et identité).',
       db_connection_slug_taken: 'Le slug « {{slug}} » désigne déjà une autre connexion de base.',

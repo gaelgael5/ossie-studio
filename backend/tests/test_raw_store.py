@@ -284,6 +284,122 @@ async def test_l_empreinte_suit_le_retrait_hors_collecte(conn: asyncpg.Connectio
     assert await db_raw_digest(conn, space_id) == after
 
 
+# --- Bug 4e64ba7b : le raw de la source change pendant qu'une collecte tourne ---------------
+#
+# Une collecte lit l'état raw à son départ, travaille plusieurs minutes, puis l'inscrit.
+# Entre-temps une autre requête peut retirer ce raw (source supprimée dans un autre
+# brouillon, exclusion enregistrée). Ces tests rejouent cet ordre d'écritures en base.
+
+_RAW_V1 = {"manifest-x.yaml": "v1\n", "a.schema.yaml": "title: A\n", "b.schema.yaml": "title: B\n"}
+_RAW_V2 = {**_RAW_V1, "manifest-x.yaml": "v2\n", "a.schema.yaml": "title: A2\n"}
+
+
+async def test_raw_retire_pendant_une_collecte_l_etat_inscrit_est_complet(
+    conn: asyncpg.Connection,
+) -> None:
+    """Critère 1 : `b` n'a pas changé entre les deux collectes, mais il a été retiré de
+    la base entre la lecture du départ et l'inscription — il doit y être à la fin."""
+    space_id = await _space(conn)
+    await db_store_collection(
+        conn, space_id, "api", before={}, after=_RAW_V1, info=CollectionInfo(source_head="1")
+    )
+    before = await db_load_raw_files(conn, space_id, "api")  # départ de la 2e collecte
+    await db_delete_raw(conn, space_id, "api")  # suppression depuis un autre brouillon
+    await db_store_collection(
+        conn, space_id, "api", before=before, after=_RAW_V2, info=CollectionInfo(source_head="2")
+    )
+    assert await db_load_raw_files(conn, space_id, "api") == _RAW_V2
+    # Les états restent ceux de l'écart entre le départ de la collecte et son résultat.
+    found = await db_get_raw_objects(conn, space_id, "api", list(_RAW_V2))
+    assert {path: v.current.state for path, v in found.items()} == {
+        "manifest-x.yaml": STATE_MODIFIED,
+        "a.schema.yaml": STATE_MODIFIED,
+        "b.schema.yaml": STATE_UNCHANGED,
+    }
+    assert found["a.schema.yaml"].previous == "title: A\n"
+    assert found["b.schema.yaml"].previous == "title: B\n"
+    collection = await db_get_raw_collection(conn, space_id, "api")
+    assert collection is not None and collection.source_head == "2"
+
+
+@pytest.mark.parametrize(
+    "after",
+    [_RAW_V2, {**_RAW_V1, "a.schema.yaml": "title: A2\n"}],
+    ids=["index-modifie-par-la-collecte", "index-inchange-pour-la-collecte"],
+)
+async def test_raw_elague_pendant_une_collecte_l_etat_inscrit_est_complet(
+    conn: asyncpg.Connection, after: dict[str, str]
+) -> None:
+    """Critère 2 : une exclusion enregistrée pendant la collecte retire `b` et réécrit
+    l'index. La collecte, partie avec les anciennes exclusions, inscrit ce qu'elle a
+    calculé — l'objet et l'index qui le cite, jamais l'un sans l'autre."""
+    space_id = await _space(conn)
+    await db_store_collection(
+        conn, space_id, "api", before={}, after=_RAW_V1, info=CollectionInfo(source_head="1")
+    )
+    before = await db_load_raw_files(conn, space_id, "api")
+    await db_prune_raw(
+        conn,
+        space_id,
+        "api",
+        rewritten={"manifest-x.yaml": "v1 sans b\n"},
+        removed=["b.schema.yaml"],
+    )
+    await db_store_collection(
+        conn, space_id, "api", before=before, after=after, info=CollectionInfo(source_head="2")
+    )
+    assert await db_load_raw_files(conn, space_id, "api") == after
+    found = await db_get_raw_objects(conn, space_id, "api", ["b.schema.yaml", "manifest-x.yaml"])
+    assert found["b.schema.yaml"].current.state == STATE_UNCHANGED
+    index_changed = after["manifest-x.yaml"] != _RAW_V1["manifest-x.yaml"]
+    assert found["manifest-x.yaml"].current.state == (
+        STATE_MODIFIED if index_changed else STATE_UNCHANGED
+    )
+    assert found["manifest-x.yaml"].previous == "v1\n"
+
+
+async def test_objet_inscrit_par_ailleurs_pendant_une_collecte_ne_reste_pas(
+    conn: asyncpg.Connection,
+) -> None:
+    """L'état après une collecte est celui qu'elle a calculé : un fichier arrivé en base
+    entre son départ et son inscription, qu'elle ne connaît pas, n'y reste pas."""
+    space_id = await _space(conn)
+    await db_store_collection(
+        conn, space_id, "api", before={}, after=_RAW_V1, info=CollectionInfo(source_head="1")
+    )
+    before = await db_load_raw_files(conn, space_id, "api")
+    elsewhere = {**_RAW_V1, "c.schema.yaml": "title: C\n"}
+    await db_store_collection(
+        conn, space_id, "api", before=before, after=elsewhere, info=CollectionInfo(source_head="x")
+    )
+    await db_store_collection(
+        conn, space_id, "api", before=before, after=_RAW_V2, info=CollectionInfo(source_head="2")
+    )
+    assert await db_load_raw_files(conn, space_id, "api") == _RAW_V2
+
+
+async def test_libelle_et_type_de_la_source_inscrits_avec_la_collecte(
+    conn: asyncpg.Connection,
+) -> None:
+    """Ticket 490a4b3c (migration 0094) : la collecte inscrit le libellé et le type de la
+    source, que l'Explorateur montre à qui ne voit pas son manifeste ; la collecte
+    suivante les remplace ; une collecte qui n'en donne pas les laisse vides."""
+    space_id = await _space(conn)
+    info = CollectionInfo(source_head="1", source_label="ERP", source_type="git")
+    await db_store_collection(conn, space_id, "erp", before={}, after=_RAW_V1, info=info)
+    found = await db_get_raw_collection(conn, space_id, "erp")
+    assert found is not None and (found.source_label, found.source_type) == ("ERP", "git")
+    renamed = CollectionInfo(source_head="2", source_label="ERP Ventes", source_type="git")
+    await db_store_collection(conn, space_id, "erp", before=_RAW_V1, after=_RAW_V1, info=renamed)
+    (listed,) = await db_list_raw_collections(conn, space_id)
+    assert listed.source_label == "ERP Ventes"
+    await db_store_collection(
+        conn, space_id, "erp", before=_RAW_V1, after=_RAW_V1, info=CollectionInfo()
+    )
+    found = await db_get_raw_collection(conn, space_id, "erp")
+    assert found is not None and (found.source_label, found.source_type) == ("", "")
+
+
 def test_fusion_d_une_vue_avec_le_raw_de_la_base() -> None:
     from ossie_studio.sources.raw_index import RawIndex, with_raw
 

@@ -62,6 +62,7 @@ from ossie_studio.definitions.links import (
 )
 from ossie_studio.referentiels.model import dump_model
 from ossie_studio.slugs import is_valid_slug
+from ossie_studio.tree_guard import crosses_link, is_plain_dir, is_plain_file, read_plain_text
 
 DEFINITIONS_DIR = "definitions"
 SUFFIX = ".yaml"
@@ -152,14 +153,17 @@ def definition_path(key: str) -> str:
 
 
 def definition_files(root: Path) -> list[str]:
-    """Les fichiers de définition de l'espace (`definitions/*.yaml`), triés."""
+    """Les fichiers de définition de l'espace (`definitions/*.yaml`), triés. Règle de
+    sécurité (ticket 15e80eea) : aucun lien symbolique du dépôt n'est suivi
+    (`tree_guard`) — ni le dossier, ni un fichier : un lien désigne un fichier du
+    serveur, que le glossaire afficherait."""
     base = root / DEFINITIONS_DIR
-    if not base.is_dir():
+    if not is_plain_dir(root, base):
         return []
     return sorted(
         f"{DEFINITIONS_DIR}/{f.name}"
         for f in base.iterdir()
-        if f.is_file() and f.name.endswith(SUFFIX)
+        if f.is_file() and not f.is_symlink() and f.name.endswith(SUFFIX)
     )
 
 
@@ -349,7 +353,7 @@ def read_definitions(root: Path) -> Glossary:
     out = Glossary()
     for path in definition_files(root):
         try:
-            definition, invalid = parse_definition((root / path).read_text(encoding="utf-8"))
+            definition, invalid = parse_definition(read_plain_text(root, root / path))
         except (OSError, UnicodeDecodeError) as exc:
             out.problems.append(
                 DefinitionProblem(
@@ -384,10 +388,12 @@ def read_definitions(root: Path) -> Glossary:
 def read_definition(root: Path, key: str) -> Definition | None:
     """La définition de clé `key`, ou None. Lève DefinitionError pour un fichier illisible."""
     target = root / definition_path(key)
-    if not is_valid_key(key) or not target.is_file():
+    # Lue par sa clé, sans passer par `definition_files` : même règle, un lien
+    # symbolique n'est pas une définition (ticket 15e80eea).
+    if not is_valid_key(key) or not is_plain_file(root, target):
         return None
     try:
-        text = target.read_text(encoding="utf-8")
+        text = read_plain_text(root, target)
     except (OSError, UnicodeDecodeError) as exc:
         raise DefinitionError("definition_unreadable", key=key, detail=str(exc)) from None
     return parse_definition(text)[0]
@@ -443,9 +449,21 @@ def _cleaned(definition: Definition) -> Definition:
     )
 
 
-def _check_data(root: Path, definition: Definition, before: Definition | None) -> None:
+def _refuse_unseen(reads: bool) -> None:
+    """Ticket 518727da : sans le droit de lire le périmètre de la cible, un lien ajouté est
+    refusé avant de regarder si elle existe. La fiche cache déjà nom et existence de ces
+    cibles (`found: null`) ; un « inconnu » ou un 200 selon la cible les rendrait par essais.
+    Écarté : accepter sans vérifier (liens cassés invisibles pour leur auteur)."""
+    if not reads:
+        raise DefinitionError("forbidden")
+
+
+def _check_data(
+    root: Path, definition: Definition, before: Definition | None, *, reads: bool = True
+) -> None:
     """Les datasets et champs cités sont bien désignés ; ceux qu'on ajoute existent (un
-    lien déjà présent et disparu depuis reste permis)."""
+    lien déjà présent et disparu depuis reste permis). `reads` : la personne lit les
+    données (`curation:read`) ; sinon elle n'ajoute aucun lien, elle garde ou retire."""
     key = definition.key
     reader = DataReader(root)
     kept_datasets = set(before.datasets) if before is not None else set()
@@ -454,7 +472,10 @@ def _check_data(root: Path, definition: Definition, before: Definition | None) -
             raise DefinitionError(
                 "definition_dataset_invalid", key=key, domain=d.domain, dataset=d.dataset
             )
-        if d not in kept_datasets and not reader.has_dataset(d):
+        if d in kept_datasets:
+            continue
+        _refuse_unseen(reads)
+        if not reader.has_dataset(d):
             raise DefinitionError(
                 "definition_dataset_unknown", key=key, domain=d.domain, dataset=d.dataset
             )
@@ -463,22 +484,43 @@ def _check_data(root: Path, definition: Definition, before: Definition | None) -
         args = {"key": key, "source": f.source, "asset": f.asset, "field": f.field}
         if not f.is_valid():
             raise DefinitionError("definition_field_invalid", **args)
-        if f not in kept_fields and not reader.has_field(f):
+        if f in kept_fields:
+            continue
+        _refuse_unseen(reads)
+        if not reader.has_field(f):
             raise DefinitionError("definition_field_unknown", **args)
 
 
-def save_definition(root: Path, definition: Definition, *, create: bool) -> Definition:
+def save_definition(
+    root: Path,
+    definition: Definition,
+    *,
+    create: bool,
+    # Vrai par défaut : les écritures sans personne derrière (tests, outils) gardent leur
+    # contrôle d'existence. Toute route ou primitive au nom d'une personne passe ses droits.
+    reads_objects: bool = True,
+    reads_data: bool = True,
+) -> Definition:
     """Écrit le fichier d'une définition et rend la définition écrite. Refuse
     (DefinitionError, rien d'écrit) une clé invalide, déjà prise à la création ou
     introuvable à la modification, un terme ou un texte vides, un terme ou un synonyme qui
     heurte une autre définition (le refus la nomme), un objet qui n'est pas un `type/CLÉ`,
     un dataset ou un champ mal désigné, ou un lien qu'on ajoute vers une cible qui n'existe
     pas. Un lien déjà présent dont la cible a disparu depuis reste (la validation
-    l'avertit) : la définition s'enregistre quand même."""
+    l'avertit) : la définition s'enregistre quand même.
+
+    `reads_objects` / `reads_data` : la personne lit la cartographie / les données. Sans
+    ce droit, ajouter un lien vers ce périmètre est refusé (`forbidden`), que la cible
+    existe ou non ; garder ou retirer un lien reste permis."""
     definition = _cleaned(definition)
     key = definition.key
     if not is_valid_key(key):
         raise DefinitionError("definition_key_invalid", key=key)
+    # Jamais à travers un lien symbolique du dépôt (ticket 15e80eea) : le fichier ou
+    # `definitions/` liés feraient écrire dans un dossier du serveur. Refusé d'emblée,
+    # sans dire si la cible du lien existe.
+    if crosses_link(root, root / definition_path(key)):
+        raise DefinitionError("draft_path_invalid", key=key)
     found = read_definitions(root)
     exists = (root / definition_path(key)).is_file()
     if create and (exists or found.get(key) is not None):
@@ -497,9 +539,12 @@ def save_definition(root: Path, definition: Definition, *, create: bool) -> Defi
     for ref in definition.objects:
         if not is_object_ref(ref):
             raise DefinitionError("definition_object_invalid", key=key, ref=ref)
-        if ref not in kept and find_object(root, ref) is None:
+        if ref in kept:
+            continue
+        _refuse_unseen(reads_objects)
+        if find_object(root, ref) is None:
             raise DefinitionError("definition_object_unknown", key=key, ref=ref)
-    _check_data(root, definition, before if not create else None)
+    _check_data(root, definition, before if not create else None, reads=reads_data)
     target = root / definition_path(key)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(dump_definition(definition), encoding="utf-8")
@@ -509,6 +554,6 @@ def save_definition(root: Path, definition: Definition, *, create: bool) -> Defi
 def delete_definition(root: Path, key: str) -> None:
     """Supprime le fichier de la définition (marqué supprimé dans le brouillon)."""
     target = root / definition_path(key)
-    if not is_valid_key(key) or not target.is_file():
+    if not is_valid_key(key) or not is_plain_file(root, target):
         raise DefinitionError("definition_not_found", key=key)
     target.unlink()

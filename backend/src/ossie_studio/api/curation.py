@@ -46,7 +46,12 @@ from ossie_studio.sources.curation_actions import (
 from ossie_studio.sources.explorer_service import ensure_index
 from ossie_studio.sources.explorer_tags import raw_rule_tags
 from ossie_studio.sources.manifest import ManifestError
-from ossie_studio.sources.paths import is_valid_source_slug, safe_assets_path, source_rel_dir
+from ossie_studio.sources.paths import (
+    MANIFEST_FILENAME,
+    is_valid_source_slug,
+    safe_assets_path,
+    source_rel_dir,
+)
 from ossie_studio.sources.raw_reads import db_raw_docs, db_raw_schemas
 from ossie_studio.sources.tri import TRI_KINDS, TRI_TARGETS
 from ossie_studio.spaces.branch_service import db_get_branch
@@ -161,6 +166,31 @@ def _check(slug: str, path: str) -> None:
 
 def _workdir_error(exc: WorkdirError) -> ApiError:
     return ApiError(exc.code, status_code=404 if exc.code == "branch_not_found" else 502)
+
+
+async def _require_declared(
+    workdir: DraftWorkdir,
+    space: GitSpace,
+    branch_slug: str,
+    username: str,
+    token: str | None,
+    slug: str,
+) -> None:
+    """Retenir crée un asset dans le brouillon : seulement pour une source que la vue
+    de la personne déclare (son manifeste y est). Le raw vit en base pour tout l'espace
+    et l'Explorateur montre aussi les sources déclarées dans le brouillon d'un autre
+    (ticket 490a4b3c) : sans cette garde, retenir un de leurs objets écrirait des assets
+    pour une source que la vue ne connaît pas. Ouvrir ce geste est à demander à Gael."""
+    manifest = f"{source_rel_dir(slug)}/{MANIFEST_FILENAME}"
+    try:
+        declared = await workdir.read_branch(
+            space.id, branch_slug, space.repo_url, username, token,
+            lambda wc: (wc / manifest).is_file(),
+        )  # fmt: skip
+    except WorkdirError as exc:
+        raise _workdir_error(exc) from None
+    if not declared:
+        raise ApiError("source_not_found", status_code=404, slug=slug)
 
 
 async def _branch_slug(conn: ConnDep, space_id: uuid.UUID, branch_id: uuid.UUID) -> str:
@@ -460,6 +490,7 @@ async def retain_source_asset(
     _check(slug, body.path)
     branch_slug = await _branch_slug(conn, space_id, branch_id)
     space, username, token = await space_credentials(conn, crypto, space_id)
+    await _require_declared(workdir, space, branch_slug, username, token, slug)
     try:
         retained = await workdir.read_branch(
             space.id, branch_slug, space.repo_url, username, token,
@@ -511,6 +542,7 @@ async def retain_source_assets(
         _check(slug, path)
     branch_slug = await _branch_slug(conn, space_id, branch_id)
     space, username, token = await space_credentials(conn, crypto, space_id)
+    await _require_declared(workdir, space, branch_slug, username, token, slug)
     try:
         result = await curation_actions.retain_many(
             _target(workdir, space, branch_slug, username, token, user), slug, body.paths

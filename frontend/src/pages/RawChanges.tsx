@@ -8,6 +8,7 @@ import { formatDateTime } from '../format'
 import { DomainChangesNotice } from '../components/DomainChangesNotice'
 import { ErrorList } from '../components/ErrorList'
 import { ASSET, REVIEW, useKindRights } from '../kindRights'
+import { useRawReadOnly } from './rawReadOnly'
 
 // Onglet « Changements » de l'aperçu, en deux temps :
 // 1. ce que la dernière collecte a changé dans l'objet, raw en base comparé à la
@@ -168,7 +169,9 @@ function ReviewChanges({
 }) {
   const { t } = useTranslation()
   // « Relire / valider » sur Asset (ticket 6aee9bd6) ; sans réglage, `curation:review`.
-  const canDecide = useKindRights(spaceId)(ASSET, REVIEW)
+  // Décisions écrites dans le brouillon : pas sur une source qu'il ne déclare pas (ticket 490a4b3c).
+  const readOnly = useRawReadOnly()
+  const canDecide = useKindRights(spaceId)(ASSET, REVIEW) && !readOnly
   const queryClient = useQueryClient()
   const { review, item } = useObjectChanges(spaceId, branchId, slug, file)
   const [checked, setChecked] = useState<Record<string, boolean>>({})

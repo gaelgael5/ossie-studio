@@ -1,8 +1,12 @@
 from __future__ import annotations
 
 import shutil
+import socket
 import subprocess
+import threading
+import time
 import uuid
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -137,3 +141,68 @@ def test_git_clone_url() -> None:
     assert AzureDevOpsStrategy().git_clone_url("https://dev.azure.com/org", "projet/depot") == (
         "https://dev.azure.com/org/projet/_git/depot"
     )
+
+
+@pytest.fixture
+def silent_forge() -> Iterator[str]:
+    """Une « forge » qui accepte la connexion puis ne répond plus jamais (transfert
+    figé, coupure sans fermeture) : l'adresse d'un dépôt chez elle."""
+    server = socket.socket()
+    server.bind(("127.0.0.1", 0))
+    server.listen(8)
+    held: list[socket.socket] = []
+    stop = threading.Event()
+
+    def accept() -> None:
+        server.settimeout(0.2)
+        while not stop.is_set():
+            try:
+                held.append(server.accept()[0])  # gardée ouverte, jamais servie
+            except TimeoutError:
+                continue
+
+    thread = threading.Thread(target=accept, daemon=True)
+    thread.start()
+    yield f"http://127.0.0.1:{server.getsockname()[1]}/org/depot.git"
+    stop.set()
+    thread.join()
+    for conn in held:
+        conn.close()
+    server.close()
+
+
+@pytest.mark.parametrize("stall", [2, 3600], ids=["sans_progres", "delai_global"])
+async def test_clone_fige_arrete_au_bout_du_delai_et_libere_la_source(
+    tmp_path: Path, silent_forge: str, stall: int
+) -> None:
+    """Ticket 3abe7ca7 : une forge qui cesse de répondre pendant le clone ne laisse pas
+    la descente « en cours » sans fin. Le transfert sans progrès est arrêté au bout de
+    `stall` secondes (réglage de git) ; à défaut, le délai global tue le processus.
+    L'échec porte un code stable, et la source est libérée : une nouvelle descente
+    démarre (et échoue de même) au lieu d'attendre le verrou."""
+    downloader = SourceDownloader(tmp_path / "volume", git_timeout=3, git_stall_seconds=stall)
+    space = uuid.uuid4()
+    for _ in range(2):
+        started = time.monotonic()
+        with pytest.raises(SourceDownloadError) as exc:
+            await downloader.download(space, "s", silent_forge, "main", "u", "jeton")
+        assert exc.value.code == "forge_unreachable"
+        assert time.monotonic() - started < 20
+    assert not (tmp_path / "volume" / str(space) / "s").exists()
+
+
+async def test_fetch_fige_arrete_et_copie_gardee(tmp_path: Path, silent_forge: str) -> None:
+    """Ticket 3abe7ca7 : même garantie à la mise à jour d'une copie existante (fetch) ;
+    la copie descendue n'est pas touchée."""
+    url, _work = _make_repo(tmp_path)
+    downloader = SourceDownloader(tmp_path / "volume", git_timeout=3, git_stall_seconds=3600)
+    space = uuid.uuid4()
+    first = await downloader.download(space, "s", url, "main", "u", None)
+    copy = tmp_path / "volume" / str(space) / "s"
+    _git(copy, "remote", "set-url", "origin", silent_forge)
+    started = time.monotonic()
+    with pytest.raises(SourceDownloadError) as exc:
+        await downloader.download(space, "s", url, "main", "u", None)
+    assert exc.value.code == "forge_unreachable"
+    assert time.monotonic() - started < 20
+    assert _git(copy, "rev-parse", "HEAD") == first

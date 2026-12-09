@@ -9,7 +9,8 @@ Règles d'enregistrement (la page enregistre la liste entière) :
 - même normalisation de domaine que les anciens « Domaines permis » ;
 - un domaine dans une seule configuration, au plus une configuration sans domaine :
   sinon le choix à l'arrivée serait arbitraire ;
-- au plus une équipe OU un profil, jamais les deux ; profil non administrateur. Ni l'un
+- au plus une équipe OU un profil, jamais les deux ; profil non administrateur, équipe
+  dont le profil global n'est pas administrateur (ticket ffdb14e7). Ni l'un
   ni l'autre est permis — Gael, 05/12/2026 : « il faut ajouter une assignation
   automatique à une team non obligatoire. s'il n'y en a pas il ne voit rien. »
 Le choix d'une configuration à l'arrivée est dans `signup/arrival.py`.
@@ -78,7 +79,14 @@ async def resolve_configs(conn: asyncpg.Connection, wanted: list[ConfigInput]) -
 async def _check_targets(conn: asyncpg.Connection, configs: list[ConfigInput]) -> None:
     team_ids = [c.team_id for c in configs if c.team_id is not None]
     profile_ids = [c.profile_id for c in configs if c.profile_id is not None]
-    teams = {r["id"] for r in await conn.fetch("SELECT id FROM teams WHERE id = ANY($1)", team_ids)}
+    teams = {
+        r["id"]: r
+        for r in await conn.fetch(
+            "SELECT t.id, t.name, coalesce(p.is_admin, false) AS is_admin FROM teams t "
+            "LEFT JOIN profiles p ON p.id = t.profile_id WHERE t.id = ANY($1)",
+            team_ids,
+        )
+    }
     profiles = {
         r["id"]: r["is_admin"]
         for r in await conn.fetch(
@@ -86,8 +94,17 @@ async def _check_targets(conn: asyncpg.Connection, configs: list[ConfigInput]) -
         )
     }
     for config in configs:
-        if config.team_id is not None and config.team_id not in teams:
-            raise ConfigError("signup_config_team_unknown", team=str(config.team_id))
+        if config.team_id is not None:
+            if config.team_id not in teams:
+                raise ConfigError("signup_config_team_unknown", team=str(config.team_id))
+            # Ticket ffdb14e7 : le profil global d'une équipe vaut pour tous ses membres
+            # (`profiles/service.py`, `_global_capabilities`). Désigner une équipe qui
+            # porte le profil Administrateur ferait donc naître des administrateurs, ce
+            # que le refus du profil, plus bas, interdit déjà. Le même profil rattaché à
+            # un espace (`space_team_profiles`) n'est PAS refusé, volontairement : il ne
+            # donne que les capacités de cet espace (cas laissé à la décision de Gael).
+            if teams[config.team_id]["is_admin"]:
+                raise ConfigError("signup_config_team_admin", team=teams[config.team_id]["name"])
         if config.profile_id is not None:
             if config.profile_id not in profiles:
                 raise ConfigError("signup_config_profile_unknown", profile=str(config.profile_id))

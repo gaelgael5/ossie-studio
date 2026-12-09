@@ -202,6 +202,58 @@ async def test_equipe_ou_profil_inconnu_ou_administrateur_refuse(
     assert refused["error"] == "signup_config_profile_admin"
 
 
+async def _team_with_profile(app: FastAPI, name: str, profile: object) -> uuid.UUID:
+    """Une équipe qui porte un profil global (`teams.profile_id`)."""
+    team = await _team(app, name)
+    await db_fetchval(
+        app, "UPDATE teams SET profile_id = $2 WHERE id = $1 RETURNING 1", team, profile
+    )
+    return team
+
+
+async def test_equipe_au_profil_administrateur_refusee_et_rien_enregistre(
+    client: AsyncClient, app: FastAPI
+) -> None:
+    # Ticket ffdb14e7 : le profil Administrateur arrive aussi par l'équipe désignée, et
+    # il suffit de `settings:write` pour enregistrer une configuration.
+    await bootstrap_admin(client)
+    readers = await _team(app, "Lecteurs")
+    admin_profile = await db_fetchval(app, "SELECT id FROM profiles WHERE is_admin")
+    direction = await _team_with_profile(app, "Direction", admin_profile)
+    await create_plain_user(app, "reglages@ossie.test", "motdepasse-solide-1")
+    await db_fetchval(
+        app,
+        "UPDATE users SET profile_id = $1 WHERE email = 'reglages@ossie.test' RETURNING 1",
+        await _profile(app, "Réglages", ["settings:read", "settings:write"]),
+    )
+    await login(client, "reglages@ossie.test", "motdepasse-solide-1")
+
+    refused = await _save(
+        client,
+        [
+            {"domains": ["exemple.fr"], "team_id": str(readers)},
+            {"domains": ["direction.fr"], "team_id": str(direction)},
+        ],
+    )
+
+    assert refused["status"] == 400
+    assert refused["error"] == "signup_config_team_admin"
+    assert refused["error_args"] == {"team": "Direction"}
+    # La liste est enregistrée en entier ou pas du tout.
+    assert await db_fetchval(app, "SELECT count(*) FROM signup_configs") == 0
+
+
+async def test_equipe_au_profil_non_administrateur_acceptee(
+    client: AsyncClient, app: FastAPI
+) -> None:
+    await bootstrap_admin(client)
+    reader = await _profile(app, "Lecteur", ["spaces:read"])
+    team = await _team_with_profile(app, "Lecteurs", reader)
+    saved = await _save(client, [{"domains": ["exemple.fr"], "team_id": str(team)}])
+    assert saved["status"] == 200, saved
+    assert [c["team_name"] for c in saved["configs"]] == ["Lecteurs"]
+
+
 async def test_equipe_supprimee_emporte_sa_configuration(client: AsyncClient, app: FastAPI) -> None:
     await bootstrap_admin(client)
     team = await _team(app, "T")

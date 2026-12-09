@@ -47,6 +47,8 @@ from ruamel.yaml.scalarstring import (
 )
 from ruamel.yaml.util import load_yaml_guess_indent
 
+from ossie_studio.tree_guard import check_write_target
+
 # Identité d'un élément de liste : une valeur comparable, ou None (pas d'identité).
 Identity = Callable[[Any], Hashable | None]
 
@@ -400,7 +402,15 @@ def write_document(
     identity: Identity | None = None,
     keep_order: bool = False,
 ) -> None:
-    """Écrit `new` dans `target` sans réécrire ce qui n'a pas changé."""
+    """Écrit `new` dans `target` sans réécrire ce qui n'a pas changé. Un `target` qui est
+    (ou passe par) un lien symbolique lève `LinkedPathError` (une OSError), sans lire
+    ni écrire."""
+    # Règle de sécurité (tickets 280c9dc9, 15e80eea) : écrivain commun de la
+    # gouvernance, de la cartographie, des domaines et des référentiels. Un lien poussé
+    # sur la forge ferait lire puis réécrire un fichier du serveur ; refusé avant la
+    # lecture. Les dossiers parents le sont aussi pendant une écriture du brouillon
+    # (`tree_guard.writing_under`, posé autour de l'écriture dans la vue).
+    check_write_target(target)
     try:
         old_text: str | None = target.read_text(encoding="utf-8")
     except (FileNotFoundError, UnicodeDecodeError):

@@ -42,6 +42,7 @@ from ossie_studio.authz.kind_rights import (
     DOMAIN,
     RULES,
     UPDATE,
+    KindRights,
     carto_kind,
     diagram_kind,
 )
@@ -53,14 +54,16 @@ from ossie_studio.cartographie.diagram import (
     graphic_path,
     rules_path,
 )
-from ossie_studio.cartographie.model import is_valid_key, object_path, type_path
+from ossie_studio.cartographie.model import is_valid_key, object_path, object_ref, type_path
 from ossie_studio.cartographie.process import PROCESSES_DIR, process_path
 from ossie_studio.cartographie.rights import is_relation_type
 from ossie_studio.cartographie.sequence import SEQUENCES_DIR, sequence_path
-from ossie_studio.cartographie.space import read_cartographie
+from ossie_studio.cartographie.space import Cartographie, read_cartographie
+from ossie_studio.cartographie.visibility import CartoVisibility, space_lookup
 from ossie_studio.contrats.format import CONTRATS_DIR
 from ossie_studio.documentation.format import DOCUMENTATION_DIR
 from ossie_studio.domains.documents import DOMAINS_DIR
+from ossie_studio.errors import ApiError
 from ossie_studio.governance import classification_rules as classification_rule_service
 from ossie_studio.governance import tag_rules as tag_rule_service
 from ossie_studio.governance.builtin_classification_rules import builtin_classification_rules
@@ -193,6 +196,14 @@ class DocumentType:
     # ou une métrique sont des parties du domaine (« modifier » sur Domaine, comme à
     # l'écran), les règles de tri se gèrent par « gérer les règles » sur Asset.
     kind_actions: Mapping[str, str] | None = None
+    # Le pendant de `kind_of` pour la lecture (ticket 18ccd1a9) : le refus de consulter CE
+    # document — (genre, action) — ou None. Appelé par `read_document` seulement, dans la
+    # lecture même du document, pour la personne derrière une connexion : un agent ne lit
+    # pas une fiche que l'écran refuse à la personne. Ni `list_documents` ni les autres
+    # lectures ne l'appellent, volontairement : ce qui est fermé, c'est la fiche, pas la
+    # présence dans une liste (décision de Gael, 06/12/2026). None : aucun droit « voir »
+    # ne se règle pour ce type de document.
+    view_refusal: Callable[[Path, Location, KindRights], tuple[str, str] | None] | None = None
 
     def kind_action(self, action: str) -> str:
         return (self.kind_actions or {}).get(action, action)
@@ -297,6 +308,35 @@ def _carto_objet_kind(root: Path, identity: Mapping[str, Any]) -> str:
     """Objet ou relation selon le type ArchiMate du type de l'objet (ticket e33f145d)."""
     slug = str(identity.get("type") or "")
     return carto_kind(slug, is_relation_type(root, slug))
+
+
+def _carto_objet_view(root: Path, location: Location, rights: KindRights) -> tuple[str, str] | None:
+    """Le refus de consulter la fiche d'un objet ou d'une relation, s'il y en a un (ticket
+    18ccd1a9). La règle n'est pas refaite ici : c'est celle de l'écran
+    (`cartographie/visibility.py`), sur la cartographie de la vue lue — une relation se lit
+    dès qu'une de ses extrémités est visible, et le refus porte le même genre et la même
+    action que le 403 de la fiche."""
+    read: list[Cartographie] = []
+
+    def space() -> Cartographie:
+        if not read:
+            read.append(read_cartographie(root))
+        return read[0]
+
+    visibility = CartoVisibility(rights, lambda value: space_lookup(space())(value))
+    # Sans réglage par type d'objet, rien n'est refusé et la cartographie n'est pas lue.
+    if not visibility.active:
+        return None
+    # L'objet que la cartographie tient pour CE fichier : c'est le fichier qui est rendu,
+    # quelle que soit la façon dont l'agent l'a désigné. Un fichier qu'elle ne connaît pas
+    # (illisible pour elle) est refusé par défaut, comme une extrémité pendante.
+    known = next((ref for ref, (path, _) in space().objects.items() if path == location.path), None)
+    identity = location.identity
+    try:
+        visibility.require(known or object_ref(str(identity["type"]), str(identity["key"])))
+    except ApiError as exc:
+        return str(exc.args_dict["kind"]), str(exc.args_dict["action"])
+    return None
 
 
 def _fixed_kind(kind: str) -> Callable[[Path, Mapping[str, Any]], str]:
@@ -626,6 +666,7 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
         typed_by="type",
         schema_document_type="carto_type",
         kind_of=_carto_objet_kind,
+        view_refusal=_carto_objet_view,
     ),
     DocumentType(
         name="carto_modele",

@@ -37,7 +37,14 @@ from ossie_studio.parsers.openapi import FoundContract, inspect_contract
 from ossie_studio.parsers.registry import contract_plugins, diagram_plugins, select_code_plugins
 from ossie_studio.parsers.salesforce_format import object_to_source as object_to_sf_source
 from ossie_studio.parsers.wsdl import inspect_contract as inspect_wsdl
-from ossie_studio.sources.collect_core import checksum, parse_tech_manifest, schema_index_name
+from ossie_studio.sources.collect_core import (
+    UNGUARDED_PARSERS,
+    checksum,
+    crash_detail,
+    log_crash,
+    parse_tech_manifest,
+    schema_index_name,
+)
 from ossie_studio.sources.contract_links import sync_contract_links
 from ossie_studio.sources.csharp_modules import csharp_module_actions
 from ossie_studio.sources.download import SourceDownloader, SourceDownloadError
@@ -65,8 +72,14 @@ from ossie_studio.sources.schema_resolve import (
 )
 from ossie_studio.sources.sql_extract import object_to_source, source_key, sql_extractor
 from ossie_studio.spaces.workdir import WorkdirError
+from ossie_studio.tree_guard import crosses_link
 
 log = structlog.get_logger(__name__)
+
+# Cause, dans le compte rendu, d'un parseur entier arrêté par une exception inattendue
+# (ticket d9de1dd8). Distincte de `PARSER_CRASHED` (un groupe de fichiers, les autres
+# fichiers du parseur sont lus) : ici aucun fichier du parseur n'a été lu cette fois.
+PLUGIN_CRASHED = "plugin_crashed"
 
 
 class CollectionError(Exception):
@@ -170,7 +183,11 @@ def _read_source_files(
         return files
     roots = [r.strip("/") for r in (directories or []) if r.strip("/")]
     for path in sorted(root.rglob("*")):
-        if not path.is_file():
+        # Règle de sécurité (ticket dc80d3d8) : le dépôt d'une source est un contenu
+        # tiers et git y recrée les liens symboliques ; en suivre un copierait dans le
+        # raw un fichier du serveur. Tout chemin qui passe par un lien est ignoré, même
+        # celui dont la cible reste dans le clone (`tree_guard`, même règle que la vue).
+        if crosses_link(root, path) or not path.is_file():
             continue
         rel = path.relative_to(root).as_posix()
         if is_excluded(rel, exclusions):
@@ -274,6 +291,35 @@ class _Aggregate:
         self.retained += result.retained
 
 
+def _run_plugin(plugin: Plugin, context: PluginContext, **log_context: str) -> PluginResult:
+    """Lance le parseur, dans son fil. Le journal y connaît la source et le parseur :
+    une exception rattrapée au plus près (un groupe de fichiers, dans `run_collection`)
+    est journalisée là-bas, où la source n'est pas connue (ticket d9de1dd8). Le fil
+    travaille sur une copie du contexte : rien ne déborde sur la tâche de collecte."""
+    with structlog.contextvars.bound_contextvars(plugin=plugin.id, **log_context):
+        return plugin.run(context)
+
+
+def _own_files(plugin: Plugin, matching: dict[str, bytes]) -> list[str]:
+    """Parmi les fichiers de ses motifs, ceux que le parseur aurait pris. Un parseur qui
+    reconnaît ses fichiers par leur contenu (`claims`) partage ses motifs avec d'autres
+    (`**/*.json`) : sans ce tri, son échec serait porté par des fichiers qui ne sont pas
+    à lui. Une reconnaissance qui lève compte pour un oui : c'est peut-être le fichier
+    fautif."""
+    recognize = getattr(plugin, "claims", None)
+    if recognize is None:
+        return list(matching)
+    own: list[str] = []
+    for path, data in matching.items():
+        try:
+            mine = bool(recognize(path, data))
+        except Exception:
+            mine = True
+        if mine:
+            own.append(path)
+    return own
+
+
 class SourceCollector:
     """Orchestre une collecte : état raw de la source en base → inventaire des
     fichiers → exécution des plugins **en série** → nouvel état raw, inscrit en base.
@@ -322,6 +368,7 @@ class SourceCollector:
         plugin_params: dict[str, dict[str, str]],
         progress: CollectProgress | None = None,
         require_manifest: bool = False,
+        source_meta: tuple[str, str] = ("", ""),
         conn: asyncpg.Connection | None = None,
     ) -> CollectReport:
         progress = progress or CollectProgress()
@@ -362,7 +409,37 @@ class SourceCollector:
             )
             # Hors de la boucle d'événements : un parseur peut prendre des minutes,
             # et le serveur doit continuer de répondre (dont l'état de la collecte).
-            result = await asyncio.to_thread(plugin.run, context)
+            try:
+                result = await asyncio.to_thread(
+                    _run_plugin, plugin, context, space_id=str(space.id), slug=source_slug
+                )
+            except Exception as exc:
+                # Parseur de code : hors garde tant que Gael n'a pas dit si elle doit le
+                # couvrir (`UNGUARDED_PARSERS`). Comme avant, la collecte échoue.
+                if plugin.id in UNGUARDED_PARSERS:
+                    raise
+                # Garde commune (ticket d9de1dd8) : une source est faite de fichiers tiers,
+                # le défaut d'un parseur sur l'un d'eux ne doit pas priver la personne des
+                # autres parseurs. Rien de ce parseur n'est appliqué : ses sorties de la
+                # collecte précédente (schémas, index, copies) restent telles quelles.
+                # `Exception` et non `BaseException` : une collecte annulée s'arrête.
+                log_crash(
+                    "collect_plugin_crashed",
+                    exc,
+                    plugin=plugin.id,
+                    space_id=str(space.id),
+                    slug=source_slug,
+                )
+                progress.processed += len(matching)
+                detail = crash_detail(exc)
+                agg.errors.append(PluginError(plugin.id, PLUGIN_CRASHED, detail))
+                # « En attente » et non « erreur » : ces fichiers ne sont pas fautifs (on
+                # ignore lequel l'est), ils gardent leur dernier schéma et seront relus.
+                # « Erreur » marquerait dans l'explorateur tous les objets du parseur.
+                for path in _own_files(plugin, matching):
+                    statuts[path] = STATUT_EN_ATTENTE
+                    messages[path] = f"{PLUGIN_CRASHED}\n{plugin.id}: {detail}"
+                continue
             progress.processed += len(matching)
             agg.merge(result)
             for src, statut in result.statuses.items():
@@ -462,6 +539,11 @@ class SourceCollector:
                     deleted=agg.deleted,
                     unchanged=agg.unchanged,
                     reevaluated=agg.read,
+                    # Libellé et type du manifeste collecté (ticket 490a4b3c), inscrits
+                    # avec le raw dans la même transaction : l'Explorateur les montre à qui
+                    # ne voit pas ce manifeste, sans jamais le lire pour elle.
+                    source_label=source_meta[0],
+                    source_type=source_meta[1],
                 ),
             )
             # Faits des fichiers changés (Explorateur, curation, listes de l'agent) :
@@ -540,6 +622,7 @@ class SourceCollector:
         plugin_params: dict[str, dict[str, str]] | None = None,
         progress: CollectProgress | None = None,
         require_manifest: bool = False,
+        source_meta: tuple[str, str] = ("", ""),
         conn: asyncpg.Connection | None = None,
     ) -> CollectReport:
         progress = progress or CollectProgress()
@@ -584,6 +667,7 @@ class SourceCollector:
                 plugin_params=plugin_params or {},
                 progress=progress,
                 require_manifest=require_manifest,
+                source_meta=source_meta,
                 conn=conn,
             )
 
@@ -722,6 +806,7 @@ class SourceCollector:
         force: bool,
         progress: CollectProgress | None = None,
         require_manifest: bool = False,
+        source_meta: tuple[str, str] = ("", ""),
         conn: asyncpg.Connection | None = None,
     ) -> CollectReport:
         """Collecte une source base : lit le catalogue (lecture seule, structure
@@ -757,6 +842,7 @@ class SourceCollector:
                 plugin_params={},
                 progress=progress,
                 require_manifest=require_manifest,
+                source_meta=source_meta,
                 conn=conn,
             )
             # Schémas inaccessibles (droits insuffisants) : signalés, sans bloquer.
@@ -781,6 +867,7 @@ class SourceCollector:
         force: bool,
         progress: CollectProgress | None = None,
         require_manifest: bool = False,
+        source_meta: tuple[str, str] = ("", ""),
         conn: asyncpg.Connection | None = None,
     ) -> CollectReport:
         """Collecte une org Salesforce (ticket 8ee7db0e) : lit la description de tous
@@ -837,6 +924,7 @@ class SourceCollector:
                 plugin_params={},
                 progress=progress,
                 require_manifest=require_manifest,
+                source_meta=source_meta,
                 conn=conn,
             )
             # Ce qui n'a pas été lu : dit dans le compte rendu et dans la table de travail.

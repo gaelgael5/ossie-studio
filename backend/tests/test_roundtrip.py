@@ -8,10 +8,13 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
 
 from ossie_studio.drafts.merge import merge_object, serialize
 from ossie_studio.roundtrip import render, update_json, update_yaml, write_document
+from ossie_studio.tree_guard import LinkedPathError, writing_under
+from tests.link_repo import linked_tree
 
 
 def _fresh(value: Any) -> str:
@@ -304,3 +307,42 @@ def test_declaration_d_import_commentee(tmp_path: Path) -> None:
                  "{}", b"a;b\n", create=False)  # fmt: skip
     after = target.read_text()
     assert _changed(before, after) == ["-label: Pays", "+label: Pays ISO"]
+
+
+@pytest.mark.parametrize("kind", ["cible_existante", "lien_casse"])
+def test_ecriture_sur_un_lien_symbolique_refusee_sans_toucher_la_cible(
+    tmp_path: Path, kind: str
+) -> None:
+    """Tickets 280c9dc9 et 15e80eea : l'écrivain commun à la gouvernance, la
+    cartographie, les domaines et les référentiels n'écrit jamais à travers un lien
+    symbolique du dépôt (il lirait puis réécrirait un fichier du serveur)."""
+    tree = linked_tree(
+        tmp_path,
+        {"governance/tags/pii.yaml": "label: PII\n"},
+        {"governance/tags/lie.yaml": "{secret}" if kind == "cible_existante" else "{outside}/x"},
+    )
+    with pytest.raises(LinkedPathError):
+        write_document(tree.root / "governance/tags/lie.yaml", {"label": "PWNED"}, _fresh)
+    assert tree.intact()
+    assert (tree.root / "governance/tags/lie.yaml").is_symlink()
+    # Un fichier ordinaire s'écrit toujours.
+    write_document(tree.root / "governance/tags/pii.yaml", {"label": "Autre"}, _fresh)
+    assert (tree.root / "governance/tags/pii.yaml").read_text() == "label: Autre\n"
+
+
+def test_ecriture_sous_un_dossier_lie_refusee_pendant_une_ecriture_du_brouillon(
+    tmp_path: Path,
+) -> None:
+    """Tickets 280c9dc9 et 15e80eea : pendant une écriture du brouillon (racine de la
+    vue connue), un dossier parent lié est refusé aussi — c'est le cas des écrivains de
+    la cartographie, qui ne reçoivent qu'un chemin."""
+    tree = linked_tree(
+        tmp_path, {"cartographie/a.yaml": "a: 1\n"}, {"cartographie/lie": "{outside}"}
+    )
+    target = tree.root / "cartographie/lie/x.yaml"
+    with writing_under(tree.root), pytest.raises(LinkedPathError):
+        write_document(target, {"label": "PWNED"}, _fresh)
+    assert tree.intact()
+    with writing_under(tree.root):
+        write_document(tree.root / "cartographie/b.yaml", {"label": "B"}, _fresh)
+    assert (tree.root / "cartographie/b.yaml").read_text() == "label: B\n"

@@ -9,6 +9,7 @@ from ossie_studio.models import ROLE_USER, OidcConnector
 from ossie_studio.oidc.claims import VerifiedClaims
 from ossie_studio.oidc.linking import LinkDecision, LinkOutcome, decide_link
 from ossie_studio.signup.arrival import Arrival, db_join_arrival_team, db_resolve_arrival
+from ossie_studio.users.emails import db_find_users_by_email
 from ossie_studio.users.service import db_touch_login, search_key
 
 log = structlog.get_logger(__name__)
@@ -150,12 +151,15 @@ async def db_email_taken(conn: asyncpg.Connection, email: str) -> bool:
 
 
 async def db_find_user_ids_by_email(conn: asyncpg.Connection, email: str) -> list[uuid.UUID]:
-    rows = await conn.fetch("SELECT id FROM users WHERE email = $1", email)
-    return [row["id"] for row in rows]
+    """Comptes que désigne l'adresse vérifiée, quelle que soit sa casse (ticket 75931cee) :
+    un fournisseur qui émet « Jean.Dupont@… » retrouve le compte « jean.dupont@… » au lieu
+    d'en créer un second. Plusieurs comptes (doublons à la casse près, sans saisie exacte)
+    → `decide_link` refuse de choisir (AMBIGUOUS_EMAIL)."""
+    return [row["id"] for row in await db_find_users_by_email(conn, email)]
 
 
 async def resolve_federated_login(
-    conn: asyncpg.Connection, issuer: str, claims: VerifiedClaims
+    conn: asyncpg.Connection, issuer: str, claims: VerifiedClaims, *, after_conflict: bool = False
 ) -> LinkDecision:
     """Rattache une identité fédérée à un compte et applique l'effet de bord.
 
@@ -191,7 +195,17 @@ async def resolve_federated_login(
                 else LinkOutcome.REFUSED_UNVERIFIED
             )
             return LinkDecision(refused)
-        new_id = await _db_provision_user(conn, issuer, claims, arrival)
+        try:
+            new_id = await _db_provision_user(conn, issuer, claims, arrival)
+        except asyncpg.UniqueViolationError:
+            # La base a tranché (ticket 75931cee) : un compte porte déjà cette adresse à la
+            # casse près, ou cette identité — né entre la lecture ci-dessus et l'écriture.
+            # On relit une fois : la réponse est celle d'une adresse déjà prise
+            # (rattachement, ou refus si elle n'est pas vérifiée), jamais une erreur 500.
+            if after_conflict:
+                raise
+            log.info("oidc_provision_conflict_retried", issuer=issuer)
+            return await resolve_federated_login(conn, issuer, claims, after_conflict=True)
         await db_touch_login(conn, new_id)
         return LinkDecision(LinkOutcome.CREATED_NEW, new_id)
     if decision.outcome is LinkOutcome.LINKED_EXISTING and decision.user_id is not None:

@@ -31,6 +31,7 @@ from ossie_studio.connections.service import (
     db_update_connection_status,
     resolve_connection_token,
 )
+from ossie_studio.connections.usage import FORGES, db_citing_counts, refuse_if_cited
 from ossie_studio.crypto import CryptoService
 from ossie_studio.deps import ConnDep, get_crypto, get_http_client_factory
 from ossie_studio.errors import ApiError
@@ -105,7 +106,9 @@ async def _visible(
     return found, who
 
 
-async def _row(conn: ConnDep, c: Connection, who: ownership.Viewer) -> dict[str, object]:
+async def _row(
+    conn: ConnDep, c: Connection, who: ownership.Viewer, citing: dict[str, int]
+) -> dict[str, object]:
     secret = await db_get_secret(conn, c.secret_slug)
     others = await db_count_secret_usages(conn, c.secret_slug, exclude=("connections", c.id))
     spaces = await db_spaces_using_connection(conn, c.id)
@@ -114,10 +117,10 @@ async def _row(conn: ConnDep, c: Connection, who: ownership.Viewer) -> dict[str,
         "secret_slug": c.secret_slug,
         "secret_label": secret.label if secret is not None else c.secret_slug,
         "secret_used_by_others": others,
-        # « Utilisée par » : espaces Git réels ; les sources n'existent pas encore
-        # dans le code → 0, sans erreur.
+        # « Utilisée par » : les espaces Git, et les sources publiées qui la citent
+        # (`citing`, lu dans l'index des documents — ticket 7d7afcd3).
         "used_by_spaces": len(spaces),
-        "used_by_sources": 0,
+        "used_by_sources": citing.get(c.slug, 0),
         **ownership.kind(c.owner_id, c.shared, who),
     }
 
@@ -128,7 +131,8 @@ async def list_connections(conn: ConnDep, user: ConnectionsRead) -> dict[str, ob
     connections = [
         c for c in await db_list_connections(conn) if ownership.can_see(c.owner_id, c.shared, who)
     ]
-    return {"connections": [await _row(conn, c, who) for c in connections]}
+    citing = await db_citing_counts(conn, FORGES)
+    return {"connections": [await _row(conn, c, who, citing) for c in connections]}
 
 
 @router.get("/forges")
@@ -354,12 +358,14 @@ async def test_connection(
 async def delete_connection(
     conn: ConnDep, user: ConnectionsWrite, connection_id: uuid.UUID, delete_secret: bool = False
 ) -> None:
-    await _visible(conn, user, connection_id, manage=True)
+    found, _who = await _visible(conn, user, connection_id, manage=True)
     # Une connexion utilisée par un ou plusieurs espaces Git ne se supprime pas :
     # le refus nomme les espaces.
     spaces = await db_spaces_using_connection(conn, connection_id)
     if spaces:
         raise ApiError("connection_in_use", status_code=409, spaces=spaces)
+    # Ni une connexion citée par des sources publiées (ticket 7d7afcd3).
+    await refuse_if_cited(conn, user, FORGES, found.slug)
     current = await db_get_connection(conn, connection_id)
     secret_outcome = "kept"  # noqa: S105  (état journalisé, pas un secret)
     async with audited(
@@ -392,4 +398,4 @@ async def set_connection_shared(
         await ownership.db_set_shared(conn, "connections", connection_id, body.shared)
     updated = await db_get_connection(conn, connection_id)
     assert updated is not None
-    return await _row(conn, updated, who)
+    return await _row(conn, updated, who, await db_citing_counts(conn, FORGES))

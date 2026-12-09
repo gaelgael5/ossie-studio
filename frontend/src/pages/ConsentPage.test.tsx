@@ -14,7 +14,8 @@ const REQUEST = {
   current_agent_profile_id: null,
 }
 
-function mockApi(request: unknown = REQUEST, status = 200) {
+/** `forced` : l'adresse de retour que le serveur rend, quel que soit le bouton. */
+function mockApi(request: unknown = REQUEST, status = 200, forced?: string) {
   const calls: { method: string; path: string; body?: string }[] = []
   vi.stubGlobal(
     'fetch',
@@ -25,9 +26,9 @@ function mockApi(request: unknown = REQUEST, status = 200) {
         const body = status === 200 ? request : { error: 'oauth_request_not_found' }
         return Promise.resolve({ ok: status === 200, status, text: () => Promise.resolve(JSON.stringify(body)) })
       }
-      const redirect = path.endsWith('/deny')
-        ? 'https://claude.ai/cb?error=access_denied&state=s'
-        : 'https://claude.ai/cb?code=abc&state=s'
+      const redirect =
+        forced ??
+        (path.endsWith('/deny') ? 'https://claude.ai/cb?error=access_denied&state=s' : 'https://claude.ai/cb?code=abc&state=s')
       return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify({ redirect_url: redirect })) })
     }),
   )
@@ -81,6 +82,61 @@ describe('ConsentPage', () => {
     await user.click(await screen.findByRole('button', { name: 'Refuser' }))
     await waitFor(() => expect(go).toHaveBeenCalledWith('https://claude.ai/cb?error=access_denied&state=s'))
     expect(calls.some((c) => c.path.endsWith('/approve'))).toBe(false)
+  })
+
+  // Ticket 6c684154 : l'écran est la dernière barrière avant `window.location.assign`.
+  it.each([
+    ['Autoriser', 'javascript:fetch(`/api/session`).then(r=>r.text()).then(alert)//?code=abc&state=s'],
+    ['Refuser', 'javascript:fetch(`/api/session`).then(r=>r.text()).then(alert)//?error=access_denied&state=s'],
+    ['Refuser', ' JavaScript:alert(1)'],
+    ['Refuser', 'java\tscript:alert(1)'],
+    ['Refuser', 'data:text/html,<script>alert(1)</script>'],
+    ['Refuser', 'vbscript:msgbox(1)'],
+    ['Refuser', 'blob:https://ossie.example.org/1b2c'],
+    ['Refuser', 'file:///etc/passwd'],
+    ['Refuser', 'cursor://anysphere.cursor-retrieval/oauth/callback?error=access_denied'],
+    ['Refuser', 'http://attaquant.example.org/cb?error=access_denied'],
+    ['Refuser', '/oauth/consent?request=r1'],
+    ['Refuser', ''],
+  ])('« %s » : ne navigue jamais vers l’adresse hors liste %s, et le dit', async (button, redirect) => {
+    mockApi(REQUEST, 200, redirect)
+    const go = vi.spyOn(consentNavigation, 'go').mockImplementation(() => undefined)
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(await screen.findByRole('button', { name: button }))
+    expect(await screen.findByText(/adresse de retour qu’Ossie-studio n’admet pas/)).toBeInTheDocument()
+    expect(go).not.toHaveBeenCalled()
+    expect(screen.queryByText('Retour vers le client…')).not.toBeInTheDocument()
+  })
+
+  it.each([
+    'http://localhost:3118/callback?code=abc&state=s',
+    'http://127.0.0.1:53211/callback?code=abc&state=s',
+    'http://[::1]:53211/callback?code=abc&state=s',
+  ])('renvoie vers un client natif en boucle locale : %s', async (redirect) => {
+    mockApi(REQUEST, 200, redirect)
+    const go = vi.spyOn(consentNavigation, 'go').mockImplementation(() => undefined)
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(await screen.findByRole('button', { name: 'Autoriser' }))
+    await waitFor(() => expect(go).toHaveBeenCalledWith(redirect))
+  })
+
+  it('adresse refusée par le serveur : affiche le refus et ne navigue pas', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((_path: string, init?: RequestInit) => {
+        const refused = (init?.method ?? 'GET') !== 'GET'
+        const body = refused ? { error: 'oauth_redirect_uri_refused', error_args: {} } : REQUEST
+        return Promise.resolve({ ok: !refused, status: refused ? 400 : 200, text: () => Promise.resolve(JSON.stringify(body)) })
+      }),
+    )
+    const go = vi.spyOn(consentNavigation, 'go').mockImplementation(() => undefined)
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(await screen.findByRole('button', { name: 'Refuser' }))
+    expect(await screen.findByText(/adresse de retour qu’Ossie-studio n’admet pas/)).toBeInTheDocument()
+    expect(go).not.toHaveBeenCalled()
   })
 
   it('sans profil utilisable : rien à accorder, seulement Refuser', async () => {

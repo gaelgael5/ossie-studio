@@ -1,4 +1,5 @@
 import { createContext, useContext, useState, type ReactNode } from 'react'
+import { useRawReadOnly } from './rawReadOnly'
 import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
@@ -59,8 +60,10 @@ export function AssetEditorProvider({
   // Droits par genre (ticket 6aee9bd6), comme le serveur : sur un objet pas encore retenu,
   // l'œil et « Créer un asset » créent l'asset ; sur un asset retenu, ils le modifient.
   const can = useKindRights(spaceId)
-  const canWrite = detail.exposure.retained ? can(ASSET, UPDATE) : can(ASSET, CREATE)
-  const canDelete = can(ASSET, DELETE)
+  // Source déclarée dans le brouillon d'un autre (ticket 490a4b3c) : lecture seule.
+  const readOnly = useRawReadOnly()
+  const canWrite = !readOnly && (detail.exposure.retained ? can(ASSET, UPDATE) : can(ASSET, CREATE))
+  const canDelete = !readOnly && can(ASSET, DELETE)
   const queryClient = useQueryClient()
   const [messages, setMessages] = useState<string[]>([])
   const [confirming, setConfirming] = useState<'asset' | 'lastField' | null>(null)
