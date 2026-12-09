@@ -511,3 +511,43 @@ async def test_reprise_en_echec_au_demarrage_le_travailleur_continue(
         await _stopped(worker)
     assert calls == [1] and served == [admin.user_id]
     assert await _rows(app) == []
+
+
+# --- La passe sur la connexion de la requête (ticket ef5af30c) -----------------------------
+
+
+async def test_attente_dans_une_transaction_refusee_sans_rien_demander(
+    app: FastAPI, space: ApiSpace
+) -> None:
+    """Interdit du ticket : la passe ne s'attend pas dans la transaction de la requête
+    (longue, ses écritures invisibles aux autres jusqu'à la fin). Refusée d'emblée,
+    sans demande laissée dans la file."""
+    async with app.state.pool.acquire() as conn, conn.transaction():
+        with pytest.raises(RuntimeError):
+            await _validation(app).ensure(_key(space), conn=conn)
+    assert await _rows(app) == []
+
+
+async def test_progression_d_une_passe_pour_une_requete_visible_des_autres(
+    app: FastAPI, space: ApiSpace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Critère 2 : faite sur la connexion de la requête qui attend, la passe écrit sa
+    progression (son signe de vie) hors transaction : un autre processus la lit au fil
+    de l'eau. Cachée, `recover` prendrait au bout de 300 s la passe vivante pour morte."""
+    seen: list[tuple[tuple[int, int], tuple[int, int]]] = []
+    original = queue.report_progress
+
+    async def watched(conn: asyncpg.Connection, request_id: int, done: int, total: int) -> None:
+        await original(conn, request_id, done, total)
+        async with app.state.pool.acquire() as other:
+            row = await other.fetchrow(
+                "SELECT done, total FROM validation_requests WHERE id = $1", request_id
+            )
+        assert row is not None
+        seen.append(((done, total), (row["done"], row["total"])))
+
+    monkeypatch.setattr(queue, "report_progress", watched)
+    async with app.state.pool.acquire() as conn:
+        await _validation(app).ensure(_key(space), conn=conn)
+    assert any(total > 0 for (_done, total), _read in seen)
+    assert all(written == read for written, read in seen)

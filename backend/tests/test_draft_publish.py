@@ -481,6 +481,51 @@ async def test_deux_publications_simultanees_avec_un_pool_reduit_aboutissent(
     assert locks == 0
 
 
+# --- Attendre une passe de validation sans connexion de plus (ticket ef5af30c) -------------
+
+
+async def test_journal_de_validation_avec_une_seule_connexion_libre(
+    app: FastAPI, sp: ApiSpace
+) -> None:
+    """Ticket ef5af30c : la passe attendue (demande, file, passe, résumé) se fait sur la
+    connexion de la requête. Avec une seule connexion libre, le journal répond ; avant,
+    la demande de passe en prenait une seconde et finissait en `database_busy`."""
+    await draft_write(app, sp, OBJ, {"a": 1})
+    async with only_free(app, 1):
+        response = await asyncio.wait_for(
+            sp.client.get(f"{sp.base}/draft/validation"), timeout=STUCK_SECONDS
+        )
+    assert response.status_code == 200, response.text
+
+
+async def test_publications_simultanees_autant_que_de_connexions_aboutissent(
+    app: FastAPI, sp: ApiSpace
+) -> None:
+    """Ticket ef5af30c, critère 1 : deux publications simultanées pour deux connexions
+    libres. Chacune tient la sienne et en demandait d'autres pour attendre sa passe :
+    elles aboutissent toutes les deux."""
+    child = await sp.client.post(
+        f"/api/spaces/{sp.space_id}/branches/child", json={"new_ref": "work/seconde"}
+    )
+    assert child.status_code == 201, child.text
+    other = ApiSpace(sp.client, sp.space_id, child.json()["id"], sp.url, sp.tmp, app)
+    await draft_write(app, sp, OBJ, {"a": 1})
+    await draft_write(app, other, OBJ, {"b": 2})
+    await set_credential(app, sp)
+    async with only_free(app, 2):
+        first, second = await asyncio.wait_for(
+            asyncio.gather(_publish(sp), _publish(other)), timeout=2 * STUCK_SECONDS
+        )
+    assert first.status_code == 200, first.text
+    assert second.status_code == 200, second.text
+    assert load_schema(forge_read(sp, OBJ) or "{}") == {"a": 1}
+    assert load_schema(forge_read(sp, OBJ, ref="work/seconde") or "{}") == {"b": 2}
+    locks = await db_fetchval(
+        app, "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND granted"
+    )
+    assert locks == 0
+
+
 # --- Ce qui est publié est ce qui a été vérifié (ticket db72c656) --------------------------
 
 BROKEN = "sources/vieux/manifest.yaml"

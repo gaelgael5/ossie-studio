@@ -280,7 +280,7 @@ def asset_view(
         external = ""
         schema_ref = refs.get(name)
         if schema_ref is not None:
-            target = graph.resolve(schema_ref)
+            target = graph.resolve(schema_ref, key[0])
             found = graph.located(target) if target else None
             if target and found:
                 ref = PropertyRef(

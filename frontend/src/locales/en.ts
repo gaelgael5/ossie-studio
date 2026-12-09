@@ -6083,7 +6083,8 @@ export const en = {
     rawVirtualShort: 'virtual',
     rawVirtualHint: 'Relation inferred by the naming profile “{{profile}}”: the database does not declare it.',
     rawNoCitingDocument: 'No document of the source mentions this object.',
-    rawNoHistory: 'No published commit has touched this schema yet (it may exist only in the draft).',
+    // Ticket 26d6e7a4: see fr.ts.
+    rawNoHistory: 'No published commit has touched this schema in the repository. Collections are no longer written there: the difference from the previous collection is in the “Changes” tab.',
     rawOpenInForge: 'Open in forge',
     rawDiffSinceReview: 'See the changes',
     rawDescription: 'Description',
@@ -6606,7 +6607,8 @@ export const en = {
     colSourceCommit: 'Source commit',
     colResult: 'Result',
     colCause: 'Cause',
-    noCollections: 'No collection recorded for this source.',
+    // Ticket 26d6e7a4: see fr.ts.
+    noCollections: 'No published commit has touched this source’s folder in the repository. Collections are no longer written there, so they are not listed here.',
     collectNoChange: 'No change',
     collectErrorsCount: '{{count}} in error',
     latestCollection: 'Latest collection',

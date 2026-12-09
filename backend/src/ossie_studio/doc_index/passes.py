@@ -26,7 +26,8 @@ from __future__ import annotations
 import asyncio
 import time
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -169,8 +170,14 @@ async def validate_view(
         blocking = _blocking(problems)
         errors += blocking
         statuses[path] = (EN_ERREUR if blocking else VALIDE, problems)
-    await store.db_set_statuses(conn, view.id, statuses)
-    await store.db_mark_validated(conn, view.id, trigger)
+    # La transaction ne couvre que le verdict, pas la boucle (ticket ef5af30c) : la passe
+    # tourne sur la connexion qui écrit sa progression ; une transaction autour de la
+    # boucle cacherait ce signe de vie, et `recover` (300 s, sans le verrou de passe)
+    # reprendrait une passe vivante. Les résultats du document seul écrits avant un échec
+    # restent : ils valent pour leur empreinte et leur version des règles.
+    async with conn.transaction():
+        await store.db_set_statuses(conn, view.id, statuses)
+        await store.db_mark_validated(conn, view.id, trigger)
     return PassResult(view.key, len(files), total, errors)
 
 
@@ -191,9 +198,23 @@ class Validation:
     views: DraftViewManager
     settings: Settings
 
+    @asynccontextmanager
+    async def _db(self) -> AsyncIterator[asyncpg.Connection]:
+        """Pendant une passe, la connexion qui tient son verrou ; hors passe, une du pool.
+
+        Ticket ef5af30c : la passe ne prend plus rien au pool. Faite pour une requête qui
+        attend (`ensure`), elle tourne sur la connexion de cette requête ; chaque prise de
+        plus, avec autant de requêtes que de connexions, finissait en `database_busy`."""
+        held = _PASS_CONN.get()
+        if held is not None:
+            yield held
+            return
+        async with self.pool.acquire() as conn:
+            yield conn
+
     async def _access(self, key: ViewKey) -> tuple[str, str, str, str | None]:
         """(branche, dépôt, identifiant, jeton) de la vue."""
-        async with self.pool.acquire() as conn:
+        async with self._db() as conn:
             space = await db_get_space(conn, key.space_id)
             branch = await db_get_branch(conn, key.branch_id)
             if space is None or branch is None or branch.space_id != key.space_id:
@@ -228,7 +249,7 @@ class Validation:
                 else:
                     known[git_blob_sha(content)] = content
                     listing[path] = git_blob_sha(content)
-            async with self.pool.acquire() as conn:
+            async with self._db() as conn:
                 comparison = await compare_view(
                     conn, key, head, listing, blob_reader(root, env), known
                 )
@@ -250,11 +271,11 @@ class Validation:
             # Le contenu des seuls fichiers raw que les règles liront (ticket 8e38a05e).
             wanted = await asyncio.to_thread(raw_wanted, root, rules)
             if wanted:
-                async with self.pool.acquire() as conn:
+                async with self._db() as conn:
                     raw = replace(raw, texts=await db_raw_texts(conn, key.space_id, wanted))
             with raw_scope(contracts_raw):  # `to_thread` copie le contexte : le fil la voit
                 findings = await asyncio.to_thread(run_rules, root, rules, raw)
-            async with self.pool.acquire() as conn, conn.transaction():
+            async with self._db() as conn:
                 view = await store.db_ensure_view(conn, key)
                 result = await validate_view(conn, view, root, findings, progress, request.trigger)
             _FULL_PASS_DONE[key] = fingerprint
@@ -270,7 +291,9 @@ class Validation:
         # Import local : le brouillon importe l'index (écriture), et la passe le brouillon.
         from ossie_studio.drafts.workdir import DraftWorkdir
 
-        workdir = DraftWorkdir(self.workdirs, self.views, self.pool, key.user_id, key.branch_id)
+        workdir = DraftWorkdir(
+            self.workdirs, self.views, self.pool, key.user_id, key.branch_id, conn=_PASS_CONN.get()
+        )
 
         async def in_view(ctx: ViewContext, state: DraftState) -> PassResult:
             overrides = {o.path: o.content for o in state.objects}
@@ -278,26 +301,33 @@ class Validation:
 
         return await workdir.run_in_view(key.space_id, slug, repo_url, username, token, in_view)
 
-    async def run_next(self) -> queue.Request | None:
+    async def run_next(self, conn: asyncpg.Connection | None = None) -> queue.Request | None:
         """Prend la prochaine demande et fait sa passe ; None si la file est vide ou
-        qu'une passe tourne déjà (ici ou dans un autre processus)."""
+        qu'une passe tourne déjà (ici ou dans un autre processus). `conn` : la connexion
+        de la requête qui attend (`ensure`), qui porte alors le verrou et toute la passe
+        (ticket ef5af30c) ; sans elle (travailleur de fond), une connexion du pool."""
+        if conn is not None:
+            return await self._next_on(conn)
+        async with self.pool.acquire() as taken:
+            return await self._next_on(taken)
+
+    async def _next_on(self, conn: asyncpg.Connection) -> queue.Request | None:
         # Ticket 649c96a5 : la passe tient le verrou de passe sur cette connexion de bout
         # en bout. Une ligne « en cours » sans ce verrou tenu est celle d'un processus
         # arrêté : elle est reprise tout de suite, sans attendre que son signe de vie
         # vieillisse (300 s) ni le tic périodique. Le verrou plutôt qu'une reprise sans
         # seuil au démarrage : celle-ci reprendrait la passe vivante d'un autre processus.
-        async with self.pool.acquire() as conn:
-            if not await queue.hold_pass(conn):
-                return None
-            try:
+        if not await queue.hold_pass(conn):
+            return None
+        try:
+            request = await queue.claim_next(conn)
+            if request is None and await queue.recover(conn, stale_seconds=None):
                 request = await queue.claim_next(conn)
-                if request is None and await queue.recover(conn, stale_seconds=None):
-                    request = await queue.claim_next(conn)
-                if request is None:
-                    return None
-                return await self._pass(conn, request)
-            finally:
-                await queue.release_pass(conn)
+            if request is None:
+                return None
+            return await self._pass(conn, request)
+        finally:
+            await queue.release_pass(conn)
 
     async def _pass(self, conn: asyncpg.Connection, request: queue.Request) -> queue.Request:
         started = time.monotonic()
@@ -316,7 +346,7 @@ class Validation:
             )
         except Exception as exc:  # une passe qui échoue ne bloque jamais la file
             log.exception("validation_pass_failed", space_id=str(request.key.space_id))
-            await self._failed(request, exc)
+            await self._failed(request, exc, conn)
         finally:
             # Sur la connexion déjà tenue, pas une nouvelle prise au pool : à l'arrêt,
             # `pool.close()` refuse toute nouvelle prise mais attend que celle-ci soit
@@ -325,49 +355,69 @@ class Validation:
             await queue.finish(conn, request.id)
         return request
 
-    async def _failed(self, request: queue.Request, exc: Exception) -> None:
+    async def _failed(
+        self, request: queue.Request, exc: Exception, conn: asyncpg.Connection
+    ) -> None:
+        # Sur la connexion de la passe, comme `finish` (ticket ef5af30c).
         key = request.key
         view = "publiee" if key.user_id is None else str(key.user_id)
-        async with self.pool.acquire() as conn:
-            await store.db_mark_failed(conn, key, f"{type(exc).__name__} : {exc}")
-            await record(
-                conn,
-                None,
-                AuditEntry(
-                    action=UPDATED,
-                    object_type="validation_pass",
-                    object_id=f"{key.branch_id}/{view}",
-                    object_label=f"validation {view}",
-                    detail={
-                        "outcome": "failed",
-                        "trigger": request.trigger,
-                        "error": type(exc).__name__,
-                    },
-                ),
-            )
+        await store.db_mark_failed(conn, key, f"{type(exc).__name__} : {exc}")
+        await record(
+            conn,
+            None,
+            AuditEntry(
+                action=UPDATED,
+                object_type="validation_pass",
+                object_id=f"{key.branch_id}/{view}",
+                object_label=f"validation {view}",
+                detail={
+                    "outcome": "failed",
+                    "trigger": request.trigger,
+                    "error": type(exc).__name__,
+                },
+            ),
+        )
 
     async def ensure(
-        self, key: ViewKey, trigger: str = queue.PUBLICATION_PAGE, wait: float = WAIT_SECONDS
+        self,
+        key: ViewKey,
+        trigger: str = queue.PUBLICATION_PAGE,
+        wait: float = WAIT_SECONDS,
+        conn: asyncpg.Connection | None = None,
     ) -> None:
         """Une passe à jour sur la vue `key`, avant d'en lire le journal (page de
         publication, agent, conditions de publication). La demande passe par la file :
         une seule passe à la fois ; en attendant son tour, on fait celles qui
         précèdent (le travailleur de fond fait de même). Lève ValidationFailed si la
-        passe de la vue échoue, ValidationBusy si l'attente dépasse `wait` secondes."""
-        async with self.pool.acquire() as conn:
-            await queue.request_pass(conn, key, trigger)
+        passe de la vue échoue, ValidationBusy si l'attente dépasse `wait` secondes.
+
+        `conn` : la connexion que tient déjà la requête. L'attente et les passes faites
+        en attendant n'en prennent alors aucune autre (ticket ef5af30c)."""
+        if conn is None:
+            async with self.pool.acquire() as taken:
+                return await self._ensure_on(taken, key, trigger, wait)
+        # Interdit par le ticket ef5af30c : la passe dans la transaction de la requête.
+        # Elle est longue et tiendrait ses verrous ; la demande, la progression et le
+        # verdict, invisibles jusqu'à la fin de la transaction, feraient croire la passe
+        # morte aux autres processus.
+        if conn.is_in_transaction():
+            raise RuntimeError("une passe de validation ne s'attend pas dans une transaction")
+        return await self._ensure_on(conn, key, trigger, wait)
+
+    async def _ensure_on(
+        self, conn: asyncpg.Connection, key: ViewKey, trigger: str, wait: float
+    ) -> None:
+        await queue.request_pass(conn, key, trigger)
         deadline = time.monotonic() + wait
         while True:
-            async with self.pool.acquire() as conn:
-                state = await queue.queue_state(conn)
+            state = await queue.queue_state(conn)
             if state.position(key) is None:
                 break
-            if await self.run_next() is None:
+            if await self.run_next(conn) is None:
                 if time.monotonic() > deadline:
                     raise ValidationBusy(state.position(key) or 0)
                 await asyncio.sleep(POLL_WAIT_SECONDS)
-        async with self.pool.acquire() as conn:
-            summary = await store.db_view_summary(conn, key)
+        summary = await store.db_view_summary(conn, key)
         if summary is None or summary.validation_error:
             raise ValidationFailed(summary.validation_error if summary else "")
 

@@ -21,7 +21,13 @@ from ossie_studio.governance.tag_rules import (
     short_name,
 )
 from ossie_studio.parsers.conventions import dump_schema
-from ossie_studio.sources.explorer import SourceEntries, clear_caches, collect_source_entries
+from ossie_studio.sources.explorer import (
+    ExplorerObject,
+    SchemaRef,
+    SourceEntries,
+    clear_caches,
+    collect_source_entries,
+)
 from ossie_studio.sources.explorer_tags import apply_tag_rules
 from tests.conftest import create_plain_user, login
 from tests.raw_helpers import forge_collect, store_raw
@@ -181,6 +187,31 @@ def test_chaine_qui_traverse_deux_sources(tmp_path: Path) -> None:
     got = _tags(apply_tag_rules(_sources(tmp_path), [rule]))
     assert got["BaseEntity"] == {"technique/entite": ("name", "BaseEntity", "")}
     assert got["Customer"] == {"technique/entite": ("", "", "BaseEntity")}
+
+
+def test_tag_transmis_par_la_mere_de_la_meme_source_quand_deux_sources_ont_le_meme_id() -> None:
+    # Ticket d12754d7 : le même dépôt sur deux branches donne deux `base.schema.yaml`.
+    # La fille de `b` hérite du tag par la mère de `b`, pas par celle de `a` (retirée).
+    def repo(slug: str) -> SourceEntries:
+        def obj(name: str, refs: tuple[SchemaRef, ...] = ()) -> ExplorerObject:
+            return ExplorerObject(
+                file=f"{name.lower()}.schema.yaml", title=name, kind="class", fields=0,
+                origin=f"src/{name}.cs", parser="csharp", badges=(), excluded_by="",
+                schema_id=f"{name.lower()}.schema.yaml", refs=refs,
+            )  # fmt: skip
+
+        child = obj("Child", (SchemaRef("", "inherits", "base.schema.yaml", ""),))
+        return SourceEntries(slug, slug, "git", "", True, [obj("Base"), child], [])
+
+    rule = _rule(when={"name": ["Base"]}, inherit_tags=True)
+    tagged = apply_tag_rules([repo("a"), repo("b")], [rule], {("a/base.schema.yaml", "service")})
+    got = {(s.slug, o.title): [t.via_title for t in o.tags] for s in tagged for o in s.objects}
+    assert got == {
+        ("a", "Base"): [],
+        ("a", "Child"): [],
+        ("b", "Base"): [""],
+        ("b", "Child"): ["Base"],
+    }
 
 
 def test_correspondance_directe_prime_sur_l_heritage(tmp_path: Path) -> None:

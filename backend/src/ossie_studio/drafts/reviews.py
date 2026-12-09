@@ -509,7 +509,7 @@ async def accept(
     corrections commitées, PR ouverte au besoin (« prête »), fusion par la forge."""
     _review, publication = await _mine(conn, user, branch_id)
     await _require_merge_right(conn, user, space_id)
-    await ensure_validated(state.validation, ViewKey(space_id, branch_id, user.id))
+    await ensure_validated(state.validation, ViewKey(space_id, branch_id, user.id), conn)
     reasons, _conflicts = await _golden(conn, crypto, workdir, user, space_id, branch_id)
     if reasons:
         raise ApiError("review_not_ready", status_code=409, reasons=reasons)

@@ -1249,8 +1249,8 @@ async def get_explorer_class_diagram(
             if isinstance(schema, dict):
                 schemas[f"{source}/{path}"] = schema
 
-    def title_of(ref: str) -> str | None:
-        target = references.space.by_ref(ref)
+    def title_of(source: str, ref: str) -> str | None:
+        target = references.space.by_ref(ref, source)
         return target.title if target is not None else None
 
     return class_diagram(graph, schemas, title_of).payload()

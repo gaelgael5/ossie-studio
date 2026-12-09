@@ -6096,7 +6096,10 @@ export const fr = {
     rawVirtualShort: 'virtuelle',
     rawVirtualHint: 'Relation déduite par le profil de nommage « {{profile}} » : la base ne la déclare pas.',
     rawNoCitingDocument: 'Aucun document de la source ne cite cet objet.',
-    rawNoHistory: 'Aucun commit publié n’a encore touché ce schéma (il n’existe peut-être que dans le brouillon).',
+    // Ticket 26d6e7a4 : le raw ne s’écrit plus dans le dépôt depuis qu’il vit en base ; ne
+    // plus renvoyer au brouillon, où l’objet ne sera jamais. L’onglet lit toujours Git, en
+    // attendant la décision de Gael (garder un historique en base, ou retirer l’onglet).
+    rawNoHistory: 'Aucun commit publié n’a touché ce schéma dans le dépôt. Les collectes ne s’y écrivent plus : l’écart avec la collecte précédente est dans l’onglet « Changements ».',
     rawOpenInForge: 'Ouvrir dans la forge',
     rawDiffSinceReview: 'Voir les changements',
     rawDescription: 'Description',
@@ -6619,7 +6622,9 @@ export const fr = {
     colSourceCommit: 'Commit source',
     colResult: 'Résultat',
     colCause: 'Cause',
-    noCollections: 'Aucune collecte enregistrée pour cette source.',
+    // Ticket 26d6e7a4 : ce panneau lit les commits publiés du dossier de la source, où les
+    // collectes ne s’écrivent plus ; « aucune collecte » était faux juste après une collecte.
+    noCollections: 'Aucun commit publié n’a touché le dossier de cette source dans le dépôt. Les collectes ne s’y écrivent plus et ne figurent donc pas ici.',
     collectNoChange: 'Aucun changement',
     collectErrorsCount: '{{count}} en erreur',
     latestCollection: 'Dernière collecte',

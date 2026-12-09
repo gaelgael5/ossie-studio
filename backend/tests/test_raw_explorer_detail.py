@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -15,6 +16,7 @@ from ossie_studio.parsers.conventions import dump_schema, load_schema
 from ossie_studio.sources.explorer import (
     ExplorerDocument,
     ExplorerObject,
+    SchemaRef,
     SourceEntries,
     clear_caches,
 )
@@ -147,6 +149,52 @@ def test_cle_etrangere_resolue_dans_une_autre_source() -> None:
         "title": "customers",
         "folder": "ventes/public",
     }
+
+
+def _homonym_space() -> tuple[SourceEntries, SourceEntries, SpaceObjects]:
+    """Deux sources aux objets homonymes (ticket d12754d7) : la même base en deux
+    environnements et le même dépôt sur deux branches ; rend la seconde de chaque."""
+
+    def base(slug: str) -> SourceEntries:
+        orders = replace(
+            _obj("public.orders.schema.yaml", "orders", "table", "public.orders"),
+            refs=(SchemaRef("customer_id", "foreign_key", "public.customers", "1", virtual=""),
+                  SchemaRef("region_id", "foreign_key", "public.customers", "0..1",
+                            virtual="profil", column="id")),
+        )  # fmt: skip
+        customers = _obj("public.customers.schema.yaml", "customers", "table", "public.customers")
+        return SourceEntries(slug, slug, "postgresql", "ventes", True, [customers, orders], [])
+
+    def repo(slug: str) -> SourceEntries:
+        objects = [_obj(f, t, origin=f"src/{t}.cs") for f, t in
+                   [("app.order.schema.yaml", "Order"), ("app.customer.schema.yaml", "Customer"),
+                    ("app.base.schema.yaml", "Base")]]  # fmt: skip
+        return SourceEntries(slug, slug, "git", "", True, objects, [])
+
+    staging, nxt = base("b-staging"), repo("next")
+    return staging, nxt, SpaceObjects([base("a-prod"), staging, repo("main"), nxt], "origin")
+
+
+def test_detail_homonymes_references_resolues_dans_la_source_de_l_objet() -> None:
+    staging, repo, space = _homonym_space()
+    table = {
+        "title": "orders",
+        "x-kind": "table",
+        "properties": {
+            "customer_id": {
+                "type": "integer",
+                "x-references": {"table": "public.customers", "column": "id"},
+            }
+        },
+    }
+    refs = object_detail(table, "{}", staging.objects[1], staging, space)["references"]
+    # Clé étrangère déclarée puis relation virtuelle : toutes deux dans b-staging.
+    assert [r["target"]["slug"] for r in refs] == ["b-staging", "b-staging"]
+    detail = object_detail(_ORDER, "{}", repo.objects[0], repo, space)
+    targets = {(r["kind"], r["target"]["slug"]) for r in detail["references"] if r.get("target")}
+    assert targets == {("inherits", "next"), ("field", "next")}
+    field_types = [f["type"]["target"]["slug"] for f in detail["fields"] if f["type"].get("target")]
+    assert field_types and set(field_types) == {"next"}
 
 
 def test_documents_qui_citent_et_objets_cites() -> None:

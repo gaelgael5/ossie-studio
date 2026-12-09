@@ -359,3 +359,128 @@ async def test_api_ajouter_avec_ses_enfants(sp: ApiSpace, app: FastAPI) -> None:
     assert r.json()["descendants"][0]["retained"] is True
     assert (await sp.client.post(url, json={"paths": []})).status_code == 400
     assert (await sp.client.post(url, json={"paths": ["absent.schema.yaml"]})).status_code == 404
+
+
+# --- Ticket d12754d7 : deux sources aux objets homonymes ---------------------------------
+
+
+def _db_object(
+    file: str, title: str, refs: tuple[SchemaRef, ...] = (), kind: str = "table"
+) -> ExplorerObject:
+    return ExplorerObject(
+        file=file,
+        title=title,
+        kind=kind,
+        fields=0,
+        origin=f"PUBLIC.{title}",
+        parser="snowflake",
+        badges=(),
+        excluded_by="",
+        schema_id=file,
+        refs=refs,
+    )
+
+
+def _base(slug: str, with_customers: bool = True) -> SourceEntries:
+    """La même base en deux environnements (cas du ticket : a-prod et b-staging)."""
+    orders = _db_object(
+        "public-orders.schema.yaml",
+        "ORDERS",
+        (SchemaRef("CUSTOMER_ID", "foreign_key", "PUBLIC.CUSTOMERS", "0..1"),),
+    )
+    view = _db_object(
+        "public-v-orders.schema.yaml",
+        "V_ORDERS",
+        (SchemaRef("", "depends_on", "PUBLIC.ORDERS", ""),),
+        kind="view",
+    )
+    objects = [orders, view]
+    if with_customers:
+        objects.insert(0, _db_object("public-customers.schema.yaml", "CUSTOMERS"))
+    return SourceEntries(slug, slug, "snowflake", "DB", True, objects, [])
+
+
+def _incoming_of(graph: ReferenceGraph, key: tuple[str, str]) -> list[tuple[str, str]]:
+    return [(r["target"]["slug"], r["target"]["file"]) for r in graph.incoming(key)]
+
+
+def test_homonymes_deux_bases_dependances_et_entrantes_restent_dans_leur_source() -> None:
+    graph = ReferenceGraph([_base("a-prod"), _base("b-staging")], "origin")
+    descendants = graph.descendants(("b-staging", "public-v-orders.schema.yaml"))
+    assert [(d["slug"], d["file"]) for d in descendants] == [
+        ("b-staging", "public-orders.schema.yaml"),
+        ("b-staging", "public-customers.schema.yaml"),
+    ]
+    assert _incoming_of(graph, ("b-staging", "public-customers.schema.yaml")) == [
+        ("b-staging", "public-orders.schema.yaml")
+    ]
+    assert _incoming_of(graph, ("a-prod", "public-customers.schema.yaml")) == [
+        ("a-prod", "public-orders.schema.yaml")
+    ]
+    built = graph.build(("b-staging", "public-orders.schema.yaml"), 1, "outgoing")
+    assert built is not None
+    assert [e["to"] for e in built["edges"]] == ["b-staging/public-customers.schema.yaml"]
+
+
+def test_cle_etrangere_absente_de_sa_source_reste_externe_meme_si_une_autre_source_l_a() -> None:
+    # Une clé étrangère ne sort pas de sa base : une flèche vers la table homonyme
+    # d'une autre source serait fausse (critère 2).
+    graph = ReferenceGraph([_base("a-prod"), _base("b-staging", with_customers=False)], "origin")
+    assert [d["file"] for d in graph.descendants(("b-staging", "public-v-orders.schema.yaml"))] == [
+        "public-orders.schema.yaml"
+    ]
+    built = graph.build(("b-staging", "public-orders.schema.yaml"), 1, "outgoing")
+    assert built is not None
+    (edge,) = built["edges"]
+    assert edge["to"] == "/ext:PUBLIC.CUSTOMERS"
+    assert _incoming_of(graph, ("a-prod", "public-customers.schema.yaml")) == [
+        ("a-prod", "public-orders.schema.yaml")
+    ]
+
+
+def _code(slug: str, *objects: ExplorerObject) -> SourceEntries:
+    return SourceEntries(slug, slug, "git", "", True, list(objects), [])
+
+
+def test_ref_de_code_meme_id_dans_deux_sources_resolu_dans_la_sienne() -> None:
+    # Le même dépôt suivi sur deux branches : mêmes `$id` dans les deux sources (critère 3).
+    def repo(slug: str) -> SourceEntries:
+        return _code(
+            slug,
+            _obj("base.schema.yaml", "Base"),
+            _obj(
+                "child.schema.yaml", "Child", (SchemaRef("", "inherits", "base.schema.yaml", ""),)
+            ),
+            _obj(
+                "order.schema.yaml",
+                "Order",
+                (SchemaRef("child", "field", "child.schema.yaml", "1"),),
+            ),
+        )
+
+    graph = ReferenceGraph([repo("main"), repo("next")], "origin")
+    assert _incoming_of(graph, ("next", "base.schema.yaml")) == [("next", "child.schema.yaml")]
+    assert _incoming_of(graph, ("main", "base.schema.yaml")) == [("main", "child.schema.yaml")]
+    assert [(d["slug"], d["file"]) for d in graph.descendants(("next", "order.schema.yaml"))] == [
+        ("next", "child.schema.yaml")
+    ]
+
+
+def test_ref_de_code_absent_de_sa_source_repli_provisoire_vers_une_seule_autre_source() -> None:
+    # Critère 4, en attente de la décision de Gael : le repli vers une autre source est
+    # gardé quand une seule la porte ; plusieurs candidates ne se départagent pas.
+    child = _obj("child.schema.yaml", "Child", (SchemaRef("", "inherits", "base.schema.yaml", ""),))
+    alone = ReferenceGraph(
+        [_code("app", child), _code("lib", _obj("base.schema.yaml", "Base"))], "origin"
+    )
+    assert alone.resolve(child.refs[0], "app") == ("lib", "base.schema.yaml")
+    twice = ReferenceGraph(
+        [
+            _code("app", child),
+            _code("lib-a", _obj("base.schema.yaml", "Base")),
+            _code("lib-b", _obj("base.schema.yaml", "Base")),
+        ],
+        "origin",
+    )
+    assert twice.resolve(child.refs[0], "app") is None
+    assert twice.incoming(("lib-a", "base.schema.yaml")) == []

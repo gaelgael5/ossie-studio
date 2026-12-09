@@ -317,7 +317,7 @@ class _Graph:
     def located(self, key: tuple[str, str]) -> Any:
         return (None, SimpleNamespace(refs=self._refs.get(key, []))) if key in self._refs else None
 
-    def resolve(self, ref: SchemaRef) -> tuple[str, str] | None:
+    def resolve(self, ref: SchemaRef, slug: str) -> tuple[str, str] | None:
         return self._targets.get(ref.target)
 
     def descendants(self, key: tuple[str, str]) -> list[dict[str, Any]]:

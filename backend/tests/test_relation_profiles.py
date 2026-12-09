@@ -91,7 +91,7 @@ def test_data_vault_satellites_et_liens_vers_leurs_hubs(tmp_path: Path) -> None:
     )
     # Les flèches se résolvent vers la table visée (fichier SQL normalisé).
     space = SpaceObjects([out], "origin")
-    target = space.by_table("BV.ACCOUNT_HUB")
+    target = space.by_table("BV.ACCOUNT_HUB", out.slug)
     assert target is not None and target.title == "ACCOUNT_HUB"
 
 

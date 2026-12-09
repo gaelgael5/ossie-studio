@@ -440,7 +440,9 @@ async def _publish_locked(
     verified = await db_get_draft(conn, user.id, branch_id)
     # Le serveur revérifie : une passe à jour sur la vue, après la fusion automatique,
     # avant de lire ce qui bloque (on ne se fie pas à l'écran, ticket 48618517).
-    await ensure_validated(request.app.state.validation, ViewKey(space_id, branch_id, user.id))
+    await ensure_validated(
+        request.app.state.validation, ViewKey(space_id, branch_id, user.id), conn
+    )
     ready = await publish_readiness(conn, crypto, workdir, user, space_id, branch_id)
     # Le verrou est le nôtre : « publication en cours » ne bloque pas ici.
     reasons = [r for r in ready.reasons if r != "publish_in_progress"]

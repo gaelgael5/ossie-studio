@@ -485,10 +485,13 @@ async def verify_impact(
 # --- Journal de validation ----------------------------------------------------------------
 
 
-async def ensure_validated(validation: Validation, key: ViewKey) -> None:
-    """Une passe à jour sur la vue `key` ; ses refus deviennent des refus nommés."""
+async def ensure_validated(validation: Validation, key: ViewKey, conn: asyncpg.Connection) -> None:
+    """Une passe à jour sur la vue `key` ; ses refus deviennent des refus nommés.
+    `conn` : la connexion de la requête, qui porte l'attente et la passe. Exigée
+    (ticket ef5af30c) : sans elle, chaque requête qui attend prenait d'autres
+    connexions au pool, et le pool s'épuisait sous charge."""
     try:
-        await validation.ensure(key)
+        await validation.ensure(key, conn=conn)
     except ValidationBusy as exc:
         raise ApiError("validation_busy", status_code=503, position=exc.position) from None
     except ValidationFailed:
@@ -525,7 +528,7 @@ async def draft_validation(
         raise ApiError("branch_not_found", status_code=404)
     draft = await db_get_draft(conn, workdir.user_id, branch_id)
     key = ViewKey(space_id, branch_id, workdir.user_id)
-    await ensure_validated(validation, key)
+    await ensure_validated(validation, key, conn)
     entries = [
         LoggedFinding(
             Finding(
