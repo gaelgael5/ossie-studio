@@ -110,3 +110,30 @@ describe('UsersPage : « + Créer une équipe… »', () => {
     expect(calls.some((c) => c.startsWith('POST'))).toBe(false)
   })
 })
+
+describe('UsersPage : libellé des équipes (décision de Gael, ticket 9b3c392d)', () => {
+  it('affiche le libellé de l’équipe, pas la valeur du claim, dans la liste et les choix', async () => {
+    await i18n.changeLanguage('fr')
+    const team = { id: 't-oidc', name: 'grp-data', label: 'Données', slug: 'grp-data', origin: 'oidc' }
+    const member = { ...USER, teams: [{ id: 't-oidc', name: 'grp-data', label: 'Données', origin: 'oidc' }] }
+    vi.stubGlobal('fetch', vi.fn((path: string) => {
+      let body: unknown = {}
+      if (path === '/api/teams') body = { teams: [team] }
+      else if (path.startsWith('/api/users')) body = { users: [member], total: 1 }
+      else if (path === '/api/profiles') body = { profiles: [] }
+      return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
+    }))
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter>
+          <UsersPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    // Dans la liste des équipes de la personne (puce), et non sous la valeur du claim.
+    const chip = await screen.findByText('Données', { selector: 'li' })
+    expect(chip.closest('tr')).not.toBeNull()
+    expect(screen.queryByText('grp-data')).not.toBeInTheDocument()
+    expect(teamOptions('Filtrer par équipe')).toContain('Données')
+  })
+})

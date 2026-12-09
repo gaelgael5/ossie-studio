@@ -134,7 +134,7 @@ export function UsersPage() {
               <option value="">{t('allTeams')}</option>
               {teamList.map((team) => (
                 <option key={team.id} value={team.id}>
-                  {team.name}
+                  {team.label ?? team.name}
                 </option>
               ))}
             </select>
@@ -200,7 +200,7 @@ export function UsersPage() {
                             <ul className="list-plain stack stack-tight">
                               {u.teams.map((team) => (
                                 <li key={team.id} className="row">
-                                  {team.name}
+                                  {team.label ?? team.name}
                                   {team.origin === 'oidc' ? (
                                     <span className="pill" title={t('teamFromOidcHint')}>
                                       {t('teamOidcBadge')}
@@ -256,7 +256,7 @@ export function UsersPage() {
                               .filter((team) => !u.teams.some((ut) => ut.id === team.id))
                               .map((team) => (
                                 <option key={team.id} value={team.id}>
-                                  {team.name}
+                                  {team.label ?? team.name}
                                 </option>
                               ))}
                             <option value={CREATE_TEAM}>{t('createTeamOption')}</option>

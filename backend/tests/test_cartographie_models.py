@@ -676,8 +676,9 @@ async def test_objet_modifie_avec_un_nombre_non_fini_refuse(space: ApiSpace) -> 
         content=body.encode(),
         headers={"Content-Type": "application/json"},
     )
-    assert (answer.status_code, answer.json()["error"]) == (400, "carto_model_object_refused")
-    args = answer.json()["error_args"]
-    assert (args["key"], args["reason"]) == ("application/APP-BOUTIQUE", "object_invalid")
-    assert [(p["code"], p["field"]) for p in args["problems"]] == [("property_invalid", "volume")]
+    # Décision de Gael (ticket c2fd0ee1) : refusé dès la lecture du corps, pour toute l'API.
+    assert answer.status_code == 422, answer.text
+    assert answer.json()["error_args"]["problems"] == [
+        {"field": "", "type": "json_number_not_finite"}
+    ]
     assert await _draft_paths(space) == set()

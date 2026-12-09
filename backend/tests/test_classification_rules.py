@@ -290,15 +290,21 @@ async def test_api_valeur_inconnue_refusee_et_schema_supprime_signale(
     assert r.json()["error_args"]["fields"] == ["classification_rule_value_unknown"]
     ok = {**bad, "values": ["Non personnelle"]}
     assert (await sp.client.put(f"{rules}/ok", json=ok)).status_code == 200
-    # Le schéma disparaît après coup : la règle est signalée, pas d'erreur 500.
-    assert (await sp.client.delete(f"{sp.base}/governance/classifications/gdpr")).status_code == 204
+    # Décision de Gael (ticket 3f9c7583) : le schéma utilisé par la règle ne se supprime
+    # pas ; le refus nomme la règle. Le cas « schéma disparu, règle signalée » (fichier
+    # retiré à la main) reste couvert par `test_regle_desactivee_ou_invalide_ne_classe_rien`.
+    gdpr = f"{sp.base}/governance/classifications/gdpr"
+    r = await sp.client.delete(gdpr)
+    assert r.status_code == 409, r.text
+    assert r.json()["error"] == "scheme_in_use"
+    assert r.json()["error_args"]["rules"] == ["ok"]
     listing = (await sp.client.get(rules)).json()["rules"]
     own = [x for x in listing if not x["builtin"]]
-    assert own[0]["errors"] == ["classification_rule_scheme_unknown"]
-    usage = await sp.client.get(f"{sp.base}/raw-explorer/classification-rules/usage")
-    assert usage.status_code == 200 and usage.json()["rules"] == {}
+    assert own[0]["errors"] == []
     assert (await sp.client.delete(f"{rules}/ok")).status_code == 204
     assert (await sp.client.delete(f"{rules}/ok")).status_code == 404
+    # La règle retirée, le schéma (sans asset) se supprime.
+    assert (await sp.client.delete(gdpr)).status_code == 204
 
 
 # --- Créer ne remplace jamais (ticket d86cb6ef) ------------------------------------
@@ -457,6 +463,39 @@ async def test_api_regle_fournie_desactivable(sp: ApiSpace, app: FastAPI) -> Non
     assert (
         await sp.client.put(f"{rules}/ossie-inconnue/state", json={"enabled": True})
     ).status_code == 404
+
+
+async def test_api_renommer_niveau_vise_par_regle_fournie_exige_confirmation(
+    sp: ApiSpace,
+) -> None:
+    """Décision de Gael (ticket 3f9c7583) : le renommage d'un niveau visé par une règle
+    fournie est refusé sans confirmation, en listant les règles, puis passe confirmé."""
+    gov = f"{sp.base}/governance/classifications"
+    r = await sp.client.post(
+        gov, json={"id": "rgpd", "name": "GDPR", "levels": [
+            {"name": "Donnée personnelle", "short_name": "DP", "rank": 2},
+        ]},
+    )  # fmt: skip
+    assert r.status_code == 201, r.text
+    level = r.json()["levels"][0]
+    body = {"name": "Données personnelles", "short_name": "DP", "rank": 2}
+    r = await sp.client.put(f"{gov}/rgpd/levels/{level['id']}", json=body)
+    assert r.status_code == 409, r.text
+    assert r.json()["error"] == "level_rename_breaks_builtin_rules"
+    args = r.json()["error_args"]
+    assert "ossie-rgpd-email" in args["rules"] and args["name"] == "Donnée personnelle"
+    assert len(args["rule_names"]) == len(args["rules"])
+    names = [lv["name"] for lv in (await sp.client.get(gov)).json()["schemes"][0]["levels"]]
+    assert names == ["Donnée personnelle"]
+    r = await sp.client.put(
+        f"{gov}/rgpd/levels/{level['id']}", params={"confirm_builtin_rules": "true"}, json=body
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["name"] == "Données personnelles"
+    # Annoncé, et constaté : la règle fournie ne correspond plus au schéma.
+    listing = (await sp.client.get(f"{sp.base}/governance/classification-rules")).json()["rules"]
+    email = next(x for x in listing if x["id"] == "ossie-rgpd-email")
+    assert email["errors"] == ["classification_rule_value_unknown"]
 
 
 def test_motif_de_fichier_invalide_ou_explosif_refuse() -> None:

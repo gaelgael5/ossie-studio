@@ -331,10 +331,15 @@ JSON_BODY = {"Content-Type": "application/json"}
 
 
 def _refused_number(answer: Response, field: str) -> None:
-    assert answer.status_code == 400, answer.text
-    assert answer.json()["error"] == "carto_object_invalid"
-    problems = answer.json()["error_args"]["problems"]
-    assert [(p["code"], p["field"]) for p in problems] == [("property_invalid", field)]
+    # Décision de Gael (ticket c2fd0ee1) : refusé dès la lecture du corps, pour toute
+    # l'API, avant la validation de l'objet (qui garde son contrôle pour Git). `field`
+    # dit où était la valeur ; le refus de la lecture ne la situe pas.
+    assert field
+    assert answer.status_code == 422, answer.text
+    assert answer.json() == {
+        "error": "invalid_request",
+        "error_args": {"problems": [{"field": "", "type": "json_number_not_finite"}]},
+    }
 
 
 async def test_nombre_non_fini_refuse_rien_n_est_ecrit(space: ApiSpace) -> None:

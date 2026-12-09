@@ -9,6 +9,11 @@ import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { CreateButton, CreatePanel } from '../components/CreatePanel'
 import { PageHeader, SettingsCrumb } from '../components/PageHeader'
 
+/** Le libellé affiché ; le nom (valeur du claim) quand le serveur n'en rend pas. */
+function shownName(team: TeamItem): string {
+  return team.label || team.name
+}
+
 export function TeamsPage() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
@@ -123,11 +128,14 @@ export function TeamsPage() {
                 {teamList.map((team: TeamItem) => (
                   <tr key={team.id}>
                     <td>
-                      {team.name}{' '}
+                      {shownName(team)}{' '}
                       {team.origin === 'oidc' ? (
                         <span className="pill" title={t('teamFromOidcHint')}>
                           {t('teamOidcBadge')}
                         </span>
+                      ) : null}
+                      {shownName(team) !== team.name ? (
+                        <div className="muted small">{t('teamsClaimValue', { name: team.name })}</div>
                       ) : null}
                       <div className="mono muted small">{team.slug}</div>
                     </td>
@@ -151,17 +159,18 @@ export function TeamsPage() {
                     </td>
                     <td>
                       <div className="actions">
-                        {/* Ticket 9b3c392d : le nom d'une équipe OIDC est la valeur du claim ;
-                            renommée, ses membres la perdraient à leur connexion suivante. */}
+                        {/* Décision de Gael (ticket 9b3c392d) : « on ne renomme pas un slug
+                            juste le label ». Le serveur garde le nom (valeur du claim) d'une
+                            équipe liée à l'annuaire et ne change que son libellé. */}
                         <button
                           type="button"
                           className="btn btn-sm"
-                          disabled={team.origin === 'oidc'}
-                          title={team.origin === 'oidc' ? t('teamsRenameOidcHint') : undefined}
+                          title={team.origin === 'oidc' ? t('teamsRenameOidcHint', { name: team.name }) : undefined}
                           onClick={() => {
                             setMessages([])
-                            const name = window.prompt(t('teamsRenamePrompt'), team.name)?.trim()
-                            if (name && name !== team.name) rename.mutate({ teamId: team.id, name })
+                            const shown = shownName(team)
+                            const name = window.prompt(t('teamsRenamePrompt'), shown)?.trim()
+                            if (name && name !== shown) rename.mutate({ teamId: team.id, name })
                           }}
                         >
                           {t('teamsRename')}
@@ -171,7 +180,7 @@ export function TeamsPage() {
                           className="btn btn-sm btn-danger"
                           onClick={() => {
                             setMessages([])
-                            if (window.confirm(t('teamsConfirmDelete', { name: team.name }))) {
+                            if (window.confirm(t('teamsConfirmDelete', { name: shownName(team) }))) {
                               remove.mutate(team.id)
                             }
                           }}

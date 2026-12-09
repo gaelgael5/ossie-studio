@@ -247,7 +247,8 @@ def rename_level_in_rules(root: Path, scheme: Scheme, old: str, new: str) -> int
     invalide, donc retire la classification de tous ses champs d'un coup. Une règle
     illisible, ou qui resterait invalide après réécriture, n'est pas touchée : on ne
     réécrit que ce qu'on rend juste. Les règles fournies par Ossie (dans le code) ne
-    sont pas ici : leur cas attend Gael."""
+    se réécrivent pas : `update_level` exige qu'on confirme les avoir vues cesser de
+    s'appliquer (`builtin_rules_on_level`, décision de Gael, ticket 3f9c7583)."""
     if old == new:
         return 0
     changed = 0
@@ -262,6 +263,27 @@ def rename_level_in_rules(root: Path, scheme: Scheme, old: str, new: str) -> int
         write_classification_rule(root, renamed)
         changed += 1
     return changed
+
+
+def rules_using(root: Path, scheme_id: str, name: str | None = None) -> list[ClassificationRule]:
+    """Règles qui posent une valeur du schéma — ou la seule valeur `name` : celles du
+    dépôt lisibles (désactivées comprises : réactivées, elles redeviendraient
+    invalides) et celles fournies par Ossie que l'espace n'a pas désactivées.
+
+    Décision de Gael (ticket 3f9c7583) : un niveau ou un schéma encore utilisé par une
+    règle ne se supprime pas. Une règle fournie désactivée ne classe rien et ne bloque
+    donc pas ; une règle illisible ne dit pas ce qu'elle vise et ne bloque pas non plus."""
+    return [
+        r
+        for r in active_classification_rules(root)
+        if r.scheme == scheme_id and (name is None or name in r.values)
+    ]
+
+
+def builtin_rules_on_level(root: Path, scheme_id: str, name: str) -> list[ClassificationRule]:
+    """Règles fournies par Ossie, actives dans l'espace, qui posent ce niveau : elles
+    vivent dans le code, un renommage ne peut pas les suivre (ticket 3f9c7583)."""
+    return [r for r in rules_using(root, scheme_id, name) if r.id.startswith(BUILTIN_PREFIX)]
 
 
 def delete_classification_rule(root: Path, rule_id: str) -> bool:

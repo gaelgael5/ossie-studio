@@ -133,7 +133,7 @@ export function SignupConfigsSection({ readOnly }: { readOnly: boolean }) {
                       <option value="">{t('signupConfigsTeamNone')}</option>
                       {data.teams.map((team) => (
                         <option key={team.id} value={team.id}>
-                          {team.name}
+                          {team.label ?? team.name}
                         </option>
                       ))}
                     </select>

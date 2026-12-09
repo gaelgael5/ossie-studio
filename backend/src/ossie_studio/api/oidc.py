@@ -131,7 +131,11 @@ async def list_connectors(request: Request, conn: ConnDep, _: OidcRead) -> dict[
                     for m in mappings
                 ],
                 # Équipes venues de ce connecteur (affichage seulement).
-                "teams": [{"id": str(t.id), "name": t.name, "slug": t.slug} for t in teams],
+                # `label` : ce qu'on affiche (ticket 9b3c392d) ; `name` : la valeur du claim.
+                "teams": [
+                    {"id": str(t.id), "name": t.name, "label": t.shown, "slug": t.slug}
+                    for t in teams
+                ],
             }
         )
     return {

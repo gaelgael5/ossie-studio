@@ -348,6 +348,38 @@ def test_masked_url_retire_l_identifiant(url: str, shown: str) -> None:
     assert masked_url(url) == shown
 
 
+@pytest.mark.parametrize(
+    ("url", "shown"),
+    [
+        ("https://h.test/a?token=abc&x=1", "https://h.test/a?token=***&x=1"),
+        ("https://h.test/a?x=1&api_key=k1", "https://h.test/a?x=1&api_key=***"),
+        ("https://h.test/a?APIKEY=K&Key=k", "https://h.test/a?APIKEY=***&Key=***"),
+        ("https://h.test/a?access_token=t#frag", "https://h.test/a?access_token=***#frag"),
+        ("https://h.test/a?sig=s&signature=s2", "https://h.test/a?sig=***&signature=***"),
+        ("https://h.test/a?secret=s&password=p", "https://h.test/a?secret=***&password=***"),
+        # Variantes reconnues par la fin du nom (Azure APIM, AWS présigné, OAuth).
+        ("https://h.test/a?subscription-key=k", "https://h.test/a?subscription-key=***"),
+        ("https://h.test/a?X-Amz-Security-Token=t&X-Amz-Signature=s",
+         "https://h.test/a?X-Amz-Security-Token=***&X-Amz-Signature=***"),
+        ("https://h.test/a?client_secret=s", "https://h.test/a?client_secret=***"),
+        # Jeton dans le fragment (retour OAuth implicite).
+        ("https://h.test/a#access_token=t&state=x", "https://h.test/a#access_token=***&state=x"),
+        # Identifiant et jeton ensemble.
+        ("https://u:p@h.test/a?token=t", "https://***@h.test/a?token=***"),
+        # Rien qui ressemble à un jeton : rendu tel quel.
+        ("https://h.test/a?version=2&format=json", "https://h.test/a?version=2&format=json"),
+        ("https://h.test/a?monkey=1&keyword=k", "https://h.test/a?monkey=1&keyword=k"),
+        ("https://h.test/openapi.yaml", "https://h.test/openapi.yaml"),
+        ("https://h.test/a?token=", "https://h.test/a?token="),
+        # Mal formée : le masquage marche quand même.
+        ("http://[::1?token=t", "http://[::1?token=***"),
+    ],
+)
+def test_masked_url_masque_les_parametres_qui_ressemblent_a_un_jeton(url: str, shown: str) -> None:
+    # Décision de Gael (ticket 3ca21178) : à l'écran comme pour l'agent.
+    assert masked_url(url) == shown
+
+
 def test_check_url_refus_sans_le_secret_dans_le_detail() -> None:
     with pytest.raises(UrlFetchError) as error:
         check_url("https://jean:secret@h.test/a")

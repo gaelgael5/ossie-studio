@@ -601,6 +601,29 @@ async def test_requete_affichee_non_enregistree(space: ApiSpace, fake_api: FakeA
     assert done.json()["new"] == 2
 
 
+async def test_champ_json_d_un_formulaire_avec_nombre_non_fini_refuse(
+    space: ApiSpace, fake_api: FakeApi
+) -> None:
+    """Décision de Gael (ticket c2fd0ee1) : un champ de formulaire qui porte du JSON (`rest`,
+    `reading`) suit la règle du corps des requêtes ; rien n'est importé."""
+    await _declare(space, _ref(space), fake_api, "/erreur", PAYS_TEMPLATE)
+    shown = {"request": {"method": "GET", "url": f"{fake_api.url}/pays"}, "secret": "jeton-pays",
+             "pagination": {"page_size": float("nan")}}  # fmt: skip
+    text = json.dumps(shown)
+    assert "NaN" in text
+    for path, field in (("/api/import", "rest"), ("/api/erreurs.csv", "rest")):
+        answer = await space.client.post(_ref(space, path), data={field: text})
+        assert answer.status_code == 422, (path, answer.text)
+        assert answer.json()["error_args"]["problems"] == [
+            {"field": field, "type": "json_number_not_finite"}
+        ]
+    answer = await space.client.post(
+        _ref(space, "/api/import"), data={"reading": '{"skip": Infinity}'}
+    )
+    assert answer.status_code == 422, answer.text
+    assert answer.json()["error_args"]["problems"][0]["field"] == "reading"
+
+
 @pytest.mark.parametrize(
     ("path", "code", "arg"),
     [

@@ -164,6 +164,7 @@ from ossie_studio.errors import (
 from ossie_studio.governance import rules as _governance_rules  # noqa: F401 — enregistre les règles
 from ossie_studio.health import resolve_health, resolve_viewer_is_admin
 from ossie_studio.imports.rest import SECRET_AUTH
+from ossie_studio.json_guard import NonFiniteJsonGuard
 from ossie_studio.logging import setup_logging
 from ossie_studio.mcp_surface.caller import CallerResolver
 from ossie_studio.mcp_surface.guard import McpSurfaceMiddleware
@@ -539,6 +540,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Ajouté en dernier, donc le plus à l'extérieur : `/mcp` est aiguillé avant
     # la session et le routeur de l'IHM (voir mcp_surface/guard.py).
     app.add_middleware(McpSurfaceMiddleware)
+    # Plus à l'extérieur encore que la garde MCP, pour couvrir `/mcp` comme l'API :
+    # `NaN` / `Infinity` refusés dès la lecture du corps JSON (décision de Gael, ticket
+    # c2fd0ee1). Une requête MCP sans jeton refusée ici reçoit l'erreur d'analyse avant
+    # le 401 : elle n'apprend rien de plus (aucune donnée n'est lue).
+    app.add_middleware(NonFiniteJsonGuard)
     # Étiquette des mesures de lecture (ticket b1063fe5) : gabarit de la route HTTP.
     app.add_middleware(ReadTimingLabelMiddleware)
     return app

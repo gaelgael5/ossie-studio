@@ -18,7 +18,11 @@ extrémités par `<slug du type>/<CLÉ>` (`source: application-agent/APP-01`) ; 
 clé seule (forme d'avant) se lit encore quand elle n'existe que dans un type, et
 devient `type/CLÉ` à la prochaine écriture de la relation.
 
-Écriture déterministe : même contenu, mêmes octets.
+Écriture : un fichier **neuf** suit l'ordre de `document()` (même contenu, mêmes
+octets) ; un fichier existant est réécrit en aller-retour (`roundtrip.py`) — seules les
+lignes qui changent bougent, une clé ajoutée va à la fin ou à sa place alphabétique.
+Deux objets de même contenu n'ont donc pas forcément les mêmes octets (décision de Gael,
+ticket 19102d5c : l'aller-retour l'emporte, pour des `git diff` lisibles).
 """
 
 from __future__ import annotations

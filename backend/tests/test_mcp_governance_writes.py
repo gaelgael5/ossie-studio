@@ -301,6 +301,44 @@ async def test_classification_et_niveaux(app: FastAPI, space: ApiSpace) -> None:
     assert await _listed(app, space, "classification", view="draft") == []
 
 
+async def test_agent_renommer_ou_supprimer_niveau_vise_par_regle_fournie_refuse_rien_ecrit(
+    app: FastAPI, space: ApiSpace
+) -> None:
+    """Décision de Gael (ticket 3f9c7583) : l'agent ne confirme pas à la place d'une
+    personne la perte des règles fournies ; un niveau utilisé par une règle ne se
+    supprime pas. Le refus est nommé et rien n'est écrit, même la partie valide."""
+    rgpd = {"id": "rgpd"}
+    await _write(
+        app,
+        space,
+        [
+            {
+                "document_type": "classification",
+                "identity": rgpd,
+                "content": {
+                    "id": "rgpd",
+                    "name": "RGPD",
+                    "levels": [{"name": "Donnée personnelle", "short_name": "DP"}],
+                },
+            }
+        ],
+    )
+    error, refused = await _patch(
+        app, space, "classification", rgpd,
+        [{"op": "set", "path": "$.levels[0].name", "value": "Données personnelles"}],
+    )  # fmt: skip
+    assert error and refused["errors"][0]["code"] == "level_rename_breaks_builtin_rules"
+    error, refused = await _patch(
+        app, space, "classification", rgpd,
+        [{"op": "set", "path": "$.description", "value": "Changée"},
+         {"op": "remove", "path": "$.levels[0]"}],
+    )  # fmt: skip
+    assert error and refused["errors"][0]["code"] == "level_in_use"
+    content = (await _read(app, space, "classification", rgpd))["content"]
+    assert [lv["name"] for lv in content["levels"]] == ["Donnée personnelle"]
+    assert content.get("description", "") != "Changée"
+
+
 async def test_certification_creer_modifier_supprimer(app: FastAPI, space: ApiSpace) -> None:
     assert await _listed(app, space, "certification") == []
     created = await _write(

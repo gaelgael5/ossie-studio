@@ -22,7 +22,7 @@ from ossie_studio.contrats.url_fetch import UrlFetchError
 from ossie_studio.mcp_surface import contrat_writes, write_guide
 from ossie_studio.mcp_surface.caller import McpCaller
 from tests.mcp_helpers import call_tool
-from tests.space_fixture import ApiSpace, make_api_space
+from tests.space_fixture import ApiSpace, draft_write, make_api_space
 from tests.test_mcp_document_writes import _draft
 
 AGENT = "agent-schemas"
@@ -119,6 +119,38 @@ async def test_ajouter_un_schema_et_une_version_puis_les_relire(
         app, "list_documents", space, document_type="contrat_schema_version", view="draft"
     )
     assert not error and [i["identity"] for i in listed["documents"]] == [identity]
+
+
+async def test_listes_de_l_agent_masquent_identifiant_et_jeton_sans_reecrire_git(
+    app: FastAPI, space: ApiSpace
+) -> None:
+    """Décision de Gael (ticket 3ca21178) : les listes `contrat_version` et
+    `contrat_schema_version` rendent l'URL sans identifiant ni valeur de paramètre qui
+    ressemble à un jeton, comme l'écran ; le manifeste (Git) n'est pas réécrit."""
+    error, body = await _manifest_with(app, space, [_DECLARED])
+    assert not error, body
+    identity = {"key": "CTR-COMMANDES", "schema": "commande-creee", "version": "1.0"}
+    doc = {"document_type": "contrat_schema_version", "identity": identity, "content": _SCHEMA}
+    error, body = await _call(app, "write_documents", space, message="m", documents=[doc])
+    assert not error, body
+    # URL écrite à la main dans le manifeste (le dépôt refuse l'identifiant).
+    path = "contrats/ventes.ctr-commandes.contrat.yaml"
+    raw = await _draft(app, space, path)
+    assert raw is not None
+    manifest = yaml.safe_load(raw)
+    secret_url = "https://jean:mdp@portail.exemple.test/openapi.yaml?v=2&access_token=t0k3n"
+    manifest["versions"][0]["url"] = secret_url
+    manifest["schemas"][0]["versions"][0]["url"] = secret_url
+    await draft_write(app, space, path, manifest)
+    shown = "https://***@portail.exemple.test/openapi.yaml?v=2&access_token=***"
+    for doc_type in ("contrat_version", "contrat_schema_version"):
+        error, listed = await _call(app, "list_documents", space, document_type=doc_type,
+                                    view="draft")  # fmt: skip
+        assert not error, listed
+        urls = [i["url"] for i in listed["documents"] if "url" in i]
+        assert urls == [shown], (doc_type, urls)
+    kept = await _draft(app, space, path)
+    assert kept is not None and secret_url in kept.decode("utf-8")
 
 
 async def test_schema_sur_une_operation_absente_refuse(app: FastAPI, space: ApiSpace) -> None:

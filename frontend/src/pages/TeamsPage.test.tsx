@@ -32,21 +32,57 @@ function mockApi() {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('TeamsPage', () => {
-  it('ne propose pas de renommer une équipe venue de l’annuaire (ticket 9b3c392d)', async () => {
-    mockApi()
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  it('équipe de l’annuaire : affiche son libellé, garde la valeur du claim, se renomme (décision 9b3c392d)', async () => {
+    await i18n.changeLanguage('fr')
+    const calls: { method: string; path: string; body?: string }[] = []
+    const labelled = {
+      teams: [
+        { id: 't1', name: 'grp-data', label: 'Données', slug: 'grp-data', origin: 'oidc', profile_id: null },
+        { id: 't2', name: 'Équipe à la main', label: 'Équipe à la main', slug: 'manuelle', origin: 'manual', profile_id: null },
+      ],
+    }
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string, init?: RequestInit) => {
+        calls.push({ method: init?.method ?? 'GET', path, body: init?.body as string | undefined })
+        const body = path === '/api/teams' ? labelled : path.startsWith('/api/teams/') ? { ok: true } : { profiles: [], catalog: [] }
+        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
+      }),
+    )
     render(
-      <QueryClientProvider client={client}>
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
         <MemoryRouter>
           <TeamsPage />
         </MemoryRouter>
       </QueryClientProvider>,
     )
-    await waitFor(() => expect(screen.getByText('Équipe à la main')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText(/Données/)).toBeInTheDocument())
+    expect(screen.getByText('Valeur du claim : grp-data')).toBeInTheDocument()
+    // Pas de seconde ligne pour une équipe dont le libellé est le nom.
+    expect(screen.queryByText('Valeur du claim : Équipe à la main')).not.toBeInTheDocument()
     const [oidc, manual] = screen.getAllByRole('button', { name: 'Renommer' })
-    expect(oidc).toBeDisabled()
-    expect(oidc).toHaveAttribute('title', expect.stringContaining('claim OIDC'))
+    expect(oidc).toBeEnabled()
+    expect(oidc).toHaveAttribute('title', expect.stringContaining('« grp-data »'))
     expect(manual).toBeEnabled()
+    const prompt = vi.spyOn(window, 'prompt').mockReturnValue('Data')
+    await userEvent.click(oidc!)
+    expect(prompt).toHaveBeenCalledWith('Nouveau nom de l’équipe', 'Données')
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.path === '/api/teams/t1')).toBe(true))
+    const put = calls.find((c) => c.method === 'PUT' && c.path === '/api/teams/t1')
+    expect(JSON.parse(put!.body!)).toEqual({ name: 'Data' })
+  })
+
+  it('serveur sans libellé : le nom est affiché (repli)', async () => {
+    mockApi()
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter>
+          <TeamsPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    await waitFor(() => expect(screen.getAllByText(/grp-data/).length).toBeGreaterThan(0))
+    expect(screen.queryByText(/Valeur du claim/)).not.toBeInTheDocument()
   })
 
   it('profil Administrateur refusé à une équipe d’inscription : le refus du serveur s’affiche (ticket ffdb14e7)', async () => {

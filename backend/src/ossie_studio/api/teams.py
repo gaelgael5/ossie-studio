@@ -42,6 +42,8 @@ class TeamCreateBody(BaseModel):
 
 class TeamRenameBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    # Le nom affiché voulu : devient le libellé, et aussi le nom d'une équipe que rien ne
+    # lie au claim (ticket 9b3c392d). Clé gardée telle quelle pour l'écran et les scripts.
     name: str = ""
 
 
@@ -69,6 +71,14 @@ async def create_team(
         "SELECT 1 FROM teams WHERE slug = $1 AND name <> $2", slug, name
     ):
         raise ApiError("team_slug_taken", status_code=409, slug=slug)
+    # Comme au renommage (décision de Gael, ticket 9b3c392d) : une autre équipe affichée
+    # sous ce libellé, et ce serait deux « Data » à l'écran. Le même nom exact reste
+    # idempotent (l'équipe existante est rendue). Un claim qui arrive avec cette valeur,
+    # lui, crée son équipe : on ne peut pas refuser une connexion pour un libellé.
+    if await conn.fetchval(
+        "SELECT 1 FROM teams WHERE name <> $1 AND COALESCE(NULLIF(label, ''), name) = $1", name
+    ):
+        raise ApiError("team_name_taken", status_code=409)
     async with audited(conn, user, CREATED, "team") as entry:
         team, created = await db_insert_team_manual(conn, name, slug or None)
         entry.target(team.id, team.name)
@@ -82,6 +92,7 @@ async def create_team(
     payload: dict[str, object] = {
         "id": str(team.id),
         "name": team.name,
+        "label": team.shown,
         "slug": team.slug,
         "origin": team.origin,
         "created": created,
@@ -101,15 +112,16 @@ async def rename_team(
     name = body.name.strip()
     if not name:
         raise ApiError("invalid_request", status_code=400, fields=["team_name_required"])
-    if await db_team_bound_to_claim(conn, team_id):
-        # Ticket 9b3c392d : l'identité d'une équipe OIDC est son nom (valeur exacte du
-        # claim). Renommée, la connexion suivante de chaque membre recréerait l'équipe
-        # sans profil ni espace et retirerait l'ancienne : on refuse plutôt que de perdre
-        # des droits en silence. Garder un libellé à part du claim demanderait une colonne.
-        raise ApiError("team_oidc_rename_refused", status_code=409)
+    # Décision de Gael (ticket 9b3c392d) : « On ne renomme pas un slug juste le label ».
+    # Le nom d'une équipe liée au claim (venue de l'OIDC, ou dont des membres y entrent
+    # par le claim) est ce qui la retrouve à chaque connexion : changé, la connexion
+    # suivante recréerait l'équipe sans profil ni espace. Seul son libellé change ; une
+    # équipe à la main sans membre OIDC change de nom comme avant.
+    bound = await db_team_bound_to_claim(conn, team_id)
+    change = {"change": "relabelled" if bound else "renamed"}
     try:
-        async with audited(conn, user, UPDATED, "team", team_id, name, {"change": "renamed"}):
-            await db_rename_team(conn, team_id, name)
+        async with audited(conn, user, UPDATED, "team", team_id, name, change):
+            await db_rename_team(conn, team_id, name, keep_name=bound)
     except TeamNotFoundError:
         raise ApiError("team_not_found", status_code=404) from None
     except TeamNameTakenError:

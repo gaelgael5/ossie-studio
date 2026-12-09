@@ -407,6 +407,20 @@ def test_manifeste_a_url_invalide_lisible_version_signalee(tmp_path: Path, url: 
     assert payload["problems"][0]["code"] == "contract_version_url_invalid"
 
 
+def test_url_a_jeton_acceptee_masquee_a_l_ecran_intacte_dans_git(tmp_path: Path) -> None:
+    """Décision de Gael (ticket 3ca21178) : un paramètre qui ressemble à un jeton est masqué
+    dans ce que la fiche reçoit ; le manifeste garde l'URL saisie (rien n'est réécrit)."""
+    root = tmp_path / "espace"
+    root.mkdir()
+    assert save_contract(root, Contract("API", "A", "openapi", domain="ventes"), create=True) == []
+    url = "https://portail.exemple.test/openapi.yaml?version=2&api_key=cle-secrete"
+    deposit_version(root, "API", "v1", "api.yaml", _OPENAPI_V1.encode(), url=url)
+    found = read_contracts(root)
+    payload = _version_payload(root, RawContracts(), found.contracts[0], 0, found.problems)
+    assert payload["url"] == "https://portail.exemple.test/openapi.yaml?version=2&api_key=***"
+    assert url in (root / "contrats/ventes.api.contrat.yaml").read_text("utf-8")
+
+
 def test_formats_reconnus_au_depot() -> None:
     assert detect_format("v1.yaml", _OPENAPI_V1.encode()) == "openapi"
     assert detect_format("s.graphql", _SDL.encode()) == "graphql"

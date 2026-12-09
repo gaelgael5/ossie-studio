@@ -147,6 +147,23 @@ def classification_usages(root: Path) -> ClassificationUsages:
     return out
 
 
+def classification_users(root: Path, scheme: str, name: str | None = None) -> list[str]:
+    """Assets de la vue (« source/chemin », triés) qui déclarent une valeur du schéma
+    `scheme` — ou seulement la valeur `name` — sur l'objet ou sur un champ. Sert au
+    refus de supprimer un niveau ou un schéma encore utilisé (ticket 3f9c7583)."""
+    out: list[str] = []
+    for (source, path), asset in sorted(read_assets(root).items()):
+        nodes = [asset, *_fields(asset)]
+        if any(_declares(node, scheme, name) for node in nodes):
+            out.append(f"{source}/{path}")
+    return out
+
+
+def _declares(node: dict[str, Any], scheme: str, name: str | None) -> bool:
+    names = _declared(node).get(scheme, [])
+    return bool(names) if name is None else name in names
+
+
 def _rename_in(node: dict[str, Any], scheme: str, old: str, new: str) -> bool:
     raw = node.get(CLASSIFICATION_KEY)
     if not isinstance(raw, dict) or scheme not in raw:

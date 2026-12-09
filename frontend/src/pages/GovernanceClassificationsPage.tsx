@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { api } from '../apiClient'
 import type { ClassificationLevel, ClassificationScheme, LevelInput } from '../apiClient'
 import { CLASSIFICATION_PRESETS, presetToScheme } from '../governancePresets'
-import { errorMessages } from '../errors'
+import { ApiRequestError, errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { GovernanceFrame } from '../components/GovernanceFrame'
@@ -387,14 +387,30 @@ function SchemeDetail({
     onError,
   })
   const saveLevel = useMutation({
-    mutationFn: () =>
-      editingLevelId ? api.updateLevel(scheme.id, editingLevelId, level) : api.addLevel(scheme.id, level),
+    mutationFn: (confirmBuiltinRules: boolean) =>
+      editingLevelId
+        ? api.updateLevel(scheme.id, editingLevelId, level, confirmBuiltinRules)
+        : api.addLevel(scheme.id, level),
     onSuccess: async () => {
       setLevel(EMPTY_LEVEL)
       setEditingLevelId(null)
       await invalidate()
     },
-    onError,
+    onError: (err, confirmed) => {
+      // Décision de Gael (ticket 3f9c7583) : le serveur seul sait quelles règles fournies
+      // visent le niveau ; il refuse le renommage non confirmé en les listant. On les
+      // montre, et on renvoie avec la confirmation si la personne accepte.
+      const body = err instanceof ApiRequestError ? err.body : null
+      if (!confirmed && body?.error === 'level_rename_breaks_builtin_rules') {
+        const names = body.error_args?.rule_names
+        const rules = Array.isArray(names) ? names.map((n) => `• ${String(n)}`).join('\n') : ''
+        const from = String(body.error_args?.name ?? '')
+        if (window.confirm(t('renameBreaksBuiltinRulesConfirm', { from, to: level.name.trim(), rules })))
+          saveLevel.mutate(true)
+        return
+      }
+      onError(err)
+    },
   })
   const removeLevel = useMutation({
     mutationFn: (levelId: string) => api.deleteLevel(scheme.id, levelId),
@@ -458,10 +474,9 @@ function SchemeDetail({
               type="button"
               className="btn btn-sm btn-danger"
               onClick={() => {
-                const confirm = isUsed(scheme)
-                  ? t('deleteUsedSchemeConfirm', { usage: usedBy(scheme) })
-                  : t('deleteSchemeConfirm')
-                if (window.confirm(confirm)) removeScheme.mutate()
+                // Un schéma encore utilisé (règles, assets) ne se supprime plus : le serveur
+                // refuse en les listant (`scheme_in_use`, décision de Gael, ticket 3f9c7583).
+                if (window.confirm(t('deleteSchemeConfirm'))) removeScheme.mutate()
               }}
             >
               {t('delete')}
@@ -576,10 +591,9 @@ function SchemeDetail({
                         {t('editTag')}
                       </button>
                       <button type="button" className="btn btn-sm btn-danger" onClick={() => {
-                          const confirm = isUsed(lv)
-                            ? t('deleteUsedLevelConfirm', { name: lv.name, usage: usedBy(lv) })
-                            : t('deleteLevelConfirm', { name: lv.name })
-                          if (window.confirm(confirm)) removeLevel.mutate(lv.id)
+                          // Niveau utilisé : refus `level_in_use` du serveur, qui liste règles
+                          // et assets (décision de Gael, ticket 3f9c7583).
+                          if (window.confirm(t('deleteLevelConfirm', { name: lv.name }))) removeLevel.mutate(lv.id)
                         }}>
                         {t('delete')}
                       </button>
@@ -610,7 +624,7 @@ function SchemeDetail({
               !window.confirm(t('renameUsedLevelConfirm', { from: edited.name, to: level.name.trim(), usage: usedBy(edited) }))
             )
               return
-            saveLevel.mutate()
+            saveLevel.mutate(false)
           }}
         >
           <p className="panel-label" style={{ margin: 0 }}>

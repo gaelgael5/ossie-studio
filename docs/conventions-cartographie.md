@@ -241,8 +241,14 @@ proprietes:
 - `proprietes` : attributs ArchiMate (valeurs ArchiMate, jamais le libellé
   français) et propriétés ajoutées, validés par le schéma du type ; rien d'autre
   n'est accepté ; une propriété facultative vide n'est pas écrite ;
-- ordre des clés fixe (`cle`, `type`, `source`, `cible`, `nom`, `documentation`,
-  `proprietes`) : deux écritures identiques donnent les mêmes octets ;
+- ordre des clés **fixe à la création** du fichier (`cle`, `type`, `source`,
+  `cible`, `nom`, `documentation`, `proprietes`, `tags`, `locked`) ; ensuite le
+  fichier est réécrit **en aller-retour** (`roundtrip.py`) : seules les lignes qui
+  changent bougent, les commentaires restent, une clé ajoutée va à la fin — ou à sa
+  place alphabétique si les clés existantes sont triées. Deux objets de même contenu
+  peuvent donc avoir des fichiers aux octets différents selon leur histoire ; un
+  enregistrement sans changement ne modifie aucun octet (décision de Gael du
+  9/12/2026, ticket 19102d5c : l'aller-retour l'emporte sur l'ordre fixe) ;
 - **dates et auteurs** : tirés de l'historique Git de la branche, jamais stockés ;
   un fichier du seul brouillon est « non publié » ;
 - **supprimer** un objet supprime son fichier ; refusé tant qu'une relation l'utilise.

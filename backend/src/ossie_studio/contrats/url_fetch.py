@@ -35,7 +35,7 @@ import socket
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import unquote, urljoin, urlsplit
 
 import httpx
 import structlog
@@ -158,10 +158,64 @@ def is_acceptable_url(url: str) -> bool:
 _USERINFO = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]*://)[^/?#]*@")
 
 
+# Paramètres d'URL qui ressemblent à un jeton : leur valeur est masquée à l'affichage
+# (décision de Gael, ticket 3ca21178). Noms comparés sans la casse, `-` lu comme `_`.
+# Liste exacte d'abord : les noms courants des API (clé d'API, jeton OAuth, signature
+# d'URL Azure SAS `sig`, mot de passe passé en clair).
+TOKEN_PARAMS = frozenset(
+    {
+        "token",
+        "access_token",
+        "refresh_token",
+        "id_token",
+        "auth",
+        "auth_token",
+        "key",
+        "apikey",
+        "api_key",
+        "sig",
+        "signature",
+        "secret",
+        "client_secret",
+        "password",
+        "passwd",
+        "pwd",
+    }
+)
+# Puis par la fin du nom, pour les variantes de fournisseur (`subscription-key` d'Azure
+# APIM, `X-Amz-Security-Token` et `X-Amz-Signature` d'une URL AWS présignée). « key » ne
+# compte qu'après un `_` : `monkey` ou `keyword` ne sont pas des jetons.
+TOKEN_PARAM_SUFFIXES = ("_key", "token", "secret", "password", "signature")
+# Une partie `nom=valeur` de la requête ou du fragment (séparées par `&` ou `;`).
+_PARAM = re.compile(r"(?P<sep>^|[?#&;])(?P<name>[^=&;#?]+)=(?P<value>[^&;#]*)")
+
+
+def _looks_like_token(name: str) -> bool:
+    folded = unquote(name).strip().casefold().replace("-", "_")
+    return folded in TOKEN_PARAMS or folded.endswith(TOKEN_PARAM_SUFFIXES)
+
+
+def _mask_param(match: re.Match[str]) -> str:
+    if not match["value"] or not _looks_like_token(match["name"]):
+        return match[0]
+    return f"{match['sep']}{match['name']}=***"
+
+
 def masked_url(url: str) -> str:
-    """L'URL sans identifiant ni mot de passe (`***@`), pour l'afficher ou la journaliser.
-    Par expression et non par `urlsplit` : elle doit marcher sur une URL mal formée."""
-    return _USERINFO.sub(r"\1***@", url)
+    """L'URL sans identifiant ni mot de passe (`***@`), et sans la valeur des paramètres
+    qui ressemblent à un jeton (`token=***`), pour l'afficher ou la journaliser.
+
+    Par expression et non par `urlsplit` : elle doit marcher sur une URL mal formée.
+    Décision de Gael (ticket 3ca21178) : masquée à l'écran **et** pour l'agent, mais rien
+    n'est réécrit dans Git — le manifeste garde l'URL telle qu'elle a été saisie (une
+    lecture qui rendrait l'URL masquée ferait réécrire `***` au prochain enregistrement)."""
+    without_userinfo = _USERINFO.sub(r"\1***@", url)
+    start = min((i for i in (without_userinfo.find("?"), without_userinfo.find("#")) if i >= 0),
+                default=-1)  # fmt: skip
+    if start < 0:
+        return without_userinfo
+    head, tail = without_userinfo[:start], without_userinfo[start:]
+    return head + _PARAM.sub(_mask_param, tail)
 
 
 def is_public_address(address: str) -> bool:

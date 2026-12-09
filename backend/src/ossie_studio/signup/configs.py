@@ -85,7 +85,8 @@ async def _check_targets(conn: asyncpg.Connection, configs: list[ConfigInput]) -
     teams = {
         r["id"]: r
         for r in await conn.fetch(
-            "SELECT t.id, t.name, coalesce(p.is_admin, false) AS is_admin FROM teams t "
+            "SELECT t.id, COALESCE(NULLIF(t.label, ''), t.name) AS name, "
+            "coalesce(p.is_admin, false) AS is_admin FROM teams t "
             "LEFT JOIN profiles p ON p.id = t.profile_id WHERE t.id = ANY($1)",
             team_ids,
         )
@@ -120,12 +121,14 @@ async def db_list_configs(conn: asyncpg.Connection) -> list[dict[str, object]]:
     """Les configurations dans l'ordre de la page, avec leurs domaines (triés), le nom de
     l'équipe ou du profil, et les accès que donne l'équipe (« Espace X (Lecteur) »)."""
     rows = await conn.fetch(
-        "SELECT c.id, c.team_id, t.name AS team_name, c.profile_id, p.name AS profile_name, "
+        # `team_name` est affiché : libellé de l'équipe (ticket 9b3c392d).
+        "SELECT c.id, c.team_id, COALESCE(NULLIF(t.label, ''), t.name) AS team_name, "
+        "c.profile_id, p.name AS profile_name, "
         "coalesce(array_agg(d.domain ORDER BY d.domain) FILTER (WHERE d.domain IS NOT NULL), "
         "'{}') AS domains FROM signup_configs c LEFT JOIN teams t ON t.id = c.team_id "
         "LEFT JOIN profiles p ON p.id = c.profile_id "
         "LEFT JOIN signup_config_domains d ON d.config_id = c.id "
-        "GROUP BY c.id, t.name, p.name ORDER BY c.position, c.created_at"
+        "GROUP BY c.id, t.name, t.label, p.name ORDER BY c.position, c.created_at"
     )
     access = await db_team_access(conn, [r["team_id"] for r in rows if r["team_id"]])
     return [

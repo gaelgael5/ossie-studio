@@ -24,7 +24,11 @@ from typing import Any, NoReturn
 
 from ossie_studio.governance import repo
 from ossie_studio.governance.certifications import validate_certification
-from ossie_studio.governance.classification_rules import rename_level_in_rules
+from ossie_studio.governance.classification_rules import (
+    builtin_rules_on_level,
+    rename_level_in_rules,
+    rules_using,
+)
 from ossie_studio.governance.classifications import (
     derive_scheme_id,
     validate_level,
@@ -32,7 +36,7 @@ from ossie_studio.governance.classifications import (
 )
 from ossie_studio.governance.repo import Cert, Level, Scheme, Tag
 from ossie_studio.governance.tags import normalize_tag_id, validate_tag_fields
-from ossie_studio.governance.usage import rename_level, tag_usages
+from ossie_studio.governance.usage import classification_users, rename_level, tag_usages
 from ossie_studio.slugs import is_valid_slug, slugify
 
 Values = Mapping[str, Any]
@@ -272,8 +276,26 @@ def update_scheme(root: Path, scheme_id: str, changes: Values) -> Scheme:
     return scheme
 
 
+def _refuse_if_used(root: Path, code: str, scheme_id: str, name: str | None) -> None:
+    """Décision de Gael (ticket 3f9c7583) : un niveau ou un schéma encore utilisé par des
+    règles ou des assets ne se supprime pas ; le refus les liste. Avant, la suppression
+    passait et laissait des valeurs orphelines (sans badge) et des règles invalides, que
+    personne n'avait demandé de casser. On retire d'abord la valeur, ou on désactive la
+    règle fournie."""
+    rules = sorted(r.id for r in rules_using(root, scheme_id, name))
+    assets = classification_users(root, scheme_id, name)
+    if not rules and not assets:
+        return
+    named = {"name": name} if name is not None else {}
+    raise GovernanceRefused(
+        code, 409, scheme_id=scheme_id, **named,
+        rules=rules, assets=assets, count=len(assets),
+    )  # fmt: skip
+
+
 def delete_scheme(root: Path, scheme_id: str) -> None:
     find_scheme(root, scheme_id)
+    _refuse_if_used(root, "scheme_in_use", scheme_id, None)
     if not repo.delete_scheme(root, scheme_id):
         raise GovernanceRefused("scheme_not_found", 404, scheme_id=scheme_id)
 
@@ -297,12 +319,39 @@ def add_level(root: Path, scheme_id: str, values: Values) -> Level:
     return level
 
 
-def update_level(root: Path, scheme_id: str, level_id: str, changes: Values) -> Level:
+def _check_builtin_rules_confirmed(
+    root: Path, scheme_id: str, previous: str, new: str, confirmed: bool
+) -> None:
+    """Décision de Gael (ticket 3f9c7583) : les règles fournies par Ossie vivent dans le
+    code et visent un nom de niveau ; un renommage ne peut pas les suivre et elles
+    cesseraient de classer. On prévient : refus tant que la personne n'a pas confirmé
+    les avoir vues. Ni refus définitif (on doit pouvoir renommer), ni désactivation
+    d'office (Gael a écarté les deux). L'agent ne confirme pas à la place d'une
+    personne : il reçoit ce refus, comme pour le renommage d'un dataset."""
+    if previous == new or confirmed:
+        return
+    provided = sorted(builtin_rules_on_level(root, scheme_id, previous), key=lambda r: r.id)
+    if provided:
+        raise GovernanceRefused(
+            "level_rename_breaks_builtin_rules", 409, scheme_id=scheme_id, name=previous,
+            rules=[r.id for r in provided], rule_names=[r.name for r in provided],
+        )  # fmt: skip
+
+
+def update_level(
+    root: Path,
+    scheme_id: str,
+    level_id: str,
+    changes: Values,
+    *,
+    confirm_builtin_rules: bool = False,
+) -> Level:
     scheme = find_scheme(root, scheme_id)
     index = _level_index(scheme, level_id)
     previous = scheme.levels[index].name
     level = _level(scheme_id, _merged(scheme.levels[index], LEVEL_FIELDS, changes), level_id, index)
     _check_level_free(scheme, level)
+    _check_builtin_rules_confirmed(root, scheme_id, previous, level.name, confirm_builtin_rules)
     scheme.levels[index] = level
     repo.write_scheme(root, scheme)
     # Les assets stockent le nom du niveau : un renommage les réécrit, dans le même
@@ -315,7 +364,9 @@ def update_level(root: Path, scheme_id: str, level_id: str, changes: Values) -> 
 
 def delete_level(root: Path, scheme_id: str, level_id: str) -> None:
     scheme = find_scheme(root, scheme_id)
-    del scheme.levels[_level_index(scheme, level_id)]
+    index = _level_index(scheme, level_id)
+    _refuse_if_used(root, "level_in_use", scheme_id, scheme.levels[index].name)
+    del scheme.levels[index]
     repo.write_scheme(root, scheme)
 
 

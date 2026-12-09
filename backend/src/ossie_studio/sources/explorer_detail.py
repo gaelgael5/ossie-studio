@@ -80,9 +80,9 @@ class SpaceObjects:
             in_sources = self._by_id.get(key, {})
             if slug in in_sources:
                 return in_sources[slug]
-            # Repli PROVISOIRE vers une autre source (bibliothèque commune collectée
-            # à part), en attente de la décision de Gael (ticket d12754d7, critère 4) :
-            # gardé quand une seule autre source porte la cible, comme avant ; plusieurs
+            # Repli vers une autre source (bibliothèque commune collectée à part),
+            # règle définitive (décision de Gael du 9/12/2026, ticket d12754d7,
+            # critère 4) : gardé quand une seule autre source porte la cible ; plusieurs
             # candidates ne se départagent pas (l'ordre des slugs est interdit par le
             # ticket) et la référence reste non résolue — pas de flèche fausse.
             if in_sources:

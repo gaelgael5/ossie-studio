@@ -78,8 +78,10 @@ async def db_get_or_create_team_by_name(
     l'id d'une équipe déjà connue sans toucher son origine ni son connecteur.
     """
     team_id: uuid.UUID = await conn.fetchval(
-        "INSERT INTO teams (name, slug, origin, source_connector_id) "
-        "VALUES ($1, $2, $3, $4) "
+        # Libellé initial = nom (décision de Gael, ticket 9b3c392d) ; ensuite seul le
+        # libellé se renomme pour une équipe liée au claim.
+        "INSERT INTO teams (name, label, slug, origin, source_connector_id) "
+        "VALUES ($1, $1, $2, $3, $4) "
         "ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name "
         "RETURNING id",
         name,
@@ -124,16 +126,19 @@ async def db_insert_team_manual(
 
 
 async def db_list_teams_detail(conn: asyncpg.Connection) -> list[dict[str, str | None]]:
-    """Équipes avec leur profil (pour l'écran de gestion) : id, name, slug, origin,
-    profile_id, profile_name. Lecture seule."""
+    """Équipes avec leur profil (pour l'écran de gestion) : id, name (valeur du claim),
+    label (libellé affiché), slug, origin, profile_id, profile_name. Lecture seule."""
     rows = await conn.fetch(
-        "SELECT t.id, t.name, t.slug, t.origin, t.profile_id, p.name AS profile_name "
-        "FROM teams t LEFT JOIN profiles p ON p.id = t.profile_id ORDER BY t.name"
+        "SELECT t.id, t.name, COALESCE(NULLIF(t.label, ''), t.name) AS label, t.slug, "
+        "t.origin, t.profile_id, p.name AS profile_name "
+        "FROM teams t LEFT JOIN profiles p ON p.id = t.profile_id "
+        "ORDER BY lower(COALESCE(NULLIF(t.label, ''), t.name)), t.name"
     )
     return [
         {
             "id": str(r["id"]),
             "name": r["name"],
+            "label": r["label"],
             "slug": r["slug"],
             "origin": r["origin"],
             "profile_id": str(r["profile_id"]) if r["profile_id"] else None,
@@ -165,20 +170,39 @@ async def db_team_bound_to_claim(conn: asyncpg.Connection, team_id: uuid.UUID) -
     return bool(bound)
 
 
-async def db_rename_team(conn: asyncpg.Connection, team_id: uuid.UUID, name: str) -> None:
-    """Renomme une équipe. Lève TeamNotFoundError / TeamNameTakenError."""
-    if await conn.fetchval("SELECT 1 FROM teams WHERE id = $1", team_id) is None:
-        raise TeamNotFoundError
-    try:
-        await conn.execute(
+async def db_rename_team(
+    conn: asyncpg.Connection, team_id: uuid.UUID, label: str, *, keep_name: bool
+) -> None:
+    """Renomme une équipe : son libellé toujours, son nom seulement si `keep_name` est
+    faux. Lève TeamNotFoundError / TeamNameTakenError.
+
+    Décision de Gael (ticket 9b3c392d) : une équipe liée au claim garde son nom (la
+    valeur du claim retrouve l'équipe, donc ses droits, à chaque connexion) ; seul son
+    libellé change. Une équipe à la main sans membre OIDC change de nom comme avant, et
+    son libellé suit. Deux équipes ne s'affichent jamais sous le même libellé : on ne
+    saurait plus laquelle porte quels droits."""
+    async with conn.transaction():
+        if await conn.fetchval("SELECT 1 FROM teams WHERE id = $1", team_id) is None:
+            raise TeamNotFoundError
+        taken = await conn.fetchval(
+            "SELECT 1 FROM teams WHERE id <> $1 AND COALESCE(NULLIF(label, ''), name) = $2",
+            team_id,
+            label,
+        )
+        if taken:
+            raise TeamNameTakenError
+        try:
             # Le slug ne suit pas le renommage : il est fixé à la création (règle
             # libellé → slug, « non modifiable ensuite »).
-            "UPDATE teams SET name = $2 WHERE id = $1",
-            team_id,
-            name,
-        )
-    except asyncpg.UniqueViolationError:
-        raise TeamNameTakenError from None
+            await conn.execute(
+                "UPDATE teams SET label = $2, name = CASE WHEN $3 THEN name ELSE $2 END "
+                "WHERE id = $1",
+                team_id,
+                label,
+                keep_name,
+            )
+        except asyncpg.UniqueViolationError:
+            raise TeamNameTakenError from None
 
 
 async def db_delete_team(conn: asyncpg.Connection, team_id: uuid.UUID) -> bool:
@@ -222,21 +246,27 @@ async def db_remove_user_team(
 async def db_teams_for_users(
     conn: asyncpg.Connection, user_ids: list[uuid.UUID]
 ) -> dict[uuid.UUID, list[dict[str, str]]]:
-    """Rattachements de plusieurs personnes : `{user_id: [{id, name, origin}]}`,
-    trié par nom d'équipe. `origin` est l'origine du **rattachement** (`oidc` |
-    `manual`), à ne pas confondre avec l'origine de l'équipe elle-même."""
+    """Rattachements de plusieurs personnes : `{user_id: [{id, name, label, origin}]}`,
+    trié par libellé. `origin` est l'origine du **rattachement** (`oidc` | `manual`), à
+    ne pas confondre avec l'origine de l'équipe elle-même. `label` est ce qu'on affiche
+    (ticket 9b3c392d), `name` la valeur du claim."""
     out: dict[uuid.UUID, list[dict[str, str]]] = {}
     if not user_ids:
         return out
     rows = await conn.fetch(
-        "SELECT ut.user_id, t.id, t.name, ut.origin "
-        "FROM user_teams ut JOIN teams t ON t.id = ut.team_id "
-        "WHERE ut.user_id = ANY($1::uuid[]) ORDER BY t.name",
+        "SELECT ut.user_id, t.id, t.name, COALESCE(NULLIF(t.label, ''), t.name) AS label, "
+        "ut.origin FROM user_teams ut JOIN teams t ON t.id = ut.team_id "
+        "WHERE ut.user_id = ANY($1::uuid[]) ORDER BY lower(COALESCE(NULLIF(t.label, ''), t.name))",
         list(user_ids),
     )
     for row in rows:
         out.setdefault(row["user_id"], []).append(
-            {"id": str(row["id"]), "name": row["name"], "origin": row["origin"]}
+            {
+                "id": str(row["id"]),
+                "name": row["name"],
+                "label": row["label"],
+                "origin": row["origin"],
+            }
         )
     return out
 

@@ -65,6 +65,7 @@ from ossie_studio.contrats.format import (
 from ossie_studio.contrats.indexed import DOCUMENT_FACT, MANIFEST_FACT, is_manifest
 from ossie_studio.contrats.raw import RawContracts, scoped_raw, split_raw_path
 from ossie_studio.contrats.schema_model import is_valid_schema_key
+from ossie_studio.contrats.url_fetch import masked_url
 from ossie_studio.doc_index.search import Snapshot
 from ossie_studio.drafts.store import git_blob_sha
 from ossie_studio.mcp_surface.document_type_base import (
@@ -632,8 +633,10 @@ def contrat_versions(root: Path, query: ListQuery) -> list[Item]:
             if not version.deposited:
                 summary.update(source=version.source, chemin=version.path)
             if version.url:
-                # Version par URL (ticket 61508122) : l'agent lit son origine.
-                summary.update(url=version.url, recupere_le=version.fetched_at)
+                # Version par URL (ticket 61508122) : l'agent lit son origine, sans
+                # identifiant ni jeton (décision de Gael, ticket 3ca21178 : masquée comme
+                # à l'écran ; le manifeste lu par `read_document` reste celui de Git).
+                summary.update(url=masked_url(version.url), recupere_le=version.fetched_at)
             out.append(
                 Item(
                     {"key": key, "version": version.name},

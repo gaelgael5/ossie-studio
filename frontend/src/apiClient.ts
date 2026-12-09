@@ -415,15 +415,20 @@ export interface SpaceTeam {
   profile_name: string
 }
 
+// `name` : valeur du claim OIDC, identité de l'équipe (porte ses droits) ; `label` :
+// ce qu'on affiche, seul modifiable pour une équipe liée au claim (décision de Gael,
+// ticket 9b3c392d). Facultatif : un serveur plus ancien ne le rend pas.
 export interface UserTeam {
   id: string
   name: string
+  label?: string
   origin: string
 }
 
 export interface TeamItem {
   id: string
   name: string
+  label?: string
   slug: string
   origin: string
   profile_id?: string | null
@@ -439,6 +444,7 @@ export interface RoleMapping {
 export interface ConnectorTeam {
   id: string
   name: string
+  label?: string
   slug: string
 }
 export interface OidcConnectorItem {
@@ -3732,7 +3738,7 @@ export interface SignupConfig {
 
 export interface SignupConfigs {
   configs: SignupConfig[]
-  teams: { id: string; name: string; spaces: TeamSpaceAccess[] }[]
+  teams: { id: string; name: string; label?: string; spaces: TeamSpaceAccess[] }[]
   profiles: { id: string; name: string }[]
 }
 
@@ -7501,9 +7507,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
-  updateLevel: (schemeId: string, levelId: string, body: LevelInput) =>
+  // `confirmBuiltinRules` : la personne a vu les règles fournies par Ossie qui cesseront
+  // de classer après le renommage (décision de Gael, ticket 3f9c7583).
+  updateLevel: (schemeId: string, levelId: string, body: LevelInput, confirmBuiltinRules = false) =>
     apiFetch<ClassificationLevel>(
-      `/api/governance/classifications/${schemeId}/levels/${levelId}`,
+      `/api/governance/classifications/${schemeId}/levels/${levelId}${confirmBuiltinRules ? '?confirm_builtin_rules=true' : ''}`,
       { method: 'PUT', body: JSON.stringify(body) },
     ),
   deleteLevel: (schemeId: string, levelId: string) =>

@@ -505,7 +505,8 @@ export const en = {
     verifyRunning: 'Checking with the service…',
     testRunning: 'Testing…',
     deleteLevelConfirm: 'Delete level “{{name}}”?',
-    deleteUsedLevelConfirm: 'Level “{{name}}” is in use ({{usage}}). Deleting it makes these values invalid. Delete anyway?',
+    renameBreaksBuiltinRulesConfirm:
+      'These rules provided by Ossie target level “{{from}}” and will no longer apply after renaming it to “{{to}}”:\n{{rules}}\nRename anyway?',
     renameUsedLevelConfirm: 'Level “{{from}}” is in use ({{usage}}). Renaming it to “{{to}}” rewrites these assets. Continue?',
     levelUsedBy: '{{assets}} assets · {{fields}} fields',
     deleteMappingConfirm: 'Delete the mapping for role “{{role}}”?',
@@ -1945,7 +1946,6 @@ export const en = {
     createScheme: 'Create a scheme',
     updateScheme: 'Save the scheme',
     deleteSchemeConfirm: 'Delete this scheme and its levels?',
-    deleteUsedSchemeConfirm: 'This scheme is in use ({{usage}}). Deleting it makes these values invalid. Delete anyway?',
     noSchemes: 'No scheme.',
     addFromPreset: 'Add from a preset',
     importScheme: 'Import a scheme (YAML)',
@@ -5374,7 +5374,8 @@ export const en = {
     teamsColActions: 'Actions',
     teamsProfileNone: '— none —',
     teamsRename: 'Rename',
-    teamsRenameOidcHint: 'Team from the directory: its name is the OIDC claim value; renaming it would strip its members of their rights.',
+    teamsRenameOidcHint: 'Team from the directory: only its label changes; the OIDC claim value “{{name}}”, which carries its members’ rights, stays the same.',
+    teamsClaimValue: 'Claim value: {{name}}',
     teamsRenamePrompt: 'New team name',
     teamsDelete: 'Delete',
     teamsConfirmDelete: 'Delete team “{{name}}” and its memberships?',
@@ -5653,7 +5654,7 @@ export const en = {
     renameWarnNote:
       'Renaming a used level rewrites the value in the assets that carry it, in the same draft record.',
     deleteWarnNote:
-      'Deleting a used level makes its values invalid: they no longer show a badge and appear in "Invalid values".',
+      'A level or scheme still used by rules or assets cannot be deleted: remove it first. A hand-written value that matches no level shows no badge and appears in "Invalid values".',
     otherSchemesTitle: 'Other schemes, badge preview',
     multiValueNote:
       'Multi-value: one badge per value, three at most then "+N". Cannot be the primary scheme.',
@@ -7808,6 +7809,12 @@ export const en = {
       level_not_found: 'Level not found.',
       level_name_taken: 'A level already uses this name in this scheme.',
       level_short_name_taken: 'A level already uses this short name in this scheme.',
+      level_in_use:
+        'Level “{{name}}” is still in use: first remove it from the rules ({{rules}}) and the {{count}} asset(s) ({{assets}}).',
+      scheme_in_use:
+        'This scheme is still in use: first remove it from the rules ({{rules}}) and the {{count}} asset(s) ({{assets}}).',
+      level_rename_breaks_builtin_rules:
+        'Level “{{name}}” is targeted by rules provided by Ossie, which will no longer apply after the rename ({{rule_names}}): the rename needs confirmation.',
       profile_name_taken: 'A profile already uses this name.',
       profile_not_found: 'Profile not found.',
       profile_admin_protected: 'The Administrator profile cannot be edited or deleted.',

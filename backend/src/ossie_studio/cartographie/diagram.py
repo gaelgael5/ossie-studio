@@ -35,8 +35,11 @@ qui désigne une clé non retenue, ou un nœud inconnu ; un document dont aucun 
 n'est retenu ; une entrée du graphique sans nœud ni connexion (ignorée et
 signalée : un avertissement, qui ne refuse rien).
 
-Écriture déterministe : même contenu, mêmes octets. La géométrie d'un nœud tient
-sur une ligne : déplacer un nœud ne change qu'une ligne, du seul fichier graphique.
+Écriture : un fichier neuf suit l'ordre de `document()` ; un fichier existant n'est
+réécrit que si son contenu change, et alors en aller-retour (`roundtrip.py`) : seules
+les lignes qui changent bougent (décision de Gael, ticket 19102d5c — pas d'ordre fixe
+promis pour un fichier modifié). La géométrie d'un nœud tient sur une ligne : déplacer
+un nœud ne change qu'une ligne, du seul fichier graphique.
 """
 
 from __future__ import annotations

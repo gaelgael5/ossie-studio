@@ -122,6 +122,7 @@ from ossie_studio.imports.rest_request import (
     parse_request,
 )
 from ossie_studio.imports.target import ImportTarget
+from ossie_studio.json_guard import has_non_finite_number, non_finite_problem
 from ossie_studio.secretstore.access import (
     db_usable_secret,
     is_sharing_unsettled,
@@ -610,11 +611,21 @@ async def _rest_fetch(
         raise ApiError(exc.code, status_code=exc.status, **exc.detail) from None
 
 
+def _refuse_non_finite(text: str, field: str) -> None:
+    """Un champ de formulaire qui porte du JSON suit la règle du corps des requêtes :
+    `NaN` / `Infinity` refusés (décision de Gael, ticket c2fd0ee1). Le garde de
+    l'application ne lit que les corps JSON, pas les formulaires, et `model_validate_json`
+    accepte ces littéraux."""
+    if has_non_finite_number(text):
+        raise ApiError("invalid_request", status_code=422, problems=[non_finite_problem(field)])
+
+
 def _shown_rest(text: str | None) -> RestBody | None:
     """La requête et le secret affichés, envoyés en JSON dans un formulaire (import,
     compte rendu des erreurs)."""
     if text is None:
         return None
+    _refuse_non_finite(text, "rest")
     try:
         return RestBody.model_validate_json(text)
     except ValidationError:
@@ -1557,6 +1568,7 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         owner = owner_of(request)
         shown_reading: ReadingBody | None = None
         if reading is not None:
+            _refuse_non_finite(reading, "reading")
             try:
                 shown_reading = ReadingBody.model_validate_json(reading)
             except ValidationError:

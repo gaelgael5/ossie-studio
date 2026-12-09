@@ -285,6 +285,32 @@ def test_deux_ecritures_identiques_memes_octets() -> None:
     assert "x:" not in dump_object(obj)  # propriété facultative vide : pas écrite
 
 
+def test_objet_modifie_reecrit_en_aller_retour_pas_dans_l_ordre_fixe(root: Path) -> None:
+    """Décision de Gael (ticket 19102d5c) : pour un fichier d'objet modifié, la règle de
+    l'aller-retour l'emporte sur l'ordre fixe (seules les lignes qui changent bougent).
+    Test qui fige le comportement : il casse si quelqu'un remet l'ordre fixe en douce."""
+    path = root / object_path("processus-de-vente", "PRC-A")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        "# écrit à la main\ncle: PRC-A\ntype: processus-de-vente\nnom: A\nlocked: true\n",
+        encoding="utf-8",
+    )
+    changed = CartoObject(
+        "PRC-A", "processus-de-vente", "A", documentation="Doc", properties={"volume_jour": 3},
+        locked=True,
+    )  # fmt: skip
+    save_object(root, changed, create=False)
+    text = path.read_text(encoding="utf-8")
+    keys = [line.split(":")[0] for line in text.splitlines() if line and line[0].isalpha()]
+    assert keys == ["cle", "type", "nom", "locked", "documentation", "proprietes"]
+    assert text.startswith("# écrit à la main\n")
+    # Le même contenu écrit d'un coup suit l'ordre de `document()` : octets différents.
+    assert dump_object(changed) != text
+    # Réenregistrer sans changement ne modifie aucun octet.
+    save_object(root, changed, create=False)
+    assert path.read_text(encoding="utf-8") == text
+
+
 # --- Dates et auteurs : l'historique Git ----------------------------------------------------
 
 

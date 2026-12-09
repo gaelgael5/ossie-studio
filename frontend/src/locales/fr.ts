@@ -506,8 +506,8 @@ export const fr = {
     verifyRunning: 'Vérification auprès du service…',
     testRunning: 'Test…',
     deleteLevelConfirm: 'Supprimer le niveau « {{name}} » ?',
-    deleteUsedLevelConfirm:
-      'Le niveau « {{name}} » est utilisé ({{usage}}). Le supprimer rend ces valeurs invalides. Supprimer quand même ?',
+    renameBreaksBuiltinRulesConfirm:
+      'Ces règles fournies par Ossie visent le niveau « {{from}} » et ne s’appliqueront plus après le renommage en « {{to}} » :\n{{rules}}\nRenommer quand même ?',
     renameUsedLevelConfirm:
       'Le niveau « {{from}} » est utilisé ({{usage}}). Le renommer en « {{to}} » réécrit ces assets. Continuer ?',
     levelUsedBy: '{{assets}} assets · {{fields}} champs',
@@ -1950,8 +1950,6 @@ export const fr = {
     createScheme: 'Créer un schéma',
     updateScheme: 'Enregistrer le schéma',
     deleteSchemeConfirm: 'Supprimer ce schéma et ses niveaux ?',
-    deleteUsedSchemeConfirm:
-      'Ce schéma est utilisé ({{usage}}). Le supprimer rend ces valeurs invalides. Supprimer quand même ?',
     noSchemes: 'Aucun schéma.',
     addFromPreset: 'Ajouter depuis un preset',
     importScheme: 'Importer un schéma (YAML)',
@@ -5388,7 +5386,8 @@ export const fr = {
     teamsColActions: 'Actions',
     teamsProfileNone: '— aucun —',
     teamsRename: 'Renommer',
-    teamsRenameOidcHint: 'Équipe venue de l’annuaire : son nom est la valeur du claim OIDC, la renommer ferait perdre leurs droits à ses membres.',
+    teamsRenameOidcHint: 'Équipe venue de l’annuaire : seul son libellé change ; la valeur du claim OIDC « {{name}} », qui porte les droits de ses membres, reste la même.',
+    teamsClaimValue: 'Valeur du claim : {{name}}',
     teamsRenamePrompt: 'Nouveau nom de l’équipe',
     teamsDelete: 'Supprimer',
     teamsConfirmDelete: 'Supprimer l’équipe « {{name}} » et ses rattachements ?',
@@ -5667,7 +5666,7 @@ export const fr = {
     renameWarnNote:
       'Renommer un niveau utilisé réécrit la valeur dans les assets qui le portent, dans le même enregistrement du brouillon.',
     deleteWarnNote:
-      'Supprimer un niveau utilisé rend ses valeurs invalides : elles n’affichent plus de badge et apparaissent dans « Valeurs invalides ».',
+      'Un niveau ou un schéma encore utilisé par des règles ou des assets ne se supprime pas : retirez-le d’abord. Une valeur écrite à la main qui ne désigne aucun niveau n’affiche pas de badge et apparaît dans « Valeurs invalides ».',
     otherSchemesTitle: 'Autres schémas, aperçu des badges',
     multiValueNote:
       'Multi-valeurs : un badge par valeur, trois au plus puis « +N ». Ne peut pas être le schéma principal.',
@@ -7827,6 +7826,12 @@ export const fr = {
       level_not_found: 'Niveau introuvable.',
       level_name_taken: 'Un niveau porte déjà ce nom dans ce schéma.',
       level_short_name_taken: 'Un niveau porte déjà ce nom court dans ce schéma.',
+      level_in_use:
+        'Le niveau « {{name}} » est encore utilisé : retirez-le d’abord des règles ({{rules}}) et des {{count}} asset(s) ({{assets}}).',
+      scheme_in_use:
+        'Ce schéma est encore utilisé : retirez-le d’abord des règles ({{rules}}) et des {{count}} asset(s) ({{assets}}).',
+      level_rename_breaks_builtin_rules:
+        'Le niveau « {{name}} » est visé par des règles fournies par Ossie, qui ne s’appliqueront plus après le renommage ({{rule_names}}) : le renommage demande confirmation.',
       profile_name_taken: 'Un profil porte déjà ce nom.',
       profile_not_found: 'Profil introuvable.',
       profile_admin_protected: 'Le profil Administrateur ne se modifie ni ne se supprime.',

@@ -60,8 +60,9 @@ async def db_space_rights_for_users(
 ) -> dict[uuid.UUID, list[dict[str, str]]]:
     """Droits par espace de chaque personne : espace, profil et équipe qui le donne."""
     rows = await conn.fetch(
+        # `team_name` est affiché : libellé de l'équipe (ticket 9b3c392d).
         "SELECT ut.user_id, s.id AS space_id, s.name AS space_name, p.name AS profile_name, "
-        "t.name AS team_name FROM user_teams ut "
+        "COALESCE(NULLIF(t.label, ''), t.name) AS team_name FROM user_teams ut "
         "JOIN space_team_profiles stp ON stp.team_id = ut.team_id "
         "JOIN git_spaces s ON s.id = stp.space_id JOIN teams t ON t.id = ut.team_id "
         "JOIN profiles p ON p.id = stp.profile_id "
