@@ -8,7 +8,12 @@ version, ajouter et rédiger des documents sans limite ; lecture seule sans
 
 from __future__ import annotations
 
+import asyncio
+import json
+import time
+from collections.abc import Awaitable, Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi import FastAPI
@@ -507,3 +512,140 @@ async def test_version_liee_a_un_fichier_du_serveur_jamais_rendue(space: ApiSpac
         assert answer.status_code < 500, answer.text
         assert "hunter2" not in answer.text
         assert answer.json()["error"] == "contract_version_unavailable", answer.text
+
+
+# --- Le serveur reste disponible pendant un calcul long (ticket cec00d29) ------------
+
+# Durée simulée d'un calcul lourd (un contrat de quelques Mo) ; la boucle d'événements ne
+# doit jamais rester prise plus de la moitié de ce temps.
+_SLOW = 1.0
+
+
+def _slowed[**P, R](fn: Callable[P, R]) -> Callable[P, R]:
+    def slow(*args: P.args, **kwargs: P.kwargs) -> R:
+        time.sleep(_SLOW)  # calcul bloquant, comme le chargement YAML qu'il simule
+        return fn(*args, **kwargs)
+
+    return slow
+
+
+async def _longest_pause[R](request: Awaitable[R]) -> tuple[R, float]:
+    """La réponse, et la plus longue pause de la boucle pendant la requête : une tâche
+    voisine s'y réveille toutes les 10 ms, comme le ferait une autre requête."""
+    gaps: list[float] = []
+    done = asyncio.Event()
+
+    async def tick() -> None:
+        last = time.perf_counter()
+        while not done.is_set():
+            await asyncio.sleep(0.01)
+            now = time.perf_counter()
+            gaps.append(now - last)
+            last = now
+
+    ticker = asyncio.create_task(tick())
+    try:
+        response = await request
+    finally:
+        done.set()
+        await ticker
+    return response, max(gaps)
+
+
+async def test_analyse_depot_et_fiche_ne_bloquent_pas_les_autres_requetes(
+    space: ApiSpace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Critère 1 : pendant l'analyse, le dépôt et la lecture de la fiche, le reste du
+    serveur répond ; le calcul ne tourne plus dans la boucle d'événements."""
+    from ossie_studio.api import contrats as api
+    from ossie_studio.contrats import operations
+
+    await _create(space, "CTR-LENT", "openapi")
+    body = {"filename": "openapi.yaml", "content": _OPENAPI}
+    monkeypatch.setattr(api, "check_deposit", _slowed(api.check_deposit))
+    analysed, pause = await _longest_pause(
+        space.client.post(_url(space, "/CTR-LENT/versions/analyser"), json=body)
+    )
+    assert (analysed.status_code, analysed.json()["valid"]) == (200, True)
+    assert pause < _SLOW / 2, f"boucle prise {pause:.2f} s pendant l'analyse"
+
+    monkeypatch.setattr(api, "deposit_version", _slowed(api.deposit_version))
+    deposited, pause = await _longest_pause(
+        space.client.put(_url(space, "/CTR-LENT/versions/v1"), json=body)
+    )
+    assert deposited.status_code == 200, deposited.text
+    assert pause < _SLOW / 2, f"boucle prise {pause:.2f} s pendant le dépôt"
+
+    monkeypatch.setattr(operations, "file_operations", _slowed(operations.file_operations))
+    shown, pause = await _longest_pause(space.client.get(_url(space, "/CTR-LENT")))
+    assert shown.json()["operations"] == ["GET /commandes"]
+    assert pause < _SLOW / 2, f"boucle prise {pause:.2f} s pendant la lecture de la fiche"
+
+
+async def test_ecritures_simultanees_toujours_l_une_apres_l_autre(
+    space: ApiSpace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Critère 6 : l'écriture sortie de la boucle tient toujours le verrou de la vue —
+    deux dépôts simultanés arrivent tous les deux dans le manifeste."""
+    from ossie_studio.api import contrats as api
+
+    await _create(space, "CTR-DEUX", "openapi")
+    monkeypatch.setattr(api, "deposit_version", _slowed(api.deposit_version))
+    body = {"filename": "openapi.yaml", "content": _OPENAPI}
+    first, second = await asyncio.gather(
+        space.client.put(_url(space, "/CTR-DEUX/versions/v1"), json=body),
+        space.client.put(_url(space, "/CTR-DEUX/versions/v2"), json=body),
+    )
+    assert (first.status_code, second.status_code) == (200, 200), first.text + second.text
+    shown = (await space.client.get(_url(space, "/CTR-DEUX"))).json()
+    assert [v["name"] for v in shown["versions"]] == ["v1", "v2"]
+
+
+def test_analyse_avant_depot_un_seul_chargement_yaml(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Critère 2 : un JSON reçu est rangé en YAML puis analysé une fois (le contrôle du
+    dépôt, le nom proposé et le résumé chargeaient chacun le document)."""
+    import yaml
+
+    from ossie_studio.api.contrats import analysis_payload
+    from ossie_studio.contrats.format import Contract
+
+    document = {
+        "openapi": "3.0.3",
+        "info": {"title": "Un seul chargement", "version": "3.2.1"},
+        "paths": {"/a": {"get": {"responses": {"200": {"description": "ok"}}}}},
+    }
+    calls = [0]
+    original = yaml.load
+
+    def counted(*args: Any, **kwargs: Any) -> Any:
+        calls[0] += 1
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(yaml, "load", counted)
+    contract = Contract(key="API", name="x", format="openapi", domain="d")
+    payload = analysis_payload(contract, "api.json", json.dumps(document).encode())
+    assert (payload["valid"], payload["converted_to_yaml"]) == (True, True)
+    assert (payload["suggested_name"], payload["operations"]) == ("3.2.1", 1)
+    assert calls[0] == 1
+
+
+def test_analyse_avant_depot_cas_limites() -> None:
+    """Critère 5 : JSON illisible refusé et nommé ; YAML gardé tel quel ; au-delà de la
+    limite de 5 Mo, refus avant tout calcul."""
+    from ossie_studio.api.contrats import MAX_VERSION_BYTES, _checked, analysis_payload
+    from ossie_studio.contrats.format import Contract
+    from ossie_studio.errors import ApiError
+
+    contract = Contract(key="API", name="x", format="openapi", domain="d")
+    broken = analysis_payload(contract, "api.json", b'{"openapi": "3.0.1", "info": {')
+    assert broken["valid"] is False
+    assert broken["error"]["code"] in (  # type: ignore[index]
+        "contract_version_malformed",
+        "contract_version_format_mismatch",
+    )
+    kept = analysis_payload(contract, "api.yaml", _OPENAPI.encode())
+    assert (kept["valid"], kept["converted_to_yaml"], kept["operations"]) == (True, False, 1)
+    assert len(_checked("x" * MAX_VERSION_BYTES, MAX_VERSION_BYTES)) == MAX_VERSION_BYTES
+    with pytest.raises(ApiError) as refused:
+        _checked("x" * (MAX_VERSION_BYTES + 1), MAX_VERSION_BYTES)
+    assert refused.value.code == "contract_file_too_large"

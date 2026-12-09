@@ -18,7 +18,7 @@ from typing import Any
 
 import yaml
 
-from ossie_studio.parsers.openapi import OpenApiError
+from ossie_studio.parsers.openapi import OpenApiError, load_yaml
 
 TARGET_VERSION = "3.0.3"
 # Une structure plus profonde n'est pas un contrat écrit à la main : c'est une boucle
@@ -62,9 +62,17 @@ def convert_file(filename: str, raw: bytes) -> bytes:
     (JSON reste JSON, YAML reste YAML : l'extension rangée ne change pas). Lève
     OpenApiError : `yaml_invalid`, `not_openapi`, `ref_missing`, `swagger_unconvertible`."""
     try:
-        doc = yaml.safe_load(raw.decode("utf-8-sig"))
+        # Le lecteur rapide des contrats (ticket cec00d29), qui refuse aussi les ancres
+        # imbriquées avant la conversion, qui déplie le document (ticket 6b54d76f) :
+        # `_check_depth` ne voit que la profondeur, pas le nombre de nœuds.
+        doc = load_yaml(raw.decode("utf-8-sig"))
     except (UnicodeDecodeError, yaml.YAMLError) as exc:
         raise OpenApiError("yaml_invalid") from exc
+    except OpenApiError as exc:
+        if exc.code != "yaml_alias_recursive":
+            raise
+        # Une ancre récursive était déjà refusée ici sous ce nom : refus gardé tel quel.
+        raise OpenApiError("swagger_unconvertible", "profondeur") from None
     converted = convert(doc)
     if filename.lower().endswith(".json"):
         return (json.dumps(converted, ensure_ascii=False, indent=2) + "\n").encode("utf-8")

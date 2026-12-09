@@ -45,6 +45,7 @@ from typing import Any
 import yaml
 
 from ossie_studio.governance.repo import GOVERNANCE_DIR, Scheme
+from ossie_studio.governance.tag_rules import is_valid_pattern
 from ossie_studio.repo_files import DiskFiles, RepoFiles
 from ossie_studio.roundtrip import write_yaml
 
@@ -125,7 +126,11 @@ def parse_rule(
         # Un fichier du dépôt ne peut pas masquer une règle fournie.
         errors.append("classification_rule_id_reserved")
     files, ok = _patterns(data.get("files"))
-    if not ok:
+    # Un `/…/` de `files` est une expression régulière, appliquée par `path_matches` des
+    # règles de tags : même contrôle qu'elles (ticket a25d5ee4). Sans lui, un motif
+    # illisible ne correspondait jamais, sans message, et un motif explosif figeait
+    # l'index.
+    if not ok or any(not is_valid_pattern(f) for f in files):
         errors.append("classification_rule_files_invalid")
     match = str(data.get("match") or MATCH_ALL)
     if match not in (MATCH_ANY, MATCH_ALL):

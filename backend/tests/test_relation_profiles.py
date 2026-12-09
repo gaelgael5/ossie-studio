@@ -285,3 +285,16 @@ async def test_api_creation_sous_l_id_du_profil_fourni_refusee_personnalisation_
     for bad in ("ossie-autre", "Maison"):
         r = await sp.client.put(f"{gov}/{bad}", params={"create": "true"}, json=body)
         assert r.status_code == 400 and r.json()["error"] == "relation_profile_invalid", r.text
+
+
+def test_profil_colonne_a_retour_arriere_explosif_refusee() -> None:
+    """Ticket a25d5ee4, critère 1 : `relation_rule_pattern_invalid`, et le profil Data
+    Vault fourni reste valide."""
+    from tests.test_tag_rules import CATASTROPHIC
+
+    for pattern in CATASTROPHIC:
+        _p, errs = parse_profile(
+            "x", {"rules": [{"column": pattern.strip("/"), "table": "T", "target_column": "C"}]}
+        )
+        assert "relation_rule_pattern_invalid" in errs, pattern
+    assert all(rule.regex() is not None for rule in builtin_profiles()[0].rules)

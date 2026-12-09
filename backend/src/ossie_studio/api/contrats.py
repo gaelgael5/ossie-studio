@@ -16,6 +16,7 @@ en base après la lecture de la vue (`_raw_bytes`), sans tenir la vue pendant ce
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import Callable
 from dataclasses import replace
@@ -429,7 +430,10 @@ async def _write(
         return _detail(root, used, key)
 
     try:
-        detail, revision = await target.write(intent, write)
+        # Hors de la boucle d'événements (ticket cec00d29) : un dépôt de quelques Mo et la
+        # fiche relue qui le suit (conversion, analyse, opérations) figeaient tout le
+        # serveur. Le verrou de la vue reste tenu pendant l'écriture.
+        detail, revision = await target.write(intent, write, offload=True)
     except ContractError as exc:
         raise _error(exc) from None
     except WorkdirError as exc:
@@ -450,7 +454,8 @@ async def _read[T](
     target = await _target(conn, crypto, workdir, space_id, branch_id, user)
     raw = _raw(target)
     try:
-        return await target.read(lambda root: fn(root, raw))
+        # Hors de la boucle d'événements, comme les écritures (ticket cec00d29).
+        return await target.read(lambda root: fn(root, raw), offload=True)
     except WorkdirError as exc:
         raise ApiError(exc.code, status_code=502) from None
 
@@ -909,7 +914,8 @@ async def analyze_version(
     contract = await _read(
         conn, crypto, workdir, space_id, branch_id, user, lambda r, _raw: _require(r, key)
     )
-    return analysis_payload(contract, body.filename, raw)
+    # Conversion et analyse d'un fichier jusqu'à 5 Mo : dans un fil (ticket cec00d29).
+    return await asyncio.to_thread(analysis_payload, contract, body.filename, raw)
 
 
 def analysis_payload(contract: Contract, filename: str, raw: bytes) -> dict[str, object]:

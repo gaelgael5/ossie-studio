@@ -486,7 +486,9 @@ def _document(rel: str, raw: bytes) -> dict[str, Any]:
     vérifié, Swagger 2.0 lu tel quel)."""
     try:
         if openapi.sniff_contract(rel, raw) == openapi.CONTRACT_SWAGGER:
-            doc = yaml.safe_load(raw.decode("utf-8-sig"))
+            # Même lecteur que `load_document` avant que `urban-http` ne déplie le
+            # document : ancres imbriquées ou récursives refusées (ticket 6b54d76f).
+            doc = openapi.load_yaml(raw.decode("utf-8-sig"))
             if not isinstance(doc, dict):
                 raise openapi.OpenApiError("not_openapi")
             return doc

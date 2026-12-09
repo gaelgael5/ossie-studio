@@ -19,6 +19,9 @@ y être n'est pas déclarée cassée.
 
 from __future__ import annotations
 
+import hashlib
+import threading
+from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -84,8 +87,34 @@ def _avro_operations(filename: str, raw: bytes) -> set[str]:
     return {message.name for message in found.messages}
 
 
+# Opérations retenues par contenu (ticket cec00d29) : la fiche d'un contrat, et toute
+# écriture qui la rend, relisait et réanalysait chaque version déposée (4,4 s pour trois
+# versions de 0,5 Mo). La clé est l'empreinte du contenu, jamais le nom de la version :
+# deux brouillons peuvent porter deux contenus sous le même nom, et une version
+# remplacée change d'empreinte. Comme `_Catalog.operations` pour les copies raw.
+_OPERATIONS: OrderedDict[tuple[str, str, bytes], frozenset[str]] = OrderedDict()
+_OPERATIONS_MAX = 256
+# Les lectures de l'espace Contrats tournent dans des fils (`asyncio.to_thread`).
+_OPERATIONS_LOCK = threading.Lock()
+
+
 def file_operations(fmt: str, filename: str, raw: bytes) -> set[str]:
     """Les opérations d'un fichier de contrat (vide s'il est illisible)."""
+    key = (fmt, filename, hashlib.sha256(raw).digest())
+    with _OPERATIONS_LOCK:
+        found = _OPERATIONS.get(key)
+        if found is not None:
+            _OPERATIONS.move_to_end(key)
+            return set(found)
+    computed = frozenset(_file_operations(fmt, filename, raw))
+    with _OPERATIONS_LOCK:
+        _OPERATIONS[key] = computed
+        while len(_OPERATIONS) > _OPERATIONS_MAX:
+            _OPERATIONS.popitem(last=False)
+    return set(computed)
+
+
+def _file_operations(fmt: str, filename: str, raw: bytes) -> set[str]:
     if fmt == FORMAT_OPENAPI:
         return _openapi_operations(raw)
     if fmt == FORMAT_GRAPHQL:

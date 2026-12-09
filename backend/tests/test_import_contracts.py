@@ -10,7 +10,12 @@ refusé et rien n'est écrit. Un contrat utilisé par des imports ne se supprime
 from __future__ import annotations
 
 import json
+import signal
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi import FastAPI
@@ -152,6 +157,144 @@ def test_mal_forme_refuse_avec_la_cause() -> None:
         "contract_version_malformed",
         "ref_missing",
     )
+
+
+# --- Ancres YAML imbriquées (ticket 6b54d76f) ---------------------------------------
+
+_OAS_HEAD = "openapi: 3.0.1\ninfo: {title: T, version: '1'}\npaths: {}\n"
+_SWAGGER_HEAD = "swagger: '2.0'\ninfo: {title: T, version: '1'}\npaths: {}\n"
+
+
+def bomb(levels: int, head: str = _OAS_HEAD, section: str = "components:\n  schemas:\n") -> bytes:
+    """Le contrat du ticket : chaque ancre cite huit fois la précédente — moins d'un Ko,
+    8^(niveaux-1) nœuds une fois déplié."""
+    anchors = "x-a0: &a0 {type: string}\n" + "".join(
+        f"x-a{i}: &a{i} {{allOf: [{', '.join([f'*a{i - 1}'] * 8)}]}}\n" for i in range(1, levels)
+    )
+    return (head + anchors + section + f"    A: *a{levels - 1}\n").encode()
+
+
+def merge_bomb(levels: int) -> bytes:
+    """La même bombe par clés de fusion : `<<: [*a, *a, …]` se déplie dès la construction
+    des valeurs, avant tout parcours du document."""
+    anchors = "x-a0: &a0 {k0: 1}\n" + "".join(
+        f"x-a{i}: &a{i} {{<<: [{', '.join([f'*a{i - 1}'] * 8)}], k{i}: 1}}\n"
+        for i in range(1, levels)
+    )
+    return (_OAS_HEAD + anchors + f"components:\n  schemas:\n    A: *a{levels - 1}\n").encode()
+
+
+RECURSIVE = (
+    _OAS_HEAD + "components:\n  schemas:\n    A: &a\n      type: object\n"
+    "      properties:\n        self: *a\n"
+).encode()
+
+
+@contextmanager
+def deadline(seconds: float) -> Iterator[None]:
+    """Borne propre au test : sans la correction, l'analyse dure des heures."""
+
+    def expired(*_args: Any) -> None:
+        raise TimeoutError(f"plus de {seconds} s")
+
+    previous = signal.signal(signal.SIGALRM, expired)
+    signal.setitimer(signal.ITIMER_REAL, seconds)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+
+
+def test_ancres_imbriquees_refusees_en_moins_d_une_seconde() -> None:
+    """Critère 1 : 12 niveaux, moins de 800 octets."""
+    raw = bomb(12)
+    assert len(raw) < 800
+    started = time.perf_counter()
+    with deadline(5), pytest.raises(ContractError) as refused:
+        analyze_file("api.yaml", raw)
+    assert time.perf_counter() - started < 1
+    assert (refused.value.code, refused.value.detail) == (
+        "contract_version_malformed",
+        "yaml_alias_expansion",
+    )
+
+
+def test_ancres_par_cles_de_fusion_refusees_en_moins_d_une_seconde() -> None:
+    """La clé de fusion se déplie au chargement : le contrôle porte sur les nœuds YAML,
+    avant que les valeurs soient construites."""
+    started = time.perf_counter()
+    with deadline(5), pytest.raises(ContractError) as refused:
+        analyze_file("api.yaml", merge_bomb(12))
+    assert time.perf_counter() - started < 1
+    assert refused.value.detail == "yaml_alias_expansion"
+
+
+def test_alias_recursif_refuse_nomme() -> None:
+    """Critère 3 : jamais de RecursionError."""
+    with deadline(5), pytest.raises(ContractError) as refused:
+        analyze_file("api.yaml", RECURSIVE)
+    assert (refused.value.code, refused.value.detail) == (
+        "contract_version_malformed",
+        "yaml_alias_recursive",
+    )
+
+
+def test_imbrication_trop_profonde_refusee_nommee() -> None:
+    """libyaml lit 5 000 niveaux d'imbrication : les parcours récursifs qui suivent ne
+    doivent pas épuiser la pile."""
+    deep = _OAS_HEAD + "components:\n  schemas:\n    A: " + "[" * 5000 + "]" * 5000 + "\n"
+    with deadline(5), pytest.raises(ContractError) as refused:
+        analyze_file("api.yaml", deep.encode())
+    assert refused.value.detail == "yaml_too_deep"
+
+
+def test_swagger2_memes_garanties() -> None:
+    """Critère 5 : par `analyze_file` et par la conversion `swagger2.convert_file`."""
+    from ossie_studio.parsers import swagger2
+    from ossie_studio.parsers.openapi import OpenApiError
+
+    exploded = bomb(12, _SWAGGER_HEAD, "definitions:\n")
+    recursive = RECURSIVE.replace(b"openapi: 3.0.1", b"swagger: '2.0'").replace(
+        b"components:\n  schemas:\n    A:", b"definitions:\n  A:"
+    )
+    cases = (
+        (exploded, "yaml_alias_expansion", "yaml_alias_expansion"),
+        # La conversion nommait déjà une ancre récursive ainsi : nom gardé.
+        (recursive, "yaml_alias_recursive", "swagger_unconvertible"),
+    )
+    for raw, analysis_code, conversion_code in cases:
+        with deadline(5):
+            with pytest.raises(ContractError) as refused:
+                analyze_file("swagger.yaml", raw)
+            assert refused.value.detail == analysis_code
+            with pytest.raises(OpenApiError) as unconverted:
+                swagger2.convert_file("swagger.yaml", raw)
+            assert unconverted.value.code == conversion_code
+
+
+def test_ancres_legitimes_toujours_acceptees() -> None:
+    """Critère 4 : un schéma défini une fois et cité cinquante fois ; une clé de fusion."""
+    error = "x-erreur: &erreur {description: erreur, content: {application/json: {schema: {type: object, properties: {code: {type: string}, message: {type: string}}}}}}\n"  # noqa: E501
+    routes = "".join(
+        f"  /r{i}:\n    get:\n      responses:\n        '200': {{description: ok}}\n"
+        f"        '500': *erreur\n"
+        for i in range(50)
+    )
+    merged = (
+        "components:\n  schemas:\n"
+        "    Commun: &commun {type: object, properties: {id: {type: string}}}\n"
+        "    Commande:\n      <<: *commun\n      description: une commande\n"
+    )
+    raw = (_OAS_HEAD.replace("paths: {}\n", "") + error + "paths:\n" + routes + merged).encode()
+    with deadline(5):
+        found = analyze_file("api.yaml", raw)
+    assert (found.operations, found.title) == (50, "T")
+    swagger = (
+        _SWAGGER_HEAD + "x-champ: &champ {type: string}\ndefinitions:\n"
+        "  Client: {type: object, properties: {nom: *champ, prenom: *champ}}\n"
+    )
+    assert analyze_file("swagger.yaml", swagger.encode()).spec == "swagger"
 
 
 # --- Écritures -----------------------------------------------------------------------------
@@ -480,3 +623,28 @@ async def test_droits_la_capacite_qui_protege_les_imports(app: FastAPI, space: A
         assert (await outsider.post(_url(space), json=_create_body("CTR-C"))).status_code == 403
     finally:
         await outsider.aclose()
+
+
+async def test_analyse_depuis_la_page_ne_bloque_pas_les_autres_requetes(
+    space: ApiSpace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ticket 6b54d76f, critère 6 : l'analyse ne tourne plus dans la boucle d'événements
+    (calcul simulé d'1 s)."""
+    from ossie_studio.api import import_contracts as api
+    from tests.test_contrats_api import _SLOW, _longest_pause, _slowed
+
+    monkeypatch.setattr(api, "analyze_file", _slowed(api.analyze_file))
+    analysis, pause = await _longest_pause(
+        space.client.post(
+            _url(space, "/analyser"), json={"filename": "api.yaml", "content": OPENAPI}
+        )
+    )
+    assert (analysis.status_code, analysis.json()["valid"]) == (200, True)
+    assert pause < _SLOW / 2, f"boucle prise {pause:.2f} s pendant l'analyse"
+    refused = await space.client.post(
+        _url(space, "/analyser"), json={"filename": "api.yaml", "content": bomb(12).decode()}
+    )
+    assert refused.json()["error"] == {
+        "code": "contract_version_malformed",
+        "detail": "yaml_alias_expansion",
+    }

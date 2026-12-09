@@ -3,6 +3,7 @@ héritage, API (création automatique des tags manquants) et explorateur raw."""
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import pytest
@@ -812,3 +813,87 @@ def test_motifs_glob_et_regex() -> None:
     assert path_matches("src/Api/X.cs", ("/src/.*\\.cs/",)) == "/src/.*\\.cs/"
     assert is_valid_pattern("*.cs") and is_valid_pattern("/(FACT|FCT)_[A-Z]{2,}/")
     assert not is_valid_pattern("/(a+)+$/") and not is_valid_pattern("/" + "a" * 201 + "/")
+
+
+# --- Expressions à retour arrière explosif (ticket a25d5ee4) ------------------------
+
+# Les trois motifs du ticket, et les autres familles qui font exploser le moteur `re`
+# sur un texte de 512 caractères qui ne correspond pas : alternatives qui se recouvrent
+# sous une répétition, répétitions imbriquées à travers deux groupes, répétition d'un
+# élément facultatif, plus de deux répétitions larges qui lisent les mêmes caractères.
+CATASTROPHIC = [
+    r"/(.|\w)+_dto/",
+    r"/(a|aa)+b/",
+    r"/(_|__)+x/",
+    r"/((a+))+b/",
+    r"/(?:a?){30}a{30}/",
+    r"/.*_.*_.*_.*x/",
+    r"/\w*\w*\w*x/",
+    # Ambigu seulement sans la casse (critère 6).
+    r"/(ab|AB)+c/",
+    # La forme déroulée de `(?:a?){30}` : trente façons de plus, en chaîne.
+    "/" + "a?" * 30 + "a{30}/",
+    # Un intervalle de lettres grecques, que `\w` lit aussi.
+    "/([\u03b1-\u03b4]|\\w\\w)+z/",
+    r"/\w+_\w+_\w+x/",
+    # Trois `\w+` séparés par des `\s*` facultatifs : une seule chaîne.
+    r"/\w+\s*\w+\s*\w+x/",
+]
+# Textes qui ne correspondent pas : c'est l'échec qui déclenche le retour arrière.
+_HOSTILE = ["a" * 511 + "-", "_" * 511 + "-", "ab" * 255 + "--", "\u03b1" * 511 + "-"]
+
+
+@pytest.mark.parametrize("pattern", CATASTROPHIC)
+def test_motif_a_retour_arriere_explosif_refuse_et_jamais_evalue(pattern: str) -> None:
+    """Critères 1, 5, 6 : refusé à l'enregistrement, et une règle déjà écrite avec lui
+    ne correspond jamais — en moins de 50 ms, avec ou sans la casse."""
+    from tests.test_import_contracts import deadline
+
+    assert not is_valid_pattern(pattern)
+    for data in ({"when": {"name": [pattern]}}, {"files": [pattern], "when": {"kind": ["*"]}}):
+        _rule, errors = parse_rule("r", {"files": ["*.cs"], "tags": ["t"], **data})
+        assert "tag_rule_pattern_invalid" in errors
+    with deadline(5):
+        started = time.perf_counter()
+        for text in _HOSTILE:
+            assert not pattern_matches(text, pattern)
+            assert not pattern_matches(text, pattern, fold=True)
+            assert path_matches(text, (pattern,)) is None
+        assert time.perf_counter() - started < 0.05 * len(_HOSTILE)
+
+
+LEGITIMATE = [
+    r"/FACT_[A-Z]+/",
+    r"/(?P<nom>[A-Za-z0-9_]+?)_HK/",
+    r"/(Get|Set)Handler/",
+    r"/(FACT|FCT)_[A-Z]{2,}/",
+    r"/.*EMAIL/",
+    r"/src/.*\.cs/",
+    r"/.*Service.*/",
+    r"/[A-Z][a-z]+(Dto|DTO)/",
+    r"/(\w|-)+_v[0-9]+/",
+    r"/[a-z]+_[a-z]+_id/",
+    # Trois répétitions, séparées par un caractère qu'elles ne lisent pas : linéaire.
+    r"/[A-Z]+_[A-Z]+_[A-Z]+/",
+    "/" + "a?" * 8 + "a{8}/",
+    r"/\w+\s+\w+/",
+    r"/\d+\s*[a-z]+/",
+    r"/.*Generated.*/",
+]
+
+
+@pytest.mark.parametrize("pattern", LEGITIMATE)
+def test_motif_legitime_toujours_accepte(pattern: str) -> None:
+    """Critère 4 : accepté, avec son sens, et évalué vite sur un texte hostile."""
+    from tests.test_import_contracts import deadline
+
+    assert is_valid_pattern(pattern)
+    with deadline(5):
+        started = time.perf_counter()
+        for text in _HOSTILE:
+            pattern_matches(text, pattern, fold=True)
+        assert time.perf_counter() - started < 0.05 * len(_HOSTILE)
+    assert pattern_matches("FACT_PARCEL", r"/FACT_[A-Z]+/")
+    assert pattern_matches("GetHandler", r"/(Get|Set)Handler/")
+    assert not pattern_matches("PutHandler", r"/(Get|Set)Handler/")
+    assert pattern_matches("customer_email", r"/.*EMAIL/", fold=True)

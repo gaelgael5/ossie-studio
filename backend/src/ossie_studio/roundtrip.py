@@ -313,8 +313,86 @@ def _styled(yaml: YAML, new: Any, fresh: Callable[[Any], str]) -> Any:
     try:
         styled = yaml.load(fresh(new))
     except YAMLError:
-        return new
-    return styled if _same(styled, new) else new
+        return _guarded(yaml, new)
+    if _same(styled, new):
+        return styled
+    # Le rendu neuf est écrit par PyYAML (YAML 1.1) et relu ici par ruamel (YAML 1.2) :
+    # un texte comme `08000` ou `1e3` en revient nombre. Rendre alors `new` brut pour
+    # tout le document (ce qui se faisait) laissait ruamel écrire `NO` ou `12:30` sans
+    # guillemets, que l'application relit en booléen ou en nombre. Valeur par valeur,
+    # et quelle que soit la cause de l'écart (ticket e7237858).
+    return _restyled(yaml, styled, normalize(new))
+
+
+_ABSENT = object()
+
+
+def _restyled(yaml: YAML, styled: Any, new: Any) -> Any:
+    """`new`, chaque partie reprise de `styled` là où elle y a la même valeur : un
+    document à déclencheur s'écrit comme le même document sans lui."""
+    if isinstance(styled, CommentedMap) and isinstance(new, dict):
+        wanted = {_typed_key(key): key for key in new}
+        for key in list(styled):
+            match = wanted.pop(_typed_key(key), _ABSENT)
+            if match is _ABSENT:
+                del styled[key]
+            else:
+                styled[key] = _restyled(yaml, styled[key], new[match])
+        # Clé relue autrement (`08` devenue 8) : rien ne dit quelle partie de `styled`
+        # est la sienne. Elle va à la fin, sans le style du rendu neuf — la valeur
+        # juste avant la forme.
+        for key in wanted.values():
+            styled[_guarded(yaml, key)] = _guarded(yaml, new[key])
+        return styled
+    if isinstance(styled, CommentedSeq) and isinstance(new, list) and len(styled) == len(new):
+        for index, item in enumerate(new):
+            styled[index] = _restyled(yaml, styled[index], item)
+        return styled
+    return styled if _same(styled, new) else _guarded(yaml, new)
+
+
+def _typed_key(key: Any) -> tuple[type, Any]:
+    """`"8"`, `8` et `True` sont trois clés (pour un dictionnaire, `1 == True`)."""
+    value = plain(key)
+    return type(value), value
+
+
+# Le résolveur de PyYAML : ce que `yaml.safe_load`, la lecture de l'application, fait
+# d'un texte écrit sans guillemets. C'est lui qui dit si une valeur a besoin d'être
+# protégée, pas une liste de mots : la liste ne serait jamais complète (e7237858).
+_PYYAML = yaml_lib.resolver.Resolver()
+_STR_TAG = "tag:yaml.org,2002:str"
+_FLOAT_TAG = "tag:yaml.org,2002:float"
+
+
+def _pyyaml_tag(text: str) -> str:
+    tag = _PYYAML.resolve(yaml_lib.ScalarNode, text, (True, False))  # type: ignore[no-untyped-call]
+    return str(tag)
+
+
+def _guarded(yaml: YAML, value: Any) -> Any:
+    """`value` donnée telle quelle à ruamel, sous une forme que PyYAML relit avec la
+    même valeur et le même type. ruamel écrit pour YAML 1.2 ; il ne protège que ce
+    que YAML 1.2 lirait autrement."""
+    if isinstance(value, (CommentedMap, CommentedSeq)):
+        return value
+    if isinstance(value, Mapping):
+        return {_guarded(yaml, k): _guarded(yaml, v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_guarded(yaml, v) for v in value]
+    if isinstance(value, str) and not isinstance(value, _QUOTED):
+        # `NO`, `on`, `12:30` : des textes pour ruamel, qui les écrirait nus.
+        return value if _pyyaml_tag(value) == _STR_TAG else SingleQuotedScalarString(value)
+    if isinstance(value, float) and _pyyaml_tag(repr(value)) != _FLOAT_TAG:
+        # `1e+16` : ruamel écrit le `repr`, où YAML 1.1 veut un point — PyYAML le
+        # relirait comme un texte. La forme de PyYAML (`1.0e+16`), relue par ruamel,
+        # se réécrit telle quelle.
+        try:
+            reread = yaml.load(dump_yaml(value))
+        except YAMLError:
+            return value
+        return reread if _same(reread, value) else value
+    return value
 
 
 def _yaml() -> YAML:

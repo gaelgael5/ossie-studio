@@ -63,6 +63,7 @@ from ossie_studio.spaces.workdir import (
     VersionRestored,
     WorkdirError,
     WorkdirManager,
+    run_to_end,
 )
 from ossie_studio.tree_guard import LinkedPathError, writing_under
 
@@ -485,9 +486,13 @@ class DraftWorkdir:
         read_fn: Callable[[Path], _T],
         *,
         published: bool = False,
+        offload: bool = False,
     ) -> _T:
         """Lit la branche telle que la voit l'utilisateur (avec son brouillon),
-        ou telle qu'elle est publiée (`published=True`, ou pas de brouillon)."""
+        ou telle qu'elle est publiée (`published=True`, ou pas de brouillon).
+        `offload` : `read_fn` tourne dans un fil, sous le verrou de la vue — pour une
+        lecture lourde (espace Contrats, ticket cec00d29) ; les autres modules lisent
+        toujours dans la boucle (changement transversal laissé à Gael)."""
         async with measured_read(
             "read_branch",
             space_id=str(space_id),
@@ -496,12 +501,14 @@ class DraftWorkdir:
         ):
             if published or self.published_only or not await self.has_draft():
                 return await self._manager.read_branch(
-                    space_id, slug, repo_url, username, token, read_fn
+                    space_id, slug, repo_url, username, token, read_fn, offload=offload
                 )
             note(has_draft=True)
 
             async def fn(ctx: ViewContext) -> tuple[_T, DraftState | None]:
                 with step(READ_FN):
+                    if offload:
+                        return await run_to_end(read_fn, ctx.path), None
                     return read_fn(ctx.path), None
 
             return await self._views.run(
@@ -683,12 +690,14 @@ class DraftWorkdir:
         write_fn: Callable[[Path], None],
         *,
         expect_head: str | None = None,
+        offload: bool = False,
     ) -> str | None:
         """Applique `write_fn` dans la vue de l'utilisateur et range le résultat
         dans son brouillon. Rend un repère de révision (`draft:<n>`) si le
         brouillon a changé, None sinon (jamais de « commit vide »). Aucun commit,
         aucun push. `expect_head` : tête publiée attendue (revue) ; si elle a
-        bougé, refus `review_stale` avant d'écrire."""
+        bougé, refus `review_stale` avant d'écrire. `offload` : `write_fn` tourne dans
+        un fil (voir `read_branch`)."""
 
         async def fn(ctx: ViewContext) -> tuple[str | None, DraftState | None]:
             if expect_head is not None and ctx.head != expect_head:
@@ -697,7 +706,14 @@ class DraftWorkdir:
             # Encadrée par les migrations de format (`drafts/migrations.py`).
             try:
                 with writing_under(ctx.path):
-                    apply_write(ctx.path, write_fn)
+                    if offload:
+                        # Dans un fil mais toujours sous le verrou de la vue : `fn` est
+                        # attendue par `self._views.run`, qui le tient jusqu'au retour
+                        # (ticket cec00d29). Le fil hérite du contexte, donc de la garde
+                        # `writing_under` contre les liens symboliques (ticket 280c9dc9).
+                        await run_to_end(apply_write, ctx.path, write_fn)
+                    else:
+                        apply_write(ctx.path, write_fn)
             except LinkedPathError:
                 # Un écrivain a refusé un lien symbolique du dépôt (tickets 280c9dc9,
                 # 15e80eea) : refus nommé, comme un chemin de brouillon invalide, plutôt

@@ -457,3 +457,16 @@ async def test_api_regle_fournie_desactivable(sp: ApiSpace, app: FastAPI) -> Non
     assert (
         await sp.client.put(f"{rules}/ossie-inconnue/state", json={"enabled": True})
     ).status_code == 404
+
+
+def test_motif_de_fichier_invalide_ou_explosif_refuse() -> None:
+    """Ticket a25d5ee4, critère 2 : un `/…/` du champ `files` est contrôlé comme ceux des
+    règles de tags ; il était accepté et ne correspondait jamais, ou figeait l'index."""
+    from tests.test_tag_rules import CATASTROPHIC
+
+    base = {"scheme": "rgpd", "values": ["Donnée personnelle"], "when": {"field": ["Email"]}}
+    for files in (["/(non fermé/"], [CATASTROPHIC[0]], ["*.sql", CATASTROPHIC[1]]):
+        rule, errors = parse_rule("r", {**base, "files": files})
+        assert (rule, errors) == (None, ["classification_rule_files_invalid"]), files
+    rule, errors = parse_rule("r", {**base, "files": [r"/src/.*\.sql/", "*.yaml"]})
+    assert rule is not None, errors

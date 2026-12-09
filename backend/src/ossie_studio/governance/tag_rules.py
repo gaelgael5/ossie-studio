@@ -47,6 +47,7 @@ from typing import Any
 
 import yaml
 
+from ossie_studio.governance.regex_guard import is_catastrophic
 from ossie_studio.governance.repo import GOVERNANCE_DIR, Tag, read_tags, write_tag
 from ossie_studio.governance.tags import is_valid_tag_id, normalize_tag_id
 from ossie_studio.repo_files import DiskFiles, RepoFiles
@@ -367,7 +368,10 @@ def short_name(name: str) -> str:
 # personne et appliqué à chaque objet à chaque reconstruction d'index, et le
 # module `re` n'a pas de délai. On borne la longueur, on refuse les
 # quantificateurs imbriqués (`(a+)+`, `(a*)*`, `(\d{2,})+`…, cause classique du
-# retour arrière exponentiel) et on compile une seule fois.
+# retour arrière exponentiel) et on compile une seule fois. Cette garde ne voyait ni
+# les alternatives qui se recouvrent (`(.|\w)+`), ni les répétitions imbriquées à
+# travers deux groupes, ni `.*_.*_.*_.*` : `regex_guard` lit l'arbre du motif (ticket
+# a25d5ee4). L'ancienne reste : ce qu'elle refusait l'est toujours.
 REGEX_MAX_LENGTH = 200
 _TEXT_MAX_LENGTH = 512
 _NESTED_QUANTIFIER = re.compile(r"\([^()]*(?:[+*]|\{\d*,?\d*\})[^()]*\)\s*(?:[+*]|\{)")
@@ -381,6 +385,8 @@ def is_regex(pattern: str) -> bool:
 def _compiled(pattern: str) -> re.Pattern[str] | None:
     body = pattern[1:-1]
     if not body or len(body) > REGEX_MAX_LENGTH or _NESTED_QUANTIFIER.search(body):
+        return None
+    if is_catastrophic(body):
         return None
     try:
         return re.compile(body)

@@ -368,3 +368,54 @@ def _head_of(url: str, ref: str) -> str:
         text=True,
         check=True,
     ).stdout.strip()
+
+
+# --- Lecture ou écriture dans un fil (ticket cec00d29) ------------------------------
+
+
+async def test_run_to_end_annulation_attend_la_fin_du_fil() -> None:
+    """Annulé pendant que le fil travaille, l'appelant ne rend la main (et donc le verrou
+    de la vue qu'il tient) qu'une fois le fil fini ; l'annulation est ensuite propagée."""
+    import asyncio
+    import threading
+
+    from ossie_studio.spaces.workdir import run_to_end
+
+    started, release = threading.Event(), threading.Event()
+    finished: list[bool] = []
+
+    def work() -> str:
+        started.set()
+        release.wait(5)
+        finished.append(True)
+        return "fini"
+
+    task = asyncio.create_task(run_to_end(work))
+    await asyncio.to_thread(started.wait, 5)
+    task.cancel()
+    await asyncio.sleep(0.05)
+    assert not task.done()  # le fil écrit encore : la main n'est pas rendue
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert finished == [True]
+    assert await run_to_end(lambda value: value * 2, 21) == 42
+
+
+async def test_read_branch_offload_lit_dans_un_fil(tmp_path: Path) -> None:
+    import threading
+
+    url = _seed_bare(tmp_path)
+    manager = WorkdirManager(tmp_path / "vol")
+    space_id = uuid.uuid4()
+    branch = "work/principale"
+    await manager.create_base_branch(space_id, branch, url, "x", None)
+    loop_thread = threading.get_ident()
+    seen = await manager.read_branch(
+        space_id, branch, url, "x", None, lambda _root: threading.get_ident(), offload=True
+    )
+    assert seen != loop_thread
+    inline = await manager.read_branch(
+        space_id, branch, url, "x", None, lambda _root: threading.get_ident()
+    )
+    assert inline == loop_thread

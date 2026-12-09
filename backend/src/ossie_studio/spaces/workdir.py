@@ -51,6 +51,30 @@ _VERSION_TAGS = f"{_VERSION_PREFIX}*"
 _VERSION_FETCH_REFSPEC = f"+refs/tags/{_VERSION_PREFIX}*:refs/tags/{_VERSION_PREFIX}*"
 
 
+async def run_to_end[R](fn: Callable[..., R], *args: object) -> R:
+    """`fn(*args)` dans un fil, attendu jusqu'à sa fin même si l'appelant est annulé.
+
+    Ticket cec00d29 : une lecture ou une écriture lourde (un contrat de quelques Mo) sort
+    de la boucle d'événements, sous le verrou de la vue que l'appelant tient. Un fil
+    Python ne s'interrompt pas : rendre la main à l'annulation libérerait le verrou
+    pendant que le fil écrit encore dans la vue. L'annulation est donc différée à la fin
+    du fil, puis propagée. Le contexte (`raw_scope`, `writing_under`, mesures) est copié
+    dans le fil par `asyncio.to_thread`."""
+    task = asyncio.ensure_future(asyncio.to_thread(fn, *args))
+    cancelled = False
+    while True:
+        try:
+            result = await asyncio.shield(task)
+            break
+        except asyncio.CancelledError:
+            if task.done():
+                raise
+            cancelled = True
+    if cancelled:
+        raise asyncio.CancelledError
+    return result
+
+
 class WorkdirError(Exception):
     """Échec d'un geste git sur une copie de travail, porté par un code."""
 
@@ -573,11 +597,14 @@ class WorkdirManager:
         username: str,
         token: str | None,
         read_fn: Callable[[Path], _T],
+        *,
+        offload: bool = False,
     ) -> _T:
         """Aligne la copie d'une branche de travail sur la forge puis laisse
         `read_fn` lire son arborescence. Ne modifie rien, ne commite pas : c'est
         le pendant en lecture de `commit_to_branch` (pour lister des fichiers
-        versionnés, ici les manifestes de sources)."""
+        versionnés, ici les manifestes de sources). `offload` : `read_fn` tourne dans
+        un fil, sous le verrou de la copie (voir `run_to_end`)."""
         ref = slug  # la clé de branche EST sa référence git (space_branches.git_ref)
         workdir = self._dir(space_id, slug)
         async with (
@@ -587,6 +614,8 @@ class WorkdirManager:
             env = self._env(username, token)
             await self._align_for_read(workdir, repo_url, ref, env)
             with step(READ_FN):
+                if offload:
+                    return await run_to_end(read_fn, workdir)
                 return read_fn(workdir)
 
     async def review_inputs(
