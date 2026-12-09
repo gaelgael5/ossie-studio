@@ -2,12 +2,11 @@ import { type ReactNode, useState } from 'react'
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { AssetButton, AssetEditorProvider, EnrichTab, EyeCell } from './RawAssetEditor'
-import { ChangesTab, changeText, useObjectChanges } from './RawChanges'
+import { ChangesTab, useObjectChanges } from './RawChanges'
 import { Link } from 'react-router-dom'
 import { api } from '../apiClient'
 import type {
   RawExplorerMode,
-  RawHistoryChange,
   RawObjectDetail,
   RawReference,
   RawTarget,
@@ -45,7 +44,8 @@ type Tab =
   | 'references'
   | 'json'
   | 'technical'
-  | 'history'
+// Pas d'onglet « Historique » (décision de Gael, ticket 26d6e7a4) : il lisait le schéma dans
+// Git, où le raw ne s'écrit plus ; l'écart avec la collecte d'avant est « Changements ».
 const TABS: Tab[] = [
   'overview',
   'fields',
@@ -55,7 +55,6 @@ const TABS: Tab[] = [
   'references',
   'json',
   'technical',
-  'history',
 ]
 const STALE_MS = 30_000
 
@@ -99,12 +98,6 @@ export function RawExclusive(props: ExclusiveProps) {
   const detail = useQuery({
     queryKey: ['rawObject', spaceId, branchId, slug, mode, file],
     queryFn: () => api.getRawObject(spaceId, branchId, slug, mode, file),
-    staleTime: STALE_MS,
-    retry: false,
-  })
-  const history = useQuery({
-    queryKey: ['rawObjectHistory', spaceId, branchId, slug, file],
-    queryFn: () => api.getRawObjectHistory(spaceId, branchId, slug, file),
     staleTime: STALE_MS,
     retry: false,
   })
@@ -175,13 +168,11 @@ export function RawExclusive(props: ExclusiveProps) {
   }
   const d = detail.data
   const incoming = d.incoming ?? []
-  const commits = history.data?.commits ?? []
   const counts: Partial<Record<Tab, number>> = {
     fields: d.fields.length,
     changes: changes.count,
     documentation: d.documents.length,
     references: d.references.length + incoming.length,
-    ...(history.data ? { history: commits.length } : {}),
   }
 
   return (
@@ -298,10 +289,6 @@ export function RawExclusive(props: ExclusiveProps) {
               <h3 className="panel-label">{t('rawExclusiveTab.technical')}</h3>
               <Technical detail={d} />
             </section>
-            <section className="panel">
-              <h3 className="panel-label">{t('rawExclusiveTab.history')}</h3>
-              <HistoryList commits={commits.slice(0, 3)} loading={history.isLoading} />
-            </section>
           </aside>
         </div>
       ) : null}
@@ -370,12 +357,6 @@ export function RawExclusive(props: ExclusiveProps) {
       {tab === 'enrichment' ? (
         <section className="panel">
           <EnrichTab spaceId={spaceId} branchId={branchId} slug={slug} file={d.file} />
-        </section>
-      ) : null}
-      {tab === 'history' ? (
-        <section className="panel">
-          <HistoryList commits={commits} loading={history.isLoading} />
-          {history.error ? <ErrorList messages={errorMessages(t, history.error)} /> : null}
         </section>
       ) : null}
     </div>
@@ -513,47 +494,6 @@ function ReferencesGrid({
         )),
       )}
     </div>
-  )
-}
-
-function HistoryList({
-  commits,
-  loading,
-}: {
-  commits: {
-    sha: string
-    author: string
-    date: string
-    message: string
-    changes: RawHistoryChange[]
-  }[]
-  loading: boolean
-}) {
-  const { t } = useTranslation()
-  if (loading) {
-    return (
-      <p aria-busy="true">
-        <span className="spinner spinner-sm" aria-hidden="true" /> {t('rawLoading')}
-      </p>
-    )
-  }
-  if (commits.length === 0) return <p className="muted small">{t('rawNoHistory')}</p>
-  return (
-    <ul className="raw-plain-list">
-      {commits.map((c) => (
-        <li key={c.sha}>
-          <span className="mono">{c.sha.slice(0, 7)}</span> {c.message}
-          <div className="small muted">
-            {c.author} · {c.date}
-          </div>
-          <ul className="raw-changes">
-            {c.changes.map((ch, i) => (
-              <li key={i}>{changeText(t, ch)}</li>
-            ))}
-          </ul>
-        </li>
-      ))}
-    </ul>
   )
 }
 

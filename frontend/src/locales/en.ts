@@ -1826,7 +1826,6 @@ export const en = {
     noUnpublished: 'Nothing to publish: the branch is up to date on the forge.',
     publishButton: 'Publish',
     published: '{{count}} commit(s) published to the forge.',
-    colMessage: 'Message',
     colAuthor: 'Author',
     colDate: 'Date',
     versionsTitle: 'Versions',
@@ -6002,7 +6001,6 @@ export const en = {
       references: 'References',
       json: 'YAML',
       technical: 'Technical',
-      history: 'History',
     },
     rawChange: {
       created: 'schema created',
@@ -6124,8 +6122,6 @@ export const en = {
     rawVirtualShort: 'virtual',
     rawVirtualHint: 'Relation inferred by the naming profile “{{profile}}”: the database does not declare it.',
     rawNoCitingDocument: 'No document of the source mentions this object.',
-    // Ticket 26d6e7a4: see fr.ts.
-    rawNoHistory: 'No published commit has touched this schema in the repository. Collections are no longer written there: the difference from the previous collection is in the “Changes” tab.',
     rawOpenInForge: 'Open in forge',
     rawDiffSinceReview: 'See the changes',
     rawDescription: 'Description',
@@ -6164,7 +6160,6 @@ export const en = {
       json: 'YAML',
       documents: 'Documents',
       technical: 'Technical',
-      history: 'History',
     },
     rawRefKind: {
       field: 'field',
@@ -6648,12 +6643,12 @@ export const en = {
     tabCollectes: 'Collections',
     tabManifeste: 'Manifest',
     collectHint: 'No collection in this session. Run “Collect” to read the source.',
-    collectHistory: 'Collection history',
+    collectStop: 'Stop the collection',
+    collectStopping: 'Stopping…',
+    collectStopped: 'Collection stopped: nothing was recorded.',
     colSourceCommit: 'Source commit',
     colResult: 'Result',
     colCause: 'Cause',
-    // Ticket 26d6e7a4: see fr.ts.
-    noCollections: 'No published commit has touched this source’s folder in the repository. Collections are no longer written there, so they are not listed here.',
     collectNoChange: 'No change',
     collectErrorsCount: '{{count}} in error',
     latestCollection: 'Latest collection',
@@ -7282,6 +7277,12 @@ export const en = {
       collect_branch_behind:
         'Collection refused: the branch has unpublished commits and the forge has moved ahead. Publish the branch first.',
       collect_failed: 'Collection failed ({{cause}}).',
+      collect_raw_removed:
+        'Collection abandoned: the raw of this source was removed while it was running (source deleted in a draft). Nothing was written.',
+      collect_stop_too_late:
+        'The collection is already recording its result: it can no longer be stopped and will finish shortly.',
+      source_collected_with_other_settings:
+        'A source “{{slug}}” has already been collected in this space with other settings ({{fields}}). Its raw is shared by the whole space: declare it with the same settings, or under another name.',
       classification_unknown_level: 'Unknown level for scheme “{{scheme}}”.',
       classification_unknown_scheme: 'Unknown classification scheme: {{scheme}}.',
       classification_not_single: 'Scheme “{{scheme}}” accepts a single value.',

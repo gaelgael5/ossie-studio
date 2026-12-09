@@ -39,14 +39,14 @@ from ossie_studio.sources.curation_assets import source_classifications
 from ossie_studio.sources.download import SourceDownloader
 from ossie_studio.sources.explorer import DEFAULT_MODE
 from ossie_studio.sources.explorer_service import ensure_index, reference_graph
-from ossie_studio.sources.jobs import DONE, FAILED, CollectJobs
+from ossie_studio.sources.jobs import DONE, FAILED, RUNNING, CollectJobs
 from ossie_studio.sources.manifest import (
     GIT_TYPE,
 )
 from ossie_studio.sources.paths import is_valid_source_slug
 from ossie_studio.sources.scan_service import (
     ScanFile,
-    db_list_collection_scan_files,
+    db_list_scan_files,
 )
 from ossie_studio.sources.service import (
     SourceEntry,
@@ -241,6 +241,11 @@ async def declare_branch_source(
     )
     space, username, token = await space_credentials(conn, crypto, space_id)
     try:
+        # Même nom, autres réglages qu'une source déjà collectée dans l'espace : refusé,
+        # le raw est commun (décision de Gael, ticket e59f8a26). Même règle pour l'agent.
+        await actions.check_declaration_matches_collected(
+            conn, workdir, space, slug, username, token, manifest
+        )
         await declare_source(
             workdir, space, slug, username, token, user.email, user.email, manifest
         )
@@ -340,8 +345,9 @@ async def delete_branch_source(
         await delete_source(
             workdir, space, branch_slug, username, token, user.email, user.email, slug
         )
-        # Raw retiré de la base et code descendu supprimé tout de suite (1e5b3664) ;
-        # publiée, son index reste jusqu'à la publication (822c2080).
+        # Raw retiré de la base, avec son index de travail (ticket e59f8a26), et code
+        # descendu supprimé tout de suite (1e5b3664) ; publiée, sa surveillance reste
+        # jusqu'à la publication (822c2080).
         await actions.after_source_deleted(
             conn, downloader, workdir, space, branch_slug, username, token, slug
         )
@@ -352,6 +358,9 @@ async def delete_branch_source(
 
 
 COLLECT_WAIT_SECONDS = 20.0
+# Attente de la fin d'une collecte arrêtée : le temps de tuer git et de rendre ce qu'elle
+# tient. Au-delà (parseur dans un fil, qui ne s'interrompt pas), l'état en cours est rendu.
+STOP_WAIT_SECONDS = 10.0
 
 
 @router.post("/{slug}/collect")
@@ -383,7 +392,33 @@ async def collect_branch_source(
             status_code=int(str(job.error["status"])),
             **dict(job.error["error_args"]),  # type: ignore[call-overload]
         )
+    if job.state != RUNNING:
+        # Arrêtée pendant l'attente (ticket 3abe7ca7) : l'état final, pas « en cours ».
+        return job.payload()
     response.status_code = 202
+    return job.payload()
+
+
+@router.post("/{slug}/collect/stop")
+async def stop_collect(
+    request: Request,
+    user: SourcesCollect,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    slug: str,
+) -> dict[str, object]:
+    """Arrête la collecte de cette source par cette personne (décision de Gael, ticket
+    3abe7ca7). Même droit que pour la lancer ; la clé d'une tâche porte la personne, on
+    n'arrête que la sienne. Rend l'état une fois la tâche déroulée : « arrêtée », verrou de
+    la source et connexion rendus, rien d'inscrit. Sans collecte en cours, rend l'état tel
+    quel ; refus `collect_stop_too_late` si l'inscription a commencé."""
+    jobs: CollectJobs = request.app.state.collect_jobs
+    job = jobs.stop(actions.job_key(space_id, branch_id, user, slug))
+    if job is None:
+        return {"state": "idle"}
+    if job.task is not None and job.state == RUNNING:
+        # asyncio.wait n'annule rien et ne relance pas l'annulation de la tâche.
+        await asyncio.wait({job.task}, timeout=STOP_WAIT_SECONDS)
     return job.payload()
 
 
@@ -519,37 +554,9 @@ async def search_branch_source_diagrams(
     }
 
 
-@router.get("/{slug}/collections")
-async def list_source_collections(
-    conn: ConnDep,
-    crypto: CryptoDep,
-    _: SourcesRead,
-    workdir: WorkdirDep,
-    space_id: uuid.UUID,
-    branch_id: uuid.UUID,
-    slug: str,
-) -> dict[str, object]:
-    """Historique de la source : les commits publiés qui ont touché son répertoire
-    (collectes comprises). Il est porté par Git, plus par une table : rien ne se
-    perd si l'application est perdue."""
-    branch = await db_get_branch(conn, branch_id)
-    if branch is None or branch.space_id != space_id:
-        raise ApiError("branch_not_found", status_code=404)
-    if not is_valid_source_slug(slug):
-        raise ApiError("source_not_found", status_code=404, slug=slug)
-    space, username, token = await space_credentials(conn, crypto, space_id)
-    try:
-        commits = await workdir.file_history(
-            space_id, branch.git_ref, space.repo_url, username, token, f"sources/{slug}", 100
-        )
-    except WorkdirError as exc:
-        raise ApiError(exc.code, status_code=502) from None
-    return {
-        "collections": [
-            {"sha": c.sha, "author": c.author, "date": c.date, "message": c.message}
-            for c in commits
-        ]
-    }
+# Pas de route d'historique des collectes (décision de Gael, ticket 26d6e7a4) : elle lisait
+# les commits de `sources/<slug>/` dans Git, où les collectes ne s'écrivent plus depuis que
+# le raw vit en base, qui ne garde que la dernière (`raw_collections`).
 
 
 def _scan_payload(scan: ScanFile) -> dict[str, object]:
@@ -576,9 +583,7 @@ async def list_source_scan(
     branch = await db_get_branch(conn, branch_id)
     if branch is None or branch.space_id != space_id:
         raise ApiError("branch_not_found", status_code=404)
-    # Celui de la collecte qui a produit le raw de l'espace, pas forcément lancée depuis
-    # cette branche (ticket e59f8a26).
-    files = await db_list_collection_scan_files(
-        conn, space_id=space_id, branch_slug=branch.git_ref, source_slug=slug
-    )
+    # Celui de la collecte qui a produit le raw de l'espace, quelle que soit la branche
+    # d'où elle a été lancée (`scan_files` par espace, décision de Gael, ticket e59f8a26).
+    files = await db_list_scan_files(conn, space_id=space_id, source_slug=slug)
     return {"fichiers": [_scan_payload(f) for f in files]}

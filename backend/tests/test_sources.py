@@ -297,6 +297,55 @@ async def test_slug_deja_pris_refuse(branch: tuple[AsyncClient, str, str, str]) 
     assert again.json()["error"] == "source_slug_taken"
 
 
+async def test_declarer_sur_une_autre_branche_une_source_collectee_autrement_refuse(
+    branch: tuple[AsyncClient, str, str, str], app: FastAPI
+) -> None:
+    """Décision de Gael (ticket e59f8a26) : le raw est commun à l'espace ; une branche ne
+    déclare pas sous le même nom une source collectée avec d'autres réglages. Refus nommé,
+    rien d'écrit ; mêmes réglages : déclarée ; sur la branche qui la porte déjà, le refus
+    habituel garde sa priorité."""
+    from ossie_studio.sources.raw_store import CollectionInfo, db_store_collection
+
+    client, space_id, branch_id, connection_id = branch
+    base = f"/api/spaces/{space_id}/branches/{branch_id}/sources"
+    assert (await client.post(base, json=_git_body(connection_id))).status_code == 201
+    (declared,) = (await client.get(base)).json()["sources"]
+    async with app.state.pool.acquire() as conn:
+        await db_store_collection(
+            conn,
+            uuid.UUID(space_id),
+            "api-boutique",
+            before={},
+            after={"a.schema.yaml": "title: A\n"},
+            info=CollectionInfo(
+                branch_slug="work/principale",
+                source_type="git",
+                source_connection=declared["connection"]["slug"],
+                source_parameters=declared["parameters"],
+            ),
+        )
+    child = await client.post(
+        f"/api/spaces/{space_id}/branches/child", json={"new_ref": "work/feature"}
+    )
+    assert child.status_code == 201, child.text
+    other = f"/api/spaces/{space_id}/branches/{child.json()['id']}/sources"
+    divergent = _git_body(
+        connection_id,
+        parameters={"repository": "octocat/r0", "branch": "main", "directories": ["lib"]},
+    )
+    refused = await client.post(other, json=divergent)
+    assert refused.status_code == 409, refused.text
+    assert refused.json() == {
+        "error": "source_collected_with_other_settings",
+        "error_args": {"slug": "api-boutique", "fields": "parameters.directories"},
+    }
+    assert (await client.get(other)).json()["sources"] == []
+    same = await client.post(other, json=_git_body(connection_id))
+    assert same.status_code == 201, same.text
+    taken = await client.post(base, json=divergent)
+    assert taken.status_code == 409 and taken.json()["error"] == "source_slug_taken"
+
+
 async def test_branche_inexistante_refuse(branch: tuple[AsyncClient, str, str, str]) -> None:
     client, space_id, branch_id, connection_id = branch
     base = f"/api/spaces/{space_id}/branches/{branch_id}/sources"
@@ -397,9 +446,8 @@ async def test_supprimer_source(branch: tuple[AsyncClient, str, str, str], app: 
     # Un index de collecte existe pour la source (comme après une collecte).
     async with app.state.pool.acquire() as conn:
         await conn.execute(
-            "INSERT INTO scan_files (space_id, branch_slug, source_slug, path, crc, cible, "
-            "statut, message) VALUES ($1, 'work/principale', 'api-boutique', 'a.cs', 'c', "
-            "'raw', 'ok', '')",
+            "INSERT INTO scan_files (space_id, source_slug, path, crc, cible, statut, "
+            "message) VALUES ($1, 'api-boutique', 'a.cs', 'c', 'raw', 'ok', '')",
             uuid.UUID(space_id),
         )
     deleted = await client.delete(f"{base}/api-boutique")
@@ -513,6 +561,52 @@ async def test_collecte_longue_suivie_en_tache_de_fond(
     assert progress["done"][-3:] == ["process", "resolve", "write"]
     assert progress["step"] == ""
     assert progress["processed"] == progress["total"] == 2
+
+
+async def test_arreter_la_collecte_etat_arretee_connexion_rendue_et_droit_exige(
+    branch: tuple[AsyncClient, str, str, str], app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Décision de Gael (ticket 3abe7ca7) : `POST …/collect/stop`, avec le droit qui permet
+    de lancer la collecte. La tâche est annulée, l'état devient « arrêtée », la connexion du
+    pool qu'elle tenait est rendue ; sans collecte en cours, rien n'est fait."""
+    import asyncio
+
+    import asyncpg
+
+    from ossie_studio.api import sources as sources_api
+    from ossie_studio.sources import source_actions
+
+    monkeypatch.setattr(sources_api, "COLLECT_WAIT_SECONDS", 0.0)
+    held: list[asyncpg.Connection] = []
+    entered = asyncio.Event()
+
+    async def frozen(conn: asyncpg.Connection, *_args: object, **_kw: object) -> dict[str, object]:
+        held.append(conn)  # la connexion propre à la tâche
+        entered.set()
+        await asyncio.Event().wait()  # une forge qui ne répond plus
+        return {}
+
+    monkeypatch.setattr(source_actions, "collect", frozen)
+    client, space_id, branch_id, _ = branch
+    base = f"/api/spaces/{space_id}/branches/{branch_id}/sources/api/collect"
+    idle = await client.post(f"{base}/stop")
+    assert idle.status_code == 200 and idle.json() == {"state": "idle"}
+    started = await client.post(base)
+    assert started.status_code == 202, started.text
+    await asyncio.wait_for(entered.wait(), timeout=5)
+
+    await create_plain_user(app, "lambda@example.org", "mot-de-passe-solide")
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as other:
+        await login(other, "lambda@example.org", "mot-de-passe-solide")
+        assert (await other.post(f"{base}/stop")).status_code == 403
+    assert (await client.get(base)).json()["state"] == "running"
+
+    stopped = await client.post(f"{base}/stop")
+    assert stopped.status_code == 200, stopped.text
+    assert stopped.json()["state"] == "stopped" and stopped.json()["error"] is None
+    assert (await client.get(base)).json()["state"] == "stopped"
+    with pytest.raises(asyncpg.InterfaceError):  # rendue au pool : plus utilisable
+        await held[0].fetchval("SELECT 1")
 
 
 async def test_collecte_en_echec_rapporte_l_erreur(

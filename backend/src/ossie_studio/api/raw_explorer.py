@@ -87,7 +87,7 @@ from ossie_studio.sources.explorer import (
 from ossie_studio.sources.explorer_application import application_view, module_detail, module_files
 from ossie_studio.sources.explorer_classes import classified_fields, field_counts, rule_usage
 from ossie_studio.sources.explorer_detail import document_detail, object_detail
-from ossie_studio.sources.explorer_history import collection_changes, schema_changes
+from ossie_studio.sources.explorer_history import collection_changes
 from ossie_studio.sources.explorer_relations import resolve_source
 from ossie_studio.sources.explorer_service import (
     ExplorerIndex,
@@ -101,16 +101,13 @@ from ossie_studio.sources.manifest import ManifestError, parse_manifest
 from ossie_studio.sources.module_views import module_view_path
 from ossie_studio.sources.paths import is_valid_source_slug
 from ossie_studio.sources.raw_store import db_get_raw_collection, db_get_raw_object
-from ossie_studio.sources.scan_service import ScanFile, db_list_collection_scan_files
+from ossie_studio.sources.scan_service import ScanFile, db_list_scan_files
 from ossie_studio.spaces.branch_service import db_get_branch
 from ossie_studio.spaces.workdir import WorkdirError
 
 log = structlog.get_logger(__name__)
 
 router = APIRouter(prefix="/api/spaces/{space_id}/branches/{branch_id}/raw-explorer")
-
-# Commits montrés dans l'onglet Historique de l'aperçu (latitude du ticket).
-HISTORY_LIMIT = 20
 
 CryptoDep = Annotated[CryptoService, Depends(get_crypto)]
 # Copie vue par la personne connectée (avec son brouillon) : ce qu'elle vient de
@@ -198,13 +195,11 @@ def _collect_state(files: list[ScanFile]) -> dict[str, object] | None:
     }
 
 
-async def _scan(conn: ConnDep, space_id: uuid.UUID, branch_ref: str, slug: str) -> list[ScanFile]:
-    """L'index de travail de la collecte qui a produit le raw affiché, quelle que soit la
-    branche regardée (ticket e59f8a26) ; c'est aussi le seul qu'ait une source déclarée
-    dans le brouillon d'un autre (ticket 490a4b3c)."""
-    return await db_list_collection_scan_files(
-        conn, space_id=space_id, branch_slug=branch_ref, source_slug=slug
-    )
+async def _scan(conn: ConnDep, space_id: uuid.UUID, slug: str) -> list[ScanFile]:
+    """L'index de travail de la collecte qui a produit le raw affiché, par espace comme le
+    raw (décision de Gael, ticket e59f8a26) : le même vu de toute branche, et c'est aussi
+    celui d'une source déclarée dans le brouillon d'un autre (ticket 490a4b3c)."""
+    return await db_list_scan_files(conn, space_id=space_id, source_slug=slug)
 
 
 async def _ensure_index(
@@ -243,11 +238,11 @@ async def _read_index(
 ) -> tuple[SourceIndex, list[ScanFile], ExplorerIndex]:
     if not is_valid_source_slug(slug):
         raise ApiError("source_not_found", status_code=404, slug=slug)
-    explorer, branch_ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
+    explorer, _branch_ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
     entries = explorer.source(slug)
     if entries is None:
         raise ApiError("source_not_found", status_code=404, slug=slug)
-    scan = await _scan(conn, space_id, branch_ref, slug)
+    scan = await _scan(conn, space_id, slug)
     error_origins = {f.path for f in scan if f.statut == STATUT_ERREUR}
     return index_from_entries(entries, mode, error_origins), scan, explorer
 
@@ -266,10 +261,8 @@ async def list_explorer_sources(
     # Une seule lecture mesurée (ticket 558ea09f) : l'index, puis l'index de travail de
     # chaque source (`_scan`).
     async with measured_read("explorer_index", space_id=str(space_id)):
-        explorer, branch_ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
-        scans = {
-            s.slug: await _scan(conn, space_id, branch_ref, s.slug) for s in explorer.summaries()
-        }
+        explorer, _branch_ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
+        scans = {s.slug: await _scan(conn, space_id, s.slug) for s in explorer.summaries()}
     out: list[dict[str, object]] = []
     for source in explorer.summaries():
         scan = scans[source.slug]
@@ -466,7 +459,7 @@ async def search_explorer(
     source cherchée, objets correspondants par dossier (sous-dossiers compris,
     toute la source), pour l'arbre filtré ; vide sans critère."""
     mode = _check_mode(mode)
-    explorer, branch_ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
+    explorer, _branch_ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
     indexed = [s.slug for s in explorer.summaries()]
     wanted = [s for s in dict.fromkeys(source or []) if s in indexed] if source else indexed
     scope_path = path if len(wanted) == 1 else ""
@@ -491,7 +484,7 @@ async def search_explorer(
         entries = explorer.source(slug)
         if entries is None:
             continue
-        scan = await _scan(conn, space_id, branch_ref, slug)
+        scan = await _scan(conn, space_id, slug)
         errors = {f.path for f in scan if f.statut == STATUT_ERREUR}
         index = index_from_entries(entries, mode, errors)
         if criteria.active():
@@ -1004,50 +997,9 @@ async def get_explorer_module(
     return detail
 
 
-@router.get("/{slug}/object/history")
-async def get_explorer_object_history(
-    conn: ConnDep,
-    crypto: CryptoDep,
-    workdir: WorkdirDep,
-    _: SourcesRead,
-    space_id: uuid.UUID,
-    branch_id: uuid.UUID,
-    slug: str,
-    file: str,
-) -> dict[str, object]:
-    """Commits publiés de la branche qui ont modifié le fichier schéma, du plus
-    récent au plus ancien (un brouillon n'a pas d'histoire)."""
-    if not is_valid_source_slug(slug) or not is_schema_file(file):
-        raise ApiError("raw_explorer_object_not_found", status_code=404, file=file)
-    branch_ref = await _branch_ref(conn, space_id, branch_id)
-    space, username, token = await space_credentials(conn, crypto, space_id)
-    rel = f"sources/{slug}/raw/{file}"
-    try:
-        commits = await workdir.file_history(
-            space.id, branch_ref, space.repo_url, username, token, rel, HISTORY_LIMIT
-        )
-    except WorkdirError as exc:
-        raise _workdir_error(exc) from None
-    manager = workdir.manager
-    out: list[dict[str, object]] = []
-    for c in commits:
-        # Version au commit et juste avant (parent) : lues dans les objets git de
-        # la copie, que file_history vient d'aligner (pas de fetch par commit).
-        after = await manager.local_file_at(space.id, branch_ref, c.sha, rel)
-        before = await manager.local_file_at(space.id, branch_ref, f"{c.sha}^", rel)
-        changes = schema_changes(before, after)
-        if not changes:
-            continue  # aucun changement lisible (critère 6)
-        out.append(
-            {
-                "sha": c.sha,
-                "author": c.author,
-                "date": c.date,
-                "message": c.message,
-                "changes": changes,
-            }
-        )
-    return {"commits": out}
+# Pas d'onglet « Historique » ni de route `object/history` (décision de Gael, ticket
+# 26d6e7a4) : il lisait le schéma dans Git, où le raw ne s'écrit plus depuis qu'il vit en
+# base. L'écart avec la collecte d'avant, que la base garde, est l'onglet « Changements ».
 
 
 @router.get("/{slug}/object/changes")

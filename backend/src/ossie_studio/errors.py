@@ -177,6 +177,12 @@ ERROR_CODES: tuple[str, ...] = (
     "source_not_found",
     "collect_branch_behind",
     "collect_failed",
+    # Raw retiré pendant la collecte, qui abandonne (décision de Gael, ticket 4e64ba7b).
+    "collect_raw_removed",
+    # Arrêt demandé quand la collecte inscrit déjà son résultat (ticket 3abe7ca7).
+    "collect_stop_too_late",
+    # Même nom, autres réglages qu'une source collectée dans l'espace (ticket e59f8a26).
+    "source_collected_with_other_settings",
     "contract_version_taken",
     "contract_not_found",
     "plugin_not_found",

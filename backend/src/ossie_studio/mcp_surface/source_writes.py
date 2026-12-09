@@ -115,6 +115,17 @@ async def declare_source_primitive(
             parameters=args.parameters,
             user=user,
         )
+        # La règle de l'écran (décision de Gael, ticket e59f8a26) : une source déjà
+        # collectée dans l'espace ne se déclare pas sous le même nom avec d'autres réglages.
+        await actions.check_declaration_matches_collected(
+            ctx.conn,
+            bv.workdir,
+            bv.space,
+            bv.branch.git_ref,
+            bv.username,
+            bv.token,
+            manifest,
+        )
         await declare_source(
             bv.workdir,
             bv.space,
@@ -199,9 +210,10 @@ async def delete_source_primitive(ctx: PrimitiveContext, args: SourceWriteArgs) 
             args.source,
         )
         # Même nettoyage que l'écran, par la même fonction (ticket 2c4cb4b8) : le code
-        # descendu part tout de suite ; l'index de collecte et la surveillance aussi pour
-        # une source jamais publiée, mais pour une source publiée ils attendent la
-        # publication de la suppression — elle n'est encore qu'un brouillon personnel.
+        # descendu part tout de suite, l'index de collecte avec le raw (ticket e59f8a26) ;
+        # la surveillance aussi pour une source jamais publiée, mais pour une source
+        # publiée elle attend la publication de la suppression — elle n'est encore qu'un
+        # brouillon personnel.
         await actions.after_source_deleted(
             ctx.conn,
             ctx.state.source_downloader,

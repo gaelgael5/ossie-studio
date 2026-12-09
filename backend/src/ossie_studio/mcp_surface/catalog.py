@@ -446,7 +446,8 @@ CATALOG: tuple[Primitive, ...] = (
         capability="sources:collect",
         description=(
             "State of the last collection of a source launched by the user (running, done, "
-            "failed), with its progress and report."
+            "failed, or stopped from the screen: nothing recorded), with its progress and "
+            "report."
         ),
         person_only=True,
     ),
@@ -458,6 +459,8 @@ CATALOG: tuple[Primitive, ...] = (
         description=(
             "Declare a data source on a branch: Git repository or database (contracts are "
             "deposited in the Contracts space, deposit_contract). Same checks as the screen. "
+            "The raw of a source is shared by the space: a source of the same name already "
+            "collected with other settings is refused (source_collected_with_other_settings). "
             "Written to the user's draft."
         ),
         person_only=True,

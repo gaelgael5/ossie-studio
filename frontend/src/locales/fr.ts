@@ -1831,7 +1831,6 @@ export const fr = {
     noUnpublished: 'Rien à publier : la branche est à jour sur la forge.',
     publishButton: 'Publier',
     published: '{{count}} commit(s) publié(s) sur la forge.',
-    colMessage: 'Message',
     colAuthor: 'Auteur',
     colDate: 'Date',
     versionsTitle: 'Versions',
@@ -6016,7 +6015,6 @@ export const fr = {
       references: 'Références',
       json: 'YAML',
       technical: 'Technique',
-      history: 'Historique',
     },
     rawChange: {
       created: 'schéma créé',
@@ -6138,10 +6136,6 @@ export const fr = {
     rawVirtualShort: 'virtuelle',
     rawVirtualHint: 'Relation déduite par le profil de nommage « {{profile}} » : la base ne la déclare pas.',
     rawNoCitingDocument: 'Aucun document de la source ne cite cet objet.',
-    // Ticket 26d6e7a4 : le raw ne s’écrit plus dans le dépôt depuis qu’il vit en base ; ne
-    // plus renvoyer au brouillon, où l’objet ne sera jamais. L’onglet lit toujours Git, en
-    // attendant la décision de Gael (garder un historique en base, ou retirer l’onglet).
-    rawNoHistory: 'Aucun commit publié n’a touché ce schéma dans le dépôt. Les collectes ne s’y écrivent plus : l’écart avec la collecte précédente est dans l’onglet « Changements ».',
     rawOpenInForge: 'Ouvrir dans la forge',
     rawDiffSinceReview: 'Voir les changements',
     rawDescription: 'Description',
@@ -6180,7 +6174,6 @@ export const fr = {
       json: 'YAML',
       documents: 'Documents',
       technical: 'Technique',
-      history: 'Historique',
     },
     rawRefKind: {
       field: 'champ',
@@ -6664,13 +6657,12 @@ export const fr = {
     tabCollectes: 'Collectes',
     tabManifeste: 'Manifeste',
     collectHint: 'Aucune collecte dans cette session. Lance « Collecter » pour lire la source.',
-    collectHistory: 'Historique des collectes',
+    collectStop: 'Arrêter la collecte',
+    collectStopping: 'Arrêt…',
+    collectStopped: 'Collecte arrêtée : rien n’a été inscrit.',
     colSourceCommit: 'Commit source',
     colResult: 'Résultat',
     colCause: 'Cause',
-    // Ticket 26d6e7a4 : ce panneau lit les commits publiés du dossier de la source, où les
-    // collectes ne s’écrivent plus ; « aucune collecte » était faux juste après une collecte.
-    noCollections: 'Aucun commit publié n’a touché le dossier de cette source dans le dépôt. Les collectes ne s’y écrivent plus et ne figurent donc pas ici.',
     collectNoChange: 'Aucun changement',
     collectErrorsCount: '{{count}} en erreur',
     latestCollection: 'Dernière collecte',
@@ -7303,6 +7295,12 @@ export const fr = {
       collect_branch_behind:
         'Collecte refusée : la branche porte des commits non publiés et la forge a avancé. Publiez d’abord la branche.',
       collect_failed: 'Collecte impossible ({{cause}}).',
+      collect_raw_removed:
+        'Collecte abandonnée : le raw de cette source a été retiré pendant qu’elle tournait (source supprimée dans un brouillon). Rien n’a été écrit.',
+      collect_stop_too_late:
+        'La collecte inscrit déjà son résultat : elle ne peut plus être arrêtée et se termine dans un instant.',
+      source_collected_with_other_settings:
+        'Une source « {{slug}} » a déjà été collectée dans cet espace avec d’autres réglages ({{fields}}). Son raw est commun à tout l’espace : déclarez-la avec les mêmes réglages, ou sous un autre nom.',
       classification_unknown_level: 'Niveau inconnu pour le schéma « {{scheme}} ».',
       classification_unknown_scheme: 'Schéma de classification inconnu : {{scheme}}.',
       classification_not_single: 'Le schéma « {{scheme}} » n’accepte qu’une valeur.',

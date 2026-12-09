@@ -27,8 +27,10 @@ from ossie_studio.parsers.csharp import CSharpParser
 from ossie_studio.parsers.demo import DemoJsonSchemaParser, _key_from_path
 from ossie_studio.sources.collect import (
     PLUGIN_CRASHED,
+    RAW_REMOVED,
     CollectionError,
     SourceCollector,
+    SourceMeta,
     _read_source_files,
 )
 from ossie_studio.sources.collect_core import (
@@ -1139,13 +1141,13 @@ async def test_collecte_annulee_pendant_un_parseur_n_est_pas_avalee(
 # --- Bug 4e64ba7b : le raw de la source est retiré pendant que la collecte tourne -----------
 
 
-async def test_raw_retire_ailleurs_pendant_la_collecte_le_raw_inscrit_est_complet(
+async def test_raw_retire_ailleurs_pendant_la_collecte_elle_abandonne_sans_rien_ecrire(
     setup: tuple[DraftCollector, GitSpace, Path, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Critère 1, avec la vraie course : la collecte a lu son état de départ et son parseur
-    tourne quand une autre requête retire le raw de la source (ce que fait la suppression
-    de la source dans un autre brouillon). `b` n'a pas changé depuis la collecte d'avant :
-    il doit pourtant être en base à la fin, sans collecte de plus."""
+    """Décision de Gael (ticket 4e64ba7b), avec la vraie course : la collecte a lu son état
+    de départ et son parseur tourne quand une autre requête retire le raw de la source (ce
+    que fait la suppression de la source dans un autre brouillon). La collecte le constate
+    et abandonne : ni raw, ni index de travail, ni collecte inscrits — un refus nommé."""
     collector, space, tmp_path, _ = setup
     await _base_branch(collector, space)
     loop = asyncio.get_running_loop()
@@ -1178,12 +1180,108 @@ async def test_raw_retire_ailleurs_pendant_la_collecte_le_raw_inscrit_est_comple
         assert await _stored(collector, space) == {}
     finally:
         release.set()
-    report = await task
-    stored = await _stored(collector, space)
-    assert sorted(stored) == sorted(first)
-    assert stored["b.schema.yaml"] == first["b.schema.yaml"]
-    assert load_schema(stored["a.schema.yaml"])["title"] == "A2"
-    assert report.modified == 1 and report.errors == []
+    with pytest.raises(CollectionError) as exc:
+        await task
+    assert exc.value.code == RAW_REMOVED
+    assert await _stored(collector, space) == {}
+    async with collector._pool.acquire() as conn:
+        assert await db_get_raw_collection(conn, space.id, "api") is None
+        assert (
+            await conn.fetchval(
+                "SELECT count(*) FROM scan_files WHERE space_id = $1 AND source_slug = 'api'",
+                space.id,
+            )
+            == 0
+        )
+    # La collecte suivante repart de rien : tout est relu et inscrit, `b` compris.
+    await _collect(collector, space, src)
+    again = await _stored(collector, space)
+    assert sorted(again) == sorted(first)
+    assert load_schema(again["a.schema.yaml"])["title"] == "A2"
+
+
+async def test_raw_present_tout_du_long_la_recollecte_s_inscrit(
+    setup: tuple[DraftCollector, GitSpace, Path, Path],
+) -> None:
+    """Cas nominal de la même règle : une collecte précédente lue au départ et toujours en
+    base à l'inscription ; rien n'est abandonné."""
+    collector, space, tmp_path, _ = setup
+    await _base_branch(collector, space)
+    src, work = _make_bare_with(tmp_path, "src", {"a.schema.json": _schema("A")})
+    await _collect(collector, space, src)
+    (work / "a.schema.json").write_text(_schema("A2"), encoding="utf-8")
+    _push(work)
+    report = await _collect(collector, space, src)
+    assert report.modified == 1
+    assert load_schema((await _stored(collector, space))["a.schema.yaml"])["title"] == "A2"
+
+
+async def test_raw_retire_pendant_la_descente_du_code_la_collecte_abandonne(
+    setup: tuple[DraftCollector, GitSpace, Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Même décision, retrait pendant la descente du code (la suppression de la source
+    retire aussi le code descendu, variante du ticket) : constaté de même, rien d'inscrit."""
+    collector, space, tmp_path, _ = setup
+    await _base_branch(collector, space)
+    src, _work = _make_bare_with(tmp_path, "src", {"a.schema.json": _schema("A")})
+    await _collect(collector, space, src)
+    started, release = asyncio.Event(), asyncio.Event()
+    original = collector._downloader.download
+
+    async def paused(*args: object, **kwargs: object) -> str:
+        started.set()
+        await release.wait()
+        return await original(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(collector._downloader, "download", paused)
+    task = asyncio.create_task(_collect(collector, space, src))
+    await asyncio.wait_for(started.wait(), timeout=30)
+    async with collector._pool.acquire() as other:
+        await db_delete_raw(other, space.id, "api")
+    release.set()
+    with pytest.raises(CollectionError) as exc:
+        await task
+    assert exc.value.code == RAW_REMOVED
+    assert await _stored(collector, space) == {}
+
+
+async def test_collecte_arretee_pendant_les_parseurs_rien_d_inscrit_et_la_suivante_passe(
+    setup: tuple[DraftCollector, GitSpace, Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Décision de Gael (ticket 3abe7ca7), sur le vrai collecteur : la tâche annulée pendant
+    un parseur n'inscrit rien (raw, index, collecte) et rend le verrou de la source — la
+    collecte suivante démarre et s'inscrit."""
+    collector, space, tmp_path, _ = setup
+    await _base_branch(collector, space)
+    loop = asyncio.get_running_loop()
+    started, release = asyncio.Event(), threading.Event()
+
+    class _Pausing(DemoJsonSchemaParser):
+        def run(self, context: PluginContext) -> PluginResult:
+            loop.call_soon_threadsafe(started.set)
+            release.wait(timeout=30)
+            return super().run(context)
+
+    _use_plugins(monkeypatch, _Pausing())
+    src, _work = _make_bare_with(tmp_path, "src", {"a.schema.json": _schema("A")})
+    task = asyncio.create_task(_collect(collector, space, src))
+    await asyncio.wait_for(started.wait(), timeout=30)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    release.set()  # le fil du parseur, qui ne s'interrompt pas, finit sans rien écrire
+    assert await _stored(collector, space) == {}
+    async with collector._pool.acquire() as conn:
+        assert await db_get_raw_collection(conn, space.id, "api") is None
+        assert (
+            await conn.fetchval(
+                "SELECT count(*) FROM scan_files WHERE space_id = $1 AND source_slug = 'api'",
+                space.id,
+            )
+            == 0
+        )
+    report = await asyncio.wait_for(_collect(collector, space, src), timeout=60)
+    assert report.added >= 1 and "a.schema.yaml" in await _stored(collector, space)
 
 
 # --- Ticket 490a4b3c : libellé et type de la source inscrits avec la collecte ---------------
@@ -1210,9 +1308,19 @@ async def test_collecte_inscrit_le_libelle_et_le_type_de_la_source(
         source_token=None,
         author_email="a@a",
         force=False,
-        source_meta=("API Commandes", "git"),
+        source_meta=SourceMeta(
+            "API Commandes", "git", "github", {"repository": "o/api", "exclusions": ["docs"]}
+        ),
     )
     async with collector._pool.acquire() as conn:
         collection = await db_get_raw_collection(conn, space.id, "api")
+        scan = await conn.fetch(
+            "SELECT path FROM scan_files WHERE space_id = $1 AND source_slug = 'api'", space.id
+        )
     assert collection is not None
     assert (collection.source_label, collection.source_type) == ("API Commandes", "git")
+    # Décision de Gael (ticket e59f8a26) : connexion et paramètres collectés, pour refuser
+    # une déclaration divergente ; l'index de travail est inscrit avec le raw, par espace.
+    assert collection.source_connection == "github"
+    assert collection.source_parameters == {"repository": "o/api", "exclusions": ["docs"]}
+    assert [r["path"] for r in scan] == ["a.schema.json"]

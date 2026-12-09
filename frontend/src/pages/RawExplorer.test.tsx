@@ -443,18 +443,6 @@ function mockApi(sources = SOURCES, declared: unknown = DECLARED) {
       else if (u.pathname.endsWith('/document/content'))
         body = { path: 'docs/guide.md', title: 'Guide', markdown: '# Guide\n\n<!-- note interne -->\n\n## Commandes\n\nUne Order se crée.' }
       else if (u.pathname.endsWith('/object/changes')) body = COLLECT.value
-      else if (u.pathname.endsWith('/object/history'))
-        body = {
-          commits: [
-            {
-              sha: 'abcdef123',
-              author: 'gael',
-              date: '2026-11-22',
-              message: 'collecte',
-              changes: [{ code: 'field_type', field: 'total', before: 'decimal', after: 'Money' }],
-            },
-          ],
-        }
       else if (u.pathname.endsWith('/object')) body = { ...DETAIL, ...DETAIL_OVERRIDE.value }
       else if (u.pathname.endsWith('/document'))
         body = { path: 'docs/guide.md', title: 'Guide', sections: 2, mentions: ['Order'], objects: [] }
@@ -796,15 +784,17 @@ describe('RawExplorer', () => {
     expect(loc).toContain('sel=customer.schema.yaml')
   })
 
-  it('aperçu : onglets JSON et Historique', async () => {
-    mockApi()
+  it('aperçu : onglet JSON, et plus d’onglet Historique lu dans Git (26d6e7a4)', async () => {
+    const calls = mockApi()
     const user = userEvent.setup()
     renderExplorer('/sources?tab=raw&source=app&path=src%2FDomain&sel=order.schema.yaml')
     await screen.findByText('Une commande du client.')
     await user.click(screen.getByRole('tab', { name: 'YAML' }))
     expect(screen.getByText('{"title": "Order"}')).toBeInTheDocument()
-    await user.click(screen.getByRole('tab', { name: /Historique/ }))
-    expect(await screen.findByText('collecte')).toBeInTheDocument()
+    // Décision de Gael : l'écart avec la collecte d'avant est l'onglet « Changements ».
+    expect(screen.queryByRole('tab', { name: /Historique/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: /Changements/ })).toBeInTheDocument()
+    expect(calls.some((c) => c.includes('/object/history'))).toBe(false)
   })
 
   it('aperçu repliable, sans sélection il résume le dossier', async () => {
@@ -1278,8 +1268,8 @@ describe('RawExplorer', () => {
     expect(calls.filter((c) => c.includes('/graph')).length).toBe(before)
   })
 
-  it('vue exclusive : double-clic, onglets comptés, documentation rendue, historique lisible', async () => {
-    mockApi()
+  it('vue exclusive : double-clic, onglets comptés, documentation rendue, sans historique Git', async () => {
+    const calls = mockApi()
     const user = userEvent.setup()
     renderExplorer('/sources?tab=raw&source=app&path=src%2FDomain')
     await user.dblClick(await screen.findByRole('button', { name: /^CLS\s*Order/ }))
@@ -1302,8 +1292,10 @@ describe('RawExplorer', () => {
     const shown = await screen.findByLabelText('document Guide')
     expect(shown.textContent).toContain('Une Order se crée.')
     expect(shown.textContent).not.toContain('note interne')
-    await user.click(screen.getByRole('tab', { name: /Historique/ }))
-    expect(await screen.findByText('type de total : decimal → Money')).toBeInTheDocument()
+    // Ni onglet ni panneau « Historique », ni appel de sa route retirée (ticket 26d6e7a4).
+    expect(screen.queryByRole('tab', { name: /Historique/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Historique' })).not.toBeInTheDocument()
+    expect(calls.some((c) => c.includes('/object/history'))).toBe(false)
     await user.click(screen.getByRole('button', { name: '← Retour aux vignettes' }))
     const loc = screen.getByTestId('loc').textContent ?? ''
     expect(loc).not.toContain('open=')

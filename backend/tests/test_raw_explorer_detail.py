@@ -253,8 +253,8 @@ async def test_api_objet_document_historique(sp: ApiSpace, app: FastAPI) -> None
     files["sources/app/assets/order.schema.yaml"] = dump_schema(
         {"$id": "order.schema.yaml", "title": "Order", "properties": {"customer": {}}}
     )
-    # Raw recopié dans le dépôt (avant la bascule) pour l'onglet Historique, qui lit
-    # encore Git ; le schéma de la base diffère : c'est lui que montre l'aperçu.
+    # Raw resté dans le dépôt (avant la bascule) ; le schéma de la base diffère : c'est lui
+    # que montre l'aperçu, jamais celui du dépôt.
     order = load_schema(files["sources/app/raw/order.schema.yaml"])
     forge_edit(
         sp,
@@ -278,8 +278,9 @@ async def test_api_objet_document_historique(sp: ApiSpace, app: FastAPI) -> None
     r = await sp.client.get(f"{base}/document", params={"path": "docs/guide.md"})
     assert [o["file"] for o in r.json()["objects"]] == ["order.schema.yaml"]
 
+    # Onglet « Historique » et sa route retirés (décision de Gael, ticket 26d6e7a4).
     r = await sp.client.get(f"{base}/object/history", params={"file": "order.schema.yaml"})
-    assert r.status_code == 200 and len(r.json()["commits"]) == 1
+    assert r.status_code == 404
 
     r = await sp.client.get(f"{base}/object", params={"file": "absent.schema.yaml"})
     assert r.status_code == 404 and r.json()["error"] == "raw_explorer_object_not_found"

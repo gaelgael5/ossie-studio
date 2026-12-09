@@ -20,7 +20,6 @@ from ossie_studio.profiles.kind_guard import kind_refusal, require_kind
 from ossie_studio.profiles.kind_rights import load_kind_rights
 from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.sources import curation_actions
-from ossie_studio.sources.collect_core import RAW_DIR
 from ossie_studio.sources.curation import (
     AssetNotRetainedError,
     AssetOriginMissingError,
@@ -792,61 +791,6 @@ async def apply_source_review(
     return {"ok": True, "commit": commit, **domain_changes(result)}
 
 
-@router.get("/review/history")
-async def get_source_review_history(
-    conn: ConnDep,
-    crypto: CryptoDep,
-    workdir: WorkdirDep,
-    user: CurationAccess,
-    space_id: uuid.UUID,
-    branch_id: uuid.UUID,
-    slug: str,
-    path: str,
-) -> dict[str, object]:
-    await require_kind(conn, user, space_id, ASSET, REVIEW)
-    _check(slug, path)
-    branch_slug = await _branch_slug(conn, space_id, branch_id)
-    space, username, token = await space_credentials(conn, crypto, space_id)
-    rel = f"{source_rel_dir(slug)}/{RAW_DIR}/{path}"
-    try:
-        commits = await workdir.file_history(
-            space.id, branch_slug, space.repo_url, username, token, rel
-        )
-    except WorkdirError as exc:
-        raise _workdir_error(exc) from None
-    return {
-        "commits": [
-            {"sha": c.sha, "author": c.author, "date": c.date, "message": c.message}
-            for c in commits
-        ],
-    }
-
-
-@router.get("/review/raw-at")
-async def get_source_raw_at(
-    conn: ConnDep,
-    crypto: CryptoDep,
-    workdir: WorkdirDep,
-    user: CurationAccess,
-    space_id: uuid.UUID,
-    branch_id: uuid.UUID,
-    slug: str,
-    path: str,
-    sha: str,
-) -> dict[str, object]:
-    await require_kind(conn, user, space_id, ASSET, REVIEW)
-    _check(slug, path)
-    if not _SHA_RE.match(sha):
-        raise ApiError("curation_path_invalid", status_code=400)
-    branch_slug = await _branch_slug(conn, space_id, branch_id)
-    space, username, token = await space_credentials(conn, crypto, space_id)
-    rel = f"{source_rel_dir(slug)}/{RAW_DIR}/{path}"
-    try:
-        content = await workdir.file_at(
-            space.id, branch_slug, space.repo_url, username, token, sha, rel
-        )
-    except WorkdirError as exc:
-        raise _workdir_error(exc) from None
-    if content is None:
-        raise ApiError("asset_origin_missing", status_code=404, path=path)
-    return {"path": path, "sha": sha, "content": content}
+# Pas de routes `review/history` ni `review/raw-at` (décision de Gael, ticket 26d6e7a4) :
+# elles lisaient le raw d'un objet dans Git, où il ne s'écrit plus depuis qu'il vit en base ;
+# la base ne garde que la version de la collecte d'avant (onglet « Changements »).

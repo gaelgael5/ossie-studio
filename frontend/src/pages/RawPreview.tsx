@@ -43,7 +43,8 @@ type PreviewTab =
   | 'json'
   | 'documents'
   | 'technical'
-  | 'history'
+// Pas d'onglet « Historique » (décision de Gael, ticket 26d6e7a4) : il lisait le schéma dans
+// Git, où le raw ne s'écrit plus ; l'écart avec la collecte d'avant est « Changements ».
 const TABS: PreviewTab[] = [
   'summary',
   'referencedBy',
@@ -52,7 +53,6 @@ const TABS: PreviewTab[] = [
   'json',
   'documents',
   'technical',
-  'history',
 ]
 const STALE_MS = 30_000
 
@@ -252,13 +252,6 @@ function ObjectPreview({ spaceId, branchId, slug, mode, selected, onOpen }: Prev
     staleTime: STALE_MS,
     retry: false,
   })
-  const history = useQuery({
-    queryKey: ['rawObjectHistory', spaceId, branchId, slug, selected],
-    queryFn: () => api.getRawObjectHistory(spaceId, branchId, slug, selected),
-    enabled: tab === 'history',
-    staleTime: STALE_MS,
-    retry: false,
-  })
 
   const changes = useObjectChanges(spaceId, branchId, slug, selected)
 
@@ -277,7 +270,6 @@ function ObjectPreview({ spaceId, branchId, slug, mode, selected, onOpen }: Prev
     referencedBy: (d.incoming ?? []).length,
     changes: changes.count,
     documents: d.documents.length,
-    history: history.data?.commits.length,
   }
 
   return (
@@ -354,28 +346,6 @@ function ObjectPreview({ spaceId, branchId, slug, mode, selected, onOpen }: Prev
         )
       ) : null}
       {tab === 'technical' ? <Technical detail={d} /> : null}
-      {tab === 'history' ? (
-        history.isLoading ? (
-          <p aria-busy="true">
-            <span className="spinner spinner-sm" aria-hidden="true" /> {t('rawLoading')}
-          </p>
-        ) : history.error ? (
-          <ErrorList messages={errorMessages(t, history.error)} />
-        ) : (history.data?.commits.length ?? 0) === 0 ? (
-          <p className="muted">{t('rawNoHistory')}</p>
-        ) : (
-          <ul className="raw-plain-list">
-            {history.data?.commits.map((c) => (
-              <li key={c.sha}>
-                <span className="mono">{c.sha.slice(0, 7)}</span> {c.message}
-                <div className="small muted">
-                  {c.author} · {c.date}
-                </div>
-              </li>
-            ))}
-          </ul>
-        )
-      ) : null}
     </div>
     </AssetEditorProvider>
   )

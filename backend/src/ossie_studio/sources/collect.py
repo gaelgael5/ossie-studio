@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import time
+import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import asyncpg
 import structlog
@@ -56,12 +58,15 @@ from ossie_studio.sources.python_modules import python_module_actions, read_pyth
 from ossie_studio.sources.raw_index import db_refresh_raw_facts
 from ossie_studio.sources.raw_store import (
     CollectionInfo,
+    RawRemovedError,
     db_delete_raw,
+    db_get_raw_collection,
     db_load_raw_files,
     db_store_collection,
 )
 from ossie_studio.sources.salesforce_extract import EXTRACTOR_ID, SalesforceExtractor
 from ossie_studio.sources.salesforce_org import DESCRIBE_REFUSED, QUOTA_RESERVED, OrgReader
+from ossie_studio.sources.scan_service import db_replace_scan_files
 from ossie_studio.sources.schema_resolve import (
     ProjectMap,
     SchemaIndex,
@@ -79,6 +84,8 @@ log = structlog.get_logger(__name__)
 # (ticket d9de1dd8). Distincte de `PARSER_CRASHED` (un groupe de fichiers, les autres
 # fichiers du parseur sont lus) : ici aucun fichier du parseur n'a été lu cette fois.
 PLUGIN_CRASHED = "plugin_crashed"
+# Le raw de la source a quitté la base pendant la collecte (décision de Gael, 4e64ba7b).
+RAW_REMOVED = "raw_removed"
 
 
 class CollectionError(Exception):
@@ -88,6 +95,22 @@ class CollectionError(Exception):
     def __init__(self, code: str) -> None:
         super().__init__(code)
         self.code = code
+
+
+@dataclass(frozen=True)
+class SourceMeta:
+    """Ce que la collecte inscrit du manifeste collecté, avec son raw : libellé et type,
+    montrés à qui ne voit pas ce manifeste (ticket 490a4b3c) ; connexion et paramètres,
+    auxquels une déclaration sur une autre branche doit se conformer (décision de Gael,
+    ticket e59f8a26). `parameters` None : non inscrits (collecteur appelé sans manifeste)."""
+
+    label: str = ""
+    type: str = ""
+    connection: str = ""
+    parameters: dict[str, Any] | None = None
+
+
+NO_SOURCE_META = SourceMeta()
 
 
 @dataclass(frozen=True)
@@ -369,8 +392,10 @@ class SourceCollector:
         plugin_params: dict[str, dict[str, str]],
         progress: CollectProgress | None = None,
         require_manifest: bool = False,
-        source_meta: tuple[str, str] = ("", ""),
+        source_meta: SourceMeta = NO_SOURCE_META,
         conn: asyncpg.Connection | None = None,
+        extra_files: list[FileStatus] | None = None,
+        had_collection: bool = False,
     ) -> CollectReport:
         progress = progress or CollectProgress()
         progress.scanned = len(source_files)
@@ -521,30 +546,59 @@ class SourceCollector:
             for path, content in _next_raw_state(raw_files, writes, deletes).items()
             if not is_view_name(path)
         }
+        files = [
+            FileStatus(
+                path=path,
+                crc=working[path],
+                cible=CIBLE_RAW,
+                statut=statuts[path],
+                message=messages.get(path, ""),
+            )
+            for path in sorted(working)
+        ]
+        # Lignes que la source ajoute pour ce qu'elle n'a pas pu lire (Salesforce).
+        files = sorted([*files, *(extra_files or [])], key=lambda row: row.path)
         progress.enter("write")
         async with self._db(conn) as db:
-            await db_store_collection(
-                db,
-                space.id,
-                source_slug,
-                before=raw_files,
-                after=after,
-                info=CollectionInfo(
-                    source_head=source_commit,
-                    branch_slug=branch_slug,
-                    collected_by=author_email,
-                    added=agg.added,
-                    modified=agg.modified,
-                    deleted=agg.deleted,
-                    unchanged=agg.unchanged,
-                    reevaluated=agg.read,
-                    # Libellé et type du manifeste collecté (ticket 490a4b3c), inscrits
-                    # avec le raw dans la même transaction : l'Explorateur les montre à qui
-                    # ne voit pas ce manifeste, sans jamais le lire pour elle.
-                    source_label=source_meta[0],
-                    source_type=source_meta[1],
-                ),
-            )
+            try:
+                # Raw et index de travail dans UNE transaction : une collecte n'en laisse
+                # jamais un sans l'autre (abandon, arrêt, ticket 3abe7ca7), et la ligne de
+                # la collecte, verrouillée, sérialise l'écriture de l'index (par espace).
+                async with db.transaction():
+                    await db_store_collection(
+                        db,
+                        space.id,
+                        source_slug,
+                        before=raw_files,
+                        after=after,
+                        info=CollectionInfo(
+                            source_head=source_commit,
+                            branch_slug=branch_slug,
+                            collected_by=author_email,
+                            added=agg.added,
+                            modified=agg.modified,
+                            deleted=agg.deleted,
+                            unchanged=agg.unchanged,
+                            reevaluated=agg.read,
+                            # Libellé et type du manifeste collecté (ticket 490a4b3c),
+                            # inscrits avec le raw : l'Explorateur les montre à qui ne voit
+                            # pas ce manifeste, sans jamais le lire pour elle. Connexion et
+                            # paramètres : la règle de déclaration (ticket e59f8a26).
+                            source_label=source_meta.label,
+                            source_type=source_meta.type,
+                            source_connection=source_meta.connection,
+                            source_parameters=source_meta.parameters,
+                        ),
+                        require_existing=had_collection,
+                    )
+                    await db_replace_scan_files(
+                        db, space_id=space.id, source_slug=source_slug, files=files
+                    )
+            except RawRemovedError:
+                # Décision de Gael (ticket 4e64ba7b) : la collecte abandonne et le dit, au
+                # lieu de réinscrire le raw d'une source retirée pour tout l'espace.
+                log.info("collect_abandoned_raw_removed", space_id=str(space.id), slug=source_slug)
+                raise CollectionError(RAW_REMOVED) from None
             # Faits des fichiers changés (Explorateur, curation, listes de l'agent) :
             # calculés ici, dans la tâche de collecte, plutôt qu'à la première lecture.
             await db_refresh_raw_facts(db, space.id, source_slug)
@@ -574,16 +628,6 @@ class SourceCollector:
             deleted=agg.deleted,
             resolved=resolved,
         )
-        files = [
-            FileStatus(
-                path=path,
-                crc=working[path],
-                cible=CIBLE_RAW,
-                statut=statuts[path],
-                message=messages.get(path, ""),
-            )
-            for path in sorted(working)
-        ]
         return CollectReport(
             source_commit=source_commit,
             added=agg.added,
@@ -598,6 +642,16 @@ class SourceCollector:
             files=files,
             notes=agg.notes,
         )
+
+    async def _had_collection(
+        self, conn: asyncpg.Connection | None, space_id: uuid.UUID, source_slug: str
+    ) -> bool:
+        """Une collecte précédente existe au départ de celle-ci. Lu dès la prise du verrou,
+        avant la descente du code ou la lecture du catalogue : un retrait du raw pendant
+        n'importe quelle étape (source supprimée dans un brouillon, qui retire aussi le code
+        descendu) fait abandonner l'inscription (décision de Gael, ticket 4e64ba7b)."""
+        async with self._db(conn) as db:
+            return await db_get_raw_collection(db, space_id, source_slug) is not None
 
     async def collect(
         self,
@@ -621,13 +675,14 @@ class SourceCollector:
         plugin_params: dict[str, dict[str, str]] | None = None,
         progress: CollectProgress | None = None,
         require_manifest: bool = False,
-        source_meta: tuple[str, str] = ("", ""),
+        source_meta: SourceMeta = NO_SOURCE_META,
         conn: asyncpg.Connection | None = None,
     ) -> CollectReport:
         progress = progress or CollectProgress()
         key = f"{space.id}/{source_slug}"
         async with self._lock(key):
             start = time.monotonic()
+            had_collection = await self._had_collection(conn, space.id, source_slug)
             progress.enter("download")
             try:
                 source_commit = await self._downloader.download(
@@ -668,6 +723,7 @@ class SourceCollector:
                 require_manifest=require_manifest,
                 source_meta=source_meta,
                 conn=conn,
+                had_collection=had_collection,
             )
 
     async def _repo_files(
@@ -805,7 +861,7 @@ class SourceCollector:
         force: bool,
         progress: CollectProgress | None = None,
         require_manifest: bool = False,
-        source_meta: tuple[str, str] = ("", ""),
+        source_meta: SourceMeta = NO_SOURCE_META,
         conn: asyncpg.Connection | None = None,
     ) -> CollectReport:
         """Collecte une source base : lit le catalogue (lecture seule, structure
@@ -816,6 +872,7 @@ class SourceCollector:
         async with self._lock(key):
             start = time.monotonic()
             progress = progress or CollectProgress()
+            had_collection = await self._had_collection(conn, space.id, source_slug)
             progress.enter("download")
             try:
                 read = await engine.read_catalog(
@@ -843,6 +900,7 @@ class SourceCollector:
                 require_manifest=require_manifest,
                 source_meta=source_meta,
                 conn=conn,
+                had_collection=had_collection,
             )
             # Schémas inaccessibles (droits insuffisants) : signalés, sans bloquer.
             for schema_name, cause in read.errors:
@@ -866,7 +924,7 @@ class SourceCollector:
         force: bool,
         progress: CollectProgress | None = None,
         require_manifest: bool = False,
-        source_meta: tuple[str, str] = ("", ""),
+        source_meta: SourceMeta = NO_SOURCE_META,
         conn: asyncpg.Connection | None = None,
     ) -> CollectReport:
         """Collecte une org Salesforce (ticket 8ee7db0e) : lit la description de tous
@@ -883,6 +941,7 @@ class SourceCollector:
         async with self._lock(key):
             start = time.monotonic()
             progress = progress or CollectProgress()
+            had_collection = await self._had_collection(conn, space.id, source_slug)
             progress.enter("download")
             # Ce qui est déjà collecté : les objets jamais lus passent les premiers.
             async with self._db(conn) as db:
@@ -906,6 +965,25 @@ class SourceCollector:
                 raise CollectionError(exc.code) from None
             source_files = {name: object_to_sf_source(obj) for name, obj in read.objects.items()}
             unread = {*read.pending, *read.failed}
+            # Ce qui n'a pas été lu : dans la table de travail, inscrite par `_run` avec le
+            # raw (même transaction, ticket e59f8a26), donc donné avant l'inscription.
+            unread_rows: list[FileStatus] = []
+            for name in sorted(unread):
+                failed = name in read.failed
+                # En attente : la réserve de quota est atteinte, ou Salesforce a refusé
+                # un appel (limite de requêtes).
+                waiting = QUOTA_EXHAUSTED if read.refused else QUOTA_RESERVED
+                cause = DESCRIBE_REFUSED if failed else waiting
+                detail = read.failed.get(name, "")
+                unread_rows.append(
+                    FileStatus(
+                        path=name,
+                        crc=known[name].checksum if name in known else "",
+                        cible=CIBLE_RAW,
+                        statut=STATUT_ERREUR if failed else STATUT_EN_ATTENTE,
+                        message=f"{cause}\n{detail}" if detail else cause,
+                    )
+                )
             report = await self._run(
                 workdir=workdir,
                 space=space,
@@ -925,29 +1003,14 @@ class SourceCollector:
                 require_manifest=require_manifest,
                 source_meta=source_meta,
                 conn=conn,
+                extra_files=unread_rows,
+                had_collection=had_collection,
             )
-            # Ce qui n'a pas été lu : dit dans le compte rendu et dans la table de travail.
+            # Ce qui n'a pas été lu : dit aussi dans le compte rendu.
             for name, detail in sorted(read.failed.items()):
                 report.errors.append(
                     PluginError(source=name, cause=DESCRIBE_REFUSED, detail=detail)
                 )
-            for name in sorted(unread):
-                failed = name in read.failed
-                # En attente : la réserve de quota est atteinte, ou Salesforce a refusé
-                # un appel (limite de requêtes).
-                waiting = QUOTA_EXHAUSTED if read.refused else QUOTA_RESERVED
-                cause = DESCRIBE_REFUSED if failed else waiting
-                detail = read.failed.get(name, "")
-                report.files.append(
-                    FileStatus(
-                        path=name,
-                        crc=known[name].checksum if name in known else "",
-                        cible=CIBLE_RAW,
-                        statut=STATUT_ERREUR if failed else STATUT_EN_ATTENTE,
-                        message=f"{cause}\n{detail}" if detail else cause,
-                    )
-                )
-            report.files.sort(key=lambda row: row.path)
             report.notes += [ParseNote(n.source, n.cause, n.detail) for n in read.notes]
             report.api_usage = read.usage()
             return report

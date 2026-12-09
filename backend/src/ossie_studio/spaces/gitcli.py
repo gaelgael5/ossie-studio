@@ -47,7 +47,8 @@ async def run_git(
     args: list[str], cwd: Path, env: dict[str, str], *, time_limit: float | None = None
 ) -> tuple[int, str, str]:
     """Lance git. `time_limit` (secondes, None : aucun) : au-delà, le processus est tué
-    puis attendu, et `GitTimeoutError` est levée.
+    puis attendu, et `GitTimeoutError` est levée. Avec un délai, l'annulation de la tâche
+    (« Arrêter la collecte ») tue aussi git avant de se propager.
 
     Paramètre plutôt que délai par défaut (ticket 3abe7ca7) : les copies de travail des
     espaces partagent cette fonction et gardent leur comportement ; seuls les appels qui
@@ -81,6 +82,18 @@ async def run_git(
             os.killpg(proc.pid, signal.SIGKILL)
         await proc.wait()
         raise GitTimeoutError(args[0] if args else "git") from None
+    except asyncio.CancelledError:
+        # Collecte arrêtée (décision de Gael, ticket 3abe7ca7) : même garantie que le délai,
+        # sinon le verrou de la source serait rendu pendant que git écrit encore la copie.
+        # Seulement en mode borné (son propre groupe de processus) : les copies de travail
+        # des espaces, sans délai, gardent leur comportement — un git tué en plein commit
+        # y laisserait une copie à réparer.
+        if time_limit is None:
+            raise
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(proc.pid, signal.SIGKILL)
+        await proc.wait()
+        raise
     return proc.returncode or 0, out.decode(errors="replace"), err.decode(errors="replace")
 
 

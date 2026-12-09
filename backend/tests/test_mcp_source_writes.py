@@ -154,8 +154,8 @@ async def test_declarer_modifier_supprimer_une_source_git(app: FastAPI, space: A
     # Un index de collecte existe pour la source : il part avec elle, comme à l'écran.
     async with app.state.pool.acquire() as conn:
         await conn.execute(
-            "INSERT INTO scan_files (space_id, branch_slug, source_slug, path, crc, statut) "
-            "VALUES ($1, 'work/principale', 'api', 'README.md', 'x', 'ok')",
+            "INSERT INTO scan_files (space_id, source_slug, path, crc, statut) "
+            "VALUES ($1, 'api', 'README.md', 'x', 'ok')",
             uuid.UUID(space.space_id),
         )
     deleted = await _ok(app, AGENT, "delete_source", _branch(space, source="api"))
@@ -184,8 +184,8 @@ async def _source_traces(app: FastAPI, space: ApiSpace) -> tuple[int, int]:
 async def _index_and_watch(app: FastAPI, space: ApiSpace) -> None:
     async with app.state.pool.acquire() as conn:
         await conn.execute(
-            "INSERT INTO scan_files (space_id, branch_slug, source_slug, path, crc, statut) "
-            "VALUES ($1, 'work/principale', 'api', 'README.md', 'x', 'ok')",
+            "INSERT INTO scan_files (space_id, source_slug, path, crc, statut) "
+            "VALUES ($1, 'api', 'README.md', 'x', 'ok')",
             uuid.UUID(space.space_id),
         )
         await conn.execute(
@@ -197,9 +197,10 @@ async def _index_and_watch(app: FastAPI, space: ApiSpace) -> None:
 async def test_supprimer_une_source_publiee_garde_index_et_surveillance(
     app: FastAPI, space: ApiSpace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Ticket 2c4cb4b8 : la suppression n'est qu'un brouillon ; l'index de collecte et la
-    surveillance, partagés par la branche, attendent sa publication — comme à l'écran.
-    Seul le code descendu part tout de suite (ticket 1e5b3664)."""
+    """Ticket 2c4cb4b8 : la suppression n'est qu'un brouillon ; la surveillance, partagée
+    par la branche, attend sa publication — comme à l'écran. Le code descendu part tout de
+    suite (ticket 1e5b3664), et l'index de collecte avec le raw qu'il décrit : il est par
+    espace depuis la décision de Gael (ticket e59f8a26)."""
     removed: list[str] = []
 
     async def remove(_space_id: uuid.UUID, slug: str) -> None:
@@ -219,7 +220,7 @@ async def test_supprimer_une_source_publiee_garde_index_et_surveillance(
     assert deleted["changed_paths"] == ["sources/api/manifest.yaml"]
     assert "api" not in await _sources(app, space)
     assert "api" in await _sources(app, space, view="")
-    assert await _source_traces(app, space) == (1, 1)
+    assert await _source_traces(app, space) == (0, 1)
     assert removed == ["api"]
 
 
@@ -269,6 +270,49 @@ async def test_memes_refus_que_l_ecran_sans_ecriture(app: FastAPI, space: ApiSpa
         app, AGENT, "update_source", _branch(space, source="absente", label="x")
     )
     assert unknown["error"] == "source_not_found"
+
+
+async def test_declarer_une_source_collectee_ailleurs_avec_d_autres_reglages_refuse(
+    app: FastAPI, space: ApiSpace
+) -> None:
+    """Décision de Gael (ticket e59f8a26) : la même règle que l'écran, par la même
+    fonction. Le raw de `api` a été collecté dans l'espace (depuis une autre branche) avec
+    d'autres réglages : refus nommé, rien n'est écrit ; mêmes réglages : déclarée."""
+    from ossie_studio.sources.raw_store import CollectionInfo, db_store_collection
+
+    declared = await _ok(app, AGENT, "declare_source", _branch(space, **GIT_SOURCE))
+    params = declared["source"]["parameters"]  # tels que le service les normalise
+    await _ok(app, AGENT, "delete_source", _branch(space, source="api"))
+    async with app.state.pool.acquire() as conn:
+        await db_store_collection(
+            conn,
+            uuid.UUID(space.space_id),
+            "api",
+            before={},
+            after={"a.schema.yaml": "title: A\n"},
+            info=CollectionInfo(
+                branch_slug="work/autre",
+                source_type="git",
+                source_connection="github",
+                source_parameters={**params, "repository": "o/autre"},
+            ),
+        )
+    refused = await _refusal(app, AGENT, "declare_source", _branch(space, **GIT_SOURCE))
+    assert refused == {
+        "error": "source_collected_with_other_settings",
+        "slug": "api",
+        "fields": "parameters.repository",
+    }
+    assert await _sources(app, space) == {}
+    async with app.state.pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE raw_collections SET source_parameters = $2 "
+            "WHERE space_id = $1 AND source_slug = 'api'",
+            uuid.UUID(space.space_id),
+            params,
+        )
+    again = await _ok(app, AGENT, "declare_source", _branch(space, **GIT_SOURCE))
+    assert again["source"]["slug"] == "api"
 
 
 # --- Collecte -----------------------------------------------------------------------------

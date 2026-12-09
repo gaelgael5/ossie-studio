@@ -225,3 +225,36 @@ describe('useSourceCollect : la fin de collecte périme l’explorateur raw (tic
     expect(invalidated(client)).toEqual([])
   })
 })
+
+// Décision de Gael (ticket 3abe7ca7) : « Arrêter la collecte ».
+describe('useSourceCollect : arrêter la collecte', () => {
+  const RUNNING = { state: 'running', started_at: '2026-12-09T11:00:00Z' } as CollectJobStatus
+
+  it('arrête la tâche de la source : l’état « arrêtée » vient de la réponse, sans message d’erreur', async () => {
+    vi.spyOn(api, 'getCollectStatus').mockResolvedValue(RUNNING)
+    const stop = vi
+      .spyOn(api, 'stopCollect')
+      .mockResolvedValue({ state: 'stopped', started_at: RUNNING.started_at, error: null } as CollectJobStatus)
+    const { result } = setup({ spaceId: 's1', slug: 'a' })
+    await waitFor(() => expect(result.current.running).toBe(true))
+    act(() => result.current.stop())
+    await waitFor(() => expect(result.current.state).toBe('stopped'))
+    expect(stop).toHaveBeenCalledWith('s1', 'b1', 'a')
+    expect(result.current.running).toBe(false)
+    expect(result.current.messages).toEqual([])
+    expect(result.current.report).toBeNull()
+  })
+
+  it('arrêt refusé (inscription commencée) : le refus est dit, la collecte reste en cours', async () => {
+    vi.spyOn(api, 'getCollectStatus').mockResolvedValue(RUNNING)
+    vi.spyOn(api, 'stopCollect').mockRejectedValue(
+      new ApiRequestError({ error: 'collect_stop_too_late' }, 409),
+    )
+    const { result } = setup({ spaceId: 's1', slug: 'a' })
+    await waitFor(() => expect(result.current.running).toBe(true))
+    act(() => result.current.stop())
+    await waitFor(() => expect(result.current.messages).toHaveLength(1))
+    expect(result.current.messages[0]).toContain('ne peut plus être arrêtée')
+    expect(result.current.running).toBe(true)
+  })
+})

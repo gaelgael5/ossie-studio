@@ -17,6 +17,7 @@ from ossie_studio.sources.raw_store import (
     STATE_NEW,
     STATE_UNCHANGED,
     CollectionInfo,
+    RawRemovedError,
     db_delete_raw,
     db_get_raw_collection,
     db_get_raw_object,
@@ -401,7 +402,9 @@ async def test_raw_retire_pendant_une_collecte_l_etat_inscrit_est_complet(
     conn: asyncpg.Connection,
 ) -> None:
     """Critère 1 : `b` n'a pas changé entre les deux collectes, mais il a été retiré de
-    la base entre la lecture du départ et l'inscription — il doit y être à la fin."""
+    la base entre la lecture du départ et l'inscription — il doit y être à la fin. Sans
+    `require_existing` (collecteur sans collecte lue au départ) ; la collecte qui en avait
+    lu une abandonne, test suivant (décision de Gael)."""
     space_id = await _space(conn)
     await db_store_collection(
         conn, space_id, "api", before={}, after=_RAW_V1, info=CollectionInfo(source_head="1")
@@ -423,6 +426,96 @@ async def test_raw_retire_pendant_une_collecte_l_etat_inscrit_est_complet(
     assert found["b.schema.yaml"].previous == "title: B\n"
     collection = await db_get_raw_collection(conn, space_id, "api")
     assert collection is not None and collection.source_head == "2"
+
+
+async def test_raw_retire_pendant_une_collecte_qui_l_avait_lu_rien_n_est_inscrit(
+    conn: asyncpg.Connection,
+) -> None:
+    """Décision de Gael (ticket 4e64ba7b) : la collecte a lu une collecte précédente ; le
+    raw a quitté la base depuis (source supprimée dans un brouillon). L'inscription lève
+    `RawRemovedError` et n'écrit rien : ni objets, ni ligne de collecte, ni index."""
+    space_id = await _space(conn)
+    await db_store_collection(
+        conn, space_id, "api", before={}, after=_RAW_V1, info=CollectionInfo(source_head="1")
+    )
+    before = await db_load_raw_files(conn, space_id, "api")
+    await db_delete_raw(conn, space_id, "api")
+    with pytest.raises(RawRemovedError):
+        await db_store_collection(
+            conn,
+            space_id,
+            "api",
+            before=before,
+            after=_RAW_V2,
+            info=CollectionInfo(source_head="2"),
+            require_existing=True,
+        )
+    assert await db_load_raw_files(conn, space_id, "api") == {}
+    assert await db_get_raw_collection(conn, space_id, "api") is None
+
+
+async def test_collecte_qui_avait_lu_un_raw_toujours_present_s_inscrit(
+    conn: asyncpg.Connection,
+) -> None:
+    """Même règle, cas nominal : la collecte lue au départ est toujours là."""
+    space_id = await _space(conn)
+    await db_store_collection(
+        conn, space_id, "api", before={}, after=_RAW_V1, info=CollectionInfo(source_head="1")
+    )
+    before = await db_load_raw_files(conn, space_id, "api")
+    await db_store_collection(
+        conn,
+        space_id,
+        "api",
+        before=before,
+        after=_RAW_V2,
+        info=CollectionInfo(source_head="2"),
+        require_existing=True,
+    )
+    assert await db_load_raw_files(conn, space_id, "api") == _RAW_V2
+    collection = await db_get_raw_collection(conn, space_id, "api")
+    assert collection is not None and collection.source_head == "2"
+
+
+async def test_retrait_du_raw_emporte_l_index_de_travail_de_la_source(
+    conn: asyncpg.Connection,
+) -> None:
+    """Décision de Gael (ticket e59f8a26) : l'index de travail, par espace, décrit le raw
+    et part avec lui ; celui d'une autre source reste."""
+    space_id = await _space(conn)
+    for slug in ("api", "crm"):
+        await db_store_collection(
+            conn, space_id, slug, before={}, after=_RAW_V1, info=CollectionInfo()
+        )
+        await conn.execute(
+            "INSERT INTO scan_files (space_id, source_slug, path, crc, statut) "
+            "VALUES ($1, $2, 'a.cs', 'c', 'traite')",
+            space_id,
+            slug,
+        )
+    await db_delete_raw(conn, space_id, "api")
+    rows = await conn.fetch("SELECT source_slug FROM scan_files WHERE space_id = $1", space_id)
+    assert [r["source_slug"] for r in rows] == ["crm"]
+
+
+async def test_connexion_et_parametres_inscrits_avec_la_collecte(
+    conn: asyncpg.Connection,
+) -> None:
+    """Décision de Gael (ticket e59f8a26, migration 0097) : la collecte inscrit la
+    connexion et les paramètres de la source, rendus tels quels (JSON) ; une collecte qui
+    n'en donne pas laisse les paramètres inconnus (None)."""
+    space_id = await _space(conn)
+    params = {"repository": "o/api", "branch": "main", "exclusions": ["docs", "tests"]}
+    info = CollectionInfo(source_connection="github", source_parameters=params)
+    await db_store_collection(conn, space_id, "api", before={}, after=_RAW_V1, info=info)
+    found = await db_get_raw_collection(conn, space_id, "api")
+    assert found is not None
+    assert (found.source_connection, found.source_parameters) == ("github", params)
+    await db_store_collection(
+        conn, space_id, "api", before=_RAW_V1, after=_RAW_V1, info=CollectionInfo()
+    )
+    found = await db_get_raw_collection(conn, space_id, "api")
+    assert found is not None and found.source_parameters is None
 
 
 @pytest.mark.parametrize(

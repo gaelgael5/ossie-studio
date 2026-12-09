@@ -668,7 +668,8 @@ export interface SourceInput {
 }
 
 export interface CollectJobStatus {
-  state: 'idle' | 'running' | 'done' | 'failed'
+  /** `stopped` : arrêtée à la demande de la personne, rien d'inscrit (ticket 3abe7ca7). */
+  state: 'idle' | 'running' | 'done' | 'failed' | 'stopped'
   started_at?: string
   finished_at?: string | null
   report?: CollectReport | null
@@ -716,13 +717,6 @@ export interface CollectApiUsage {
   stopped: boolean
   refused?: boolean
   pending: number
-}
-/** Un commit publié qui a touché la source (l'historique est porté par Git). */
-export interface CollectionRun {
-  sha: string
-  author: string
-  date: string
-  message: string
 }
 
 export interface PluginParamItem {
@@ -1094,14 +1088,6 @@ export interface RawHistoryChange {
   before?: string
   after?: string
   required?: boolean
-}
-
-export interface RawHistoryCommit {
-  sha: string
-  author: string
-  date: string
-  message: string
-  changes: RawHistoryChange[]
 }
 
 /** Onglet « Changements » : ce que la dernière collecte a changé dans un objet, par
@@ -1567,13 +1553,6 @@ export interface ReviewApplyBody {
   remove_fields: ReviewFieldRef[]
   remove_objects: string[]
   retain_objects: string[]
-}
-
-export interface ReviewHistoryCommit {
-  sha: string
-  author: string
-  date: string
-  message: string
 }
 
 export interface RailLine {
@@ -5696,9 +5675,12 @@ export const api = {
     ),
   getCollectStatus: (spaceId: string, branchId: string, slug: string) =>
     apiFetch<CollectJobStatus>(`/api/spaces/${spaceId}/branches/${branchId}/sources/${slug}/collect`),
-  listCollections: (spaceId: string, branchId: string, slug: string) =>
-    apiFetch<{ collections: CollectionRun[] }>(
-      `/api/spaces/${spaceId}/branches/${branchId}/sources/${slug}/collections`,
+  // « Arrêter la collecte » (décision de Gael, ticket 3abe7ca7) : rend l'état une fois la
+  // tâche arrêtée ; refus `collect_stop_too_late` si l'inscription a commencé.
+  stopCollect: (spaceId: string, branchId: string, slug: string) =>
+    apiFetch<CollectJobStatus>(
+      `/api/spaces/${spaceId}/branches/${branchId}/sources/${slug}/collect/stop`,
+      { method: 'POST' },
     ),
   listSourceScan: (spaceId: string, branchId: string, slug: string) =>
     apiFetch<{ fichiers: ScanFileItem[] }>(
@@ -5745,10 +5727,6 @@ export const api = {
   getRawObject: (spaceId: string, branchId: string, slug: string, mode: RawExplorerMode, file: string) =>
     apiFetch<RawObjectDetail>(
       `/api/spaces/${spaceId}/branches/${branchId}/raw-explorer/${slug}/object?mode=${mode}&file=${encodeURIComponent(file)}`,
-    ),
-  getRawObjectHistory: (spaceId: string, branchId: string, slug: string, file: string) =>
-    apiFetch<{ commits: RawHistoryCommit[] }>(
-      `/api/spaces/${spaceId}/branches/${branchId}/raw-explorer/${slug}/object/history?file=${encodeURIComponent(file)}`,
     ),
   getRawObjectChanges: (spaceId: string, branchId: string, slug: string, file: string) =>
     apiFetch<RawObjectChanges>(
@@ -5984,10 +5962,6 @@ export const api = {
     apiFetch<{ ok: boolean; commit: string | null; domain_changes?: DomainChange[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/sources/${slug}/curation/review/apply`,
       { method: 'POST', body: JSON.stringify(body) },
-    ),
-  getReviewHistory: (spaceId: string, branchId: string, slug: string, path: string) =>
-    apiFetch<{ commits: ReviewHistoryCommit[] }>(
-      `/api/spaces/${spaceId}/branches/${branchId}/sources/${slug}/curation/review/history?path=${encodeURIComponent(path)}`,
     ),
   // « Rechercher les contrats » d'une source Git (ticket 56be38c6) : rien n'est
   // écrit dans le brouillon, le dépôt est seulement descendu.

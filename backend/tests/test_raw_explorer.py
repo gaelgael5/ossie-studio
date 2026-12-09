@@ -856,8 +856,8 @@ async def test_api_source_d_un_autre_brouillon_ecritures_refusees(
 async def _collected_from(
     app: FastAPI, sp: ApiSpace, branch: str, errors: list[str], seen: list[str]
 ) -> None:
-    """Une collecte de `app` lancée depuis `branch` : le raw de l'espace et l'index de
-    travail de cette branche, comme les inscrit `source_actions.collect`."""
+    """Une collecte de `app` lancée depuis `branch` : le raw de l'espace et son index de
+    travail (par espace, ticket e59f8a26), comme les inscrit `SourceCollector._run`."""
     import uuid as _uuid
 
     from ossie_studio.parsers.base import STATUT_ERREUR, STATUT_TRAITE
@@ -879,7 +879,6 @@ async def _collected_from(
         await db_replace_scan_files(
             conn,
             space_id=space,
-            branch_slug=branch,
             source_slug="app",
             files=[
                 FileStatus(path, "c", "", STATUT_ERREUR if path in errors else STATUT_TRAITE)
@@ -933,21 +932,31 @@ async def test_api_derniere_collecte_et_erreurs_d_une_collecte_lancee_d_une_autr
     assert [f["path"] for f in scan] == [customer]
 
 
-async def test_api_scan_sans_collecte_en_base_garde_celui_de_la_branche(
+async def test_api_raw_retire_l_index_de_travail_part_avec_lui_sur_toute_branche(
     sp: ApiSpace, app: FastAPI
 ) -> None:
-    """Critère 4 (ticket 822c2080) : sans raw en base (retiré par une suppression pas
-    encore publiée), l'onglet de la table de travail montre encore l'index de la branche."""
+    """Décision de Gael (ticket e59f8a26) : l'index est par espace et décrit le raw ; le raw
+    retiré (suppression dans un brouillon), une source redéclarée sous le même nom ne
+    montre plus l'index de l'ancienne, ni « dernière collecte », sur aucune branche
+    (critère 3). Le garder jusqu'à la publication (ticket 822c2080) le contredisait."""
     import uuid as _uuid
 
     from ossie_studio.sources.raw_store import db_delete_raw
 
     forge_edit(sp, {"sources/app/manifest.yaml": _manifest("app")})
     await _collected_from(app, sp, "work/principale", errors=[], seen=["src/Domain/Order.cs"])
+    child = await sp.client.post(
+        f"/api/spaces/{sp.space_id}/branches/child", json={"new_ref": "work/feature"}
+    )
+    assert child.status_code == 201, child.text
+    feature = f"/api/spaces/{sp.space_id}/branches/{child.json()['id']}"
     async with app.state.pool.acquire() as conn:
         await db_delete_raw(conn, _uuid.UUID(sp.space_id), "app")
-    scan = (await sp.client.get(f"{sp.base}/sources/app/scan")).json()["fichiers"]
-    assert [f["path"] for f in scan] == ["src/Domain/Order.cs"]
+    for base in (sp.base, feature):
+        scan = (await sp.client.get(f"{base}/sources/app/scan")).json()["fichiers"]
+        assert scan == [], base
+        sources = (await sp.client.get(f"{base}/raw-explorer")).json()["sources"]
+        assert [s["last_collect"] for s in sources if s["slug"] == "app"] == [None], base
 
 
 # --- Asset retenu atteint à travers un lien symbolique (ticket aa40657e) ---------------

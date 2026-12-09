@@ -237,13 +237,13 @@ async def _scan_count(app: FastAPI, sp: ApiSpace) -> int:
 async def _index_app(app: FastAPI, sp: ApiSpace) -> None:
     async with app.state.pool.acquire() as conn:
         await conn.execute(
-            "INSERT INTO scan_files (space_id, branch_slug, source_slug, path, crc, statut) "
-            "VALUES ($1, 'work/principale', 'app', 'a.cs', 'c', 'ok')",
+            "INSERT INTO scan_files (space_id, source_slug, path, crc, statut) "
+            "VALUES ($1, 'app', 'a.cs', 'c', 'ok')",
             uuid.UUID(sp.space_id),
         )
 
 
-async def test_source_publiee_index_garde_jusqu_a_la_publication(
+async def test_source_publiee_index_part_avec_le_raw_code_tout_de_suite(
     app: FastAPI, sp: ApiSpace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     removed: list[str] = []
@@ -257,15 +257,16 @@ async def test_source_publiee_index_garde_jusqu_a_la_publication(
 
     r = await sp.client.delete(f"{sp.base}/sources/app")
     assert r.status_code == 204, r.text
-    # Suppression dans le brouillon seulement : l'index reste (partagé) ; le code
-    # descendu part tout de suite, comme le raw (ticket 1e5b3664).
-    assert await _scan_count(app, sp) == 1 and removed == ["app"]
+    # Suppression dans le brouillon seulement : le raw quitte la base (ticket 1e5b3664) et
+    # l'index de travail, par espace, part avec lui (décision de Gael, ticket e59f8a26) ;
+    # le code descendu part tout de suite aussi.
+    assert await _scan_count(app, sp) == 0 and removed == ["app"]
 
     await set_credential(app, sp)
     r = await sp.client.post(f"{sp.base}/draft/publish", json={"comment": "retire app"})
     assert r.status_code == 200, r.text
     assert forge_read(sp, "sources/app/manifest.yaml") is None
-    # La publication retire de nouveau le code (sans effet) avec l'index.
+    # La publication retire de nouveau le code et l'index restés (sans effet ici).
     assert await _scan_count(app, sp) == 0 and set(removed) == {"app"}
 
 

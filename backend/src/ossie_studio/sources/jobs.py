@@ -27,6 +27,8 @@ from ossie_studio.sources.source_error import SourceError
 log = structlog.get_logger(__name__)
 
 RUNNING, DONE, FAILED = "running", "done", "failed"
+# Arrêtée à la demande de la personne (décision de Gael, ticket 3abe7ca7) : rien d'inscrit.
+STOPPED = "stopped"
 _KEEP_FINISHED = timedelta(hours=1)
 
 # (espace, branche, utilisateur, source) : chacun collecte dans SON brouillon.
@@ -61,6 +63,24 @@ class CollectJobs:
     def get(self, key: JobKey) -> CollectJob | None:
         return self._jobs.get(key)
 
+    def stop(self, key: JobKey) -> CollectJob | None:
+        """Arrête la collecte en cours pour cette clé (décision de Gael, ticket 3abe7ca7) :
+        la tâche est annulée, et c'est elle qui passe « arrêtée » en se déroulant, après
+        avoir rendu le verrou de la source, la connexion du pool et tué git. Sans collecte
+        en cours : rend la dernière tâche telle quelle (ou None), rien n'est fait.
+
+        Refus `collect_stop_too_late` une fois l'inscription commencée : la couper
+        laisserait un résultat partiel, ce que la décision exclut."""
+        job = self._jobs.get(key)
+        if job is None or job.state != RUNNING or job.task is None:
+            return job
+        if job.progress.committing:
+            raise SourceError("collect_stop_too_late", 409)
+        # Boucle d'événements unique : entre ce contrôle et l'annulation, la tâche ne peut
+        # pas entrer dans l'inscription ; l'annulation la trouve à une attente d'avant.
+        job.task.cancel()
+        return job
+
     def start(
         self, key: JobKey, run: Callable[[CollectProgress], Awaitable[dict[str, object]]]
     ) -> CollectJob:
@@ -91,6 +111,12 @@ class CollectJobs:
             log.exception("collect_job_crashed")
             job.error = {"error": "collect_failed", "error_args": {}, "status": 502}
             job.state = FAILED
+        except asyncio.CancelledError:
+            # `CancelledError` n'est pas une `Exception` : sans cette branche, une collecte
+            # arrêtée resterait « en cours » pour toujours. L'annulation est relancée.
+            log.info("collect_job_stopped")
+            job.state = STOPPED
+            raise
         finally:
             job.finished_at = datetime.now(UTC)
 

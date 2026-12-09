@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import shutil
 import socket
 import subprocess
@@ -256,3 +257,69 @@ async def test_fetch_fige_arrete_et_copie_gardee(tmp_path: Path, silent_forge: s
     assert exc.value.code == "forge_unreachable"
     assert time.monotonic() - started < 20
     assert _git(copy, "rev-parse", "HEAD") == first
+
+
+async def test_clone_arrete_par_la_personne_git_tue_copie_partielle_retiree_verrou_rendu(
+    tmp_path: Path, silent_forge: str
+) -> None:
+    """Décision de Gael (ticket 3abe7ca7) : « Arrêter la collecte » annule la tâche pendant
+    un clone figé. git est tué (jamais laissé orphelin, interdit du ticket), le clone
+    partiel retiré et le verrou de la source rendu, sans attendre les délais."""
+    downloader = SourceDownloader(tmp_path / "volume", git_timeout=3600, git_stall_seconds=3600)
+    space = uuid.uuid4()
+    target = tmp_path / "volume" / str(space) / "s"
+    port = silent_forge.split(":")[2].split("/")[0]
+    task = asyncio.create_task(downloader.download(space, "s", silent_forge, "main", "u", "j"))
+    for _ in range(100):  # le clone a démarré : un git parle à la forge muette
+        await asyncio.sleep(0.1)
+        if _git_processes(port):
+            break
+    assert _git_processes(port), "le clone n'a pas démarré"
+    started = time.monotonic()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert time.monotonic() - started < 10
+    assert _git_processes(port) == []
+    assert not target.exists()
+    assert not downloader._lock(str(target)).locked()
+
+
+async def test_fetch_arrete_par_la_personne_copie_retiree_la_suivante_reclone(
+    tmp_path: Path, silent_forge: str
+) -> None:
+    """Même arrêt pendant la mise à jour d'une copie : git tué peut y laisser un verrou que
+    la santé locale ne voit pas ; la copie est retirée et la descente suivante reclone."""
+    url, _work = _make_repo(tmp_path)
+    downloader = SourceDownloader(tmp_path / "volume", git_timeout=3600, git_stall_seconds=3600)
+    space = uuid.uuid4()
+    first = await downloader.download(space, "s", url, "main", "u", None)
+    copy = tmp_path / "volume" / str(space) / "s"
+    _git(copy, "remote", "set-url", "origin", silent_forge)
+    port = silent_forge.split(":")[2].split("/")[0]
+    task = asyncio.create_task(downloader.download(space, "s", silent_forge, "main", "u", None))
+    for _ in range(100):
+        await asyncio.sleep(0.1)
+        if _git_processes(port):
+            break
+    assert _git_processes(port), "le fetch n'a pas démarré"
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert _git_processes(port) == []
+    assert not copy.exists() and not downloader._lock(str(copy)).locked()
+    assert await downloader.download(space, "s", url, "main", "u", None) == first
+
+
+def _git_processes(port: str) -> list[str]:
+    """Les processus qui parlent à la forge muette, lus dans /proc (le conteneur du banc
+    n'a pas `pgrep`)."""
+    found: list[str] = []
+    for cmdline in Path("/proc").glob("[0-9]*/cmdline"):
+        try:
+            text = cmdline.read_bytes().replace(b"\0", b" ").decode(errors="replace")
+        except OSError:
+            continue  # processus terminé entre-temps
+        if f"127.0.0.1:{port}" in text:
+            found.append(cmdline.parent.name)
+    return found

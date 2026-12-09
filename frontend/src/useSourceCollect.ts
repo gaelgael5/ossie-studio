@@ -95,11 +95,10 @@ export function useSourceCollect(spaceId: string | null, branchId: string | null
   const job: CollectJobStatus | undefined = stale ? { state: 'running' } : status.data
 
   const state = job?.state ?? 'idle'
-  // Fin de collecte : l'historique des collectes et le brouillon ont changé.
+  // Fin de collecte : le brouillon a pu changer (passe de validation demandée).
   const previous = useRef(state)
   useEffect(() => {
     if (previous.current === 'running' && state !== 'running') {
-      void queryClient.invalidateQueries({ queryKey: ['collections'] })
       void queryClient.invalidateQueries({ queryKey: ['draft'] })
       refreshWatchSignals(queryClient)
       if (state === 'done') refreshRawLayer(queryClient)
@@ -107,13 +106,31 @@ export function useSourceCollect(spaceId: string | null, branchId: string | null
     previous.current = state
   }, [state, queryClient])
 
+  // Arrêt (décision de Gael, ticket 3abe7ca7) : la réponse porte l'état final de la tâche,
+  // rangé sous la source visée au clic (variables, comme pour `start`).
+  const stopper = useMutation({
+    mutationFn: (target: { spaceId: string; branchId: string; slug: string }) =>
+      api.stopCollect(target.spaceId, target.branchId, target.slug),
+    onSuccess: (r, target) => {
+      queryClient.setQueryData<CollectJobStatus>(['collect-status', target.spaceId, target.branchId, target.slug], r)
+    },
+  })
+  const stopTarget = stopper.variables
+  const stopMine =
+    stopTarget !== undefined &&
+    stopTarget.spaceId === spaceId &&
+    stopTarget.branchId === branchId &&
+    stopTarget.slug === slug
+
   const report: CollectReport | null = state === 'done' ? (job?.report ?? null) : null
   const messages: string[] =
     mine && start.isError
       ? errorMessages(t, start.error)
-      : state === 'failed' && job?.error
-        ? [translateError(t, job.error)]
-        : []
+      : stopMine && stopper.isError && state === 'running'
+        ? errorMessages(t, stopper.error)
+        : state === 'failed' && job?.error
+          ? [translateError(t, job.error)]
+          : []
   return {
     start: (force: boolean) => {
       if (!ready) return
@@ -125,6 +142,11 @@ export function useSourceCollect(spaceId: string | null, branchId: string | null
         previousStartedAt: status.data?.started_at ?? null,
       })
     },
+    stop: () => {
+      if (!ready) return
+      stopper.mutate({ spaceId: spaceId as string, branchId: branchId as string, slug })
+    },
+    stopping: stopMine && stopper.isPending,
     running: waiting || state === 'running',
     startedAt: job?.started_at ?? null,
     progress: job?.progress ?? null,
