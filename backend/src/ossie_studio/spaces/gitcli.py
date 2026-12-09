@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
+import re
 import signal
 from pathlib import Path
 
@@ -118,6 +119,45 @@ async def show_blobs(
                 result[path] = out[pos : pos + size]
             pos += size + 1  # contenu puis saut de ligne final
         # « missing » : une seule ligne, rien à sauter
+    return result
+
+
+_BLOB_SHA = re.compile(r"^[0-9a-f]{4,64}$")
+
+
+async def read_blobs(cwd: Path, env: dict[str, str], shas: list[str]) -> dict[str, bytes | None]:
+    """Octets de chaque blob désigné par son empreinte (None s'il est absent de la copie,
+    ou si ce n'est pas un blob), en UN seul processus `git cat-file --batch` (ticket
+    e8ad7ffa : deux `git cat-file blob` par objet du brouillon, sous le verrou de la
+    copie, figeaient la branche pour des milliers de fichiers)."""
+    # Seules des empreintes hexadécimales sont demandées : `--batch` lit aussi des
+    # expressions (`HEAD:chemin`) qui désigneraient autre chose que le blob attendu.
+    asked = list(dict.fromkeys(s for s in shas if _BLOB_SHA.fullmatch(s)))
+    result: dict[str, bytes | None] = dict.fromkeys(shas)
+    if not asked:
+        return result
+    proc = await asyncio.create_subprocess_exec(
+        "git",
+        "cat-file",
+        "--batch",
+        cwd=str(cwd),
+        env=env,
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    out, _ = await proc.communicate("".join(f"{sha}\n" for sha in asked).encode())
+    pos = 0
+    for sha in asked:
+        end = out.index(b"\n", pos)
+        header = out[pos:end].decode(errors="replace").split()
+        pos = end + 1
+        if len(header) == 3 and header[2].isdigit():
+            size = int(header[2])
+            if header[1] == "blob":
+                result[sha] = out[pos : pos + size]
+            pos += size + 1
+        # « missing » ou « ambiguous » : une seule ligne, rien à sauter
     return result
 
 

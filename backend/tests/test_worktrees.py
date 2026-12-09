@@ -300,3 +300,20 @@ async def test_verrou_de_base_pris_sur_la_connexion_de_l_appelant(app: FastAPI) 
                 await pool.release(conn)
         advisory = "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND granted"
         assert await mine.fetchval(advisory) == 0
+
+
+async def test_branche_absente_dont_le_nom_termine_une_autre_part_de_la_base(
+    tmp_path: Path,
+) -> None:
+    """Ticket 983e89f0, critère 5 : `work/ossie/alice` existe, `ossie/alice` non. La
+    branche personnelle est tenue pour absente : elle part de la base, pas de l'autre."""
+    url = _seed_bare(tmp_path)
+    service, manager = _service(tmp_path)
+    space_id = uuid.uuid4()
+    env = manager.env_for("alice", None)
+    async with service.open(space_id, BASE, url, "x", None, branch="work/ossie/alice") as ws:
+        ws.write([PublishObject("autre.yaml", None, b"autre\n")])
+        await ws.commit("autre branche", "Alice", "alice@exemple.org")
+        await ws.push(env)
+    async with service.open(space_id, BASE, url, "x", None, branch="ossie/alice") as ws:
+        assert ws.created and not (ws.path / "autre.yaml").exists()

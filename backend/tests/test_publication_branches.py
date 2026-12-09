@@ -18,6 +18,7 @@ from httpx import AsyncClient
 from ossie_studio.api import publish as publish_api
 from ossie_studio.forges.base import PR_MERGED, PR_OPEN, ForgeError, PullRequest
 from ossie_studio.parsers.conventions import load_schema
+from ossie_studio.spaces.workdir import WorkdirError
 from tests import fake_forge
 from tests.conftest import create_plain_user, db_fetchrow, wire_fake_idp
 from tests.space_fixture import (
@@ -409,6 +410,32 @@ async def test_fusion_faite_mais_relecture_en_echec_la_publication_est_reglee_en
     assert (row["status"], row["outcome"], row["pr_id"]) == ("pending", "pr", "1")
     ready = await _readiness(app, sp)
     assert "publication_pending" not in ready["reasons"] and ready["queue"] == 0
+    assert (await _publication_row(app))["status"] == "merged"
+    assert await _draft_count(sp) == 0
+
+
+async def test_fusion_faite_mais_reglement_du_brouillon_en_echec_la_publication_est_faite(
+    app: FastAPI, sp: ApiSpace, forge: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ticket f9816660, critère 4 : la forge a fusionné, puis la copie ne se réaligne pas
+    pour sortir le publié du brouillon. La réponse dit la publication faite (elle l'est),
+    sans 500 ; la relecture suivante de la forge la règle."""
+
+    async def unreachable(*_args: object, **_kwargs: object) -> bool:
+        raise WorkdirError("repo_access_lost")
+
+    await draft_write(app, sp, OBJ, {"a": 1})
+    await set_credential(app, sp)
+    await _caps(app, "spaces:pr_merge")
+    with monkeypatch.context() as patch:
+        patch.setattr(publish_api, "settle_merged", unreachable)
+        done = await _publish(sp)
+    assert done.status_code == 200, done.text
+    assert done.json()["outcome"] == "merged"
+    assert load_schema(forge_read(sp, OBJ) or "{}") == {"a": 1}
+    row = await _publication_row(app)
+    assert row is not None and (row["status"], row["pr_id"]) == ("pending", "1")
+    await _readiness(app, sp)
     assert (await _publication_row(app))["status"] == "merged"
     assert await _draft_count(sp) == 0
 

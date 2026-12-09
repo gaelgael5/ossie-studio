@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Any, Protocol
 
 import httpx
 
@@ -73,6 +73,65 @@ class ForgeError(Exception):
         super().__init__(code)
         self.code = code
         self.reason = reason
+
+
+# Ce que lève la lecture d'un corps qui n'a pas la forme attendue : pas du JSON
+# (`ValueError`), champ absent (`KeyError`), liste au lieu d'objet ou l'inverse
+# (`TypeError`, `AttributeError`). Une adresse fausse ou un portail de connexion répond
+# 200 avec une page HTML : c'est un refus nommé, jamais une erreur 500 (ticket 35a8631e).
+MALFORMED_BODY: tuple[type[Exception], ...] = (ValueError, KeyError, TypeError, AttributeError)
+
+
+def check_listing(response: httpx.Response, *, not_found: str = "forge_permission_denied") -> None:
+    """Lève le refus d'une forge sur une liste (dépôts, projets, branches) ; rien si la
+    réponse est un succès.
+
+    Ticket 35a8631e : tout statut d'erreur donnait « jeton invalide », qui fait ressaisir
+    un jeton bon. Seul un jeton refusé (401, ou 203 et redirection vers la page de
+    connexion) le dit ; un 403 (droit, quota) ou un 404 (objet invisible pour ce jeton)
+    dit le droit manquant ; le reste, la forge injoignable. Jamais le corps de la réponse
+    dans l'erreur (contrat des forges)."""
+    status = response.status_code
+    if status == 401 or status == 203 or 300 <= status < 400:
+        raise ForgeError("connection_token_invalid")
+    if status == 403:
+        raise ForgeError("forge_permission_denied")
+    if status == 404:
+        raise ForgeError(not_found)
+    if status >= 400:
+        raise ForgeError("connection_url_unreachable")
+
+
+def identity_field(response: httpx.Response, field: str) -> str:
+    """L'identité du compte dans la réponse de vérification d'une connexion.
+
+    Ticket cfc6baf5 : l'adresse est une saisie libre ; un site quelconque ou un portail
+    de connexion répond 200 avec une page HTML, ou un JSON sans l'identité. C'est une
+    adresse qui n'est pas celle de la forge (`connection_url_unreachable`), pas une
+    erreur 500 ; une identité vide n'est jamais rendue. Le corps n'entre pas dans
+    l'erreur (il peut contenir une page de connexion, voire le jeton en écho)."""
+    try:
+        value = response.json().get(field)
+    except MALFORMED_BODY as exc:
+        raise ForgeError("connection_url_unreachable") from exc
+    if not isinstance(value, str) or not value.strip():
+        raise ForgeError("connection_url_unreachable")
+    return value
+
+
+def listing_body(response: httpx.Response, key: str | None = None) -> list[Any]:
+    """La liste que porte une réponse réussie (le corps, ou son champ `key`) ; un corps
+    d'une autre forme est un refus nommé (ticket 35a8631e) : un objet vide lu comme une
+    liste vide passerait pour « aucun dépôt »."""
+    try:
+        data = response.json()
+    except ValueError as exc:
+        raise ForgeError("connection_url_unreachable") from exc
+    if key is not None:
+        data = data.get(key) if isinstance(data, dict) else None
+    if not isinstance(data, list):
+        raise ForgeError("connection_url_unreachable")
+    return data
 
 
 # --- Pull requests (epic « Publication par branche personnelle », enabler 9200614c) -------

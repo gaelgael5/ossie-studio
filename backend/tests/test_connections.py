@@ -261,6 +261,77 @@ async def test_depots_lisibles_pagines(admin_client: AsyncClient, app: FastAPI) 
     assert body["repositories"][0]["clone_url"].startswith("https://github.com/")
 
 
+def _forge_answers(app: FastAPI, handler: object) -> None:
+    """La forge de la connexion répond par `handler` (ou ne répond pas)."""
+    from httpx import MockTransport
+
+    app.state.http_client_factory = lambda: AsyncClient(transport=MockTransport(handler))  # type: ignore[arg-type]
+
+
+async def test_listes_forge_injoignable_ou_refus_erreur_nommee(
+    admin_client: AsyncClient, app: FastAPI
+) -> None:
+    """Ticket 35a8631e : la forge ne répond pas → 400 `connection_url_unreachable`, pas
+    500 ; elle refuse le droit (403) → 400 `forge_permission_denied`, pas « jeton
+    invalide », avec une raison vide (l'écran l'insère dans son message)."""
+    import httpx
+
+    await _create(admin_client)
+    connection_id = await db_fetchval(app, "SELECT id FROM connections")
+    routes = (
+        f"/api/connections/{connection_id}/repositories",
+        f"/api/connections/{connection_id}/branches?repo=octocat/r",
+    )
+
+    def down(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("forge injoignable", request=request)
+
+    _forge_answers(app, down)
+    for route in routes:
+        response = await admin_client.get(route)
+        assert response.status_code == 400, response.text
+        assert response.json()["error"] == "connection_url_unreachable"
+    _forge_answers(app, lambda _r: httpx.Response(403, json={"message": "rate limit"}))
+    for route in routes:
+        response = await admin_client.get(route)
+        assert response.status_code == 400, response.text
+        assert response.json() == {
+            "error": "forge_permission_denied",
+            "error_args": {"reason": ""},
+        }
+
+
+async def test_adresse_qui_n_est_pas_une_forge_refus_nomme_a_la_creation_et_au_test(
+    admin_client: AsyncClient, app: FastAPI
+) -> None:
+    """Ticket cfc6baf5, critères 1 et 4 : l'adresse répond 200 avec une page HTML
+    (portail de connexion, autre site). Création : 400 nommé, rien d'enregistré. Test
+    d'une connexion existante : 200, la connexion passe en erreur avec le code."""
+    import httpx
+
+    def portal(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text="<html>Connexion</html>")
+
+    slug = await _secret(admin_client, slug="gh-portail")
+    wired = app.state.http_client_factory
+    _forge_answers(app, portal)
+    refused = await admin_client.post(
+        "/api/connections",
+        json={"label": "Portail", "forge": "github", "url": URL, "secret_slug": slug},
+    )
+    assert refused.status_code == 400, refused.text
+    assert refused.json()["error"] == "connection_url_unreachable"
+    assert await db_fetchval(app, "SELECT count(*) FROM connections") == 0
+    app.state.http_client_factory = wired
+    await _create(admin_client)
+    connection_id = await db_fetchval(app, "SELECT id FROM connections")
+    _forge_answers(app, portal)
+    tested = await admin_client.post(f"/api/connections/{connection_id}/test")
+    assert tested.status_code == 200, tested.text
+    body = tested.json()
+    assert (body["last_status"], body["last_error_code"]) == ("error", "connection_url_unreachable")
+
+
 async def test_payload_utilisee_par(admin_client: AsyncClient) -> None:
     await _create(admin_client)
     c = (await admin_client.get("/api/connections")).json()["connections"][0]

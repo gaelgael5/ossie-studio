@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from typing import Any
 
 import httpx
 import pytest
@@ -298,3 +299,218 @@ def test_github_et_gitlab_nom_du_depot_inchange() -> None:
     gitlab = GitLabStrategy()
     assert github.repo_name("https://github.com", "https://github.com/octocat/r.git") == "octocat/r"
     assert gitlab.repo_name("https://gitlab.x.org/", "https://gitlab.x.org/g/sous/p") == "g/sous/p"
+
+
+# --- Listes de dépôts et de branches : la vraie cause d'un échec (ticket 35a8631e) -----------
+
+_FORGES = (
+    (GitHubStrategy(), "https://github.com", "octocat/repo"),
+    (GitLabStrategy(), "https://gitlab.exemple", "groupe/projet"),
+    (AzureDevOpsStrategy(), "https://dev.azure.com/org", "projet/depot"),
+)
+_FORGE_IDS = ["github", "gitlab", "azure"]
+
+
+async def _listing_codes(strategy: Any, url: str, repo: str, handler: object) -> list[str]:
+    """Le code levé par `list_repositories` puis par `list_branches`."""
+    calls = (
+        lambda c: strategy.list_repositories(c, url, "t"),
+        lambda c: strategy.list_branches(c, url, "t", repo),
+    )
+    codes: list[str] = []
+    for call in calls:
+        async with _client(handler) as client:
+            with pytest.raises(ForgeError) as exc:
+                await call(client)
+        codes.append(exc.value.code)
+    return codes
+
+
+def _down(request: httpx.Request) -> httpx.Response:
+    raise httpx.ConnectError("forge injoignable", request=request)
+
+
+def _timeout(request: httpx.Request) -> httpx.Response:
+    raise httpx.ReadTimeout("délai dépassé", request=request)
+
+
+@pytest.mark.parametrize(("strategy", "url", "repo"), _FORGES, ids=_FORGE_IDS)
+@pytest.mark.parametrize("handler", [_down, _timeout], ids=["coupee", "delai"])
+async def test_liste_forge_injoignable_url_injoignable(
+    strategy: Any, url: str, repo: str, handler: object
+) -> None:
+    """Critère 1 : réseau coupé ou délai dépassé → `connection_url_unreachable`, pas une
+    exception httpx (500 côté route)."""
+    codes = await _listing_codes(strategy, url, repo, handler)
+    assert codes == ["connection_url_unreachable", "connection_url_unreachable"]
+
+
+@pytest.mark.parametrize(("strategy", "url", "repo"), _FORGES, ids=_FORGE_IDS)
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [
+        (503, "connection_url_unreachable"),
+        (500, "connection_url_unreachable"),
+        (401, "connection_token_invalid"),
+        (403, "forge_permission_denied"),
+    ],
+)
+async def test_liste_statut_d_erreur_rend_sa_vraie_cause(
+    strategy: Any, url: str, repo: str, status: int, expected: str
+) -> None:
+    """Critère 2 : 5xx → forge injoignable ; 401 → jeton invalide ; 403 (droit, quota) →
+    `forge_permission_denied`, jamais « jeton invalide »."""
+
+    def handler(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(status, json={"message": "API rate limit exceeded"})
+
+    assert await _listing_codes(strategy, url, repo, handler) == [expected, expected]
+
+
+@pytest.mark.parametrize(("strategy", "url", "repo"), _FORGES, ids=_FORGE_IDS)
+async def test_branches_d_un_depot_inconnu_ne_disent_pas_jeton_invalide(
+    strategy: Any, url: str, repo: str
+) -> None:
+    """Critère 3 : 404 sur les branches d'un dépôt → `forge_permission_denied` (inconnu ou
+    invisible pour ce jeton)."""
+
+    def handler(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(404, json={"message": "Not Found"})
+
+    async with _client(handler) as client:
+        with pytest.raises(ForgeError) as exc:
+            await strategy.list_branches(client, url, "t", repo)
+    assert exc.value.code == "forge_permission_denied"
+
+
+@pytest.mark.parametrize("status", [203, 302])
+async def test_azure_redirection_sur_une_liste_reste_jeton_refuse(status: int) -> None:
+    """Écueil du ticket 35a8631e : pour Azure, 203 ou redirection = jeton refusé."""
+
+    def handler(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(status)
+
+    codes = await _listing_codes(*_FORGES[2], handler)
+    assert codes == ["connection_token_invalid", "connection_token_invalid"]
+
+
+@pytest.mark.parametrize(
+    ("strategy", "url"),
+    [(GitHubStrategy(), "https://github.com"), (GitLabStrategy(), "https://gitlab.exemple")],
+    ids=["github", "gitlab"],
+)
+async def test_echec_a_la_deuxieme_page_pas_de_liste_partielle(strategy: Any, url: str) -> None:
+    """Critère 4 : la deuxième page échoue ; la liste n'est pas rendue tronquée."""
+    item = {"full_name": "a/b", "html_url": "x", "path_with_namespace": "a/b", "web_url": "x"}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.params.get("page", "1") != "1":
+            return httpx.Response(503)
+        return httpx.Response(200, json=[item] * 100)
+
+    async with _client(handler) as client:
+        with pytest.raises(ForgeError) as exc:
+            await strategy.list_repositories(client, url, "t")
+    assert exc.value.code == "connection_url_unreachable"
+
+
+@pytest.mark.parametrize(("strategy", "url", "repo"), _FORGES, ids=_FORGE_IDS)
+@pytest.mark.parametrize(
+    "body",
+    [b"<html>Connexion</html>", b'{"message": "ok"}', b'["x", 3]', b"[{}]", b'"texte"'],
+    ids=["html", "objet", "liste-de-scalaires", "elements-incomplets", "chaine"],
+)
+async def test_liste_corps_inattendu_refus_nomme(
+    strategy: Any, url: str, repo: str, body: bytes
+) -> None:
+    """Critère 5 : un 200 dont le corps n'est pas la liste attendue → refus nommé, pas une
+    exception de lecture (500 côté route)."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/_apis/projects"):
+            # Azure : la liste des projets se lit, celle des dépôts non.
+            return httpx.Response(200, json={"value": [{"name": "projet"}]})
+        return httpx.Response(200, content=body)
+
+    codes = await _listing_codes(strategy, url, repo, handler)
+    assert codes == ["connection_url_unreachable", "connection_url_unreachable"]
+
+
+# --- Vérifier une connexion : 200 sans le JSON attendu (ticket cfc6baf5) --------------------
+
+_VERIFIED = (
+    (GitHubStrategy(), "https://ghe.exemple.fr", "/api/v3/user", "login"),
+    (GitLabStrategy(), "https://gitlab.exemple.fr", "/api/v4/user", "username"),
+)
+_VERIFIED_IDS = ["github", "gitlab"]
+
+
+@pytest.mark.parametrize(("strategy", "url", "path", "field"), _VERIFIED, ids=_VERIFIED_IDS)
+@pytest.mark.parametrize(
+    "body",
+    [b"<html>Connexion</html>", b"{}", b"null", b'["x"]', None, ""],
+    ids=["html", "objet-vide", "null", "liste", "champ-null", "champ-vide"],
+)
+async def test_verify_corps_inattendu_refus_nomme(
+    strategy: Any, url: str, path: str, field: str, body: bytes | str | None
+) -> None:
+    """Critères 1 et 2 : 200 avec une page HTML, un JSON sans l'identité (absente, nulle,
+    vide) ou une liste → refus nommé `connection_url_unreachable`, jamais une identité
+    ni une exception de lecture (500 côté route)."""
+    content = body if isinstance(body, bytes) else json.dumps({field: body}).encode()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == path
+        return httpx.Response(200, content=content)
+
+    async with _client(handler) as client:
+        with pytest.raises(ForgeError) as exc:
+            await strategy.verify(client, url, "t")
+    assert exc.value.code == "connection_url_unreachable"
+
+
+@pytest.mark.parametrize(("strategy", "url", "path", "field"), _VERIFIED, ids=_VERIFIED_IDS)
+@pytest.mark.parametrize("status", [203, 302])
+async def test_verify_redirection_jeton_refuse(
+    strategy: Any, url: str, path: str, field: str, status: int
+) -> None:
+    """Critère 3 : 203 ou redirection (page de connexion) → refus nommé, pas une identité."""
+
+    def handler(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(status, json={field: "quelqu-un"})
+
+    async with _client(handler) as client:
+        with pytest.raises(ForgeError) as exc:
+            await strategy.verify(client, url, "t")
+    assert exc.value.code == "connection_token_invalid"
+
+
+@pytest.mark.parametrize(("strategy", "url", "path", "field"), _VERIFIED, ids=_VERIFIED_IDS)
+async def test_verify_write_corps_inattendu_refus_nomme(
+    strategy: Any, url: str, path: str, field: str
+) -> None:
+    """Critère 5 : l'identité se lit, la réponse du dépôt n'est pas du JSON → refus nommé."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == path:
+            return httpx.Response(200, json={field: "moi"})
+        return httpx.Response(200, text="<html>Connexion</html>")
+
+    async with _client(handler) as client:
+        with pytest.raises(ForgeError) as exc:
+            await strategy.verify_write(client, url, "org/depot", "t")
+    assert exc.value.code == "connection_url_unreachable"
+
+
+@pytest.mark.parametrize(("strategy", "url", "path", "field"), _VERIFIED, ids=_VERIFIED_IDS)
+@pytest.mark.parametrize("body", [b"<html>Connexion</html>", b'["main"]'], ids=["html", "liste"])
+async def test_branche_par_defaut_corps_inattendu_none(
+    strategy: Any, url: str, path: str, field: str, body: bytes
+) -> None:
+    """Écueil du ticket : la présélection avale toute erreur, corps inattendu compris."""
+
+    def handler(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=body)
+
+    async with _client(handler) as client:
+        assert await strategy.default_branch(client, url, "t", "org/depot") is None

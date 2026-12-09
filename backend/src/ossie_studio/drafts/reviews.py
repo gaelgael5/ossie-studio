@@ -30,6 +30,7 @@ from typing import Any
 import asyncpg
 import structlog
 
+from ossie_studio.api.publish import _open_or_adopt_pr
 from ossie_studio.credentials.service import resolve_personal_token
 from ossie_studio.crypto import CryptoService
 from ossie_studio.doc_index.store import ViewKey
@@ -528,7 +529,12 @@ async def accept(
         async with state.http_client_factory() as client:
             pr_id = publication.pr_id
             if publication.outcome == OUTCOME_READY or not pr_id:
-                pr = await strategy.open_pull_request(
+                # Ticket 536f2f3e : un essai interrompu entre l'ouverture de la PR et son
+                # enregistrement laisse une PR que la publication ne connaît pas ; ouvrir
+                # de nouveau échouait (`forge_refused`) à chaque essai. Même reprise que
+                # « Publier » (ticket c0e5d9c0), avec sa garde contre les PR de fork.
+                pr = await _open_or_adopt_pr(
+                    strategy,
                     client,
                     access.forge_url,
                     secret,

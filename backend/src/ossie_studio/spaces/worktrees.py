@@ -46,6 +46,7 @@ from ossie_studio.spaces.workdir import (
     WorkdirError,
     WorkdirManager,
     access_code,
+    remote_head_exists,
     write_objects,
 )
 
@@ -280,8 +281,9 @@ class TempWorkspaces:
         """Le point de départ : `origin/<branch>`, ou `origin/<base>` pour une branche
         absente de la forge ou recréée."""
         if not from_base and branch != base:
-            code, out, _ = await run_git(["ls-remote", "--heads", "origin", branch], copy, env)
-            if code == 0 and out.strip():
+            # Nom exact, pas une fin de nom (ticket 983e89f0) : `ossie/alice` ne doit pas
+            # partir de `work/ossie/alice`.
+            if await remote_head_exists(copy, branch, env):
                 code, _, err = await run_git(
                     ["fetch", "-q", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}"],
                     copy,
@@ -290,7 +292,6 @@ class TempWorkspaces:
                 if code != 0:
                     raise WorkdirError(access_code(classify(err)))
                 return f"refs/remotes/origin/{branch}", False
-        code, out, _ = await run_git(["ls-remote", "--heads", "origin", base], copy, env)
-        if code != 0 or not out.strip():
+        if not await remote_head_exists(copy, base, env):
             raise WorkdirError("branch_not_found")
         return f"refs/remotes/origin/{base}", branch != base

@@ -11,6 +11,7 @@ import json
 import subprocess
 import uuid
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -19,10 +20,11 @@ import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
-from ossie_studio.drafts import settle
+from ossie_studio.drafts import reviews, settle
 from ossie_studio.drafts.store import DraftObject
 from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.parsers.conventions import load_schema
+from ossie_studio.spaces.workdir import WorkdirError
 from tests import fake_forge
 from tests.conftest import create_plain_user, db_fetch, login, wire_fake_idp
 from tests.space_fixture import (
@@ -540,3 +542,243 @@ async def test_traiter_et_corriger_avec_une_seule_connexion_libre(
     assert committed.status_code == 200, committed.text
     assert load_schema(forge_read(sp, OBJ, ref=published["branch"]) or "{}") == {"a": 2}
     assert app.state.worktrees.open_paths() == []
+
+
+# --- Ticket f9816660 : les refus de la copie de travail sous leur code ---------------------
+
+
+def _refusing(code: str) -> Any:
+    """Un `TempWorkspaces.open` qui refuse d'ouvrir avec `code`."""
+
+    @asynccontextmanager
+    async def refuse(*_args: object, **_kwargs: object) -> AsyncIterator[None]:
+        raise WorkdirError(code)
+        yield  # pragma: no cover
+
+    return refuse
+
+
+@pytest.mark.parametrize(
+    ("code", "status"),
+    [
+        ("worktree_quota_open", 503),
+        ("worktree_busy", 409),
+        ("repo_access_lost", 503),
+        ("quota-reel", 503),
+    ],
+)
+async def test_traiter_refus_de_la_copie_code_nomme_et_bail_relache(
+    app: FastAPI,
+    sp: ApiSpace,
+    client: AsyncClient,
+    author: Person,
+    forge: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    code: str,
+    status: int,
+) -> None:
+    """Ticket f9816660, critère 1 : « Traiter » refusé par l'espace de travail temporaire
+    (quota, base occupée, forge injoignable) rend le code et son statut, pas 500 ; le
+    bail n'est pas gardé, la publication reste traitable."""
+    await _write(app, sp, author.user_id, OBJ, {"a": 1})
+    published = await _publish(app, sp, author, "Une")
+    await _reviewer_caps(app, "spaces:pr_merge")
+    if code == "quota-reel":
+        monkeypatch.setattr(app.state.worktrees, "_max_open", 0)
+        code = "worktree_quota_open"
+    else:
+        monkeypatch.setattr(app.state.worktrees, "open", _refusing(code))
+    pub_id = published["publication"]["id"]
+    refused = await client.post(f"{sp.base}/draft/publications/{pub_id}/review")
+    assert refused.status_code == status, refused.text
+    assert refused.json()["error"] == code
+    monkeypatch.undo()
+    monkeypatch.setattr(settle, "RECONCILE_EVERY_SECONDS", 0)
+    queue = await _queue(app, sp, client)
+    assert queue["review"] is None
+    assert queue["items"][0]["reviewer"] is None and queue["items"][0]["processable"] is True
+
+
+@pytest.mark.parametrize(
+    ("route", "replaced"),
+    [("release", "end_review"), ("refuse", "settle_returned"), ("accept", "settle_merged")],
+)
+async def test_traitement_refus_de_la_copie_rend_son_code(
+    app: FastAPI,
+    sp: ApiSpace,
+    client: AsyncClient,
+    author: Person,
+    forge: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    route: str,
+    replaced: str,
+) -> None:
+    """Ticket f9816660, critère 2 : « Arrêter le traitement », « Refuser », « Accepter et
+    fusionner » : la copie de la branche ne se réaligne pas → le code, jamais 500."""
+    await _profile(app, AUTHOR, "spaces:pr_open")
+    await _start_review(app, sp, client, author)
+    await set_credential(app, sp)
+
+    async def unreachable(*_args: object, **_kwargs: object) -> bool:
+        raise WorkdirError("repo_access_lost")
+
+    await _queue(app, sp, client)  # passes de validation : « Accepter » les exige
+    monkeypatch.setattr(reviews, replaced, unreachable)
+    body = {"comment": ""} if route == "refuse" else None
+    response = await client.post(f"{sp.base}/draft/publications/review/{route}", json=body)
+    assert response.status_code == 503, response.text
+    assert response.json()["error"] == "repo_access_lost"
+
+
+async def test_file_et_etat_s_affichent_quand_le_reglement_d_une_pr_echoue(
+    app: FastAPI,
+    sp: ApiSpace,
+    client: AsyncClient,
+    author: Person,
+    forge: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ticket f9816660, critère 3 : la PR a été fusionnée sur la forge, mais la copie ne se
+    réaligne pas pour régler la publication. La file et l'état de publication
+    s'affichent ; la publication reste en attente et sera réglée plus tard."""
+    await _profile(app, AUTHOR, "spaces:pr_open")
+    await _write(app, sp, author.user_id, OBJ, {"a": 1})
+    published = await _publish(app, sp, author, "Fusionnée ailleurs")
+    [pulls] = forge.state.pulls.values()
+    pulls[0]["state"], pulls[0]["merged"] = "closed", True
+
+    async def unreachable(*_args: object, **_kwargs: object) -> bool:
+        raise WorkdirError("repo_access_lost")
+
+    monkeypatch.setattr(settle, "settle_merged", unreachable)
+    queue = await _queue(app, sp, client)
+    assert [i["id"] for i in queue["items"]] == [published["publication"]["id"]]
+    readiness = await client.get(f"{sp.base}/draft/readiness")
+    assert readiness.status_code == 200, readiness.text
+    monkeypatch.undo()
+    monkeypatch.setattr(settle, "RECONCILE_EVERY_SECONDS", 0)
+    # La copie de nouveau joignable : la relecture suivante règle la publication.
+    assert (await _queue(app, sp, client))["items"] == []
+
+
+# --- Ticket 536f2f3e : « Accepter et fusionner » rejoué ------------------------------------
+
+
+async def _ready_in_review(
+    app: FastAPI, sp: ApiSpace, client: AsyncClient, author: Person
+) -> dict[str, Any]:
+    """Une publication « prête » (l'auteur n'a pas le droit d'ouvrir une PR), prise en
+    traitement par le relecteur, qui a le droit de fusion."""
+    await _write(app, sp, author.user_id, OBJ, {"a": 1})
+    published = await _publish(app, sp, author, "Prête")
+    assert published["outcome"] == "ready"
+    await _reviewer_caps(app, "spaces:pr_merge")
+    await set_credential(app, sp)
+    pub_id = published["publication"]["id"]
+    assert (await client.post(f"{sp.base}/draft/publications/{pub_id}/review")).status_code == 200
+    return published
+
+
+async def _accept_interrupted_before_record(
+    client: AsyncClient, sp: ApiSpace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """« Accepter » ouvre la PR sur la forge, puis l'enregistrement de son id échoue."""
+
+    async def boom(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("base injoignable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(reviews, "db_set_pull_request", boom)
+        with pytest.raises(RuntimeError):
+            await client.post(f"{sp.base}/draft/publications/review/accept")
+
+
+async def test_accepter_rejoue_apres_un_refus_de_fusion_n_ouvre_pas_de_seconde_pr(
+    app: FastAPI,
+    sp: ApiSpace,
+    client: AsyncClient,
+    author: Person,
+    forge: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ticket 536f2f3e, critère 1 : la forge refuse la fusion au premier essai ; au
+    second, la PR enregistrée est reprise, aucune autre n'est ouverte, la publication
+    est soldée."""
+    published = await _ready_in_review(app, sp, client, author)
+    monkeypatch.setattr(fake_forge, "PROTECTED_BASES", {BASE})
+    refused = await client.post(f"{sp.base}/draft/publications/review/accept")
+    assert refused.status_code == 409 and refused.json()["error"] == "forge_merge_refused"
+    monkeypatch.setattr(fake_forge, "PROTECTED_BASES", set())
+    accepted = await client.post(f"{sp.base}/draft/publications/review/accept")
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["publication"]["status"] == "merged"
+    [pulls] = forge.state.pulls.values()
+    assert [(p["head"], p["merged"]) for p in pulls] == [(published["branch"], True)]
+
+
+async def test_accepter_apres_une_pr_ouverte_non_enregistree_la_reprend(
+    app: FastAPI,
+    sp: ApiSpace,
+    client: AsyncClient,
+    author: Person,
+    forge: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ticket 536f2f3e : la PR existe sur la forge sans que la publication la connaisse
+    (essai interrompu, comme au ticket c0e5d9c0). L'essai suivant la reprend au lieu
+    d'échouer sur `forge_refused` à chaque fois."""
+    published = await _ready_in_review(app, sp, client, author)
+    await _accept_interrupted_before_record(client, sp, monkeypatch)
+    [pulls] = forge.state.pulls.values()
+    assert [p["state"] for p in pulls] == ["open"]
+    accepted = await client.post(f"{sp.base}/draft/publications/review/accept")
+    assert accepted.status_code == 200, accepted.text
+    publication = accepted.json()["publication"]
+    assert (publication["status"], publication["pr_id"]) == ("merged", "1")
+    assert [(p["head"], p["merged"]) for p in pulls] == [(published["branch"], True)]
+    assert load_schema(forge_read(sp, OBJ) or "{}") == {"a": 1}
+
+
+async def test_accepter_ne_reprend_pas_une_pr_de_fork_de_meme_branche(
+    app: FastAPI,
+    sp: ApiSpace,
+    client: AsyncClient,
+    author: Person,
+    forge: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ticket 536f2f3e, sécurité : une PR venue d'un fork porte le même nom de branche et
+    vise la même base, plus ancienne que la nôtre ; c'est la nôtre qui est fusionnée."""
+    await _ready_in_review(app, sp, client, author)
+    await _accept_interrupted_before_record(client, sp, monkeypatch)
+    [pulls] = forge.state.pulls.values()
+    [ours] = pulls
+    intruder = {**ours, "number": 7, "title": "intrus", "fork": True}
+    pulls.insert(0, intruder)
+    accepted = await client.post(f"{sp.base}/draft/publications/review/accept")
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["publication"]["pr_id"] == str(ours["number"])
+    assert (ours["merged"], intruder["merged"], intruder["state"]) == (True, False, "open")
+
+
+async def test_accepter_apres_fermeture_de_la_pr_a_la_main_rend_une_erreur_nommee(
+    app: FastAPI,
+    sp: ApiSpace,
+    client: AsyncClient,
+    author: Person,
+    forge: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ticket 536f2f3e, critère 2 : la PR enregistrée est fermée à la main sur la forge
+    entre deux essais ; « Accepter » rend une erreur nommée, pas un 500."""
+    await _ready_in_review(app, sp, client, author)
+    monkeypatch.setattr(fake_forge, "PROTECTED_BASES", {BASE})
+    refused = await client.post(f"{sp.base}/draft/publications/review/accept")
+    assert refused.status_code == 409
+    monkeypatch.setattr(fake_forge, "PROTECTED_BASES", set())
+    [pulls] = forge.state.pulls.values()
+    pulls[0]["state"] = "closed"
+    again = await client.post(f"{sp.base}/draft/publications/review/accept")
+    assert again.status_code == 409, again.text
+    assert again.json()["error"] == "forge_merge_refused"
+    assert pulls[0]["merged"] is False and len(pulls) == 1

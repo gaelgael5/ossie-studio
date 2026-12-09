@@ -8,8 +8,12 @@ import structlog
 
 from ossie_studio.models import GitSpace, User
 from ossie_studio.profiles.service import load_capabilities, load_capabilities_by_space
+from ossie_studio.spaces.forms import repo_identity
 
 log = structlog.get_logger(__name__)
+
+# Clé du verrou qui sérialise la règle « un dépôt, un espace » (ticket 2636e3cf).
+_SPACE_REPO_LOCK = "git_spaces_repo_identity"
 
 
 class SpaceNameTakenError(Exception):
@@ -68,27 +72,53 @@ async def db_create_space(
 
     Nom déjà pris → refus ; même dépôt déjà rattaché → refus nommant l'espace.
     """
-    existing = await conn.fetchval("SELECT name FROM git_spaces WHERE repo_url = $1", repo_url)
-    if existing is not None:
-        raise SpaceRepoTakenError(existing)
-    try:
-        row = await conn.fetchrow(
-            "INSERT INTO git_spaces (name, connection_id, repo_url, last_probe_status, "
-            "last_probe_at, slug) VALUES ($1, $2, $3, $4, $5, $6) RETURNING *",
-            name,
-            connection_id,
-            repo_url,
-            probe_status,
-            datetime.now(UTC),
-            slug,
-        )
-    except asyncpg.UniqueViolationError as exc:
-        if exc.constraint_name == "uq_space_slug":
-            raise SpaceSlugTakenError from exc
-        # L'unicité du dépôt a été vérifiée ci-dessus : ici, c'est le nom.
-        raise SpaceNameTakenError from exc
+    # Ticket 2636e3cf : deux formes d'une même adresse échappent à l'unicité de texte de
+    # la colonne ; la comparaison par identité du dépôt se fait donc ici, vérification
+    # et insertion sérialisées par un verrou de transaction (deux créations simultanées
+    # du même dépôt sous deux formes : une seule passe). Pas de colonne normalisée ni
+    # d'index : une migration est réservée à Gael (latitude du ticket).
+    async with conn.transaction():
+        await conn.execute("SELECT pg_advisory_xact_lock(hashtext($1))", _SPACE_REPO_LOCK)
+        existing = await _db_space_on_same_repo(conn, connection_id, repo_url)
+        if existing is not None:
+            raise SpaceRepoTakenError(existing)
+        try:
+            row = await conn.fetchrow(
+                "INSERT INTO git_spaces (name, connection_id, repo_url, last_probe_status, "
+                "last_probe_at, slug) VALUES ($1, $2, $3, $4, $5, $6) RETURNING *",
+                name,
+                connection_id,
+                repo_url,
+                probe_status,
+                datetime.now(UTC),
+                slug,
+            )
+        except asyncpg.UniqueViolationError as exc:
+            if exc.constraint_name == "uq_space_slug":
+                raise SpaceSlugTakenError from exc
+            # L'unicité du dépôt a été vérifiée ci-dessus : ici, c'est le nom.
+            raise SpaceNameTakenError from exc
     log.info("git_space_created", name=name)
     return GitSpace.from_row(row)
+
+
+async def _db_space_on_same_repo(
+    conn: asyncpg.Connection, connection_id: uuid.UUID, repo_url: str
+) -> str | None:
+    """Le nom d'un espace déjà rattaché au même dépôt : même adresse à la lettre, ou
+    même identité de dépôt (`repo_identity`), chacune lue sous sa propre connexion."""
+    chosen = await conn.fetchrow("SELECT url, forge FROM connections WHERE id = $1", connection_id)
+    wanted = repo_identity(repo_url, chosen["url"], chosen["forge"]) if chosen else None
+    rows = await conn.fetch(
+        "SELECT s.name, s.repo_url, c.url, c.forge FROM git_spaces s "
+        "JOIN connections c ON c.id = s.connection_id ORDER BY s.name"
+    )
+    for row in rows:
+        same_text = row["repo_url"] == repo_url
+        identity = repo_identity(row["repo_url"], row["url"], row["forge"])
+        if same_text or (wanted is not None and identity == wanted):
+            return str(row["name"])
+    return None
 
 
 async def db_update_space_probe(conn: asyncpg.Connection, space_id: uuid.UUID, status: str) -> None:

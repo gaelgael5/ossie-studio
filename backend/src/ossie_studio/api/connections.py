@@ -180,7 +180,9 @@ async def list_connection_repositories(
         try:
             repos = await strategy.list_repositories(client, connection.url, token)
         except ForgeError as exc:
-            raise ApiError(exc.code, status_code=400) from None
+            # `reason` toujours présent (vide ici) : le message de `forge_permission_denied`
+            # l'insère, absent l'écran montrerait « {{reason}} » (ticket 35a8631e).
+            raise ApiError(exc.code, status_code=400, reason=exc.reason) from None
     return {
         # clone_url : l'adresse à rattacher à un espace (calculée par la forge),
         # url : la page web du dépôt.
@@ -216,7 +218,7 @@ async def list_connection_branches(
         try:
             branches = await strategy.list_branches(client, connection.url, token, repo.strip())
         except ForgeError as exc:
-            raise ApiError(exc.code, status_code=400) from None
+            raise ApiError(exc.code, status_code=400, reason=exc.reason) from None
         declared = await strategy.default_branch(client, connection.url, token, repo.strip())
     return {"branches": branches, "default": pick_default_branch(branches, declared)}
 

@@ -4,11 +4,13 @@ import subprocess
 import uuid
 from collections.abc import AsyncIterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
+from ossie_studio.api import branches as branches_api
 from ossie_studio.drafts.workdir import DraftWorkdir
 from tests.conftest import bootstrap_admin, create_plain_user, login, wire_fake_idp
 from tests.fake_forge import GOOD_TOKEN, fake_github_app
@@ -530,3 +532,95 @@ async def test_base_branche_inconnue_ou_choix_ambigu(space: tuple[AsyncClient, s
     )
     assert both.status_code == 400
     assert "base_ref_required" in both.json()["error_args"]["fields"]
+
+
+# --- Deux demandes qui se croisent (ticket 3923f0b7) ---------------------------------------
+
+
+def _rival_insert_first(monkeypatch: pytest.MonkeyPatch, kind: str, git_ref: str) -> None:
+    """Une autre demande enregistre sa branche juste avant la nôtre (entre le choix de
+    l'identifiant interne et l'insertion) : la fenêtre de la course, rendue déterministe."""
+    real = branches_api.db_create_branch
+    done: list[bool] = []
+
+    async def rival_then_real(conn: Any, space_id: uuid.UUID, *args: Any, **kwargs: Any) -> Any:
+        if not done:
+            done.append(True)
+            await conn.execute(
+                "INSERT INTO space_branches (space_id, label, slug, kind, git_ref) "
+                "VALUES ($1, $2, $3, $4, $2)",
+                space_id,
+                git_ref,
+                git_ref.replace("/", "-"),
+                kind,
+            )
+        return await real(conn, space_id, *args, **kwargs)
+
+    monkeypatch.setattr(branches_api, "db_create_branch", rival_then_real)
+
+
+async def _branch_rows(app: FastAPI, space_id: str) -> list[tuple[str, str, str]]:
+    async with app.state.pool.acquire() as conn:
+        rows = await conn.fetch(
+            "SELECT kind, slug, git_ref FROM space_branches WHERE space_id = $1 ORDER BY slug",
+            uuid.UUID(space_id),
+        )
+    return [(r["kind"], r["slug"], r["git_ref"]) for r in rows]
+
+
+@pytest.mark.parametrize("rival_ref", ["main", "autre"], ids=["meme-base", "autre-base"])
+async def test_adopter_la_base_croisee_rend_la_base_existante(
+    space: tuple[AsyncClient, str, str],
+    app: FastAPI,
+    monkeypatch: pytest.MonkeyPatch,
+    rival_ref: str,
+) -> None:
+    """Critères 1 et 2 : une autre demande a enregistré la base (la même ou une autre)
+    pendant la nôtre ; une seule base, la réponse est la base existante avec
+    `already_exists`, pas une erreur 500."""
+    client, space_id, _ = space
+    _rival_insert_first(monkeypatch, "base", rival_ref)
+    response = await client.post(f"/api/spaces/{space_id}/branches/base", json={"git_ref": "main"})
+    assert response.status_code == 201, response.text
+    assert response.json()["already_exists"] is True
+    assert response.json()["git_ref"] == rival_ref
+    assert await _branch_rows(app, space_id) == [("base", rival_ref, rival_ref)]
+
+
+async def test_deux_filles_au_meme_identifiant_interne_existent_toutes_deux(
+    space: tuple[AsyncClient, str, str], app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Critère 3 : `feat-x` est enregistrée pendant la création de `feat/x` (même
+    identifiant interne) ; les deux branches existent, sous deux identifiants."""
+    client, space_id, _ = space
+    await client.post(f"/api/spaces/{space_id}/branches/base", json={"git_ref": "main"})
+    _rival_insert_first(monkeypatch, "child", "feat-x")
+    response = await client.post(
+        f"/api/spaces/{space_id}/branches/child", json={"new_ref": "feat/x"}
+    )
+    assert response.status_code == 201, response.text
+    assert response.json()["git_ref"] == "feat/x" and "already_exists" not in response.json()
+    assert await _branch_rows(app, space_id) == [
+        ("child", "feat-x", "feat-x"),
+        ("child", "feat-x-2", "feat/x"),
+        ("base", "main", "main"),
+    ]
+
+
+async def test_meme_fille_croisee_rend_le_rejeu(
+    space: tuple[AsyncClient, str, str], app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Critère 4 : la même fille est enregistrée par une autre demande pendant la nôtre ;
+    une seule branche, la réponse est le rejeu."""
+    client, space_id, _ = space
+    await client.post(f"/api/spaces/{space_id}/branches/base", json={"git_ref": "main"})
+    _rival_insert_first(monkeypatch, "child", "feat/x")
+    response = await client.post(
+        f"/api/spaces/{space_id}/branches/child", json={"new_ref": "feat/x"}
+    )
+    assert response.status_code == 201, response.text
+    assert response.json()["already_exists"] is True
+    assert await _branch_rows(app, space_id) == [
+        ("child", "feat-x", "feat/x"),
+        ("base", "main", "main"),
+    ]

@@ -10,6 +10,7 @@ from defusedxml import DefusedXmlException  # type: ignore[import-untyped]
 from defusedxml import ElementTree as SafeET
 
 from ossie_studio.forges.base import (
+    MALFORMED_BODY,
     PR_CLOSED,
     PR_MERGED,
     PR_OPEN,
@@ -20,6 +21,9 @@ from ossie_studio.forges.base import (
     ForgeRepo,
     PullRequest,
     WriteCheck,
+    check_listing,
+    identity_field,
+    listing_body,
     pr_error,
     repo_path,
 )
@@ -89,11 +93,13 @@ class GitLabStrategy:
             # Jeton reconnu mais portée insuffisante (GitLab : « insufficient_scope ») :
             # à distinguer d'un jeton expiré, sinon on cherche au mauvais endroit.
             raise ForgeError("connection_token_scope_insufficient")
-        if response.status_code == 401:
+        status = response.status_code
+        # 203 ou redirection : renvoi vers une page de connexion (ticket cfc6baf5).
+        if status in (401, 203) or 300 <= status < 400:
             raise ForgeError("connection_token_invalid")
-        if response.status_code >= 400:
+        if status >= 400:
             raise ForgeError("connection_url_unreachable")
-        return ForgeIdentity(username=str(response.json()["username"]))
+        return ForgeIdentity(username=identity_field(response, "username"))
 
     async def list_repositories(
         self, client: httpx.AsyncClient, url: str, token: str
@@ -101,17 +107,25 @@ class GitLabStrategy:
         repos: list[ForgeRepo] = []
         page = 1
         while True:
-            response = await client.get(
+            # Ticket 35a8631e : forge injoignable, statut d'erreur et corps inattendu sont
+            # des refus nommés, à chaque page (aucune liste partielle rendue complète).
+            response = await _send(
+                client,
+                "GET",
                 f"{_api(url)}/projects",
-                headers=_headers(token),
+                token,
                 params={"membership": "true", "per_page": _PER_PAGE, "page": page},
             )
-            if response.status_code >= 400:
-                raise ForgeError("connection_token_invalid")
-            batch = response.json()
-            repos.extend(
-                ForgeRepo(full_name=p["path_with_namespace"], url=p["web_url"]) for p in batch
-            )
+            # Un 404 sur la liste des projets de la personne : l'adresse n'est pas une API GitLab.
+            check_listing(response, not_found="connection_url_unreachable")
+            batch = listing_body(response)
+            try:
+                repos.extend(
+                    ForgeRepo(full_name=str(p["path_with_namespace"]), url=str(p["web_url"]))
+                    for p in batch
+                )
+            except MALFORMED_BODY as exc:
+                raise ForgeError("connection_url_unreachable") from exc
             if len(batch) < _PER_PAGE:
                 return repos
             page += 1
@@ -123,15 +137,20 @@ class GitLabStrategy:
         names: list[str] = []
         page = 1
         while True:
-            response = await client.get(
+            # Ticket 35a8631e : même lecture que la liste des projets.
+            response = await _send(
+                client,
+                "GET",
                 f"{_api(url)}/projects/{encoded}/repository/branches",
-                headers=_headers(token),
+                token,
                 params={"per_page": _PER_PAGE, "page": page},
             )
-            if response.status_code >= 400:
-                raise ForgeError("connection_token_invalid")
-            batch = response.json()
-            names.extend(str(b["name"]) for b in batch)
+            check_listing(response)
+            batch = listing_body(response)
+            try:
+                names.extend(str(b["name"]) for b in batch)
+            except MALFORMED_BODY as exc:
+                raise ForgeError("connection_url_unreachable") from exc
             if len(batch) < _PER_PAGE:
                 return names
             page += 1
@@ -148,7 +167,10 @@ class GitLabStrategy:
             return None
         if response.status_code >= 400:
             return None
-        value = response.json().get("default_branch")
+        try:
+            value = response.json().get("default_branch")
+        except MALFORMED_BODY:
+            return None  # corps inattendu : même repli que toute erreur (ticket cfc6baf5)
         return str(value).removeprefix("refs/heads/") if value else None
 
     async def verify_write(
@@ -165,11 +187,16 @@ class GitLabStrategy:
             return WriteCheck(login=identity.username, can_write=False)
         if response.status_code >= 400:
             raise ForgeError("connection_url_unreachable")
-        permissions = response.json().get("permissions") or {}
-        levels = [
-            (permissions.get(key) or {}).get("access_level") or 0
-            for key in ("project_access", "group_access")
-        ]
+        try:
+            permissions = response.json().get("permissions") or {}
+            levels = [
+                int((permissions.get(key) or {}).get("access_level") or 0)
+                for key in ("project_access", "group_access")
+            ]
+        except MALFORMED_BODY as exc:
+            # Ticket cfc6baf5 : une réponse qui n'est pas celle d'un projet (page HTML)
+            # est un refus nommé, pas une erreur 500.
+            raise ForgeError("connection_url_unreachable") from exc
         return WriteCheck(login=identity.username, can_write=max(levels) >= _DEVELOPER_ACCESS)
 
     def git_username(self) -> str:

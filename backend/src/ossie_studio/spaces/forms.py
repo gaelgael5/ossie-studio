@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from urllib.parse import urlparse, urlsplit, urlunsplit
+from urllib.parse import unquote, urlparse, urlsplit, urlunsplit
 
 
 def validate_space(name: str, connection_id: str, repo_url: str) -> list[str]:
@@ -80,3 +80,31 @@ def is_repo_under_connection(repo_url: str, connection_url: str) -> bool:
         return False
     head = repo_segments[: len(forge_segments)]
     return [s.lower() for s in head] == [s.lower() for s in forge_segments]
+
+
+def repo_identity(repo_url: str, connection_url: str, forge: str) -> tuple[object, ...] | None:
+    """Ce qui désigne un dépôt quelle que soit la forme de son adresse ; None si
+    l'adresse n'est pas sous la connexion (elle ne se compare alors qu'à la lettre).
+
+    Ticket 2636e3cf : la règle « un dépôt, un espace » comparait le texte ; `…/modele`
+    et `…/modele.git` (adresse de clone proposée par la liste des dépôts), ou une autre
+    casse, rattachaient le même dépôt à deux espaces, qui se remplaçaient leurs
+    branches personnelles de publication. Hôte et chemin sans la casse (GitHub, GitLab
+    et Azure DevOps ne la distinguent pas), segments décodés, sans `.git` final ; Azure :
+    `<org>/_git/<dépôt>` vaut `<org>/<dépôt>/_git/<dépôt>`, comme `repo_name`."""
+    if not is_repo_under_connection(repo_url, connection_url):
+        return None
+    repo = _origin_and_segments(repo_url)
+    forge_parts = _origin_and_segments(connection_url)
+    assert repo is not None and forge_parts is not None  # garanti par le contrôle ci-dessus
+    origin, segments = repo
+    cut = len(forge_parts[1])
+    head = [s.lower() for s in segments[:cut]]
+    rest = [unquote(s).lower() for s in segments[cut:]]
+    rest[-1] = rest[-1].removesuffix(".git")
+    if forge == "azure_devops" and "_git" in rest:
+        at = rest.index("_git")
+        name = rest[at + 1] if at + 1 < len(rest) else ""
+        project = rest[at - 1] if at > 0 else name
+        rest = [*rest[: max(at - 1, 0)], project, "_git", name]
+    return (*origin, *head, *rest)

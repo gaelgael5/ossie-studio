@@ -190,7 +190,8 @@ async def validate_git_branch(
         try:
             branches = await strategy.list_branches(client, connection.url, token, repository)
         except ForgeError as exc:
-            raise SourceError(exc.code, 400) from None
+            # Même raison toujours présente que la liste des branches (ticket 35a8631e).
+            raise SourceError(exc.code, 400, reason=exc.reason) from None
     if branch not in branches:
         raise SourceError("invalid_request", 400, fields=["branch_not_found"])
 

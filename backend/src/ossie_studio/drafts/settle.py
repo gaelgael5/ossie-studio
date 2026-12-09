@@ -73,6 +73,7 @@ from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.sources.source_actions import forget_published_removals
 from ossie_studio.spaces.branch_service import db_get_branch
 from ossie_studio.spaces.views import DraftState, ViewContext
+from ossie_studio.spaces.workdir import WorkdirError
 
 log = structlog.get_logger(__name__)
 
@@ -309,14 +310,33 @@ async def reconcile(
                 continue
             states.append((publication, pr.state))
     for publication, pr_state in states:
-        if pr_state == PR_MERGED:
-            await settle_merged(state, conn, access, publication)
-        elif pr_state == PR_CLOSED:
-            settled = await settle_returned(state, conn, access, publication, CLOSED)
-            if settled and publication.user_id == viewer.id:
-                token = await resolve_personal_token(conn, crypto, viewer.id, access.connection_id)
-                if token is not None:
-                    await _delete_personal_branch(state, access, token.reveal(), publication)
+        try:
+            await _settle_from_forge(state, conn, crypto, access, publication, pr_state, viewer)
+        except WorkdirError as exc:
+            # Ticket f9816660 : repli volontaire, comme la forge injoignable ci-dessus. La
+            # copie ne se réaligne pas (forge en panne, base occupée) : la publication reste
+            # en attente et la relecture suivante la règle ; la file et l'état de
+            # publication s'affichent au lieu d'une erreur 500.
+            log.info("publication_settle_failed", publication=str(publication.id), code=exc.code)
+
+
+async def _settle_from_forge(
+    state: Any,
+    conn: asyncpg.Connection,
+    crypto: CryptoService,
+    access: BranchAccess,
+    publication: Publication,
+    pr_state: str,
+    viewer: User,
+) -> None:
+    if pr_state == PR_MERGED:
+        await settle_merged(state, conn, access, publication)
+    elif pr_state == PR_CLOSED:
+        settled = await settle_returned(state, conn, access, publication, CLOSED)
+        if settled and publication.user_id == viewer.id:
+            token = await resolve_personal_token(conn, crypto, viewer.id, access.connection_id)
+            if token is not None:
+                await _delete_personal_branch(state, access, token.reveal(), publication)
 
 
 # --- Ce que la personne peut faire ----------------------------------------------------

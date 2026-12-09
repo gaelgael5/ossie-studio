@@ -185,6 +185,9 @@ async def _merge_pull(request: Request) -> Response:
         return JSONResponse({"message": "Not Found"}, status_code=404)
     if MERGE_FAILURES:
         return JSONResponse({"message": "Unavailable"}, status_code=MERGE_FAILURES.pop(0))
+    if pr["state"] != "open":
+        # Comme GitHub : une PR fermée (ou déjà fusionnée) ne se fusionne pas (ticket 536f2f3e).
+        return JSONResponse({"message": "Pull Request is not mergeable"}, status_code=405)
     if pr["base"] in PROTECTED_BASES:
         message = "At least 1 approving review is required by reviewers with write access."
         return JSONResponse({"message": message}, status_code=405)

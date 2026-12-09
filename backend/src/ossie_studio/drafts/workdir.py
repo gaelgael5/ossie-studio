@@ -47,7 +47,7 @@ from ossie_studio.read_timing import (
     note,
     step,
 )
-from ossie_studio.spaces.gitcli import run_git, show_blobs
+from ossie_studio.spaces.gitcli import read_blobs, run_git, show_blobs
 from ossie_studio.spaces.views import (
     DraftState,
     DraftViewManager,
@@ -77,23 +77,6 @@ class ObjectVersions:
     current_blob: str | None
     theirs: bytes | None
     base: bytes | None
-
-
-async def _blob_bytes(copy: Path, env: dict[str, str], blob: str | None) -> bytes | None:
-    if blob is None:
-        return None
-    proc = await asyncio.create_subprocess_exec(
-        "git",
-        "cat-file",
-        "blob",
-        blob,
-        cwd=str(copy),
-        env=env,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    out, _ = await proc.communicate()
-    return out if proc.returncode == 0 else None
 
 
 async def _stale(conn: asyncpg.Connection, view: View | None, head: str) -> bool:
@@ -626,12 +609,16 @@ class DraftWorkdir:
                 if line:
                     meta, path = line.split("\t", 1)
                     current[path] = meta.split()[2]
+            # Ticket e8ad7ffa : tous les contenus en une lecture groupée, au lieu de deux
+            # processus par objet tenus sous le verrou de la copie, partagé par la branche.
+            wanted = [*current.values(), *(o.base_blob for o in objects if o.base_blob)]
+            contents = await read_blobs(copy, env, wanted)
             for obj in objects:
                 blob = current.get(obj.path)
                 out[obj.path] = ObjectVersions(
                     current_blob=blob,
-                    theirs=await _blob_bytes(copy, env, blob),
-                    base=await _blob_bytes(copy, env, obj.base_blob),
+                    theirs=contents.get(blob) if blob else None,
+                    base=contents.get(obj.base_blob) if obj.base_blob else None,
                 )
         return out
 

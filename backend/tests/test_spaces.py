@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import AsyncIterator
 
@@ -372,3 +373,113 @@ async def test_reprouver_un_espace_hors_de_sa_connexion_refuse_sans_sonde(
     assert response.status_code == 400, response.text
     assert response.json()["error_args"]["fields"] == ["repo_url_invalid"]
     assert called == []
+
+
+# --- Un dépôt, un espace, quelle que soit la forme de son adresse (ticket 2636e3cf) --------
+
+
+_GH = ("github", "https://github.com")
+_GL = ("gitlab", "https://gitlab.exemple.fr")
+_AZ = ("azure_devops", "https://dev.azure.com/org")
+
+
+@pytest.mark.parametrize(
+    ("forge", "connection", "first", "second"),
+    [
+        (*_GH, "https://github.com/org/modele", "https://github.com/org/modele.git"),
+        (*_GH, "https://GitHub.com/Org/Modele", "https://github.com/org/modele"),
+        (*_GL, "https://gitlab.exemple.fr/g/s/p.git", "https://GITLAB.exemple.fr/G/S/P"),
+        (*_AZ, "https://dev.azure.com/org/depot/_git/depot", "https://dev.azure.com/org/_git/depot"),
+        (
+            *_AZ,
+            "https://dev.azure.com/org/Mon%20Projet/_git/d",
+            "https://dev.azure.com/Org/mon projet/_git/D",
+        ),
+    ],
+)
+def test_meme_depot_sous_deux_formes_meme_identite(
+    forge: str, connection: str, first: str, second: str
+) -> None:
+    """Critères 1 à 3 : `.git`, casse de l'hôte et du chemin, forme courte Azure."""
+    from ossie_studio.spaces.forms import normalize_repo_url, repo_identity
+
+    one = repo_identity(normalize_repo_url(first), connection, forge)
+    assert one is not None
+    assert one == repo_identity(normalize_repo_url(second), connection, forge)
+
+
+@pytest.mark.parametrize(
+    ("forge", "connection", "first", "second"),
+    [
+        (*_GH, "https://github.com/org/modele", "https://github.com/org/autre"),
+        (*_GH, "https://github.com/org/modele", "https://github.com/autre-org/modele"),
+        (*_AZ, "https://dev.azure.com/org/P1/_git/d", "https://dev.azure.com/org/P2/_git/d"),
+        (*_AZ, "https://dev.azure.com/org/P/_git/d", "https://dev.azure.com/org/_git/d"),
+    ],
+)
+def test_depots_differents_identites_differentes(
+    forge: str, connection: str, first: str, second: str
+) -> None:
+    """Critère 4 : deux dépôts différents de la même forge restent distincts (le projet
+    Azure compte ; la forme courte vaut le projet du même nom que le dépôt)."""
+    from ossie_studio.spaces.forms import repo_identity
+
+    assert repo_identity(first, connection, forge) != repo_identity(second, connection, forge)
+
+
+@pytest.mark.parametrize(
+    "second", [REPO + ".git", "https://GitHub.com/Acme/App", "https://github.com/acme/app/"]
+)
+async def test_meme_depot_autre_forme_refuse_en_nommant_l_espace(
+    admin_client: AsyncClient, app: FastAPI, second: str
+) -> None:
+    """Critères 1 et 2 : le même dépôt saisi sous une autre forme → 409
+    `space_repo_taken` avec le nom du premier espace ; rien n'est enregistré."""
+    connection_id = await _make_connection(admin_client)
+    wire_git_probe(app, _ok_probe())
+    first = await admin_client.post(
+        "/api/spaces", json={"name": "premier", "connection_id": connection_id, "repo_url": REPO}
+    )
+    assert first.status_code == 201, first.text
+    response = await admin_client.post(
+        "/api/spaces", json={"name": "second", "connection_id": connection_id, "repo_url": second}
+    )
+    assert response.status_code == 409, response.text
+    assert response.json() == {"error": "space_repo_taken", "error_args": {"space": "premier"}}
+    assert await db_fetchval(app, "SELECT count(*) FROM git_spaces") == 1
+
+
+async def test_autre_depot_de_la_meme_forge_accepte(
+    admin_client: AsyncClient, app: FastAPI
+) -> None:
+    """Critère 4 : un autre dépôt de la même forge se rattache."""
+    connection_id = await _make_connection(admin_client)
+    wire_git_probe(app, _ok_probe())
+    for name, url in (("premier", REPO), ("second", REPO + "-bis.git")):
+        response = await admin_client.post(
+            "/api/spaces", json={"name": name, "connection_id": connection_id, "repo_url": url}
+        )
+        assert response.status_code == 201, response.text
+
+
+async def test_deux_creations_simultanees_du_meme_depot_une_seule_reussit(
+    admin_client: AsyncClient, app: FastAPI
+) -> None:
+    """Critère 5 : deux créations simultanées du même dépôt sous deux formes."""
+    connection_id = await _make_connection(admin_client)
+
+    async def slow_probe(repo_url: str, *, username: str, token: str | None) -> ProbeResult:
+        await asyncio.sleep(0.2)  # les deux demandes passent la sonde avant d'enregistrer
+        return _ok_probe()
+
+    app.state.git_probe = slow_probe
+    responses = await asyncio.gather(
+        *(
+            admin_client.post(
+                "/api/spaces", json={"name": name, "connection_id": connection_id, "repo_url": url}
+            )
+            for name, url in (("premier", REPO), ("second", REPO + ".git"))
+        )
+    )
+    assert sorted(r.status_code for r in responses) == [201, 409]
+    assert await db_fetchval(app, "SELECT count(*) FROM git_spaces") == 1

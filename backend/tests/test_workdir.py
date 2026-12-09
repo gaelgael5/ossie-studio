@@ -549,3 +549,53 @@ async def test_versions_d_un_fichier_renomme_suivent_l_ancien_chemin(tmp_path: P
         ("documentation/renomme.md", False),
         ("documentation/plain.md", False),
     ]
+
+
+# --- Ticket 983e89f0 : existence d'une branche sur son nom complet -------------------------
+
+
+def _add_branch(url: str, name: str, start: str = "main") -> None:
+    """Pose sur la forge une branche `name` à la tête de `start`."""
+    subprocess.run(
+        ["git", "--git-dir", url.removeprefix("file://"), "branch", name, start],
+        check=True,
+        capture_output=True,
+    )
+
+
+async def test_child_dont_le_nom_termine_une_autre_branche_se_cree(tmp_path: Path) -> None:
+    """Critère 1 : `work/data` existe ; la branche fille `data` n'est pas prise pour elle,
+    elle se crée depuis la tête de la base."""
+    url = _seed_bare(tmp_path)
+    _add_branch(url, "work/data")
+    manager = WorkdirManager(tmp_path / "vol")
+    await manager.create_child_branch(uuid.uuid4(), "main", "data", url, "x", None)
+    assert "refs/heads/data" in _refs(url)
+    assert _head_of(url, "refs/heads/data") == _head_of(url, "refs/heads/main")
+
+
+async def test_base_dont_le_nom_termine_une_autre_branche_se_cree(tmp_path: Path) -> None:
+    """Critère 2 : même cas pour une branche de base ; critère 3 : `data` existant, le
+    refus `branch_exists` demeure."""
+    url = _seed_bare(tmp_path)
+    _add_branch(url, "work/data")
+    manager = WorkdirManager(tmp_path / "vol")
+    space_id = uuid.uuid4()
+    await manager.create_base_branch(space_id, "data", url, "x", None)
+    assert "refs/heads/data" in _refs(url)
+    with pytest.raises(WorkdirError) as exc:
+        await manager.create_base_branch(space_id, "data", url, "x", None)
+    assert exc.value.code == "branch_exists"
+
+
+async def test_lecture_d_une_branche_absente_dont_le_nom_termine_une_autre_introuvable(
+    tmp_path: Path,
+) -> None:
+    """Critère 4 : `data` est absente, `work/data` existe : la lecture dit
+    `branch_not_found`, pas `git_failed`."""
+    url = _seed_bare(tmp_path)
+    _add_branch(url, "work/data")
+    manager = WorkdirManager(tmp_path / "vol")
+    with pytest.raises(WorkdirError) as exc:
+        await manager.read_branch(uuid.uuid4(), "data", url, "x", None, lambda _root: None)
+    assert exc.value.code == "branch_not_found"

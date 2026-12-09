@@ -565,7 +565,14 @@ async def _publish_locked(
         # par la même règle qu'une fusion faite plus tard (ticket e1825225). Déjà réglée
         # (une relecture de la forge est passée entre-temps) : rien de plus à faire.
         access = await branch_access(conn, crypto, space_id, branch_id)
-        await settle_merged(request.app.state, conn, access, publication)
+        try:
+            await settle_merged(request.app.state, conn, access, publication)
+        except WorkdirError as exc:
+            # Ticket f9816660 : repli volontaire. La fusion est faite sur la forge ; seule
+            # la sortie du brouillon échoue (copie non réalignée). Répondre 500 dirait la
+            # publication ratée alors qu'elle a eu lieu : la publication reste en attente
+            # avec sa PR fusionnée, et la relecture suivante de la forge la règle.
+            log.info("publication_settle_deferred", publication=str(publication.id), code=exc.code)
         publication = await db_mark_merged_at_once(conn, publication.id) or publication
         log.info("draft_publication_done", space_id=str(space_id), objects=len(objects))
     else:

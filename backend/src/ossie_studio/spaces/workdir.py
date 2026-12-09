@@ -242,6 +242,19 @@ def access_code(cause: str) -> str:
     return _access_code(cause)
 
 
+async def remote_head_exists(workdir: Path, ref: str, env: dict[str, str]) -> bool:
+    """La branche `ref` existe sur la forge, sous ce nom exact.
+
+    Ticket 983e89f0 : l'argument de `git ls-remote` est un motif comparé à la FIN des
+    références ; `data` y répondait pour `refs/heads/work/data`, et la branche `data` était
+    dite existante (création refusée) ou cherchée là où elle n'est pas. La référence est
+    donc demandée en entier, et la sortie comparée exactement : même la forme complète
+    reste un motif de fin (`refs/heads/x/refs/heads/data`)."""
+    full = f"refs/heads/{ref}"
+    code, out, _ = await run_git(["ls-remote", "--heads", "origin", full], workdir, env)
+    return code == 0 and any(line.split("\t")[-1] == full for line in out.splitlines())
+
+
 def _access_code(cause: str) -> str:
     # Les causes d'accès (identifiants, dépôt injoignable) désignent l'accès ;
     # les autres restent une erreur git générique.
@@ -331,8 +344,7 @@ class WorkdirManager:
         self._aligned.discard(str(workdir))
 
     async def _remote_branch_exists(self, workdir: Path, ref: str, env: dict[str, str]) -> bool:
-        code, out, _ = await run_git(["ls-remote", "--heads", "origin", ref], workdir, env)
-        return code == 0 and bool(out.strip())
+        return await remote_head_exists(workdir, ref, env)
 
     async def _default_branch(self, workdir: Path, env: dict[str, str]) -> str:
         code, out, err = await run_git(["ls-remote", "--heads", "origin"], workdir, env)

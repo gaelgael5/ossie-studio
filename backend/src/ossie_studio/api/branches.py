@@ -27,6 +27,7 @@ from ossie_studio.models import GitSpace, SpaceBranch
 from ossie_studio.spaces.branch_service import (
     KIND_BASE,
     KIND_CHILD,
+    BranchSlugTakenError,
     db_create_branch,
     db_get_base,
     db_get_branch,
@@ -144,6 +145,39 @@ async def _free_branch_slug(conn: ConnDep, space_id: uuid.UUID, ref: str) -> str
     return slug
 
 
+# Essais d'enregistrement quand d'autres demandes prennent l'identifiant interne choisi.
+_RECORD_ATTEMPTS = 3
+
+
+async def _record_branch(
+    conn: ConnDep, space_id: uuid.UUID, ref: str, kind: str
+) -> tuple[SpaceBranch, bool]:
+    """Enregistre la branche ; rend (branche, déjà_là).
+
+    Ticket 3923f0b7 : deux demandes qui se croisent (double clic) lisent toutes deux
+    « absente » avant qu'aucune n'écrive ; la seconde violait une unicité et sortait en
+    500. La violation est relue : la base de l'espace (une seule par espace) ou la même
+    branche déjà enregistrée est rendue comme un rejeu ; un identifiant interne pris par
+    une AUTRE branche (`feat/x` et `feat-x`) fait choisir le suivant. La branche est déjà
+    créée sur la forge à ce stade : elle n'est pas défaite."""
+    for _ in range(_RECORD_ATTEMPTS):
+        slug = await _free_branch_slug(conn, space_id, ref)
+        try:
+            return await db_create_branch(conn, space_id, ref, slug, kind, git_ref=ref), False
+        except BranchSlugTakenError:
+            if kind == KIND_BASE:
+                existing = await db_get_base(conn, space_id)
+            else:
+                branches = await db_list_branches(conn, space_id)
+                existing = next((b for b in branches if b.git_ref == ref), None)
+            if existing is not None and existing.kind != kind:
+                # Le nom désigne la base : même refus que le chemin séquentiel.
+                raise ApiError("branch_exists", status_code=409) from None
+            if existing is not None:
+                return existing, True
+    raise ApiError("branch_exists", status_code=409)
+
+
 @router.post("/base", status_code=201)
 async def create_base(
     conn: ConnDep,
@@ -177,9 +211,8 @@ async def create_base(
             await workdir.create_base_branch(space_id, new, space.repo_url, username, token)
     except WorkdirError as exc:
         raise ApiError(exc.code, status_code=409 if exc.code == "branch_exists" else 400) from None
-    slug = await _free_branch_slug(conn, space_id, ref)
-    branch = await db_create_branch(conn, space_id, ref, slug, KIND_BASE, git_ref=ref)
-    return _payload(branch)
+    branch, already = await _record_branch(conn, space_id, ref, KIND_BASE)
+    return {**_payload(branch), "already_exists": True} if already else _payload(branch)
 
 
 @router.post("/child", status_code=201)
@@ -219,9 +252,8 @@ async def create_child(
     except WorkdirError as exc:
         status = 409 if exc.code in ("branch_exists", "branch_not_found") else 400
         raise ApiError(exc.code, status_code=status) from None
-    slug = await _free_branch_slug(conn, space_id, ref)
-    branch = await db_create_branch(conn, space_id, ref, slug, KIND_CHILD, git_ref=ref)
-    return _payload(branch)
+    branch, already = await _record_branch(conn, space_id, ref, KIND_CHILD)
+    return {**_payload(branch), "already_exists": True} if already else _payload(branch)
 
 
 @router.put("/viewed")
