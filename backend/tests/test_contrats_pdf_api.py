@@ -14,6 +14,7 @@ from fastapi import FastAPI
 from httpx import AsyncClient, Response
 from pypdf import PdfReader
 
+from ossie_studio.contrats.pdf import RENDERERS
 from tests.space_fixture import ApiSpace, forge_edit, make_api_space
 from tests.test_contrats_api import _as, _create
 
@@ -149,9 +150,13 @@ async def test_lecteur_du_contrat_seulement(app: FastAPI, space: ApiSpace) -> No
 
 
 # --- Critère 8 : un format sans rendu est refusé, une version inconnue introuvable ------------
+# (Depuis Avro, ticket c25b606e, plus aucun format n'est sans rendu : le test en retire un.)
 
 
-async def test_contrat_d_api_et_version_inconnue(space: ApiSpace) -> None:
+async def test_contrat_d_api_et_version_inconnue(
+    space: ApiSpace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delitem(RENDERERS, "avro")
     await _create(space, "CTR-API", "avro")
     _refused(
         await space.client.get(f"{space.base}/contrats/CTR-API/versions/v1/pdf"),

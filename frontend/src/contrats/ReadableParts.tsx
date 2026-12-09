@@ -3,9 +3,10 @@ import { useTranslation } from 'react-i18next'
 import type { ReadableTypeText } from '../apiClient'
 
 // Ce que les lectures faciles servies par le serveur (GraphQL, ticket 9a218c2b ; WSDL, ticket
-// 48c488ed) ont en commun : un type cité, avec le lien vers sa description dans la vue ou la
-// mention « non décrit », et la pastille obligatoire / facultatif. Les mêmes mots que la page
-// publique et le PDF (`backend/src/ossie_studio/contrats/pdf/api.py`).
+// 48c488ed ; Avro, ticket c25b606e) ont en commun : un type cité, avec le lien vers sa
+// description dans la vue ou la mention « non décrit », la pastille obligatoire / facultatif,
+// et la documentation du fichier écrite en texte. Les mêmes mots que la page publique et le
+// PDF (`backend/src/ossie_studio/contrats/pdf/api.py`).
 
 /** Va à la description d'un type, dans la vue, sans changer l'adresse de la page. */
 export function jump(anchor: string) {
@@ -36,6 +37,20 @@ export function TypeName({ type }: { type: ReadableTypeText }) {
       </code>
       {type.undescribed ? <span className="pill">{t('apiReadable.undescribed')}</span> : null}
     </span>
+  )
+}
+
+/** Un texte du fichier (documentation WSDL, XSD ou Avro) : du texte, jamais du HTML. */
+export function PlainText({ text, className = 'gql-desc readable-text' }: { text: string; className?: string }) {
+  if (!text) return null
+  return (
+    <>
+      {text.split('\n\n').map((paragraph, index) => (
+        <p key={index} className={className}>
+          {paragraph}
+        </p>
+      ))}
+    </>
   )
 }
 

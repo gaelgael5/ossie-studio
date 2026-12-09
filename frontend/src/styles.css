@@ -10219,9 +10219,9 @@ a.theme-row-label:hover {
   white-space: nowrap;
 }
 
-/* Lecture facile WSDL (ticket 48c488ed) : la documentation du fichier est du texte, ses
-   lignes sont gardées ; une partie de message et sa structure. */
-.wsdl-text {
+/* Lectures faciles WSDL et Avro (tickets 48c488ed, c25b606e) : la documentation du fichier
+   est du texte, ses lignes sont gardées ; une partie de message et sa structure. */
+.readable-text {
   white-space: pre-line;
 }
 

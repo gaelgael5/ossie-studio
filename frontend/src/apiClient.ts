@@ -4568,15 +4568,15 @@ export interface ContratVersionContent {
   /** Lecture facile d'une version OpenAPI (celle de l'explorateur raw). */
   readable: RawContractDetail['readable']
   /** Lecture facile des autres formats d'API (GraphQL, ticket 9a218c2b ; WSDL, ticket
-   * 48c488ed) : la même vue que la page publique et le PDF
-   * (`backend/src/ossie_studio/contrats/pdf/graphql.py`, `wsdl.py`). */
+   * 48c488ed ; Avro, ticket c25b606e) : la même vue que la page publique et le PDF
+   * (`backend/src/ossie_studio/contrats/pdf/graphql.py`, `wsdl.py`, `avro.py`). */
   view: ContratReadableView | null
   /** Le fichier ne se lit pas : pourquoi (la fiche le dit à la place de la lecture facile). */
   readable_error: string | null
 }
 
 /** Un type écrit dans la notation de son format : `before` + nom + `after` (`[`, `Element`,
- * `!]!` en GraphQL). Commun aux lectures faciles GraphQL et WSDL. */
+ * `!]!` en GraphQL). Commun aux lectures faciles GraphQL, WSDL et Avro. */
 export interface ReadableTypeText {
   before: string
   name: string
@@ -4715,8 +4715,65 @@ export interface WsdlView {
   imports: string[]
 }
 
-/** Lecture facile servie par le serveur, selon le format (Avro suivra). */
-export type ContratReadableView = GraphqlView | WsdlView
+// Lecture facile Avro (ticket c25b606e) : `backend/src/ossie_studio/contrats/pdf/avro.py`.
+export interface AvroLogical {
+  name: string
+  precision: number | null
+  scale: number | null
+}
+
+export interface AvroType {
+  parts: ReadableTypeText[]
+  logical: AvroLogical[]
+}
+
+export interface AvroField {
+  name: string
+  type: AvroType
+  required: boolean
+  default: string | null
+  description: string
+  aliases: string[]
+}
+
+export interface AvroMessage {
+  name: string
+  label: string
+  description: string
+  request: AvroField[]
+  response: AvroType | null
+  errors: AvroType[]
+  one_way: boolean
+}
+
+export type AvroKind = 'record' | 'error' | 'enum' | 'fixed'
+
+export interface AvroTypeView {
+  name: string
+  fullname: string
+  kind: AvroKind
+  anchor: string
+  description: string
+  aliases: string[]
+  fields: AvroField[]
+  symbols: string[]
+  default: string | null
+  size: number | null
+  logical: AvroLogical[]
+}
+
+export interface AvroView {
+  kind: 'avro'
+  form: 'protocol' | 'schema'
+  name: string
+  namespace: string
+  description: string
+  messages: AvroMessage[]
+  types: AvroTypeView[]
+}
+
+/** Lecture facile servie par le serveur, selon le format. */
+export type ContratReadableView = GraphqlView | WsdlView | AvroView
 
 /** Un contrat ou un document de raw exposé dans un contrat (ticket 072448de). */
 export interface ContratExposure {

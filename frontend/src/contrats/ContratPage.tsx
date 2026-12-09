@@ -14,6 +14,7 @@ import { useSession } from '../hooks'
 import { OriginBack, useOrigin } from '../navigation/origin'
 import { ContractReadableView } from '../pages/RawContractPage'
 import { GraphqlReadableView } from './GraphqlReadableView'
+import { AvroReadableView } from './AvroReadableView'
 import { WsdlReadableView } from './WsdlReadableView'
 import { useWorkspace } from '../workspace'
 import { cartoObjectPath } from '../cartographie/ObjectsTab'
@@ -591,6 +592,8 @@ function VersionView({
             <GraphqlReadableView view={view} operationExtra={schemasLink} />
           ) : view?.kind === 'wsdl' ? (
             <WsdlReadableView view={view} operationExtra={schemasLink} />
+          ) : view?.kind === 'avro' ? (
+            <AvroReadableView view={view} operationExtra={schemasLink} />
           ) : (
             <div className="banner banner-warn stack stack-tight" role="status">
               <p>{t('contratReadableUnreadable')}</p>

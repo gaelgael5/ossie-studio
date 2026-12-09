@@ -49,7 +49,7 @@ from ossie_studio.contrats.schema_model import OperationSchema
 # fichier ne se lit pas.
 ApiRender = Callable[[bytes, str, Contract, str], PdfContent]
 
-# Un type cité mais absent du fichier (lectures faciles GraphQL et WSDL).
+# Un type cité mais absent du fichier (lectures faciles GraphQL, WSDL et Avro).
 UNDESCRIBED = "non décrit"
 
 # Les libellés de la fiche (`contratSchemaFormatLabel`).
@@ -144,3 +144,14 @@ def required_html(required: bool) -> Html:
 
 def bullet_list(items: Sequence[Html]) -> Html:
     return Html("<ul>" + "".join(f"<li>{i}</li>" for i in items) + "</ul>")
+
+
+def text_html(text: str, cls: str) -> Html:
+    """Un texte du fichier (documentation WSDL, XSD ou Avro) : échappé, jamais lu comme du
+    HTML, ses paragraphes et ses lignes gardés."""
+    if not text:
+        return Html("")
+    paragraphs = (
+        "<br>".join(esc(line) for line in block.split("\n")) for block in text.split("\n\n")
+    )
+    return Html("".join(f'<p class="{cls}">{p}</p>' for p in paragraphs))

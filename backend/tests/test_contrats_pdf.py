@@ -35,6 +35,7 @@ from ossie_studio.contrats.files_model import (
 )
 from ossie_studio.contrats.format import (
     FORMAT_FILES,
+    FORMATS,
     Contract,
     ContractDocument,
     add_document,
@@ -257,13 +258,14 @@ def test_brouillon_sur_chaque_page(root: Path) -> None:
 
 
 # --- Critère 8 : un format sans rendu n'a pas de PDF ; un autre rendu s'inscrit à part --------
-# (OpenAPI s'est inscrit depuis, ticket 4fe25600, puis GraphQL, ticket 9a218c2b, et WSDL,
-# ticket 48c488ed ; Avro pas encore.)
+# (OpenAPI, GraphQL, WSDL puis Avro se sont inscrits depuis : tickets 4fe25600, 9a218c2b,
+# 48c488ed et c25b606e. Tous les formats ont leur rendu ; le refus reste pour un format à
+# venir.)
 
 
-def test_les_formats_sans_rendu_n_ont_pas_de_pdf() -> None:
-    assert set(RENDERERS) == {FORMAT_FILES, "openapi", "graphql", "wsdl"}
-    assert pdf_renderer(Contract(key="CTR-API", name="API", format="avro")) is None
+def test_chaque_format_a_son_rendu() -> None:
+    assert set(RENDERERS) == set(FORMATS)
+    assert pdf_renderer(Contract(key="CTR-API", name="API", format="protobuf")) is None
     assert pdf_renderer(Contract(key=KEY, name="F", format=FORMAT_FILES)) is files_pdf_reader
 
 

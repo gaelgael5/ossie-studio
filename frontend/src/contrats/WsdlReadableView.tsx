@@ -1,27 +1,13 @@
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { WsdlField, WsdlKind, WsdlMessage, WsdlOperation, WsdlRestriction, WsdlStructure, WsdlView } from '../apiClient'
-import { Required, TypeName } from './ReadableParts'
+import { PlainText, Required, TypeName } from './ReadableParts'
 
 // Lecture facile d'un contrat WSDL (ticket docflow 48c488ed, choix « b » de Gael) : la même
 // vue que la page publique et le PDF, calculée par le serveur
 // (`backend/src/ossie_studio/contrats/pdf/wsdl.py`), avec les mêmes mots (`wsdlReadable.*`).
 // Les services et leurs adresses, les opérations par interface (ce qu'on envoie, ce qu'on
 // reçoit, les erreurs), puis les types XSD ; chaque nom de type mène à sa description.
-
-/** Un texte du fichier (documentation WSDL ou XSD) : du texte, jamais du HTML. */
-function Text({ text, className = 'gql-desc wsdl-text' }: { text: string; className?: string }) {
-  if (!text) return null
-  return (
-    <>
-      {text.split('\n\n').map((paragraph, index) => (
-        <p key={index} className={className}>
-          {paragraph}
-        </p>
-      ))}
-    </>
-  )
-}
 
 function joined(items: ReactNode[], separator = ', '): ReactNode[] {
   return items.flatMap((item, index) => (index === 0 ? [item] : [separator, item]))
@@ -116,7 +102,7 @@ function Fields({ fields }: { fields: WsdlField[] }) {
                 {field.restriction ? <Rules restriction={field.restriction} className="small" /> : null}
               </td>
               <td>
-                <Text text={field.description} />
+                <PlainText text={field.description} />
               </td>
             </tr>
           ))}
@@ -193,14 +179,14 @@ export function WsdlReadableView({
   return (
     <div className="oas-body wsdl" aria-label={t('wsdlReadable.label')}>
       <p className="oas-lead">{total === 0 ? t('wsdlReadable.noOperation') : t('wsdlReadable.lead', { count: total })}</p>
-      <Text text={view.description} />
+      <PlainText text={view.description} />
       <section aria-label={t('wsdlReadable.services')}>
         <h3>{t('wsdlReadable.services')}</h3>
         {view.services.length === 0 ? <p className="muted">{t('wsdlReadable.noService')}</p> : null}
         {view.services.map((service) => (
           <div key={service.name} className="oas-group">
             <h4>{service.name}</h4>
-            <Text text={service.description} />
+            <PlainText text={service.description} />
             {service.ports.length > 0 ? (
               <div className="table-wrap">
                 <table className="table">
@@ -234,7 +220,7 @@ export function WsdlReadableView({
           {view.interfaces.map((item) => (
             <div key={item.name} className="oas-group">
               <h4>{t('wsdlReadable.interface', { name: item.name })}</h4>
-              <Text text={item.description} />
+              <PlainText text={item.description} />
               {item.operations.map((op) => (
                 <article key={op.label} className="oas-op oas-op-post" aria-label={op.label}>
                   <header className="gql-op-head">
@@ -243,7 +229,7 @@ export function WsdlReadableView({
                   </header>
                   <div className="oas-op-body">
                     <p className="oas-sentence">{t(`wsdlReadable.sentence.${sentence(op)}`)}</p>
-                    <Text text={op.description} />
+                    <PlainText text={op.description} />
                     <div className="oas-columns">
                       <div className="oas-col oas-give">
                         <h5>{t('wsdlReadable.send')}</h5>
@@ -288,7 +274,7 @@ export function WsdlReadableView({
                     <h5>
                       <span className="mono">{type.name}</span> <span className="muted">· {t(`wsdlReadable.kindLabel.${kind}`)}</span>
                     </h5>
-                    <Text text={type.description} />
+                    <PlainText text={type.description} />
                     <Structure structure={type} empty />
                   </article>
                 ))}

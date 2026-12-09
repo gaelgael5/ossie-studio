@@ -42,6 +42,7 @@ from ossie_studio.contrats.pdf.api import (
     operation_schemas_html,
     required_html,
     schemas_of,
+    text_html,
     type_html,
 )
 from ossie_studio.contrats.pdf.document import PdfContent
@@ -574,27 +575,17 @@ def lead_sentence(view: WsdlView) -> str:
     return f"Ce contrat propose {total} opération{'s' if total > 1 else ''}."
 
 
-def _paragraphs(text: str, cls: str) -> Html:
-    """Un texte du fichier : échappé, ses paragraphes et ses lignes gardés."""
-    if not text:
-        return Html("")
-    paragraphs = (
-        "<br>".join(esc(line) for line in block.split("\n")) for block in text.split("\n\n")
-    )
-    return Html("".join(f'<p class="{cls}">{p}</p>' for p in paragraphs))
-
-
 def _presentation(view: WsdlView) -> Html:
     parts = [
         Html(f'<p class="lead">{esc(lead_sentence(view))}</p>'),
-        _paragraphs(view["description"], "op-desc"),
+        text_html(view["description"], "op-desc"),
         tag("h3", esc("Les services")),
     ]
     if not view["services"]:
         parts.append(Html(f'<p class="muted">{esc("Le fichier ne donne aucun service.")}</p>'))
     for service in view["services"]:
         parts.append(tag("h4", esc(service["name"])))
-        parts.append(_paragraphs(service["description"], "op-desc"))
+        parts.append(text_html(service["description"], "op-desc"))
         rows = [
             (
                 mono(p["name"]),
@@ -618,7 +609,7 @@ def _operations(view: WsdlView, contract: Contract) -> Html:
     parts: list[Html] = []
     for interface in view["interfaces"]:
         parts.append(tag("h3", esc(f"Interface {interface['name']}"), "op-group"))
-        parts.append(_paragraphs(interface["description"], "op-desc"))
+        parts.append(text_html(interface["description"], "op-desc"))
         parts.extend(_operation(op, contract) for op in interface["operations"])
     return Html(f'<section class="api-operations"><h2>Les opérations</h2>{join(parts)}</section>')
 
@@ -649,7 +640,7 @@ def _operation(op: OperationView, contract: Contract) -> Html:
         '<article class="op op-soap">'
         f'<h4 class="op-head">{head}</h4>'
         f'<p class="sentence">{esc(sentence(op))}</p>'
-        f"{_paragraphs(op['description'], 'op-desc')}"
+        f"{text_html(op['description'], 'op-desc')}"
         '<div class="give-get">'
         f'<div class="give">{tag("h5", esc("Ce que tu envoies"))}{_message(op["input"])}</div>'
         f'<div class="get">{tag("h5", esc("Ce que tu reçois"))}{_message(op["output"])}</div>'
@@ -696,7 +687,7 @@ def _type(typedef: TypeView) -> Html:
         f' <span class="muted">· {esc(KIND_LABELS[typedef["kind"]])}</span></h4>'
     )
     body = join(
-        (head, _paragraphs(typedef["description"], "object-desc"), _structure(typedef, empty=True))
+        (head, text_html(typedef["description"], "object-desc"), _structure(typedef, empty=True))
     )
     return Html(f'<article class="object" id="{typedef["anchor"]}">{body}</article>')
 
@@ -765,7 +756,7 @@ def _rows(fields: Sequence[FieldView], prefix: str = "") -> Iterable[tuple[Html,
         shown = type_html(f["type"]) if f["type"]["name"] else muted("structure")
         if f["restriction"] is not None:
             shown = Html(f"{shown}{_restriction(f['restriction'], 'small')}")
-        yield name, shown, _paragraphs(f["description"], "field-desc")
+        yield name, shown, text_html(f["description"], "field-desc")
         yield from _rows(f["fields"], f"{path}.")
 
 

@@ -299,6 +299,7 @@ API_CSS = (
     " .verb-delete { background: #b42318; }"
     " .verb-query { background: #1f6f43; } .verb-mutation { background: #1f5fbf; }"
     " .verb-subscription { background: #6b4fbf; } .verb-soap { background: #1f5fbf; }"
+    " .verb-avro { background: #1f5fbf; }"
     " .part { margin: 4pt 0 2pt; } .rules { margin: 2pt 0; }"
     " .http { font-family: 'DejaVu Sans Mono', monospace; font-weight: normal; }"
     " .op-summary { font-weight: normal; color: #444; }"
