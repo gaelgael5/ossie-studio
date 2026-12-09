@@ -18,7 +18,6 @@ from typing import Any
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
-from structlog.testing import capture_logs
 
 from ossie_studio.contrats.pdf import PdfSource, render_pdf
 from ossie_studio.contrats.pdf import cache as cache_module
@@ -130,18 +129,33 @@ def _broken(*_args: Any) -> None:
     raise RuntimeError("cache indisponible")
 
 
-async def test_cache_en_erreur_le_pdf_est_produit(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.fixture
+def journal(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Les erreurs journalisées par le cache. Un faux journal plutôt que `capture_logs` :
+    la configuration des journaux garde chaque journaliseur à sa première utilisation
+    (`cache_logger_on_first_use`), qui resterait branché sur la capture d'un test
+    précédent."""
+    events: list[str] = []
+
+    class _Journal:
+        def exception(self, event: str, **_kw: Any) -> None:
+            events.append(event)
+
+    monkeypatch.setattr(cache_module, "log", _Journal())
+    return events
+
+
+async def test_cache_en_erreur_le_pdf_est_produit(
+    monkeypatch: pytest.MonkeyPatch, journal: list[str]
+) -> None:
     source = _small()
     cache = PdfCache(64 * _MB)
     monkeypatch.setattr(cache, "get", _broken)
     monkeypatch.setattr(cache, "put", _broken)
-    with capture_logs() as logs:
-        pdf = await cache.pdf(source)
+    pdf = await cache.pdf(source)
     assert pdf == render_pdf(source)
     # La lecture est tentée avant d'attendre son tour, puis à nouveau une fois le tour venu.
-    events = ["pdf_cache_get_failed", "pdf_cache_get_failed", "pdf_cache_put_failed"]
-    assert [e["event"] for e in logs] == events
-    assert all(e["log_level"] == "error" for e in logs)
+    assert journal == ["pdf_cache_get_failed", "pdf_cache_get_failed", "pdf_cache_put_failed"]
 
 
 # --- Critères 2, 3, 4, 6 et 7 : par les routes de la fiche et du lien public ----------------
@@ -264,14 +278,13 @@ async def test_aucun_pdf_perime(
 
 
 async def test_cache_en_erreur_par_la_route(
-    app: FastAPI, space: ApiSpace, monkeypatch: pytest.MonkeyPatch
+    app: FastAPI, space: ApiSpace, monkeypatch: pytest.MonkeyPatch, journal: list[str]
 ) -> None:
     cache: PdfCache = app.state.pdf_cache
     monkeypatch.setattr(cache, "get", _broken)
-    with capture_logs() as logs:
-        pdf = await _pdf(space.client, _fiche_pdf(space, "1.1"))
+    pdf = await _pdf(space.client, _fiche_pdf(space, "1.1"))
     assert "Lire un élément" in _text(pdf)
-    assert "pdf_cache_get_failed" in [e["event"] for e in logs]
+    assert journal == ["pdf_cache_get_failed", "pdf_cache_get_failed"]
 
 
 async def test_version_illisible_rien_en_cache(
