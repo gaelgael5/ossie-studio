@@ -466,7 +466,9 @@ async def test_un_point_d_entree_ne_s_ecrit_pas_et_primitives_retirees(
     # get_commit_message et set_commit_message ajoutées (commentaire du commit du brouillon).
     # get_current_page et get_document_url ajoutées (pages de l'application, 08/12/2026).
     # snapshot_model, query_logs, list_companion_turns, read_companion_turn (08/12/2026).
-    assert len(CATALOG) == 40
+    # create_files_contract_version, write_files_contract, remove_files_contract_items,
+    # set_files_contract_version_note (contrats de fichiers, 09/12/2026).
+    assert len(CATALOG) == 44
     kinds = (await call_tool(app, KEY, "list_document_types", {})).structured_content[
         "document_types"
     ]

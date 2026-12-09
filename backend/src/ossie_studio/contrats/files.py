@@ -135,9 +135,12 @@ def create_files_version(root: Path, key: str, name: str, *, now: str) -> Contra
 
 
 def set_version_note(root: Path, key: str, name: str, note: str, *, now: str) -> Contract:
-    """Pose la note de version (écrite à la main) de la dernière version."""
+    """Pose la note de version (écrite à la main) de la dernière version. La même note
+    ne réécrit rien (ni la date de mise à jour) : rejouer l'écriture ne change rien."""
     contract = _files_contract(root, key)
-    _writable(contract, name)
+    version = _writable(contract, name)
+    if version.note == note.strip():
+        return contract
     return _save_manifest(
         root, contract, _touched(contract, name, note=note.strip(), updated_at=now)
     )
@@ -149,10 +152,15 @@ def update_spec(
     """Applique `change` au contenu de la dernière version et l'écrit, avec sa date de mise
     à jour. Lève ContractError : contrat introuvable ou d'un autre format, version inconnue
     ou figée, contenu illisible, élément introuvable (levé par `change`), ou contenu qui
-    serait mal formé (le premier problème bloquant ; rien n'est écrit)."""
+    serait mal formé (le premier problème bloquant ; rien n'est écrit). Un contenu inchangé
+    n'est pas réécrit et garde sa date de mise à jour : rejouer une écriture ne change
+    rien, au même octet près (ticket 5a6c232e)."""
     contract = _files_contract(root, key)
     version = _writable(contract, name)
-    spec = change(read_version_spec(root, contract, name))
+    current = read_version_spec(root, contract, name)
+    spec = change(current)
+    if spec == current:
+        return contract, spec
     rank = contract.versions.index(version)
     blocking = [
         p

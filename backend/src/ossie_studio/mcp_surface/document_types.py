@@ -1159,7 +1159,8 @@ DOCUMENT_TYPES = (
         validation=(_READABLE,),
         description=(
             "A contract of the Contracts space (an API and its versions, one format: openapi, "
-            "graphql, wsdl or avro), filed in a domain: 'domaine' (a free label, slugified; "
+            "graphql, wsdl or avro — or a files contract, format 'fichiers', written in Ossie "
+            "with write_files_contract), filed in a domain: 'domaine' (a free label, slugified; "
             "required when creating; another domain on update moves the contract, its files "
             "are renamed). Its manifest — name, format, versions (deposited file, or a "
             "contract found in a Git source: 'source' + 'chemin', nothing is copied) and the "
@@ -1196,7 +1197,10 @@ DOCUMENT_TYPES = (
             "the collection keeps in raw for a version exposed from a Git source). Writing "
             "deposits a file in the contract's format (same analysis and refusals as the "
             "screen; nothing is written to raw); a version exposed from raw is not replaced. "
-            "Deleting removes the version (raw is untouched)."
+            "Deleting removes the version (raw is untouched). A version of a files contract "
+            "(format 'fichiers') reads structured — parties, files with their columns, "
+            "controlling column and rules, value lists — in the shape write_files_contract "
+            "writes; it is written with that action, not here."
         ),
         label="version de contrat",
         identity=(

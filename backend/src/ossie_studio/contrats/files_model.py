@@ -493,6 +493,13 @@ def parse_files(text: str) -> FilesSpec:
         return FilesSpec()
     if not isinstance(data, dict):
         raise FilesUnreadable("objet attendu")
+    return spec_from_mapping(data)
+
+
+def spec_from_mapping(data: dict[str, Any]) -> FilesSpec:
+    """Le contenu d'une version depuis sa forme YAML déjà chargée (`parties`, `fichiers`,
+    `listes`), sans le contrôler : ce que `parse_files` lit, et ce qu'un agent écrit par
+    les primitives MCP (ticket 5a6c232e)."""
     return FilesSpec(
         parties=tuple(
             Party(key=_text(r.get("cle")), name=_text(r.get("nom")))

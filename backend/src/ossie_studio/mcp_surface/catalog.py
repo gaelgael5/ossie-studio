@@ -547,6 +547,68 @@ CATALOG: tuple[Primitive, ...] = (
         person_only=True,
         destructive=True,
     ),
+    # Contrat de fichiers (ticket 5a6c232e) : Gael a choisi que le compagnon recopie dans
+    # Ossie une spécification d'échange existante ; les mêmes outils la tiennent à jour.
+    Primitive(
+        id="create_files_contract_version",
+        domain="contrats",
+        access="write",
+        capability="contrats:write",
+        description=(
+            "Create a version of a files contract (format 'fichiers', created with "
+            "write_documents, document type 'contrat'): the first one is empty, the next ones "
+            "are a full copy of the latest version, which becomes frozen (only the latest "
+            "version is written). Version name: lowercase, digits, dots, hyphens, e.g. '1.0'. "
+            "Written to the user's draft."
+        ),
+        person_only=True,
+    ),
+    Primitive(
+        id="write_files_contract",
+        domain="contrats",
+        access="write",
+        capability="contrats:write",
+        description=(
+            "Add or replace, in the latest version of a files contract, parties, value lists "
+            "and whole files (shape, file name pattern, ordered columns, columns holding a "
+            "list with their key catalog, controlling column and rules per value), in one "
+            "call — a file may cite a party or a list of the same call. What is not given is "
+            "kept: nothing is ever removed here (remove_files_contract_items). Same checks "
+            "and refusal codes as the screen: the first blocking problem refuses the whole "
+            "call and nothing is written; the message says what to fix. Replaying the same "
+            "call changes nothing. Read back with read_document (document type "
+            "'contrat_version'), whose content has the same shape. Written to the user's "
+            "draft. See describe_standard('contrat')."
+        ),
+        person_only=True,
+        idempotent=True,
+    ),
+    Primitive(
+        id="remove_files_contract_items",
+        domain="contrats",
+        access="write",
+        capability="contrats:write",
+        description=(
+            "Remove files, then value lists, then parties from the latest version of a files "
+            "contract, by key. A list or a party still cited by a column, a key or a rule is "
+            "refused, unless what cites it is removed in the same call. Written to the user's "
+            "draft."
+        ),
+        person_only=True,
+        destructive=True,
+    ),
+    Primitive(
+        id="set_files_contract_version_note",
+        domain="contrats",
+        access="write",
+        capability="contrats:write",
+        description=(
+            "Set the note of the latest version of a files contract (what changed, for the "
+            "partners). The same note changes nothing. Written to the user's draft."
+        ),
+        person_only=True,
+        idempotent=True,
+    ),
     # --- Écriture commune par type de document (epic « Primitives MCP — écriture commune par type
     # de document »)
     Primitive(
