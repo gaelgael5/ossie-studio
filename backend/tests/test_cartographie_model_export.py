@@ -4,8 +4,11 @@ références cassées comptées ; la route en lecture seule."""
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
+from ossie_studio.cartographie import export_theme
 from ossie_studio.cartographie.catalog import catalog
 from ossie_studio.cartographie.diagram import Connection, Diagram, Node, View
 from ossie_studio.cartographie.export_mermaid import ExportError, label_text, model_to_mermaid
@@ -135,6 +138,73 @@ def test_libelles_echappes() -> None:
     assert label_text('A "b" <c> #1\nsuite') == "A #quot;b#quot; #lt;c#gt; #35;1 suite"
 
 
+def test_libelles_barre_oblique_inverse_et_accent_grave_en_entites() -> None:
+    # Ticket e19129ab : `\` ouvre un échappement YAML dans le bloc `@{ … }` de la 11, et
+    # `"` suivi d'un accent grave ouvre une chaîne Markdown dans la 10.
+    assert label_text(r"CORP\svc-crm") == "CORP#92;svc-crm"
+    assert label_text("Lecteur C:\\") == "Lecteur C:#92;"
+    assert label_text("`crm`") == "#96;crm#96;"
+    assert label_text('M \\ "x" #1 <b>\nsuite') == "M #92; #quot;x#quot; #35;1 #lt;b#gt; suite"
+    # Sans caractère particulier : mêmes octets qu'avant.
+    assert label_text("Boutique en ligne : accès/écriture") == "Boutique en ligne : accès/écriture"
+
+
+@pytest.mark.parametrize("frame", ["", "   "])
+def test_cadre_sans_titre_garde_un_libelle_non_vide(frame: str) -> None:
+    diagram = _diagram([Node("F1", frame=frame, children=[Node("N1", element="APP-CRM")])], [])
+    for version in ("10", "11"):
+        text = model_to_mermaid(diagram, _objects(), ARCHIMATE, catalog(), version=version).text
+        assert '  subgraph n_F1[" "]' in text.splitlines(), version
+
+
+GOLDEN = Path(__file__).parent / "fixtures" / "export_mermaid"
+_ODD_NAMES = {
+    "APP-UNC": r"\\srv01\partage",
+    "APP-DOM": r"CORP\svc-crm",
+    "APP-LECTEUR": "Lecteur C:\\",
+    "APP-TICK": "`crm`",
+    "APP-MIX": 'M \\ "x" #1 <b>\nsuite',
+}
+
+
+def _odd_model() -> tuple[Diagram, dict[str, CartoObject]]:
+    objects = {key: CartoObject(key, "application", name) for key, name in _ODD_NAMES.items()}
+    objects["PRC-VENTE"] = CartoObject("PRC-VENTE", "processus", "Vendre")
+    objects["REL-SERT"] = CartoObject("REL-SERT", "sert", "", source="APP-DOM", target="PRC-VENTE")
+    nodes = [Node(f"N-{key}", element=key) for key in _ODD_NAMES]
+    frames = [
+        Node("F1", frame="", children=[Node("N-VENTE", element="PRC-VENTE")]),
+        Node("F2", frame="   ", children=nodes[:2]),
+    ]
+    link = Connection("C1", "REL-SERT", "N-APP-DOM", "N-VENTE")
+    return _diagram(frames + nodes[2:], [link]), objects
+
+
+@pytest.mark.parametrize("version", ["10", "11"])
+def test_libelles_particuliers_egaux_au_fichier_d_or(version: str) -> None:
+    """Ticket e19129ab : le fichier d'or est relu par la bibliothèque `mermaid` du frontend
+    (`frontend/src/exportMermaidText.test.ts`), qui refuse un texte illisible."""
+    diagram, objects = _odd_model()
+    text = model_to_mermaid(diagram, objects, ARCHIMATE, catalog(), version=version).text
+    assert text == (GOLDEN / f"libelles_particuliers_v{version}.mmd").read_text("utf-8")
+
+
+@pytest.mark.parametrize("bad", ["#fff\n", "#ffffff\n", " #fff", "#fff ", "#ggg"])
+def test_couleur_hors_forme_exacte_refusee(bad: str) -> None:
+    # Ticket 3535728a : `$` admettait un saut de ligne final, recopié dans `classDef`.
+    with pytest.raises(export_theme.ThemeError) as refused:
+        export_theme.check({"node_fill": bad})
+    assert refused.value.fields == ["node_fill"]
+
+
+def test_couleurs_valides_en_minuscules_et_valeur_rangee_invalide_ignoree() -> None:
+    assert export_theme.check({"node_fill": "#FFF", "line": "#4F626E"}) == {"node_fill": "#fff"}
+    assert export_theme.check({"layer_application": "#0072b2"}) == {}  # égale au thème
+    # Une valeur déjà rangée avec un saut de ligne : le thème d'Ossie la remplace.
+    theme = export_theme.merged({"node_fill": "#fff\n", "line": "#123456"})
+    assert (theme["node_fill"], theme["line"]) == (export_theme.OSSIE_THEME["node_fill"], "#123456")
+
+
 def _url(target: ApiSpace, rest: str = "") -> str:
     return f"{target.base}/cartographie/modeles{rest}"
 
@@ -253,6 +323,11 @@ async def test_couleurs_reglees_puis_theme_d_ossie(space: ApiSpace) -> None:  # 
     assert initial["colors"] == initial["defaults"] and initial["changed"] == []
     refused = await space.client.put(base, json={"colors": {"node_fill": "rouge"}})
     assert (refused.status_code, refused.json()["error"]) == (400, "export_theme_invalid")
+    # Ticket 3535728a : un saut de ligne final passait le contrôle et coupait l'export.
+    refused = await space.client.put(base, json={"colors": {"node_fill": "#fff\n"}})
+    assert refused.status_code == 400
+    assert refused.json()["error_args"] == {"fields": ["node_fill"]}
+    assert (await space.client.get(base)).json()["changed"] == []
     saved = await space.client.put(
         base, json={"colors": {"layer_application": "#123456", "line": "#4f626e"}}
     )

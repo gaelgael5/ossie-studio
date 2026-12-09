@@ -30,6 +30,7 @@ rattachée.
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass, field
 from functools import cache
@@ -201,9 +202,14 @@ def _reference_of(element: Element) -> tuple[str, str] | None:
 
 def _number(value: str | None) -> float:
     try:
-        return float(value) if value is not None else 0.0
+        number = float(value) if value is not None else 0.0
     except ValueError:
         return 0.0
+    # Ticket 9fd73cf5 : le XSD admet `NaN` et `INF` (et `1e999` donne l'infini) ; un nombre
+    # non fini dans l'aperçu fait échouer toute la réponse JSON (liste en 500). Repli à 0
+    # comme pour une valeur illisible : la forme est déplacée, le fichier reste intact.
+    # Même repli dans `decision._number`.
+    return number if math.isfinite(number) else 0.0
 
 
 def parse_process(text: str) -> Process:

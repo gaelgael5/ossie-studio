@@ -55,6 +55,9 @@ def test_regles() -> None:
     assert _code(STATUT, {"valeurs": {"perime": RED["obsolete"]}}) == "property_display_value"
     bad_color = {"obsolete": {"icone": "alerte", "couleur": "rouge"}}
     assert _code(STATUT, {"valeurs": bad_color}) == "property_display_color"
+    # Ticket 3535728a : `$` admettait un saut de ligne final.
+    newline = {"obsolete": {"icone": "alerte", "couleur": "#c62828\n"}}
+    assert _code(STATUT, {"valeurs": newline}) == "property_display_color"
     assert _code(STATUT, {"valeurs": {"obsolete": {"icone": "?", "couleur": "#c62828"}}}) == (
         "property_display_icon"
     )

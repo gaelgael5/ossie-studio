@@ -19,7 +19,12 @@ from ossie_studio.cartographie.errors import CartographieError
 
 URBAN_NS = "https://github.com/gaelgael5/urban-bpmn/schema/1.0"
 
-_START_TAG = r"<(?:(?P<prefix>[A-Za-z_][\w.-]*):)?{name}(?=[\s/>])[^>]*>"
+# Le corps d'une balise jusqu'à son `>` final : les valeurs entre guillemets sont sautées
+# d'un bloc, car `>` (et `/>`) y est permis tel quel en XML (ticket ebc23784 : `[^>]*`
+# coupait `name="a -> b"` et la retouche rendait le fichier illisible).
+_TAG_BODY = r"""(?:[^>"']|"[^"]*"|'[^']*')*"""
+_TAG_END = re.compile(_TAG_BODY + ">")
+_START_TAG = r"<(?:(?P<prefix>[A-Za-z_][\w.-]*):)?{name}(?=[\s/>])" + _TAG_BODY + ">"
 _ID_ATTR = re.compile(r"""(\sid\s*=\s*)(["'])(.*?)\2""", re.DOTALL)
 _NAME_ATTR = re.compile(r"""(\sname\s*=\s*)(["'])(.*?)\2""", re.DOTALL)
 _COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
@@ -60,8 +65,8 @@ def without_urban_references(text: str, inner: str) -> str:
     declared = re.findall(r"xmlns:([A-Za-z_][\w.-]*)\s*=\s*[\"']" + re.escape(URBAN_NS), text)
     for prefix in set(declared):
         name = re.escape(prefix) + r":reference"
-        inner = re.sub(rf"<{name}\b[^>]*/>", "", inner)
-        inner = re.sub(rf"<{name}\b[^>]*>.*?</{name}\s*>", "", inner, flags=re.DOTALL)
+        inner = re.sub(rf"<{name}\b{_TAG_BODY}/>", "", inner)
+        inner = re.sub(rf"<{name}\b{_TAG_BODY}>.*?</{name}\s*>", "", inner, flags=re.DOTALL)
     return inner
 
 
@@ -117,7 +122,12 @@ def _after_leading(text: str, position: int, leading: Iterable[str]) -> int:
         if found is None or found.group("name") not in names:
             return position
         prefix = f"{found.group('prefix')}:" if found.group("prefix") else ""
-        open_end = text.find(">", position + offset)
+        # La fin de la balise, guillemets sautés (ticket ebc23784) : un `/>` dans une valeur
+        # d'attribut la faisait prendre pour un enfant vide.
+        tag_end = _TAG_END.match(text, position + offset)
+        if tag_end is None:
+            return position
+        open_end = tag_end.end() - 1
         if text[open_end - 1] == "/":  # enfant vide, écrit en une balise
             position = open_end + 1
             continue

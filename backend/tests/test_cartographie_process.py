@@ -4,6 +4,7 @@ noms à jour, retouches ciblées qui gardent le fichier tel quel."""
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -17,6 +18,7 @@ from ossie_studio.cartographie.process import (
     list_processes,
     new_process_xml,
     parse_process,
+    preview,
     process_path,
     processes_detailing,
     read_process,
@@ -24,6 +26,7 @@ from ossie_studio.cartographie.process import (
     save_process,
     with_definitions_id,
     with_detail,
+    with_process_name,
 )
 from ossie_studio.cartographie.space import (
     delete_object,
@@ -265,3 +268,90 @@ def test_rattacher_apres_la_documentation_du_processus() -> None:
     assert attached.index("</bpmn:documentation>") < attached.index("<bpmn:extensionElements>")
     check_bpmn_schema(attached)  # conforme au schéma
     assert with_detail(attached, None) == text
+
+
+# --- « > » dans une valeur d'attribut (ticket ebc23784) ----------------------------------
+
+_PROCESS_TAG = '<bpmn:process id="Process_1" name="Test" isExecutable="false">'
+
+
+def _process_tag(text: str) -> str:
+    start = text.index("<bpmn:process ")
+    return text[start : text.index("isExecutable", start)]
+
+
+def test_rattacher_un_processus_dont_le_nom_contient_un_chevron() -> None:
+    text = new_process_xml("PRC-X", "Test").replace('name="Test"', 'name="Commande -> Livraison"')
+    attached = with_detail(text, "PRC-1", "processus-metier")
+    assert parse_process(attached).detail_of == "PRC-1"
+    assert 'name="Commande -> Livraison" isExecutable="false"><bpmn:extensionElements>' in attached
+    assert with_detail(attached, None) == text
+    renamed = with_process_name(text, "Nouveau")
+    assert renamed == text.replace('name="Commande -> Livraison"', 'name="Nouveau"')
+
+
+def test_aligner_l_id_quand_un_attribut_precedent_contient_un_chevron() -> None:
+    text = new_process_xml("PRC-X", "Test").replace(
+        "xmlns:dc=", 'expressionLanguage="a>b" xmlns:dc='
+    )
+    aligned = with_definitions_id(text, "PRC-NEUF")
+    assert parse_process(aligned).id == "PRC-NEUF"
+    assert aligned == text.replace('id="PRC-X"', 'id="PRC-NEUF"')  # un seul `id`
+
+
+@pytest.mark.parametrize(
+    "attr", ["name='Dit \"oui\" > non'", "name=\"Dit 'oui' > non\"", 'name="a/>b"']
+)
+def test_balise_trouvee_en_entier_quels_que_soient_les_guillemets(attr: str) -> None:
+    text = new_process_xml("PRC-X", "Test").replace('name="Test"', attr)
+    assert parse_process(with_detail(text, "PRC-1", "processus-metier")).detail_of == "PRC-1"
+    renamed = with_process_name(text, "Nouveau")
+    assert parse_process(renamed).name == "Nouveau"
+    # La valeur remplacée garde ses guillemets d'origine ; un seul attribut `name`.
+    assert _process_tag(renamed).replace("'", '"') == '<bpmn:process id="Process_1" name="Nouveau" '
+
+
+def test_balise_vide_commentaire_et_documentation_avec_chevron() -> None:
+    base = new_process_xml("PRC-X", "Test")
+    empty = base.replace(
+        'name="Test" isExecutable="false">\n    <bpmn:startEvent id="StartEvent_1" />\n'
+        "  </bpmn:process>",
+        'name="a > b" isExecutable="false" />',
+    )
+    assert parse_process(with_detail(empty, "PRC-1", "processus-metier")).detail_of == "PRC-1"
+    # Une balise du même nom dans un commentaire est ignorée, comme avant.
+    comment = '<!-- <bpmn:process name="x > y"> -->\n  '
+    commented = base.replace(_PROCESS_TAG, comment + _PROCESS_TAG)
+    attached = with_detail(commented, "PRC-1", "processus-metier")
+    assert attached.startswith(commented[: commented.index("-->") + 3])
+    assert parse_process(attached).detail_of == "PRC-1"
+    # L'extension suit une `documentation` dont un attribut contient `/>`.
+    documented = base.replace(
+        '<bpmn:startEvent id="StartEvent_1" />',
+        '<bpmn:documentation textFormat="text/>plain">Pourquoi</bpmn:documentation>\n'
+        '    <bpmn:startEvent id="StartEvent_1" />',
+    )
+    attached = with_detail(documented, "PRC-1", "processus-metier")
+    assert parse_process(attached).detail_of == "PRC-1"
+    assert attached.index("</bpmn:documentation>") < attached.index("<bpmn:extensionElements>")
+
+
+@pytest.mark.parametrize("bad", ["NaN", "INF", "-INF", "1e999"])
+def test_coordonnee_non_finie_lue_comme_zero(tmp_path: Path, bad: str) -> None:
+    """Ticket 9fd73cf5 : le XSD admet `NaN` et `INF` ; un nombre non fini dans l'aperçu
+    rendait la liste des processus impossible à écrire en JSON (500)."""
+    text = (
+        BPMN_IO.replace('x="232"', f'x="{bad}"')
+        .replace('width="100"', f'width="{bad}"')
+        .replace('<di:waypoint x="268"', f'<di:waypoint x="{bad}"')
+    )
+    process = parse_process(text)
+    assert (process.shapes[1].x, process.shapes[2].width) == (0.0, 0.0)
+    assert process.edges[0].points[0] == (0.0, 300.0)
+    json.dumps(preview(process, read_cartographie(tmp_path)), allow_nan=False)
+
+
+def test_coordonnee_non_numerique_lue_comme_zero_aperçu_sain_inchange(tmp_path: Path) -> None:
+    sane = preview(parse_process(BPMN_IO), read_cartographie(tmp_path))
+    assert sane["boxes"][1]["x"] == 232.0 and sane["links"][0]["points"][0] == [268.0, 300.0]
+    assert parse_process(BPMN_IO.replace('x="232"', 'x="abc"')).shapes[1].x == 0.0

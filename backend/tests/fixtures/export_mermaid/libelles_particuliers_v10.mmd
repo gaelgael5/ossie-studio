@@ -1,0 +1,22 @@
+%%{init: {"theme": "base", "themeVariables": {"fontFamily": "IBM Plex Sans, system-ui, sans-serif", "primaryColor": "#ffffff", "primaryTextColor": "#0d1c26", "primaryBorderColor": "#4f626e", "lineColor": "#4f626e", "textColor": "#0d1c26", "edgeLabelBackground": "#dcf1ee", "clusterBkg": "#f1f5f7", "clusterBorder": "#b4c3cc", "titleColor": "#0d1c26"}}}%%
+flowchart LR
+  subgraph n_F1[" "]
+    n_N_VENTE("Vendre<br/><small>Processus métier</small>")
+    class n_N_VENTE business
+  end
+  subgraph n_F2[" "]
+    n_N_APP_UNC["#92;#92;srv01#92;partage<br/><small>Composant applicatif</small>"]
+    class n_N_APP_UNC application
+    n_N_APP_DOM["CORP#92;svc-crm<br/><small>Composant applicatif</small>"]
+    class n_N_APP_DOM application
+  end
+  n_N_APP_LECTEUR["Lecteur C:#92;<br/><small>Composant applicatif</small>"]
+  class n_N_APP_LECTEUR application
+  n_N_APP_TICK["#96;crm#96;<br/><small>Composant applicatif</small>"]
+  class n_N_APP_TICK application
+  n_N_APP_MIX["M #92; #quot;x#quot; #35;1 #lt;b#gt; suite<br/><small>Composant applicatif</small>"]
+  class n_N_APP_MIX application
+  n_N_APP_DOM -->|"Sert"| n_N_VENTE
+  classDef business fill:#ffffff,stroke:#e69f00,stroke-width:2px,color:#0d1c26
+  classDef application fill:#ffffff,stroke:#0072b2,stroke-width:2px,color:#0d1c26
+  linkStyle default stroke:#4f626e,color:#0a5a56

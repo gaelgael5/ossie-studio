@@ -66,7 +66,12 @@ from ossie_studio.cartographie.model import (
 from ossie_studio.cartographie.rules import viewpoints
 from ossie_studio.cartographie.space import Cartographie, read_cartographie, save_object
 from ossie_studio.cartographie.space import delete_object as delete_space_object
-from ossie_studio.cartographie.vanished import placeholders, prune_vanished, vanished
+from ossie_studio.cartographie.vanished import (
+    placeholders,
+    prune_vanished,
+    stray_documents,
+    vanished,
+)
 from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 from ossie_studio.repo_files import DiskFiles, RepoFiles
 from ossie_studio.roundtrip import write_document
@@ -1485,7 +1490,11 @@ def save_drawing(
         if document not in diagram.documents:
             diagram.documents.append(document)
     if prune:  # geste de la personne : « Retirer les éléments disparus » (ticket c152f66b)
-        diagram = prune_vanished(diagram, vanished(diagram, read_cartographie(root, cat)))
+        current = read_cartographie(root, cat)
+        gone = vanished(diagram, current)
+        # Les documents absents non retenus partent aussi (ticket 246a3bfb) : sans eux, le
+        # contrôle d'enregistrement refuserait encore le modèle que le geste devait réparer.
+        diagram = prune_vanished(diagram, gone, stray_documents(diagram, current, gone))
     try:
         warnings = save_diagram(root, slug, diagram, graphic_from(graphique), create=False, cat=cat)
     except CartographieError as exc:
@@ -1539,11 +1548,14 @@ def hydrate(read: DiagramRead, space: Cartographie, cat: Catalog | None = None) 
         raise CartographieError("model_invalid", status=409, problems=read.errors, slug=read.slug)
     diagram = read.diagram
     gone = vanished(diagram, space)
+    # Ticket 246a3bfb : un document chargé sans clé retenue dont l'objet a été supprimé
+    # ne bloque pas plus l'ouverture qu'avant la suppression (il n'est pas transmis).
+    stray = stray_documents(diagram, space, gone)
     blocking = [p for p in read.errors if p.code not in CLEANED_ON_OPEN]
-    if gone:
+    if gone or stray:
         # Les problèmes qui restent une fois les disparus retirés : seuls ceux-là
         # refusent l'ouverture ; ceux des autres fichiers (règles) sont gardés tels quels.
-        pruned = prune_vanished(diagram, gone)
+        pruned = prune_vanished(diagram, gone, stray)
         others = [p for p in blocking if p.path != read.path]
         rest = check_diagram(pruned, read.path, read.slug, space, cat or catalog())
         blocking = others + [p for p in rest if p.code not in CLEANED_ON_OPEN]

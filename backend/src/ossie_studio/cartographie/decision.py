@@ -34,6 +34,7 @@ Input Data, Knowledge Source, décision ou BKM rattachés à un objet d'un type 
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -314,9 +315,13 @@ def parse_decision(text: str) -> Decision:
 
 def _number(value: str | None) -> float:
     try:
-        return float(value) if value is not None else 0.0
+        number = float(value) if value is not None else 0.0
     except ValueError:
         return 0.0
+    # Ticket 9fd73cf5 : `NaN`, `INF` ou `1e999` (admis par le XSD) rendaient l'aperçu
+    # impossible à écrire en JSON (liste des décisions en 500) ; repli à 0 comme pour une
+    # valeur illisible, le fichier reste intact. Même repli dans `process._number`.
+    return number if math.isfinite(number) else 0.0
 
 
 def check_decision(decision: Decision, path: str, key: str, space: Cartographie) -> list[Problem]:

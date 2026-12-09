@@ -48,9 +48,27 @@ def node_counts(graph: Graph) -> tuple[int, int]:
     return shown, len(graph.flows)
 
 
-def _id(value: str) -> str:
-    """Un identifiant Mermaid sûr (un id BPMN peut contenir `.` ou `-`)."""
-    return "n_" + re.sub(r"[^A-Za-z0-9_]", "_", value)
+class _Ids:
+    """Un identifiant Mermaid sûr et unique par id BPMN (qui peut contenir `.`, `-` ou
+    une lettre accentuée). Ticket b0dd2c32 : remplacer ces caractères par `_` fondait
+    `T.1`, `T_1` et `T-1` en un seul nœud ; le premier venu garde l'identifiant nu, les
+    suivants prennent un rang (`_2`, `_3`…), comme `_Writer.node_id` de l'export d'un
+    modèle. La table sert aux déclarations comme aux extrémités des flux."""
+
+    def __init__(self) -> None:
+        self.ids: dict[str, str] = {}
+        self.used: set[str] = set()
+
+    def __call__(self, value: str) -> str:
+        if value in self.ids:
+            return self.ids[value]
+        base = "n_" + re.sub(r"[^A-Za-z0-9_]", "_", value)
+        candidate, rank = base, 2
+        while candidate in self.used:
+            candidate, rank = f"{base}_{rank}", rank + 1
+        self.used.add(candidate)
+        self.ids[value] = candidate
+        return candidate
 
 
 def _label(value: str) -> str:
@@ -60,7 +78,7 @@ def _label(value: str) -> str:
     return f'"{text or " "}"'
 
 
-def _shape(node: Node) -> str:
+def _shape(node: Node, _id: _Ids) -> str:
     label = _label(node.name or _GATEWAY_MARK.get(node.local, ""))
     if node.is_gateway:
         return f"{_id(node.id)}{{{label}}}"
@@ -80,6 +98,7 @@ def process_to_mermaid(text: str, version: str) -> BpmnExport:
     graph = read_graph(text)
     result = BpmnExport(text="")
     result.tasks, result.flows = node_counts(graph)
+    _id = _Ids()
     lines = ["flowchart LR"]
     pools = list(dict.fromkeys(pool for pool, _lane in graph.lanes))
     for p_index, pool in enumerate(pools):
@@ -93,7 +112,7 @@ def process_to_mermaid(text: str, version: str) -> BpmnExport:
             if lane:
                 lines.append(f"{indent}subgraph lane_{p_index}_{l_index}[{_label(lane)}]")
                 inner = indent + "  "
-            lines.extend(f"{inner}{_shape(graph.nodes[i])}" for i in ids)
+            lines.extend(f"{inner}{_shape(graph.nodes[i], _id)}" for i in ids)
             if lane:
                 lines.append(f"{indent}end")
         if pool:
