@@ -125,7 +125,7 @@ export function PasteColumnsDialog({ ctx, file, onClose }: { ctx: SpecContext; f
                 </tr>
               </thead>
               <tbody>
-                {columns.slice(0, PASTE_MAX_ROWS).map(({ column, problems }, rank) => {
+                {columns.slice(0, PASTE_MAX_ROWS).map(({ column, problems, formatFromLength }, rank) => {
                   const row = rows[rank + (isHeader ? 1 : 0)]
                   return (
                     <tr key={rank} className={problems.length > 0 ? 'contrat-files-row-warn' : undefined}>
@@ -134,7 +134,7 @@ export function PasteColumnsDialog({ ctx, file, onClose }: { ctx: SpecContext; f
                         const raw = row[at] ?? ''
                         return (
                           <td key={at} className={target === IGNORED ? 'muted contrat-files-clip' : 'contrat-files-clip'} title={raw}>
-                            {understood(t, target, raw, column, problems)}
+                            {understood(t, target, raw, column, problems, formatFromLength)}
                           </td>
                         )
                       })}
@@ -155,11 +155,23 @@ export function PasteColumnsDialog({ ctx, file, onClose }: { ctx: SpecContext; f
 
 /** Ce que l'écran a compris d'une cellule : le type et l'obligation par leur libellé ; une
  * valeur non reconnue, ou une colonne ignorée, telle qu'elle a été collée. */
-function understood(t: TFunction, target: PasteTarget, raw: string, column: ContratFilesColumn, problems: PasteProblem[]): string {
+function understood(
+  t: TFunction,
+  target: PasteTarget,
+  raw: string,
+  column: ContratFilesColumn,
+  problems: PasteProblem[],
+  formatFromLength?: string,
+): string {
   const unknown = (code: PasteProblem['code']) => problems.some((p) => p.code === code)
   if (target === 'type') return unknown('type_unknown') ? raw : typeLabel(t, column.type)
   if (target === 'obligation') return unknown('obligation_unknown') ? raw : obligationLabel(t, column.obligation)
-  if (target === 'length') return unknown('length_invalid') ? raw : column.length != null ? String(column.length) : ''
+  if (target === 'length') {
+    if (unknown('length_invalid')) return raw
+    const length = column.length != null ? String(column.length) : ''
+    return formatFromLength ? t('contratFilesPasteLengthWithFormat', { length, format: formatFromLength }) : length
+  }
+  if (target === 'format') return column.format
   return raw
 }
 

@@ -65,17 +65,28 @@ describe('pastedColumns', () => {
   })
 
   it('rien n’est deviné : chaque valeur non reconnue est signalée', () => {
-    const rows = parseCells(['\tTexte', 'Identifiant\tTexte', 'C2\tNumérique\t10,2\tpeut-être', 'C2\tTexte'].join('\n'))
+    const rows = parseCells(['\tTexte', 'Identifiant\tTexte', 'C2\tNumérique\t10 car.\tpeut-être', 'C2\tTexte'].join('\n'))
     const columns = pastedColumns(rows, false, ['name', 'type', 'length', 'obligation'], OPTIONS)
     expect(columns.map((c) => c.problems.map((p) => [p.code, p.value]))).toEqual([
       [['name_missing', '']],
       [['name_taken', 'Identifiant']],
       [
         ['type_unknown', 'Numérique'],
-        ['length_invalid', '10,2'],
+        ['length_invalid', '10 car.'],
         ['obligation_unknown', 'peut-être'],
       ],
       [['name_twice', 'C2']],
+    ])
+  })
+
+  it('une longueur « précision,échelle » donne la longueur et le format, sans rien perdre', () => {
+    const rows = parseCells(['Montant\tdecimal\t10,2\t', 'Taux\tdecimal\t5.3\t', 'Prix\tdecimal\t8,2\t0.00'].join('\n'))
+    const columns = pastedColumns(rows, false, ['name', 'type', 'length', 'format'], OPTIONS)
+    expect(columns.map((c) => [c.column.length, c.column.format, c.formatFromLength, c.problems.map((p) => p.code)])).toEqual([
+      [10, '10,2', '10,2', []],
+      [5, '5.3', '5.3', []],
+      // Un format est déjà donné : la longueur n'est pas lue en silence.
+      [null, '0.00', undefined, ['length_invalid']],
     ])
   })
 

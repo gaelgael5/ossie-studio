@@ -145,7 +145,13 @@ export interface PasteProblem {
 export interface PastedColumn {
   column: ContratFilesColumn
   problems: PasteProblem[]
+  /** Le format tiré d'une longueur « précision,échelle » (« 10,2 »), quand il n'est pas
+   * donné : la longueur garde la précision, rien n'est perdu. */
+  formatFromLength?: string
 }
+
+/** Une longueur « précision,échelle » d'un nombre décimal : « 10,2 » ou « 10.2 ». */
+const PRECISION = /^(\d+)\s*[,.]\s*(\d+)$/
 
 export interface PasteOptions {
   columnTypes: string[]
@@ -178,7 +184,12 @@ export function pastedColumns(rows: string[][], header: boolean, targets: PasteT
     const type = typeCell ? recognized(typeCell, options.columnTypes, TYPES, options.typeLabels ?? {}) : fallbackType
     if (type === null) problems.push({ code: 'type_unknown', value: typeCell })
     const lengthCell = cellOf(row, 'length')
-    const length = /^\d+$/.test(lengthCell) && Number(lengthCell) > 0 ? Number(lengthCell) : null
+    const formatCell = cellOf(row, 'format')
+    const precision = PRECISION.exec(lengthCell)
+    // « 10,2 » : longueur 10, et « 10,2 » en format s'il n'y en a pas déjà un.
+    const formatFromLength = precision && !formatCell ? lengthCell.replace(/\s+/g, '') : undefined
+    const digits = precision && formatFromLength ? precision[1] : lengthCell
+    const length = /^\d+$/.test(digits) && Number(digits) > 0 ? Number(digits) : null
     if (lengthCell && length === null) problems.push({ code: 'length_invalid', value: lengthCell })
     const obligationCell = cellOf(row, 'obligation')
     const obligation = obligationCell ? recognized(obligationCell, options.obligations, OBLIGATIONS, options.obligationLabels ?? {}) : 'facultative'
@@ -188,7 +199,7 @@ export function pastedColumns(rows: string[][], header: boolean, targets: PasteT
         name,
         type: type ?? typeCell,
         length,
-        format: cellOf(row, 'format'),
+        format: formatFromLength ?? formatCell,
         example: cellOf(row, 'example'),
         description: cellOf(row, 'description'),
         obligation: obligation ?? obligationCell,
@@ -196,6 +207,7 @@ export function pastedColumns(rows: string[][], header: boolean, targets: PasteT
         multiple: null,
       },
       problems,
+      ...(formatFromLength ? { formatFromLength } : {}),
     }
   })
 }
