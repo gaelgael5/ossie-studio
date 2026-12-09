@@ -1,5 +1,5 @@
 import { ApiRequestError, apiErrorBody } from './errors'
-import { mergeViewBeforeWrite, withDraftView } from './draftView'
+import { mergeViewBeforeWrite, resetDraftViewWhenEmpty, withDraftView } from './draftView'
 
 // La gouvernance vit dans le dépôt de chaque espace, par branche : les appels
 // « /api/governance/… » visent l'espace et la branche choisis dans l'en-tête
@@ -67,8 +67,13 @@ async function readJson(response: Response): Promise<unknown> {
 }
 
 async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
-  mergeViewBeforeWrite(path, init?.method)
-  const response = await send(withDraftView(governancePath(path), init?.method), {
+  // Le chemin développé d'abord (ticket c15d4366) : « /api/governance/… » ne nomme pas la
+  // branche, et la bascule en vue « Fusionnée » la lit dans le chemin ; sur le chemin brut,
+  // une écriture de gouvernance restait invisible en vue « Publiée ». `no_branch_selected`
+  // part donc avant toute bascule.
+  const target = governancePath(path)
+  mergeViewBeforeWrite(target, init?.method)
+  const response = await send(withDraftView(target, init?.method), {
     ...init,
     headers: { 'Content-Type': 'application/json', ...init?.headers },
   })
@@ -83,8 +88,9 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
 /** Envoi d'un fichier (multipart) : le navigateur pose lui-même l'en-tête et sa
  * frontière, jamais `application/json`. */
 async function apiUpload<T>(path: string, form: FormData, method = 'PUT'): Promise<T> {
-  mergeViewBeforeWrite(path, method)
-  const response = await send(withDraftView(governancePath(path), method), { method, body: form })
+  const target = governancePath(path) // développé avant la bascule, comme apiFetch (ticket c15d4366)
+  mergeViewBeforeWrite(target, method)
+  const response = await send(withDraftView(target, method), { method, body: form })
   const body = await readJson(response)
   if (!response.ok) throw new ApiRequestError(apiErrorBody(body, response.status), response.status)
   return body as T
@@ -7293,7 +7299,10 @@ export const api = {
   listDraftChanges: (spaceId: string, branchId: string) =>
     apiFetch<DraftChanges>(`/api/spaces/${spaceId}/branches/${branchId}/raw-explorer/changes`),
   myDraft: (spaceId: string, branchId: string) =>
-    apiFetch<DraftSummary>(`/api/spaces/${spaceId}/branches/${branchId}/draft`),
+    apiFetch<DraftSummary>(`/api/spaces/${spaceId}/branches/${branchId}/draft`).then((draft) => {
+      resetDraftViewWhenEmpty(branchId, draft.count)
+      return draft
+    }),
   /** Enregistre le commentaire du commit, gardé avec le brouillon (404 draft_empty sans brouillon). */
   setCommitMessage: (spaceId: string, branchId: string, message: string) =>
     apiFetch<{ commit_message: string }>(`/api/spaces/${spaceId}/branches/${branchId}/draft/commit-message`, {

@@ -33,6 +33,7 @@ import { RawRuleTags } from '../curation/RawRuleTags'
 import { CitingDefinitions, useFieldDefinitions } from '../definitions/DefinitionData'
 import { IconButton } from '../components/IconButton'
 import { lazyChunk } from '../lazyChunk'
+import { refreshAfterDraftWrite } from '../draftRefresh'
 
 // Page « Curation » (ticket docflow aeb2e429) : les assets RETENUS de toutes les
 // sources, pour les consulter et rédiger leurs descriptions. Rien à voir avec
@@ -1281,11 +1282,7 @@ function RedactionDialog({
       })
     },
     onSuccess: async () => {
-      await Promise.all(
-        ['curationAssets', 'curationAsset', 'enrichment', 'rawObject'].map((key) =>
-          queryClient.invalidateQueries({ queryKey: [key] }),
-        ),
-      )
+      await refreshAfterDraftWrite(queryClient, ['curationAssets', 'curationAsset', 'enrichment', 'rawObject'])
       onClose()
     },
   })

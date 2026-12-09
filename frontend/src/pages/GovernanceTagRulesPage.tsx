@@ -10,6 +10,7 @@ import { GovernanceFrame } from '../components/GovernanceFrame'
 import { useSession } from '../hooks'
 import { slugify } from '../slug'
 import { useWorkspace } from '../workspace'
+import { refreshAfterDraftWrite } from '../draftRefresh'
 
 // Règles de tags (epic « Tags de gouvernance posés par règles ») : une règle
 // pose des tags gouvernés sur les objets raw d'après leur classe de base, leurs
@@ -160,12 +161,8 @@ export function GovernanceTagRulesPage() {
   })
 
   const invalidate = async () => {
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ['tag-rules'] }),
-      queryClient.invalidateQueries({ queryKey: ['tag-rules-usage'] }),
-      queryClient.invalidateQueries({ queryKey: ['governed-tags'] }),
-      queryClient.invalidateQueries({ queryKey: ['rawFolder'] }),
-    ])
+    // La gouvernance s'écrit dans le brouillon de la branche : son compteur aussi (ticket aa63e0f2).
+    await refreshAfterDraftWrite(queryClient, ['tag-rules', 'tag-rules-usage', 'governed-tags', 'rawFolder'])
   }
   const onError = (err: unknown) => {
     setNotice('')

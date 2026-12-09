@@ -738,17 +738,25 @@ export function RawExplorer({
     return (
       <RawReadOnlyContext.Provider value={readOnly}>
       <RawExclusive
-        key={opened}
+        // La source dans la clé (ticket 81530fc2) : deux sources peuvent avoir un objet du
+        // même nom ; sans elle, l'onglet choisi passait de l'un à l'autre.
+        key={`${sourceSlug}/${opened}`}
         spaceId={spaceId}
         branchId={branchId}
         slug={sourceSlug}
         mode={mode}
         file={opened}
-        siblings={shownObjects.map((o) => o.file)}
+        siblings={shownObjects.map((o) => ({ source: o.source ?? sourceSlug, file: o.file }))}
         folderHref={`/sources?${folderParams.toString()}`}
         markdownParser={(sourceParsers(declaredSource) ?? []).includes('markdown')}
         onBack={back}
-        onNavigate={(file) => go({ open: file, sel: file }, true)}
+        onNavigate={({ source, file }) =>
+          // Voisin d'une autre source (recherche sur plusieurs sources, ticket 81530fc2) : on
+          // passe dans sa source et son dossier, comme le clic sur un résultat.
+          source !== sourceSlug
+            ? go({ source, path: resultFolder.get(`${source}/${file}`) || null, open: file, sel: file }, true)
+            : go({ open: file, sel: file }, true)
+        }
         onOpenTarget={(target) =>
           isObjectSelection(target.file)
             ? go({

@@ -90,3 +90,17 @@ describe('mergeViewBeforeWrite : les POST qui ne font que lire laissent la vue (
     stop()
   })
 })
+
+// Ticket c15d4366 : le chemin de gouvernance développé (`governancePath`) est un chemin de
+// branche comme un autre ; `apiFetch` le donne désormais tel quel (voir apiClient.test.ts).
+describe('mergeViewBeforeWrite : chemin de gouvernance développé (ticket c15d4366)', () => {
+  afterEach(() => window.localStorage.clear())
+
+  it('un POST de gouvernance bascule la vue, un GET non', () => {
+    writeDraftView('b1', 'published')
+    expect(mergeViewBeforeWrite('/api/spaces/s1/branches/b1/governance/tags', 'GET')).toBe(false)
+    expect(readDraftView('b1')).toBe('published')
+    expect(mergeViewBeforeWrite('/api/spaces/s1/branches/b1/governance/tags', 'POST')).toBe(true)
+    expect(readDraftView('b1')).toBe('merged')
+  })
+})

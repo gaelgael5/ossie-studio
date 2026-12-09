@@ -19,6 +19,8 @@ import { ClassBadges } from '../components/ClassBadges'
 import { useReadingMode } from '../readingMode'
 import { IconButton } from '../components/IconButton'
 import { WatchBadge } from '../components/BranchWatch'
+import { KeptConnectionNote, hiddenKeptConnection, useKeptConnectionText } from '../components/KeptConnection'
+import { refreshAfterDraftWrite } from '../draftRefresh'
 
 // Types que le serveur sait collecter (sources/manifest.py) : les bases en
 // étaient absentes, leur ligne n'avait pas de lien « Collecter » (0d85e746).
@@ -86,7 +88,8 @@ export function SourcesPage() {
     enabled: !!ws.spaceId && !!ws.branchId,
     retry: false,
   })
-  const invalidate = () => queryClient.invalidateQueries({ queryKey: ['sources'] })
+  // Déclarer ou modifier écrit le manifeste dans le brouillon : son compteur aussi (ticket aa63e0f2).
+  const invalidate = () => refreshAfterDraftWrite(queryClient, ['sources'])
   // « Déclarer et collecter » (popups Git et SQL) : la collecte part en tâche de
   // fond côté serveur ; la page de la source suit son état à l'ouverture.
   const declaredCollect = async (slug: string) => {
@@ -578,7 +581,11 @@ function GitSourceModal({
       ? { exclusions: parseExclusionInput(excludedDirs) }
       : {}),
   }
-  const connSlug = forges.find((c) => c.id === connectionId)?.slug ?? ''
+  // Connexion d'un collègue non partagée (ticket 2539ed94) : tant que je n'en choisis pas
+  // une des miennes, la source garde la sienne, avec son dépôt et sa branche.
+  const kept = hiddenKeptConnection(source, connections.data ? forges : undefined)
+  const keptText = useKeptConnectionText()
+  const connSlug = forges.find((c) => c.id === connectionId)?.slug ?? (!connectionId && kept ? kept.slug : '')
   const preview = { slug, label, type: 'git', connection: connSlug, parameters }
 
   const collectAfter = useRef(false)
@@ -602,7 +609,7 @@ function GitSourceModal({
     onError: (err) => setMessages(errorMessages(t, err)),
   })
   const disabled =
-    save.isPending || !label || !slug || !connectionId || !repository || !branch || parsers.length === 0
+    save.isPending || !label || !slug || !connSlug || !repository || !branch || parsers.length === 0
 
   return (
     <Modal
@@ -665,20 +672,27 @@ function GitSourceModal({
                 value={connectionId}
                 onChange={(e) => {
                   setConnectionId(e.target.value)
-                  setRepository('')
-                  setBranch('')
+                  // Revenir à la connexion gardée rend le dépôt et la branche de la source,
+                  // les seuls qu'elle peut lire (cible verrouillée côté serveur).
+                  setRepository(e.target.value || !kept ? '' : String(p.repository ?? ''))
+                  setBranch(e.target.value || !kept ? '' : String(p.branch ?? ''))
                 }}
               >
-                <option value="">{t('chooseConnection')}</option>
+                <option value="">{kept ? keptText(kept) : t('chooseConnection')}</option>
                 {forges.map((c) => (
                   <option key={c.id} value={c.id}>
                     {`${c.label} · ${c.identity}`}
                   </option>
                 ))}
               </select>
+            ) : kept ? (
+              <KeptConnectionNote id="g-conn" kept={kept} />
             ) : (
               <span className="muted">{t('noForgeConnections')}</span>
             )}
+            {kept && forges.length > 0 && !connectionId && kept.kind !== 'missing' ? (
+              <span className="field-hint">{t('keptConnectionHint')}</span>
+            ) : null}
           </div>
           {/* Listes filtrables : un dépôt Azure en compte des centaines. */}
           <div className="field">
@@ -858,7 +872,9 @@ function SqlSourceModal({
 
   const chosen = dbs.find((c) => c.id === connectionId)
   const engine = source?.type ?? chosen?.engine ?? ''
-  const connSlug = chosen?.slug ?? ''
+  // Connexion d'un collègue non partagée (ticket 2539ed94) : la source la garde.
+  const kept = hiddenKeptConnection(source, connections.data ? dbs : undefined)
+  const connSlug = chosen?.slug ?? (kept ? kept.slug : '')
   const parameters: Record<string, unknown> = {
     database,
     ...(schemas.length > 0 ? { schemas } : {}),
@@ -886,7 +902,7 @@ function SqlSourceModal({
     onError: (err) => setMessages(errorMessages(t, err)),
   })
 
-  const sqlDisabled = save.isPending || !label || !slug || !connectionId || !database
+  const sqlDisabled = save.isPending || !label || !slug || !connSlug || !database
   return (
     <Modal
       title={editMode ? t('editSqlSource') : t('newSqlSource')}
@@ -941,7 +957,9 @@ function SqlSourceModal({
             <label className="field-label" htmlFor="s-conn">
               {t('fieldConnection')}
             </label>
-            {dbs.length > 0 ? (
+            {kept ? (
+              <KeptConnectionNote id="s-conn" kept={kept} />
+            ) : dbs.length > 0 ? (
               <select
                 id="s-conn"
                 className="select"
@@ -1057,7 +1075,9 @@ function SalesforceSourceModal({
     }
   }, [editMode, connectionId, orgs, source])
 
-  const connSlug = orgs.find((c) => c.id === connectionId)?.slug ?? ''
+  // Connexion d'un collègue non partagée (ticket 2539ed94) : la source la garde.
+  const kept = hiddenKeptConnection(source, connections.data ? orgs : undefined)
+  const connSlug = orgs.find((c) => c.id === connectionId)?.slug ?? (kept ? kept.slug : '')
   const reserveValue = Number(reserve)
   const reserveValid = reserve.trim() !== '' && Number.isInteger(reserveValue) && reserveValue >= 0 && reserveValue <= 100
   // Le manifeste ne porte que ce qui s'écarte du réglage par défaut.
@@ -1124,7 +1144,9 @@ function SalesforceSourceModal({
             <label className="field-label" htmlFor="sf-conn">
               {t('fieldConnection')}
             </label>
-            {orgs.length > 0 ? (
+            {kept ? (
+              <KeptConnectionNote id="sf-conn" kept={kept} />
+            ) : orgs.length > 0 ? (
               <select
                 id="sf-conn"
                 className="select"

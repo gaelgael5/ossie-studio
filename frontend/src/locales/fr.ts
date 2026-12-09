@@ -6595,6 +6595,10 @@ export const fr = {
     manifestPreview: 'Manifeste qui sera écrit',
     declare: 'Déclarer',
     chooseConnection: 'Choisir une connexion…',
+    keptConnectionOther: '{{label}} — connexion d’une autre personne, non partagée',
+    keptConnectionMissing: '« {{slug}} » — Connexion introuvable',
+    keptConnectionHint:
+      'La source garde cette connexion. Ce qu’elle lit (dépôt et branche, ou base et schémas) ne change pas : seul le propriétaire de la connexion peut le changer.',
     chooseRepo: 'Choisir un dépôt…',
     chooseBranch: 'Choisir une branche…',
     noForgeConnections: 'Aucune connexion de forge — ajoutez-en une dans Réglages › Forges.',

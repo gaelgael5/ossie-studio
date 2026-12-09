@@ -17,6 +17,7 @@ import { GovernanceFrame } from '../components/GovernanceFrame'
 import { useSession } from '../hooks'
 import { slugify } from '../slug'
 import { useWorkspace } from '../workspace'
+import { refreshAfterDraftWrite } from '../draftRefresh'
 
 // Règles de classification (ticket docflow cfc33d51). Gael, 24/11/2026 : « ajoute-
 // moi une page "règle de classification" pour taguer les propriétés ». Une règle
@@ -146,11 +147,10 @@ export function GovernanceClassificationRulesPage() {
   })
 
   const invalidate = async () => {
-    await Promise.all(
-      ['classification-rules', 'classification-rules-usage', 'classification-rule-fields', 'rawObject'].map(
-        (key) => queryClient.invalidateQueries({ queryKey: [key] }),
-      ),
-    )
+    // La gouvernance s'écrit dans le brouillon de la branche : son compteur aussi (ticket aa63e0f2).
+    await refreshAfterDraftWrite(queryClient, [
+      'classification-rules', 'classification-rules-usage', 'classification-rule-fields', 'rawObject',
+    ])
   }
   const onError = (err: unknown) => {
     setNotice('')

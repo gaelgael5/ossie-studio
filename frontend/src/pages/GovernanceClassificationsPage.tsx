@@ -8,6 +8,7 @@ import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { GovernanceFrame } from '../components/GovernanceFrame'
+import { refreshAfterDraftWrite } from '../draftRefresh'
 
 const EMPTY_LEVEL: LevelInput = {
   name: '',
@@ -42,7 +43,8 @@ export function GovernanceClassificationsPage() {
   const [importText, setImportText] = useState('')
 
   const schemes = useQuery({ queryKey: ['schemes'], queryFn: api.listSchemes })
-  const invalidate = () => queryClient.invalidateQueries({ queryKey: ['schemes'] })
+  // La gouvernance s'écrit dans le brouillon de la branche : son compteur aussi (ticket aa63e0f2).
+  const invalidate = () => refreshAfterDraftWrite(queryClient, ['schemes'])
   const onError = (err: unknown) => setMessages(errorMessages(t, err))
 
   const addPreset = useMutation({

@@ -54,6 +54,7 @@ afterEach(() => vi.unstubAllGlobals())
 
 describe('GovernanceClassificationsPage : usages des niveaux (ticket 71b8151e)', () => {
   it('compte les usages et les annonce avant un renommage ou une suppression', async () => {
+    const invalidated = vi.spyOn(QueryClient.prototype, 'invalidateQueries')
     const calls = setup()
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: /Sensibilité/ }))
@@ -77,10 +78,14 @@ describe('GovernanceClassificationsPage : usages des niveaux (ticket 71b8151e)',
     await user.click(screen.getByRole('button', { name: 'Enregistrer le niveau' }))
     expect(confirm).toHaveBeenLastCalledWith(expect.stringContaining('« Usage interne » réécrit ces assets'))
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.path === `${BASE}/sens/levels/l2`)).toBe(true))
+    // Ticket aa63e0f2 : l'écriture relit aussi le compteur du brouillon de l'en-tête.
+    await waitFor(() => expect(invalidated).toHaveBeenCalledWith({ queryKey: ['draft'] }))
+    expect(invalidated).toHaveBeenCalledWith({ queryKey: ['draftChanges'] })
 
     // Suppression du schéma : les comptes du schéma sont annoncés.
     confirm.mockReturnValue(false)
     await user.click(screen.getAllByRole('button', { name: 'Supprimer' })[0])
     expect(confirm).toHaveBeenLastCalledWith(expect.stringContaining('Ce schéma est utilisé (3 assets · 5 champs)'))
+    invalidated.mockRestore()
   })
 })

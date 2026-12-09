@@ -125,6 +125,27 @@ describe('Exposer depuis l’explorateur raw (ticket 072448de)', () => {
     })
   })
 
+  // Ticket c43ce3e4 : le mode « existant » survivait au changement de domaine et visait
+  // d'office le premier contrat du nouveau domaine.
+  it('changer de domaine après « Un contrat existant » revient à « Un nouveau contrat »', async () => {
+    setup({ kind: 'version', format: 'openapi', title: 'API Commandes v3' }, 'api/v3/openapi.yaml')
+    await userEvent.click(await screen.findByRole('button', { name: 'Exposer…' }))
+    const dialog = screen.getByRole('dialog', { name: 'Exposer ce contrat' })
+    const domain = await within(dialog).findByRole('combobox', { name: 'Domaine' })
+    await waitFor(() => expect(within(domain).getAllByRole('option')).toHaveLength(4))
+    await userEvent.selectOptions(domain, 'ventes')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Un contrat existant' }))
+    expect(await within(dialog).findByLabelText('Contrat')).toBeInTheDocument()
+    await userEvent.selectOptions(domain, 'logistique')
+    expect(within(dialog).getByRole('button', { name: 'Un nouveau contrat' })).toHaveAttribute('aria-pressed', 'true')
+    expect(within(dialog).queryByLabelText('Contrat')).not.toBeInTheDocument()
+    expect(within(dialog).getByLabelText('Nom')).toHaveValue('API Commandes v3')
+    // Retour au premier domaine : nouveau contrat aussi.
+    await userEvent.selectOptions(domain, 'ventes')
+    expect(within(dialog).getByRole('button', { name: 'Un nouveau contrat' })).toHaveAttribute('aria-pressed', 'true')
+    expect(within(dialog).queryByLabelText('Contrat')).not.toBeInTheDocument()
+  })
+
   it('un contrat GraphQL sans contrat de son format : seulement « nouveau contrat »', async () => {
     setup({ kind: 'version', format: 'graphql' }, 'api/schema.graphql')
     await userEvent.click(await screen.findByRole('button', { name: 'Exposer…' }))

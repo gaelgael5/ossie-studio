@@ -112,3 +112,12 @@ export function mergeViewBeforeWrite(path: string, method: string | undefined): 
   autoMergedListeners.forEach((l) => l(branchId))
   return true
 }
+
+/** Brouillon vide (publié ou abandonné) : la vue mémorisée repasse en « Fusionnée »
+ * (ticket c15d4366). Le sélecteur « Vue » est masqué sans brouillon : une vue « Publiée »
+ * gardée là ne pouvait plus être quittée et masquait les écritures suivantes. Appelée à
+ * chaque lecture du brouillon, seul endroit qui sait qu'il est vide ; sans brouillon,
+ * « Publiée » et « Fusionnée » montrent la même chose, aucune relecture n'est due. */
+export function resetDraftViewWhenEmpty(branchId: string, count: number): void {
+  if (count === 0 && readDraftView(branchId) !== 'merged') writeDraftView(branchId, 'merged')
+}

@@ -9,6 +9,7 @@ import { DomainChangesNotice } from '../components/DomainChangesNotice'
 import { ErrorList } from '../components/ErrorList'
 import { errorMessages } from '../errors'
 import { ASSET, CREATE, useKindRights } from '../kindRights'
+import { refreshAfterDraftWrite } from '../draftRefresh'
 
 // Retenir un schéma de base entier (Gael, 08/12/2026 : « il faudrait que l'on puisse
 // ajouter un schéma dans la curation ») : dans le dossier d'un schéma (Snowflake, SQL…),
@@ -49,11 +50,10 @@ export function RetainFolderBar({
       setMessages([])
       setDomainChanges(result.domain_changes ?? [])
       setNotice(t('rawRetainFolderDone', { count: result.retained.length }))
-      await Promise.all(
-        ['rawObject', 'rawFolder', 'rawSearch', 'rawTree', 'curation', 'domain', 'domains'].map((key) =>
-          queryClient.invalidateQueries({ queryKey: [key] }),
-        ),
-      )
+      // Compteur du brouillon (ticket aa63e0f2) ; « curation » ne nommait aucune lecture.
+      await refreshAfterDraftWrite(queryClient, [
+        'rawObject', 'rawFolder', 'rawSearch', 'rawTree', 'curationAssets', 'curationAsset', 'domain', 'domains',
+      ])
     },
     onError: (err) => setMessages(errorMessages(t, err)),
   })

@@ -25,6 +25,7 @@ import { GovernanceClassificationRulesPage } from './pages/GovernanceClassificat
 import { GovernanceCertificationsPage } from './pages/GovernanceCertificationsPage'
 import { GovernanceClassificationsPage } from './pages/GovernanceClassificationsPage'
 import { GovernanceInvalidValuesPage } from './pages/GovernanceInvalidValuesPage'
+import { GovernanceRemount } from './components/GovernanceFrame'
 import { SourcesPage } from './pages/SourcesPage'
 import { CurationPage } from './pages/CurationPage'
 import { HistoryPage } from './pages/HistoryPage'
@@ -128,6 +129,8 @@ function AppRoutes() {
     ) : (
       <Navigate to="/" replace />
     )
+  // Pages de gouvernance remontées à chaque changement d'espace ou de branche (ticket d0ed537b).
+  const governance = (page: ReactElement) => gate('governance:read', <GovernanceRemount>{page}</GovernanceRemount>)
 
   return (
     <Layout>
@@ -246,30 +249,30 @@ function AppRoutes() {
           // L'écran « Modifications » est entré dans la publication (ticket 173c6ed6).
           element={<ChangesToPublish />}
         />
-        <Route path="/governance/tags" element={gate('governance:read', <GovernanceTagsPage />)} />
+        <Route path="/governance/tags" element={governance(<GovernanceTagsPage />)} />
         <Route
           path="/governance/tag-rules"
-          element={gate('governance:read', <GovernanceTagRulesPage />)}
+          element={governance(<GovernanceTagRulesPage />)}
         />
         <Route
           path="/governance/relation-profiles"
-          element={gate('governance:read', <GovernanceRelationProfilesPage />)}
+          element={governance(<GovernanceRelationProfilesPage />)}
         />
         <Route
           path="/governance/classification-rules"
-          element={gate('governance:read', <GovernanceClassificationRulesPage />)}
+          element={governance(<GovernanceClassificationRulesPage />)}
         />
         <Route
           path="/governance/certifications"
-          element={gate('governance:read', <GovernanceCertificationsPage />)}
+          element={governance(<GovernanceCertificationsPage />)}
         />
         <Route
           path="/governance/classifications"
-          element={gate('governance:read', <GovernanceClassificationsPage />)}
+          element={governance(<GovernanceClassificationsPage />)}
         />
         <Route
           path="/governance/invalid-values"
-          element={gate('governance:read', <GovernanceInvalidValuesPage />)}
+          element={governance(<GovernanceInvalidValuesPage />)}
         />
         <Route path="/profiles" element={gate('profiles:read', <ProfilesPage />)} />
         <Route path="/teams" element={gate('users:read', <TeamsPage />)} />

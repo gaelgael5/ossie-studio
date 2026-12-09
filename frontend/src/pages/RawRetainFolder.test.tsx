@@ -70,4 +70,33 @@ describe('RetainFolderBar', () => {
     await waitFor(() => expect(screen.getByText('2 assets créés.')).toBeInTheDocument())
     expect(bodies).toEqual([{ paths: ['sales-orders.schema.yaml', 'sales-customers.schema.yaml'] }])
   })
+
+  it('retenir relit le compteur du brouillon et la Curation (ticket aa63e0f2)', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string) =>
+        Promise.resolve(
+          new Response(
+            path.endsWith('/curation/retain-many')
+              ? JSON.stringify({ ok: true, commit: 'c1', retained: ['a', 'b'], domain_changes: [] })
+              : '{}',
+          ),
+        ),
+      ),
+    )
+    const invalidated = vi.spyOn(QueryClient.prototype, 'invalidateQueries')
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <RetainFolderBar spaceId="s1" branchId="b1" slug="snow" folderName="SALES" objects={OBJECTS} />
+      </QueryClientProvider>,
+    )
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Retenir les 2 objets du dossier' }))
+    await user.click(screen.getByRole('button', { name: 'Retenir les 2' }))
+    await waitFor(() => expect(invalidated).toHaveBeenCalledWith({ queryKey: ['draft'] }))
+    // « curation » ne nommait aucune lecture : ce sont celles de la Curation qui sont relues.
+    for (const key of ['draftChanges', 'curationAssets', 'curationAsset'])
+      expect(invalidated).toHaveBeenCalledWith({ queryKey: [key] })
+    invalidated.mockRestore()
+  })
 })

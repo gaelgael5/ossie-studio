@@ -135,9 +135,15 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   }, [spaceId])
   useEffect(() => {
     writeStored('ossie.branch', branchId)
-    // La gouvernance suit la branche choisie : ses écrans se relisent.
+    // La gouvernance suit la branche choisie : ses écrans se relisent. Seules les lectures
+    // dont la clé ne porte ni espace ni branche sont nommées ici (les autres changent de clé) ;
+    // usages des tags et valeurs invalides y manquaient : ils restaient ceux de l'ancien
+    // espace (ticket d0ed537b).
     void queryClient.invalidateQueries({
-      predicate: (q) => ['governed-tags', 'certifications', 'schemes'].includes(String(q.queryKey[0])),
+      predicate: (q) =>
+        ['governed-tags', 'governed-tag-usages', 'invalidClassifications', 'certifications', 'schemes'].includes(
+          String(q.queryKey[0]),
+        ),
     })
   }, [spaceId, branchId, queryClient])
 

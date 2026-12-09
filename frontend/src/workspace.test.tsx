@@ -3,7 +3,9 @@ import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { useState } from 'react'
 import { api } from './apiClient'
+import { GovernanceRemount } from './components/GovernanceFrame'
 import { WorkspaceProvider, useWorkspace } from './workspace'
 
 // Un lien vers un document porte son espace (`?espace=<slug>`, 08/12/2026) : appliqué à
@@ -211,5 +213,71 @@ describe('WorkspaceProvider : la gouvernance suit la branche et l’espace affic
     localStorage.setItem('ossie.branch', 'c1')
     await api.deleteTagRule('ctrl')
     expect(calls.at(-1)).toBe(`DELETE ${governanceUrl('s1', 'b1', 'tag-rules')}/ctrl`)
+  })
+})
+
+// --- Changer d'espace remet la gouvernance à neuf (ticket d0ed537b) ------------------------
+
+/** Les deux lectures sans espace dans leur clé, comme dans les pages : usages des tags
+ * (Gouvernance › Tags) et valeurs invalides ; et un formulaire en cours. */
+function GovernanceForm() {
+  const [text, setText] = useState('')
+  useQuery({ queryKey: ['governed-tag-usages'], queryFn: api.governedTagUsages })
+  useQuery({ queryKey: ['invalidClassifications'], queryFn: api.listInvalidClassifications })
+  return <input aria-label="saisie" value={text} onChange={(e) => setText(e.target.value)} />
+}
+
+function SpaceSwitch() {
+  const ws = useWorkspace()
+  return (
+    <button type="button" onClick={() => ws.setSpace('s2')}>
+      autre espace
+    </button>
+  )
+}
+
+describe('WorkspaceProvider : changer d’espace remet la gouvernance à neuf (d0ed537b)', () => {
+  function renderForm(client: QueryClient) {
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/governance/tags']}>
+          <WorkspaceProvider>
+            <SpaceSwitch />
+            <GovernanceRemount>
+              <GovernanceForm />
+            </GovernanceRemount>
+          </WorkspaceProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+  }
+
+  it('usages des tags et valeurs invalides relus dans le nouvel espace ; le formulaire est refermé', async () => {
+    localStorage.setItem('ossie.space', 's1')
+    localStorage.setItem('ossie.branch', 'b1')
+    const calls = stubServer({ s1: 'b1', s2: 'c1' })
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const user = userEvent.setup()
+    renderForm(client)
+    await waitFor(() => expect(calls).toContain(`GET ${governanceUrl('s1', 'b1', 'classifications/invalid-values')}`))
+    await user.type(screen.getByLabelText('saisie'), 'règle de Ventes')
+    await user.click(screen.getByRole('button', { name: 'autre espace' }))
+    await waitFor(() => {
+      expect(calls).toContain(`GET ${governanceUrl('s2', 'c1', 'tags/usages')}`)
+      expect(calls).toContain(`GET ${governanceUrl('s2', 'c1', 'classifications/invalid-values')}`)
+    })
+    expect(screen.getByLabelText('saisie')).toHaveValue('')
+  })
+
+  it('sans changement d’espace, la saisie survit à une relecture des données', async () => {
+    localStorage.setItem('ossie.space', 's1')
+    localStorage.setItem('ossie.branch', 'b1')
+    stubServer({ s1: 'b1', s2: 'c1' })
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const user = userEvent.setup()
+    renderForm(client)
+    await user.type(screen.getByLabelText('saisie'), 'en cours')
+    await act(() => client.invalidateQueries())
+    expect(screen.getByLabelText('saisie')).toHaveValue('en cours')
   })
 })

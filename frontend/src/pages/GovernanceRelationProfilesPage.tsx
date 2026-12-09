@@ -10,6 +10,7 @@ import { BusyButton } from '../components/BusyButton'
 import { useSession } from '../hooks'
 import { slugify } from '../slug'
 import { useWorkspace } from '../workspace'
+import { refreshAfterDraftWrite } from '../draftRefresh'
 
 // Profils de relations virtuelles (ticket b5f333b4) : des conventions de nommage
 // (Data Vault : ACCOUNT_HK → ACCOUNT_HUB.ACCOUNT_HK) qui posent des relations
@@ -81,11 +82,8 @@ export function GovernanceRelationProfilesPage() {
     }
   }
   const invalidate = async () => {
-    await Promise.all(
-      ['relation-profiles', 'rawFolder', 'rawObject', 'rawGraph'].map((key) =>
-        queryClient.invalidateQueries({ queryKey: [key] }),
-      ),
-    )
+    // La gouvernance s'écrit dans le brouillon de la branche : son compteur aussi (ticket aa63e0f2).
+    await refreshAfterDraftWrite(queryClient, ['relation-profiles', 'rawFolder', 'rawObject', 'rawGraph'])
   }
   const save = useMutation({
     // Ticket d86cb6ef : « + Nouveau profil » (pas d'identifiant ouvert) le dit au

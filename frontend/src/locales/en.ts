@@ -6580,6 +6580,10 @@ export const en = {
     manifestPreview: 'Manifest that will be written',
     declare: 'Declare',
     chooseConnection: 'Choose a connection…',
+    keptConnectionOther: '{{label}} — someone else’s connection, not shared',
+    keptConnectionMissing: '“{{slug}}” — Connection not found',
+    keptConnectionHint:
+      'The source keeps this connection. What it reads (repository and branch, or database and schemas) does not change: only the connection’s owner can change it.',
     chooseRepo: 'Choose a repository…',
     chooseBranch: 'Choose a branch…',
     noForgeConnections: 'No forge connection — add one under Settings › Forges.',

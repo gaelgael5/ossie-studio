@@ -9,6 +9,7 @@ import { errorMessages } from '../errors'
 import { useSession } from '../hooks'
 import { ErrorList } from '../components/ErrorList'
 import { IconButton } from '../components/IconButton'
+import { refreshAfterDraftWrite } from '../draftRefresh'
 
 // Vue « Application » de l'Explorateur raw (epic « Cartographie applicative dans
 // raw », ticket 0fa620be). Gael : « Je voudrais dans la partie raw pouvoir dessiner
@@ -231,7 +232,11 @@ export function RawApplication({
   const save = useMutation({
     mutationFn: (v: { module: RawAppModule; target: string; anchors: RawLinkAnchors }) =>
       api.setRawModuleLink(spaceId, branchId, slug, { module: v.module.file, target: v.target, ...v.anchors }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['rawApplication', spaceId, branchId, slug] }),
+    onSuccess: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['rawApplication', spaceId, branchId, slug] }),
+        refreshAfterDraftWrite(queryClient), // compteur du brouillon (ticket aa63e0f2)
+      ]),
     onError: () => setPending({ links: {} }),
   })
   if (query.error) return <ErrorList messages={errorMessages(t, query.error)} />

@@ -114,6 +114,8 @@ describe('GovernanceTagRulesPage', () => {
 
   it('désactiver réenregistre la règle avec enabled à false', async () => {
     const calls = mockApi()
+    // Ticket aa63e0f2 : l'écriture relit aussi le compteur du brouillon de l'en-tête.
+    const invalidated = vi.spyOn(QueryClient.prototype, 'invalidateQueries')
     const user = userEvent.setup()
     renderPage()
     await user.click(await screen.findByText('Contrôleurs'))
@@ -122,6 +124,9 @@ describe('GovernanceTagRulesPage', () => {
     const put = calls.find((c) => c.method === 'PUT')!
     expect(put.path).toBe(`${BASE}/governance/tag-rules/ctrl`)
     expect(JSON.parse(put.body!).enabled).toBe(false)
+    await waitFor(() => expect(invalidated).toHaveBeenCalledWith({ queryKey: ['draft'] }))
+    expect(invalidated).toHaveBeenCalledWith({ queryKey: ['draftChanges'] })
+    invalidated.mockRestore()
   })
 
   it('crée une règle : identifiant dérivé, aperçu en direct, tags nouveaux signalés', async () => {

@@ -107,12 +107,16 @@ describe('GovernanceRelationProfilesPage (b5f333b4)', () => {
     vi.spyOn(api, 'listRelationProfiles').mockResolvedValue({ profiles: [DV] })
     vi.spyOn(api, 'listSources').mockResolvedValue({ sources: [] } as never)
     const save = vi.spyOn(api, 'saveRelationProfile').mockResolvedValue(DV as never)
+    // Ticket aa63e0f2 : l'écriture relit aussi le compteur du brouillon de l'en-tête.
+    const invalidated = vi.spyOn(QueryClient.prototype, 'invalidateQueries')
     const user = userEvent.setup()
     renderPage()
     await user.click(await screen.findByRole('button', { name: '+ Nouveau profil' }))
     await user.type(screen.getByLabelText('Nom'), 'Étoile')
     await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
     await waitFor(() => expect(save).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(invalidated).toHaveBeenCalledWith({ queryKey: ['draft'] }))
+    expect(invalidated).toHaveBeenCalledWith({ queryKey: ['draftChanges'] })
     expect(save.mock.calls[0]).toEqual(['etoile', expect.objectContaining({ name: 'Étoile' }), { create: true }])
     // Personnaliser le profil fourni depuis sa ligne reste une modification (1bce7eb9).
     await user.click(await screen.findByRole('row', { name: 'Ouvrir le profil Data Vault 2.0' }))

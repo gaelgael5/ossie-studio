@@ -156,11 +156,16 @@ describe('GovernanceClassificationRulesPage (ticket cfc33d51)', () => {
 
   it('modifier et désactiver réenregistrent la règle sous son identifiant, sans drapeau de création (d86cb6ef)', async () => {
     const calls = mockApi()
+    // Ticket aa63e0f2 : l'écriture relit aussi le compteur du brouillon de l'en-tête.
+    const invalidated = vi.spyOn(QueryClient.prototype, 'invalidateQueries')
     const user = userEvent.setup()
     renderPage()
     await user.click(await screen.findByText('Emails'))
     await user.click(screen.getByRole('button', { name: 'Désactiver' }))
     await waitFor(() => expect(calls.filter((c) => c.method === 'PUT')).toHaveLength(1))
+    await waitFor(() => expect(invalidated).toHaveBeenCalledWith({ queryKey: ['draft'] }))
+    expect(invalidated).toHaveBeenCalledWith({ queryKey: ['draftChanges'] })
+    invalidated.mockRestore()
     await user.click(await screen.findByRole('button', { name: 'Modifier la règle' }))
     expect(screen.getByLabelText('Identifiant (nom du fichier)')).toBeDisabled()
     await user.click(screen.getByRole('button', { name: 'Enregistrer dans le brouillon' }))

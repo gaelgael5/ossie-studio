@@ -59,18 +59,35 @@ const TABS: Tab[] = [
 ]
 const STALE_MS = 30_000
 
+/** Un objet voisin de la fiche : sa source et son fichier. */
+export interface RawSibling {
+  source: string
+  file: string
+}
+
+/** Voisins de l'objet ouvert dans la liste affichée. Source comprise (ticket 81530fc2) : une
+ * recherche sur plusieurs sources mêle leurs objets, et deux sources peuvent avoir un fichier
+ * du même nom ; par le nom seul, la fiche suivante était demandée dans la source ouverte. */
+export function neighbours(siblings: RawSibling[], source: string, file: string) {
+  const index = siblings.findIndex((s) => s.source === source && s.file === file)
+  return {
+    prev: index > 0 ? (siblings[index - 1] ?? null) : null,
+    next: index >= 0 && index < siblings.length - 1 ? (siblings[index + 1] ?? null) : null,
+  }
+}
+
 interface ExclusiveProps {
   spaceId: string
   branchId: string
   slug: string
   mode: RawExplorerMode
   file: string
-  /** Objets du dossier d'origine, dans l'ordre et avec les filtres affichés. */
-  siblings: string[]
+  /** Objets du dossier d'origine (ou de la recherche), dans l'ordre et avec les filtres affichés. */
+  siblings: RawSibling[]
   folderHref: string
   markdownParser: boolean
   onBack: () => void
-  onNavigate: (file: string) => void
+  onNavigate: (sibling: RawSibling) => void
   onOpenTarget: (target: RawTarget) => void
   onGraph: () => void
 }
@@ -101,9 +118,7 @@ export function RawExclusive(props: ExclusiveProps) {
     })),
   })
 
-  const index = siblings.indexOf(file)
-  const prev = index > 0 ? siblings[index - 1] : null
-  const next = index >= 0 && index < siblings.length - 1 ? siblings[index + 1] : null
+  const { prev, next } = neighbours(siblings, slug, file)
 
   const nav = (
     <div className="raw-exclusive-nav">
@@ -246,7 +261,7 @@ export function RawExclusive(props: ExclusiveProps) {
               </section>
             ) : null}
             <section className="panel">
-              <FieldsTable detail={d} slug={slug} onOpen={props.onOpenTarget} />
+              <FieldsTable detail={d} slug={slug} onOpen={props.onOpenTarget} onDiff={() => setTab('changes')} />
             </section>
             <section className="panel">
               <ReferencesGrid
@@ -293,7 +308,7 @@ export function RawExclusive(props: ExclusiveProps) {
 
       {tab === 'fields' ? (
         <section className="panel">
-          <FieldsTable detail={d} slug={slug} onOpen={props.onOpenTarget} />
+          <FieldsTable detail={d} slug={slug} onOpen={props.onOpenTarget} onDiff={() => setTab('changes')} />
         </section>
       ) : null}
 
@@ -372,10 +387,12 @@ function FieldsTable({
   detail,
   slug,
   onOpen,
+  onDiff,
 }: {
   detail: RawObjectDetail
   slug: string
   onOpen: (t: RawTarget) => void
+  onDiff: () => void
 }) {
   const { t } = useTranslation()
   return (
@@ -422,7 +439,7 @@ function FieldsTable({
         </tbody>
       </table>
       <RemovedFieldClasses removed={detail.removed_classes} />
-      <ExposureLegend detail={detail} slug={slug} />
+      <ExposureLegend detail={detail} onDiff={onDiff} />
     </>
   )
 }

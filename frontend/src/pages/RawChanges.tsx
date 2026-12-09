@@ -9,6 +9,7 @@ import { DomainChangesNotice } from '../components/DomainChangesNotice'
 import { ErrorList } from '../components/ErrorList'
 import { ASSET, REVIEW, useKindRights } from '../kindRights'
 import { useRawReadOnly } from './rawReadOnly'
+import { refreshAfterDraftWrite } from '../draftRefresh'
 
 // Onglet « Changements » de l'aperçu, en deux temps :
 // 1. ce que la dernière collecte a changé dans l'objet, raw en base comparé à la
@@ -188,11 +189,10 @@ function ReviewChanges({
       setMessages([])
       setNotice(t('rawChangesApplied'))
       setDomainChanges(result.domain_changes ?? [])
-      await Promise.all(
-        ['review', 'rawObject', 'rawFolder', 'rawSearch', 'curation', 'domain', 'domains'].map((key) =>
-          queryClient.invalidateQueries({ queryKey: [key] }),
-        ),
-      )
+      // Compteur du brouillon (ticket aa63e0f2) ; « curation » ne nommait aucune lecture.
+      await refreshAfterDraftWrite(queryClient, [
+        'review', 'rawObject', 'rawFolder', 'rawSearch', 'curationAssets', 'curationAsset', 'domain', 'domains',
+      ])
     },
     onError: (err) => setMessages(errorMessages(t, err)),
   })
