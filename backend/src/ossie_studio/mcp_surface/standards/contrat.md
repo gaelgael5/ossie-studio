@@ -259,6 +259,13 @@ marked from raw is listed once, under the contract that exposes it (`source`, `c
 its subject; its text stays the raw document's and is not indexed again. A deposited contract is
 not collected in raw: this is the only way to find it by search.
 
+A files contract (format `fichiers`) is also found by what its **latest version** describes: the
+key, name, name pattern and description of a file; the name, example and description of a column;
+the keys of a column's catalog; the key, name and description of a list, and each of its values
+with its description; a rule's value, description and notes. Older versions are not searched: a
+value removed since no longer finds the contract, and a contract is listed once, whatever its
+number of versions.
+
 ## Flows
 
 A Flow relationship of the map lists the contracts it uses (`contrats`, document type

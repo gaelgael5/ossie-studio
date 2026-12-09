@@ -64,7 +64,13 @@ from ossie_studio.contrats.format import (
     verifiable_operations,
     version_content_path,
 )
-from ossie_studio.contrats.indexed import DOCUMENT_FACT, MANIFEST_FACT, is_manifest
+from ossie_studio.contrats.indexed import (
+    DOCUMENT_FACT,
+    FILES_FACT,
+    MANIFEST_FACT,
+    files_text,
+    is_manifest,
+)
 from ossie_studio.contrats.raw import RawContracts, scoped_raw, split_raw_path
 from ossie_studio.contrats.schema_model import is_valid_schema_key
 from ossie_studio.doc_index.search import Snapshot
@@ -615,6 +621,12 @@ class _FileContrats:
         except (OSError, UnicodeDecodeError):
             return ""
 
+    def files_text(self, rel: str) -> str:
+        try:
+            return files_text((self.root / rel).read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError):
+            return ""
+
     def raw_document(self, source: str, path: str) -> str | None:
         return raw_document_path(self.root, scoped_raw(), source, path)
 
@@ -654,6 +666,9 @@ class _IndexContrats:
         rel = document_path(contract.domain, contract.key, document_key)
         return self._text(rel, DOCUMENT_FACT) or ""
 
+    def files_text(self, rel: str) -> str:
+        return self._text(rel, FILES_FACT) or ""
+
     def raw_document(self, source: str, path: str) -> str | None:
         rel = raw_document_rel(source, path)
         if rel is None or source_manifest_path(source) not in self._files:
@@ -679,9 +694,21 @@ def _given(query: ListQuery, name: str) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
+def _latest_files_text(provider: _Contrats, contract: Contract) -> str:
+    """Ce que décrit la dernière version d'un contrat de fichiers (ticket 65146a30) ; vide
+    pour les autres formats. Les anciennes versions ne sont pas cherchées : une valeur
+    retirée depuis ne retrouve plus le contrat."""
+    if contract.format != FORMAT_FILES or not contract.versions:
+        return ""
+    last = contract.versions[-1]
+    return provider.files_text(contract_path(contract, last.content)) if last.content else ""
+
+
 def _contrats(provider: _Contrats, query: ListQuery) -> list[Item]:
     """Les contrats de l'espace : clé, nom, format, versions et documents. La recherche
-    porte sur le nom, les sujets des documents et le texte des documents rédigés."""
+    porte sur le nom, les sujets des documents et le texte des documents rédigés ; pour un
+    contrat de fichiers, aussi sur ce que décrit sa dernière version (fichiers, colonnes,
+    listes et valeurs)."""
     wanted = _given(query, "key")
     fmt = query.filters.get("format")
     out = []
@@ -697,7 +724,11 @@ def _contrats(provider: _Contrats, query: ListQuery) -> list[Item]:
             "schemas": [s.key for s in contract.schemas],
         }
         written = [provider.written_text(contract, d.key) for d in contract.documents if d.written]
-        text = " ".join([contract.name, *(d.subject for d in contract.documents), *written])
+        described = _latest_files_text(provider, contract)
+        text = " ".join(
+            [contract.name, *(d.subject for d in contract.documents), *written]
+            + ([described] if described else [])
+        )
         name = contract.name or key
         out.append(
             Item({"key": key}, name, path, summary, text=text, version=provider.version(path))
