@@ -178,9 +178,10 @@ def test_un_fichier_qui_ne_se_lit_pas() -> None:
 # --- Critère 10 : 200 actions et 300 objets ---------------------------------------------------
 # Le ticket demande moins de 10 secondes. Mesuré ici : environ 16 à 20 secondes pour 119 pages
 # (WeasyPrint met environ 0,1 s par page ; sans HarfBuzz-Subset, que l'image Docker installe,
-# l'écriture des polices ajoute environ 4 s). La limite de 10 s est soumise à Gael (le ticket
-# dit de s'arrêter et demander) : en attendant sa réponse, le test garde une limite de 30 s,
-# qui protège d'un rendu qui deviendrait beaucoup plus lent.
+# l'écriture des polices ajoute environ 4 s). Décision de Gael (9 décembre 2026) : ce temps est
+# accepté pour la première production d'un très gros PDF ; la répétition sera traitée par le
+# ticket « PDF d'un contrat : garder chaque PDF produit tant que son contenu ne change pas »
+# (8fd811ef). La limite de 30 s protège d'un rendu qui deviendrait beaucoup plus lent.
 _LIMIT_S = 30
 
 
