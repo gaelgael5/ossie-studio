@@ -571,3 +571,41 @@ def test_tirage_aleatoire_relecture_egale_a_la_valeur_ecrite() -> None:
             value = _retouched(rng, value)
             text = render("objet.yaml", text, value, fresh)
             _assert_read_back(text, value)
+
+
+# Ticket ab5e8cf9 : ruamel écrit une valeur vide en tête de liste sous la forme d'une
+# ligne `- ` seule, que sa devinette d'indentation (`load_yaml_guess_indent`) ne sait
+# pas lire : l'écriture suivante du fichier levait IndexError.
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"valeurs": [None, "a"]},
+        {"valeurs": [None, None]},
+        {"l": [[None, "a"], ["b"]]},
+        {"l": [{"x": [None, 1]}]},
+        {"valeurs": ["a", None, "b"]},
+    ],
+    ids=["en_tete", "seuls_null", "tete_imbriquee", "sous_une_cle_imbriquee", "au_milieu"],
+)
+def test_liste_a_valeur_vide_se_reecrit_sans_erreur(value: dict[str, Any]) -> None:
+    text = render("f.yaml", "x: 1\n", value, _fresh)
+    assert yaml.safe_load(text) == value
+    changed = {**value, "y": 2}
+    again = render("f.yaml", text, changed, _fresh)
+    assert yaml.safe_load(again) == changed
+    assert yaml.safe_load(render("f.yaml", again, value, _fresh)) == value
+
+
+@pytest.mark.parametrize("eol", ["\n", "\r\n"], ids=["lf", "crlf"])
+def test_fichier_deja_ecrit_avec_une_ligne_tiret_seule_reste_modifiable(eol: str) -> None:
+    """Un fichier écrit avant la correction (`- ` seul) s'écrit de nouveau, et seule la
+    ligne modifiée change, fins de ligne comprises."""
+    old = eol.join(["nom: liste", "valeurs:", "- ", "- a", ""])
+    out = update_yaml(old, {"nom": "autre", "valeurs": [None, "a"]}, _fresh)
+    assert out == old.replace("nom: liste", "nom: autre")
+
+
+def test_indentation_devinee_inchangee_sans_valeur_vide() -> None:
+    old = "valeurs:\n    -   a\n    -   b\nnom: x\n"
+    out = update_yaml(old, {"valeurs": ["a", "b", "c"], "nom": "x"}, _fresh)
+    assert out == "valeurs:\n    -   a\n    -   b\n    -   c\nnom: x\n"

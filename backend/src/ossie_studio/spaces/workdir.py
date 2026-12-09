@@ -204,6 +204,39 @@ def write_objects(root: Path, objects: list[PublishObject]) -> None:
             target.write_bytes(obj.content)
 
 
+def _name_status_z(text: str) -> list[tuple[str, str]]:
+    """(statut sur une lettre, chemin) d'une sortie `--name-status -z` ; renommage ou
+    copie : le nouveau chemin. Ticket 21315876 : en `-z`, git rend les chemins tels
+    qu'ils sont dans le dépôt ; sinon il met entre guillemets et échappe en octal ceux
+    qui sortent de l'ASCII (et `core.quotePath=false` laisse encore guillemets et
+    barres obliques inverses). Ne jamais « déséchapper » à la main."""
+    tokens = [t for t in text.split("\0") if t]
+    out: list[tuple[str, str]] = []
+    i = 0
+    while i + 1 < len(tokens):
+        code = tokens[i][:1]
+        if code in ("R", "C"):
+            if i + 2 >= len(tokens):
+                break
+            out.append((code, tokens[i + 2]))
+            i += 3
+        else:
+            out.append((code, tokens[i + 1]))
+            i += 2
+    return out
+
+
+def _log_block(block: str) -> tuple[tuple[str, str, str, str], list[tuple[str, str]]] | None:
+    """Un commit d'un `git log -z --name-status` découpé sur `\\x1e` : (en-tête
+    sha, auteur, date, sujet ; fichiers). L'en-tête finit à la première fin de ligne."""
+    head, _, rest = block.partition("\n")
+    head = head.strip("\0")
+    if not head.strip():
+        return None
+    sha, author, date, message = head.split(_UNIT_SEP, 3)
+    return (sha, author, date, message), _name_status_z(rest)
+
+
 def access_code(cause: str) -> str:
     """Le code d'erreur d'une cause git (`classify`)."""
     return _access_code(cause)
@@ -702,6 +735,7 @@ class WorkdirManager:
             code, out, err = await run_git(
                 [
                     "log",
+                    "-z",
                     f"--pretty=format:{fmt}",
                     "--name-status",
                     f"--max-count={int(limit)}",
@@ -715,15 +749,10 @@ class WorkdirManager:
                 raise WorkdirError(_access_code(classify(err)))
             commits: list[PathCommit] = []
             for block in out.split("\x1e"):
-                lines = [ln for ln in block.splitlines() if ln.strip()]
-                if not lines:
+                parsed = _log_block(block)
+                if parsed is None:
                     continue
-                sha, author, date, message = lines[0].split(_UNIT_SEP, 3)
-                files: list[tuple[str, str]] = []
-                for line in lines[1:]:
-                    parts = line.split("\t")
-                    if len(parts) >= 2:
-                        files.append((parts[0][:1], parts[-1]))
+                (sha, author, date, message), files = parsed
                 commits.append(PathCommit(sha, author, date, message, tuple(files)))
             return commits
 
@@ -746,7 +775,15 @@ class WorkdirManager:
             await self._align_for_read(workdir, repo_url, ref, env)
             fmt = "\x1e" + _UNIT_SEP.join(["%H", "%an", "%aI", "%s"])
             code, out, err = await run_git(
-                ["log", "--follow", f"--pretty=format:{fmt}", "--name-status", "--", rel_path],
+                [
+                    "log",
+                    "-z",
+                    "--follow",
+                    f"--pretty=format:{fmt}",
+                    "--name-status",
+                    "--",
+                    rel_path,
+                ],
                 workdir,
                 env,
             )
@@ -754,15 +791,11 @@ class WorkdirManager:
                 raise WorkdirError(_access_code(classify(err)))
         versions: list[FileVersion] = []
         for block in out.split("\x1e"):
-            lines = [ln for ln in block.splitlines() if ln.strip()]
-            if not lines:
+            parsed = _log_block(block)
+            if parsed is None:
                 continue
-            sha, author, date, message = lines[0].split(_UNIT_SEP, 3)
-            status, path = "M", rel_path
-            for line in lines[1:]:
-                parts = line.split("\t")
-                if len(parts) >= 2:
-                    status, path = parts[0][:1], parts[-1]
+            (sha, author, date, message), files = parsed
+            status, path = files[-1] if files else ("M", rel_path)
             versions.append(FileVersion(sha, author, date, message, path, status == "D"))
         return versions
 
@@ -1084,13 +1117,16 @@ class WorkdirManager:
             if code != 0:
                 raise WorkdirError(_access_code(classify(err)))
             # Premier parent seulement pour une fusion : ce que la fusion a apporté.
+            # `-z` aux deux lectures (ticket 21315876) : sans lui, git met entre
+            # guillemets et échappe en octal les chemins non ASCII ; les deux sorties
+            # se rapprochent par le chemin, elles doivent l'écrire pareil.
             _, numstat, _ = await run_git(
-                ["show", "--first-parent", "--no-renames", "--numstat", "--format=", sha],
+                ["show", "--first-parent", "--no-renames", "--numstat", "-z", "--format=", sha],
                 workdir,
                 env,
             )
             _, status, _ = await run_git(
-                ["show", "--first-parent", "--no-renames", "--name-status", "--format=", sha],
+                ["show", "--first-parent", "--no-renames", "--name-status", "-z", "--format=", sha],
                 workdir,
                 env,
             )
@@ -1098,14 +1134,11 @@ class WorkdirManager:
         if len(fields) != 8:
             return None
         full, parents, author, date, committer, committed, subject, body = fields
-        statuses: dict[str, str] = {}
-        for line in status.splitlines():
-            parts = line.split("\t")
-            if len(parts) >= 2:
-                statuses[parts[-1]] = parts[0][:1]
+        statuses = {path: code for code, path in _name_status_z(status)}
         files: list[CommitFile] = []
-        for line in numstat.splitlines():
-            parts = line.split("\t")
+        for entry in numstat.split("\0"):
+            # Le chemin vient en dernier : une tabulation dans le nom reste dans le nom.
+            parts = entry.lstrip("\n").split("\t", 2)
             if len(parts) != 3:
                 continue
             added, removed, path = parts

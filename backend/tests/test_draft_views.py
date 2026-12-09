@@ -182,6 +182,38 @@ async def test_creer_modifier_supprimer_superposes(app: FastAPI, tmp_path: Path)
     assert published == "p"
 
 
+async def test_lecture_d_un_fichier_vide_du_brouillon_rend_vide_pas_supprime(
+    app: FastAPI, tmp_path: Path
+) -> None:
+    """Ticket 61e73494 : `read_file` rendait None (« supprimé ») pour un fichier vidé
+    ou créé vide dans le brouillon ; None reste réservé au supprimé et à l'absent."""
+    workdir, space, url = await _setup(app, tmp_path)
+    for name, text in (("vide.txt", "v"), ("publie.txt", "p"), ("publie-vide.txt", "")):
+        _publish_file(tmp_path, url, name, text)
+
+    def edit(root: Path) -> None:
+        (root / "vide.txt").write_text("")
+        (root / "neuf-vide.txt").write_text("")
+        (root / "publie.txt").unlink()
+
+    await _commit(workdir, space, edit)
+
+    async def read(rel: str, view: DraftWorkdir = workdir) -> str | None:
+        return await view.read_file(space.id, "work/principale", url, "x", None, rel)  # type: ignore[attr-defined]
+
+    assert await read("vide.txt") == ""
+    assert await read("neuf-vide.txt") == ""
+    assert await read("publie.txt") is None
+    assert await read("publie-vide.txt") == ""
+    assert await read("absent.txt") is None
+    manager = workdir.manager
+    published = DraftWorkdir(
+        manager, DraftViewManager(manager), app.state.pool, workdir.user_id, workdir.branch_id,
+        published_only=True,
+    )  # fmt: skip
+    assert await read("vide.txt", published) == "v"
+
+
 async def test_deux_ecritures_concurrentes_meme_utilisateur_sans_perte(
     app: FastAPI, tmp_path: Path
 ) -> None:

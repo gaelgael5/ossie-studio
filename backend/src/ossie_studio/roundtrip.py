@@ -84,18 +84,20 @@ def plain(value: Any) -> Any:
 def _same(a: Any, b: Any) -> bool:
     """Égalité de contenu : `True` n'est pas `1`, mais `400` et `400.0` sont le même
     nombre (l'application écrit volontairement `40.0` sous la forme `40`)."""
-    return _equal(plain(a), plain(b))
+    return equal_values(plain(a), plain(b))
 
 
-def _equal(a: Any, b: Any) -> bool:
+def equal_values(a: Any, b: Any) -> bool:
+    """Égalité de contenu de valeurs ordinaires (voir `_same`) ; publique pour la
+    fusion à trois des brouillons (ticket 9790826a)."""
     if isinstance(a, bool) or isinstance(b, bool):
         return type(a) is type(b) and a == b
     if isinstance(a, (int, float)) and isinstance(b, (int, float)):
         return a == b
     if isinstance(a, dict) and isinstance(b, dict):
-        return a.keys() == b.keys() and all(_equal(a[k], b[k]) for k in a)
+        return a.keys() == b.keys() and all(equal_values(a[k], b[k]) for k in a)
     if isinstance(a, list) and isinstance(b, list):
-        return len(a) == len(b) and all(_equal(x, y) for x, y in zip(a, b, strict=True))
+        return len(a) == len(b) and all(equal_values(x, y) for x, y in zip(a, b, strict=True))
     return type(a) is type(b) and a == b
 
 
@@ -273,6 +275,16 @@ def _finish(text: str, like: str) -> str:
     return text
 
 
+# Élément de liste vide sur sa ligne (`- `, `- - `) : la forme qu'écrit ruamel pour
+# `null`. Sa devinette d'indentation lit un caractère après le tiret et lève IndexError
+# (ticket ab5e8cf9) ; elle devine donc sur une copie où la valeur est écrite `~` (fin
+# de ligne CRLF comprise : `$` ne passe pas devant `\r`). La copie ne sert qu'à
+# deviner : le texte relu et réécrit reste celui du fichier, et un fichier déjà écrit
+# ainsi redevient modifiable. Écrire `null` à la place aurait
+# réécrit toutes les valeurs vides d'un document, même celles que personne n'a touchées.
+_EMPTY_ITEM = re.compile(r"^( *-(?: +-)*) *(\r?)$", flags=re.MULTILINE)
+
+
 def update_yaml(
     old_text: str,
     new: Any,
@@ -290,7 +302,7 @@ def update_yaml(
     try:
         # Indentation devinée sur le texte ; la lecture elle-même garde les
         # guillemets (`preserve_quotes`), que `load_yaml_guess_indent` perd.
-        _guess, indent, offset = load_yaml_guess_indent(old_text)
+        _guess, indent, offset = load_yaml_guess_indent(_EMPTY_ITEM.sub(r"\1 ~\2", old_text))
         data = yaml.load(old_text)
     except YAMLError:
         return fresh(new)

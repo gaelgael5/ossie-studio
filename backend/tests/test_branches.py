@@ -9,6 +9,7 @@ import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
+from ossie_studio.drafts.workdir import DraftWorkdir
 from tests.conftest import bootstrap_admin, create_plain_user, login, wire_fake_idp
 from tests.fake_forge import GOOD_TOKEN, fake_github_app
 
@@ -250,6 +251,119 @@ async def test_revenir_a_une_version(
     assert draft.json()["objects"] == [
         {"path": "sources/data.txt", "state": "deleted", "changed_upstream": False}
     ]
+
+
+@pytest.mark.parametrize("fresh_view", [False, True])
+async def test_revenir_a_une_version_meme_brouillon_quel_que_soit_l_etat_de_la_vue(
+    space: tuple[AsyncClient, str, str], app: FastAPI, tmp_path: Path, fresh_view: bool
+) -> None:
+    """Ticket 35c565de : un fichier créé dans le brouillon, absent de la version, était
+    gardé si la vue venait d'être reconstruite (il n'était pas dans son index) et retiré
+    sinon. Le brouillon vaut l'arbre de la version dans les deux cas."""
+    client, space_id, url = space
+    base = await client.post(
+        f"/api/spaces/{space_id}/branches/base", json={"new_ref": "work/principale"}
+    )
+    branch_id = base.json()["id"]
+    await client.post(
+        f"/api/spaces/{space_id}/branches/{branch_id}/versions", json={"label": "Première"}
+    )
+    _push_commit(url, "work/principale", "v2", tmp_path)
+    async with app.state.pool.acquire() as conn:
+        admin_id = await conn.fetchval("SELECT id FROM users WHERE is_bootstrap")
+    workdir = DraftWorkdir(
+        app.state.workdir_manager,
+        app.state.draft_views,
+        app.state.pool,
+        admin_id,
+        uuid.UUID(branch_id),
+    )
+
+    def write(root: Path) -> None:
+        (root / "domaines").mkdir(exist_ok=True)
+        (root / "domaines" / "nouveau.yaml").write_text("x: 1\n")
+        (root / "sources" / "data.txt").write_text("brouillon")
+
+    await workdir.commit_to_branch(
+        uuid.UUID(space_id), "work/principale", url, "x", None, "a", "a", "écrit", write
+    )
+    if fresh_view:
+        # Comme après un redémarrage ou la purge des vues inactives.
+        await app.state.draft_views.discard(uuid.UUID(space_id), "work/principale", admin_id)
+
+    restore = await client.post(f"/api/spaces/{space_id}/branches/{branch_id}/versions/1/restore")
+    assert restore.status_code == 200, restore.text
+    draft = await client.get(f"/api/spaces/{space_id}/branches/{branch_id}/draft")
+    assert draft.json()["objects"] == [
+        {"path": "sources/data.txt", "state": "deleted", "changed_upstream": False}
+    ]
+
+
+def _push_files(url: str, ref: str, files: dict[str, str | None], tmp: Path) -> None:
+    """Un commit poussé par un autre clone : chaque fichier écrit, ou supprimé (None)."""
+    clone = tmp / f"clone-{uuid.uuid4().hex[:6]}"
+    git = ("git", "-c", "user.email=a@a", "-c", "user.name=a")
+    subprocess.run(
+        [*git, "clone", "-q", "-b", ref, url.removeprefix("file://"), str(clone)],
+        check=True,
+        capture_output=True,
+    )
+    for rel, text in files.items():
+        if text is None:
+            (clone / rel).unlink()
+            continue
+        (clone / rel).parent.mkdir(parents=True, exist_ok=True)
+        (clone / rel).write_text(text)
+    for args in (["add", "-A"], ["commit", "-q", "-m", "change"], ["push", "-q", "origin", ref]):
+        subprocess.run([*git, *args], cwd=clone, check=True, capture_output=True)
+
+
+@pytest.mark.parametrize("fresh_view", [False, True])
+async def test_revenir_a_une_version_fichiers_modifie_supprime_et_recree(
+    space: tuple[AsyncClient, str, str], app: FastAPI, tmp_path: Path, fresh_view: bool
+) -> None:
+    """Critères 2 et 3 de 35c565de : un fichier supprimé et un fichier recréé (absent de
+    la tête, présent dans la version) prennent le contenu de la version, que la vue soit
+    fraîche ou non."""
+    client, space_id, url = space
+    base = await client.post(
+        f"/api/spaces/{space_id}/branches/base", json={"new_ref": "work/principale"}
+    )
+    branch_id = base.json()["id"]
+    _push_files(url, "work/principale", {"a.yaml": "a: 1\n", "b.yaml": "b: 1\n"}, tmp_path)
+    await client.post(
+        f"/api/spaces/{space_id}/branches/{branch_id}/versions", json={"label": "Première"}
+    )
+    _push_files(url, "work/principale", {"a.yaml": "a: 2\n", "b.yaml": None}, tmp_path)
+    async with app.state.pool.acquire() as conn:
+        admin_id = await conn.fetchval("SELECT id FROM users WHERE is_bootstrap")
+    workdir = DraftWorkdir(
+        app.state.workdir_manager,
+        app.state.draft_views,
+        app.state.pool,
+        admin_id,
+        uuid.UUID(branch_id),
+    )
+
+    def write(root: Path) -> None:
+        (root / "a.yaml").unlink()
+        (root / "b.yaml").write_text("b: brouillon\n")
+
+    await workdir.commit_to_branch(
+        uuid.UUID(space_id), "work/principale", url, "x", None, "a", "a", "écrit", write
+    )
+    if fresh_view:
+        await app.state.draft_views.discard(uuid.UUID(space_id), "work/principale", admin_id)
+
+    restore = await client.post(f"/api/spaces/{space_id}/branches/{branch_id}/versions/1/restore")
+    assert restore.status_code == 200, restore.text
+    draft = await client.get(f"/api/spaces/{space_id}/branches/{branch_id}/draft")
+    assert draft.json()["objects"] == [
+        {"path": "a.yaml", "state": "modified", "changed_upstream": False},
+        {"path": "b.yaml", "state": "created", "changed_upstream": False},
+    ]
+    read = await workdir.read_file(uuid.UUID(space_id), "work/principale", url, "x", None, "b.yaml")
+    assert read == "b: 1\n"
 
 
 async def test_railmap_lignes_gare_et_non_publie(

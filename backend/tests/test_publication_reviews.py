@@ -232,6 +232,28 @@ async def test_la_file_dans_l_ordre_seule_la_premiere_se_traite(
     assert second.status_code == 409 and second.json()["error"] == "review_not_first"
 
 
+async def test_brouillon_vide_laisse_en_base_ne_bloque_pas_la_file(
+    app: FastAPI, sp: ApiSpace, client: AsyncClient, forge: Any
+) -> None:
+    """Ticket a89957b6, critère 5 : un brouillon sans objet laissé en base (par une
+    fusion d'avant la correction) ne demande pas de « mettre de côté » ce qui n'existe
+    pas ; la page de publication le dit vide."""
+    await _pending_rows(app, sp, "b@x.org")
+    await _reviewer_caps(app, "spaces:pr_merge")
+    async with app.state.pool.acquire() as conn:
+        await conn.execute(
+            "INSERT INTO drafts (user_id, space_id, branch_id, base_commit) "
+            "VALUES ($1, $2, $3, 'h')",
+            await _admin_id(app),
+            uuid.UUID(sp.space_id),
+            uuid.UUID(sp.branch_id),
+        )
+    queue = await _queue(app, sp, client)
+    assert queue["review_blocked"] == []
+    ready = (await client.get(f"{sp.base}/draft/readiness")).json()
+    assert "empty_draft" in ready["reasons"]
+
+
 async def test_traiter_corriger_puis_accepter(
     app: FastAPI, sp: ApiSpace, client: AsyncClient, author: Person, forge: Any
 ) -> None:

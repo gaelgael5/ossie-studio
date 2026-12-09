@@ -15,7 +15,7 @@ from __future__ import annotations
 import json
 import subprocess
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -23,7 +23,7 @@ from typing import Any, Literal
 import yaml
 
 from ossie_studio.parsers.conventions import SCHEMA_SUFFIX, dump_schema, load_schema
-from ossie_studio.roundtrip import default_identity, render
+from ossie_studio.roundtrip import Identity, default_identity, equal_values, render
 from ossie_studio.sources.draft_changes import is_collected_raw
 
 
@@ -50,6 +50,17 @@ class MergeResult:
     # Blocs pris d'un seul côté sans décision (badge « N fusions auto » de la
     # fenêtre, feature fcf32f4a).
     auto: list[str] = field(default_factory=list)
+    # Pointeur de chaque liste fusionnée par clé → l'identité retenue sur les trois
+    # versions, pour que l'application d'un choix désigne le même élément.
+    identities: dict[str, Identity] = field(default_factory=dict)
+
+
+class PointerNotFoundError(ValueError):
+    """Un pointeur désigne un élément de liste absent du document."""
+
+    def __init__(self, pointer: str) -> None:
+        super().__init__(pointer)
+        self.pointer = pointer
 
 
 # Marque d'un conflit non tranché dans le texte proposé au milieu de la fenêtre de
@@ -65,11 +76,14 @@ def _escape(key: str) -> str:
 def merge3(base: Any, theirs: Any, mine: Any, pointer: str = "") -> MergeResult:
     """Fusion récursive par clé. `MISSING` = absent d'un côté. En conflit, la
     valeur proposée est celle du brouillon (`mine`), à confirmer."""
-    if theirs == mine:
+    # Ticket 9790826a : pas `==`, pour lequel `1 == True` — une correction de type
+    # (`1` → `true`) disparaissait sans conflit. `400` et `400.0` restent égaux, comme à
+    # l'écriture en aller-retour. `MISSING` n'est égal qu'à lui-même.
+    if equal_values(theirs, mine):
         return MergeResult(theirs)
-    if mine == base:
+    if equal_values(mine, base):
         return MergeResult(theirs, auto=[pointer] if pointer else [])
-    if theirs == base:
+    if equal_values(theirs, base):
         return MergeResult(mine, auto=[pointer] if pointer else [])
     if isinstance(theirs, dict) and isinstance(mine, dict):
         base_dict = base if isinstance(base, dict) else {}
@@ -97,6 +111,7 @@ def merge3(base: Any, theirs: Any, mine: Any, pointer: str = "") -> MergeResult:
 def _absorb(into: MergeResult, sub: MergeResult) -> None:
     into.conflicts.extend(sub.conflicts)
     into.auto.extend(sub.auto)
+    into.identities.update(sub.identities)
 
 
 def _merge_list(
@@ -115,7 +130,7 @@ def _merge_list(
         for lst_ids, lst in zip(ids, (base, theirs, mine), strict=True)
     ]
     merged: list[Any] = []
-    result = MergeResult(merged)
+    result = MergeResult(merged, identities={pointer: identity})
     for key in _list_order(ids[1], ids[2]):
         sub = merge3(
             by_id[0].get(key, MISSING),
@@ -167,6 +182,7 @@ class ObjectMerge:
     # Repli texte en conflit : la sortie de `git merge-file` avec ses marques, pour
     # le milieu de la fenêtre de fusion (feature fcf32f4a).
     marked: bytes | None = None
+    identities: dict[str, Identity] = field(default_factory=dict)
 
 
 def is_structured(path: str) -> bool:
@@ -233,7 +249,17 @@ def merge_object(
     result = merge3({} if b is MISSING else b, t, m)
     merged = serialize(path, result.merged, like=mine)
     kind: Kind = "conflict" if result.conflicts else "auto"
-    return ObjectMerge(kind, merged, result.conflicts, b, t, m, structured=True, auto=result.auto)
+    return ObjectMerge(
+        kind,
+        merged,
+        result.conflicts,
+        b,
+        t,
+        m,
+        structured=True,
+        auto=result.auto,
+        identities=result.identities,
+    )
 
 
 def _structured_or_text(
@@ -291,29 +317,48 @@ def _merge_text(base: bytes | None, theirs: bytes | None, mine: bytes | None) ->
     )
 
 
-def set_pointer(document: Any, pointer: str, value: Any) -> Any:
+def set_pointer(
+    document: Any,
+    pointer: str,
+    value: Any,
+    identities: Mapping[str, Identity] | None = None,
+    *,
+    named: bool = True,
+) -> Any:
     """Pose `value` au pointeur (MISSING = supprimer) ; rend le document. Dans une
-    liste, un segment désigne l'élément par son identifiant (enabler f9bd4d93)."""
+    liste, un segment désigne l'élément par son identifiant (enabler f9bd4d93).
+    `identities` : celles retenues à la fusion (`ObjectMerge.identities`). Lève
+    PointerNotFoundError si un élément de liste désigné n'existe pas. `named=False` :
+    un élément ajouté en fin de liste n'a pas à porter l'identifiant du pointeur (la
+    marque d'un conflit sur un élément absent de la fusion)."""
     if pointer == "":
         return value
-    parts = [p.replace("~1", "/").replace("~0", "~") for p in pointer.lstrip("/").split("/")]
+    raw = pointer.lstrip("/").split("/")
+    parts = [p.replace("~1", "/").replace("~0", "~") for p in raw]
+    known = identities or {}
     node = document
-    for part in parts[:-1]:
+    for depth, part in enumerate(parts[:-1]):
         if isinstance(node, list):
-            index = _index(node, part)
+            index = _index(node, part, known.get(_prefix(raw, depth)))
             if index is None:
-                node.append({})
-                index = len(node) - 1
+                # Ticket e0552995 : jamais d'élément vide ajouté pour y poser la
+                # valeur ; il n'aurait pas d'identifiant, personne ne l'a validé.
+                raise PointerNotFoundError(pointer)
             node = node[index]
         else:
             node = node.setdefault(_key(node, part), {})
     last = parts[-1]
     if isinstance(node, list):
-        index = _index(node, last)
+        identity = known.get(_prefix(raw, len(parts) - 1))
+        index = _index(node, last, identity)
         if value is MISSING:
             if index is not None:
                 del node[index]
         elif index is None:
+            # Ajout seulement quand c'est le sens du choix : l'élément entier, repris
+            # d'un côté, porte l'identifiant que nomme le pointeur.
+            if named and _name_of(value, node, identity) != last:
+                raise PointerNotFoundError(pointer)
             node.append(value)
         else:
             node[index] = value
@@ -324,14 +369,29 @@ def set_pointer(document: Any, pointer: str, value: Any) -> Any:
     return document
 
 
-def _index(items: list[Any], part: str) -> int | None:
-    """Position de l'élément nommé `part` dans une liste fusionnée par clé."""
-    identity = default_identity(items)
+def _prefix(raw: list[str], depth: int) -> str:
+    """Le pointeur (forme échappée, comme à la fusion) du nœud à `depth` segments."""
+    return "".join(f"/{segment}" for segment in raw[:depth])
+
+
+def _index(items: list[Any], part: str, identity: Identity | None = None) -> int | None:
+    """Position de l'élément nommé `part` dans une liste fusionnée par clé.
+
+    Ticket e0552995 : l'identité retenue à la fusion (sur les trois versions) prime.
+    Recalculée sur la seule liste fusionnée, elle peut tomber sur un autre champ
+    (`name` redevenu unique) et ne plus trouver l'élément que nomme le conflit. Le
+    recalcul ne sert qu'aux listes que la fusion n'a pas parcourues."""
+    identity = identity or default_identity(items)
     for index, item in enumerate(items):
         key = identity(item)
         if key is not None and _element_name(key) == part:
             return index
     return None
+
+
+def _name_of(value: Any, items: list[Any], identity: Identity | None) -> str | None:
+    key = (identity or default_identity([*items, value]))(value)
+    return None if key is None else _element_name(key)
 
 
 def _key(node: dict[Any, Any], part: str) -> Any:

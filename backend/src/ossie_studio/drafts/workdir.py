@@ -263,7 +263,9 @@ class DraftWorkdir:
                         )
                 if row is not None:
                     content = row["content"]
-                    return bytes(content).decode("utf-8", "replace") if content else None
+                    # `is None`, pas un test de vérité (ticket 61e73494) : un fichier
+                    # vidé dans le brouillon est vide, pas supprimé.
+                    return None if content is None else bytes(content).decode("utf-8", "replace")
             with step(GIT_BLOB):
                 return await self._manager.local_file_at(space_id, slug, head, rel_path)
 
@@ -829,6 +831,11 @@ class DraftWorkdir:
             )
             label = subject.strip()
             before = await self._state()
+            # Ticket 35c565de : `read-tree --reset -u` ne retire que les fichiers connus
+            # de l'index. Un fichier créé par le brouillon n'y entre qu'à la première
+            # écriture dans la vue : une vue reconstruite le gardait, une vue déjà écrite
+            # le retirait. L'indexer d'abord donne toujours l'arbre de la version.
+            await run_git(["add", "-A"], ctx.path, ctx.env)
             await run_git(["read-tree", "--reset", "-u", f"{tag}^{{tree}}"], ctx.path, ctx.env)
             changed, state = await self._store(space_id, ctx, before)
             if not changed and not state.objects:

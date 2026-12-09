@@ -171,7 +171,15 @@ class SourceManifestRule:
         out: list[Finding] = []
         for file in (view / "sources").glob("*/manifest.yaml"):
             try:
-                parse_manifest(file.read_text(encoding="utf-8"))
+                text = file.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                # Ticket 3a9c354a : un manifeste qui ne se lit pas est signalé par la
+                # règle « fichier lisible » (`file_unreadable`) ; lever ici faisait
+                # échouer toute la passe sans nommer le fichier. Pas de décodage « au
+                # mieux » : le contenu lu ne serait pas celui du dépôt.
+                continue
+            try:
+                parse_manifest(text)
             except ManifestError as exc:
                 rel = file.relative_to(view).as_posix()
                 if exc.fields == ["yaml_invalid"]:

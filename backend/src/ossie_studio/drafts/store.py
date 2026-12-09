@@ -105,6 +105,22 @@ async def db_get_draft(
     return Draft.from_row(row) if row is not None else None
 
 
+async def db_get_draft_with_objects(
+    conn: asyncpg.Connection, user_id: uuid.UUID, branch_id: uuid.UUID
+) -> Draft | None:
+    """Le brouillon s'il a au moins un objet. Ticket a89957b6 : une fusion d'avant la
+    correction a pu laisser en base un brouillon sans objet ; les lecteurs qui en
+    déduisent « la personne a des modifications » le tiennent pour absent plutôt que
+    d'attendre une écriture qui le nettoie (aucun geste de l'écran n'en fait)."""
+    row = await conn.fetchrow(
+        "SELECT * FROM drafts d WHERE d.user_id = $1 AND d.branch_id = $2 "
+        "AND EXISTS (SELECT 1 FROM draft_objects o WHERE o.draft_id = d.id)",
+        user_id,
+        branch_id,
+    )
+    return Draft.from_row(row) if row is not None else None
+
+
 async def db_list_objects(conn: asyncpg.Connection, draft_id: uuid.UUID) -> list[DraftObject]:
     rows = await conn.fetch(
         "SELECT path, base_blob, content FROM draft_objects WHERE draft_id = $1 ORDER BY path",
@@ -275,12 +291,19 @@ async def db_rebase_object(
     content: bytes | None,
 ) -> None:
     """Après une fusion : nouvelle base (version publiée actuelle) et contenu
-    réconcilié. Contenu None + base None : l'objet sort du brouillon."""
+    réconcilié. Contenu None + base None : l'objet sort du brouillon, et le brouillon
+    avec lui s'il n'a plus d'objet."""
     async with conn.transaction():
         if content is None and new_base_blob is None:
             await conn.execute(
                 "DELETE FROM draft_objects WHERE draft_id = $1 AND path = $2", draft_id, path
             )
+            # Ticket a89957b6 : « un brouillon vide disparaît » vaut aussi après une
+            # fusion. L'existence du brouillon dit partout « cette personne a des
+            # modifications » ; laissé vide, il bloquait la file (`draft_not_empty`).
+            if not await conn.fetchval("SELECT 1 FROM draft_objects WHERE draft_id = $1", draft_id):
+                await conn.execute("DELETE FROM drafts WHERE id = $1", draft_id)
+                return
         else:
             await conn.execute(
                 "INSERT INTO draft_objects (draft_id, path, base_blob, content) "

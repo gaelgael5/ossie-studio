@@ -419,3 +419,133 @@ async def test_read_branch_offload_lit_dans_un_fil(tmp_path: Path) -> None:
         space_id, branch, url, "x", None, lambda _root: threading.get_ident()
     )
     assert inline == loop_thread
+
+
+# Ticket 21315876 : git met entre guillemets, échappés en octal, les chemins non ASCII
+# (`core.quotePath`) ; l'historique les rendait tels quels et ne retrouvait plus leurs
+# versions. Les noms couvrent aussi guillemet, barre oblique inverse, apostrophe, émoji
+# et tabulation, que seul le mode `-z` rend tels quels.
+ACCENTED = "documentation/Procédure qualité.md"
+ODD_NAMES = (
+    "documentation/l'apostrophe.md",
+    'documentation/gu"illemet.md',
+    "documentation/barre\\oblique.md",
+    "documentation/émoji 🚀.md",
+    "documentation/ta\tbulation.md",
+)
+
+
+def _history_repo(tmp_path: Path) -> tuple[str, str]:
+    """Un dépôt : création des fichiers, puis modification du fichier accentué et
+    renommage de `plain.md` ; rend (url, sha du second commit)."""
+    forge, seed = tmp_path / "forge.git", tmp_path / "seed"
+    git = ("git", "-c", "user.email=a@b", "-c", "user.name=a")
+
+    def sh(*args: str, cwd: Path = seed) -> str:
+        return subprocess.run(args, cwd=cwd, check=True, capture_output=True, text=True).stdout
+
+    sh("git", "init", "-q", "--bare", "-b", "main", str(forge), cwd=tmp_path)
+    sh("git", "init", "-q", "-b", "main", str(seed), cwd=tmp_path)
+    (seed / "documentation").mkdir()
+    for name in (ACCENTED, "documentation/plain.md", *ODD_NAMES):
+        (seed / name).write_text("v1\n")
+    sh(*git, "add", "-A")
+    sh(*git, "commit", "-qm", "init")
+    (seed / ACCENTED).write_text("v2\n")
+    for name in ODD_NAMES:
+        (seed / name).write_text("v2\n")
+    sh(*git, "mv", "documentation/plain.md", "documentation/renomme.md")
+    sh(*git, "commit", "-qam", "maj")
+    sh("git", "push", "-q", str(forge), "main")
+    return f"file://{forge}", sh("git", "rev-parse", "HEAD").strip()
+
+
+async def test_detail_d_un_commit_chemins_tels_que_dans_le_depot(tmp_path: Path) -> None:
+    url, sha = _history_repo(tmp_path)
+    manager = WorkdirManager(tmp_path / "vol")
+    details = await manager.commit_details(uuid.uuid4(), url, "", None, "main", sha)
+    assert details is not None
+    files = {f.path: (f.status, f.additions, f.deletions) for f in details.files}
+    assert files == {
+        ACCENTED: ("M", 1, 1),
+        "documentation/plain.md": ("D", 0, 1),
+        "documentation/renomme.md": ("A", 1, 0),
+        **{name: ("M", 1, 1) for name in ODD_NAMES},
+    }
+
+
+async def test_historique_d_un_dossier_chemins_tels_que_dans_le_depot(tmp_path: Path) -> None:
+    url, _sha = _history_repo(tmp_path)
+    manager = WorkdirManager(tmp_path / "vol")
+    log = await manager.path_log(uuid.uuid4(), "main", url, "", None, "documentation")
+    assert [sorted(c.files) for c in log] == [
+        sorted(
+            [("M", ACCENTED), ("R", "documentation/renomme.md")]
+            + [("M", name) for name in ODD_NAMES]
+        ),
+        sorted([("A", ACCENTED), ("A", "documentation/plain.md")] + [("A", n) for n in ODD_NAMES]),
+    ]
+
+
+@pytest.mark.parametrize("name", [ACCENTED, *ODD_NAMES])
+async def test_versions_d_un_fichier_au_nom_non_ascii_retrouvees(tmp_path: Path, name: str) -> None:
+    url, _sha = _history_repo(tmp_path)
+    manager = WorkdirManager(tmp_path / "vol")
+    space_id = uuid.uuid4()
+    versions = await manager.file_versions(space_id, "main", url, "", None, name)
+    assert [v.path for v in versions] == [name, name]
+    got = await manager.files_at(space_id, "main", [(v.sha, v.path) for v in versions])
+    assert list(got.values()) == ["v2\n", "v1\n"]
+
+
+def _add_merge(seed: Path, url: str) -> None:
+    """Un renommage sur une branche à côté, une modification sur `main`, puis la
+    fusion des deux (`--no-ff`), poussée."""
+    git = ("git", "-c", "user.email=a@b", "-c", "user.name=a")
+    for args in (
+        ("checkout", "-qb", "cote"),
+        ("mv", "documentation/renomme.md", "documentation/cote.md"),
+        ("commit", "-qm", "cote"),
+        ("checkout", "-q", "main"),
+    ):
+        subprocess.run((*git, *args), cwd=seed, check=True, capture_output=True)
+    (seed / ACCENTED).write_text("v3\n")
+    for args in (
+        ("commit", "-qam", "principale"),
+        ("merge", "-q", "--no-ff", "cote", "-m", "fusion"),
+        ("push", "-q", url.removeprefix("file://"), "main"),
+    ):
+        subprocess.run((*git, *args), cwd=seed, check=True, capture_output=True)
+
+
+async def test_historique_avec_un_commit_de_fusion_sans_fichier(tmp_path: Path) -> None:
+    """Chaque publication crée un commit de fusion ; `git log -z` en écrit l'en-tête
+    sans fin de ligne ni fichier."""
+    url, _sha = _history_repo(tmp_path)
+    _add_merge(tmp_path / "seed", url)
+    manager = WorkdirManager(tmp_path / "vol")
+    space_id = uuid.uuid4()
+    log = await manager.path_log(space_id, "main", url, "", None, "documentation")
+    assert [(c.message, c.files) for c in log[:3]] == [
+        ("fusion", ()),
+        ("principale", (("M", ACCENTED),)),
+        ("cote", (("R", "documentation/cote.md"),)),
+    ]
+    versions = await manager.file_versions(space_id, "main", url, "", None, ACCENTED)
+    assert [(v.message, v.path) for v in versions] == [
+        ("principale", ACCENTED),
+        ("maj", ACCENTED),
+        ("init", ACCENTED),
+    ]
+
+
+async def test_versions_d_un_fichier_renomme_suivent_l_ancien_chemin(tmp_path: Path) -> None:
+    url, _sha = _history_repo(tmp_path)
+    manager = WorkdirManager(tmp_path / "vol")
+    versions = await manager.file_versions(
+        uuid.uuid4(), "main", url, "", None, "documentation/renomme.md"
+    )
+    assert [(v.path, v.deleted) for v in versions] == [
+        ("documentation/renomme.md", False),
+        ("documentation/plain.md", False),
+    ]

@@ -73,7 +73,12 @@ from ossie_studio.drafts.settle import (
     settle_returned,
 )
 from ossie_studio.drafts.shelf import blob_of
-from ossie_studio.drafts.store import DraftObject, db_get_draft, db_list_objects
+from ossie_studio.drafts.store import (
+    DraftObject,
+    db_get_draft,
+    db_get_draft_with_objects,
+    db_list_objects,
+)
 from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.errors import ApiError
 from ossie_studio.forges.base import ForgeError
@@ -147,7 +152,8 @@ async def _blocked(
     if await db_pending_for_user(conn, branch_id, user.id) is not None:
         reasons.append("own_pending")
     if await db_review_of(conn, user.id, branch_id) is None:
-        draft = await db_get_draft(conn, user.id, branch_id)
+        # Un brouillon sans objet n'a rien à mettre de côté (ticket a89957b6).
+        draft = await db_get_draft_with_objects(conn, user.id, branch_id)
         if draft is not None and draft.space_id == space_id:
             reasons.append("draft_not_empty")
     return reasons

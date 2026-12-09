@@ -149,6 +149,35 @@ async def test_fusion_auto_pendant_la_publication(app: FastAPI, sp: ApiSpace) ->
     assert load_schema(forge_read(sp, OBJ) or "{}") == {"a": 9, "b": 2}
 
 
+async def test_fusion_auto_qui_vide_le_brouillon_publication_refusee_brouillon_vide(
+    app: FastAPI, sp: ApiSpace
+) -> None:
+    """Ticket a89957b6 : la fusion automatique de la publication donne exactement le
+    publié ; rien n'est poussé, la réponse dit « brouillon vide » et le brouillon a
+    disparu."""
+    asset = "sources/s/assets/O.schema.yaml"
+    forge_edit(sp, {asset: json.dumps({"a": 1, "b": 1})})
+    await draft_write(app, sp, asset, {"a": 1, "b": 2})
+    forge_edit(sp, {asset: json.dumps({"a": 1, "b": 2})})
+    await set_credential(app, sp)
+    before = _branch_head(sp)
+    refused = await _publish(sp)
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["error"] == "publish_not_ready"
+    assert "empty_draft" in refused.json()["error_args"]["reasons"]
+    assert await db_fetchval(app, "SELECT count(*) FROM drafts") == 0
+    assert _branch_head(sp) == before
+
+
+def _branch_head(sp: ApiSpace) -> str:
+    return subprocess.run(
+        ["git", "--git-dir", sp.url.removeprefix("file://"), "rev-parse", "work/principale"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+
+
 def _refers_to(name: str) -> str:
     """Un asset qui référence l'asset `name` : modifier ce dernier l'impacte (raw n'en
     crée plus, ticket 1e5b3664)."""

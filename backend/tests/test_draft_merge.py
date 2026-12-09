@@ -4,7 +4,18 @@ from __future__ import annotations
 
 import json
 
-from ossie_studio.drafts.merge import MISSING, merge3, merge_object, set_pointer
+import pytest
+import yaml
+
+from ossie_studio.drafts.merge import (
+    CONFLICT_MARKER,
+    MISSING,
+    ObjectMerge,
+    merge3,
+    merge_object,
+    set_pointer,
+)
+from ossie_studio.errors import ApiError
 
 
 def test_proprietes_differentes_fusion_auto() -> None:
@@ -216,3 +227,227 @@ def test_choix_sur_un_pointeur_d_element_applique() -> None:
         "date_creation",
         "email_contact",
     ]
+
+
+# Ticket e0552995 : deux champs d'identité en concurrence. À la fusion, `name` n'est pas
+# unique dans la base (deux « Contrôle ») : les éléments sont rapprochés par `id`. Dans
+# la seule liste fusionnée, `name` redevient unique : le choix doit garder `id`.
+ETAPES_PATH = "cartographie/processus/P.yaml"
+ETAPES_BASE = {
+    "etapes": [
+        {"id": "e1", "name": "Contrôle", "duree": 1},
+        {"id": "e2", "name": "Contrôle", "duree": 1},
+    ]
+}
+ETAPES_THEIRS = {
+    "etapes": [
+        {"id": "e1", "name": "Contrôle", "duree": 2},
+        {"id": "e2", "name": "Contrôle final", "duree": 1},
+    ]
+}
+ETAPES_MINE = {
+    "etapes": [
+        {"id": "e1", "name": "Contrôle", "duree": 3},
+        {"id": "e2", "name": "Contrôle", "duree": 1},
+    ]
+}
+
+
+def _yaml(value: object) -> bytes:
+    return yaml.safe_dump(value, sort_keys=False, allow_unicode=True).encode()
+
+
+def _etapes_merge() -> ObjectMerge:
+    merged = merge_object(ETAPES_PATH, _yaml(ETAPES_BASE), _yaml(ETAPES_THEIRS), _yaml(ETAPES_MINE))
+    assert [c.pointer for c in merged.conflicts] == ["/etapes/e1/duree"]
+    return merged
+
+
+def _resolve(resolutions: dict[str, object]) -> object:
+    from ossie_studio.drafts.preparation import resolved_content
+
+    out = resolved_content(ETAPES_PATH, _etapes_merge(), resolutions, None, _yaml(ETAPES_THEIRS))
+    assert out is not None
+    return yaml.safe_load(out)["etapes"]
+
+
+@pytest.mark.parametrize(("choice", "duree"), [("theirs", 2), ("mine", 3), ({"value": 7}, 7)])
+def test_choix_sur_element_identite_concurrente_applique_au_bon_element(
+    choice: object, duree: int
+) -> None:
+    assert _resolve({"/etapes/e1/duree": choice}) == [
+        {"id": "e1", "name": "Contrôle", "duree": duree},
+        {"id": "e2", "name": "Contrôle final", "duree": 1},
+    ]
+
+
+def test_retrait_d_element_identite_concurrente_retire_le_bon_element() -> None:
+    resolutions = {"/etapes/e1/duree": "theirs", "/etapes/e2": {"remove": True}}
+    assert _resolve(resolutions) == [{"id": "e1", "name": "Contrôle", "duree": 2}]
+
+
+def test_pointeur_vers_un_element_inconnu_refuse_sans_ajout() -> None:
+    with pytest.raises(ApiError) as caught:
+        _resolve({"/etapes/e1/duree": "theirs", "/etapes/e9/duree": {"value": 5}})
+    assert caught.value.code == "merge_choice_invalid"
+
+
+def test_element_entier_repris_par_une_fleche_est_ajoute() -> None:
+    """L'ajout reste possible quand c'est le sens du choix : l'élément entier, avec
+    l'identifiant que désigne le pointeur."""
+    e3 = {"id": "e3", "name": "Archivage", "duree": 1}
+    etapes = _resolve({"/etapes/e1/duree": "theirs", "/etapes/e3": {"value": e3}})
+    assert [e["id"] for e in etapes] == ["e1", "e2", "e3"]  # type: ignore[attr-defined]
+
+
+def test_element_ajoute_sans_l_identifiant_du_pointeur_refuse() -> None:
+    with pytest.raises(ApiError) as caught:
+        _resolve({"/etapes/e1/duree": "theirs", "/etapes/e3": {"value": {"duree": 1}}})
+    assert caught.value.code == "merge_choice_invalid"
+
+
+def test_texte_propose_marque_l_element_en_conflit() -> None:
+    from ossie_studio.drafts.preparation import proposed_text
+
+    text = proposed_text(ETAPES_PATH, _etapes_merge())
+    assert text is not None
+    etapes = yaml.safe_load(text)["etapes"]
+    assert etapes == [
+        {"id": "e1", "name": "Contrôle", "duree": CONFLICT_MARKER},
+        {"id": "e2", "name": "Contrôle final", "duree": 1},
+    ]
+
+
+def test_conflit_sur_un_element_supprime_dans_le_brouillon_marque_et_reprise() -> None:
+    """L'élément entier est en conflit (modifié côté publié, supprimé dans le brouillon) :
+    absent de la fusion, sa marque est ajoutée au texte proposé, et le choix « publié »
+    le reprend."""
+    from ossie_studio.drafts.preparation import proposed_text, resolved_content
+
+    mine = {"etapes": [ETAPES_MINE["etapes"][1]]}
+    merged = merge_object(ETAPES_PATH, _yaml(ETAPES_BASE), _yaml(ETAPES_THEIRS), _yaml(mine))
+    assert [c.pointer for c in merged.conflicts] == ["/etapes/e1"]
+    text = proposed_text(ETAPES_PATH, merged)
+    assert text is not None and CONFLICT_MARKER in yaml.safe_load(text)["etapes"]
+    out = resolved_content(ETAPES_PATH, merged, {"/etapes/e1": "theirs"}, None, _yaml(mine))
+    assert out is not None
+    assert [e["id"] for e in yaml.safe_load(out)["etapes"]] == ["e2", "e1"]
+
+
+# Ticket 9790826a : `1 == True` en Python ; la fusion doit distinguer un booléen d'un
+# entier, comme l'écriture en aller-retour (`roundtrip`), mais garder 400 == 400.0.
+def _bool_merge(base: object, theirs: object, mine: object) -> ObjectMerge:
+    return merge_object("domaines/x.yaml", _yaml(base), _yaml(theirs), _yaml(mine))
+
+
+def test_correction_1_en_true_survit_a_la_fusion_et_reste_au_brouillon() -> None:
+    from ossie_studio.drafts.preparation import _same
+
+    theirs = {"nom": "client", "obligatoire": 1, "libelle": "Client final"}
+    merged = _bool_merge(
+        {"nom": "client", "obligatoire": 1, "libelle": "Client"},
+        theirs,
+        {"nom": "client", "obligatoire": True, "libelle": "Client"},
+    )
+    assert merged.kind == "auto"
+    result = yaml.safe_load(merged.result or b"")
+    assert result == {"nom": "client", "obligatoire": True, "libelle": "Client final"}
+    assert result["obligatoire"] is True
+    assert not _same("domaines/x.yaml", merged.result, _yaml(theirs))
+
+
+def test_correction_1_en_true_survit_a_la_fusion_d_un_json() -> None:
+    from ossie_studio.drafts.preparation import _same
+
+    path = "modeles/client.json"
+    theirs = json.dumps({"obligatoire": 1, "libelle": "Client final"}).encode()
+    merged = merge_object(
+        path,
+        json.dumps({"obligatoire": 1, "libelle": "Client"}).encode(),
+        theirs,
+        json.dumps({"obligatoire": True, "libelle": "Client"}).encode(),
+    )
+    assert json.loads(merged.result or b"") == {"obligatoire": True, "libelle": "Client final"}
+    assert not _same(path, merged.result, theirs)
+
+
+def test_true_cote_publie_garde_par_la_fusion() -> None:
+    merged = _bool_merge(
+        {"obligatoire": 1, "libelle": "Client"},
+        {"obligatoire": True, "libelle": "Client"},
+        {"obligatoire": 1, "libelle": "Client final"},
+    )
+    result = yaml.safe_load(merged.result or b"")
+    assert result["obligatoire"] is True and result["libelle"] == "Client final"
+
+
+def test_true_contre_1_des_deux_cotes_conflit() -> None:
+    merged = _bool_merge({"obligatoire": 0}, {"obligatoire": True}, {"obligatoire": 1})
+    assert merged.kind == "conflict"
+    assert [c.pointer for c in merged.conflicts] == ["/obligatoire"]
+
+
+def test_400_et_400_0_restent_le_meme_nombre() -> None:
+    from ossie_studio.drafts.preparation import _same
+
+    merged = _bool_merge({"max": 400}, {"max": 400.0}, {"max": 400})
+    assert merged.kind == "auto" and merged.conflicts == []
+    assert _same("domaines/x.yaml", b"max: 400\n", b"max: 400.0\n")
+
+
+def test_seul_ecart_1_contre_true_n_est_pas_le_publie() -> None:
+    from ossie_studio.drafts.preparation import _same
+
+    assert not _same("domaines/x.yaml", b"obligatoire: true\n", b"obligatoire: 1\n")
+    assert not _same("domaines/x.yaml", b"obligatoire: false\n", b"obligatoire: 0\n")
+
+
+# Ticket 2366382d : un choix que le serveur ne comprend pas, sur un conflit, est refusé ;
+# il écrivait `null` dans le fichier.
+def _duree(base: object, theirs: object, mine: object, resolutions: dict[str, object]) -> object:
+    from ossie_studio.drafts.preparation import resolved_content
+
+    merged = merge_object("x.yaml", _yaml(base), _yaml(theirs), _yaml(mine))
+    assert merged.kind == "conflict"
+    out = resolved_content("x.yaml", merged, resolutions, None, _yaml(theirs))
+    assert out is not None
+    return yaml.safe_load(out)
+
+
+@pytest.mark.parametrize("choice", ["their", "published", "base", 42, {"valeur": 2}, {}, None])
+def test_choix_inconnu_sur_un_conflit_refuse(choice: object) -> None:
+    with pytest.raises(ApiError) as caught:
+        _duree({"duree": 1}, {"duree": 2}, {"duree": 3}, {"/duree": choice})
+    assert caught.value.code == "merge_choice_invalid"
+    assert caught.value.args_dict == {"pointer": "/duree"}
+
+
+@pytest.mark.parametrize(
+    ("choice", "expected"),
+    [("theirs", {"duree": 2}), ("mine", {"duree": 3}), ({"value": 2}, {"duree": 2})],
+)
+def test_choix_compris_sur_un_conflit_applique(choice: object, expected: object) -> None:
+    assert _duree({"duree": 1}, {"duree": 2}, {"duree": 3}, {"/duree": choice}) == expected
+
+
+def test_valeur_null_explicite_ecrit_null() -> None:
+    assert _duree({"duree": 1}, {"duree": 2}, {"duree": 3}, {"/duree": {"value": None}}) == {
+        "duree": None
+    }
+
+
+def test_cote_sans_la_propriete_ou_retrait_retire_la_propriete() -> None:
+    base, theirs, mine = {"duree": 1, "x": 1}, {"x": 1}, {"duree": 3, "x": 1}
+    assert _duree(base, theirs, mine, {"/duree": "theirs"}) == {"x": 1}
+    assert _duree(base, theirs, mine, {"/duree": {"remove": True}}) == {"x": 1}
+
+
+def test_un_choix_invalide_parmi_plusieurs_refuse_le_tout() -> None:
+    with pytest.raises(ApiError) as caught:
+        _duree(
+            {"a": 1, "b": 1},
+            {"a": 2, "b": 2},
+            {"a": 3, "b": 3},
+            {"/a": "theirs", "/b": "their"},
+        )
+    assert caught.value.args_dict == {"pointer": "/b"}

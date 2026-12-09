@@ -6,7 +6,13 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from ossie_studio.drafts.validation import LoggedFinding, blocking, run_rules
+from ossie_studio.drafts.validation import (
+    LoggedFinding,
+    ParseableRule,
+    SourceManifestRule,
+    blocking,
+    run_rules,
+)
 from ossie_studio.sources.raw_reads import RawState
 
 
@@ -35,6 +41,34 @@ def test_manifeste_invalide_erreur(tmp_path: Path) -> None:
     findings = run_rules(tmp_path)
     assert [(f.rule, f.message_code) for f in findings] == [("source_manifest", "manifest_invalid")]
     assert "label_required" in findings[0].args["fields"]
+
+
+def test_manifeste_non_utf8_nomme_par_fichier_illisible_la_passe_va_au_bout(
+    tmp_path: Path,
+) -> None:
+    """Ticket 3a9c354a : un manifeste en Latin-1 faisait lever la règle des manifestes
+    (UnicodeDecodeError), et toute la passe échouait sans nommer le fichier."""
+    crm = tmp_path / "sources" / "crm" / "manifest.yaml"
+    crm.parent.mkdir(parents=True)
+    crm.write_bytes("label: Clientèle\ntype: git\n".encode("latin-1"))
+    _put(tmp_path, "sources/s/manifest.yaml", MANIFEST)
+    _put(tmp_path, "sources/t/manifest.yaml", "version: 1\nslug: t\ntype: postgres\n")
+    findings = run_rules(tmp_path, [ParseableRule(), SourceManifestRule()])
+    assert [(f.rule, f.message_code, f.path) for f in findings] == [
+        ("parseable", "file_unreadable", "sources/crm/manifest.yaml"),
+        ("source_manifest", "manifest_invalid", "sources/t/manifest.yaml"),
+    ]
+
+
+def test_manifeste_qui_ne_se_lit_pas_la_passe_va_au_bout(tmp_path: Path) -> None:
+    """Critère 2 de 3a9c354a : une autre erreur de lecture (ici un dossier à la place du
+    fichier, quel que soit l'utilisateur qui lance les tests)."""
+    (tmp_path / "sources" / "crm" / "manifest.yaml").mkdir(parents=True)
+    _put(tmp_path, "sources/t/manifest.yaml", "version: 1\nslug: t\ntype: postgres\n")
+    findings = run_rules(tmp_path, [SourceManifestRule()])
+    assert [(f.message_code, f.path) for f in findings] == [
+        ("manifest_invalid", "sources/t/manifest.yaml")
+    ]
 
 
 def test_ref_casse_erreur(tmp_path: Path) -> None:

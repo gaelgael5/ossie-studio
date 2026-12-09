@@ -39,6 +39,7 @@ from ossie_studio.drafts.merge import (
     MISSING,
     Conflict,
     ObjectMerge,
+    PointerNotFoundError,
     is_structured,
     merge_object,
     parse,
@@ -57,6 +58,7 @@ from ossie_studio.drafts.store import (
 from ossie_studio.drafts.validation import Finding, LoggedFinding
 from ossie_studio.drafts.workdir import DraftWorkdir, ObjectVersions
 from ossie_studio.errors import ApiError
+from ossie_studio.roundtrip import equal_values
 from ossie_studio.sources.draft_changes import is_collected_raw
 from ossie_studio.spaces.branch_service import db_get_branch
 from ossie_studio.spaces.workdir import WorkdirError
@@ -188,7 +190,9 @@ def proposed_text(path: str, merged: ObjectMerge) -> str | None:
         return _text(merged.result)
     document = parse(path, merged.result)
     for conflict in merged.conflicts:
-        document = set_pointer(document, conflict.pointer, CONFLICT_MARKER)
+        document = set_pointer(
+            document, conflict.pointer, CONFLICT_MARKER, merged.identities, named=False
+        )
     return serialize(path, document, like=merged.result).decode("utf-8")
 
 
@@ -230,7 +234,10 @@ def _choice(choice: Any, conflict: Conflict) -> Any:
         return conflict.mine
     if isinstance(choice, dict) and "value" in choice:
         return choice["value"]
-    return None
+    # Ticket 2366382d : jamais de valeur par défaut — `None` s'écrivait `null` dans le
+    # travail de la personne et le conflit passait pour réglé. `{"value": null}` reste
+    # le seul moyen de demander `null`.
+    raise ApiError("merge_choice_invalid", status_code=400, pointer=conflict.pointer)
 
 
 def resolved_content(
@@ -294,7 +301,12 @@ def resolved_content(
                 value = choice["value"]
             else:
                 raise ApiError("merge_choice_invalid", status_code=400, pointer=pointer)
-            document = set_pointer(document, pointer, value)
+            try:
+                document = set_pointer(document, pointer, value, merged.identities)
+            except PointerNotFoundError:
+                # Ticket e0552995 : un pointeur qui ne désigne aucun élément est un
+                # choix que le serveur ne sait pas appliquer, pas un ajout silencieux.
+                raise ApiError("merge_choice_invalid", status_code=400, pointer=pointer) from None
         # Les choix s'écrivent sur le résultat proposé (lui-même écrit sur le
         # brouillon) : seules les lignes tranchées changent (14bb8eb8).
         return serialize(path, document, like=merged.result)
@@ -331,7 +343,9 @@ def _same(path: str, content: bytes | None, theirs: bytes | None) -> bool:
     if not is_structured(path):
         return False
     try:
-        return bool(parse(path, content) == parse(path, theirs))
+        # Même égalité que la fusion (ticket 9790826a) : `true` contre `1` n'est pas le
+        # publié, l'objet reste au brouillon.
+        return equal_values(parse(path, content), parse(path, theirs))
     except (ValueError, yaml.YAMLError):
         return False
 

@@ -71,6 +71,7 @@ from ossie_studio.drafts.store import (
     db_clear_commit_message,
     db_decision_agents,
     db_get_draft,
+    db_get_draft_with_objects,
     db_list_objects,
 )
 from ossie_studio.drafts.workdir import DraftWorkdir
@@ -191,7 +192,8 @@ async def publish_readiness(
     ready.shelf = await shelf_state(conn, user, space_id, branch_id)
     state = await draft_state(conn, workdir.user_id, space_id, branch_id)
     ready.validation = state.summary()
-    draft = await db_get_draft(conn, user.id, branch_id)
+    # Un brouillon sans objet laissé en base est vide (ticket a89957b6).
+    draft = await db_get_draft_with_objects(conn, user.id, branch_id)
     if draft is None or draft.space_id != space_id:
         ready.reasons.append("empty_draft")
         return ready

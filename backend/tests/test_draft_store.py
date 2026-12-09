@@ -17,6 +17,8 @@ from ossie_studio.drafts.store import (
     db_list_objects,
     db_rebase_object,
     db_replace_draft,
+    db_set_commit_message,
+    db_set_decision,
     validate_draft_path,
 )
 
@@ -141,6 +143,36 @@ async def test_rebase_objet(app: FastAPI, ids: dict[str, uuid.UUID]) -> None:
     async with app.state.pool.acquire() as conn:
         await db_rebase_object(conn, draft.id, "a.yaml", "b2", b"fusion")
     assert await _objects(app, ids) == {"a.yaml": ("b2", b"fusion")}
+
+
+async def test_rebase_retire_le_dernier_objet_supprime_le_brouillon(
+    app: FastAPI, ids: dict[str, uuid.UUID]
+) -> None:
+    """Ticket a89957b6 : une fusion qui donne le publié retire le dernier objet ; le
+    brouillon disparaît avec ses décisions et son commentaire (cascade)."""
+    draft = await _replace(app, ids, [DraftChange("a.yaml", "b1", b"v1")])
+    assert draft is not None
+    async with app.state.pool.acquire() as conn:
+        await db_set_decision(conn, draft.id, "impact_verified", "a.yaml", "f1")
+        await db_set_commit_message(conn, ids["user"], ids["branch"], "mon commentaire")
+        await db_rebase_object(conn, draft.id, "a.yaml", None, None)
+        assert await db_get_draft(conn, ids["user"], ids["branch"]) is None
+        assert await conn.fetchval("SELECT count(*) FROM draft_decisions") == 0
+
+
+async def test_rebase_retire_un_objet_parmi_plusieurs_garde_le_brouillon(
+    app: FastAPI, ids: dict[str, uuid.UUID]
+) -> None:
+    draft = await _replace(
+        app, ids, [DraftChange("a.yaml", "b1", b"v1"), DraftChange("c.yaml", "b3", b"v3")]
+    )
+    assert draft is not None
+    async with app.state.pool.acquire() as conn:
+        await db_rebase_object(conn, draft.id, "a.yaml", None, None)
+        after = await db_get_draft(conn, ids["user"], ids["branch"])
+    assert after is not None and after.id == draft.id
+    assert after.revision == draft.revision + 1
+    assert await _objects(app, ids) == {"c.yaml": ("b3", b"v3")}
 
 
 async def test_suppression_espace_ou_branche_cascade(

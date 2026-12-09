@@ -503,6 +503,16 @@ def test_oeil_objet_non_retenu() -> None:
     assert detail["exposure"]["retained"] is False and detail["exposure"]["hidden"] == 9
 
 
+def test_oeil_asset_vide_retenu_sans_champ_expose_sans_erreur() -> None:
+    """Ticket 61e73494 : `read_file` rend désormais "" pour un asset vidé dans le
+    brouillon (il rendait None, « non retenu »). Un asset vide se lit comme un asset
+    illisible : retenu, rien d'exposé, pas d'erreur."""
+    from ossie_studio.api.raw_explorer import _json_object
+
+    detail = _exposure_case(_json_object(""))
+    assert detail["exposure"]["retained"] is True and detail["exposure"]["exposed"] == 0
+
+
 def test_oeil_champ_expose_disparu_du_raw() -> None:
     asset = {"properties": {"f0": {}, "ancien": {}}}
     detail = _exposure_case(asset)
