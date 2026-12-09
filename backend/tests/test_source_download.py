@@ -95,6 +95,54 @@ async def test_changement_de_branche(downloader: SourceDownloader, tmp_path: Pat
     assert on_dev == _head(work, "develop")
 
 
+# Bug fc2a3ea0 : la copie suit l'adresse que donne le manifeste au moment de la descente.
+
+
+async def test_changement_de_depot_descend_le_nouveau_sans_appeler_l_ancien(
+    downloader: SourceDownloader, tmp_path: Path
+) -> None:
+    url_a, _ = _make_repo(tmp_path / "a")
+    url_b, work_b = _make_repo(tmp_path / "b")
+    (work_b / "a.txt").write_text("depot B", encoding="utf-8")
+    _git(work_b, "commit", "-q", "-am", "B")
+    _git(work_b, "push", "-q", "origin", "main")
+    space = uuid.uuid4()
+    await downloader.download(space, "erp", url_a, "main", "x", None)
+    # A disparaît : tout appel git vers lui échouerait (le jeton de la nouvelle
+    # connexion ne doit pas partir vers l'ancien hôte).
+    shutil.rmtree(tmp_path / "a" / "src.git")
+    sha = await downloader.download(space, "erp", url_b, "main", "x", None)
+    assert sha == _head(work_b, "main")
+    workdir = downloader.source_path(space, "erp")
+    assert (workdir / "a.txt").read_text() == "depot B"
+    assert _git(workdir, "config", "--get", "remote.origin.url") == url_b
+
+
+async def test_adresse_inchangee_met_a_jour_sans_recloner(
+    downloader: SourceDownloader, tmp_path: Path
+) -> None:
+    url, _ = _make_repo(tmp_path)
+    space = uuid.uuid4()
+    await downloader.download(space, "api", url, "main", "x", None)
+    marker = downloader.source_path(space, "api") / ".git" / "ossie-test-marker"
+    marker.write_text("même copie", encoding="utf-8")
+    await downloader.download(space, "api", url, "main", "x", None)
+    assert marker.exists()  # pas de reclonage : la copie est la même
+
+
+async def test_nouveau_depot_injoignable_ne_garde_pas_l_ancienne_copie(
+    downloader: SourceDownloader, tmp_path: Path
+) -> None:
+    url_a, _ = _make_repo(tmp_path)
+    space = uuid.uuid4()
+    await downloader.download(space, "erp", url_a, "main", "x", None)
+    with pytest.raises(SourceDownloadError) as exc:
+        await downloader.download(space, "erp", f"file://{tmp_path}/absent.git", "main", "x", None)
+    assert exc.value.code in {"repo_not_found", "forge_unreachable", "auth_failed"}
+    # Rien qui pointe encore vers A sous un manifeste qui dit B.
+    assert not downloader.source_path(space, "erp").exists()
+
+
 async def test_branche_inexistante_refuse(downloader: SourceDownloader, tmp_path: Path) -> None:
     url, _ = _make_repo(tmp_path)
     with pytest.raises(SourceDownloadError) as exc:
@@ -199,10 +247,12 @@ async def test_fetch_fige_arrete_et_copie_gardee(tmp_path: Path, silent_forge: s
     space = uuid.uuid4()
     first = await downloader.download(space, "s", url, "main", "u", None)
     copy = tmp_path / "volume" / str(space) / "s"
+    # La forge de la copie se fige. L'adresse demandée est la même que celle de la copie :
+    # depuis le ticket fc2a3ea0, une adresse différente fait recloner au lieu de `fetch`.
     _git(copy, "remote", "set-url", "origin", silent_forge)
     started = time.monotonic()
     with pytest.raises(SourceDownloadError) as exc:
-        await downloader.download(space, "s", url, "main", "u", None)
+        await downloader.download(space, "s", silent_forge, "main", "u", None)
     assert exc.value.code == "forge_unreachable"
     assert time.monotonic() - started < 20
     assert _git(copy, "rev-parse", "HEAD") == first

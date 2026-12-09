@@ -51,6 +51,7 @@ from ossie_studio.sources.explorer import (
     contracts_of,
     docs_of,
     function_counts,
+    git_blob_id,
     is_tech_manifest_name,
     read_tech_manifest,
     sort_diagrams,
@@ -307,6 +308,25 @@ def file_facts(path: str, data: bytes) -> dict[str, Any] | None:
         # Les ancres choisies d'un module, travail humain hors de raw (ticket 1e5b3664).
         out["module_view"] = [list(a) for a in anchors_of(_text(data))]
     return out or None
+
+
+FACTS_ERROR_KEY = "facts_error"
+
+
+def failed_facts(path: str, data: bytes, detail: str) -> dict[str, Any]:
+    """Les faits d'un fichier dont le calcul a levé (ticket 4bda1580) : le motif, et pour
+    un schéma raw la forme d'un schéma illisible (résumé en erreur, pas de `doc`), que
+    l'Explorateur montre déjà avec le badge « erreur ». Même forme que l'existant : ni
+    nouvelle version d'extraction, ni migration. Les autres rôles manquent, comme pour
+    un fichier illisible ; `facts_error` garde la trace en base."""
+    out: dict[str, Any] = {FACTS_ERROR_KEY: detail}
+    parts = path.split("/")
+    rel = "/".join(parts[2:])
+    folder, _sep, name = rel.partition("/")
+    if folder == RAW_DIR and name and "/" not in name and is_schema_name(name):
+        error = SchemaSummary("", "", 0, (), git_blob_id(data), True)
+        out["raw_schema"] = {"summary": _summary_json(error), "doc": None}
+    return out
 
 
 # --- Les sources reconstruites depuis l'index ----------------------------------------------

@@ -115,9 +115,24 @@ class SourceDownloader:
                 code, _, _ = await run_git(["rev-parse", "--git-dir"], workdir, env)
                 if code != 0:
                     shutil.rmtree(workdir, ignore_errors=True)
+            if (workdir / ".git").is_dir() and not await self._same_origin(workdir, repo_url, env):
+                # Dépôt ou connexion changés (ticket fc2a3ea0) : la copie suit le manifeste.
+                # Reclonage plutôt que `remote set-url` + `fetch` : un échec vers le
+                # nouveau dépôt laisserait une copie de l'ancien sous une adresse qui dit
+                # le nouveau. Et aucun `fetch` vers l'ancien hôte, qui recevrait le jeton
+                # de la nouvelle connexion (le script askpass le rend à toute demande).
+                log.info("source_repo_changed", slug=slug)
+                shutil.rmtree(workdir, ignore_errors=True)
             if (workdir / ".git").is_dir():
                 return await self._update(workdir, branch, env)
             return await self._clone(workdir, repo_url, branch, env)
+
+    async def _same_origin(self, workdir: Path, repo_url: str, env: dict[str, str]) -> bool:
+        """La copie a-t-elle été descendue depuis `repo_url` ? Comparaison directe : ni
+        l'une ni l'autre adresse ne porte d'identifiant (le jeton ne passe que par
+        l'environnement de git). Une adresse illisible compte pour différente."""
+        code, out, _ = await run_git(["config", "--get", "remote.origin.url"], workdir, env)
+        return code == 0 and out.strip() == repo_url
 
     async def _clone(self, workdir: Path, repo_url: str, branch: str, env: dict[str, str]) -> str:
         # Reste d'un clone interrompu : on repart propre (no-op si absent).

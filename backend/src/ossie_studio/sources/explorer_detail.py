@@ -15,7 +15,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
-from ossie_studio.parsers.conventions import schema_key
+from ossie_studio.parsers.conventions import required_names, schema_key
 from ossie_studio.parsers.enum_members import enum_members_of
 from ossie_studio.sources.explorer import (
     VISIBILITY_SOURCE_KEY,
@@ -289,7 +289,9 @@ def object_detail(
     space: SpaceObjects,
     asset: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    required = set(schema.get("required") or [])
+    # Pas de `set(schema.get("required"))` : un raw déjà en base peut porter
+    # `required: true` (ticket 4bda1580), et l'aperçu de l'objet répondait en 500.
+    required = required_names(schema)
     exposed = exposed_fields(asset) or set()
     # Classifications posées par règle (ticket cfc33d51), par champ.
     classes: dict[str, list[dict[str, Any]]] = {}

@@ -39,6 +39,7 @@ from ossie_studio.parsers.conventions import (
     SchemaReadError,
     is_schema_name,
     load_schema,
+    required_names,
 )
 from ossie_studio.parsers.diagrams import DIAGRAMS_DIR, DiagramFacts, analyze_copy
 from ossie_studio.parsers.markdown import DOCS_INDEX, parse_docs_index
@@ -408,6 +409,16 @@ def _ref_of(node: dict[str, Any]) -> tuple[str, bool] | None:
     return None
 
 
+def _min_items(prop: dict[str, Any]) -> float:
+    """`minItems` d'une propriété tableau, 0 s'il n'est pas un nombre (ticket 4bda1580) :
+    un contrat tiers peut écrire `minItems: plusieurs`, et `int(...)` levait dans le
+    calcul des faits, mettant tout l'espace en 500. `True` n'est pas un nombre ici."""
+    value = prop.get("minItems")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0
+    return value
+
+
 def schema_refs(schema: dict[str, Any]) -> tuple[SchemaRef, ...]:
     """Références sortantes d'un schéma, cardinalités selon les règles du ticket
     « vue graphe » : `$ref` direct → 1 (requis) ou 0..1 ; tableau d'items `$ref`
@@ -418,7 +429,7 @@ def schema_refs(schema: dict[str, Any]) -> tuple[SchemaRef, ...]:
     for part in schema.get("allOf") or []:
         if isinstance(part, dict) and (found := _ref_of(part)) is not None:
             out.append(SchemaRef("", "inherits", found[0], "", found[1]))
-    required = set(schema.get("required") or [])
+    required = required_names(schema)
     props = schema.get("properties")
     for name, prop in props.items() if isinstance(props, dict) else []:
         if not isinstance(prop, dict):
@@ -426,7 +437,7 @@ def schema_refs(schema: dict[str, Any]) -> tuple[SchemaRef, ...]:
         items, extra = prop.get("items"), prop.get("additionalProperties")
         if prop.get("type") == "array" and isinstance(items, dict):
             if (found := _ref_of(items)) is not None:
-                many = "1..N" if int(prop.get("minItems") or 0) >= 1 else "0..N"
+                many = "1..N" if _min_items(prop) >= 1 else "0..N"
                 out.append(SchemaRef(name, "list", found[0], many, found[1]))
         elif prop.get("type") == "object" and isinstance(extra, dict):
             if (found := _ref_of(extra)) is not None:

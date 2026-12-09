@@ -88,6 +88,114 @@ def test_build_asset_enum_sans_proprietes() -> None:
     assert asset["x-origin"] == "raw/app-s.schema.yaml"
 
 
+# Bug 4bda1580 : un `required` mal formé dans le brut (contrat tiers, raw déjà en base)
+# ne fait plus planter la rétention, le rafraîchissement ni la revue ; seuls les noms
+# (chaînes) d'une liste comptent.
+_BAD_REQUIRED = pytest.mark.parametrize(
+    ("required", "expected"),
+    [(True, None), (3, None), ([{"x": 1}, "a"], ["a"])],
+    ids=["bool", "nombre", "dicts"],
+)
+
+
+@_BAD_REQUIRED
+def test_build_asset_required_mal_forme_ne_garde_que_les_noms(
+    required: object, expected: list[str] | None
+) -> None:
+    asset = build_asset({**_RAW, "required": required}, None, None, "raw/app-user.schema.yaml")
+    assert asset.get("required") == expected
+    assert set(asset["properties"]) == {"a", "b", "c"}
+
+
+@_BAD_REQUIRED
+def test_refresh_asset_required_mal_forme_ne_garde_que_les_noms(
+    required: object, expected: list[str] | None
+) -> None:
+    asset = build_asset(_RAW, None, None, "raw/app-user.schema.yaml")
+    out = refresh_asset({**_RAW, "required": required}, asset)
+    assert out.get("required") == expected
+
+
+@_BAD_REQUIRED
+def test_apply_review_required_mal_forme_ne_plante_pas(
+    tmp_path: Path, required: object, expected: list[str] | None
+) -> None:
+    raws = {
+        "u.schema.yaml": {**_RAW, "$id": "u.schema.yaml", "required": required},
+        "new.schema.yaml": {**_RAW, "$id": "new.schema.yaml", "required": required},
+    }
+    _seed_asset(tmp_path, "u.schema.yaml", build_asset(_RAW, None, None, "raw/u.schema.yaml"))
+    decisions = ReviewDecisions(
+        apply_fields={"u.schema.yaml": ["a"]},
+        take_fields={},
+        remove_fields={},
+        remove_objects=[],
+        retain_objects=["new.schema.yaml"],
+    )
+    apply_review_fn("api", decisions, raws)(tmp_path)
+    assets = tmp_path / "sources" / "api" / "assets"
+    assert load_asset(assets / "u.schema.yaml").get("required") == expected
+    assert load_asset(assets / "new.schema.yaml").get("required") == expected
+
+
+# Bug 6d90adf8 : une propriété du brut qui n'est pas un schéma (`id: string`, contrat écrit
+# à la main) est reprise telle quelle : l'asset reste une copie fidèle, sans rien deviner.
+_ODD = pytest.mark.parametrize(
+    "value", ["string", None, 3, ["a"], True], ids=["texte", "nul", "nombre", "liste", "bool"]
+)
+
+
+@_ODD
+def test_build_asset_propriete_non_schema_reprise_telle_quelle(value: object) -> None:
+    raw = {**_RAW, "properties": {"id": value, "total": {"type": "number"}}, "required": ["id"]}
+    for fields in (None, ["id"]):
+        asset = build_asset(raw, fields, None, "raw/o.schema.yaml")
+        assert asset["properties"]["id"] == value
+        assert asset["required"] == ["id"]
+    assert build_asset(raw, ["total"], None, "raw/o.schema.yaml")["properties"] == {
+        "total": {"type": "number"}
+    }
+
+
+def test_build_asset_proprietes_vides() -> None:
+    asset = build_asset({**_RAW, "properties": {}}, None, None, "raw/o.schema.yaml")
+    assert asset["properties"] == {} and "required" not in asset
+
+
+@_ODD
+def test_build_asset_propriete_non_schema_garde_le_travail_humain(value: object) -> None:
+    """Le champ retenu avant porte un enrichissement (`x-`) : il ne se pose pas sur une
+    valeur qui n'est pas un objet, le champ de l'asset est donc gardé tel quel."""
+    existing = {"properties": {"id": {"type": "string", "x-businessName": "Identifiant"}}}
+    raw = {**_RAW, "properties": {"id": value}}
+    asset = build_asset(raw, None, existing, "raw/o.schema.yaml")
+    assert asset["properties"]["id"] == existing["properties"]["id"]
+    # Sans travail humain sur le champ, c'est la valeur du brut qui fait foi.
+    plain = {"properties": {"id": {"type": "string"}}}
+    assert build_asset(raw, None, plain, "raw/o.schema.yaml")["properties"]["id"] == value
+
+
+def test_retain_writer_propriete_non_schema_ecrit_l_asset(tmp_path: Path) -> None:
+    raw = {**_RAW, "$id": "o.schema.yaml", "properties": {"id": "string"}}
+    retain_asset_fn("api", "o.schema.yaml", None, raw)(tmp_path)
+    asset = load_asset(tmp_path / "sources" / "api" / "assets" / "o.schema.yaml")
+    assert asset["properties"] == {"id": "string"}
+
+
+def test_apply_review_retient_un_objet_a_propriete_non_schema(tmp_path: Path) -> None:
+    raws = {"new.schema.yaml": {**_RAW, "$id": "new.schema.yaml", "properties": {"id": "string"}}}
+    decisions = ReviewDecisions(
+        apply_fields={},
+        take_fields={},
+        remove_fields={},
+        remove_objects=[],
+        retain_objects=["new.schema.yaml"],
+    )
+    apply_review_fn("api", decisions, raws)(tmp_path)
+    asset = load_asset(tmp_path / "sources" / "api" / "assets" / "new.schema.yaml")
+    assert asset["properties"] == {"id": "string"}
+
+
 # Raw vit en base (ticket 1e5b3664) : les tests le sèment hors du dépôt, dans un
 # dossier qui tient lieu de `raw_reads.db_raw_docs` ; le dépôt (tmp_path) ne porte que
 # les assets.

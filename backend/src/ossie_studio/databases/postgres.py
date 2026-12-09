@@ -24,6 +24,34 @@ _TLS_MODES = ("prefer", "require", "disable")
 
 # Schémas système toujours écartés.
 _SYSTEM_SCHEMAS = ("pg_catalog", "information_schema")
+# Cause d'un schéma demandé par le manifeste mais absent de la base (ou système).
+SCHEMA_NOT_FOUND = "schema_not_found"
+
+
+def is_system_schema(name: str) -> bool:
+    """Schéma réservé à PostgreSQL : `information_schema`, ou préfixe `pg_` (catalogue,
+    toast, schémas temporaires). Un nom qui commence par « pg » sans souligné (`pgi`,
+    `pgboss`) est un schéma comme un autre (ticket 8278c222)."""
+    return name in _SYSTEM_SCHEMAS or name.startswith("pg_")
+
+
+def choose_schemas(
+    present: list[str], schemas: list[str] | None, exclusions: list[str] | None
+) -> tuple[list[str], list[str]]:
+    """(schémas à lire, schémas demandés introuvables). Un schéma demandé qui n'est pas
+    lisible était écarté sans rien dire, et la source restait vide sans erreur : il est
+    rendu pour être signalé au compte rendu, sans bloquer les autres (ticket 8278c222)."""
+    available = [name for name in present if not is_system_schema(name)]
+    excluded = set(exclusions or ())
+    if not schemas:
+        return [name for name in available if name not in excluded], []
+    wanted = [name for name in schemas if name not in excluded]
+    return (
+        [name for name in wanted if name in available],
+        [name for name in wanted if name not in available],
+    )
+
+
 _RELKIND = {"r": "table", "p": "table", "v": "view", "m": "materialized-view"}
 
 # (clef primaire, clefs d'unicité, clefs étrangères) d'un objet.
@@ -198,19 +226,13 @@ class PostgresEngine(DatabaseEngine):
         exclusions: list[str] | None,
         read: CatalogRead,
     ) -> list[str]:
-        rows = await conn.fetch(
-            "SELECT nspname FROM pg_namespace "
-            "WHERE nspname <> ALL($1::text[]) AND nspname NOT LIKE 'pg_%' "
-            "ORDER BY nspname",
-            list(_SYSTEM_SCHEMAS),
-        )
+        # Tous les schémas, le tri des schémas système se fait en Python (ticket 8278c222) :
+        # `NOT LIKE 'pg_%'` écartait aussi `pgi`, `pgboss`, `pg2` (`_` est un joker de LIKE).
+        rows = await conn.fetch("SELECT nspname FROM pg_namespace ORDER BY nspname")
         read.queries += 1
-        available = [r["nspname"] for r in rows]
-        excluded = set(exclusions or ())
-        if schemas:
-            wanted = [s for s in schemas if s not in excluded]
-            return [s for s in wanted if s in available]
-        return [s for s in available if s not in excluded]
+        targets, missing = choose_schemas([r["nspname"] for r in rows], schemas, exclusions)
+        read.errors.extend((name, SCHEMA_NOT_FOUND) for name in missing)
+        return targets
 
     async def _columns(
         self, conn: asyncpg.Connection, oids: list[int], read: CatalogRead

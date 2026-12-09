@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from typing import Any
 
 import asyncpg
 import pytest
@@ -209,6 +210,108 @@ async def test_index_raw_faits_et_version_precedente(conn: asyncpg.Connection) -
     assert await db_refresh_raw_facts(conn, space_id) == 2
     only = await db_raw_index(conn, space_id, sources=["autre"])
     assert only.files == {}
+
+
+# --- Bug 4bda1580 : un fichier dont les faits ne se calculent pas ne bloque plus l'espace ---
+
+_OK = "$id: ok.schema.yaml\ntitle: Ok\ntype: object\n"
+_CASSE = "$id: casse.schema.yaml\ntitle: Casse\ntype: object\n"
+
+
+class _FakeRawConn:
+    """Ce que `db_refresh_raw_facts` demande à la base : les lignes à recalculer, puis
+    les mises à jour (gardées pour être relues par le test)."""
+
+    def __init__(self, rows: list[dict[str, str]]) -> None:
+        self.rows = rows
+        self.updates: list[tuple[Any, ...]] = []
+
+    async def fetch(self, *_args: object) -> list[dict[str, str]]:
+        return self.rows
+
+    async def executemany(self, _query: str, args: list[tuple[Any, ...]]) -> None:
+        self.updates.extend(args)
+
+
+def _row(path: str, content: str, crc: str) -> dict[str, str]:
+    return {"source_slug": "api", "path": path, "content": content, "checksum": crc}
+
+
+def _failing_facts(monkeypatch: pytest.MonkeyPatch, failing: str) -> object:
+    """`file_facts` qui lève sur `failing` (tout défaut, présent ou futur, du calcul)."""
+    from ossie_studio.sources import raw_facts
+
+    real = raw_facts.file_facts
+
+    def file_facts(path: str, data: bytes) -> object:
+        if path.endswith(failing):
+            raise TypeError("'bool' object is not iterable")
+        return real(path, data)
+
+    monkeypatch.setattr(raw_facts, "file_facts", file_facts)
+    return real
+
+
+async def test_refresh_raw_facts_fichier_qui_leve_recoit_des_faits_d_erreur(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ossie_studio.doc_index.extract import INDEXER_VERSION
+    from ossie_studio.sources.raw_index import db_refresh_raw_facts
+
+    real = _failing_facts(monkeypatch, "casse.schema.yaml")
+    rows = [_row("ok.schema.yaml", _OK, "c1"), _row("casse.schema.yaml", _CASSE, "c2")]
+    conn = _FakeRawConn(rows)
+    assert await db_refresh_raw_facts(conn, uuid.uuid4()) == 2  # type: ignore[arg-type]
+    by_path = {u[2]: u for u in conn.updates}
+    assert by_path["ok.schema.yaml"][3] == real("sources/api/raw/ok.schema.yaml", _OK.encode())  # type: ignore[operator]
+    facts = by_path["casse.schema.yaml"][3]
+    # Même forme qu'un schéma illisible (badge « erreur ») : pas de format nouveau.
+    assert facts["raw_schema"]["summary"]["error"] is True
+    assert facts["raw_schema"]["summary"]["blob"]
+    assert facts["raw_schema"]["doc"] is None
+    assert facts["facts_error"] == "TypeError: 'bool' object is not iterable"
+    # Version courante (plus recalculé à chaque lecture), garde sur l'empreinte conservée.
+    assert {u[4] for u in conn.updates} == {INDEXER_VERSION}
+    assert by_path["casse.schema.yaml"][5] == "c2"
+
+
+async def test_refresh_raw_facts_fichier_hors_schema_qui_leve_garde_la_trace(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ossie_studio.sources.raw_index import db_refresh_raw_facts
+
+    _failing_facts(monkeypatch, "manifest-openapi.yaml")
+    conn = _FakeRawConn([_row("manifest-openapi.yaml", "version: 2\n", "c")])
+    assert await db_refresh_raw_facts(conn, uuid.uuid4()) == 1  # type: ignore[arg-type]
+    assert conn.updates[0][3] == {"facts_error": "TypeError: 'bool' object is not iterable"}
+
+
+async def test_refresh_raw_facts_schema_required_true_ne_leve_plus() -> None:
+    """Le contrat du ticket : `required: true` à la racine d'un schéma déjà en base."""
+    from ossie_studio.sources.raw_index import db_refresh_raw_facts
+
+    bad = _CASSE + "required: true\nproperties:\n  id: {type: string}\n"
+    conn = _FakeRawConn([_row("casse.schema.yaml", bad, "c")])
+    assert await db_refresh_raw_facts(conn, uuid.uuid4()) == 1  # type: ignore[arg-type]
+    summary = conn.updates[0][3]["raw_schema"]["summary"]
+    assert (summary["error"], summary["fields"]) == (False, 1)
+
+
+async def test_raw_empoisonne_en_base_recoit_des_faits_d_erreur_une_fois(
+    conn: asyncpg.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Critère 3 : une ligne déjà en base dont le calcul lève ne bloque plus les lectures,
+    reçoit des faits d'erreur à la version courante et n'est plus recalculée."""
+    from ossie_studio.sources.raw_index import db_raw_index, db_refresh_raw_facts
+
+    space_id = await _space(conn)
+    after = {"ok.schema.yaml": _OK, "casse.schema.yaml": _CASSE}
+    await db_store_collection(conn, space_id, "api", before={}, after=after, info=CollectionInfo())
+    _failing_facts(monkeypatch, "casse.schema.yaml")
+    index = await db_raw_index(conn, space_id)
+    assert index.files["sources/api/raw/casse.schema.yaml"][1]["raw_schema"]["summary"]["error"]
+    assert not index.files["sources/api/raw/ok.schema.yaml"][1]["raw_schema"]["summary"]["error"]
+    assert await db_refresh_raw_facts(conn, space_id) == 0
 
 
 async def test_lecture_groupee_des_versions(conn: asyncpg.Connection) -> None:

@@ -156,3 +156,57 @@ async def test_base_injoignable_leve_db_engine_error() -> None:
     }
     with pytest.raises(DbEngineError):
         await engine.read_catalog(params, "ossie", schemas=None, exclusions=None)
+
+
+# --- Bug 8278c222 : seuls les schémas système sont écartés d'office -----------------------
+#
+# `NOT LIKE 'pg_%'` écartait tout nom commençant par « pg » suivi d'un caractère (`_` est
+# un joker) : `pgi`, `pgboss`, `pg2`. PostgreSQL ne réserve que le préfixe `pg_`.
+
+
+@pytest.mark.parametrize(
+    ("name", "system"),
+    [
+        ("pgi", False),
+        ("pgboss", False),
+        ("pg2", False),
+        ("pg", False),
+        ("pgi_compta", False),
+        ("app", False),
+        ("pg_catalog", True),
+        ("pg_toast", True),
+        ("pg_temp_1", True),
+        ("pg_custom", True),
+        ("information_schema", True),
+    ],
+)
+def test_is_system_schema_ne_reserve_que_le_prefixe_pg_souligne(name: str, system: bool) -> None:
+    from ossie_studio.databases.postgres import is_system_schema
+
+    assert is_system_schema(name) is system
+
+
+def test_choose_schemas_signale_un_schema_demande_introuvable() -> None:
+    from ossie_studio.databases.postgres import choose_schemas
+
+    present = ["app", "pg_catalog", "pgi", "prive"]
+    assert choose_schemas(present, None, None) == (["app", "pgi", "prive"], [])
+    assert choose_schemas(present, None, ["prive"]) == (["app", "pgi"], [])
+    assert choose_schemas(present, ["pgi", "absent", "prive"], ["prive"]) == (["pgi"], ["absent"])
+    # Un schéma système demandé n'est pas lu : signalé comme introuvable, pas ignoré.
+    assert choose_schemas(present, ["pg_catalog"], None) == ([], ["pg_catalog"])
+
+
+async def test_schemas_commencant_par_pg_sont_collectes(catalog_db: str) -> None:
+    base = ADMIN_DSN.rsplit("/", 1)[0]
+    conn = await asyncpg.connect(f"{base}/{catalog_db}")
+    for name in ("pgi", "pgboss", "pg2", "pg"):
+        await conn.execute(f'CREATE SCHEMA "{name}"; CREATE TABLE "{name}".t (id int)')
+    await conn.close()
+    read = await _read(catalog_db)
+    found = {o.schema for o in read.objects}
+    assert {"pgi", "pgboss", "pg2", "pg", "app", "prive"} <= found
+    assert not {s for s in found if s.startswith("pg_")} and "information_schema" not in found
+    only = await _read(catalog_db, schemas=["pgi", "absent"])
+    assert {o.schema for o in only.objects} == {"pgi"}
+    assert only.errors == [("absent", "schema_not_found")]

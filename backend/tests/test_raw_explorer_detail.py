@@ -287,6 +287,41 @@ async def test_api_objet_document_historique(sp: ApiSpace, app: FastAPI) -> None
     assert r.status_code == 404
 
 
+async def test_api_raw_mal_forme_deja_en_base_l_espace_repond(sp: ApiSpace, app: FastAPI) -> None:
+    """Bug 4bda1580, critères 1 et 4 : un raw inscrit avant la correction avec
+    `required: true` et un `minItems` texte ne met plus l'espace en erreur 500 : liste
+    des sources, Explorateur, Curation et rétention de l'objet répondent."""
+    files = _git_files()
+    lines = {"type": "array", "minItems": "plusieurs", "items": {"$ref": "customer.schema.yaml"}}
+    files["sources/app/raw/order.schema.yaml"] = dump_schema(
+        {
+            "$id": "order.schema.yaml",
+            "title": "Order",
+            "type": "object",
+            "x-kind": "class",
+            "required": True,
+            "properties": {"id": {"type": "string"}, "lines": lines},
+        }
+    )
+    forge_edit(sp, {"sources/app/manifest.yaml": files["sources/app/manifest.yaml"]})
+    await store_raw(app, uuid.UUID(sp.space_id), files)
+
+    r = await sp.client.get(f"{sp.base}/sources")
+    assert r.status_code == 200, r.text
+    r = await sp.client.get(
+        f"{sp.base}/raw-explorer/app/object", params={"file": "order.schema.yaml"}
+    )
+    assert r.status_code == 200, r.text
+    assert [(f["name"], f["required"]) for f in r.json()["fields"]] == [
+        ("id", False),
+        ("lines", False),
+    ]
+    cur = f"{sp.base}/sources/app/curation"
+    assert (await sp.client.get(cur)).status_code == 200
+    r = await sp.client.post(f"{cur}/retain", json={"path": "order.schema.yaml", "fields": None})
+    assert r.status_code == 200, r.text
+
+
 async def test_api_objet_lit_la_base_pas_le_brouillon(sp: ApiSpace, app: FastAPI) -> None:
     """Raw hors du dépôt (ticket e9016242) : un schéma raw écrit dans le brouillon n'est
     plus lu ; l'aperçu montre celui de la dernière collecte, en base."""
@@ -502,6 +537,45 @@ def test_historique_lisible() -> None:
     other = json.dumps({"properties": {"a": {"type": "string"}, "b": {"type": "string"}}})
     assert schema_changes(same, other) == []
     assert schema_changes(None, other) == [{"code": "created"}]
+
+
+# Bug 4bda1580 : un `required` mal formé (contrat tiers) ne fait plus planter la fiche
+# ni l'historique de l'objet ; il ne rend aucun champ requis.
+
+
+@pytest.mark.parametrize(
+    "required", [True, 3, [{"a": 1}], None], ids=["bool", "nombre", "dicts", "nul"]
+)
+def test_object_detail_required_mal_forme_aucun_champ_requis(required: object) -> None:
+    schema = {"title": "O", "required": required, "properties": {"id": {"type": "string"}}}
+    obj = ExplorerObject(
+        file="o.schema.yaml",
+        title="O",
+        kind="class",
+        fields=1,
+        origin="",
+        parser="",
+        badges=(),
+        excluded_by="",
+    )
+    entries = SourceEntries("app", "App", "git", "", True, [obj], [])
+    detail = object_detail(schema, "{}", obj, entries, SpaceObjects([entries], "origin"))
+    assert [(f["name"], f["required"]) for f in detail["fields"]] == [("id", False)]
+
+
+@pytest.mark.parametrize("required", [True, 3, [{"a": 1}]], ids=["bool", "nombre", "dicts"])
+def test_historique_required_mal_forme_lu_comme_aucun_requis(required: object) -> None:
+    from ossie_studio.sources.explorer_history import schema_changes
+
+    props = {"id": {"type": "string"}}
+    bad = json.dumps({"required": required, "properties": props})
+    good = json.dumps({"required": ["id"], "properties": props})
+    assert schema_changes(bad, good) == [
+        {"code": "field_required", "field": "id", "required": True}
+    ]
+    assert schema_changes(good, bad) == [
+        {"code": "field_required", "field": "id", "required": False}
+    ]
 
 
 def test_detail_enum_membres_nom_valeur_description() -> None:

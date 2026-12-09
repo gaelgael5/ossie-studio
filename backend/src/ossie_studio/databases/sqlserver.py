@@ -2,6 +2,7 @@ from __future__ import annotations
 
 # ruff: noqa: S106  (secret_kind / secret_category : des libellés, pas des secrets)
 import asyncio
+import re
 from typing import Any
 
 from ossie_studio.databases.base import (
@@ -115,16 +116,54 @@ def _driver() -> Any:
     return pyodbc
 
 
+_PORT = re.compile(r"[0-9]{1,5}")
+_DEFAULT_PORT = "1433"
+
+
+def _odbc_value(value: str) -> str:
+    """Une valeur saisie, entre accolades, accolade fermante doublée : une donnée, jamais
+    un morceau de la chaîne (ticket 04966eef). Collée telle quelle, `Abc;123` coupait le
+    mot de passe (« identifiants refusés ») et `Abc;Encrypt=no` ajoutait un attribut de
+    sécurité. Toujours entre accolades plutôt que « seulement si besoin » : une seule
+    règle, sans liste de caractères à tenir à jour."""
+    return "{" + value.replace("}", "}}") + "}"
+
+
+def _port(params: dict[str, str]) -> str:
+    """Le port, chiffres seuls : une erreur de saisie plutôt qu'une valeur insérée telle
+    quelle dans l'adresse du serveur (ticket 04966eef)."""
+    raw = str(params.get("port") or "").strip() or _DEFAULT_PORT
+    if not _PORT.fullmatch(raw) or not 0 < int(raw) < 65536:
+        raise DbEngineError("validation_failed")
+    return raw
+
+
 def _conn_str(params: dict[str, str], password: str) -> str:
     encrypt = {"require": "yes", "disable": "no"}.get(params.get("tls") or "require", "yes")
     trust = "yes" if params.get("trust_cert") == "yes" else "no"
+    server = f"{params.get('host', '')},{_port(params)}"
     return (
         "DRIVER={ODBC Driver 18 for SQL Server};"
-        f"SERVER={params.get('host', '')},{params.get('port') or 1433};"
-        f"DATABASE={params.get('database', '')};"
-        f"UID={params.get('username', '')};PWD={password};"
+        f"SERVER={_odbc_value(server)};"
+        f"DATABASE={_odbc_value(params.get('database', ''))};"
+        f"UID={_odbc_value(params.get('username', ''))};PWD={_odbc_value(password)};"
         f"Encrypt={encrypt};TrustServerCertificate={trust};"
     )
+
+
+def _connect(params: dict[str, str], secret_value: str) -> Any:
+    """Ouvre la connexion, en lecture seule et à délai borné, pour les trois opérations
+    (ticket 7acabc3a) : seule `verify` traduisait l'erreur du pilote ; la collecte et
+    la structure la laissaient remonter (`collect_failed` sans cause) et attendaient sans
+    délai. Appelée dans le fil de `_work` : l'exception doit y être traduite.
+    `from None` : le message du pilote (compte, base) ne suit pas, même en cause."""
+    pyodbc = _driver()
+    try:
+        return pyodbc.connect(
+            _conn_str(params, secret_value), timeout=int(VERIFY_TIMEOUT_SECONDS), readonly=True
+        )
+    except pyodbc.Error as exc:
+        raise _map_error(exc) from None
 
 
 class SqlServerEngine(DatabaseEngine):
@@ -133,15 +172,7 @@ class SqlServerEngine(DatabaseEngine):
 
     async def verify(self, params: dict[str, str], secret_value: str) -> DbIdentity:
         def _work() -> DbIdentity:  # pragma: no cover - nécessite le pilote
-            pyodbc = _driver()
-            try:
-                cn = pyodbc.connect(
-                    _conn_str(params, secret_value),
-                    timeout=int(VERIFY_TIMEOUT_SECONDS),
-                    readonly=True,
-                )
-            except pyodbc.Error as exc:
-                raise _map_error(exc) from exc
+            cn = _connect(params, secret_value)
             try:
                 cur = cn.cursor()
                 version = str(cur.execute("SELECT @@VERSION").fetchval() or "")
@@ -154,15 +185,17 @@ class SqlServerEngine(DatabaseEngine):
         return await asyncio.to_thread(_work)
 
     async def list_structure(self, params: dict[str, str], secret_value: str) -> list[DbTable]:
-        def _work() -> list[DbTable]:  # pragma: no cover - nécessite le pilote
+        def _work() -> list[DbTable]:
             pyodbc = _driver()
-            cn = pyodbc.connect(_conn_str(params, secret_value), readonly=True)
+            cn = _connect(params, secret_value)
             try:
                 cur = cn.cursor()
                 rows = cur.execute(
                     "SELECT TABLE_SCHEMA, TABLE_NAME FROM INFORMATION_SCHEMA.TABLES "
                     "ORDER BY TABLE_SCHEMA, TABLE_NAME"
                 ).fetchall()
+            except pyodbc.Error:
+                raise DbEngineError("db_query_failed") from None
             finally:
                 cn.close()
             return [DbTable(schema=str(r[0]), name=str(r[1])) for r in rows]
@@ -177,9 +210,9 @@ class SqlServerEngine(DatabaseEngine):
         schemas: list[str] | None,
         exclusions: list[str] | None,
     ) -> CatalogRead:
-        def _work() -> CatalogRead:  # pragma: no cover - nécessite le pilote et une instance
+        def _work() -> CatalogRead:
             pyodbc = _driver()
-            cn = pyodbc.connect(_conn_str(params, secret_value), readonly=True)
+            cn = _connect(params, secret_value)
             queries = 0
             try:
                 cur = cn.cursor()
@@ -289,6 +322,10 @@ class SqlServerEngine(DatabaseEngine):
                         "AND cref.column_id=fkc.referenced_column_id"
                     )
                 ]
+            except pyodbc.Error:
+                # Requête refusée après une connexion réussie (droits sur `sys.*`…) :
+                # un code stable que l'écran sait dire, comme Snowflake (ticket 7acabc3a).
+                raise DbEngineError("db_query_failed") from None
             finally:
                 cn.close()
 
@@ -335,7 +372,9 @@ class SqlServerEngine(DatabaseEngine):
         )
 
 
-def _map_error(exc: Exception) -> DbEngineError:  # pragma: no cover - nécessite le pilote
+def _map_error(exc: Exception) -> DbEngineError:
+    # Classement par mots du message ; un message localisé tombe dans le repli
+    # `db_host_unreachable`, le plus prudent (le texte du pilote n'est jamais rendu).
     message = str(exc).lower()
     if "login failed" in message or "password" in message:
         return DbEngineError("db_auth_failed")

@@ -61,6 +61,26 @@ def test_regles_de_cardinalite() -> None:
     }
 
 
+# Bug 4bda1580 : un contrat tiers mal formé ne fait plus lever le calcul des faits.
+
+
+@pytest.mark.parametrize(
+    "required", [True, 3, [{"a": 1}], None], ids=["bool", "nombre", "dicts", "nul"]
+)
+def test_schema_refs_required_mal_forme_rend_le_champ_optionnel(required: object) -> None:
+    refs = schema_refs({"required": required, "properties": {"client": {"$ref": "c.schema.yaml"}}})
+    assert [(r.field, r.cardinality) for r in refs] == [("client", "0..1")]
+
+
+@pytest.mark.parametrize(
+    "min_items", ["plusieurs", True, [1], None], ids=["texte", "bool", "liste", "nul"]
+)
+def test_schema_refs_min_items_non_numerique_rend_0_n(min_items: object) -> None:
+    prop = {"type": "array", "minItems": min_items, "items": {"$ref": "x.schema.yaml"}}
+    refs = schema_refs({"properties": {"lignes": prop}})
+    assert [(r.field, r.cardinality) for r in refs] == [("lignes", "0..N")]
+
+
 def _obj(
     file: str, title: str, refs: tuple[SchemaRef, ...] = (), kind: str = "class", origin: str = ""
 ) -> ExplorerObject:

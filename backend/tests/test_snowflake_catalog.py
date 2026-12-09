@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from ossie_studio.databases.snowflake import build_catalog
 from ossie_studio.parsers.conventions import load_schema, validate_schema
 from ossie_studio.sources.sql_extract import SqlExtractor, object_to_source, source_key
@@ -129,6 +131,43 @@ def test_dependances_de_vue() -> None:
     deps = [{"schema": "APP", "name": "V", "ref_schema": "APP", "ref_name": "CMD"}]
     obj = build_catalog(tables=tables, columns=cols, dependencies=deps).objects[0]
     assert obj.depends_on == ("APP.CMD",)
+
+
+# Bug dcde576b : une dépendance doit désigner sans ambiguïté un objet de la base collectée.
+
+
+def _dep(ref: str, *, local: bool = True, domain: str = "TABLE") -> dict[str, object]:
+    schema, name = ref.split(".")
+    return {
+        "schema": "PUBLIC",
+        "name": "CUSTOMERS",
+        "ref_schema": schema,
+        "ref_name": name,
+        "ref_local": local,
+        "ref_domain": domain,
+    }
+
+
+def _view_deps(deps: list[dict[str, object]]) -> tuple[str, ...]:
+    tables = [{"schema": "PUBLIC", "name": "CUSTOMERS", "table_type": "VIEW"}]
+    cols = [_col("PUBLIC", "CUSTOMERS", "ID", "NUMBER", 1, precision=38, scale=0)]
+    return build_catalog(tables=tables, columns=cols, dependencies=deps).objects[0].depends_on
+
+
+def test_dependance_vers_une_autre_base_n_est_pas_un_objet_local() -> None:
+    """`PROD.PUBLIC.CUSTOMERS` (vue) sur `RAW.PUBLIC.CUSTOMERS` : sans la base, la vue
+    dépendait d'elle-même."""
+    assert _view_deps([_dep("PUBLIC.CUSTOMERS", local=False)]) == ()
+
+
+def test_dependance_locale_gardee_une_seule_fois() -> None:
+    deps = [_dep("SALES.ORDERS"), _dep("SALES.ORDERS"), _dep("SALES.V_CMD", domain="VIEW")]
+    assert _view_deps(deps) == ("SALES.ORDERS", "SALES.V_CMD")
+
+
+@pytest.mark.parametrize("domain", ["FUNCTION", "STAGE", "ROW ACCESS POLICY"])
+def test_dependance_hors_tables_et_vues_ignoree(domain: str) -> None:
+    assert _view_deps([_dep("UTIL.F", domain=domain), _dep("SALES.ORDERS")]) == ("SALES.ORDERS",)
 
 
 def test_schemas_inclus_exclus() -> None:

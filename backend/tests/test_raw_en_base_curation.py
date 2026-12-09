@@ -207,6 +207,55 @@ async def test_ecrans_sans_aucun_raw_dans_le_depot(
     assert not any("/raw/" in o["path"] for o in draft)
 
 
+async def test_retenir_un_lot_avec_un_objet_a_propriete_non_schema(
+    client: AsyncClient, app: FastAPI, tmp_path: Path
+) -> None:
+    """Bug 6d90adf8, critères 1 et 2 : un objet dont une propriété vaut une chaîne
+    (`id: string`, déjà en base) se retient seul et dans un lot, sans erreur 500 ; les
+    autres objets du lot sont retenus."""
+    sp: ApiSpace = await make_api_space(client, app, tmp_path)
+    files = _git_files()
+    files["sources/app/raw/order.schema.yaml"] = yaml.safe_dump(
+        {
+            "$id": "order.schema.yaml",
+            "title": "Order",
+            "type": "object",
+            "properties": {"id": "string", "total": {"type": "number"}},
+        }
+    )
+    forge_edit(sp, {"sources/app/manifest.yaml": files["sources/app/manifest.yaml"]})
+    await store_raw(app, uuid.UUID(sp.space_id), files)
+    cur = f"{sp.base}/sources/app/curation"
+    r = await sp.client.post(f"{cur}/retain", json={"path": "order.schema.yaml", "fields": ["id"]})
+    assert r.status_code == 200, r.text
+    paths = ["order.schema.yaml", "customer.schema.yaml"]
+    r = await sp.client.post(f"{cur}/retain-many", json={"paths": paths})
+    assert r.status_code == 200, r.text
+    listed = (await sp.client.get(cur)).json()["objects"]
+    retained = {o["path"]: o["retained"] for o in listed}
+    assert retained["order.schema.yaml"] != "none" and retained["customer.schema.yaml"] != "none"
+
+    # L'asset porte maintenant `id: string` : les écrans en aval le lisent sans erreur.
+    detail = await sp.client.get(f"{cur}/object", params={"path": "order.schema.yaml"})
+    assert detail.status_code == 200, detail.text
+    assert (await sp.client.get(f"{cur}/review")).status_code == 200
+    enrich = {"path": "order.schema.yaml", "fields": {"total": {"business_name": "montant"}}}
+    r = await sp.client.put(f"{cur}/enrich", json=enrich)
+    assert r.status_code == 200, r.text
+    assets = f"{sp.base}/curation-assets"
+    assert (await sp.client.get(assets)).status_code == 200
+    key = {"source": "app", "path": "order.schema.yaml"}
+    r = await sp.client.get(f"{assets}/asset", params=key)
+    assert r.status_code == 200, r.text
+    api = f"{sp.base}/domains"
+    assert (await sp.client.post(api, json={"name": "ventes"})).status_code == 201
+    body = {"assets": [{"source": "app", "path": "order.schema.yaml"}]}
+    r = await sp.client.post(f"{api}/ventes/assets", json=body)
+    assert r.status_code == 200, r.text
+    assert (await sp.client.get(f"{api}/ventes")).status_code == 200
+    assert (await sp.client.get(f"{sp.base}/draft/validation")).status_code == 200
+
+
 def _schemas() -> dict[str, str]:
     """Le raw d'une source : schémas, manifeste technique et un DTO tiré d'un dossier
     généré (règles de tri sur le nom, la nature et le fichier d'origine)."""

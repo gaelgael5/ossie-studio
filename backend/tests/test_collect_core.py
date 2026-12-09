@@ -811,3 +811,77 @@ def test_collision_java_classe_imbriquee_et_classe_d_un_paquet() -> None:
     )
     assert _errors(plan) == {path: (KEY_COLLISION, detail) for path in files}
     assert plan.writes == {}
+
+
+# --- Contrats OpenAPI mal formés (bugs 4bda1580 et 65d21f93) ---------------------------
+#
+# Un contrat écrit à la main peut porter une forme que les lecteurs du raw ne savent pas
+# lire : le fichier est en erreur `convention:shape_invalid` (le mot-clé en détail), rien
+# n'en est écrit, et l'autre contrat de la source est collecté.
+
+_GOOD_CONTRACT = (
+    b"openapi: 3.0.0\ninfo: {title: B, version: '1'}\npaths: {}\n"
+    b"components:\n  schemas:\n    Ok:\n      type: object\n"
+    b"      properties:\n        a: {type: string}\n"
+)
+
+
+def _contract(schema: str) -> bytes:
+    head = "openapi: 3.0.0\ninfo: {title: T, version: '1'}\npaths: {}\ncomponents:\n"
+    return f"{head}  schemas:\n    Order:\n{schema}".encode()
+
+
+def _collect_contracts(bad: bytes):  # type: ignore[no-untyped-def]
+    from ossie_studio.parsers.openapi import OpenApiParser
+
+    files = {"api/openapi.yaml": bad, "api/autre.yaml": _GOOD_CONTRACT}
+    return run_collection(files, (OpenApiParser(),), TechManifest(), {})
+
+
+@pytest.mark.parametrize(
+    "required", ["true", "3", "[{a: 1}]", "id"], ids=["bool", "nombre", "dicts", "texte"]
+)
+def test_contrat_required_racine_mal_forme_en_erreur_l_autre_collecte(required: str) -> None:
+    schema = f"      type: object\n      required: {required}\n"
+    plan = _collect_contracts(_contract(schema + "      properties:\n        id: {type: string}\n"))
+    assert _errors(plan) == {"api/openapi.yaml": ("convention:shape_invalid", "required")}
+    assert [k for k in plan.writes if k.endswith(".schema.yaml")] == ["api-autre-1-ok.schema.yaml"]
+
+
+def test_contrat_min_items_non_numerique_en_erreur_l_autre_collecte() -> None:
+    lines = "        lignes:\n          type: array\n          minItems: plusieurs\n"
+    items = "          items: {$ref: '#/components/schemas/Ok'}\n"
+    head = "      type: object\n      properties:\n"
+    plan = _collect_contracts(_contract(head + lines + items) + b"    Ok: {type: object}\n")
+    assert _errors(plan) == {"api/openapi.yaml": ("convention:shape_invalid", "minItems")}
+    assert [k for k in plan.writes if k.endswith(".schema.yaml")] == ["api-autre-1-ok.schema.yaml"]
+
+
+@pytest.mark.parametrize(
+    ("schema", "key"),
+    [
+        ("      type: object\n      properties: [id, name]\n", "properties"),
+        ("      type: object\n      properties: id\n", "properties"),
+        ("      allOf: {a: {type: string}}\n", "allOf"),
+        ("      oneOf: x\n", "oneOf"),
+    ],
+    ids=["properties-liste", "properties-texte", "allof-dict", "oneof-texte"],
+)
+def test_contrat_cle_de_schema_mal_formee_en_erreur_l_autre_collecte(schema: str, key: str) -> None:
+    """Bug 65d21f93 : la cause nomme la forme fautive (et non `parser_crashed`, défaut
+    du parseur), l'autre contrat de la source est collecté."""
+    plan = _collect_contracts(_contract(schema))
+    assert _errors(plan) == {"api/openapi.yaml": ("convention:shape_invalid", key)}
+    assert [k for k in plan.writes if k.endswith(".schema.yaml")] == ["api-autre-1-ok.schema.yaml"]
+
+
+@pytest.mark.parametrize("parser_id", sorted(UNGUARDED_PARSERS))
+def test_parseur_de_code_schema_mal_forme_est_une_erreur_de_fichier(parser_id: str) -> None:
+    """Hors de la question ouverte à Gael (garde large des parseurs de code) : une forme
+    refusée par le validateur est une `ConventionError` de validation, rattrapée pour
+    tous les parseurs. Avant, l'`AttributeError` du validateur arrêtait la collecte."""
+    parsers = (_Fragile(DemoJsonSchemaParser(), AssertionError(), parser_id=parser_id),)
+    files = {"bon.schema.json": _schema("Bon"), "casse.schema.json": b'{"properties": ["a"]}'}
+    plan = run_collection(files, parsers, TechManifest(), {})
+    assert _errors(plan) == {"casse.schema.json": ("convention:shape_invalid", "properties")}
+    assert set(plan.writes) == {"bon.schema.yaml"}
