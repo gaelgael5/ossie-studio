@@ -184,6 +184,9 @@ async def test_contrat_graphql_diffuse_sans_compte(space: ApiSpace, anonymous: A
     # Les types s'écrivent comme en GraphQL ; critère 9 : leurs liens restent dans la page.
     assert '[<a href="#gql-type-Element">Element</a>!]!' in page.text
     assert 'id="gql-type-Element"' in page.text
+    hrefs = [part.split('"', 1)[0] for part in page.text.split('href="')[1:]]
+    assert hrefs and all(h.startswith((path, "#")) for h in hrefs)
+    assert all(f'id="{h[1:]}"' in page.text for h in hrefs if h.startswith("#"))
     # Le schéma complémentaire sous son opération, avant les types.
     assert html.index("creerElement") < html.index("Evenement") < html.index("Les types du schéma")
     _assert_nothing_withheld_shown(html)
