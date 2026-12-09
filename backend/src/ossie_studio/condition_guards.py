@@ -25,10 +25,11 @@ appel coûte sans rapport avec la taille de l'expression :
 **Écart volontaire** : les imports et les champs calculés gardent le registre du moteur
 tel quel (ils sont derrière des capacités d'écriture, et leurs documents sont plus gros).
 
-**Limite connue** : c'est une liste de fonctions, pas une borne du langage. Une autre
-fonction du moteur peut coûter cher en un appel ; la vraie borne (évaluation dans un
-processus qu'on peut arrêter, comptage dans le moteur urban-json, ou capacité exigée sur
-les deux routes) est une décision de Gael (ticket f285aac7, « Latitude »).
+**Premier filtre seulement** (décision de Gael, ticket f285aac7) : c'est une liste de
+fonctions, pas une borne du langage. La borne est le processus d'évaluation
+(`jslt_sandbox`), tué au-delà du délai et borné en mémoire. Ce filtre reste parce qu'il
+répond tout de suite avec un motif précis (« motif non admis… », « résultat trop
+grand… ») au lieu d'attendre le délai puis de faire remplacer le processus.
 
 La lecture d'un motif s'appuie sur `re._parser`, interne à CPython (présent depuis 3.11) :
 un élément inconnu de ce module est refusé, jamais accepté par défaut.

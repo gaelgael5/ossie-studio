@@ -45,6 +45,7 @@ from typing import Any
 
 import openpyxl
 
+from ossie_studio import jslt_sandbox
 from ossie_studio.imports.declaration import (
     ALL,
     CREATED,
@@ -58,7 +59,6 @@ from ossie_studio.imports.jslt_engine import (
     UnknownFunctionError,
     UnsupportedConstructError,
     compile_template,
-    evaluate,
 )
 from ossie_studio.imports.target import ImportTarget, ItemProblem
 
@@ -70,6 +70,12 @@ DIFF_MAX = 200
 # Nœuds évalués au plus par ligne : le langage n'a pas de boucle, mais un
 # document énorme ferait tourner un template sans fin visible (comme Miles).
 BUDGET = 100_000
+# Lignes envoyées ensemble au processus d'évaluation (ticket f285aac7), et délai d'un lot :
+# une ligne coûte au plus BUDGET nœuds (de l'ordre de 0,2 s), un lot ordinaire quelques
+# millisecondes. Une évaluation dans un fil ne fige plus le serveur : le délai peut être
+# large sans gêner les autres personnes.
+IMPORT_CHUNK = 200
+IMPORT_CHUNK_SECONDS = 60.0
 ROOT = "$"
 
 # Pourquoi un élément absent du fichier est gardé (ticket 6d36073b).
@@ -545,13 +551,34 @@ class Transformed:
         return frozenset(i for i in self.tags if self.origins[i] in refused)
 
 
+def _evaluated(source: str, records: list[Any]) -> list[tuple[Any, ...]]:
+    """Le template appliqué à chaque ligne (`jslt_jobs.records`), par lots.
+
+    Règle de sécurité (décision de Gael, ticket f285aac7) : le template est écrit par une
+    personne ; il s'évalue dans un processus séparé qu'on tue au-delà du délai, jamais
+    dans celui du serveur, où un seul appel de fonction (expression régulière à retour
+    arrière) le figeait pour tout le monde. Ne pas revenir à `evaluate` ici. Au premier
+    lot qui dépasse, lui et les lignes suivantes sont en erreur `template_evaluation`
+    avec le motif (délai, mémoire) : l'import ne s'écrit pas, le reste du fichier n'est
+    pas évalué (un template qui dépasse dépasserait sur chaque lot)."""
+    out: list[tuple[Any, ...]] = []
+    for start in range(0, len(records), IMPORT_CHUNK):
+        chunk = [record.data for record in records[start : start + IMPORT_CHUNK]]
+        try:
+            out.extend(jslt_sandbox.run("records", (source, chunk, BUDGET), IMPORT_CHUNK_SECONDS))
+        except jslt_sandbox.SandboxError as exc:
+            failed = ("error", "evaluation", exc.message, None, None)
+            out.extend([failed] * (len(records) - start))
+            break
+    return out
+
+
 def transform(target: ImportTarget, source: str, example: Example) -> Transformed:
     """Applique le template à chaque ligne du fichier et fait valider ce qu'il
     rend par la cible (module commun, enabler 4f32c8c6)."""
     problems = check_template(source)
     if problems:
         return Transformed(problems, reading_notes=list(example.notes))
-    template = compile_template(source)
     produced: list[Any] = []
     origins: list[str] = []
     errors: list[dict[str, Any]] = []
@@ -559,9 +586,13 @@ def transform(target: ImportTarget, source: str, example: Example) -> Transforme
     # cartographie sans documentation ni propriétés vides) : comparer ce qui est
     # écrit à ce qui existe sans voir de faux changements.
     normalize = getattr(target, "normalize", None)
-    for record in example.records:
+    records = list(example.records)
+    for record, outcome in zip(records, _evaluated(source, records), strict=True):
         try:
-            value = evaluate(template, record.data, BUDGET)
+            if outcome[0] == "error":
+                _status, code, message, path, expected = outcome
+                raise EvaluationError(code, message, path, expected)
+            value = outcome[1]
             if normalize is not None:
                 value = normalize(value)
         except EvaluationError as exc:

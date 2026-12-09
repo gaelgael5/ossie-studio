@@ -14,6 +14,7 @@ qu'utilisent les extrémités d'une relation.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import Callable
 from pathlib import Path
@@ -567,7 +568,11 @@ async def get_object(
         raise ApiError(exc.code, status_code=502) from None
     dates = await carto_history(conn, crypto, manager, space_id, branch_id)
     states = await draft_states(conn, workdir, branch_id)
-    detail = _detail(space, ref, dates, states, models, processes, decisions, sequences, citing)
+    # Dans un fil : la fiche évalue les conditions d'affichage dans un processus
+    # d'évaluation qu'elle attend (ticket f285aac7) ; la boucle du serveur continue.
+    detail = await asyncio.to_thread(
+        _detail, space, ref, dates, states, models, processes, decisions, sequences, citing
+    )
     return {
         **mark_detail(detail, visibility),
         "yaml": text,
@@ -598,7 +603,9 @@ async def _write_and_read(
 ) -> dict[str, Any]:
     """Écrit dans le brouillon, puis rend la fiche relue (dates, état, relations)."""
     try:
-        result, revision = await target.write(intent, fn)
+        # `offload` : l'écriture calcule les champs calculés dans un processus d'évaluation
+        # qu'elle attend (ticket f285aac7) ; dans un fil, la boucle du serveur continue.
+        result, revision = await target.write(intent, fn, offload=True)
         # La clé d'un objet créé peut être calculée (ticket 3846b80d) : la fiche relue
         # est celle de l'objet écrit, pas forcément celle de la clé envoyée.
         ref = result.ref
@@ -610,7 +617,8 @@ async def _write_and_read(
         raise ApiError(exc.code, status_code=502) from None
     dates = await carto_history(conn, crypto, manager, space_id, branch_id)
     states = await draft_states(conn, target.workdir, branch_id)
-    return {**_detail(space, ref, dates, states, models), "revision": revision}
+    detail = await asyncio.to_thread(_detail, space, ref, dates, states, models)
+    return {**detail, "revision": revision}
 
 
 @router.post("", status_code=201)

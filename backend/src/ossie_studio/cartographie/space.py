@@ -69,6 +69,7 @@ from ossie_studio.cartographie.computed import (
     Computed,
     RelationComputed,
     apply_computed,
+    apply_computed_many,
     check_computed,
     check_relation_computed,
     computed_section,
@@ -1468,18 +1469,21 @@ def _check_batch(
     problems: list[Problem] = []
     # Champs calculés (ticket 3846b80d) : un objet absent de l'espace est une création.
     if space.computed or space.relation_computed:
-        objects = list(objects)
-        for index, obj in enumerate(objects):
-            rules = rules_for(space, obj)
-            if rules:
-                objects[index], found = apply_computed(
-                    space,
-                    obj,
-                    rules,
-                    create=obj.ref not in space.objects,
-                    path=object_path(obj.type, obj.key),
-                )
-                problems.extend(replace(p, index=index) for p in found)
+        # Tout le lot en un appel au processus d'évaluation (ticket f285aac7) : un import
+        # de mille objets ne fait pas mille allers-retours.
+        items = [
+            (
+                obj,
+                rules_for(space, obj),
+                obj.ref not in space.objects,
+                object_path(obj.type, obj.key),
+            )
+            for obj in objects
+        ]
+        objects = []
+        for index, (obj, found) in enumerate(apply_computed_many(space, items)):
+            objects.append(obj)
+            problems.extend(replace(p, index=index) for p in found)
     first: dict[str, int] = {}
     for index, obj in enumerate(objects):
         if obj.ref in first:

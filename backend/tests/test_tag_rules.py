@@ -844,15 +844,13 @@ _HOSTILE = ["a" * 511 + "-", "_" * 511 + "-", "ab" * 255 + "--", "\u03b1" * 511 
 
 
 @pytest.mark.parametrize("pattern", CATASTROPHIC)
-def test_motif_a_retour_arriere_explosif_refuse_et_jamais_evalue(pattern: str) -> None:
-    """Critères 1, 5, 6 : refusé à l'enregistrement, et une règle déjà écrite avec lui
-    ne correspond jamais — en moins de 50 ms, avec ou sans la casse."""
+def test_motif_a_retour_arriere_explosif_evalue_en_temps_lineaire(pattern: str) -> None:
+    """Décision de Gael (ticket a25d5ee4) : moteur RE2, sans retour arrière. Un motif qui
+    figeait `re` s'évalue en moins de 50 ms sur un texte hostile de 512 caractères, avec
+    ou sans la casse — qu'il soit accepté ou refusé par la garde des quantificateurs
+    imbriqués, gardée (`(a+)+`)."""
     from tests.test_import_contracts import deadline
 
-    assert not is_valid_pattern(pattern)
-    for data in ({"when": {"name": [pattern]}}, {"files": [pattern], "when": {"kind": ["*"]}}):
-        _rule, errors = parse_rule("r", {"files": ["*.cs"], "tags": ["t"], **data})
-        assert "tag_rule_pattern_invalid" in errors
     with deadline(5):
         started = time.perf_counter()
         for text in _HOSTILE:
@@ -860,6 +858,61 @@ def test_motif_a_retour_arriere_explosif_refuse_et_jamais_evalue(pattern: str) -
             assert not pattern_matches(text, pattern, fold=True)
             assert path_matches(text, (pattern,)) is None
         assert time.perf_counter() - started < 0.05 * len(_HOSTILE)
+
+
+def test_motifs_du_ticket_acceptes_avec_leur_sens() -> None:
+    """Les trois motifs du ticket, refusés par l'ancienne analyse heuristique, sont
+    acceptés sous RE2 (ils n'y explosent plus) et gardent leur sens."""
+    cases = {r"/(.|\w)+_dto/": "user_dto", r"/(a|aa)+b/": "aaab", r"/(_|__)+x/": "___x"}
+    for pattern, text in cases.items():
+        assert is_valid_pattern(pattern), pattern
+        data = {"files": ["*.cs"], "tags": ["t"], "when": {"name": [pattern]}}
+        _rule, errors = parse_rule("r", data)
+        assert errors == [], pattern
+        assert pattern_matches(text, pattern) and not pattern_matches(text + "-", pattern)
+
+
+# Constructions que `re` accepte et que RE2 ne sait pas compiler (pas de retour arrière) :
+# référence arrière, regards avant et arrière, groupe atomique, quantificateur possessif,
+# `\Z`, répétition au-delà de 1 000.
+UNSUPPORTED = [
+    r"/(\w)\1/",
+    r"/(?P<x>a)(?P=x)/",
+    r"/(?<=a)b/",
+    r"/(?<!a)b/",
+    r"/a(?=b)\w/",
+    r"/a(?!b)\w/",
+    r"/(?>a+)b/",
+    r"/a++b/",
+    r"/a\Z/",
+    r"/a{1,1001}/",
+]
+
+
+@pytest.mark.parametrize("pattern", UNSUPPORTED)
+def test_motif_que_re2_ne_compile_pas_refuse(pattern: str) -> None:
+    """Décision de Gael (ticket a25d5ee4) : refusé à l'enregistrement par le code de la
+    règle (`tag_rule_pattern_invalid`, en condition comme en motif de fichiers), et une
+    règle déjà écrite avec lui ne correspond jamais."""
+    import re
+
+    re.compile(pattern[1:-1])  # lisible par `re` : c'est bien RE2 qui le refuse
+    assert not is_valid_pattern(pattern)
+    for data in ({"when": {"name": [pattern]}}, {"files": [pattern], "when": {"kind": ["*"]}}):
+        _rule, errors = parse_rule("r", {"files": ["*.cs"], "tags": ["t"], **data})
+        assert "tag_rule_pattern_invalid" in errors
+    assert not pattern_matches("aab", pattern) and path_matches("aab", (pattern,)) is None
+
+
+def test_motif_sans_la_casse_et_classes_de_caracteres_sous_re2() -> None:
+    """`fold=True` passe par RE2 sans la casse. Sous RE2, `\\w`, `\\d`, `\\s` ne lisent que
+    l'ASCII (changement assumé, annoncé) ; une lettre accentuée s'écrit `\\pL`."""
+    assert pattern_matches("FACT_PARCEL", "/fact_[a-z]+/", fold=True)
+    assert not pattern_matches("FACT_PARCEL", "/fact_[a-z]+/")
+    assert pattern_matches("aBabC", "/(ab|AB)+c/", fold=True)
+    assert not pattern_matches("café", r"/\w+/")
+    assert pattern_matches("café", r"/\pL+/")
+    assert pattern_matches("CAFÉ_X", r"/\pL+_x/", fold=True)
 
 
 LEGITIMATE = [

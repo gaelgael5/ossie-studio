@@ -287,14 +287,24 @@ async def test_api_creation_sous_l_id_du_profil_fourni_refusee_personnalisation_
         assert r.status_code == 400 and r.json()["error"] == "relation_profile_invalid", r.text
 
 
-def test_profil_colonne_a_retour_arriere_explosif_refusee() -> None:
-    """Ticket a25d5ee4, critère 1 : `relation_rule_pattern_invalid`, et le profil Data
-    Vault fourni reste valide."""
-    from tests.test_tag_rules import CATASTROPHIC
+def test_profil_colonne_que_re2_ne_compile_pas_refusee() -> None:
+    """Décision de Gael (ticket a25d5ee4) : sous RE2, une construction sans équivalent
+    linéaire (référence arrière, regards…) est `relation_rule_pattern_invalid` ; un motif
+    qui figeait `re` est accepté et lu en temps linéaire ; le profil Data Vault fourni
+    reste valide et garde ses groupes nommés."""
+    from tests.test_tag_rules import UNSUPPORTED
 
-    for pattern in CATASTROPHIC:
-        _p, errs = parse_profile(
-            "x", {"rules": [{"column": pattern.strip("/"), "table": "T", "target_column": "C"}]}
-        )
-        assert "relation_rule_pattern_invalid" in errs, pattern
-    assert all(rule.regex() is not None for rule in builtin_profiles()[0].rules)
+    def errors_of(column: str) -> list[str]:
+        rule = {"column": column, "table": "T", "target_column": "C"}
+        return parse_profile("x", {"rules": [rule]})[1]
+
+    for pattern in UNSUPPORTED:
+        assert "relation_rule_pattern_invalid" in errors_of(pattern.strip("/")), pattern
+    assert errors_of(r"(.|\w)+_dto") == []
+    rules = builtin_profiles()[0].rules
+    assert all(rule.regex() is not None for rule in rules)
+    hub = next(rule.regex() for rule in rules if rule.regex().groupindex)
+    match = hub.fullmatch("CLIENT_HK")
+    assert match is not None and set(match.groupdict()) == set(hub.groupindex)
+    # La syntaxe JavaScript / .NET des groupes nommés reste admise.
+    assert errors_of(r"(?<nom>[A-Z]+)_HK") == []

@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 from fastapi import FastAPI
-from httpx import AsyncClient
+from httpx import ASGITransport, AsyncClient
 
 from ossie_studio.cartographie.model import parse_type, type_path
 from ossie_studio.cartographie.space import read_cartographie, save_type
@@ -30,7 +30,9 @@ from ossie_studio.referentiels.repo import (
     values_path,
 )
 from ossie_studio.referentiels.values import dump_values
+from tests.conftest import bootstrap_admin, create_plain_user
 from tests.space_fixture import ApiSpace, forge_edit, make_api_space
+from tests.test_space_rights import _as, _attach, _profile, _space, _user_in_team
 
 OBSOLETE = '$.statut == "obsolete"'
 COND = {"condition": OBSOLETE}
@@ -290,3 +292,38 @@ async def test_routes_bornees_jamais_d_erreur_serveur(grid_space: ApiSpace) -> N
     ):
         refused = await client.post(path, json=body)
         assert (refused.status_code, refused.json()) == refusal("objet_too_large")
+
+
+async def test_routes_d_essai_exigent_une_lecture(client: AsyncClient, app: FastAPI) -> None:
+    """Décision de Gael (ticket f285aac7) : les deux routes d'évaluation exigent la lecture
+    de la cartographie ou des référentiels, tenue globalement ou par l'équipe d'un espace
+    (les routes n'ont pas d'espace) ; sans elle 403, sans session 401."""
+    await bootstrap_admin(client)
+    calls = (
+        ("/api/jslt-condition", {"expression": OBSOLETE, "objet": {"statut": "obsolete"}}),
+        ("/api/jslt-conditions", {"conditions": {"fin": OBSOLETE}, "objet": {"statut": "x"}}),
+    )
+    space = await _space(app, "finance")
+    readers = (
+        ("carto@example.org", "cartographie:read"),
+        ("refs@example.org", "referentiels:read"),
+    )
+    for email, cap in readers:
+        _user_id, team = await _user_in_team(app, email, f"Equipe {cap}")
+        await _attach(app, space, team, await _profile(app, f"Lecture {cap}", [cap]))
+        async with _as(app, email) as reader:
+            shown = await reader.post(calls[0][0], json=calls[0][1])
+            assert (shown.status_code, shown.json()) == (200, {"affichee": True, "erreur": None})
+            live = await reader.post(calls[1][0], json=calls[1][1])
+            assert (live.status_code, live.json()["cachees"]) == (200, ["fin"])
+    _user_id, team = await _user_in_team(app, "contrats@example.org", "Contrats")
+    await _attach(app, space, team, await _profile(app, "Contrats", ["contrats:read"]))
+    await create_plain_user(app, "rien@example.org", "motdepasse-solide")
+    for email in ("rien@example.org", "contrats@example.org"):
+        async with _as(app, email) as nobody:
+            for path, body in calls:
+                refused = await nobody.post(path, json=body)
+                assert (refused.status_code, refused.json()["error"]) == (403, "forbidden")
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as anon:
+        for path, body in calls:
+            assert (await anon.post(path, json=body)).status_code == 401

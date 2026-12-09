@@ -50,7 +50,11 @@ from ossie_studio.governance.classification_rules import (
 from ossie_studio.governance.files import GOVERNANCE_PREFIX, index_files
 from ossie_studio.governance.relation_profiles import BUILTIN_PROFILES_VERSION, all_profiles_from
 from ossie_studio.governance.repo import schemes_from
-from ossie_studio.governance.tag_rules import active_rules_from, tag_removals_from
+from ossie_studio.governance.tag_rules import (
+    PATTERN_ENGINE,
+    active_rules_from,
+    tag_removals_from,
+)
 from ossie_studio.models import GitSpace
 from ossie_studio.read_timing import measured_read, raw_db_read
 from ossie_studio.sources.explorer import (
@@ -78,10 +82,11 @@ log = structlog.get_logger(__name__)
 _SOURCES_PREFIX = f"{SOURCES_DIR}/"
 _PREFIXES = (_SOURCES_PREFIX, GOVERNANCE_PREFIX)
 # Le calcul dépend aussi du produit : format des entrées, règles et profils fournis,
-# extraction de l'index. Une nouvelle livraison recalcule.
+# extraction de l'index, moteur des motifs `/…/` (passage à RE2, ticket a25d5ee4 : une
+# règle refusée jusqu'ici peut s'appliquer). Une nouvelle livraison recalcule.
 _PRODUCT = (
     f"v{INDEX_FORMAT}.{BUILTIN_RULES_VERSION}.{BUILTIN_CLASSIFICATION_RULES_VERSION}"
-    f".{BUILTIN_PROFILES_VERSION}.{INDEXER_VERSION}"
+    f".{BUILTIN_PROFILES_VERSION}.{INDEXER_VERSION}.{PATTERN_ENGINE}"
 )
 
 

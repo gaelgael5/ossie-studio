@@ -1339,7 +1339,11 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
             example = _example_of(imp, None, answer.content.encode("utf-8"))
         else:
             example = _example_of(imp, body.reading, _pending(body.example))
-        return run_template(target, current, body.template, example, deletion, created)
+        # Dans un fil, comme l'application (plus bas) : le template s'évalue dans un
+        # processus d'évaluation que l'essai attend (ticket f285aac7).
+        return await asyncio.to_thread(
+            run_template, target, current, body.template, example, deletion, created
+        )
 
     @router.post("/{slug}/erreurs.csv")
     async def errors_report(

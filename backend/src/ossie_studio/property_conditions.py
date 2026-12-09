@@ -24,11 +24,12 @@ condition sur une propriété obligatoire (même règle que `property_hidden_req
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Mapping, Sequence
 from functools import lru_cache
 from time import monotonic
 from typing import Any
 
+from ossie_studio import jslt_sandbox
 from ossie_studio.cartographie.computed import BASE_FIELDS, template_problem
 from ossie_studio.condition_guards import MAX_TEXT, guarded_registry
 from ossie_studio.errors import ApiError
@@ -50,15 +51,25 @@ BUDGET = 100_000
 # Une condition est une expression d'une ligne. Bornée AVANT de compiler (ticket
 # f285aac7) : l'analyseur coûte selon la longueur, et `_compiled` garde 512 expressions.
 MAX_CONDITION_LENGTH = 2_000
-# Le temps de calcul des conditions d'UN objet (une grille, une ligne d'une liste) : une
-# condition légitime prend moins d'une milliseconde.
+# Le temps de calcul des conditions d'UN objet (une grille, une fiche) : une condition
+# légitime prend moins d'une milliseconde.
 CONDITIONS_SECONDS = 2.0
+# Le temps de calcul des conditions de TOUTE une liste de valeurs, en un seul appel : le
+# délai d'un objet, plus une part par condition évaluée. Mesuré : 0,09 ms par condition
+# ordinaire (10 000 lignes de deux conditions en 1,7 s) ; la part en laisse cinq fois plus,
+# pour qu'une longue liste légitime ne voie jamais « délai de calcul dépassé ».
+SECONDS_PER_CONDITION = 0.0005
+# Au-delà du délai d'évaluation (vérifié entre deux nœuds dans le processus d'évaluation),
+# la marge après laquelle le processus est tué : un appel de fonction déjà parti.
+KILL_MARGIN_SECONDS = 1.0
 
 
-def condition_limits(clock: Callable[[], float] = monotonic) -> Limits:
-    """Les bornes des conditions d'un objet : un délai commun à toutes, et la taille d'une
-    valeur intermédiaire (`jslt_engine.Limits`)."""
-    return Limits(deadline=clock() + CONDITIONS_SECONDS, max_value=MAX_TEXT, clock=clock)
+def condition_limits(
+    clock: Callable[[], float] = monotonic, seconds: float = CONDITIONS_SECONDS
+) -> Limits:
+    """Les bornes des conditions d'un objet (ou d'un lot) : un délai commun à toutes, et la
+    taille d'une valeur intermédiaire (`jslt_engine.Limits`)."""
+    return Limits(deadline=clock() + seconds, max_value=MAX_TEXT, clock=clock)
 
 
 class ConditionError(Exception):
@@ -137,15 +148,20 @@ def evaluate_condition(
 
 
 def hidden_by_conditions(
-    settings: Mapping[str, Mapping[str, Any]], record: Mapping[str, Any]
+    settings: Mapping[str, Mapping[str, Any]],
+    record: Mapping[str, Any],
+    limits: Limits | None = None,
 ) -> tuple[list[str], dict[str, str]]:
     """Les propriétés cachées par leur condition pour cet objet, et les conditions en
-    erreur (propriété → message ; elle reste affichée)."""
+    erreur (propriété → message ; elle reste affichée). Évaluation DANS le processus
+    appelant : le serveur passe par `conditions_payload(s)`, qui l'exécute dans un
+    processus d'évaluation (`jslt_jobs.conditions`)."""
     hidden: list[str] = []
     errors: dict[str, str] = {}
     # Un seul délai pour toutes les conditions de l'objet : sinon une grille de deux cents
-    # conditions lentes ferait deux cents fois le délai (ticket f285aac7).
-    limits = condition_limits()
+    # conditions lentes ferait deux cents fois le délai (ticket f285aac7). `limits` : celles
+    # d'un lot (une liste de valeurs), communes à tous ses objets.
+    limits = limits or condition_limits()
     for name, entry in settings.items():
         source = condition_of(entry)
         if source is None:
@@ -168,8 +184,53 @@ def conditions_payload(
 ) -> dict[str, Any]:
     """Ce que reçoit une grille (ticket b808461a) : les propriétés cachées par leur
     condition et les conditions en erreur (affichées, avec leur message)."""
-    hidden, errors = hidden_by_conditions(settings, record)
-    return {"cachees": hidden, "erreurs": errors}
+    [payload] = conditions_payloads(settings, [record], CONDITIONS_SECONDS)
+    return payload
+
+
+def conditions_payloads(
+    settings: Mapping[str, Mapping[str, Any]],
+    records: Sequence[Mapping[str, Any]],
+    seconds: float | None = None,
+) -> list[dict[str, Any]]:
+    """`conditions_payload` pour chaque objet d'une liste, en UN appel au processus
+    d'évaluation (un aller-retour par liste, pas par ligne).
+
+    Règle de sécurité (décision de Gael, ticket f285aac7) : une condition est écrite par
+    une personne et s'évalue pour toutes celles qui lisent ; elle s'évalue dans un
+    processus séparé qu'on tue au-delà du délai, jamais dans celui du serveur, où un seul
+    appel de fonction pouvait le figer pour tout le monde. Ne pas revenir à
+    `hidden_by_conditions` ici. Un dépassement (délai, mémoire) met chaque condition en
+    erreur avec son message : la propriété reste affichée, jamais d'erreur serveur.
+    Appel bloquant : depuis une route `async`, passer par un fil (`asyncio.to_thread`).
+    `seconds` : le délai du lot ; absent, celui d'un objet plus une part par condition."""
+    sources = conditions_of(settings)
+    if not sources:
+        return [{"cachees": [], "erreurs": {}} for _ in records]
+    rows = [dict(record) for record in records]
+    if seconds is None:
+        seconds = CONDITIONS_SECONDS + SECONDS_PER_CONDITION * len(rows) * len(sources)
+    try:
+        results = jslt_sandbox.run(
+            "conditions", (sources, rows, seconds), seconds + KILL_MARGIN_SECONDS
+        )
+    except jslt_sandbox.SandboxError as exc:
+        return [{"cachees": [], "erreurs": dict.fromkeys(sources, exc.message)} for _ in rows]
+    return [{"cachees": hidden, "erreurs": errors} for hidden, errors in results]
+
+
+def try_condition(source: str, record: Mapping[str, Any]) -> tuple[bool | None, str | None]:
+    """« Tester sur » (ticket 10b654fa) : affichée ou cachée, ou le message d'erreur ;
+    évaluée dans un processus d'évaluation, comme toute condition (ticket f285aac7)."""
+    try:
+        shown, error = jslt_sandbox.run(
+            "condition",
+            (source, dict(record), CONDITIONS_SECONDS),
+            CONDITIONS_SECONDS + KILL_MARGIN_SECONDS,
+        )
+    except jslt_sandbox.SandboxError as exc:
+        return None, exc.message
+    return shown, error
 
 
 def check_conditions(

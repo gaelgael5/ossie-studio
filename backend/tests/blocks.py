@@ -49,6 +49,7 @@ BLOCKS: dict[str, tuple[str, ...]] = {
         "test_glossary_matching.py",
         "test_property_*.py",
         "test_schema_*.py",
+        "test_jslt_sandbox.py",
     ),
     "referentiels": (
         "test_referentiel_*.py",
@@ -191,6 +192,9 @@ CODE_BLOCKS: dict[str, tuple[str, ...]] = {
     _SRC + "property_conditions.py": ("domaines",),
     # Lu par les conditions (domaines) et les calculs de la cartographie (ticket a8162553).
     _SRC + "jslt_paths.py": ("contrats", "domaines", "cartographie"),
+    # Processus d'évaluation JSLT (ticket f285aac7) : conditions, champs calculés, imports.
+    _SRC + "jslt_sandbox.py": ("domaines", "cartographie", "imports"),
+    _SRC + "jslt_jobs.py": ("domaines", "cartographie", "imports"),
     _SRC + "property_controls.py": ("domaines",),
     _SRC + "property_display.py": ("domaines",),
     _SRC + "property_help.py": ("domaines",),

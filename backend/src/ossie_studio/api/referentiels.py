@@ -13,6 +13,7 @@ comprise), sinon refus avec les problèmes. L'aperçu le dit avant d'enregistrer
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -34,7 +35,7 @@ from ossie_studio.errors import ApiError
 from ossie_studio.imports.errors import ImportsError
 from ossie_studio.models import User
 from ossie_studio.profiles.service import load_capabilities
-from ossie_studio.property_conditions import conditions_of, conditions_payload
+from ossie_studio.property_conditions import conditions_of, conditions_payloads
 from ossie_studio.property_display import needs_icons, used_icons
 from ossie_studio.referentiels import published
 from ossie_studio.referentiels.errors import ReferentielError
@@ -447,7 +448,9 @@ async def get_values(
     values = sorted_values(ref.model, ref.values)
     out: dict[str, object] = {"values": values, "count": len(ref.values)}
     if conditions_of(settings):
-        out["conditions"] = [conditions_payload(settings, value) for value in values]
+        # Toute la liste en un appel au processus d'évaluation, attendu dans un fil
+        # (ticket f285aac7) : la boucle du serveur continue de servir les autres.
+        out["conditions"] = await asyncio.to_thread(conditions_payloads, settings, values)
     return out
 
 
