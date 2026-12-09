@@ -13,6 +13,7 @@ import urban_dmn
 import urban_json_editor
 import urban_sequence
 from fastapi import FastAPI, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.middleware.sessions import SessionMiddleware
 
@@ -153,7 +154,12 @@ from ossie_studio.doc_index.passes import Validation
 from ossie_studio.doc_index.store import db_purge_unused_contents
 from ossie_studio.domains import rules as _domain_rules  # noqa: F401 — règle de publication des domaines
 from ossie_studio.editor_assets import NoCacheAssets
-from ossie_studio.errors import ApiError, api_error_handler, pool_busy_handler
+from ossie_studio.errors import (
+    ApiError,
+    api_error_handler,
+    pool_busy_handler,
+    request_validation_handler,
+)
 from ossie_studio.governance import rules as _governance_rules  # noqa: F401 — enregistre les règles
 from ossie_studio.health import resolve_health
 from ossie_studio.logging import setup_logging
@@ -317,6 +323,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Pool de connexions épuisé (ticket 924b77ee) : toute route, où que la prise échoue
     # (dépendance, corps de la route, seconde connexion), répond 503 `database_busy`.
     app.add_exception_handler(PoolBusyError, pool_busy_handler)
+    # Refus de forme de FastAPI (corps, adresse, paramètres) au même format (ticket
+    # c8d91e9d). `/mcp` et les points d'entrée OAuth sont aiguillés avant (garde MCP) et
+    # gardent les formats de leurs protocoles.
+    app.add_exception_handler(RequestValidationError, request_validation_handler)
     # Refus du service des sources, commun à l'écran et à l'agent (ticket 1920df67).
     app.add_exception_handler(SourceError, source_error_handler)
     app.state.settings = settings

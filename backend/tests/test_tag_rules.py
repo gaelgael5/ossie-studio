@@ -25,7 +25,7 @@ from ossie_studio.sources.explorer import SourceEntries, clear_caches, collect_s
 from ossie_studio.sources.explorer_tags import apply_tag_rules
 from tests.conftest import create_plain_user, login
 from tests.raw_helpers import forge_collect, store_raw
-from tests.space_fixture import ApiSpace, make_api_space
+from tests.space_fixture import ApiSpace, forge_edit, make_api_space
 from tests.test_raw_explorer import _manifest, _tech
 
 
@@ -353,6 +353,93 @@ async def test_api_regle_invalide_et_suppression(sp: ApiSpace, no_builtin: None)
     assert (await sp.client.put(f"{url}/x", json=ok)).status_code == 200
     assert (await sp.client.delete(f"{url}/x")).status_code == 204
     assert (await sp.client.get(url)).json()["rules"] == []
+
+
+# --- Créer ne remplace jamais (ticket d86cb6ef) ------------------------------------
+
+
+async def test_api_creation_sur_un_id_pris_refusee_sans_rien_ecrire(
+    sp: ApiSpace, no_builtin: None
+) -> None:
+    url = f"{sp.base}/governance/tag-rules"
+    first = {"name": "Essai", "files": ["*.cs"], "tags": ["a"], "when": {"name": ["A"]}}
+    # Identifiant libre : même corps qu'un enregistrement sans le drapeau.
+    r = await sp.client.put(f"{url}/essai", params={"create": "true"}, json=first)
+    assert r.status_code == 200, r.text
+    assert r.json()["id"] == "essai" and r.json()["created_tags"] == ["a"]
+    assert r.json()["path"] == "governance/tag-rules/essai.yaml"
+
+    other = {"name": "Autre", "files": ["*.java"], "tags": ["b"], "when": {"name": ["B"]}}
+    r = await sp.client.put(f"{url}/essai", params={"create": "true"}, json=other)
+    assert r.status_code == 409, r.text
+    assert r.json() == {"error": "tag_rule_id_taken", "error_args": {"rule_id": "essai"}}
+    # Rien n'est écrit : ni la règle, ni le tag que la règle refusée citait.
+    (kept,) = (await sp.client.get(url)).json()["rules"]
+    assert kept["rule"]["name"] == "Essai" and kept["rule"]["tags"] == ["a"]
+    tags = {t["id"] for t in (await sp.client.get(f"{sp.base}/governance/tags")).json()["tags"]}
+    assert "a" in tags and "b" not in tags
+
+
+async def test_api_modification_sans_drapeau_remplace_toujours(
+    sp: ApiSpace, no_builtin: None
+) -> None:
+    """Le crayon et « Activer / Désactiver » renvoient la règle entière par la même
+    route, sans le drapeau : inchangés."""
+    url = f"{sp.base}/governance/tag-rules"
+    body = {"name": "Essai", "files": ["*.cs"], "tags": ["a"], "when": {"name": ["A"]}}
+    assert (await sp.client.put(f"{url}/essai", json=body)).status_code == 200
+    r = await sp.client.put(f"{url}/essai", json={**body, "enabled": False})
+    assert r.status_code == 200, r.text
+    r = await sp.client.put(
+        f"{url}/essai", params={"create": "false"}, json={**body, "name": "Renommée"}
+    )
+    assert r.status_code == 200, r.text
+    (kept,) = (await sp.client.get(url)).json()["rules"]
+    assert kept["rule"]["name"] == "Renommée" and kept["rule"]["enabled"] is True
+
+
+async def test_api_creation_refusee_sur_une_regle_publiee_ou_un_fichier_illisible(
+    sp: ApiSpace, no_builtin: None
+) -> None:
+    """L'identifiant est pris dès que le fichier existe dans la branche vue, même
+    hors du brouillon (posé par quelqu'un d'autre) et même s'il ne se lit pas."""
+    forge_edit(
+        sp,
+        {
+            "governance/tag-rules/publiee.yaml": yaml.safe_dump(
+                {"id": "publiee", "files": ["*.cs"], "tags": ["a"], "when": {"name": ["A"]}}
+            ),
+            "governance/tag-rules/cassee.yaml": "ceci: [n'est pas: une règle",
+        },
+    )
+    url = f"{sp.base}/governance/tag-rules"
+    body = {"files": ["*.java"], "tags": ["b"], "when": {"name": ["B"]}}
+    for rule_id in ("publiee", "cassee"):
+        r = await sp.client.put(f"{url}/{rule_id}", params={"create": "true"}, json=body)
+        assert r.status_code == 409, r.text
+        assert r.json()["error_args"] == {"rule_id": rule_id}
+    by_id = {x["id"]: x for x in (await sp.client.get(url)).json()["rules"]}
+    assert by_id["publiee"]["rule"]["files"] == ["*.cs"]
+    assert by_id["cassee"]["rule"] is None
+
+
+async def test_api_creation_sur_l_id_d_une_regle_fournie_ou_invalide(sp: ApiSpace) -> None:
+    url = f"{sp.base}/governance/tag-rules"
+    body = {"files": ["*.cs"], "tags": ["s"], "when": {"name": ["X"]}}
+    r = await sp.client.put(
+        f"{url}/ossie-csharp-aspnet-controllers", params={"create": "true"}, json=body
+    )
+    assert r.status_code == 409, r.text
+    assert r.json() == {
+        "error": "tag_rule_id_taken",
+        "error_args": {"rule_id": "ossie-csharp-aspnet-controllers"},
+    }
+    # Préfixe réservé sans règle fournie de ce nom, majuscules, espaces : l'identifiant
+    # reste refusé pour ce qu'il est, pas pour une collision.
+    for bad in ("ossie-perso", "Essai", "mon essai"):
+        r = await sp.client.put(f"{url}/{bad}", params={"create": "true"}, json=body)
+        assert r.status_code == 400 and r.json()["error"] == "tag_rule_invalid", r.text
+    assert all(x["builtin"] for x in (await sp.client.get(url)).json()["rules"])
 
 
 async def test_api_decompte_et_apercu_sur_l_index(

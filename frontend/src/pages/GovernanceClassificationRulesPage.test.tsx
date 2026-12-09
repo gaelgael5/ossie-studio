@@ -56,6 +56,7 @@ function mockApi() {
       const method = init?.method ?? 'GET'
       calls.push({ method, path, body: init?.body as string | undefined })
       let body: unknown = {}
+      let status = 200
       if (path === '/api/session') body = { authenticated: true, capabilities: ['governance:read', 'governance:write', 'sources:read'] }
       else if (path.startsWith(`${BASE}/governance/classification-rules`) && method === 'GET') body = { rules: [PROVIDED, EMAILS, GONE] }
       else if (path.startsWith(`${BASE}/governance/classifications`)) body = { schemes: [GDPR] }
@@ -63,8 +64,12 @@ function mockApi() {
       else if (path.endsWith('/classification-rules/emails/fields')) body = FIELDS
       else if (path.endsWith('/classification-rules/preview')) body = { fields: 2, object_count: 1, objects: FIELDS.objects }
       else if (method === 'PUT' && path.endsWith('/state')) body = { ...PROVIDED, rule: { ...PROVIDED.rule, enabled: false } }
-      else if (method === 'PUT') body = EMAILS
-      return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
+      else if (method === 'PUT' && path.endsWith('/classification-rules/emails?create=true')) {
+        // Ticket d86cb6ef : « emails » existe, le serveur refuse d'y CRÉER une règle.
+        status = 409
+        body = { error: 'classification_rule_id_taken', error_args: { rule_id: 'emails' } }
+      } else if (method === 'PUT') body = EMAILS
+      return Promise.resolve({ ok: status < 400, status, text: () => Promise.resolve(JSON.stringify(body)) })
     }),
   )
   return calls
@@ -137,7 +142,8 @@ describe('GovernanceClassificationRulesPage (ticket cfc33d51)', () => {
     await user.click(screen.getByRole('button', { name: 'Enregistrer dans le brouillon' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
     const put = calls.find((c) => c.method === 'PUT')!
-    expect(put.path).toBe(`${BASE}/governance/classification-rules/telephones`)
+    // Créer le dit au serveur (ticket d86cb6ef) : il refuse un identifiant déjà pris.
+    expect(put.path).toBe(`${BASE}/governance/classification-rules/telephones?create=true`)
     expect(JSON.parse(put.body!)).toMatchObject({
       name: 'Téléphones',
       match: 'all',
@@ -146,5 +152,45 @@ describe('GovernanceClassificationRulesPage (ticket cfc33d51)', () => {
       scheme: 'rgpd',
       values: ['Donnée personnelle'],
     })
+  })
+
+  it('modifier et désactiver réenregistrent la règle sous son identifiant, sans drapeau de création (d86cb6ef)', async () => {
+    const calls = mockApi()
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(await screen.findByText('Emails'))
+    await user.click(screen.getByRole('button', { name: 'Désactiver' }))
+    await waitFor(() => expect(calls.filter((c) => c.method === 'PUT')).toHaveLength(1))
+    await user.click(await screen.findByRole('button', { name: 'Modifier la règle' }))
+    expect(screen.getByLabelText('Identifiant (nom du fichier)')).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Enregistrer dans le brouillon' }))
+    await waitFor(() => expect(calls.filter((c) => c.method === 'PUT')).toHaveLength(2))
+    const puts = calls.filter((c) => c.method === 'PUT')
+    expect(puts.map((c) => c.path)).toEqual([
+      `${BASE}/governance/classification-rules/emails`,
+      `${BASE}/governance/classification-rules/emails`,
+    ])
+    expect(JSON.parse(puts[0]!.body!).enabled).toBe(false)
+  })
+
+  it('créer sous un identifiant déjà pris : refus qui nomme l’identifiant, formulaire et saisie gardés (d86cb6ef)', async () => {
+    const calls = mockApi()
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(await screen.findByRole('button', { name: '+ Nouvelle règle' }))
+    // « Emails » donne l'identifiant « emails », celui de la règle déjà listée.
+    await user.type(screen.getByLabelText('Nom'), 'Emails')
+    await user.type(screen.getByLabelText('Valeurs (séparées par des virgules)'), '*mail*')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer dans le brouillon' }))
+    expect(
+      await screen.findByText(/Une règle de classification porte déjà l'identifiant « emails »/),
+    ).toBeInTheDocument()
+    expect(calls.find((c) => c.method === 'PUT')!.path).toBe(
+      `${BASE}/governance/classification-rules/emails?create=true`,
+    )
+    expect(screen.queryByText(/Règle de classification enregistrée/)).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Nom')).toHaveValue('Emails')
+    expect(screen.getByLabelText('Identifiant (nom du fichier)')).toHaveValue('emails')
+    expect(screen.getByLabelText('Valeurs (séparées par des virgules)')).toHaveValue('*mail*')
   })
 })

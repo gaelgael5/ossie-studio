@@ -56,6 +56,24 @@ async def test_recherche_insensible_casse_et_accents(admin: AsyncClient, app: Fa
     assert [u["email"] for u in by_email.json()["users"]] == ["jose@example.org"]
 
 
+async def test_identifiant_ou_parametre_mal_forme_refus_nomme(admin: AsyncClient) -> None:
+    """Ticket c8d91e9d : un identifiant d'adresse qui n'est pas un UUID, ou un paramètre
+    de requête d'un type faux, est refusé au format de l'application, champ nommé, et non
+    au format `{"detail": [...]}` de FastAPI que l'écran ne savait pas lire."""
+    malformed = await admin.delete("/api/users/pas-un-uuid/pin")
+    assert malformed.status_code == 422
+    assert malformed.json() == {
+        "error": "invalid_request",
+        "error_args": {"problems": [{"field": "user_id", "type": "uuid_parsing"}]},
+    }
+    paged = await admin.get("/api/users", params={"limit": "beaucoup"})
+    assert paged.status_code == 422
+    assert paged.json() == {
+        "error": "invalid_request",
+        "error_args": {"problems": [{"field": "limit", "type": "int_parsing"}]},
+    }
+
+
 async def test_aucun_resultat(admin: AsyncClient) -> None:
     response = await admin.get("/api/users", params={"q": "introuvable-xyz"})
     assert response.status_code == 200

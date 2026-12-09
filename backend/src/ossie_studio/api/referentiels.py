@@ -379,7 +379,9 @@ async def preview_model(
     """Ce que deviendraient les valeurs existantes avec ce modèle (rien n'est écrit)."""
     target = await referentiel_target(conn, crypto, workdir, space_id, branch_id, user)
     ref: Referentiel = await read_in(target, lambda root: read_referentiel(root, name))
-    return preview(body.model, ref.values).payload()
+    # Le modèle actuel : l'aperçu reconnaît une propriété renommée comme le fera
+    # l'enregistrement, au lieu d'annoncer la perte de ses valeurs (ticket a5d937cd).
+    return preview(body.model, ref.values, ref.model).payload()
 
 
 @router.put("/{name}/modele")
@@ -393,8 +395,9 @@ async def save_model(
     name: str,
     body: ModelBody,
 ) -> dict[str, object]:
-    """Enregistre le modèle dans le brouillon ; les propriétés retirées le sont
-    aussi des valeurs, qui doivent rester valides (clé unique comprise)."""
+    """Enregistre le modèle dans le brouillon ; les propriétés renommées le sont
+    aussi dans les valeurs, les propriétés retirées en sont retirées, et les valeurs
+    doivent rester valides (clé unique comprise)."""
     target = await referentiel_target(conn, crypto, workdir, space_id, branch_id, user)
     rights = await internal_rights(conn, user, space_id)
 
@@ -409,7 +412,11 @@ async def save_model(
         # ceux du fichier, qui suivent les renommages et retraits de propriétés ; un
         # contrôle mal réglé (ticket 2cdb871a) est refusé avant toute écriture.
         settings = model_settings_after(root, name, current.model, body.model, body.proprietes)
-        values, _removed = adapt_values(body.model, current.values)
+        # Avec le modèle actuel (ticket a5d937cd) : une propriété renommée garde sa
+        # donnée sous son nouveau nom, par la même règle que les réglages ci-dessus ;
+        # sans lui elle était retirée des valeurs, ou l'enregistrement refusé si elle
+        # est obligatoire.
+        values, _removed = adapt_values(body.model, current.values, current.model)
         saved = write_referentiel(root, name, body.model, values, create=False)
         write_model_settings(root, name, settings)
         return saved, _settings_and_icons(root, name)

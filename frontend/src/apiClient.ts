@@ -1,4 +1,4 @@
-import { ApiRequestError, type ApiErrorBody } from './errors'
+import { ApiRequestError, apiErrorBody } from './errors'
 import { mergeViewBeforeWrite, withDraftView } from './draftView'
 
 // La gouvernance vit dans le dépôt de chaque espace, par branche : les appels
@@ -74,7 +74,9 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   })
   if (response.status === 204) return undefined as T
   const body = await readJson(response)
-  if (!response.ok) throw new ApiRequestError(body as ApiErrorBody, response.status)
+  // Corps vérifié (ticket c8d91e9d) : un JSON hors du format de l'application devient une
+  // erreur nommée au lieu d'un code `undefined`. Même garde aux trois autres lectures d'erreur.
+  if (!response.ok) throw new ApiRequestError(apiErrorBody(body, response.status), response.status)
   return body as T
 }
 
@@ -84,14 +86,14 @@ async function apiUpload<T>(path: string, form: FormData, method = 'PUT'): Promi
   mergeViewBeforeWrite(path, method)
   const response = await send(withDraftView(governancePath(path), method), { method, body: form })
   const body = await readJson(response)
-  if (!response.ok) throw new ApiRequestError(body as ApiErrorBody, response.status)
+  if (!response.ok) throw new ApiRequestError(apiErrorBody(body, response.status), response.status)
   return body as T
 }
 
 /** Un fichier rendu par le serveur (compte rendu CSV…) ; une erreur reste du JSON. */
 async function apiDownload(path: string, form: FormData): Promise<Blob> {
   const response = await send(withDraftView(governancePath(path), 'POST'), { method: 'POST', body: form })
-  if (!response.ok) throw new ApiRequestError((await readJson(response)) as ApiErrorBody, response.status)
+  if (!response.ok) throw new ApiRequestError(apiErrorBody(await readJson(response), response.status), response.status)
   return reached(() => response.blob())
 }
 
@@ -3646,7 +3648,7 @@ async function streamCompanionTurn(id: string, after: number, onEvent: (event: C
 }
 
 async function readEvents(response: Response, onEvent: (event: CompanionEvent) => void): Promise<void> {
-  if (!response.ok) throw new ApiRequestError((await readJson(response)) as ApiErrorBody, response.status)
+  if (!response.ok) throw new ApiRequestError(apiErrorBody(await readJson(response), response.status), response.status)
   if (!response.body) return
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
   let buffer = ''
@@ -5195,6 +5197,15 @@ type SecretCreated = { slug: string; identity?: string; server_version?: string 
 
 const secretValueBody = (value: string, username?: string) =>
   JSON.stringify(username === undefined ? { value } : { value, username })
+
+// Règles de tags, règles de classification, profils de relations : un seul `PUT`
+// sert à créer et à modifier (ticket d86cb6ef). `create` dit au serveur que
+// l'appelant CRÉE : un identifiant déjà pris est alors refusé (409) au lieu d'être
+// remplacé. Sans lui, l'URL est celle d'avant : une modification ne change pas.
+interface SaveOptions {
+  create?: boolean
+}
+const createFlag = (options?: SaveOptions) => (options?.create ? '?create=true' : '')
 
 export const api = {
   getLicences: () => apiFetch<{ server: LicenceFile | null }>('/api/licences'),
@@ -7351,8 +7362,8 @@ export const api = {
     }),
   listRelationProfiles: () =>
     apiFetch<{ profiles: RelationProfileFile[] }>('/api/governance/relation-profiles'),
-  saveRelationProfile: (id: string, body: RelationProfileInput) =>
-    apiFetch<RelationProfileFile>(`/api/governance/relation-profiles/${id}`, {
+  saveRelationProfile: (id: string, body: RelationProfileInput, options?: SaveOptions) =>
+    apiFetch<RelationProfileFile>(`/api/governance/relation-profiles/${id}${createFlag(options)}`, {
       method: 'PUT',
       body: JSON.stringify(body),
     }),
@@ -7364,8 +7375,8 @@ export const api = {
       { method: 'POST', body: JSON.stringify(body) },
     ),
   listTagRules: () => apiFetch<{ rules: TagRuleFile[] }>('/api/governance/tag-rules'),
-  saveTagRule: (id: string, body: TagRuleInput) =>
-    apiFetch<TagRuleFile & { created_tags: string[] }>(`/api/governance/tag-rules/${id}`, {
+  saveTagRule: (id: string, body: TagRuleInput, options?: SaveOptions) =>
+    apiFetch<TagRuleFile & { created_tags: string[] }>(`/api/governance/tag-rules/${id}${createFlag(options)}`, {
       method: 'PUT',
       body: JSON.stringify(body),
     }),
@@ -7377,8 +7388,8 @@ export const api = {
   deleteTagRule: (id: string) => apiFetch(`/api/governance/tag-rules/${id}`, { method: 'DELETE' }),
   listClassificationRules: () =>
     apiFetch<{ rules: ClassificationRuleFile[] }>('/api/governance/classification-rules'),
-  saveClassificationRule: (id: string, body: ClassificationRuleInput) =>
-    apiFetch<ClassificationRuleFile>(`/api/governance/classification-rules/${id}`, {
+  saveClassificationRule: (id: string, body: ClassificationRuleInput, options?: SaveOptions) =>
+    apiFetch<ClassificationRuleFile>(`/api/governance/classification-rules/${id}${createFlag(options)}`, {
       method: 'PUT',
       body: JSON.stringify(body),
     }),

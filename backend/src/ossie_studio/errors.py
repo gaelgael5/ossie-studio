@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from fastapi import Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 # Codes d'erreur stables émis par l'API. Le backend ne rédige jamais le message
@@ -100,6 +101,9 @@ ERROR_CODES: tuple[str, ...] = (
     "relation_profile_invalid",
     "relation_profile_not_found",
     "classification_rule_not_found",
+    "tag_rule_id_taken",
+    "classification_rule_id_taken",
+    "relation_profile_id_taken",
     "tag_import_invalid",
     "certification_tag_taken",
     "certification_not_found",
@@ -838,3 +842,44 @@ async def pool_busy_handler(_: Request, _exc: Exception) -> JSONResponse:
     et un code traduit plutôt qu'un 500 muet — rien n'est cassé, le serveur est occupé,
     et l'écran peut dire de réessayer."""
     return JSONResponse({"error": DATABASE_BUSY, "error_args": {}}, status_code=503)
+
+
+# Premier élément de `loc` dans une erreur de validation : où était la valeur, pas son nom.
+_VALIDATION_SOURCES = frozenset({"body", "query", "path", "header", "cookie"})
+
+
+def _validation_field(error: dict[str, object]) -> str:
+    """Le champ en cause, en chemin pointé (`items.0.k`) ; « » quand l'erreur ne
+    désigne pas un champ (corps absent, JSON illisible)."""
+    loc = error.get("loc")
+    parts = list(loc) if isinstance(loc, (list, tuple)) else []
+    if parts and parts[0] in _VALIDATION_SOURCES:
+        parts = parts[1:]
+    # JSON illisible : `loc` porte la position de l'erreur dans le texte, pas un champ.
+    if error.get("type") == "json_invalid":
+        return ""
+    return ".".join(str(p) for p in parts)
+
+
+async def request_validation_handler(_: Request, exc: Exception) -> JSONResponse:
+    """Refus de forme de FastAPI (corps, adresse, paramètres) au format de l'application.
+
+    Ticket c8d91e9d : sans lui, FastAPI répondait `{"detail": [...]}`, que l'écran
+    affichait « Une erreur est survenue () » et que les agents recevaient dans un
+    autre format que tous les autres refus. Code `invalid_request` ; chaque problème
+    donne le champ et le type pydantic (codes stables). Pas sous `fields` : ce sont
+    des codes de message traduits par l'écran, pas des noms de champ.
+    """
+    assert isinstance(exc, RequestValidationError)
+    # Jamais `msg` (message anglais rédigé par pydantic : le serveur ne rédige pas le
+    # message affiché), ni `input` ni `ctx` (la saisie refusée : un mot de passe trop
+    # long reviendrait en clair dans la réponse).
+    problems = [
+        {"field": _validation_field(error), "type": str(error.get("type", ""))}
+        for error in exc.errors()
+    ]
+    # 422 gardé : des appelants extérieurs (agents, scripts) s'y fient ; le changer est
+    # réservé à Gael (latitude du ticket).
+    return JSONResponse(
+        {"error": "invalid_request", "error_args": {"problems": problems}}, status_code=422
+    )

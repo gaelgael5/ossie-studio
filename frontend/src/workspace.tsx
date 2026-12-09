@@ -64,6 +64,16 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const [spaceId, setSpaceId] = useState<string | null>(() => readStored('ossie.space'))
   const [branchId, setBranchId] = useState<string | null>(() => readStored('ossie.branch'))
 
+  // Pendant le rendu, pas dans un effet (ticket b36c6970) : React exécute les effets des
+  // pages AVANT ceux de ce fournisseur, leur parent. Une page dont la clé de lecture porte
+  // la branche relance sa lecture dans son propre effet ; posé dans un effet d'ici,
+  // l'espace de travail des appels « /api/governance/… » était encore l'ancien, et la
+  // réponse de l'ancienne branche était rangée sous la clé de la nouvelle. Écart assumé à
+  // la pureté du rendu : l'affectation ne dépend que de l'état et se répète sans dommage.
+  // Ne pas la remettre dans un effet, ni lire le stockage local à chaque appel (il est
+  // partagé entre onglets, voir l'en-tête de `apiClient.ts`).
+  setCurrentWorkspace(spaceId, branchId)
+
   const spacesQuery = useQuery({
     queryKey: ['spaces'],
     queryFn: api.listSpaces,
@@ -125,7 +135,6 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   }, [spaceId])
   useEffect(() => {
     writeStored('ossie.branch', branchId)
-    setCurrentWorkspace(spaceId, branchId)
     // La gouvernance suit la branche choisie : ses écrans se relisent.
     void queryClient.invalidateQueries({
       predicate: (q) => ['governed-tags', 'certifications', 'schemes'].includes(String(q.queryKey[0])),

@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import i18n from '../i18n'
-import { api } from '../apiClient'
+import { api, setCurrentWorkspace } from '../apiClient'
 import { GovernanceRelationProfilesPage } from './GovernanceRelationProfilesPage'
 
 vi.mock('../workspace', () => ({ useWorkspace: () => ({ spaceId: 's1', branchId: 'b1' }) }))
@@ -21,7 +21,10 @@ const DV = {
 beforeAll(async () => {
   await i18n.changeLanguage('fr')
 })
-afterEach(() => vi.restoreAllMocks())
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
 
 function renderPage() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -98,5 +101,53 @@ describe('GovernanceRelationProfilesPage (b5f333b4)', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Confirmer : rétablir l’original' }))
     await waitFor(() => expect(remove).toHaveBeenCalledWith('ossie-datavault'))
+  })
+
+  it('créer envoie le drapeau de création, modifier ne l’envoie pas (d86cb6ef)', async () => {
+    vi.spyOn(api, 'listRelationProfiles').mockResolvedValue({ profiles: [DV] })
+    vi.spyOn(api, 'listSources').mockResolvedValue({ sources: [] } as never)
+    const save = vi.spyOn(api, 'saveRelationProfile').mockResolvedValue(DV as never)
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(await screen.findByRole('button', { name: '+ Nouveau profil' }))
+    await user.type(screen.getByLabelText('Nom'), 'Étoile')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1))
+    expect(save.mock.calls[0]).toEqual(['etoile', expect.objectContaining({ name: 'Étoile' }), { create: true }])
+    // Personnaliser le profil fourni depuis sa ligne reste une modification (1bce7eb9).
+    await user.click(await screen.findByRole('row', { name: 'Ouvrir le profil Data Vault 2.0' }))
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(2))
+    expect(save.mock.calls[1]).toEqual([
+      'ossie-datavault',
+      expect.objectContaining({ name: 'Data Vault 2.0' }),
+      { create: false },
+    ])
+  })
+
+  it('créer sous l’identifiant du profil fourni : refus qui nomme l’identifiant, formulaire et saisie gardés (d86cb6ef)', async () => {
+    setCurrentWorkspace('s1', 'b1')
+    vi.spyOn(api, 'listRelationProfiles').mockResolvedValue({ profiles: [DV] })
+    vi.spyOn(api, 'listSources').mockResolvedValue({ sources: [] } as never)
+    // Le serveur refuse d'y CRÉER un profil : l'identifiant est celui du profil fourni.
+    const refused = { error: 'relation_profile_id_taken', error_args: { profile_id: 'ossie-datavault' } }
+    const fetchMock = vi.fn<(path: string, init?: RequestInit) => Promise<unknown>>(() =>
+      Promise.resolve({ ok: false, status: 409, text: () => Promise.resolve(JSON.stringify(refused)) }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(await screen.findByRole('button', { name: '+ Nouveau profil' }))
+    await user.type(screen.getByLabelText('Nom'), 'Ossie datavault')
+    expect(screen.getByLabelText('Identifiant (nom du fichier)')).toHaveValue('ossie-datavault')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    expect(
+      await screen.findByText(/Un profil de relations porte déjà l'identifiant « ossie-datavault »/),
+    ).toBeInTheDocument()
+    const put = fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT')!
+    expect(put[0]).toBe('/api/spaces/s1/branches/b1/governance/relation-profiles/ossie-datavault?create=true')
+    expect(screen.queryByText('Profil enregistré dans le brouillon.')).not.toBeInTheDocument()
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(screen.getByLabelText('Nom')).toHaveValue('Ossie datavault')
   })
 })

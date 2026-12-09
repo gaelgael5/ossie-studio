@@ -222,3 +222,66 @@ async def test_api_profil_fourni_modifie_puis_retabli(sp: ApiSpace, app: FastAPI
     assert (await sp.client.delete(f"{gov}/ossie-datavault")).status_code == 404
     bad = await sp.client.put(f"{gov}/ossie-autre", json=body)
     assert bad.status_code == 400
+
+
+# --- Créer ne remplace jamais (ticket d86cb6ef) ------------------------------------
+
+
+async def test_api_creation_sur_un_id_pris_refusee_sans_rien_ecrire(sp: ApiSpace) -> None:
+    gov = f"{sp.base}/governance/relation-profiles"
+    first = {
+        "name": "Étoile",
+        "rules": [{"column": "(?<nom>[A-Z]+)_ID", "table": "DIM_{nom}", "target_column": "ID"}],
+    }
+    # Identifiant libre : même corps qu'un enregistrement sans le drapeau.
+    r = await sp.client.put(f"{gov}/etoile", params={"create": "true"}, json=first)
+    assert r.status_code == 200, r.text
+    assert r.json()["id"] == "etoile" and r.json()["profile"]["name"] == "Étoile"
+    assert r.json()["path"] == "governance/relation-profiles/etoile.yaml"
+
+    other = {"name": "Autre", "rules": [{"column": "A", "table": "T", "target_column": "C"}]}
+    r = await sp.client.put(f"{gov}/etoile", params={"create": "true"}, json=other)
+    assert r.status_code == 409, r.text
+    assert r.json() == {
+        "error": "relation_profile_id_taken",
+        "error_args": {"profile_id": "etoile"},
+    }
+    own = {p["id"]: p for p in (await sp.client.get(gov)).json()["profiles"]}
+    assert own["etoile"]["profile"]["name"] == "Étoile"
+    assert own["etoile"]["profile"]["rules"][0]["table"] == "DIM_{nom}"
+    # Modifier un profil existant passe par la même route, sans le drapeau : inchangé.
+    r = await sp.client.put(f"{gov}/etoile", json=other)
+    assert r.status_code == 200, r.text
+    own = {p["id"]: p for p in (await sp.client.get(gov)).json()["profiles"]}
+    assert own["etoile"]["profile"]["name"] == "Autre"
+
+
+async def test_api_creation_sous_l_id_du_profil_fourni_refusee_personnalisation_gardee(
+    sp: ApiSpace,
+) -> None:
+    """« + Nouveau profil » sous le nom du profil fourni ne le personnalise pas sans
+    le dire ; l'ouvrir depuis sa ligne et l'enregistrer (sans le drapeau) reste la
+    façon de le personnaliser (ticket 1bce7eb9)."""
+    gov = f"{sp.base}/governance/relation-profiles"
+    body = {"name": "Maison", "rules": [{"column": "A", "table": "T", "target_column": "C"}]}
+    r = await sp.client.put(f"{gov}/ossie-datavault", params={"create": "true"}, json=body)
+    assert r.status_code == 409, r.text
+    assert r.json() == {
+        "error": "relation_profile_id_taken",
+        "error_args": {"profile_id": "ossie-datavault"},
+    }
+    (provided,) = (await sp.client.get(gov)).json()["profiles"]
+    assert provided["profile"]["name"] == "Data Vault 2.0" and not provided["customized"]
+
+    r = await sp.client.put(f"{gov}/ossie-datavault", json=body)
+    assert r.status_code == 200, r.text
+    (provided,) = (await sp.client.get(gov)).json()["profiles"]
+    assert provided["profile"]["name"] == "Maison" and provided["customized"]
+    # Déjà personnalisé : une création sous son identifiant reste refusée.
+    r = await sp.client.put(f"{gov}/ossie-datavault", params={"create": "true"}, json=body)
+    assert r.status_code == 409, r.text
+    # Préfixe réservé sans profil fourni de ce nom, majuscules : refusés pour ce
+    # qu'ils sont, pas pour une collision.
+    for bad in ("ossie-autre", "Maison"):
+        r = await sp.client.put(f"{gov}/{bad}", params={"create": "true"}, json=body)
+        assert r.status_code == 400 and r.json()["error"] == "relation_profile_invalid", r.text

@@ -179,7 +179,8 @@ export function GovernanceTagRulesPage() {
   }
 
   const save = useMutation({
-    mutationFn: ({ id, body }: { id: string; body: TagRuleInput }) => api.saveTagRule(id, body),
+    mutationFn: ({ id, body, create }: { id: string; body: TagRuleInput; create?: boolean }) =>
+      api.saveTagRule(id, body, { create }),
     onSuccess: async (res, { id }) => {
       setMessages([])
       setNotice(
@@ -322,7 +323,12 @@ export function GovernanceTagRulesPage() {
               onSubmit={() => {
                 setMessages([])
                 const id = mode.kind === 'edit' ? mode.id : form.id || slugify(form.name)
-                save.mutate({ id, body: toInput(form) })
+                // Ticket d86cb6ef : l'identifiant vient du nom, la personne ne sait pas
+                // qu'il doit être unique. En création on le dit au serveur, qui refuse
+                // un identifiant déjà pris (409) au lieu de réécrire la règle existante ;
+                // le formulaire reste ouvert avec la saisie. La liste chargée ici ne
+                // suffit pas à en juger : elle peut être périmée.
+                save.mutate({ id, body: toInput(form), create: mode.kind === 'create' })
               }}
               onCancel={() => setMode({ kind: 'view' })}
             />

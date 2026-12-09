@@ -7569,6 +7569,8 @@ export const fr = {
       generic: 'Une erreur est survenue ({{code}})',
       server_unreadable:
         'Le serveur n’a pas rendu de réponse lisible (statut {{status}}), sans doute parce qu’il n’a pas répondu à temps. L’opération a pu aboutir : vérifiez avant de recommencer.',
+      // Réponse en erreur lisible mais hors du format de l'application (ticket c8d91e9d).
+      server_response_unexpected: 'Le serveur a refusé la requête sans en donner la raison (statut {{status}}).',
       server_unreachable: 'Le serveur n’a pas pu être joint (coupure réseau). L’opération a pu aboutir : vérifiez avant de recommencer.',
       database_busy: 'Le serveur est momentanément surchargé : réessayez dans un instant.',
       forbidden: 'Accès refusé.',
@@ -7576,6 +7578,8 @@ export const fr = {
       unauthenticated: 'Vous devez être connecté.',
       not_found: 'Introuvable.',
       invalid_request: 'Requête invalide.',
+      // Refus de forme du serveur qui nomme le champ en cause (ticket c8d91e9d).
+      invalid_request_fields: 'Requête invalide : valeur refusée pour « {{fields}} ».',
       invalid_credentials: 'Email ou mot de passe incorrect.',
       admin_already_exists: 'Un administrateur existe déjà.',
       secret_slug_taken: 'Le slug « {{slug}} » est déjà pris.',
@@ -7712,6 +7716,12 @@ export const fr = {
       relation_profile_not_found: 'Profil de relations introuvable.',
       tag_rule_not_found: 'Règle de tags introuvable.',
       classification_rule_not_found: 'Règle de classification introuvable.',
+      tag_rule_id_taken:
+        "Une règle de tags porte déjà l'identifiant « {{rule_id}} » : choisissez-en un autre, ou modifiez la règle existante.",
+      classification_rule_id_taken:
+        "Une règle de classification porte déjà l'identifiant « {{rule_id}} » : choisissez-en un autre, ou modifiez la règle existante.",
+      relation_profile_id_taken:
+        "Un profil de relations porte déjà l'identifiant « {{profile_id}} » : choisissez-en un autre, ou modifiez le profil existant.",
       tag_import_invalid: 'Le vocabulaire YAML est invalide : {{detail}}.',
       certification_tag_taken: 'Un niveau de certification utilise déjà ce tag.',
       certification_not_found: 'Niveau de certification introuvable.',

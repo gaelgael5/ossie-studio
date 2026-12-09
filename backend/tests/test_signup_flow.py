@@ -108,6 +108,21 @@ async def test_inscription_confirmee_cree_le_compte_avec_le_profil_et_ouvre_la_s
     assert login.status_code == 200
 
 
+async def test_nom_trop_long_refus_nomme_sans_message_ni_saisie(client: AsyncClient) -> None:
+    """Ticket c8d91e9d : le nom dépasse 120 caractères (pas de limite à l'écran) ; le
+    refus nomme le champ au format de l'application, sans renvoyer la saisie."""
+    response = await client.post(
+        "/api/auth/signup",
+        json={"email": "long@exemple.fr", "display_name": "x" * 121, "password": PASSWORD},
+    )
+    assert response.status_code == 422
+    assert response.json() == {
+        "error": "invalid_request",
+        "error_args": {"problems": [{"field": "display_name", "type": "string_too_long"}]},
+    }
+    assert PASSWORD not in response.text
+
+
 async def test_domaine_non_permis_refuse_sans_liste(
     client: AsyncClient, ready: FakeListmonk
 ) -> None:

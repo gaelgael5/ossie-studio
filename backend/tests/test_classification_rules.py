@@ -301,6 +301,61 @@ async def test_api_valeur_inconnue_refusee_et_schema_supprime_signale(
     assert (await sp.client.delete(f"{rules}/ok")).status_code == 404
 
 
+# --- Créer ne remplace jamais (ticket d86cb6ef) ------------------------------------
+
+
+async def test_api_creation_sur_un_id_pris_refusee_sans_rien_ecrire(sp: ApiSpace) -> None:
+    await _gdpr(sp)
+    rules = f"{sp.base}/governance/classification-rules"
+    first = {
+        "name": "Emails",
+        "when": {"field": ["*email*"]},
+        "scheme": "gdpr",
+        "values": ["Donnée personnelle"],
+    }
+    # Identifiant libre : même corps qu'un enregistrement sans le drapeau.
+    r = await sp.client.put(f"{rules}/emails", params={"create": "true"}, json=first)
+    assert r.status_code == 200, r.text
+    assert r.json()["id"] == "emails" and r.json()["rule"]["name"] == "Emails"
+    assert r.json()["path"] == "governance/classification-rules/emails.yaml"
+
+    other = {**first, "name": "Autre", "values": ["Non personnelle"]}
+    r = await sp.client.put(f"{rules}/emails", params={"create": "true"}, json=other)
+    assert r.status_code == 409, r.text
+    assert r.json() == {
+        "error": "classification_rule_id_taken",
+        "error_args": {"rule_id": "emails"},
+    }
+    own = [x for x in (await sp.client.get(rules)).json()["rules"] if not x["builtin"]]
+    assert [(x["id"], x["rule"]["name"], x["rule"]["values"]) for x in own] == [
+        ("emails", "Emails", ["Donnée personnelle"])
+    ]
+    # Modifier (crayon, « Activer / Désactiver ») passe par la même route, sans le
+    # drapeau : inchangé.
+    r = await sp.client.put(f"{rules}/emails", json={**other, "enabled": False})
+    assert r.status_code == 200, r.text
+    own = [x for x in (await sp.client.get(rules)).json()["rules"] if not x["builtin"]]
+    assert own[0]["rule"]["name"] == "Autre" and own[0]["rule"]["enabled"] is False
+
+
+async def test_api_creation_sur_l_id_d_une_regle_fournie_ou_invalide(sp: ApiSpace) -> None:
+    await _gdpr(sp)
+    rules = f"{sp.base}/governance/classification-rules"
+    body = {"when": {"field": ["x"]}, "scheme": "gdpr", "values": ["Non personnelle"]}
+    r = await sp.client.put(f"{rules}/ossie-rgpd-email", params={"create": "true"}, json=body)
+    assert r.status_code == 409, r.text
+    assert r.json() == {
+        "error": "classification_rule_id_taken",
+        "error_args": {"rule_id": "ossie-rgpd-email"},
+    }
+    # Préfixe réservé sans règle fournie de ce nom, majuscules : l'identifiant reste
+    # refusé pour ce qu'il est, pas pour une collision.
+    for bad in ("ossie-perso", "Emails"):
+        r = await sp.client.put(f"{rules}/{bad}", params={"create": "true"}, json=body)
+        assert r.status_code == 400 and r.json()["error"] == "invalid_request", r.text
+    assert all(x["builtin"] for x in (await sp.client.get(rules)).json()["rules"])
+
+
 # --- Règles fournies par Ossie (ticket c7ce55aa) -----------------------------------
 
 

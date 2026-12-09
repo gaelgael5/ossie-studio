@@ -88,7 +88,15 @@ export function GovernanceRelationProfilesPage() {
     )
   }
   const save = useMutation({
-    mutationFn: () => api.saveRelationProfile(editing?.id ?? (form.id || slugify(form.name)), toInput(form)),
+    // Ticket d86cb6ef : « + Nouveau profil » (pas d'identifiant ouvert) le dit au
+    // serveur, qui refuse un identifiant déjà pris (409) au lieu de réécrire le
+    // profil existant — ou de personnaliser le profil fourni sans le dire. Ouvrir
+    // un profil depuis sa ligne reste une modification, profil fourni compris
+    // (1bce7eb9).
+    mutationFn: () =>
+      api.saveRelationProfile(editing?.id ?? (form.id || slugify(form.name)), toInput(form), {
+        create: !editing?.id,
+      }),
     onSuccess: async () => {
       setMessages([])
       setNotice(t('relationProfileSaved'))

@@ -56,7 +56,11 @@ function mockApi(capabilities: string[] = ['governance:read', 'governance:write'
       else if (path.startsWith(`${BASE}/raw-explorer/tag-rules/usage`)) body = { rules: { ctrl: HITS } }
       else if (path.startsWith(`${BASE}/raw-explorer/tag-rules/preview`)) body = HITS
       else if (method === 'PUT' && path.endsWith('/state')) body = { ...PROVIDED, created_tags: [] }
-      else if (method === 'PUT' && path.includes('/governance/tag-rules/')) {
+      else if (method === 'PUT' && path.endsWith('/governance/tag-rules/ctrl?create=true')) {
+        // Ticket d86cb6ef : « ctrl » existe, le serveur refuse d'y CRÉER une règle.
+        status = 409
+        body = { error: 'tag_rule_id_taken', error_args: { rule_id: 'ctrl' } }
+      } else if (method === 'PUT' && path.includes('/governance/tag-rules/')) {
         const sent = JSON.parse(init?.body as string)
         if (sent.files.length === 0 && !sent.sources?.length) {
           status = 400
@@ -143,7 +147,37 @@ describe('GovernanceTagRulesPage', () => {
     expect(
       await screen.findByText('Règle enregistrée dans le brouillon. Tags ajoutés au vocabulaire : technique/dto.'),
     ).toBeInTheDocument()
-    expect(calls.find((c) => c.method === 'PUT')!.path).toBe(`${BASE}/governance/tag-rules/objets-dto`)
+    // Créer le dit au serveur (ticket d86cb6ef) : il refuse un identifiant déjà pris.
+    expect(calls.find((c) => c.method === 'PUT')!.path).toBe(`${BASE}/governance/tag-rules/objets-dto?create=true`)
+  })
+
+  it('modifier une règle la réenregistre sous son identifiant, sans drapeau de création (d86cb6ef)', async () => {
+    const calls = mockApi()
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(await screen.findByText('Contrôleurs'))
+    await user.click(screen.getByRole('button', { name: 'Modifier la règle' }))
+    expect(screen.getByLabelText('Identifiant (nom du fichier)')).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Enregistrer dans le brouillon' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
+    expect(calls.find((c) => c.method === 'PUT')!.path).toBe(`${BASE}/governance/tag-rules/ctrl`)
+  })
+
+  it('créer sous un identifiant déjà pris : refus qui nomme l’identifiant, formulaire et saisie gardés (d86cb6ef)', async () => {
+    const calls = mockApi()
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(await screen.findByRole('button', { name: '+ Nouvelle règle' }))
+    // « Ctrl » donne l'identifiant « ctrl », celui de la règle « Contrôleurs ».
+    await user.type(screen.getByLabelText('Nom'), 'Ctrl')
+    await user.type(screen.getByLabelText('Tags posés'), 'technique/dto')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer dans le brouillon' }))
+    expect(await screen.findByText(/Une règle de tags porte déjà l'identifiant « ctrl »/)).toBeInTheDocument()
+    expect(calls.find((c) => c.method === 'PUT')!.path).toBe(`${BASE}/governance/tag-rules/ctrl?create=true`)
+    expect(screen.queryByText(/Règle enregistrée/)).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Nom')).toHaveValue('Ctrl')
+    expect(screen.getByLabelText('Identifiant (nom du fichier)')).toHaveValue('ctrl')
+    expect(screen.getByLabelText('Tags posés')).toHaveValue('technique/dto')
   })
 
   it('une saisie refusée affiche ce qu’il faut corriger', async () => {

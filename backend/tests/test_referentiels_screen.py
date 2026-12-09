@@ -196,6 +196,117 @@ async def test_nouvelle_cle_non_unique_doublons_listes(space: ApiSpace) -> None:
     } in problems
 
 
+# --- Renommer une propriété du modèle : les valeurs suivent (ticket a5d937cd) -------------------
+
+PAYS: dict[str, Any] = {
+    "title": "Pays",
+    "type": "object",
+    "x-key": ["code"],
+    "required": ["code"],
+    "properties": {"code": {"type": "string"}, "libelle": {"type": "string"}},
+}
+PAYS_VALUES: list[dict[str, Any]] = [
+    {"code": "DE", "libelle": "Allemagne"},
+    {"code": "FR", "libelle": "France"},
+]
+
+
+def _publish_pays(space: ApiSpace, model: dict[str, Any], values_text: str | None = None) -> None:
+    forge_edit(
+        space,
+        {
+            model_path("pays"): dump_model(model),
+            values_path("pays"): values_text or dump_values(model, PAYS_VALUES),
+        },
+    )
+
+
+def _renamed(model: dict[str, Any], old: str, new: str) -> dict[str, Any]:
+    """Le modèle avec `old` renommée en `new` : même position, même définition, clé et
+    propriétés requises mises à jour (ce qu'envoie l'éditeur visuel)."""
+
+    def swap(names: list[str]) -> list[str]:
+        return [new if name == old else name for name in names]
+
+    return {
+        **model,
+        "x-key": swap(model["x-key"]),
+        "required": swap(model["required"]),
+        "properties": {(new if k == old else k): v for k, v in model["properties"].items()},
+    }
+
+
+async def test_renommer_une_propriete_les_valeurs_et_les_reglages_suivent(space: ApiSpace) -> None:
+    _publish_pays(space, PAYS)
+    settings = {"libelle": {"controle": "icone"}}
+    first = await space.client.put(
+        _url(space, "/pays/modele"), json={"model": PAYS, "proprietes": settings}
+    )
+    assert first.status_code == 200, first.text
+
+    renamed = _renamed(PAYS, "libelle", "nom")
+    seen = await space.client.post(_url(space, "/pays/modele/apercu"), json={"model": renamed})
+    assert seen.status_code == 200, seen.text
+    # L'aperçu annonce un renommage, pas une perte.
+    assert seen.json()["ok"] is True and seen.json()["removed"] == []
+    assert (seen.json()["values"], seen.json()["valid"]) == (2, 2)
+    assert seen.json()["renamed"] == [{"from": "libelle", "to": "nom", "values": 2}]
+
+    saved = await space.client.put(_url(space, "/pays/modele"), json={"model": renamed})
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["proprietes"] == {"nom": {"controle": "icone"}}
+    values = (await space.client.get(_url(space, "/pays/valeurs"))).json()["values"]
+    assert values == [{"code": "DE", "nom": "Allemagne"}, {"code": "FR", "nom": "France"}]
+
+    # Renommer ET changer la définition n'est pas un renommage : les valeurs de la
+    # propriété sont retirées, et l'aperçu l'annonce, comme avant.
+    retyped = _renamed(renamed, "nom", "rang")
+    retyped["properties"]["rang"] = {"type": "integer"}
+    lost = (
+        await space.client.post(_url(space, "/pays/modele/apercu"), json={"model": retyped})
+    ).json()
+    assert lost["removed"] == [{"property": "nom", "values": 2}] and lost["renamed"] == []
+    assert (await space.client.put(_url(space, "/pays/modele"), json={"model": retyped})).is_success
+    values = (await space.client.get(_url(space, "/pays/valeurs"))).json()["values"]
+    assert values == [{"code": "DE"}, {"code": "FR"}]
+
+
+async def test_renommer_une_propriete_obligatoire_puis_la_cle_s_enregistre(space: ApiSpace) -> None:
+    required = {**PAYS, "required": ["code", "libelle"]}
+    _publish_pays(space, required)
+    by_name = _renamed(required, "libelle", "nom")
+    assert by_name["required"] == ["code", "nom"]
+    saved = await space.client.put(_url(space, "/pays/modele"), json={"model": by_name})
+    assert saved.status_code == 200, saved.text
+
+    # La clé : `code` devient `iso`, `x-key` mis à jour dans le même enregistrement.
+    by_iso = _renamed(by_name, "code", "iso")
+    assert by_iso["x-key"] == ["iso"]
+    seen = (
+        await space.client.post(_url(space, "/pays/modele/apercu"), json={"model": by_iso})
+    ).json()
+    assert seen["ok"] is True and seen["valid"] == 2 and seen["duplicates"] == []
+    saved = await space.client.put(_url(space, "/pays/modele"), json={"model": by_iso})
+    assert saved.status_code == 200, saved.text
+    values = (await space.client.get(_url(space, "/pays/valeurs"))).json()["values"]
+    assert values == [{"iso": "DE", "nom": "Allemagne"}, {"iso": "FR", "nom": "France"}]
+    # L'unicité tient sous le nouveau nom de la clé.
+    twice = [*values, {"iso": "FR", "nom": "Doublon"}]
+    refused = await space.client.put(_url(space, "/pays/valeurs"), json={"values": twice})
+    assert refused.status_code == 400 and refused.json()["error"] == "values_invalid"
+    codes = {p["code"] for p in refused.json()["error_args"]["problems"]}
+    assert codes == {"key_duplicate"}
+
+
+async def test_renommer_avec_des_valeurs_illisibles_le_refus_reste(space: ApiSpace) -> None:
+    _publish_pays(space, PAYS, values_text='{"pas": "une liste"}')
+    renamed = _renamed(PAYS, "libelle", "nom")
+    seen = await space.client.post(_url(space, "/pays/modele/apercu"), json={"model": renamed})
+    saved = await space.client.put(_url(space, "/pays/modele"), json={"model": renamed})
+    refusal = {"error": "referentiel_unreadable", "error_args": {"name": "pays"}}
+    assert (seen.status_code, seen.json()) == (saved.status_code, saved.json()) == (409, refusal)
+
+
 # --- Critère 7 : racine du dépôt en lecture seule -----------------------------------------------
 
 

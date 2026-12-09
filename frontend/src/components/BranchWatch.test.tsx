@@ -125,6 +125,25 @@ describe('WatchPanel', () => {
     expect(JSON.parse(put.body!)).toEqual({ enabled: true, interval_minutes: 10, feed_secret_slug: null })
   })
 
+  it('intervalle « 7.5 » refusé par le contrôle de forme du serveur : message traduit qui nomme le champ (c8d91e9d)', async () => {
+    stubFetch((method) =>
+      method === 'PUT'
+        ? {
+            status: 422,
+            body: { error: 'invalid_request', error_args: { problems: [{ field: 'interval_minutes', type: 'int_from_float' }] } },
+          }
+        : { body: { ...WATCH, outdated: false, behind_by: 0 } },
+    )
+    const user = userEvent.setup()
+    wrap(<WatchPanel target={SOURCE_TARGET} />)
+    const interval = await screen.findByLabelText('Intervalle de vérification (minutes)')
+    await user.clear(interval)
+    await user.type(interval, '7.5')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    expect(await screen.findByText('Requête invalide : valeur refusée pour « interval_minutes ».')).toBeInTheDocument()
+    expect(screen.queryByText(/Une erreur est survenue/)).not.toBeInTheDocument()
+  })
+
   it('GitLab : choisit un jeton de flux parmi les secrets, sans jamais en voir la valeur', async () => {
     const gitlab = {
       ...WATCH,

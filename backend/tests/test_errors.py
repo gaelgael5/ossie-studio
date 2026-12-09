@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import uuid
 from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
 from httpx import ASGITransport, AsyncClient
+from pydantic import BaseModel, ConfigDict, Field
 
 from ossie_studio.errors import ERROR_CODES, ApiError
 from ossie_studio.parsers.conventions import load_schema
@@ -39,3 +42,100 @@ async def test_handler_emet_code_et_args_sans_message_redige() -> None:
     assert response.status_code == 400
     body = response.json()
     assert body == {"error": "oidc_issuer_unreachable", "error_args": {"issuer": "https://x"}}
+
+
+# --- Refus de validation de FastAPI (ticket c8d91e9d) -----------------------------------------
+# Sans gestionnaire, FastAPI répondait `{"detail": [...]}` : l'écran affichait « Une erreur
+# est survenue () » et les agents recevaient un format différent selon l'endroit du refus.
+
+
+class _Item(BaseModel):
+    k: int
+
+
+class _Body(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(default="", max_length=3)
+    n: int = 1
+    items: list[_Item] = []
+
+
+def _validation_app() -> FastAPI:
+    # Importé ici : avant la correction, son absence ne fait échouer que ces tests.
+    from ossie_studio.errors import api_error_handler, request_validation_handler
+
+    app = FastAPI()
+    app.add_exception_handler(ApiError, api_error_handler)
+    app.add_exception_handler(RequestValidationError, request_validation_handler)
+
+    @app.post("/b/{sid}")
+    async def post_b(sid: uuid.UUID, body: _Body, q: int = 0) -> dict[str, str]:
+        return {}
+
+    @app.post("/doc")
+    async def post_doc() -> None:
+        raise ApiError("documentation_id_invalid", status_code=422)
+
+    return app
+
+
+async def _post(path: str, **kwargs: object) -> tuple[int, dict[str, object], str]:
+    transport = ASGITransport(app=_validation_app())
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.post(path, **kwargs)  # type: ignore[arg-type]
+    return response.status_code, response.json(), response.text
+
+
+_SID = "/b/6f1c1d1e-2c47-4f43-9d9b-1b2f0b7a8c11"
+
+
+async def test_refus_de_validation_code_de_l_application_sans_message_ni_saisie() -> None:
+    status, body, text = await _post(_SID, json={"name": "abcd", "password": "secret-xyz"})
+    assert status == 422
+    assert body == {
+        "error": "invalid_request",
+        "error_args": {
+            "problems": [
+                {"field": "name", "type": "string_too_long"},
+                {"field": "password", "type": "extra_forbidden"},
+            ]
+        },
+    }
+    # Jamais la saisie (un mot de passe refusé reviendrait en clair) ni le message
+    # anglais de pydantic : le serveur ne rédige pas le message affiché.
+    assert "secret-xyz" not in text
+    assert "abcd" not in text
+    assert "should" not in text
+
+
+@pytest.mark.parametrize(
+    ("path", "kwargs", "problems"),
+    [
+        (_SID, {"json": {"n": 7.5}}, [{"field": "n", "type": "int_from_float"}]),
+        (_SID, {"json": {}, "params": {"q": "x"}}, [{"field": "q", "type": "int_parsing"}]),
+        ("/b/pas-un-uuid", {"json": {}}, [{"field": "sid", "type": "uuid_parsing"}]),
+        (
+            _SID,
+            {"json": {"items": [{"k": "z"}]}},
+            [{"field": "items.0.k", "type": "int_parsing"}],
+        ),
+        # JSON cassé : la position de l'erreur n'est pas un champ.
+        (
+            _SID,
+            {"content": b"{bad", "headers": {"content-type": "application/json"}},
+            [{"field": "", "type": "json_invalid"}],
+        ),
+        (_SID, {}, [{"field": "", "type": "missing"}]),
+    ],
+)
+async def test_refus_de_validation_nomme_le_champ_en_cause(
+    path: str, kwargs: dict[str, object], problems: list[dict[str, str]]
+) -> None:
+    status, body, _text = await _post(path, **kwargs)
+    assert status == 422
+    assert body == {"error": "invalid_request", "error_args": {"problems": problems}}
+
+
+async def test_refus_de_validation_laisse_passer_les_api_error_en_422() -> None:
+    status, body, _text = await _post("/doc")
+    assert (status, body) == (422, {"error": "documentation_id_invalid", "error_args": {}})

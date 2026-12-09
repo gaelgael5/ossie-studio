@@ -454,6 +454,21 @@ async def test_intervalle_sous_le_minimum_refuse_avec_le_minimum(env: Env) -> No
     assert default["min_interval_minutes"] == 15
 
 
+async def test_intervalle_non_entier_refus_nomme(env: Env) -> None:
+    """Ticket c8d91e9d : l'écran envoie l'intervalle tel que saisi (formulaire en
+    `noValidate`) ; un refus de forme sort au format de l'application, champ nommé,
+    et non au format de FastAPI que l'écran affichait « Une erreur est survenue () »."""
+    await declare_source(env, "github", "octo/app", "app")
+    r = await env.client.put(
+        f"{env.sources}/app/watch", json={"enabled": True, "interval_minutes": 7.5}
+    )
+    assert r.status_code == 422
+    assert r.json() == {
+        "error": "invalid_request",
+        "error_args": {"problems": [{"field": "interval_minutes", "type": "int_from_float"}]},
+    }
+
+
 async def test_chaque_flux_a_son_rythme(env: Env) -> None:
     await declare_source(env, "github", "octo/app", "app")
     await declare_source(env, "github", "octo/lib", "lib")

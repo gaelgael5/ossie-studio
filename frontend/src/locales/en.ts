@@ -7552,6 +7552,8 @@ export const en = {
       generic: 'Something went wrong ({{code}})',
       server_unreadable:
         'The server did not return a readable response (status {{status}}), probably because it did not answer in time. The operation may have succeeded: check before trying again.',
+      // Réponse en erreur lisible mais hors du format de l'application (ticket c8d91e9d).
+      server_response_unexpected: 'The server refused the request without giving a reason (status {{status}}).',
       server_unreachable: 'The server could not be reached (network failure). The operation may have succeeded: check before trying again.',
       database_busy: 'The server is momentarily overloaded: try again in a moment.',
       forbidden: 'Access denied.',
@@ -7559,6 +7561,8 @@ export const en = {
       unauthenticated: 'You must be signed in.',
       not_found: 'Not found.',
       invalid_request: 'Invalid request.',
+      // Refus de forme du serveur qui nomme le champ en cause (ticket c8d91e9d).
+      invalid_request_fields: 'Invalid request: value refused for “{{fields}}”.',
       invalid_credentials: 'Wrong email or password.',
       admin_already_exists: 'An administrator already exists.',
       secret_slug_taken: 'The slug “{{slug}}” is already taken.',
@@ -7694,6 +7698,12 @@ export const en = {
       relation_profile_not_found: 'Relation profile not found.',
       tag_rule_not_found: 'Tag rule not found.',
       classification_rule_not_found: 'Classification rule not found.',
+      tag_rule_id_taken:
+        'A tag rule already uses the identifier “{{rule_id}}”: choose another one, or edit the existing rule.',
+      classification_rule_id_taken:
+        'A classification rule already uses the identifier “{{rule_id}}”: choose another one, or edit the existing rule.',
+      relation_profile_id_taken:
+        'A relation profile already uses the identifier “{{profile_id}}”: choose another one, or edit the existing profile.',
       tag_import_invalid: 'The YAML vocabulary is invalid: {{detail}}.',
       certification_tag_taken: 'A certification level already uses this tag.',
       certification_not_found: 'Certification level not found.',
