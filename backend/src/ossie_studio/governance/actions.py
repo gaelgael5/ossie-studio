@@ -24,6 +24,7 @@ from typing import Any, NoReturn
 
 from ossie_studio.governance import repo
 from ossie_studio.governance.certifications import validate_certification
+from ossie_studio.governance.classification_rules import rename_level_in_rules
 from ossie_studio.governance.classifications import (
     derive_scheme_id,
     validate_level,
@@ -296,8 +297,10 @@ def update_level(root: Path, scheme_id: str, level_id: str, changes: Values) -> 
     scheme.levels[index] = level
     repo.write_scheme(root, scheme)
     # Les assets stockent le nom du niveau : un renommage les réécrit, dans le même
-    # enregistrement du brouillon (ticket 71b8151e, critère 7 de e9759db9).
+    # enregistrement du brouillon (ticket 71b8151e, critère 7 de e9759db9). Les règles
+    # de classification aussi (ticket 3f9c7583) : sinon elles ne classent plus rien.
     rename_level(root, scheme_id, previous, level.name)
+    rename_level_in_rules(root, scheme, previous, level.name)
     return level
 
 

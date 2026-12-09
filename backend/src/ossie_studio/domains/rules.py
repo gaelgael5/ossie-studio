@@ -42,6 +42,7 @@ from typing import TYPE_CHECKING
 from ossie_studio.domains.documents import (
     DOMAINS_DIR,
     DomainError,
+    asset_file,
     check_domain,
     domain_file,
     domain_file_names,
@@ -49,7 +50,6 @@ from ossie_studio.domains.documents import (
 )
 from ossie_studio.domains.links import field_link_views
 from ossie_studio.drafts.validation import VALIDATION_RULES, Finding
-from ossie_studio.sources.paths import ASSETS_DIR, SOURCES_DIR
 from ossie_studio.sources.referentiel_links import OK, read_targets
 
 if TYPE_CHECKING:
@@ -117,12 +117,13 @@ class DomainRule:
                     Finding("warning", rel, self.name, "domain_extend_orphans",
                             {"domain": domain.name, "names": ", ".join(orphans)}, digest)
                 )  # fmt: skip
-            assets = view / SOURCES_DIR
+            # `asset_file` (ticket df6793fa) : un chemin hors de
+            # `sources/<source>/assets/` compte comme absent, sans tester le fichier qu'il
+            # nomme ; sinon la règle dirait ce qui existe hors de la vue.
             missing = sorted(
                 f"{ds.asset.source}/{ds.asset.path}"
                 for ds in domain.datasets
-                if ds.asset is not None
-                and not (assets / ds.asset.source / ASSETS_DIR / ds.asset.path).is_file()
+                if ds.asset is not None and asset_file(view, ds.asset) is None
             )
             if missing:
                 # L'acceptation vaut pour ce fichier ET cette liste : un nouvel
@@ -140,7 +141,7 @@ class DomainRule:
                 for ds in domain.datasets
                 if ds.asset is not None
                 and raw is not None
-                and (assets / ds.asset.source / ASSETS_DIR / ds.asset.path).is_file()
+                and asset_file(view, ds.asset) is not None
                 and not raw.has(ds.asset.source, ds.asset.path)
             )
             if orphans:

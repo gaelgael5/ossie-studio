@@ -38,7 +38,7 @@ from __future__ import annotations
 
 import fnmatch
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -237,6 +237,31 @@ def write_classification_rule(root: Path, rule: ClassificationRule) -> None:
     target = root / rule_path(rule.id)
     target.parent.mkdir(parents=True, exist_ok=True)
     write_yaml(target, rule_document(rule))
+
+
+def rename_level_in_rules(root: Path, scheme: Scheme, old: str, new: str) -> int:
+    """Réécrit `old` en `new` dans les règles du dépôt qui posent ce niveau du schéma
+    `scheme` (déjà renommé) ; rend le nombre de règles réécrites.
+
+    Ticket 3f9c7583 : une règle stocke le nom du niveau, et une valeur inconnue la rend
+    invalide, donc retire la classification de tous ses champs d'un coup. Une règle
+    illisible, ou qui resterait invalide après réécriture, n'est pas touchée : on ne
+    réécrit que ce qu'on rend juste. Les règles fournies par Ossie (dans le code) ne
+    sont pas ici : leur cas attend Gael."""
+    if old == new:
+        return 0
+    changed = 0
+    for found in read_classification_rules(root):
+        rule = found.rule
+        if rule is None or rule.scheme != scheme.id or old not in rule.values:
+            continue
+        values = tuple(dict.fromkeys(new if v == old else v for v in rule.values))
+        renamed = replace(rule, values=values)
+        if effect_errors(renamed, [scheme]):
+            continue
+        write_classification_rule(root, renamed)
+        changed += 1
+    return changed
 
 
 def delete_classification_rule(root: Path, rule_id: str) -> bool:

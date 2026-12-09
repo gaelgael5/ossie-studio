@@ -7,6 +7,14 @@ import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
+from ossie_studio.governance import actions
+from ossie_studio.governance.classifications import derive_scheme_id
+from ossie_studio.governance.repo import Scheme
+from ossie_studio.governance.yaml_io import (
+    SchemeImportError,
+    export_scheme_yaml,
+    parse_scheme_yaml,
+)
 from tests.conftest import create_plain_user, login
 from tests.space_fixture import Rebased, make_api_space
 
@@ -167,3 +175,100 @@ async def test_non_admin_refuse(user_client: Rebased) -> None:
     assert (await user_client.get("/api/governance/classifications")).status_code == 403
     created = await user_client.post("/api/governance/classifications", json={"name": "X"})
     assert created.status_code == 403
+
+
+# --- Identifiant déduit du nom : la règle commune des slugs (ticket 9feb017e) ------------
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("Œuvres protégées", "oeuvres-protegees"),
+        ("Straße", "strasse"),
+        ("Cæsar", "caesar"),
+        ("Sensibilité", "sensibilite"),  # sans ces lettres : comme avant
+        ("a" * 63 + " b", "a" * 63),  # coupé à 64 sans tiret final
+        ("???", ""),
+        ("機密性", ""),
+    ],
+)
+def test_derive_scheme_id_suit_slugify(name: str, expected: str) -> None:
+    assert derive_scheme_id(name) == expected
+
+
+def test_creer_un_schema_sans_id_identifiant_de_la_regle_commune(tmp_path: Path) -> None:
+    created = actions.create_scheme(tmp_path, {"name": "Œuvres protégées"}, [])
+    assert created.id == "oeuvres-protegees"
+    assert (tmp_path / "governance/classifications/oeuvres-protegees.yaml").is_file()
+    # Sans lettre latine ni chiffre : refusé, pas d'identifiant de repli.
+    with pytest.raises(actions.GovernanceRefused) as refused:
+        actions.create_scheme(tmp_path, {"name": "???"}, [])
+    assert (refused.value.status, refused.value.detail) == (400, {"fields": ["scheme_id_invalid"]})
+
+
+async def test_route_creer_sans_id_identifiant_de_la_regle_commune(admin: Rebased) -> None:
+    created = await admin.post("/api/governance/classifications", json={"name": "Cæsar"})
+    assert (created.status_code, created.json()["id"]) == (201, "caesar")
+    refused = await admin.post("/api/governance/classifications", json={"name": "機密性"})
+    assert refused.status_code == 400, refused.text
+
+
+# --- Identifiant fourni à l'import (ticket be10c691) -------------------------------------
+
+_LEVELS = "levels:\n- name: Haut\n  short_name: H\n"
+
+
+@pytest.mark.parametrize(
+    "given",
+    [
+        '"Sensibilité Données"',
+        "RGPD",
+        '" rgpd "',
+        '"a/b"',
+        '".cache"',
+        "12",
+        "[a, b]",
+        "a" * 65,
+    ],
+)
+def test_import_id_fourni_mal_forme_refuse(given: str) -> None:
+    with pytest.raises(SchemeImportError) as refused:
+        parse_scheme_yaml(f"id: {given}\nname: Sensibilité\n{_LEVELS}")
+    assert str(refused.value).startswith("id")
+
+
+@pytest.mark.parametrize("given", ['""', '"   "', "null"])
+def test_import_id_vide_deduit_du_nom(given: str) -> None:
+    assert parse_scheme_yaml(f"id: {given}\nname: Sensibilité\n{_LEVELS}").id == "sensibilite"
+
+
+def test_import_sans_id_nom_inexploitable_refuse() -> None:
+    with pytest.raises(SchemeImportError):
+        parse_scheme_yaml(f"name: 機密性\n{_LEVELS}")
+
+
+def test_import_aller_retour_de_l_export_garde_l_identifiant() -> None:
+    parsed = parse_scheme_yaml(SCHEME_YAML)
+    scheme = Scheme(parsed.id, parsed.name, "", "", False, True)
+    assert parse_scheme_yaml(export_scheme_yaml(scheme, [])).id == "classification"
+
+
+async def test_route_import_id_irregulier_400_jamais_404(admin: Rebased) -> None:
+    url = "/api/governance/classifications/import"
+    rgpd = SCHEME_YAML.replace("classification", "rgpd")
+    assert (await admin.post(url, json={"yaml": rgpd})).status_code == 201
+    for text in (
+        f'id: "Sensibilité Données"\nname: S\n{_LEVELS}',
+        f"id: RGPD\nname: R\n{_LEVELS}",
+        f'id: "a/b"\nname: X\n{_LEVELS}',
+        f"name: 機密性\n{_LEVELS}",
+    ):
+        refused = await admin.post(url, json={"yaml": text})
+        assert (refused.status_code, refused.json()["error"]) == (400, "scheme_import_invalid")
+    listing = (await admin.get("/api/governance/classifications")).json()
+    assert [s["id"] for s in _schemes(listing)] == ["rgpd"]
+
+
+def test_import_sans_id_identifiant_de_la_regle_commune() -> None:
+    parsed = parse_scheme_yaml("name: Straße\nlevels:\n- name: Haut\n  short_name: H\n")
+    assert parsed.id == "strasse"

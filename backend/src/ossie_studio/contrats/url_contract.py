@@ -82,16 +82,30 @@ def guess_filename(url: str, content: bytes) -> str:
     return default_filename(content.decode("utf-8", errors="replace"))
 
 
+def _joined(page: str, ref: str) -> str | None:
+    """`ref` lu par rapport à la page, comme le fait Swagger UI ; None si `urljoin` le
+    refuse (crochet mal fermé dans une adresse de la page : ticket d0290bb2). Une adresse
+    venue du serveur distant qu'on ne sait pas lire est ignorée, pas une erreur 500."""
+    try:
+        return urljoin(page, ref)
+    except ValueError:
+        return None
+
+
+def _candidates(page: str, found: list[tuple[str, str]]) -> list[Candidate]:
+    return [Candidate(url, name) for ref, name in found if (url := _joined(page, ref))]
+
+
 def _from_urls_block(text: str, page: str) -> list[Candidate]:
     block = _URLS_BLOCK.search(text)
     if block is None:
         return []
-    out: list[Candidate] = []
+    found: list[tuple[str, str]] = []
     for item in _OBJECT.findall(block.group(1)):
         url, name = _URL.search(item), _NAME.search(item)
         if url is not None:
-            out.append(Candidate(urljoin(page, url.group(1)), name.group(1) if name else ""))
-    return out
+            found.append((url.group(1), name.group(1) if name else ""))
+    return _candidates(page, found)
 
 
 def _from_text(text: str, page: str) -> list[Candidate]:
@@ -99,7 +113,7 @@ def _from_text(text: str, page: str) -> list[Candidate]:
     if listed:
         return listed
     single = _URL.search(text) or _REDOC.search(text)
-    return [Candidate(urljoin(page, single.group(1)), "")] if single else []
+    return _candidates(page, [(single.group(1), "")]) if single else []
 
 
 def _from_config(data: object, page: str) -> list[Candidate]:
@@ -107,13 +121,16 @@ def _from_config(data: object, page: str) -> list[Candidate]:
         return []
     urls = data.get("urls")
     if isinstance(urls, list):
-        return [
-            Candidate(urljoin(page, str(u["url"])), str(u.get("name") or ""))
-            for u in urls
-            if isinstance(u, dict) and isinstance(u.get("url"), str)
-        ]
+        return _candidates(
+            page,
+            [
+                (str(u["url"]), str(u.get("name") or ""))
+                for u in urls
+                if isinstance(u, dict) and isinstance(u.get("url"), str)
+            ],
+        )
     url = data.get("url")
-    return [Candidate(urljoin(page, url), "")] if isinstance(url, str) else []
+    return _candidates(page, [(url, "")]) if isinstance(url, str) else []
 
 
 async def swagger_candidates(page: Answer, fetcher: Fetcher) -> list[Candidate] | None:
@@ -125,15 +142,17 @@ async def swagger_candidates(page: Answer, fetcher: Fetcher) -> list[Candidate] 
         return None
     texts = [html]
     initializer = _INITIALIZER.search(html)
-    if initializer is not None:
-        script = await fetcher(urljoin(page.url, initializer.group(1)), MAX_CONFIG_BYTES)
+    script_url = _joined(page.url, initializer.group(1)) if initializer is not None else None
+    if script_url is not None:
+        script = await fetcher(script_url, MAX_CONFIG_BYTES)
         texts.append(script.body.decode("utf-8", errors="replace"))
     found: list[Candidate] = []
     for text in texts:
         found += _from_text(text, page.url)
         config = _CONFIG.search(text)
-        if config is not None:
-            answer = await fetcher(urljoin(page.url, config.group(1)), MAX_CONFIG_BYTES)
+        config_url = _joined(page.url, config.group(1)) if config is not None else None
+        if config_url is not None:
+            answer = await fetcher(config_url, MAX_CONFIG_BYTES)
             try:
                 found += _from_config(json.loads(answer.body), page.url)
             except ValueError:

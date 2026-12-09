@@ -19,6 +19,7 @@ from ossie_studio.domains.documents import (
     DomainError,
     Reference,
     Relationship,
+    asset_file,
     read_domain,
     write_domain,
 )
@@ -31,6 +32,7 @@ from ossie_studio.domains.follow import (
     asset_states,
     follow_asset,
     follow_source,
+    read_asset,
 )
 from ossie_studio.sources.asset_files import load_asset, write_asset
 from ossie_studio.sources.raw_reads import RawState
@@ -306,3 +308,94 @@ def test_dataset_d_une_enum_porte_les_membres_de_son_asset(tmp_path: Path) -> No
     states = asset_states(tmp_path, domain, raw)
     assert states["Statut"].enum_members == statut["x-enum-members"]
     assert _domain_bytes(tmp_path) == before
+
+
+# --- Chemin d'asset hors de la vue (ticket df6793fa) ----------------------------
+
+_SECRET = (
+    "title: Client\ntype: object\nproperties:\n  iban:\n    type: string\n"
+    "    description: IBAN du client (secret)\n  salaire:\n    type: number\n"
+)
+_ESCAPE = "../../../../../../autre-espace/main/sources/crm/assets/client.schema.yaml"
+
+
+def _foreign_space(base: Path, source: str, path: str) -> Path:
+    """La disposition du serveur (`<racine>/<espace>/<branche>.views/<personne>/`) : un
+    asset d'un autre espace, et la vue de la personne dont un dataset dérivé pointe
+    `sources/<source>/assets/<path>`. Rend la racine de la vue."""
+    other = base / "autre-espace" / "main" / "sources" / "crm" / "assets"
+    other.mkdir(parents=True)
+    (other / "client.schema.yaml").write_text(_SECRET)
+    root = base / "mon-espace" / "main.views" / "user"
+    assets = root / "sources" / "s" / "assets"
+    (assets / "sub").mkdir(parents=True)
+    # Des fichiers lisibles là où mènent les chemins refusés : seul le contrôle du
+    # chemin peut les écarter.
+    (assets / "sub" / "client.schema.yaml").write_text(_SECRET)
+    (assets / "client.yaml").write_text(_SECRET)
+    (assets / "vrai.schema.yaml").write_text(_SECRET)
+    (assets / "lien.schema.yaml").symlink_to(other / "client.schema.yaml")
+    domains = root / DOMAINS_DIR
+    domains.mkdir(parents=True)
+    (domains / "d.domain.yaml").write_text("version: 1\ndatasets: [x]\n")
+    (domains / "d.x.vdataset.yaml").write_text(
+        "version: 0.1.1\nsemantic_model:\n- name: d\n  datasets:\n  - name: x\n"
+        "    source: raw:s/x\n"
+    )
+    (domains / "d.x.extend.yaml").write_text(
+        f"version: 1\nderived: true\nasset:\n  source: '{source}'\n  path: '{path}'\n"
+    )
+    return root
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        _ESCAPE,
+        "../assets/vrai.schema.yaml",
+        "sub/../vrai.schema.yaml",
+        "ABSOLU",
+        "sub/client.schema.yaml",
+        "client.yaml",
+        "",
+        "lien.schema.yaml",
+    ],
+)
+def test_asset_path_hors_du_dossier_des_assets_rien_n_est_lu(tmp_path: Path, path: str) -> None:
+    if path == "ABSOLU":
+        path = str(tmp_path / "autre-espace/main/sources/crm/assets/client.schema.yaml")
+    root = _foreign_space(tmp_path, "s", path)
+    domain = read_domain(root, "d")
+    assert domain is not None
+    ref = domain.datasets[0].asset
+    assert ref == AssetRef("s", path)
+    raw = RawState(files={"s": {path: "x"}})
+    state = asset_states(root, domain, raw)["x"]
+    assert (state.state, state.available, state.tags, state.enum_members) == (
+        ASSET_MISSING, [], [], []
+    )  # fmt: skip
+    # La route d'ajout de champs répond `asset_not_retained` quand l'asset est None.
+    assert read_asset(root, ref) is None
+    assert asset_file(root, ref) is None
+    before = _domain_bytes(root)
+    assert follow_source(root, "s").paths == []
+    assert _domain_bytes(root) == before
+
+
+def test_asset_source_invalide_rien_n_est_lu(tmp_path: Path) -> None:
+    source = "../../../../autre-espace/main/sources/crm"
+    root = _foreign_space(tmp_path, source, "client.schema.yaml")
+    domain = read_domain(root, "d")
+    assert domain is not None
+    ref = domain.datasets[0].asset
+    assert ref == AssetRef(source, "client.schema.yaml")
+    assert read_asset(root, ref) is None
+    assert asset_file(root, ref) is None
+    assert asset_states(root, domain, _RAW)["x"].state == ASSET_MISSING
+
+
+def test_asset_file_un_nom_direct_sous_assets_est_rendu(tmp_path: Path) -> None:
+    _space(tmp_path)
+    file = asset_file(tmp_path, AssetRef("app", "order.schema.yaml"))
+    assert file == tmp_path / "sources/app/assets/order.schema.yaml"
+    assert asset_file(tmp_path, AssetRef("app", "absent.schema.yaml")) is None

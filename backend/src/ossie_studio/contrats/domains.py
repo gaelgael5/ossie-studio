@@ -38,6 +38,7 @@ from ossie_studio.contrats.format import (
     plain_target,
 )
 from ossie_studio.referentiels.model import dump_model
+from ossie_studio.slugs import SLUG_MAX_LENGTH
 from ossie_studio.tree_guard import crosses_link, is_plain_dir, is_plain_file
 
 DOMAIN_SUFFIX = ".yaml"
@@ -201,6 +202,11 @@ def save_domain_links(root: Path, slug: str, raw: list[tuple[str, str]]) -> Cont
     contrat ; sans fichier, il en reçoit un, libellé = slug). Lève
     `contract_domain_not_found` pour un domaine inconnu, `contract_domain_link_invalid`
     pour une adresse refusée ; rien n'est écrit alors."""
+    # Ticket 799adf87 : le slug vient tel quel de l'URL. Avec un point il nommerait le
+    # manifeste ou la version d'un contrat (`contrats/<d>.<clé>.contrat.yaml`), que
+    # l'écriture des liens remplacerait : la règle de nommage s'applique avant tout.
+    if not is_valid_domain(slug) or len(slug) > SLUG_MAX_LENGTH:
+        raise ContractError("contract_domain_not_found", slug)
     if not is_plain_file(root, root / domain_file(slug)) and slug not in contract_domains(root):
         raise ContractError("contract_domain_not_found", slug)
     links = check_links(raw)

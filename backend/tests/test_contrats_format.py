@@ -18,6 +18,7 @@ from pathlib import Path, PurePosixPath
 import pytest
 import yaml
 
+from ossie_studio.api.contrats import _version_payload
 from ossie_studio.contrats.format import (
     Contract,
     ContractDocument,
@@ -336,6 +337,74 @@ def test_deposer_un_autre_format_refuse(tmp_path: Path) -> None:
     assert (exc.value.code, exc.value.detail) == ("contract_version_format_mismatch", "")
     assert [f.name for f in (root / "contrats").iterdir()] == ["ventes.ctr-a.contrat.yaml"]
     assert (root / "contrats/ventes.ctr-a.contrat.yaml").read_bytes() == before
+
+
+_SECRET_URL = "https://jean:motdepasse@portail.exemple.test/openapi.yaml"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        # Mal formées (ticket d0290bb2) : refus nommé, pas d'exception.
+        "http://[::1",
+        "http://[foo]/x",
+        "https://api..example.com/openapi.yaml",
+        # Identifiant dans l'URL (ticket 3ca21178), avec ou sans mot de passe.
+        _SECRET_URL,
+        "https://jean@portail.exemple.test/openapi.yaml",
+        # Les autres règles de la lecture par URL.
+        "ftp://portail.exemple.test/openapi.yaml",
+        "https://portail.exemple.test:99999/openapi.yaml",
+        "https://portail.exemple.test/" + "a" * 2000,
+    ],
+)
+def test_depot_url_refusee_contract_version_url_invalid_rien_ecrit(
+    tmp_path: Path, url: str
+) -> None:
+    root = tmp_path / "espace"
+    root.mkdir()
+    assert save_contract(root, Contract("API", "A", "openapi", domain="ventes"), create=True) == []
+    before = {f.name: f.read_bytes() for f in (root / "contrats").iterdir()}
+    with pytest.raises(ContractError) as exc:
+        deposit_version(root, "API", "v1", "api.yaml", _OPENAPI_V1.encode(), url=url)
+    assert exc.value.code == "contract_version_url_invalid"
+    # Le détail rendu à l'écran (et journalisé) ne porte pas le secret.
+    assert "motdepasse" not in exc.value.detail
+    assert {f.name: f.read_bytes() for f in (root / "contrats").iterdir()} == before
+
+
+@pytest.mark.parametrize(
+    "url", ["https://portail.exemple.test/openapi.yaml", "http://10.0.0.5/openapi.yaml"]
+)
+def test_depot_url_sans_identifiant_acceptee_meme_privee(tmp_path: Path, url: str) -> None:
+    # Ticket 3ca21178, critère 3 : le serveur ne lit pas l'URL d'un dépôt (portail SSO
+    # interne ouvert dans le navigateur) ; une adresse privée y reste acceptée.
+    root = tmp_path / "espace"
+    root.mkdir()
+    assert save_contract(root, Contract("API", "A", "openapi", domain="ventes"), create=True) == []
+    updated, _ = deposit_version(root, "API", "v1", "api.yaml", _OPENAPI_V1.encode(), url=url)
+    assert updated.versions[0].url == url
+
+
+@pytest.mark.parametrize("url", ["http://[::1", _SECRET_URL])
+def test_manifeste_a_url_invalide_lisible_version_signalee(tmp_path: Path, url: str) -> None:
+    """Tickets d0290bb2 et 3ca21178 : un manifeste écrit à la main se lit, la version est
+    signalée, sans exception ni secret dans le détail."""
+    root = tmp_path / "espace"
+    root.mkdir()
+    assert save_contract(root, Contract("API", "A", "openapi", domain="ventes"), create=True) == []
+    good = "https://portail.exemple.test/openapi.yaml"
+    deposit_version(root, "API", "v1", "api.yaml", _OPENAPI_V1.encode(), url=good)
+    manifest = root / "contrats/ventes.api.contrat.yaml"
+    manifest.write_text(manifest.read_text("utf-8").replace(good, url), "utf-8")
+    found = read_contracts(root)
+    [problem] = [p for p in found.problems if p.code == "contract_version_url_invalid"]
+    assert "motdepasse" not in problem.detail
+    assert [c.key for c in found.contracts] == ["API"]
+    # Ce que la fiche du contrat reçoit : l'URL sans l'identifiant (critère 5 de 3ca21178).
+    payload = _version_payload(root, RawContracts(), found.contracts[0], 0, found.problems)
+    assert "motdepasse" not in payload["url"]
+    assert payload["problems"][0]["code"] == "contract_version_url_invalid"
 
 
 def test_formats_reconnus_au_depot() -> None:

@@ -55,7 +55,6 @@ import re
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from typing import Any
-from urllib.parse import urlsplit
 
 import yaml
 
@@ -68,6 +67,7 @@ from ossie_studio.contrats.schema_model import (
     schema_problems,
 )
 from ossie_studio.contrats.schema_model import SIGNALED as SCHEMA_SIGNALED
+from ossie_studio.contrats.url_fetch import is_acceptable_url, masked_url
 from ossie_studio.parsers import avro, graphql, openapi, swagger2, wsdl
 from ossie_studio.parsers.markdown import DOCS_DIR
 from ossie_studio.problems import Problem
@@ -800,7 +800,7 @@ def _version_problems(
     if version.url and not version.deposited:
         return [problem("contract_version_origin_invalid")]
     if version.url and not is_http_url(version.url):
-        return [problem("contract_version_url_invalid", version.url)]
+        return [problem("contract_version_url_invalid", masked_url(version.url)[:200])]
     if version.original and not version.deposited:
         return [problem("contract_version_origin_invalid")]
     if version.original and (
@@ -932,8 +932,11 @@ def verifiable_operations(
 
 
 def is_http_url(url: str) -> bool:
-    parts = urlsplit(url)
-    return parts.scheme in ("http", "https") and bool(parts.hostname)
+    """L'URL qu'une version peut garder : la règle de la lecture par URL (`check_url`),
+    sans juger l'adresse. Avant, schéma et hôte seulement : un identifiant passait (puis
+    écrit dans Git, ticket 3ca21178) et un crochet mal fermé levait (500, ticket
+    d0290bb2)."""
+    return is_acceptable_url(url)
 
 
 @dataclass
@@ -1128,7 +1131,8 @@ def deposit_version(
     extension = check_deposit(contract.format, received.filename, received.content)
     kept = url if url is not None else (existing.url if existing is not None else "")
     if kept and not is_http_url(kept):
-        raise ContractError("contract_version_url_invalid", kept)
+        # Détail rendu à l'écran : sans l'identifiant refusé (ticket 3ca21178).
+        raise ContractError("contract_version_url_invalid", masked_url(kept)[:200])
     version = ContractVersion(
         name=name,
         file=version_file(name, extension),

@@ -472,6 +472,11 @@ async def test_regrouper_dans_un_domaine_neuf_en_un_commit(sp: ApiSpace) -> None
     preview = await sp.client.post(f"{api}/expedition/preview", json=body)
     assert preview.status_code == 200, preview.text
     assert (await sp.client.get(api)).json() == {"domains": []}
+    # Ticket 8f1b381c : un saut de ligne final (`%0A`) n'est pas un nom de domaine.
+    for action in ("preview", "assets"):
+        r = await sp.client.post(f"{api}/expedition%0A/{action}", json=body)
+        assert (r.status_code, r.json()["error"]) == (400, "domain_name_invalid")
+    assert (await sp.client.get(api)).json() == {"domains": []}
     # Sans `create`, un domaine absent est introuvable.
     r = await sp.client.post(f"{api}/expedition/assets", json={**body, "create": False})
     assert r.status_code == 404

@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import re
 import socket
 import time
 from collections.abc import Awaitable, Callable
@@ -42,6 +43,10 @@ import structlog
 log = structlog.get_logger(__name__)
 
 TIMEOUT_S = 20.0
+# Une adresse qui ne répond pas ne doit pas manger tout `TIMEOUT_S` avant qu'on essaie la
+# suivante (ticket 98601858) ; le délai total reste celui de `fetch`.
+CONNECT_TIMEOUT_S = 5.0
+MAX_ADDRESSES = 4
 MAX_REDIRECTS = 5
 MAX_URL = 2000
 _REDIRECTS = (301, 302, 303, 307, 308)
@@ -81,7 +86,14 @@ async def system_resolver(host: str, port: int) -> list[str]:
         infos = await loop.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     except socket.gaierror as exc:
         raise UrlFetchError("contract_url_unreachable", f"{host} : {exc.strerror}") from None
-    return sorted({str(info[4][0]) for info in infos})
+    except UnicodeError:
+        # Nom que l'encodage idna refuse (label vide ou trop long) : une faute de saisie,
+        # pas une panne réseau (ticket d0290bb2). `check_url` l'écarte déjà ; ceci couvre
+        # un appelant qui ne serait pas passé par elle.
+        raise UrlFetchError("contract_url_invalid", host[:200]) from None
+    # IPv4 d'abord, puis ordre stable (ticket 98601858). Le tri de chaînes plaçait
+    # `2001:…` avant `51.…` : sur un serveur sans IPv6, seule l'IPv6 était tentée.
+    return sorted({str(info[4][0]) for info in infos}, key=lambda a: (":" in a, a))
 
 
 def _default_client() -> httpx.AsyncClient:
@@ -94,11 +106,23 @@ def check_url(url: str) -> str:
     """L'URL nettoyée si elle est de la forme acceptée ; UrlFetchError
     « contract_url_invalid » sinon. Ne dit rien de l'adresse (voir `_public_addresses`)."""
     text = url.strip()
+    # Le détail du refus est rendu à l'écran : jamais l'identifiant ni le mot de passe
+    # qu'une URL refusée porterait (ticket 3ca21178).
+    shown = masked_url(text)[:200]
     try:
         parts = urlsplit(text)
         port = parts.port
-    except ValueError:
-        raise UrlFetchError("contract_url_invalid", text[:200]) from None
+        # Un nom que l'encodage idna refuse (label vide, plus de 63 caractères) faisait
+        # lever la résolution plus loin, en erreur 500 (ticket d0290bb2). UnicodeError
+        # est une ValueError.
+        (parts.hostname or "").encode("idna")
+        # httpx relit l'URL dans `_pinned`, avec sa propre règle IDNA (plus stricte :
+        # `☃.exemple.test`, espace de largeur nulle, A-label faux) : ce qu'il refuserait
+        # là, en InvalidURL ou IDNAError non rattrapée (500), est refusé ici. `.host`
+        # décode le nom : un A-label faux ne lève qu'à ce moment.
+        _ = httpx.URL(text).host
+    except (ValueError, httpx.InvalidURL):
+        raise UrlFetchError("contract_url_invalid", shown) from None
     if (
         len(text) > MAX_URL
         or parts.scheme not in ("http", "https")
@@ -107,9 +131,37 @@ def check_url(url: str) -> str:
         or parts.username is not None
         or parts.password is not None
         or (port is not None and not 0 < port < 65536)
+        # Caractère de contrôle (tabulation collée, `\x01`…) : `urlsplit` le tolère ou
+        # le retire, httpx le refuse ensuite par une InvalidURL non rattrapée, en 500
+        # (ticket d0290bb2).
+        or _CONTROL.search(text) is not None
     ):
-        raise UrlFetchError("contract_url_invalid", text[:200])
+        raise UrlFetchError("contract_url_invalid", shown)
     return text
+
+
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def is_acceptable_url(url: str) -> bool:
+    """L'URL a la forme que `check_url` accepte. Sert à l'URL gardée par une version
+    déposée (ticket 3ca21178) : même règle qu'à la lecture, sans juger l'adresse — le
+    serveur ne lit pas cette URL (portail SSO interne ouvert dans le navigateur)."""
+    try:
+        check_url(url)
+    except UrlFetchError:
+        return False
+    return True
+
+
+# L'identifiant d'une URL : entre `//` et le dernier `@` avant le chemin.
+_USERINFO = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]*://)[^/?#]*@")
+
+
+def masked_url(url: str) -> str:
+    """L'URL sans identifiant ni mot de passe (`***@`), pour l'afficher ou la journaliser.
+    Par expression et non par `urlsplit` : elle doit marcher sur une URL mal formée."""
+    return _USERINFO.sub(r"\1***@", url)
 
 
 def is_public_address(address: str) -> bool:
@@ -159,7 +211,10 @@ async def _one_request(
 ) -> tuple[int, str, str, bytes]:
     target, host, extensions = _pinned(url, address)
     headers = {"Accept": _ACCEPT, "User-Agent": _USER_AGENT, **host}
-    request = client.build_request("GET", target, headers=headers, extensions=extensions)
+    timeout = httpx.Timeout(TIMEOUT_S, connect=CONNECT_TIMEOUT_S)
+    request = client.build_request(
+        "GET", target, headers=headers, extensions=extensions, timeout=timeout
+    )
     response = await client.send(request, stream=True)
     try:
         if response.status_code in _REDIRECTS:
@@ -181,6 +236,24 @@ async def _one_request(
         await response.aclose()
 
 
+async def _first_answer(
+    client: httpx.AsyncClient, url: str, addresses: list[str], max_bytes: int
+) -> tuple[int, str, str, bytes]:
+    """La réponse de la première adresse vérifiée qui accepte la connexion (ticket
+    98601858). Seul un échec de connexion fait passer à la suivante : une réponse, même
+    401 ou 500, est celle de l'hôte. Toutes ces adresses ont été jugées publiques avant le
+    premier essai (`_public_addresses`), et chaque essai vise l'adresse, jamais le nom :
+    laisser httpx résoudre le nom pour profiter de son repli rouvrirait le « DNS
+    rebinding »."""
+    tried = addresses[:MAX_ADDRESSES]
+    for address in tried[:-1]:
+        try:
+            return await _one_request(client, url, address, max_bytes)
+        except (httpx.ConnectError, httpx.ConnectTimeout):
+            continue
+    return await _one_request(client, url, tried[-1], max_bytes)
+
+
 async def _follow(
     url: str, max_bytes: int, resolver: Resolver, client_factory: ClientFactory
 ) -> Answer:
@@ -188,8 +261,8 @@ async def _follow(
     async with client_factory() as client:
         for hop in range(MAX_REDIRECTS + 1):
             addresses = await _public_addresses(current, resolver, redirected=hop > 0)
-            status, location, content_type, body = await _one_request(
-                client, current, addresses[0], max_bytes
+            status, location, content_type, body = await _first_answer(
+                client, current, addresses, max_bytes
             )
             if status in _REDIRECTS:
                 current = _redirect_target(current, location)
@@ -206,7 +279,9 @@ def _redirect_target(current: str, location: str) -> str:
         raise UrlFetchError("contract_url_protected", current)
     try:
         return check_url(urljoin(current, location))
-    except UrlFetchError:
+    # ValueError : `urljoin` sur un `Location` mal formé (crochet non fermé), envoyé par
+    # le serveur distant (ticket d0290bb2).
+    except (UrlFetchError, ValueError):
         raise UrlFetchError("contract_url_protected", current) from None
 
 
@@ -230,7 +305,9 @@ async def fetch(
     URL invalide, adresse refusée, injoignable, délai dépassé, trop lourd, protégée
     (401/403, redirection vers une adresse ou une forme refusée), autre statut."""
     started = time.monotonic()
-    host = urlsplit(url.strip()).hostname or ""
+    # La forme d'abord (ticket d0290bb2) : `urlsplit` lève sur un crochet mal fermé, et
+    # cette ligne précédait le contrôle fait dans `_follow` (erreur 500).
+    host = urlsplit(check_url(url)).hostname or ""
     try:
         async with asyncio.timeout(TIMEOUT_S):
             answer = await _follow(url, max_bytes, resolver, client_factory)

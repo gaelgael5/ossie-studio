@@ -39,6 +39,7 @@ from ossie_studio.contrats.schema_model import (
     schema_extension,
     schema_version_file,
 )
+from ossie_studio.contrats.url_fetch import masked_url
 from ossie_studio.problems import Problem
 from ossie_studio.tree_guard import is_plain_file
 
@@ -160,7 +161,8 @@ def deposit_schema_version(
     existing = schema.version(version)
     kept = url if url is not None else (existing.url if existing is not None else "")
     if kept and not is_http_url(kept):
-        raise ContractError("contract_version_url_invalid", kept)
+        # Détail rendu à l'écran : sans l'identifiant refusé (ticket 3ca21178).
+        raise ContractError("contract_version_url_invalid", masked_url(kept)[:200])
     entry = SchemaVersion(
         version,
         schema_version_file(schema_key, version, extension),
@@ -222,7 +224,9 @@ def schemas_payload(
                     {
                         "name": v.name,
                         "file": v.file,
-                        "url": v.url,
+                        # Une URL à identifiant écrite à la main n'arrive pas telle
+                        # quelle à l'écran (ticket 3ca21178).
+                        "url": masked_url(v.url),
                         "fetched_at": v.fetched_at,
                         "available": schema_version_path(root, contract, schema, v) is not None,
                     }

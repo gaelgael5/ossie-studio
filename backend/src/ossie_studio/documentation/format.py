@@ -62,6 +62,7 @@ ce format sous `themes/<slug>/`.
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 from dataclasses import dataclass, field
@@ -802,13 +803,30 @@ def rename_directory(
 
 
 def directory_content(root: Path, dir_id: str, base: str = DOCUMENTATION_DIR) -> int:
-    """Le nombre de documents et de sous-répertoires que contient un répertoire, à tous
-    les niveaux."""
+    """Le nombre d'éléments que la suppression du répertoire effacerait, à tous les
+    niveaux : ses documents et sous-répertoires, plus chaque fichier ou dossier que rien
+    ne reconnaît (ticket 56d1bf8f). Sans ces derniers, un répertoire d'images ou de
+    fichiers mal nommés comptait 0 et partait sans confirmation, alors qu'un fichier non
+    reconnu est signalé, jamais supprimé en silence."""
     tree = read_tree(root, base)
     prefix = f"{dir_id}/"
-    return sum(1 for d in tree.documents if d.id.startswith(prefix)) + sum(
-        1 for d in tree.directories if d.id.startswith(prefix)
-    )
+    documents = [d for d in tree.documents if d.id.startswith(prefix)]
+    directories = [d for d in tree.directories if d.id.startswith(prefix)]
+    known = {f for d in documents for f in (d.file, d.annex) if f}
+    known |= {directory_manifest(d.id, base) for d in directories}
+    known |= {_join(base, d.id) for d in directories}
+    known.add(directory_manifest(dir_id, base))
+    return len(documents) + len(directories) + _unknown_entries(root, base, dir_id, known)
+
+
+def _unknown_entries(root: Path, base: str, dir_id: str, known: set[str]) -> int:
+    """Les fichiers et dossiers sous le répertoire qui ne sont pas dans `known` (chemins
+    depuis la racine du dépôt). Un lien symbolique compte pour lui-même, sans être suivi."""
+    count = 0
+    for folder, dirs, files in os.walk(root / _join(base, dir_id)):
+        rel = Path(folder).relative_to(root).as_posix()
+        count += sum(1 for name in (*dirs, *files) if f"{rel}/{name}" not in known)
+    return count
 
 
 def delete_directory(

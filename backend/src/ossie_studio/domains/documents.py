@@ -63,10 +63,16 @@ from typing import Any
 from jsonschema import Draft202012Validator
 
 from ossie_studio.diagram_text import position_of
-from ossie_studio.parsers.conventions import SchemaReadError, dump_schema, load_schema
+from ossie_studio.parsers.conventions import (
+    SchemaReadError,
+    dump_schema,
+    is_schema_name,
+    load_schema,
+)
 from ossie_studio.roundtrip import write_document
 from ossie_studio.slugs import slugify
-from ossie_studio.tree_guard import crosses_link, is_plain_dir
+from ossie_studio.sources.paths import ASSETS_DIR, SOURCES_DIR, is_valid_source_slug
+from ossie_studio.tree_guard import crosses_link, is_plain_dir, is_plain_file
 
 DOMAINS_DIR = "domaines"
 OSSIE_VERSION = "0.1.1"
@@ -101,7 +107,9 @@ class DomainError(ValueError):
 
 
 def is_valid_domain_name(name: str) -> bool:
-    return bool(name) and len(name) <= 64 and bool(_NAME.match(name))
+    # `fullmatch` et non `match` (ticket 8f1b381c) : avec `match`, le `$` de `_NAME`
+    # accepte un saut de ligne final, et `ventes\n` devenait un fichier de domaine.
+    return bool(name) and len(name) <= 64 and bool(_NAME.fullmatch(name))
 
 
 # --- Noms de fichiers -----------------------------------------------------------
@@ -156,7 +164,7 @@ def parse_file_name(name: str) -> DomainFile | None:
         return None
     if len(parts) == 3 and parts[1] in _DOMAIN_KINDS:
         return DomainFile(name, parts[0], parts[1])
-    if len(parts) == 4 and parts[2] in _DATASET_KINDS and _NAME.match(parts[1]):
+    if len(parts) == 4 and parts[2] in _DATASET_KINDS and _NAME.fullmatch(parts[1]):
         return DomainFile(name, parts[0], parts[2], parts[1])
     return None
 
@@ -211,6 +219,25 @@ class AssetRef:
 
     source: str
     path: str
+
+    def is_valid(self) -> bool:
+        """Un slug de source et un nom `<clé>.schema.yaml` directement sous `assets/`.
+
+        Ticket df6793fa : le `.extend.yaml` est du contenu du dépôt, poussé hors de
+        l'application ; un `path` à `..`, absolu ou en sous-dossier ferait lire les
+        assets d'un autre espace. Le contrôle dit ce qui est accepté (pas « filtrer
+        `..` », qui laisserait passer un chemin absolu)."""
+        return is_valid_source_slug(self.source) and is_schema_name(self.path)
+
+
+def asset_file(root: Path, ref: AssetRef) -> Path | None:
+    """Le fichier de l'asset `ref` dans la vue `root`, s'il est valide et présent,
+    atteint sans lien symbolique ; sinon None, que les lecteurs traitent comme un asset
+    absent (ticket df6793fa : « asset absent » plutôt qu'un domaine illisible)."""
+    if not ref.is_valid():
+        return None
+    file = root / SOURCES_DIR / ref.source / ASSETS_DIR / ref.path
+    return file if is_plain_file(root, file) else None
 
 
 @dataclass

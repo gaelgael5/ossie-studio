@@ -6,8 +6,17 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import yaml
 from fastapi import FastAPI
 
+from ossie_studio.governance import actions, repo
+from ossie_studio.governance.classification_rules import (
+    effect_errors,
+    parse_rule,
+    read_classification_rules,
+    rule_path,
+    write_classification_rule,
+)
 from ossie_studio.governance.usage import classification_usages, rename_level
 from ossie_studio.sources.asset_files import load_asset, write_asset
 from tests.space_fixture import ApiSpace
@@ -92,3 +101,78 @@ async def test_utilise_par_et_renommage_reecrit_les_assets(sp: ApiSpace, app: Fa
     )
     # Aucune valeur orpheline : le journal ne signale pas de classification invalide.
     assert (await sp.client.get(f"{url}/invalid-values")).json()["values"] == []
+
+
+# --- Les règles de classification suivent le renommage (ticket 3f9c7583) ---------
+
+
+def _rule(root: Path, rule_id: str, scheme: str, values: list[str], **extra: object) -> Path:
+    data = {"id": rule_id, "name": rule_id, "when": {"field": ["*email*"]}, "scheme": scheme,
+            "values": values, **extra}  # fmt: skip
+    rule, errors = parse_rule(rule_id, data)
+    assert rule is not None, errors
+    write_classification_rule(root, rule)
+    return root / rule_path(rule_id)
+
+
+def _level_id(root: Path, scheme_id: str, name: str) -> str:
+    scheme = next(s for s in repo.read_schemes(root) if s.id == scheme_id)
+    return next(lv.id for lv in scheme.levels if lv.name == name)
+
+
+def _values(file: Path) -> list[str]:
+    values: list[str] = yaml.safe_load(file.read_text(encoding="utf-8"))["values"]
+    return values
+
+
+def test_renommer_un_niveau_reecrit_les_regles_qui_le_posent(tmp_path: Path) -> None:
+    levels = [{"name": "Donnée personnelle", "short_name": "DP"}]
+    actions.create_scheme(tmp_path, {"name": "RGPD", "id": "rgpd"}, levels)
+    emails = _rule(tmp_path, "emails", "rgpd", ["Donnée personnelle"])
+    level_id = _level_id(tmp_path, "rgpd", "Donnée personnelle")
+    actions.update_level(tmp_path, "rgpd", level_id, {"name": "Données personnelles"})
+    assert _values(emails) == ["Données personnelles"]
+    schemes = repo.read_schemes(tmp_path)
+    [found] = read_classification_rules(tmp_path)
+    assert found.rule is not None and effect_errors(found.rule, schemes) == []
+
+
+def test_renommer_multi_valeurs_ordre_garde_autre_schema_intact_desactivee_suit(
+    tmp_path: Path,
+) -> None:
+    levels = [{"name": n, "short_name": n[:3].upper()} for n in ("Alpha", "Beta", "Gamma")]
+    actions.create_scheme(tmp_path, {"name": "Multi", "id": "multi", "multi_value": True}, levels)
+    actions.create_scheme(tmp_path, {"name": "Autre", "id": "autre"}, [levels[1]])
+    several = _rule(tmp_path, "plusieurs", "multi", ["Alpha", "Beta", "Gamma"])
+    disabled = _rule(tmp_path, "eteinte", "multi", ["Beta"], enabled=False)
+    other = _rule(tmp_path, "autre-schema", "autre", ["Beta"])
+    actions.update_level(tmp_path, "multi", _level_id(tmp_path, "multi", "Beta"), {"name": "Bêta"})
+    assert _values(several) == ["Alpha", "Bêta", "Gamma"]
+    assert _values(disabled) == ["Bêta"]
+    assert yaml.safe_load(disabled.read_text(encoding="utf-8"))["enabled"] is False
+    assert _values(other) == ["Beta"]
+
+
+def test_regle_invalide_ou_illisible_non_reecrite_renommage_passe(tmp_path: Path) -> None:
+    levels = [{"name": "Interne", "short_name": "INT"}]
+    actions.create_scheme(tmp_path, {"name": "Sens", "id": "sens"}, levels)
+    broken = tmp_path / rule_path("cassee")
+    broken.parent.mkdir(parents=True, exist_ok=True)
+    broken.write_text("{cassé: [", encoding="utf-8")
+    # Valeur inconnue du schéma : la règle est déjà invalide, elle reste telle quelle.
+    unknown = _rule(tmp_path, "inconnue", "sens", ["Interne", "Fantôme"])
+    before = {f: f.read_bytes() for f in (broken, unknown)}
+    level_id = _level_id(tmp_path, "sens", "Interne")
+    actions.update_level(tmp_path, "sens", level_id, {"name": "Usage interne"})
+    assert {f: f.read_bytes() for f in (broken, unknown)} == before
+    assert _level_id(tmp_path, "sens", "Usage interne") == level_id
+
+
+def test_renommer_vers_le_meme_nom_n_ecrit_aucune_regle(tmp_path: Path) -> None:
+    levels = [{"name": "Interne", "short_name": "INT"}]
+    actions.create_scheme(tmp_path, {"name": "Sens", "id": "sens"}, levels)
+    rule = _rule(tmp_path, "interne", "sens", ["Interne"])
+    stamp = rule.stat().st_mtime_ns
+    level_id = _level_id(tmp_path, "sens", "Interne")
+    actions.update_level(tmp_path, "sens", level_id, {"name": "Interne"})
+    assert rule.stat().st_mtime_ns == stamp

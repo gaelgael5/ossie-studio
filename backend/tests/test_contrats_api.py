@@ -441,6 +441,20 @@ async def test_liens_d_un_domaine_ecrits_relus_et_refus(space: ApiSpace) -> None
     assert cleared.json()["domain"]["links"] == []
 
 
+async def test_liens_d_un_slug_de_fichier_de_contrat_refuses_manifeste_intact(
+    space: ApiSpace,
+) -> None:
+    """Ticket 799adf87 : `ventes.api.contrat` nomme le manifeste du contrat `API` ;
+    l'écriture des liens le remplaçait."""
+    await _create(space, "API", "openapi")
+    before = (await space.client.get(_url(space, "/API"))).json()
+    body = {"links": [{"label": "Portail", "url": "https://dev.example.com"}]}
+    for slug in ("ventes.api.contrat", "Ventes"):
+        refused = await space.client.put(_url(space, f"/domaines/{slug}/liens"), json=body)
+        assert (refused.status_code, refused.json()["error"]) == (404, "contract_domain_not_found")
+    assert (await space.client.get(_url(space, "/API"))).json() == before
+
+
 # --- domaines sans contrat, bouton « Nouveau domaine » (Gael, 07/12/2026) ----------------
 
 

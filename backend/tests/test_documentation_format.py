@@ -454,6 +454,68 @@ def test_supprimer_un_repertoire_non_vide_demande_confirmation(tmp_path: Path) -
     assert read_tree(tmp_path).directories == []
 
 
+def test_repertoire_de_fichiers_non_reconnus_demande_confirmation(tmp_path: Path) -> None:
+    """Ticket 56d1bf8f : « un fichier que rien ne reconnaît est signalé, jamais supprimé »
+    — le compte annoncé porte sur tout ce que la suppression effacerait."""
+    create_directory(tmp_path, "archi", "Architecture")
+    folder = tmp_path / "documentation/archi"
+    (folder / "schema.png").write_bytes(b"\x89PNG")
+    (folder / "Guide.md").write_text("# Guide\n")
+    with pytest.raises(DocumentationError) as refused:
+        delete_directory(tmp_path, "archi")
+    assert refused.value.args_dict == {"directory": "archi", "count": "2"}
+    assert sorted(f.name for f in folder.iterdir()) == ["Guide.md", "repertoire.yaml", "schema.png"]
+    delete_directory(tmp_path, "archi", recursive=True)
+    assert not folder.exists()
+
+
+@pytest.mark.parametrize(
+    "layout",
+    [
+        {"notes.txt": "x"},  # autre extension
+        {"Mal_Nomme.md": "# x\n"},  # nom invalide
+        {"orpheline.extend.yaml": "version: 1\n"},  # annexe seule
+        {".gitkeep": ""},  # fichier caché
+        {"Sous_Dossier/a.md": "# a\n"},  # sous-répertoire au nom invalide
+        {"sous/image.png": "x"},  # sous-répertoire de fichiers non reconnus
+    ],
+)
+def test_contenu_non_reconnu_compte_rien_supprime(tmp_path: Path, layout: dict[str, str]) -> None:
+    create_directory(tmp_path, "archi")
+    folder = tmp_path / "documentation/archi"
+    for rel, text in layout.items():
+        (folder / rel).parent.mkdir(parents=True, exist_ok=True)
+        (folder / rel).write_text(text)
+    with pytest.raises(DocumentationError) as refused:
+        delete_directory(tmp_path, "archi")
+    assert _code(refused) == "documentation_directory_not_empty"
+    assert int(refused.value.args_dict["count"]) >= 1
+    for rel in layout:
+        assert (folder / rel).exists()
+
+
+def test_lien_symbolique_compte_sans_etre_suivi(tmp_path: Path) -> None:
+    create_directory(tmp_path, "archi")
+    outside = tmp_path / "ailleurs"
+    (outside / "sous").mkdir(parents=True)
+    (outside / "sous/a.md").write_text("# a\n")
+    (tmp_path / "documentation/archi/lien.md").symlink_to(outside / "sous/a.md")
+    (tmp_path / "documentation/archi/dossier").symlink_to(outside / "sous")
+    with pytest.raises(DocumentationError) as refused:
+        delete_directory(tmp_path, "archi")
+    # Les deux liens, pas le contenu de leur cible.
+    assert refused.value.args_dict["count"] == "2"
+
+
+def test_repertoire_au_seul_manifeste_supprime_sans_confirmation(tmp_path: Path) -> None:
+    create_directory(tmp_path, "archi", "Architecture")
+    delete_directory(tmp_path, "archi")
+    assert not (tmp_path / "documentation/archi").exists()
+    (tmp_path / "documentation/nu").mkdir(parents=True)
+    delete_directory(tmp_path, "nu")
+    assert not (tmp_path / "documentation/nu").exists()
+
+
 # --- Liens symboliques du dépôt (ticket 15e80eea) ---------------------------------------------
 # Un lien poussé sur la forge n'est jamais suivi : ni lu, ni écrit, ni supprimé.
 

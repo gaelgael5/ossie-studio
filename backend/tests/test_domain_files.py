@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 from jsonschema import Draft202012Validator
 
+from ossie_studio.definitions.links import DatasetRef
 from ossie_studio.domains.derive import dataset_from_asset, dataset_name, remove_dataset
 from ossie_studio.domains.documents import (
     DOMAIN_SCHEMA,
@@ -34,6 +35,7 @@ from ossie_studio.domains.documents import (
     dataset_slug,
     delete_domain,
     domain_documents,
+    is_valid_domain_name,
     list_domain_names,
     list_domains,
     parse_file_name,
@@ -147,8 +149,35 @@ def test_un_nom_de_fichier_se_decoupe_sans_ambiguite() -> None:
         "ventes.Client.dataset.yaml",
         "ventes.client.dataset.yml",
         "README.md",
+        # Saut de ligne final (ticket 8f1b381c) : `$` de `re.match` l'acceptait.
+        "ventes\n.domain.yaml",
+        "ventes.clients\n.dataset.yaml",
     ):
         assert parse_file_name(other) is None, other
+
+
+@pytest.mark.parametrize(
+    ("name", "valid"),
+    [
+        ("ventes\n", False),
+        ("\nventes", False),
+        ("ventes\r", False),
+        ("", False),
+        ("a" * 65, False),
+        ("ventes", True),
+        ("ventes-b2b", True),
+        ("a1", True),
+        ("a" * 64, True),
+    ],
+)
+def test_is_valid_domain_name_forme_exacte(name: str, valid: bool) -> None:
+    # Ticket 8f1b381c : le nom devient un nom de fichier, écrit dans Git.
+    assert is_valid_domain_name(name) is valid
+
+
+def test_dataset_ref_au_domaine_termine_par_un_saut_de_ligne_invalide() -> None:
+    assert not DatasetRef("ventes\n", "clients").is_valid()
+    assert DatasetRef("ventes", "clients").is_valid()
 
 
 def test_slug_d_un_nom_de_dataset() -> None:

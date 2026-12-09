@@ -80,6 +80,7 @@ from ossie_studio.contrats.raw import RawContracts, db_with_contents, split_raw_
 from ossie_studio.contrats.schema_model import SCHEMA_FORMATS
 from ossie_studio.contrats.schemas import flow_payload, schemas_payload
 from ossie_studio.contrats.tags import inherited_tags, resolve_tags, tags_payload, vocabulary
+from ossie_studio.contrats.url_fetch import masked_url
 from ossie_studio.deps import ConnDep
 from ossie_studio.drafts.store import db_get_draft, db_list_object_states
 from ossie_studio.errors import ApiError
@@ -281,8 +282,9 @@ def _version_payload(
         "file": version.file,
         "source": version.source,
         "path": version.path,
-        # Version par URL (ticket 88b24cc4) : une version déposée qui garde son URL.
-        "url": version.url,
+        # Version par URL (ticket 88b24cc4) : une version déposée qui garde son URL. Une
+        # URL à identifiant écrite à la main n'arrive pas telle quelle (ticket 3ca21178).
+        "url": masked_url(version.url),
         "fetched_at": version.fetched_at,
         # Swagger 2.0 converti (ticket 88b24cc4) : le fichier reçu, gardé à côté.
         "original": version.original,

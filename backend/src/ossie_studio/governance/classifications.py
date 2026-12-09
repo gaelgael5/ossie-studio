@@ -3,19 +3,20 @@ niveaux."""
 
 from __future__ import annotations
 
-import re
-import unicodedata
+from ossie_studio.slugs import slugify
 
 _SHORT_NAME_MAX = 12
 
 
 def derive_scheme_id(name: str) -> str:
-    """Un id stable dérivé du nom (minuscules, accents repliés, tirets), figé à
-    la création (« Sensibilité » → « sensibilite »)."""
-    folded = unicodedata.normalize("NFKD", name.strip().lower())
-    ascii_only = "".join(c for c in folded if not unicodedata.combining(c))
-    slug = re.sub(r"[^a-z0-9]+", "-", ascii_only).strip("-")
-    return slug[:64]
+    """Un id stable dérivé du nom, figé à la création (« Sensibilité » →
+    « sensibilite ») ; vide si le nom n'a rien d'exploitable (l'appelant refuse).
+
+    La règle commune des slugs, celle de l'écran (ticket 9feb017e) : la seconde
+    écriture qu'on avait ici perdait « œ », « æ », « ß » (« Œuvres » → `uvres`) et
+    pouvait finir par un tiret après la coupe à 64. Pas de repli `item` : un nom sans
+    lettre latine ni chiffre reste refusé (`scheme_id_invalid`)."""
+    return slugify(name, fallback="")
 
 
 def validate_scheme(name: str, multi_value: bool, is_primary: bool) -> list[str]:
