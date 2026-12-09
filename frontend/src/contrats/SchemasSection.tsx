@@ -60,7 +60,12 @@ export function SchemasSection({
   const [shown, setShown] = useState<{ schema: string; name: string } | null>(null)
   const removeSchema = useMutation({
     mutationFn: (key: string) => api.removeContratSchema(spaceId, branchId, contract.key, key),
-    onSuccess: invalidate,
+    // Comme pour une version (ci-dessous) : une version du schéma retiré ne reste pas
+    // affichée (ticket 41590598).
+    onSuccess: async (_d, key) => {
+      if (shown?.schema === key) setShown(null)
+      await invalidate()
+    },
   })
   const removeVersion = useMutation({
     mutationFn: (v: { schema: string; name: string }) => api.removeContratSchemaVersion(spaceId, branchId, contract.key, v.schema, v.name),

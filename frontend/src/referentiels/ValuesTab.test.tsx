@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ValuesTab } from './ValuesTab'
 import type { RefModel } from './modelRules'
+import { readDraftView, writeDraftView } from '../draftView'
 
 const BASE = '/api/spaces/s1/branches/b1/referentiels/delais/valeurs'
 const MODEL: RefModel = {
@@ -734,5 +735,32 @@ describe('Référentiels — onglet Valeurs : modifications en attente et relect
     expect(server.puts[0]).toHaveLength(320)
     expect(server.puts[0].map((v) => v.code)).not.toContain('P007')
     expect(server.puts[0][0]).toEqual({ code: 'A000', libelle: 'ajoutée ailleurs' })
+  })
+})
+
+describe('Référentiels — onglet Valeurs en vue « Publiée » (ticket 8c590ff2)', () => {
+  it('la vérification automatique des valeurs ne fait pas repasser la vue en « Fusionnée »', async () => {
+    writeDraftView('b1', 'published')
+    const calls: { method: string; path: string }[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string, init?: RequestInit) => {
+        const method = init?.method ?? 'GET'
+        calls.push({ method, path })
+        const body = path.endsWith('/verification') ? { ok: true, problems: [] } : { values: VALUES, count: VALUES.length }
+        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
+      }),
+    )
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <ValuesTab spaceId="s1" branchId="b1" name="delais" model={MODEL} readOnly onErrorCount={vi.fn()} />
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByText('BE')).toBeInTheDocument()
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === `${BASE}/verification`)).toBe(true))
+    expect(readDraftView('b1')).toBe('published')
+    // Les valeurs lues sont celles de la branche publiée.
+    expect(calls.find((c) => c.method === 'GET')?.path).toContain('view=published')
+    window.localStorage.clear()
   })
 })

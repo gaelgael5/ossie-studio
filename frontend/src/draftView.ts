@@ -66,8 +66,30 @@ export function withDraftView(path: string, method: string | undefined): string 
 // vers une branche, la vue de cette branche repasse en « Fusionnée », et les écrans
 // se relisent (les abonnés de `onAutoMerged`).
 
-// Les POST qui ne modifient rien : aperçus, essais, prévisualisations.
-const READ_ONLY_POST = /\/(apercu|essai|preview|resoudre)(?:\?|$)/
+// Les POST qui ne modifient rien : aperçus, essais, prévisualisations, et (ticket 8c590ff2)
+// vérifications, « Tester », analyses avant dépôt, recherches — chacun relu côté serveur
+// (« rien n'est écrit »). La vérification des valeurs part seule à l'ouverture d'un
+// référentiel : sans elle ici, la vue « Publiée » n'y tenait pas. Formes ancrées sur la fin
+// du chemin, et POST seulement : un objet nommé « analyser » ou « verification » qu'on
+// modifie (PUT, DELETE) reste une écriture. N'y ajouter qu'une route qui n'écrit rien,
+// sinon l'écriture resterait invisible en vue « Publiée » (bug a512d8c3).
+const READ_ONLY_POST = [
+  /\/(apercu|essai|preview|resoudre)$/,
+  /\/referentiels\/[^/]+\/valeurs\/verification$/,
+  /\/imports\/[^/]+\/(rest|graphql)\/tester$/,
+  /\/imports\/[^/]+\/graphql\/verification$/,
+  /\/contrats\/[^/]+\/versions\/(url\/)?analyser$/,
+  /\/contrats-imports\/analyser$/,
+  /\/cartographie\/(processus|decisions|sequences)\/verifier$/,
+  /\/sources\/[^/]+\/(openapi|diagrams)-search$/,
+  /\/cartographie\/objets\/relies$/,
+]
+
+function isReadOnlyPost(path: string, method: string): boolean {
+  if (method !== 'POST') return false
+  const bare = path.split('?')[0] ?? path
+  return READ_ONLY_POST.some((pattern) => pattern.test(bare))
+}
 const autoMergedListeners = new Set<(branchId: string) => void>()
 
 /** S'abonner au retour automatique en vue fusionnée (relire les écrans). */
@@ -80,7 +102,8 @@ export function onAutoMerged(listener: (branchId: string) => void): () => void {
  * Rend vrai si la vue a changé. Les routes du brouillon lui-même (publier, fusionner,
  * abandonner) n'y touchent pas. */
 export function mergeViewBeforeWrite(path: string, method: string | undefined): boolean {
-  if ((method ?? 'GET') === 'GET' || READ_ONLY_POST.test(path)) return false
+  const verb = method ?? 'GET'
+  if (verb === 'GET' || isReadOnlyPost(path, verb)) return false
   const match = BRANCH_PATH.exec(path)
   if (!match || /\/branches\/[^/?]+\/draft(?:[/?]|$)/.test(path)) return false
   const branchId = match[1] ?? ''

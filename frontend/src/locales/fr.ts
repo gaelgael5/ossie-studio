@@ -3000,6 +3000,7 @@ export const fr = {
     companionResetConfirmText: 'Effacer la conversation ? Le compagnon repartira sans les échanges précédents.',
     companionResetConfirm: 'Effacer',
     companionResetBusy: 'Effacement…',
+    companionResetWaitTurn: 'Attendez la fin de la réponse pour effacer la conversation.',
     companionNotLinked: 'Pour converser avec {{label}}, reliez d’abord votre propre compte (chacun vient avec sa licence) et choisissez les droits que vous lui accordez.',
     companionLinkAccount: 'Relier mon compte',
     companionEmpty: 'Posez une question ou demandez une modification : le compagnon agit avec les droits que vous lui avez accordés, et ses modifications vont dans votre brouillon.',

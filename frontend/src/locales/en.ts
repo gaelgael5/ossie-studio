@@ -2992,6 +2992,7 @@ export const en = {
     companionResetConfirmText: 'Clear the conversation? The companion will start over without the previous exchanges.',
     companionResetConfirm: 'Clear',
     companionResetBusy: 'Clearing…',
+    companionResetWaitTurn: 'Wait for the reply to finish before clearing the conversation.',
     companionNotLinked: 'To talk with {{label}}, first link your own account (everyone brings their own license) and choose the rights you grant it.',
     companionLinkAccount: 'Link my account',
     companionEmpty: 'Ask a question or request a change: the companion acts with the rights you granted it, and its changes go to your draft.',

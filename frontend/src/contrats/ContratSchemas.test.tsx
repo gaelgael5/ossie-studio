@@ -173,3 +173,59 @@ describe('Schémas complémentaires sur la fiche du contrat (ticket 91d29a37)', 
     expect(within(zone).getAllByRole('button', { name: 'Afficher' }).length).toBeGreaterThan(0)
   })
 })
+
+describe('Schémas complémentaires : la version affichée suit le brouillon (ticket 41590598)', () => {
+  const VERSION = `GET ${BASE}/CTR-A/schemas/commande-creee/versions/1.0`
+  const text = (content: string) => ({ body: { schema: 'commande-creee', name: '1.0', format: 'avro', file: 'f', text: content, document: null } })
+
+  async function showVersion(replies: Record<string, Reply>) {
+    const calls = setup(replies)
+    const block = within(await section()).getByRole('article', { name: 'Commande créée' })
+    await userEvent.click(within(block).getByRole('button', { name: 'Afficher' }))
+    const view = await screen.findByRole('region', { name: 'Schéma commande-creee — version 1.0' })
+    expect(await within(view).findByText(/ancien contenu/)).toBeInTheDocument()
+    return { calls, block, view }
+  }
+
+  it('« Remplacer » la version affichée par un fichier : le nouveau contenu s’affiche sans autre geste', async () => {
+    const replies: Record<string, Reply> = { [VERSION]: text('ancien contenu') }
+    const { block, view } = await showVersion(replies)
+    await userEvent.click(within(block).getByRole('button', { name: 'Remplacer' }))
+    const dialog = screen.getByRole('dialog', { name: 'Remplacer la version 1.0' })
+    fireEvent.drop(within(dialog).getByRole('button', { name: /Déposez le fichier du contrat ici/ }), {
+      dataTransfer: { files: [new File(['nouveau'], 'commande.avsc')], items: [] },
+    })
+    await within(dialog).findByText('commande.avsc')
+    await userEvent.click(within(dialog).getByRole('checkbox'))
+    replies[VERSION] = text('nouveau contenu')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Remplacer' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(await within(view).findByText(/nouveau contenu/)).toBeInTheDocument()
+  })
+
+  it('remplacement par « Ajouter par URL » sous le même nom : le nouveau contenu s’affiche', async () => {
+    const replies: Record<string, Reply> = { [VERSION]: text('ancien contenu') }
+    const { block, view } = await showVersion(replies)
+    await userEvent.click(within(block).getByRole('button', { name: 'Ajouter par URL' }))
+    const dialog = screen.getByRole('dialog', { name: 'Nouvelle version de « Commande créée »' })
+    await userEvent.type(within(dialog).getByLabelText('URL du schéma'), 'https://exemple.org/commande.avsc')
+    const name = within(dialog).getByLabelText('Nom de la version')
+    await userEvent.clear(name)
+    await userEvent.type(name, '1.0')
+    await userEvent.click(within(dialog).getByRole('checkbox'))
+    replies[VERSION] = text('nouveau contenu')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Remplacer' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(await within(view).findByText(/nouveau contenu/)).toBeInTheDocument()
+  })
+
+  it('retrait du schéma entier pendant qu’une de ses versions est affichée : la vue disparaît', async () => {
+    const { calls, block } = await showVersion({ [VERSION]: text('ancien contenu') })
+    await userEvent.click(within(block).getAllByRole('button', { name: 'Retirer' })[0]!)
+    await userEvent.click(within(block).getByRole('button', { name: 'Confirmer le retrait' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'DELETE' && c.path === `${BASE}/CTR-A/schemas/commande-creee`)).toBe(true))
+    await waitFor(() =>
+      expect(screen.queryByRole('region', { name: 'Schéma commande-creee — version 1.0' })).not.toBeInTheDocument(),
+    )
+  })
+})

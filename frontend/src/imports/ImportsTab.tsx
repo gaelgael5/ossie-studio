@@ -178,6 +178,14 @@ function useMapping(imports: ImportsApi, slug: string, label: string, preview: I
 }
 
 /** Le contenu d'un fichier en base64, pour l'envoyer en JSON (aperçu, essai). */
+function readingOf(detail: ReferentielImportDetail): ImportReading {
+  return { separator: detail.separator, encoding: detail.encoding, header: detail.header, sheet: detail.sheet ?? '' }
+}
+
+function sameReading(a: ImportReading, b: ImportReading): boolean {
+  return a.separator === b.separator && a.encoding === b.encoding && a.header === b.header && (a.sheet ?? '') === (b.sheet ?? '')
+}
+
 function toBase64(file: File): Promise<string> {
   // FileReader plutôt que file.arrayBuffer() : le même partout (navigateurs, jsdom).
   return new Promise((resolve, reject) => {
@@ -747,7 +755,11 @@ function ImportView({
     queryFn: () => imports.get(slug),
   })
   const data = detail.data
-  const [reading, setReading] = useState<ImportReading | null>(null)
+  // Lecture en attente seulement (ticket a226b6c0) : `null` = la lecture affichée suit la
+  // fiche. Recopier la fiche dans l'état à chaque relecture (renommage, import, correspondances)
+  // effaçait sans un mot la lecture choisie, et « Enregistrer » l'écrivait sur le nouveau fichier.
+  const [readingDraft, setReadingDraft] = useState<ImportReading | null>(null)
+  const reading = readingDraft ?? (data ? readingOf(data) : null)
   const [template, setTemplate] = useState<string | null>(null)
   const [trial, setTrial] = useState<ImportTrial | null>(null)
   // Ticket c7610715 (Gael : « la page ne détecte pas le changement et n'active pas le
@@ -765,7 +777,9 @@ function ImportView({
   const [restSaveError, setRestSaveError] = useState<unknown>(null)
   useEffect(() => {
     if (data) {
-      setReading({ separator: data.separator, encoding: data.encoding, header: data.header, sheet: data.sheet ?? '' })
+      // Une lecture en attente rejointe par la fiche (enregistrée) cesse d'être en attente ;
+      // différente, elle reste, comme le template ci-dessous.
+      setReadingDraft((prev) => (prev && sameReading(prev, readingOf(data)) ? null : prev))
       setTemplate((prev) => prev ?? data.template)
       if (data.format === 'rest') setRestDraft((prev) => prev ?? restDraftOf(data))
       if (data.format === 'graphql') setGraphqlDraft((prev) => prev ?? graphqlDraftOf(data))
@@ -960,7 +974,7 @@ function ImportView({
     mutationFn: async (file: File) => ({ file, base64: await toBase64(file), detected: await imports.detectExample(slug, file) }),
     onSuccess: ({ file, base64, detected }) => {
       setPendingFile({ file, base64 })
-      setReading({ ...detected, sheet: detected.sheet ?? '' })
+      setReadingDraft({ ...detected, sheet: detected.sheet ?? '' })
     },
   })
   useUnsaved(
@@ -1008,7 +1022,7 @@ function ImportView({
     },
     () => {
       if (!data) return
-      setReading({ separator: data.separator, encoding: data.encoding, header: data.header, sheet: data.sheet ?? '' })
+      setReadingDraft(null)
       setTemplate(data.template)
       setPendingFile(null)
       setPendingDeletion(null)
@@ -1033,7 +1047,7 @@ function ImportView({
           preview={preview.data}
           previewError={preview.error}
           reading={effective}
-          onReading={setReading}
+          onReading={setReadingDraft}
           mapping={mapping}
           pendingFile={pendingFile?.file ?? null}
           onPickFile={(file) => pick.mutate(file)}

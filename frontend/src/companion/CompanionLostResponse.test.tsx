@@ -101,6 +101,9 @@ beforeEach(() => {
         screenReads += 1
         return json({ ok: true })
       }
+      // Contrat du serveur (api/companions.py, turn_state) : aucun tour en mémoire, par
+      // exemple juste après un redémarrage, rend {"state": "idle"} — jamais {} (ticket f025c3fa).
+      if (path.endsWith('/turn')) return json({ state: 'idle' })
       return json({})
     }),
   )
@@ -172,6 +175,33 @@ describe('Volet du compagnon : réponse illisible ou perdue (ticket 00e3c301)', 
     await waitFor(() => expect(resumed).toEqual(['/api/companions/github-copilot/turn/events?after=0']))
     expect(await within(panel).findByText('Réponse stockée par le serveur')).toBeInTheDocument()
     expect(within(panel).queryByText(/L’opération a pu aboutir/)).not.toBeInTheDocument()
+    // Message arrivé (tour retrouvé) : rien n'est rendu, il ne partirait pas en double (ticket 86fb1727).
+    expect(within(panel).getByLabelText('Message au compagnon')).toHaveValue('')
+  })
+
+  it('coupure à l’envoi, serveur sans aucun tour (redémarré) : erreur affichée, « Prêt », nouvel envoi possible (ticket f025c3fa)', async () => {
+    answer = 'network'
+    const panel = await sendMessage()
+    expect(await within(panel).findByText(/n’a pas pu être joint.*L’opération a pu aboutir/)).toBeInTheDocument()
+    await waitFor(() => expect(within(panel).getByText('Prêt')).toBeInTheDocument())
+    // Le message n'est jamais arrivé : il revient dans la saisie (ticket 86fb1727).
+    expect(within(panel).getByLabelText('Message au compagnon')).toHaveValue('bonjour')
+    const user = userEvent.setup()
+    await user.clear(within(panel).getByLabelText('Message au compagnon'))
+    answer = 'html504'
+    await user.type(within(panel).getByLabelText('Message au compagnon'), 'encore{Enter}')
+    expect(await within(panel).findByText(/statut 504.*L’opération a pu aboutir/)).toBeInTheDocument()
+  })
+
+  it('page rouverte, serveur sans aucun tour : ni erreur ni réponse en cours (ticket f025c3fa)', async () => {
+    setup()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Compagnon' }))
+    const panel = await screen.findByRole('complementary', { name: 'GitHub Copilot' })
+    await waitFor(() => expect(within(panel).getByText('Prêt')).toBeInTheDocument())
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+    expect(within(panel).queryByRole('alert')).not.toBeInTheDocument()
+    expect(within(panel).getByText('Prêt')).toBeInTheDocument()
   })
 
   it('refus nommé du serveur : son message, l’écran n’est pas relu', async () => {

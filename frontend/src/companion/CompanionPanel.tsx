@@ -23,6 +23,9 @@ export function CompanionPanel() {
   const { t } = useTranslation()
   const companion = useCompanion()
   const [confirmReset, setConfirmReset] = useState(false)
+  // Échec de la remise à zéro (ticket 81da3cb6) : dit dans le bandeau, qui reste ouvert
+  // pour réessayer ou annuler, au lieu d'une promesse rejetée sans gestionnaire.
+  const [resetError, setResetError] = useState<unknown>(null)
   if (!companion?.companion) return null
   const { label, linked } = companion.companion
   return (
@@ -60,20 +63,38 @@ export function CompanionPanel() {
       {confirmReset ? (
         <div className="companion-confirm" role="alertdialog" aria-label={t('companionNewConversation')}>
           <p>{t('companionResetConfirmText')}</p>
+          {/* Ticket 81da3cb6 : comme le bouton d'en-tête, la confirmation attend la fin d'un
+              tour (envoi, « Renvoyer », reprise à l'ouverture) — vider en plein tour
+              interrompt la réponse. La saisie, elle, reste libre. */}
+          {companion.sending ? <p className="muted small">{t('companionResetWaitTurn')}</p> : null}
+          <ErrorList messages={resetError ? errorMessages(t, resetError) : []} />
           <div className="row">
             <BusyButton
               type="button"
               className="btn btn-danger"
               busy={companion.resetting}
               busyText={t('companionResetBusy')}
+              disabled={companion.sending}
               onClick={async () => {
-                await companion.reset()
-                setConfirmReset(false)
+                setResetError(null)
+                try {
+                  await companion.reset()
+                  setConfirmReset(false)
+                } catch (error) {
+                  setResetError(error)
+                }
               }}
             >
               {t('companionResetConfirm')}
             </BusyButton>
-            <button type="button" className="btn" onClick={() => setConfirmReset(false)}>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => {
+                setConfirmReset(false)
+                setResetError(null)
+              }}
+            >
               {t('cancel')}
             </button>
           </div>
@@ -125,7 +146,7 @@ function Conversation() {
         {companion.messages.map((m) => (
           <StoredBubble key={m.id} message={m} onEdit={setDraft} />
         ))}
-        {live ? <LiveBubbles live={live} /> : null}
+        {live ? <LiveBubbles live={live} echoed={storedEcho(companion.messages, live)} /> : null}
         <div ref={end} />
       </div>
       <ErrorList messages={companion.sendError ? errorMessages(t, companion.sendError) : []} />
@@ -256,7 +277,7 @@ function UserBubble({
                 aria-label={t('companionResendMessage')}
                 title={t('companionResendMessage')}
                 disabled={!companion || companion.sending}
-                onClick={() => companion?.send(text)}
+                onClick={() => void companion?.send(text)}
               >
                 <RetryIcon />
               </button>
@@ -302,12 +323,23 @@ function StoredBubble({ message, onEdit }: { message: CompanionMessage; onEdit: 
   )
 }
 
-function LiveBubbles({ live }: { live: LiveReply }) {
+/** Le message du tour en cours est-il déjà dans la conversation stockée (ticket 84a2fc7b) ?
+ * Le serveur le range dès le tour accepté, la réponse seulement à la fin : relue pendant le
+ * tour (page rouverte, retour sur l'onglet), la conversation finit par lui. Le texte seul
+ * ne suffit pas (« ok » deux fois, ou un tour précédent resté sans réponse) : pour un envoi
+ * d'ici, il faut aussi un message stocké de plus qu'à l'envoi. */
+function storedEcho(messages: CompanionMessage[], live: LiveReply): boolean {
+  const last = messages[messages.length - 1]
+  if (!last || last.role !== 'user' || last.content !== live.prompt) return false
+  return live.storedBefore === undefined || messages.length > live.storedBefore
+}
+
+function LiveBubbles({ live, echoed }: { live: LiveReply; echoed: boolean }) {
   const { t } = useTranslation()
   const text = replyText(live)
   return (
     <>
-      <UserBubble text={live.prompt} files={live.attachments} />
+      {echoed ? null : <UserBubble text={live.prompt} files={live.attachments} />}
       <AssistantRow>
         <Tools tools={live.tools} />
         {live.confirmations.map((request) => (
