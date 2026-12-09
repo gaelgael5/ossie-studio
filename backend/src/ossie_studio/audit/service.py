@@ -26,7 +26,7 @@ import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 import asyncpg
@@ -155,6 +155,10 @@ async def audited_secret_removal(
     connecteur OIDC) : un acte à part, journalisé après celui-ci, seulement si
     le secret est réellement parti (`remove` rend « deleted »)."""
     async with audited(conn, actor, DELETED, "secret", slug) as entry:
+        # Un secret personnel peut désormais partir avec sa connexion (ticket 0c59c37d) :
+        # même détail que la suppression depuis « Mes secrets », lu avant qu'il disparaisse.
+        if await conn.fetchval("SELECT owner_id IS NOT NULL FROM secrets WHERE slug = $1", slug):
+            entry.detail = {"personal": True}
         outcome = await remove()
         entry.skip = outcome != "deleted"
     return outcome
@@ -184,6 +188,16 @@ class AuditFilters:
     since: datetime | None = None
     until: datetime | None = None
     before: datetime | None = None  # curseur : strictement avant
+
+    def __post_init__(self) -> None:
+        # Ticket aaead33a : une date sans fuseau (appel direct de l'API) est lue comme UTC,
+        # pour les deux origines du journal. Comparée telle quelle aux dates des commits
+        # (avec fuseau), elle levait TypeError (500) ; la table, elle, la lisait à l'heure
+        # du serveur. On ne retire jamais le fuseau des commits : l'ordre deviendrait faux.
+        for name in ("since", "until", "before"):
+            moment = getattr(self, name)
+            if moment is not None and moment.tzinfo is None:
+                object.__setattr__(self, name, moment.replace(tzinfo=UTC))
 
 
 async def db_list_audit(

@@ -578,6 +578,31 @@ async def test_enregistrement_accepte_https_et_boucle_locale(
     assert registered == len(ALLOWED_REDIRECTS) + 1
 
 
+async def test_enregistrement_aux_metadonnees_trop_grandes_refuse(
+    app: FastAPI, admin: AsyncClient
+) -> None:
+    """Ticket 9685c84c : `/register` est public et la ligne `oauth_clients` gardait tout
+    ce qui était reçu (près de 1 Mo par appel) ; un client réel tient en quelques Ko."""
+    normal = {
+        "client_name": "Claude Desktop",
+        "redirect_uris": ALLOWED_REDIRECTS,
+        "token_endpoint_auth_method": "none",
+        "contacts": [f"equipe{i}@exemple.org" for i in range(5)],
+    }
+    async with AsyncClient(transport=ASGITransport(app=app), base_url=BASE) as http:
+        accepted = await http.post(f"{BASE}/register", json=normal)
+        assert accepted.status_code == 201, accepted.text
+        for oversized in (
+            {**normal, "client_name": "x" * 20_000},
+            {**normal, "contacts": [f"c{i}@exemple.org" for i in range(2_000)]},
+        ):
+            refused = await http.post(f"{BASE}/register", json=oversized)
+            assert refused.status_code == 400
+            assert refused.json()["error"] == "invalid_client_metadata"
+    async with app.state.pool.acquire() as conn:
+        assert await conn.fetchval("SELECT count(*) FROM oauth_clients") == 1
+
+
 async def _legacy_request(app: FastAPI, http: AsyncClient, redirect_uri: str) -> str:
     """Demande de consentement d'un client enregistré avant le contrôle des adresses."""
     info = OAuthClientInformationFull.model_validate(

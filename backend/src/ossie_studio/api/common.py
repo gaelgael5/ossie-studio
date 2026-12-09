@@ -10,7 +10,7 @@ from ossie_studio.authz.catalog import SPACE_SCOPED
 from ossie_studio.deps import ConnDep, get_current_user
 from ossie_studio.errors import ApiError
 from ossie_studio.models import User
-from ossie_studio.profiles.service import load_capabilities
+from ossie_studio.profiles.service import load_capabilities, load_capabilities_by_space
 
 
 def user_payload(user: User) -> dict[str, str]:
@@ -65,6 +65,29 @@ def require_any_capability(*capabilities: str) -> Callable[..., Awaitable[User]]
     return dependency
 
 
+def require_capability_anywhere(*capabilities: str) -> Callable[..., Awaitable[User]]:
+    """Comme `require_any_capability`, mais une capacité gagnée sur **au moins un**
+    espace (rattachement d'équipe) compte aussi, sur une route sans `space_id`.
+
+    Réservée aux lectures globales qui ne révèlent rien d'un espace et dont un écran
+    d'espace a besoin (ticket aa688624 : parseurs et profils de parsing du formulaire
+    d'une source). Ne pas en faire la règle de `require_any_capability` : une capacité
+    d'espace ouvrirait alors des routes d'administration globales."""
+
+    async def dependency(request: Request, conn: ConnDep) -> User:
+        user = await get_current_user(request, conn)
+        if user is None:
+            raise ApiError("unauthenticated", status_code=401)
+        held = await load_capabilities(conn, user)
+        for space_caps in (await load_capabilities_by_space(conn, user.id)).values():
+            held |= space_caps
+        if not any(c in held for c in capabilities):
+            raise ApiError("forbidden", status_code=403)
+        return user
+
+    return dependency
+
+
 async def require_user(request: Request, conn: ConnDep) -> User:
     """Utilisateur connecté, sans capacité exigée (la route filtre elle-même)."""
     user = await get_current_user(request, conn)
@@ -101,6 +124,8 @@ SpacesBranch = Annotated[User, Depends(require_capability("spaces:branch"))]
 SpacesPublish = Annotated[User, Depends(require_capability("spaces:publish"))]
 SpacesVersion = Annotated[User, Depends(require_capability("spaces:version"))]
 SourcesRead = Annotated[User, Depends(require_capability("sources:read"))]
+# `sources:read` tenu globalement ou sur au moins un espace (ticket aa688624).
+SourcesReadAnywhere = Annotated[User, Depends(require_capability_anywhere("sources:read"))]
 SourcesDeclare = Annotated[User, Depends(require_capability("sources:declare"))]
 SourcesCollect = Annotated[User, Depends(require_capability("sources:collect"))]
 ParsingRead = Annotated[User, Depends(require_capability("parsing:read"))]

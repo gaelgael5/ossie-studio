@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 import asyncpg
+import httpx
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
@@ -268,6 +269,45 @@ async def test_mes_secrets_creer_voir_modifier_supprimer_sans_capacite(
     assert (await ana.delete("/api/me/secrets/jeton-ana")).status_code == 204
     assert (await ana.get("/api/me/secrets")).json()["secrets"] == []
     assert await db_fetchval(app, "SELECT count(*) FROM secrets") == 0
+
+
+async def test_mes_secrets_eprouver_une_connexion_exige_connections_write(
+    admin: AsyncClient, join: Join, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ticket 3f0e7a70 : `verify` fait ouvrir au serveur une connexion vers l'adresse
+    saisie ; sans `connections:write`, refus avant tout appel sortant."""
+    from ossie_studio.databases import registry
+
+    tried: list[str] = []
+    real_get_engine = registry.get_engine
+
+    def spy(engine: str) -> Any:
+        tried.append(engine)
+        return real_get_engine(engine)
+
+    monkeypatch.setattr(registry, "get_engine", spy)
+
+    def body(slug: str, verify: bool) -> dict[str, Any]:
+        sent: dict[str, Any] = {
+            "slug": slug,
+            "label": slug,
+            "category": "postgres",
+            "value": PG_PASSWORD,
+        }
+        return sent | ({"verify": {"engine": "postgres", "params": PG_PARAMS}} if verify else {})
+
+    nobody = await join("rien@example.org")
+    refused = await nobody.post("/api/me/secrets", json=body("pg-rien", True))
+    assert (refused.status_code, refused.json()["error"]) == (403, "forbidden")
+    assert tried == []
+    assert (await nobody.get("/api/me/secrets")).json()["secrets"] == []
+    # Sans `verify`, ranger son secret reste ouvert à toute personne connectée.
+    assert (await nobody.post("/api/me/secrets", json=body("pg-rien", False))).status_code == 201
+
+    manager = await join("gest@example.org", ["connections:read", "connections:write"])
+    verified = await manager.post("/api/me/secrets", json=body("pg-gest", True))
+    assert verified.status_code == 201, verified.text
+    assert tried == ["postgres"]
 
 
 async def test_mes_secrets_seulement_les_categories_d_une_personne(
@@ -661,6 +701,102 @@ async def test_serveur_de_mail_le_secret_doit_pouvoir_etre_choisi(
     )
     assert (await ana.put("/api/mail/server", json=form)).status_code == 200
     assert (await ana.post("/api/mail/server/test", json=form)).json() == {"ok": True}
+
+
+def _recording_listmonk(app: FastAPI, fake: FakeListmonk) -> list[str]:
+    """Branche le faux Listmonk en notant l'hôte de chaque appel sortant."""
+    hosts: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        hosts.append(request.url.host)
+        return fake.handler(request)
+
+    transport = httpx.MockTransport(handler)
+    app.state.http_client_factory = lambda: AsyncClient(transport=transport)
+    return hosts
+
+
+async def test_serveur_de_mail_secret_en_place_vers_autre_adresse_refuse_sans_appel(
+    admin: AsyncClient, app: FastAPI, join: Join
+) -> None:
+    """Ticket 381fa462 : choisir l'adresse où part un secret, c'est le choisir. Le secret
+    en place n'est accepté, sans droit de le choisir, que vers l'adresse enregistrée."""
+    fake = FakeListmonk()
+    hosts = _recording_listmonk(app, fake)
+    api_user, token = LISTMONK_TOKEN.split(":", 1)
+    await _admin_secret(admin, "listmonk", "listmonk", token, username=api_user)
+    form = {"url": LISTMONK_URL, "secret_slug": "listmonk"}
+    assert (await admin.put("/api/mail/server", json=form)).status_code == 200
+    ana = await join("ana@example.org", ["settings:read", "settings:write"])
+    elsewhere = {**form, "url": "https://autre.example"}
+
+    hosts.clear()
+    tested = await ana.post("/api/mail/server/test", json=elsewhere)
+    assert (tested.status_code, tested.json()["error"]) == (400, "mail_secret_invalid")
+    assert hosts == []
+    saved = await ana.put("/api/mail/server", json=elsewhere)
+    assert saved.json()["error_args"]["fields"] == ["mail_secret_invalid"]
+    assert await db_fetchval(app, "SELECT url FROM mail_server") == LISTMONK_URL
+
+    # Même adresse, à la barre finale près : la tolérance du ticket 8b109524 demeure.
+    same = {**form, "url": f"{LISTMONK_URL}/"}
+    assert (await ana.post("/api/mail/server/test", json=same)).json() == {"ok": True}
+    assert (await ana.put("/api/mail/server", json=same)).status_code == 200
+
+    # L'administrateur des secrets, lui, change l'adresse librement.
+    hosts.clear()
+    assert (await admin.post("/api/mail/server/test", json=elsewhere)).json() == {"ok": True}
+    assert hosts == ["autre.example"]
+    # Partagé, le secret peut être choisi : Ana aussi change l'adresse.
+    await _share(admin, "listmonk")
+    assert (await ana.post("/api/mail/server/test", json=elsewhere)).json() == {"ok": True}
+
+
+def _recording_github(app: FastAPI) -> list[str]:
+    """Une forge qui accepte tout jeton et note l'hôte de chaque appel sortant."""
+    hosts: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        hosts.append(request.url.host)
+        return httpx.Response(200, json={"login": "ana"})
+
+    transport = httpx.MockTransport(handler)
+    app.state.http_client_factory = lambda: AsyncClient(transport=transport)
+    return hosts
+
+
+async def test_connexion_de_forge_secret_en_place_vers_autre_adresse_refuse_sans_appel(
+    admin: AsyncClient, app: FastAPI, join: Join
+) -> None:
+    """Ticket 381fa462 : le secret en place d'une connexion ne part pas vers une adresse
+    nouvelle quand la personne ne peut pas le choisir."""
+    hosts = _recording_github(app)
+    await _admin_secret(admin, "gh-commun", "github", GOOD_TOKEN)
+    await _share(admin, "gh-commun")
+    ana = await join("ana@example.org", ["connections:read", "connections:write"])
+    created = await ana.post("/api/connections", json=_connection("gh-commun"))
+    assert created.status_code == 201, created.text
+    url = f"/api/connections/{created.json()['id']}"
+    await _share(admin, "gh-commun", False)
+
+    hosts.clear()
+    moved = {"label": "X", "url": "https://attaquant.example", "secret_slug": "gh-commun"}
+    refused = await ana.put(url, json=moved)
+    assert (refused.status_code, refused.json()["error"]) == (400, "connection_secret_invalid")
+    assert hosts == []
+    row = await db_fetchrow(app, "SELECT label, url FROM connections")
+    assert row is not None and (row["label"], row["url"]) == ("GitHub", "https://github.com")
+
+    # Même adresse, à la barre finale près : accepté, comme avant.
+    kept = await ana.put(url, json={**moved, "url": "https://github.com/"})
+    assert kept.status_code == 200, kept.text
+
+    # Son propre secret : Ana choisit l'adresse librement.
+    await _personal_row(app, "ana@example.org", "gh-ana", "github")
+    hosts.clear()
+    own = await ana.put(url, json={**moved, "secret_slug": "gh-ana"})
+    assert own.status_code == 200, own.text
+    assert hosts == ["attaquant.example"]
 
 
 async def test_reglage_d_un_compagnon_le_secret_doit_pouvoir_etre_choisi(

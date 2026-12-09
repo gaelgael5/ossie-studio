@@ -471,6 +471,9 @@ export interface Connection {
   secret_slug: string
   secret_label: string
   secret_used_by_others: number
+  /** La case « supprimer aussi le secret » aura un effet : secret de l'appelant, ou sans
+   * propriétaire avec `secrets:write` (ticket 0c59c37d). */
+  secret_deletable?: boolean
   used_by_spaces: number
   used_by_sources: number
   /** Connexions par personne (08/12/2026) : à moi, à l'application (sans propriétaire), ou
@@ -503,6 +506,9 @@ export interface DbConnectionItem {
   secret_slug: string
   secret_label: string
   secret_used_by_others: number
+  /** La case « supprimer aussi le secret » aura un effet : secret de l'appelant, ou sans
+   * propriétaire avec `secrets:write` (ticket 0c59c37d). */
+  secret_deletable?: boolean
   /** Sources publiées qui citent la connexion, tous espaces confondus (ticket 7d7afcd3).
    * Absent d'une réponse d'avant ce compteur. */
   used_by_sources?: number

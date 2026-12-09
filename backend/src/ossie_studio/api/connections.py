@@ -38,7 +38,12 @@ from ossie_studio.errors import ApiError
 from ossie_studio.forges.base import ForgeError
 from ossie_studio.forges.registry import get_strategy, list_form_specs
 from ossie_studio.models import Connection, User
-from ossie_studio.secretstore.access import db_remove_secret_with_object
+from ossie_studio.secretstore.access import (
+    SecretActor,
+    can_remove_with_object,
+    db_remove_secret_with_object,
+    secret_actor,
+)
 from ossie_studio.secretstore.service import db_get_secret, resolve_secret_value
 from ossie_studio.secretstore.usages import db_count_secret_usages
 from ossie_studio.slugs import is_valid_slug
@@ -107,7 +112,11 @@ async def _visible(
 
 
 async def _row(
-    conn: ConnDep, c: Connection, who: ownership.Viewer, citing: dict[str, int]
+    conn: ConnDep,
+    c: Connection,
+    who: ownership.Viewer,
+    citing: dict[str, int],
+    actor: SecretActor,
 ) -> dict[str, object]:
     secret = await db_get_secret(conn, c.secret_slug)
     others = await db_count_secret_usages(conn, c.secret_slug, exclude=("connections", c.id))
@@ -117,6 +126,9 @@ async def _row(
         "secret_slug": c.secret_slug,
         "secret_label": secret.label if secret is not None else c.secret_slug,
         "secret_used_by_others": others,
+        # La case « supprimer aussi le secret » n'est proposée que si elle aura un
+        # effet (ticket 0c59c37d) : la suppression répond 204 quelle que soit l'issue.
+        "secret_deletable": secret is not None and can_remove_with_object(secret, actor),
         # « Utilisée par » : les espaces Git, et les sources publiées qui la citent
         # (`citing`, lu dans l'index des documents — ticket 7d7afcd3).
         "used_by_spaces": len(spaces),
@@ -132,7 +144,8 @@ async def list_connections(conn: ConnDep, user: ConnectionsRead) -> dict[str, ob
         c for c in await db_list_connections(conn) if ownership.can_see(c.owner_id, c.shared, who)
     ]
     citing = await db_citing_counts(conn, FORGES)
-    return {"connections": [await _row(conn, c, who, citing) for c in connections]}
+    actor = await secret_actor(conn, user)
+    return {"connections": [await _row(conn, c, who, citing, actor) for c in connections]}
 
 
 @router.get("/forges")
@@ -288,16 +301,19 @@ async def update_connection(
     errors = validate_connection(body.label, current.forge, body.url, body.secret_slug)
     if errors:
         raise ApiError("invalid_request", status_code=400, fields=errors)
+    url = body.url.strip().rstrip("/")
     # Le secret déjà enregistré reste accepté ; un autre doit pouvoir être choisi par
-    # l'appelant (ticket 8b109524).
+    # l'appelant (ticket 8b109524). Vers une autre adresse, le secret en place doit lui
+    # aussi pouvoir être choisi (ticket 381fa462) : la vérification ci-dessous lui
+    # enverrait le jeton.
+    same_url = url == current.url.rstrip("/")
     secret = await ownership.db_connection_secret(
-        conn, user, body.secret_slug.strip(), saved=current.secret_slug
+        conn, user, body.secret_slug.strip(), saved=current.secret_slug if same_url else None
     )
     if secret is None or secret.category != current.forge:
         raise ApiError("connection_secret_invalid", status_code=400, slug=body.secret_slug.strip())
     token = (await resolve_secret_value(conn, crypto, secret.slug)).reveal()
 
-    url = body.url.strip().rstrip("/")
     # Vérification AVANT d'écrire : une modification refusée par la forge laisse
     # la connexion telle qu'elle était (les espaces qui s'en servent continuent).
     async with http_client_factory() as client:
@@ -398,4 +414,5 @@ async def set_connection_shared(
         await ownership.db_set_shared(conn, "connections", connection_id, body.shared)
     updated = await db_get_connection(conn, connection_id)
     assert updated is not None
-    return await _row(conn, updated, who, await db_citing_counts(conn, FORGES))
+    citing = await db_citing_counts(conn, FORGES)
+    return await _row(conn, updated, who, citing, await secret_actor(conn, user))

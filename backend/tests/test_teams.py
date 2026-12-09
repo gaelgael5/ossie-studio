@@ -537,6 +537,43 @@ async def test_api_renommer_et_supprimer_equipe(admin: AsyncClient, app: FastAPI
     assert "Trois" not in names and "Deux" in names
 
 
+async def test_api_renommer_equipe_oidc_refuse_les_droits_restent(
+    admin: AsyncClient, app: FastAPI
+) -> None:
+    # Ticket 9b3c392d : l'identité d'une équipe OIDC est son nom ; renommée, la
+    # connexion suivante recréait `grp-data` sans profil et retirait l'ancienne.
+    cid = await _connector(app)
+    editor = await _profile(app, "Éditeur", ["curation:read"])
+    user = await _user(app, "membre-oidc@example.org")
+    async with app.state.pool.acquire() as conn:
+        await apply_team_mapping(conn, cid, "g", {"g": ["grp-data"]}, user)
+        team_id = await conn.fetchval("SELECT id FROM teams WHERE name = 'grp-data'")
+        await db_set_team_profile(conn, team_id, editor)
+    refused = await admin.put(f"/api/teams/{team_id}", json={"name": "Data"})
+    assert refused.status_code == 409
+    assert refused.json()["error"] == "team_oidc_rename_refused"
+    async with app.state.pool.acquire() as conn:
+        await apply_team_mapping(conn, cid, "g", {"g": ["grp-data"]}, user)
+    assert await _memberships(app, user) == [("grp-data", "oidc")]
+    assert "curation:read" in await _caps(app, user)
+
+
+async def test_api_renommer_equipe_manuelle_aux_membres_oidc_refuse(
+    admin: AsyncClient, app: FastAPI
+) -> None:
+    # Ticket 9b3c392d, critère 4 : une équipe créée à la main dont le nom est aussi une
+    # valeur de claim ; ses membres OIDC la perdraient de même à leur connexion.
+    cid = await _connector(app)
+    async with app.state.pool.acquire() as conn:
+        team = await db_create_team_manual(conn, "grp-mixte")
+    user = await _user(app, "mixte@example.org")
+    async with app.state.pool.acquire() as conn:
+        await apply_team_mapping(conn, cid, "g", {"g": ["grp-mixte"]}, user)
+    refused = await admin.put(f"/api/teams/{team.id}", json={"name": "Mixte"})
+    assert (refused.status_code, refused.json()["error"]) == (409, "team_oidc_rename_refused")
+    assert await _memberships(app, user) == [("grp-mixte", "oidc")]
+
+
 async def test_creation_manuelle_avec_slug_et_renommage_qui_le_garde(
     client: AsyncClient, app: FastAPI
 ) -> None:

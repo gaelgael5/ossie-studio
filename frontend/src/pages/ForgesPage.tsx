@@ -258,7 +258,9 @@ export function ForgesPage() {
                                   count: c.secret_used_by_others,
                                 })}
                               </span>
-                            ) : (
+                            ) : !c.secret_deletable ? null : (
+                              // Ticket 0c59c37d : la case n'est proposée que si le secret partira
+                              // (le serveur répond 204 même quand il le garde).
                               <label className="check">
                                 <input
                                   type="checkbox"

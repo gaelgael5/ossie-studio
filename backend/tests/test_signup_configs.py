@@ -275,6 +275,33 @@ async def test_profil_d_une_configuration_non_supprimable(
     assert refused.json()["error"] == "profile_in_signup_config"
 
 
+async def test_equipe_d_une_configuration_non_supprimable_par_la_page(
+    client: AsyncClient, app: FastAPI
+) -> None:
+    """Ticket dc11f53b : supprimer l'équipe de la seule configuration emportait celle-ci
+    (cascade) et « aucune configuration → aucune contrainte » ouvrait l'inscription à
+    toutes les adresses."""
+    await bootstrap_admin(client)
+    team = await _team(app, "Collaborateurs")
+    other = await _team(app, "Autres")
+    await _save(client, [{"domains": ["exemple.fr"], "team_id": str(team)}])
+
+    refused = await client.delete(f"/api/teams/{team}")
+    assert refused.status_code == 409
+    assert refused.json() == {"error": "team_in_signup_config", "error_args": {"count": 1}}
+    assert await db_fetchval(app, "SELECT count(*) FROM teams WHERE id = $1", team) == 1
+    async with app.state.pool.acquire() as conn:
+        assert await db_resolve_arrival(conn, "x@ailleurs.com", verified=True) is None
+
+    # Une équipe qu'aucune configuration ne vise se supprime comme avant.
+    assert (await client.delete(f"/api/teams/{other}")).status_code == 200
+    # L'équipe retirée de la configuration, sa suppression passe.
+    await _save(client, [{"domains": ["exemple.fr"]}])
+    assert (await client.delete(f"/api/teams/{team}")).status_code == 200
+    async with app.state.pool.acquire() as conn:
+        assert await db_resolve_arrival(conn, "x@ailleurs.com", verified=True) is None
+
+
 async def test_sans_droit_de_modifier_lecture_seule(client: AsyncClient, app: FastAPI) -> None:
     await bootstrap_admin(client)
     await create_plain_user(app, "lecteur@ossie.test", "motdepasse-solide-1")

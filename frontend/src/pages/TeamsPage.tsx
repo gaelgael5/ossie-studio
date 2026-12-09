@@ -151,9 +151,13 @@ export function TeamsPage() {
                     </td>
                     <td>
                       <div className="actions">
+                        {/* Ticket 9b3c392d : le nom d'une équipe OIDC est la valeur du claim ;
+                            renommée, ses membres la perdraient à leur connexion suivante. */}
                         <button
                           type="button"
                           className="btn btn-sm"
+                          disabled={team.origin === 'oidc'}
+                          title={team.origin === 'oidc' ? t('teamsRenameOidcHint') : undefined}
                           onClick={() => {
                             setMessages([])
                             const name = window.prompt(t('teamsRenamePrompt'), team.name)?.trim()

@@ -10,6 +10,7 @@ consentement de l'IHM, qui émet le code (voir `api/oauth.py`).
 
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import datetime
 
@@ -45,6 +46,8 @@ from ossie_studio.oauth.service import (
 log = structlog.get_logger(__name__)
 
 CONSENT_PATH = "/oauth/consent"
+# Taille maximale des métadonnées d'un client enregistré (JSON sérialisé).
+MAX_CLIENT_METADATA_CHARS = 8_192
 
 
 class OssieAuthorizationCode(AuthorizationCode):
@@ -117,6 +120,15 @@ class OssieOAuthProvider:
                 "(localhost, 127.0.0.1, [::1])",
             )
         metadata = client_info.model_dump(mode="json", exclude={"client_secret"}, exclude_none=True)
+        # Ticket 9685c84c : `/register` est public et la ligne garde tout ce qui est reçu ;
+        # sans borne, un anonyme écrit près de 1 Mo par appel. Un client réel tient en
+        # quelques Ko (adresses de retour, nom, contacts).
+        if len(json.dumps(metadata)) > MAX_CLIENT_METADATA_CHARS:
+            log.warning("oauth_client_registration_refused", reason="metadata_too_large")
+            raise RegistrationError(
+                "invalid_client_metadata",
+                f"client metadata must not exceed {MAX_CLIENT_METADATA_CHARS} characters",
+            )
         secret = client_info.client_secret
         async with self._pool.acquire() as conn:
             await conn.execute(

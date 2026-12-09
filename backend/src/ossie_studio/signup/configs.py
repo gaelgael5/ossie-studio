@@ -178,6 +178,11 @@ async def db_replace_configs(
         )
 
 
+async def db_count_configs_for_team(conn: asyncpg.Connection, team_id: uuid.UUID) -> int:
+    value = await conn.fetchval("SELECT count(*) FROM signup_configs WHERE team_id = $1", team_id)
+    return int(value or 0)
+
+
 async def db_count_configs_for_profile(conn: asyncpg.Connection, profile_id: uuid.UUID) -> int:
     value = await conn.fetchval(
         "SELECT count(*) FROM signup_configs WHERE profile_id = $1", profile_id

@@ -5340,6 +5340,7 @@ export const fr = {
     teamsColActions: 'Actions',
     teamsProfileNone: '— aucun —',
     teamsRename: 'Renommer',
+    teamsRenameOidcHint: 'Équipe venue de l’annuaire : son nom est la valeur du claim OIDC, la renommer ferait perdre leurs droits à ses membres.',
     teamsRenamePrompt: 'Nouveau nom de l’équipe',
     teamsDelete: 'Supprimer',
     teamsConfirmDelete: 'Supprimer l’équipe « {{name}} » et ses rattachements ?',
@@ -7771,6 +7772,8 @@ export const fr = {
       mapping_not_found: 'Correspondance introuvable.',
       team_not_found: 'Équipe introuvable.',
       team_name_taken: 'Ce nom d’équipe est déjà pris.',
+      team_oidc_rename_refused: 'Cette équipe est désignée par l’annuaire (claim OIDC) : son nom ne peut pas changer, sinon ses membres perdraient leurs droits à leur prochaine connexion.',
+      team_in_signup_config: 'Cette équipe est visée par {{count}} configuration(s) d’inscription : retirez-la d’abord (Réglages > Inscriptions), sinon l’inscription changerait de règle.',
     },
   },
 }

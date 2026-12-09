@@ -135,6 +135,17 @@ async def db_set_team_profile(
     await conn.execute("UPDATE teams SET profile_id = $2 WHERE id = $1", team_id, profile_id)
 
 
+async def db_team_bound_to_claim(conn: asyncpg.Connection, team_id: uuid.UUID) -> bool:
+    """L'équipe est-elle désignée par un claim OIDC : créée par une connexion, ou suivie
+    par au moins un rattachement d'origine OIDC ? False pour une équipe inconnue."""
+    bound = await conn.fetchval(
+        "SELECT origin = 'oidc' OR EXISTS (SELECT 1 FROM user_teams "
+        "WHERE team_id = t.id AND origin = 'oidc') FROM teams t WHERE t.id = $1",
+        team_id,
+    )
+    return bool(bound)
+
+
 async def db_rename_team(conn: asyncpg.Connection, team_id: uuid.UUID, name: str) -> None:
     """Renomme une équipe. Lève TeamNotFoundError / TeamNameTakenError."""
     if await conn.fetchval("SELECT 1 FROM teams WHERE id = $1", team_id) is None:

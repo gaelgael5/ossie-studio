@@ -162,11 +162,23 @@ async def resolve_secret_value_for(
     return decrypt_secret(crypto, secret)
 
 
+def can_remove_with_object(secret: Secret, actor: SecretActor) -> bool:
+    """`actor` peut-il supprimer ce secret avec l'objet qui le désigne ? Son propre secret,
+    oui (ticket 0c59c37d : les connexions par personne citent le secret de la personne) ;
+    celui d'une autre personne, jamais ; un secret sans propriétaire, partagé ou non,
+    seulement par la main de l'administrateur (`secrets:write`, ticket 8b109524)."""
+    if secret.owner_id is not None:
+        return secret.owner_id == actor.user_id
+    return actor.admin_write
+
+
 async def db_remove_secret_with_object(conn: asyncpg.Connection, user: User, slug: str) -> str:
     """Suppression d'un secret demandée avec celle de l'objet qui le désignait (connexion,
     connecteur OIDC) : « deleted », « in_use », « not_found », ou « kept » si `user` n'a
-    pas le droit de supprimer ce secret (`secrets:write`) — un secret sans propriétaire,
-    partagé ou non, ne part que par la main de l'administrateur."""
-    if not (await secret_actor(conn, user)).admin_write:
+    pas le droit de supprimer ce secret (`can_remove_with_object`)."""
+    secret = await db_get_secret(conn, slug)
+    if secret is None:
+        return "not_found"
+    if not can_remove_with_object(secret, await secret_actor(conn, user)):
         return "kept"
-    return await db_delete_secret_if_unused(conn, slug)
+    return await db_delete_secret_if_unused(conn, slug, owner_id=secret.owner_id)

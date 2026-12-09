@@ -119,7 +119,13 @@ async def oidc_callback(
         await resolve_secret_value(conn, crypto, connector.client_secret_slug)
     ).reveal()
     async with http_client_factory() as client:
-        metadata = await discover(client, connector.issuer)
+        try:
+            metadata = await discover(client, connector.issuer)
+        except DiscoveryError:
+            # Ticket 626fd6aa : une panne du fournisseur au retour ramène à l'écran de
+            # connexion, comme au départ ; non rattrapée, elle donnait une page 500.
+            log.warning("oidc_discovery_failed", issuer=connector.issuer, step="callback")
+            return _login_redirect("oidc_issuer_unreachable")
         try:
             token_response = await exchange_code(
                 client,

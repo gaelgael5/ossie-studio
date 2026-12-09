@@ -11,6 +11,7 @@ from ossie_studio.audit.service import CREATED, DELETED, UPDATED, audited
 from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
 from ossie_studio.profiles.service import db_get_profile
+from ossie_studio.signup.configs import db_count_configs_for_team
 from ossie_studio.slugs import is_valid_slug
 from ossie_studio.teams.service import (
     TeamNameTakenError,
@@ -20,6 +21,7 @@ from ossie_studio.teams.service import (
     db_list_teams_detail,
     db_rename_team,
     db_set_team_profile,
+    db_team_bound_to_claim,
 )
 
 log = structlog.get_logger(__name__)
@@ -75,6 +77,12 @@ async def rename_team(
     name = body.name.strip()
     if not name:
         raise ApiError("invalid_request", status_code=400, fields=["team_name_required"])
+    if await db_team_bound_to_claim(conn, team_id):
+        # Ticket 9b3c392d : l'identité d'une équipe OIDC est son nom (valeur exacte du
+        # claim). Renommée, la connexion suivante de chaque membre recréerait l'équipe
+        # sans profil ni espace et retirerait l'ancienne : on refuse plutôt que de perdre
+        # des droits en silence. Garder un libellé à part du claim demanderait une colonne.
+        raise ApiError("team_oidc_rename_refused", status_code=409)
     try:
         async with audited(conn, user, UPDATED, "team", team_id, name, {"change": "renamed"}):
             await db_rename_team(conn, team_id, name)
@@ -87,6 +95,12 @@ async def rename_team(
 
 @router.delete("/{team_id}")
 async def delete_team(conn: ConnDep, user: UsersWrite, team_id: uuid.UUID) -> dict[str, bool]:
+    configs = await db_count_configs_for_team(conn, team_id)
+    if configs > 0:
+        # Ticket dc11f53b : la cascade en base emporterait la configuration, et sans
+        # configuration l'inscription est ouverte à tous ; on refuse, comme pour un profil
+        # (`profile_in_signup_config`). La cascade reste comme filet pour le SQL direct.
+        raise ApiError("team_in_signup_config", status_code=409, count=configs)
     name = await conn.fetchval("SELECT name FROM teams WHERE id = $1", team_id)
     async with audited(conn, user, DELETED, "team", team_id, name or "") as entry:
         deleted = await db_delete_team(conn, team_id)

@@ -115,6 +115,8 @@
   "mapping_not_found",
   "team_not_found",
   "team_name_taken",
+  "team_in_signup_config",
+  "team_oidc_rename_refused",
   "db_connection_duplicate",
   "db_connection_slug_taken",
   "db_connection_not_found",

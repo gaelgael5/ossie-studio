@@ -90,3 +90,22 @@ describe('DatabasesSection — sources qui citent une connexion', () => {
     expect(screen.getByText('PG ventes')).toBeInTheDocument()
   })
 })
+
+describe('DatabasesSection — supprimer aussi le secret (ticket 0c59c37d)', () => {
+  it('ne propose la case que si la suppression du secret aura un effet', async () => {
+    setup([row({ secret_deletable: false })])
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Supprimer' }))
+    expect(screen.getByRole('button', { name: 'Confirmer la suppression' })).toBeInTheDocument()
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+  })
+
+  it('propose la case pour un secret que la personne peut supprimer', async () => {
+    const deleted = setup([row({ secret_deletable: true })])
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Supprimer' }))
+    await user.click(screen.getByRole('checkbox'))
+    await user.click(screen.getByRole('button', { name: 'Confirmer la suppression' }))
+    expect(deleted).toEqual(['/api/db-connections/pg-1?delete_secret=true'])
+  })
+})

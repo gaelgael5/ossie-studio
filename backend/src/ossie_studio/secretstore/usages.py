@@ -14,6 +14,7 @@ nom de la personne qui les lance : ils ne sont pas dans ce registre.
 
 from __future__ import annotations
 
+import uuid
 from dataclasses import dataclass
 
 import asyncpg
@@ -107,18 +108,23 @@ async def db_list_secret_usages(conn: asyncpg.Connection, slug: str) -> list[dic
     return usages
 
 
-async def db_delete_secret_if_unused(conn: asyncpg.Connection, slug: str) -> str:
+async def db_delete_secret_if_unused(
+    conn: asyncpg.Connection, slug: str, *, owner_id: uuid.UUID | None = None
+) -> str:
     """Supprime le secret s'il n'est utilisé par rien : « deleted », « in_use » ou
     « not_found ». Vérification et suppression dans la même transaction ; la
     contrainte de clé étrangère (ON DELETE RESTRICT) est le garde-fou ultime
-    contre un usage apparu entre-temps. Seul un secret sans propriétaire part ainsi :
-    les objets du registre n'en désignent pas d'autre (ticket 8b109524)."""
+    contre un usage apparu entre-temps. Seul le secret du propriétaire `owner_id` part
+    (None : un secret sans propriétaire, ticket 8b109524) ; le droit de l'appelant est
+    vérifié avant (`can_remove_with_object`), ce filtre en est le second verrou."""
     async with conn.transaction():
         if await db_count_secret_usages(conn, slug) > 0:
             return "in_use"
         try:
             result: str = await conn.execute(
-                "DELETE FROM secrets WHERE slug = $1 AND owner_id IS NULL", slug
+                "DELETE FROM secrets WHERE slug = $1 AND owner_id IS NOT DISTINCT FROM $2",
+                slug,
+                owner_id,
             )
         except asyncpg.ForeignKeyViolationError:
             return "in_use"

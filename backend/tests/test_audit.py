@@ -109,6 +109,11 @@ async def test_filtres_pagination_et_etat_vide(admin_client: AsyncClient) -> Non
     assert await _events(admin_client, actor="personne-inconnue") == []
     future = datetime(2999, 1, 1, tzinfo=UTC).isoformat()
     assert await _events(admin_client, since=future) == []
+    # Ticket aaead33a : sans fuseau (appel direct), même règle : lue comme UTC.
+    assert await _events(admin_client, since="2999-01-01T00:00:00") == []
+    assert len(await _events(admin_client, since="2000-01-01")) == 3
+    malformed = await admin_client.get("/api/audit", params={"since": "hier"})
+    assert malformed.status_code == 422
 
 
 async def test_lignes_immuables(app: FastAPI, admin_client: AsyncClient) -> None:
@@ -207,3 +212,25 @@ def test_evenements_de_gouvernance_depuis_git() -> None:
     assert events[0].origin == "git" and events[0].detail["commit"] == "b" * 12
     only = governance_events(commits, AuditFilters(object_type="governed_tag"))
     assert [e.object_id for e in only] == ["rgpd"]
+
+
+@pytest.mark.parametrize("field", ["since", "until", "before"])
+def test_filtre_de_date_sans_fuseau_compris_comme_utc(field: str) -> None:
+    """Ticket aaead33a : une date sans fuseau (`?since=2026-12-05T08:30:00`) comparée à
+    celle d'un commit (`git log %aI`, avec fuseau) levait `TypeError`, donc un 500."""
+    commit = PathCommit(
+        "c" * 40, "Ana", "2026-12-05T10:00:00+01:00", "tag", (("M", "governance/tags/pii.yaml"),)
+    )
+    # Le commit est à 09:00 UTC : 08:30 le précède, 09:30 le suit (valeurs discriminantes,
+    # fausses si la date naïve était lue à l'heure de Paris).
+    early, late = datetime(2026, 12, 5, 8, 30), datetime(2026, 12, 5, 9, 30)
+    kept_with_early = {"since": 1, "until": 0, "before": 0}[field]
+    build = {
+        "since": lambda m: AuditFilters(since=m),
+        "until": lambda m: AuditFilters(until=m),
+        "before": lambda m: AuditFilters(before=m),
+    }[field]
+    for moment, expected in ((early, kept_with_early), (late, 1 - kept_with_early)):
+        filters = build(moment)
+        assert len(governance_events([commit], filters)) == expected, (field, moment)
+        assert getattr(filters, field) == moment.replace(tzinfo=UTC)

@@ -3,7 +3,7 @@ from __future__ import annotations
 from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict
 
-from ossie_studio.api.common import ParsingManage, ParsingRead, SourcesRead
+from ossie_studio.api.common import ParsingManage, ParsingRead, SourcesReadAnywhere
 from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
 from ossie_studio.parsers.base import Plugin
@@ -45,9 +45,9 @@ def _plugin_payload(plugin: Plugin, stored: dict[str, str]) -> dict[str, object]
 
 
 @router.get("/code-plugins")
-async def list_code_plugins(_: SourcesRead) -> dict[str, object]:
+async def list_code_plugins(_: SourcesReadAnywhere) -> dict[str, object]:
     """Les parseurs de code choisissables sur une source Git (pour l'écran de
-    déclaration). Accessible dès qu'on peut voir les sources."""
+    déclaration). Accessible dès qu'on peut voir les sources, fût-ce d'un seul espace."""
     return {"plugins": [{"id": p.id, "label": p.label, "globs": p.globs()} for p in code_plugins()]}
 
 

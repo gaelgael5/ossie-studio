@@ -5,6 +5,9 @@ import uuid
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
+from starlette.applications import Starlette
+from starlette.responses import Response
+from starlette.routing import Route
 
 from ossie_studio.models import ROLE_ADMIN
 from tests.conftest import bootstrap_admin, db_fetch, db_fetchval, wire_fake_idp
@@ -145,3 +148,32 @@ async def test_deuxieme_login_email_change_meme_compte(
     assert response.headers["location"] == "/"
     identities = await db_fetch(app, "SELECT id FROM user_identities")
     assert len(identities) == 1  # retrouvé par (issuer, sub), aucun doublon
+
+
+async def _down(_: object) -> Response:
+    return Response("indisponible", status_code=503)
+
+
+@pytest.mark.parametrize("panne", ["injoignable", "autre_emetteur"])
+async def test_decouverte_en_panne_au_retour_ramene_a_la_connexion(
+    flow: tuple[AsyncClient, FakeIdP, uuid.UUID], app: FastAPI, panne: str
+) -> None:
+    """Ticket 626fd6aa : la découverte qui échoue au retour donnait une page 500."""
+    client, idp, connector_id = flow
+    idp.set_next_user(sub="sub-p", email="panne@example.org", email_verified=True)
+    start = await client.get(f"/auth/oidc/{connector_id}/login")
+    async with AsyncClient(
+        transport=ASGITransport(app=idp.app()), base_url="http://idp.test"
+    ) as idp_client:
+        callback_url = (await idp_client.get(start.headers["location"])).headers["location"]
+    if panne == "injoignable":
+        wire_fake_idp(app, Starlette(routes=[Route("/{path:path}", _down)]))
+    else:
+        idp.issuer = "http://idp.test/realms/autre"
+    response = await client.get(callback_url)
+    assert response.status_code == 303
+    assert split_query(response.headers["location"])["error"] == "oidc_issuer_unreachable"
+    assert (await client.get("/api/session")).json()["authenticated"] is False
+    # L'état du parcours est consommé : le même retour ne peut pas être rejoué.
+    again = await client.get(callback_url)
+    assert split_query(again.headers["location"])["error"] == "oidc_flow_invalid"

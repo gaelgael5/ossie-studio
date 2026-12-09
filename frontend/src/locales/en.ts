@@ -5327,6 +5327,7 @@ export const en = {
     teamsColActions: 'Actions',
     teamsProfileNone: '— none —',
     teamsRename: 'Rename',
+    teamsRenameOidcHint: 'Team from the directory: its name is the OIDC claim value; renaming it would strip its members of their rights.',
     teamsRenamePrompt: 'New team name',
     teamsDelete: 'Delete',
     teamsConfirmDelete: 'Delete team “{{name}}” and its memberships?',
@@ -7750,6 +7751,8 @@ export const en = {
       mapping_not_found: 'Mapping not found.',
       team_not_found: 'Team not found.',
       team_name_taken: 'That team name is already taken.',
+      team_oidc_rename_refused: 'This team is designated by the directory (OIDC claim): its name cannot change, otherwise its members would lose their rights at their next sign-in.',
+      team_in_signup_config: 'This team is targeted by {{count}} sign-up configuration(s): remove it from them first (Settings > Sign-ups), otherwise the sign-up rule would change.',
     },
   },
 }
