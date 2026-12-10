@@ -46,6 +46,15 @@ class FakeDiagram extends HTMLElement {
   save() {
     return { modele: { id: 'MOD-BOUTIQUE' }, graphique: { vues: {} }, nouvellesRelations: [] }
   }
+  // La vue affichée : la première à l'ouverture, comme le vrai composant.
+  shownView = 'VUE-PRINCIPALE'
+  get editor() {
+    return { getDiagram: () => ({ get: () => undefined }), currentVue: { id: this.shownView } }
+  }
+  setCurrentVue(vueId: string) {
+    this.shownView = vueId
+    return Promise.resolve()
+  }
   select(detail: Record<string, unknown>) {
     this.dispatchEvent(new CustomEvent('selection', { detail }))
   }
@@ -317,6 +326,26 @@ describe('modèle : dessin inerte pendant l’enregistrement et la relecture (d�
     expect(host()).not.toHaveAttribute('inert')
     expect(frozenNote()).toBeNull()
     expect(server.puts).toHaveLength(1)
+  })
+
+  it('après l’enregistrement, le dessin rouvert reste sur la vue en cours (Gael, 10/12/2026)', async () => {
+    setup()
+    const user = userEvent.setup()
+    await changeDrawing()
+    const first = await diagram()
+    await act(() => first.setCurrentVue('VUE-APPLICATIONS'))
+    await user.click(saveButton())
+    await reloaded(2)
+    await waitFor(() => expect(FakeDiagram.instances[1].shownView).toBe('VUE-APPLICATIONS'))
+  })
+
+  it('sans changement de vue, le dessin rouvert reste sur la première', async () => {
+    setup()
+    const user = userEvent.setup()
+    await changeDrawing()
+    await user.click(saveButton())
+    await reloaded(2)
+    expect(FakeDiagram.instances[1].shownView).toBe('VUE-PRINCIPALE')
   })
 
   it('le modèle relu est identique : l’élément n’est pas recréé et le dessin redevient utilisable', async () => {
