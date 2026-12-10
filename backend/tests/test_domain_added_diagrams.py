@@ -223,8 +223,9 @@ HOMONYM = ("gamma", "Client web")  # même nom, autre domaine : jamais touché
 
 def _cross_domains(root: Path) -> None:
     """`ventes` (le dataset à renommer), `alpha` et `beta` qui le citent dans leurs
-    diagrammes, `gamma` qui a un dataset du même nom, et des fichiers qui ne doivent pas
-    bouger : un diagramme qui ne cite pas le dataset, un illisible, un d'un domaine absent."""
+    diagrammes, `gamma` qui a un dataset du même nom, le diagramme d'un domaine absent qui
+    le cite, et des fichiers qui ne doivent pas bouger : un diagramme qui ne cite pas le
+    dataset, un illisible."""
     write_domain(root, _ventes())
     for name in ("alpha", "beta"):
         write_domain(root, Domain(name=name, label=name.capitalize()))
@@ -257,11 +258,17 @@ def _cross_domains(root: Path) -> None:
     added("beta", AddedDiagram("", "Sans lui", [DiagramObject("ventes", "Commande", None)], []))
     added("gamma", AddedDiagram("", "Vue G", [DiagramObject(*HOMONYM, {"x": 1, "y": 2})], []))
     _put(root, "alpha.casse.diagram.class.yaml", {"version": 1, "objects": "x"})
-    # Le fichier d'un domaine qui n'existe pas (aucun `orphelin.domain.yaml`).
+    # Le diagramme d'un domaine qui n'existe plus (aucun `orphelin.domain.yaml`) : il suit
+    # le renommage lui aussi (décision de Gael du 10 décembre 2026).
     _put(
         root,
         "orphelin.vue-o.diagram.class.yaml",
-        {"version": 1, "name": "Vue O", "objects": [{"domain": "ventes", "dataset": "Client web"}]},
+        {
+            "version": 1,
+            "name": "Vue O",
+            "objects": [{"domain": "ventes", "dataset": "Client web"}],
+            "links": [],
+        },
     )
 
 
@@ -307,10 +314,11 @@ def test_un_dataset_renomme_est_suivi_par_les_diagrammes_des_autres_domaines(
 
 
 def test_seuls_les_diagrammes_qui_citent_le_dataset_changent(tmp_path: Path) -> None:
-    """Critères 3, 4 et 6 : hors du domaine renommé, seuls les deux diagrammes qui citent
-    le dataset changent, et seulement aux lignes de ses références. Un diagramme qui ne le
-    cite pas, celui de `gamma`, le fichier illisible et celui d'un domaine absent sont
-    identiques octet pour octet ; le renommage aboutit malgré le fichier illisible."""
+    """Critères 3, 4 et 6 : hors du domaine renommé, seuls les trois diagrammes qui citent
+    le dataset changent (dont celui d'un domaine absent, décision de Gael du 10 décembre
+    2026), et seulement aux lignes de ses références. Un diagramme qui ne le cite pas,
+    celui de `gamma` et le fichier illisible sont identiques octet pour octet ; le
+    renommage aboutit malgré le fichier illisible."""
     _cross_domains(tmp_path)
     before = _bytes(tmp_path)
     _rename_client(tmp_path)
@@ -321,8 +329,13 @@ def test_seuls_les_diagrammes_qui_citent_le_dataset_changent(tmp_path: Path) -> 
         for name in before.keys() | after.keys()
         if not name.startswith("ventes.") and before.get(name) != after.get(name)
     }
-    assert changed == {"alpha.vue-a.diagram.class.yaml", "beta.vue-b.diagram.class.yaml"}
-    for name in ("alpha.vue-a.diagram.class.yaml", "beta.vue-b.diagram.class.yaml"):
+    followers = (
+        "alpha.vue-a.diagram.class.yaml",
+        "beta.vue-b.diagram.class.yaml",
+        "orphelin.vue-o.diagram.class.yaml",
+    )
+    assert changed == set(followers)
+    for name in followers:
         old = before[name].decode("utf-8").splitlines()
         new = after[name].decode("utf-8").splitlines()
         # Une ligne d'objet peut ouvrir l'élément de liste (`- dataset: …`).

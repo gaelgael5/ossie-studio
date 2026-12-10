@@ -955,7 +955,7 @@ def write_domain(root: Path, domain: Domain) -> None:
     for name, doc in documents.items():
         # Aller-retour (14bb8eb8) : seules les lignes changées bougent.
         write_document(base / name, doc, dump_schema)
-    _follow_layouts(base, files, domain, _space_diagrams(names, domain.name))
+    _follow_layouts(base, files, domain, _space_diagrams(names))
 
 
 def delete_domain(root: Path, name: str) -> bool:
@@ -1420,16 +1420,14 @@ def delete_added_diagram(root: Path, domain: Domain, slug: str) -> bool:
     return True
 
 
-def _space_diagrams(names: Iterable[str], domain: str) -> list[DomainFile]:
+def _space_diagrams(names: Iterable[str]) -> list[DomainFile]:
     """Les diagrammes ajoutés de tous les domaines de l'espace (ticket c0dff4f6) : un
     dataset peut être cité par le diagramme d'un autre domaine que le sien. Le fichier d'un
-    domaine qui n'existe pas (aucun `<domaine>.domain.yaml`) n'en est pas."""
-    listed = list(names)
-    existing = {*domain_names(listed), domain}
-    found = (parse_file_name(name) for name in listed)
-    return sorted(
-        f for f in found if f is not None and f.kind == DIAGRAM_KIND and f.domain in existing
-    )
+    domaine qui n'existe plus (aucun `<domaine>.domain.yaml`, retiré à la main dans Git) en
+    est aussi (décision de Gael du 10 décembre 2026) : si ce domaine revient sous le même
+    nom, ses diagrammes retrouvent leurs boîtes."""
+    found = (parse_file_name(name) for name in names)
+    return sorted(f for f in found if f is not None and f.kind == DIAGRAM_KIND)
 
 
 def _follow_added_diagrams(
