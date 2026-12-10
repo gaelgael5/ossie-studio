@@ -1926,6 +1926,7 @@ export const fr = {
     contratRemoveConfirm: 'Confirmer le retrait',
     contratVersionView: 'Version {{name}}',
     contratRawText: 'Texte brut',
+    contratSwagger: 'Swagger',
     contratReadableUnreadable: 'Ce fichier ne se lit pas : la lecture facile n’est pas disponible. L’onglet « Texte brut » montre le fichier.',
     contratReadableUnreadableDetail: 'Détail : {{detail}}',
     contratDepositVersion: 'Déposer une version',

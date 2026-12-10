@@ -14,6 +14,12 @@ vi.mock('../components/MarkdownEditor', () => ({
   ),
 }))
 
+// Swagger UI (onglet « Swagger » d'un contrat OpenAPI) : la doublure montre le texte reçu ;
+// la vraie vue est éprouvée dans contrats/SwaggerView.test.tsx.
+vi.mock('../contrats/SwaggerView', () => ({
+  default: ({ spec }: { spec: string }) => <pre aria-label="Vue Swagger">{spec}</pre>,
+}))
+
 // Diagramme de classes (ticket 3e4c5040) : le composant `<urban-class>` est remplacé par un
 // élément qui note ce qu'on lui donne.
 vi.mock('../urbanClass', async (importOriginal) => ({
@@ -1467,6 +1473,10 @@ describe('RawExplorer', () => {
     // Le texte complet reste là.
     await user.click(screen.getByRole('tab', { name: 'Texte complet (YAML)' }))
     expect(screen.getByText(/title: API Animaux/)).toBeInTheDocument()
+    await user.click(screen.getByRole('tab', { name: 'Lecture facile' }))
+    // La vue Swagger standard reçoit le texte complet du contrat.
+    await user.click(screen.getByRole('tab', { name: 'Swagger' }))
+    expect((await screen.findByLabelText('Vue Swagger')).textContent).toMatch(/title: API Animaux/)
     await user.click(screen.getByRole('tab', { name: 'Lecture facile' }))
     // Clic sur un objet : ses propriétés et leurs descriptions à droite.
     await user.click(screen.getAllByRole('button', { name: 'Pet' })[0])

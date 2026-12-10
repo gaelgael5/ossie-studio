@@ -1922,6 +1922,7 @@ export const en = {
     contratRemoveConfirm: 'Confirm removal',
     contratVersionView: 'Version {{name}}',
     contratRawText: 'Raw text',
+    contratSwagger: 'Swagger',
     contratReadableUnreadable: 'This file cannot be read: easy reading is not available. The “Raw text” tab shows the file.',
     contratReadableUnreadableDetail: 'Detail: {{detail}}',
     contratDepositVersion: 'Deposit a version',

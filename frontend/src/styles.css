@@ -463,7 +463,10 @@ input[type='radio'] {
   margin: 20px 0 24px;
   flex-wrap: wrap;
 }
-.tab {
+/* `:where(:not(.swagger-ui *))` : Swagger UI (vue Swagger d'une version de contrat) a ses
+   propres classes `btn` et `tab` ; sans ce garde, nos boutons et onglets lui donneraient leur
+   fond, leurs marges et leur survol. `:where` ne change pas la spécificité de la règle. */
+.tab:where(:not(.swagger-ui *)) {
   background: none;
   border: none;
   border-bottom: 2px solid transparent;
@@ -478,7 +481,7 @@ input[type='radio'] {
   align-items: center;
   gap: 8px;
 }
-.tab:hover {
+.tab:where(:not(.swagger-ui *)):hover {
   color: var(--text);
 }
 .tab.active {
@@ -495,7 +498,7 @@ input[type='radio'] {
 }
 
 /* ---------- Boutons ---------- */
-.btn {
+.btn:where(:not(.swagger-ui *)) {
   font: inherit;
   font-weight: 600;
   border-radius: var(--radius-sm);
@@ -507,10 +510,10 @@ input[type='radio'] {
   white-space: nowrap;
   text-decoration: none;
 }
-.btn:hover {
+.btn:where(:not(.swagger-ui *)):hover {
   background: var(--bg);
 }
-.btn:disabled {
+.btn:where(:not(.swagger-ui *)):disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
@@ -2822,6 +2825,14 @@ td .raw-ref-menu {
 }
 .oas-head h2 {
   margin: 0;
+}
+/* Vue Swagger d'une version OpenAPI : Swagger UI n'a qu'un thème clair, son cadre garde
+   un fond blanc et ses couleurs sous tous les thèmes d'Ossie. */
+.swagger-frame {
+  background: #fff;
+  color: #3b4151;
+  border-radius: var(--radius);
+  padding: 4px 0;
 }
 .oas-body {
   display: flex;
