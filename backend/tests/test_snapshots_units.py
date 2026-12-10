@@ -291,6 +291,37 @@ def test_index_supprime_et_guid_mal_forme(tmp_path: Path) -> None:
     assert not any(p.is_file() for p in tmp_path.rglob("*"))
 
 
+def test_supprimer_sans_entree_retire_ce_qui_reste(tmp_path: Path) -> None:
+    """Ticket 9ad67d49 : un pointeur dont l'entrée est perdue se supprime ; l'image restée
+    sur le volume (et sa date de chargement) part avec lui."""
+    store = SnapshotStore(tmp_path)
+    snapshot, other = _snapshot(), _snapshot(fmt="svg")
+    store.save(snapshot, b"x")
+    store.save(other, b"y")
+    store.touch_loaded(snapshot.id)
+    (tmp_path / "index" / f"{snapshot.id}.json").unlink()
+    store.delete(snapshot.id)
+    left = sorted(p.relative_to(tmp_path).as_posix() for p in tmp_path.rglob("*") if p.is_file())
+    assert left == sorted([f"index/{other.id}.json", f"{other.id}.svg"])
+
+
+def test_recadrer_garde_guid_et_creation(tmp_path: Path) -> None:
+    store = SnapshotStore(tmp_path)
+    snapshot = _snapshot()
+    store.save(snapshot, b"x")
+    reframed = snapshot.recomputed(Frame(5, 6, 2, 300, 200), "g", "VUE-2")
+    store.save(reframed, b"z")
+    again = store.get(snapshot.id)
+    assert again is not None
+    assert (again.id, again.created_at, again.frame, again.view) == (
+        snapshot.id,
+        snapshot.created_at,
+        Frame(5, 6, 2, 300, 200),
+        "VUE-2",
+    )
+    assert store.read_image(again) == b"z"
+
+
 def test_entree_illisible_ignoree(tmp_path: Path) -> None:
     store = SnapshotStore(tmp_path)
     snapshot = _snapshot()

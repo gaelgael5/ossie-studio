@@ -2848,6 +2848,28 @@ td .raw-ref-menu {
   width: 100%;
 }
 /* Image recalculée à la publication, montrée avant la fusion (ticket 417b9411). */
+/* La liste des clichés d'un document (ticket 9ad67d49) : un aperçu, puis dates et actions. */
+.snapshot-list-item {
+  display: grid;
+  grid-template-columns: 160px minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+.snapshot-list-preview {
+  width: 160px;
+  height: 110px;
+  object-fit: contain;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: #ffffff;
+}
+.snapshot-list-lost {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  font-size: 2rem;
+  background: var(--surface-muted);
+}
 .snapshot-sync-preview {
   max-width: min(480px, 100%);
   height: auto;

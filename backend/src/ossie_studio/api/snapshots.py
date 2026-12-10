@@ -4,10 +4,11 @@ be2785a7, ticket 713ea657).
 Trois routeurs :
 
 - `router`, sous la branche d'un espace : la liste des clichés d'un document (ce que
-  l'écran du cadre doit savoir) et la création d'un cliché. Créer demande le droit à part
-  « Diagrammes : exposer » (`diagrammes:expose`, sur le modèle de « Contrats : diffuser »)
-  en plus de celui de lire le document. L'image d'un cliché s'y relit aussi, avec un compte
-  (aperçu, sans toucher à la date du dernier chargement).
+  l'écran du cadre doit savoir), la création d'un cliché, son recadrage et sa suppression
+  (ticket 9ad67d49). Créer, recadrer et supprimer demandent le droit à part « Diagrammes :
+  exposer » (`diagrammes:expose`, sur le modèle de « Contrats : diffuser ») en plus de
+  celui de lire le document ; la liste ne demande que la lecture. L'image d'un cliché s'y
+  relit aussi, avec un compte (aperçu, sans toucher à la date du dernier chargement).
 - `draft_router`, sous le brouillon (ticket 417b9411) : les clichés que la publication du
   brouillon demande de resynchroniser, et le dépôt d'une image recalculée, qui attend la
   fusion (`snapshots.sync`).
@@ -40,7 +41,7 @@ from fastapi import APIRouter, BackgroundTasks, Form, Query, Request, Response, 
 from ossie_studio.api.cartographie import api_error, cartographie_target
 from ossie_studio.api.common import CurrentUser, SpacesRead
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
-from ossie_studio.audit.service import CREATED, audited
+from ossie_studio.audit.service import CREATED, DELETED, UPDATED, audited
 from ossie_studio.cartographie.errors import CartographieError
 from ossie_studio.cartographie.service import CartographieTarget
 from ossie_studio.deps import ConnDep
@@ -59,7 +60,7 @@ from ossie_studio.snapshots.image import (
     ImageTooLarge,
     check_image,
 )
-from ossie_studio.snapshots.pointers import add_pointer, read_pointers
+from ossie_studio.snapshots.pointers import add_pointer, read_pointers, remove_pointer
 from ossie_studio.snapshots.store import (
     Snapshot,
     SnapshotStore,
@@ -197,6 +198,14 @@ def _frame(raw: str) -> Frame:
         ) from None
 
 
+def _view(kind: Genre, view: str) -> str | None:
+    if (kind.has_views and not view.strip()) or len(view) > _VIEW_MAX:
+        raise ApiError(
+            "invalid_request", status_code=422, problems=[{"field": "vue", "type": "missing"}]
+        )
+    return (view.strip() or None) if kind.has_views else None
+
+
 async def _image(upload: UploadFile, fmt: str, frame: Frame) -> bytes:
     limit = SVG_MAX_BYTES if fmt == SVG else PNG_MAX_BYTES
     data = await upload.read(limit + 1)
@@ -240,10 +249,7 @@ async def create_snapshot(
         raise ApiError(
             "invalid_request", status_code=422, problems=[{"field": "format", "type": "enum"}]
         )
-    if (kind.has_views and not view.strip()) or len(view) > _VIEW_MAX:
-        raise ApiError(
-            "invalid_request", status_code=422, problems=[{"field": "vue", "type": "missing"}]
-        )
+    shown = _view(kind, view)
     frame = _frame(frame_raw)
     data = await _image(image, fmt, frame)
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
@@ -262,7 +268,7 @@ async def create_snapshot(
         genre=kind.slug,
         key=key,
         document=kind.document(key),
-        view=(view.strip() or None) if kind.has_views else None,
+        view=shown,
         format=fmt,
         frame=frame,
         fingerprint=current,
@@ -347,6 +353,117 @@ async def snapshot_image(
     return Response(
         content=data, media_type=CONTENT_TYPES[snapshot.format], headers=_PREVIEW_HEADERS
     )
+
+
+# --- Gérer un cliché : recadrer, supprimer (ticket 9ad67d49) -----------------------------
+
+
+@router.put("/{snapshot_id}")
+async def reframe_snapshot(
+    request: Request,
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: CurrentUser,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    snapshot_id: str,
+    frame_raw: Annotated[str, Form(alias="cadre")],
+    expected: Annotated[str, Form(alias="empreinte")],
+    image: UploadFile,
+    view: Annotated[str, Form(alias="vue")] = "",
+) -> dict[str, object]:
+    """Recadre un cliché : nouveau cadre (et vue), même GUID, même lien, donc même format.
+    L'image se recalcule dans l'écran sur la version publiée, comme à la prise. Une image
+    recalculée pour une publication en cours (ticket 417b9411) l'a été avec l'ancien cadre :
+    elle est retirée, et la publication redemande le recalcul avec le nouveau."""
+    snapshot, kind, held = await _snapshot_of(request, conn, user, space_id, branch_id, snapshot_id)
+    if EXPOSE not in held:
+        raise ApiError("forbidden", status_code=403)
+    shown = _view(kind, view)
+    frame = _frame(frame_raw)
+    data = await _image(image, snapshot.format, frame)
+    target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
+    current: str | None = await _read(
+        target, lambda root: fingerprint(root, kind, snapshot.key), published=True
+    )
+    if current is None:
+        raise ApiError(
+            "snapshot_document_unpublished", status_code=409, genre=snapshot.genre, key=snapshot.key
+        )
+    if current != expected:
+        raise ApiError(
+            "snapshot_document_changed", status_code=409, genre=snapshot.genre, key=snapshot.key
+        )
+    updated = snapshot.recomputed(frame, current, shown)
+    store = snapshot_store(request)
+    await asyncio.to_thread(store.save, updated, data)
+    await asyncio.to_thread(store.drop_pending, snapshot.id)
+    async with audited(
+        conn, user, UPDATED, AUDIT_TYPE, audit_id(snapshot.id), label=snapshot.document,
+        detail={"genre": kind.slug, "key": snapshot.key, "format": snapshot.format},
+    ):  # fmt: skip
+        pass
+    pointers: list[str] = await _read(
+        target, lambda root: read_pointers(root, kind.pointers(snapshot.key)), published=False
+    )
+    return _item(store, updated, snapshot.id in pointers)
+
+
+@router.delete("/{snapshot_id}")
+async def delete_snapshot(
+    request: Request,
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: CurrentUser,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    snapshot_id: str,
+    genre: Annotated[str | None, Query()] = None,
+    key: Annotated[str | None, Query(alias="cle")] = None,
+) -> dict[str, object]:
+    """Supprime un cliché : le pointeur quitte le `<document>.extend.yaml` dans le brouillon
+    de la personne, puis l'entrée d'index et l'image quittent le volume ; le lien rend 404
+    dès la réponse, sur tous les sites qui l'affichent. Le pointeur d'abord : si son
+    écriture échoue, rien n'a changé. Un pointeur sans entrée d'index (index perdu) se
+    supprime de même ; `genre` et `cle` disent alors dans quel document il est."""
+    store = snapshot_store(request)
+    snapshot = await asyncio.to_thread(store.get, snapshot_id)
+    if snapshot is not None:
+        found = genre_of(snapshot.genre)
+        same_place = (snapshot.space_id, snapshot.branch_id) == (str(space_id), str(branch_id))
+        asked = genre is None or (genre, key) == (snapshot.genre, snapshot.key)
+        if found is None or not same_place or not asked:
+            raise ApiError("not_found", status_code=404)
+        kind, doc_key = found, snapshot.key
+    elif genre is None or key is None:
+        raise ApiError("not_found", status_code=404)
+    else:
+        kind, doc_key = _genre(genre, key), key
+    held = await _capabilities(conn, user, space_id, kind)
+    if EXPOSE not in held:
+        raise ApiError("forbidden", status_code=403)
+    target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
+    rel = kind.pointers(doc_key)
+    if snapshot is None:
+        pointers: list[str] = await _read(
+            target, lambda root: read_pointers(root, rel), published=False
+        )
+        if snapshot_id not in pointers:
+            raise ApiError("not_found", status_code=404)
+    document = kind.document(doc_key)
+    _none, revision = await target.write(
+        f"retire un cliché du diagramme {document}",
+        lambda root: remove_pointer(root, rel, snapshot_id),
+    )
+    await asyncio.to_thread(store.delete, snapshot_id)
+    async with audited(
+        conn, user, DELETED, AUDIT_TYPE, audit_id(snapshot_id), label=document,
+        detail={"genre": kind.slug, "key": doc_key},
+    ):  # fmt: skip
+        pass
+    return {"id": snapshot_id, "deleted": True, "revision": revision}
 
 
 # --- Resynchroniser à la publication (ticket 417b9411) -----------------------------------

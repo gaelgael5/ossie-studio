@@ -239,13 +239,14 @@ class SnapshotStore:
 
     def delete(self, snapshot_id: str) -> None:
         """Retire l'entrée d'abord (le lien rend 404 dès cet instant), puis l'image et les
-        images en attente."""
-        snapshot = self.get(snapshot_id)
-        if snapshot is None:
+        images en attente. Sans entrée (index perdu, ticket 9ad67d49), ce qui reste du
+        cliché sur le volume part aussi : l'image se cherche sous chaque format."""
+        if not is_snapshot_id(snapshot_id):
             return
         self._index(snapshot_id).unlink(missing_ok=True)
-        for path in (self.image_path(snapshot), self._loaded(snapshot_id)):
-            path.unlink(missing_ok=True)
+        for fmt in FORMATS:
+            (self.root / f"{snapshot_id}.{fmt}").unlink(missing_ok=True)
+        self._loaded(snapshot_id).unlink(missing_ok=True)
         self.drop_pending(snapshot_id)
 
     # --- Images en attente de fusion (ticket 417b9411) -------------------------------

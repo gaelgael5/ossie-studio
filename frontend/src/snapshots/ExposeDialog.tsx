@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { api } from '../apiClient'
 import type { SnapshotGenre, SnapshotItem, SnapshotList } from '../apiClient'
 import { errorMessages } from '../errors'
+import { refreshAfterDraftWrite } from '../draftRefresh'
 import { BusyButton } from '../components/BusyButton'
 import { CopyButton } from '../components/CopyButton'
 import { ErrorList } from '../components/ErrorList'
@@ -32,6 +33,10 @@ import type { DrawFn } from './snapshotSources'
 // (sans ratio imposé), ou prend une des tailles proposées à côté, qui centre le cadre sur le
 // centre de gravité du dessin. Elle choisit PNG ou SVG et prend le cliché : l'image est calculée
 // ici, dans son navigateur, envoyée au serveur, et le lien à copier s'affiche.
+//
+// Recadrer (ticket 9ad67d49) : la même fenêtre s'ouvre sur les paramètres enregistrés du cliché
+// (vue, cadre) ; le format est celui du lien et ne change pas ; le cliché repris garde son GUID,
+// donc son lien.
 
 export const snapshotsKey = (spaceId: string, branchId: string, genre: SnapshotGenre, key: string) =>
   ['snapshots', spaceId, branchId, genre, key] as const
@@ -61,6 +66,7 @@ export function ExposeDialog({
   name,
   list,
   initialView,
+  existing,
   draw,
   rasterize = rasterizeSvg,
   onClose,
@@ -73,6 +79,8 @@ export function ExposeDialog({
   list: SnapshotList
   /** La vue affichée dans l'éditeur : celle que l'on cadre d'abord. */
   initialView?: string
+  /** Le cliché à recadrer (ticket 9ad67d49) ; absent, un nouveau cliché. */
+  existing?: SnapshotItem
   /** Produit le dessin (injecté par les tests ; sinon le composant du genre). */
   draw?: DrawFn
   rasterize?: (svg: string, size: FrameSize) => Promise<Blob>
@@ -87,7 +95,9 @@ export function ExposeDialog({
     () => draw ?? documentDrawing(genre, { spaceId, branchId, key: docKey }, 'published'),
     [draw, genre, spaceId, branchId, docKey],
   )
-  const [view, setView] = useState<string | undefined>(initialView)
+  const [view, setView] = useState<string | undefined>(existing?.view ?? initialView)
+  // Recadrer : le cadre enregistré vaut pour sa vue, tant que la personne n'en change pas.
+  const viewChanged = useRef(false)
   const drawing = useQuery({
     queryKey: ['snapshot-drawing', spaceId, branchId, genre, docKey, list.fingerprint, view ?? ''],
     queryFn: () => produce(view),
@@ -96,12 +106,16 @@ export function ExposeDialog({
   })
   const box = useMemo(() => (drawing.data ? parseViewBox(drawing.data.svg) : null), [drawing.data])
   const [frame, setFrame] = useState<Frame | null>(null)
-  const [format, setFormat] = useState<Format>('png')
+  const [format, setFormat] = useState<Format>(existing?.format ?? 'png')
   const [created, setCreated] = useState<SnapshotItem | null>(null)
 
-  // Un dessin neuf (ouverture, autre vue) : le cadre reprend la première taille, tout visible.
+  // Un dessin neuf (ouverture, autre vue) : le cadre reprend la première taille, tout visible ;
+  // pour un recadrage, le cadre enregistré tant que la vue est la sienne.
   useEffect(() => {
-    if (box) setFrame(initialFrame(box, firstSize, limits))
+    if (!box) return
+    const saved = existing?.frame
+    const ownView = (drawing.data?.view ?? null) === (existing?.view ?? null)
+    setFrame(saved && ownView && !viewChanged.current ? saved : initialFrame(box, firstSize, limits))
     // Les réglages du serveur ne changent pas pendant la fenêtre : seul le dessin compte.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [box])
@@ -181,23 +195,19 @@ export function ExposeDialog({
     mutationFn: async () => {
       if (!drawing.data || !frame || !list.fingerprint) throw new Error('snapshot')
       const image = await snapshotImage(drawing.data.svg, frame, settings.scale, format, rasterize)
-      return api.createSnapshot(spaceId, branchId, {
-        genre,
-        key: docKey,
-        view: drawing.data.view,
-        format,
-        frame,
-        fingerprint: list.fingerprint,
-        image,
-      })
+      const sent = { view: drawing.data.view, format, frame, fingerprint: list.fingerprint, image }
+      if (existing) return api.reframeSnapshot(spaceId, branchId, existing.id, sent)
+      return api.createSnapshot(spaceId, branchId, { ...sent, genre, key: docKey })
     },
     onSuccess: (item) => {
       setCreated(item)
-      void queryClient.invalidateQueries({ queryKey: snapshotsKey(spaceId, branchId, genre, docKey) })
+      // La prise écrit le pointeur dans le brouillon : son compteur se relit aussi. Un
+      // recadrage retire l'image recalculée pour la publication (ticket 417b9411).
+      void refreshAfterDraftWrite(queryClient, ['snapshots', 'snapshot-sync', 'readiness'])
     },
   })
 
-  const title = t('snapshotDialogTitle', { name })
+  const title = existing ? t('snapshotReframeTitle', { name }) : t('snapshotDialogTitle', { name })
   const placement = box && frame ? drawingPlacement(box, frame, k, stage) : null
   const shown = frame ? { width: frame.width * k, height: frame.height * k } : null
   const size = frame ? imageSize(frame, settings.scale) : null
@@ -306,7 +316,14 @@ export function ExposeDialog({
             {views.length > 1 ? (
               <label className="field">
                 <span className="field-label">{t('snapshotView')}</span>
-                <select className="select" value={drawing.data?.view ?? view ?? ''} onChange={(e) => setView(e.target.value)}>
+                <select
+                  className="select"
+                  value={drawing.data?.view ?? view ?? ''}
+                  onChange={(e) => {
+                    viewChanged.current = true
+                    setView(e.target.value)
+                  }}
+                >
                   {views.map((v) => (
                     <option key={v.id} value={v.id}>
                       {v.name || v.id}
@@ -319,10 +336,18 @@ export function ExposeDialog({
               <legend className="field-label">{t('snapshotFormat')}</legend>
               {list.formats.map((f) => (
                 <label key={f} className="snapshot-format-option">
-                  <input type="radio" name="snapshot-format" value={f} checked={format === f} onChange={() => setFormat(f)} />
+                  <input
+                    type="radio"
+                    name="snapshot-format"
+                    value={f}
+                    checked={format === f}
+                    disabled={Boolean(existing)}
+                    onChange={() => setFormat(f)}
+                  />
                   {t(`snapshotFormat_${f}`)}
                 </label>
               ))}
+              {existing ? <p className="muted small">{t('snapshotFormatLocked')}</p> : null}
             </fieldset>
             <BusyButton
               type="button"
@@ -332,7 +357,7 @@ export function ExposeDialog({
               disabled={!frame || !box || !list.fingerprint}
               onClick={() => take.mutate()}
             >
-              {t('snapshotTake')}
+              {existing ? t('snapshotReframeTake') : t('snapshotTake')}
             </BusyButton>
             {link ? (
               <div className="stack-tight snapshot-result">
@@ -344,7 +369,7 @@ export function ExposeDialog({
                     {t('snapshotOpen')}
                   </a>
                 </div>
-                <p className="muted small">{t('snapshotLinkHelp')}</p>
+                <p className="muted small">{existing ? t('snapshotReframed') : t('snapshotLinkHelp')}</p>
               </div>
             ) : null}
           </aside>

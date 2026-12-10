@@ -5738,6 +5738,15 @@ export interface SnapshotCreate {
   image: Blob
 }
 
+/** Un recadrage (ticket 9ad67d49) : le format reste celui du lien. */
+export interface SnapshotReframe {
+  view?: string
+  format: 'png' | 'svg'
+  frame: SnapshotFrameValue
+  fingerprint: string
+  image: Blob
+}
+
 function snapshotsPath(spaceId: string, branchId: string): string {
   return `/api/spaces/${spaceId}/branches/${branchId}/cliches`
 }
@@ -6833,12 +6842,32 @@ export const api = {
     form.append('image', body.image, `cliche.${body.format}`)
     return apiUpload<SnapshotItem & { revision: string | null }>(snapshotsPath(spaceId, branchId), form, 'POST')
   },
+  /** Recadre un cliché (ticket 9ad67d49) : nouveau cadre et vue, même GUID, même lien. */
+  reframeSnapshot: (spaceId: string, branchId: string, id: string, body: SnapshotReframe) => {
+    const form = new FormData()
+    if (body.view) form.append('vue', body.view)
+    form.append('cadre', JSON.stringify(body.frame))
+    form.append('empreinte', body.fingerprint)
+    form.append('image', body.image, `cliche.${body.format}`)
+    return apiUpload<SnapshotItem>(`${snapshotsPath(spaceId, branchId)}/${encodeURIComponent(id)}`, form, 'PUT')
+  },
+  /** Supprime un cliché (ticket 9ad67d49) : son lien rend 404 aussitôt ; le pointeur quitte
+   * le fichier d'extension par le brouillon. `genre` et `key` situent un pointeur perdu. */
+  deleteSnapshot: (spaceId: string, branchId: string, id: string, genre: SnapshotGenre, key: string) =>
+    apiFetch<{ id: string; deleted: boolean; revision: string | null }>(
+      `${snapshotsPath(spaceId, branchId)}/${encodeURIComponent(id)}?genre=${encodeURIComponent(genre)}&cle=${encodeURIComponent(key)}`,
+      { method: 'DELETE' },
+    ),
   /** L'image d'un cliché vue avec un compte : l'image exposée, ou celle recalculée pour le
-   * contenu `fingerprint` qui attend la fusion (ticket 417b9411). */
-  snapshotImageUrl: (spaceId: string, branchId: string, id: string, fingerprint?: string) =>
-    `${snapshotsPath(spaceId, branchId)}/${encodeURIComponent(id)}/image${
-      fingerprint ? `?empreinte=${encodeURIComponent(fingerprint)}` : ''
-    }`,
+   * contenu `fingerprint` qui attend la fusion (ticket 417b9411). `version` (la date du
+   * calcul) change l'adresse quand l'image change : un recadrage se voit aussitôt. */
+  snapshotImageUrl: (spaceId: string, branchId: string, id: string, fingerprint?: string, version?: string) => {
+    const params = new URLSearchParams()
+    if (fingerprint) params.set('empreinte', fingerprint)
+    if (version) params.set('v', version)
+    const query = params.toString()
+    return `${snapshotsPath(spaceId, branchId)}/${encodeURIComponent(id)}/image${query ? `?${query}` : ''}`
+  },
   /** Les clichés que la publication du brouillon concerne (ticket 417b9411). */
   draftSnapshots: (spaceId: string, branchId: string) =>
     apiFetch<SnapshotSyncList>(`/api/spaces/${spaceId}/branches/${branchId}/draft/cliches`),

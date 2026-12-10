@@ -49,6 +49,8 @@ const LIST: SnapshotList = {
 interface Sent {
   fields: Record<string, string>
   image: Blob
+  method: string
+  path: string
 }
 
 function stubFetch(list: SnapshotList, answer?: { status: number; body: unknown }) {
@@ -56,13 +58,13 @@ function stubFetch(list: SnapshotList, answer?: { status: number; body: unknown 
   vi.stubGlobal(
     'fetch',
     vi.fn(async (path: string, init?: RequestInit) => {
-      if (path.startsWith(BASE) && init?.method === 'POST') {
+      if (path.startsWith(BASE) && (init?.method === 'POST' || init?.method === 'PUT')) {
         const form = init.body as FormData
         const fields: Record<string, string> = {}
         form.forEach((value, key) => {
           if (typeof value === 'string') fields[key] = value
         })
-        sent.push({ fields, image: form.get('image') as Blob })
+        sent.push({ fields, image: form.get('image') as Blob, method: init.method, path })
         const reply = answer ?? { status: 201, body: { id: GUID, state: 'ok', path: `/public/cliches/${GUID}.png`, pointed: true } }
         return { ok: reply.status < 400, status: reply.status, text: () => Promise.resolve(JSON.stringify(reply.body)) }
       }
@@ -166,6 +168,49 @@ describe('Exposer sur un site tiers (ticket 713ea657)', () => {
   })
 })
 
+describe('Recadrer un cliché (ticket 9ad67d49)', () => {
+  const EXISTING = {
+    id: GUID,
+    state: 'ok' as const,
+    path: `/public/cliches/${GUID}.svg`,
+    format: 'svg' as const,
+    view: 'VUE-B',
+    frame: { cx: 200, cy: 150, zoom: 1.5, width: 300, height: 150 },
+    created_at: '2026-12-01T09:00:00+00:00',
+    computed_at: '2026-12-01T09:00:00+00:00',
+    last_loaded_at: null,
+    pointed: true,
+  }
+
+  it('rouvre le cadre sur ses paramètres ; le format du lien ne change pas ; même GUID', async () => {
+    const sent = stubFetch(LIST)
+    const { draw } = renderDialog(LIST, { existing: EXISTING })
+    expect(await screen.findByRole('dialog', { name: /Recadrer le cliché de « Vue de test »/ })).toBeInTheDocument()
+    expect(await screen.findByText('Cadre 300 × 150 — image 600 × 300')).toBeInTheDocument()
+    expect(draw).toHaveBeenCalledWith('VUE-B')
+    expect(screen.getByRole('radio', { name: 'SVG' })).toBeChecked()
+    expect(screen.getByRole('radio', { name: 'PNG' })).toBeDisabled()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Reprendre le cliché' }))
+    await waitFor(() => expect(sent).toHaveLength(1))
+    expect(sent[0]!.method).toBe('PUT')
+    expect(sent[0]!.path).toBe(`${BASE}/${GUID}`)
+    expect(sent[0]!.fields).toMatchObject({ vue: 'VUE-B', empreinte: 'empreinte-publiee' })
+    expect(sent[0]!.fields.genre).toBeUndefined()
+    expect(JSON.parse(sent[0]!.fields.cadre!)).toEqual(EXISTING.frame)
+    expect(await screen.findByText(/Le lien n’a pas changé/)).toBeInTheDocument()
+  })
+
+  it('une autre vue repart de la première taille', async () => {
+    stubFetch(LIST)
+    renderDialog(LIST, { existing: EXISTING })
+    expect(await screen.findByText('Cadre 300 × 150 — image 600 × 300')).toBeInTheDocument()
+    const user = userEvent.setup()
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Vue' }), 'VUE-A')
+    expect(await screen.findByText('Cadre 800 × 600 — image 1600 × 1200')).toBeInTheDocument()
+  })
+})
+
 describe('Le bouton « Exposer sur un site tiers »', () => {
   function renderButton(list: SnapshotList) {
     stubFetch(list)
@@ -187,6 +232,21 @@ describe('Le bouton « Exposer sur un site tiers »', () => {
     const button = await screen.findByRole('button', { name: 'Exposer sur un site tiers' })
     expect(button).toBeDisabled()
     expect(button).toHaveAttribute('title', expect.stringMatching(/publiez/i))
+  })
+
+  it('lecture seule (ticket 9ad67d49) : la liste des clichés, sans le bouton d’exposer', async () => {
+    const item = { id: GUID, state: 'ok' as const, path: `/public/cliches/${GUID}.png`, format: 'png' as const, pointed: true }
+    renderButton({ ...LIST, can_expose: false, items: [item] })
+    expect(await screen.findByRole('button', { name: 'Clichés exposés (1)' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Exposer sur un site tiers' })).toBeNull()
+  })
+
+  it('avec le droit, sans cliché : la liste s’ouvre, vide, sans erreur', async () => {
+    renderButton(LIST)
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Clichés exposés (0)' }))
+    const dialog = await screen.findByRole('dialog', { name: /Clichés exposés de « Vue de test »/ })
+    expect(dialog).toHaveTextContent('Aucun cliché')
   })
 
   it('avec le droit : le bouton ouvre le cadre', async () => {
