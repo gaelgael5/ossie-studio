@@ -70,6 +70,7 @@ from ossie_studio.forges.base import PR_CLOSED, PR_MERGED, ForgeError
 from ossie_studio.forges.registry import get_strategy
 from ossie_studio.models import User
 from ossie_studio.profiles.service import load_capabilities
+from ossie_studio.snapshots.sync import settle_merged_snapshots
 from ossie_studio.sources.source_actions import forget_published_removals
 from ossie_studio.spaces.branch_service import db_get_branch
 from ossie_studio.spaces.views import DraftState, ViewContext
@@ -198,6 +199,12 @@ async def settle_merged(
     )
     if settled:
         await _forget_removed_sources(state, conn, access, merged)
+        # Ticket 417b9411 : les clichés des documents fusionnés suivent la base (image
+        # recalculée promue, liens d'un document supprimé retirés). Les corrections du
+        # relecteur comptent : elles sont arrivées sur la base avec la publication.
+        review = await db_get_review(conn, publication.id)
+        corrected = list(review.loaded) if review is not None else []
+        await settle_merged_snapshots(state, access, [o.path for o in merged] + corrected)
         await _passes(conn, access, publication.user_id)
         await request_pass(conn, ViewKey(access.space_id, access.branch_id), PUBLISH)
         await end_review(state, conn, access, publication.id)

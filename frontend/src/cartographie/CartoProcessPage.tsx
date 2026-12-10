@@ -21,6 +21,7 @@ import { PROCESSES_TAB_PATH } from './ProcessesTab'
 import { AttachableTypes, detailChoices, useTypesAccepting } from './detailStandards'
 import { RelateDialog } from './RelateDialog'
 import { DiagramExportDialog } from './DiagramExport'
+import { ExposeButton } from '../snapshots/ExposeButton'
 import { cartoProcessContentQuery } from './diagramQueries'
 import { useEditorContent, useEditorDirty } from './editorContent'
 import { ChangedElsewhereNotice } from './ChangedElsewhereNotice'
@@ -220,6 +221,10 @@ function ProcessScreen({ spaceId, branchId, processKey }: { spaceId: string; bra
           <button type="button" className="btn" title={dirty ? t('exportSavedOnly') : undefined} onClick={() => setExporting(true)}>
             {t('exportMenu')}
           </button>
+          {/* Exposer sur un site tiers (ticket 59ac0d8d) : un cliché de la version publiée. */}
+          {data ? (
+            <ExposeButton spaceId={spaceId} branchId={branchId} genre="processus" docKey={processKey} name={data.name ?? processKey} />
+          ) : null}
           {/* Ouvert depuis un autre écran (thème, Documentation) : le retour y ramène. */}
           <BackLink to={PROCESSES_TAB_PATH}>{t('cartoBackToProcesses')}</BackLink>
           {canWrite && data && !asking ? (

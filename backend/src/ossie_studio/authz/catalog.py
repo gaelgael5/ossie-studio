@@ -64,6 +64,10 @@ CATALOG: tuple[Domain, ...] = (
     # a5207031) crée et désactive le lien public d'un contrat : ouvrir un lien rend le
     # contrat lisible hors de l'entreprise, ce qui va plus loin que le modifier (Gael).
     Domain("contrats", ("contrats:read", "contrats:write", "contrats:share")),
+    # Diagrammes : exposer un diagramme sur un site tiers (epic be2785a7, ticket 713ea657).
+    # Un droit à part, sur le modèle de « Contrats : diffuser » : un cliché se lit sans
+    # compte, hors de l'entreprise, ce qui va plus loin que lire ou modifier le diagramme.
+    Domain("diagrammes", ("diagrammes:expose",)),
     # Définitions d'entreprise : le glossaire métier de l'espace (epic b4ec4298, ticket
     # 2b3be079). `read` voit la section ; `write` crée, modifie, supprime.
     Domain("definitions", ("definitions:read", "definitions:write")),
@@ -127,6 +131,7 @@ SPACE_SCOPED: frozenset[str] = frozenset(
             "referentiels",
             "cartographie",
             "contrats",
+            "diagrammes",
             "definitions",
             "documentation",
             "themes",

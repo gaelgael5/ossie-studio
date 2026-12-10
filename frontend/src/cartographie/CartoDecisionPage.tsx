@@ -20,6 +20,7 @@ import { DecisionEditor } from './DecisionEditor'
 import { DecisionInspector } from './DecisionInspector'
 import type { GridCommit } from './decisionWriter'
 import { DiagramExportDialog } from './DiagramExport'
+import { ExposeButton } from '../snapshots/ExposeButton'
 import { cartoDecisionContentQuery } from './diagramQueries'
 import { useEditorContent, useEditorDirty } from './editorContent'
 import { ChangedElsewhereNotice } from './ChangedElsewhereNotice'
@@ -267,6 +268,11 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
           <button type="button" className="btn" title={dirty ? t('exportSavedOnly') : undefined} onClick={() => setExporting(true)}>
             {t('exportMenu')}
           </button>
+          {/* Exposer sur un site tiers (ticket acbc47fe) : un cliché du graphe des décisions,
+              sur la version publiée. */}
+          {data ? (
+            <ExposeButton spaceId={spaceId} branchId={branchId} genre="decisions" docKey={decisionKey} name={data.name ?? decisionKey} />
+          ) : null}
           {/* Ouvert depuis un autre écran (thème, Documentation) : le retour y ramène. */}
           <BackLink to={DECISIONS_TAB_PATH}>{t('cartoBackToDecisions')}</BackLink>
           {canWrite && data && !asking ? (

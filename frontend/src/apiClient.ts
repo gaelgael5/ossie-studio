@@ -5844,6 +5844,113 @@ function specPath(spaceId: string, branchId: string, key: string, version: strin
   return `${contratPath(spaceId, branchId, key)}/versions/${encodeURIComponent(version)}`
 }
 
+// --- Clichés d'un diagramme exposé sur un site tiers (ticket 713ea657) -------------------
+
+/** Genres de diagramme exposables, tels que le serveur les nomme (séquences : ticket f67dbc4b ;
+ * processus BPMN : ticket 59ac0d8d ; décisions DMN, graphe seul : ticket acbc47fe). */
+export type SnapshotGenre = 'modeles' | 'sequences' | 'processus' | 'decisions'
+
+export interface SnapshotFrameValue {
+  cx: number
+  cy: number
+  zoom: number
+  width: number
+  height: number
+}
+
+/** Un cliché de la liste : `lost` quand le pointeur de Git n'a plus d'entrée d'index. */
+export interface SnapshotItem {
+  id: string
+  state: 'ok' | 'lost'
+  /** L'adresse du lien, sans l'origine. */
+  path?: string
+  format?: 'png' | 'svg'
+  view?: string | null
+  frame?: SnapshotFrameValue
+  created_at?: string
+  computed_at?: string
+  last_loaded_at?: string | null
+  /** Le GUID est listé dans le `<document>.extend.yaml` de la vue lue. */
+  pointed: boolean
+}
+
+/** Le facteur de l'image, les tailles proposées et les bornes du cadre : données par le
+ * serveur, seul endroit où elles s'écrivent. */
+export interface SnapshotFrameSettings {
+  scale: number
+  presets: { width: number; height: number }[]
+  min: number
+  max: number
+  zoom_min: number
+  zoom_max: number
+}
+
+export interface SnapshotList {
+  genre: SnapshotGenre
+  key: string
+  /** Le document a une version publiée : le cliché la montre. */
+  published: boolean
+  /** L'empreinte de la version publiée, renvoyée à la création. */
+  fingerprint: string | null
+  /** Le brouillon modifie le document : le cliché n'en montre pas les modifications. */
+  draft_changed: boolean
+  can_expose: boolean
+  frame: SnapshotFrameSettings
+  formats: ('png' | 'svg')[]
+  items: SnapshotItem[]
+}
+
+export interface SnapshotCreate {
+  genre: SnapshotGenre
+  key: string
+  view?: string
+  format: 'png' | 'svg'
+  frame: SnapshotFrameValue
+  fingerprint: string
+  image: Blob
+}
+
+/** Un recadrage (ticket 9ad67d49) : le format reste celui du lien. */
+export interface SnapshotReframe {
+  view?: string
+  format: 'png' | 'svg'
+  frame: SnapshotFrameValue
+  fingerprint: string
+  image: Blob
+}
+
+function snapshotsPath(spaceId: string, branchId: string): string {
+  return `/api/spaces/${spaceId}/branches/${branchId}/cliches`
+}
+
+/** D'où un cliché tire son dessin : la version publiée (le prendre, ticket 713ea657) ou le
+ * contenu qui va être publié (le recalculer à la publication, ticket 417b9411). */
+export type SnapshotSource = 'published' | 'merged'
+
+/** Un cliché que la publication du brouillon concerne (ticket 417b9411) : à recalculer
+ * (`stale`, la publication est bloquée), recalculé en attente de la fusion (`synced`), ou
+ * dont le lien va disparaître avec son document (`removed`). */
+export interface SnapshotSyncItem {
+  id: string
+  state: 'stale' | 'synced' | 'removed'
+  genre: SnapshotGenre
+  key: string
+  document: string
+  view: string | null
+  format: 'png' | 'svg'
+  frame: SnapshotFrameValue
+  path: string
+  computed_at: string
+  /** L'empreinte du contenu qui va être publié ; null pour un document supprimé. */
+  fingerprint: string | null
+}
+
+export interface SnapshotSyncList {
+  items: SnapshotSyncItem[]
+  stale: number
+  scale: number
+}
+
 export const api = {
   getLicences: () => apiFetch<{ server: LicenceFile | null }>('/api/licences'),
   getAbout: () => apiFetch<AboutInfo>('/api/about'),
@@ -6901,10 +7008,69 @@ export const api = {
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/modeles/${encodeURIComponent(slug)}`,
     ),
   /** Le modèle hydraté que reçoit le composant (forme fixée par son contrat). */
-  getCartoModelHydrated: (spaceId: string, branchId: string, slug: string) =>
+  // `view` impose la vue lue, quel que soit le choix de l'écran : la version publiée pour
+  // un cliché (ticket 713ea657), le brouillon pour le recalculer à la publication (417b9411).
+  getCartoModelHydrated: (spaceId: string, branchId: string, slug: string, view?: SnapshotSource) =>
     apiFetch<Record<string, unknown>>(
-      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/modeles/${encodeURIComponent(slug)}/hydrate`,
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/modeles/${encodeURIComponent(slug)}/hydrate${view ? `?view=${view}` : ''}`,
     ),
+  /** Les clichés d'un document et ce que l'écran du cadre doit savoir (ticket 713ea657). */
+  listSnapshots: (spaceId: string, branchId: string, genre: SnapshotGenre, key: string) =>
+    apiFetch<SnapshotList>(
+      `${snapshotsPath(spaceId, branchId)}?genre=${encodeURIComponent(genre)}&cle=${encodeURIComponent(key)}`,
+    ),
+  /** Prend un cliché : l'image calculée dans le navigateur, son cadre et l'empreinte lue. */
+  createSnapshot: (spaceId: string, branchId: string, body: SnapshotCreate) => {
+    const form = new FormData()
+    form.append('genre', body.genre)
+    form.append('cle', body.key)
+    if (body.view) form.append('vue', body.view)
+    form.append('format', body.format)
+    form.append('cadre', JSON.stringify(body.frame))
+    form.append('empreinte', body.fingerprint)
+    form.append('image', body.image, `cliche.${body.format}`)
+    return apiUpload<SnapshotItem & { revision: string | null }>(snapshotsPath(spaceId, branchId), form, 'POST')
+  },
+  /** Recadre un cliché (ticket 9ad67d49) : nouveau cadre et vue, même GUID, même lien. */
+  reframeSnapshot: (spaceId: string, branchId: string, id: string, body: SnapshotReframe) => {
+    const form = new FormData()
+    if (body.view) form.append('vue', body.view)
+    form.append('cadre', JSON.stringify(body.frame))
+    form.append('empreinte', body.fingerprint)
+    form.append('image', body.image, `cliche.${body.format}`)
+    return apiUpload<SnapshotItem>(`${snapshotsPath(spaceId, branchId)}/${encodeURIComponent(id)}`, form, 'PUT')
+  },
+  /** Supprime un cliché (ticket 9ad67d49) : son lien rend 404 aussitôt ; le pointeur quitte
+   * le fichier d'extension par le brouillon. `genre` et `key` situent un pointeur perdu. */
+  deleteSnapshot: (spaceId: string, branchId: string, id: string, genre: SnapshotGenre, key: string) =>
+    apiFetch<{ id: string; deleted: boolean; revision: string | null }>(
+      `${snapshotsPath(spaceId, branchId)}/${encodeURIComponent(id)}?genre=${encodeURIComponent(genre)}&cle=${encodeURIComponent(key)}`,
+      { method: 'DELETE' },
+    ),
+  /** L'image d'un cliché vue avec un compte : l'image exposée, ou celle recalculée pour le
+   * contenu `fingerprint` qui attend la fusion (ticket 417b9411). `version` (la date du
+   * calcul) change l'adresse quand l'image change : un recadrage se voit aussitôt. */
+  snapshotImageUrl: (spaceId: string, branchId: string, id: string, fingerprint?: string, version?: string) => {
+    const params = new URLSearchParams()
+    if (fingerprint) params.set('empreinte', fingerprint)
+    if (version) params.set('v', version)
+    const query = params.toString()
+    return `${snapshotsPath(spaceId, branchId)}/${encodeURIComponent(id)}/image${query ? `?${query}` : ''}`
+  },
+  /** Les clichés que la publication du brouillon concerne (ticket 417b9411). */
+  draftSnapshots: (spaceId: string, branchId: string) =>
+    apiFetch<SnapshotSyncList>(`/api/spaces/${spaceId}/branches/${branchId}/draft/cliches`),
+  /** Dépose l'image recalculée d'un cliché ; elle attend la fusion pour être servie. */
+  resyncSnapshot: (spaceId: string, branchId: string, id: string, fingerprint: string, image: Blob, format: string) => {
+    const form = new FormData()
+    form.append('empreinte', fingerprint)
+    form.append('image', image, `cliche.${format}`)
+    return apiUpload<{ id: string; state: 'ok' | 'synced'; fingerprint: string }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/draft/cliches/${encodeURIComponent(id)}/resync`,
+      form,
+      'POST',
+    )
+  },
   /** La boîte à outils d'une vue ; les relations proposées sont celles entre les éléments
    * du modèle (`elements`), moins celles déjà posées dans la vue (`placed`), ticket da6d73de. */
   getCartoModelToolbox: (
@@ -6965,10 +7131,11 @@ export const api = {
     apiFetch<{ readonly: boolean; processes: CartoProcessSummary[] }>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/processus`),
   getCartoProcess: (spaceId: string, branchId: string, key: string) =>
     apiFetch<CartoProcessSummary & { problems: CartoProblem[] }>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/processus/${encodeURIComponent(key)}`),
-  /** Le fichier BPMN tel quel et les objets référencés (noms à jour), pour le composant. */
-  getCartoProcessContent: (spaceId: string, branchId: string, key: string) =>
+  /** Le fichier BPMN tel quel et les objets référencés (noms à jour), pour le composant.
+   * `view` impose la vue lue pour un cliché (ticket 59ac0d8d), comme pour un modèle. */
+  getCartoProcessContent: (spaceId: string, branchId: string, key: string, view?: SnapshotSource) =>
     apiFetch<{ key: string; content: string; references: { cle: string; nom: string; type: string }[] }>(
-      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/processus/${encodeURIComponent(key)}/contenu`,
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/processus/${encodeURIComponent(key)}/contenu${view ? `?view=${view}` : ''}`,
     ),
   createCartoProcess: (spaceId: string, branchId: string, body: CartoProcessBody) =>
     apiFetch<CartoProcessSummary & { revision: string | null }>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/processus`, {
@@ -7019,9 +7186,10 @@ export const api = {
       { method: 'POST', body: JSON.stringify({ detail_of: detailOf }) },
     ),
   /** Le fichier DMN tel quel et les objets référencés (noms à jour), pour le composant. */
-  getCartoDecisionContent: (spaceId: string, branchId: string, key: string) =>
+  // `view` impose la vue lue pour un cliché (ticket acbc47fe), comme pour un modèle.
+  getCartoDecisionContent: (spaceId: string, branchId: string, key: string, view?: SnapshotSource) =>
     apiFetch<{ key: string; content: string; references: CartoDmnObject[]; styles?: Record<string, DmnShapeStyle> }>(
-      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/decisions/${encodeURIComponent(key)}/contenu`,
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/decisions/${encodeURIComponent(key)}/contenu${view ? `?view=${view}` : ''}`,
     ),
   getDmnSettings: (spaceId: string, branchId: string) =>
     apiFetch<DmnSettingsAnswer>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/personnalisation/dmn`),
@@ -7079,10 +7247,11 @@ export const api = {
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/sequences/${encodeURIComponent(key)}`,
       { method: 'DELETE' },
     ),
-  /** Le Mermaid, l'annexe et les objets cités (noms à jour), pour l'éditeur `urban-sequence`. */
-  cartoSequenceContent: (spaceId: string, branchId: string, key: string) =>
+  /** Le Mermaid, l'annexe et les objets cités (noms à jour), pour l'éditeur `urban-sequence`.
+   * `view` impose la vue lue pour un cliché (ticket f67dbc4b), comme pour un modèle. */
+  cartoSequenceContent: (spaceId: string, branchId: string, key: string, view?: SnapshotSource) =>
     apiFetch<CartoSequenceContent>(
-      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/sequences/${encodeURIComponent(key)}/contenu`,
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/sequences/${encodeURIComponent(key)}/contenu${view ? `?view=${view}` : ''}`,
     ),
   /** La boîte à outils de l'éditeur : les objets et les relations Flux de l'espace. */
   getCartoSequenceToolbox: (spaceId: string, branchId: string, key: string) =>

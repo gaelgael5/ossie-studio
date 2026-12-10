@@ -1,5 +1,6 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
+import { fileURLToPath } from 'node:url'
 
 export default defineConfig({
   plugins: [react()],
@@ -27,5 +28,15 @@ export default defineConfig({
     // Vitest vide les CSS importés. Exception : l'import en texte (`?raw`),
     // dont styles.test.ts a besoin pour lire les tokens.
     css: { include: /\.css\?raw$/ },
+    // swagger-ui-react choisit sa copie de Swagger UI par condition d'import : sous Node (Vitest),
+    // celle qui embarque son propre React 18, que React 19 refuse d'afficher. Les tests
+    // prennent la copie du navigateur, celle que la construction livre.
+    alias: [
+      {
+        find: /^#swagger-ui$/,
+        replacement: fileURLToPath(new URL('./node_modules/swagger-ui-react/swagger-ui-es-bundle-core.js', import.meta.url)),
+      },
+    ],
+    server: { deps: { inline: ['swagger-ui-react'] } },
   },
 })

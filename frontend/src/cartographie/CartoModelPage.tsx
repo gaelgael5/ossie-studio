@@ -22,6 +22,7 @@ import { ConnectDialog } from './ConnectDialog'
 import { WikiHelp } from '../components/WikiHelp'
 import { VanishedBanner, forEditor, vanishedOf, vanishedOfError } from './VanishedItems'
 import { DiagramExportDialog } from './DiagramExport'
+import { ExposeButton } from '../snapshots/ExposeButton'
 import { cartoModelHydratedQuery } from './diagramQueries'
 import { useRelatedNames } from './relatedNames'
 
@@ -290,6 +291,15 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
           >
             {t('exportMenu')}
           </button>
+          {/* Exposer sur un site tiers (ticket 713ea657) : un cliché de la version publiée. */}
+          <ExposeButton
+            spaceId={spaceId}
+            branchId={branchId}
+            genre="modeles"
+            docKey={slug}
+            name={data?.name ?? slug}
+            currentView={() => element.current?.editor?.currentVue?.id ?? currentView.current}
+          />
           {/* Ouvert depuis un autre écran (thème, Documentation) : le retour y ramène. */}
           <BackLink to={MODELS_TAB_PATH}>{t('cartoBackToModels')}</BackLink>
           {canWrite ? (

@@ -86,6 +86,8 @@ from ossie_studio.forges.base import ForgeError
 from ossie_studio.forges.registry import get_strategy
 from ossie_studio.models import User
 from ossie_studio.profiles.service import load_capabilities
+from ossie_studio.snapshots.store import SnapshotStore
+from ossie_studio.snapshots.sync import STALE, draft_sync
 from ossie_studio.spaces.gitcli import run_git
 from ossie_studio.spaces.views import DraftState, ViewContext
 from ossie_studio.spaces.workdir import _COMMIT_PREFIX, PublishObject, WorkdirError
@@ -222,7 +224,10 @@ async def queue_payload(
     review = None
     if mine is not None:
         publication = next(p for p in queue if p.id == mine.publication_id)
-        review = await review_payload(conn, crypto, workdir, user, mine, publication, space_id)
+        review = await review_payload(
+            conn, crypto, workdir, user, mine, publication, space_id,
+            snapshots=getattr(state, "snapshots", None),
+        )  # fmt: skip
         review["publication"] = items[queue.index(publication)]
     return {
         "base": access.slug,
@@ -253,16 +258,25 @@ async def _golden(
     user: User,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
+    snapshots: SnapshotStore | None = None,
 ) -> tuple[list[str], list[str]]:
     """La règle d'or sur la vue « base + branche » du relecteur : (raisons, conflits)."""
     state = await draft_state(conn, user.id, space_id, branch_id)
     reasons = state.reasons()
     conflicts: list[str] = []
+    stale = False
     if await db_get_draft(conn, user.id, branch_id) is not None:
         _d, objects, versions = await merge_context(conn, crypto, workdir, space_id, branch_id)
         conflicts = [p.obj.path for p in pending_merges(objects, versions) if p.needs_decision]
+        # Ticket 417b9411 : une correction du relecteur change le contenu à fusionner ;
+        # l'image exposée se recalcule dessus avant d'accepter.
+        if snapshots is not None:
+            items = await draft_sync(conn, crypto, workdir, snapshots, space_id, branch_id)
+            stale = any(i.state == STALE for i in items)
     if conflicts:
         reasons.append("conflicts")
+    if stale:
+        reasons.append("snapshots_stale")
     return reasons, conflicts
 
 
@@ -274,6 +288,8 @@ async def review_payload(
     review: Review,
     publication: Publication,
     space_id: uuid.UUID,
+    *,
+    snapshots: SnapshotStore | None = None,
 ) -> dict[str, object]:
     branch_id = publication.branch_id
     objects, changed = await _corrections(conn, review, user, branch_id)
@@ -289,7 +305,7 @@ async def review_payload(
         }
         for o in objects
     ]
-    reasons, conflicts = await _golden(conn, crypto, workdir, user, space_id, branch_id)
+    reasons, conflicts = await _golden(conn, crypto, workdir, user, space_id, branch_id, snapshots)
     return {
         "started_at": review.started_at.isoformat(),
         "files": files,
@@ -517,7 +533,9 @@ async def accept(
     _review, publication = await _mine(conn, user, branch_id)
     await _require_merge_right(conn, user, space_id)
     await ensure_validated(state.validation, ViewKey(space_id, branch_id, user.id), conn)
-    reasons, _conflicts = await _golden(conn, crypto, workdir, user, space_id, branch_id)
+    reasons, _conflicts = await _golden(
+        conn, crypto, workdir, user, space_id, branch_id, getattr(state, "snapshots", None)
+    )
     if reasons:
         raise ApiError("review_not_ready", status_code=409, reasons=reasons)
     await commit_corrections(state, conn, crypto, user, space_id, branch_id)

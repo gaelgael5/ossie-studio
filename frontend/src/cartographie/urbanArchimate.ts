@@ -91,7 +91,12 @@ export interface ArchimateElement extends HTMLElement, StandardExport {
   setCurrentVue: (vueId: string) => Promise<void>
   /** La façade de l'éditeur ; `getDiagram()` rend le visualiseur diagram-js (export SVG,
    *  ticket aa46a2bf). Null tant que l'élément n'est pas dans la page. */
-  editor: { getDiagram: () => { get: (service: string) => unknown } } | null
+  editor: {
+    getDiagram: () => { get: (service: string) => unknown }
+    /** La vue affichée (getter public de la façade) : celle que l'on cadre d'abord pour
+     *  exposer le modèle (ticket 713ea657). */
+    readonly currentVue?: { id: string } | null
+  } | null
   /** Centre le dessin de la vue courante à un zoom lisible (0.5.0) : le zoom appliqué, ou
    *  `null` si rien n'a été cadré (aucun modèle, élément masqué). */
   fit: (options?: { padding?: number; minZoom?: number; maxZoom?: number }) => number | null

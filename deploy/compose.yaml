@@ -39,6 +39,7 @@ services:
       WORK_VOLUME_PATH: /volumes/work
       SOURCES_VOLUME_PATH: /volumes/sources
       WORKTREES_VOLUME_PATH: /volumes/worktrees
+      SNAPSHOTS_VOLUME_PATH: /volumes/snapshots
       SESSION_SECRET: ${SESSION_SECRET:?SESSION_SECRET manquant - openssl rand -hex 32}
       SECRETS_MASTER_KEY: ${SECRETS_MASTER_KEY:?SECRETS_MASTER_KEY manquant - openssl rand -hex 32}
       # Pas de valeur par défaut : `true` derrière HTTPS, `false` en HTTP simple. Avec
@@ -51,6 +52,7 @@ services:
       - work:/volumes/work
       - sources:/volumes/sources
       - worktrees:/volumes/worktrees
+      - snapshots:/volumes/snapshots
     # default : la base et le frontend. litellm : la passerelle, à http://litellm:4000 (si
     # elle n'est pas activée, le backend est seul sur ce réseau).
     networks:
@@ -165,6 +167,9 @@ volumes:
   sources:
   # Espaces temporaires : vidé à chaque démarrage du backend.
   worktrees:
+  # Clichés des diagrammes exposés sur un site tiers (images et index, hors Git). À
+  # sauvegarder : un cliché perdu ne se reconstruit pas, son lien rend 404.
+  snapshots:
   # La base de la passerelle : modèles, clés, budgets, identifiants chiffrés. À sauvegarder,
   # avec LITELLM_SALT_KEY.
   litellm-dbdata:
