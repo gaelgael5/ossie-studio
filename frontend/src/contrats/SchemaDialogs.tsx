@@ -7,7 +7,7 @@ import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { IconButton } from '../components/IconButton'
-import { finalizeSlug, sanitizeSlugInput, slugify } from '../slug'
+import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { ContractDropZone, type PickedFile } from './ContractDropZone'
 import { useInvalidateContrats as useInvalidate } from './ContratDocumentView'
 import { OPENABLE, OpenUrlLink, errorCode } from './UrlVersionDialog'
@@ -37,11 +37,10 @@ export function AddSchemaDialog({
   const invalidate = useInvalidate()
   // Seules les opérations du contrat sont proposées (critère 2) : le serveur refuse les autres.
   const [operation, setOperation] = useState(initialOperation ?? contract.operations[0] ?? '')
-  // La clé suit le nom tant qu'on ne l'a pas tapée soi-même (même règle que les autres
-  // formulaires d'Ossie, `slugify`) ; dès qu'on la touche, elle n'est plus recalculée.
-  const [typedKey, setTypedKey] = useState<string | null>(null)
-  const [name, setName] = useState('')
-  const key = finalizeSlug(typedKey ?? slugify(name))
+  // Nom puis clé, la clé déduite du nom (règle libellé/slug commune, LabelSlugFields).
+  const names = useLabelSlug()
+  const key = names.finalSlug
+  const name = names.label
   const [format, setFormat] = useState(DEFAULT_SCHEMA_FORMAT)
   const [recognition, setRecognition] = useState('')
   const add = useMutation({
@@ -91,19 +90,8 @@ export function AddSchemaDialog({
             </>
           )}
         </label>
-        <label className="field">
-          <span>{t('contratSchemaName')}</span>
-          <input className="input" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
-        </label>
-        <label className="field">
-          <span>{t('contratSchemaKey')}</span>
-          <input
-            className="input mono"
-            value={typedKey ?? slugify(name)}
-            onChange={(e) => setTypedKey(sanitizeSlugInput(e.target.value))}
-          />
-          <span className="muted small">{t('contratSchemaKeyHelp')}</span>
-        </label>
+        <LabelSlugFields idPrefix="contract-schema" state={names} labelText={t('contratSchemaName')} slugText={t('contratSchemaKey')} />
+        <p className="muted small">{t('contratSchemaKeyHelp')}</p>
         <label className="field">
           <span>{t('contratSchemaFormat')}</span>
           <select className="input" value={format} onChange={(e) => setFormat(e.target.value)}>
