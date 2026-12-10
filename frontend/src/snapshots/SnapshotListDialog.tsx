@@ -83,13 +83,16 @@ export function SnapshotListDialog({
               />
               <div className="stack stack-tight">
                 <div className="row">
-                  <span className="badge">{(item.format ?? '').toUpperCase()}</span>
-                  {item.view ? <span className="muted small">{t('snapshotListView', { view: item.view })}</span> : null}
+                  {/* Ticket f77ca91b : `.badge` seul a un texte blanc sans fond. */}
+                  <span className="badge badge-ok">{(item.format ?? '').toUpperCase()}</span>
+                  {item.view ? (
+                    <span className="muted small">{t('snapshotListView', { view: item.view_name || item.view })}</span>
+                  ) : null}
                 </div>
                 <span className="small">{t('snapshotListCreated', { date: when(item.created_at) ?? '—' })}</span>
                 <span className="small">{t('snapshotListLoaded', { date: when(item.last_loaded_at) ?? t('snapshotListNever') })}</span>
                 <div className="row">
-                  <CopyButton text={linkOf(item)} />
+                  <CopyButton text={linkOf(item)} button label={t('snapshotCopyLink')} />
                   <a className="btn btn-sm" href={linkOf(item)} target="_blank" rel="noreferrer">
                     {t('snapshotOpen')}
                   </a>

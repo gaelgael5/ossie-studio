@@ -42,6 +42,7 @@ from ossie_studio.api.cartographie import api_error, cartographie_target
 from ossie_studio.api.common import CurrentUser, SpacesRead
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
 from ossie_studio.audit.service import CREATED, DELETED, UPDATED, audited
+from ossie_studio.cartographie.diagram import parse_diagram
 from ossie_studio.cartographie.errors import CartographieError
 from ossie_studio.cartographie.service import CartographieTarget
 from ossie_studio.deps import ConnDep
@@ -125,13 +126,34 @@ async def _read(target: CartographieTarget, fn: Callable[[Path], Any], *, publis
         raise ApiError(exc.code, status_code=502) from None
 
 
-def _item(store: SnapshotStore, snapshot: Snapshot, pointed: bool) -> dict[str, Any]:
+def _view_names(root: Path, kind: Genre, key: str) -> dict[str, str]:
+    """Les noms des vues du document sous `root` (ticket f77ca91b) : la liste montre une
+    vue par son nom plutôt que par sa clé. Une vue sans nom n'y est pas ; un document sans
+    vues, absent ou illisible n'en donne aucun (l'écran montre alors la clé)."""
+    if not kind.has_views:
+        return {}
+    rel = kind.document(key)
+    path = root / rel
+    if path.is_symlink() or not path.is_file():
+        return {}
+    try:
+        diagram = parse_diagram(path.read_text(encoding="utf-8"), rel)
+    except (CartographieError, OSError, UnicodeDecodeError):
+        return {}
+    return {view.id: view.name for view in diagram.views if view.name}
+
+
+def _item(
+    store: SnapshotStore, snapshot: Snapshot, pointed: bool, names: dict[str, str] | None = None
+) -> dict[str, Any]:
     return {
         "id": snapshot.id,
         "state": "ok",
         "path": public_path(snapshot),
         "format": snapshot.format,
         "view": snapshot.view,
+        # Le nom de la vue dans la version publiée ; None si elle n'en a pas ou n'y est plus.
+        "view_name": (names or {}).get(snapshot.view) if snapshot.view else None,
         "frame": snapshot.frame.as_dict(),
         "created_at": snapshot.created_at,
         "computed_at": snapshot.computed_at,
@@ -163,8 +185,12 @@ async def list_snapshots(
     kind, key = _genre(genre, key)
     held = await _capabilities(conn, user, space_id, kind)
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
-    published: str | None = await _read(
-        target, lambda root: fingerprint(root, kind, key), published=True
+    published: str | None
+    names: dict[str, str]
+    published, names = await _read(
+        target,
+        lambda root: (fingerprint(root, kind, key), _view_names(root, kind, key)),
+        published=True,
     )
 
     def merged(root: Path) -> tuple[str | None, list[str]]:
@@ -176,7 +202,7 @@ async def list_snapshots(
         store.for_document, str(space_id), str(branch_id), kind.slug, key
     )
     known = {s.id for s in found}
-    items = [_item(store, s, s.id in pointers) for s in found]
+    items = [_item(store, s, s.id in pointers, names) for s in found]
     items += [{"id": i, "state": "lost", "pointed": True} for i in pointers if i not in known]
     return {
         "genre": kind.slug,

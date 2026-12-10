@@ -20,7 +20,7 @@ from httpx import ASGITransport, AsyncClient
 from ossie_studio.app import create_app
 from ossie_studio.config import Settings
 from tests.space_fixture import ApiSpace, admin_workdir, forge_edit
-from tests.test_cartographie_models import space  # noqa: F401 (fixture)
+from tests.test_cartographie_models import MODEL, space  # noqa: F401 (fixture)
 from tests.test_contrats_api import _as
 from tests.test_snapshots_units import png, svg
 
@@ -226,6 +226,27 @@ async def test_deux_cliches_deux_guid(app: FastAPI, space: ApiSpace) -> None:
     assert entry["format"] == "png"
     assert entry["fingerprint"] == (await _list(space.client, space))["fingerprint"]
     assert await _draft_pointers(app, space) == f"cliches:\n- {first['id']}\n- {second['id']}\n"
+
+
+async def test_la_liste_donne_le_nom_de_la_vue_publiee(space: ApiSpace) -> None:
+    """Ticket f77ca91b : la liste montre une vue par son nom, lu dans la version publiée du
+    modèle. Une vue sans nom, ou qui n'existe plus dans la version publiée, n'en a pas :
+    l'écran montre alors sa clé."""
+    named = (await _take(space.client, space)).json()
+    unnamed = (await _take(space.client, space, view="VUE-2")).json()
+    names = {i["id"]: i["view_name"] for i in (await _list(space.client, space))["items"]}
+    assert names == {named["id"]: "Coopération applicative", unnamed["id"]: None}
+    forge_edit(
+        space,
+        {
+            f"cartographie/modeles/{SLUG}.modele.yaml": MODEL.replace(
+                "- id: VUE-COOPERATION\n  nom: Coopération applicative",
+                "- id: VUE-AUTRE\n  nom: Autre vue",
+            )
+        },
+    )
+    names = {i["id"]: i["view_name"] for i in (await _list(space.client, space))["items"]}
+    assert names == {named["id"]: None, unnamed["id"]: None}
 
 
 async def test_liens_survivent_au_redemarrage(settings: Settings, space: ApiSpace) -> None:
