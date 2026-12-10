@@ -313,3 +313,24 @@ class SnapshotStore:
     def drop_pending(self, snapshot_id: str) -> None:
         if is_snapshot_id(snapshot_id):
             shutil.rmtree(self.root / _PENDING / snapshot_id, ignore_errors=True)
+
+    def has_any_pending(self, snapshot_id: str) -> bool:
+        """Le cliché a-t-il au moins une image en attente de fusion ?"""
+        if not is_snapshot_id(snapshot_id):
+            return False
+        folder = self.root / _PENDING / snapshot_id
+        return folder.is_dir() and any(folder.iterdir())
+
+    def discard_pending(self, snapshot_id: str) -> bool:
+        """Retire les images en attente du cliché, jamais son image exposée ni son entrée
+        (ticket b4fdd01b). Rejouable : rien à retirer n'est pas une erreur. Rend False si le
+        disque a refusé : l'appelant le journalise sans échouer."""
+        if not is_snapshot_id(snapshot_id):
+            return True
+        try:
+            shutil.rmtree(self.root / _PENDING / snapshot_id)
+        except FileNotFoundError:
+            return True
+        except OSError:
+            return False
+        return True

@@ -70,17 +70,27 @@ vi.mock('../cartographie/urbanBpmn', () => ({
 }))
 
 const DMN = 'x-dmn-cliche'
-const dmnLoaded: { readOnly: boolean; xml: string; options: unknown; requests: unknown[] }[] = []
+interface DmnStyled {
+  elementId: string
+  style: unknown
+  /** Le nombre d'exports déjà demandés quand le style est posé. */
+  exported: number
+}
+const dmnLoaded: { readOnly: boolean; xml: string; options: unknown; requests: unknown[]; styled: DmnStyled[] }[] = []
 let dmnError: string | undefined
+let dmnReferences: { elementId: string; cle: string; type?: string; nom: string }[] = []
+/** Les éléments rattachés sans forme dessinée : le composant refuse de les styler. */
+let dmnNoShape = new Set<string>()
 
-vi.mock('../cartographie/urbanDmn', () => ({
+vi.mock('../cartographie/urbanDmn', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../cartographie/urbanDmn')>()),
   DMN_TAG: 'x-dmn-cliche',
   loadUrbanDmn: async () => {
     if (customElements.get(DMN)) return
     customElements.define(
       DMN,
       class extends HTMLElement {
-        state = { readOnly: false, xml: '', options: null as unknown, requests: [] as unknown[] }
+        state = { readOnly: false, xml: '', options: null as unknown, requests: [] as unknown[], styled: [] as DmnStyled[] }
         set readOnly(value: boolean) {
           this.state.readOnly = value
         }
@@ -91,6 +101,13 @@ vi.mock('../cartographie/urbanDmn', () => ({
           this.state.xml = xml
           this.state.options = options
           dmnLoaded.push(this.state)
+        }
+        references() {
+          return dmnReferences
+        }
+        setNodeStyle(elementId: string, style: unknown) {
+          if (dmnNoShape.has(elementId)) throw new Error('element_sans_forme')
+          this.state.styled.push({ elementId, style, exported: this.state.requests.length })
         }
         async getExportCapabilities() {
           return { standard: '1', formats: [] }
@@ -110,6 +127,8 @@ afterEach(() => {
   bpmnLoaded.length = 0
   dmnLoaded.length = 0
   dmnError = undefined
+  dmnReferences = []
+  dmnNoShape = new Set()
 })
 
 const CONTENT = { key: 'SEQ-A', mermaid: 'sequenceDiagram\n  A->>B: m\n', extend: { version: 1, items: {} } }
@@ -159,6 +178,38 @@ describe('documentDrawing — décisions DMN', () => {
     expect(dmnLoaded).toHaveLength(1)
     expect(dmnLoaded[0]).toMatchObject({ readOnly: true, xml: '<definitions/>', options: { referencedObjects: references } })
     // Le premier genre de l'export SVG : le graphe (DRD).
+    expect(dmnLoaded[0].requests).toEqual([{ format: 'svg' }])
+  })
+
+  // Ticket a4e837bb : l'image montre ce que montre l'écran. Les couleurs réglées par type
+  // voyagent dans le fichier (DMNDI) et l'export les dessine déjà ; le motif de trait, non
+  // enregistré, est réappliqué comme à l'écran, avant l'export. Jamais de couleur posée ici :
+  // le composant les refuse en lecture seule, et l'image ne doit pas différer de l'écran.
+  it('reprend le motif de trait réglé par type, comme l’écran, avant l’export', async () => {
+    dmnReferences = [
+      { elementId: 'n1', cle: 'ROL-A', type: 'role', nom: 'Rôle A' },
+      { elementId: 'n2', cle: 'PRI-B', type: 'principe', nom: 'Principe B' },
+      { elementId: 'n3', cle: 'OBJ-C', type: 'objet', nom: 'Objet C' },
+      { elementId: 'n4', cle: 'ROL-D', type: 'role', nom: 'Rôle sans forme' },
+      { elementId: 'n5', cle: 'XYZ-E', nom: 'Sans type' },
+    ]
+    dmnNoShape = new Set(['n4'])
+    vi.spyOn(api, 'getCartoDecisionContent').mockResolvedValue({
+      key: 'DMN-A',
+      content: '<definitions/>',
+      references,
+      styles: {
+        role: { fond: '#ffeecc', trait: '#aa5500', motif: 'dashed' },
+        principe: { motif: 'dotted' },
+        objet: { fond: '#ddeeff', police: '#112233' },
+      },
+    })
+    const drawing = await documentDrawing('decisions', { spaceId: 's1', branchId: 'b1', key: 'DMN-A' }, 'merged')()
+    expect(drawing.svg).toContain('<svg')
+    expect(dmnLoaded[0].styled).toEqual([
+      { elementId: 'n1', style: { traitStyle: 'dashed' }, exported: 0 },
+      { elementId: 'n2', style: { traitStyle: 'dotted' }, exported: 0 },
+    ])
     expect(dmnLoaded[0].requests).toEqual([{ format: 'svg' }])
   })
 

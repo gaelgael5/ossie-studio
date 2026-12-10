@@ -4,7 +4,7 @@ import { ARCHIMATE_TAG, loadUrbanArchimate } from '../cartographie/urbanArchimat
 import type { ArchimateElement } from '../cartographie/urbanArchimate'
 import { BPMN_TAG, loadUrbanBpmn } from '../cartographie/urbanBpmn'
 import type { BpmnElement } from '../cartographie/urbanBpmn'
-import { DMN_TAG, loadUrbanDmn } from '../cartographie/urbanDmn'
+import { DMN_TAG, applyTypePatterns, loadUrbanDmn } from '../cartographie/urbanDmn'
 import type { DmnElement } from '../cartographie/urbanDmn'
 import { exportSession } from '../cartographie/urbanExport'
 import { SEQUENCE_TAG, loadUrbanSequence } from '../cartographie/urbanSequence'
@@ -79,6 +79,10 @@ const SOURCES: Record<SnapshotGenre, GenreSource> = {
   // Ticket acbc47fe : le graphe des décisions (DRD), premier genre de l'export SVG de
   // urban-dmn. Une table de décision attend un export d'image du composant (ticket 884646c9
   // du backlog urban-dmn) : Ossie ne la dessine pas lui-même.
+  // Ticket a4e837bb : l'image montre les styles par type de l'écran. Les couleurs voyagent
+  // dans le fichier (DMNDI), que l'export dessine avec ses couleurs par défaut fixes, quel que
+  // soit le thème de qui calcule l'image ; le motif de trait, hors du fichier, est réappliqué
+  // comme à l'écran avant l'export.
   decisions: {
     tag: DMN_TAG,
     define: loadUrbanDmn,
@@ -88,6 +92,7 @@ const SOURCES: Record<SnapshotGenre, GenreSource> = {
       dmn.readOnly = true
       dmn.setXml(content.content, { referencedObjects: content.references })
       if (dmn.lastError) throw new Error(dmn.lastError)
+      applyTypePatterns(dmn, content.styles)
     },
   },
 }

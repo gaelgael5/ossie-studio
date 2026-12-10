@@ -9,6 +9,8 @@ attendent un export d'image de urban-dmn (ticket 884646c9 de son backlog)."""
 from __future__ import annotations
 
 import json
+import re
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI
@@ -38,18 +40,28 @@ async def _list(client: AsyncClient, space: ApiSpace, key: str = KEY) -> dict[st
     return data
 
 
-async def _take(client: AsyncClient, space: ApiSpace, key: str = KEY) -> Any:
+async def _take(
+    client: AsyncClient,
+    space: ApiSpace,
+    key: str = KEY,
+    *,
+    fmt: str = "png",
+    image: bytes | None = None,
+) -> Any:
     fingerprint = (await _list(client, space, key))["fingerprint"]
+    if image is None:
+        image = png(FRAME["width"] * 2, FRAME["height"] * 2)
+    media = "image/svg+xml" if fmt == "svg" else "image/png"
     return await client.post(
         _url(space),
         data={
             "genre": GENRE,
             "cle": key,
-            "format": "png",
+            "format": fmt,
             "cadre": json.dumps(FRAME),
             "empreinte": fingerprint or "",
         },
-        files={"image": ("cliche.png", png(FRAME["width"] * 2, FRAME["height"] * 2), "image/png")},
+        files={"image": (f"cliche.{fmt}", image, media)},
     )
 
 
@@ -94,3 +106,54 @@ async def test_cliche_du_graphe_puis_recalcul_a_la_publication(
     )
     assert deleted.status_code == 200, deleted.text
     assert (await anonymous.get(first["path"])).status_code == 404
+
+
+# L'export du graphe par le vrai urban-dmn 3.0.1 (Chromium, thème clair et sombre : même
+# résultat), après la reprise des styles de l'écran : un nœud posé avec la couleur de son type
+# (fond, trait, police dans le DMNDI) et son motif à tirets, deux sources d'autorité d'un type
+# au motif pointillé, un nœud d'un type sans style (couleurs par défaut de l'export).
+STYLED = Path(__file__).parent / "fixtures" / "dmn" / "urban-dmn-graphe-styles.svg"
+
+
+def _framed(drawing: str) -> bytes:
+    """Le dessin réduit au cadre comme le fait l'écran (`cropSvg`) : taille annoncée au double
+    du cadre, zone du cadre en `viewBox`, fond uni en premier."""
+    width, height = FRAME["width"] * 2, FRAME["height"] * 2
+    left, top = FRAME["cx"] - FRAME["width"] / 2, FRAME["cy"] - FRAME["height"] / 2
+    region = f"{left} {top} {FRAME['width']} {FRAME['height']}"
+    root = re.search(r"<svg[^>]*>", drawing)
+    assert root is not None
+    head = re.sub(r'\swidth="[^"]*"', f' width="{width}"', root.group(0), count=1)
+    head = re.sub(r'\sheight="[^"]*"', f' height="{height}"', head, count=1)
+    head = re.sub(r'\sviewBox="[^"]*"', f' viewBox="{region}"', head, count=1)
+    fill = f'<rect x="{left}" y="{top}" width="{FRAME["width"]}" height="{FRAME["height"]}"'
+    fill += ' fill="#ffffff"/>'
+    return (drawing[: root.start()] + head + fill + drawing[root.end() :]).encode()
+
+
+async def test_svg_du_graphe_garde_les_styles_par_type(
+    app: FastAPI, space: ApiSpace, anonymous: AsyncClient
+) -> None:
+    """Ticket a4e837bb : le SVG du graphe passe le contrôle du serveur et il est servi tel
+    quel, couleurs par type et motifs de trait compris (attributs, pas de feuille extérieure)."""
+    await set_credential(app, space)
+    forge_edit(space, {DMN: new_decision_xml(KEY, "Décision de test")})
+    image = _framed(STYLED.read_text(encoding="utf-8"))
+    created = await _take(space.client, space, key="dmn-test", fmt="svg", image=image)
+    assert created.status_code == 201, created.text
+    shown = await anonymous.get(created.json()["path"])
+    assert shown.status_code == 200
+    assert shown.headers["content-type"].startswith("image/svg+xml")
+    assert shown.content == image
+    served = shown.text
+    # Le type « rôle » : fond, trait et police réglés, tirets ; le type « principe » : pointillés.
+    for painted in (
+        'fill="#ffeecc"',
+        'stroke="#aa5500"',
+        'fill="#552200"',
+        'stroke-dasharray="8 4"',
+        'stroke-dasharray="2 3"',
+    ):
+        assert painted in served, painted
+    # Le type sans style garde les couleurs par défaut de l'export.
+    assert re.search(r'<rect [^>]*fill="#ffffff" fill-opacity="0.9" stroke="#000000"', served)
