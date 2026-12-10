@@ -195,6 +195,23 @@ describe('Cartographie — relations (ticket b58a0a13)', () => {
     })
   })
 
+  it('un trigramme saisi dans « + Relier… » est écrit dans la relation (ticket 77a0c330)', async () => {
+    const calls = setup('/cartographie/objets/processus/PRC-PRISE-COMMANDE')
+    const user = userEvent.setup()
+    const dialog = await openRelate(user, 'Prise de commande')
+    await user.click(within(dialog).getByRole('option', { name: /Commande OBJ-COMMANDE/ }))
+    await user.click(await within(dialog).findByRole('radio', { name: /Accès/ }))
+    const trigram = within(dialog).getByLabelText(/^Trigramme/)
+    await user.type(trigram, 'a1c')
+    expect(within(dialog).getByText(/Exactement trois lettres A-Z/)).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Créer la relation' })).toBeDisabled()
+    await user.clear(trigram)
+    await user.type(trigram, 'acm')
+    await user.click(within(dialog).getByRole('button', { name: 'Créer la relation' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true))
+    expect(JSON.parse(calls.find((c) => c.method === 'POST')!.body!).trigram).toBe('acm')
+  })
+
   it('le nom saisi refait la clé ; une clé saisie n’est plus réécrite (bug 59039146)', async () => {
     setup('/cartographie/objets/processus/PRC-PRISE-COMMANDE')
     const user = userEvent.setup()

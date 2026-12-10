@@ -76,7 +76,8 @@ from ossie_studio.sources.paths import source_rel_dir
 from ossie_studio.sources.tri import validate_tri_rules
 
 # Champs d'un objet de cartographie (format du fichier), dans l'ordre d'écriture.
-OBJECT_FIELDS = ("cle", "type", "source", "cible", "nom", "documentation", "proprietes")
+# `_key` : le trigramme (ticket 77a0c330), lu avec l'objet et écrit par les mêmes primitives.
+OBJECT_FIELDS = ("cle", "_key", "type", "source", "cible", "nom", "documentation", "proprietes")
 
 
 # --- Outils communs -----------------------------------------------------------------------
@@ -181,7 +182,7 @@ def carto_object(content: Any) -> CartoObject:
     connus, textes) ; le fond est l'affaire du service."""
     data = _mapping(content, "objet de cartographie")
     _unknown(data, OBJECT_FIELDS, "objet de cartographie")
-    for name in ("cle", "type", "nom", "documentation", "source", "cible"):
+    for name in ("cle", "_key", "type", "nom", "documentation", "source", "cible"):
         value = data.get(name)
         if value is not None and not isinstance(value, str):
             raise DocumentError(
@@ -208,6 +209,10 @@ def carto_object(content: Any) -> CartoObject:
         properties=dict(properties or {}),
         source=data.get("source"),
         target=data.get("cible"),
+        # Absent ou null : l'écriture garde le trigramme de l'objet (`trigram.keep_trigram`),
+        # comme les tags ; un agent ou un import qui l'ignore ne l'efface pas. Le vider
+        # demande une valeur vide explicite (`_key: ""`), dit le standard `carto-objet.md`.
+        trigram=data.get("_key"),
     )
 
 

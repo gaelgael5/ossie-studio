@@ -401,3 +401,51 @@ async def test_nombre_non_fini_venu_de_git_signale_sans_erreur_serveur(space: Ap
     assert columns.status_code == 200, columns.text
     assert columns.json()["values"]["serveur/SRV-1"] == {"volume": None, "mesures": [1.5, None]}
     assert "serveur/SRV-1" in {o["ref"] for o in await _objects(space)}
+
+
+# --- Trigramme `_key` (ticket 77a0c330) ------------------------------------------------------
+
+
+async def test_trigramme_saisi_en_minuscules_ecrit_lu_et_liste(space: ApiSpace) -> None:
+    answer = await _create(
+        space, key="APP-MDM", type="application", name="Référentiel MDM",
+        properties={"criticite": "haute"}, trigram="mdm",
+    )  # fmt: skip
+    assert answer.status_code == 201, answer.text
+    assert answer.json()["trigram"] == "MDM"
+    detail = (await space.client.get(_url(space, "/application/APP-MDM"))).json()
+    assert detail["trigram"] == "MDM" and "_key: MDM\n" in detail["yaml"]
+    listing = {o["key"]: o for o in await _objects(space)}
+    assert listing["APP-MDM"]["trigram"] == "MDM"
+    assert listing["OBJ-COMMANDE"]["trigram"] == ""
+
+
+async def test_trigramme_mal_forme_ou_pris_refuse_par_l_api(space: ApiSpace) -> None:
+    malformed = await _create(space, key="OBJ-X", type="document-metier", name="X", trigram="M1M")
+    assert malformed.status_code == 400 and malformed.json()["error"] == "carto_object_invalid"
+    [problem] = malformed.json()["error_args"]["problems"]
+    assert (problem["code"], problem["field"]) == ("object_trigram_invalid", "_key")
+    created = await _create(space, key="OBJ-Y", type="document-metier", name="Y", trigram="DOC")
+    assert created.status_code == 201, created.text
+    taken = await space.client.put(
+        _url(space, "/processus-de-vente/PRC-PRISE-COMMANDE"),
+        json={"name": "Prise de commande", "trigram": "doc"},
+    )
+    assert taken.status_code == 400, taken.text
+    [problem] = taken.json()["error_args"]["problems"]
+    assert (problem["code"], problem["detail"]) == (
+        "object_trigram_taken",
+        "Document métier OBJ-Y (Y)",
+    )
+
+
+async def test_trigramme_modifie_garde_sans_champ_et_retire_vide(space: ApiSpace) -> None:
+    url = _url(space, "/document-metier/OBJ-COMMANDE")
+    first = await space.client.put(url, json={"name": "Commande", "trigram": " cmd "})
+    assert first.status_code == 200 and first.json()["trigram"] == "CMD", first.text
+    # Le panneau latéral d'un modèle n'envoie pas le trigramme : il est gardé.
+    kept = await space.client.put(url, json={"name": "Commande client"})
+    assert kept.status_code == 200 and kept.json()["trigram"] == "CMD", kept.text
+    cleared = await space.client.put(url, json={"name": "Commande client", "trigram": ""})
+    assert cleared.status_code == 200 and cleared.json()["trigram"] == "", cleared.text
+    assert "_key" not in (await space.client.get(url)).json()["yaml"]
