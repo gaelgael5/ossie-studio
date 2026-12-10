@@ -7,6 +7,7 @@ dans `tests/test_domain_class_diagrams_api.py`."""
 
 from __future__ import annotations
 
+import difflib
 from pathlib import Path
 
 import pytest
@@ -18,6 +19,7 @@ from ossie_studio.domains.documents import (
     DIAGRAM_KIND,
     DIAGRAM_SCHEMA,
     AddedDiagram,
+    Dataset,
     DiagramLink,
     DiagramObject,
     Domain,
@@ -35,7 +37,7 @@ from ossie_studio.domains.documents import (
     write_domain,
 )
 from ossie_studio.domains.manual import DatasetInput, FieldInput, save_manual_dataset
-from tests.test_domain_files import _bytes, _doc, _names, _put, _ventes
+from tests.test_domain_files import _bytes, _doc, _fields, _names, _put, _ventes
 
 OTHER = ("autre", "Element D")
 
@@ -208,3 +210,142 @@ def test_supprimer_le_domaine_emporte_ses_diagrammes(tmp_path: Path) -> None:
     write_added_diagram(tmp_path, _domain(tmp_path), _diagram())
     assert delete_domain(tmp_path, "ventes")
     assert _names(tmp_path) == []
+
+
+# --- Renommage suivi dans les diagrammes des autres domaines (c0dff4f6) -------------
+#
+# Décision de Gael du 10 décembre 2026 : un dataset renommé est suivi par tous les
+# diagrammes ajoutés qui le citent, dans tous les domaines de l'espace.
+
+CLIENT = ("ventes", "Client web")
+HOMONYM = ("gamma", "Client web")  # même nom, autre domaine : jamais touché
+
+
+def _cross_domains(root: Path) -> None:
+    """`ventes` (le dataset à renommer), `alpha` et `beta` qui le citent dans leurs
+    diagrammes, `gamma` qui a un dataset du même nom, le diagramme d'un domaine absent qui
+    le cite, et des fichiers qui ne doivent pas bouger : un diagramme qui ne cite pas le
+    dataset, un illisible."""
+    write_domain(root, _ventes())
+    for name in ("alpha", "beta"):
+        write_domain(root, Domain(name=name, label=name.capitalize()))
+    gamma = Domain(name="gamma", label="Gamma")
+    gamma.datasets.append(Dataset("Client web", "crm.client", True, False, fields=_fields("id")))
+    write_domain(root, gamma)
+
+    def added(domain: str, diagram: AddedDiagram) -> None:
+        found = read_domain(root, domain)
+        assert found is not None
+        write_added_diagram(root, found, diagram)
+
+    added(
+        "alpha",
+        AddedDiagram(
+            "",
+            "Vue A",
+            [
+                DiagramObject(*CLIENT, {"x": 10, "y": 20}),
+                DiagramObject("ventes", "Commande", None),
+                DiagramObject(*HOMONYM, {"x": 300, "y": 20}),
+            ],
+            [
+                DiagramLink(CLIENT, HOMONYM, "voir"),
+                DiagramLink(("ventes", "Commande"), CLIENT, ""),
+            ],
+        ),
+    )
+    added("beta", AddedDiagram("", "Vue B", [DiagramObject(*CLIENT, {"x": 5, "y": 5})], []))
+    added("beta", AddedDiagram("", "Sans lui", [DiagramObject("ventes", "Commande", None)], []))
+    added("gamma", AddedDiagram("", "Vue G", [DiagramObject(*HOMONYM, {"x": 1, "y": 2})], []))
+    _put(root, "alpha.casse.diagram.class.yaml", {"version": 1, "objects": "x"})
+    # Le diagramme d'un domaine qui n'existe plus (aucun `orphelin.domain.yaml`) : il suit
+    # le renommage lui aussi (décision de Gael du 10 décembre 2026).
+    _put(
+        root,
+        "orphelin.vue-o.diagram.class.yaml",
+        {
+            "version": 1,
+            "name": "Vue O",
+            "objects": [{"domain": "ventes", "dataset": "Client web"}],
+            "links": [],
+        },
+    )
+
+
+def _rename_client(root: Path) -> None:
+    domain = _domain(root)
+    data = DatasetInput("Client", source="crm.client", fields=[FieldInput("id", "id")])
+    save_manual_dataset(domain, data, "Client web")
+    write_domain(root, domain)
+
+
+def _added_in(root: Path, domain: str, slug: str) -> AddedDiagram:
+    found = read_domain(root, domain)
+    assert found is not None
+    diagram = read_added_diagram(root, found, slug)
+    assert diagram is not None
+    return diagram
+
+
+def test_un_dataset_renomme_est_suivi_par_les_diagrammes_des_autres_domaines(
+    tmp_path: Path,
+) -> None:
+    """Critères 1, 2 et 4 : les diagrammes de `alpha` et de `beta` citent `ventes/Client`
+    après le renommage, avec les mêmes positions et les mêmes liens propres ; le dataset du
+    même nom de `gamma` reste cité tel quel."""
+    _cross_domains(tmp_path)
+    _rename_client(tmp_path)
+    vue_a = _added_in(tmp_path, "alpha", "vue-a")
+    assert vue_a.objects == [
+        DiagramObject("ventes", "Client", {"x": 10, "y": 20}),
+        DiagramObject("ventes", "Commande", None),
+        DiagramObject(*HOMONYM, {"x": 300, "y": 20}),
+    ]
+    assert vue_a.links == [
+        DiagramLink(("ventes", "Client"), HOMONYM, "voir"),
+        DiagramLink(("ventes", "Commande"), ("ventes", "Client"), ""),
+    ]
+    assert _added_in(tmp_path, "beta", "vue-b").objects == [
+        DiagramObject("ventes", "Client", {"x": 5, "y": 5})
+    ]
+    assert _added_in(tmp_path, "gamma", "vue-g").objects == [
+        DiagramObject(*HOMONYM, {"x": 1, "y": 2})
+    ]
+
+
+def test_seuls_les_diagrammes_qui_citent_le_dataset_changent(tmp_path: Path) -> None:
+    """Critères 3, 4 et 6 : hors du domaine renommé, seuls les trois diagrammes qui citent
+    le dataset changent (dont celui d'un domaine absent, décision de Gael du 10 décembre
+    2026), et seulement aux lignes de ses références. Un diagramme qui ne le cite pas,
+    celui de `gamma` et le fichier illisible sont identiques octet pour octet ; le
+    renommage aboutit malgré le fichier illisible."""
+    _cross_domains(tmp_path)
+    before = _bytes(tmp_path)
+    _rename_client(tmp_path)
+    after = _bytes(tmp_path)
+    assert after["ventes.client.dataset.yaml"]
+    changed = {
+        name
+        for name in before.keys() | after.keys()
+        if not name.startswith("ventes.") and before.get(name) != after.get(name)
+    }
+    followers = (
+        "alpha.vue-a.diagram.class.yaml",
+        "beta.vue-b.diagram.class.yaml",
+        "orphelin.vue-o.diagram.class.yaml",
+    )
+    assert changed == set(followers)
+    for name in followers:
+        old = before[name].decode("utf-8").splitlines()
+        new = after[name].decode("utf-8").splitlines()
+        # Une ligne d'objet peut ouvrir l'élément de liste (`- dataset: …`).
+        diff = [
+            line[1:].strip().removeprefix("- ")
+            for line in difflib.ndiff(old, new)
+            if line.startswith(("-", "+"))
+        ]
+        # Une ligne par référence au dataset renommé (objet ou bout de lien), rien d'autre.
+        count = 3 if name.startswith("alpha") else 1
+        assert sorted(diff) == sorted(
+            ["dataset: Client web"] * count + ["dataset: Client"] * count
+        ), diff

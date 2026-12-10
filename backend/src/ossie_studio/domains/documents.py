@@ -947,14 +947,15 @@ def write_domain(root: Path, domain: Domain) -> None:
     for name in documents:
         _own_target(base / name)
     base.mkdir(parents=True, exist_ok=True)
-    files = domain_files(_directory(root), domain.name)
+    names = _directory(root)
+    files = domain_files(names, domain.name)
     for file in files:
         if file.kind in _WRITTEN_KINDS and file.name not in documents:
             (base / file.name).unlink()
     for name, doc in documents.items():
         # Aller-retour (14bb8eb8) : seules les lignes changées bougent.
         write_document(base / name, doc, dump_schema)
-    _follow_layouts(base, files, domain)
+    _follow_layouts(base, files, domain, _space_diagrams(names))
 
 
 def delete_domain(root: Path, name: str) -> bool:
@@ -1375,6 +1376,42 @@ def write_added_diagram(
     return clean
 
 
+def write_added_layout(
+    root: Path, domain: Domain, slug: str, positions: Mapping[str, Any]
+) -> AddedDiagram | None:
+    """Range la mise en page du diagramme ajouté de ce slug (ticket 2edcc93e) : la place de
+    chaque dataset choisi nommé dans `positions` par sa clé `<domaine>/<dataset>` (celle de
+    `diagram.dataset_key`) remplace la sienne ; un dataset absent de `positions` garde la
+    sienne ; une clé qui n'est pas un dataset du diagramme est laissée de côté. Rien d'autre
+    ne change : ni le nom, ni les datasets choisis, ni les liens propres, ni le nom du fichier
+    (même si le nom du diagramme, écrit à la main, ne donne pas son slug). Tout est vérifié
+    avant d'écrire : une valeur qui n'est pas `{x, y}` en nombres finis est refusée
+    (`diagram_position_invalid`) et rien n'est écrit. Aucune place changée : le fichier
+    n'est pas réécrit. None si le diagramme n'existe pas."""
+    diagram = read_added_diagram(root, domain, slug)
+    if diagram is None:
+        return None
+    found: dict[str, Position] = {}
+    for key, value in positions.items():
+        position = position_of(value)
+        if position is None:
+            raise DomainError("diagram_position_invalid", str(key))
+        found[str(key)] = position
+    objects = [
+        DiagramObject(o.domain, o.dataset, found.get(f"{o.domain}/{o.dataset}", o.position))
+        for o in diagram.objects
+    ]
+    if objects == diagram.objects:
+        return diagram
+    placed = AddedDiagram(diagram.slug, diagram.name, objects, diagram.links)
+    target = diagram_file(domain.name, slug)
+    doc = _diagram_document(placed)
+    _check(_diagram_validator(), doc, "class_diagram_invalid", target)
+    # Aller-retour (14bb8eb8) : seules les lignes des positions bougent.
+    write_document(_own_target(_writable_base(root) / target), doc, dump_schema)
+    return placed
+
+
 def delete_added_diagram(root: Path, domain: Domain, slug: str) -> bool:
     """Supprime le diagramme ajouté ; False s'il n'existe pas."""
     if not any(f.dataset == slug for f in _added_files(root, domain)):
@@ -1383,21 +1420,35 @@ def delete_added_diagram(root: Path, domain: Domain, slug: str) -> bool:
     return True
 
 
+def _space_diagrams(names: Iterable[str]) -> list[DomainFile]:
+    """Les diagrammes ajoutés de tous les domaines de l'espace (ticket c0dff4f6) : un
+    dataset peut être cité par le diagramme d'un autre domaine que le sien. Le fichier d'un
+    domaine qui n'existe plus (aucun `<domaine>.domain.yaml`, retiré à la main dans Git) en
+    est aussi (décision de Gael du 10 décembre 2026) : si ce domaine revient sous le même
+    nom, ses diagrammes retrouvent leurs boîtes."""
+    found = (parse_file_name(name) for name in names)
+    return sorted(f for f in found if f is not None and f.kind == DIAGRAM_KIND)
+
+
 def _follow_added_diagrams(
-    base: Path, files: list[DomainFile], domain: Domain, renames: Mapping[str, str]
+    base: Path, diagrams: list[DomainFile], domain: Domain, renames: Mapping[str, str]
 ) -> None:
-    """Un dataset renommé est renommé dans les diagrammes ajoutés du même domaine (objets et
-    liens). Un dataset retiré y reste : sa boîte est dite « introuvable » à l'ouverture. Un
-    fichier illisible ou invalide n'est pas touché."""
+    """Un dataset renommé est renommé dans les diagrammes ajoutés qui le citent (objets et
+    liens), quel que soit leur domaine (décision de Gael du 10 décembre 2026, ticket
+    c0dff4f6 : chaque renommage relit les diagrammes de tous les domaines, coût accepté).
+    Seule la référence `<domaine du dataset>/<ancien nom>` change : le même nom dans un
+    autre domaine n'est pas ce dataset. Un fichier qui ne le cite pas n'est pas réécrit
+    (octet pour octet identique). Un dataset retiré y reste : sa boîte est dite
+    « introuvable » à l'ouverture. Un fichier illisible ou invalide n'est pas touché et ne
+    fait pas échouer l'écriture. Tout se passe dans la copie de l'écriture du domaine :
+    le brouillon de la personne qui renomme, publié ou abandonné avec le renommage."""
     if not renames:
         return
 
     def moved(ref: tuple[str, str]) -> tuple[str, str]:
         return (ref[0], renames.get(ref[1], ref[1])) if ref[0] == domain.name else ref
 
-    for file in files:
-        if file.kind != DIAGRAM_KIND:
-            continue
+    for file in diagrams:
         try:
             diagram = _diagram_from(file.dataset, _load(base / file.name), file.name)
         except DomainError:
@@ -1412,16 +1463,19 @@ def _follow_added_diagrams(
         write_document(_own_target(base / file.name), doc, dump_schema)
 
 
-def _follow_layouts(base: Path, files: list[DomainFile], domain: Domain) -> None:
+def _follow_layouts(
+    base: Path, files: list[DomainFile], domain: Domain, diagrams: list[DomainFile]
+) -> None:
     """Les mises en page suivent les datasets du domaine qu'on vient d'écrire (`files` :
-    ses fichiers d'avant l'écriture). Dans chaque fichier, la position d'un dataset
+    ses fichiers d'avant l'écriture ; `diagrams` : les diagrammes ajoutés de tous les
+    domaines, qui suivent un dataset renommé). Dans chaque fichier, la position d'un dataset
     renommé prend son nouveau nom, celle d'un dataset qui n'est plus dans le domaine est
     retirée (un fichier resté sans position disparaît). Le fichier d'un dataset renommé
     est renommé, celui d'un dataset retiré ou inconnu est supprimé. Un fichier illisible
     ou invalide n'est pas réécrit et ne bloque pas l'écriture du domaine : il suit
     seulement son dataset."""
     renames, domain.renames = domain.renames, {}
-    _follow_added_diagrams(base, files, domain, renames)
+    _follow_added_diagrams(base, diagrams, domain, renames)
     known = {d.name for d in domain.datasets}
     slugs = {dataset_slug(name) for name in known}
     moved = {dataset_slug(old): new for old, new in renames.items() if new in known}

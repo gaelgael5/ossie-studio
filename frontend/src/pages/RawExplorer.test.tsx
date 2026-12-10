@@ -1312,7 +1312,8 @@ describe('RawExplorer', () => {
     await waitFor(() => expect((document.querySelector('urban-class') as FakeClass | null)?.sources).toHaveLength(1))
     expect(calls.some((c) => c.includes('/raw-explorer/app/class-diagram?mode=origin&depth=1&file=order.schema.yaml'))).toBe(true)
     const element = document.querySelector('urban-class') as FakeClass
-    expect(element.readonly).toBe(true)
+    // Les boîtes se déplacent, rien n'est rangé (ticket 2edcc93e, critère 7).
+    expect(element.readonly).toBe(false)
     act(() => {
       element.dispatchEvent(new CustomEvent('urban-class-select', { detail: { items: [{ kind: 'class', id: 'Customer' }] }, cancelable: true }))
     })

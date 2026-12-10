@@ -4,10 +4,11 @@ import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { useSearchParams } from 'react-router-dom'
 import { api } from '../apiClient'
-import type { AddedDiagram, AddedDiagramInput, AddedDiagramLink, AddedDiagramList, DiagramDatasetRef } from '../apiClient'
+import type { AddedDiagram, AddedDiagramInput, AddedDiagramLink, AddedDiagramList, DiagramDatasetRef, DiagramPositions } from '../apiClient'
 import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { DIAGRAM_CLASSES, UPDATE, diagramKind, useKindRights } from '../kindRights'
+import { UnsavedProvider } from '../referentiels/unsaved'
 import { DatasetDiagramView, DomainDiagramView, ModelDiagramView } from './DomainDiagram'
 
 // Les diagrammes d'un domaine (onglet « Diagramme » de la page du domaine) : le domaine
@@ -18,9 +19,12 @@ import { DatasetDiagramView, DomainDiagramView, ModelDiagramView } from './Domai
 // Un diagramme ajouté ne range que les datasets choisis (du domaine et des autres
 // domaines), leur position et ses liens propres ; les liens Ossie sont reconstruits à chaque
 // ouverture. Tout y est en lecture seule (décision de Gael du 6 décembre 2026) : rien ne
-// s'écrit dans un domaine depuis ce diagramme. Tracer un lien à la souris attend le mode
-// « host » du composant (backlog urban-class 4bee407b) : un lien propre s'ajoute ici par un
-// formulaire (choix des deux datasets et d'un libellé).
+// s'écrit dans un domaine depuis ce diagramme. Un lien propre s'ajoute par un formulaire
+// (choix des deux datasets et d'un libellé) ; dans le dessin, seules les boîtes se
+// déplacent (ticket 2edcc93e) et leurs places se rangent à part (`…/layout`), sans renvoyer
+// le reste du document. Les trois vues partagent la garde des modifications non
+// enregistrées (`UnsavedProvider`) : changer de vue avec une mise en page non enregistrée
+// le demande.
 
 /** Les messages d'erreur d'une requête, aucun quand elle n'a pas échoué. */
 function failure(t: TFunction, error: unknown): string[] {
@@ -175,6 +179,13 @@ function AddedDiagramEditor({ spaceId, branchId, name, slug, canWrite, onRenamed
   })
   const diagram = stored.data
   const fetchDiagram = useMemo(() => () => api.getClassDiagram(spaceId, branchId, name, slug).then((d) => d.diagram), [spaceId, branchId, name, slug])
+  // Les places seules (2edcc93e) ; le document rangé est mis à jour aussitôt, pour qu'un
+  // geste du formulaire qui suit renvoie ces places-là.
+  const saveLayout = (positions: DiagramPositions) =>
+    api.saveClassDiagramLayout(spaceId, branchId, name, slug, positions).then((saved) => {
+      queryClient.setQueryData(key, saved)
+      queryClient.setQueryData([...key, 'diagram'], saved.diagram)
+    })
   if (stored.error) return <ErrorList messages={failure(t, stored.error)} />
   if (!diagram) return <p className="muted">{t('loading')}</p>
   const doc = documentOf(diagram)
@@ -242,6 +253,7 @@ function AddedDiagramEditor({ spaceId, branchId, name, slug, canWrite, onRenamed
         label={t('addedDiagramLabel', { name: diagram.name })}
         empty={canWrite ? t('addedDiagramEmpty') : t('addedDiagramEmptyReadOnly')}
         resetKey={stamp}
+        saveLayout={canWrite ? saveLayout : undefined}
       />
       <div className="added-diagram-panels">
         <section className="panel stack stack-tight">
@@ -334,43 +346,45 @@ export function DomainDiagrams({ spaceId, branchId, name }: { spaceId: string; b
   const list = useQuery({ queryKey: ['classDiagrams', spaceId, branchId, name], queryFn: () => api.listClassDiagrams(spaceId, branchId, name) })
   const diagrams = list.data?.diagrams ?? []
   return (
-    <div className="domain-diagrams">
-      <nav className="panel stack stack-tight domain-diagrams-nav" aria-label={t('addedDiagramsTitle')}>
-        <h3>{t('addedDiagramsTitle')}</h3>
-        <ul className="list-plain stack stack-tight">
-          <li>
-            <button type="button" className={`btn-link${!dataset && !slug ? ' active' : ''}`} aria-current={!dataset && !slug ? 'page' : undefined} onClick={() => go({})}>
-              {t('addedDiagramWhole')}
-            </button>
-          </li>
-          {dataset ? (
+    <UnsavedProvider>
+      <div className="domain-diagrams">
+        <nav className="panel stack stack-tight domain-diagrams-nav" aria-label={t('addedDiagramsTitle')}>
+          <h3>{t('addedDiagramsTitle')}</h3>
+          <ul className="list-plain stack stack-tight">
             <li>
-              <button type="button" className="btn-link active" aria-current="page">
-                {t('domainDatasetDiagramOf', { name: dataset })}
+              <button type="button" className={`btn-link${!dataset && !slug ? ' active' : ''}`} aria-current={!dataset && !slug ? 'page' : undefined} onClick={() => go({})}>
+                {t('addedDiagramWhole')}
               </button>
             </li>
+            {dataset ? (
+              <li>
+                <button type="button" className="btn-link active" aria-current="page">
+                  {t('domainDatasetDiagramOf', { name: dataset })}
+                </button>
+              </li>
+            ) : null}
+            {diagrams.map((d) => (
+              <li key={d.slug}>
+                <button type="button" className={`btn-link${slug === d.slug ? ' active' : ''}`} aria-current={slug === d.slug ? 'page' : undefined} onClick={() => go({ diagramme: d.slug })}>
+                  {d.name}
+                </button>{' '}
+                <span className="muted small">{t('addedDiagramCount', { count: d.objects })}</span>
+                {d.error ? <span className="badge badge-danger">{t('addedDiagramUnreadable')}</span> : null}
+              </li>
+            ))}
+          </ul>
+          {list.data && diagrams.length === 0 ? <p className="muted small">{t('addedDiagramNone')}</p> : null}
+          <ErrorList messages={failure(t, list.error)} />
+          {canWrite ? <NewDiagramForm spaceId={spaceId} branchId={branchId} name={name} onCreated={(created) => go({ diagramme: created })} /> : null}
+        </nav>
+        <div className="domain-diagrams-main">
+          {dataset ? <DatasetDiagramView key={`dataset:${dataset}`} spaceId={spaceId} branchId={branchId} name={name} dataset={dataset} canWrite={canWrite} /> : null}
+          {!dataset && slug ? (
+            <AddedDiagramEditor key={`added:${slug}`} spaceId={spaceId} branchId={branchId} name={name} slug={slug} canWrite={canWrite} onRenamed={(next) => go({ diagramme: next })} onDeleted={() => go({})} />
           ) : null}
-          {diagrams.map((d) => (
-            <li key={d.slug}>
-              <button type="button" className={`btn-link${slug === d.slug ? ' active' : ''}`} aria-current={slug === d.slug ? 'page' : undefined} onClick={() => go({ diagramme: d.slug })}>
-                {d.name}
-              </button>{' '}
-              <span className="muted small">{t('addedDiagramCount', { count: d.objects })}</span>
-              {d.error ? <span className="badge badge-danger">{t('addedDiagramUnreadable')}</span> : null}
-            </li>
-          ))}
-        </ul>
-        {list.data && diagrams.length === 0 ? <p className="muted small">{t('addedDiagramNone')}</p> : null}
-        <ErrorList messages={failure(t, list.error)} />
-        {canWrite ? <NewDiagramForm spaceId={spaceId} branchId={branchId} name={name} onCreated={(created) => go({ diagramme: created })} /> : null}
-      </nav>
-      <div className="domain-diagrams-main">
-        {dataset ? <DatasetDiagramView key={`dataset:${dataset}`} spaceId={spaceId} branchId={branchId} name={name} dataset={dataset} /> : null}
-        {!dataset && slug ? (
-          <AddedDiagramEditor key={`added:${slug}`} spaceId={spaceId} branchId={branchId} name={name} slug={slug} canWrite={canWrite} onRenamed={(next) => go({ diagramme: next })} onDeleted={() => go({})} />
-        ) : null}
-        {!dataset && !slug ? <DomainDiagramView key="whole" spaceId={spaceId} branchId={branchId} name={name} /> : null}
+          {!dataset && !slug ? <DomainDiagramView key="whole" spaceId={spaceId} branchId={branchId} name={name} canWrite={canWrite} /> : null}
+        </div>
       </div>
-    </div>
+    </UnsavedProvider>
   )
 }

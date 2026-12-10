@@ -28,8 +28,13 @@ Ce qui est écrit :
   « non identifiante » de Mermaid), pour la distinguer à l'œil d'une relation ; libellé = nom
   de la référence ; les bouts suivent sa cardinalité (`n:1` → `}o..||`, `1:n` → `||..o{`) ;
 - **un lien propre au diagramme** (ticket 579e0064) : trait pointillé lui aussi, libellé
-  donné par la personne (le composant 1.0.2 n'a que ces deux traits ; un troisième rendu
-  attend le style de relation porté par l'annexe, ticket urban-class 5d462997).
+  donné par la personne (le composant n'a que ces deux traits, encore en 1.1.0 : son annexe
+  ne porte pas de style de relation ; un troisième rendu l'attend, ticket urban-class
+  5d462997).
+
+La place de chaque boîte se range sous sa **clé de rangement** (`place` de chaque entité
+servie, ticket 2edcc93e) : l'écran qui déplace les boîtes l'envoie telle quelle, sans
+dépendre de l'identifiant Mermaid, qui change si un autre dataset prend le même nom sûr.
 
 Chaque liaison est précédée de son identifiant `%% @r-…`, calculé d'après sa nature et son
 nom : le même d'un chargement à l'autre.
@@ -268,6 +273,7 @@ class DomainDiagram:
         return out
 
     def payload(self, positions: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        place_of = {box: place for place, box in self.places}
         return {
             "mermaid": self.mermaid,
             "extend": self.extend(positions),
@@ -279,6 +285,8 @@ class DomainDiagram:
                     "consultable": e.consultable,
                     "key": e.key,
                     "found": e.found,
+                    # Clé sous laquelle l'écran range la place de cette boîte (2edcc93e).
+                    "place": place_of.get(e.id, ""),
                 }
                 for e in self.entities
             ],

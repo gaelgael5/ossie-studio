@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import { api } from '../apiClient'
-import type { DiagramEntity, DiagramRelation, DomainDataset, DomainDetail, DomainDiagram } from '../apiClient'
+import type { DiagramEntity, DiagramPositions, DiagramRelation, DomainDataset, DomainDetail, DomainDiagram } from '../apiClient'
 import { errorMessages } from '../errors'
+import { BusyButton } from '../components/BusyButton'
 import { ClassDiagram, withCurrentPositions } from '../components/ClassDiagram'
 import { ErrorList } from '../components/ErrorList'
+import { refreshAfterDraftWrite } from '../draftRefresh'
+import { useSaveShortcut, useUnsaved } from '../referentiels/unsaved'
 import type { ClassItem, ClassReference, UrbanClassElement } from '../urbanClass'
 
 // Diagrammes entité-relation de datasets (tickets docflow ca36a0b8, 5d908702, 947f7416 et
@@ -22,13 +25,33 @@ import type { ClassItem, ClassReference, UrbanClassElement } from '../urbanClass
 // lien a changé ailleurs, un bandeau le dit et propose de recharger. Recharger redessine
 // depuis le domaine, les boîtes restant à leur place.
 //
-// Lecture seule (décision 4 de l'epic) : en urban-class 1.0.2, une boîte ne se déplace pas
-// en lecture seule, et hors lecture seule le mode où l'hôte tient la structure n'est pas
-// appliqué (la touche Suppr retirerait une boîte du texte). Rien ne s'écrit donc depuis ce
-// dessin : la mise en page rangée (ticket 05744921) est affichée, pas modifiée.
+// Mise en page (ticket 2edcc93e) : avec le droit de modifier les diagrammes de classes, les
+// boîtes se déplacent. urban-class 1.1.0 applique le mode où l'hôte tient la structure : le
+// dessin ne change que la place des boîtes, toute autre tentative (Suppr, renommage…) est
+// refusée par `ClassDiagram`. Les places s'enregistrent par un bouton, comme dans les
+// éditeurs ArchiMate et BPMN (plutôt qu'à chaque glisser : un seul passage au brouillon, et
+// la garde des modifications non enregistrées s'applique), sous la clé de rangement de
+// chaque boîte (`DiagramEntity.place`). Seul le fichier de mise en page du diagramme change
+// (ticket 05744921). Sans le droit : lecture seule, rien à enregistrer.
 
 /** Délai entre deux vérifications de l'empreinte, onglet visible. */
 const WATCH_INTERVAL_MS = 15_000
+
+/** Les paramètres de l'adresse qui désignent le diagramme ouvert (`DomainDiagrams`) : en
+ * changer avec une mise en page non enregistrée, c'est la quitter. */
+const LEAVE_PARAMS = ['vue', 'dataset', 'diagramme'] as const
+
+/** Les places des boîtes à l'écran, par clé de rangement, en entiers. Une boîte sans clé
+ * n'est pas rangée. */
+export function layoutOf(element: UrbanClassElement, entities: DiagramEntity[]): DiagramPositions {
+  const boxes = new Map(element.getModel().boxes.map((box) => [box.id, box.position]))
+  const positions: DiagramPositions = {}
+  for (const entity of entities) {
+    const place = boxes.get(entity.id)
+    if (entity.place && place) positions[entity.place] = { x: Math.round(place.x), y: Math.round(place.y) }
+  }
+  return positions
+}
 
 /** Le domaine d'une clé de dataset (`<domaine>/<dataset>`). */
 export function keyDomain(key: string): string {
@@ -193,11 +216,14 @@ interface ModelDiagramProps {
   /** Change quand la page a elle-même modifié ce que montre le diagramme : le dessin repart
    *  de la dernière réponse, sans bandeau « le modèle a changé ». */
   resetKey?: string | number
+  /** Range la mise en page (places par clé de rangement). Présent : les boîtes se
+   *  déplacent et un bouton enregistre ; absent : lecture seule. */
+  saveLayout?: (positions: DiagramPositions) => Promise<unknown>
 }
 
 /** Un diagramme de datasets, avec son panneau Propriétés : le diagramme d'un domaine, celui
  * d'un dataset et ses voisins, et les diagrammes ajoutés passent tous par ici. */
-export function ModelDiagramView({ spaceId, branchId, home, queryKey, fetch, label, empty, resetKey }: ModelDiagramProps) {
+export function ModelDiagramView({ spaceId, branchId, home, queryKey, fetch, label, empty, resetKey, saveLayout }: ModelDiagramProps) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   // Le diagramme tel que le serveur le génère maintenant ; redemandé régulièrement.
@@ -217,13 +243,39 @@ export function ModelDiagramView({ spaceId, branchId, home, queryKey, fetch, lab
   useEffect(() => {
     if (reset.current === resetKey) return
     reset.current = resetKey
-    setShown(watched.data ?? null)
+    const data = watched.data
+    // Les boîtes restent à leur place à l'écran : une place pas encore enregistrée n'est pas
+    // perdue par un geste de la page (2edcc93e).
+    setShown(data && element.current ? { ...data, extend: withCurrentPositions(element.current, data.extend) } : (data ?? null))
   }, [resetKey, watched.data])
   useEffect(() => {
     // À l'ouverture : la première réponse reçue pour cet écran, pas une copie gardée.
     if (shown === null && latest) setShown(latest)
   }, [shown, latest])
   const changed = shown !== null && latest !== undefined && latest.revision !== shown.revision
+
+  // Mise en page (2edcc93e) : modifiée dès qu'une boîte a bougé, jusqu'à l'enregistrement.
+  const editable = saveLayout !== undefined
+  const [moved, setMoved] = useState(false)
+  // Nombre de déplacements : un déplacement fait pendant l'enregistrement reste à enregistrer.
+  const moves = useRef(0)
+  const save = useMutation({
+    mutationFn: async () => {
+      const current = element.current
+      if (!saveLayout || !current || !shown) return moves.current
+      const at = moves.current
+      await saveLayout(layoutOf(current, shown.entities))
+      return at
+    },
+    onSuccess: (at) => {
+      if (at === moves.current) setMoved(false)
+      void refreshAfterDraftWrite(queryClient, [String(queryKey[0])])
+    },
+  })
+  const dirty = editable && moved
+  const unsavedId = `layout:${JSON.stringify(queryKey)}`
+  useUnsaved(unsavedId, { label, dirty, saveable: true, leaveParams: LEAVE_PARAMS }, () => save.mutateAsync())
+  useSaveShortcut(() => unsavedId)
 
   const resolver = useCallback(
     // Le schéma d'un dataset se demande à son domaine : un diagramme ajouté montre aussi des
@@ -274,6 +326,22 @@ export function ModelDiagramView({ spaceId, branchId, home, queryKey, fetch, lab
           {t('domainDiagramSkipped', { count: shown.skipped.length, names: shown.skipped.join(', ') })}
         </p>
       ) : null}
+      {editable ? (
+        <div className="row">
+          <BusyButton
+            type="button"
+            className="btn btn-sm btn-primary"
+            busy={save.isPending}
+            busyText={t('domainDiagramLayoutSaving')}
+            disabled={!dirty}
+            onClick={() => save.mutate()}
+          >
+            {t('domainDiagramLayoutSave')}
+          </BusyButton>
+          {dirty ? <span className="badge badge-warn">{t('domainDiagramLayoutChanged')}</span> : <span className="muted small">{t('domainDiagramLayoutHint')}</span>}
+        </div>
+      ) : null}
+      <ErrorList messages={save.error ? errorMessages(t, save.error) : []} />
       <div className="domain-diagram">
         <section className="panel domain-diagram-canvas">
           <ClassDiagram
@@ -281,9 +349,14 @@ export function ModelDiagramView({ spaceId, branchId, home, queryKey, fetch, lab
             extend={shown.extend}
             version={shown.revision}
             label={label}
-            readOnly
+            readOnly={!editable}
             resolver={resolver}
             onSelect={onSelect}
+            onChange={() => {
+              if (!editable) return
+              moves.current += 1
+              setMoved(true)
+            }}
             onReady={(created) => {
               element.current = created
             }}
@@ -301,8 +374,9 @@ export function ModelDiagramView({ spaceId, branchId, home, queryKey, fetch, lab
   )
 }
 
-/** Le diagramme du domaine entier (ticket ca36a0b8). */
-export function DomainDiagramView({ spaceId, branchId, name }: { spaceId: string; branchId: string; name: string }) {
+/** Le diagramme du domaine entier (ticket ca36a0b8). `canWrite` : sa mise en page se range
+ * (2edcc93e). */
+export function DomainDiagramView({ spaceId, branchId, name, canWrite = false }: { spaceId: string; branchId: string; name: string; canWrite?: boolean }) {
   const { t } = useTranslation()
   return (
     <ModelDiagramView
@@ -311,6 +385,7 @@ export function DomainDiagramView({ spaceId, branchId, name }: { spaceId: string
       home={name}
       queryKey={['domainDiagram', spaceId, branchId, name]}
       fetch={() => api.getDomainDiagram(spaceId, branchId, name)}
+      saveLayout={canWrite ? (positions) => api.saveDomainDiagramLayout(spaceId, branchId, name, positions) : undefined}
       label={t('domainDiagram')}
       empty={
         <>
@@ -324,7 +399,7 @@ export function DomainDiagramView({ spaceId, branchId, name }: { spaceId: string
 /** Le diagramme consultable depuis un dataset : lui et ses voisins directs (ticket
  * 947f7416). Un dataset qui n'est plus dans le domaine (lien périmé) : le refus du serveur
  * est dit, l'écran n'est pas vide. */
-export function DatasetDiagramView({ spaceId, branchId, name, dataset }: { spaceId: string; branchId: string; name: string; dataset: string }) {
+export function DatasetDiagramView({ spaceId, branchId, name, dataset, canWrite = false }: { spaceId: string; branchId: string; name: string; dataset: string; canWrite?: boolean }) {
   const { t } = useTranslation()
   return (
     <ModelDiagramView
@@ -333,6 +408,7 @@ export function DatasetDiagramView({ spaceId, branchId, name, dataset }: { space
       home={name}
       queryKey={['datasetDiagram', spaceId, branchId, name, dataset]}
       fetch={() => api.getDatasetDiagram(spaceId, branchId, name, dataset)}
+      saveLayout={canWrite ? (positions) => api.saveDatasetDiagramLayout(spaceId, branchId, name, dataset, positions) : undefined}
       label={t('domainDatasetDiagramOf', { name: dataset })}
       empty={t('domainDiagramEmpty')}
     />
