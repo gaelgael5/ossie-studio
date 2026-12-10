@@ -16,6 +16,8 @@ vi.mock('../urbanClass', async (importOriginal) => ({
 
 class FakeClass extends HTMLElement {
   readonly = false
+  structure = 'component'
+  toolbox = 'default'
   schemaResolver: ClassSchemaResolver | null = null
   sources: ClassSource[] = []
   places: Record<string, { x: number; y: number }> | null = {}
@@ -110,9 +112,9 @@ describe('ClassDiagram', () => {
     expect(emit(element, 'urban-class-select', { items: [{ id: 'Livre', kind: 'box' }] }).defaultPrevented).toBe(false)
     rerender(<ClassDiagram mermaid={MERMAID} extend={null} label="x" onSelect={onSelect} />)
     expect(emit(element, 'urban-class-select', { items: [{ id: 'Livre', kind: 'box' }] }).defaultPrevented).toBe(true)
-    expect(onSelect).toHaveBeenCalledWith([{ id: 'Livre', kind: 'box' }])
+    expect(onSelect).toHaveBeenCalledWith([{ id: 'Livre', kind: 'box' }], { afterMove: false })
     emit(element, 'urban-class-select', { items: [] })
-    expect(onSelect).toHaveBeenLastCalledWith([])
+    expect(onSelect).toHaveBeenLastCalledWith([], { afterMove: false })
   })
 
   it('un lien tracé n’ajoute rien : l’événement est annulé et remonté à la page', async () => {
@@ -124,6 +126,58 @@ describe('ClassDiagram', () => {
     expect(traced.defaultPrevented).toBe(true)
     expect(onConnect).toHaveBeenCalledWith({ from: 'Livre', to: 'Auteur' })
     expect(element.sources).toHaveLength(1)
+  })
+
+  // Ticket 2edcc93e : le mode « host » d'urban-class 1.1.0. Le diagramme est une vue : seule
+  // la place des boîtes change dans le dessin, toute demande de changer la structure est
+  // refusée.
+  it('2edcc93e : l’élément est toujours en mode « host », sans boîte à outils', async () => {
+    const { unmount } = render(<ClassDiagram mermaid={MERMAID} extend={null} label="x" />)
+    let element = await drawn()
+    expect(element.structure).toBe('host')
+    expect(element.toolbox).toBe('none')
+    unmount()
+    render(<ClassDiagram mermaid={MERMAID} extend={null} label="x" readOnly={false} />)
+    element = await drawn()
+    expect(element.readonly).toBe(false)
+    expect(element.structure).toBe('host')
+    expect(element.toolbox).toBe('none')
+  })
+
+  it('2edcc93e : une demande de changer la structure est refusée, jamais appliquée, et une note le dit', async () => {
+    const onChange = vi.fn()
+    render(<ClassDiagram mermaid={MERMAID} extend={null} label="x" readOnly={false} onChange={onChange} />)
+    const element = await drawn()
+    expect(screen.queryByRole('status')).toBeNull()
+    for (const action of ['remove', 'update', 'add']) {
+      const apply = vi.fn()
+      const request = emit(element, 'urban-class-request', { action, args: { id: 'Livre' }, apply })
+      expect(request.defaultPrevented).toBe(true)
+      expect(apply).not.toHaveBeenCalled()
+    }
+    expect(screen.getByRole('status')).toHaveTextContent('Ce diagramme est une vue : seule la place des boîtes se modifie ici.')
+    expect(onChange).not.toHaveBeenCalled()
+    expect(element.sources).toHaveLength(1)
+    // Une boîte déplacée : la page l'apprend, la note s'efface.
+    emit(element, 'urban-class-change', { mermaid: MERMAID, extend: EXTEND })
+    expect(onChange).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('status')).toBeNull()
+  })
+
+  it('2edcc93e : la sélection qui suit un déplacement le dit, les suivantes non', async () => {
+    const onSelect = vi.fn()
+    render(<ClassDiagram mermaid={MERMAID} extend={null} label="x" readOnly={false} onSelect={onSelect} />)
+    const element = await drawn()
+    // Glisser une boîte non sélectionnée : le composant émet le changement puis la
+    // sélection, dans la même tâche (vu dans Chromium, urban-class 1.1.0).
+    act(() => {
+      element.dispatchEvent(new CustomEvent('urban-class-change', { detail: { mermaid: MERMAID, extend: EXTEND } }))
+      element.dispatchEvent(new CustomEvent('urban-class-select', { detail: { items: [{ id: 'Livre', kind: 'box' }] }, cancelable: true }))
+    })
+    expect(onSelect).toHaveBeenLastCalledWith([{ id: 'Livre', kind: 'box' }], { afterMove: true })
+    await act(() => Promise.resolve())
+    emit(element, 'urban-class-select', { items: [{ id: 'Auteur', kind: 'box' }] })
+    expect(onSelect).toHaveBeenLastCalledWith([{ id: 'Auteur', kind: 'box' }], { afterMove: false })
   })
 
   it('withCurrentPositions : chaque boîte de l’annexe garde la place qu’elle a à l’écran', () => {

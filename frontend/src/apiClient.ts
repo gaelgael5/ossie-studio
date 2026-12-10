@@ -2067,7 +2067,9 @@ export interface DomainRelationship {
 }
 /** Une boîte d'un diagramme de datasets : `id` est son identifiant dans `<urban-class>`,
  * `key` la clé de son dataset (`<domaine>/<dataset>`, la `reference.cle` de l'annexe).
- * `found` faux : le dataset n'est plus dans son domaine, la boîte est dite « introuvable ». */
+ * `found` faux : le dataset n'est plus dans son domaine, la boîte est dite « introuvable ».
+ * `place` : la clé sous laquelle se range sa position (ticket 2edcc93e) — le nom du dataset
+ * dans le diagramme d'un domaine ou d'un dataset, sa clé dans un diagramme ajouté. */
 export interface DiagramEntity {
   id: string
   domain: string
@@ -2075,7 +2077,10 @@ export interface DiagramEntity {
   consultable: boolean
   key: string
   found: boolean
+  place: string
 }
+/** Positions de boîtes à ranger, par clé de rangement (`DiagramEntity.place`). */
+export type DiagramPositions = Record<string, { x: number; y: number }>
 /** Une liaison dessinée : une relationship du domaine (trait plein), une référence Ossie
  * (pointillé, décision 8 de l'epic dfd37035) ou un lien propre à un diagramme ajouté
  * (`link`). `from` et `to` sont les clés de ses deux datasets. */
@@ -7988,6 +7993,19 @@ export const api = {
     apiFetch<DomainDiagram>(
       `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}/datasets/${encodeURIComponent(dataset)}/diagram`,
     ),
+  /** Range la mise en page du diagramme du domaine entier (toutes les places : elles
+   *  remplacent celles qui étaient rangées). Seul `domaines/<domaine>.class.yaml` change. */
+  saveDomainDiagramLayout: (spaceId: string, branchId: string, name: string, positions: DiagramPositions) =>
+    apiFetch<unknown>(
+      `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}/diagram/layout`,
+      { method: 'PUT', body: JSON.stringify({ positions }) },
+    ),
+  /** Range la mise en page du diagramme d'un dataset (`domaines/<domaine>.<nom>.class.yaml`). */
+  saveDatasetDiagramLayout: (spaceId: string, branchId: string, name: string, dataset: string, positions: DiagramPositions) =>
+    apiFetch<unknown>(
+      `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}/datasets/${encodeURIComponent(dataset)}/diagram/layout`,
+      { method: 'PUT', body: JSON.stringify({ positions }) },
+    ),
   /** Diagrammes ajoutés à un domaine (579e0064). */
   listClassDiagrams: (spaceId: string, branchId: string, name: string) =>
     apiFetch<AddedDiagramList>(
@@ -8007,6 +8025,12 @@ export const api = {
     apiFetch<AddedDiagram>(
       `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}/class-diagrams/${encodeURIComponent(slug)}`,
       { method: 'PUT', body: JSON.stringify(body) },
+    ),
+  /** Range les positions d'un diagramme ajouté, rien d'autre (ticket 2edcc93e). */
+  saveClassDiagramLayout: (spaceId: string, branchId: string, name: string, slug: string, positions: DiagramPositions) =>
+    apiFetch<AddedDiagram>(
+      `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}/class-diagrams/${encodeURIComponent(slug)}/layout`,
+      { method: 'PUT', body: JSON.stringify({ positions }) },
     ),
   deleteClassDiagram: (spaceId: string, branchId: string, name: string, slug: string) =>
     apiFetch<void>(

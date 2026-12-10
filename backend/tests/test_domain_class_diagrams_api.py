@@ -15,7 +15,7 @@ from httpx import AsyncClient
 from ossie_studio.authz.diagram_types import CLASSES
 from ossie_studio.authz.kind_rights import UPDATE, diagram_kind
 from ossie_studio.sources.explorer import clear_caches
-from tests.space_fixture import ApiSpace, forge_read, make_api_space, set_credential
+from tests.space_fixture import ApiSpace, forge_edit, forge_read, make_api_space, set_credential
 from tests.test_documentation_copies import _as as _with_caps
 from tests.test_domain_files_api import _draft_paths
 from tests.test_kind_rights_cartographie import _as
@@ -415,3 +415,215 @@ async def test_droits_du_type_classes(sp: ApiSpace, app: FastAPI) -> None:
     async with _as(app, "sans-classes@example.org") as person:
         refused = await person.post(url, json={"name": "Vue Y"})
         assert refused.json()["error"] == "kind_forbidden"
+
+
+# --- Déplacer les boîtes et garder leur position (2edcc93e) ----------------------
+#
+# Les écrans rangent la place de chaque boîte sous sa clé de rangement (`place` de chaque
+# entité servie) : le nom du dataset pour le diagramme du domaine entier et pour celui d'un
+# dataset, la clé `<domaine>/<dataset>` pour un diagramme ajouté.
+
+
+async def _added(sp: ApiSpace) -> str:
+    """Un diagramme ajouté « Vue A » : deux datasets de `modele-a` (l'un placé), un de
+    `modele-b` (placé), et un lien propre."""
+    await _create(sp)
+    url = _domain(sp, rest="/class-diagrams/vue-a")
+    document = {
+        "name": "Vue A",
+        "objects": [
+            _object(A, "Element A", 10),
+            _object(A, "Element B"),
+            _object(B, "Element D", 600),
+        ],
+        "links": [{"from": _ref(A, "Element A"), "to": _ref(B, "Element D"), "label": "voir"}],
+    }
+    assert (await sp.client.put(url, json=document)).status_code == 200
+    return url
+
+
+def _without_positions(text: str) -> list[str]:
+    """Les lignes d'un fichier de diagramme, sans celles des positions."""
+    return [
+        line
+        for line in text.splitlines()
+        if line.strip() not in ("position:",) and not line.strip().startswith(("x:", "y:"))
+    ]
+
+
+async def test_chaque_boite_dit_sous_quelle_cle_sa_place_se_range(sp: ApiSpace) -> None:
+    """Le domaine entier et un dataset rangent par nom de dataset ; un diagramme ajouté par
+    clé de dataset (il montre aussi des datasets d'autres domaines)."""
+    whole = await _get(sp, _domain(sp, rest="/diagram"))
+    assert [(e["dataset"], e["place"]) for e in whole["entities"]] == [
+        (name, name) for name in ("Element A", "Element B", "Element C", "Element E")
+    ]
+    own = await _get(sp, _domain(sp, rest="/datasets/Element A/diagram"))
+    assert own["entities"] and all(e["place"] == e["dataset"] for e in own["entities"])
+    url = await _added(sp)
+    added = (await _get(sp, url))["diagram"]
+    assert [e["place"] for e in added["entities"]] == [
+        _key("Element A"),
+        _key("Element B"),
+        _key("Element D", B),
+    ]
+
+
+async def test_mise_en_page_d_un_diagramme_ajoute(sp: ApiSpace, app: FastAPI) -> None:
+    """Critère 3 : les places envoyées sont rangées dans le fichier du diagramme, seul
+    changement du brouillon ; ses datasets, son nom et ses liens propres sont inchangés. Une
+    boîte sans place envoyée garde la sienne ; une clé qui n'est pas une boîte du diagramme
+    est laissée de côté."""
+    url = await _added(sp)
+    await _publish(sp, app, "vue")
+    before = forge_read(sp, FILE) or ""
+    positions = {
+        _key("Element A"): {"x": 120, "y": 80.5},
+        _key("Element B"): {"x": 400, "y": 80},
+        _key("Element Z"): {"x": 1, "y": 1},
+        "pas une clé": {"x": 2, "y": 2},
+    }
+    r = await sp.client.put(f"{url}/layout", json={"positions": positions})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["objects"] == [
+        {**_object(A, "Element A"), "position": {"x": 120, "y": 80.5}},
+        {**_object(A, "Element B"), "position": {"x": 400, "y": 80}},
+        _object(B, "Element D", 600),
+    ]
+    assert body["links"] == [
+        {"from": _ref(A, "Element A"), "to": _ref(B, "Element D"), "label": "voir"}
+    ]
+    assert (body["slug"], body["name"]) == ("vue-a", "Vue A")
+    items = body["diagram"]["extend"]["items"]
+    ids = {e["dataset"]: e["id"] for e in body["diagram"]["entities"]}
+    assert items[ids["Element B"]]["position"] == {"x": 400, "y": 80}
+    assert await _draft_paths(sp) == {FILE: "modified"}
+    assert (await _get(sp, url))["objects"] == body["objects"]
+    await _publish(sp, app, "mise en page")
+    after = forge_read(sp, FILE) or ""
+    # Seules les positions ont bougé : le reste du fichier est le même, ligne pour ligne.
+    assert _without_positions(after) == _without_positions(before)
+    assert "x: 120" in after and "Element Z" not in after
+
+    # Les mêmes places renvoyées : rien à publier.
+    again = await sp.client.put(f"{url}/layout", json={"positions": positions})
+    assert again.status_code == 200 and again.json()["objects"] == body["objects"]
+    assert await _draft_paths(sp) == {}
+
+
+async def test_mise_en_page_d_un_diagramme_ajoute_refus(sp: ApiSpace) -> None:
+    """Une valeur invalide est refusée sans rien écrire ; un diagramme ou un domaine absent
+    est un refus nommé ; la demande ne porte que des positions."""
+    url = await _added(sp)
+    paths = await _draft_paths(sp)
+    for value in ({"x": "a", "y": 1}, {"x": 1}, [1, 2], None):
+        sent = {_key("Element A"): {"x": 5, "y": 5}, _key("Element B"): value}
+        r = await sp.client.put(f"{url}/layout", json={"positions": sent})
+        assert (r.status_code, r.json()["error"]) == (400, "diagram_position_invalid"), value
+    assert await _draft_paths(sp) == paths
+    assert (await _get(sp, url))["objects"][0]["position"] == {"x": 10, "y": 40}
+    other = await sp.client.put(
+        _domain(sp, rest="/class-diagrams/absent/layout"), json={"positions": {}}
+    )
+    assert (other.status_code, other.json()["error"]) == (404, "class_diagram_not_found")
+    gone = await sp.client.put(
+        _domain(sp, "absent", "/class-diagrams/vue-a/layout"), json={"positions": {}}
+    )
+    assert (gone.status_code, gone.json()["error"]) == (404, "domain_not_found")
+    extra = await sp.client.put(f"{url}/layout", json={"positions": {}, "links": []})
+    assert extra.status_code == 422
+
+
+async def test_mise_en_page_garde_le_fichier_d_un_diagramme_ecrit_a_la_main(
+    sp: ApiSpace,
+) -> None:
+    """Un diagramme écrit à la main dont le nom ne donne pas le slug de son fichier : ranger
+    sa mise en page ne le renomme pas."""
+    hand = f"domaines/{A}.vue-x.diagram.class.yaml"
+    text = (
+        "version: 1\nname: Autre nom\nobjects:\n- domain: modele-a\n  dataset: Element A\n"
+        "links: []\n"
+    )
+    forge_edit(sp, {hand: text})
+    url = _domain(sp, rest="/class-diagrams/vue-x")
+    r = await sp.client.put(
+        f"{url}/layout", json={"positions": {_key("Element A"): {"x": 3, "y": 4}}}
+    )
+    assert r.status_code == 200, r.text
+    assert (r.json()["slug"], r.json()["name"]) == ("vue-x", "Autre nom")
+    assert await _draft_paths(sp) == {hand: "modified"}
+
+
+async def test_ecrire_une_position_demande_le_droit_de_modifier_les_classes(
+    sp: ApiSpace, app: FastAPI
+) -> None:
+    """Critère 5 : sans le droit de modifier les diagrammes de classes, l'API refuse
+    l'écriture d'une position dans les trois diagrammes ; avec lui, elle l'accepte."""
+    url = await _added(sp)
+    await _publish(sp, app, "vue")
+    await _member(app, "lecture@example.org", (CUR_READ, {}))
+    await _member(app, "sans-classes@example.org", (CUR_ALL, {diagram_kind(CLASSES): []}))
+    await _member(app, "classes@example.org", (CUR_READ, {diagram_kind(CLASSES): [UPDATE]}))
+    place = {"x": 1, "y": 2}
+    writes = (
+        (_domain(sp, rest="/diagram/layout"), {"Element A": place}),
+        (_domain(sp, rest="/datasets/Element A/diagram/layout"), {"Element A": place}),
+        (f"{url}/layout", {_key("Element A"): place}),
+    )
+    for email, expected in (
+        ("lecture@example.org", 403),
+        ("sans-classes@example.org", 403),
+        ("classes@example.org", 200),
+    ):
+        async with _as(app, email) as person:
+            for target, positions in writes:
+                r = await person.put(target, json={"positions": positions})
+                assert r.status_code == expected, (email, target, r.text)
+    # Ce qui a été refusé n'a rien écrit dans ce qui est publié.
+    assert "x: 1\n" not in (forge_read(sp, FILE) or "")
+
+
+async def test_abandonner_le_brouillon_annule_les_positions(sp: ApiSpace, app: FastAPI) -> None:
+    """Critère 8 : les positions déplacées dans les trois diagrammes partent avec le
+    brouillon."""
+    url = await _added(sp)
+    await _publish(sp, app, "vue")
+    whole = _domain(sp, rest="/diagram/layout")
+    own = _domain(sp, rest="/datasets/Element A/diagram/layout")
+    place = {"x": 77, "y": 88}
+    assert (await sp.client.put(whole, json={"positions": {"Element A": place}})).is_success
+    assert (await sp.client.put(own, json={"positions": {"Element B": place}})).is_success
+    moved = await sp.client.put(f"{url}/layout", json={"positions": {_key("Element B"): place}})
+    assert moved.is_success
+    assert await _draft_paths(sp) == {
+        f"domaines/{A}.class.yaml": "created",
+        f"domaines/{A}.element-a.class.yaml": "created",
+        FILE: "modified",
+    }
+    reverted = await sp.client.post(f"{sp.base}/draft/revert", json={"all": True})
+    assert reverted.status_code == 200, reverted.text
+    assert await _draft_paths(sp) == {}
+    assert (await _get(sp, whole))["positions"] == {}
+    assert (await _get(sp, own))["positions"] == {}
+    assert (await _get(sp, url))["objects"][1] == {**_object(A, "Element B"), "position": None}
+
+
+async def test_un_dataset_ajoute_ensuite_n_a_pas_de_place_les_autres_gardent_la_leur(
+    sp: ApiSpace,
+) -> None:
+    """Critère 6, côté serveur : toutes les places rangées restent dans l'annexe ; le
+    dataset ajouté entre-temps n'en a pas, le composant le place sans chevaucher les
+    autres."""
+    places = {
+        name: {"x": 16 + 300 * i, "y": 16}
+        for i, name in enumerate(("Element A", "Element B", "Element C", "Element E"))
+    }
+    put = await sp.client.put(_domain(sp, rest="/diagram/layout"), json={"positions": places})
+    assert put.status_code == 200, put.text
+    await _post(sp, _domain(sp, rest="/datasets"), _dataset("Element F", "id"))
+    body = await _get(sp, _domain(sp, rest="/diagram"))
+    placed = {
+        e["dataset"]: body["extend"]["items"][e["id"]].get("position") for e in body["entities"]
+    }
+    assert placed == places | {"Element F": None}

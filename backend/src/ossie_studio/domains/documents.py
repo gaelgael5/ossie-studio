@@ -1375,6 +1375,42 @@ def write_added_diagram(
     return clean
 
 
+def write_added_layout(
+    root: Path, domain: Domain, slug: str, positions: Mapping[str, Any]
+) -> AddedDiagram | None:
+    """Range la mise en page du diagramme ajouté de ce slug (ticket 2edcc93e) : la place de
+    chaque dataset choisi nommé dans `positions` par sa clé `<domaine>/<dataset>` (celle de
+    `diagram.dataset_key`) remplace la sienne ; un dataset absent de `positions` garde la
+    sienne ; une clé qui n'est pas un dataset du diagramme est laissée de côté. Rien d'autre
+    ne change : ni le nom, ni les datasets choisis, ni les liens propres, ni le nom du fichier
+    (même si le nom du diagramme, écrit à la main, ne donne pas son slug). Tout est vérifié
+    avant d'écrire : une valeur qui n'est pas `{x, y}` en nombres finis est refusée
+    (`diagram_position_invalid`) et rien n'est écrit. Aucune place changée : le fichier
+    n'est pas réécrit. None si le diagramme n'existe pas."""
+    diagram = read_added_diagram(root, domain, slug)
+    if diagram is None:
+        return None
+    found: dict[str, Position] = {}
+    for key, value in positions.items():
+        position = position_of(value)
+        if position is None:
+            raise DomainError("diagram_position_invalid", str(key))
+        found[str(key)] = position
+    objects = [
+        DiagramObject(o.domain, o.dataset, found.get(f"{o.domain}/{o.dataset}", o.position))
+        for o in diagram.objects
+    ]
+    if objects == diagram.objects:
+        return diagram
+    placed = AddedDiagram(diagram.slug, diagram.name, objects, diagram.links)
+    target = diagram_file(domain.name, slug)
+    doc = _diagram_document(placed)
+    _check(_diagram_validator(), doc, "class_diagram_invalid", target)
+    # Aller-retour (14bb8eb8) : seules les lignes des positions bougent.
+    write_document(_own_target(_writable_base(root) / target), doc, dump_schema)
+    return placed
+
+
 def delete_added_diagram(root: Path, domain: Domain, slug: str) -> bool:
     """Supprime le diagramme ajouté ; False s'il n'existe pas."""
     if not any(f.dataset == slug for f in _added_files(root, domain)):

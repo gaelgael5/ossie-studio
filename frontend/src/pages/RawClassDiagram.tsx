@@ -14,11 +14,11 @@ import type { ClassItem, ClassSchemaResolver, UrbanClassElement } from '../urban
 // 3e4c5040, epic dfd37035). Le serveur l'écrit à la demande depuis l'index (mêmes objets, même
 // profondeur, même plafond et mêmes droits que la vue graphe) ; chaque classe collectée est une
 // boîte par référence (décision de Gael du 5 décembre 2026) dont le composant demande le
-// schéma au délégué, ici `…/class-diagram/schema`. Lecture seule : un clic sur une classe ouvre
-// l'objet, comme un clic dans la vue graphe. Les boîtes ne se déplacent pas : en lecture seule
-// le composant ne le permet pas, et hors lecture seule il laisserait modifier la structure (le
-// mode « structure à l'hôte » qui l'empêcherait n'est pas encore opérant, backlog urban-class
-// 4bee407b). Rien n'est stocké.
+// schéma au délégué, ici `…/class-diagram/schema`. Un clic sur une classe ouvre l'objet, comme
+// un clic dans la vue graphe. Les boîtes se déplacent (ticket 2edcc93e, critère 7) : le
+// composant est en mode « host » (urban-class 1.1.0), il ne change rien d'autre que leur place,
+// et cette place n'est enregistrée nulle part — rouvrir redonne la mise en page générée. La
+// sélection que le composant fait de la boîte qu'on vient de glisser n'ouvre pas l'objet.
 
 interface Props {
   spaceId: string
@@ -58,7 +58,8 @@ export function RawClassDiagram({ spaceId, branchId, mode, center, onOpen }: Pro
 
   // Un clic sur une ligne d'attribut sélectionne le membre (`<boîte>#<rang>`) : il ouvre
   // l'objet de sa boîte, comme un clic sur le titre.
-  const select = (items: ClassItem[]) => {
+  const select = (items: ClassItem[], { afterMove }: { afterMove: boolean }) => {
+    if (afterMove) return
     const found = items
       .filter((item) => item.kind === 'class' || item.kind === 'attribute' || item.kind === 'method')
       .map((item) => byId.get(item.kind === 'class' ? item.id : item.id.split('#')[0]))
@@ -133,7 +134,7 @@ export function RawClassDiagram({ spaceId, branchId, mode, center, onOpen }: Pro
           mermaid={data.mermaid}
           extend={data.extend}
           label={t('rawClassDiagramLabel', { title })}
-          readOnly
+          readOnly={false}
           resolver={resolver}
           onSelect={select}
           onReady={(ready) => {

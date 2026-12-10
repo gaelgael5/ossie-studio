@@ -21,11 +21,12 @@ class FakeClass extends HTMLElement {
   readonly = false
   schemaResolver: ClassSchemaResolver | null = null
   sources: ClassSource[] = []
+  places: Record<string, { x: number; y: number }> = {}
   setSource(source: ClassSource) {
     this.sources.push(source)
   }
   getModel() {
-    return { genre: 'er', boxes: [] }
+    return { genre: 'er', boxes: Object.entries(this.places).map(([id, position]) => ({ id, label: id, position })) }
   }
 }
 
@@ -41,6 +42,7 @@ const entity = (domain: string, dataset: string, found = true) => ({
   consultable: false,
   key: `${domain}/${dataset}`,
   found,
+  place: `${domain}/${dataset}`,
 })
 const ref = (domain: string, dataset: string) => ({ domain, dataset })
 
@@ -60,7 +62,7 @@ function served(slug: string, doc: Doc, missing: string[] = []) {
     links: doc.links,
     diagram: {
       mermaid: `erDiagram\n${doc.objects.map((o) => `  ${o.dataset.replace(' ', '_')}\n`).join('')}`,
-      extend: { version: 1, items: {} },
+      extend: { version: 1, items: Object.fromEntries(doc.objects.map((o) => [o.dataset.replace(' ', '_'), o.position ? { position: o.position } : {}])) },
       entities: doc.objects.map((o) => entity(o.domain, o.dataset, !missing.includes(o.dataset))),
       relations: doc.links.map((l, i) => ({ id: `l-${i}`, kind: 'link', name: l.label, domain: '', from: `${l.from.domain}/${l.from.dataset}`, to: `${l.to.domain}/${l.to.dataset}` })),
       skipped: [],
@@ -109,6 +111,10 @@ function setup(url: string, capabilities = ['curation:read', 'curation:write'], 
         state.doc = doc
         if (doc.name !== 'Vue A') state.slug = doc.name.toLowerCase().replace(' ', '-')
         body = served(state.slug, doc, options.missing)
+      } else if (path === `${BASE}/class-diagrams/${state.slug}/layout` && method === 'PUT') {
+        const positions = (sent as { positions: Record<string, { x: number; y: number }> }).positions
+        state.doc = { ...state.doc, objects: state.doc.objects.map((o) => ({ ...o, position: positions[`${o.domain}/${o.dataset}`] ?? o.position })) }
+        body = served(state.slug, state.doc, options.missing)
       } else if (path === `${BASE}/class-diagrams/${state.slug}` && method === 'DELETE') status = 204
       else if (path.endsWith('/class-diagrams/absent')) {
         status = 404
@@ -167,7 +173,8 @@ describe('Diagrammes ajoutés à un domaine', () => {
   it('critères 2 et 3 : ajouter un dataset d’un autre domaine range le document entier ; sa boîte porte son domaine', async () => {
     const { writes } = setup('/domaines/modele-a?vue=diagramme&diagramme=vue-a')
     const element = await drawn()
-    expect(element.readonly).toBe(true)
+    // Avec le droit, les boîtes se déplacent (2edcc93e) ; la structure reste au formulaire.
+    expect(element.readonly).toBe(false)
     expect(screen.getByRole('region', { name: 'Diagramme Vue A' })).toContainElement(element)
     const offer = await screen.findByRole('list', { name: 'Datasets à ajouter' })
     // Element A est déjà choisi : il n'est plus proposé.
@@ -268,6 +275,59 @@ describe('Diagrammes ajoutés à un domaine', () => {
     expect(screen.queryByRole('button', { name: /^Retirer/ })).toBeNull()
     expect(screen.queryByRole('list', { name: 'Datasets à ajouter' })).toBeNull()
     expect(screen.queryByRole('form', { name: 'Ajouter un lien propre au diagramme' })).toBeNull()
+    expect(writes).toEqual([])
+  })
+
+  // Ticket 2edcc93e : déplacer les boîtes et garder leur position.
+  it('2edcc93e, critère 3 : « Enregistrer la mise en page » n’envoie que les positions, par clé de dataset', async () => {
+    const doc = { ...VUE_A, objects: [...VUE_A.objects, { ...ref('modele-b', 'Element D'), position: null }] }
+    const { writes } = setup('/domaines/modele-a?vue=diagramme&diagramme=vue-a', undefined, { doc })
+    const element = await drawn()
+    element.places = { Element_A: { x: 120, y: 20 }, Element_D: { x: 400, y: 80 } }
+    act(() => {
+      element.dispatchEvent(new CustomEvent('urban-class-change', { detail: {} }))
+    })
+    await userEvent.click(screen.getByRole('button', { name: 'Enregistrer la mise en page' }))
+    await waitFor(() =>
+      expect(writes).toEqual([
+        { method: 'PUT', path: `${BASE}/class-diagrams/vue-a/layout`, body: { positions: { 'modele-a/Element A': { x: 120, y: 20 }, 'modele-b/Element D': { x: 400, y: 80 } } } },
+      ]),
+    )
+    await waitFor(() => expect(screen.queryByText('Mise en page modifiée')).toBeNull())
+    // Un geste du formulaire qui suit renvoie les places enregistrées, pas les anciennes.
+    await userEvent.click(await screen.findByRole('button', { name: 'Ajouter Element B (modele-a)' }))
+    await waitFor(() => expect(writes).toHaveLength(2))
+    expect((writes[1].body as Doc).objects).toEqual([
+      { ...ref('modele-a', 'Element A'), position: { x: 120, y: 20 } },
+      { ...ref('modele-b', 'Element D'), position: { x: 400, y: 80 } },
+      { ...ref('modele-a', 'Element B'), position: null },
+    ])
+  })
+
+  it('2edcc93e : un déplacement pas encore enregistré survit à un geste du formulaire', async () => {
+    const { writes } = setup('/domaines/modele-a?vue=diagramme&diagramme=vue-a')
+    const element = await drawn()
+    element.places = { Element_A: { x: 300, y: 300 } }
+    act(() => {
+      element.dispatchEvent(new CustomEvent('urban-class-change', { detail: {} }))
+    })
+    await userEvent.click(await screen.findByRole('button', { name: 'Ajouter Element B (modele-a)' }))
+    await waitFor(() => expect(writes).toHaveLength(1))
+    // Le document rangé garde la place enregistrée ; le dessin garde celle de l'écran.
+    expect((writes[0].body as Doc).objects[0].position).toEqual({ x: 10, y: 20 })
+    await waitFor(() => expect(element.sources.at(-1)?.mermaid).toContain('Element_B'))
+    expect(element.sources.at(-1)?.extend?.items.Element_A.position).toEqual({ x: 300, y: 300 })
+    expect(screen.getByText('Mise en page modifiée')).toBeInTheDocument()
+  })
+
+  it('2edcc93e, critère 5 : sans le droit, pas de bouton et rien ne part', async () => {
+    const { writes } = setup('/domaines/modele-a?vue=diagramme&diagramme=vue-a', ['curation:read'])
+    const element = await drawn()
+    expect(screen.queryByRole('button', { name: 'Enregistrer la mise en page' })).toBeNull()
+    act(() => {
+      element.dispatchEvent(new CustomEvent('urban-class-change', { detail: {} }))
+    })
+    await userEvent.keyboard('{Control>}s{/Control}')
     expect(writes).toEqual([])
   })
 
