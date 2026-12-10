@@ -364,7 +364,7 @@ export function ExposeDialog({
                 <span className="field-label">{t('snapshotLink')}</span>
                 <input className="input mono" readOnly value={link} aria-label={t('snapshotLink')} onFocus={(e) => e.currentTarget.select()} />
                 <div className="row">
-                  <CopyButton text={link} />
+                  <CopyButton text={link} button label={t('snapshotCopyLink')} />
                   <a className="btn btn-sm" href={link} target="_blank" rel="noreferrer">
                     {t('snapshotOpen')}
                   </a>

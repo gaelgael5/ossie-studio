@@ -3818,6 +3818,7 @@ export const fr = {
     snapshotTakeBusy: 'Cliché en cours…',
     snapshotLink: 'Lien du cliché',
     snapshotOpen: 'Ouvrir',
+    snapshotCopyLink: 'Copier le lien',
     snapshotLinkHelp: 'Collez ce lien comme image sur la page du site tiers : il montre ce cliché à toute personne qui l’ouvre, sans compte.',
     snapshotReframeTitle: 'Recadrer le cliché de « {{name}} »',
     snapshotReframeTake: 'Reprendre le cliché',

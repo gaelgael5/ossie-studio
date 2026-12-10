@@ -27,6 +27,21 @@ describe('CopyButton', () => {
     expect(screen.getByRole('button', { name: 'copier' })).not.toHaveClass('is-copied')
   })
 
+  it('forme bouton, avec son libellé (ticket f77ca91b) : même retour « copié »', async () => {
+    const user = userEvent.setup()
+    const writeText = vi.fn(() => Promise.resolve())
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    vi.stubGlobal('isSecureContext', true)
+    render(<CopyButton text="https://exemple.test/lien" button label="Copier le lien" />)
+
+    const button = screen.getByRole('button', { name: 'Copier le lien' })
+    expect(button).toHaveClass('btn', 'btn-sm')
+    expect(button).not.toHaveClass('btn-link')
+    await user.click(button)
+    expect(writeText).toHaveBeenCalledWith('https://exemple.test/lien')
+    expect(screen.getByRole('button', { name: '✓ copié' })).toHaveClass('btn', 'is-copied')
+  })
+
   it('page en HTTP (pas d’API presse-papier) : repli sur la commande « copier »', async () => {
     vi.stubGlobal('isSecureContext', false)
     const execCommand = vi.fn(() => true)

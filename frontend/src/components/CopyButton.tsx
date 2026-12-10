@@ -42,8 +42,20 @@ export async function copyText(text: string): Promise<boolean> {
 type CopyState = 'idle' | 'copied' | 'failed'
 
 /** `icon` : la forme compacte des actions d'un message du compagnon (deux carrés, puis
- * une coche) ; le libellé passe alors en infobulle et en nom accessible. */
-export function CopyButton({ text, icon = false }: { text: string; icon?: boolean }) {
+ * une coche) ; le libellé passe alors en infobulle et en nom accessible.
+ * `button` : la forme d'un bouton (`btn btn-sm`), parmi d'autres boutons d'une même ligne
+ * d'actions (liste des clichés, ticket f77ca91b) ; `label` remplace alors « copier ». */
+export function CopyButton({
+  text,
+  icon = false,
+  button = false,
+  label: idle,
+}: {
+  text: string
+  icon?: boolean
+  button?: boolean
+  label?: string
+}) {
   const { t } = useTranslation()
   const [state, setState] = useState<CopyState>('idle')
 
@@ -53,7 +65,7 @@ export function CopyButton({ text, icon = false }: { text: string; icon?: boolea
     return () => window.clearTimeout(timer)
   }, [state])
 
-  const label = state === 'copied' ? `✓ ${t('copied')}` : state === 'failed' ? t('copyFailed') : t('copy')
+  const label = state === 'copied' ? `✓ ${t('copied')}` : state === 'failed' ? t('copyFailed') : (idle ?? t('copy'))
   if (icon) {
     return (
       <button
@@ -70,7 +82,7 @@ export function CopyButton({ text, icon = false }: { text: string; icon?: boolea
   return (
     <button
       type="button"
-      className={`btn-link copy-button${state === 'copied' ? ' is-copied' : ''}${state === 'failed' ? ' is-failed' : ''}`}
+      className={`${button ? 'btn btn-sm' : 'btn-link'} copy-button${state === 'copied' ? ' is-copied' : ''}${state === 'failed' ? ' is-failed' : ''}`}
       onClick={async () => setState((await copyText(text)) ? 'copied' : 'failed')}
     >
       {/* Annoncé aux lecteurs d'écran quand le libellé change. */}

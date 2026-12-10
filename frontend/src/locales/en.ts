@@ -3812,6 +3812,7 @@ export const en = {
     snapshotTakeBusy: 'Taking the snapshot…',
     snapshotLink: 'Snapshot link',
     snapshotOpen: 'Open',
+    snapshotCopyLink: 'Copy link',
     snapshotLinkHelp: 'Paste this link as an image on the third-party page: it shows this snapshot to anyone who opens it, without an account.',
     snapshotReframeTitle: 'Reframe the snapshot of “{{name}}”',
     snapshotReframeTake: 'Retake the snapshot',

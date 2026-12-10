@@ -5866,6 +5866,8 @@ export interface SnapshotItem {
   path?: string
   format?: 'png' | 'svg'
   view?: string | null
+  /** Le nom de la vue dans la version publiée (ticket f77ca91b) ; absent : montrer `view`. */
+  view_name?: string | null
   frame?: SnapshotFrameValue
   created_at?: string
   computed_at?: string
