@@ -3,36 +3,17 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { LabelSlugFields, useLabelSlug } from './LabelSlugFields'
 
-function Harness({
-  initial,
-  locked = false,
-  hint,
-}: {
-  initial?: { label?: string; slug?: string }
-  locked?: boolean
-  hint?: string
-}) {
+function Harness({ initial, locked = false }: { initial?: { label?: string; slug?: string }; locked?: boolean }) {
   const state = useLabelSlug(initial)
   return (
     <>
-      <LabelSlugFields idPrefix="x" state={state} labelText="Libellé" slugText="Slug" slugLocked={locked} slugHint={hint} />
+      <LabelSlugFields idPrefix="x" state={state} labelText="Libellé" slugText="Slug" slugLocked={locked} />
       <output data-testid="final">{state.finalSlug}</output>
     </>
   )
 }
 
 describe('LabelSlugFields', () => {
-  it('ajoute la précision du formulaire sous le slug, après l’indication commune', () => {
-    render(<Harness hint="Figée une fois créée." />)
-    expect(screen.getByText('Déduit du libellé ; modifiable.')).toBeInTheDocument()
-    expect(screen.getByText('Figée une fois créée.')).toBeInTheDocument()
-  })
-
-  it('sans précision, seule l’indication commune s’affiche', () => {
-    const { container } = render(<Harness />)
-    expect(container.querySelectorAll('.field-hint')).toHaveLength(1)
-  })
-
   it('place le libellé avant le slug, et Tab mène du libellé au slug', async () => {
     const user = userEvent.setup()
     render(<Harness />)

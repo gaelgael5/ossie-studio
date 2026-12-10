@@ -37,11 +37,10 @@ export function AddSchemaDialog({
   const invalidate = useInvalidate()
   // Seules les opérations du contrat sont proposées (critère 2) : le serveur refuse les autres.
   const [operation, setOperation] = useState(initialOperation ?? contract.operations[0] ?? '')
-  // Le nom puis la clé, qui s'en déduit tant qu'on ne l'a pas corrigée : la paire
-  // libellé/slug commune d'Ossie (règle libellé/slug).
-  const pair = useLabelSlug()
-  const name = pair.label
-  const key = pair.finalSlug
+  // Nom puis clé, la clé déduite du nom (règle libellé/slug commune, LabelSlugFields).
+  const names = useLabelSlug()
+  const key = names.finalSlug
+  const name = names.label
   const [format, setFormat] = useState(DEFAULT_SCHEMA_FORMAT)
   const [recognition, setRecognition] = useState('')
   const add = useMutation({
@@ -91,13 +90,8 @@ export function AddSchemaDialog({
             </>
           )}
         </label>
-        <LabelSlugFields
-          idPrefix="contrat-schema"
-          state={pair}
-          labelText={t('contratSchemaName')}
-          slugText={t('contratSchemaKey')}
-          slugHint={t('contratSchemaKeyHelp')}
-        />
+        <LabelSlugFields idPrefix="contract-schema" state={names} labelText={t('contratSchemaName')} slugText={t('contratSchemaKey')} />
+        <p className="muted small">{t('contratSchemaKeyHelp')}</p>
         <label className="field">
           <span>{t('contratSchemaFormat')}</span>
           <select className="input" value={format} onChange={(e) => setFormat(e.target.value)}>

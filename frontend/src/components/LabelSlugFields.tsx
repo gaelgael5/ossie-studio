@@ -64,21 +64,10 @@ interface Props {
   /** Libellé figé : il vient d'ailleurs et ne se change pas ici (la copie d'un document
    *  garde le titre de son original) ; le slug le suit et reste corrigeable. */
   labelLocked?: boolean
-  /** Précision propre au formulaire, affichée sous le slug après l'indication commune
-   *  (par exemple : « figée une fois créée »). */
-  slugHint?: string
 }
 
 /** Les deux champs, dans l'ordre imposé : libellé, puis slug. */
-export function LabelSlugFields({
-  idPrefix,
-  state,
-  labelText,
-  slugText,
-  slugLocked = false,
-  labelLocked = false,
-  slugHint,
-}: Props) {
+export function LabelSlugFields({ idPrefix, state, labelText, slugText, slugLocked = false, labelLocked = false }: Props) {
   const { t } = useTranslation()
   const labelId = `${idPrefix}-label`
   const slugId = `${idPrefix}-slug`
@@ -109,7 +98,6 @@ export function LabelSlugFields({
           onBlur={state.releaseIfEmpty}
         />
         {slugLocked ? null : <span className="field-hint">{t('slugDerivedHint')}</span>}
-        {slugHint ? <span className="field-hint">{slugHint}</span> : null}
       </div>
     </>
   )

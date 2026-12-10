@@ -56,7 +56,7 @@ function setup(version: Record<string, unknown>) {
 afterEach(() => vi.unstubAllGlobals())
 
 async function open(): Promise<HTMLElement> {
-  await userEvent.click(within(await screen.findByRole('region', { name: 'Versions' })).getByRole('button', { name: 'Afficher' }))
+  await userEvent.click(within(await screen.findByRole('region', { name: 'Versions' })).getAllByRole('row')[1])
   return screen.findByLabelText('Lecture facile du contrat Avro')
 }
 
@@ -151,7 +151,7 @@ describe('Lecture facile d’un contrat Avro sur la fiche (ticket c25b606e)', ()
 
   it('version illisible : l’onglet lecture facile le dit, l’onglet texte montre le fichier', async () => {
     setup({ view: null, readable_error: '# : « protocol » attendu' })
-    await userEvent.click(within(await screen.findByRole('region', { name: 'Versions' })).getByRole('button', { name: 'Afficher' }))
+    await userEvent.click(within(await screen.findByRole('region', { name: 'Versions' })).getAllByRole('row')[1])
     const banner = await screen.findByRole('status')
     expect(within(banner).getByText(/Ce fichier ne se lit pas/)).toBeInTheDocument()
     expect(within(banner).getByText('Détail : # : « protocol » attendu')).toBeInTheDocument()

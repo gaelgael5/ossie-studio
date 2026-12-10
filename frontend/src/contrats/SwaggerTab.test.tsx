@@ -49,7 +49,7 @@ function setup(format: string, version: Record<string, unknown>) {
 }
 
 async function openVersion() {
-  await userEvent.click(within(await screen.findByRole('region', { name: 'Versions' })).getByRole('button', { name: 'Afficher' }))
+  await userEvent.click(within(await screen.findByRole('region', { name: 'Versions' })).getAllByRole('row')[1])
   await screen.findByRole('tab', { name: 'Texte brut' })
 }
 
