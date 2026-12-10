@@ -10,10 +10,24 @@ export type DraftViewMode = 'merged' | 'published' | 'draft'
 const KEY = (branchId: string) => `ossie.view.${branchId}`
 const BRANCH_PATH = /^\/api\/spaces\/[^/]+\/branches\/([^/?]+)\//
 
+/** Paramètre d'adresse d'un écran ouvert par « Consulter » depuis la page de publication
+ * (ticket 9ef5b36e) : l'onglet montre le contenu du brouillon, tel qu'il sera publié, même
+ * si la vue « Publiée » est mémorisée pour la branche. */
+export const DRAFT_CONTENT_PARAM = 'brouillon'
+
+function draftContentAsked(): boolean {
+  try {
+    return new URLSearchParams(window.location.search).get(DRAFT_CONTENT_PARAM) === '1'
+  } catch {
+    return false
+  }
+}
+
 export function readDraftView(branchId: string | null): DraftViewMode {
   if (!branchId) return 'merged'
   try {
     const value = window.localStorage.getItem(KEY(branchId))
+    if (value === 'published' && draftContentAsked()) return 'merged'
     return value === 'published' || value === 'draft' ? value : 'merged'
   } catch {
     return 'merged'
