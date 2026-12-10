@@ -2274,6 +2274,8 @@ export interface CartoTypeSummary {
   archimate: string
   /** Standards de détail effectifs du type (`x-details`, tickets 2b16e67b, 53812186 et 2e089666) : plusieurs possibles, vide : aucun. */
   details?: CartoDetailStandard[]
+  /** Trigramme du type (`x-trigram`, ticket 68e9dbd1) ; '' : aucun (type d’avant le ticket). */
+  trigram?: string
   path: string
   properties: number
   objects: number
@@ -2285,6 +2287,8 @@ export interface CartoTypeDetail {
   slug: string
   title: string
   archimate: string
+  /** Trigramme du type (`x-trigram`, ticket 68e9dbd1) ; '' : aucun, à saisir dans la fiche. */
+  trigram?: string
   /** Standards de détail effectifs du type (`x-details`, tickets 2b16e67b, 53812186 et 2e089666) : plusieurs possibles, vide : aucun. */
   details?: CartoDetailStandard[]
   /** Les documents de détail rattachés à ses objets, tous standards (ticket 2e089666). */
@@ -2303,7 +2307,7 @@ export interface CartoTypeDetail {
   /** Onglet « Relations » : chaque type de relation de l'espace et les types
    * cibles qu'ArchiMate permet depuis ce type (les écarts sont dans `document`). */
   relations: { relation: string; title: string; archimate: string; archimate_targets: string[] }[]
-  space_types: { slug: string; title: string; archimate: string }[]
+  space_types: { slug: string; title: string; archimate: string; trigram?: string }[]
   /** Catégories des propriétés ajoutées (ticket fc3d76ee), lues du fichier d'extension. */
   categories: CartoCategories
   /** `cartographie/types/<slug>.extend.yaml`. */
@@ -6758,7 +6762,7 @@ export const api = {
   getCartoLiaisons: (spaceId: string, branchId: string) =>
     apiFetch<CartoLiaisons>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/liaisons`),
   // Le fichier que créerait l'ajout (chemin et contenu exacts) ; rien n'est écrit.
-  previewCartoType: (spaceId: string, branchId: string, body: { label: string; slug: string; archimate: string; details?: CartoDetails }) =>
+  previewCartoType: (spaceId: string, branchId: string, body: { label: string; slug: string; archimate: string; details?: CartoDetails; trigram?: string }) =>
     apiFetch<CartoTypePreview>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/apercu`, {
       method: 'POST',
       body: JSON.stringify(body),
@@ -7911,7 +7915,7 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ content }),
     }),
-  createCartoType: (spaceId: string, branchId: string, body: { label: string; slug: string; archimate: string; details?: CartoDetails }) =>
+  createCartoType: (spaceId: string, branchId: string, body: { label: string; slug: string; archimate: string; details?: CartoDetails; trigram?: string }) =>
     apiFetch<{ type: CartoTypeSummary; revision: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types`,
       { method: 'POST', body: JSON.stringify(body) },

@@ -237,7 +237,8 @@ async def test_racine_ecrite_dans_le_brouillon(app: FastAPI, space: ApiSpace) ->
         )
     base = f"/api/spaces/{space.space_id}/branches/{root.id}/cartographie"
     await space.client.post(
-        f"{base}/types", json={"label": "Atelier", "slug": "atelier", "archimate": "Grouping"}
+        f"{base}/types",
+        json={"label": "Atelier", "slug": "atelier", "archimate": "Grouping", "trigram": "ATE"},
     )
     created = await space.client.post(
         f"{base}/objets", json={"key": "ATL-1", "type": "atelier", "name": "Atelier 1"}

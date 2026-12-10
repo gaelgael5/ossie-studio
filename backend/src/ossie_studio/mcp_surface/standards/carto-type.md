@@ -11,6 +11,14 @@ Content — the type's schema file:
   frozen once objects exist. A relationship type uses an ArchiMate relationship (`Access`,
   `Assignment`, `Serving`...). Every ArchiMate 3.2 type (id, French label, layer, nature) is
   given with this standard by `describe_standard('carto-type')`, in `archimate_catalogue`.
+- `x-trigram` (**required when creating a type**): the type's trigram, exactly three letters
+  A-Z (`x-trigram: APP`; lowercase letters are put in uppercase). It is unique among the
+  types of the map, relationship types included: a trigram already held by another type is
+  refused (`carto_type_invalid`, problem `type_trigram_taken`, with that type named). Creating
+  a type without it is refused (`type_trigram_required`). It can be changed later, but a type
+  that has one cannot lose it. Writing the type without the key keeps its current trigram.
+  It is distinct from the trigram of the map's objects (`_key`). Types created before this
+  rule may have none: they can still be written without one.
 - `x-details` (optional): the standards of the documents that detail the type's objects —
   one value (`x-details: dmn`) or a list when the type accepts several
   (`x-details: [bpmn, dmn]`). Absent: the type has no detail document. Each value is allowed
@@ -34,6 +42,7 @@ identity: {slug: application}
 content:
   title: Application
   x-archimate: ApplicationComponent
+  x-trigram: APP
   type: object
   properties:
     criticite:

@@ -22,7 +22,7 @@ from typing import Any
 
 from ossie_studio.cartographie.catalog import catalog
 from ossie_studio.cartographie.errors import CartographieError
-from ossie_studio.cartographie.model import properties_schema
+from ossie_studio.cartographie.model import TYPE_TRIGRAM_KEY, properties_schema
 from ossie_studio.cartographie.space import Cartographie
 from ossie_studio.domains.documents import DomainError as SemanticModelError
 from ossie_studio.governance.actions import GovernanceRefused
@@ -331,7 +331,9 @@ def _carto(
         ] or [Refusal(content_path, code, str(exc.detail.get("detail", exc.code)))]
     if exc.problems:
         return [
-            Refusal(
+            _type_trigram(p, content_path, data, code)
+            if p.code.startswith("type_trigram_")
+            else Refusal(
                 content_path,
                 code,
                 f"Refus de la cartographie : {p.code}"
@@ -361,6 +363,38 @@ def _carto(
     detail = exc.detail.get("detail")
     text = f"Refus de la cartographie : {exc.code}" + (f" — {detail}" if detail else "") + "."
     return [Refusal(content_path if detail else base, code, text, extra=dict(exc.detail))]
+
+
+# Trigramme d'un type (`x-trigram`, ticket 68e9dbd1) : ce qui est attendu, dit dans le refus.
+_TYPE_TRIGRAM_TEXTS = {
+    "type_trigram_required": (
+        "Le trigramme du type (x-trigram) est obligatoire à la création, et un type qui en a "
+        "un ne le perd pas : trois lettres A-Z (ex. APP)"
+    ),
+    "type_trigram_invalid": (
+        "Le trigramme du type (x-trigram) est exactement trois lettres A-Z (ex. APP ; des "
+        "minuscules sont mises en majuscules)"
+    ),
+}
+
+
+def _type_trigram(p: Problem, content_path: str, content: dict[str, Any], code: str) -> Refusal:
+    received = content.get(TYPE_TRIGRAM_KEY)
+    if p.code == "type_trigram_taken":
+        text = (
+            f"Le trigramme {show(received)} est déjà porté par le type {p.detail} : un "
+            "trigramme de type est unique parmi les types de la cartographie."
+        )
+    else:
+        text = _TYPE_TRIGRAM_TEXTS.get(p.code, f"Refus : {p.code}")
+        text += f" ; reçu {show(received)}." if received is not None else "."
+    return Refusal(
+        jsonpath(content_path, TYPE_TRIGRAM_KEY),
+        code,
+        text,
+        received=received,
+        extra={"problem": p.code},
+    )
 
 
 # --- Objets de cartographie (repris du ticket d4723be3) ----------------------------------

@@ -16,20 +16,29 @@ Le contrôle se fait sur la cartographie que l'écriture a déjà lue (`read_car
 qui sert aussi à l'unicité de la clé et aux extrémités des relations) : il n'ajoute
 aucune lecture de fichier. L'index des documents n'est pas joignable de l'écriture
 commune, synchrone sur la copie de travail et sans connexion à la base.
+
+**Trigramme des types**, `x-trigram` (ticket 68e9dbd1, Gael 10/12/2026 : « un type quand on
+le créé on donne un trigram au type. A la saisie, il est obligatoire ») : même forme, unique
+**parmi les types** (relations comprises), distinct de celui des objets. Obligatoire à la
+création (écran, API, agent) ; un type qui en a un ne le perd pas ; un type d'avant ce ticket
+s'enregistre sans, Gael le saisit à la main dans sa fiche (décision 3).
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from ossie_studio.cartographie.errors import Problem
 from ossie_studio.cartographie.model import (
     TRIGRAM_KEY,
+    TYPE_TRIGRAM_KEY,
     CartoObject,
+    CartoType,
     is_valid_trigram,
     normalized_trigram,
+    type_path,
 )
 
 if TYPE_CHECKING:
@@ -101,5 +110,68 @@ def duplicate_problems(space: Cartographie) -> list[Problem]:
             others = ", ".join(holder_label(space, o) for o in holders if o.ref != obj.ref)
             problems.append(
                 Problem(by_ref[obj.ref], "object_trigram_duplicate", others, field=TRIGRAM_KEY)
+            )
+    return problems
+
+
+# --- Trigramme des types (ticket 68e9dbd1) -------------------------------------------------
+
+
+def keep_type_trigram(ctype: CartoType, existing: CartoType | None) -> CartoType:
+    """Le type à écrire, trigramme réglé : celui du type existant quand l'écriture ne le donne
+    pas (`None` : agent ou import sans `x-trigram`) ; la saisie mise en forme sinon."""
+    if ctype.trigram is None:
+        return replace(ctype, trigram=existing.trigram if existing is not None else None)
+    return replace(ctype, trigram=normalized_trigram(ctype.trigram))
+
+
+def type_label(ctype: CartoType) -> str:
+    """Le type qui porte un trigramme, tel que les refus le nomment : libellé et slug."""
+    return f"{ctype.title} ({ctype.slug})"
+
+
+def type_trigram_problems(
+    types: Mapping[str, CartoType], ctype: CartoType, before: CartoType | None, *, create: bool
+) -> list[Problem]:
+    """Les refus du trigramme d'un type à écrire (`keep_type_trigram` déjà passé) :
+
+    - absent à la création, ou vidé alors que le type en avait un : « type_trigram_required » ;
+    - nouveau ou changé, et déjà porté par un autre type : « type_trigram_taken », avec ce
+      type nommé. Un doublon déjà là (deux brouillons publiés) est signalé par la lecture,
+      et le type qui le porte se modifie encore (même règle que les objets).
+
+    La forme est contrôlée par `check_type`, une seule fois."""
+    where = type_path(ctype.slug)
+    if not ctype.trigram:
+        if create or (before is not None and before.trigram):
+            return [Problem(where, "type_trigram_required", field=TYPE_TRIGRAM_KEY)]
+        return []
+    if not is_valid_trigram(ctype.trigram):
+        return []
+    if before is not None and before.trigram == ctype.trigram:
+        return []
+    holders = [t for t in types.values() if t.slug != ctype.slug and t.trigram == ctype.trigram]
+    if not holders:
+        return []
+    return [Problem(where, "type_trigram_taken", type_label(holders[0]), field=TYPE_TRIGRAM_KEY)]
+
+
+def type_duplicate_problems(types: Iterable[CartoType]) -> list[Problem]:
+    """À la lecture : chaque type dont le trigramme est porté aussi par un autre type (fichiers
+    écrits à la main, deux brouillons publiés chacun de leur côté), les autres nommés."""
+    index: dict[str, list[CartoType]] = {}
+    for ctype in types:
+        if ctype.trigram:
+            index.setdefault(ctype.trigram, []).append(ctype)
+    problems: list[Problem] = []
+    for holders in index.values():
+        if len(holders) < 2:
+            continue
+        for ctype in holders:
+            others = ", ".join(type_label(t) for t in holders if t.slug != ctype.slug)
+            problems.append(
+                Problem(
+                    type_path(ctype.slug), "type_trigram_duplicate", others, field=TYPE_TRIGRAM_KEY
+                )
             )
     return problems

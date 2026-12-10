@@ -1587,3 +1587,70 @@ describe('Cartographie — diagrammes associables d’un type (ticket 2e089666)'
     expect(screen.getByRole('link', { name: 'Remise' })).toHaveAttribute('href', '/cartographie/decisions/DMN-REMISE')
   })
 })
+
+describe('Cartographie — trigramme du type dans le Résumé (ticket 68e9dbd1)', () => {
+  function withTrigram(trigram: string) {
+    const base = detailOf()
+    const document = { ...base.document, ...(trigram ? { 'x-trigram': trigram } : {}) }
+    return {
+      ...base,
+      trigram,
+      document,
+      yaml: stringify(document),
+      space_types: [
+        { slug: 'application', title: 'Application', archimate: 'ApplicationComponent', trigram: 'APP' },
+        { slug: 'processus-de-vente', title: 'Processus de vente', archimate: 'BusinessProcess', trigram },
+      ],
+    }
+  }
+
+  it('type sans trigramme : le champ est signalé « à saisir », l’enregistrement d’autre chose reste possible, puis le trigramme s’écrit', async () => {
+    const calls = setup({ detail: withTrigram('') })
+    const user = userEvent.setup()
+    const field = await screen.findByRole('textbox', { name: 'Trigramme' })
+    expect(field).toHaveValue('')
+    expect(screen.getByText('Ce type n’a pas encore de trigramme : à saisir.')).toBeInTheDocument()
+    await user.type(field, 'app')
+    expect(screen.getByText('Trigramme déjà porté par le type Application (application).')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
+    await user.clear(field)
+    expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled() // rien à enregistrer
+    await user.type(field, 'pv1')
+    expect(screen.getByText('Exactement trois lettres A-Z (ex. APP), sans chiffre ni accent.')).toBeInTheDocument()
+    await user.clear(field)
+    await user.type(field, 'prv')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(lastPut(calls)).not.toBeNull())
+    expect(lastPut(calls)).toEqual({ ...documentOf(), 'x-trigram': 'prv' })
+  })
+
+  it('type qui a un trigramme : le vider grise l’enregistrement, avec la raison', async () => {
+    setup({ detail: withTrigram('PRV') })
+    const user = userEvent.setup()
+    const field = await screen.findByRole('textbox', { name: 'Trigramme' })
+    expect(field).toHaveValue('PRV')
+    expect(screen.queryByText('Ce type n’a pas encore de trigramme : à saisir.')).not.toBeInTheDocument()
+    await user.clear(field)
+    expect(screen.getByText('Le trigramme est obligatoire : il ne peut pas être vidé.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
+  })
+
+  it('refus du serveur : montré sous le champ', async () => {
+    setup({
+      detail: withTrigram(''),
+      putError: {
+        error: 'carto_type_invalid',
+        error_args: { problems: [{ path: 'cartographie/types/processus-de-vente.schema.yaml', code: 'type_trigram_taken', field: 'x-trigram', detail: 'Vente (vente)' }] },
+      },
+    })
+    const user = userEvent.setup()
+    await user.type(await screen.findByRole('textbox', { name: 'Trigramme' }), 'ven')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    expect((await screen.findAllByText(/trigramme déjà porté par le type Vente \(vente\)/)).length).toBeGreaterThan(0)
+  })
+
+  it('lecture seule : le champ ne se modifie pas', async () => {
+    setup({ detail: withTrigram('PRV'), capabilities: ['cartographie:read'] })
+    expect(await screen.findByRole('textbox', { name: 'Trigramme' })).toHaveAttribute('readonly')
+  })
+})

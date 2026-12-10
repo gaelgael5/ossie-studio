@@ -34,6 +34,7 @@ import type { Deviations } from './TypeRelations'
 import { IconButton } from '../components/IconButton'
 import { TypeInspector } from './TypeInspector'
 import type { SaveProblem } from './TypeInspector'
+import { TYPE_TRIGRAM_FIELD as TYPE_TRIGRAM_KEY, TypeTrigramField, typeTrigramBlocks } from './TypeTrigramField'
 import { ProblemSummary } from './ProblemSummary'
 import { RelationRepair, isRepairable, withoutRepaired } from './RelationRepair'
 import { DetailDocumentLinks, TypeDetailStandards, declaredDetails, detailsValue, orderedDetails } from './TypeDetailStandards'
@@ -55,7 +56,8 @@ const ARCHIMATE = 'x-archimate'
 // contrôlé par le serveur. Absent d'ici, il rendait tout type BPMN/DMN impossible à
 // enregistrer depuis son écran (bug 62320c92). Il s'édite dans le bloc « Diagrammes
 // associables » du Résumé (ticket 2e089666).
-const TYPE_KEYS = new Set(['$schema', 'title', ARCHIMATE, 'type', 'properties', 'required', RELATIONS, 'x-details'])
+// `x-trigram` : le trigramme du type (ticket 68e9dbd1), saisi dans le Résumé.
+const TYPE_KEYS = new Set(['$schema', 'title', ARCHIMATE, 'type', 'properties', 'required', RELATIONS, 'x-details', TYPE_TRIGRAM_KEY])
 type Tab = 'summary' | 'properties' | 'relations' | 'imports'
 
 // La page d'aide du wiki de chaque onglet (ticket ba275df4).
@@ -432,7 +434,23 @@ function TypeEditor({
     queryFn: () => api.getCartoConstraintTargets(spaceId, branchId, detail.slug),
     enabled: tab === 'properties' && !readOnly,
   })
-  const saveable = parsed.ok && guard === null && !inspectorInvalid
+  // Trigramme du type (`x-trigram`, ticket 68e9dbd1) : modifiable dans le Résumé, il
+  // s'enregistre avec le reste. Une saisie que l'écran sait refusée (mal formée, prise par un
+  // autre type, ou vidée alors que le type en avait un) grise l'enregistrement ; un type
+  // d'avant le ticket, sans trigramme, s'enregistre encore (Gael le saisit à la main).
+  const savedTrigram = detail.trigram ?? ''
+  const trigramValue =
+    parsed.ok && typeof parsed.model[TYPE_TRIGRAM_KEY] === 'string' ? (parsed.model[TYPE_TRIGRAM_KEY] as string) : parsed.ok ? '' : savedTrigram
+  const trigramTypes = detail.space_types ?? []
+  const trigramRefused = typeTrigramBlocks(trigramValue, trigramTypes, detail.slug, savedTrigram)
+  const setTrigram = (value: string) => {
+    if (!parsed.ok) return
+    const next: RefModel = { ...parsed.model, [TYPE_TRIGRAM_KEY]: value }
+    // Vide pour un type qui n'en avait pas : la clé reste absente (rien à enregistrer).
+    if (value === '' && savedTrigram === '') delete next[TYPE_TRIGRAM_KEY]
+    setText(modelText(next))
+  }
+  const saveable = parsed.ok && guard === null && !inspectorInvalid && !trigramRefused
   useUnsaved(
     EDITOR_ID,
     { label: detail.title, dirty: !readOnly && dirty, saveable },
@@ -715,6 +733,18 @@ function TypeEditor({
       {tab === 'summary' ? (
         <>
           <ArchimateBand info={info} archimate={detail.archimate} title={title} />
+          <section className="panel carto-type-trigram" aria-label={t('cartoTrigram')}>
+            <TypeTrigramField
+              id="carto-type-trigram"
+              value={trigramValue}
+              onChange={setTrigram}
+              readOnly={readOnly || !parsed.ok}
+              types={trigramTypes}
+              ownSlug={detail.slug}
+              saved={savedTrigram}
+              problems={saveProblems}
+            />
+          </section>
           {info?.kind !== 'relation' ? (
             <TypeDetailStandards
               allowed={info?.details ?? []}

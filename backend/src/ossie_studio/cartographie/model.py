@@ -5,7 +5,9 @@ ArchiMate 3.2 (`x-archimate`) et un nom donné par la personne (`title`), sous l
 forme d'un JSON Schema 2020-12 écrit en YAML. `properties` ne porte que les
 propriétés **ajoutées** ; la base (clé, nom, documentation, attributs propres au
 type ArchiMate) vient du catalogue et n'est pas réécrite. Le slug (nom du
-fichier) et `x-archimate` sont figés ; renommer change le `title`.
+fichier) et `x-archimate` sont figés ; renommer change le `title`. Un type porte un
+**trigramme**, `x-trigram` (trois lettres A-Z, ticket 68e9dbd1) : obligatoire à la création,
+modifiable, unique parmi les types ; un type d'avant ce ticket peut ne pas en avoir.
 
 **Objet** — un fichier par objet, `cartographie/objets/<slug du type>/<clé en
 minuscules>.yaml` : `cle`, `type`, `nom`, `documentation` (markdown), et
@@ -58,6 +60,11 @@ ARCHIMATE_KEY = "x-archimate"
 # valeur seule reste écrite telle quelle (`x-details: dmn`). On en ajoute ou en retire
 # après la création ; retirer un standard qui a des documents rattachés est refusé.
 DETAILS_KEY = "x-details"
+# Le trigramme d'un type (ticket 68e9dbd1, epic 2908ef8e, Gael 10/12/2026) : trois lettres
+# A-Z, donné à la création du type et modifiable dans sa fiche, unique parmi les types de
+# la cartographie (`trigram.py`). Distinct du trigramme des objets (`_key`) : un type `APP`
+# n'empêche pas un objet `APP`.
+TYPE_TRIGRAM_KEY = "x-trigram"
 BPMN, DMN, SEQUENCE = "bpmn", "dmn", "sequence"
 DETAIL_STANDARDS = (BPMN, DMN, SEQUENCE)
 BUSINESS_PROCESS = "BusinessProcess"
@@ -214,9 +221,15 @@ class CartoType:
     # `x-details` tel qu'écrit, en liste (ticket 2e089666) : None, clé absente ; une valeur
     # hors liste est signalée.
     details: tuple[str, ...] | None = None
+    # `x-trigram` (ticket 68e9dbd1) : None, clé absente (un écrivain qui ne l'envoie pas
+    # garde celui du type, `trigram.keep_type_trigram`) ; "" : pas de trigramme ; sinon sa
+    # valeur, telle qu'écrite (une forme invalide écrite à la main est signalée).
+    trigram: str | None = None
 
     def document(self) -> dict[str, Any]:
         doc: dict[str, Any] = {"title": self.title, ARCHIMATE_KEY: self.archimate}
+        if self.trigram:
+            doc[TYPE_TRIGRAM_KEY] = self.trigram
         if self.details:
             # Une valeur seule s'écrit comme avant (`x-details: bpmn`) : les types d'un
             # espace existant gardent leurs octets ; plusieurs, en liste.
@@ -304,6 +317,7 @@ def parse_type(slug: str, text: str) -> CartoType:
         disabled=disabled,
         added=added,
         details=details_value(data.get(DETAILS_KEY)),
+        trigram=_parse_trigram(data.get(TYPE_TRIGRAM_KEY)),
     )
 
 
@@ -319,6 +333,12 @@ def check_type(ctype: CartoType, catalog: Catalog) -> list[Problem]:
         problems.append(Problem(where, "type_slug_invalid", ctype.slug))
     if not ctype.title.strip():
         problems.append(Problem(where, "type_title_missing"))
+    # Seul un trigramme donné est contrôlé ici : l'absence (types d'avant le ticket 68e9dbd1)
+    # n'est refusée qu'à la création, et le doublon dépend des autres types (`trigram.py`).
+    if ctype.trigram and not is_valid_trigram(ctype.trigram):
+        problems.append(
+            Problem(where, "type_trigram_invalid", ctype.trigram, field=TYPE_TRIGRAM_KEY)
+        )
     base = catalog.get(ctype.archimate)
     if base is None:
         problems.append(Problem(where, "type_archimate_unknown", ctype.archimate))

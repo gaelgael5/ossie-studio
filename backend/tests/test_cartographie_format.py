@@ -33,6 +33,7 @@ from ossie_studio.cartographie.space import (
 )
 from ossie_studio.spaces.service import db_get_space
 from ossie_studio.spaces.workdir import PathCommit
+from tests.carto_helpers import create_type
 from tests.space_fixture import admin_workdir, make_api_space
 
 
@@ -57,7 +58,7 @@ def root(tmp_path: Path) -> Path:
         ("objet-metier", "Objet métier", "BusinessObject", {}),
         ("acces", "Accès", "Access", {}),
     ):
-        save_type(tmp_path, CartoType(slug, title, archimate, properties), create=True)
+        create_type(tmp_path, CartoType(slug, title, archimate, properties))
     return tmp_path
 
 
@@ -65,24 +66,24 @@ def root(tmp_path: Path) -> Path:
 
 
 def test_ajouter_un_type(root: Path) -> None:
-    save_type(root, CartoType("atelier", "Atelier", "BusinessInteraction"), create=True)
+    create_type(root, CartoType("atelier", "Atelier", "BusinessInteraction", trigram="ate"))
     text = (root / "cartographie/types/atelier.schema.yaml").read_text()
-    assert text == "title: Atelier\nx-archimate: BusinessInteraction\ntype: object\n"
+    # Le trigramme (ticket 68e9dbd1) suit `x-archimate`, mis en majuscules.
+    assert text == (
+        "title: Atelier\nx-archimate: BusinessInteraction\nx-trigram: ATE\ntype: object\n"
+    )
     assert read_cartographie(root).types["atelier"].properties == {}
 
 
 def test_deux_types_sur_le_meme_type_archimate(root: Path) -> None:
-    save_type(
-        root,
-        CartoType("client", "Client", "BusinessActor", {"segment": {"type": "string"}}),
-        create=True,
+    create_type(
+        root, CartoType("client", "Client", "BusinessActor", {"segment": {"type": "string"}})
     )
-    save_type(
+    create_type(
         root,
         CartoType(
             "service-interne", "Service interne", "BusinessActor", {"direction": {"type": "string"}}
         ),
-        create=True,
     )
     types = read_cartographie(root).types
     assert (types["client"].archimate, types["service-interne"].archimate) == (
@@ -107,7 +108,7 @@ def test_renommer_un_type(root: Path) -> None:
         save_type(root, CartoType("application", "X", "BusinessActor"), create=False)
     assert refused.value.code == "type_archimate_frozen"
     with pytest.raises(CartographieError) as taken:
-        save_type(root, CartoType("application", "X", "ApplicationComponent"), create=True)
+        create_type(root, CartoType("application", "X", "ApplicationComponent"))
     assert taken.value.code == "type_exists"
 
 
@@ -342,7 +343,7 @@ async def test_ecriture_dans_le_brouillon(
     target = CartographieTarget(workdir, git_space, "work/principale", "x", None, "a@a")
     _ctype, revision = await target.write(
         "type atelier",
-        lambda r: save_type(r, CartoType("atelier", "Atelier", "BusinessInteraction"), create=True),
+        lambda r: create_type(r, CartoType("atelier", "Atelier", "BusinessInteraction")),
     )
     assert revision is not None
     space_read = await target.cartographie()
@@ -451,7 +452,7 @@ def test_nombre_non_fini_refuse_a_l_ecriture_rien_n_est_ecrit(
 ) -> None:
     """Écran et agent (`save_object`), import et agent (`save_objects`, `check_batch`) :
     le même refus, sur la propriété en cause."""
-    save_type(root, MESURE, create=True)
+    create_type(root, MESURE)
     with pytest.raises(CartographieError) as refused:
         save_object(root, _mesure(properties), create=True)
     assert refused.value.code == "object_invalid"
@@ -465,7 +466,7 @@ def test_nombre_non_fini_refuse_a_l_ecriture_rien_n_est_ecrit(
 
 
 def test_nombres_finis_acceptes_comme_avant(root: Path) -> None:
-    save_type(root, MESURE, create=True)
+    create_type(root, MESURE)
     properties = {"volume": 0.0, "mesures": [1, 2.5, 1e308], "bornes": {"min": -3}, "actif": True}
     assert save_object(root, _mesure(properties), create=True).properties == properties
     assert read_cartographie(root).problems == []
@@ -474,7 +475,7 @@ def test_nombres_finis_acceptes_comme_avant(root: Path) -> None:
 def test_nombre_non_fini_venu_de_git_signale_a_la_lecture(root: Path) -> None:
     """Un fichier écrit hors de l'application : signalé sur la propriété, sans gêner le
     reste de l'espace."""
-    save_type(root, MESURE, create=True)
+    create_type(root, MESURE)
     _write(
         root,
         MESURE_PATH,

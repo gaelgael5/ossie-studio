@@ -21,12 +21,13 @@ from ossie_studio.cartographie.diagram import (
 )
 from ossie_studio.cartographie.model import CartoObject, CartoType
 from ossie_studio.cartographie.process import new_process_xml, save_process
-from ossie_studio.cartographie.space import save_object, save_type
+from ossie_studio.cartographie.space import save_object
 from ossie_studio.governance.actions import create_certification, create_scheme, create_tag
 from ossie_studio.mcp_surface import document_type_stores, document_types
 from ossie_studio.mcp_surface.document_type_base import DocumentError, IdentityField
 from ossie_studio.mcp_surface.document_types import DOCUMENT_TYPES, DocumentType, get_document_type
 from ossie_studio.referentiels.repo import write_referentiel
+from tests.carto_helpers import create_type
 
 MODEL = {
     "title": "Délais",
@@ -101,9 +102,7 @@ def _written(root: Path, path: str | None) -> bool:
 
 
 def test_carto_type_et_objet(tmp_path: Path) -> None:
-    save_type(
-        tmp_path, CartoType("application", "Application", "ApplicationComponent", {}), create=True
-    )
+    create_type(tmp_path, CartoType("application", "Application", "ApplicationComponent", {}))
     save_object(tmp_path, CartoObject("APP-CAISSE", "application", "Caisse"), create=True)
     assert _written(
         tmp_path, get_document_type("carto_type").locate(tmp_path, {"slug": "application"}).path
@@ -209,9 +208,7 @@ def test_certification_par_son_slug(tmp_path: Path) -> None:
 def test_identite_invalide(
     tmp_path: Path, name: str, identity: dict[str, object], field: str
 ) -> None:
-    save_type(
-        tmp_path, CartoType("application", "Application", "ApplicationComponent", {}), create=True
-    )
+    create_type(tmp_path, CartoType("application", "Application", "ApplicationComponent", {}))
     write_referentiel(tmp_path, "delais", MODEL, [], create=True)
     with pytest.raises(DocumentError) as refused:
         get_document_type(name).locate(tmp_path, identity)
@@ -295,7 +292,12 @@ def test_validateurs_cartographie(tmp_path: Path) -> None:
         tmp_path,
         "carto_type",
         {"slug": "application"},
-        {"title": "Application", "x-archimate": "ApplicationComponent", "type": "object"},
+        {
+            "title": "Application",
+            "x-archimate": "ApplicationComponent",
+            "x-trigram": "APP",
+            "type": "object",
+        },
     )
     content = _roundtrip(
         tmp_path,
@@ -345,9 +347,7 @@ def test_validateurs_modele_graphique_regles(tmp_path: Path) -> None:
 def test_validateur_processus(tmp_path: Path) -> None:
     from ossie_studio.cartographie.process import with_detail
 
-    save_type(
-        tmp_path, CartoType("processus-metier", "Processus", "BusinessProcess", {}), create=True
-    )
+    create_type(tmp_path, CartoType("processus-metier", "Processus", "BusinessProcess", {}))
     save_object(tmp_path, CartoObject("PRC-VENTE", "processus-metier", "Vente"), create=True)
     kind = get_document_type("processus")
     location = kind.locate(tmp_path, {"key": "PRC-VENTE-DETAIL"})

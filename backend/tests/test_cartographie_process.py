@@ -32,8 +32,8 @@ from ossie_studio.cartographie.space import (
     delete_object,
     read_cartographie,
     save_object,
-    save_type,
 )
+from tests.carto_helpers import create_type
 
 KEY = "PRC-VENTE-DETAIL"
 # Exemples réalistes (tests/fixtures/bpmn) :
@@ -56,7 +56,7 @@ def root(tmp_path: Path) -> Path:
         ("role", "Rôle", "BusinessRole"),
         ("objet-metier", "Objet métier", "BusinessObject"),
     ):
-        save_type(tmp_path, CartoType(slug, title, archimate), create=True)
+        create_type(tmp_path, CartoType(slug, title, archimate))
     for key, ctype, name in (
         ("PRC-PRISE-COMMANDE", "processus-metier", "Prise de commande"),
         ("COL-VENTE-EN-LIGNE", "collaboration", "Vente en ligne"),
