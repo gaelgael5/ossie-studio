@@ -2207,6 +2207,16 @@ td .raw-ref-menu {
   border: 1px solid var(--warn-border);
   border-radius: var(--radius-sm);
 }
+.raw-graph-rendering {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.raw-class-diagram-export {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
 .raw-graph-controls {
   display: flex;
   flex-wrap: wrap;

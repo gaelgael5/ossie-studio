@@ -156,6 +156,9 @@ export interface UrbanClassElement extends HTMLElement {
   fit(mode?: 'width' | 'all'): void
   /** Le dessin en SVG autonome. */
   exportSvg(): Promise<string>
+  /** Le Mermaid pour un autre outil ; `withIds: false` retire les commentaires
+   *  d'identifiants `%% @…`. Le contenu résolu des boîtes par référence n'y est pas. */
+  exportMermaid(options?: { withIds?: boolean }): string
 }
 
 /** La recherche d'un diagramme de classes étendue aux objets liés : une boîte est aussi

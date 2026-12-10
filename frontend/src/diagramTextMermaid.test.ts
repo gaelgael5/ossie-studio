@@ -104,29 +104,25 @@ describe('texte Mermaid généré par le backend pour urban-class', () => {
     ])
   })
 
-  it('classes : Mermaid comprend les attributs, les cardinalités et les libellés', async () => {
+  it('classes : Mermaid comprend les classes, les cardinalités et les libellés', async () => {
     const db = await understood<ClassDb>(textOf('class/commande.mmd'))
     const classes = db.getClasses()
     expect([...classes.keys()]).toEqual(['Commande', 'Client', 'LigneCommande'])
-    expect(classes.get('Commande')?.members.map((m) => m.id)).toEqual([
-      'string reference',
-      'date-time creeeLe',
-      'double total',
-      'Client client',
-      'LigneCommande[] lignes',
-    ])
+    // Classes « par référence » (ticket 3e4c5040, décision de Gael du 5 décembre 2026) :
+    // le texte ne porte aucun attribut, le composant les tire du schéma de l'objet.
+    expect([...classes.values()].map((c) => c.members)).toEqual([[], [], []])
     expect(db.getRelations().map((r) => [r.id1, r.id2, r.relationTitle2, r.title])).toEqual([
       ['Commande', 'Client', '1', 'client'],
       ['Commande', 'LigneCommande', '*', 'lignes'],
     ])
   })
 
-  it('classes : aucun attribut n’est pris pour une méthode ; héritage et externes sont lus', async () => {
+  it('classes : aucune méthode ; héritage et externes sont lus', async () => {
     const db = await understood<ClassDb>(textOf('class/noms_et_types.mmd'))
     const classes = db.getClasses()
     for (const one of classes.values()) expect(one.methods).toEqual([])
     expect(classes.get('Facture_client')?.label).toBe('Facture client')
-    expect(classes.get('Facture_client')?.members).toHaveLength(11)
+    expect(classes.get('Facture_client')?.members).toEqual([])
     expect(classes.get('Money')?.annotations).toEqual(['external'])
     expect(classes.get('note_')?.label).toBe('note')
     const relations = db.getRelations()
