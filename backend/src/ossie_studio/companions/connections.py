@@ -475,15 +475,27 @@ class UsableConnection:
 
     connection: Connection
     personal: bool = False
+    # La sélection de la règle de choix qui vaut pour la personne (ticket ecde63ad) ; None :
+    # aucune restriction de ce côté (pas de règle, ou « tous les modèles »).
+    rule_models: tuple[str, ...] | None = None
 
     @property
     def allowed_models(self) -> tuple[str, ...] | None:
-        """Les modèles qu'elle peut choisir, ou None : tous ceux qu'annonce la connexion.
+        """Les modèles qu'elle peut choisir, ou None : tous ceux qu'annonce la connexion ;
+        un tuple vide : aucun (la connexion n'est alors pas proposée).
         Avec sa propre clé, la liste autorisée ne s'applique pas (décision de l'epic : un
         administrateur qui veut limiter aussi ceux-là ne permet pas les clés personnelles)."""
-        if self.personal or not self.connection.models:
-            return None
-        return self.connection.models
+        ceiling = None if self.personal or not self.connection.models else self.connection.models
+        if self.rule_models is None:
+            return ceiling
+        if ceiling is None:
+            # Clé personnelle (noms saisis dans la règle, décision 7) ou connexion « tous ».
+            return self.rule_models
+        # Ticket ecde63ad : la règle restreint, elle n'ouvre jamais au-delà du plafond de la
+        # connexion (interdit du ticket). Croisé ici, à chaque lecture, et non à
+        # l'enregistrement de la règle : un modèle retiré de la connexion après coup sort
+        # aussi de la règle.
+        return tuple(m for m in ceiling if m in self.rule_models)
 
     def allows(self, model: str) -> bool:
         """Le modèle peut-il être choisi ? Les noms dépendent de la passerelle : aucun
@@ -522,10 +534,22 @@ async def resolve_usable_connections(
     """Les connexions de ce protocole que cette personne peut utiliser : celles où une clé
     est retenue pour elle (`resolve_connection_key`). Seule source de la liste, pour le
     sélecteur du volet comme pour le refus côté serveur : ce qui n'y est pas ne s'ouvre pas,
-    quoi qu'envoie le navigateur."""
+    quoi qu'envoie le navigateur.
+
+    La règle de choix de la personne (ticket ecde63ad) s'applique ici, et non dans l'écran
+    ni dans un appelant : une connexion qu'elle ne cite pas n'est pas utilisable, et ses
+    modèles sont restreints à sa sélection. Tous les appelants — sélecteur, enregistrement
+    du choix, ouverture et chaque tour d'une session, liste des compagnons, et les moteurs
+    à venir — en héritent sans rien faire."""
+    # Import local, comme personal_keys : choice_rules reste sans dépendance vers ce module.
+    from ossie_studio.companions.choice_rules import db_rule_for_user
+
+    rule = await db_rule_for_user(conn, user_id)
     usable: list[UsableConnection] = []
     for connection in await db_list_connections(conn):
         if connection.protocol != protocol:
+            continue
+        if rule is not None and not rule.cites(connection.id):
             continue
         try:
             key = await resolve_connection_key(conn, crypto, user_id, connection)
@@ -535,6 +559,15 @@ async def resolve_usable_connections(
             # Copilot compris — tombait en erreur. La trace le dit à l'exploitant.
             log.warning("companion_connection_key_unreadable", connection_id=str(connection.id))
             continue
-        if key is not None:
-            usable.append(UsableConnection(connection, personal=key.personal))
+        if key is None:
+            continue
+        found = UsableConnection(
+            connection,
+            personal=key.personal,
+            rule_models=rule.models_for(connection.id) if rule is not None else None,
+        )
+        # Sélection de la règle sans aucun modèle commun avec le plafond : rien à choisir,
+        # la connexion n'est pas proposée (plutôt qu'un sélecteur de modèles vide).
+        if found.allowed_models != ():
+            usable.append(found)
     return usable

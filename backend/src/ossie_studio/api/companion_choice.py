@@ -33,10 +33,17 @@ from ossie_studio.companions.choice import (
     db_save_choice,
     resolve_choice_option,
 )
+from ossie_studio.companions.choice_rules import (
+    ChoiceRule,
+    companion_permitted,
+    db_rule_for_user,
+    resolve_companion_permitted,
+)
 from ossie_studio.companions.connection_probe import ModelsProbeError, list_models
 from ossie_studio.companions.connections import (
     MODEL_MAX,
     UsableConnection,
+    db_list_connections,
     resolve_connection_key,
     resolve_usable_connections,
 )
@@ -104,9 +111,13 @@ def _is_valid(
 async def _payload(conn: asyncpg.Connection, crypto: CryptoService, user: User) -> dict[str, Any]:
     accepted = await db_list_accepted(conn)
     usable = await _usable(conn, crypto, user, accepted)
+    rule = await db_rule_for_user(conn, user.id)
     # Copilot est proposé si la personne l'a relié (décision 6) ; ses modèles ne se filtrent
-    # pas (hors de l'epic) et ne sont pas choisis ici.
-    copilot = GITHUB_COPILOT in accepted and await _copilot_linked(conn, user)
+    # pas (hors de l'epic) et ne sont pas choisis ici. Et s'il est permis par sa règle
+    # (ticket ecde63ad), qu'il se permet en entier.
+    linked = GITHUB_COPILOT in accepted and await _copilot_linked(conn, user)
+    copilot_allowed = companion_permitted(rule, GITHUB_COPILOT)
+    copilot = linked and copilot_allowed
     options: list[dict[str, Any]] = []
     if copilot:
         options.append({"companion_id": GITHUB_COPILOT, "label": BY_ID[GITHUB_COPILOT].label})
@@ -125,6 +136,8 @@ async def _payload(conn: asyncpg.Connection, crypto: CryptoService, user: User) 
             }
         )
     choice = await db_get_choice(conn, user.id)
+    valid = choice is not None and _is_valid(choice, copilot, usable)
+    effects = await _rule_effects(conn, accepted, rule, usable, options, linked)
     return {
         "choice": (
             {
@@ -137,9 +150,81 @@ async def _payload(conn: asyncpg.Connection, crypto: CryptoService, user: User) 
         ),
         # Faux : le choix enregistré n'est plus proposé (connexion supprimée, modèle retiré,
         # moteur refusé) — le volet demande de choisir, sans échec silencieux.
-        "valid": choice is not None and _is_valid(choice, copilot, usable),
+        "valid": valid,
         "options": options,
+        # Ticket ecde63ad : le choix d'avant n'est plus permis — enregistré et devenu
+        # invalide, ou Copilot utilisé sans choix enregistré (une personne d'avant les
+        # règles) et désormais interdit. Le volet dit pourquoi la conversation est vidée.
+        "stale": (choice is not None and not valid)
+        or (choice is None and linked and not copilot_allowed),
+        **effects,
     }
+
+
+async def _rule_effects(
+    conn: asyncpg.Connection,
+    accepted: set[str],
+    rule: ChoiceRule | None,
+    usable: list[tuple[str, UsableConnection]],
+    options: list[dict[str, Any]],
+    copilot_linked: bool,
+) -> dict[str, Any]:
+    """Ce que la règle de choix de la personne change dans le volet (ticket ecde63ad) : ses
+    effets seulement, jamais son contenu (réservé à l'administrateur)."""
+    if rule is None:
+        # Sans règle, rien de nouveau n'est dit ni imposé : « rien ne change pour les
+        # installations existantes » (premier critère du ticket).
+        return {
+            "rule": None,
+            "imposed": None,
+            "forbidden_companions": [],
+            "personal_needed": [],
+            "none_permitted": False,
+        }
+    # Connexions permises par la règle, sans clé commune, où la personne n'a pas encore mis
+    # la sienne : le volet l'invite à la saisir au lieu d'échouer (écueil du ticket).
+    usable_ids = {u.connection.id for _, u in usable}
+    protocols = {c.protocol for c in CATALOG if c.protocol and c.id in accepted}
+    personal_needed = [
+        {"connection_id": str(c.id), "label": c.label}
+        for c in await db_list_connections(conn)
+        if c.protocol in protocols
+        and c.personal_keys
+        and rule.cites(c.id)
+        and c.id not in usable_ids
+    ]
+    copilot_to_link = GITHUB_COPILOT in accepted and rule.copilot and not copilot_linked
+    return {
+        "rule": rule.scope,
+        "imposed": _imposed(options),
+        "forbidden_companions": [
+            c.id for c in CATALOG if c.id in accepted and not companion_permitted(rule, c.id)
+        ],
+        "personal_needed": personal_needed,
+        # Rien à choisir, rien à relier, aucune clé à saisir : le volet dit qu'aucun moteur
+        # n'est permis et qu'il faut voir l'administrateur, sans erreur technique.
+        "none_permitted": not options and not personal_needed and not copilot_to_link,
+    }
+
+
+def _imposed(options: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Le seul choix possible (décision 5 : il est imposé, le volet l'affiche sans
+    sélecteur) : Copilot seul, ou une seule connexion avec un seul modèle connu. « Tous les
+    modèles » n'est pas un choix unique : la personne choisit encore le modèle.
+
+    Rien n'est enregistré ici — une lecture reste sans effet, et deux onglets ne vident pas
+    deux fois la conversation : l'écran enregistre ce choix par la route ordinaire, qui le
+    revérifie et vide la conversation comme tout changement."""
+    if len(options) != 1:
+        return None
+    (only,) = options
+    picked = {"companion_id": only["companion_id"], "label": only["label"]}
+    if "connection_id" not in only:
+        return {**picked, "connection_id": None, "model": ""}
+    models = only["models"]
+    if models is None or len(models) != 1:
+        return None
+    return {**picked, "connection_id": only["connection_id"], "model": models[0]}
 
 
 @router.get("")
@@ -159,6 +244,10 @@ async def _checked(
     if not companion.protocol:
         if body.connection_id is not None or body.model.strip():
             raise ApiError("invalid_request", status_code=400)
+        # Copilot non permis par la règle de la personne (ticket ecde63ad) : refusé comme
+        # une connexion hors de sa liste, quoi qu'envoie le navigateur.
+        if not await resolve_companion_permitted(conn, user.id, companion.id):
+            raise ApiError(errors.COMPANION_CHOICE_REQUIRED, status_code=409)
         return EngineChoice(companion.id)
     choice = EngineChoice(companion.id, body.connection_id, body.model.strip())
     try:

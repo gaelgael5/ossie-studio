@@ -30,6 +30,7 @@ import structlog
 from ossie_studio.companions import errors
 from ossie_studio.companions.catalog import BY_ID
 from ossie_studio.companions.choice import ConnectionTarget, protocol_of, resolve_connection_target
+from ossie_studio.companions.choice_rules import resolve_companion_permitted
 from ossie_studio.companions.confirmations import Confirmations
 from ossie_studio.companions.dsl_skills import builtin_skills
 from ossie_studio.companions.errors import CompanionError
@@ -185,6 +186,7 @@ class CompanionSessions:
         non seulement à l'ouverture (ticket 9ab86ed6) : une connexion supprimée ou un
         modèle retiré ne servent plus, même à une session déjà ouverte. None : Copilot."""
         if not protocol_of(companion_id):
+            await self._ensure_permitted(user_id, companion_id)
             return None
         try:
             async with self._pool.acquire() as conn:
@@ -192,6 +194,18 @@ class CompanionSessions:
         except CompanionError:
             await self.reset(user_id, companion_id)
             raise
+
+    async def _ensure_permitted(self, user_id: uuid.UUID, companion_id: str) -> None:
+        """Copilot non permis par la règle de la personne (ticket ecde63ad) : refusé ici, à
+        chaque tour, quoi qu'envoie le navigateur. Les moteurs sur connexion le sont par la
+        liste de leurs connexions utilisables (`resolve_connection_target`) ; Copilot n'y
+        passe pas, d'où ce contrôle à part. `COMPANION_CHOICE_REQUIRED` : le volet relit le
+        choix et bascule ou demande de choisir ; la session ouverte ne survit pas."""
+        async with self._pool.acquire() as conn:
+            permitted = await resolve_companion_permitted(conn, user_id, companion_id)
+        if not permitted:
+            await self.reset(user_id, companion_id)
+            raise CompanionError(errors.COMPANION_CHOICE_REQUIRED)
 
     def _runtime(self, companion_id: str) -> CompanionRuntime:
         runtime = self._runtimes.get(companion_id)

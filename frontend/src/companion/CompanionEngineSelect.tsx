@@ -41,8 +41,10 @@ export function CompanionEngineSelect() {
   const [error, setError] = useState<unknown>(null)
   const engine = companion?.engine
   const options = engine?.options ?? []
-  // Copilot seul (ou rien) : pas de sélecteur, le volet reste celui d'avant.
-  if (!companion || !options.some((o) => o.connection_id)) return null
+  // Copilot seul (ou rien) : pas de sélecteur, le volet reste celui d'avant. Un seul choix
+  // possible (ticket ecde63ad, décision 5) : il est imposé, affiché sans sélecteur
+  // (`CompanionEngineRuleNotes`).
+  if (!companion || !options.some((o) => o.connection_id) || engine?.imposed) return null
   const current = engine?.valid ? (engine.choice ?? null) : null
   const selectedKey = draft ?? (current ? optionKey(current) : '')
   const selected = options.find((o) => optionKey(o) === selectedKey)
@@ -64,7 +66,9 @@ export function CompanionEngineSelect() {
       return
     }
     // Conversation vide : rien à perdre, pas de confirmation (règle du ticket 6f84fe9f).
-    if (companion.messages.length === 0 && !companion.live) void save(input)
+    // Choix d'avant devenu interdit (ticket ecde63ad) : rester n'est pas possible, donc rien
+    // à confirmer — le volet dira ensuite pourquoi la conversation a été vidée.
+    if ((companion.messages.length === 0 && !companion.live) || engine?.stale) void save(input)
     else setPending(input)
   }
   const onEngine = (key: string) => {
@@ -111,7 +115,11 @@ export function CompanionEngineSelect() {
           />
         ) : null}
       </div>
-      {engine?.choice && !engine.valid ? <p className="info-note small">{t('companionEngineGone')}</p> : null}
+      {engine?.stale ? (
+        <p className="info-note small">{t('companionEngineStale')}</p>
+      ) : engine?.choice && !engine.valid ? (
+        <p className="info-note small">{t('companionEngineGone')}</p>
+      ) : null}
       {pending ? (
         <div className="companion-confirm" role="alertdialog" aria-label={t('companionModelLabel')}>
           <p>{t('companionEngineChangeConfirmText')}</p>

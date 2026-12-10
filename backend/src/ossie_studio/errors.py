@@ -807,6 +807,8 @@ ERROR_CODES: tuple[str, ...] = (
     "companion_key_refused",
     "companion_model_refused",
     "companion_limit_reached",
+    # Règles de choix du moteur (ticket ecde63ad).
+    "companion_choice_rule_not_found",
     "companion_oauth_denied",
     "companion_oauth_failed",
     # Skills des compagnons : catalogue, choix et propositions (ticket e79a0079).

@@ -3172,6 +3172,46 @@ export interface CompanionConnection {
   portal_url: string
   created_at: string
   updated_at: string
+  /** Règles de choix qui la citent (ticket ecde63ad) ; role_id null : celle de tout le monde.
+   * Nommées par la confirmation de suppression, puisque la connexion en sortira. */
+  rules?: { role_id: string | null; role_label: string | null }[]
+}
+
+/** Une connexion citée par une règle de choix (ticket ecde63ad) ; models null : tous. */
+export interface CompanionChoiceRuleConnection {
+  connection_id: string
+  label: string
+  models: string[] | null
+}
+
+/** Une règle de choix du moteur : pour tout le monde (role_id null) ou pour un rôle d'agent. */
+export interface CompanionChoiceRule {
+  id: string
+  role_id: string | null
+  role_label: string | null
+  copilot: boolean
+  connections: CompanionChoiceRuleConnection[]
+  updated_at: string
+}
+
+export interface CompanionChoiceRulesAdmin {
+  rules: CompanionChoiceRule[]
+  roles: { id: string; label: string }[]
+  connections: {
+    id: string
+    label: string
+    protocol: CompanionConnectionProtocol
+    models: string[]
+    personal_keys: boolean
+    has_key: boolean
+  }[]
+  limits: { model: number; models: number }
+}
+
+export interface CompanionChoiceRuleInput {
+  role_id: string | null
+  copilot: boolean
+  connections: { connection_id: string; models: string[] | null }[]
 }
 
 export type CompanionConnectionProtocol = 'anthropic' | 'openai'
@@ -3316,6 +3356,27 @@ export interface CompanionEngineChoice {
   /** Faux : le choix enregistré n'est plus proposé (connexion supprimée, modèle retiré). */
   valid: boolean
   options: CompanionEngineOption[]
+  // Effets des règles de choix de l'administrateur (ticket ecde63ad), jamais leur contenu.
+  // Facultatifs pour l'écran : absents, rien n'est restreint ni imposé.
+  /** Le choix d'avant n'est plus permis : la conversation sera ou a été vidée. */
+  stale?: boolean
+  /** La règle qui s'applique à la personne ; null : aucune. */
+  rule?: 'everyone' | 'role' | null
+  /** Le seul choix possible, imposé : le volet l'affiche sans sélecteur et l'enregistre. */
+  imposed?: CompanionImposedChoice | null
+  /** Moteurs acceptés mais non permis par la règle (Copilot) : le volet ne les prend pas. */
+  forbidden_companions?: string[]
+  /** Connexions permises sans clé commune où la personne doit mettre sa clé. */
+  personal_needed?: { connection_id: string; label: string }[]
+  /** Aucun moteur permis : le volet dit de voir l'administrateur. */
+  none_permitted?: boolean
+}
+
+export interface CompanionImposedChoice {
+  companion_id: string
+  connection_id: string | null
+  model: string
+  label: string
 }
 
 export interface CompanionEngineChoiceInput {
@@ -5875,6 +5936,15 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  // Règles de choix du moteur (ticket ecde63ad), section du back-office des compagnons.
+  getCompanionChoiceRules: () => apiFetch<CompanionChoiceRulesAdmin>('/api/admin/companion-choice-rules'),
+  saveCompanionChoiceRule: (body: CompanionChoiceRuleInput) =>
+    apiFetch<CompanionChoiceRulesAdmin>('/api/admin/companion-choice-rules', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  deleteCompanionChoiceRule: (id: string) =>
+    apiFetch<{ ok: boolean }>(`/api/admin/companion-choice-rules/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   getCompanions: () => apiFetch<CompanionAvailable[]>('/api/companions'),
   getMyCompanions: () => apiFetch<MyCompanions>('/api/me/companions'),
   // Moteur du volet (ticket 9ab86ed6) : toujours le choix de la personne connectée.

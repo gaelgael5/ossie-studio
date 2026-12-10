@@ -9,6 +9,7 @@ import { ErrorList } from '../components/ErrorList'
 import { SafeMarkdown } from '../components/SafeMarkdown'
 import { CompanionComposer, formatSize } from './CompanionComposer'
 import { CompanionEngineSelect } from './CompanionEngineSelect'
+import { CompanionEngineRuleNotes, CompanionRuleBlocked, ruleBlocked } from './CompanionEngineRuleNotes'
 import { RobotBubble } from './CompanionToggle'
 import { type LiveReply, replyText, useCompanion } from './CompanionProvider'
 import { McpGlobalNotice } from './McpGlobalNotice'
@@ -103,6 +104,8 @@ export function CompanionPanel() {
         </div>
       ) : null}
       <CompanionEngineSelect />
+      {/* Effets des règles de choix de l'administrateur (ticket ecde63ad). */}
+      <CompanionEngineRuleNotes />
       {/* Accès global d'un MCP indisponible (ticket 21ea221f) : dit, sans bloquer. */}
       {linked ? <McpGlobalNotice busy={companion.sending} /> : null}
       <PanelBody linked={linked} connectionEngine={Boolean(connectionEngine)} label={label} />
@@ -116,6 +119,10 @@ export function CompanionPanel() {
 function PanelBody({ linked, connectionEngine, label }: { linked: boolean; connectionEngine: boolean; label: string }) {
   const { t } = useTranslation()
   const companion = useCompanion()
+  // Règle de choix qui ne laisse rien à utiliser (ticket ecde63ad) : dit avant tout le reste,
+  // sinon le volet inviterait à relier un compte ou dirait « aucune connexion ouverte ».
+  const blocked = ruleBlocked(companion?.engine)
+  if (blocked) return <CompanionRuleBlocked kind={blocked} />
   if (!linked) {
     if (connectionEngine) return <p className="companion-empty muted">{t('companionNoConnection')}</p>
     return <LinkInvitation label={label} />

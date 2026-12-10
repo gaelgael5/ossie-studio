@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict
 
 from ossie_studio.api.common import CompanionsRead, CompanionsWrite
 from ossie_studio.audit.service import CREATED, DELETED, UPDATED, audited
+from ossie_studio.companions.choice_rules import Citing, db_rules_citing
 from ossie_studio.companions.connection_probe import ModelsProbeError, list_models
 from ossie_studio.companions.connections import (
     FIELD_KEY_INVALID,
@@ -91,7 +92,11 @@ class ProbeBody(BaseModel):
     connection_id: uuid.UUID | None = None
 
 
-def _payload(connection: Connection) -> dict[str, Any]:
+def _payload(connection: Connection, citing: Citing | None = None) -> dict[str, Any]:
+    # Les règles de choix qui citent la connexion (ticket ecde63ad) : la confirmation de
+    # suppression les nomme, puisque la connexion en sortira (cascade de la base). None :
+    # une connexion qui vient d'être créée, qu'aucune règle ne peut encore citer.
+    rules = (citing or {}).get(connection.id, [])
     return {
         "id": str(connection.id),
         "label": connection.label,
@@ -105,6 +110,10 @@ def _payload(connection: Connection) -> dict[str, Any]:
         "portal_url": connection.portal_url,
         "created_at": connection.created_at.isoformat(),
         "updated_at": connection.updated_at.isoformat(),
+        "rules": [
+            {"role_id": str(role_id) if role_id else None, "role_label": label}
+            for role_id, label in rules
+        ],
     }
 
 
@@ -147,8 +156,9 @@ def _summary(connection: Connection) -> dict[str, Any]:
 
 @router.get("")
 async def list_connections(conn: ConnDep, _user: CompanionsRead) -> dict[str, Any]:
+    citing = await db_rules_citing(conn)
     return {
-        "connections": [_payload(c) for c in await db_list_connections(conn)],
+        "connections": [_payload(c, citing) for c in await db_list_connections(conn)],
         "protocols": list(PROTOCOLS),
         "limits": {
             "label": LABEL_MAX,
@@ -211,7 +221,7 @@ async def update_connection(
     if wanted.key is not None or (wanted.remove_key and before.has_key):
         changed.append("key")
     if not changed:
-        return _payload(before)
+        return _payload(before, await db_rules_citing(conn))
     detail: dict[str, Any] = {"changed": changed}
     if "label" in changed:
         detail["previous_label"] = before.label
@@ -228,7 +238,7 @@ async def update_connection(
         changed=changed,
         author=user.email,
     )
-    return _payload(connection)
+    return _payload(connection, await db_rules_citing(conn))
 
 
 @router.delete("/{connection_id}")
@@ -236,10 +246,15 @@ async def delete_connection(
     connection_id: uuid.UUID, conn: ConnDep, user: CompanionsWrite
 ) -> dict[str, Any]:
     async with audited(conn, user, DELETED, AUDIT_TYPE, connection_id) as entry:
+        # Ticket ecde63ad : la connexion sort des règles de choix qui la citaient (cascade de
+        # la base) ; la ligne d'audit de la suppression le garde, faute d'une ligne par règle.
+        cited = (await db_rules_citing(conn)).get(connection_id, [])
         label = await db_delete_connection(conn, connection_id)
         if label is None:
             raise _not_found()
         entry.target(connection_id, label)
+        if cited:
+            entry.detail = {"choice_rules": [role or "everyone" for _, role in cited]}
     log.info("companion_connection_deleted", connection_id=str(connection_id), author=user.email)
     return {"ok": True}
 

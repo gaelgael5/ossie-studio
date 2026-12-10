@@ -104,6 +104,9 @@ function PersonalizationForm({ data }: { data: CompanionPersonalization }) {
       queryClient.setQueryData(QUERY_KEY, next)
       setEdits(null)
       setSaved(true)
+      // Le rôle choisi porte peut-être sa propre règle de choix du moteur (ticket
+      // ecde63ad) : le volet relit ses choix, sans attendre un refus à l'envoi.
+      void queryClient.invalidateQueries({ queryKey: ['companion-choice'] })
     },
     // Refus (rôle supprimé pendant que la page était ouverte…) : le catalogue est relu,
     // la saisie est gardée.
