@@ -12,8 +12,9 @@ de `os.environ` passée au seul sous-processus : le serveur n'en est jamais modi
 Claude Code arrive avec un terminal, des fichiers, le web, des réglages, des skills et des
 MCP lus sur le disque. Tout est coupé ici (décision 3) : aucun outil intégré, aucune source
 de réglages, aucune skill, aucun MCP hors de celui d'Ossie-studio, un répertoire de travail
-vide. Le seul outil que le moteur voit est la surface MCP d'Ossie-studio, et chacun de ses
-appels passe par la décision de la personne (`permission_handler`).
+vide. Le moteur ne voit que la surface MCP d'Ossie-studio et, depuis le ticket 038ecb28,
+les serveurs en processus de la session (outil des skills cochées, relais des MCP
+supplémentaires) ; chaque appel passe par la décision de la personne (`permission_handler`).
 """
 
 from __future__ import annotations
@@ -29,22 +30,30 @@ from pathlib import Path
 from typing import Any
 
 import structlog
-from claude_agent_sdk import (
-    ClaudeAgentOptions,
-    PermissionResultAllow,
-    PermissionResultDeny,
-    ToolPermissionContext,
-)
-from claude_agent_sdk.types import CanUseTool, PermissionResult
+from claude_agent_sdk import ClaudeAgentOptions, McpSdkServerConfig
 
+# Réexportés : `claude.py` et les tests les prennent ici (ticket 9ab86ed6) ; la décision
+# avant chaque appel d'outil vit dans `claude_permissions.py` (ticket 038ecb28).
+from ossie_studio.companions.claude_permissions import (
+    MCP_SERVER,
+    TOOL_PREFIX,
+    permission_handler,
+)
+from ossie_studio.companions.claude_skills import SKILL_TOOL_NAME, SKILLS_SERVER
 from ossie_studio.companions.instructions import session_instructions
-from ossie_studio.companions.runtime import Confirmer, SessionSpec, ToolRequest
+from ossie_studio.companions.runtime import SessionSpec
+
+__all__ = [
+    "MCP_SERVER",
+    "TOOL_PREFIX",
+    "SessionFolder",
+    "build_env",
+    "permission_handler",
+    "session_options",
+]
 
 log = structlog.get_logger(__name__)
 
-# Nom du serveur MCP dans la session : le moteur voit les outils « mcp__ossie__<primitive> ».
-MCP_SERVER = "ossie"
-TOOL_PREFIX = f"mcp__{MCP_SERVER}__"
 
 # Ce que le sous-processus garde de l'environnement du serveur : de quoi trouver ses
 # programmes, sa langue et l'heure, joindre le réseau (mandataire, autorités de
@@ -122,7 +131,7 @@ class SessionFolder:
     def system_prompt(self) -> Path:
         return self.root / "system-prompt.txt"
 
-    def write(self, spec: SessionSpec, base_instructions: str) -> None:
+    def write(self, spec: SessionSpec, base_instructions: str, appendix: str = "") -> None:
         # Le jeton MCP part dans un fichier lisible du seul utilisateur du serveur, et non
         # dans la ligne de commande du sous-processus, que tout processus du conteneur lit.
         mcp = {
@@ -137,8 +146,10 @@ class SessionFolder:
         _write_private(self.mcp_config, json.dumps(mcp))
         # Consignes en fichier : rôle et consignes personnelles pourraient dépasser la
         # longueur d'un argument de commande. Base, puis rôle, puis consignes personnelles
-        # (ticket 89ec7140), fixées pour toute la session.
-        _write_private(self.system_prompt, session_instructions(base_instructions, spec))
+        # (ticket 89ec7140), fixées pour toute la session. `appendix` : ce que le modèle doit
+        # savoir des skills et des MCP supplémentaires de la session (ticket 038ecb28).
+        prompt = session_instructions(base_instructions, spec)
+        _write_private(self.system_prompt, f"{prompt}\n\n{appendix}" if appendix else prompt)
 
     def remove(self) -> None:
         try:
@@ -217,32 +228,15 @@ def build_env(
             "DISABLE_TELEMETRY": "1",
             "DISABLE_ERROR_REPORTING": "1",
             "DISABLE_AUTOUPDATER": "1",
+            # Aucune skill livrée avec le moteur ni posée par une politique du poste, même
+            # masquée (ticket 038ecb28) : les skills de la session sont servies par Ossie
+            # (`claude_skills.py`), jamais par le moteur.
+            "CLAUDE_CODE_DISABLE_BUNDLED_SKILLS": "1",
+            "CLAUDE_CODE_DISABLE_POLICY_SKILLS": "1",
             "CLAUDE_CODE_MAX_RETRIES": MAX_RETRIES,
         }
     )
     return env
-
-
-def permission_handler(confirm: Confirmer) -> CanUseTool:
-    """Avant chaque appel d'outil, le moteur demande la permission : seuls les outils de
-    la surface MCP d'Ossie-studio peuvent passer, et chacun selon `confirm` (lecture : tout
-    de suite ; écriture : après « Accepter » dans le volet). Constaté avec le vrai moteur :
-    un outil marqué « lecture seule » passe aussi par ici."""
-
-    async def can_use(
-        tool_name: str, arguments: dict[str, Any], context: ToolPermissionContext
-    ) -> PermissionResult:
-        tool = tool_name.removeprefix(TOOL_PREFIX)
-        # Refusé par défaut : tout ce qui n'est pas un outil d'Ossie-studio (outil intégré
-        # resté actif malgré `tools=[]`, autre MCP) ne demande même pas la personne.
-        if not tool_name.startswith(TOOL_PREFIX) or not tool:
-            return PermissionResultDeny(message="Only the Ossie-studio tools are available.")
-        request = ToolRequest(tool, dict(arguments), context.tool_use_id or tool)
-        if await confirm(request):
-            return PermissionResultAllow()
-        return PermissionResultDeny(message="The user refused this change.")
-
-    return can_use
 
 
 def _drop_stderr(_line: str) -> None:
@@ -251,9 +245,25 @@ def _drop_stderr(_line: str) -> None:
 
 
 def session_options(
-    spec: SessionSpec, folder: SessionFolder, env: dict[str, str]
+    spec: SessionSpec,
+    folder: SessionFolder,
+    env: dict[str, str],
+    servers: Mapping[str, McpSdkServerConfig] | None = None,
 ) -> ClaudeAgentOptions:
-    """Options du client pour cette personne (testées sans lancer le moteur)."""
+    """Options du client pour cette personne (testées sans lancer le moteur). `servers` :
+    les serveurs en processus de la session — l'outil des skills et les relais des MCP
+    supplémentaires (ticket 038ecb28) ; sans eux, les options sont celles d'avant."""
+    declared = dict(servers or {})
+    mcp_servers: Any = str(folder.mcp_config)
+    extra_args: dict[str, str | None] = {}
+    if declared:
+        # Le SDK ne prend qu'un dictionnaire pour ses serveurs en processus, qu'il écrit
+        # dans la ligne de commande : le MCP d'Ossie-studio, qui porte un jeton, reste dans
+        # le fichier de la session, donné par un second `--mcp-config` (le moteur cumule
+        # les deux, constaté). Les serveurs en processus ne portent aucun secret.
+        mcp_servers = declared
+        extra_args = {"mcp-config": str(folder.mcp_config)}
+    free_tools = frozenset({SKILL_TOOL_NAME}) if SKILLS_SERVER in declared else frozenset()
     return ClaudeAgentOptions(
         # Aucun outil intégré (liste vide : `--tools=`), aucun outil permis d'office.
         tools=[],
@@ -263,8 +273,10 @@ def session_options(
         setting_sources=[],
         skills=[],
         plugins=[],
-        # Seul le MCP d'Ossie-studio, déclaré dans le fichier de la session.
-        mcp_servers=str(folder.mcp_config),
+        # Le MCP d'Ossie-studio, déclaré dans le fichier de la session, et les serveurs en
+        # processus de la session ; aucun autre.
+        mcp_servers=mcp_servers,
+        extra_args=extra_args,
         strict_mcp_config=True,
         system_prompt={"type": "file", "path": str(folder.system_prompt)},
         # Le message part tel quel : un « @/chemin » (message, fichier joint, reprise de la
@@ -274,7 +286,11 @@ def session_options(
         model=spec.model,
         cwd=str(folder.work),
         env=env,
-        can_use_tool=permission_handler(spec.confirm),
+        can_use_tool=permission_handler(
+            spec.confirm,
+            free_tools=free_tools,
+            external=[s for s in spec.extra_mcp if s.name in declared],
+        ),
         include_partial_messages=True,
         stderr=_drop_stderr,
     )

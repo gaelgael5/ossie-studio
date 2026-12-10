@@ -345,15 +345,18 @@ async def attach_external_mcp(
     )
 
 
-def external_instructions(servers: Sequence[ExternalMcp]) -> str:
+def external_instructions(
+    servers: Sequence[ExternalMcp], *, tool_names: str = "'<server>-<tool>'"
+) -> str:
     """Ce que le moteur doit savoir des MCP supplémentaires ('' : aucun). Comme pour les
-    autres consignes, aucun garde-fou ne repose sur ce texte."""
+    autres consignes, aucun garde-fou ne repose sur ce texte. `tool_names` : la forme des
+    noms d'outils que voit le moteur (Copilot par défaut ; Claude : `claude_mcp.py`)."""
     if not servers:
         return ""
     lines = [
         "Besides the 'ossie' tools, Ossie-studio connected the external MCP servers below for "
         "this user; this is the only exception to \"only through the 'ossie' tools\". Their "
-        "tools are named '<server>-<tool>':",
+        f"tools are named {tool_names}:",
         *(
             f"- server {server.name}: {json.dumps(server.label, ensure_ascii=False)}; "
             f"tools: {', '.join(sorted(server.tools))}"

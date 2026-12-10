@@ -36,12 +36,14 @@ from claude_agent_sdk import (
 )
 
 from ossie_studio.companions import errors
+from ossie_studio.companions.claude_mcp import external_prompt, relay_servers
 from ossie_studio.companions.claude_options import (
     TOOL_PREFIX,
     SessionFolder,
     build_env,
     session_options,
 )
+from ossie_studio.companions.claude_skills import SKILL_TOOL_NAME, SessionSkills
 from ossie_studio.companions.copilot import INSTRUCTIONS
 from ossie_studio.companions.errors import CompanionError
 from ossie_studio.companions.runtime import CompanionEvent, SessionSpec
@@ -74,6 +76,18 @@ def turn_error_code(status: int | None, engine_error: str | None, text: str) -> 
     ):
         return errors.COMPANION_PROVIDER_UNAVAILABLE
     return errors.COMPANION_TURN_FAILED
+
+
+def shown_tool(name: str) -> str:
+    """Le nom d'outil relayé au volet, le même qu'avec Copilot (ticket 038ecb28) : la
+    primitive d'Ossie-studio, `skill` pour l'outil des skills, `<serveur>-<outil>` pour un
+    MCP supplémentaire. Affichage seulement : aucune décision n'en dépend."""
+    if name.startswith(TOOL_PREFIX):
+        return name.removeprefix(TOOL_PREFIX)
+    if name == SKILL_TOOL_NAME:
+        return "skill"
+    server, separator, tool = name.removeprefix("mcp__").partition("__")
+    return f"{server}-{tool}" if name.startswith("mcp__") and separator else name
 
 
 class TurnReader:
@@ -121,7 +135,7 @@ class TurnReader:
             events.append(CompanionEvent(type="message", text=text))
         for block in message.content:
             if isinstance(block, ToolUseBlock):
-                tool = block.name.removeprefix(TOOL_PREFIX)
+                tool = shown_tool(block.name)
                 events.append(CompanionEvent(type="tool_start", tool=tool, tool_call_id=block.id))
         return events
 
@@ -223,11 +237,19 @@ class ClaudeRuntime:
             raise CompanionError(errors.COMPANION_CHOICE_REQUIRED)
         folder = SessionFolder.create(self._parent())
         try:
+            # Les mêmes skills que Copilot (celles d'Ossie, puis celles cochées par la
+            # personne) et ses MCP supplémentaires tels que `mcp_session` les a choisis
+            # (ticket 038ecb28) : servis par des serveurs en processus, propres à la session.
+            skills = SessionSkills((*spec.builtin_skills, *spec.skills))
+            servers = {**skills.servers(), **relay_servers(spec.extra_mcp)}
+            appendix = "\n\n".join(
+                part for part in (skills.instructions(), external_prompt(spec.extra_mcp)) if part
+            )
             # Les mêmes consignes de base que Copilot : elles ne disent rien du moteur,
             # seulement les règles d'Ossie-studio (outils « ossie », brouillon,
             # confirmation de chaque écriture, jamais de publication).
-            folder.write(spec, INSTRUCTIONS)
-            options = session_options(spec, folder, build_env(spec, folder))
+            folder.write(spec, INSTRUCTIONS, appendix)
+            options = session_options(spec, folder, build_env(spec, folder), servers)
             client = self._client_factory(options)
             await client.connect()
         except BaseException as exc:

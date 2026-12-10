@@ -261,11 +261,10 @@ class CompanionSessions:
         )
         # MCP supplémentaires (ticket e1c4c9ae) : ceux que la personne a activés parmi le
         # catalogue validé, lus ici, une fois. Un MCP sans accès utilisable, refusé ou
-        # injoignable est ignoré ; rien de tout cela n'empêche la session de s'ouvrir.
-        # Pas encore pour un moteur sur connexion : Claude ne les branche pas (ticket
-        # 038ecb28), inutile de vérifier leurs accès.
-        if target is None:
-            spec = await attach_external_mcp(self._pool, self._crypto, spec, confirmations)
+        # injoignable est ignoré ; rien de tout cela n'empêche la session de s'ouvrir. Le
+        # même choix pour tous les moteurs, Claude compris (ticket 038ecb28) : un accès
+        # échu donne donc le même signalement qu'avec Copilot (état noté pour la page).
+        spec = await attach_external_mcp(self._pool, self._crypto, spec, confirmations)
         try:
             session = await runtime.open(spec)
         except BaseException:

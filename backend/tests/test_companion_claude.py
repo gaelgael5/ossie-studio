@@ -47,6 +47,7 @@ from ossie_studio.companions.claude_options import (
     permission_handler,
     session_options,
 )
+from ossie_studio.companions.claude_skills import SKILL_TOOL_NAME
 from ossie_studio.companions.errors import CompanionError
 from ossie_studio.companions.runtime import (
     CompanionEvent,
@@ -58,6 +59,8 @@ from ossie_studio.companions.service import db_accept
 from ossie_studio.crypto import SecretValue
 from tests.conftest import ADMIN_EMAIL, ADMIN_PASSWORD, bootstrap_admin, login
 from tests.fake_anthropic import FakeAnthropic, FakeMcp, free_port, serving
+from tests.fake_mcp import GOOD_TOKEN, fake_net
+from tests.test_companion_mcp_session import _catalog, _enable
 from tests.test_companions import _browser, _person
 
 KEY_A = "sk-ant-api03-CLE-DE-ALICE-0001"
@@ -726,3 +729,99 @@ async def test_vrai_moteur_lit_et_ecrit_par_la_vraie_surface_mcp_avec_confirmati
     for call in fake.messages_requests():
         assert call["headers"]["x-api-key"] == KEY_A
         assert call["headers"]["x-litellm-customer-id"] == "ana@example.org"
+
+
+# --- Tout ensemble : skills, MCP d'Ossie et MCP supplémentaire (ticket 038ecb28) --------
+
+
+def _engine_cmdlines() -> bytes:
+    found = b""
+    for pid in os.listdir("/proc"):
+        if pid.isdigit():
+            try:
+                command = Path(f"/proc/{pid}/cmdline").read_bytes()
+            except OSError:
+                continue
+            if b"_bundled/claude" in command:
+                found += command
+    return found
+
+
+@real_cli
+async def test_vrai_moteur_skills_mcp_d_ossie_et_mcp_supplementaire_ensemble(
+    app: FastAPI, client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = FakeAnthropic()
+    async with (
+        fake_net(monkeypatch) as net,
+        serving(fake.app()) as anthropic_url,
+        serving(app, lifespan="off") as ossie_url,
+    ):
+        external_mcp = await net.add_mcp("mcp.test")
+        await bootstrap_admin(client)
+        await login(client, ADMIN_EMAIL, ADMIN_PASSWORD)
+        created = await client.post(
+            "/api/admin/companion-connections",
+            json={
+                "label": "Faux Anthropic",
+                "protocol": "anthropic",
+                "base_url": anthropic_url,
+                "key": KEY_A,
+                "models": [MODEL],
+            },
+        )
+        assert created.status_code == 201, created.text
+        server = await _catalog(client, ("search", True), ("create_page", False))
+        user_id, ana = await _writer(app, "ana@example.org")
+        await _enable(ana, server["id"])
+        body = {"companion_id": CLAUDE, "connection_id": created.json()["id"], "model": MODEL}
+        assert (await ana.put("/api/me/companion-choice", json=body)).status_code == 200
+        profile = await app.state.pool.fetchval(
+            "SELECT id FROM agent_profiles WHERE slug = 'ecriture'"
+        )
+        chosen = await ana.put(
+            f"/api/me/companions/{CLAUDE}/agent-profile", json={"agent_profile_id": str(profile)}
+        )
+        assert chosen.status_code == 200, chosen.text
+        sessions = app.state.companion_sessions
+        name = server["session_name"]
+
+        async def turn(prompt: str) -> AsyncIterator[CompanionEvent]:
+            stream: AsyncIterator[CompanionEvent] = await sessions.stream(
+                user_id, CLAUDE, prompt, f"{ossie_url}/mcp"
+            )
+            return stream
+
+        read = await _rest(await turn("CALL mcp__ossie__list_spaces {}"))
+        assert [e.success for e in read if e.type == "tool_end"] == [True]
+        ossie_token = sessions._live[(user_id, CLAUDE)].mcp_token.reveal()
+        command_lines = _engine_cmdlines()
+        # Écriture par le MCP supplémentaire : la demande nomme le MCP, et l'appel ne part
+        # qu'après « Accepter » dans le volet (`POST …/confirmations`), comme avec Copilot.
+        events = await turn(f'CALL mcp__{name}__create_page {{"title": "Budget"}}')
+        asked = (await _until(events, "confirm"))[-1]
+        assert asked.tool == "create_page"
+        assert asked.payload()["server"] == "Notion"
+        assert external_mcp.calls == []
+        url = f"/api/companions/{CLAUDE}/confirmations/{asked.tool_call_id}"
+        assert (await ana.post(url, json={"accepted": True})).status_code == 204
+        done = await _rest(events)
+        assert [e.success for e in done if e.type == "confirmed"] == [True]
+        await sessions.reset(user_id, CLAUDE)
+    assert external_mcp.calls == [("create_page", {"title": "Budget"})]
+    # Sans en-tête : la lecture de l'adresse quand l'administrateur ajoute le MCP au
+    # catalogue. Tout le reste porte l'accès de la personne.
+    assert external_mcp.tokens_seen == {None, f"Bearer {GOOD_TOKEN}"}
+    # Ni le jeton MCP d'Ossie-studio ni l'accès au MCP supplémentaire dans la ligne de
+    # commande du moteur (le MCP d'Ossie reste dans le fichier de la session).
+    assert command_lines
+    assert ossie_token.encode() not in command_lines
+    assert GOOD_TOKEN.encode() not in command_lines
+    for call in fake.messages_requests():
+        names = {t["name"] for t in call["body"].get("tools", [])}
+        # Les skills d'Ossie pour faire des DSL sont données à chaque session : l'outil des
+        # skills est toujours là, et le MCP d'Ossie-studio n'est pas perdu pour autant.
+        assert {"mcp__ossie__list_spaces", SKILL_TOOL_NAME} <= names
+        assert {f"mcp__{name}__search", f"mcp__{name}__create_page"} <= names
+        assert f"mcp__{name}__delete_page" not in names
+        assert "dsl-methode" in json.dumps(call["body"].get("system"), ensure_ascii=False)

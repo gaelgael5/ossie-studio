@@ -31,11 +31,14 @@ from mcp.client.auth.utils import issuers_match
 from starlette.responses import Response
 
 from ossie_studio.companions import mcp_oauth
-from ossie_studio.companions.catalog import GITHUB_COPILOT
+from ossie_studio.companions.catalog import CLAUDE, GITHUB_COPILOT
+from ossie_studio.companions.claude_mcp import ACCESS_REFUSED, McpRelay
 from ossie_studio.companions.copilot import MCP_SERVER, session_options
 from ossie_studio.companions.mcp_access import READY, Access, OAuthGrant, parse_grant
 from ossie_studio.companions.mcp_catalog import db_get_server
 from ossie_studio.companions.mcp_oauth import OAuthClient, OAuthError
+from ossie_studio.companions.runtime import SessionSpec
+from ossie_studio.companions.service import db_accept
 from ossie_studio.crypto import SecretValue
 from ossie_studio.secretstore.usages import db_list_secret_usages
 from tests.conftest import (
@@ -48,7 +51,9 @@ from tests.conftest import (
     login,
 )
 from tests.fake_mcp import GOOD_TOKEN, FakeAuthServer, FakeMcp, FakeNet, fake_net
+from tests.test_companion_choice import FakeClaude, _choose, _connection
 from tests.test_companion_mcp_session import (
+    MCP_URL,
     EngineRuntime,
     _catalog,
     _open,
@@ -1185,3 +1190,99 @@ async def test_l_administrateur_se_connecte_puis_lit_les_outils(
     await _age(app)
     assert (await admin.post(f"{ADMIN}/{sid}/tools/read")).status_code == 200
     assert len(_refreshes(auth)) == 1
+
+
+# --- Le compagnon Claude : le même choix, le même signalement (ticket 038ecb28) ------------
+
+
+@pytest.fixture
+def claude_engine(app: FastAPI) -> FakeClaude:
+    fake = FakeClaude(app)
+    app.state.companion_runtimes[CLAUDE] = fake
+    return fake
+
+
+async def _claude_chosen(app: FastAPI, admin: AsyncClient, http: AsyncClient) -> None:
+    """Claude accepté, une connexion avec clé commune, et la personne qui l'a choisie."""
+    async with app.state.pool.acquire() as conn:
+        await db_accept(conn, CLAUDE, None)
+    chosen = await _choose(http, await _connection(admin))
+    assert chosen.status_code == 200, chosen.text
+
+
+async def _open_claude(app: FastAPI, fake: FakeClaude, user_id: uuid.UUID) -> SessionSpec:
+    events = await app.state.companion_sessions.stream(user_id, CLAUDE, "bonjour", MCP_URL)
+    await _until(events, "done")
+    return fake.sessions[-1].spec
+
+
+async def test_claude_recoit_les_mcp_choisis_pour_tous_les_moteurs(
+    app: FastAPI,
+    admin: AsyncClient,
+    claude_engine: FakeClaude,
+    mcp: FakeMcp,
+    auth: FakeAuthServer,
+) -> None:
+    sid, user_id, ana = await _setup(app, admin)
+    await _connect(ana, auth, sid)
+    await _enable(ana, sid)
+    await _claude_chosen(app, admin, ana)
+    spec = await _open_claude(app, claude_engine, user_id)
+    (external,) = spec.extra_mcp
+    _, grant = await _stored(app)
+    assert external.tools == {"search", "create_page"} and external.read_only == {"search"}
+    assert external.access == "individual"
+    assert external.token is not None and external.token.reveal() == grant.access_token
+    assert external.renew is not None
+    assert await _state(ana, sid) == "ok"
+
+
+async def test_claude_acces_echu_meme_signalement_qu_avec_copilot(
+    app: FastAPI,
+    admin: AsyncClient,
+    claude_engine: FakeClaude,
+    mcp: FakeMcp,
+    auth: FakeAuthServer,
+) -> None:
+    sid, user_id, ana = await _setup(app, admin)
+    await _connect(ana, auth, sid)
+    await _enable(ana, sid)
+    await _claude_chosen(app, admin, ana)
+    await _age(app)
+    auth.refuse_refresh = True
+    # Comme avec Copilot (`test_renouvellement_refuse_le_mcp_est_ignore_et_la_session_s_ouvre`) :
+    # la session s'ouvre sans ce MCP, et la page dit que l'accès a expiré.
+    events = await app.state.companion_sessions.stream(user_id, CLAUDE, "bonjour", MCP_URL)
+    assert not [e for e in await _until(events, "done") if e.type == "error"]
+    assert claude_engine.sessions[-1].spec.extra_mcp == ()
+    assert await _state(ana, sid) == "expired"
+
+
+async def test_claude_jeton_renouvele_en_cours_de_session_par_le_relais(
+    app: FastAPI,
+    admin: AsyncClient,
+    claude_engine: FakeClaude,
+    mcp: FakeMcp,
+    auth: FakeAuthServer,
+) -> None:
+    sid, user_id, ana = await _setup(app, admin)
+    await _connect(ana, auth, sid)
+    await _enable(ana, sid)
+    await _claude_chosen(app, admin, ana)
+    (external,) = (await _open_claude(app, claude_engine, user_id)).extra_mcp
+    relay = McpRelay(external)
+    # Le jeton de l'ouverture ne vaut plus rien : le relais en obtient un renouvelé.
+    auth.revoke_access_tokens()
+    result = await relay.call("search", {})
+    assert not result.is_error
+    _, after = await _stored(app)
+    assert mcp.calls == [("search", {})]
+    assert mcp.seen[-1][2] == f"Bearer {after.access_token}"
+    assert len(_refreshes(auth)) == 1
+    # Renouvellement impossible : le même message fixe, l'outil n'est pas appelé.
+    auth.revoke_access_tokens()
+    auth.refuse_refresh = True
+    refused = await McpRelay(external).call("search", {})
+    assert refused.is_error
+    assert refused.content[0].text == ACCESS_REFUSED  # type: ignore[union-attr]
+    assert mcp.calls == [("search", {})]
