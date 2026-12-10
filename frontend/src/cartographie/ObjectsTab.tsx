@@ -537,7 +537,9 @@ function Pill({ active, label, count, onClick }: { active: boolean; label: strin
   )
 }
 
-function ObjectCard({
+/** La vignette d'un objet (onglet Objets) ; reprise telle quelle pour le propriétaire d'un
+ * contrat (ContractOwnerSection), choix de Gael du 10/12/2026 : même lecture partout. */
+export function ObjectCard({
   object,
   icon,
   onRelate,

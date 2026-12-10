@@ -2038,7 +2038,7 @@ export const en = {
     contratOwner: 'Owner',
     contratOwnerNone: 'No owner: choose a cartography object.',
     contratOwnerMissing: 'Owner not found ({{ref}}): the object was deleted or renamed in the cartography.',
-    contratOwnerChoose: 'Choose an owner',
+    contratOwnerAdd: '+ Choose an owner',
     contratOwnerChange: 'Change',
     contratOwnerRemove: 'Remove the owner',
     contratOwnerChip: 'Owner: {{owner}}',

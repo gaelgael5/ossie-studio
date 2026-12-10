@@ -2042,7 +2042,7 @@ export const fr = {
     contratOwner: 'Propriétaire',
     contratOwnerNone: 'Aucun propriétaire : choisissez un objet de la cartographie.',
     contratOwnerMissing: 'Propriétaire introuvable ({{ref}}) : l’objet a été supprimé ou renommé dans la cartographie.',
-    contratOwnerChoose: 'Choisir un propriétaire',
+    contratOwnerAdd: '+ Choisir un propriétaire',
     contratOwnerChange: 'Changer',
     contratOwnerRemove: 'Retirer le propriétaire',
     contratOwnerChip: 'Propriétaire : {{owner}}',

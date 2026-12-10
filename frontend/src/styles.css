@@ -4306,6 +4306,17 @@ td.cell-error {
 .carto-object-card {
   position: relative;
 }
+/* Propriétaire d'un contrat : la vignette de l'onglet Objets, à sa largeur de grille plutôt
+   qu'étirée sur toute la fiche (une vignette de 900 px ne se lit plus comme une vignette). */
+.contract-owner-card {
+  width: 100%;
+  max-width: 340px;
+}
+button.contract-owner-card {
+  min-height: 112px;
+  font: inherit;
+  font-weight: 600;
+}
 .carto-card-cover {
   position: absolute;
   inset: 0;
