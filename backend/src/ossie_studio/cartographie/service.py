@@ -45,8 +45,11 @@ class CartographieTarget:
             return nullcontext()
         return raw_scope(self.contracts_raw)
 
-    async def read[T](self, fn: Callable[[Path], T], *, offload: bool = False) -> T:
-        """`offload` : `fn` tourne dans un fil (lecture lourde, ticket cec00d29)."""
+    async def read[T](
+        self, fn: Callable[[Path], T], *, offload: bool = False, published: bool = False
+    ) -> T:
+        """`offload` : `fn` tourne dans un fil (lecture lourde, ticket cec00d29).
+        `published` : la branche telle qu'elle est publiée, sans le brouillon."""
         with self._raw():
             return await self.workdir.read_branch(
                 self.space.id,
@@ -56,6 +59,7 @@ class CartographieTarget:
                 self.token,
                 fn,
                 offload=offload,
+                published=published,
             )
 
     async def signature(self, prefix: str) -> tuple[str, list[str]]:

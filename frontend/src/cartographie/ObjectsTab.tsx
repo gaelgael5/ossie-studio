@@ -198,7 +198,8 @@ export function ObjectsTab({
   const imported = (o: CartoObjectSummary) => (o.imported_by ?? []).length > 0
   const searched = pool.filter(
     (o) =>
-      (!needle || asciiLower(`${o.name} ${o.key}`).includes(needle)) &&
+      // Le trigramme se cherche comme le nom et la clé (ticket 77a0c330 : « MDM » trouve l'objet).
+      (!needle || asciiLower(`${o.name} ${o.key} ${o.trigram ?? ''}`).includes(needle)) &&
       (origin === '' || (origin === 'importes' ? imported(o) : !imported(o))) &&
       (tagFilter === '' || (o.tags ?? []).includes(tagFilter)),
   )
@@ -467,6 +468,7 @@ function ObjectTable({
         <thead>
           <tr>
             <th>{t('cartoKey')}</th>
+            <th>{t('cartoTrigram')}</th>
             <th>{t('cartoName')}</th>
             <th>{t('cartoObjectType')}</th>
             <th>{t('cartoRelationsTitle')}</th>
@@ -493,6 +495,7 @@ function ObjectTable({
               }}
             >
               <td className="mono">{o.key}</td>
+              <td className="mono">{o.trigram || '—'}</td>
               <td>
                 <Link
                   to={cartoObjectPath(o.ref)}
@@ -537,7 +540,9 @@ function Pill({ active, label, count, onClick }: { active: boolean; label: strin
   )
 }
 
-function ObjectCard({
+/** La vignette d'un objet (onglet Objets) ; reprise telle quelle pour le propriétaire d'un
+ * contrat (ContractOwnerSection), choix de Gael du 10/12/2026 : même lecture partout. */
+export function ObjectCard({
   object,
   icon,
   onRelate,
@@ -572,6 +577,12 @@ function ObjectCard({
       </div>
       <h2 className="carto-card-title">{object.name}</h2>
       <span className="pill carto-key">{object.key}</span>
+      {/* Le trigramme à côté de la clé (ticket 77a0c330, décision 7). */}
+      {object.trigram ? (
+        <span className="pill carto-key carto-trigram" title={t('cartoTrigram')}>
+          {object.trigram}
+        </span>
+      ) : null}
       {object.excerpt ? <p className="carto-excerpt">{object.excerpt}</p> : null}
       <ObjectTagBadges tags={object.tags} />
       {object.properties.length > 0 ? (

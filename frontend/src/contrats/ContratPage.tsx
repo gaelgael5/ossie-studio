@@ -14,6 +14,8 @@ import { useSession } from '../hooks'
 import { OriginBack, useOrigin } from '../navigation/origin'
 import { ContractReadableView } from '../pages/RawContractPage'
 import { GraphqlReadableView } from './GraphqlReadableView'
+import { AvroReadableView } from './AvroReadableView'
+import { WsdlReadableView } from './WsdlReadableView'
 import { useWorkspace } from '../workspace'
 import { cartoObjectPath } from '../cartographie/ObjectsTab'
 import { CONTRAT_DOCUMENT_PARAM, CONTRATS_PATH, contratDomainPath } from './paths'
@@ -530,8 +532,8 @@ function VersionView({
   })
   const data = version.data
   const readable = data?.readable ?? null
-  // Lecture facile servie par le serveur pour GraphQL (ticket 9a218c2b) ; un fichier qui ne
-  // se lit pas garde l'onglet « Lecture facile », qui le dit.
+  // Lecture facile servie par le serveur pour GraphQL et WSDL (tickets 9a218c2b et 48c488ed) ;
+  // un fichier qui ne se lit pas garde l'onglet « Lecture facile », qui le dit.
   const view = data?.view ?? null
   const unreadable = data?.readable_error ?? null
   const hasReadable = Boolean(readable || view || unreadable)
@@ -588,6 +590,10 @@ function VersionView({
             />
           ) : view?.kind === 'graphql' ? (
             <GraphqlReadableView view={view} operationExtra={schemasLink} />
+          ) : view?.kind === 'wsdl' ? (
+            <WsdlReadableView view={view} operationExtra={schemasLink} />
+          ) : view?.kind === 'avro' ? (
+            <AvroReadableView view={view} operationExtra={schemasLink} />
           ) : (
             <div className="banner banner-warn stack stack-tight" role="status">
               <p>{t('contratReadableUnreadable')}</p>

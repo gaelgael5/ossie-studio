@@ -124,6 +124,8 @@ async def test_reglage_complet_accepte_et_visible_pour_les_utilisateurs(
             "id": GITHUB_COPILOT,
             "label": "GitHub Copilot",
             "linked": True,
+            # Ajouté par le ticket 9ab86ed6 : Copilot se relie par un compte.
+            "connection_engine": False,
             "max_chars": 20_000,
             "max_attachment_bytes": 200 * 1024,
             "max_attachments": 10,

@@ -56,7 +56,7 @@ from ossie_studio.parsers.markdown import DOCS_DIR
 from ossie_studio.parsers.openapi import OpenApiError, load_document, schema_files_of
 from ossie_studio.parsers.openapi_full import CONTRACTS_DIR, readable_contract
 from ossie_studio.read_timing import measured_read
-from ossie_studio.sources.class_diagram import class_diagram
+from ossie_studio.sources.class_diagram import class_diagram, resolver_schema
 from ossie_studio.sources.curation import is_schema_file
 from ossie_studio.sources.diagrams import diagram_raw_path, search_diagrams
 from ossie_studio.sources.draft_changes import asset_names, group_changes
@@ -1175,37 +1175,48 @@ async def get_explorer_class_diagram(
 ) -> dict[str, object]:
     """Diagramme de classes d'un objet et de son voisinage (ticket 3e4c5040) : le graphe
     des références de la vue graphe (mêmes objets, même profondeur, même plafond, mêmes
-    droits), écrit en `classDiagram` Mermaid pour le composant `<urban-class>`. Généré à la
-    demande depuis l'index ; les attributs de chaque classe sont lus dans son schéma, en
-    base. Rien n'est stocké."""
+    droits), écrit en `classDiagram` Mermaid pour le composant `<urban-class>`, chaque
+    classe collectée étant une boîte par référence (annexe `extend`) : ses propriétés
+    viennent de `…/class-diagram/schema`, demandé par le composant. Généré à la demande
+    depuis l'index ; rien n'est stocké."""
     if not is_valid_source_slug(slug) or not is_schema_file(file):
         raise ApiError("raw_explorer_object_not_found", status_code=404, file=file)
     _check_mode(mode)
     explorer, _branch_ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
-    references = reference_graph(explorer, mode)
-    graph = references.build((slug, file), depth)
+    graph = reference_graph(explorer, mode).build((slug, file), depth)
     if graph is None:
         raise ApiError("raw_explorer_object_not_found", status_code=404, file=file)
-    # Les schémas des objets du graphe (40 au plus), une lecture par source.
-    wanted: dict[str, list[str]] = {}
-    for node in graph["nodes"]:
-        if not node["external"]:
-            wanted.setdefault(node["slug"], []).append(node["file"])
-    schemas: dict[str, dict[str, object]] = {}
-    for source, files in wanted.items():
-        for path, text in (await raw_texts(conn, space_id, source, files)).items():
-            try:
-                schema = load_schema(text)
-            except SchemaReadError:
-                continue  # schéma illisible : la classe s'affiche sans attribut
-            if isinstance(schema, dict):
-                schemas[f"{source}/{path}"] = schema
+    return class_diagram(graph).payload()
 
-    def title_of(source: str, ref: str) -> str | None:
-        target = references.space.by_ref(ref, source)
-        return target.title if target is not None else None
 
-    return class_diagram(graph, schemas, title_of).payload()
+@router.get("/{slug}/class-diagram/schema")
+async def get_explorer_class_schema(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    workdir: WorkdirDep,
+    _: SourcesRead,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    slug: str,
+    file: str,
+) -> dict[str, object]:
+    """Le contenu d'une classe du diagramme (ticket 3e4c5040) : le JSON Schema que le
+    délégué `schemaResolver` du composant rend pour la boîte qui référence l'objet
+    (`reference.cle` = `<source>/<fichier>`). Lu en base, celui de la dernière collecte ;
+    un schéma illisible donne une boîte sans attribut."""
+    if not is_valid_source_slug(slug) or not is_schema_file(file):
+        raise ApiError("raw_explorer_object_not_found", status_code=404, file=file)
+    explorer, _branch_ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
+    entries = explorer.source(slug)
+    obj = next((o for o in entries.objects if o.file == file), None) if entries else None
+    text = await raw_text(conn, space_id, slug, file) if obj is not None else None
+    if obj is None or text is None:
+        raise ApiError("raw_explorer_object_not_found", status_code=404, file=file)
+    try:
+        schema = load_schema(text)
+    except SchemaReadError:
+        schema = None
+    return resolver_schema(schema if isinstance(schema, dict) else None, obj.title)
 
 
 @router.get("/{slug}/document/content")

@@ -10,8 +10,9 @@ seul index).
 **Faits** (`file_facts`) : pour chaque fichier d'un domaine (`<domaine>.domain.yaml`,
 `<domaine>.<nom>.dataset.yaml`, `<domaine>.<nom>.vdataset.yaml`,
 `<domaine>.<nom>.extend.yaml` — ticket 8962ed8d), le document lu, ou le motif de
-l'échec de lecture. Un fichier de mise en page d'un diagramme (`.class.yaml`) n'est ni
-un domaine ni un dataset : aucun fait. **Domaines reconstruits** (`IndexedDomains`) :
+l'échec de lecture. Un fichier de mise en page d'un diagramme (`.class.yaml`) ou un
+diagramme ajouté (`.diagram.class.yaml`, ticket 579e0064) n'est ni un domaine ni un
+dataset : aucun fait. **Domaines reconstruits** (`IndexedDomains`) :
 `domain_from` assemble le domaine depuis ces documents, exactement comme `read_domain`
 depuis les fichiers (mêmes validations, même ordre, mêmes erreurs).
 """
@@ -23,6 +24,7 @@ from typing import Any
 
 from ossie_studio.domains.documents import (
     CLASS_KIND,
+    DIAGRAM_KIND,
     DOMAINS_DIR,
     Domain,
     DomainError,
@@ -41,7 +43,7 @@ def file_facts(path: str, data: bytes) -> dict[str, Any] | None:
     if len(parts) != 2 or parts[0] != DOMAINS_DIR:
         return None
     file = parse_file_name(parts[1])
-    if file is None or file.kind == CLASS_KIND:
+    if file is None or file.kind in (CLASS_KIND, DIAGRAM_KIND):
         return None
     try:
         doc = load_schema(data.decode("utf-8"))

@@ -84,6 +84,8 @@ from ossie_studio.companions.mcp_catalog import (
     CHECK_EXPIRED,
     CHECK_REFUSED,
     CHECK_UNREACHABLE,
+    GLOBAL,
+    INDIVIDUAL,
     OAUTH_CATEGORY,
     TOKEN_FORM,
     VALIDATED,
@@ -94,6 +96,7 @@ from ossie_studio.companions.mcp_catalog import (
     db_set_access,
 )
 from ossie_studio.companions.mcp_client import list_tools
+from ossie_studio.companions.mcp_global import store_global_grant
 from ossie_studio.companions.mcp_net import Observation, host_of, outbound_client
 from ossie_studio.crypto import CryptoService, DecryptionFailedError, SecretValue
 from ossie_studio.models import User
@@ -545,9 +548,16 @@ async def start(
     server: McpServer,
     redirect_uri: str,
     return_to: str,
+    target: str = INDIVIDUAL,
 ) -> str:
     """Ouvre un parcours pour cette personne et ce MCP ; rend l'adresse du serveur
-    d'autorisation où envoyer son navigateur. Lève `OAuthError`."""
+    d'autorisation où envoyer son navigateur. Lève `OAuthError`.
+
+    `target` : l'accès que le parcours remplira — celui de la personne, ou l'accès global
+    du MCP (ticket 21ea221f : l'administrateur s'identifie avec le compte qu'il a choisi,
+    en général un compte de service). Le même parcours sert aux deux ; seul le rangement
+    final diffère. La cible est gardée dans le parcours chiffré, jamais relue dans la
+    demande de retour."""
     endpoints = await discover(server.url)
     client = await resolve_client(conn, crypto, server, endpoints, redirect_uri, register=True)
     state = random.token_urlsafe(32)
@@ -566,6 +576,7 @@ async def start(
         if endpoints.auth_methods is not None
         else None,
         "return_to": return_to if return_to in RETURNS else RETURN_PERSONALIZATION,
+        "target": GLOBAL if target == GLOBAL else INDIVIDUAL,
     }
     async with conn.transaction():
         # Les parcours échus, et le précédent de cette personne sur ce MCP : un seul
@@ -680,6 +691,8 @@ class Finished:
     return_to: str
     secret_slug: str
     grant: OAuthGrant = field(repr=False)
+    # `global` : l'accès global du MCP a été rempli (ticket 21ea221f).
+    target: str = INDIVIDUAL
 
 
 async def finish(
@@ -692,9 +705,12 @@ async def finish(
     code: str,
     iss: str | None,
     error: str,
+    may_global: bool = False,
 ) -> Finished:
     """Le retour du serveur d'autorisation : consomme l'état, vérifie, échange le code,
-    range les jetons comme un secret de la personne et le branche sur le MCP."""
+    range les jetons comme un secret de la personne et le branche sur le MCP — ou, pour
+    un parcours ouvert sur l'accès global, comme l'accès global du MCP. `may_global` :
+    la personne administre encore les compagnons, relu au retour par la route."""
     if not state:
         raise OAuthError(STATE_INVALID)
     # Usage unique : l'état est consommé dès qu'il est présenté, quoi qu'il arrive.
@@ -714,7 +730,9 @@ async def finish(
         raise OAuthError(STATE_INVALID)
     return_to = str(flow.get("return_to"))
     try:
-        return await _exchange(conn, crypto, user, row["server_id"], flow, code, iss, error)
+        return await _exchange(
+            conn, crypto, user, row["server_id"], flow, code, iss, error, may_global
+        )
     except OAuthError as exc:
         raise OAuthError(exc.code, return_to) from None
 
@@ -728,8 +746,15 @@ async def _exchange(
     code: str,
     iss: str | None,
     error: str,
+    may_global: bool = False,
 ) -> Finished:
     issuer = str(flow["issuer"])
+    target = GLOBAL if flow.get("target") == GLOBAL else INDIVIDUAL
+    if target == GLOBAL and not may_global:
+        # Le droit d'administrer a pu être retiré pendant le parcours : rien n'est
+        # échangé, l'accès global ne change pas (le code reçu n'est jamais utilisé).
+        log.warning("companion_mcp_oauth_global_refused")
+        raise OAuthError(STATE_INVALID)
     # RFC 9207 : si le serveur d'autorisation dit qui il est, ce doit être celui à qui
     # la personne a été envoyée ; s'il a promis de le dire, il doit le dire.
     if iss is not None and iss != issuer and not issuers_match(iss, issuer):
@@ -791,9 +816,12 @@ async def _exchange(
     )
     if grant is None:
         raise OAuthError(FAILED)
-    slug = await _store(conn, crypto, user, activation, grant)
-    log.info("companion_mcp_oauth_connected", server=server.session_name)
-    return Finished(server, str(flow.get("return_to")), slug, grant)
+    if target == GLOBAL:
+        slug = await store_global_grant(conn, crypto, user, server, grant)
+    else:
+        slug = await _store(conn, crypto, user, activation, grant)
+    log.info("companion_mcp_oauth_connected", server=server.session_name, target=target)
+    return Finished(server, str(flow.get("return_to")), slug, grant, target)
 
 
 async def _store(
@@ -836,7 +864,7 @@ async def _store(
     raise OAuthError(FAILED)
 
 
-_LOCKS: weakref.WeakValueDictionary[tuple[uuid.UUID, uuid.UUID], asyncio.Lock] = (
+_LOCKS: weakref.WeakValueDictionary[tuple[uuid.UUID | None, uuid.UUID], asyncio.Lock] = (
     weakref.WeakValueDictionary()
 )
 
@@ -854,7 +882,7 @@ def using(conn: asyncpg.Connection) -> Acquire:
 async def renew(
     acquire: Acquire,
     crypto: CryptoService,
-    user_id: uuid.UUID,
+    user_id: uuid.UUID | None,
     server: McpServer,
     secret_slug: str,
     *,
@@ -866,7 +894,13 @@ async def renew(
     Rend l'accès à utiliser et, s'il n'est pas utilisable, le résultat à noter :
     `expired` (il faut se reconnecter) ou `unreachable` (panne passagère). Ne lève pas.
     Une seule demande à la fois par personne et par MCP : un jeton de renouvellement ne
-    sert souvent qu'une fois."""
+    sert souvent qu'une fois.
+
+    `user_id` est le **propriétaire** du secret : None pour l'accès global d'un MCP
+    (ticket 21ea221f), secret sans propriétaire. Le verrou est alors `(None, MCP)`,
+    partagé par toutes les personnes qui ouvrent une session en même temps : avec un
+    verrou par personne, deux ouvertures dépenseraient le même jeton de renouvellement à
+    usage unique, et la perdante l'effacerait pour tout le monde."""
     lock = _LOCKS.setdefault((user_id, server.id), asyncio.Lock())
     async with lock:
         try:
@@ -884,7 +918,7 @@ async def renew(
 async def _renew(
     acquire: Acquire,
     crypto: CryptoService,
-    user_id: uuid.UUID,
+    user_id: uuid.UUID | None,
     server: McpServer,
     secret_slug: str,
     stale: SecretValue | None,
@@ -957,7 +991,7 @@ async def _renew(
 async def checked_access(
     acquire: Acquire,
     crypto: CryptoService,
-    user_id: uuid.UUID,
+    user_id: uuid.UUID | None,
     server: McpServer,
     access: Access,
     *,
@@ -996,7 +1030,7 @@ async def checked_access(
 def session_renewer(
     pool: asyncpg.Pool,
     crypto: CryptoService,
-    user_id: uuid.UUID,
+    user_id: uuid.UUID | None,
     server_id: uuid.UUID,
     secret_slug: str,
     first: SecretValue,

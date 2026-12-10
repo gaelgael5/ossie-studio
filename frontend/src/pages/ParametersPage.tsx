@@ -38,6 +38,17 @@ export function ParametersPage() {
             </tr>
           </thead>
           <tbody>
+            <AppTitleRow
+              canWrite={canWrite}
+              onSaved={(msg) => {
+                setMessages([])
+                setNotice(msg)
+              }}
+              onError={(msgs) => {
+                setNotice('')
+                setMessages(msgs)
+              }}
+            />
             <PublicUrlRow
               canWrite={canWrite}
               onSaved={(msg) => {
@@ -269,6 +280,83 @@ function PublicUrlRow({
                 type="button"
                 className="btn btn-sm"
                 aria-label={t('parametersPublicUrlReset')}
+                disabled={save.isPending}
+                onClick={() => save.mutate('')}
+              >
+                {t('parametersResetButton')}
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+      </td>
+    </tr>
+  )
+}
+
+/** Le nom de l'application (Gael, 10/12/2026) : il remplace « Ossie Studio » dans la barre
+ * de navigation, l'onglet du navigateur et l'accueil, pour tout le monde, dès
+ * l'enregistrement. Vide : le nom par défaut. */
+function AppTitleRow({
+  canWrite,
+  onSaved,
+  onError,
+}: {
+  canWrite: boolean
+  onSaved: (notice: string) => void
+  onError: (messages: string[]) => void
+}) {
+  const { t } = useTranslation()
+  const queryClient = useQueryClient()
+  const state = useQuery({ queryKey: ['app-title'], queryFn: api.getAppTitle })
+  const saved = state.data?.title ?? ''
+  const [value, setValue] = useState(saved)
+  useEffect(() => {
+    setValue(saved)
+  }, [saved])
+  const save = useMutation({
+    mutationFn: (next: string) => api.saveAppTitle(next.trim()),
+    onSuccess: (data) => {
+      // Même cache que la marque : la barre change aussitôt, sans recharger.
+      queryClient.setQueryData(['app-title'], data)
+      onSaved(data.title ? t('parametersSaved') : t('parametersReset'))
+    },
+    onError: (err) => onError(errorMessages(t, err)),
+  })
+  const label = t('parametersAppTitle')
+  return (
+    <tr>
+      <td>
+        <strong>{label}</strong>
+        <div className="muted small">{t('parametersAppTitleHint')}</div>
+      </td>
+      <td>
+        <input
+          className="input"
+          aria-label={label}
+          placeholder={t('appName')}
+          maxLength={60}
+          value={value}
+          readOnly={!canWrite}
+          onChange={(e) => setValue(e.target.value)}
+        />
+      </td>
+      <td>
+        {canWrite ? (
+          <div className="row" style={{ gap: 6 }}>
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              aria-label={t('parametersAppTitleSave')}
+              disabled={save.isPending || !state.data || value.trim() === saved}
+              onClick={() => save.mutate(value)}
+            >
+              {t('saveValue')}
+            </button>
+            {saved ? (
+              <button
+                type="button"
+                className="btn btn-sm"
+                aria-label={t('parametersAppTitleReset')}
                 disabled={save.isPending}
                 onClick={() => save.mutate('')}
               >

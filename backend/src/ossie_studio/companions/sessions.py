@@ -29,6 +29,8 @@ import structlog
 
 from ossie_studio.companions import errors
 from ossie_studio.companions.catalog import BY_ID
+from ossie_studio.companions.choice import ConnectionTarget, protocol_of, resolve_connection_target
+from ossie_studio.companions.choice_rules import resolve_companion_permitted
 from ossie_studio.companions.confirmations import Confirmations
 from ossie_studio.companions.dsl_skills import builtin_skills
 from ossie_studio.companions.errors import CompanionError
@@ -42,6 +44,7 @@ from ossie_studio.companions.runtime import (
 )
 from ossie_studio.companions.service import (
     CompanionLink,
+    db_ensure_link,
     db_get_link,
     db_is_accepted,
     db_issue_mcp_token,
@@ -71,6 +74,10 @@ class _Live:
     fresh: bool = True
     # Session fermée (`_close`) : plus aucun tour ne peut s'y dérouler (ticket 1c640278).
     closed: bool = False
+    # Moteur sur connexion (ticket 9ab86ed6) : l'empreinte de la connexion, de la clé et
+    # du modèle avec lesquels la session s'est ouverte (`ConnectionTarget.binding`) ;
+    # vide pour Copilot.
+    binding: str = ""
 
 
 class CompanionSessions:
@@ -158,14 +165,47 @@ class CompanionSessions:
             # Retiré du back-office pendant une session : elle ne survit pas.
             await self.reset(user_id, companion_id)
             raise CompanionError(errors.COMPANION_NOT_ACCEPTED)
+        target = await self._target(user_id, companion_id)
+        binding = target.binding if target is not None else ""
         async with self._opening.setdefault((user_id, companion_id), asyncio.Lock()):
             live = self._live.get((user_id, companion_id))
+            if live is not None and _outdated(live, binding):
+                del self._live[(user_id, companion_id)]
+                await self._close(live, user_id, companion_id, reason="connection_changed")
+                live = None
             if live is None:
-                live = await self._open(runtime, user_id, companion_id, mcp_url)
+                live = await self._open(runtime, user_id, companion_id, mcp_url, target)
+                live.binding = binding
                 self._live[(user_id, companion_id)] = live
         if live.lock.locked():
             raise CompanionError(errors.COMPANION_BUSY)
         return live
+
+    async def _target(self, user_id: uuid.UUID, companion_id: str) -> ConnectionTarget | None:
+        """Connexion, clé et modèle d'un moteur sur connexion, revérifiés à chaque tour et
+        non seulement à l'ouverture (ticket 9ab86ed6) : une connexion supprimée ou un
+        modèle retiré ne servent plus, même à une session déjà ouverte. None : Copilot."""
+        if not protocol_of(companion_id):
+            await self._ensure_permitted(user_id, companion_id)
+            return None
+        try:
+            async with self._pool.acquire() as conn:
+                return await resolve_connection_target(conn, self._crypto, user_id, companion_id)
+        except CompanionError:
+            await self.reset(user_id, companion_id)
+            raise
+
+    async def _ensure_permitted(self, user_id: uuid.UUID, companion_id: str) -> None:
+        """Copilot non permis par la règle de la personne (ticket ecde63ad) : refusé ici, à
+        chaque tour, quoi qu'envoie le navigateur. Les moteurs sur connexion le sont par la
+        liste de leurs connexions utilisables (`resolve_connection_target`) ; Copilot n'y
+        passe pas, d'où ce contrôle à part. `COMPANION_CHOICE_REQUIRED` : le volet relit le
+        choix et bascule ou demande de choisir ; la session ouverte ne survit pas."""
+        async with self._pool.acquire() as conn:
+            permitted = await resolve_companion_permitted(conn, user_id, companion_id)
+        if not permitted:
+            await self.reset(user_id, companion_id)
+            raise CompanionError(errors.COMPANION_CHOICE_REQUIRED)
 
     def _runtime(self, companion_id: str) -> CompanionRuntime:
         runtime = self._runtimes.get(companion_id)
@@ -174,11 +214,22 @@ class CompanionSessions:
         return runtime
 
     async def _open(
-        self, runtime: CompanionRuntime, user_id: uuid.UUID, companion_id: str, mcp_url: str
+        self,
+        runtime: CompanionRuntime,
+        user_id: uuid.UUID,
+        companion_id: str,
+        mcp_url: str,
+        target: ConnectionTarget | None = None,
     ) -> _Live:
         async with self._pool.acquire() as conn:
-            link = await db_get_link(conn, self._crypto, user_id, companion_id)
-        token = _usable_token(link)
+            if target is None:
+                link = await db_get_link(conn, self._crypto, user_id, companion_id)
+            else:
+                # Aucun compte à relier (ticket 9ab86ed6), mais une liaison quand même : le
+                # jeton MCP de la session ne se résout qu'avec elle (profil agent accordé,
+                # aucun tant que la personne n'en a pas choisi — fermé par défaut).
+                await db_ensure_link(conn, user_id, companion_id)
+        token = _usable_token(link) if target is None else target.key
         await runtime.check_access(token)
         async with self._pool.acquire() as conn:
             # Rôle choisi et consignes personnelles (ticket 89ec7140) : lus ici, une
@@ -205,10 +256,14 @@ class CompanionSessions:
             # retirer une skill ne change que la session suivante.
             skills=custom.skills,
             builtin_skills=builtin,
+            connection=target.connection if target is not None else None,
+            model=target.model if target is not None else "",
         )
         # MCP supplémentaires (ticket e1c4c9ae) : ceux que la personne a activés parmi le
         # catalogue validé, lus ici, une fois. Un MCP sans accès utilisable, refusé ou
-        # injoignable est ignoré ; rien de tout cela n'empêche la session de s'ouvrir.
+        # injoignable est ignoré ; rien de tout cela n'empêche la session de s'ouvrir. Le
+        # même choix pour tous les moteurs, Claude compris (ticket 038ecb28) : un accès
+        # échu donne donc le même signalement qu'avec Copilot (état noté pour la page).
         spec = await attach_external_mcp(self._pool, self._crypto, spec, confirmations)
         try:
             session = await runtime.open(spec)
@@ -287,6 +342,16 @@ class CompanionSessions:
     async def _revoke(self, token: SecretValue) -> None:
         async with self._pool.acquire() as conn:
             await db_revoke_mcp_token(conn, token)
+
+
+def _outdated(live: _Live, binding: str) -> bool:
+    """La session ouverte n'est plus la bonne (ticket 9ab86ed6) : connexion, clé ou modèle
+    changés depuis l'ouverture — le moteur parle encore à l'ancienne adresse, avec
+    l'ancienne clé —, ou moteur arrêté (`broken`, que seul le moteur Claude pose ; lu par
+    `getattr` pour ne rien demander de plus aux autres moteurs). Elle est refaite ; un tour
+    en cours, lui, finit sur l'ancienne."""
+    stale = live.binding != binding or bool(getattr(live.session, "broken", False))
+    return stale and not live.lock.locked()
 
 
 def _usable_token(link: CompanionLink | None) -> SecretValue:

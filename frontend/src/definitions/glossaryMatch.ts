@@ -20,6 +20,10 @@ export interface GlossaryEntry {
   key: string
   term: string
   synonyms: string[]
+  /** Les pluriels calculés par le serveur (ticket 071aa423), repérés comme des synonymes.
+   *  Reçus tout faits : aucune règle de pluriel ici, sinon l'écran et « Employé dans »
+   *  (serveur) repéreraient des formes différentes. */
+  plurals?: string[]
   /** Le début de la définition, pour l'infobulle. */
   excerpt: string
 }
@@ -137,6 +141,9 @@ export function buildGlossary(entries: GlossaryEntry[]): Glossary | null {
   const root: TrieNode = { children: new Map() }
   for (const entry of entries) insert(root, entry.term, entry)
   for (const entry of entries) for (const synonym of entry.synonyms) insert(root, synonym, entry)
+  // Après les synonymes : un nom écrit par quelqu'un garde le repérage devant une forme
+  // calculée (même ordre que `build_glossary` côté serveur).
+  for (const entry of entries) for (const plural of entry.plurals ?? []) insert(root, plural, entry)
   return root.children.size > 0 ? { root } : null
 }
 

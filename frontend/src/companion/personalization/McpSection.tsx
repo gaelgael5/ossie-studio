@@ -87,18 +87,36 @@ function Entry({
     onSuccess: onChanged,
   })
   const tools = entry.tools ?? []
+  // Ticket 21ea221f : l'administrateur peut fournir un accès global (pour tout le monde,
+  // sans démarche) et/ou laisser chacun brancher le sien. L'interrupteur est le même :
+  // décoché, ce MCP est éteint pour moi seul, quel que soit l'accès.
+  const individual = entry.individual !== false
+  const global = entry.global ?? null
+  const names = (list: { name: string }[]) => list.map((tool) => tool.name).join(', ')
   return (
     <div className="panel stack" role="group" aria-label={entry.label}>
       <div className="panel-head">
         <h3 className="panel-title">{entry.label}</h3>
-        <McpAccessBadge state={entry.access.state} />
+        {individual ? <McpAccessBadge state={entry.access.state} /> : null}
       </div>
       <p className="muted small mono">{entry.url}</p>
-      <p className="small">
-        {tools.length > 0
-          ? t('companionMcpTools', { count: tools.length, names: tools.map((tool) => tool.name).join(', ') })
-          : t('companionMcpNoTool')}
-      </p>
+      {global ? (
+        <p className="small">
+          {global.tools.length > 0
+            ? t('companionMcpGlobalTools', { count: global.tools.length, names: names(global.tools) })
+            : t('companionMcpNoTool')}
+        </p>
+      ) : null}
+      {individual ? (
+        <p className="small">
+          {tools.length > 0
+            ? t(global ? 'companionMcpIndividualTools' : 'companionMcpTools', {
+                count: tools.length,
+                names: names(tools),
+              })
+            : t('companionMcpNoTool')}
+        </p>
+      ) : null}
       <ErrorList messages={toggle.error ? errorMessages(t, toggle.error) : []} />
       <label className="check">
         <input
@@ -109,12 +127,23 @@ function Entry({
         />
         <span>{t('companionMcpEnable')}</span>
       </label>
-      {entry.enabled && accessInTrouble(entry.access.state) ? (
+      {global ? <span className="field-hint">{t('companionMcpGlobalHint')}</span> : null}
+      {entry.enabled && global && global.state === 'unavailable' && entry.uses === 'global' ? (
+        <p role="alert" className="text-danger small">
+          {t('companionMcpGlobalUnavailable')}
+        </p>
+      ) : null}
+      {entry.enabled && individual && !global && accessInTrouble(entry.access.state) ? (
         <p role="alert" className="text-danger small">
           {t('companionMcpIgnored')}
         </p>
       ) : null}
-      <McpAccess entry={entry} data={data} onChanged={onChanged} />
+      {individual ? (
+        <>
+          {global ? <p className="muted small">{t('companionMcpIndividualReplacesGlobal')}</p> : null}
+          <McpAccess entry={entry} data={data} onChanged={onChanged} />
+        </>
+      ) : null}
     </div>
   )
 }

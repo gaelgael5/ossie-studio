@@ -268,6 +268,12 @@ ERROR_CODES: tuple[str, ...] = (
     "diagram_position_invalid",
     "diagram_layout_invalid",
     "class_document_invalid",
+    # Diagrammes ajoutés à un domaine (ticket 579e0064).
+    "class_diagram_invalid",
+    "class_diagram_object_invalid",
+    "class_diagram_name_invalid",
+    "class_diagram_name_taken",
+    "class_diagram_not_found",
     "review_branch_behind",
     "review_stale",
     "draft_path_invalid",
@@ -667,6 +673,9 @@ ERROR_CODES: tuple[str, ...] = (
     "definition_term_duplicate",
     "definition_term_is_synonym",
     "definition_synonym_is_term",
+    # Langue (`fr`, `en`) et case des pluriels calculés (ticket 071aa423).
+    "definition_language_invalid",
+    "definition_plurals_invalid",
     # Liens vers les objets de la cartographie (ticket 8b25f7c6).
     "definition_objects_invalid",
     "definition_object_invalid",
@@ -793,6 +802,14 @@ ERROR_CODES: tuple[str, ...] = (
     "companion_provider_unavailable",
     "companion_busy",
     "companion_turn_failed",
+    # Moteurs sur une connexion de modèles (ticket 9ab86ed6).
+    "companion_choice_required",
+    "companion_key_refused",
+    "companion_model_refused",
+    "companion_limit_reached",
+    # Règles de choix du moteur (ticket ecde63ad).
+    "companion_choice_rule_not_found",
+    "companion_model_no_tools",
     "companion_oauth_denied",
     "companion_oauth_failed",
     # Skills des compagnons : catalogue, choix et propositions (ticket e79a0079).
@@ -812,6 +829,11 @@ ERROR_CODES: tuple[str, ...] = (
     "companion_connection_unreachable",
     "companion_connection_timeout",
     "companion_connection_models_unavailable",
+    # Clé personnelle par connexion de modèles (ticket cbcd24b2).
+    "companion_personal_keys_not_allowed",
+    "companion_personal_key_required",
+    "companion_personal_key_not_found",
+    "companion_personal_key_test_failed",
     # Import des rôles et skills du compagnon depuis des dépôts (TOC lues par URL).
     "companion_import_source_not_found",
     "companion_import_source_taken",
@@ -847,6 +869,9 @@ ERROR_CODES: tuple[str, ...] = (
     "companion_mcp_reason_too_long",
     "companion_mcp_not_pending",
     "companion_mcp_not_in_catalog",
+    # Accès global ou individuel (ticket 21ea221f).
+    "companion_mcp_individual_not_allowed",
+    "companion_mcp_access_mode_required",
     "companion_mcp_access_required",
     "companion_mcp_access_refused",
     "companion_mcp_tool_invalid",

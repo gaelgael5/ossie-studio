@@ -7,36 +7,37 @@ stocké. Il reprend le graphe des références de la vue graphe (`explorer_graph
 voisins, même profondeur de 1 à 3, même plafond de 40 objets, mêmes droits) et l'écrit en
 `classDiagram` Mermaid, que le composant `<urban-class>` dessine en lecture seule :
 
-- un objet = une classe. Son identifiant est un nom Mermaid sûr tiré de son titre ; le
-  titre reste le libellé affiché ;
-- ses propriétés = ses attributs, `<visibilité><type> <nom>`, lus dans son schéma : la
-  visibilité quand le schéma la porte (`x-visibility`), le type en un seul mot (objet
-  référencé, type non résolu tel qu'écrit, format ou type JSON Schema, `[]` pour un
-  tableau, `Map~…~` pour un dictionnaire) ;
+- un objet = une classe **par référence** (décision de Gael du 5 décembre 2026) : le texte
+  ne déclare que la classe ; l'annexe la marque `contenu: reference`, avec la référence de
+  l'objet (`reference: {cle: "<source>/<fichier>", type: "raw", nom}`), et le composant
+  demande ses propriétés au délégué `schemaResolver`, qui rend le schéma de l'objet
+  (`resolver_schema`). Son identifiant est un nom Mermaid sûr tiré de son titre ; le titre
+  reste le libellé affiché ;
 - une référence = une relation : l'héritage (`inherits` dans l'index) en `Base <|-- Fille`,
   toute autre référence (champ, liste, dictionnaire, clé étrangère déclarée ou virtuelle) en
   association `Origine --> "cardinalité" Cible : champ`, la cardinalité étant celle que
   l'index a lue dans le schéma (`1`, `0..1`, `1..*`, `*` pour un tableau) ;
-- un type externe non collecté = une classe vide marquée `<<external>>`.
+- un type externe non collecté = une classe vide marquée `<<external>>`, sans référence
+  (il n'y a pas d'objet à lire).
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
-from functools import partial
 from typing import Any
 
-from ossie_studio.diagram_text import INDENT, box_id, box_label
+from ossie_studio.diagram_text import EXTEND_VERSION, INDENT, box_id, box_label
 from ossie_studio.sources.explorer_detail import REF_INHERITS
 
 CLASS_HEADER = "classDiagram"
 EXTERNAL_ANNOTATION = "external"
-ANY_TYPE = "any"
+# Annexe du composant : la boîte tire son contenu de l'objet référencé.
+CONTENT_REFERENCE = "reference"
+# Type de l'objet référencé (`reference.type`) : un objet raw collecté.
+REFERENCE_RAW = "raw"
 
-# `x-visibility` (conventions des schémas générés) → marque UML de Mermaid.
-_VISIBILITY = {"public": "+", "private": "-", "protected": "#", "internal": "~"}
 # Cardinalité de l'index (`SchemaRef.cardinality`) → écriture UML ; la fiche : « tableau →
 # "*" ».
 _CARDINALITY = {"1": "1", "0..1": "0..1", "1..N": "1..*", "0..N": "*"}
@@ -50,8 +51,8 @@ _RESERVED_CLASSES = frozenset(
     ).split()
 )
 _NOT_NAME_CHAR = re.compile(r"[^\w.\-]+")
-_NOT_TYPE_CHAR = re.compile(r"[^\w.\-\[\]~?,]+")
-_SPACES = re.compile(r"\s+")
+# Ce que le composant sait afficher d'une propriété (`type`, `format` du JSON Schema).
+_JSON_TYPES = frozenset(("string", "integer", "number", "boolean", "array", "object"))
 
 
 @dataclass(frozen=True)
@@ -64,6 +65,13 @@ class DiagramClass:
     file: str
     title: str
     external: bool
+    folder: str = ""  # dossier de l'objet dans l'arbre de l'explorateur (selon le mode)
+
+    @property
+    def key(self) -> str:
+        """La clé de l'objet dans la référence de la boîte (`reference.cle`) : sa source et
+        son fichier, qui le désignent dans tout l'espace."""
+        return f"{self.slug}/{self.file}"
 
 
 @dataclass(frozen=True)
@@ -74,9 +82,24 @@ class ClassDiagram:
     truncated: bool  # plafond du graphe atteint : l'écran propose de filtrer
     classes: tuple[DiagramClass, ...]
 
+    def extend(self) -> dict[str, Any]:
+        """L'annexe à donner au composant avec le texte : chaque classe collectée tire son
+        contenu de l'objet qu'elle référence. Aucune position : le composant place les
+        boîtes (la mise en page d'un diagramme raw n'est pas conservée, ticket 27b4eb50)."""
+        items: dict[str, Any] = {}
+        for c in self.classes:
+            if c.external:
+                continue
+            items[c.id] = {
+                "contenu": CONTENT_REFERENCE,
+                "reference": {"cle": c.key, "type": REFERENCE_RAW, "nom": c.title},
+            }
+        return {"version": EXTEND_VERSION, "items": items}
+
     def payload(self) -> dict[str, Any]:
         return {
             "mermaid": self.mermaid,
+            "extend": self.extend(),
             "center": self.center,
             "depth": self.depth,
             "truncated": self.truncated,
@@ -87,6 +110,7 @@ class ClassDiagram:
                     "file": c.file,
                     "title": c.title,
                     "external": c.external,
+                    "folder": c.folder,
                 }
                 for c in self.classes
             ],
@@ -94,57 +118,48 @@ class ClassDiagram:
 
 
 def member_name(name: str) -> str:
-    """Le nom d'un attribut (et le libellé de la relation qui en part) en un seul mot :
-    lettres, chiffres, `_`, `.`, `-` ; le reste devient `_`."""
+    """Le libellé d'une relation (le champ dont elle part) en un seul mot : lettres,
+    chiffres, `_`, `.`, `-` ; le reste devient `_`."""
     return _NOT_NAME_CHAR.sub("_", name) or "_"
 
 
-def _type_word(text: str) -> str:
-    """Un type tel qu'écrit, en un seul mot Mermaid : les génériques `<T>` en `~T~`, sans
-    espace ni parenthèse (une parenthèse ferait de l'attribut une méthode)."""
-    compact = _SPACES.sub("", text).replace("<", "~").replace(">", "~")
-    return _NOT_TYPE_CHAR.sub("_", compact) or ANY_TYPE
-
-
-def type_word(prop: Mapping[str, Any], title_of: Callable[[str], str | None]) -> str:
-    """Le type d'une propriété, lu dans son schéma, en un seul mot. `title_of` rend le
-    titre de l'objet visé par un `$ref` (None : introuvable, on garde la fin du `$ref`)."""
+def _property(prop: Mapping[str, Any]) -> dict[str, str]:
+    """Ce que le composant lit d'une propriété : son `type` JSON Schema (le premier qui
+    n'est pas `null` d'une liste : `["boolean", "null"]` est un booléen) et son `format`.
+    Une propriété qui pointe vers un autre objet (`$ref`) est un objet. Le reste (type non
+    résolu, énumération…) n'a pas de type : le composant affiche alors le sien."""
     if "$ref" in prop:
-        ref = str(prop["$ref"])
-        return _type_word(title_of(ref) or ref.rsplit("/", 1)[-1])
-    if "x-unresolved-type" in prop:
-        return _type_word(str(prop["x-unresolved-type"]))
-    items = prop.get("items")
-    if prop.get("type") == "array" and isinstance(items, Mapping):
-        return f"{type_word(items, title_of)}[]"
-    extra = prop.get("additionalProperties")
-    if prop.get("type") == "object" and isinstance(extra, Mapping):
-        return f"Map~{type_word(extra, title_of)}~"
-    if "enum" in prop:
-        return "enum"
+        return {"type": "object"}
+    out: dict[str, str] = {}
     kind = prop.get("type")
     if isinstance(kind, list):
         kind = next((k for k in kind if k != "null"), None)
-    return _type_word(str(prop.get("format") or kind or ANY_TYPE))
-
-
-def _members(schema: Mapping[str, Any], title_of: Callable[[str], str | None]) -> list[str]:
-    props = schema.get("properties")
-    out: list[str] = []
-    for name, prop in props.items() if isinstance(props, Mapping) else []:
-        if not isinstance(prop, Mapping):
-            continue
-        mark = _VISIBILITY.get(str(prop.get("x-visibility") or ""), "")
-        out.append(f"{mark}{type_word(prop, title_of)} {member_name(str(name))}")
+    if isinstance(kind, str) and kind in _JSON_TYPES:
+        out["type"] = kind
+    fmt = prop.get("format")
+    if isinstance(fmt, str) and fmt:
+        out["format"] = fmt
     return out
 
 
-def _class(head: str, body: list[str]) -> list[str]:
-    if not body:
+def resolver_schema(schema: Mapping[str, Any] | None, title: str) -> dict[str, Any]:
+    """Le JSON Schema que le délégué `schemaResolver` rend pour une classe : le titre de
+    l'objet (libellé de la boîte) et ses propriétés, dans l'ordre du raw. Un schéma
+    illisible (`None`) donne une boîte sans attribut, sans erreur."""
+    props = schema.get("properties") if schema is not None else None
+    properties: dict[str, Any] = {}
+    for name, prop in props.items() if isinstance(props, Mapping) else []:
+        if isinstance(prop, Mapping):
+            properties[str(name)] = _property(prop)
+    return {"title": title, "type": "object", "properties": properties}
+
+
+def _class(head: str, external: bool) -> list[str]:
+    if not external:
         return [f"{INDENT}class {head}"]
     return [
         f"{INDENT}class {head} {{",
-        *(f"{INDENT}{INDENT}{line}" for line in body),
+        f"{INDENT}{INDENT}<<{EXTERNAL_ANNOTATION}>>",
         f"{INDENT}}}",
     ]
 
@@ -161,16 +176,8 @@ def _relation(edge: Mapping[str, Any], ids: Mapping[str, str]) -> str | None:
     return f"{INDENT}{source} {arrow} {target} : {label}"
 
 
-def class_diagram(
-    graph: Mapping[str, Any],
-    schemas: Mapping[str, Mapping[str, Any]],
-    title_of: Callable[[str, str], str | None] = lambda slug, ref: None,
-) -> ClassDiagram:
-    """Le diagramme de classes d'un graphe de références (`ReferenceGraph.build`).
-    `schemas` : le schéma de chaque objet du graphe, par identifiant de nœud
-    (`<source>/<fichier>`) ; un objet sans schéma lisible est une classe sans attribut.
-    `title_of(source, ref)` : le titre de l'objet visé par un `$ref` que porte un objet
-    de `source` (ticket d12754d7 : la résolution dépend de la source de l'objet)."""
+def class_diagram(graph: Mapping[str, Any]) -> ClassDiagram:
+    """Le diagramme de classes d'un graphe de références (`ReferenceGraph.build`)."""
     ids: dict[str, str] = {}
     taken: set[str] = set()
     classes: list[DiagramClass] = []
@@ -182,15 +189,9 @@ def class_diagram(
         ids[node_id] = class_id
         classes.append(
             DiagramClass(class_id, str(node.get("slug") or ""), str(node.get("file") or ""),
-                         title, external)
+                         title, external, str(node.get("folder") or ""))
         )  # fmt: skip
-        slug = str(node.get("slug") or "")
-        body = (
-            [f"<<{EXTERNAL_ANNOTATION}>>"]
-            if external
-            else _members(schemas.get(node_id) or {}, partial(title_of, slug))
-        )
-        lines += _class(box_label(class_id, title), body)
+        lines += _class(box_label(class_id, title), external)
     for edge in graph.get("edges") or []:
         line = _relation(edge, ids)
         if line is not None:

@@ -15,15 +15,15 @@ dont le contenu ne se lit pas lève ContractError en finissant (`PdfLoaded.sourc
 
 from __future__ import annotations
 
-import asyncio
 import re
 import uuid
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Annotated
 
 import asyncpg
-from fastapi import APIRouter, Response
+from fastapi import APIRouter, Depends, Request, Response
 
 from ossie_studio.api.common import ContratsRead
 from ossie_studio.api.contrats import _error, _raw_bytes, _read, _require, _states
@@ -39,6 +39,7 @@ from ossie_studio.contrats.format import (
     document_content_path,
     manifest_path,
     read_content,
+    read_contract,
     version_content_path,
 )
 from ossie_studio.contrats.pdf import (
@@ -48,13 +49,22 @@ from ossie_studio.contrats.pdf import (
     PendingContent,
     pdf_documents,
     pdf_renderer,
-    render_pdf,
 )
+from ossie_studio.contrats.pdf.cache import PdfCache
 from ossie_studio.contrats.raw import RawContracts, RawKey, split_raw_path
 from ossie_studio.deps import ConnDep
 from ossie_studio.sources.raw_store import db_get_raw_objects
 
 router = APIRouter(prefix=contrats_router.prefix)
+
+
+def get_pdf_cache(request: Request) -> PdfCache:
+    """Les PDF déjà produits (ticket 8fd811ef), partagés par la fiche et le lien public."""
+    cache: PdfCache = request.app.state.pdf_cache
+    return cache
+
+
+PdfCacheDep = Annotated[PdfCache, Depends(get_pdf_cache)]
 
 _CHANGED = ("created", "modified")
 
@@ -131,6 +141,24 @@ def _is_draft(states: dict[str, str], found: PdfRead) -> bool:
         if inner and contract_path(contract, inner) in changed:
             return True
     return any(rel in changed for _d, rel, _data in found.documents if rel)
+
+
+def _description_may_differ(states: dict[str, str], found: PdfRead) -> bool:
+    """Le manifeste modifié dans le brouillon : sa description a pu changer (ticket
+    2a5ac812). Elle est celle du contrat, montrée par le PDF de chaque version ; une version
+    figée d'un contrat de fichiers, que `_is_draft` ne marque pas pour un manifeste modifié,
+    porte donc « Brouillon » si la description diffère de celle publiée."""
+    contract = found.contract
+    return states.get(manifest_path(contract.domain, contract.key)) == "modified"
+
+
+def _published_description(root: Path, _raw: RawContracts, key: str) -> str | None:
+    """La description du contrat dans l'état publié ; None s'il ne s'y lit pas."""
+    try:
+        contract = read_contract(root, key)
+    except ContractError:
+        return None
+    return contract.description if contract is not None else None
 
 
 def pdf_filename(key: str, name: str) -> str:
@@ -217,6 +245,7 @@ async def download_version_pdf(
     workdir: DraftWorkdirDep,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
+    cache: PdfCacheDep,
     key: str,
     name: str,
 ) -> Response:
@@ -225,13 +254,21 @@ async def download_version_pdf(
         conn, crypto, workdir, space_id, branch_id, user,
         lambda root, raw: read_pdf(root, raw, key, name),
     )  # fmt: skip
-    draft = _is_draft(await _states(conn, workdir, branch_id), found)
+    states = await _states(conn, workdir, branch_id)
+    draft = _is_draft(states, found)
+    if not draft and _description_may_differ(states, found):
+        published = await _read(
+            conn, crypto, workdir, space_id, branch_id, user,
+            lambda root, raw: _published_description(root, raw, key), published=True,
+        )  # fmt: skip
+        draft = published != found.contract.description
     try:
         source = await pdf_source(conn, space_id, found, draft=draft)
     except ContractError as exc:
         raise _error(exc) from None
-    # La mise en pages prend du calcul : hors de la boucle des requêtes.
-    pdf = await asyncio.to_thread(render_pdf, source)
+    # Déjà produit pour le même contenu : resservi (ticket 8fd811ef) ; sinon mis en pages
+    # hors de la boucle des requêtes.
+    pdf = await cache.pdf(source)
     return Response(
         content=pdf,
         media_type="application/pdf",

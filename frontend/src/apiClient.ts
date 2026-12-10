@@ -1,5 +1,6 @@
 import { ApiRequestError, apiErrorBody } from './errors'
 import { mergeViewBeforeWrite, resetDraftViewWhenEmpty, withDraftView } from './draftView'
+import type { ClassExtend } from './urbanClass'
 
 // La gouvernance vit dans le dépôt de chaque espace, par branche : les appels
 // « /api/governance/… » visent l'espace et la branche choisis dans l'en-tête
@@ -1216,13 +1217,18 @@ export interface RawClassDiagramClass {
   file: string
   title: string
   external: boolean
+  /** Dossier de l'objet dans l'arbre de l'explorateur (selon le mode), comme un nœud du graphe. */
+  folder: string
 }
 
 /** Diagramme de classes d'un objet raw et de son voisinage (ticket docflow 3e4c5040) : le
- * texte `classDiagram` généré par le serveur depuis l'index, jamais stocké. `center` : la
- * classe de l'objet ouvert ; `truncated` : plafond de la vue graphe atteint. */
+ * texte `classDiagram` généré par le serveur depuis l'index, jamais stocké. Chaque classe
+ * collectée est une boîte par référence (`extend`, `reference.cle` = `<source>/<fichier>`) :
+ * ses attributs viennent de `getRawClassSchema`. `center` : la classe de l'objet ouvert ;
+ * `truncated` : plafond de la vue graphe atteint. */
 export interface RawClassDiagram {
   mermaid: string
+  extend: ClassExtend
   center: string
   depth: number
   truncated: boolean
@@ -2059,16 +2065,82 @@ export interface DomainRelationship {
   from_columns: string[]
   to_columns: string[]
 }
-/** Diagramme entité-relation d'un domaine (ticket docflow ca36a0b8) : le texte `erDiagram`
- * généré par le serveur depuis le domaine, jamais stocké, et ce qui relie le dessin au
- * domaine — `entities[].id` et `relations[].id` sont les identifiants des boîtes et des
- * relations dans le composant `<urban-class>`. `skipped` : relationships non dessinées (un
- * de leurs datasets n'est plus dans le domaine). */
+/** Une boîte d'un diagramme de datasets : `id` est son identifiant dans `<urban-class>`,
+ * `key` la clé de son dataset (`<domaine>/<dataset>`, la `reference.cle` de l'annexe).
+ * `found` faux : le dataset n'est plus dans son domaine, la boîte est dite « introuvable ». */
+export interface DiagramEntity {
+  id: string
+  domain: string
+  dataset: string
+  consultable: boolean
+  key: string
+  found: boolean
+}
+/** Une liaison dessinée : une relationship du domaine (trait plein), une référence Ossie
+ * (pointillé, décision 8 de l'epic dfd37035) ou un lien propre à un diagramme ajouté
+ * (`link`). `from` et `to` sont les clés de ses deux datasets. */
+export interface DiagramRelation {
+  id: string
+  kind: 'relationship' | 'reference' | 'link'
+  name: string
+  domain: string
+  from: string
+  to: string
+}
+/** Diagramme entité-relation de datasets (tickets docflow ca36a0b8, 5d908702, 947f7416 et
+ * 579e0064) : le texte `erDiagram` généré par le serveur depuis les domaines, jamais stocké ;
+ * son annexe, où chaque entité référence son dataset (`contenu: reference`, le contenu vient
+ * de `getDomainDiagramSchema`) et porte la position rangée pour elle ; et ce qui relie le
+ * dessin aux domaines. `skipped` : relationships non dessinées (un de leurs datasets n'est
+ * plus dans le domaine). `revision` : empreinte de ce que le diagramme montre. */
 export interface DomainDiagram {
   mermaid: string
-  entities: { id: string; dataset: string; consultable: boolean }[]
-  relations: { id: string; relationship: string }[]
+  extend: ClassExtend
+  entities: DiagramEntity[]
+  relations: DiagramRelation[]
   skipped: string[]
+  revision: string
+}
+/** Un dataset désigné par son domaine et son nom, dans un diagramme ajouté (579e0064). */
+export interface DiagramDatasetRef {
+  domain: string
+  dataset: string
+}
+export interface AddedDiagramObject extends DiagramDatasetRef {
+  position: { x: number; y: number } | null
+}
+/** Lien propre à un diagramme ajouté : graphique, il n'écrit rien dans un domaine. */
+export interface AddedDiagramLink {
+  from: DiagramDatasetRef
+  to: DiagramDatasetRef
+  label: string
+}
+/** Un diagramme ajouté à un domaine : ce qui est rangé et le diagramme à dessiner. */
+export interface AddedDiagram {
+  slug: string
+  name: string
+  objects: AddedDiagramObject[]
+  links: AddedDiagramLink[]
+  diagram: DomainDiagram
+}
+export interface AddedDiagramSummary {
+  slug: string
+  name: string
+  objects: number
+  links: number
+  /** Code d'erreur d'un fichier écrit à la main illisible ou invalide. */
+  error: string | null
+}
+/** Les diagrammes ajoutés au domaine et les datasets qu'on peut y choisir (tous les
+ * domaines de la branche). */
+export interface AddedDiagramList {
+  diagrams: AddedDiagramSummary[]
+  datasets: { domain: string; domain_label: string; dataset: string; consultable: boolean }[]
+}
+export interface AddedDiagramInput {
+  name: string
+  objects?: { domain: string; dataset: string; position?: { x: number; y: number } | null }[]
+  links?: AddedDiagramLink[]
 }
 export interface DomainReference {
   name: string
@@ -2398,6 +2470,8 @@ export interface CartoObjectSummary {
   properties: { name: string; value: string }[]
   /** Tags gouvernés (ticket 77a27410) ; absent : serveur d'avant. */
   tags?: string[]
+  /** Trigramme (`_key`, ticket 77a0c330) ; '' : aucun ; absent : serveur d'avant. */
+  trigram?: string
   relations: number
   is_relation: boolean
   /** Relation : ses extrémités, `type/CLÉ`. */
@@ -2590,6 +2664,8 @@ export interface CartoObjectDetail {
   /** Standards de détail effectifs du type (`x-details`, tickets 2b16e67b, 53812186 et 2e089666) : plusieurs possibles, vide : aucun. */
   details?: CartoDetailStandard[]
   name: string
+  /** Trigramme (`_key`, ticket 77a0c330) ; '' : aucun ; absent : serveur d'avant. */
+  trigram?: string
   documentation: string
   properties: Record<string, unknown>
   source: CartoRef | null
@@ -2921,6 +2997,8 @@ export interface CartoObjectBody {
   name: string
   documentation: string
   properties: Record<string, unknown>
+  /** Trigramme (ticket 77a0c330) : absent, le serveur garde celui de l'objet ; '' le retire. */
+  trigram?: string
 }
 
 export interface CartoTypePreview {
@@ -3100,6 +3178,46 @@ export interface CompanionConnection {
   portal_url: string
   created_at: string
   updated_at: string
+  /** Règles de choix qui la citent (ticket ecde63ad) ; role_id null : celle de tout le monde.
+   * Nommées par la confirmation de suppression, puisque la connexion en sortira. */
+  rules?: { role_id: string | null; role_label: string | null }[]
+}
+
+/** Une connexion citée par une règle de choix (ticket ecde63ad) ; models null : tous. */
+export interface CompanionChoiceRuleConnection {
+  connection_id: string
+  label: string
+  models: string[] | null
+}
+
+/** Une règle de choix du moteur : pour tout le monde (role_id null) ou pour un rôle d'agent. */
+export interface CompanionChoiceRule {
+  id: string
+  role_id: string | null
+  role_label: string | null
+  copilot: boolean
+  connections: CompanionChoiceRuleConnection[]
+  updated_at: string
+}
+
+export interface CompanionChoiceRulesAdmin {
+  rules: CompanionChoiceRule[]
+  roles: { id: string; label: string }[]
+  connections: {
+    id: string
+    label: string
+    protocol: CompanionConnectionProtocol
+    models: string[]
+    personal_keys: boolean
+    has_key: boolean
+  }[]
+  limits: { model: number; models: number }
+}
+
+export interface CompanionChoiceRuleInput {
+  role_id: string | null
+  copilot: boolean
+  connections: { connection_id: string; models: string[] | null }[]
 }
 
 export type CompanionConnectionProtocol = 'anthropic' | 'openai'
@@ -3154,6 +3272,8 @@ export interface CompanionAvailable {
   id: string
   label: string
   linked: boolean
+  /** Vrai : se choisit par une connexion et un modèle (Claude, ticket 9ab86ed6), sans compte à relier. */
+  connection_engine?: boolean
   /** Longueur maximale d'un message : au-delà, refusé (jamais tronqué). */
   max_chars: number
   /** Taille cumulée maximale des fichiers joints à un message, en octets (page Paramètres). */
@@ -3213,6 +3333,8 @@ function journalQuery(f: CompanionJournalFilter, extra: Record<string, string> =
 export interface MyCompanion {
   id: string
   label: string
+  /** Faux : aucun compte à relier (Claude, ticket 9ab86ed6), seulement un profil à accorder. */
+  needs_account?: boolean
   linked: boolean
   provider_login: string
   agent_profile_id: string | null
@@ -3221,6 +3343,52 @@ export interface MyCompanion {
 export interface MyCompanions {
   companions: MyCompanion[]
   agent_profiles: UsableAgentProfile[]
+}
+
+/** Une option du sélecteur du volet (ticket 9ab86ed6) : Copilot, ou une connexion de modèles. */
+export interface CompanionEngineOption {
+  companion_id: string
+  label: string
+  /** Absent pour Copilot. */
+  connection_id?: string
+  personal_key?: boolean
+  /** Modèles autorisés ; null : tous ceux que la connexion annonce (à lire à part). */
+  models?: string[] | null
+}
+
+/** Le moteur choisi par la personne connectée (jamais une clé). */
+export interface CompanionEngineChoice {
+  choice: { companion_id: string; connection_id: string | null; model: string } | null
+  /** Faux : le choix enregistré n'est plus proposé (connexion supprimée, modèle retiré). */
+  valid: boolean
+  options: CompanionEngineOption[]
+  // Effets des règles de choix de l'administrateur (ticket ecde63ad), jamais leur contenu.
+  // Facultatifs pour l'écran : absents, rien n'est restreint ni imposé.
+  /** Le choix d'avant n'est plus permis : la conversation sera ou a été vidée. */
+  stale?: boolean
+  /** La règle qui s'applique à la personne ; null : aucune. */
+  rule?: 'everyone' | 'role' | null
+  /** Le seul choix possible, imposé : le volet l'affiche sans sélecteur et l'enregistre. */
+  imposed?: CompanionImposedChoice | null
+  /** Moteurs acceptés mais non permis par la règle (Copilot) : le volet ne les prend pas. */
+  forbidden_companions?: string[]
+  /** Connexions permises sans clé commune où la personne doit mettre sa clé. */
+  personal_needed?: { connection_id: string; label: string }[]
+  /** Aucun moteur permis : le volet dit de voir l'administrateur. */
+  none_permitted?: boolean
+}
+
+export interface CompanionImposedChoice {
+  companion_id: string
+  connection_id: string | null
+  model: string
+  label: string
+}
+
+export interface CompanionEngineChoiceInput {
+  companion_id: string
+  connection_id?: string | null
+  model?: string
 }
 
 /** Un rôle du catalogue, tel que le voit l'utilisateur qui choisit le sien (ticket 89ec7140). */
@@ -3410,10 +3578,27 @@ export interface CompanionMcpServer {
   /** Un enregistrement automatique a été obtenu auprès de l'éditeur. */
   oauth_registered?: boolean
   tools: CompanionMcpTool[]
+  /** Modes d'accès (ticket 21ea221f) : individuel, global, ou les deux. Absents (ancien
+   * serveur) : individuel seul. */
+  individual_access?: boolean
+  global_access?: boolean
+  /** Les outils permis de l'accès global (`tools` : ceux de l'accès individuel). */
+  global_tools?: CompanionMcpTool[]
+  /** L'accès global fourni : son genre et son état, jamais le secret. */
+  global?: CompanionMcpGlobalAccess
   /** Nombre d'utilisateurs qui ont activé ce MCP. */
   users: number
   /** Son nom dans les sessions et les journaux. */
   session_name: string
+}
+
+export type CompanionMcpAccessMode = 'individual' | 'global'
+
+/** L'accès global d'un MCP vu par l'administrateur : `kind` « » quand rien n'est fourni. */
+export interface CompanionMcpGlobalAccess {
+  kind: '' | 'token' | 'oauth'
+  state: 'none' | 'open' | 'unchecked' | 'ok' | 'refused' | 'expired' | 'unreachable'
+  checked_at: string | null
 }
 
 export interface CompanionMcpAdmin {
@@ -3484,8 +3669,16 @@ export interface CompanionMcpEntry {
   url: string
   tools: CompanionMcpTool[]
   open: boolean
+  /** Allumé pour moi : mon choix, ou — jamais choisi — l'accès global. */
   enabled: boolean
   access: CompanionMcpAccess
+  /** Ticket 21ea221f. Je peux brancher mon accès individuel (absent : oui). */
+  individual?: boolean
+  /** L'accès global fourni par l'administrateur, s'il y en a un : son état pour moi et
+   * ses outils ; jamais rien du secret. */
+  global?: { state: 'ok' | 'unchecked' | 'unavailable'; tools: CompanionMcpTool[] } | null
+  /** L'accès que ma prochaine session essaiera d'abord. */
+  uses?: CompanionMcpAccessMode | null
 }
 
 /** Une de mes propositions : en attente, ou refusée avec son motif. */
@@ -3530,14 +3723,42 @@ export const companionMcpApi = {
       method: 'PUT',
       body: JSON.stringify({ decision, reason }),
     }),
-  readTools: (id: string) =>
-    apiFetch<CompanionMcpToolListing>(`${COMPANION_MCP_ADMIN}/${encodeURIComponent(id)}/tools/read`, {
-      method: 'POST',
-    }),
-  setTools: (id: string, tools: CompanionMcpTool[]) =>
+  // Le mode n'est envoyé que pour l'accès global : sans lui, le serveur comprend
+  // l'individuel, comme avant le ticket 21ea221f.
+  readTools: (id: string, mode: CompanionMcpAccessMode = 'individual') =>
+    apiFetch<CompanionMcpToolListing>(
+      `${COMPANION_MCP_ADMIN}/${encodeURIComponent(id)}/tools/read${mode === 'global' ? '?mode=global' : ''}`,
+      { method: 'POST' },
+    ),
+  setTools: (id: string, tools: CompanionMcpTool[], mode: CompanionMcpAccessMode = 'individual') =>
     apiFetch<CompanionMcpServer>(`${COMPANION_MCP_ADMIN}/${encodeURIComponent(id)}/tools`, {
       method: 'PUT',
-      body: JSON.stringify({ tools }),
+      body: JSON.stringify(mode === 'global' ? { tools, mode } : { tools }),
+    }),
+  /** Accès individuel, global, ou les deux (au moins un). */
+  setModes: (id: string, modes: { individual: boolean; global: boolean }) =>
+    apiFetch<CompanionMcpServer>(`${COMPANION_MCP_ADMIN}/${encodeURIComponent(id)}/modes`, {
+      method: 'PUT',
+      body: JSON.stringify(modes),
+    }),
+  /** Le jeton de l'accès global : saisi une fois, jamais rendu. */
+  setGlobalToken: (id: string, token: string) =>
+    apiFetch<CompanionMcpServer>(`${COMPANION_MCP_ADMIN}/${encodeURIComponent(id)}/global/token`, {
+      method: 'PUT',
+      body: JSON.stringify({ token }),
+    }),
+  removeGlobal: (id: string) =>
+    apiFetch<CompanionMcpServer>(`${COMPANION_MCP_ADMIN}/${encodeURIComponent(id)}/global`, {
+      method: 'DELETE',
+    }),
+  checkGlobal: (id: string) =>
+    apiFetch<CompanionMcpServer>(`${COMPANION_MCP_ADMIN}/${encodeURIComponent(id)}/global/check`, {
+      method: 'POST',
+    }),
+  /** L'accès global par OAuth, avec le compte que l'administrateur choisit chez l'éditeur. */
+  globalOAuthStart: (id: string) =>
+    apiFetch<{ url: string }>(`${COMPANION_MCP_ADMIN}/${encodeURIComponent(id)}/global/oauth/start`, {
+      method: 'POST',
     }),
   remove: (id: string) =>
     apiFetch<{ ok: boolean; users: number }>(`${COMPANION_MCP_ADMIN}/${encodeURIComponent(id)}`, {
@@ -3906,6 +4127,25 @@ export interface DefinitionSummary {
   cited_datasets?: string[]
   /** Filtre `asset_source` + `asset_path` : les champs de cet asset qu'elle cite (ticket 68678a0d). */
   cited_fields?: string[]
+  /** Ticket 071aa423 : la langue appliquée (choisie, sinon détectée), la détectée, et la
+   *  choisie (null tant que la personne n'a rien choisi). */
+  language: DefinitionLanguage
+  language_detected: DefinitionLanguage
+  language_chosen: DefinitionLanguage | null
+  /** Faux : la case « pas de pluriel » est cochée. */
+  plurals_enabled: boolean
+  /** Pluriels calculés par le serveur, à repérer comme des synonymes ; jamais écrits. */
+  plurals: string[]
+}
+
+/** Les langues dont Ossie calcule les pluriels (ticket 071aa423). */
+export type DefinitionLanguage = 'fr' | 'en'
+
+/** Ce que le serveur calcule pendant la saisie d'une définition (ticket 071aa423). */
+export interface DefinitionPluralsPreview {
+  language: DefinitionLanguage
+  language_detected: DefinitionLanguage
+  plurals: string[]
 }
 
 /** Un dataset de domaine cité par une définition (ticket 68678a0d). */
@@ -4006,6 +4246,9 @@ export interface DefinitionFields {
   /** Datasets de domaine et champs d'assets (ticket 68678a0d). */
   datasets: DefinitionDatasetRef[]
   fields: DefinitionFieldRef[]
+  /** Ticket 071aa423 : null, la langue détectée s'applique et rien ne s'écrit. */
+  language: DefinitionLanguage | null
+  plurals_enabled: boolean
 }
 
 export interface DefinitionList {
@@ -4590,26 +4833,28 @@ export interface ContratVersionContent {
   text: string
   /** Lecture facile d'une version OpenAPI (celle de l'explorateur raw). */
   readable: RawContractDetail['readable']
-  /** Lecture facile des autres formats d'API (GraphQL, ticket 9a218c2b) : la même vue que
-   * la page publique et le PDF (`backend/src/ossie_studio/contrats/pdf/graphql.py`). */
+  /** Lecture facile des autres formats d'API (GraphQL, ticket 9a218c2b ; WSDL, ticket
+   * 48c488ed ; Avro, ticket c25b606e) : la même vue que la page publique et le PDF
+   * (`backend/src/ossie_studio/contrats/pdf/graphql.py`, `wsdl.py`, `avro.py`). */
   view: ContratReadableView | null
   /** Le fichier ne se lit pas : pourquoi (la fiche le dit à la place de la lecture facile). */
   readable_error: string | null
 }
 
-/** Un type écrit comme en GraphQL : `before` + nom + `after` (`[`, `Element`, `!]!`). */
-export interface GraphqlTypeText {
+/** Un type écrit dans la notation de son format : `before` + nom + `after` (`[`, `Element`,
+ * `!]!` en GraphQL). Commun aux lectures faciles GraphQL, WSDL et Avro. */
+export interface ReadableTypeText {
   before: string
   name: string
   after: string
-  /** Ancre de sa description dans la vue ; vide : pas de lien (scalaire natif, non décrit). */
+  /** Ancre de sa description dans la vue ; vide : pas de lien (type de base, non décrit). */
   anchor: string
   undescribed: boolean
 }
 
 export interface GraphqlArgument {
   name: string
-  type: GraphqlTypeText
+  type: ReadableTypeText
   required: boolean
   /** HTML produit par le serveur à partir du Markdown : sans HTML brut ni image. */
   description: string
@@ -4637,13 +4882,164 @@ export interface GraphqlView {
     description: string
     fields: GraphqlField[]
     values: string[]
-    members: GraphqlTypeText[]
-    interfaces: GraphqlTypeText[]
+    members: ReadableTypeText[]
+    interfaces: ReadableTypeText[]
   }[]
 }
 
-/** Lecture facile servie par le serveur, selon le format (WSDL et Avro suivront). */
-export type ContratReadableView = GraphqlView
+export type WsdlFacetName =
+  | 'length'
+  | 'minLength'
+  | 'maxLength'
+  | 'pattern'
+  | 'minInclusive'
+  | 'maxInclusive'
+  | 'minExclusive'
+  | 'maxExclusive'
+  | 'totalDigits'
+  | 'fractionDigits'
+
+export interface WsdlFacet {
+  /** Libellé : `wsdlReadable.facet.*`. */
+  facet: WsdlFacetName
+  value: string
+}
+
+export interface WsdlRestriction {
+  values: string[]
+  facets: WsdlFacet[]
+  /** Une liste de valeurs (`xs:list`). */
+  item: ReadableTypeText | null
+  /** L'une des valeurs (`xs:union`). */
+  members: ReadableTypeText[]
+}
+
+export interface WsdlField {
+  /** « * » : n'importe quel élément (`xs:any`). */
+  name: string
+  /** Nom vide : structure anonyme, décrite par `fields`. */
+  type: ReadableTypeText
+  required: boolean
+  repeated: boolean
+  /** Un seul des champs du choix. */
+  choice: boolean
+  attribute: boolean
+  /** Texte de la documentation XSD (jamais du HTML). */
+  description: string
+  restriction: WsdlRestriction | null
+  fields: WsdlField[]
+}
+
+export type WsdlDerivation = 'extension' | 'restriction' | 'type' | ''
+
+export interface WsdlStructure {
+  base: ReadableTypeText | null
+  derivation: WsdlDerivation
+  /** La valeur d'un type complexe à contenu simple. */
+  content: ReadableTypeText | null
+  fields: WsdlField[]
+  restriction: WsdlRestriction | null
+}
+
+export type WsdlKind = 'complex' | 'simple' | 'element'
+
+export interface WsdlType extends WsdlStructure {
+  name: string
+  kind: WsdlKind
+  anchor: string
+  description: string
+}
+
+export interface WsdlMessage {
+  name: string
+  message: string
+  /** Message cité mais absent du fichier. */
+  undescribed: boolean
+  parts: { name: string; type: ReadableTypeText; structure: WsdlStructure | null }[]
+}
+
+export interface WsdlOperation {
+  name: string
+  /** Le nom des opérations du contrat et des schémas complémentaires. */
+  label: string
+  description: string
+  /** Action SOAP. */
+  action: string
+  input: WsdlMessage | null
+  output: WsdlMessage | null
+  faults: WsdlMessage[]
+}
+
+export interface WsdlView {
+  kind: 'wsdl'
+  name: string
+  description: string
+  services: { name: string; description: string; ports: { name: string; address: string; protocol: string; style: string }[] }[]
+  interfaces: { name: string; description: string; operations: WsdlOperation[] }[]
+  types: WsdlType[]
+  /** Fichiers cités sans être lus. */
+  imports: string[]
+}
+
+// Lecture facile Avro (ticket c25b606e) : `backend/src/ossie_studio/contrats/pdf/avro.py`.
+export interface AvroLogical {
+  name: string
+  precision: number | null
+  scale: number | null
+}
+
+export interface AvroType {
+  parts: ReadableTypeText[]
+  logical: AvroLogical[]
+}
+
+export interface AvroField {
+  name: string
+  type: AvroType
+  required: boolean
+  default: string | null
+  description: string
+  aliases: string[]
+}
+
+export interface AvroMessage {
+  name: string
+  label: string
+  description: string
+  request: AvroField[]
+  response: AvroType | null
+  errors: AvroType[]
+  one_way: boolean
+}
+
+export type AvroKind = 'record' | 'error' | 'enum' | 'fixed'
+
+export interface AvroTypeView {
+  name: string
+  fullname: string
+  kind: AvroKind
+  anchor: string
+  description: string
+  aliases: string[]
+  fields: AvroField[]
+  symbols: string[]
+  default: string | null
+  size: number | null
+  logical: AvroLogical[]
+}
+
+export interface AvroView {
+  kind: 'avro'
+  form: 'protocol' | 'schema'
+  name: string
+  namespace: string
+  description: string
+  messages: AvroMessage[]
+  types: AvroTypeView[]
+}
+
+/** Lecture facile servie par le serveur, selon le format. */
+export type ContratReadableView = GraphqlView | WsdlView | AvroView
 
 /** Un contrat ou un document de raw exposé dans un contrat (ticket 072448de). */
 export interface ContratExposure {
@@ -5546,8 +5942,25 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  // Règles de choix du moteur (ticket ecde63ad), section du back-office des compagnons.
+  getCompanionChoiceRules: () => apiFetch<CompanionChoiceRulesAdmin>('/api/admin/companion-choice-rules'),
+  saveCompanionChoiceRule: (body: CompanionChoiceRuleInput) =>
+    apiFetch<CompanionChoiceRulesAdmin>('/api/admin/companion-choice-rules', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  deleteCompanionChoiceRule: (id: string) =>
+    apiFetch<{ ok: boolean }>(`/api/admin/companion-choice-rules/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   getCompanions: () => apiFetch<CompanionAvailable[]>('/api/companions'),
   getMyCompanions: () => apiFetch<MyCompanions>('/api/me/companions'),
+  // Moteur du volet (ticket 9ab86ed6) : toujours le choix de la personne connectée.
+  getMyCompanionChoice: () => apiFetch<CompanionEngineChoice>('/api/me/companion-choice'),
+  saveMyCompanionChoice: (body: CompanionEngineChoiceInput) =>
+    apiFetch<CompanionEngineChoice>('/api/me/companion-choice', { method: 'PUT', body: JSON.stringify(body) }),
+  getCompanionConnectionModels: (connectionId: string) =>
+    apiFetch<{ models: AnnouncedModel[] }>(
+      `/api/me/companion-choice/connections/${encodeURIComponent(connectionId)}/models`,
+    ),
   setMyCompanionProfile: (id: string, agentProfileId: string | null) =>
     apiFetch<MyCompanions>(`/api/me/companions/${encodeURIComponent(id)}/agent-profile`, {
       method: 'PUT',
@@ -6017,6 +6430,11 @@ export const api = {
   ) =>
     apiFetch<RawClassDiagram>(
       `/api/spaces/${spaceId}/branches/${branchId}/raw-explorer/${slug}/class-diagram?mode=${mode}&depth=${depth}&file=${encodeURIComponent(file)}`,
+    ),
+  /** Le JSON Schema d'une classe du diagramme raw, pour le délégué `schemaResolver`. */
+  getRawClassSchema: (spaceId: string, branchId: string, slug: string, file: string) =>
+    apiFetch<Record<string, unknown>>(
+      `/api/spaces/${spaceId}/branches/${branchId}/raw-explorer/${slug}/class-diagram/schema?file=${encodeURIComponent(file)}`,
     ),
   getRawDocument: (spaceId: string, branchId: string, slug: string, mode: RawExplorerMode, path: string) =>
     apiFetch<RawDocumentDetail>(
@@ -7091,6 +7509,16 @@ export const api = {
     apiFetch<void>(`/api/spaces/${spaceId}/branches/${branchId}/definitions/${encodeURIComponent(key)}`, {
       method: 'DELETE',
     }),
+  /** Langue proposée et pluriels d'une définition en cours de saisie, calculés par le serveur (ticket 071aa423). */
+  previewDefinitionPlurals: (
+    spaceId: string,
+    branchId: string,
+    body: { key: string; term: string; synonyms: string[]; language: DefinitionLanguage | null; plurals_enabled: boolean },
+  ) =>
+    apiFetch<DefinitionPluralsPreview>(`/api/spaces/${spaceId}/branches/${branchId}/definitions/apercu`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   // --- Espace Documentation (ticket ecd59686) --------------------------------
   /** L'arborescence de `documentation/` : répertoires, documents, problèmes de lecture. */
   getDocumentationTree: (spaceId: string, branchId: string) =>
@@ -7380,6 +7808,42 @@ export const api = {
     apiFetch<DomainDiagram>(
       `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}/diagram`,
     ),
+  /** Le JSON Schema du dataset de clé `key` : ce que rend le délégué `schemaResolver` du
+   *  composant pour une entité « par référence ». */
+  getDomainDiagramSchema: (spaceId: string, branchId: string, name: string, key: string) =>
+    apiFetch<Record<string, unknown>>(
+      `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}/diagram/schema?cle=${encodeURIComponent(key)}`,
+    ),
+  /** Le diagramme consultable depuis un dataset : lui et ses voisins directs (947f7416). */
+  getDatasetDiagram: (spaceId: string, branchId: string, name: string, dataset: string) =>
+    apiFetch<DomainDiagram>(
+      `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}/datasets/${encodeURIComponent(dataset)}/diagram`,
+    ),
+  /** Diagrammes ajoutés à un domaine (579e0064). */
+  listClassDiagrams: (spaceId: string, branchId: string, name: string) =>
+    apiFetch<AddedDiagramList>(
+      `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}/class-diagrams`,
+    ),
+  getClassDiagram: (spaceId: string, branchId: string, name: string, slug: string) =>
+    apiFetch<AddedDiagram>(
+      `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}/class-diagrams/${encodeURIComponent(slug)}`,
+    ),
+  createClassDiagram: (spaceId: string, branchId: string, name: string, body: AddedDiagramInput) =>
+    apiFetch<AddedDiagram>(
+      `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}/class-diagrams`,
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
+  /** Range le diagramme en entier (nom, datasets choisis et positions, liens propres). */
+  saveClassDiagram: (spaceId: string, branchId: string, name: string, slug: string, body: AddedDiagramInput) =>
+    apiFetch<AddedDiagram>(
+      `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}/class-diagrams/${encodeURIComponent(slug)}`,
+      { method: 'PUT', body: JSON.stringify(body) },
+    ),
+  deleteClassDiagram: (spaceId: string, branchId: string, name: string, slug: string) =>
+    apiFetch<void>(
+      `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}/class-diagrams/${encodeURIComponent(slug)}`,
+      { method: 'DELETE' },
+    ),
   createDomain: (
     spaceId: string,
     branchId: string,
@@ -7536,6 +8000,11 @@ export const api = {
     apiFetch<void>(`/api/parsing/profiles/${encodeURIComponent(slug)}`, { method: 'DELETE' }),
   listSettings: () => apiFetch<{ settings: AppSetting[] }>('/api/settings'),
   getPublicUrl: () => apiFetch<PublicUrlState>('/api/public-url'),
+  /** Nom de l'application (Réglages › Paramètres, 10/12/2026) ; vide : le nom par défaut.
+   * Lu sans session : la barre de l'écran de connexion le porte aussi. */
+  getAppTitle: () => apiFetch<{ title: string }>('/api/app-title'),
+  saveAppTitle: (title: string) =>
+    apiFetch<{ title: string }>('/api/app-title', { method: 'PUT', body: JSON.stringify({ title }) }),
   savePublicUrl: (publicUrl: string) =>
     apiFetch<PublicUrlState>('/api/public-url', { method: 'PUT', body: JSON.stringify({ public_url: publicUrl }) }),
   setSetting: (key: string, value: number) =>
@@ -8240,4 +8709,56 @@ export function cartoImports(spaceId: string, branchId: string, typeSlug: string
     screen: `/cartographie/types/${encodeURIComponent(typeSlug)}`,
     itemPath: (ref) => `/cartographie/objets/${cartoRefPath(ref)}`,
   })
+}
+
+// --- Clés personnelles des connexions de modèles (ticket cbcd24b2) ---------------------
+
+/** L'état d'une clé personnelle : aucune ; enregistrée et utilisable ; enregistrée mais
+ * la connexion ne permet plus les clés personnelles ; enregistrée pour une adresse que
+ * l'administrateur a changée depuis (à ressaisir). */
+export type CompanionPersonalKeyState = 'none' | 'active' | 'withdrawn' | 'address_changed'
+
+/** Une connexion de la section : jamais la clé, seulement s'il y en a une. */
+export interface CompanionPersonalKeyLine {
+  connection_id: string
+  label: string
+  protocol: string
+  base_url: string
+  allowed: boolean
+  has_key: boolean
+  state: CompanionPersonalKeyState
+  saved_at: string | null
+}
+
+export interface MyCompanionPersonalKeys {
+  connections: CompanionPersonalKeyLine[]
+  limits: { key: number }
+}
+
+export interface CompanionPersonalKeyModel {
+  id: string
+  display_name: string
+}
+
+const COMPANION_KEYS_MINE = '/api/me/companion-keys'
+
+/** Routes des clés personnelles : elles n'agissent que pour moi, et ne prennent jamais
+ * l'identifiant d'un utilisateur. */
+export const companionKeysApi = {
+  mine: () => apiFetch<MyCompanionPersonalKeys>(COMPANION_KEYS_MINE),
+  save: (connectionId: string, key: string) =>
+    apiFetch<MyCompanionPersonalKeys>(`${COMPANION_KEYS_MINE}/${encodeURIComponent(connectionId)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ key }),
+    }),
+  remove: (connectionId: string) =>
+    apiFetch<MyCompanionPersonalKeys>(`${COMPANION_KEYS_MINE}/${encodeURIComponent(connectionId)}`, {
+      method: 'DELETE',
+    }),
+  /** « Tester » : la clé saisie, ou à défaut la clé enregistrée (`key` vide). */
+  probe: (connectionId: string, key = '') =>
+    apiFetch<{ models: CompanionPersonalKeyModel[] }>(
+      `${COMPANION_KEYS_MINE}/${encodeURIComponent(connectionId)}/models`,
+      { method: 'POST', body: JSON.stringify(key ? { key } : {}) },
+    ),
 }

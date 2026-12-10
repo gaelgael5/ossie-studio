@@ -6,6 +6,7 @@ import { api, sessionCapabilities } from '../apiClient'
 import type {
   DefinitionDatasetLink,
   DefinitionDetail,
+  DefinitionLanguage,
   DefinitionFieldLink,
   DefinitionFields,
   DefinitionObjectLink,
@@ -22,6 +23,7 @@ import { lazyChunk } from '../lazyChunk'
 import { UnsavedProvider, useSaveShortcut, useUnsaved } from '../referentiels/unsaved'
 import { useWorkspace } from '../workspace'
 import { DefinitionDataEditor, DefinitionDataReading } from './DefinitionData'
+import { DefinitionLanguageEditor, DefinitionLanguageReading } from './DefinitionLanguage'
 import { DefinitionObjectsEditor, DefinitionObjectsReading } from './DefinitionObjects'
 import { DefinitionUsagesSection } from './DefinitionUsages'
 import { DefinitionPropertiesReading } from './PropertyDefinition'
@@ -113,6 +115,9 @@ function DefinitionSheet({
   // Datasets de domaine et champs d'assets (ticket 68678a0d).
   const [datasets, setDatasets] = useState<DefinitionDatasetLink[]>(detail?.datasets ?? [])
   const [dataFields, setDataFields] = useState<DefinitionFieldLink[]>(detail?.fields ?? [])
+  // Langue choisie (null : la détectée s'applique) et case des pluriels (ticket 071aa423).
+  const [language, setLanguage] = useState<DefinitionLanguage | null>(detail?.language_chosen ?? null)
+  const [pluralsEnabled, setPluralsEnabled] = useState(detail?.plurals_enabled ?? true)
   const [confirmDelete, setConfirmDelete] = useState(false)
   // Les domaines déjà utilisés, proposés à la saisie.
   const list = useQuery({
@@ -135,6 +140,8 @@ function DefinitionSheet({
     objects: refs,
     datasets: datasetRefs,
     fields: fieldRefs,
+    language,
+    plurals_enabled: pluralsEnabled,
   })
   const dirty = isNew
     ? Boolean(
@@ -146,7 +153,9 @@ function DefinitionSheet({
       domain !== detail.domain ||
       owner !== detail.owner ||
       refs.join('\n') !== detail.objects.map((o) => o.ref).join('\n') ||
-      dataKey(datasets, dataFields) !== dataKey(detail.datasets, detail.fields)
+      dataKey(datasets, dataFields) !== dataKey(detail.datasets, detail.fields) ||
+      language !== (detail.language_chosen ?? null) ||
+      pluralsEnabled !== (detail.plurals_enabled ?? true)
   const saveable = Boolean(names.label.trim()) && Boolean(text.trim()) && (!isNew || Boolean(names.finalSlug))
 
   const invalidate = () => Promise.all(INVALIDATED.map((k) => queryClient.invalidateQueries({ queryKey: [k] })))
@@ -197,6 +206,8 @@ function DefinitionSheet({
     setObjects(detail.objects)
     setDatasets(detail.datasets)
     setDataFields(detail.fields)
+    setLanguage(detail.language_chosen ?? null)
+    setPluralsEnabled(detail.plurals_enabled ?? true)
     setEditorRound((n) => n + 1)
     save.reset()
     setEditing(false)
@@ -301,6 +312,18 @@ function DefinitionSheet({
             </div>
           </div>
           <SynonymsEditor value={synonyms} onChange={setSynonyms} />
+          <DefinitionLanguageEditor
+            spaceId={spaceId}
+            branchId={branchId}
+            definitionKey={detail?.key ?? ''}
+            term={names.label}
+            synonyms={synonyms}
+            language={language}
+            onLanguage={setLanguage}
+            pluralsEnabled={pluralsEnabled}
+            onPluralsEnabled={setPluralsEnabled}
+            detected={detail?.language_detected ?? 'fr'}
+          />
           <div className="form-grid">
             <div className="field">
               <label className="field-label" htmlFor="definition-domain">
@@ -372,6 +395,7 @@ function DefinitionReading({ spaceId, branchId, detail }: { spaceId: string; bra
               <span className="muted">—</span>
             )}
           </dd>
+          <DefinitionLanguageReading detail={detail} />
           <dt>{t('definitionDomain')}</dt>
           <dd>{detail.domain || <span className="muted">—</span>}</dd>
           <dt>{t('definitionOwner')}</dt>

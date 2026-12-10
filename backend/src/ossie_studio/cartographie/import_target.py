@@ -45,6 +45,7 @@ from ossie_studio.cartographie.diagram import models_by_document
 from ossie_studio.cartographie.import_diagnosis import diagnose_endpoints
 from ossie_studio.cartographie.model import (
     LOCKED_KEY,
+    TRIGRAM_KEY,
     CartoObject,
     is_empty,
     object_path,
@@ -52,6 +53,7 @@ from ossie_studio.cartographie.model import (
 )
 from ossie_studio.cartographie.referentiel_links import KeyIndex, absent_values, shown
 from ossie_studio.cartographie.space import Cartographie, constraint_index, delete_objects
+from ossie_studio.cartographie.trigram import keep_trigram
 from ossie_studio.imports.target import ItemProblem
 from ossie_studio.mcp_surface.document_type_imports import check_import, checking_store
 from ossie_studio.mcp_surface.document_type_stores import CartoObjectStore
@@ -60,8 +62,9 @@ from ossie_studio.mcp_surface.document_types import get_document_type
 JOURNAL_TYPE = "carto_import"
 DOCUMENT_TYPE = "carto_objet"
 IMPORTS_DIR = "cartographie/imports"
-# Ce qu'une ligne rend (format du fichier d'un objet, sans le type).
-FIELDS = ("cle", "type", "source", "cible", "nom", "documentation", "proprietes")
+# Ce qu'une ligne rend (format du fichier d'un objet, sans le type). Le trigramme est
+# accepté s'il est rendu, jamais demandé (ticket 77a0c330, décision 5).
+FIELDS = ("cle", "_key", "type", "source", "cible", "nom", "documentation", "proprietes")
 
 
 def imports_dir(slug: str) -> str:
@@ -110,10 +113,17 @@ class CartoImportTarget:
         if not isinstance(item, dict) or set(item) - set(FIELDS):
             return item
         obj = self._object(item)
-        return item if obj is None else _document(obj, self.space)
+        if obj is None:
+            return item
+        # Le trigramme tel que l'écriture le rangera (ticket 77a0c330) : gardé quand la
+        # ligne n'en donne pas, sinon mis en forme. Sans cela, une ligne sans `_key` serait
+        # comptée « modifiée » pour tout objet qui en porte un, avec un retrait annoncé
+        # que l'écriture ne fait pas.
+        existing = self.space.objects.get(object_ref(self.slug, obj.key))
+        return _document(keep_trigram(obj, existing[1] if existing else None), self.space)
 
     def _object(self, item: dict[str, Any]) -> CartoObject | None:
-        texts = ("cle", "nom", "documentation", "source", "cible", "type")
+        texts = ("cle", "nom", "documentation", "source", "cible", "type", TRIGRAM_KEY)
         if any(item.get(k) is not None and not isinstance(item[k], str) for k in texts):
             return None
         properties = item.get("proprietes")
@@ -127,6 +137,7 @@ class CartoImportTarget:
             properties={k: v for k, v in (properties or {}).items() if not is_empty(v)},
             source=item.get("source"),
             target=item.get("cible"),
+            trigram=item.get(TRIGRAM_KEY),
         )
 
     def _identity(self, item: Any) -> dict[str, Any]:

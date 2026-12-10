@@ -14,12 +14,19 @@
 - un `xsd:import` / `xsd:include` externe, ou un type introuvable, n'est pas suivi : le
   schéma garde un `x-unresolved-type`, et la collecte le signale dans son compte rendu.
 
+Le modèle (`Wsdl`) porte aussi, pour la lecture facile d'un contrat WSDL (ticket docflow
+48c488ed), les services et leurs adresses, les liaisons (protocole, style, actions SOAP),
+le détail des opérations (documentation, messages d'entrée et de sortie, fautes) et les
+parties des messages. Ces champs s'ajoutent sans changer les autres.
+
 Lecture XML sûre : `defusedxml` refuse les entités et les DTD, puis `lxml` (sans
 entités, sans réseau) lit les préfixes des noms qualifiés.
 """
 
 from __future__ import annotations
 
+import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 from xml.etree.ElementTree import ParseError
@@ -48,13 +55,17 @@ _REPO_GLOBS = ["**/*.wsdl", "**/*.xml"]
 WSDL11_NS = "http://schemas.xmlsoap.org/wsdl/"
 WSDL20_NS = "http://www.w3.org/ns/wsdl"
 XSD_NS = "http://www.w3.org/2001/XMLSchema"
+SOAP11_NS = "http://schemas.xmlsoap.org/wsdl/soap/"
+SOAP12_NS = "http://schemas.xmlsoap.org/wsdl/soap12/"
+HTTP_NS = "http://schemas.xmlsoap.org/wsdl/http/"
+_PROTOCOLS = {SOAP11_NS: "SOAP 1.1", SOAP12_NS: "SOAP 1.2", HTTP_NS: "HTTP"}
 _PARSER = etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False)
 
 CONTRACT_WSDL = "wsdl"
 CONTRACT_WSDL20 = "wsdl20"
 
 # Types XSD de base, en JSON Schema.
-_XSD_TYPES: dict[str, dict[str, Any]] = {
+XSD_TYPES: dict[str, dict[str, Any]] = {
     **{t: {"type": "string"} for t in ("string", "normalizedString", "token", "language",
                                        "Name", "NCName", "ID", "IDREF", "QName", "NMTOKEN")},
     "boolean": {"type": "boolean"},
@@ -76,7 +87,7 @@ _XSD_TYPES: dict[str, dict[str, Any]] = {
 }  # fmt: skip
 
 
-def _local(tag: Any) -> tuple[str, str]:
+def local_name(tag: Any) -> tuple[str, str]:
     if not isinstance(tag, str):
         return "", ""
     if tag.startswith("{"):
@@ -95,7 +106,7 @@ def _root_kind(text: str) -> str | None:
         if WSDL11_NS in head:
             return CONTRACT_WSDL
         return CONTRACT_WSDL20 if WSDL20_NS in head else None
-    ns, name = _local(root.tag)
+    ns, name = local_name(root.tag)
     if (ns, name) == (WSDL11_NS, "definitions"):
         return CONTRACT_WSDL
     if (ns, name) == (WSDL20_NS, "description"):
@@ -131,7 +142,7 @@ def _load(raw: bytes) -> Any:
         root = etree.fromstring(text.encode("utf-8"), _PARSER)
     except etree.XMLSyntaxError as exc:
         raise ParserError("syntax", str(exc)) from None
-    ns, name = _local(root.tag)
+    ns, name = local_name(root.tag)
     if (ns, name) == (WSDL20_NS, "description"):
         raise ParserError("wsdl20_unsupported", "WSDL 2.0")
     if (ns, name) != (WSDL11_NS, "definitions"):
@@ -142,6 +153,63 @@ def _load(raw: bytes) -> Any:
 # --- Lecture des types XSD ----------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class WsdlPart:
+    """Une partie d'un message : un élément (`element="tns:X"`) ou un type (`type="xs:string"`)."""
+
+    name: str
+    kind: str  # "element" | "type"
+    target: str  # nom local de l'élément ou du type
+    xsd: bool  # type de base XSD
+
+
+@dataclass(frozen=True)
+class WsdlMessageRef:
+    """L'entrée, la sortie ou une faute d'une opération : son nom et le message qu'elle porte."""
+
+    name: str
+    message: str  # nom local du message
+
+
+@dataclass
+class WsdlOperation:
+    name: str
+    documentation: str
+    input: WsdlMessageRef | None = None
+    output: WsdlMessageRef | None = None
+    faults: list[WsdlMessageRef] = field(default_factory=list)
+
+
+@dataclass
+class WsdlPortType:
+    name: str
+    documentation: str
+    operations: list[WsdlOperation] = field(default_factory=list)
+
+
+@dataclass
+class WsdlBinding:
+    name: str
+    port_type: str  # nom local
+    protocol: str  # « SOAP 1.1 », « SOAP 1.2 », « HTTP » ou vide
+    style: str  # « document », « rpc » ou vide
+    actions: dict[str, str] = field(default_factory=dict)  # opération -> action SOAP
+
+
+@dataclass(frozen=True)
+class WsdlPort:
+    name: str
+    binding: str  # nom local
+    address: str
+
+
+@dataclass
+class WsdlService:
+    name: str
+    documentation: str
+    ports: list[WsdlPort] = field(default_factory=list)
+
+
 @dataclass
 class Wsdl:
     name: str
@@ -150,19 +218,52 @@ class Wsdl:
     elements: dict[str, Any] = field(default_factory=dict)
     imports: list[str] = field(default_factory=list)  # emplacements non suivis
     operations: list[tuple[str, set[str]]] = field(default_factory=list)
+    # Pour la lecture facile (ticket 48c488ed).
+    documentation: str = ""
+    schema_namespaces: list[str] = field(default_factory=list)  # schémas de `types`
+    messages: dict[str, list[WsdlPart]] = field(default_factory=dict)
+    port_types: list[WsdlPortType] = field(default_factory=list)
+    bindings: dict[str, WsdlBinding] = field(default_factory=dict)
+    services: list[WsdlService] = field(default_factory=list)
 
 
-def _xsd(node: Any, name: str) -> list[Any]:
-    return [c for c in node if _local(c.tag) == (XSD_NS, name)]
+def xsd_children(node: Any, name: str) -> list[Any]:
+    return [c for c in node if local_name(c.tag) == (XSD_NS, name)]
+
+
+def _plain(nodes: Iterable[Any]) -> str:
+    """Le texte de nœuds de documentation, balises ôtées, lignes et paragraphes gardés."""
+    texts = []
+    for node in nodes:
+        lines = [" ".join(line.split()) for line in "".join(node.itertext()).splitlines()]
+        text = re.sub(r"\n{3,}", "\n\n", "\n".join(lines).strip())
+        if text:
+            texts.append(text)
+    return "\n\n".join(texts)
+
+
+def wsdl_documentation(node: Any) -> str:
+    """La documentation d'un nœud WSDL (`wsdl:documentation`), en texte."""
+    return _plain(c for c in node if local_name(c.tag) == (WSDL11_NS, "documentation"))
+
+
+def xsd_documentation(node: Any) -> str:
+    """La documentation d'un nœud XSD (`xs:annotation/xs:documentation`), en texte."""
+    return _plain(
+        doc
+        for note in xsd_children(node, "annotation")
+        for doc in xsd_children(note, "documentation")
+    )
 
 
 def read_wsdl(raw: bytes) -> Wsdl:
     root = _load(raw)
-    wsdl = Wsdl(str(root.get("name") or ""))
+    wsdl = Wsdl(str(root.get("name") or ""), documentation=wsdl_documentation(root))
     for types in root.iter(f"{{{WSDL11_NS}}}types"):
-        for schema in _xsd(types, "schema"):
+        for schema in xsd_children(types, "schema"):
+            wsdl.schema_namespaces.append(str(schema.get("targetNamespace") or ""))
             for child in schema:
-                ns, kind = _local(child.tag)
+                ns, kind = local_name(child.tag)
                 if ns != XSD_NS:
                     continue
                 name = str(child.get("name") or "")
@@ -181,28 +282,99 @@ def read_wsdl(raw: bytes) -> Wsdl:
     messages: dict[str, set[str]] = {}
     for message in root.iter(f"{{{WSDL11_NS}}}message"):
         parts = set()
+        described: list[WsdlPart] = []
         for part in message.iter(f"{{{WSDL11_NS}}}part"):
             for attr in ("element", "type"):
                 value = part.get(attr)
                 if value:
-                    parts.add(_qname_local(value))
+                    parts.add(qname_local(value))
+                    described.append(
+                        WsdlPart(
+                            name=str(part.get("name") or ""),
+                            kind=attr,
+                            target=qname_local(value),
+                            xsd=qname_namespace(part, value) == XSD_NS,
+                        )
+                    )
         messages[str(message.get("name") or "")] = parts
+        wsdl.messages[str(message.get("name") or "")] = described
     for port_type in root.iter(f"{{{WSDL11_NS}}}portType"):
         port = str(port_type.get("name") or "")
+        described_port = WsdlPortType(port, wsdl_documentation(port_type))
+        wsdl.port_types.append(described_port)
         for operation in port_type.iter(f"{{{WSDL11_NS}}}operation"):
             names: set[str] = set()
             for io in operation:
-                if _local(io.tag)[0] == WSDL11_NS and io.get("message"):
-                    names |= messages.get(_qname_local(str(io.get("message"))), set())
+                if local_name(io.tag)[0] == WSDL11_NS and io.get("message"):
+                    names |= messages.get(qname_local(str(io.get("message"))), set())
             wsdl.operations.append((f"{port}.{operation.get('name')}", names))
+            described_port.operations.append(_operation(operation))
+    for binding in root.iter(f"{{{WSDL11_NS}}}binding"):
+        found = _binding(binding)
+        wsdl.bindings[found.name] = found
+    for service in root.iter(f"{{{WSDL11_NS}}}service"):
+        ports = [_port(port) for port in service if local_name(port.tag) == (WSDL11_NS, "port")]
+        wsdl.services.append(
+            WsdlService(str(service.get("name") or ""), wsdl_documentation(service), ports)
+        )
     return wsdl
 
 
-def _qname_local(value: str) -> str:
+def _operation(node: Any) -> WsdlOperation:
+    """Le détail d'une opération d'un `portType`."""
+    found = WsdlOperation(str(node.get("name") or ""), wsdl_documentation(node))
+    for io in node:
+        ns, kind = local_name(io.tag)
+        if ns != WSDL11_NS or not io.get("message"):
+            continue
+        ref = WsdlMessageRef(str(io.get("name") or ""), qname_local(str(io.get("message"))))
+        if kind == "fault":
+            found.faults.append(ref)
+        elif kind == "input" and found.input is None:
+            found.input = ref
+        elif kind == "output" and found.output is None:
+            found.output = ref
+    return found
+
+
+def _port(node: Any) -> WsdlPort:
+    """Un point d'accès d'un service : sa liaison et son adresse (`soap:address`…)."""
+    addresses = [c.get("location") for c in node if local_name(c.tag)[1] == "address"]
+    return WsdlPort(
+        name=str(node.get("name") or ""),
+        binding=qname_local(str(node.get("binding") or "")),
+        address=next((str(a) for a in addresses if a), ""),
+    )
+
+
+def _binding(node: Any) -> WsdlBinding:
+    """Une liaison : protocole (SOAP 1.1, SOAP 1.2, HTTP), style et actions SOAP."""
+    found = WsdlBinding(
+        name=str(node.get("name") or ""),
+        port_type=qname_local(str(node.get("type") or "")),
+        protocol="",
+        style="",
+    )
+    for child in node:
+        ns, kind = local_name(child.tag)
+        if kind == "binding" and ns in _PROTOCOLS:
+            found.protocol = _PROTOCOLS[ns]
+            # Le style par défaut d'une liaison SOAP est « document ».
+            found.style = str(child.get("style") or ("" if ns == HTTP_NS else "document"))
+        elif (ns, kind) == (WSDL11_NS, "operation"):
+            for detail in child:
+                detail_ns, detail_kind = local_name(detail.tag)
+                action = detail.get("soapAction")
+                if detail_kind == "operation" and detail_ns in (SOAP11_NS, SOAP12_NS) and action:
+                    found.actions[str(child.get("name") or "")] = str(action)
+    return found
+
+
+def qname_local(value: str) -> str:
     return value.rsplit(":", 1)[-1]
 
 
-def _qname_ns(node: Any, value: str) -> str:
+def qname_namespace(node: Any, value: str) -> str:
     """L'espace de noms d'un nom qualifié, d'après les préfixes en vigueur sur le nœud."""
     prefix = value.split(":", 1)[0] if ":" in value else None
     return str((node.nsmap or {}).get(prefix, ""))
@@ -232,10 +404,10 @@ class _Converter:
         return schema_file(f"{self.prefix}-{self.element_keys[name]}")
 
     def type_ref(self, node: Any, value: str) -> dict[str, Any]:
-        local = _qname_local(value)
-        if _qname_ns(node, value) == XSD_NS or (local in _XSD_TYPES and ":" not in value):
-            if local in _XSD_TYPES:
-                return dict(_XSD_TYPES[local])
+        local = qname_local(value)
+        if qname_namespace(node, value) == XSD_NS or (local in XSD_TYPES and ":" not in value):
+            if local in XSD_TYPES:
+                return dict(XSD_TYPES[local])
         if local in self.wsdl.complex_types:
             return {"$ref": self.type_dest(local)}
         if local in self.wsdl.simple_types:
@@ -244,20 +416,20 @@ class _Converter:
         return {"x-unresolved-type": value}
 
     def simple(self, node: Any) -> dict[str, Any]:
-        for restriction in _xsd(node, "restriction"):
+        for restriction in xsd_children(node, "restriction"):
             base = restriction.get("base")
             out = self.type_ref(restriction, str(base)) if base else {}
-            values = [str(e.get("value")) for e in _xsd(restriction, "enumeration")]
+            values = [str(e.get("value")) for e in xsd_children(restriction, "enumeration")]
             if values:
                 out = {**out, "enum": values}
             for facet, key in (("pattern", "pattern"), ("maxLength", "maxLength"),
                                ("minLength", "minLength")):  # fmt: skip
-                found = _xsd(restriction, facet)
+                found = xsd_children(restriction, facet)
                 if found:
                     value = str(found[0].get("value"))
                     out[key] = int(value) if key != "pattern" and value.isdigit() else value
             return out
-        if _xsd(node, "list"):
+        if xsd_children(node, "list"):
             return {"type": "array"}
         return {}
 
@@ -265,7 +437,7 @@ class _Converter:
         """Le schéma d'un élément (référence, type nommé ou type anonyme)."""
         ref = node.get("ref")
         if ref:
-            local = _qname_local(str(ref))
+            local = qname_local(str(ref))
             if local in self.wsdl.elements:
                 return {"$ref": self.element_dest(local)}
             self.unresolved.add(str(ref))
@@ -273,22 +445,22 @@ class _Converter:
         value = node.get("type")
         if value:
             return self.type_ref(node, str(value))
-        for complex_type in _xsd(node, "complexType"):
+        for complex_type in xsd_children(node, "complexType"):
             return self.complex(complex_type)
-        for simple_type in _xsd(node, "simpleType"):
+        for simple_type in xsd_children(node, "simpleType"):
             return self.simple(simple_type)
         return {}
 
     def particles(self, node: Any, properties: dict[str, Any], required: list[str]) -> None:
         """Les éléments d'une séquence, d'un `all` ou d'un `choice` (imbriqués)."""
         for child in node:
-            ns, kind = _local(child.tag)
+            ns, kind = local_name(child.tag)
             if ns != XSD_NS:
                 continue
             if kind in ("sequence", "all", "choice"):
                 self.particles(child, properties, required)
             elif kind == "element":
-                name = str(child.get("name") or _qname_local(str(child.get("ref") or "")))
+                name = str(child.get("name") or qname_local(str(child.get("ref") or "")))
                 if not name:
                     continue
                 prop = self.element_schema(child)
@@ -296,12 +468,12 @@ class _Converter:
                 if max_occurs == "unbounded" or (max_occurs.isdigit() and int(max_occurs) > 1):
                     prop = {"type": "array", "items": prop}
                 properties[name] = prop
-                in_choice = _local(node.tag)[1] == "choice"
+                in_choice = local_name(node.tag)[1] == "choice"
                 if str(child.get("minOccurs") or "1") != "0" and not in_choice:
                     required.append(name)
 
     def attributes(self, node: Any, properties: dict[str, Any], required: list[str]) -> None:
-        for attribute in _xsd(node, "attribute"):
+        for attribute in xsd_children(node, "attribute"):
             name = str(attribute.get("name") or "")
             if not name:
                 continue
@@ -315,11 +487,17 @@ class _Converter:
         properties: dict[str, Any] = {}
         required: list[str] = []
         base: dict[str, Any] | None = None
-        for content in (*_xsd(node, "complexContent"), *_xsd(node, "simpleContent")):
-            for derived in (*_xsd(content, "extension"), *_xsd(content, "restriction")):
+        for content in (
+            *xsd_children(node, "complexContent"),
+            *xsd_children(node, "simpleContent"),
+        ):
+            for derived in (
+                *xsd_children(content, "extension"),
+                *xsd_children(content, "restriction"),
+            ):
                 value = derived.get("base")
                 if value:
-                    if _local(content.tag)[1] == "simpleContent":
+                    if local_name(content.tag)[1] == "simpleContent":
                         properties["value"] = self.type_ref(derived, str(value))
                     else:
                         base = self.type_ref(derived, str(value))
@@ -335,8 +513,8 @@ class _Converter:
     def documentation(self, node: Any) -> str:
         texts = [
             (doc.text or "").strip()
-            for annotation in _xsd(node, "annotation")
-            for doc in _xsd(annotation, "documentation")
+            for annotation in xsd_children(node, "annotation")
+            for doc in xsd_children(annotation, "documentation")
         ]
         return "\n".join(t for t in texts if t)
 

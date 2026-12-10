@@ -5,12 +5,13 @@ comme le fait `commit_to_branch` (garde `writing_under` comprise)."""
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from ossie_studio.sources.curation_actions import UnknownFieldsError, enrich
+from ossie_studio.sources.curation_actions import UnknownFieldsError, enrich, retain_many
 from ossie_studio.tree_guard import LinkedPathError, writing_under
 from tests.linked_assets import (
     LEAK_NAME,
@@ -38,6 +39,16 @@ class _LocalTarget:
         return None
 
 
+@dataclass
+class _RetainTarget(_LocalTarget):
+    """Comme `_LocalTarget`, avec les objets bruts que lit `retain_many` (en base d'habitude)."""
+
+    raws: dict[str, dict[str, Any]] = field(default_factory=dict)
+
+    async def raw_schemas(self, slug: str, paths: list[str]) -> dict[str, dict[str, Any]]:
+        return {p: self.raws[p] for p in paths if p in self.raws}
+
+
 @pytest.mark.parametrize("form", LINK_FORMS)
 async def test_enrichir_strict_asset_en_lien_symbolique_non_lu(tmp_path: Path, form: str) -> None:
     # Ticket aa40657e : en mode strict, `_properties` lisait les champs de l'asset à travers
@@ -47,6 +58,20 @@ async def test_enrichir_strict_asset_en_lien_symbolique_non_lu(tmp_path: Path, f
     target = _LocalTarget(tree.root)
     with pytest.raises(LinkedPathError):
         await enrich(target, LEAK_SOURCE, LEAK_NAME, None, {"inconnu": {"description": "x"}})  # type: ignore[arg-type]
+    assert tree.intact()
+
+
+@pytest.mark.parametrize("form", LINK_FORMS)
+async def test_retenir_plusieurs_asset_en_lien_refuse_jamais_saute(
+    tmp_path: Path, form: str
+) -> None:
+    # Ticket 2850728e (constat 2) : `retain_many` testait `is_file()`, qui suit le lien ;
+    # l'asset en lien passait pour « déjà retenu » et était sauté en silence. Il compte
+    # désormais comme absent : son écriture est tentée, et refusée (lien).
+    tree = linked_assets(tmp_path, form)
+    target = _RetainTarget(tree.root, raws={LEAK_NAME: {"title": "Objet", "type": "object"}})
+    with pytest.raises(LinkedPathError):
+        await retain_many(target, LEAK_SOURCE, [LEAK_NAME])  # type: ignore[arg-type]
     assert tree.intact()
 
 

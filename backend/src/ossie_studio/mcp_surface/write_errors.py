@@ -505,6 +505,12 @@ def _problem(p: Problem, prefix: str, content: dict[str, Any], space: Cartograph
             "La clé doit être en majuscules, chiffres et tirets (ex. APP-BOUTIQUE)",
         ),
         "object_name_missing": ("nom", "Le nom est obligatoire"),
+        # Trigramme (ticket 77a0c330) : la forme attendue, dite dans le refus.
+        "object_trigram_invalid": (
+            "_key",
+            "Le trigramme est exactement trois lettres A-Z (ex. MDM ; des minuscules sont "
+            "mises en majuscules) ; facultatif : l'omettre garde celui de l'objet",
+        ),
         "object_type_unknown": ("type", "Ce type n'existe pas dans l'espace"),
         "relation_endpoint_missing": ("source", "Une relation a une source et une cible"),
         "object_not_relation": ("source", "Ce type n'est pas une relation : ni source ni cible"),
@@ -516,6 +522,17 @@ def _problem(p: Problem, prefix: str, content: dict[str, Any], space: Cartograph
             "nouvelle relation et supprimer l'ancienne",
         ),
     }
+    if p.code == "object_trigram_taken":
+        # Le porteur nommé (type, clé, nom), pour que l'agent choisisse un autre trigramme ou
+        # retire d'abord celui de l'autre objet (ticket 77a0c330, décision 3).
+        received = content.get("_key")
+        return Refusal(
+            jsonpath(prefix, "_key"),
+            code,
+            f"Le trigramme {show(received)} est déjà porté par {p.detail} : un trigramme est "
+            "unique dans toute la cartographie, quel que soit le type.",
+            received=received,
+        )
     if p.code in ("relation_endpoint_unknown", "relation_endpoint_ambiguous"):
         end = "source" if p.field == "source" else "cible"
         value = content.get(end)

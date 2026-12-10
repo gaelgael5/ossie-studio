@@ -1,0 +1,340 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useTranslation } from 'react-i18next'
+import { Link } from 'react-router-dom'
+import { api } from '../apiClient'
+import type { DiagramEntity, DiagramRelation, DomainDataset, DomainDetail, DomainDiagram } from '../apiClient'
+import { errorMessages } from '../errors'
+import { ClassDiagram, withCurrentPositions } from '../components/ClassDiagram'
+import { ErrorList } from '../components/ErrorList'
+import type { ClassItem, ClassReference, UrbanClassElement } from '../urbanClass'
+
+// Diagrammes entité-relation de datasets (tickets docflow ca36a0b8, 5d908702, 947f7416 et
+// 579e0064, epic dfd37035). Le domaine fait foi : le texte est généré par le serveur à
+// chaque ouverture, il n'est jamais stocké, et le diagramme n'est qu'une vue. Les entités
+// sont « par référence » : leurs colonnes viennent du dataset au moment du chargement. Une
+// relation (lien par colonnes de clé) est en trait plein, une référence Ossie en pointillé
+// (décision 8 de l'epic) ; le panneau Propriétés dit laquelle on a cliquée.
+//
+// Pendant que le diagramme est ouvert, la page redemande le diagramme au serveur et compare
+// son empreinte (`revision`) à celle du dessin affiché : dès qu'un dataset, un champ ou un
+// lien a changé ailleurs, un bandeau le dit et propose de recharger. Recharger redessine
+// depuis le domaine, les boîtes restant à leur place.
+//
+// Lecture seule (décision 4 de l'epic) : en urban-class 1.0.2, une boîte ne se déplace pas
+// en lecture seule, et hors lecture seule le mode où l'hôte tient la structure n'est pas
+// appliqué (la touche Suppr retirerait une boîte du texte). Rien ne s'écrit donc depuis ce
+// dessin : la mise en page rangée (ticket 05744921) est affichée, pas modifiée.
+
+/** Délai entre deux vérifications de l'empreinte, onglet visible. */
+const WATCH_INTERVAL_MS = 15_000
+
+/** Le domaine d'une clé de dataset (`<domaine>/<dataset>`). */
+export function keyDomain(key: string): string {
+  return key.split('/')[0]
+}
+
+/** Le nom du dataset d'une clé de dataset. */
+export function keyDataset(key: string): string {
+  return key.slice(key.indexOf('/') + 1)
+}
+
+function useDomainDetail(spaceId: string, branchId: string, name: string | null) {
+  return useQuery({
+    queryKey: ['domain', spaceId, branchId, name],
+    queryFn: () => api.getDomain(spaceId, branchId, name ?? ''),
+    enabled: name !== null,
+  })
+}
+
+/** Clés d'un champ, comme sur le dessin : PK (clé primaire), FK (colonne d'une
+ * relationship), UK (clé unique). */
+function fieldKeys(domain: DomainDetail, dataset: DomainDataset, field: string): string[] {
+  const keys: string[] = []
+  if (dataset.primary_key.includes(field)) keys.push('PK')
+  if (domain.relationships.some((r) => r.from_dataset === dataset.name && r.from_columns.includes(field))) keys.push('FK')
+  if (dataset.unique_keys.some((key) => key.includes(field))) keys.push('UK')
+  return keys
+}
+
+function DomainPill({ name }: { name: string }) {
+  const { t } = useTranslation()
+  return <span className="pill pill-domain" title={t('domainDiagramDomainOf', { name })}>{name}</span>
+}
+
+function DatasetProperties({ domain, dataset, home }: { domain: DomainDetail; dataset: DomainDataset; home: string }) {
+  const { t } = useTranslation()
+  return (
+    <div className="stack stack-tight">
+      <h4 className="mono">{dataset.name}</h4>
+      <div className="row">
+        {domain.name !== home ? <DomainPill name={domain.name} /> : null}
+        <span className="pill">{dataset.consultable ? t('domainDiagramConsultable') : t('domainDiagramVirtual')}</span>
+        <span className="pill">{dataset.derived ? t('domainDerived') : t('domainManual')}</span>
+      </div>
+      {dataset.description ? <p className="small">{dataset.description}</p> : null}
+      {dataset.source ? (
+        <p className="muted small">
+          {t('domainDiagramSource')} <span className="mono">{dataset.source}</span>
+        </p>
+      ) : null}
+      {dataset.fields.length === 0 ? (
+        <p className="muted small">{t('domainDiagramNoField')}</p>
+      ) : (
+        <table className="table" aria-label={t('domainFieldsOf', { name: dataset.name })}>
+          <thead>
+            <tr>
+              <th>{t('domainDiagramField')}</th>
+              <th>{t('domainDiagramType')}</th>
+              <th>{t('domainDiagramKeys')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {dataset.fields.map((f) => (
+              <tr key={f.name}>
+                <td className="mono">{f.name}</td>
+                <td>{f.datatype || <span className="muted">—</span>}</td>
+                <td>{fieldKeys(domain, dataset, f.name).join(', ') || <span className="muted">—</span>}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  )
+}
+
+function EntityProperties({ spaceId, branchId, entity, home }: { spaceId: string; branchId: string; entity: DiagramEntity; home: string }) {
+  const { t } = useTranslation()
+  const detail = useDomainDetail(spaceId, branchId, entity.found ? entity.domain : null)
+  const dataset = detail.data?.datasets.find((d) => d.name === entity.dataset)
+  if (!entity.found || (detail.data && !dataset)) {
+    return (
+      <div className="stack stack-tight">
+        <h4 className="mono">{entity.dataset}</h4>
+        <p className="banner" role="status">
+          {t('domainDiagramMissing', { name: entity.dataset, domain: entity.domain })}
+        </p>
+      </div>
+    )
+  }
+  if (detail.error) return <ErrorList messages={errorMessages(t, detail.error)} />
+  if (!detail.data || !dataset) return <p className="muted small">{t('loading')}</p>
+  return <DatasetProperties domain={detail.data} dataset={dataset} home={home} />
+}
+
+function End({ value, home }: { value: string; home: string }) {
+  return (
+    <>
+      <span className="mono">{keyDataset(value)}</span>
+      {keyDomain(value) !== home ? (
+        <>
+          {' '}
+          <DomainPill name={keyDomain(value)} />
+        </>
+      ) : null}
+    </>
+  )
+}
+
+function RelationProperties({ spaceId, branchId, relation, home }: { spaceId: string; branchId: string; relation: DiagramRelation; home: string }) {
+  const { t } = useTranslation()
+  const detail = useDomainDetail(spaceId, branchId, relation.kind === 'link' ? null : relation.domain)
+  const relationship = relation.kind === 'relationship' ? detail.data?.relationships.find((r) => r.name === relation.name) : undefined
+  const reference = relation.kind === 'reference' ? detail.data?.references.find((r) => r.name === relation.name) : undefined
+  const kindLabel = {
+    relationship: t('domainDiagramKindRelationship'),
+    reference: t('domainDiagramKindReference'),
+    link: t('domainDiagramKindLink'),
+  }[relation.kind]
+  return (
+    <div className="stack stack-tight">
+      <h4 className="mono">{relation.name || t('domainDiagramLinkNoLabel')}</h4>
+      <div className="row">
+        <span className="pill">{kindLabel}</span>
+      </div>
+      <p className="small">
+        {t('domainDiagramRelationFrom')} <End value={relation.from} home={home} />
+        {relationship ? ` (${relationship.from_columns.join(', ')})` : null}
+        {reference ? (
+          <>
+            {' '}
+            {t('domainDiagramReferenceField')} <span className="mono">{reference.field}</span>
+          </>
+        ) : null}
+      </p>
+      <p className="small">
+        {t('domainDiagramRelationTo')} <End value={relation.to} home={home} />
+        {relationship ? ` (${relationship.to_columns.join(', ')})` : null}
+      </p>
+      {reference ? (
+        <p className="muted small">
+          {t('domainDiagramReferenceKind', { kind: reference.kind, cardinality: reference.cardinality || '—' })}
+        </p>
+      ) : null}
+      <p className="muted small">
+        {relation.kind === 'link' ? t('domainDiagramLinkHint') : t('domainDiagramDomainLinkHint')}
+      </p>
+    </div>
+  )
+}
+
+interface ModelDiagramProps {
+  spaceId: string
+  branchId: string
+  /** Le domaine de la page : une boîte d'un autre domaine porte le nom du sien. */
+  home: string
+  queryKey: readonly unknown[]
+  fetch: () => Promise<DomainDiagram>
+  label: string
+  /** Affiché quand le diagramme n'a aucune boîte. */
+  empty: ReactNode
+  /** Change quand la page a elle-même modifié ce que montre le diagramme : le dessin repart
+   *  de la dernière réponse, sans bandeau « le modèle a changé ». */
+  resetKey?: string | number
+}
+
+/** Un diagramme de datasets, avec son panneau Propriétés : le diagramme d'un domaine, celui
+ * d'un dataset et ses voisins, et les diagrammes ajoutés passent tous par ici. */
+export function ModelDiagramView({ spaceId, branchId, home, queryKey, fetch, label, empty, resetKey }: ModelDiagramProps) {
+  const { t } = useTranslation()
+  const queryClient = useQueryClient()
+  // Le diagramme tel que le serveur le génère maintenant ; redemandé régulièrement.
+  const watched = useQuery({
+    queryKey,
+    queryFn: fetch,
+    refetchInterval: WATCH_INTERVAL_MS,
+    refetchOnWindowFocus: true,
+    staleTime: 0,
+  })
+  // Le diagramme affiché : celui de l'ouverture, puis celui de chaque rechargement demandé.
+  const [shown, setShown] = useState<DomainDiagram | null>(null)
+  const [selected, setSelected] = useState<string | null>(null)
+  const element = useRef<UrbanClassElement | null>(null)
+  const latest = watched.isFetchedAfterMount ? watched.data : undefined
+  const reset = useRef(resetKey)
+  useEffect(() => {
+    if (reset.current === resetKey) return
+    reset.current = resetKey
+    setShown(watched.data ?? null)
+  }, [resetKey, watched.data])
+  useEffect(() => {
+    // À l'ouverture : la première réponse reçue pour cet écran, pas une copie gardée.
+    if (shown === null && latest) setShown(latest)
+  }, [shown, latest])
+  const changed = shown !== null && latest !== undefined && latest.revision !== shown.revision
+
+  const resolver = useCallback(
+    // Le schéma d'un dataset se demande à son domaine : un diagramme ajouté montre aussi des
+    // datasets d'autres domaines. Le titre d'une telle boîte commence par le nom de son
+    // domaine (ticket 579e0064), comme son libellé dans le texte du diagramme.
+    async (reference: ClassReference) => {
+      const domain = keyDomain(reference.cle)
+      const schema = await api.getDomainDiagramSchema(spaceId, branchId, domain, reference.cle)
+      if (domain === home) return schema
+      const title = typeof schema.title === 'string' ? schema.title : keyDataset(reference.cle)
+      return { ...schema, title: `${domain} / ${title}` }
+    },
+    [spaceId, branchId, home],
+  )
+  const reload = () => {
+    if (!latest) return
+    // Les boîtes gardent leur place : celle qu'elles ont à l'écran en ce moment.
+    const extend = element.current ? withCurrentPositions(element.current, latest.extend) : latest.extend
+    setShown({ ...latest, extend })
+    setSelected(null)
+    // Les propriétés affichées à côté viennent des domaines : relus eux aussi.
+    void queryClient.invalidateQueries({ queryKey: ['domain', spaceId, branchId] })
+  }
+  const onSelect = (items: ClassItem[]) => {
+    // Un attribut (`<boîte>#<rang>`) montre son dataset.
+    const id = items[0]?.id
+    setSelected(id ? id.split('#')[0] : null)
+  }
+
+  const entity = shown?.entities.find((e) => e.id === selected)
+  const relation = entity ? undefined : shown?.relations.find((r) => r.id === selected)
+
+  if (watched.error && !shown) return <ErrorList messages={errorMessages(t, watched.error)} />
+  if (!shown) return <p className="muted">{t('loading')}</p>
+  if (shown.entities.length === 0 && !changed) return <div className="empty-note">{empty}</div>
+  return (
+    <div className="stack stack-tight">
+      {changed ? (
+        <div className="banner row" role="status">
+          <span>{t('domainDiagramChanged')}</span>
+          <button type="button" className="btn btn-sm btn-primary" onClick={reload}>
+            {t('domainDiagramReload')}
+          </button>
+        </div>
+      ) : null}
+      {shown.skipped.length > 0 ? (
+        <p className="banner" role="status">
+          {t('domainDiagramSkipped', { count: shown.skipped.length, names: shown.skipped.join(', ') })}
+        </p>
+      ) : null}
+      <div className="domain-diagram">
+        <section className="panel domain-diagram-canvas">
+          <ClassDiagram
+            mermaid={shown.mermaid}
+            extend={shown.extend}
+            version={shown.revision}
+            label={label}
+            readOnly
+            resolver={resolver}
+            onSelect={onSelect}
+            onReady={(created) => {
+              element.current = created
+            }}
+          />
+          <p className="muted small">{t('domainDiagramLegend')}</p>
+        </section>
+        <aside className="panel stack stack-tight domain-diagram-props" aria-label={t('domainDiagramProperties')}>
+          <h3>{t('domainDiagramProperties')}</h3>
+          {!entity && !relation ? <p className="muted small">{t('domainDiagramSelectHint')}</p> : null}
+          {entity ? <EntityProperties spaceId={spaceId} branchId={branchId} entity={entity} home={home} /> : null}
+          {relation ? <RelationProperties spaceId={spaceId} branchId={branchId} relation={relation} home={home} /> : null}
+        </aside>
+      </div>
+    </div>
+  )
+}
+
+/** Le diagramme du domaine entier (ticket ca36a0b8). */
+export function DomainDiagramView({ spaceId, branchId, name }: { spaceId: string; branchId: string; name: string }) {
+  const { t } = useTranslation()
+  return (
+    <ModelDiagramView
+      spaceId={spaceId}
+      branchId={branchId}
+      home={name}
+      queryKey={['domainDiagram', spaceId, branchId, name]}
+      fetch={() => api.getDomainDiagram(spaceId, branchId, name)}
+      label={t('domainDiagram')}
+      empty={
+        <>
+          {t('domainDiagramEmpty')} <Link to="/curation">{t('domainGoCuration')}</Link>
+        </>
+      }
+    />
+  )
+}
+
+/** Le diagramme consultable depuis un dataset : lui et ses voisins directs (ticket
+ * 947f7416). Un dataset qui n'est plus dans le domaine (lien périmé) : le refus du serveur
+ * est dit, l'écran n'est pas vide. */
+export function DatasetDiagramView({ spaceId, branchId, name, dataset }: { spaceId: string; branchId: string; name: string; dataset: string }) {
+  const { t } = useTranslation()
+  return (
+    <ModelDiagramView
+      spaceId={spaceId}
+      branchId={branchId}
+      home={name}
+      queryKey={['datasetDiagram', spaceId, branchId, name, dataset]}
+      fetch={() => api.getDatasetDiagram(spaceId, branchId, name, dataset)}
+      label={t('domainDatasetDiagramOf', { name: dataset })}
+      empty={t('domainDiagramEmpty')}
+    />
+  )
+}

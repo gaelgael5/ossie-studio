@@ -1,0 +1,785 @@
+{
+  "soap_1_0": {
+    "kind": "wsdl",
+    "name": "ServiceElements",
+    "description": "Les éléments de test. <script>alert(1)</script>",
+    "services": [
+      {
+        "name": "ServiceElements",
+        "description": "Le service des éléments de test.",
+        "ports": [
+          {
+            "name": "ElementsPortSoap",
+            "address": "https://soap.exemple.test/elements",
+            "protocol": "SOAP 1.1",
+            "style": "document"
+          }
+        ]
+      }
+    ],
+    "interfaces": [
+      {
+        "name": "ElementsPort",
+        "description": "",
+        "operations": [
+          {
+            "name": "LireElement",
+            "label": "LireElement",
+            "description": "Lit un élément par son identifiant.",
+            "action": "urn:exemple:LireElement",
+            "input": {
+              "name": "LireElementEntree",
+              "message": "LireElementEntree",
+              "undescribed": false,
+              "parts": [
+                {
+                  "name": "parameters",
+                  "type": {
+                    "before": "",
+                    "name": "LireElementRequete",
+                    "after": "",
+                    "anchor": "wsdl-element-LireElementRequete",
+                    "undescribed": false
+                  },
+                  "structure": {
+                    "base": null,
+                    "derivation": "",
+                    "content": null,
+                    "fields": [
+                      {
+                        "name": "identifiant",
+                        "type": {
+                          "before": "",
+                          "name": "string",
+                          "after": "",
+                          "anchor": "",
+                          "undescribed": false
+                        },
+                        "required": true,
+                        "repeated": false,
+                        "choice": false,
+                        "attribute": false,
+                        "description": "",
+                        "restriction": null,
+                        "fields": []
+                      }
+                    ],
+                    "restriction": null
+                  }
+                }
+              ]
+            },
+            "output": {
+              "name": "LireElementSortie",
+              "message": "LireElementSortie",
+              "undescribed": false,
+              "parts": [
+                {
+                  "name": "parameters",
+                  "type": {
+                    "before": "",
+                    "name": "LireElementReponse",
+                    "after": "",
+                    "anchor": "wsdl-element-LireElementReponse",
+                    "undescribed": false
+                  },
+                  "structure": {
+                    "base": null,
+                    "derivation": "",
+                    "content": null,
+                    "fields": [
+                      {
+                        "name": "element",
+                        "type": {
+                          "before": "",
+                          "name": "Element",
+                          "after": "",
+                          "anchor": "wsdl-type-Element",
+                          "undescribed": false
+                        },
+                        "required": true,
+                        "repeated": false,
+                        "choice": false,
+                        "attribute": false,
+                        "description": "",
+                        "restriction": null,
+                        "fields": []
+                      }
+                    ],
+                    "restriction": null
+                  }
+                }
+              ]
+            },
+            "faults": [
+              {
+                "name": "ErreurElement",
+                "message": "ErreurElementMessage",
+                "undescribed": false,
+                "parts": [
+                  {
+                    "name": "detail",
+                    "type": {
+                      "before": "",
+                      "name": "ErreurElement",
+                      "after": "",
+                      "anchor": "wsdl-element-ErreurElement",
+                      "undescribed": false
+                    },
+                    "structure": {
+                      "base": null,
+                      "derivation": "",
+                      "content": null,
+                      "fields": [
+                        {
+                          "name": "raison",
+                          "type": {
+                            "before": "",
+                            "name": "string",
+                            "after": "",
+                            "anchor": "",
+                            "undescribed": false
+                          },
+                          "required": true,
+                          "repeated": false,
+                          "choice": false,
+                          "attribute": false,
+                          "description": "",
+                          "restriction": null,
+                          "fields": []
+                        }
+                      ],
+                      "restriction": null
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "name": "CreerElement",
+            "label": "CreerElement",
+            "description": "",
+            "action": "",
+            "input": {
+              "name": "CreerElementEntree",
+              "message": "CreerElementEntree",
+              "undescribed": false,
+              "parts": [
+                {
+                  "name": "parameters",
+                  "type": {
+                    "before": "",
+                    "name": "CreerElementRequete",
+                    "after": "",
+                    "anchor": "wsdl-element-CreerElementRequete",
+                    "undescribed": false
+                  },
+                  "structure": {
+                    "base": null,
+                    "derivation": "",
+                    "content": null,
+                    "fields": [
+                      {
+                        "name": "element",
+                        "type": {
+                          "before": "",
+                          "name": "Element",
+                          "after": "",
+                          "anchor": "wsdl-type-Element",
+                          "undescribed": false
+                        },
+                        "required": true,
+                        "repeated": false,
+                        "choice": false,
+                        "attribute": false,
+                        "description": "",
+                        "restriction": null,
+                        "fields": []
+                      }
+                    ],
+                    "restriction": null
+                  }
+                }
+              ]
+            },
+            "output": {
+              "name": "CreerElementSortie",
+              "message": "CreerElementSortie",
+              "undescribed": false,
+              "parts": [
+                {
+                  "name": "parameters",
+                  "type": {
+                    "before": "",
+                    "name": "CreerElementReponse",
+                    "after": "",
+                    "anchor": "wsdl-element-CreerElementReponse",
+                    "undescribed": false
+                  },
+                  "structure": {
+                    "base": {
+                      "before": "",
+                      "name": "Element",
+                      "after": "",
+                      "anchor": "wsdl-type-Element",
+                      "undescribed": false
+                    },
+                    "derivation": "type",
+                    "content": null,
+                    "fields": [
+                      {
+                        "name": "identifiant",
+                        "type": {
+                          "before": "",
+                          "name": "string",
+                          "after": "",
+                          "anchor": "",
+                          "undescribed": false
+                        },
+                        "required": true,
+                        "repeated": false,
+                        "choice": false,
+                        "attribute": false,
+                        "description": "Identifiant de l'élément.",
+                        "restriction": null,
+                        "fields": []
+                      },
+                      {
+                        "name": "libelle",
+                        "type": {
+                          "before": "",
+                          "name": "string",
+                          "after": "",
+                          "anchor": "",
+                          "undescribed": false
+                        },
+                        "required": false,
+                        "repeated": false,
+                        "choice": false,
+                        "attribute": false,
+                        "description": "",
+                        "restriction": null,
+                        "fields": []
+                      },
+                      {
+                        "name": "statut",
+                        "type": {
+                          "before": "",
+                          "name": "StatutElement",
+                          "after": "",
+                          "anchor": "wsdl-type-StatutElement",
+                          "undescribed": false
+                        },
+                        "required": true,
+                        "repeated": false,
+                        "choice": false,
+                        "attribute": false,
+                        "description": "",
+                        "restriction": null,
+                        "fields": []
+                      }
+                    ],
+                    "restriction": null
+                  }
+                }
+              ]
+            },
+            "faults": []
+          }
+        ]
+      }
+    ],
+    "types": [
+      {
+        "name": "Element",
+        "kind": "complex",
+        "anchor": "wsdl-type-Element",
+        "description": "Un élément de test.",
+        "base": null,
+        "derivation": "",
+        "content": null,
+        "fields": [
+          {
+            "name": "identifiant",
+            "type": {
+              "before": "",
+              "name": "string",
+              "after": "",
+              "anchor": "",
+              "undescribed": false
+            },
+            "required": true,
+            "repeated": false,
+            "choice": false,
+            "attribute": false,
+            "description": "Identifiant de l'élément.",
+            "restriction": null,
+            "fields": []
+          },
+          {
+            "name": "libelle",
+            "type": {
+              "before": "",
+              "name": "string",
+              "after": "",
+              "anchor": "",
+              "undescribed": false
+            },
+            "required": false,
+            "repeated": false,
+            "choice": false,
+            "attribute": false,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          },
+          {
+            "name": "statut",
+            "type": {
+              "before": "",
+              "name": "StatutElement",
+              "after": "",
+              "anchor": "wsdl-type-StatutElement",
+              "undescribed": false
+            },
+            "required": true,
+            "repeated": false,
+            "choice": false,
+            "attribute": false,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          }
+        ],
+        "restriction": null
+      },
+      {
+        "name": "StatutElement",
+        "kind": "simple",
+        "anchor": "wsdl-type-StatutElement",
+        "description": "",
+        "base": {
+          "before": "",
+          "name": "string",
+          "after": "",
+          "anchor": "",
+          "undescribed": false
+        },
+        "derivation": "restriction",
+        "content": null,
+        "fields": [],
+        "restriction": {
+          "values": [
+            "ACTIF",
+            "INACTIF"
+          ],
+          "facets": [],
+          "item": null,
+          "members": []
+        }
+      },
+      {
+        "name": "CreerElementReponse",
+        "kind": "element",
+        "anchor": "wsdl-element-CreerElementReponse",
+        "description": "",
+        "base": {
+          "before": "",
+          "name": "Element",
+          "after": "",
+          "anchor": "wsdl-type-Element",
+          "undescribed": false
+        },
+        "derivation": "type",
+        "content": null,
+        "fields": [],
+        "restriction": null
+      },
+      {
+        "name": "CreerElementRequete",
+        "kind": "element",
+        "anchor": "wsdl-element-CreerElementRequete",
+        "description": "",
+        "base": null,
+        "derivation": "",
+        "content": null,
+        "fields": [
+          {
+            "name": "element",
+            "type": {
+              "before": "",
+              "name": "Element",
+              "after": "",
+              "anchor": "wsdl-type-Element",
+              "undescribed": false
+            },
+            "required": true,
+            "repeated": false,
+            "choice": false,
+            "attribute": false,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          }
+        ],
+        "restriction": null
+      },
+      {
+        "name": "ErreurElement",
+        "kind": "element",
+        "anchor": "wsdl-element-ErreurElement",
+        "description": "",
+        "base": null,
+        "derivation": "",
+        "content": null,
+        "fields": [
+          {
+            "name": "raison",
+            "type": {
+              "before": "",
+              "name": "string",
+              "after": "",
+              "anchor": "",
+              "undescribed": false
+            },
+            "required": true,
+            "repeated": false,
+            "choice": false,
+            "attribute": false,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          }
+        ],
+        "restriction": null
+      },
+      {
+        "name": "LireElementReponse",
+        "kind": "element",
+        "anchor": "wsdl-element-LireElementReponse",
+        "description": "",
+        "base": null,
+        "derivation": "",
+        "content": null,
+        "fields": [
+          {
+            "name": "element",
+            "type": {
+              "before": "",
+              "name": "Element",
+              "after": "",
+              "anchor": "wsdl-type-Element",
+              "undescribed": false
+            },
+            "required": true,
+            "repeated": false,
+            "choice": false,
+            "attribute": false,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          }
+        ],
+        "restriction": null
+      },
+      {
+        "name": "LireElementRequete",
+        "kind": "element",
+        "anchor": "wsdl-element-LireElementRequete",
+        "description": "",
+        "base": null,
+        "derivation": "",
+        "content": null,
+        "fields": [
+          {
+            "name": "identifiant",
+            "type": {
+              "before": "",
+              "name": "string",
+              "after": "",
+              "anchor": "",
+              "undescribed": false
+            },
+            "required": true,
+            "repeated": false,
+            "choice": false,
+            "attribute": false,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          }
+        ],
+        "restriction": null
+      }
+    ],
+    "imports": []
+  },
+  "riche": {
+    "kind": "wsdl",
+    "name": "Riche",
+    "description": "",
+    "services": [],
+    "interfaces": [],
+    "types": [
+      {
+        "name": "Noeud",
+        "kind": "complex",
+        "anchor": "wsdl-type-Noeud",
+        "description": "",
+        "base": null,
+        "derivation": "",
+        "content": null,
+        "fields": [
+          {
+            "name": "nom",
+            "type": {
+              "before": "",
+              "name": "string",
+              "after": "",
+              "anchor": "",
+              "undescribed": false
+            },
+            "required": true,
+            "repeated": false,
+            "choice": false,
+            "attribute": false,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          },
+          {
+            "name": "enfants",
+            "type": {
+              "before": "",
+              "name": "Noeud",
+              "after": "",
+              "anchor": "wsdl-type-Noeud",
+              "undescribed": false
+            },
+            "required": false,
+            "repeated": true,
+            "choice": false,
+            "attribute": false,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          },
+          {
+            "name": "adresse",
+            "type": {
+              "before": "",
+              "name": "",
+              "after": "",
+              "anchor": "",
+              "undescribed": false
+            },
+            "required": true,
+            "repeated": false,
+            "choice": false,
+            "attribute": false,
+            "description": "",
+            "restriction": null,
+            "fields": [
+              {
+                "name": "rue",
+                "type": {
+                  "before": "",
+                  "name": "string",
+                  "after": "",
+                  "anchor": "",
+                  "undescribed": false
+                },
+                "required": true,
+                "repeated": false,
+                "choice": false,
+                "attribute": false,
+                "description": "",
+                "restriction": null,
+                "fields": []
+              },
+              {
+                "name": "pays",
+                "type": {
+                  "before": "",
+                  "name": "Inconnu",
+                  "after": "",
+                  "anchor": "",
+                  "undescribed": true
+                },
+                "required": false,
+                "repeated": false,
+                "choice": false,
+                "attribute": false,
+                "description": "",
+                "restriction": null,
+                "fields": []
+              }
+            ]
+          },
+          {
+            "name": "courriel",
+            "type": {
+              "before": "",
+              "name": "string",
+              "after": "",
+              "anchor": "",
+              "undescribed": false
+            },
+            "required": false,
+            "repeated": false,
+            "choice": true,
+            "attribute": false,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          },
+          {
+            "name": "telephone",
+            "type": {
+              "before": "",
+              "name": "Telephone",
+              "after": "",
+              "anchor": "wsdl-type-Telephone",
+              "undescribed": false
+            },
+            "required": false,
+            "repeated": false,
+            "choice": true,
+            "attribute": false,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          },
+          {
+            "name": "version",
+            "type": {
+              "before": "",
+              "name": "int",
+              "after": "",
+              "anchor": "",
+              "undescribed": false
+            },
+            "required": true,
+            "repeated": false,
+            "choice": false,
+            "attribute": true,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          }
+        ],
+        "restriction": null
+      },
+      {
+        "name": "NoeudDate",
+        "kind": "complex",
+        "anchor": "wsdl-type-NoeudDate",
+        "description": "",
+        "base": {
+          "before": "",
+          "name": "Noeud",
+          "after": "",
+          "anchor": "wsdl-type-Noeud",
+          "undescribed": false
+        },
+        "derivation": "extension",
+        "content": null,
+        "fields": [
+          {
+            "name": "date",
+            "type": {
+              "before": "",
+              "name": "date",
+              "after": "",
+              "anchor": "",
+              "undescribed": false
+            },
+            "required": true,
+            "repeated": false,
+            "choice": false,
+            "attribute": false,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          }
+        ],
+        "restriction": null
+      },
+      {
+        "name": "Codes",
+        "kind": "simple",
+        "anchor": "wsdl-type-Codes",
+        "description": "",
+        "base": null,
+        "derivation": "",
+        "content": null,
+        "fields": [],
+        "restriction": {
+          "values": [],
+          "facets": [],
+          "item": {
+            "before": "",
+            "name": "Telephone",
+            "after": "",
+            "anchor": "wsdl-type-Telephone",
+            "undescribed": false
+          },
+          "members": []
+        }
+      },
+      {
+        "name": "Telephone",
+        "kind": "simple",
+        "anchor": "wsdl-type-Telephone",
+        "description": "",
+        "base": {
+          "before": "",
+          "name": "string",
+          "after": "",
+          "anchor": "",
+          "undescribed": false
+        },
+        "derivation": "restriction",
+        "content": null,
+        "fields": [],
+        "restriction": {
+          "values": [],
+          "facets": [
+            {
+              "facet": "maxLength",
+              "value": "10"
+            },
+            {
+              "facet": "pattern",
+              "value": "[0-9]{10}"
+            }
+          ],
+          "item": null,
+          "members": []
+        }
+      },
+      {
+        "name": "Racine",
+        "kind": "element",
+        "anchor": "wsdl-element-Racine",
+        "description": "",
+        "base": {
+          "before": "",
+          "name": "Noeud",
+          "after": "",
+          "anchor": "wsdl-type-Noeud",
+          "undescribed": false
+        },
+        "derivation": "type",
+        "content": null,
+        "fields": [],
+        "restriction": null
+      }
+    ],
+    "imports": [
+      "types-communs.xsd",
+      "https://exemple.test/commun.wsdl"
+    ]
+  }
+}

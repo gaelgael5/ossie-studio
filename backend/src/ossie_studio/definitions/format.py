@@ -19,6 +19,8 @@ definition: |
   Client ayant passé une commande dans les 12 derniers mois.
 synonymes:
 - client en activité
+langue: fr                    ← fr ou en, choisie dans la fiche (ticket 071aa423)
+pluriels: false               ← pluriels calculés coupés (ticket 071aa423)
 domaine: Ventes
 responsable: Direction commerciale
 objets:                       ← objets de la cartographie concernés (ticket 8b25f7c6)
@@ -96,11 +98,25 @@ class Definition:
     # Datasets de domaine et champs d'assets (ticket 68678a0d).
     datasets: tuple[DatasetRef, ...] = ()
     fields: tuple[FieldRef, ...] = ()
+    # Ticket 071aa423 : la langue choisie par la personne (`fr`, `en`), vide tant
+    # qu'elle n'a rien choisi — la langue détectée s'applique alors (`definitions.language`),
+    # et un synonyme ajouté plus tard peut encore la faire changer.
+    language: str = ""
+    # Faux : la case « pas de pluriel » est cochée (terme invariable, sigle).
+    plurals: bool = True
 
     def mapping(self) -> dict[str, Any]:
         out: dict[str, Any] = {"cle": self.key, "terme": self.term, "definition": self.text}
         if self.synonyms:
             out["synonymes"] = list(self.synonyms)
+        # Écrites seulement quand elles s'écartent du défaut (ticket 071aa423) : une
+        # définition d'avant reste identique octet pour octet. Les pluriels calculés ne
+        # s'écrivent jamais — corriger une règle corrige tout le glossaire sans réécrire
+        # les fichiers.
+        if self.language:
+            out["langue"] = self.language
+        if not self.plurals:
+            out["pluriels"] = False
         if self.domain:
             out["domaine"] = self.domain
         if self.owner:
@@ -193,6 +209,25 @@ SYNONYMS_INVALID = "definition_synonyms_invalid"
 OBJECTS_INVALID = "definition_objects_invalid"
 DATASETS_INVALID = "definition_datasets_invalid"
 FIELDS_INVALID = "definition_fields_invalid"
+LANGUAGE_INVALID = "definition_language_invalid"
+PLURALS_INVALID = "definition_plurals_invalid"
+# Les langues dont Ossie connaît les pluriels (ticket 071aa423) ; d'autres sont hors ticket.
+LANGUAGES = ("fr", "en")
+
+
+def _language(raw: Any) -> tuple[str, bool]:
+    """La langue enregistrée (vide : non choisie), et faux si la valeur n'en est pas une."""
+    if raw is None:
+        return "", True
+    return (raw, True) if raw in LANGUAGES else ("", False)
+
+
+def _plurals_flag(raw: Any) -> tuple[bool, bool]:
+    """La case des pluriels (absente : calculés), et faux si ce n'est pas un booléen YAML.
+    Strict : `0` ou `"non"` ne sont pas lus comme faux, la validation les signale."""
+    if raw is None:
+        return True, True
+    return (raw, True) if isinstance(raw, bool) else (True, False)
 
 
 def parse_definition(text: str) -> tuple[Definition, tuple[str, ...]]:
@@ -219,6 +254,14 @@ def parse_definition(text: str) -> tuple[Definition, tuple[str, ...]]:
     fields, fields_ok = parse_fields(data.get("champs"))
     if not fields_ok:
         invalid.append(FIELDS_INVALID)
+    # Une valeur invalide écrite à la main est lue comme absente (langue détectée,
+    # pluriels calculés) et signalée par la validation avant publication.
+    language, language_ok = _language(data.get("langue"))
+    if not language_ok:
+        invalid.append(LANGUAGE_INVALID)
+    plurals, plurals_ok = _plurals_flag(data.get("pluriels"))
+    if not plurals_ok:
+        invalid.append(PLURALS_INVALID)
     definition = Definition(
         key=_text(data.get("cle")),
         term=_text(data.get("terme")).strip(),
@@ -229,6 +272,8 @@ def parse_definition(text: str) -> tuple[Definition, tuple[str, ...]]:
         objects=objects,
         datasets=datasets,
         fields=fields,
+        language=language,
+        plurals=plurals,
     )
     return definition, tuple(invalid)
 
@@ -446,6 +491,7 @@ def _cleaned(definition: Definition) -> Definition:
         objects=objects,
         datasets=datasets,
         fields=fields,
+        language=definition.language.strip(),
     )
 
 
@@ -531,6 +577,11 @@ def save_definition(
         raise DefinitionError("definition_term_missing", key=key)
     if not definition.text:
         raise DefinitionError("definition_text_missing", key=key)
+    # Ticket 071aa423 : mêmes refus que la validation avant publication.
+    if definition.language and definition.language not in LANGUAGES:
+        raise DefinitionError(LANGUAGE_INVALID, key=key, value=definition.language)
+    if not isinstance(definition.plurals, bool):
+        raise DefinitionError(PLURALS_INVALID, key=key)
     clash = conflicts(definition, found.definitions)
     if clash:
         raise DefinitionError(clash[0].code, **clash[0].args(key))

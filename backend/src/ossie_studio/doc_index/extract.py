@@ -90,7 +90,9 @@ from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 # cartographie, montrés par la liste des objets (ticket 77a27410). 25 : fichiers d'un
 # domaine, un jeu par dataset et un `<domaine>.domain.yaml` (ticket 8962ed8d). 26 :
 # dépendances d'une vue SQL (`x-depends-on`) lues comme références du raw (08/12/2026).
-INDEXER_VERSION = 26
+# 27 : trigramme des objets de la cartographie (`_key`), montré et cherché par la liste des
+# objets (ticket 77a0c330).
+INDEXER_VERSION = 27
 
 ANY_TYPE = "*"
 
@@ -248,6 +250,8 @@ def _carto_objet(m: re.Match[str], data: bytes) -> IndexedFile:
             "properties": shown_properties(obj.properties),
             # Badges et filtre par tag de la liste (ticket 77a27410).
             "tags": list(obj.tags or ()),
+            # Vignette, colonne et recherche de la liste (ticket 77a0c330) ; "" : aucun.
+            "trigram": obj.trigram or "",
         }
     document = IndexedDocument(
         "carto_objet", {"type": type_slug, "key": key}, _text(doc.get("nom")) or key, fields

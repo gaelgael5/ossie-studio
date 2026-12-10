@@ -58,7 +58,7 @@ _RECORD_KINDS = ("record", "error")
 
 # Types primitifs d'Avro, en JSON Schema (mêmes formats numériques que les parseurs
 # de code). `bytes` n'a pas d'équivalent : une chaîne, le type d'origine gardé.
-_PRIMITIVES: dict[str, dict[str, Any]] = {
+PRIMITIVES: dict[str, dict[str, Any]] = {
     "null": {"type": "null"},
     "boolean": {"type": "boolean"},
     "int": {"type": "integer", "format": "int32"},
@@ -108,11 +108,18 @@ class NamedType:
 
 @dataclass(frozen=True)
 class Message:
-    """Un message d'un protocole et les schémas qu'il reçoit, renvoie ou lève, chacun
-    avec l'espace de noms dans lequel ses références se lisent."""
+    """Un message d'un protocole et les schémas qu'il reçoit, renvoie ou lève (`schemas`,
+    lus dans l'espace de noms du protocole). Pour la lecture facile (ticket c25b606e) :
+    sa documentation, ses paramètres (tels qu'écrits : `name`, `type`, `doc`, `default`),
+    sa réponse, ses erreurs, et s'il est sans réponse (`one-way`)."""
 
     name: str
     schemas: tuple[Any, ...]
+    doc: str = ""
+    request: tuple[dict[str, Any], ...] = ()
+    response: Any = "null"
+    errors: tuple[Any, ...] = ()
+    one_way: bool = False
 
 
 @dataclass
@@ -122,6 +129,7 @@ class AvroContract:
     title: str = ""  # nom du protocole, ou nom complet du premier type nommé
     protocol: str = ""
     namespace: str = ""  # espace de noms du protocole (vide pour un `.avsc`)
+    doc: str = ""  # documentation du protocole
     types: dict[str, NamedType] = field(default_factory=dict)
     messages: list[Message] = field(default_factory=list)
 
@@ -190,7 +198,7 @@ def _fail(pointer: str, message: str) -> ParserError:
     return ParserError("syntax", f"{pointer} : {message}")
 
 
-def _fullname(node: dict[str, Any], space: str) -> tuple[str, str, str]:
+def full_name(node: dict[str, Any], space: str) -> tuple[str, str, str]:
     """(nom complet, nom court, espace de noms) d'une définition de type nommé : un nom
     pointé porte son espace de noms ; sinon `namespace`, sinon l'espace englobant."""
     name = str(node["name"])
@@ -239,7 +247,7 @@ class _Reader:
     def named(self, node: dict[str, Any], space: str, pointer: str) -> None:
         if not isinstance(node.get("name"), str) or not node["name"]:
             raise _fail(pointer, f"{node['type']} sans « name »")
-        fullname, name, namespace = _fullname(node, space)
+        fullname, name, namespace = full_name(node, space)
         if fullname in self.contract.types:
             raise _fail(pointer, f"type {fullname} défini deux fois")
         kind = str(node["type"])
@@ -263,6 +271,12 @@ class _Reader:
                 raise _fail(pointer, f"enum {fullname} : « symbols » doit être une liste de noms")
         elif not isinstance(node.get("size"), int) or isinstance(node.get("size"), bool):
             raise _fail(pointer, f"fixed {fullname} : « size » doit être un entier")
+
+
+def _doc(node: dict[str, Any]) -> str:
+    """La documentation (`doc`) d'un protocole, d'un message : du texte, ou rien."""
+    doc = node.get("doc")
+    return doc if isinstance(doc, str) else ""
 
 
 def _load(raw: bytes) -> Any:
@@ -292,7 +306,7 @@ def read_protocol(raw: bytes) -> AvroContract:
     protocol, space = doc["protocol"], namespace if isinstance(namespace, str) else ""
     if "." in protocol and not space:
         space = protocol.rsplit(".", 1)[0]
-    contract = AvroContract(title=protocol, protocol=protocol, namespace=space)
+    contract = AvroContract(title=protocol, protocol=protocol, namespace=space, doc=_doc(doc))
     reader = _Reader(contract)
     types = doc.get("types")
     if not isinstance(types, list):
@@ -324,7 +338,17 @@ def read_protocol(raw: bytes) -> AvroContract:
         for rank, error in enumerate(errors):
             reader.walk(error, space, f"{where}/errors/{rank}")
         schemas.extend(errors)
-        contract.messages.append(Message(str(name), tuple(schemas)))
+        contract.messages.append(
+            Message(
+                str(name),
+                tuple(schemas),
+                doc=_doc(message),
+                request=tuple(request),
+                response=response,
+                errors=tuple(errors),
+                one_way=message.get("one-way") is True,
+            )
+        )
     return contract
 
 
@@ -351,7 +375,7 @@ def _used_types(contract: AvroContract, node: Any, space: str, out: set[str]) ->
     """Les types nommés qu'un schéma cite directement (tableaux, maps et unions
     traversés ; pas les champs d'un record)."""
     if isinstance(node, str):
-        if node not in _PRIMITIVES:
+        if node not in PRIMITIVES:
             out.add(contract.resolve(node, space))
     elif isinstance(node, list):
         for branch in node:
@@ -359,7 +383,7 @@ def _used_types(contract: AvroContract, node: Any, space: str, out: set[str]) ->
     elif isinstance(node, dict):
         kind = node.get("type")
         if kind in _NAMED_KINDS:
-            out.add(_fullname(node, space)[0])
+            out.add(full_name(node, space)[0])
         elif kind == "array":
             _used_types(contract, node.get("items"), space, out)
         elif kind == "map":
@@ -408,7 +432,7 @@ def _logical(base: dict[str, Any], node: dict[str, Any]) -> dict[str, Any]:
 class _Converter:
     """Schémas Avro → JSON Schema 2020-12 :
 
-    - primitifs vers leurs équivalents (`_PRIMITIVES`) ; types logiques (`_LOGICAL`) ;
+    - primitifs vers leurs équivalents (`PRIMITIVES`) ; types logiques (`_LOGICAL`) ;
     - union avec `null` → propriété facultative ; autres unions → `oneOf` ;
     - `array` → `array` (`items`) ; `map` → `object` (`additionalProperties`) ;
     - type nommé → `$ref` vers son schéma ; `doc` → `description` ; `default` repris ;
@@ -419,8 +443,8 @@ class _Converter:
         self.unresolved: set[str] = set()
 
     def reference(self, ref: str, space: str) -> dict[str, Any]:
-        if ref in _PRIMITIVES:
-            return dict(_PRIMITIVES[ref])
+        if ref in PRIMITIVES:
+            return dict(PRIMITIVES[ref])
         fullname = self.contract.resolve(ref, space)
         if fullname in self.contract.types:
             return {"$ref": _dest(self.prefix, fullname)}
@@ -435,7 +459,7 @@ class _Converter:
             return branches[0] if len(branches) == 1 else {"oneOf": branches}
         kind = node["type"]
         if kind in _NAMED_KINDS:
-            return {"$ref": _dest(self.prefix, _fullname(node, space)[0])}
+            return {"$ref": _dest(self.prefix, full_name(node, space)[0])}
         if kind == "array":
             return {"type": "array", "items": self.schema(node["items"], space)}
         if kind == "map":

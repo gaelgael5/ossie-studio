@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router-dom'
 import { companionMcpApi, sessionCapabilities } from '../apiClient'
 import type {
+  CompanionMcpAccessMode,
   CompanionMcpAdmin,
   CompanionMcpLimits,
   CompanionMcpServer,
@@ -18,6 +19,7 @@ import { ErrorList } from '../components/ErrorList'
 import { MY_MCP_KEY, McpAccess } from '../companion/McpAccess'
 import { McpOAuthReturn } from '../companion/McpOAuthReturn'
 import { useSession } from '../hooks'
+import { McpAccessModes } from './CompanionMcpAccessModes'
 
 // MCP supplémentaires des compagnons (epic « Compagnons — lot 2 », ticket e1c4c9ae ;
 // Gael : « L'admin valide. […] Pour tout le monde. Il valide surtout l'URL et le
@@ -634,7 +636,14 @@ function ServerPanel({
           />
         </>
       ) : null}
-      <ToolsEditor server={server} readOnly={readOnly} onSaved={onSaved} />
+      {/* Ticket 21ea221f : accès individuel, global, ou les deux, chacun avec ses outils. */}
+      <McpAccessModes server={server} readOnly={readOnly} onSaved={onSaved} />
+      {server.individual_access !== false ? (
+        <ToolsEditor key="individual" server={server} mode="individual" readOnly={readOnly} onSaved={onSaved} />
+      ) : null}
+      {server.global_access ? (
+        <ToolsEditor key="global" server={server} mode="global" readOnly={readOnly} onSaved={onSaved} />
+      ) : null}
     </section>
   )
 }
@@ -650,8 +659,12 @@ type ToolRow = {
   missing: boolean
 }
 
-function storedRows(server: CompanionMcpServer): ToolRow[] {
-  return server.tools.map((tool) => ({
+function storedTools(server: CompanionMcpServer, mode: CompanionMcpAccessMode) {
+  return mode === 'global' ? (server.global_tools ?? []) : server.tools
+}
+
+function storedRows(server: CompanionMcpServer, mode: CompanionMcpAccessMode): ToolRow[] {
+  return storedTools(server, mode).map((tool) => ({
     name: tool.name,
     description: '',
     hint: false,
@@ -680,21 +693,24 @@ function mergeRows(current: ToolRow[], listing: CompanionMcpToolListing): ToolRo
   return [...exposed, ...gone]
 }
 
-/** Les outils autorisés : aucun par défaut ; « lecture seule » dispense de confirmation. */
+/** Les outils autorisés d'un mode d'accès : aucun par défaut ; « lecture seule » dispense
+ * de confirmation. Deux listes à part (ticket 21ea221f) : l'accès global et l'individuel. */
 function ToolsEditor({
   server,
+  mode,
   readOnly,
   onSaved,
 }: {
   server: CompanionMcpServer
+  mode: CompanionMcpAccessMode
   readOnly: boolean
   onSaved: (notice: string) => void
 }) {
   const { t } = useTranslation()
-  const [rows, setRows] = useState<ToolRow[]>(() => storedRows(server))
+  const [rows, setRows] = useState<ToolRow[]>(() => storedRows(server, mode))
   const [listing, setListing] = useState<CompanionMcpToolListing | null>(null)
   const read = useMutation({
-    mutationFn: () => companionMcpApi.readTools(server.id),
+    mutationFn: () => companionMcpApi.readTools(server.id, mode),
     onSuccess: (next) => {
       setListing(next)
       setRows((current) => mergeRows(current, next))
@@ -702,22 +718,42 @@ function ToolsEditor({
   })
   const chosen = rows.filter((row) => row.allowed).map((row) => ({ name: row.name, read_only: row.readOnly }))
   const save = useMutation({
-    mutationFn: () => companionMcpApi.setTools(server.id, chosen),
+    mutationFn: () => companionMcpApi.setTools(server.id, chosen, mode),
     onSuccess: (saved) =>
-      onSaved(t('companionMcpAdminToolsSaved', { label: saved.label, count: saved.tools?.length ?? 0 })),
+      onSaved(
+        t('companionMcpAdminToolsSaved', {
+          label: saved.label,
+          count: storedTools(saved, mode).length,
+        }),
+      ),
   })
-  const stored = new Map(server.tools.map((tool) => [tool.name, tool.read_only]))
+  const stored = new Map(storedTools(server, mode).map((tool) => [tool.name, tool.read_only]))
   const dirty = chosen.length !== stored.size || chosen.some((tool) => stored.get(tool.name) !== tool.read_only)
   const change = (name: string, patch: Partial<ToolRow>) => {
     save.reset()
     setRows((current) => current.map((row) => (row.name === name ? { ...row, ...patch } : row)))
   }
   const failure = read.error ?? save.error
-  const title = t('companionMcpAdminToolsTitle')
+  const global = mode === 'global'
+  const title = t(
+    global
+      ? 'companionMcpAdminGlobalToolsTitle'
+      : server.global_access
+        ? 'companionMcpAdminIndividualToolsTitle'
+        : 'companionMcpAdminToolsTitle',
+  )
+  // Décision 6 du ticket 21ea221f : un outil qui écrit, permis sur l'accès global, agit
+  // dans le service distant sous l'identité du compte de cet accès, pas de la personne.
+  const writesAsGlobal = global && chosen.some((tool) => !tool.read_only)
   return (
     <div className="stack" role="group" aria-label={title}>
       <h4 className="panel-title">{title}</h4>
-      <p className="muted small">{t('companionMcpAdminToolsIntro')}</p>
+      <p className="muted small">{t(global ? 'companionMcpAdminGlobalToolsIntro' : 'companionMcpAdminToolsIntro')}</p>
+      {writesAsGlobal ? (
+        <p className="field-hint warn-note" role="note">
+          {t('companionMcpAdminGlobalWriteWarning')}
+        </p>
+      ) : null}
       <ErrorList messages={failure ? errorMessages(t, failure) : []} />
       {!readOnly ? (
         <div className="row">

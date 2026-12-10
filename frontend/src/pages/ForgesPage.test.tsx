@@ -88,3 +88,31 @@ describe('ForgesPage : « Tester »', () => {
     expect(dbTest).toBeEnabled()
   })
 })
+
+// Ticket 0c59c37d : la case « supprimer aussi le secret » n'est proposée que si le serveur
+// supprimera vraiment le secret (`secret_deletable`) ; il répond 204 même quand il le garde.
+describe('ForgesPage : supprimer aussi le secret (ticket 0c59c37d)', () => {
+  const forgeDelete = async () => {
+    await screen.findByText('GitLab interne')
+    const [forgeButton] = await screen.findAllByRole('button', { name: 'Supprimer' })
+    await userEvent.click(forgeButton)
+  }
+
+  it('secret que le serveur gardera : la case n’est pas proposée', async () => {
+    await i18n.changeLanguage('fr')
+    setup({ '/api/connections': [ok({ connections: [{ ...FORGE, secret_deletable: false }] })] })
+    await forgeDelete()
+    expect(screen.getByRole('button', { name: 'Confirmer la suppression' })).toBeInTheDocument()
+    expect(screen.queryByRole('checkbox')).toBeNull()
+  })
+
+  it('secret que la personne peut supprimer : la case est proposée et part avec la suppression', async () => {
+    await i18n.changeLanguage('fr')
+    setup({ '/api/connections': [ok({ connections: [{ ...FORGE, secret_deletable: true }] })] })
+    await forgeDelete()
+    await userEvent.click(screen.getByRole('checkbox'))
+    await userEvent.click(screen.getByRole('button', { name: 'Confirmer la suppression' }))
+    const calls = () => vi.mocked(fetch).mock.calls.map(([path, init]) => `${init?.method ?? 'GET'} ${String(path)}`)
+    await waitFor(() => expect(calls()).toContain('DELETE /api/connections/c1?delete_secret=true'))
+  })
+})

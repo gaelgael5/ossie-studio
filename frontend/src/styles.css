@@ -2207,6 +2207,16 @@ td .raw-ref-menu {
   border: 1px solid var(--warn-border);
   border-radius: var(--radius-sm);
 }
+.raw-graph-rendering {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.raw-class-diagram-export {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
 .raw-graph-controls {
   display: flex;
   flex-wrap: wrap;
@@ -4037,6 +4047,11 @@ td.cell-error {
 .carto-key {
   align-self: flex-start;
 }
+/* Trigramme (`_key`, ticket 77a0c330) : distinct de la clé d'un coup d'œil. */
+.carto-trigram {
+  font-weight: 600;
+  letter-spacing: 0.08em;
+}
 .carto-excerpt {
   margin: 0;
   color: var(--muted);
@@ -4295,6 +4310,17 @@ td.cell-error {
 /* Relations de la cartographie (ticket b58a0a13). */
 .carto-object-card {
   position: relative;
+}
+/* Propriétaire d'un contrat : la vignette de l'onglet Objets, à sa largeur de grille plutôt
+   qu'étirée sur toute la fiche (une vignette de 900 px ne se lit plus comme une vignette). */
+.contract-owner-card {
+  width: 100%;
+  max-width: 340px;
+}
+button.contract-owner-card {
+  min-height: 112px;
+  font: inherit;
+  font-weight: 600;
 }
 .carto-card-cover {
   position: absolute;
@@ -5336,6 +5362,69 @@ urban-class {
   margin: 0;
   padding: 2px 8px;
   font-size: 0.85rem;
+}
+/* Diagramme d'un domaine (ticket ca36a0b8) : le dessin, et les propriétés de la sélection
+   à sa droite. */
+.domain-diagram {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 340px);
+  gap: 16px;
+  align-items: start;
+}
+.domain-diagram-canvas {
+  min-width: 0;
+}
+.domain-diagram-props {
+  min-width: 0;
+  max-height: 68vh;
+  overflow: auto;
+}
+@media (max-width: 1000px) {
+  .domain-diagram {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+/* Onglet « Diagramme » d'un domaine : la liste des diagrammes (domaine entier, dataset,
+   diagrammes ajoutés, ticket 579e0064) à gauche, le diagramme choisi à droite. */
+.domain-diagrams {
+  display: grid;
+  grid-template-columns: minmax(180px, 240px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.domain-diagrams-main {
+  min-width: 0;
+}
+.domain-diagrams-nav .btn-link.active {
+  font-weight: 600;
+  color: var(--primary);
+}
+/* Le domaine d'un dataset venu d'un autre domaine. */
+.pill-domain {
+  color: var(--primary);
+  border-color: var(--primary);
+}
+.added-diagram-panels {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+.added-diagram-panels > .panel + .panel {
+  margin-top: 0;
+}
+.added-diagram-offer {
+  max-height: 260px;
+  overflow: auto;
+}
+.added-diagram-link-form {
+  align-items: flex-end;
+  flex-wrap: wrap;
+}
+@media (max-width: 1000px) {
+  .domain-diagrams {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 /* Aperçu d'une séquence sur sa vignette : mêmes traits que les aperçus BPMN et DMN. */
 .carto-seq-preview-box {
@@ -10251,4 +10340,15 @@ a.theme-row-label:hover {
 }
 .gql-fields td:first-child {
   white-space: nowrap;
+}
+
+/* Lectures faciles WSDL et Avro (tickets 48c488ed, c25b606e) : la documentation du fichier
+   est du texte, ses lignes sont gardées ; une partie de message et sa structure. */
+.readable-text {
+  white-space: pre-line;
+}
+
+.wsdl-part + .wsdl-part,
+.wsdl-faults {
+  margin-top: 8px;
 }

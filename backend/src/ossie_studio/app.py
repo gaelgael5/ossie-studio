@@ -23,6 +23,7 @@ from ossie_studio.api.agent_connections import router as api_agent_connections_r
 from ossie_studio.api.agent_profiles import router as api_agent_profiles_router
 from ossie_studio.api.api_keys import router as api_api_keys_router
 from ossie_studio.api.app_settings import router as api_settings_router
+from ossie_studio.api.app_title import router as api_app_title_router
 from ossie_studio.api.audit import router as api_audit_router
 from ossie_studio.api.branch_watch import router as api_branch_watch_router
 from ossie_studio.api.branches import router as api_branches_router
@@ -68,10 +69,13 @@ from ossie_studio.api.classification_rules import (
 )
 from ossie_studio.api.classification_rules import router as api_classification_rules_router
 from ossie_studio.api.classifications import router as api_classifications_router
+from ossie_studio.api.companion_choice import router as api_companion_choice_router
+from ossie_studio.api.companion_choice_rules import router as api_companion_choice_rules_router
 from ossie_studio.api.companion_connections import router as api_companion_connections_router
 from ossie_studio.api.companion_imports import router as api_companion_imports_router
 from ossie_studio.api.companion_journal import router as api_companion_journal_router
 from ossie_studio.api.companion_mcp import router as api_companion_mcp_router
+from ossie_studio.api.companion_personal_keys import router as api_companion_personal_keys_router
 from ossie_studio.api.companion_roles import router as api_companion_roles_router
 from ossie_studio.api.companion_skills import router as api_companion_skills_router
 from ossie_studio.api.companions import router as api_companions_router
@@ -143,13 +147,16 @@ from ossie_studio.api_keys.service import db_purge_revoked_keys, resolve_api_key
 from ossie_studio.branch_watch.scheduler import BranchWatcher
 from ossie_studio.branch_watch.service import KnownCommits
 from ossie_studio.cartographie import format as _carto_format  # noqa: F401 — migration au brouillon
-from ossie_studio.companions.catalog import GITHUB_COPILOT
+from ossie_studio.companions.catalog import CLAUDE, GITHUB_COPILOT, OPENAI
+from ossie_studio.companions.claude import ClaudeRuntime
 from ossie_studio.companions.copilot import CopilotRuntime
+from ossie_studio.companions.openai_engine import OpenAIRuntime
 from ossie_studio.companions.service import db_purge_companion_tokens, resolve_companion_token
 from ossie_studio.companions.sessions import CompanionSessions
 from ossie_studio.companions.turns import TurnJobs
 from ossie_studio.config import Settings
 from ossie_studio.contrats import rules as _contract_rules  # noqa: F401 — règle de publication des contrats
+from ossie_studio.contrats.pdf.cache import PdfCache
 from ossie_studio.crypto import CryptoService
 from ossie_studio.db import PoolBusyError, create_pool
 from ossie_studio.db.migrate import run_migrations
@@ -368,6 +375,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         settings.work_volume_path, read_follows_forge=settings.git_read_follows_forge
     )
     app.state.draft_views = DraftViewManager(app.state.workdir_manager)
+    # PDF de contrat déjà produits, resservis tant que leur contenu ne change pas (8fd811ef).
+    app.state.pdf_cache = PdfCache(settings.pdf_cache_max_bytes)
     app.state.source_downloader = SourceDownloader(
         settings.sources_volume_path,
         git_timeout=settings.source_git_timeout_seconds,
@@ -389,6 +398,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # appel : les tests la remplacent après la création de l'application.
     app.state.companion_runtimes = {
         GITHUB_COPILOT: CopilotRuntime(lambda: app.state.http_client_factory()),
+        # Moteur Claude sur les connexions au protocole Anthropic (ticket 9ab86ed6).
+        CLAUDE: ClaudeRuntime(),
+        # Moteur « OpenAI et compatibles » sur les connexions au protocole OpenAI (ticket
+        # a9f3cfea). Sa création coupe le traçage du SDK pour tout le processus.
+        OPENAI: OpenAIRuntime(),
     }
 
     @app.get("/api/health")
@@ -414,6 +428,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_session_router)
     app.include_router(api_licences_router)
     app.include_router(api_about_router)
+    app.include_router(api_app_title_router)
     app.include_router(api_secrets_router)
     app.include_router(api_my_secrets_router)
     app.include_router(api_mail_router)
@@ -528,10 +543,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_companions_admin_router)
     app.include_router(api_companion_roles_router)
     app.include_router(api_companion_connections_router)
+    app.include_router(api_companion_choice_router)
+    app.include_router(api_companion_choice_rules_router)
     app.include_router(api_companion_skills_router)
     app.include_router(api_companion_imports_router)
     # MCP supplémentaires des compagnons : back-office et page de chacun (ticket e1c4c9ae).
     app.include_router(api_companion_mcp_router)
+    # Clés personnelles des connexions de modèles (ticket cbcd24b2).
+    app.include_router(api_companion_personal_keys_router)
     app.include_router(api_companions_me_router)
     # Flux OIDC : navigations du navigateur (redirections), pas de l'API JSON.
     app.include_router(oidc_login_router)

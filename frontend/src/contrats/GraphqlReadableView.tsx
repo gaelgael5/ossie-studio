@@ -1,6 +1,7 @@
-import type { MouseEvent, ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { GraphqlArgument, GraphqlField, GraphqlKind, GraphqlRoot, GraphqlTypeText, GraphqlView } from '../apiClient'
+import type { GraphqlArgument, GraphqlField, GraphqlKind, GraphqlRoot, GraphqlView } from '../apiClient'
+import { Required, TypeName } from './ReadableParts'
 
 // Lecture facile d'un contrat GraphQL (ticket docflow 9a218c2b, choix « b » de Gael) : la
 // même vue que la page publique et le PDF, calculée par le serveur
@@ -15,47 +16,6 @@ const ROOT_VERB: Record<GraphqlRoot, string> = { query: 'get', mutation: 'post',
 function Description({ html, className = 'gql-desc' }: { html: string; className?: string }) {
   if (!html) return null
   return <div className={className} dangerouslySetInnerHTML={{ __html: html }} />
-}
-
-/** Va à la description d'un type, dans la vue, sans changer l'adresse de la page. */
-function jump(anchor: string) {
-  return (event: MouseEvent<HTMLAnchorElement>) => {
-    const target = document.getElementById(anchor)
-    if (!target) return
-    event.preventDefault()
-    target.scrollIntoView?.({ block: 'start', behavior: 'smooth' })
-    target.focus({ preventScroll: true })
-  }
-}
-
-function TypeName({ type }: { type: GraphqlTypeText }) {
-  const { t } = useTranslation()
-  const name = type.anchor ? (
-    <a href={`#${type.anchor}`} onClick={jump(type.anchor)}>
-      {type.name}
-    </a>
-  ) : (
-    type.name
-  )
-  return (
-    <span className="gql-type">
-      <code>
-        {type.before}
-        {name}
-        {type.after}
-      </code>
-      {type.undescribed ? <span className="pill">{t('graphqlReadable.undescribed')}</span> : null}
-    </span>
-  )
-}
-
-function Required({ required }: { required: boolean }) {
-  const { t } = useTranslation()
-  return (
-    <span className={`pill ${required ? 'oas-required' : ''}`}>
-      {required ? t('graphqlReadable.required') : t('graphqlReadable.optional')}
-    </span>
-  )
 }
 
 function Arguments({ items }: { items: GraphqlArgument[] }) {
@@ -75,15 +35,15 @@ function Arguments({ items }: { items: GraphqlArgument[] }) {
 
 function Fields({ fields, inputs }: { fields: GraphqlField[]; inputs: boolean }) {
   const { t } = useTranslation()
-  if (fields.length === 0) return <p className="muted">{t('graphqlReadable.noField')}</p>
+  if (fields.length === 0) return <p className="muted">{t('apiReadable.noField')}</p>
   return (
     <div className="table-wrap">
       <table className="table gql-fields">
         <thead>
           <tr>
-            <th>{t('graphqlReadable.field')}</th>
-            <th>{t('graphqlReadable.type')}</th>
-            <th>{t('graphqlReadable.description')}</th>
+            <th>{t('apiReadable.field')}</th>
+            <th>{t('apiReadable.type')}</th>
+            <th>{t('apiReadable.description')}</th>
           </tr>
         </thead>
         <tbody>

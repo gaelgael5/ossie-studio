@@ -347,7 +347,10 @@ def retain_asset_fn(
             raise AssetOriginMissingError(path)
         assets_dir = safe_assets_path(workdir, slug)
         asset_file = assets_dir / path
-        existing = load_asset(asset_file) if asset_file.is_file() else None
+        # Ticket 2850728e : l'asset existant ne se lit que hors lien (`plain_asset_file`) ;
+        # un asset en lien n'est pas lu, son écriture est refusée plus bas.
+        plain = plain_asset_file(workdir, slug, path)
+        existing = load_asset(plain) if plain is not None else None
         asset = build_asset(raw, fields, existing, f"{RAW_DIR}/{path}")
         write_asset(asset_file, asset)
 

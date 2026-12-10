@@ -11,6 +11,7 @@ import type { FieldProblems } from '../referentiels/ValuePanel'
 import { asciiLower, slugify } from '../slug'
 import { ArchimateIcon } from './ArchimateIcon'
 import { FoldedProperties, missingRequired } from './FoldedProperties'
+import { TrigramField, trigramBlocks } from './TrigramField'
 import type { Props } from './FoldedProperties'
 import { NEW_OBJECT_PATH, cartoObjectPath } from './ObjectsTab'
 import { IconButton } from '../components/IconButton'
@@ -105,6 +106,9 @@ export function RelateDialog({
   const [keyTouched, setKeyTouched] = useState(false)
   const [name, setName] = useState('')
   const [nameTouched, setNameTouched] = useState(false)
+  // Trigramme de la relation (ticket 77a0c330 : « ce sont des objets à part entière »),
+  // facultatif dans ce lot.
+  const [trigram, setTrigram] = useState('')
   const [properties, setProperties] = useState<Props>({})
   const [opened, setOpened] = useState<string[]>([])
   const byName = useMemo(() => new Map(catalog.types.map((ty) => [ty.name, ty])), [catalog])
@@ -124,7 +128,7 @@ export function RelateDialog({
       (o) =>
         o.ref !== source.ref &&
         reachable.has(o.type) &&
-        (!needle || asciiLower(`${o.name} ${o.key}`).includes(needle)),
+        (!needle || asciiLower(`${o.name} ${o.key} ${o.trigram ?? ''}`).includes(needle)),
     )
     .slice(0, RESULTS)
   // Créer la cible à la volée : depuis la fiche d'un objet seulement (un éditeur qui
@@ -193,7 +197,16 @@ export function RelateDialog({
   const keyError = !key ? null : !KEY_FORMAT.test(key) ? t('cartoKeyFormat') : taken.has(key) ? t('cartoKeyTaken') : null
   const schema = choice?.object_schema ?? null
   const missing = missingRequired(schema, properties)
-  const ready = Boolean(target && choice && !gesture(choice).disabled && key && !keyError && name.trim() && missing.length === 0)
+  const ready = Boolean(
+    target &&
+      choice &&
+      !gesture(choice).disabled &&
+      key &&
+      !keyError &&
+      name.trim() &&
+      missing.length === 0 &&
+      !trigramBlocks(trigram, objects, null),
+  )
   // Source ou cible verrouillée (ticket fb3e6ee5) : la création est grisée, raison au survol ;
   // le serveur la refuserait de toute façon (403 `object_locked`).
   const lockedEnds = allowed.data?.verrouillees ?? []
@@ -210,6 +223,8 @@ export function RelateDialog({
         properties,
         source: source.ref,
         target: target!.ref,
+        // Absent = aucun trigramme (création) : seulement s'il est saisi.
+        ...(trigram.trim() ? { trigram } : {}),
       }),
     onSuccess: (saved) => {
       // La fenêtre se ferme tout de suite (Gael, 07/12/2026 : « c'est très long ») : les
@@ -231,7 +246,7 @@ export function RelateDialog({
   const problems: FieldProblems = new Map()
   const serverProblems =
     create.error instanceof ApiRequestError && Array.isArray(create.error.body.error_args?.problems)
-      ? (create.error.body.error_args.problems as { code: string; field: string }[])
+      ? (create.error.body.error_args.problems as { code: string; field: string; detail?: string }[])
       : []
   const arrowLabel = choice
     ? [choice.title, attributeLabel(choice, properties, byName)].filter(Boolean).join(' · ')
@@ -257,7 +272,8 @@ export function RelateDialog({
             {serverProblems.map((p, i) => (
               <li key={i} className="mono small">
                 {p.field ? `${p.field} · ` : ''}
-                {t(`cartoProblem_${p.code}`, { defaultValue: p.code })}
+                {/* `detail` : le trigramme pris nomme son porteur (ticket 77a0c330). */}
+                {t(`cartoProblem_${p.code}`, { detail: p.detail ?? '', defaultValue: p.code })}
               </li>
             ))}
           </ul>
@@ -405,6 +421,17 @@ export function RelateDialog({
               {keyError ? <span className="field-error">{keyError}</span> : null}
               <span className="field-hint">{t('cartoRelateKeyHint')}</span>
             </div>
+            {/* Près de la clé (ticket 77a0c330, décision 5). Le refus du serveur est dit dans
+                la liste du haut (avec son porteur) : pas répété sous le champ. */}
+            <TrigramField
+              id="carto-relate-trigram"
+              value={trigram}
+              onChange={setTrigram}
+              readOnly={false}
+              objects={objects}
+              ownRef={null}
+              problems={[]}
+            />
             {schema ? (
               <FoldedProperties
                 schema={schema}

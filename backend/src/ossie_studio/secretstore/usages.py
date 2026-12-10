@@ -46,6 +46,9 @@ SECRET_USAGES: tuple[SecretUsage, ...] = (
     SecretUsage("branch_watches", "feed_secret_slug", "branch_watch", "label"),
     # Secret de l'application OAuth d'un MCP supplémentaire (ticket e1c4c9ae).
     SecretUsage("companion_mcp_servers", "oauth_secret_slug", "companion_mcp", "label"),
+    # Accès global d'un MCP supplémentaire (ticket 21ea221f) : créé par le serveur pour ce
+    # seul MCP, supprimé avec lui ou quand l'administrateur le retire.
+    SecretUsage("companion_mcp_servers", "global_secret_slug", "companion_mcp", "label"),
     # Clé commune d'une connexion de modèles (ticket 4c851115) : créée par le serveur
     # avec la connexion, supprimée avec elle.
     SecretUsage("companion_connections", "secret_slug", "companion_connection", "label"),

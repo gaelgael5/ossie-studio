@@ -45,6 +45,9 @@ export function CompanionRoles() {
   const done = async (text: string) => {
     close()
     setNotice(text)
+    // La section des règles de choix (ticket ecde63ad) liste les rôles, et un rôle supprimé
+    // emporte sa règle : elle se relit.
+    void queryClient.invalidateQueries({ queryKey: ['companion-choice-rules'] })
     await queryClient.invalidateQueries({ queryKey: QUERY_KEY })
   }
   const title = t('companionRolesTitle')
@@ -106,6 +109,7 @@ export function CompanionRoles() {
           onDone={async (created, failed) => {
             if (failed === 0) setImporting(false)
             setNotice(created > 0 ? t('companionImportRolesDone', { count: created }) : '')
+            void queryClient.invalidateQueries({ queryKey: ['companion-choice-rules'] })
             await queryClient.invalidateQueries({ queryKey: QUERY_KEY })
           }}
           onCancel={close}

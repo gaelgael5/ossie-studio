@@ -68,6 +68,11 @@ class Settings(BaseSettings):
     source_git_timeout_seconds: float = 3600.0
     source_git_stall_seconds: int = 120
 
+    # PDF de contrat déjà produits (ticket 8fd811ef) : taille maximale gardée en mémoire
+    # (octets) ; au-delà, les moins récemment servis sont écartés. 0 : aucun PDF gardé.
+    # Variable PDF_CACHE_MAX_BYTES.
+    pdf_cache_max_bytes: int = 64 * 1024 * 1024
+
     # Taille maximale d'un document écrit par un agent (octets), tel qu'il est écrit :
     # chaque entrée de write_documents, le document obtenu par patch_document, une
     # valeur de référentiel seule (epic « Primitives MCP — écriture commune par type de document »).

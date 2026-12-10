@@ -80,6 +80,14 @@ describe('Glossaire du composant de lecture (ticket 39a9960d)', () => {
     expect(location.current).toBe('/definitions/client-actif')
   })
 
+  it('les pluriels calculés reçus avec la liste sont surlignés (ticket 071aa423)', async () => {
+    const { wrapper } = setup(['definitions:read'], [{ ...ACTIF, plurals: ['Clients actifs', 'clients en activité'] }])
+    const { result } = renderHook(() => useGlossaryHighlight(true), { wrapper })
+    await waitFor(() => expect(result.current).not.toBeNull())
+    const matches = findTerms('Nos clients actifs.', result.current!.glossary)
+    expect(matches.map((m) => [m.from, m.to, m.entry.key])).toEqual([[4, 18, 'client-actif']])
+  })
+
   it('sans le droit de lire les définitions : rien, et le glossaire n’est pas lu', async () => {
     const { calls, wrapper } = setup(['contracts:read'])
     const { result } = renderHook(() => useGlossaryHighlight(true), { wrapper })

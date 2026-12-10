@@ -42,7 +42,8 @@ export function useGlossaryHighlight(active: boolean): GlossaryHighlight | null 
   return useMemo(() => {
     if (!definitions) return null
     const glossary = buildGlossary(
-      definitions.map((d) => ({ key: d.key, term: d.term, synonyms: d.synonyms, excerpt: d.excerpt })),
+      // Les pluriels viennent du serveur (ticket 071aa423) : l'écran ne les calcule pas.
+      definitions.map((d) => ({ key: d.key, term: d.term, synonyms: d.synonyms, plurals: d.plurals, excerpt: d.excerpt })),
     )
     if (!glossary) return null
     const tip = (entry: { term: string; excerpt: string }) =>

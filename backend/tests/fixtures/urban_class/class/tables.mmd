@@ -1,14 +1,6 @@
 classDiagram
-  class orders {
-    integer id
-    integer customer_id
-    string country
-  }
-  class customer {
-    integer id
-  }
-  class country {
-    string code
-  }
+  class orders
+  class customer
+  class country
   orders --> "1" customer : customer_id
   orders --> "0..1" country : country

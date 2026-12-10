@@ -19,6 +19,7 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient, Response
 from pypdf import PdfReader
 
+from ossie_studio.contrats.pdf import RENDERERS
 from ossie_studio.logging import protect_access_logs
 from tests.space_fixture import ApiSpace, forge_edit, make_api_space
 from tests.test_contrats_api import _as
@@ -288,12 +289,16 @@ async def test_contrat_retire_puis_domaine_change(space: ApiSpace, anonymous: As
 
 
 # --- Critère 10 : un format sans rendu ne se diffuse pas ; un contrat non publié non plus ----
-# (OpenAPI se diffuse depuis le ticket 4fe25600 ; GraphQL pas encore.)
+# (OpenAPI, GraphQL, WSDL et Avro se diffusent depuis les tickets 4fe25600, 9a218c2b, 48c488ed
+# et c25b606e : plus aucun format n'est sans rendu, le test en retire un.)
 
 
-async def test_contrat_d_api_et_contrat_non_publie(space: ApiSpace) -> None:
+async def test_contrat_d_api_et_contrat_non_publie(
+    space: ApiSpace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delitem(RENDERERS, "avro")
     forge_edit(
-        space, {"contrats/tests.ctr-api.contrat.yaml": "cle: CTR-API\nnom: API\nformat: wsdl\n"}
+        space, {"contrats/tests.ctr-api.contrat.yaml": "cle: CTR-API\nnom: API\nformat: avro\n"}
     )
     refused = await space.client.post(_diffusion(space, "CTR-API"))
     assert (refused.status_code, refused.json()["error"]) == (422, "contract_share_unsupported")

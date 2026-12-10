@@ -1,23 +1,24 @@
 """Explorateur raw : diagramme de classes d'un objet et de son voisinage, généré depuis
 l'index (ticket docflow 3e4c5040, epic dfd37035).
 
-Le texte `classDiagram` reprend le graphe de la vue graphe (`explorer_graph.py`) et les
-schémas des objets. Les fichiers d'or (`tests/fixtures/urban_class/class/`) sont relus par la
-bibliothèque `mermaid` du frontend (`frontend/src/diagramTextMermaid.test.ts`). Le composant
-`<urban-class>` n'est pas encore publié : ces tests ne le chargent pas.
+Le texte `classDiagram` reprend le graphe de la vue graphe (`explorer_graph.py`). Chaque
+classe collectée est une boîte par référence (décision de Gael du 5 décembre 2026) : le texte
+ne porte aucun attribut, l'annexe désigne l'objet, et le délégué du composant demande son
+schéma à `…/class-diagram/schema`. Les fichiers d'or (`tests/fixtures/urban_class/class/`)
+sont relus par la bibliothèque `mermaid` du frontend (`frontend/src/diagramTextMermaid.test.ts`)
+et par le vrai `urban_class.parse` (`tests/test_urban_class_mount.py`).
 """
 
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
 
 import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient
 
 from ossie_studio.parsers.conventions import dump_schema
-from ossie_studio.sources.class_diagram import ClassDiagram, class_diagram, type_word
+from ossie_studio.sources.class_diagram import ClassDiagram, class_diagram, resolver_schema
 from ossie_studio.sources.explorer import ExplorerObject, SchemaRef, SourceEntries, clear_caches
 from ossie_studio.sources.explorer_graph import MAX_NODES, ReferenceGraph
 from tests.raw_helpers import forge_collect
@@ -54,21 +55,10 @@ def _source(slug: str, objects: list[ExplorerObject], type_: str = "git") -> Sou
     return SourceEntries(slug, slug.upper(), type_, "", True, objects, [])
 
 
-def _diagram(
-    sources: list[SourceEntries],
-    center: tuple[str, str],
-    schemas: dict[str, dict[str, Any]],
-    depth: int = 1,
-) -> ClassDiagram:
-    references = ReferenceGraph(sources, "origin")
-    graph = references.build(center, depth)
+def _diagram(sources: list[SourceEntries], center: tuple[str, str], depth: int = 1) -> ClassDiagram:
+    graph = ReferenceGraph(sources, "origin").build(center, depth)
     assert graph is not None
-
-    def title_of(source: str, ref: str) -> str | None:
-        target = references.space.by_ref(ref, source)
-        return target.title if target is not None else None
-
-    return class_diagram(graph, schemas, title_of)
+    return class_diagram(graph)
 
 
 # --- Critère 1 : une classe C# et deux références vers des classes collectées ---------------
@@ -123,12 +113,7 @@ def _commande() -> ClassDiagram:
             ],
         )
     ]
-    schemas = {
-        "app/commande.schema.yaml": _COMMANDE,
-        "app/client.schema.yaml": _CLIENT,
-        "app/ligne.schema.yaml": _LIGNE,
-    }
-    return _diagram(sources, ("app", "commande.schema.yaml"), schemas)
+    return _diagram(sources, ("app", "commande.schema.yaml"))
 
 
 # --- Critère 2 : une table SQL et ses clés étrangères, déclarée et virtuelle ----------------
@@ -151,21 +136,19 @@ def _tables() -> ClassDiagram:
     for table in (orders, customer, country):
         object.__setattr__(table, "origin", table.file.removesuffix(".schema.yaml"))
     sources = [_source("db", [orders, customer, country], "sqlserver")]
-    schemas = {
-        "db/dbo.orders.schema.yaml": {
-            "properties": {
-                "id": {"type": "integer"},
-                "customer_id": {
-                    "type": "integer",
-                    "x-references": {"table": "dbo.customer", "column": "id"},
-                },
-                "country": {"type": "string", "x-db-type": "CHAR(2)"},
-            }
+    return _diagram(sources, ("db", "dbo.orders.schema.yaml"))
+
+
+_ORDERS = {
+    "properties": {
+        "id": {"type": "integer"},
+        "customer_id": {
+            "type": "integer",
+            "x-references": {"table": "dbo.customer", "column": "id"},
         },
-        "db/dbo.customer.schema.yaml": {"properties": {"id": {"type": "integer"}}},
-        "db/dbo.country.schema.yaml": {"properties": {"code": {"type": "string"}}},
+        "country": {"type": "string", "x-db-type": "CHAR(2)"},
     }
-    return _diagram(sources, ("db", "dbo.orders.schema.yaml"), schemas)
+}
 
 
 # --- Critère 3 : objet très référencé, plafond du graphe ------------------------------------
@@ -177,7 +160,7 @@ def _tronque() -> ClassDiagram:
         _obj(f"s{i}.schema.yaml", f"S{i}", (SchemaRef("hub", "field", "hub.schema.yaml", "1"),))
         for i in range(MAX_NODES + 5)
     ]
-    return _diagram([_source("app", [hub, *spokes])], ("app", "hub.schema.yaml"), {}, depth=2)
+    return _diagram([_source("app", [hub, *spokes])], ("app", "hub.schema.yaml"), depth=2)
 
 
 # --- Critère 4 : un objet sans propriété ni référence ---------------------------------------
@@ -185,9 +168,7 @@ def _tronque() -> ClassDiagram:
 
 def _seule() -> ClassDiagram:
     return _diagram(
-        [_source("app", [_obj("solo.schema.yaml", "Solo")])],
-        ("app", "solo.schema.yaml"),
-        {"app/solo.schema.yaml": {"title": "Solo", "type": "object"}},
+        [_source("app", [_obj("solo.schema.yaml", "Solo")])], ("app", "solo.schema.yaml")
     )
 
 
@@ -219,29 +200,24 @@ def _noms_et_types() -> ClassDiagram:
         ],
     )
     autre = _source("lib", [_obj("autre/ligne.schema.yaml", "Ligne")])
-    schemas = {
-        "app/facture.schema.yaml": {
-            "properties": {
-                "montant": {"x-unresolved-type": "Money"},
-                "notes par page": {
-                    "type": "object",
-                    "additionalProperties": {"$ref": "note.schema.yaml"},
-                },
-                "lignes": {"type": "array", "minItems": 1, "items": {"$ref": "ligne.schema.yaml"}},
-                "homonyme": {"$ref": "autre/ligne.schema.yaml"},
-                "index": {"x-unresolved-type": "Dictionary<string, List<int>>"},
-                "état": {"enum": ["ouverte", "payée"]},
-                "tags": {"type": "array", "items": {"type": "string"}},
-                "age": {"x-unresolved-type": "int?"},
-                "prix$": {"type": "number"},
-                "calcul (ttc)": {"type": "number", "format": "decimal(10,2)"},
-                "libre": {},
-                "pas un objet": "ignoré",
-            }
+    return _diagram([app, autre], ("app", "facture.schema.yaml"))
+
+
+_FACTURE = {
+    "properties": {
+        "montant": {"x-unresolved-type": "Money"},
+        "notes par page": {
+            "type": "object",
+            "additionalProperties": {"$ref": "note.schema.yaml"},
         },
-        "app/piece.schema.yaml": {"properties": {"numéro": {"type": "string"}}},
+        "lignes": {"type": "array", "minItems": 1, "items": {"$ref": "ligne.schema.yaml"}},
+        "homonyme": {"$ref": "autre/ligne.schema.yaml"},
+        "état": {"enum": ["ouverte", "payée"]},
+        "age": {"type": ["null", "integer"], "format": "int32"},
+        "libre": {},
+        "pas un objet": "ignoré",
     }
-    return _diagram([app, autre], ("app", "facture.schema.yaml"), schemas)
+}
 
 
 CASES = {
@@ -260,7 +236,8 @@ def test_texte_genere_egal_au_fichier_d_or(name: str) -> None:
 
 
 def test_trois_boites_deux_relations_attributs_types() -> None:
-    """Critère 1."""
+    """Critère 1 : trois boîtes par référence, deux relations ; les attributs typés sont
+    ceux que le composant tire du schéma rendu à son délégué."""
     diagram = _commande()
     assert [(c.id, c.file, c.external) for c in diagram.classes] == [
         ("Commande", "commande.schema.yaml", False),
@@ -269,15 +246,54 @@ def test_trois_boites_deux_relations_attributs_types() -> None:
     ]
     assert (diagram.center, diagram.depth, diagram.truncated) == ("Commande", 1, False)
     lines = diagram.mermaid.splitlines()
-    assert lines[0] == "classDiagram"
-    # Attributs typés, visibilité lue dans le schéma.
-    assert "    +string reference" in lines
-    assert "    +date-time creeeLe" in lines
-    assert "    -double total" in lines
-    assert "    +Client client" in lines
-    assert "    #LigneCommande[] lignes" in lines
-    assert "    ~int32 quantite" in lines
-    assert "    boolean actif" in lines  # sans visibilité dans le schéma : aucune marque
+    assert lines[:4] == [
+        "classDiagram",
+        "  class Commande",
+        "  class Client",
+        "  class LigneCommande",
+    ]
+    # Aucun attribut dans le texte : chaque boîte désigne son objet dans l'annexe.
+    assert diagram.extend() == {
+        "version": 1,
+        "items": {
+            "Commande": {
+                "contenu": "reference",
+                "reference": {"cle": "app/commande.schema.yaml", "type": "raw", "nom": "Commande"},
+            },
+            "Client": {
+                "contenu": "reference",
+                "reference": {"cle": "app/client.schema.yaml", "type": "raw", "nom": "Client"},
+            },
+            "LigneCommande": {
+                "contenu": "reference",
+                "reference": {
+                    "cle": "app/ligne.schema.yaml",
+                    "type": "raw",
+                    "nom": "LigneCommande",
+                },
+            },
+        },
+    }
+    # Le schéma rendu au délégué : le titre, les propriétés dans l'ordre, leur type et leur
+    # format JSON Schema ; une propriété qui pointe vers un objet est un objet.
+    assert resolver_schema(_COMMANDE, "Commande") == {
+        "title": "Commande",
+        "type": "object",
+        "properties": {
+            "reference": {"type": "string"},
+            "creeeLe": {"type": "string", "format": "date-time"},
+            "total": {"type": "number", "format": "double"},
+            "client": {"type": "object"},
+            "lignes": {"type": "array"},
+        },
+    }
+    assert resolver_schema(_CLIENT, "Client")["properties"] == {
+        "nom": {"type": "string"},
+        "actif": {"type": "boolean"},  # `["boolean", "null"]` : un booléen
+    }
+    assert resolver_schema(_LIGNE, "LigneCommande")["properties"] == {
+        "quantite": {"type": "integer", "format": "int32"}
+    }
     # Deux relations, avec la cardinalité de l'index ; un tableau → "*".
     relations = [line for line in lines if "-->" in line]
     assert relations == [
@@ -291,7 +307,11 @@ def test_cle_etrangere_declaree_et_virtuelle() -> None:
     lines = _tables().mermaid.splitlines()
     assert '  orders --> "1" customer : customer_id' in lines
     assert '  orders --> "0..1" country : country' in lines
-    assert "    integer customer_id" in lines
+    assert resolver_schema(_ORDERS, "orders")["properties"] == {
+        "id": {"type": "integer"},
+        "customer_id": {"type": "integer"},
+        "country": {"type": "string"},
+    }
 
 
 def test_troncature_annoncee_sans_erreur() -> None:
@@ -309,6 +329,15 @@ def test_une_boite_seule() -> None:
     diagram = _seule()
     assert diagram.mermaid == "classDiagram\n  class Solo\n"
     assert [c.id for c in diagram.classes] == ["Solo"] and diagram.center == "Solo"
+    assert list(diagram.extend()["items"]) == ["Solo"]
+    # Sans propriété, ou schéma illisible : une boîte sans attribut, sans erreur.
+    assert resolver_schema({"title": "Solo", "type": "object"}, "Solo") == {
+        "title": "Solo",
+        "type": "object",
+        "properties": {},
+    }
+    assert resolver_schema(None, "Solo")["properties"] == {}
+    assert resolver_schema({"properties": ["pas", "un", "objet"]}, "Solo")["properties"] == {}
 
 
 def test_heritage_externe_noms_et_types() -> None:
@@ -328,44 +357,48 @@ def test_heritage_externe_noms_et_types() -> None:
     # L'héritage est distingué dans l'index : dessiné comme tel, base à gauche.
     assert "  Piece <|-- Facture_client\n" in text
     assert "  Auditable <|-- Facture_client\n" in text
-    # Un type externe non collecté : classe vide marquée externe.
+    # Un type externe non collecté : classe vide marquée externe, sans référence (aucun
+    # objet à lire).
     assert "  class Money {\n    <<external>>\n  }\n" in text
+    items = diagram.extend()["items"]
+    assert "Money" not in items and "Auditable" not in items
+    assert items["Ligne_2"]["reference"] == {
+        "cle": "lib/autre/ligne.schema.yaml",
+        "type": "raw",
+        "nom": "Ligne",
+    }
     # Le titre reste le libellé quand l'identifiant en diffère.
-    assert '  class Facture_client["Facture client"] {' in text
+    assert '  class Facture_client["Facture client"]\n' in text
     assert '  class note_["note"]\n' in text
     # `%` dans un libellé : signe pleine chasse (U+FF05), comme pour une entité.
     assert '  class Taux["Taux \uff05"]\n' in text
-    # Types en un seul mot ; noms en un seul mot ; ni parenthèse ni espace.
-    assert "    Money montant\n" in text
-    assert "    Map~note~ notes_par_page\n" in text
-    assert "    Ligne[] lignes\n" in text
-    assert "    Dictionary~string,List~int~~ index\n" in text
-    assert "    enum état\n" in text
-    assert "    string[] tags\n" in text
-    assert "    int? age\n" in text
-    assert "    number prix_\n" in text
-    assert "    decimal_10,2_ calcul_ttc_\n" in text
-    assert "    any libre\n" in text
-    assert "pas un objet" not in text
+    # Aucun attribut dans le texte, donc rien que Mermaid prendrait pour une méthode.
     for line in text.splitlines():
-        assert "(" not in line, line  # une parenthèse ferait de l'attribut une méthode
+        assert "(" not in line, line
     # Cardinalités : 0..1, dictionnaire et tableau non vide.
     assert '  Facture_client --> "0..1" Money : montant\n' in text
     assert '  Facture_client --> "*" note_ : notes_par_page\n' in text
     assert '  Facture_client --> "1..*" Ligne : lignes\n' in text
 
 
-def test_type_en_un_mot() -> None:
-    def none(_ref: str) -> str | None:
-        return None
-
-    assert type_word({"$ref": "a/b/client.schema.yaml"}, none) == "client.schema.yaml"
-    assert type_word({"$ref": "x"}, lambda ref: "Client web") == "Clientweb"
-    assert type_word({"type": ["null", "integer"]}, none) == "integer"
-    assert type_word({"type": "string", "format": "uuid"}, none) == "uuid"
-    assert type_word({"type": "array", "items": {"type": "array", "items": {}}}, none) == "any[][]"
-    assert type_word({"type": "object"}, none) == "object"
-    assert type_word({"x-unresolved-type": "  "}, none) == "any"
+def test_schema_du_delegue_types_que_le_composant_lit() -> None:
+    """Le composant affiche le type d'après `type` et `format` : une référence vers un
+    objet est un objet ; un type non résolu, une énumération ou une propriété sans type
+    n'en ont pas (le composant affiche le sien) ; ce qui n'est pas une propriété est
+    ignoré."""
+    assert resolver_schema(_FACTURE, "Facture client") == {
+        "title": "Facture client",
+        "type": "object",
+        "properties": {
+            "montant": {},
+            "notes par page": {"type": "object"},
+            "lignes": {"type": "array"},
+            "homonyme": {"type": "object"},
+            "état": {},
+            "age": {"type": "integer", "format": "int32"},
+            "libre": {},
+        },
+    }
 
 
 # --- API ------------------------------------------------------------------------------------
@@ -406,24 +439,15 @@ async def test_api_diagramme_de_classes(sp: ApiSpace) -> None:
     assert (body["center"], body["depth"], body["truncated"]) == ("Order", 2, False)
     # Les mêmes objets que la vue graphe, dans le même ordre : mêmes règles.
     graph = (await sp.client.get(f"{base}/graph", params=params)).json()
-    assert [(c["slug"], c["file"], c["title"], c["external"]) for c in body["classes"]] == [
-        (n["slug"], n["file"], n["title"], n["external"]) for n in graph["nodes"]
-    ]
+    assert [
+        (c["slug"], c["file"], c["title"], c["external"], c["folder"]) for c in body["classes"]
+    ] == [(n["slug"], n["file"], n["title"], n["external"], n["folder"]) for n in graph["nodes"]]
     assert {c["id"] for c in body["classes"]} == {"Order", "Customer", "Status", "Money"}
-    # Les attributs sont lus dans les schémas rangés en base, dans l'ordre où le raw les
-    # écrit (`dump_schema` : ordre alphabétique).
+    # Aucun attribut dans le texte : les classes collectées sont des boîtes par référence.
     assert body["mermaid"] == (
         "classDiagram\n"
-        "  class Order {\n"
-        "    +Customer customer\n"
-        "    Money money\n"
-        "    +string number\n"
-        "    Status status\n"
-        "  }\n"
-        "  class Customer {\n"
-        "    string f0\n"
-        "    string f1\n"
-        "  }\n"
+        "  class Order\n"
+        "  class Customer\n"
         "  class Money {\n"
         "    <<external>>\n"
         "  }\n"
@@ -432,14 +456,39 @@ async def test_api_diagramme_de_classes(sp: ApiSpace) -> None:
         '  Order --> "0..1" Money : money\n'
         '  Order --> "0..1" Status : status\n'
     )
+    references = {
+        box: entry["reference"]["cle"]
+        for box, entry in body["extend"]["items"].items()
+        if entry["contenu"] == "reference"
+    }
+    assert references == {
+        "Order": "app/order.schema.yaml",
+        "Customer": "app/customer.schema.yaml",
+        "Status": "app/status.schema.yaml",
+    }
+    # Le contenu d'une boîte : le schéma rangé en base, propriétés dans l'ordre où le raw
+    # les écrit (`dump_schema` : ordre alphabétique).
+    r = await sp.client.get(f"{base}/class-diagram/schema", params={"file": "order.schema.yaml"})
+    assert r.status_code == 200, r.text
+    assert r.json() == {
+        "title": "Order",
+        "type": "object",
+        "properties": {
+            "customer": {"type": "object"},
+            "money": {},
+            "number": {"type": "string"},
+            "status": {"type": "object"},
+        },
+    }
     assert len(graph["edges"]) == 3
 
 
 async def test_api_objet_inconnu_et_profondeur_bornee(sp: ApiSpace) -> None:
     base = await _collected(sp)
     for file in ("absent.schema.yaml", "pas-un-schema.txt"):
-        r = await sp.client.get(f"{base}/class-diagram", params={"file": file})
-        assert (r.status_code, r.json()["error"]) == (404, "raw_explorer_object_not_found")
+        for view in ("class-diagram", "class-diagram/schema"):
+            r = await sp.client.get(f"{base}/{view}", params={"file": file})
+            assert (r.status_code, r.json()["error"]) == (404, "raw_explorer_object_not_found")
     r = await sp.client.get(f"{sp.base}/raw-explorer/..%2Fx/class-diagram", params={"file": "a"})
     assert r.status_code == 404
     # Profondeur hors bornes : ramenée entre 1 et 3, comme la vue graphe.
@@ -463,7 +512,7 @@ async def test_api_memes_droits_que_la_vue_graphe(sp: ApiSpace, app: FastAPI) ->
     ):
         person = await _as(app, email, capabilities)
         try:
-            for view in ("graph", "class-diagram"):
+            for view in ("graph", "class-diagram", "class-diagram/schema"):
                 r = await person.get(f"{base}/{view}", params=params)
                 assert r.status_code == expected, (email, view, r.text)
         finally:

@@ -25,6 +25,7 @@ type Connection = {
   portal_url: string
   created_at: string
   updated_at: string
+  rules?: { role_id: string | null; role_label: string | null }[]
 }
 
 type Body = Record<string, unknown>
@@ -288,6 +289,21 @@ describe('Connexions de modèles', () => {
     expect(writes(calls)).toEqual([{ path: `${CONNECTIONS}/c1`, method: 'DELETE', body: undefined }])
     await waitFor(() => expect(screen.queryByRole('row', { name: /Claude direct/ })).not.toBeInTheDocument())
     expect(server.connections.map((c) => c.label)).toEqual(['Mammouth'])
+  })
+
+  it('supprimer une connexion citée par des règles de choix les nomme dans la confirmation (ticket ecde63ad)', async () => {
+    const rules = [
+      { role_id: null, role_label: null },
+      { role_id: 'r1', role_label: 'Architecte' },
+    ]
+    setup([connection({ rules }), connection({ id: 'c2', label: 'Mammouth', has_key: false, personal_keys: true })])
+    const user = userEvent.setup()
+    await user.click(within(await screen.findByRole('row', { name: /Claude direct/ })).getByRole('button', { name: 'Supprimer' }))
+    const dialog = screen.getByRole('alertdialog', { name: 'Supprimer la connexion' })
+    expect(dialog).toHaveTextContent('Elle sera retirée des règles de choix qui la citent : Pour tout le monde, Architecte.')
+    await user.click(within(dialog).getByRole('button', { name: 'Annuler' }))
+    await user.click(within(screen.getByRole('row', { name: /Mammouth/ })).getByRole('button', { name: 'Supprimer' }))
+    expect(screen.getByRole('alertdialog', { name: 'Supprimer la connexion' })).not.toHaveTextContent(/règles de choix/)
   })
 
   it('le lien vers la console de la passerelle s’affiche à côté de la connexion', async () => {

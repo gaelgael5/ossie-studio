@@ -6,7 +6,9 @@ travail : un fichier illisible (déjà signalé par la règle « fichier lisible
 en double ou qui ne correspond pas au nom du fichier, un terme ou un synonyme qui heurte
 une autre définition sont des **erreurs** : la publication est refusée. C'est la
 contrainte d'unicité qu'on aurait posée en base, devenue une règle de validation (règle
-« Git source de vérité »).
+« Git source de vérité »). Une `langue` hors de `fr`/`en` ou une case `pluriels` qui n'est
+pas un booléen, écrites à la main, aussi (ticket 071aa423). Les pluriels calculés, eux,
+ne participent pas à l'unicité : ils ne s'écrivent nulle part.
 
 Un lien vers une cible disparue est un **avertissement**, sur le fichier de la
 définition : objet de la cartographie supprimé ou dont la clé a changé (ticket

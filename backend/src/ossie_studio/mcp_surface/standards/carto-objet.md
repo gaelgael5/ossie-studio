@@ -11,6 +11,12 @@ and frozen; the type is frozen. An object is designated elsewhere as `type/KEY`
 Content — the object's file, keys in this order:
 
 - `cle`: the key (same as the identity).
+- `_key`: the object's **trigram**, optional: exactly three letters A-Z (`MDM`; lowercase is
+  stored in uppercase, surrounding blanks removed). It is **unique in the whole map**, whatever
+  the type, relationships included: a trigram already held by another object is refused, and the
+  refusal names that object (type, key, name). It is not the key: relationships keep designating
+  their ends as `type/KEY`. Omitted (or `null`), a write **keeps** the object's current trigram;
+  to remove it, write `_key: ""` (a `remove` operation of `patch_document` does not remove it).
 - `type`: the type's slug (same as the identity).
 - `source`, `cible`: for a relationship only, its two ends (objects or relationships) as
   `type/KEY`, frozen. A key alone is still read when it exists in one type only, and is rewritten

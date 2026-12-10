@@ -7,6 +7,9 @@ epic « Définitions d'entreprise » b4ec4298). La même règle que l'écran
 - sur des mots entiers (lettres et chiffres) : « CA » ne repère pas « CAS » ;
 - un terme ou l'un de ses synonymes ; un terme passe avant le synonyme d'une autre
   définition ;
+- les pluriels calculés (ticket 071aa423, `definitions.plurals`) comptent comme des
+  synonymes, après eux : ils sont reçus tout faits, jamais recalculés ici, pour que
+  l'écran repère exactement les mêmes formes ;
 - un terme de plusieurs mots ne se repère que si ses mots ne sont séparés que d'espaces,
   d'apostrophes ou de traits d'union (« chiffre d'affaires », apostrophe typographique
   comprise ; pas « client. Actif ») ;
@@ -33,7 +36,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -146,9 +149,12 @@ def _insert(root: _Node, text: str, key: str) -> None:
         node.key = key
 
 
-def build_glossary(entries: Iterable[Named]) -> Glossary | None:
-    """L'arbre des termes puis des synonymes, dans l'ordre des définitions ; None : rien à
-    repérer (glossaire vide)."""
+def build_glossary(
+    entries: Iterable[Named], plurals: Mapping[str, Sequence[str]] | None = None
+) -> Glossary | None:
+    """L'arbre des termes, puis des synonymes, puis des pluriels calculés (par clé de
+    définition, `definitions.plurals.glossary_plurals`), dans l'ordre des définitions ;
+    None : rien à repérer (glossaire vide)."""
     items = list(entries)
     root = _Node()
     for entry in items:
@@ -156,6 +162,11 @@ def build_glossary(entries: Iterable[Named]) -> Glossary | None:
     for entry in items:
         for synonym in entry.synonyms:
             _insert(root, synonym, entry.key)
+    # Après les synonymes : un nom écrit par quelqu'un garde le repérage devant une forme
+    # calculée (ticket 071aa423, même ordre que `buildGlossary` à l'écran).
+    for entry in items:
+        for plural in (plurals or {}).get(entry.key, ()):
+            _insert(root, plural, entry.key)
     return Glossary(root) if root.children else None
 
 

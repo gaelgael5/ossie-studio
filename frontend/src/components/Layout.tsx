@@ -8,7 +8,7 @@ import { CultureSelector } from '../CultureSelector'
 import { useWorkspace } from '../workspace'
 import { DraftBar, DraftViewSelect, draftQuery } from './DraftBar'
 import { useBranchHead } from '../useBranchHead'
-import { Brand } from './Brand'
+import { Brand, useAppTitle } from './Brand'
 import { CompanionDock } from '../companion/CompanionDock'
 import { CompanionToggle } from '../companion/CompanionToggle'
 import { CompanionProvider, useCompanion } from '../companion/CompanionProvider'
@@ -266,10 +266,11 @@ function AppNav({
   // Plus de menu « Réglages » dans le bandeau (Gael, 04/12/2026) : un lien du menu de
   // l'utilisateur mène à la page qui les rassemble tous.
   const hasSettings = SETTINGS_NAV.some((item) => can(item.capability))
+  const appTitle = useAppTitle()
   const aboutItems = ABOUT_NAV.filter((item) => item.to && can(item.capability))
 
   return (
-    <nav className="topnav" aria-label={t('appName')}>
+    <nav className="topnav" aria-label={appTitle}>
       <Brand />
       <div className="topnav-menu">
         {MAIN_NAV.map((item) => {

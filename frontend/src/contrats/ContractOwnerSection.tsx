@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Link } from 'react-router-dom'
 import { api, sessionCapabilities } from '../apiClient'
 import type { CartoObjectSummary, ContratDetail } from '../apiClient'
 import { errorMessages } from '../errors'
@@ -9,7 +8,7 @@ import { useSession } from '../hooks'
 import { ErrorList } from '../components/ErrorList'
 import { GroupedPicker } from '../propertyGrid/GroupedPicker'
 import type { Schema } from '../propertyGrid/controls'
-import { cartoObjectPath } from '../cartographie/ObjectsTab'
+import { ObjectCard } from '../cartographie/ObjectsTab'
 
 // Propriétaire d'un contrat : un objet de la cartographie (epic 7eb448d6, ticket 1ec36a9e).
 // Gael, 04/12/2026 : « l'associer à un objet de la carto comme propriétaire ». Un seul
@@ -65,6 +64,14 @@ export function ContractOwnerSection({
   const { index, list, loaded } = useCartoObjectIndex(spaceId, branchId)
   const owner = contract.owner ?? null
   const found = owner ? index.get(owner) : undefined
+  // L'icône ArchiMate du type vient du catalogue (même cache que la cartographie) ; sans
+  // lui, la vignette s'affiche sans icône plutôt que d'attendre.
+  const catalog = useQuery({
+    queryKey: ['carto-catalog'],
+    queryFn: () => api.getCartoCatalog(spaceId, branchId),
+    enabled: found !== undefined,
+  })
+  const icon = found ? catalog.data?.types.find((ty) => ty.name === found.archimate)?.icon : undefined
   const save = useMutation({
     mutationFn: (next: string | null) => api.saveContratOwner(spaceId, branchId, contract.key, next),
     onSuccess: async (saved) => {
@@ -77,11 +84,25 @@ export function ContractOwnerSection({
     <section className="panel stack stack-tight" aria-label={t('contratOwner')}>
       <h2 className="panel-label">{t('contratOwner')}</h2>
       <ErrorList messages={save.error ? errorMessages(t, save.error) : []} />
-      {owner === null ? <p className="muted">{t('contratOwnerNone')}</p> : null}
+      {/* Sans propriétaire : une carte en pointillés à cliquer, comme les « + Nouveau » des
+          vignettes ; en lecture seule, le texte seul. */}
+      {owner === null && editable ? (
+        <button
+          type="button"
+          className="carto-card carto-card-add contract-owner-card"
+          disabled={save.isPending}
+          onClick={() => setPicking((v) => !v)}
+        >
+          {t('contratOwnerAdd')}
+        </button>
+      ) : null}
+      {owner === null && !editable ? <p className="muted">{t('contratOwnerNone')}</p> : null}
+      {/* Gael, 10/12/2026 : la vignette de l'onglet Objets plutôt qu'un lien texte. Pas de
+          « Relier… » ici : on relie depuis la cartographie, pas depuis un contrat. */}
       {owner !== null && found ? (
-        <p>
-          <Link to={cartoObjectPath(owner)}>{ownerLabel(owner, found)}</Link>
-        </p>
+        <div className="contract-owner-card">
+          <ObjectCard object={found} icon={icon} onRelate={null} />
+        </div>
       ) : null}
       {/* Objet supprimé ou renommé depuis : signalé, la référence gardée telle quelle. */}
       {owner !== null && !found && loaded ? (
@@ -90,16 +111,14 @@ export function ContractOwnerSection({
         </p>
       ) : null}
       {owner !== null && !found && !loaded ? <p className="mono">{owner}</p> : null}
-      {editable ? (
+      {editable && owner !== null ? (
         <div className="row">
           <button type="button" className="btn btn-sm" disabled={save.isPending} onClick={() => setPicking((v) => !v)}>
-            {owner === null ? t('contratOwnerChoose') : t('contratOwnerChange')}
+            {t('contratOwnerChange')}
           </button>
-          {owner !== null ? (
-            <button type="button" className="btn btn-sm" disabled={save.isPending} onClick={() => save.mutate(null)}>
-              {t('contratOwnerRemove')}
-            </button>
-          ) : null}
+          <button type="button" className="btn btn-sm" disabled={save.isPending} onClick={() => save.mutate(null)}>
+            {t('contratOwnerRemove')}
+          </button>
         </div>
       ) : null}
       {editable && picking ? (

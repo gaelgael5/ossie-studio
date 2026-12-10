@@ -23,8 +23,9 @@ la lecture facile de la fiche, **sans exemples**, **ni texte brut ni fichier d'o
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import TypedDict
 
 from ossie_studio.contrats.format import (
     Contract,
@@ -47,6 +48,9 @@ from ossie_studio.contrats.schema_model import OperationSchema
 # contenu (un JSON d'introspection GraphQL, un protocole Avro). Lève ContractError si le
 # fichier ne se lit pas.
 ApiRender = Callable[[bytes, str, Contract, str], PdfContent]
+
+# Un type cité mais absent du fichier (lectures faciles GraphQL, WSDL et Avro).
+UNDESCRIBED = "non décrit"
 
 # Les libellés de la fiche (`contratSchemaFormatLabel`).
 SCHEMA_FORMATS = {
@@ -105,3 +109,49 @@ def operation_schemas_html(schemas: tuple[OperationSchema, ...], heading: str = 
         f"{tag(heading, esc('Schémas complémentaires'))}"
         f"{table(headers, rows, widths=(26, 14, 40, 20))}</div>"
     )
+
+
+class TypeText(TypedDict):
+    """Un type écrit dans la notation de son format : `before` + nom + `after` (`[`,
+    `Element`, `!]!` en GraphQL). Son nom mène à sa description dans la page (`anchor`), ou
+    il est marqué « non décrit » quand le fichier le cite sans le décrire."""
+
+    before: str
+    name: str
+    after: str
+    anchor: str  # "" : pas de lien (type de base, type non décrit)
+    undescribed: bool
+
+
+def type_html(text: TypeText) -> Html:
+    """Le type, avec le lien vers sa description ou la mention « non décrit »."""
+    name = (
+        Html(f'<a href="#{text["anchor"]}">{esc(text["name"])}</a>')
+        if text["anchor"]
+        else esc(text["name"])
+    )
+    shown = Html(f'<span class="mono">{esc(text["before"])}{name}{esc(text["after"])}</span>')
+    if text["undescribed"]:
+        return Html(f'{shown} <span class="pill">{esc(UNDESCRIBED)}</span>')
+    return shown
+
+
+def required_html(required: bool) -> Html:
+    if required:
+        return Html('<span class="pill required">obligatoire</span>')
+    return Html('<span class="pill">facultatif</span>')
+
+
+def bullet_list(items: Sequence[Html]) -> Html:
+    return Html("<ul>" + "".join(f"<li>{i}</li>" for i in items) + "</ul>")
+
+
+def text_html(text: str, cls: str) -> Html:
+    """Un texte du fichier (documentation WSDL, XSD ou Avro) : échappé, jamais lu comme du
+    HTML, ses paragraphes et ses lignes gardés."""
+    if not text:
+        return Html("")
+    paragraphs = (
+        "<br>".join(esc(line) for line in block.split("\n")) for block in text.split("\n\n")
+    )
+    return Html("".join(f'<p class="{cls}">{p}</p>' for p in paragraphs))

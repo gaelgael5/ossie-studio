@@ -1,0 +1,765 @@
+{
+  "protocole_1_0": {
+    "kind": "avro",
+    "form": "protocol",
+    "name": "ProtocoleElements",
+    "namespace": "exemple.test",
+    "description": "Les échanges d'éléments de test. <script>alert(1)</script>\n<img src=\"https://exemple.test/logo.png\">",
+    "messages": [
+      {
+        "name": "creerElement",
+        "label": "creerElement",
+        "description": "Crée un élément.",
+        "request": [
+          {
+            "name": "element",
+            "type": {
+              "parts": [
+                {
+                  "before": "",
+                  "name": "Element",
+                  "after": "",
+                  "anchor": "avro-type-Element",
+                  "undescribed": false
+                }
+              ],
+              "logical": []
+            },
+            "required": true,
+            "default": null,
+            "description": "L'élément à créer.",
+            "aliases": []
+          }
+        ],
+        "response": {
+          "parts": [
+            {
+              "before": "",
+              "name": "Element",
+              "after": "",
+              "anchor": "avro-type-Element",
+              "undescribed": false
+            }
+          ],
+          "logical": []
+        },
+        "errors": [
+          {
+            "parts": [
+              {
+                "before": "",
+                "name": "ErreurElement",
+                "after": "",
+                "anchor": "avro-type-ErreurElement",
+                "undescribed": false
+              }
+            ],
+            "logical": []
+          }
+        ],
+        "one_way": false
+      }
+    ],
+    "types": [
+      {
+        "name": "Element",
+        "fullname": "exemple.test.Element",
+        "kind": "record",
+        "anchor": "avro-type-Element",
+        "description": "Un élément de test.",
+        "aliases": [],
+        "fields": [
+          {
+            "name": "identifiant",
+            "type": {
+              "parts": [
+                {
+                  "before": "",
+                  "name": "string",
+                  "after": "",
+                  "anchor": "",
+                  "undescribed": false
+                }
+              ],
+              "logical": []
+            },
+            "required": true,
+            "default": null,
+            "description": "Identifiant de l'élément.",
+            "aliases": []
+          },
+          {
+            "name": "libelle",
+            "type": {
+              "parts": [
+                {
+                  "before": "",
+                  "name": "string",
+                  "after": "",
+                  "anchor": "",
+                  "undescribed": false
+                }
+              ],
+              "logical": []
+            },
+            "required": false,
+            "default": "null",
+            "description": "",
+            "aliases": [
+              "nom"
+            ]
+          },
+          {
+            "name": "statut",
+            "type": {
+              "parts": [
+                {
+                  "before": "",
+                  "name": "Statut",
+                  "after": "",
+                  "anchor": "avro-type-Statut",
+                  "undescribed": false
+                }
+              ],
+              "logical": []
+            },
+            "required": true,
+            "default": null,
+            "description": "",
+            "aliases": []
+          },
+          {
+            "name": "creeLe",
+            "type": {
+              "parts": [
+                {
+                  "before": "",
+                  "name": "timestamp-millis",
+                  "after": "",
+                  "anchor": "",
+                  "undescribed": false
+                }
+              ],
+              "logical": [
+                {
+                  "name": "timestamp-millis",
+                  "precision": null,
+                  "scale": null
+                }
+              ]
+            },
+            "required": true,
+            "default": null,
+            "description": "",
+            "aliases": []
+          }
+        ],
+        "symbols": [],
+        "default": null,
+        "size": null,
+        "logical": []
+      },
+      {
+        "name": "ErreurElement",
+        "fullname": "exemple.test.ErreurElement",
+        "kind": "error",
+        "anchor": "avro-type-ErreurElement",
+        "description": "",
+        "aliases": [],
+        "fields": [
+          {
+            "name": "raison",
+            "type": {
+              "parts": [
+                {
+                  "before": "",
+                  "name": "string",
+                  "after": "",
+                  "anchor": "",
+                  "undescribed": false
+                }
+              ],
+              "logical": []
+            },
+            "required": true,
+            "default": null,
+            "description": "",
+            "aliases": []
+          }
+        ],
+        "symbols": [],
+        "default": null,
+        "size": null,
+        "logical": []
+      },
+      {
+        "name": "Statut",
+        "fullname": "exemple.test.Statut",
+        "kind": "enum",
+        "anchor": "avro-type-Statut",
+        "description": "L'état d'un élément.",
+        "aliases": [],
+        "fields": [],
+        "symbols": [
+          "ACTIF",
+          "INACTIF"
+        ],
+        "default": "ACTIF",
+        "size": null,
+        "logical": []
+      }
+    ]
+  },
+  "schema": {
+    "kind": "avro",
+    "form": "schema",
+    "name": "exemple.test.Element",
+    "namespace": "",
+    "description": "",
+    "messages": [],
+    "types": [
+      {
+        "name": "Element",
+        "fullname": "exemple.test.Element",
+        "kind": "record",
+        "anchor": "avro-type-Element",
+        "description": "Un élément de test.",
+        "aliases": [],
+        "fields": [
+          {
+            "name": "identifiant",
+            "type": {
+              "parts": [
+                {
+                  "before": "",
+                  "name": "string",
+                  "after": "",
+                  "anchor": "",
+                  "undescribed": false
+                }
+              ],
+              "logical": []
+            },
+            "required": true,
+            "default": null,
+            "description": "Identifiant de l'élément.",
+            "aliases": []
+          },
+          {
+            "name": "libelle",
+            "type": {
+              "parts": [
+                {
+                  "before": "",
+                  "name": "string",
+                  "after": "",
+                  "anchor": "",
+                  "undescribed": false
+                }
+              ],
+              "logical": []
+            },
+            "required": false,
+            "default": "null",
+            "description": "",
+            "aliases": [
+              "nom"
+            ]
+          },
+          {
+            "name": "statut",
+            "type": {
+              "parts": [
+                {
+                  "before": "",
+                  "name": "Statut",
+                  "after": "",
+                  "anchor": "avro-type-Statut",
+                  "undescribed": false
+                }
+              ],
+              "logical": []
+            },
+            "required": true,
+            "default": null,
+            "description": "",
+            "aliases": []
+          },
+          {
+            "name": "creeLe",
+            "type": {
+              "parts": [
+                {
+                  "before": "",
+                  "name": "timestamp-millis",
+                  "after": "",
+                  "anchor": "",
+                  "undescribed": false
+                }
+              ],
+              "logical": [
+                {
+                  "name": "timestamp-millis",
+                  "precision": null,
+                  "scale": null
+                }
+              ]
+            },
+            "required": true,
+            "default": null,
+            "description": "",
+            "aliases": []
+          }
+        ],
+        "symbols": [],
+        "default": null,
+        "size": null,
+        "logical": []
+      },
+      {
+        "name": "Statut",
+        "fullname": "exemple.test.Statut",
+        "kind": "enum",
+        "anchor": "avro-type-Statut",
+        "description": "L'état d'un élément.",
+        "aliases": [],
+        "fields": [],
+        "symbols": [
+          "ACTIF",
+          "INACTIF"
+        ],
+        "default": "ACTIF",
+        "size": null,
+        "logical": []
+      }
+    ]
+  },
+  "riche": {
+    "kind": "avro",
+    "form": "protocol",
+    "name": "ProtocoleRiche",
+    "namespace": "exemple.riche",
+    "description": "",
+    "messages": [],
+    "types": [
+      {
+        "name": "Adresse",
+        "fullname": "exemple.riche.Adresse",
+        "kind": "record",
+        "anchor": "avro-type-Adresse",
+        "description": "",
+        "aliases": [],
+        "fields": [
+          {
+            "name": "rue",
+            "type": {
+              "parts": [
+                {
+                  "before": "",
+                  "name": "string",
+                  "after": "",
+                  "anchor": "",
+                  "undescribed": false
+                }
+              ],
+              "logical": []
+            },
+            "required": true,
+            "default": null,
+            "description": "",
+            "aliases": []
+          }
+        ],
+        "symbols": [],
+        "default": null,
+        "size": null,
+        "logical": []
+      },
+      {
+        "name": "autre.Noeud",
+        "fullname": "autre.Noeud",
+        "kind": "record",
+        "anchor": "avro-type-autre.Noeud",
+        "description": "",
+        "aliases": [],
+        "fields": [],
+        "symbols": [],
+        "default": null,
+        "size": null,
+        "logical": []
+      },
+      {
+        "name": "exemple.riche.Noeud",
+        "fullname": "exemple.riche.Noeud",
+        "kind": "record",
+        "anchor": "avro-type-exemple.riche.Noeud",
+        "description": "Une liste chaînée.",
+        "aliases": [],
+        "fields": [
+          {
+            "name": "valeur",
+            "type": {
+              "parts": [
+                {
+                  "before": "",
+                  "name": "string",
+                  "after": "",
+                  "anchor": "",
+                  "undescribed": false
+                }
+              ],
+              "logical": []
+            },
+            "required": true,
+            "default": null,
+            "description": "",
+            "aliases": []
+          },
+          {
+            "name": "suivant",
+            "type": {
+              "parts": [
+                {
+                  "before": "",
+                  "name": "exemple.riche.Noeud",
+                  "after": "",
+                  "anchor": "avro-type-exemple.riche.Noeud",
+                  "undescribed": false
+                }
+              ],
+              "logical": []
+            },
+            "required": false,
+            "default": "null",
+            "description": "",
+            "aliases": []
+          }
+        ],
+        "symbols": [],
+        "default": null,
+        "size": null,
+        "logical": []
+      },
+      {
+        "name": "Riche",
+        "fullname": "exemple.riche.Riche",
+        "kind": "record",
+        "anchor": "avro-type-Riche",
+        "description": "",
+        "aliases": [
+          "AncienRiche"
+        ],
+        "fields": [
+          {
+            "name": "montant",
+            "type": {
+              "parts": [
+                {
+                  "before": "",
+                  "name": "decimal(10, 2)",
+                  "after": "",
+                  "anchor": "",
+                  "undescribed": false
+                }
+              ],
+              "logical": [
+                {
+                  "name": "decimal",
+                  "precision": 10,
+                  "scale": 2
+                }
+              ]
+            },
+            "required": true,
+            "default": null,
+            "description": "",
+            "aliases": []
+          },
+          {
+            "name": "quantite",
+            "type": {
+              "parts": [
+                {
+                  "before": "",
+                  "name": "decimal(6, 0)",
+                  "after": "",
+                  "anchor": "",
+                  "undescribed": false
+                }
+              ],
+              "logical": [
+                {
+                  "name": "decimal",
+                  "precision": 6,
+                  "scale": 0
+                }
+              ]
+            },
+            "required": true,
+            "default": null,
+            "description": "",
+            "aliases": []
+          },
+          {
+            "name": "jour",
+            "type": {
+              "parts": [
+                {
+                  "before": "",
+                  "name": "date",
+                  "after": "",
+                  "anchor": "",
+                  "undescribed": false
+                }
+              ],
+              "logical": [
+                {
+                  "name": "date",
+                  "precision": null,
+                  "scale": null
+                }
+              ]
+            },
+            "required": true,
+            "default": null,
+            "description": "",
+            "aliases": []
+          },
+          {
+            "name": "reference",
+            "type": {
+              "parts": [
+                {
+                  "before": "",
+                  "name": "uuid",
+                  "after": "",
+                  "anchor": "",
+                  "undescribed": false
+                }
+              ],
+              "logical": [
+                {
+                  "name": "uuid",
+                  "precision": null,
+                  "scale": null
+                }
+              ]
+            },
+            "required": true,
+            "default": null,
+            "description": "",
+            "aliases": []
+          },
+          {
+            "name": "inconnu",
+            "type": {
+              "parts": [
+                {
+                  "before": "",
+                  "name": "string",
+                  "after": "",
+                  "anchor": "",
+                  "undescribed": false
+                }
+              ],
+              "logical": []
+            },
+            "required": true,
+            "default": null,
+            "description": "",
+            "aliases": []
+          },
+          {
+            "name": "etiquettes",
+            "type": {
+              "parts": [
+                {
+                  "before": "array<",
+                  "name": "string",
+                  "after": ">",
+                  "anchor": "",
+                  "undescribed": false
+                }
+              ],
+              "logical": []
+            },
+            "required": true,
+            "default": "[]",
+            "description": "",
+            "aliases": []
+          },
+          {
+            "name": "index",
+            "type": {
+              "parts": [
+                {
+                  "before": "map<",
+                  "name": "exemple.riche.Noeud",
+                  "after": ">",
+                  "anchor": "avro-type-exemple.riche.Noeud",
+                  "undescribed": false
+                }
+              ],
+              "logical": []
+            },
+            "required": true,
+            "default": null,
+            "description": "",
+            "aliases": []
+          },
+          {
+            "name": "valeur",
+            "type": {
+              "parts": [
+                {
+                  "before": "",
+                  "name": "string",
+                  "after": "",
+                  "anchor": "",
+                  "undescribed": false
+                },
+                {
+                  "before": " | ",
+                  "name": "long",
+                  "after": "",
+                  "anchor": "",
+                  "undescribed": false
+                },
+                {
+                  "before": " | ",
+                  "name": "Inconnu",
+                  "after": "",
+                  "anchor": "",
+                  "undescribed": true
+                }
+              ],
+              "logical": []
+            },
+            "required": true,
+            "default": null,
+            "description": "",
+            "aliases": []
+          },
+          {
+            "name": "dates",
+            "type": {
+              "parts": [
+                {
+                  "before": "array<",
+                  "name": "timestamp-micros",
+                  "after": ">",
+                  "anchor": "",
+                  "undescribed": false
+                }
+              ],
+              "logical": [
+                {
+                  "name": "timestamp-micros",
+                  "precision": null,
+                  "scale": null
+                }
+              ]
+            },
+            "required": false,
+            "default": null,
+            "description": "",
+            "aliases": []
+          },
+          {
+            "name": "adresse",
+            "type": {
+              "parts": [
+                {
+                  "before": "",
+                  "name": "Adresse",
+                  "after": "",
+                  "anchor": "avro-type-Adresse",
+                  "undescribed": false
+                }
+              ],
+              "logical": []
+            },
+            "required": true,
+            "default": null,
+            "description": "",
+            "aliases": []
+          },
+          {
+            "name": "empreinte",
+            "type": {
+              "parts": [
+                {
+                  "before": "",
+                  "name": "Empreinte",
+                  "after": "",
+                  "anchor": "avro-type-Empreinte",
+                  "undescribed": false
+                }
+              ],
+              "logical": []
+            },
+            "required": true,
+            "default": null,
+            "description": "",
+            "aliases": []
+          },
+          {
+            "name": "copie",
+            "type": {
+              "parts": [
+                {
+                  "before": "",
+                  "name": "autre.Noeud",
+                  "after": "",
+                  "anchor": "avro-type-autre.Noeud",
+                  "undescribed": false
+                }
+              ],
+              "logical": []
+            },
+            "required": true,
+            "default": null,
+            "description": "",
+            "aliases": []
+          }
+        ],
+        "symbols": [],
+        "default": null,
+        "size": null,
+        "logical": []
+      },
+      {
+        "name": "Empreinte",
+        "fullname": "exemple.riche.Empreinte",
+        "kind": "fixed",
+        "anchor": "avro-type-Empreinte",
+        "description": "",
+        "aliases": [],
+        "fields": [],
+        "symbols": [],
+        "default": null,
+        "size": 16,
+        "logical": []
+      },
+      {
+        "name": "Prix",
+        "fullname": "exemple.riche.Prix",
+        "kind": "fixed",
+        "anchor": "avro-type-Prix",
+        "description": "",
+        "aliases": [],
+        "fields": [],
+        "symbols": [],
+        "default": null,
+        "size": 8,
+        "logical": [
+          {
+            "name": "decimal",
+            "precision": 12,
+            "scale": 3
+          }
+        ]
+      }
+    ]
+  }
+}

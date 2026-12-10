@@ -129,6 +129,12 @@ function setup(
           truncated: false,
         })
       }
+      // Ticket 21ea221f : modes d'accès, accès global, et la liste d'outils de chaque mode.
+      if (action === 'modes')
+        return store({ ...found, individual_access: body?.individual === true, global_access: body?.global === true })
+      if (action === 'global/token') return store({ ...found, global: { kind: 'token', state: 'ok', checked_at: null } })
+      if (action === 'tools' && body?.mode === 'global')
+        return store({ ...found, global_tools: body?.tools as CompanionMcpServer['tools'] })
       if (action === 'tools') return store({ ...found, tools: body?.tools as CompanionMcpServer['tools'] })
       return store({
         ...found,
@@ -469,5 +475,87 @@ describe('MCP supplémentaires (back-office)', () => {
     // Pas d'accès personnel à brancher ici : rien n'est lu de « mes MCP ».
     expect(calls.some((c) => c.path === MINE)).toBe(false)
     expect(writes(calls)).toEqual([])
+  })
+})
+
+// Ticket 21ea221f : accès global, individuel ou les deux, chacun avec ses outils.
+describe('MCP supplémentaires : modes d’accès', () => {
+  const GLOBAL = { kind: '' as const, state: 'none' as const, checked_at: null }
+
+  it('un MCP d’avant reste en accès individuel seul, avec une seule liste d’outils', async () => {
+    setup([mcp({ tools: [{ name: 'search', read_only: true }] })])
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Régler' }))
+    const modes = screen.getByRole('group', { name: 'Modes d’accès' })
+    expect(within(modes).getByRole('checkbox', { name: 'Accès individuel' })).toBeChecked()
+    expect(within(modes).getByRole('checkbox', { name: 'Accès global' })).not.toBeChecked()
+    expect(screen.getByRole('group', { name: 'Outils autorisés' })).toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: 'Outils autorisés — accès global' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: 'Accès global' })).not.toBeInTheDocument()
+  })
+
+  it('cocher l’accès global : enregistré, puis la fiche montre l’accès global et ses outils', async () => {
+    const { calls } = setup([mcp()])
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Régler' }))
+    const modes = screen.getByRole('group', { name: 'Modes d’accès' })
+    const save = within(modes).getByRole('button', { name: 'Enregistrer les modes d’accès' })
+    expect(save).toBeDisabled()
+    // Aucun mode : refusé dès l'écran.
+    await user.click(within(modes).getByRole('checkbox', { name: 'Accès individuel' }))
+    expect(within(modes).getByText('Cochez au moins un mode d’accès.')).toBeInTheDocument()
+    expect(save).toBeDisabled()
+    await user.click(within(modes).getByRole('checkbox', { name: 'Accès individuel' }))
+    await user.click(within(modes).getByRole('checkbox', { name: 'Accès global' }))
+    await user.click(save)
+    expect(await screen.findByText(/Modes d’accès de « Notion » enregistrés/)).toBeInTheDocument()
+    expect(writes(calls).at(-1)).toEqual({
+      path: `${ADMIN}/s1/modes`,
+      method: 'PUT',
+      body: { individual: true, global: true },
+    })
+    expect(await screen.findByRole('group', { name: 'Accès global' })).toBeInTheDocument()
+    expect(screen.getByRole('group', { name: 'Outils autorisés — accès global' })).toBeInTheDocument()
+    expect(screen.getByRole('group', { name: 'Outils autorisés — accès individuel' })).toBeInTheDocument()
+  })
+
+  it('le jeton de l’accès global est envoyé une fois et jamais réaffiché', async () => {
+    const TOKEN = 'jeton-du-compte-de-service-9999'
+    const { calls } = setup([mcp({ global_access: true, global_tools: [], global: GLOBAL })])
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Régler' }))
+    const block = screen.getByRole('group', { name: 'Accès global' })
+    expect(within(block).getByText(/Aucun accès global n’est fourni/)).toBeInTheDocument()
+    await user.type(within(block).getByLabelText('Jeton de l’accès global'), TOKEN)
+    await user.click(within(block).getByRole('button', { name: 'Enregistrer le jeton' }))
+    expect(await screen.findByText('Accès global de « Notion » enregistré.')).toBeInTheDocument()
+    expect(writes(calls).at(-1)).toEqual({ path: `${ADMIN}/s1/global/token`, method: 'PUT', body: { token: TOKEN } })
+    const after = await screen.findByRole('group', { name: 'Accès global' })
+    expect(await within(after).findByText(/Accès global vérifié : le serveur l’accepte\. — jeton/)).toBeInTheDocument()
+    expect(within(after).getByLabelText('Jeton de l’accès global')).toHaveValue('')
+    expect(document.body.textContent).not.toContain(TOKEN)
+  })
+
+  it('un outil d’écriture permis sur l’accès global : l’écran avertit de l’identité du compte global', async () => {
+    const { calls } = setup([
+      mcp({ global_access: true, individual_access: false, global_tools: [{ name: 'search', read_only: true }], global: GLOBAL }),
+    ])
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Régler' }))
+    // Accès global seul : pas de liste d'outils pour l'individuel.
+    expect(screen.queryByRole('group', { name: 'Outils autorisés' })).not.toBeInTheDocument()
+    const tools = screen.getByRole('group', { name: 'Outils autorisés — accès global' })
+    const warning = /apparaîtra chez l’éditeur sous l’identité du compte de l’accès global/
+    expect(within(tools).queryByText(warning)).not.toBeInTheDocument()
+    // L'outil n'est plus « lecture seule » : il écrit, sous le compte global.
+    await user.click(within(tools).getByRole('checkbox', { name: 'search : lecture seule, sans confirmation' }))
+    expect(within(tools).getByText(warning)).toBeInTheDocument()
+    await user.click(within(tools).getByRole('button', { name: 'Enregistrer les outils' }))
+    await screen.findByText(/Outils de « Notion » enregistrés : 1 outil autorisé/)
+    expect(writes(calls).at(-1)).toEqual({
+      path: `${ADMIN}/s1/tools`,
+      method: 'PUT',
+      body: { tools: [{ name: 'search', read_only: false }], mode: 'global' },
+    })
   })
 })
