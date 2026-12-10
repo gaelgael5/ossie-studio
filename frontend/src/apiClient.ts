@@ -3226,6 +3226,8 @@ export interface CompanionAvailable {
   id: string
   label: string
   linked: boolean
+  /** Vrai : se choisit par une connexion et un modèle (Claude, ticket 9ab86ed6), sans compte à relier. */
+  connection_engine?: boolean
   /** Longueur maximale d'un message : au-delà, refusé (jamais tronqué). */
   max_chars: number
   /** Taille cumulée maximale des fichiers joints à un message, en octets (page Paramètres). */
@@ -3285,6 +3287,8 @@ function journalQuery(f: CompanionJournalFilter, extra: Record<string, string> =
 export interface MyCompanion {
   id: string
   label: string
+  /** Faux : aucun compte à relier (Claude, ticket 9ab86ed6), seulement un profil à accorder. */
+  needs_account?: boolean
   linked: boolean
   provider_login: string
   agent_profile_id: string | null
@@ -3293,6 +3297,31 @@ export interface MyCompanion {
 export interface MyCompanions {
   companions: MyCompanion[]
   agent_profiles: UsableAgentProfile[]
+}
+
+/** Une option du sélecteur du volet (ticket 9ab86ed6) : Copilot, ou une connexion de modèles. */
+export interface CompanionEngineOption {
+  companion_id: string
+  label: string
+  /** Absent pour Copilot. */
+  connection_id?: string
+  personal_key?: boolean
+  /** Modèles autorisés ; null : tous ceux que la connexion annonce (à lire à part). */
+  models?: string[] | null
+}
+
+/** Le moteur choisi par la personne connectée (jamais une clé). */
+export interface CompanionEngineChoice {
+  choice: { companion_id: string; connection_id: string | null; model: string } | null
+  /** Faux : le choix enregistré n'est plus proposé (connexion supprimée, modèle retiré). */
+  valid: boolean
+  options: CompanionEngineOption[]
+}
+
+export interface CompanionEngineChoiceInput {
+  companion_id: string
+  connection_id?: string | null
+  model?: string
 }
 
 /** Un rôle du catalogue, tel que le voit l'utilisateur qui choisit le sien (ticket 89ec7140). */
@@ -5848,6 +5877,14 @@ export const api = {
     }),
   getCompanions: () => apiFetch<CompanionAvailable[]>('/api/companions'),
   getMyCompanions: () => apiFetch<MyCompanions>('/api/me/companions'),
+  // Moteur du volet (ticket 9ab86ed6) : toujours le choix de la personne connectée.
+  getMyCompanionChoice: () => apiFetch<CompanionEngineChoice>('/api/me/companion-choice'),
+  saveMyCompanionChoice: (body: CompanionEngineChoiceInput) =>
+    apiFetch<CompanionEngineChoice>('/api/me/companion-choice', { method: 'PUT', body: JSON.stringify(body) }),
+  getCompanionConnectionModels: (connectionId: string) =>
+    apiFetch<{ models: AnnouncedModel[] }>(
+      `/api/me/companion-choice/connections/${encodeURIComponent(connectionId)}/models`,
+    ),
   setMyCompanionProfile: (id: string, agentProfileId: string | null) =>
     apiFetch<MyCompanions>(`/api/me/companions/${encodeURIComponent(id)}/agent-profile`, {
       method: 'PUT',

@@ -19,7 +19,9 @@ from typing import Literal
 # Ce dont un compagnon a besoin pour fonctionner, déclaré pour que le back-office
 # et l'écran de liaison sachent quoi demander, sans connaître le compagnon.
 AppRequirement = Literal["github_oauth_app"]
-UserRequirement = Literal["github_token"]
+# `model_connection` : une connexion de modèles du protocole du compagnon, et un modèle,
+# choisis dans le volet (ticket 9ab86ed6) ; aucun compte à relier.
+UserRequirement = Literal["github_token", "model_connection"]
 
 
 @dataclass(frozen=True)
@@ -30,9 +32,18 @@ class Companion:
     app_requires: tuple[AppRequirement, ...]
     # Par personne (chacun vient avec sa licence : jamais de compte partagé).
     user_requires: tuple[UserRequirement, ...]
+    # Protocole des connexions de modèles qu'il utilise (`connections.PROTOCOLS`) ; vide :
+    # aucune (Copilot). C'est de la connexion choisie que le moteur se déduit.
+    protocol: str = ""
+
+    @property
+    def needs_account(self) -> bool:
+        """Faut-il relier un compte chez le fournisseur avant de converser ?"""
+        return "github_token" in self.user_requires
 
 
 GITHUB_COPILOT = "github-copilot"
+CLAUDE = "claude"
 
 CATALOG: tuple[Companion, ...] = (
     Companion(
@@ -42,6 +53,16 @@ CATALOG: tuple[Companion, ...] = (
         # et Ossie-studio passe son jeton à ses seules sessions.
         app_requires=("github_oauth_app",),
         user_requires=("github_token",),
+    ),
+    Companion(
+        id=CLAUDE,
+        label="Claude",
+        # Rien à régler au niveau de l'application que l'acceptation : les connexions au
+        # protocole Anthropic sont réglées à part (ticket 4c851115), et la personne en
+        # choisit une, puis un modèle, dans le volet (ticket 9ab86ed6).
+        app_requires=(),
+        user_requires=("model_connection",),
+        protocol="anthropic",
     ),
 )
 

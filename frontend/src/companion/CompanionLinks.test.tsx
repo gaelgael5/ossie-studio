@@ -8,7 +8,14 @@ import { CompanionLinks } from './CompanionLinks'
 
 // Ticket 97a9e0c6 : relier son compte au compagnon et choisir le profil agent accordé.
 
-type Mine = { id: string; label: string; linked: boolean; provider_login: string; agent_profile_id: string | null }
+type Mine = {
+  id: string
+  label: string
+  needs_account?: boolean
+  linked: boolean
+  provider_login: string
+  agent_profile_id: string | null
+}
 
 let mine: Mine[] = []
 const calls: { path: string; method: string; body?: unknown }[] = []
@@ -112,5 +119,32 @@ describe('Compagnons de la page personnelle', () => {
     await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Délier' }))
     expect(await screen.findByText('Non relié')).toBeInTheDocument()
     expect(calls.find((c) => c.method === 'DELETE')?.path).toBe('/api/me/companions/github-copilot')
+  })
+
+  // Ticket 9ab86ed6 : Claude n'a pas de compte à relier, seulement un profil à accorder.
+  it('Claude : le profil se choisit sans compte à relier ni à délier', async () => {
+    mine = [
+      {
+        id: 'claude',
+        label: 'Claude',
+        needs_account: false,
+        linked: true,
+        provider_login: '',
+        agent_profile_id: null,
+      },
+    ]
+    setup()
+    const user = userEvent.setup()
+    const card = await screen.findByRole('generic', { name: 'Claude' })
+    expect(within(card).getByText(/Aucun compte à relier/)).toBeInTheDocument()
+    expect(within(card).queryByText(/Relié/)).not.toBeInTheDocument()
+    expect(within(card).queryByRole('link', { name: /Relier/ })).not.toBeInTheDocument()
+    expect(within(card).queryByRole('button', { name: 'Délier' })).not.toBeInTheDocument()
+    await user.selectOptions(within(card).getByLabelText('Profil agent accordé'), 'p-lecture')
+    await waitFor(() =>
+      expect(calls.find((c) => c.path === '/api/me/companions/claude/agent-profile')?.body).toEqual({
+        agent_profile_id: 'p-lecture',
+      }),
+    )
   })
 })

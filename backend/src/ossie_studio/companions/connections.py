@@ -12,25 +12,33 @@ l'administrateur en saisit une autre, et le supprime avec la connexion. Aucune p
 ne le choisit ; aucune route ne rend sa valeur. Ce module ne lit jamais la valeur : il ne
 fait que l'écrire, chiffrée.
 
-Ce ticket livre la connexion seule : aucun moteur ne s'en sert encore.
+Le moteur Claude s'en sert (ticket 9ab86ed6) : tout choix de la clé d'une personne passe
+par `resolve_connection_key`, et la liste des connexions qu'elle peut utiliser — celle du
+sélecteur du volet comme celle du refus côté serveur — par `resolve_usable_connections`.
+Ce sont les deux seuls points où la clé personnelle (ticket cbcd24b2) se branche.
 """
 
 from __future__ import annotations
 
 import re
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from urllib.parse import urlsplit
 
 import asyncpg
+import structlog
 
-from ossie_studio.crypto import CryptoService, SecretValue
+from ossie_studio.crypto import CryptoService, DecryptionFailedError, SecretValue
 from ossie_studio.secretstore.service import (
+    SecretNotFoundError,
     db_create_secret,
     db_replace_secret_value,
     db_update_secret_label,
+    resolve_secret_value,
 )
+
+log = structlog.get_logger(__name__)
 
 ANTHROPIC = "anthropic"
 OPENAI = "openai"
@@ -447,3 +455,86 @@ async def _delete_key(conn: asyncpg.Connection, slug: str) -> None:
         slug,
         KEY_CATEGORY,
     )
+
+
+# --- Utilisation par une personne (ticket 9ab86ed6) ----------------------------------------
+
+
+@dataclass(frozen=True)
+class ConnectionKey:
+    """La clé retenue pour une personne sur une connexion. `personal` : c'est la sienne
+    (elle paie et voit les modèles de sa clé) ; sinon la clé commune (modèles autorisés)."""
+
+    value: SecretValue = field(repr=False)
+    personal: bool = False
+
+
+@dataclass(frozen=True)
+class UsableConnection:
+    """Une connexion qu'une personne peut utiliser, sans sa clé : pour l'écran et le refus."""
+
+    connection: Connection
+    personal: bool = False
+
+    @property
+    def allowed_models(self) -> tuple[str, ...] | None:
+        """Les modèles qu'elle peut choisir, ou None : tous ceux qu'annonce la connexion.
+        Avec sa propre clé, la liste autorisée ne s'applique pas (décision de l'epic : un
+        administrateur qui veut limiter aussi ceux-là ne permet pas les clés personnelles)."""
+        if self.personal or not self.connection.models:
+            return None
+        return self.connection.models
+
+    def allows(self, model: str) -> bool:
+        """Le modèle peut-il être choisi ? Les noms dépendent de la passerelle : aucun
+        préfixe n'est supposé (« claude-bedrock-sonnet » est un nom valable)."""
+        if not model or len(model) > MODEL_MAX or not model.isprintable():
+            return False
+        allowed = self.allowed_models
+        return allowed is None or model in allowed
+
+
+async def resolve_connection_key(
+    conn: asyncpg.Connection, crypto: CryptoService, user_id: uuid.UUID, connection: Connection
+) -> ConnectionKey | None:
+    """La clé utilisée pour cette personne sur cette connexion, ou None : aucune.
+
+    Seul point de choix de la clé (décision 2 du ticket 9ab86ed6) : la clé personnelle de
+    la personne si la connexion les permet et qu'elle en a enregistré une — elle prime —,
+    sinon la clé commune (« la clé personnelle prime », Gael, 7 décembre 2026). La clé
+    personnelle est relue à chaque appel (`resolve_personal_key`) : une permission retirée
+    par l'administrateur, ou une adresse changée depuis la saisie, la met hors jeu tout de
+    suite, et la clé commune reprend s'il y en a une."""
+    # Import local : personal_keys lit les connexions de ce module.
+    from ossie_studio.companions.personal_keys import resolve_personal_key
+
+    personal = await resolve_personal_key(conn, crypto, user_id, connection.id)
+    if personal is not None:
+        return ConnectionKey(personal, personal=True)
+    if connection.secret_slug is None:
+        return None
+    return ConnectionKey(await resolve_secret_value(conn, crypto, connection.secret_slug))
+
+
+async def resolve_usable_connections(
+    conn: asyncpg.Connection, crypto: CryptoService, user_id: uuid.UUID, protocol: str
+) -> list[UsableConnection]:
+    """Les connexions de ce protocole que cette personne peut utiliser : celles où une clé
+    est retenue pour elle (`resolve_connection_key`). Seule source de la liste, pour le
+    sélecteur du volet comme pour le refus côté serveur : ce qui n'y est pas ne s'ouvre pas,
+    quoi qu'envoie le navigateur."""
+    usable: list[UsableConnection] = []
+    for connection in await db_list_connections(conn):
+        if connection.protocol != protocol:
+            continue
+        try:
+            key = await resolve_connection_key(conn, crypto, user_id, connection)
+        except (DecryptionFailedError, SecretNotFoundError):
+            # Une clé illisible (clé maîtresse changée, secret disparu) rend la connexion
+            # inutilisable, pas l'écran : sans cela, la liste des compagnons du volet —
+            # Copilot compris — tombait en erreur. La trace le dit à l'exploitant.
+            log.warning("companion_connection_key_unreadable", connection_id=str(connection.id))
+            continue
+        if key is not None:
+            usable.append(UsableConnection(connection, personal=key.personal))
+    return usable

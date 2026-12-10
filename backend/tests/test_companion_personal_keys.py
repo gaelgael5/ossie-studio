@@ -17,7 +17,11 @@ from httpx import AsyncClient
 
 from ossie_studio.api import companion_personal_keys as api_module
 from ossie_studio.companions import connection_probe, personal_keys
-from ossie_studio.companions.connections import PERSONAL_KEY_CATEGORY
+from ossie_studio.companions.connections import (
+    PERSONAL_KEY_CATEGORY,
+    resolve_connection_key,
+    resolve_usable_connections,
+)
 from ossie_studio.companions.personal_keys import (
     db_connections_with_personal_key,
     resolve_personal_key,
@@ -497,3 +501,47 @@ async def test_connexions_avec_cle_personnelle_utilisable(
             {uuid.UUID(mammouth["id"])}
         )
         assert await db_connections_with_personal_key(conn, bob_id) == frozenset()
+
+
+# --- Branchement dans le choix de clé du moteur (intégration avec le ticket 9ab86ed6) ----
+
+
+async def test_moteur_la_cle_personnelle_prime_et_ouvre_une_connexion_sans_cle_commune(
+    app: FastAPI, client: AsyncClient
+) -> None:
+    """Critère du volet : avec les deux clés, la clé personnelle part ; une connexion sans
+    clé commune devient utilisable par qui a mis la sienne ; retirer la permission rend la
+    main à la clé commune et retire l'autre connexion des choix."""
+    await _admin(client)
+    anthropic = {"protocol": "anthropic", "personal_keys": True, "models": []}
+    commune = await _create(
+        client, "Claude direct", **{**anthropic, "key": CLE_COMMUNE,
+                                    "base_url": "https://api.anthropic.com"},
+    )  # fmt: skip
+    perso = await _create(
+        client, "Passerelle perso", **{**anthropic, "key": None,
+                                       "base_url": "http://litellm:4000"},
+    )  # fmt: skip
+    alice, alice_id, _, bob_id = await _people(app)
+    await _save(alice, commune["id"], CLE_ALICE)
+    await _save(alice, perso["id"], CLE_ALICE)
+
+    async def usable(user_id: uuid.UUID) -> dict[str, tuple[bool, str]]:
+        async with app.state.pool.acquire() as conn:
+            found = await resolve_usable_connections(conn, app.state.crypto, user_id, "anthropic")
+            out = {}
+            for item in found:
+                key = await resolve_connection_key(conn, app.state.crypto, user_id, item.connection)
+                assert key is not None
+                out[str(item.connection.id)] = (item.personal, key.value.reveal())
+            return out
+
+    assert await usable(alice_id) == {
+        commune["id"]: (True, CLE_ALICE),
+        perso["id"]: (True, CLE_ALICE),
+    }
+    # Bob n'a rien enregistré : la clé commune, et pas la connexion sans clé commune.
+    assert await usable(bob_id) == {commune["id"]: (False, CLE_COMMUNE)}
+
+    await _set_personal_keys(client, commune, False)
+    assert (await usable(alice_id))[commune["id"]] == (False, CLE_COMMUNE)

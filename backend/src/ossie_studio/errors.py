@@ -802,6 +802,11 @@ ERROR_CODES: tuple[str, ...] = (
     "companion_provider_unavailable",
     "companion_busy",
     "companion_turn_failed",
+    # Moteurs sur une connexion de modèles (ticket 9ab86ed6).
+    "companion_choice_required",
+    "companion_key_refused",
+    "companion_model_refused",
+    "companion_limit_reached",
     "companion_oauth_denied",
     "companion_oauth_failed",
     # Skills des compagnons : catalogue, choix et propositions (ticket e79a0079).

@@ -120,6 +120,18 @@ async def db_set_link(
     )
 
 
+async def db_ensure_link(conn: asyncpg.Connection, user_id: uuid.UUID, companion_id: str) -> None:
+    """Une liaison sans jeton ni profil, si la personne n'en a pas : pour un compagnon sans
+    compte à relier (Claude, ticket 9ab86ed6), c'est elle qui porte le profil agent accordé
+    et que le résolveur des jetons MCP exige. Le profil déjà choisi est gardé."""
+    await conn.execute(
+        "INSERT INTO companion_links (user_id, companion_id) VALUES ($1, $2) "
+        "ON CONFLICT (user_id, companion_id) DO NOTHING",
+        user_id,
+        companion_id,
+    )
+
+
 async def db_save_token(
     conn: asyncpg.Connection,
     crypto: CryptoService,

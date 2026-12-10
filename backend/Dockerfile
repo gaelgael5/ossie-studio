@@ -44,6 +44,14 @@ ENV COPILOT_CLI_EXTRACT_DIR=/opt/copilot-runtime \
 RUN COPILOT_SKIP_CLI_DOWNLOAD=0 /app/.venv/bin/python -m copilot download-runtime \
     && chmod -R a+rX /opt/copilot-runtime
 
+# Moteur du compagnon Claude (ticket 9ab86ed6) : le programme Claude Code arrive dans la
+# roue du SDK `claude-agent-sdk`, installée par `uv sync` ci-dessus (~430 Mo sur disque).
+# Binaire natif lié à la seule glibc : ni Node ni bibliothèque à ajouter. Contrairement à
+# la CLI Copilot, rien à télécharger ni à extraire. Lancé ici une fois, en utilisateur
+# `app` qui le lancera pour chaque session : un droit d'exécution manquant casse le build
+# plutôt que le premier message d'une personne.
+RUN runuser -u app -- /app/.venv/bin/python -c "import pathlib, subprocess, claude_agent_sdk as s; subprocess.run([str(pathlib.Path(s.__file__).parent / '_bundled' / 'claude'), '--version'], check=True)"
+
 # Page « À propos » : d'où vient l'image (branche, commit, date de construction). En
 # dernier : ces valeurs changent à chaque build, les couches au-dessus restent en cache.
 ARG BUILD_BRANCH=""

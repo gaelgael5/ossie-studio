@@ -7,6 +7,8 @@ import type {
   CompanionAttachmentInfo,
   CompanionAvailable,
   CompanionContext,
+  CompanionEngineChoice,
+  CompanionEngineChoiceInput,
   CompanionEvent,
   CompanionMessage,
   CompanionTurnState,
@@ -55,6 +57,13 @@ export type SelectedObject = { type: string; key: string }
 
 type CompanionState = {
   companion: CompanionAvailable | null
+  /** Le moteur choisi et les options du sélecteur (ticket 9ab86ed6). */
+  engine: CompanionEngineChoice | null
+  /** Moteur sur connexion sans choix utilisable : le volet demande de choisir. */
+  needsChoice: boolean
+  /** Enregistre un autre moteur ou modèle ; le serveur vide la conversation et ferme la session. */
+  chooseEngine: (input: CompanionEngineChoiceInput) => Promise<void>
+  choosing: boolean
   open: boolean
   width: number
   setOpen: (open: boolean) => void
@@ -156,6 +165,18 @@ function waitForNetwork(ms: number): Promise<void> {
   })
 }
 
+/** Le compagnon du volet (ticket 9ab86ed6) : celui que la personne a choisi s'il est
+ * accepté ; sinon le premier où elle est prête (compte relié, ou connexion utilisable) ;
+ * sinon le premier. Sans choix enregistré, c'est le comportement d'avant (Copilot). */
+export function pickCompanion(
+  available: CompanionAvailable[] | undefined,
+  engine: CompanionEngineChoice | undefined,
+): CompanionAvailable | null {
+  if (!available || available.length === 0) return null
+  const chosen = engine?.choice ? available.find((c) => c.id === engine.choice?.companion_id) : undefined
+  return chosen ?? available.find((c) => c.linked) ?? available[0] ?? null
+}
+
 export function replyText(reply: { parts: string[]; pending: string }): string {
   return [...reply.parts, ...(reply.pending ? [reply.pending] : [])].join('\n\n')
 }
@@ -181,8 +202,13 @@ export function CompanionProvider({ email, children }: { email: string; children
   )
 
   const available = useQuery({ queryKey: ['companions'], queryFn: api.getCompanions })
-  const companion = available.data?.[0] ?? null
+  const engineQuery = useQuery({ queryKey: ['companion-choice'], queryFn: api.getMyCompanionChoice })
+  const engine = engineQuery.data ?? null
+  const companion = pickCompanion(available.data, engineQuery.data)
   const id = companion?.id ?? ''
+  const needsChoice = Boolean(
+    companion?.connection_engine && !(engine?.valid && engine.choice?.companion_id === companion.id),
+  )
   const conversationKey = useMemo(() => ['companion-conversation', id], [id])
   const conversation = useQuery({
     queryKey: conversationKey,
@@ -306,6 +332,10 @@ export function CompanionProvider({ email, children }: { email: string; children
     // relue ci-dessous comme après chaque tour.
     onError: (error) => {
       if (isLostResponse(error)) void refreshScreen()
+      // Un refus avant le tour peut venir d'un choix devenu inutilisable (connexion
+      // supprimée, modèle retiré : ticket 9ab86ed6) : le choix est relu, pour que le volet
+      // demande de choisir au lieu de montrer encore l'ancien comme valable.
+      else void queryClient.invalidateQueries({ queryKey: ['companion-choice'] })
     },
     onSettled: async () => {
       // La réponse stockée remplace la réponse en cours, sans trou à l'écran.
@@ -353,9 +383,24 @@ export function CompanionProvider({ email, children }: { email: string; children
     mutationFn: () => api.clearCompanionConversation(id),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: conversationKey }),
   })
+  // Changer de moteur ou de modèle (ticket 9ab86ed6) : le serveur enregistre le choix, vide
+  // la conversation de chaque moteur et ferme leurs sessions ; l'écran relit tout.
+  const chooseMutation = useMutation({
+    mutationFn: (input: CompanionEngineChoiceInput) => api.saveMyCompanionChoice(input),
+    onSuccess: async (next) => {
+      queryClient.setQueryData(['companion-choice'], next)
+      await queryClient.invalidateQueries({ queryKey: ['companion-conversation'] })
+    },
+  })
 
   const value: CompanionState = {
     companion,
+    engine,
+    needsChoice,
+    chooseEngine: async (input) => {
+      await chooseMutation.mutateAsync(input)
+    },
+    choosing: chooseMutation.isPending,
     open: prefs.open && companion !== null,
     width: Math.max(COMPANION_MIN_WIDTH, prefs.width),
     setOpen: (open) => update({ open }),

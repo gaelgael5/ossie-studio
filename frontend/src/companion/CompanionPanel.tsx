@@ -8,6 +8,7 @@ import { CopyButton, EditIcon, RetryIcon } from '../components/CopyButton'
 import { ErrorList } from '../components/ErrorList'
 import { SafeMarkdown } from '../components/SafeMarkdown'
 import { CompanionComposer, formatSize } from './CompanionComposer'
+import { CompanionEngineSelect } from './CompanionEngineSelect'
 import { RobotBubble } from './CompanionToggle'
 import { type LiveReply, replyText, useCompanion } from './CompanionProvider'
 import { McpGlobalNotice } from './McpGlobalNotice'
@@ -28,7 +29,7 @@ export function CompanionPanel() {
   // pour réessayer ou annuler, au lieu d'une promesse rejetée sans gestionnaire.
   const [resetError, setResetError] = useState<unknown>(null)
   if (!companion?.companion) return null
-  const { label, linked } = companion.companion
+  const { label, linked, connection_engine: connectionEngine } = companion.companion
   return (
     <div className="companion-panel">
       <header className="companion-head">
@@ -101,11 +102,26 @@ export function CompanionPanel() {
           </div>
         </div>
       ) : null}
+      <CompanionEngineSelect />
       {/* Accès global d'un MCP indisponible (ticket 21ea221f) : dit, sans bloquer. */}
       {linked ? <McpGlobalNotice busy={companion.sending} /> : null}
-      {linked ? <Conversation /> : <LinkInvitation label={label} />}
+      <PanelBody linked={linked} connectionEngine={Boolean(connectionEngine)} label={label} />
     </div>
   )
+}
+
+/** Le corps du volet. Moteur sur connexion (Claude, ticket 9ab86ed6) : aucun compte à
+ * relier ; sans connexion ouverte à la personne, le volet le dit ; sans choix utilisable
+ * (rien de choisi, connexion supprimée, modèle retiré), il demande de choisir. */
+function PanelBody({ linked, connectionEngine, label }: { linked: boolean; connectionEngine: boolean; label: string }) {
+  const { t } = useTranslation()
+  const companion = useCompanion()
+  if (!linked) {
+    if (connectionEngine) return <p className="companion-empty muted">{t('companionNoConnection')}</p>
+    return <LinkInvitation label={label} />
+  }
+  if (companion?.needsChoice) return <p className="companion-empty muted">{t('companionChooseEngine')}</p>
+  return <Conversation />
 }
 
 function LinkInvitation({ label }: { label: string }) {

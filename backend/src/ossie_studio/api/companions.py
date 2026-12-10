@@ -34,6 +34,7 @@ from ossie_studio.companions import attachments as attached
 from ossie_studio.companions import errors as companion_errors
 from ossie_studio.companions import journal
 from ossie_studio.companions.catalog import BY_ID, CATALOG
+from ossie_studio.companions.connections import resolve_usable_connections
 from ossie_studio.companions.conversation import (
     ReplyRecorder,
     db_add_message,
@@ -87,6 +88,13 @@ _STATUS = {
     companion_errors.COMPANION_BUSY: 409,
     companion_errors.COMPANION_PROVIDER_UNAVAILABLE: 502,
     companion_errors.COMPANION_TURN_FAILED: 502,
+    # Moteur sur connexion (ticket 9ab86ed6) : rien de choisi, ou un choix qui n'est plus
+    # utilisable — le volet demande de choisir. Les trois suivants n'arrivent d'ordinaire
+    # qu'en cours de tour (événement `error`) ; nommés ici pour ne jamais rendre un 500.
+    companion_errors.COMPANION_CHOICE_REQUIRED: 409,
+    companion_errors.COMPANION_KEY_REFUSED: 502,
+    companion_errors.COMPANION_MODEL_REFUSED: 502,
+    companion_errors.COMPANION_LIMIT_REACHED: 502,
 }
 
 
@@ -256,6 +264,13 @@ async def list_available(
             user.id,
         )
     }
+    # Un moteur sur connexion (Claude, ticket 9ab86ed6) n'a pas de compte à relier : il est
+    # prêt dès que la personne peut utiliser au moins une connexion de son protocole.
+    for c in CATALOG:
+        if c.protocol and c.id in accepted:
+            crypto = request.app.state.crypto
+            if await resolve_usable_connections(conn, crypto, user.id, c.protocol):
+                linked.add(c.id)
     max_bytes = await _attachment_max_bytes(conn, request)
     journal_days = await value_of(conn, await get_settings(request), COMPANION_JOURNAL_DAYS)
     return [
@@ -263,6 +278,9 @@ async def list_available(
             "id": c.id,
             "label": c.label,
             "linked": c.id in linked,
+            # Vrai : le moteur se choisit par une connexion et un modèle dans le volet
+            # (ticket 9ab86ed6), au lieu d'un compte à relier.
+            "connection_engine": bool(c.protocol),
             "max_chars": MAX_PROMPT_CHARS,
             "max_attachment_bytes": max_bytes,
             "max_attachments": attached.MAX_ATTACHMENTS,
@@ -286,13 +304,20 @@ async def clear_conversation(companion_id: str, request: Request, user: UserOnly
     """« Nouvelle conversation » : la session du moteur fermée pour que la suivante
     reparte sans les échanges précédents, et la conversation vidée en base."""
     _companion_or_404(companion_id)
+    await reset_conversation(request, user.id, companion_id)
+
+
+async def reset_conversation(request: Request, user_id: uuid.UUID, companion_id: str) -> None:
+    """Le geste de « Nouvelle conversation », repris tel quel par le changement de moteur
+    ou de modèle (ticket 9ab86ed6, règle du ticket 6f84fe9f). Ne tient aucune connexion
+    pendant l'attente : la fin du tour en demande une au pool."""
     # La session d'abord, puis la fin du tour qu'elle interrompt, puis le vidage (ticket
     # 1c640278) : un tour en cours — lancé d'un autre onglet — range sa réponse partielle
     # en se terminant ; vidée avant, la conversation la recevait après coup. Aucune
     # connexion n'est tenue pendant cette attente (`UserOnly`) : la fin du tour en demande
     # une au pool.
-    await _sessions(request).reset(user.id, companion_id)
-    job = _turns(request).get((user.id, companion_id))
+    await _sessions(request).reset(user_id, companion_id)
+    job = _turns(request).get((user_id, companion_id))
     if job is not None:
         try:
             async with asyncio.timeout(TURN_SETTLE_SECONDS):
@@ -302,7 +327,7 @@ async def clear_conversation(companion_id: str, request: Request, user: UserOnly
             # se ranger, sa réponse reparaîtra dans la conversation — d'où cette trace.
             log.warning("companion_turn_not_settled", companion_id=companion_id)
     async with request.app.state.pool.acquire() as conn:
-        await db_clear_messages(conn, user.id, companion_id)
+        await db_clear_messages(conn, user_id, companion_id)
 
 
 @router.post("/{companion_id}/messages")

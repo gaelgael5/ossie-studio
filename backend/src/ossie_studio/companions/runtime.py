@@ -1,9 +1,11 @@
 """Ce qu'Ossie-studio attend d'un moteur de compagnon, quel qu'il soit.
 
 Le gestionnaire de sessions (`sessions.py`) ne connaît que ce contrat ; Copilot
-le remplit dans `copilot.py`, et les tests le remplissent avec un moteur simulé.
-Un moteur ne reçoit jamais qu'**une** personne par session : son jeton chez le
-fournisseur, et l'adresse et le jeton de la surface MCP émis pour elle.
+le remplit dans `copilot.py`, Claude dans `claude.py` (ticket 9ab86ed6), et les tests
+le remplissent avec un moteur simulé. Un moteur ne reçoit jamais qu'**une** personne
+par session : son jeton chez le fournisseur, et l'adresse et le jeton de la surface MCP
+émis pour elle — plus, pour un moteur sur une connexion de modèles, la connexion et le
+modèle qu'elle a choisis.
 """
 
 from __future__ import annotations
@@ -68,9 +70,26 @@ async def _no_confirmation(_request: ToolRequest) -> bool:
 
 
 @dataclass(frozen=True)
+class SessionConnection:
+    """La connexion de modèles d'une session (moteur Claude, ticket 9ab86ed6) : l'adresse
+    où parler au modèle, et l'en-tête d'identité que la connexion nomme (vide : aucun),
+    avec la valeur qui désigne la personne dans la console de la passerelle. La clé
+    retenue n'y est pas : c'est le `provider_token` de la session."""
+
+    connection_id: uuid.UUID
+    base_url: str
+    identity_header: str = ""
+    identity_value: str = field(default="", repr=False)
+
+
+@dataclass(frozen=True)
 class SessionSpec:
     user_id: uuid.UUID
     companion_id: str
+    # Le secret de la personne chez le fournisseur : son jeton GitHub pour Copilot ; pour
+    # un moteur sur une connexion de modèles (ticket 9ab86ed6), la clé retenue pour elle
+    # (`connections.resolve_connection_key`). Gardé à cette place plutôt qu'en champ de
+    # `connection` : Copilot et ses tests construisent la spécification par position.
     provider_token: SecretValue = field(repr=False)
     mcp_url: str
     mcp_token: SecretValue = field(repr=False)
@@ -93,6 +112,11 @@ class SessionSpec:
     # Lus une fois à l'ouverture (`mcp_session.py`). Vide : la session n'a que le MCP
     # d'Ossie-studio, qui, lui, est toujours là (`mcp_url`, `mcp_token`).
     extra_mcp: tuple[ExternalMcp, ...] = field(default=(), repr=False)
+    # Connexion de modèles et modèle choisis par la personne (ticket 9ab86ed6), relus et
+    # revérifiés côté serveur à chaque ouverture (`choice.py`). Copilot n'en a pas : None
+    # et vide, son comportement est inchangé.
+    connection: SessionConnection | None = field(default=None, repr=False)
+    model: str = ""
 
 
 @dataclass(frozen=True)

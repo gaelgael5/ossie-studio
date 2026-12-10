@@ -77,14 +77,20 @@ function CompanionLinkCard({ companion, profiles }: { companion: MyCompanion; pr
   })
   const failure = [profile, unlink].find((m) => m.error)?.error
   const selectId = `companion-profile-${companion.id}`
+  // Claude (ticket 9ab86ed6) : aucun compte à relier ; seul le profil accordé se choisit
+  // ici, la connexion et le modèle se choisissent dans le volet.
+  const account = companion.needs_account !== false
   return (
     <div className="panel stack" aria-label={companion.label}>
       <div className="row">
         <strong>{companion.label}</strong>
-        <span className={`badge ${companion.linked ? 'badge-ok' : 'badge-muted'}`}>
-          {companion.linked ? t('companionLinkedAs', { login: companion.provider_login }) : t('companionNotLinkedBadge')}
-        </span>
+        {account ? (
+          <span className={`badge ${companion.linked ? 'badge-ok' : 'badge-muted'}`}>
+            {companion.linked ? t('companionLinkedAs', { login: companion.provider_login }) : t('companionNotLinkedBadge')}
+          </span>
+        ) : null}
       </div>
+      {account ? null : <p className="muted small">{t('companionNoAccountNeeded')}</p>}
       <ErrorList messages={failure ? errorMessages(t, failure) : []} />
       {companion.linked ? (
         <>
@@ -110,7 +116,7 @@ function CompanionLinkCard({ companion, profiles }: { companion: MyCompanion; pr
               {companion.agent_profile_id ? t('companionProfileHint') : t('companionProfileNoneHint')}
             </span>
           </div>
-          {confirmUnlink ? (
+          {!account ? null : confirmUnlink ? (
             <div className="stack stack-tight" role="alertdialog" aria-label={t('companionUnlink')}>
               <span>{t('companionUnlinkConfirmText', { label: companion.label })}</span>
               <span className="actions">

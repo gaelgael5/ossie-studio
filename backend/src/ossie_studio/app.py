@@ -69,6 +69,7 @@ from ossie_studio.api.classification_rules import (
 )
 from ossie_studio.api.classification_rules import router as api_classification_rules_router
 from ossie_studio.api.classifications import router as api_classifications_router
+from ossie_studio.api.companion_choice import router as api_companion_choice_router
 from ossie_studio.api.companion_connections import router as api_companion_connections_router
 from ossie_studio.api.companion_imports import router as api_companion_imports_router
 from ossie_studio.api.companion_journal import router as api_companion_journal_router
@@ -145,7 +146,8 @@ from ossie_studio.api_keys.service import db_purge_revoked_keys, resolve_api_key
 from ossie_studio.branch_watch.scheduler import BranchWatcher
 from ossie_studio.branch_watch.service import KnownCommits
 from ossie_studio.cartographie import format as _carto_format  # noqa: F401 — migration au brouillon
-from ossie_studio.companions.catalog import GITHUB_COPILOT
+from ossie_studio.companions.catalog import CLAUDE, GITHUB_COPILOT
+from ossie_studio.companions.claude import ClaudeRuntime
 from ossie_studio.companions.copilot import CopilotRuntime
 from ossie_studio.companions.service import db_purge_companion_tokens, resolve_companion_token
 from ossie_studio.companions.sessions import CompanionSessions
@@ -394,6 +396,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # appel : les tests la remplacent après la création de l'application.
     app.state.companion_runtimes = {
         GITHUB_COPILOT: CopilotRuntime(lambda: app.state.http_client_factory()),
+        # Moteur Claude sur les connexions au protocole Anthropic (ticket 9ab86ed6).
+        CLAUDE: ClaudeRuntime(),
     }
 
     @app.get("/api/health")
@@ -534,6 +538,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_companions_admin_router)
     app.include_router(api_companion_roles_router)
     app.include_router(api_companion_connections_router)
+    app.include_router(api_companion_choice_router)
     app.include_router(api_companion_skills_router)
     app.include_router(api_companion_imports_router)
     # MCP supplémentaires des compagnons : back-office et page de chacun (ticket e1c4c9ae).
