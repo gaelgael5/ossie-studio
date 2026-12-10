@@ -385,6 +385,11 @@ def _type_trigram(p: Problem, content_path: str, content: dict[str, Any], code: 
             f"Le trigramme {show(received)} est déjà porté par le type {p.detail} : un "
             "trigramme de type est unique parmi les types de la cartographie."
         )
+    elif p.code == "type_trigram_frozen":
+        text = (
+            f"Le trigramme d'un type ne change plus une fois enregistré : ce type garde "
+            f"{show(p.detail)} ; reçu {show(received)}. Omettre x-trigram le garde aussi."
+        )
     else:
         text = _TYPE_TRIGRAM_TEXTS.get(p.code, f"Refus : {p.code}")
         text += f" ; reçu {show(received)}." if received is not None else "."

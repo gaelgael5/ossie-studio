@@ -4294,6 +4294,12 @@ td.cell-error {
 .carto-type-trigram-input {
   max-width: 10rem;
 }
+/* Trigramme d'un type figé (ticket 590b2342) : affiché, plus saisissable. */
+.carto-type-trigram-value {
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  padding: 0.25rem 0;
+}
 .carto-trigram {
   font-weight: 600;
   letter-spacing: 0.08em;

@@ -985,7 +985,12 @@ def save_type(
             },
         )
     changed = replace(space, types={**space.types, ctype.slug: ctype})
-    problems = trigram_problems + check_type(ctype, cat) + check_relations(changed, ctype, cat)
+    type_problems = check_type(ctype, cat)
+    if any(p.code == "type_trigram_frozen" for p in trigram_problems):
+        # Trigramme figé (ticket 590b2342) : la forme de la valeur reçue ne compte plus, le
+        # seul refus utile est « il ne change plus ».
+        type_problems = [p for p in type_problems if p.code != "type_trigram_invalid"]
+    problems = trigram_problems + type_problems + check_relations(changed, ctype, cat)
     if problems:
         raise CartographieError("type_invalid", problems=problems)
     after_links = renamed(links, renames)
