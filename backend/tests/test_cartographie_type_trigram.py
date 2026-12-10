@@ -71,11 +71,13 @@ def test_trigramme_pris_par_un_autre_type_refuse(tmp_path: Path) -> None:
     with pytest.raises(CartographieError) as refused:
         save_type(tmp_path, CartoType("acces", "Accès", "Access", trigram="app"), create=True)
     assert _codes(refused) == [("type_trigram_taken", "x-trigram", "Application (application)")]
-    save_type(tmp_path, CartoType("acces", "Accès", "Access", trigram="ACC"), create=True)
-    # Changer pour un trigramme pris : refusé de même ; remettre le sien n'est pas un doublon.
-    with pytest.raises(CartographieError) as changed:
+    # Un type d'avant le ticket, sans trigramme, qui reçoit un trigramme pris : refusé de même.
+    _write(tmp_path, type_path("acces"), "title: Accès\nx-archimate: Access\ntype: object\n")
+    with pytest.raises(CartographieError) as given:
         save_type(tmp_path, CartoType("acces", "Accès", "Access", trigram="APP"), create=False)
-    assert _codes(changed) == [("type_trigram_taken", "x-trigram", "Application (application)")]
+    assert _codes(given) == [("type_trigram_taken", "x-trigram", "Application (application)")]
+    save_type(tmp_path, CartoType("acces", "Accès", "Access", trigram="ACC"), create=False)
+    # Remettre le sien (casse comprise) n'est ni un doublon ni un changement.
     save_type(tmp_path, CartoType("acces", "Accès bis", "Access", trigram="acc"), create=False)
     assert read_cartographie(tmp_path).types["acces"].title == "Accès bis"
 
@@ -116,6 +118,55 @@ def test_vider_le_trigramme_refuse_l_omettre_le_garde(tmp_path: Path) -> None:
     )
     assert kept.trigram == "APP"
     assert read_cartographie(tmp_path).types["application"].trigram == "APP"
+
+
+# --- Phase 2 : un trigramme enregistré ne change plus (ticket 590b2342) -------------------
+
+
+@pytest.mark.parametrize("trigram", ["APL", "apl", "AP1", "APPL"])
+def test_trigramme_enregistre_fige(tmp_path: Path, trigram: str) -> None:
+    """Critères 3 et 4 : un autre trigramme, bien formé ou non, est refusé en rappelant celui
+    du type ; le fichier ne change pas. Le même (casse comprise) ou la clé omise passent."""
+    save_type(tmp_path, replace(APP, trigram="APP"), create=True)
+    before = (tmp_path / type_path("application")).read_text()
+    with pytest.raises(CartographieError) as frozen:
+        save_type(tmp_path, replace(APP, title="Applis", trigram=trigram), create=False)
+    assert frozen.value.code == "type_invalid"
+    assert _codes(frozen) == [("type_trigram_frozen", "x-trigram", "APP")]
+    assert (tmp_path / type_path("application")).read_text() == before
+    for same in ("APP", "app", None):
+        saved = save_type(tmp_path, replace(APP, title="Applis", trigram=same), create=False)
+        assert saved.trigram == "APP"
+
+
+def test_type_sans_trigramme_le_recoit_une_fois_puis_fige(tmp_path: Path) -> None:
+    """Critère 2 (décision 2) : un type encore sans trigramme le reçoit ; ensuite il est figé."""
+    _write(tmp_path, type_path("application"), "title: Application\nx-archimate: "
+           "ApplicationComponent\ntype: object\n")  # fmt: skip
+    assert save_type(tmp_path, replace(APP, trigram="apl"), create=False).trigram == "APL"
+    with pytest.raises(CartographieError) as frozen:
+        save_type(tmp_path, replace(APP, trigram="APP"), create=False)
+    assert _codes(frozen) == [("type_trigram_frozen", "x-trigram", "APL")]
+
+
+def test_trigramme_enregistre_en_erreur_se_corrige(tmp_path: Path) -> None:
+    """Un trigramme enregistré mal formé ou en doublon (fichiers écrits à la main) n'est pas
+    figé : sinon le type resterait bloqué sur son erreur. Une fois corrigé, il l'est."""
+    for slug, title, arch, trigram in (
+        ("application", "Application", "ApplicationComponent", "APP"),
+        ("applicatif", "Applicatif", "ApplicationService", "APP"),
+        ("acteur", "Acteur", "BusinessActor", "ac"),
+    ):
+        _write(tmp_path, type_path(slug), f"title: {title}\nx-archimate: {arch}\n"
+               f"x-trigram: {trigram}\ntype: object\n")  # fmt: skip
+    fixed = CartoType("applicatif", "Applicatif", "ApplicationService", trigram="svc")
+    assert save_type(tmp_path, fixed, create=False).trigram == "SVC"
+    actor = CartoType("acteur", "Acteur", "BusinessActor", trigram="act")
+    assert save_type(tmp_path, actor, create=False).trigram == "ACT"
+    assert read_cartographie(tmp_path).problems == []
+    with pytest.raises(CartographieError) as frozen:
+        save_type(tmp_path, replace(fixed, trigram="SVA"), create=False)
+    assert _codes(frozen) == [("type_trigram_frozen", "x-trigram", "SVC")]
 
 
 # --- À la lecture ------------------------------------------------------------------------
@@ -216,3 +267,11 @@ async def test_api_fiche_du_type(space: ApiSpace) -> None:
     kept = await space.client.put(put, json={"schema": {**schema, "title": "Applis"}})
     assert kept.status_code == 200, kept.text
     assert (kept.json()["title"], kept.json()["trigram"]) == ("Applis", "APL")
+    # Phase 2 (ticket 590b2342, critère 3) : un autre trigramme est refusé, fichier inchangé.
+    changed = await space.client.put(put, json={"schema": {**schema, "x-trigram": "APP"}})
+    assert changed.status_code == 400
+    assert [(p["code"], p["detail"]) for p in changed.json()["error_args"]["problems"]] == [
+        ("type_trigram_frozen", "APL")
+    ]
+    detail = (await space.client.get(put)).json()
+    assert (detail["title"], detail["trigram"]) == ("Applis", "APL")
