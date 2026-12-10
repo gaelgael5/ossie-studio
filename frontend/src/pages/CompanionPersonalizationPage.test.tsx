@@ -306,9 +306,10 @@ describe('Personnalisation du compagnon', () => {
     await user.click(saveButton())
     await screen.findByText(SAVED)
     // La page et ses sections « Skills » (ticket e79a0079) et « MCP supplémentaires »
-    // (ticket e1c4c9ae) : toujours « les miennes », jamais celles d'un autre compte.
+    // (ticket e1c4c9ae), « Mes clés de modèles » (ticket cbcd24b2) : toujours « les
+    // miennes », jamais celles d'un autre compte.
     expect([...new Set(calls.map((c) => c.path))].sort()).toEqual(
-      [ME, '/api/me/companion-mcp', '/api/me/companion-skill-proposals'].sort(),
+      [ME, '/api/me/companion-keys', '/api/me/companion-mcp', '/api/me/companion-skill-proposals'].sort(),
     )
     expect(writes(calls).every((body) => Object.keys(body ?? {}).every((k) => !/user|email/.test(k)))).toBe(true)
   })

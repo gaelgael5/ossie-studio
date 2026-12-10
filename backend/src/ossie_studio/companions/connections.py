@@ -38,6 +38,11 @@ PROTOCOLS: tuple[str, ...] = (ANTHROPIC, OPENAI)
 
 # Catégorie du secret qui porte la clé commune (`secretstore/categories.py`).
 KEY_CATEGORY = "companion_connection_key"
+# Catégorie du secret qui porte la clé personnelle d'une personne sur une connexion
+# (ticket cbcd24b2, `personal_keys.py`). Déclarée ici, et non dans `personal_keys.py`,
+# parce que la suppression d'une connexion l'emporte (`db_delete_connection`) et que
+# `personal_keys.py` importe déjà ce module.
+PERSONAL_KEY_CATEGORY = "companion_personal_key"
 
 # Bornes de saisie, rendues à l'écran avec la liste (`limits`).
 LABEL_MAX = 80
@@ -399,9 +404,30 @@ async def db_update_connection(
 
 
 async def db_delete_connection(conn: asyncpg.Connection, connection_id: uuid.UUID) -> str | None:
-    """Supprime la connexion et sa clé commune ; rend son libellé, ou None si elle
-    n'existe plus."""
+    """Supprime la connexion, sa clé commune et les clés personnelles qui la visaient ;
+    rend son libellé, ou None si elle n'existe plus."""
     async with conn.transaction():
+        # Ticket cbcd24b2 : « une connexion supprimée emporte les clés personnelles qui la
+        # visaient ». La cascade de la base n'emporte que les lignes de lien
+        # (`companion_personal_keys`), pas les secrets qu'elles désignent : ils partent
+        # donc ici, avant la connexion, dans la même transaction (supprimer le secret
+        # emporte aussi la ligne de lien, par sa clé étrangère). La connexion est
+        # verrouillée d'abord : une clé enregistrée au même moment
+        # (`personal_keys.db_save_personal_key`, qui la verrouille aussi) passe soit avant
+        # (et son secret part ici), soit après (et trouve la connexion supprimée) ; sans
+        # ce verrou, son secret pourrait survivre à la connexion, caché de toutes les
+        # listes et que plus personne ne pourrait supprimer.
+        locked = await conn.fetchval(
+            "SELECT true FROM companion_connections WHERE id = $1 FOR UPDATE", connection_id
+        )
+        if locked is None:
+            return None
+        await conn.execute(
+            "DELETE FROM secrets WHERE category = $2 AND slug IN "
+            "(SELECT secret_slug FROM companion_personal_keys WHERE connection_id = $1)",
+            connection_id,
+            PERSONAL_KEY_CATEGORY,
+        )
         row = await conn.fetchrow(
             "DELETE FROM companion_connections WHERE id = $1 RETURNING label, secret_slug",
             connection_id,

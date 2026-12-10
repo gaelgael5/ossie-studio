@@ -73,6 +73,7 @@ from ossie_studio.api.companion_connections import router as api_companion_conne
 from ossie_studio.api.companion_imports import router as api_companion_imports_router
 from ossie_studio.api.companion_journal import router as api_companion_journal_router
 from ossie_studio.api.companion_mcp import router as api_companion_mcp_router
+from ossie_studio.api.companion_personal_keys import router as api_companion_personal_keys_router
 from ossie_studio.api.companion_roles import router as api_companion_roles_router
 from ossie_studio.api.companion_skills import router as api_companion_skills_router
 from ossie_studio.api.companions import router as api_companions_router
@@ -537,6 +538,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_companion_imports_router)
     # MCP supplémentaires des compagnons : back-office et page de chacun (ticket e1c4c9ae).
     app.include_router(api_companion_mcp_router)
+    # Clés personnelles des connexions de modèles (ticket cbcd24b2).
+    app.include_router(api_companion_personal_keys_router)
     app.include_router(api_companions_me_router)
     # Flux OIDC : navigations du navigateur (redirections), pas de l'API JSON.
     app.include_router(oidc_login_router)

@@ -818,6 +818,11 @@ ERROR_CODES: tuple[str, ...] = (
     "companion_connection_unreachable",
     "companion_connection_timeout",
     "companion_connection_models_unavailable",
+    # Clé personnelle par connexion de modèles (ticket cbcd24b2).
+    "companion_personal_keys_not_allowed",
+    "companion_personal_key_required",
+    "companion_personal_key_not_found",
+    "companion_personal_key_test_failed",
     # Import des rôles et skills du compagnon depuis des dépôts (TOC lues par URL).
     "companion_import_source_not_found",
     "companion_import_source_taken",

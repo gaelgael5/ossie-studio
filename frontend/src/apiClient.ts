@@ -8512,3 +8512,55 @@ export function cartoImports(spaceId: string, branchId: string, typeSlug: string
     itemPath: (ref) => `/cartographie/objets/${cartoRefPath(ref)}`,
   })
 }
+
+// --- Clés personnelles des connexions de modèles (ticket cbcd24b2) ---------------------
+
+/** L'état d'une clé personnelle : aucune ; enregistrée et utilisable ; enregistrée mais
+ * la connexion ne permet plus les clés personnelles ; enregistrée pour une adresse que
+ * l'administrateur a changée depuis (à ressaisir). */
+export type CompanionPersonalKeyState = 'none' | 'active' | 'withdrawn' | 'address_changed'
+
+/** Une connexion de la section : jamais la clé, seulement s'il y en a une. */
+export interface CompanionPersonalKeyLine {
+  connection_id: string
+  label: string
+  protocol: string
+  base_url: string
+  allowed: boolean
+  has_key: boolean
+  state: CompanionPersonalKeyState
+  saved_at: string | null
+}
+
+export interface MyCompanionPersonalKeys {
+  connections: CompanionPersonalKeyLine[]
+  limits: { key: number }
+}
+
+export interface CompanionPersonalKeyModel {
+  id: string
+  display_name: string
+}
+
+const COMPANION_KEYS_MINE = '/api/me/companion-keys'
+
+/** Routes des clés personnelles : elles n'agissent que pour moi, et ne prennent jamais
+ * l'identifiant d'un utilisateur. */
+export const companionKeysApi = {
+  mine: () => apiFetch<MyCompanionPersonalKeys>(COMPANION_KEYS_MINE),
+  save: (connectionId: string, key: string) =>
+    apiFetch<MyCompanionPersonalKeys>(`${COMPANION_KEYS_MINE}/${encodeURIComponent(connectionId)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ key }),
+    }),
+  remove: (connectionId: string) =>
+    apiFetch<MyCompanionPersonalKeys>(`${COMPANION_KEYS_MINE}/${encodeURIComponent(connectionId)}`, {
+      method: 'DELETE',
+    }),
+  /** « Tester » : la clé saisie, ou à défaut la clé enregistrée (`key` vide). */
+  probe: (connectionId: string, key = '') =>
+    apiFetch<{ models: CompanionPersonalKeyModel[] }>(
+      `${COMPANION_KEYS_MINE}/${encodeURIComponent(connectionId)}/models`,
+      { method: 'POST', body: JSON.stringify(key ? { key } : {}) },
+    ),
+}

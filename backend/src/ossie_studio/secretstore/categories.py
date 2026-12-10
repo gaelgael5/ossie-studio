@@ -76,6 +76,19 @@ PERSONAL_CATEGORIES += (
 # serveur comme secret sans propriétaire et non partagé, supprimée avec la connexion.
 SECRET_CATEGORIES["companion_connection_key"] = "Clé commune d'une connexion de modèles"
 
+# Clé personnelle d'une personne sur une connexion de modèles (ticket cbcd24b2) : un
+# secret dont la personne est propriétaire, rangé par le serveur depuis la page de
+# personnalisation du compagnon, la seule où il se gère (décision 1 du ticket). Hors de
+# `PERSONAL_CATEGORIES` : « Mes secrets » n'en crée pas.
+SECRET_CATEGORIES["companion_personal_key"] = "Clé personnelle d'une connexion de modèles"
+
+# Catégories gérées sur une autre page que « Mes secrets », et jamais proposées au choix
+# pour un autre usage : les listes de secrets (`api/secrets.py`) les écartent. Ticket
+# cbcd24b2, point d'arrêt de sa latitude : une clé personnelle de modèle montrée dans
+# « Mes secrets » ou dans les sélecteurs (imports par API…) laisserait croire qu'elle
+# sert ailleurs, ou qu'on la gère là ; elle ne sert qu'à sa connexion.
+UNLISTED_CATEGORIES: tuple[str, ...] = ("companion_personal_key",)
+
 USER_TOKEN = "user_token"  # noqa: S105 — nom d'une forme de saisie, pas un secret
 
 # Forme de saisie de la valeur, par catégorie. « masked » : un champ texte

@@ -44,6 +44,7 @@ from ossie_studio.secretstore.categories import (
     PERSONAL_CATEGORIES,
     SECRET_CATEGORIES,
     SECRET_CATEGORY_INPUTS,
+    UNLISTED_CATEGORIES,
     is_known_category,
     is_personal_category,
 )
@@ -378,7 +379,9 @@ async def delete_secret(conn: ConnDep, user: SecretsWrite, slug: str) -> None:
 async def list_my_secrets(conn: ConnDep, user: CurrentUser) -> dict[str, object]:
     secrets = await db_list_secrets(conn, user.id)
     return {
-        "secrets": [_payload(s) for s in secrets],
+        # Sans les clés personnelles de modèles : elles se gèrent ailleurs (ticket
+        # cbcd24b2, `UNLISTED_CATEGORIES`).
+        "secrets": [_payload(s) for s in secrets if s.category not in UNLISTED_CATEGORIES],
         # Les seules catégories qu'une personne peut posséder (`PERSONAL_CATEGORIES`).
         "categories": {slug: SECRET_CATEGORIES[slug] for slug in PERSONAL_CATEGORIES},
         "category_inputs": {slug: SECRET_CATEGORY_INPUTS[slug] for slug in PERSONAL_CATEGORIES},
@@ -402,7 +405,13 @@ async def list_secret_choices(
         conn, actor, category.strip(), personal=usage == "person"
     )
     return {
-        "secrets": [{**_payload(s), "mine": s.owner_id is not None} for s in secrets],
+        # Jamais une clé personnelle de modèle : elle ne sert qu'à sa connexion (ticket
+        # cbcd24b2, `UNLISTED_CATEGORIES`).
+        "secrets": [
+            {**_payload(s), "mine": s.owner_id is not None}
+            for s in secrets
+            if s.category not in UNLISTED_CATEGORIES
+        ],
         "categories": SECRET_CATEGORIES,
         "category_inputs": SECRET_CATEGORY_INPUTS,
     }
