@@ -627,3 +627,47 @@ async def test_un_dataset_ajoute_ensuite_n_a_pas_de_place_les_autres_gardent_la_
         e["dataset"]: body["extend"]["items"][e["id"]].get("position") for e in body["entities"]
     }
     assert placed == places | {"Element F": None}
+
+
+# --- Renommage suivi depuis un autre domaine (c0dff4f6) ---------------------------
+
+
+async def test_renommer_un_dataset_fait_suivre_les_diagrammes_des_autres_domaines(
+    sp: ApiSpace, app: FastAPI
+) -> None:
+    """Critères 1, 5 et 6, par l'API : « Vue A » de `modele-a` cite `modele-b/Element D`.
+    Le renommer en `Element G` dans `modele-b` fait suivre le diagramme dans le même
+    brouillon (même position, même lien propre, boîte trouvée) ; un diagramme illisible de
+    `modele-a` ne fait pas échouer le renommage. Abandonner le brouillon annule tout."""
+    url = await _added(sp)
+    await _publish(sp, app, "vue")
+    forge_edit(sp, {f"domaines/{A}.casse.diagram.class.yaml": "version: 1\nobjects: x\n"})
+    before = await _get(sp, url)
+    renamed = {
+        "name": "Element G",
+        "consultable": False,
+        "fields": [{"name": "id", "expression": "id", "datatype": "Integer", "previous": "id"}],
+        "confirm": True,
+    }
+    r = await sp.client.put(_domain(sp, B, "/datasets/Element D"), json=renamed)
+    assert r.status_code == 200, r.text
+
+    body = await _get(sp, url)
+    assert body["objects"] == [*before["objects"][:2], _object(B, "Element G", 600)]
+    assert body["links"] == [
+        {"from": _ref(A, "Element A"), "to": _ref(B, "Element G"), "label": "voir"}
+    ]
+    boxes = {e["key"]: e["found"] for e in body["diagram"]["entities"]}
+    assert boxes == {_key("Element A"): True, _key("Element B"): True, _key("Element G", B): True}
+    assert "introuvable" not in body["diagram"]["mermaid"]
+    draft = await _draft_paths(sp)
+    assert draft[FILE] == "modified"
+    # Le diagramme suivi et les fichiers de `modele-b`, rien d'autre ; l'illisible est intact.
+    assert {path for path in draft if not path.startswith(f"domaines/{B}.")} == {FILE}
+
+    reverted = await sp.client.post(f"{sp.base}/draft/revert", json={"all": True})
+    assert reverted.status_code == 200, reverted.text
+    assert await _draft_paths(sp) == {}
+    assert (await _get(sp, url))["objects"] == before["objects"]
+    names = [d["name"] for d in (await _get(sp, _domain(sp, B)))["datasets"]]
+    assert names == ["Element D"]
