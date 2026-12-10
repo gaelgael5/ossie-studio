@@ -257,8 +257,16 @@ async def test_brouillon_puis_publication(
             },
             "Contrat d'API renommé",
         ),
+        (
+            {
+                f"{PREFIX}.contrat.yaml": _manifest(extra=_DOCUMENTS).replace(
+                    "Les échanges d'éléments", "Les nouveaux échanges d'éléments"
+                )
+            },
+            "Les nouveaux échanges d",
+        ),
     ],
-    ids=["document", "nom"],
+    ids=["document", "nom", "description"],
 )
 async def test_aucun_pdf_perime(
     space: ApiSpace,
@@ -309,19 +317,3 @@ async def test_version_illisible_rien_en_cache(
     # Les versions lisibles gardent leur PDF.
     assert "Lire un élément" in _text(await _pdf(anonymous, f"{path}/pdf", version="1.1"))
     assert len(productions) == 1 and len(cache) == 1
-
-
-async def test_description_absente_du_pdf(
-    space: ApiSpace, anonymous: AsyncClient, productions: list[str]
-) -> None:
-    """La description du contrat est sur la page publique, pas dans le PDF : la changer ne
-    change pas le PDF, qui est resservi tel quel (le produire à nouveau donnerait le même)."""
-    path = await _share(space)
-    before = await _pdf(anonymous, f"{path}/pdf")
-    manifest = _manifest(extra=_DOCUMENTS).replace(
-        "Les échanges d'éléments", "Les nouveaux échanges d'éléments"
-    )
-    forge_edit(space, {f"{PREFIX}.contrat.yaml": manifest})
-    page = await anonymous.get(path)
-    assert "Les nouveaux échanges d" in page.text
-    assert await _pdf(anonymous, f"{path}/pdf") == before and len(productions) == 1

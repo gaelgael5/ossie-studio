@@ -16,7 +16,9 @@ spécification. Décisions reportées ici :
 
 Le PDF d'une version figée est **le même à chaque téléchargement** : l'historique s'arrête à
 cette version (une version créée après ne la change pas), les dates du PDF sont celles de la
-version et son identifiant est tiré de son contenu. Aucune ressource n'est chargée pendant
+version et son identifiant est tiré de son contenu. Seule exception : la description, qui
+est celle du contrat et non d'une version (ticket 2a5ac812) ; comme la page publique,
+chaque version montre la description actuelle. Aucune ressource n'est chargée pendant
 le rendu (ni fichier du serveur, ni réseau) : tout ce qu'écrit une personne y entre comme du
 texte.
 """
@@ -185,8 +187,18 @@ def _title_page(source: PdfSource) -> Html:
         f'<p class="kicker">Spécification</p>'
         f'<h1 class="running-contract">{esc(contract.name or contract.key)}</h1>'
         f'<p class="running-version">Version {esc(version.name)}</p>'
+        f"{description_html(contract.description)}"
         f"{facts(rows)}{source.content.title}</section>"
     )
+
+
+def description_html(text: str) -> Html:
+    """La description du contrat, sous son nom et sa version (ticket 2a5ac812) : la même
+    sur la page publique et dans le PDF. Son markdown est mis en forme, titres descendus
+    d'un niveau ; rien sans description."""
+    if not text.strip():
+        return Html("")
+    return Html(f'<div class="description">{markdown_html(text, shift=1)}</div>')
 
 
 def history_html(source: PdfSource) -> Html:
@@ -264,6 +276,8 @@ def _css(draft: bool) -> str:
         " margin: 60mm 0 6pt; font-size: 9pt; }"
         " .title-page { break-after: page; }"
         " .title-page h2 { margin-top: 24pt; }"
+        " .title-page .description { margin: 0 0 16pt; }"
+        " .title-page .description h2 { margin-top: 10pt; }"
         " table { width: 100%; border-collapse: collapse; table-layout: fixed;"
         " margin: 4pt 0 8pt; font-size: 8pt; }"
         " th, td { border: 1px solid #c9ced6; padding: 3pt 4pt; text-align: left;"

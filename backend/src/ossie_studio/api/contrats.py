@@ -502,13 +502,16 @@ async def _read[T](
     branch_id: uuid.UUID,
     user: User,
     fn: Callable[[Path, RawContracts], T],
+    *,
+    published: bool = False,
 ) -> T:
-    """Lit la vue de la personne ; `fn` reçoit aussi le raw de l'espace (sans contenus)."""
+    """Lit la vue de la personne ; `fn` reçoit aussi le raw de l'espace (sans contenus).
+    `published` : l'état publié, sans le brouillon de la personne."""
     target = await _target(conn, crypto, workdir, space_id, branch_id, user)
     raw = _raw(target)
     try:
         # Hors de la boucle d'événements, comme les écritures (ticket cec00d29).
-        return await target.read(lambda root: fn(root, raw), offload=True)
+        return await target.read(lambda root: fn(root, raw), offload=True, published=published)
     except WorkdirError as exc:
         raise ApiError(exc.code, status_code=502) from None
 

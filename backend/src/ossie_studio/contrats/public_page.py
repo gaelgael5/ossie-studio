@@ -25,11 +25,11 @@ from ossie_studio.contrats.pdf.document import (
     API_CSS,
     PdfContent,
     PdfSource,
+    description_html,
     documents_html,
     history_html,
 )
 from ossie_studio.contrats.pdf.html import Html, date_time, esc, facts, join, mono, or_empty
-from ossie_studio.contrats.pdf.markdown import markdown_html
 
 
 @dataclass(frozen=True)
@@ -104,11 +104,7 @@ def unavailable_page_html() -> str:
 def _head(page: PublicPage) -> Html:
     source = page.source
     contract, version = source.contract, source.version
-    description = (
-        Html(f'<div class="description">{markdown_html(page.description, shift=1)}</div>')
-        if page.description
-        else Html("")
-    )
+    description = description_html(page.description)
     rows: list[tuple[str, Html]] = [
         ("Contrat", mono(contract.key)),
         ("Version", mono(version.name)),

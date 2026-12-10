@@ -39,6 +39,7 @@ from ossie_studio.contrats.format import (
     document_content_path,
     manifest_path,
     read_content,
+    read_contract,
     version_content_path,
 )
 from ossie_studio.contrats.pdf import (
@@ -142,6 +143,24 @@ def _is_draft(states: dict[str, str], found: PdfRead) -> bool:
     return any(rel in changed for _d, rel, _data in found.documents if rel)
 
 
+def _description_may_differ(states: dict[str, str], found: PdfRead) -> bool:
+    """Le manifeste modifié dans le brouillon : sa description a pu changer (ticket
+    2a5ac812). Elle est celle du contrat, montrée par le PDF de chaque version ; une version
+    figée d'un contrat de fichiers, que `_is_draft` ne marque pas pour un manifeste modifié,
+    porte donc « Brouillon » si la description diffère de celle publiée."""
+    contract = found.contract
+    return states.get(manifest_path(contract.domain, contract.key)) == "modified"
+
+
+def _published_description(root: Path, _raw: RawContracts, key: str) -> str | None:
+    """La description du contrat dans l'état publié ; None s'il ne s'y lit pas."""
+    try:
+        contract = read_contract(root, key)
+    except ContractError:
+        return None
+    return contract.description if contract is not None else None
+
+
 def pdf_filename(key: str, name: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]", "_", f"{key.lower()}-{name}") + ".pdf"
 
@@ -235,7 +254,14 @@ async def download_version_pdf(
         conn, crypto, workdir, space_id, branch_id, user,
         lambda root, raw: read_pdf(root, raw, key, name),
     )  # fmt: skip
-    draft = _is_draft(await _states(conn, workdir, branch_id), found)
+    states = await _states(conn, workdir, branch_id)
+    draft = _is_draft(states, found)
+    if not draft and _description_may_differ(states, found):
+        published = await _read(
+            conn, crypto, workdir, space_id, branch_id, user,
+            lambda root, raw: _published_description(root, raw, key), published=True,
+        )  # fmt: skip
+        draft = published != found.contract.description
     try:
         source = await pdf_source(conn, space_id, found, draft=draft)
     except ContractError as exc:
