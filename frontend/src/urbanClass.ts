@@ -11,8 +11,15 @@
 // `structure="host"` (l'attribut est sans effet, `urban-class-request` n'est jamais émis).
 // La 0.3.0 ajoute la recherche par nom (`search`), la conversion PlantUML et le standard
 // d'export urban-* (`getExportCapabilities`, `exportDiagram`). La 1.0.0 réunit les délégués
-// dans `delegates` et confie la recherche à l'hôte s'il le veut (`delegates.search`). Les
-// écrans d'Ossie ne l'ouvrent aujourd'hui qu'en lecture seule.
+// dans `delegates` et confie la recherche à l'hôte s'il le veut (`delegates.search`).
+//
+// La 1.1.0 applique `structure="host"` (ticket docflow 2edcc93e) : toute modification de la
+// structure — Suppr, renommage au double-clic, fenêtre de propriétés, `insertRelation`,
+// `update` hors position — n'est plus faite par le composant, qui émet à la place
+// `urban-class-request` (`{ action, args, apply }`) ; seule la place des boîtes change
+// (glisser, flèches, `moveTo`), avec un `urban-class-change` par geste. Vérifié dans
+// Chromium le 10 décembre 2026, voie par voie. Ossie ouvre donc ses diagrammes hors lecture
+// seule pour qui peut les ranger, toujours en `structure="host"` et sans boîte à outils.
 //
 // Conversion PlantUML (ticket docflow bdc64705) : Ossie appelle `fromPlantUml`, la fonction
 // pure que le module exporte (contrat : import_export.import_plantuml), puis donne le
@@ -31,6 +38,12 @@ export const CLASS_TAG = 'urban-class'
 export const CLASS_SELECT_EVENT = 'urban-class-select'
 /** Émis quand l'utilisateur trace un lien entre deux boîtes, annulable. */
 export const CLASS_CONNECT_EVENT = 'urban-class-connect'
+/** Émis à chaque modification faite dans le dessin ; en `structure="host"`, seulement quand
+ *  des boîtes ont changé de place. `detail` = `{ mermaid, extend }`. */
+export const CLASS_CHANGE_EVENT = 'urban-class-change'
+/** Émis en `structure="host"` à la place d'une modification de la structure ; `detail` =
+ *  `{ action, args, apply }`. Rien n'est fait tant que l'hôte n'appelle pas `apply()`. */
+export const CLASS_REQUEST_EVENT = 'urban-class-request'
 /** Émis quand toutes les boîtes « par référence » d'un chargement sont réglées. */
 export const CLASS_RESOLVED_EVENT = 'urban-class-resolved'
 /** Émis pour tout avertissement ou erreur ; `detail` = `{ code, message, line?, id? }`. */
@@ -134,6 +147,10 @@ export interface ClassDelegates {
 /** Ce qu'Ossie utilise de l'élément `<urban-class>`. */
 export interface UrbanClassElement extends HTMLElement {
   readonly: boolean
+  /** `host` : la structure appartient à l'hôte, le composant n'en change rien lui-même. */
+  structure: 'component' | 'host'
+  /** `none` : la boîte à outils (ajouter une boîte, une relation…) n'est pas montrée. */
+  toolbox: 'default' | 'none'
   /** Tous les délégués d'un coup (1.0.0) ; `schemaResolver` en est un raccourci. */
   delegates: ClassDelegates
   schemaResolver: ClassSchemaResolver | null

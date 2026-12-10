@@ -229,6 +229,8 @@ def test_annexe_chaque_entite_reference_son_dataset() -> None:
         "consultable": False,
         "key": "essai/end",
         "found": True,
+        # Ticket 2edcc93e : sa place se range sous le nom du dataset, pas sous `end_`.
+        "place": "end",
     }
 
 

@@ -21,6 +21,7 @@ vi.mock('../urbanClass', async (importOriginal) => ({
 
 class FakeClass extends HTMLElement {
   readonly = false
+  structure = 'component'
   schemaResolver: ClassSchemaResolver | null = null
   sources: ClassSource[] = []
   places: Record<string, { x: number; y: number }> = {}
@@ -84,8 +85,8 @@ const DIAGRAM = {
   mermaid: 'erDiagram\n  Colis\n  Commande\n  %% @r-1\n  Colis }o--|| Commande : "colis_commande"\n',
   extend: { version: 1, items: { Colis: reference('Colis'), Commande: reference('Commande') } },
   entities: [
-    { id: 'Colis', domain: 'expedition', dataset: 'Colis', consultable: true, key: 'expedition/Colis', found: true },
-    { id: 'Commande', domain: 'expedition', dataset: 'Commande', consultable: true, key: 'expedition/Commande', found: true },
+    { id: 'Colis', domain: 'expedition', dataset: 'Colis', consultable: true, key: 'expedition/Colis', found: true, place: 'Colis' },
+    { id: 'Commande', domain: 'expedition', dataset: 'Commande', consultable: true, key: 'expedition/Commande', found: true, place: 'Commande' },
   ],
   relations: [{ id: 'r-1', kind: 'relationship', name: 'colis_commande', domain: 'expedition', from: 'expedition/Colis', to: 'expedition/Commande' }],
   skipped: [],
@@ -109,15 +110,21 @@ function Address() {
 /** Ouvre la page d'un domaine ; `served.diagram` est ce que le serveur rend au moment de
  * l'appel, les tests le changent pour simuler une modification faite ailleurs. */
 function setup(url: string, diagram: unknown = DIAGRAM, capabilities = ['curation:read', 'curation:write']) {
-  const served = { diagram, detail: DETAIL as unknown }
+  const served = { diagram, detail: DETAIL as unknown, refuse: false }
   const calls: string[] = []
+  const writes: { method: string; path: string; body: unknown }[] = []
   vi.stubGlobal(
     'fetch',
     vi.fn((path: string, init?: RequestInit) => {
-      if ((init?.method ?? 'GET') === 'GET') calls.push(path)
+      const method = init?.method ?? 'GET'
+      if (method === 'GET') calls.push(path)
+      else writes.push({ method, path, body: init?.body ? JSON.parse(String(init.body)) : undefined })
       let body: unknown = {}
       let status = 200
-      if (path === '/api/session') body = { authenticated: true, capabilities }
+      if (method !== 'GET' && served.refuse) {
+        status = 403
+        body = { error: 'forbidden', error_args: {} }
+      } else if (path === '/api/session') body = { authenticated: true, capabilities }
       else if (path === `${BASE}/expedition/diagram`) body = served.diagram
       else if (path === `${BASE}/expedition/datasets/Colis/diagram`) body = DATASET_DIAGRAM
       else if (path.startsWith(`${BASE}/expedition/datasets/`) && path.endsWith('/diagram')) {
@@ -151,7 +158,7 @@ function setup(url: string, diagram: unknown = DIAGRAM, capabilities = ['curatio
       </MemoryRouter>
     </QueryClientProvider>,
   )
-  return { served, calls, client }
+  return { served, calls, writes, client }
 }
 
 /** L'élément `<urban-class>` une fois qu'il a reçu son premier diagramme. */
@@ -192,13 +199,17 @@ describe('Diagramme d’un domaine', () => {
     expect(document.querySelector('urban-class')).toBeNull()
   })
 
-  it('le composant reçoit le texte et l’annexe du serveur, en lecture seule', async () => {
+  it('le composant reçoit le texte et l’annexe du serveur ; avec le droit, les boîtes se déplacent (2edcc93e)', async () => {
     setup('/domaines/expedition?vue=diagramme')
     const element = await drawn()
     expect(element.sources).toEqual([{ mermaid: DIAGRAM.mermaid, extend: DIAGRAM.extend }])
-    // Même avec le droit d'écrire la curation : rien ne se modifie depuis ce dessin.
-    expect(element.readonly).toBe(true)
+    // Le droit de modifier les diagrammes de classes : hors lecture seule, en mode « host »
+    // (seule la place des boîtes change dans le dessin).
+    expect(element.readonly).toBe(false)
+    expect(element.structure).toBe('host')
     expect(screen.getByRole('region', { name: 'Diagramme entité-relation du domaine' })).toContainElement(element)
+    // Rien de déplacé : rien à enregistrer.
+    expect(screen.getByRole('button', { name: 'Enregistrer la mise en page' })).toBeDisabled()
   })
 
   it('le délégué de chargement demande au serveur le schéma du dataset référencé', async () => {
@@ -301,7 +312,7 @@ describe('Diagramme d’un domaine', () => {
     const element = await drawn()
     expect(calls).toContain(`${BASE}/expedition/datasets/Colis/diagram`)
     expect(element.sources[0].mermaid).toBe(DATASET_DIAGRAM.mermaid)
-    expect(element.readonly).toBe(true)
+    expect(element.readonly).toBe(false)
     expect(screen.getByRole('region', { name: 'Diagramme de Colis' })).toContainElement(element)
     // Critère 2 : une référence se reconnaît dans le panneau Propriétés.
     emit(element, 'urban-class-select', { items: [{ id: 'r-2', kind: 'relation' }] })
@@ -324,10 +335,89 @@ describe('Diagramme d’un domaine', () => {
     expect(document.querySelector('urban-class')).toBeNull()
   })
 
-  it('une lectrice sans droit d’écriture voit le même diagramme', async () => {
-    setup('/domaines/expedition?vue=diagramme', DIAGRAM, ['curation:read'])
+  it('une lectrice sans droit d’écriture voit le même diagramme, en lecture seule, sans rien à enregistrer', async () => {
+    const { writes } = setup('/domaines/expedition?vue=diagramme', DIAGRAM, ['curation:read'])
     const element = await drawn()
     expect(element.readonly).toBe(true)
     expect(element.sources[0].mermaid).toBe(DIAGRAM.mermaid)
+    expect(screen.queryByRole('button', { name: 'Enregistrer la mise en page' })).toBeNull()
+    // Même si le composant annonçait un déplacement, rien ne part.
+    emit(element, 'urban-class-change', { mermaid: DIAGRAM.mermaid, extend: DIAGRAM.extend })
+    expect(screen.queryByText('Mise en page modifiée')).toBeNull()
+    await userEvent.keyboard('{Control>}s{/Control}')
+    expect(writes).toEqual([])
+  })
+
+  // Ticket 2edcc93e : déplacer les boîtes et garder leur position.
+  it('2edcc93e, critère 1 : déplacer puis « Enregistrer la mise en page » range la place de chaque boîte sous sa clé', async () => {
+    const { writes } = setup('/domaines/expedition?vue=diagramme')
+    const element = await drawn()
+    const button = screen.getByRole('button', { name: 'Enregistrer la mise en page' })
+    expect(button).toBeDisabled()
+    element.places = { Colis: { x: 208.4, y: 106 }, Commande: { x: 16, y: 15.6 } }
+    emit(element, 'urban-class-change', { mermaid: DIAGRAM.mermaid, extend: DIAGRAM.extend })
+    expect(screen.getByText('Mise en page modifiée')).toBeInTheDocument()
+    expect(button).toBeEnabled()
+    await userEvent.click(button)
+    await waitFor(() =>
+      expect(writes).toEqual([
+        // Toutes les boîtes, par nom de dataset (la clé `place` du serveur), en entiers.
+        { method: 'PUT', path: `${BASE}/expedition/diagram/layout`, body: { positions: { Colis: { x: 208, y: 106 }, Commande: { x: 16, y: 16 } } } },
+      ]),
+    )
+    await waitFor(() => expect(screen.queryByText('Mise en page modifiée')).toBeNull())
+    expect(button).toBeDisabled()
+    // Le dessin n'est pas refait : les boîtes sont déjà où il faut.
+    expect(element.sources).toHaveLength(1)
+  })
+
+  it('2edcc93e, critère 2 : le diagramme d’un dataset range sa mise en page à part, aussi par Ctrl+S', async () => {
+    const { writes } = setup('/domaines/expedition?vue=diagramme&dataset=Colis')
+    const element = await drawn()
+    element.places = { Colis: { x: 40, y: 50 }, Commande: { x: 300, y: 50 } }
+    emit(element, 'urban-class-change', { mermaid: DATASET_DIAGRAM.mermaid, extend: DATASET_DIAGRAM.extend })
+    await userEvent.keyboard('{Control>}s{/Control}')
+    await waitFor(() =>
+      expect(writes).toEqual([
+        { method: 'PUT', path: `${BASE}/expedition/datasets/Colis/diagram/layout`, body: { positions: { Colis: { x: 40, y: 50 }, Commande: { x: 300, y: 50 } } } },
+      ]),
+    )
+  })
+
+  it('2edcc93e, critère 4 : une demande de changer la structure ne change rien et n’écrit rien', async () => {
+    const { writes } = setup('/domaines/expedition?vue=diagramme')
+    const element = await drawn()
+    const apply = vi.fn()
+    expect(emit(element, 'urban-class-request', { action: 'remove', args: { id: 'Colis' }, apply }).defaultPrevented).toBe(true)
+    expect(apply).not.toHaveBeenCalled()
+    expect(screen.getByText('Ce diagramme est une vue : seule la place des boîtes se modifie ici.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Enregistrer la mise en page' })).toBeDisabled()
+    expect(element.sources).toHaveLength(1)
+    expect(writes).toEqual([])
+  })
+
+  it('2edcc93e : un refus du serveur est dit, la mise en page reste à enregistrer', async () => {
+    const { served, writes } = setup('/domaines/expedition?vue=diagramme')
+    const element = await drawn()
+    served.refuse = true
+    element.places = { Colis: { x: 1, y: 2 }, Commande: { x: 3, y: 4 } }
+    emit(element, 'urban-class-change', { mermaid: DIAGRAM.mermaid, extend: DIAGRAM.extend })
+    await userEvent.click(screen.getByRole('button', { name: 'Enregistrer la mise en page' }))
+    await waitFor(() => expect(writes).toHaveLength(1))
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(screen.getByText('Mise en page modifiée')).toBeInTheDocument()
+  })
+
+  it('2edcc93e : « Recharger » garde aussi une place déplacée et pas encore enregistrée', async () => {
+    const { served, client } = setup('/domaines/expedition?vue=diagramme')
+    const element = await drawn()
+    element.places = { Colis: { x: 500, y: 9 }, Commande: { x: 16, y: 16 } }
+    emit(element, 'urban-class-change', { mermaid: DIAGRAM.mermaid, extend: DIAGRAM.extend })
+    served.diagram = { ...DIAGRAM, revision: 'cccc' }
+    await act(() => client.refetchQueries({ queryKey: ['domainDiagram'] }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Recharger' }))
+    await waitFor(() => expect(element.sources).toHaveLength(2))
+    expect(element.sources[1].extend?.items.Colis.position).toEqual({ x: 500, y: 9 })
+    expect(screen.getByText('Mise en page modifiée')).toBeInTheDocument()
   })
 })

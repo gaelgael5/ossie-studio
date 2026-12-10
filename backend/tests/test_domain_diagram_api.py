@@ -109,6 +109,7 @@ async def test_trois_entites_deux_relations(sp: ApiSpace) -> None:
             "consultable": True,
             "key": f"expedition/{name}",
             "found": True,
+            "place": name,
         }
         for name in ("Colis", "Commande", "Tarif")
     ]
@@ -208,6 +209,7 @@ async def test_dataset_virtuel_ajoute_puis_dataset_retire(sp: ApiSpace) -> None:
             "consultable": False,
             "key": "expedition/Brouillon de tarif",
             "found": True,
+            "place": "Brouillon de tarif",
         },
     ]
     # Un dataset virtuel est marqué dans son libellé, dans le texte comme dans son schéma.

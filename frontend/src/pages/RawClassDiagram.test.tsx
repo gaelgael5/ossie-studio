@@ -23,6 +23,7 @@ vi.mock('../components/downloadText', () => ({
 
 class FakeClass extends HTMLElement {
   readonly = false
+  structure = 'component'
   schemaResolver: ClassSchemaResolver | null = null
   delegates = {}
   sources: ClassSource[] = []
@@ -78,10 +79,12 @@ const SCHEMA_B = { title: 'Element B', type: 'object', properties: { code: { typ
 
 function setup(served: unknown = DIAGRAM, status = 200) {
   const calls: string[] = []
+  const writes: string[] = []
   vi.stubGlobal(
     'fetch',
-    vi.fn((path: string) => {
+    vi.fn((path: string, init?: RequestInit) => {
       calls.push(path)
+      if ((init?.method ?? 'GET') !== 'GET') writes.push(path)
       const url = new URL(path, 'http://test')
       let body: unknown = served
       let code = status
@@ -99,7 +102,7 @@ function setup(served: unknown = DIAGRAM, status = 200) {
       <RawClassDiagram spaceId="s1" branchId="b1" mode="origin" center={{ slug: 'app', file: 'a.schema.yaml' }} onOpen={onOpen} />
     </QueryClientProvider>,
   )
-  return { calls, onOpen }
+  return { calls, writes, onOpen }
 }
 
 async function drawn(): Promise<FakeClass> {
@@ -120,10 +123,12 @@ afterEach(() => {
 })
 
 describe('Explorateur raw — diagramme de classes', () => {
-  it('critère 1 : le texte et l’annexe du serveur vont au composant, en lecture seule ; le délégué demande le schéma de l’objet', async () => {
+  it('critère 1 : le texte et l’annexe du serveur vont au composant ; le délégué demande le schéma de l’objet', async () => {
     const { calls } = setup()
     const element = await drawn()
-    expect(element.readonly).toBe(true)
+    // Ticket 2edcc93e, critère 7 : les boîtes se déplacent (mode « host », rien n'est rangé).
+    expect(element.readonly).toBe(false)
+    expect(element.structure).toBe('host')
     expect(element.sources[0]).toEqual({ mermaid: DIAGRAM.mermaid, extend: DIAGRAM.extend })
     expect(calls[0]).toBe(`${BASE}/app/class-diagram?mode=origin&depth=1&file=a.schema.yaml`)
     expect(screen.getByRole('region', { name: 'Diagramme de classes de Element A' })).toBeInTheDocument()
@@ -148,6 +153,23 @@ describe('Explorateur raw — diagramme de classes', () => {
     clickBox(element, 'Externe')
     expect(onOpen).toHaveBeenCalledTimes(2)
     expect(screen.getByText('Externe est un type externe non collecté : il n’y a pas d’objet à ouvrir.')).toBeInTheDocument()
+  })
+
+  it('2edcc93e, critère 7 : glisser une boîte n’écrit rien et n’ouvre pas l’objet', async () => {
+    const { writes, onOpen } = setup()
+    const element = await drawn()
+    // Le composant sélectionne la boîte qu'on vient de glisser, dans la même tâche.
+    act(() => {
+      element.dispatchEvent(new CustomEvent('urban-class-change', { detail: {} }))
+      element.dispatchEvent(new CustomEvent('urban-class-select', { detail: { items: [{ kind: 'class', id: 'Element_B' }] }, cancelable: true }))
+    })
+    expect(onOpen).not.toHaveBeenCalled()
+    expect(writes).toEqual([])
+    expect(screen.queryByRole('button', { name: 'Enregistrer la mise en page' })).toBeNull()
+    // Un clic, ensuite, ouvre l'objet comme avant.
+    await act(() => Promise.resolve())
+    clickBox(element, 'Element_B')
+    expect(onOpen).toHaveBeenCalledWith(DIAGRAM.classes[1])
   })
 
   it('profondeur : de 1 à 3, le diagramme est redemandé', async () => {
