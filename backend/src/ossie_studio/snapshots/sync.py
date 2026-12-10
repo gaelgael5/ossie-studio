@@ -31,10 +31,11 @@ import asyncpg
 import structlog
 
 from ossie_studio.api.branches import space_credentials
+from ossie_studio.cartographie.model import object_location
 from ossie_studio.crypto import CryptoService
 from ossie_studio.drafts.store import db_get_draft, db_list_object_states
 from ossie_studio.drafts.workdir import DraftWorkdir
-from ossie_studio.snapshots.genres import document_of, fingerprint, genre_of
+from ossie_studio.snapshots.genres import document_of, fingerprint, genre_of, shown_objects
 from ossie_studio.snapshots.store import Snapshot, SnapshotStore, audit_id
 from ossie_studio.spaces.branch_service import db_get_branch
 
@@ -67,20 +68,69 @@ def touched_documents(paths: Iterable[str]) -> set[Document]:
     return found
 
 
+def touched_objects(paths: Iterable[str]) -> frozenset[str]:
+    """Les fichiers d'objets de la cartographie touchés (ticket 540dbded) : renommer un
+    objet change l'image des documents qui montrent son nom, sans toucher à leurs fichiers."""
+    return frozenset(path for path in paths if object_location(path) is not None)
+
+
+def _shows_names(slug: str) -> bool:
+    genre = genre_of(slug)
+    return genre is not None and genre.shows is not None
+
+
 def candidates(
-    store: SnapshotStore, space_id: str, branch_id: str, documents: set[Document]
+    store: SnapshotStore,
+    space_id: str,
+    branch_id: str,
+    documents: set[Document],
+    objects: frozenset[str] = frozenset(),
 ) -> dict[Document, list[Snapshot]]:
-    """Les clichés de ces documents sur la branche, en une lecture de l'index."""
+    """Les clichés de ces documents sur la branche, en une lecture de l'index. Quand des
+    objets sont touchés, aussi ceux des documents dont l'image montre des noms d'objets :
+    `concerned` garde ceux qui en montrent un de touché. Seuls les documents exposés de la
+    branche sont relus, jamais toute la cartographie."""
     found: dict[Document, list[Snapshot]] = {}
     for snapshot in store.entries():
         document = (snapshot.genre, snapshot.key)
         if (snapshot.space_id, snapshot.branch_id) == (space_id, branch_id) and (
-            document in documents
+            document in documents or (bool(objects) and _shows_names(snapshot.genre))
         ):
             found.setdefault(document, []).append(snapshot)
     for snapshots in found.values():
         snapshots.sort(key=lambda s: (s.created_at, s.id))
     return found
+
+
+def shows_touched(root: Path, document: Document, objects: frozenset[str]) -> bool:
+    """L'image du document montre-t-elle le nom d'un de ces objets, lu sous `root` ? Un
+    objet introuvable (supprimé, clé devenue ambiguë) est reconnu par sa clé, que porte le
+    nom de son fichier."""
+    genre = genre_of(document[0])
+    if genre is None or genre.shows is None or not objects:
+        return False
+    stems = {place[1] for path in objects if (place := object_location(path)) is not None}
+    return any(
+        rel in objects if rel is not None else spot.key.lower() in stems
+        for spot, rel in shown_objects(root, genre, document[1])
+    )
+
+
+def concerned(
+    root: Path,
+    found: dict[Document, list[Snapshot]],
+    documents: set[Document],
+    objects: frozenset[str],
+) -> dict[Document, list[Snapshot]]:
+    """Parmi les clichés candidats, ceux que la publication concerne : document touché, ou
+    image qui montre le nom d'un objet touché. Un document exposé qui ne montre aucun objet
+    touché n'est pas concerné, même si son contenu a changé hors d'Ossie (il garde son image
+    jusqu'à une publication qui le touche, décision du 10 décembre)."""
+    return {
+        document: snapshots
+        for document, snapshots in found.items()
+        if document in documents or shows_touched(root, document, objects)
+    }
 
 
 def fingerprints(root: Path, documents: set[Document]) -> dict[Document, str | None]:
@@ -152,26 +202,37 @@ async def draft_sync(
     draft = await db_get_draft(conn, workdir.user_id, branch_id)
     if draft is None or draft.space_id != space_id:
         return []
-    documents = touched_documents(
-        path for path, _state in await db_list_object_states(conn, draft.id)
-    )
-    if not documents:
+    paths = [path for path, _state in await db_list_object_states(conn, draft.id)]
+    documents, objects = touched_documents(paths), touched_objects(paths)
+    if not documents and not objects:
         return []
-    found = await asyncio.to_thread(candidates, store, str(space_id), str(branch_id), documents)
+    found = await asyncio.to_thread(
+        candidates, store, str(space_id), str(branch_id), documents, objects
+    )
     if not found:
         return []
     branch = await db_get_branch(conn, branch_id)
     if branch is None or branch.space_id != space_id:
         return []
     space, username, token = await space_credentials(conn, crypto, space_id)
-    wanted = set(found)
     # Le contenu qui va être publié : la vue avec le brouillon, même si l'écran a demandé
     # la vue publiée pour ses lectures.
-    prints: dict[Document, str | None] = await workdir.merged().read_branch(
+    kept, prints = await workdir.merged().read_branch(
         space.id, branch.git_ref, space.repo_url, username, token,
-        lambda root: fingerprints(root, wanted),
+        lambda root: _concerned_prints(root, found, documents, objects),
     )  # fmt: skip
-    return await asyncio.to_thread(classify, store, found, prints)
+    return await asyncio.to_thread(classify, store, kept, prints)
+
+
+def _concerned_prints(
+    root: Path,
+    found: dict[Document, list[Snapshot]],
+    documents: set[Document],
+    objects: frozenset[str],
+) -> tuple[dict[Document, list[Snapshot]], dict[Document, str | None]]:
+    """Les clichés concernés sous `root` et l'empreinte de leurs documents."""
+    kept = concerned(root, found, documents, objects)
+    return kept, fingerprints(root, set(kept))
 
 
 async def settle_merged_snapshots(state: Any, access: Any, paths: Iterable[str]) -> None:
@@ -179,21 +240,21 @@ async def settle_merged_snapshots(state: Any, access: Any, paths: Iterable[str])
     clichés suivent ce qui est arrivé sur la base. La publication est faite : un échec est
     journalisé sans la faire échouer, et laisse l'image d'avant."""
     store: SnapshotStore | None = getattr(state, "snapshots", None)
-    documents = touched_documents(paths)
-    if store is None or not documents:
+    paths = list(paths)
+    documents, objects = touched_documents(paths), touched_objects(paths)
+    if store is None or (not documents and not objects):
         return
     try:
         found = await asyncio.to_thread(
-            candidates, store, str(access.space_id), str(access.branch_id), documents
+            candidates, store, str(access.space_id), str(access.branch_id), documents, objects
         )
         if not found:
             return
-        wanted = set(found)
-        prints: dict[Document, str | None] = await state.workdir_manager.read_branch(
+        kept, prints = await state.workdir_manager.read_branch(
             access.space_id, access.slug, access.repo_url, access.read_username,
-            access.read_token, lambda root: fingerprints(root, wanted),
+            access.read_token, lambda root: _concerned_prints(root, found, documents, objects),
         )  # fmt: skip
-        promoted, deleted = await asyncio.to_thread(apply_merged, store, found, prints)
+        promoted, deleted = await asyncio.to_thread(apply_merged, store, kept, prints)
     except Exception as exc:  # la publication est faite : ne pas la faire échouer
         log.warning("snapshots_settle_failed", error=type(exc).__name__)
         return
