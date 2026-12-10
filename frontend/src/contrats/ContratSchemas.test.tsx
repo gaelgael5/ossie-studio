@@ -195,7 +195,7 @@ describe('Schémas complémentaires sur la fiche du contrat (ticket 91d29a37)', 
 
   it('la lecture facile OpenAPI indique l’opération qui a des schémas, avec un lien', async () => {
     setup({ [`GET ${BASE}/CTR-A/versions/v1`]: { body: { name: 'v1', format: 'openapi', file: 'f', text: 'x', readable: READABLE } } })
-    await userEvent.click(within(await screen.findByRole('region', { name: 'Versions' })).getByRole('button', { name: 'Afficher' }))
+    await userEvent.click(within(await screen.findByRole('region', { name: 'Versions' })).getAllByRole('row')[1])
     expect(await screen.findByText('1 schéma')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Voir le schéma complémentaire' })).toBeInTheDocument()
   })

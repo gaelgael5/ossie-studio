@@ -337,10 +337,19 @@ describe('Espace Contrats — fiche (ticket 872a2cd7)', () => {
     expect(v2).toHaveTextContent('depot-commandes')
     expect(v2).toHaveTextContent('api/v2/openapi.yaml')
     expect(v2).toHaveTextContent('a disparu de raw')
-    expect(within(v2).getByRole('button', { name: 'Afficher' })).toBeDisabled()
+    // Plus de bouton « Afficher » : la ligne s'ouvre au clic, sauf une version disparue.
+    expect(within(versions).queryByRole('button', { name: 'Afficher' })).toBeNull()
+    expect(v2).not.toHaveClass('row-clickable')
     const v1 = within(versions).getByText('v1').closest('tr') as HTMLElement
     expect(within(v1).getByRole('link', { name: 'Télécharger' })).toHaveAttribute('href', `${BASE}/CTR-COMMANDES/versions/v1/telecharger`)
-    await userEvent.click(within(v1).getByRole('button', { name: 'Afficher' }))
+    expect(v1).toHaveClass('row-clickable')
+    // Un clic sur Télécharger ne fait que télécharger.
+    within(v1).getByRole('link', { name: 'Télécharger' }).addEventListener('click', (e) => e.preventDefault())
+    await userEvent.click(within(v1).getByRole('link', { name: 'Télécharger' }))
+    expect(screen.queryByRole('region', { name: 'Version v1' })).toBeNull()
+    v1.focus()
+    await userEvent.keyboard('{Enter}')
+    expect(v1).toHaveAttribute('aria-expanded', 'true')
     const shown = await screen.findByRole('region', { name: 'Version v1' })
     // La version ouverte se télécharge aussi depuis sa vue.
     expect(await within(shown).findByRole('link', { name: 'Télécharger' })).toHaveAttribute(
@@ -410,7 +419,7 @@ describe('Espace Contrats — fiche (ticket 872a2cd7)', () => {
     await screen.findByRole('heading', { level: 1, name: 'API Commandes' })
     const documents = screen.getByRole('region', { name: 'Documents' })
     const readme = within(documents).getByText('readme').closest('tr') as HTMLElement
-    await userEvent.click(within(readme).getByRole('button', { name: 'Afficher' }))
+    await userEvent.click(readme)
     const shown = await screen.findByRole('region', { name: 'README du dépôt' })
     expect(within(shown).getByText('Lecture seule (depuis raw)')).toBeInTheDocument()
     // Le document se télécharge en Markdown, sous sa clé.
@@ -425,7 +434,7 @@ describe('Espace Contrats — fiche (ticket 872a2cd7)', () => {
     expect(within(shown).queryByRole('button', { name: 'Rédiger' })).not.toBeInTheDocument()
 
     const auth = within(documents).getByText('authentification').closest('tr') as HTMLElement
-    await userEvent.click(within(auth).getByRole('button', { name: 'Afficher' }))
+    await userEvent.click(auth)
     const written = await screen.findByRole('region', { name: 'Authentification' })
     await userEvent.click(within(written).getByRole('button', { name: 'Rédiger' }))
     const editor = await screen.findByLabelText('éditeur Authentification')
