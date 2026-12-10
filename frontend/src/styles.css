@@ -2979,6 +2979,91 @@ td .raw-ref-menu {
   border-radius: var(--radius);
   padding: 4px 0;
 }
+/* Lecture facile d'un JSON Schema : arborescence à gauche, détail de la propriété choisie à
+   droite (Gael, 10/12/2026 : « plus aéré »). Le détail reste en vue quand l'arbre défile. */
+.jst {
+  display: grid;
+  grid-template-columns: minmax(16rem, 26rem) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+@media (max-width: 900px) {
+  .jst {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.jst-tree {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 10px 8px;
+  max-height: 70vh;
+  overflow: auto;
+}
+.jst-tree-actions {
+  gap: 6px;
+  margin: 0 0 8px 4px;
+}
+.jst-row {
+  cursor: pointer;
+  padding-right: 8px;
+}
+.jst-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.jst-type {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 0.82rem;
+  white-space: nowrap;
+}
+.jst-detail {
+  position: sticky;
+  top: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.jst-detail h3 {
+  margin: 0;
+  font-size: 1.2rem;
+  overflow-wrap: anywhere;
+}
+.jst-trail,
+.jst-title,
+.jst-description {
+  margin: 0;
+}
+.jst-description {
+  white-space: pre-wrap;
+  line-height: 1.5;
+}
+.jst-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 8px 18px;
+  margin: 0;
+}
+.jst-facts dt {
+  color: var(--muted);
+}
+.jst-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.jst-values,
+.jst-children {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
 .oas-body {
   display: flex;
   flex-direction: column;
