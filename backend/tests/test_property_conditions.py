@@ -28,6 +28,7 @@ from ossie_studio.referentiels.repo import (
     model_settings_after,
     read_model_settings,
     values_path,
+    write_model_settings,
 )
 from ossie_studio.referentiels.values import dump_values
 from tests.conftest import bootstrap_admin, create_plain_user
@@ -143,6 +144,23 @@ def test_modele_de_referentiel(tmp_path: Path) -> None:
         model_settings_after(tmp_path, "notes", NOTES, NOTES, {"code": COND})
     assert exc.value.code == "property_condition_required"
     assert read_model_settings(tmp_path, "notes") == {}
+
+
+def test_modele_de_referentiel_condition_suit_le_renommage(tmp_path: Path) -> None:
+    # Comme les types de la cartographie (décision de Gael, ticket a8162553) : renommer
+    # `statut` en `etat` dans un modèle de référentiel fait suivre la condition qui le lit,
+    # sinon `$.statut` ne lit plus rien et `fin` est masquée sur toutes les valeurs.
+    for path, text in REF_FILES.items():
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text(text, encoding="utf-8")
+    write_model_settings(tmp_path, "notes", {"fin": COND})
+    props = {("etat" if k == "statut" else k): v for k, v in NOTES["properties"].items()}
+    renamed = {**NOTES, "properties": props}
+    after = model_settings_after(tmp_path, "notes", NOTES, renamed)
+    assert after == {"fin": {"condition": '$.etat == "obsolete"'}}
+    # Ce que l'écran envoie sous l'ancien nom suit de même.
+    sent = model_settings_after(tmp_path, "notes", NOTES, renamed, {"fin": COND})
+    assert sent == {"fin": {"condition": '$.etat == "obsolete"'}}
 
 
 @pytest.fixture

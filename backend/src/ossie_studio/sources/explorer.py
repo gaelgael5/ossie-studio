@@ -1113,8 +1113,12 @@ def list_source_slugs(workdir: Path) -> list[str]:
     base = workdir / SOURCES_DIR
     if not base.is_dir():
         return []
+    # Ticket 2850728e : un dossier de source (ou `sources/`) en lien n'est pas une source :
+    # toutes ses lectures sont refusées (`safe_source_path`) ; le lister l'annonçait à tort.
     return sorted(
-        p.name for p in base.iterdir() if p.is_dir() and (p / MANIFEST_FILENAME).is_file()
+        p.name
+        for p in base.iterdir()
+        if p.is_dir() and is_plain_file(workdir, p / MANIFEST_FILENAME)
     )
 
 
