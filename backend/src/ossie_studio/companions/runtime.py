@@ -126,6 +126,11 @@ class ExternalMcp:
     # Accès OAuth : rend un jeton renouvelé quand le serveur refuse celui-ci en cours de
     # session (None : rien à renouveler, ou renouvellement impossible).
     renew: Callable[[], Awaitable[SecretValue | None]] | None = field(default=None, repr=False)
+    # L'accès retenu à l'ouverture (ticket 21ea221f) : « individual » (celui de la
+    # personne) ou « global » (celui fourni par l'administrateur, pour tout le monde).
+    # `tools`, `read_only` et `token` sont déjà ceux de cet accès : un moteur n'a rien à
+    # choisir, il branche ce qu'il reçoit.
+    access: str = "individual"
 
 
 @dataclass(frozen=True)

@@ -3482,10 +3482,27 @@ export interface CompanionMcpServer {
   /** Un enregistrement automatique a été obtenu auprès de l'éditeur. */
   oauth_registered?: boolean
   tools: CompanionMcpTool[]
+  /** Modes d'accès (ticket 21ea221f) : individuel, global, ou les deux. Absents (ancien
+   * serveur) : individuel seul. */
+  individual_access?: boolean
+  global_access?: boolean
+  /** Les outils permis de l'accès global (`tools` : ceux de l'accès individuel). */
+  global_tools?: CompanionMcpTool[]
+  /** L'accès global fourni : son genre et son état, jamais le secret. */
+  global?: CompanionMcpGlobalAccess
   /** Nombre d'utilisateurs qui ont activé ce MCP. */
   users: number
   /** Son nom dans les sessions et les journaux. */
   session_name: string
+}
+
+export type CompanionMcpAccessMode = 'individual' | 'global'
+
+/** L'accès global d'un MCP vu par l'administrateur : `kind` « » quand rien n'est fourni. */
+export interface CompanionMcpGlobalAccess {
+  kind: '' | 'token' | 'oauth'
+  state: 'none' | 'open' | 'unchecked' | 'ok' | 'refused' | 'expired' | 'unreachable'
+  checked_at: string | null
 }
 
 export interface CompanionMcpAdmin {
@@ -3556,8 +3573,16 @@ export interface CompanionMcpEntry {
   url: string
   tools: CompanionMcpTool[]
   open: boolean
+  /** Allumé pour moi : mon choix, ou — jamais choisi — l'accès global. */
   enabled: boolean
   access: CompanionMcpAccess
+  /** Ticket 21ea221f. Je peux brancher mon accès individuel (absent : oui). */
+  individual?: boolean
+  /** L'accès global fourni par l'administrateur, s'il y en a un : son état pour moi et
+   * ses outils ; jamais rien du secret. */
+  global?: { state: 'ok' | 'unchecked' | 'unavailable'; tools: CompanionMcpTool[] } | null
+  /** L'accès que ma prochaine session essaiera d'abord. */
+  uses?: CompanionMcpAccessMode | null
 }
 
 /** Une de mes propositions : en attente, ou refusée avec son motif. */
@@ -3602,14 +3627,42 @@ export const companionMcpApi = {
       method: 'PUT',
       body: JSON.stringify({ decision, reason }),
     }),
-  readTools: (id: string) =>
-    apiFetch<CompanionMcpToolListing>(`${COMPANION_MCP_ADMIN}/${encodeURIComponent(id)}/tools/read`, {
-      method: 'POST',
-    }),
-  setTools: (id: string, tools: CompanionMcpTool[]) =>
+  // Le mode n'est envoyé que pour l'accès global : sans lui, le serveur comprend
+  // l'individuel, comme avant le ticket 21ea221f.
+  readTools: (id: string, mode: CompanionMcpAccessMode = 'individual') =>
+    apiFetch<CompanionMcpToolListing>(
+      `${COMPANION_MCP_ADMIN}/${encodeURIComponent(id)}/tools/read${mode === 'global' ? '?mode=global' : ''}`,
+      { method: 'POST' },
+    ),
+  setTools: (id: string, tools: CompanionMcpTool[], mode: CompanionMcpAccessMode = 'individual') =>
     apiFetch<CompanionMcpServer>(`${COMPANION_MCP_ADMIN}/${encodeURIComponent(id)}/tools`, {
       method: 'PUT',
-      body: JSON.stringify({ tools }),
+      body: JSON.stringify(mode === 'global' ? { tools, mode } : { tools }),
+    }),
+  /** Accès individuel, global, ou les deux (au moins un). */
+  setModes: (id: string, modes: { individual: boolean; global: boolean }) =>
+    apiFetch<CompanionMcpServer>(`${COMPANION_MCP_ADMIN}/${encodeURIComponent(id)}/modes`, {
+      method: 'PUT',
+      body: JSON.stringify(modes),
+    }),
+  /** Le jeton de l'accès global : saisi une fois, jamais rendu. */
+  setGlobalToken: (id: string, token: string) =>
+    apiFetch<CompanionMcpServer>(`${COMPANION_MCP_ADMIN}/${encodeURIComponent(id)}/global/token`, {
+      method: 'PUT',
+      body: JSON.stringify({ token }),
+    }),
+  removeGlobal: (id: string) =>
+    apiFetch<CompanionMcpServer>(`${COMPANION_MCP_ADMIN}/${encodeURIComponent(id)}/global`, {
+      method: 'DELETE',
+    }),
+  checkGlobal: (id: string) =>
+    apiFetch<CompanionMcpServer>(`${COMPANION_MCP_ADMIN}/${encodeURIComponent(id)}/global/check`, {
+      method: 'POST',
+    }),
+  /** L'accès global par OAuth, avec le compte que l'administrateur choisit chez l'éditeur. */
+  globalOAuthStart: (id: string) =>
+    apiFetch<{ url: string }>(`${COMPANION_MCP_ADMIN}/${encodeURIComponent(id)}/global/oauth/start`, {
+      method: 'POST',
     }),
   remove: (id: string) =>
     apiFetch<{ ok: boolean; users: number }>(`${COMPANION_MCP_ADMIN}/${encodeURIComponent(id)}`, {

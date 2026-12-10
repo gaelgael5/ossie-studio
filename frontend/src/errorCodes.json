@@ -790,6 +790,8 @@
   "companion_mcp_reason_too_long",
   "companion_mcp_not_pending",
   "companion_mcp_not_in_catalog",
+  "companion_mcp_individual_not_allowed",
+  "companion_mcp_access_mode_required",
   "companion_mcp_access_required",
   "companion_mcp_access_refused",
   "companion_mcp_tool_invalid",

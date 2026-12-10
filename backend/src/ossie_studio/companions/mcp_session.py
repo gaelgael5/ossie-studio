@@ -13,6 +13,13 @@ conditions :
    encore utiliser ; une connexion OAuth échue est renouvelée ici si elle peut l'être) ;
 5. le serveur **répond** et **accepte** cet accès, vérifié ici même.
 
+Depuis le ticket 21ea221f, un MCP offre l'accès individuel, l'accès global (fourni par
+l'administrateur pour tout le monde), ou les deux, chacun avec ses outils permis. Le choix
+est fait ici, et seulement ici, pour tous les moteurs : l'accès individuel branché est
+essayé d'abord ; s'il ne tient pas, l'accès global, si le MCP l'offre et que la personne
+ne l'a pas éteint. Jamais les deux dans une session ; le moteur reçoit les seuls outils de
+l'accès retenu (`ExternalMcp.access`).
+
 Tout MCP qui échoue à l'une d'elles est **ignoré**, et la session s'ouvre quand même ;
 le résultat de la vérification (5) est noté pour que la page le signale. Une panne de
 cette lecture tout entière laisse la session s'ouvrir avec le seul MCP d'Ossie-studio.
@@ -31,6 +38,7 @@ import json
 import re
 import uuid
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 
 import asyncpg
 import structlog
@@ -41,13 +49,17 @@ from ossie_studio.companions.mcp_access import RENEWABLE, Access, resolve_access
 from ossie_studio.companions.mcp_catalog import (
     CHECK_OK,
     CHECK_UNREACHABLE,
+    GLOBAL,
+    INDIVIDUAL,
     RESERVED_SESSION_NAME,
     VALIDATED,
     Activation,
+    McpServer,
     db_list_activations,
     db_record_check,
 )
 from ossie_studio.companions.mcp_client import SESSION_CHECK_TIMEOUT
+from ossie_studio.companions.mcp_global import db_record_global_check, resolve_global_access
 from ossie_studio.companions.mcp_net import McpUrlError, clean_url
 from ossie_studio.companions.mcp_oauth import checked_access, session_renewer
 from ossie_studio.companions.runtime import (
@@ -59,7 +71,7 @@ from ossie_studio.companions.runtime import (
     ToolRequest,
 )
 from ossie_studio.crypto import CryptoService
-from ossie_studio.secretstore.access import secret_actor
+from ossie_studio.secretstore.access import SecretActor, secret_actor
 
 log = structlog.get_logger(__name__)
 
@@ -82,18 +94,14 @@ def _settled(task: asyncio.Future[tuple[Access, str]]) -> None:
 async def _ready(
     pool: asyncpg.Pool,
     crypto: CryptoService,
-    user_id: uuid.UUID,
-    activation: Activation,
+    owner: uuid.UUID | None,
+    server: McpServer,
     access: Access,
 ) -> tuple[Access, str]:
-    """L'accès prêt à servir et ce que le serveur en dit, vérifié maintenant."""
+    """L'accès prêt à servir et ce que le serveur en dit, vérifié maintenant. `owner` :
+    le propriétaire du secret (la personne ; None pour l'accès global)."""
     checking = checked_access(
-        pool.acquire,
-        crypto,
-        user_id,
-        activation.server,
-        access,
-        max_seconds=SESSION_CHECK_TIMEOUT,
+        pool.acquire, crypto, owner, server, access, max_seconds=SESSION_CHECK_TIMEOUT
     )
     if access.kind != "oauth":
         return await checking
@@ -106,11 +114,12 @@ async def _ready(
         return access, CHECK_UNREACHABLE
 
 
-def _external(activation: Activation, access: Access) -> ExternalMcp | None:
-    """Ce que la session reçoit pour ce MCP ; None si la ligne ne peut pas être branchée
-    (contrôles refaits ici, quoi que la base ait laissé passer)."""
-    server = activation.server
-    if server.status != VALIDATED or not activation.enabled or not server.tools:
+def _external(server: McpServer, access: Access, mode: str) -> ExternalMcp | None:
+    """Ce que la session reçoit pour ce MCP avec cet accès ; None si la ligne ne peut pas
+    être branchée (contrôles refaits ici, quoi que la base ait laissé passer). Les outils
+    sont ceux du mode d'accès retenu, jamais ceux de l'autre (ticket 21ea221f)."""
+    tools = server.tools_for(mode)
+    if server.status != VALIDATED or not tools:
         return None
     if server.session_name == RESERVED_SESSION_NAME or not SESSION_NAME.fullmatch(
         server.session_name
@@ -125,73 +134,151 @@ def _external(activation: Activation, access: Access) -> ExternalMcp | None:
         name=server.session_name,
         label=server.label,
         url=server.url,
-        tools=frozenset(tool.name for tool in server.tools),
-        read_only=frozenset(tool.name for tool in server.tools if tool.read_only),
+        tools=frozenset(tool.name for tool in tools),
+        read_only=frozenset(tool.name for tool in tools if tool.read_only),
         token=access.token,
+        access=mode,
     )
+
+
+@dataclass(frozen=True)
+class _Option:
+    """Un accès possible à un MCP pour cette session, prêt à être vérifié."""
+
+    mode: str
+    # Propriétaire du secret : la personne, ou None pour l'accès global.
+    owner: uuid.UUID | None
+    access: Access
+    external: ExternalMcp
+
+
+async def _options(
+    conn: asyncpg.Connection, crypto: CryptoService, actor: SecretActor, activation: Activation
+) -> list[_Option]:
+    """Les accès à essayer pour ce MCP, dans l'ordre : l'individuel d'abord, le global
+    ensuite (décision 4 du ticket 21ea221f : l'accès individuel prime, la personne qui l'a
+    branché l'utilise à la place du global, jamais les deux à la fois). Chaque mode n'est
+    proposé que si l'administrateur l'a coché, relu ici : retirer l'individuel fait
+    retomber sur le global sans toucher aux accès des personnes."""
+    server = activation.server
+    found: list[tuple[str, uuid.UUID | None, Access]] = []
+    if server.individual_access and activation.branched:
+        access = await resolve_access(conn, crypto, actor, server, activation.secret_slug)
+        found.append((INDIVIDUAL, actor.user_id, access))
+    if server.global_access:
+        found.append((GLOBAL, None, await resolve_global_access(conn, crypto, server)))
+    kept: list[_Option] = []
+    for mode, owner, access in found:
+        # Une connexion OAuth échue mais renouvelable reste candidate : elle est
+        # renouvelée avant la vérification.
+        startable = access.usable or access.state == RENEWABLE
+        external = _external(server, access, mode) if startable else None
+        if external is None:
+            log.info(
+                "companion_mcp_skipped", server=server.session_name, mode=mode, reason=access.state
+            )
+            continue
+        kept.append(_Option(mode, owner, access, external))
+    return kept
+
+
+async def _settle(
+    pool: asyncpg.Pool, crypto: CryptoService, server: McpServer, options: Sequence[_Option]
+) -> tuple[_Option, Access] | None:
+    """Le premier accès que le serveur accepte, vérifié maintenant ; None : aucun. Les
+    résultats sont notés : celui de l'individuel pour la personne, celui du global sur
+    la ligne du MCP (ce que l'administrateur voit). Le global n'est vérifié que si
+    l'individuel n'a pas tenu : jamais utilisé quand l'accès individuel est valide."""
+    for option in options:
+        access, status = await _ready(pool, crypto, option.owner, server, option.access)
+        if status:
+            async with pool.acquire() as conn:
+                if option.owner is None:
+                    await db_record_global_check(conn, server.id, status)
+                else:
+                    await db_record_check(conn, option.owner, server.id, status)
+        if status == CHECK_OK and access.usable:
+            return option, access
+        log.info(
+            "companion_mcp_skipped",
+            server=server.session_name,
+            mode=option.mode,
+            reason=status or access.state,
+        )
+        if option.mode == INDIVIDUAL and status == CHECK_UNREACHABLE:
+            # Injoignable n'est pas invalide : une panne passagère (renouvellement trop
+            # lent, éditeur indisponible) laisse l'accès de la personne peut-être tout à
+            # fait valide. Le ticket interdit alors l'accès global à sa place : ce MCP
+            # manque à cette session, la suivante réessaie. Seul un accès refusé, échu
+            # ou absent fait retomber sur le global.
+            return None
+    return None
+
+
+def _finish(
+    pool: asyncpg.Pool, crypto: CryptoService, server: McpServer, option: _Option, access: Access
+) -> ExternalMcp:
+    external = option.external
+    if access.kind == "oauth" and access.secret is not None and access.token is not None:
+        # Le jeton du moment (renouvelé s'il le fallait), et de quoi en redonner un au
+        # moteur s'il échoit pendant la session — pour l'accès global, au nom du MCP et
+        # non d'une personne.
+        external = dataclasses.replace(
+            external,
+            token=access.token,
+            renew=session_renewer(
+                pool, crypto, option.owner, server.id, access.secret.slug, access.token
+            ),
+        )
+    return external
 
 
 async def load_external_mcp(
     pool: asyncpg.Pool, crypto: CryptoService, user_id: uuid.UUID
 ) -> tuple[ExternalMcp, ...]:
-    """Les MCP supplémentaires à brancher sur la session que cette personne ouvre."""
+    """Les MCP supplémentaires à brancher sur la session que cette personne ouvre, chacun
+    avec l'accès retenu (`ExternalMcp.access` : individuel ou global), son secret et les
+    outils permis pour cet accès. C'est le seul endroit où ce choix est fait : tous les
+    moteurs reçoivent ce résultat tel quel (décision 8 du ticket 21ea221f)."""
     async with pool.acquire() as conn:
         user = await db_get_user_by_id(conn, user_id)
         if user is None:
             return ()
         actor = await secret_actor(conn, user)
-        candidates: list[tuple[Activation, Access, ExternalMcp]] = []
+        candidates: list[tuple[McpServer, list[_Option]]] = []
         # `db_list_activations` ne rend que le catalogue validé.
         for activation in await db_list_activations(conn, user.id):
-            if not activation.enabled or not activation.server.tools:
+            if not activation.enabled:
                 continue
-            access = await resolve_access(
-                conn, crypto, actor, activation.server, activation.secret_slug
-            )
-            # Une connexion OAuth échue mais renouvelable reste candidate : elle est
-            # renouvelée ci-dessous, avant la vérification.
-            startable = access.usable or access.state == RENEWABLE
-            external = _external(activation, access) if startable else None
-            if external is None:
-                log.info(
-                    "companion_mcp_skipped",
-                    server=activation.server.session_name,
-                    reason=access.state,
-                )
-                continue
-            candidates.append((activation, access, external))
+            options = await _options(conn, crypto, actor, activation)
+            if options:
+                candidates.append((activation.server, options))
     if not candidates:
         return ()
     # Vérification auprès de chaque serveur, en parallèle et sans tenir de connexion à
     # la base : délai court, pour ne pas retarder l'ouverture de la session.
     results = await asyncio.gather(
-        *(_ready(pool, crypto, user.id, activation, access) for activation, access, _ in candidates)
+        *(_settle(pool, crypto, server, options) for server, options in candidates)
     )
-    async with pool.acquire() as conn:
-        for (activation, _, _), (_, status) in zip(candidates, results, strict=True):
-            if status:
-                await db_record_check(conn, user.id, activation.server.id, status)
     kept: list[ExternalMcp] = []
-    for (activation, _, external), (access, status) in zip(candidates, results, strict=True):
-        if status != CHECK_OK or not access.usable:
-            log.info("companion_mcp_skipped", server=external.name, reason=status or access.state)
+    for (server, _), settled in zip(candidates, results, strict=True):
+        if settled is None:
             continue
-        if access.kind == "oauth" and access.secret is not None and access.token is not None:
-            # Le jeton du moment (renouvelé s'il le fallait), et de quoi en redonner un
-            # au moteur s'il échoit pendant la session.
-            external = dataclasses.replace(
-                external,
-                token=access.token,
-                renew=session_renewer(
-                    pool, crypto, user.id, activation.server.id, access.secret.slug, access.token
-                ),
-            )
-        kept.append(external)
+        option, access = settled
+        if option.mode == GLOBAL:
+            # Côté Ossie, le journal note qui a utilisé l'accès global (décision 6) : dans
+            # le service distant, les actions apparaissent sous le compte de cet accès.
+            log.info("companion_mcp_global_used", user_id=str(user.id), server=server.session_name)
+        kept.append(_finish(pool, crypto, server, option, access))
     return tuple(kept)
 
 
 def external_confirmer(
-    base: Confirmer, confirmations: Confirmations, servers: Sequence[ExternalMcp]
+    base: Confirmer,
+    confirmations: Confirmations,
+    servers: Sequence[ExternalMcp],
+    *,
+    user_id: uuid.UUID | None = None,
 ) -> Confirmer:
     """Le décideur de la session quand des MCP supplémentaires y sont branchés : il
     traite leurs outils, et rend tout le reste au décideur d'Ossie-studio (`base`)."""
@@ -201,6 +288,18 @@ def external_confirmer(
         if not isinstance(request, ExternalToolRequest):
             return await base(request)
         server = by_name.get(request.server)
+        if server is not None and server.access == GLOBAL:
+            # Tout appel externe passe ici, quel que soit le moteur : c'est donc ici que
+            # le journal note la personne qui agit sous le compte de l'accès global
+            # (décision 6 du ticket 21ea221f) — son identifiant, le MCP et l'outil,
+            # jamais d'argument ni de jeton.
+            log.info(
+                "companion_mcp_global_call",
+                user_id=str(user_id),
+                server=server.name,
+                tool=request.tool[:128],
+                allowed=request.tool in server.tools,
+            )
         if server is None or request.tool not in server.tools:
             # Défense en profondeur : même si le moteur a laissé passer la demande, un
             # serveur inconnu de la session ou un outil non coché ne part pas.
@@ -242,7 +341,7 @@ async def attach_external_mcp(
     return dataclasses.replace(
         spec,
         extra_mcp=servers,
-        confirm=external_confirmer(spec.confirm, confirmations, servers),
+        confirm=external_confirmer(spec.confirm, confirmations, servers, user_id=spec.user_id),
     )
 
 

@@ -10,6 +10,7 @@ import { SafeMarkdown } from '../components/SafeMarkdown'
 import { CompanionComposer, formatSize } from './CompanionComposer'
 import { RobotBubble } from './CompanionToggle'
 import { type LiveReply, replyText, useCompanion } from './CompanionProvider'
+import { McpGlobalNotice } from './McpGlobalNotice'
 import { WriteConfirmation } from './WriteConfirmation'
 
 // Contenu du volet (ticket 39c6c26c) : la conversation stockée, la réponse en cours
@@ -100,6 +101,8 @@ export function CompanionPanel() {
           </div>
         </div>
       ) : null}
+      {/* Accès global d'un MCP indisponible (ticket 21ea221f) : dit, sans bloquer. */}
+      {linked ? <McpGlobalNotice busy={companion.sending} /> : null}
       {linked ? <Conversation /> : <LinkInvitation label={label} />}
     </div>
   )

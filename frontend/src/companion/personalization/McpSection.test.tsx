@@ -432,3 +432,60 @@ describe('Mes MCP : Entrée pendant une composition (IME) ne valide rien (ticket
     )
   })
 })
+
+// Ticket 21ea221f : accès global (fourni par l'administrateur pour tout le monde),
+// individuel, ou les deux. La section ne montre que ce que la personne peut faire.
+describe('Mes MCP : accès global', () => {
+  const GLOBAL_TOOLS = [{ name: 'search', read_only: true }]
+
+  it('accès global seul : allumé sans démarche, ses outils, aucun accès à brancher ; l’éteindre pour soi', async () => {
+    const { calls } = setup({
+      catalog: [entry({ enabled: true, individual: false, uses: 'global', global: { state: 'ok', tools: GLOBAL_TOOLS } })],
+    })
+    const user = userEvent.setup()
+    const panel = await screen.findByRole('group', { name: 'Notion' })
+    expect(within(panel).getByText('Accès global fourni par l’administrateur, 1 outil autorisé : search')).toBeInTheDocument()
+    expect(within(panel).getByText(/décochez pour l’éteindre pour vous seul/)).toBeInTheDocument()
+    // Rien à brancher : ni jeton, ni connexion, ni la liste des outils de l'individuel.
+    expect(within(panel).queryByRole('group', { name: 'Mon accès à Notion' })).not.toBeInTheDocument()
+    expect(within(panel).queryByText(/create_page/)).not.toBeInTheDocument()
+    const toggle = within(panel).getByRole('checkbox', { name: 'Activer pour mon compagnon' })
+    expect(toggle).toBeChecked()
+    await user.click(toggle)
+    await waitFor(() => expect(toggle).not.toBeChecked())
+    expect(writes(calls)).toEqual([{ path: `${MINE}/servers/s1/activation`, method: 'PUT', body: { enabled: false } }])
+  })
+
+  it('les deux : les outils de chaque accès, et de quoi brancher le sien, qui remplace le global', async () => {
+    setup({
+      catalog: [entry({ enabled: true, individual: true, uses: 'global', global: { state: 'ok', tools: GLOBAL_TOOLS } })],
+    })
+    const panel = await screen.findByRole('group', { name: 'Notion' })
+    expect(within(panel).getByText('Accès global fourni par l’administrateur, 1 outil autorisé : search')).toBeInTheDocument()
+    expect(within(panel).getByText('Avec votre propre accès, 2 outils autorisés : search, create_page')).toBeInTheDocument()
+    expect(within(panel).getByText(/il remplace l’accès global pour vous/)).toBeInTheDocument()
+    expect(within(panel).getByRole('group', { name: 'Mon accès à Notion' })).toBeInTheDocument()
+    // Sans accès individuel, ce n'est pas une erreur : l'accès global prend le relais.
+    expect(within(panel).queryByText(/ce MCP est ignoré à l’ouverture de vos sessions/)).not.toBeInTheDocument()
+  })
+
+  it('accès global indisponible : le message le dit, seulement s’il est celui que la session prend', async () => {
+    setup({
+      catalog: [
+        entry({ enabled: true, individual: false, uses: 'global', global: { state: 'unavailable', tools: GLOBAL_TOOLS } }),
+        entry({
+          id: 's2',
+          label: 'Jira',
+          enabled: true,
+          uses: 'individual',
+          access: access({ state: 'ok', kind: 'token' }),
+          global: { state: 'unavailable', tools: GLOBAL_TOOLS },
+        }),
+      ],
+    })
+    const notion = await screen.findByRole('group', { name: 'Notion' })
+    expect(within(notion).getByRole('alert')).toHaveTextContent('L’accès global à ce MCP est indisponible pour le moment')
+    const jira = screen.getByRole('group', { name: 'Jira' })
+    expect(within(jira).queryByText(/L’accès global à ce MCP est indisponible/)).not.toBeInTheDocument()
+  })
+})

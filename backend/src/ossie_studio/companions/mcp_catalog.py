@@ -74,20 +74,34 @@ CHECK_EXPIRED = "expired"
 CHECK_UNREACHABLE = "unreachable"
 CHECK_INVALID = "invalid"
 
+# Modes d'accès d'un MCP du catalogue (ticket 21ea221f) : chacun a sa liste d'outils permis.
+INDIVIDUAL = "individual"
+GLOBAL = "global"
+MODES = (INDIVIDUAL, GLOBAL)
+# Le jeton de l'accès global, saisi par l'administrateur. Catégorie à part, VOLONTAIREMENT
+# hors de `ACCESS_CATEGORIES` : partagé par erreur depuis la page des secrets, il ne
+# pourrait pas être choisi comme accès individuel, et partir avec les outils de
+# l'individuel au lieu de ceux du global.
+GLOBAL_TOKEN_CATEGORY = "mcp_global_token"  # noqa: S105 — nom d'une catégorie
+
 _SERVERS = (
     "SELECT s.*, "
     "COALESCE(NULLIF(btrim(u.display_name), ''), u.email, '') AS proposer_label, "
     "(SELECT count(*) FROM companion_mcp_activations a "
     " WHERE a.server_id = s.id AND a.enabled) AS users, "
     "COALESCE((SELECT jsonb_agg(jsonb_build_object('name', t.name, 'read_only', t.read_only) "
-    " ORDER BY t.name) FROM companion_mcp_allowed_tools t WHERE t.server_id = s.id), "
-    " '[]'::jsonb) AS tools "
+    " ORDER BY t.name) FROM companion_mcp_allowed_tools t "
+    " WHERE t.server_id = s.id AND t.mode = 'individual'), '[]'::jsonb) AS tools, "
+    "COALESCE((SELECT jsonb_agg(jsonb_build_object('name', t.name, 'read_only', t.read_only) "
+    " ORDER BY t.name) FROM companion_mcp_allowed_tools t "
+    " WHERE t.server_id = s.id AND t.mode = 'global'), '[]'::jsonb) AS global_tools, "
+    "(SELECT g.category FROM secrets g WHERE g.slug = s.global_secret_slug) AS global_category "
     "FROM companion_mcp_servers s LEFT JOIN users u ON u.id = s.proposed_by "
 )
 
 # Le catalogue (les seules entrées validées) et ce qu'une personne ($1) en a fait.
 _ACTIVATIONS = (
-    "SELECT q.*, COALESCE(a.enabled, false) AS enabled, a.secret_slug, "
+    "SELECT q.*, a.enabled AS choice, a.secret_slug, "
     "COALESCE(a.check_status, '') AS check_status, a.checked_at "
     "FROM (" + _SERVERS + "WHERE s.status = 'validated') q "
     "LEFT JOIN companion_mcp_activations a ON a.server_id = q.id AND a.user_id = $1 "
@@ -138,11 +152,25 @@ class McpServer:
     oauth_client_id: str
     oauth_secret_slug: str | None
     has_registration: bool
+    # Les outils permis de l'accès individuel (la seule liste d'avant le ticket 21ea221f,
+    # d'où son nom inchangé) et ceux de l'accès global.
     tools: tuple[AllowedTool, ...]
     # Personnes qui ont activé ce MCP.
     users: int
     created_at: datetime
     updated_at: datetime
+    individual_access: bool = True
+    global_access: bool = False
+    global_tools: tuple[AllowedTool, ...] = ()
+    global_secret_slug: str | None = None
+    global_check_status: str = ""
+    global_checked_at: datetime | None = None
+    # Catégorie du secret de l'accès global (pour dire « jeton » ou « OAuth » à
+    # l'administrateur, jamais la valeur) ; None : aucun.
+    global_category: str | None = None
+
+    def tools_for(self, mode: str) -> tuple[AllowedTool, ...]:
+        return self.global_tools if mode == GLOBAL else self.tools
 
     @classmethod
     def from_row(cls, row: asyncpg.Record) -> McpServer:
@@ -166,6 +194,13 @@ class McpServer:
             users=row["users"],
             created_at=row["created_at"],
             updated_at=row["updated_at"],
+            individual_access=row["individual_access"],
+            global_access=row["global_access"],
+            global_tools=_tools(row["global_tools"]),
+            global_secret_slug=row["global_secret_slug"],
+            global_check_status=row["global_check_status"],
+            global_checked_at=row["global_checked_at"],
+            global_category=row["global_category"],
         )
 
 
@@ -174,10 +209,25 @@ class Activation:
     """Ce qu'une personne a fait d'un MCP du catalogue."""
 
     server: McpServer
-    enabled: bool
+    # Son interrupteur : allumé, éteint, ou None — jamais choisi.
+    choice: bool | None
     secret_slug: str | None
     check_status: str
     checked_at: datetime | None
+
+    @property
+    def enabled(self) -> bool:
+        """Le MCP est allumé pour la personne. Jamais choisi : allumé s'il offre l'accès
+        global (décision 2 du ticket 21ea221f : disponible pour tout le monde sans
+        démarche), éteint sinon — en accès individuel seul, il faut l'activer, comme
+        avant le ticket."""
+        return self.choice if self.choice is not None else self.server.global_access
+
+    @property
+    def branched(self) -> bool:
+        """La personne a branché son accès individuel : un secret, ou — serveur ouvert,
+        qui n'en demande pas — l'activation explicite (comme avant le ticket 21ea221f)."""
+        return self.secret_slug is not None or (self.server.open_access and self.choice is True)
 
 
 def _tools(raw: Any) -> tuple[AllowedTool, ...]:
@@ -246,7 +296,7 @@ async def db_list_activations(conn: asyncpg.Connection, user_id: uuid.UUID) -> l
     return [
         Activation(
             server=McpServer.from_row(row),
-            enabled=row["enabled"],
+            choice=row["choice"],
             secret_slug=row["secret_slug"],
             check_status=row["check_status"],
             checked_at=row["checked_at"],
@@ -462,10 +512,14 @@ async def db_update_server(
 
 
 async def db_set_tools(
-    conn: asyncpg.Connection, server_id: uuid.UUID, tools: Sequence[AllowedTool]
+    conn: asyncpg.Connection,
+    server_id: uuid.UUID,
+    tools: Sequence[AllowedTool],
+    mode: str = INDIVIDUAL,
 ) -> McpServer | None:
-    """Remplace la liste des outils autorisés d'une entrée du catalogue. None si la
-    ligne n'est pas au catalogue."""
+    """Remplace la liste des outils autorisés d'un mode d'accès (`mode`) d'une entrée du
+    catalogue ; l'autre liste n'est pas touchée. None si la ligne n'est pas au
+    catalogue."""
     async with conn.transaction():
         found = await conn.fetchval(
             "SELECT 1 FROM companion_mcp_servers WHERE id = $1 AND status = 'validated' FOR UPDATE",
@@ -474,12 +528,14 @@ async def db_set_tools(
         if found is None:
             return None
         await conn.execute(
-            "DELETE FROM companion_mcp_allowed_tools WHERE server_id = $1", server_id
+            "DELETE FROM companion_mcp_allowed_tools WHERE server_id = $1 AND mode = $2",
+            server_id,
+            mode,
         )
         await conn.executemany(
-            "INSERT INTO companion_mcp_allowed_tools (server_id, name, read_only) "
-            "VALUES ($1, $2, $3)",
-            [(server_id, tool.name, tool.read_only) for tool in tools],
+            "INSERT INTO companion_mcp_allowed_tools (server_id, mode, name, read_only) "
+            "VALUES ($1, $2, $3, $4)",
+            [(server_id, mode, tool.name, tool.read_only) for tool in tools],
         )
         await conn.execute(
             "UPDATE companion_mcp_servers SET updated_at = now() WHERE id = $1", server_id
@@ -512,6 +568,16 @@ async def db_delete_server(
             OAUTH_CATEGORY,
         )
         await conn.execute("DELETE FROM companion_mcp_servers WHERE id = $1", server_id)
+        # L'accès global (ticket 21ea221f) a été créé par le serveur pour ce seul MCP : il
+        # part avec lui. Seul un secret sans propriétaire de ses catégories peut partir
+        # ainsi (après la ligne : la référence l'aurait sinon remis à NULL).
+        if server.global_secret_slug is not None:
+            await conn.execute(
+                "DELETE FROM secrets WHERE slug = $1 AND owner_id IS NULL "
+                "AND category = ANY($2::text[])",
+                server.global_secret_slug,
+                [GLOBAL_TOKEN_CATEGORY, OAUTH_CATEGORY],
+            )
     return server, users, int(dropped.split()[-1])
 
 

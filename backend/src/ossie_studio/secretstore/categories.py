@@ -51,6 +51,10 @@ SECRET_CATEGORIES["mcp_token"] = "Jeton d'un serveur MCP (Bearer)"  # noqa: S105
 SECRET_CATEGORIES["mcp_oauth"] = "Connexion OAuth à un serveur MCP"
 SECRET_CATEGORIES["mcp_oauth_client"] = "Application OAuth d'un serveur MCP"
 PERSONAL_CATEGORIES += ("mcp_token",)
+# Accès global d'un MCP supplémentaire (ticket 21ea221f) : le jeton saisi par
+# l'administrateur, rangé par le serveur sans propriétaire. Catégorie à part pour que
+# personne ne puisse le choisir comme accès individuel, même partagé par erreur.
+SECRET_CATEGORIES["mcp_global_token"] = "Jeton de l'accès global à un serveur MCP"  # noqa: S105
 
 # Connexions Salesforce (ticket 8f6ce237). `salesforce` : le secret client de
 # l'External Client App, saisi par l'administrateur et désigné par une connexion.

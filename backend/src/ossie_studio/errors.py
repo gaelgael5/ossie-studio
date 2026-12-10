@@ -858,6 +858,9 @@ ERROR_CODES: tuple[str, ...] = (
     "companion_mcp_reason_too_long",
     "companion_mcp_not_pending",
     "companion_mcp_not_in_catalog",
+    # Accès global ou individuel (ticket 21ea221f).
+    "companion_mcp_individual_not_allowed",
+    "companion_mcp_access_mode_required",
     "companion_mcp_access_required",
     "companion_mcp_access_refused",
     "companion_mcp_tool_invalid",

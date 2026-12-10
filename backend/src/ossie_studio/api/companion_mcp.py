@@ -35,6 +35,7 @@ from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, ConfigDict
 
 from ossie_studio.api.common import CompanionsRead, CompanionsWrite, CurrentUser
+from ossie_studio.api.companion_mcp_global import global_router, verify_global
 from ossie_studio.audit.service import CREATED, DELETED, UPDATED, audited
 from ossie_studio.companions.mcp_access import (
     RENEWABLE,
@@ -45,6 +46,8 @@ from ossie_studio.companions.mcp_access import (
 )
 from ossie_studio.companions.mcp_catalog import (
     CLIENT_ID_MAX,
+    GLOBAL,
+    INDIVIDUAL,
     LABEL_MAX,
     OAUTH_CATEGORY,
     PENDING_MAX,
@@ -83,6 +86,12 @@ from ossie_studio.companions.mcp_catalog import (
     db_validate,
 )
 from ossie_studio.companions.mcp_client import OPERATION_TIMEOUT, ToolListing, list_tools
+from ossie_studio.companions.mcp_global import (
+    admin_kind,
+    admin_state,
+    person_state,
+    resolve_global_access,
+)
 from ossie_studio.companions.mcp_net import URL_MAX, McpUrlError, clean_url, host_of
 from ossie_studio.companions.mcp_oauth import (
     CALLBACK_PATH,
@@ -102,6 +111,7 @@ from ossie_studio.deps import ConnDep, get_crypto
 from ossie_studio.errors import ApiError
 from ossie_studio.mcp_surface.guard import public_base
 from ossie_studio.models import User
+from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.secretstore.access import (
     db_application_choices,
     db_application_secret,
@@ -195,6 +205,9 @@ class ToolChoice(BaseModel):
 class ToolsBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     tools: list[ToolChoice] = []
+    # La liste de quel mode d'accès (ticket 21ea221f) ; absent : l'individuel, la seule
+    # liste d'avant, pour que les appels d'avant gardent leur sens.
+    mode: Literal["individual", "global"] = "individual"
 
 
 class ActivationBody(BaseModel):
@@ -255,8 +268,8 @@ async def _in_catalog(conn: asyncpg.Connection, url: str) -> None:
         raise ApiError("companion_mcp_already_in_catalog", status_code=409, label=existing)
 
 
-def _tools_payload(server: McpServer) -> list[dict[str, Any]]:
-    return [{"name": tool.name, "read_only": tool.read_only} for tool in server.tools]
+def _tools_payload(server: McpServer, mode: str = INDIVIDUAL) -> list[dict[str, Any]]:
+    return [{"name": tool.name, "read_only": tool.read_only} for tool in server.tools_for(mode)]
 
 
 def _server_payload(server: McpServer) -> dict[str, Any]:
@@ -277,6 +290,19 @@ def _server_payload(server: McpServer) -> dict[str, Any]:
         "oauth_secret_slug": server.oauth_secret_slug,
         "oauth_registered": server.has_registration,
         "tools": _tools_payload(server),
+        # Modes d'accès (ticket 21ea221f), les outils permis de l'accès global, et l'état
+        # de cet accès : son genre et sa dernière vérification, jamais le secret ni son
+        # nom dans le coffre.
+        "individual_access": server.individual_access,
+        "global_access": server.global_access,
+        "global_tools": _tools_payload(server, GLOBAL),
+        "global": {
+            "kind": admin_kind(server),
+            "state": admin_state(server),
+            "checked_at": (
+                server.global_checked_at.isoformat() if server.global_checked_at else None
+            ),
+        },
         # Personnes qui ont activé ce MCP : affiché avant de le retirer.
         "users": server.users,
         # Son nom dans les sessions et les journaux (jamais le libellé libre).
@@ -307,7 +333,17 @@ def _entry_payload(activation: Activation, access: Access) -> dict[str, Any]:
         "url": server.url,
         "tools": _tools_payload(server),
         "open": server.open_access,
+        # Allumé pour la personne : son choix, ou — jamais choisi — l'accès global.
         "enabled": activation.enabled,
+        # Ticket 21ea221f : ce que la personne peut faire et ce qu'elle aura, jamais les
+        # réglages de l'administrateur ni rien du secret de l'accès global.
+        "individual": server.individual_access,
+        "global": (
+            {"state": person_state(server), "tools": _tools_payload(server, GLOBAL)}
+            if server.global_access
+            else None
+        ),
+        "uses": _uses(activation, access),
         "access": {
             "state": view_state(access, activation),
             "kind": access.kind,
@@ -319,6 +355,20 @@ def _entry_payload(activation: Activation, access: Access) -> dict[str, Any]:
             "checked_at": activation.checked_at.isoformat() if activation.checked_at else None,
         },
     }
+
+
+def _uses(activation: Activation, access: Access) -> str | None:
+    """L'accès que la prochaine session essaiera d'abord : l'individuel s'il est branché
+    et n'a pas été refusé, sinon le global (décision 4 du ticket 21ea221f)."""
+    server = activation.server
+    if not activation.enabled:
+        return None
+    individual = server.individual_access and activation.branched
+    if individual and view_state(access, activation) in ("ok", "unchecked", "open"):
+        return INDIVIDUAL
+    if server.global_access:
+        return GLOBAL
+    return INDIVIDUAL if individual else None
 
 
 async def _mine(conn: asyncpg.Connection, crypto: CryptoService, user: User) -> dict[str, Any]:
@@ -349,6 +399,18 @@ async def _entry(conn: asyncpg.Connection, user: User, server_id: uuid.UUID) -> 
     activation = await db_get_activation(conn, user.id, server_id)
     if activation is None:
         raise _not_found()
+    return activation
+
+
+async def _individual_entry(
+    conn: asyncpg.Connection, user: User, server_id: uuid.UUID
+) -> Activation:
+    """L'entrée du catalogue, quand on veut y brancher un accès individuel : refusé si
+    l'administrateur n'a coché que l'accès global (ticket 21ea221f). Débrancher, lui,
+    reste toujours possible."""
+    activation = await _entry(conn, user, server_id)
+    if not activation.server.individual_access:
+        raise ApiError("companion_mcp_individual_not_allowed", status_code=409)
     return activation
 
 
@@ -531,15 +593,22 @@ async def decide(
 
 @admin_router.post("/{server_id}/tools/read")
 async def read_tools(
-    server_id: uuid.UUID, conn: ConnDep, crypto: CryptoDep, user: CompanionsWrite
+    server_id: uuid.UUID,
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: CompanionsWrite,
+    mode: Literal["individual", "global"] = "individual",
 ) -> dict[str, Any]:
     """Lit la liste des outils que le serveur expose, avec l'accès que l'administrateur
-    a lui-même branché sur ce MCP (ou sans accès s'il n'en a pas). Rien n'est coché par
-    cette lecture : elle ne fait que montrer ce qu'il y a à cocher."""
+    a lui-même branché sur ce MCP (ou sans accès s'il n'en a pas) — ou, pour composer les
+    outils de l'accès global (`mode=global`), avec cet accès s'il est utilisable : le
+    compte de service ne voit pas forcément les mêmes outils. Rien n'est coché par cette
+    lecture : elle ne fait que montrer ce qu'il y a à cocher."""
     server = await db_get_server(conn, server_id)
     if server is None:
         raise _not_found()
     activation = await db_get_activation(conn, user.id, server_id)
+    owner: uuid.UUID | None = user.id
     access = await resolve_access(
         conn,
         crypto,
@@ -547,9 +616,15 @@ async def read_tools(
         server,
         activation.secret_slug if activation is not None else None,
     )
+    if mode == GLOBAL:
+        shared = await resolve_global_access(conn, crypto, server)
+        if shared.usable or shared.state == RENEWABLE:
+            # L'état de l'accès personnel de l'administrateur n'est pas noté : ce n'est
+            # pas lui qui a servi.
+            access, owner, activation = shared, None, None
     if access.state == RENEWABLE and access.secret is not None:
-        # Sa connexion OAuth est échue : renouvelée avant de lire.
-        access, _ = await renew(using(conn), crypto, user.id, server, access.secret.slug)
+        # La connexion OAuth est échue : renouvelée avant de lire.
+        access, _ = await renew(using(conn), crypto, owner, server, access.secret.slug)
     listing = await list_tools(server.url, access.token)
     if activation is not None and access.usable:
         await db_record_check(conn, user.id, server_id, check_status(listing))
@@ -562,7 +637,7 @@ async def read_tools(
         raise ApiError(code, status_code=409)
     if not listing.ok:
         raise _refuse_probe(listing)
-    allowed = {tool.name: tool for tool in server.tools}
+    allowed = {tool.name: tool for tool in server.tools_for(mode)}
     exposed = {tool.name for tool in listing.tools}
     return {
         "tools": [
@@ -599,18 +674,24 @@ async def set_tools(
         raise _not_found()
     if before.status != VALIDATED:
         raise ApiError("companion_mcp_not_in_catalog", status_code=409)
-    if before.tools == tools:
+    if before.tools_for(body.mode) == tools:
         return _server_payload(before)
-    detail = {
-        "change": "tools",
+    detail: dict[str, Any] = {"change": "tools"}
+    if body.mode == GLOBAL:
+        # Les deux listes sont gardées à part : l'audit dit laquelle a changé (rien
+        # d'ajouté pour l'individuel, dont les lignes d'avant ne le disaient pas).
+        detail["mode"] = GLOBAL
+    detail |= {
         "tools": [tool.name for tool in tools],
         "read_only": [tool.name for tool in tools if tool.read_only],
     }
     async with audited(conn, user, UPDATED, AUDIT_TYPE, server_id, before.label, detail):
-        server = await db_set_tools(conn, server_id, tools)
+        server = await db_set_tools(conn, server_id, tools, body.mode)
         if server is None:
             raise _not_found()
-    log.info("companion_mcp_tools_set", server=server.session_name, tools=len(tools))
+    log.info(
+        "companion_mcp_tools_set", server=server.session_name, tools=len(tools), mode=body.mode
+    )
     return _server_payload(server)
 
 
@@ -713,7 +794,7 @@ async def choose_access(
 ) -> dict[str, Any]:
     """Branche un secret que la personne peut utiliser — le sien, ou un jeton partagé par
     l'administrateur — puis le vérifie auprès du serveur."""
-    activation = await _entry(conn, user, server_id)
+    activation = await _individual_entry(conn, user, server_id)
     secret = await db_usable_secret(conn, await secret_actor(conn, user), body.secret_slug.strip())
     if secret is None or secret.category != TOKEN_CATEGORY:
         # Inconnu, d'un autre, ou d'une catégorie qui ne se choisit pas ici (une
@@ -738,7 +819,7 @@ async def enter_token(
         raise ApiError("companion_mcp_token_required", status_code=400)
     if not TOKEN_FORM.fullmatch(token):
         raise ApiError("companion_mcp_token_invalid", status_code=400, max=TOKEN_MAX)
-    activation = await _entry(conn, user, server_id)
+    activation = await _individual_entry(conn, user, server_id)
     server = activation.server
     encrypted = crypto.encrypt(SecretValue(token))
     current = (
@@ -812,7 +893,7 @@ async def oauth_start(
     """« Se connecter » : ouvre le parcours OAuth de la personne pour ce MCP du
     catalogue et rend l'adresse, chez l'éditeur, où envoyer son navigateur. Une
     proposition non validée répond « introuvable », comme partout."""
-    activation = await _entry(conn, user, server_id)
+    activation = await _individual_entry(conn, user, server_id)
     try:
         url = await oauth_begin(
             conn, crypto, user.id, activation.server, _callback_url(request), body.return_to
@@ -836,14 +917,31 @@ async def oauth_callback(
     """Le retour de l'éditeur. L'état est consommé quoi qu'il arrive ; les jetons obtenus
     deviennent un secret de la personne, branché sur le MCP, puis vérifié. La réponse
     est toujours un retour vers la page, avec le résultat — jamais un jeton."""
+    # Un parcours ouvert sur l'accès global (ticket 21ea221f) n'aboutit que si la personne
+    # administre encore les compagnons au retour : relu ici, comme le ferait la garde
+    # d'une route d'administration.
+    may_global = "companions:write" in await load_capabilities(conn, user)
     try:
         done = await oauth_finish(
-            conn, crypto, user, _callback_url(request), state=state, code=code, iss=iss, error=error
+            conn,
+            crypto,
+            user,
+            _callback_url(request),
+            state=state,
+            code=code,
+            iss=iss,
+            error=error,
+            may_global=may_global,
         )
     except OAuthError as exc:
         log.info("companion_mcp_oauth_refused", code=exc.code)
         return _back(exc.return_to, mcp_error=exc.code)
-    await _verify(conn, crypto, user, done.server.id)
+    if done.target == GLOBAL:
+        # C'est l'accès global qui vient d'être fourni : c'est lui qu'on vérifie, pas
+        # l'accès personnel de l'administrateur.
+        await verify_global(conn, crypto, done.server.id)
+    else:
+        await _verify(conn, crypto, user, done.server.id)
     return _back(done.return_to, mcp_connected=str(done.server.id))
 
 
@@ -858,3 +956,5 @@ async def check_access(
 
 router.include_router(admin_router)
 router.include_router(me_router)
+# Les routes de l'accès global (ticket 21ea221f), à part pour ne pas alourdir ce module.
+router.include_router(global_router)
