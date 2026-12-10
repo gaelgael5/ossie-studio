@@ -111,6 +111,7 @@ async def test_ajouter_un_type_avec_ou_sans_document_de_detail(space: ApiSpace) 
             "slug": "decision",
             "archimate": "BusinessProcess",
             "details": "dmn",
+            "trigram": "DEC",
         },
     )
     assert preview.status_code == 200, preview.text
@@ -122,6 +123,7 @@ async def test_ajouter_un_type_avec_ou_sans_document_de_detail(space: ApiSpace) 
             "slug": "decision",
             "archimate": "BusinessProcess",
             "details": "dmn",
+            "trigram": "DEC",
         },
     )
     assert created.status_code == 201, created.text
@@ -130,13 +132,19 @@ async def test_ajouter_un_type_avec_ou_sans_document_de_detail(space: ApiSpace) 
 
     actor = await space.client.post(
         _url(space, "/types"),
-        json={"label": "Client", "slug": "client", "archimate": "BusinessActor"},
+        json={"label": "Client", "slug": "client", "archimate": "BusinessActor", "trigram": "CLI"},
     )
     assert actor.status_code == 201, actor.text
     assert "x-details" not in (await _get(space, "/types/client"))["document"]
     refused = await space.client.post(
         _url(space, "/types"),
-        json={"label": "Acteur", "slug": "acteur", "archimate": "BusinessActor", "details": "bpmn"},
+        json={
+            "label": "Acteur",
+            "slug": "acteur",
+            "archimate": "BusinessActor",
+            "details": "bpmn",
+            "trigram": "ACT",
+        },
     )
     assert refused.status_code == 400
     assert {p["code"] for p in refused.json()["error_args"]["problems"]} == {
@@ -160,6 +168,7 @@ async def test_un_bpmn_ne_detaille_pas_une_decision(space: ApiSpace) -> None:
             "slug": "decision",
             "archimate": "BusinessProcess",
             "details": "dmn",
+            "trigram": "DEC",
         },
     )
     assert created.status_code == 201, created.text
@@ -185,7 +194,7 @@ async def test_cartographie_neuve_pas_de_bpmn_implicite(
     space = await make_api_space(client, app, tmp_path)
     created = await space.client.post(
         _url(space, "/types"),
-        json={"label": "Étape", "slug": "etape", "archimate": "BusinessProcess"},
+        json={"label": "Étape", "slug": "etape", "archimate": "BusinessProcess", "trigram": "ETA"},
     )
     assert created.status_code == 201, created.text
     etape = await _get(space, "/types/etape")
@@ -253,6 +262,7 @@ async def test_ajouter_une_interaction_detaillee_en_sequence(space: ApiSpace) ->
             "slug": "interaction-applicative",
             "archimate": "ApplicationInteraction",
             "details": "sequence",
+            "trigram": "INA",
         },
     )
     assert created.status_code == 201, created.text
@@ -264,7 +274,12 @@ async def test_ajouter_une_interaction_detaillee_en_sequence(space: ApiSpace) ->
     )
     plain = await space.client.post(
         _url(space, "/types"),
-        json={"label": "Échange", "slug": "echange", "archimate": "BusinessInteraction"},
+        json={
+            "label": "Échange",
+            "slug": "echange",
+            "archimate": "BusinessInteraction",
+            "trigram": "ECH",
+        },
     )
     assert plain.status_code == 201, plain.text
     assert (await _get(space, "/types/echange"))["details"] == []
@@ -275,6 +290,7 @@ async def test_ajouter_une_interaction_detaillee_en_sequence(space: ApiSpace) ->
             "slug": "interaction-metier",
             "archimate": "BusinessInteraction",
             "details": "bpmn",
+            "trigram": "INM",
         },
     )
     assert refused.status_code == 400

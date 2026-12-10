@@ -168,12 +168,16 @@ describe('Cartographie — types en vignettes (ticket e7521e80)', () => {
     expect(within(dialog).getByLabelText('Libellé')).toHaveValue('Composant applicatif')
     expect(within(dialog).getByLabelText('Slug')).toHaveValue('composant-applicatif')
     expect(await within(dialog).findByText(/cartographie\/types\/composant-applicatif\.schema\.yaml/)).toBeInTheDocument()
+    // Le trigramme est obligatoire (ticket 68e9dbd1) : l’ajout attend sa saisie.
+    expect(within(dialog).getByRole('button', { name: 'Ajouter' })).toBeDisabled()
+    await user.type(within(dialog).getByLabelText('Trigramme'), 'cpa')
     await user.click(within(dialog).getByRole('button', { name: 'Ajouter' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === `${BASE}/types`)).toBe(true))
     expect(JSON.parse(calls.find((c) => c.method === 'POST' && c.path === `${BASE}/types`)!.body!)).toEqual({
       label: 'Composant applicatif',
       slug: 'composant-applicatif',
       archimate: 'ApplicationComponent',
+      trigram: 'cpa',
     })
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   })
@@ -196,6 +200,7 @@ describe('Cartographie — types en vignettes (ticket e7521e80)', () => {
     await waitFor(() =>
       expect(calls.some((c) => c.path === `${BASE}/types/apercu` && JSON.parse(c.body!).details === 'dmn')).toBe(true),
     )
+    await user.type(within(dialog).getByLabelText('Trigramme'), 'DEC')
     await user.click(within(dialog).getByRole('button', { name: 'Ajouter' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === `${BASE}/types`)).toBe(true))
     expect(JSON.parse(calls.find((c) => c.method === 'POST' && c.path === `${BASE}/types`)!.body!)).toEqual({
@@ -203,6 +208,7 @@ describe('Cartographie — types en vignettes (ticket e7521e80)', () => {
       slug: 'decision',
       archimate: 'BusinessProcess',
       details: 'dmn',
+      trigram: 'DEC',
     })
   })
 
@@ -223,6 +229,7 @@ describe('Cartographie — types en vignettes (ticket e7521e80)', () => {
     expect(within(dialog).getByLabelText('Document de détail')).toHaveValue('bpmn')
     expect(within(within(dialog).getByLabelText('Document de détail')).queryByRole('option', { name: /Séquence/ })).toBeNull()
     await user.click(within(dialog).getByRole('button', { name: 'Interaction métier' }))
+    await user.type(within(dialog).getByLabelText('Trigramme'), 'inm')
     await user.click(within(dialog).getByRole('button', { name: 'Ajouter' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === `${BASE}/types`)).toBe(true))
     expect(JSON.parse(calls.find((c) => c.method === 'POST' && c.path === `${BASE}/types`)!.body!)).toEqual({
@@ -230,6 +237,7 @@ describe('Cartographie — types en vignettes (ticket e7521e80)', () => {
       slug: 'interaction-metier',
       archimate: 'BusinessInteraction',
       details: 'sequence',
+      trigram: 'inm',
     })
   })
 

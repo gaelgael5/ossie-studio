@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { api } from '../apiClient'
 import type { ArchimateTypeInfo, CartoCatalog, CartoDetails } from '../apiClient'
-import { errorMessages } from '../errors'
+import { ApiRequestError, errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
@@ -11,6 +11,9 @@ import type { LabelSlug } from '../components/LabelSlugFields'
 import { asciiLower } from '../slug'
 import { ArchimateIcon } from './ArchimateIcon'
 import { IconButton } from '../components/IconButton'
+import type { FileProblem } from './problemLine'
+import type { TypeTrigramHolder } from './trigram'
+import { TypeTrigramField, typeTrigramBlocks } from './TypeTrigramField'
 
 // Fenêtre « Ajouter un type » (ticket e7521e80, maquette validée par Gael) : à
 // gauche, les types ArchiMate 3.2 par couche, puis libellé et slug ; à droite, ce
@@ -20,17 +23,19 @@ import { IconButton } from '../components/IconButton'
 // Document de détail (`x-details`, tickets 2b16e67b et 53812186) : proposé seulement pour
 // un type ArchiMate qui en permet (le catalogue le dit : Processus métier → BPMN ou DMN,
 // Interaction métier ou applicative → Séquence), le premier par défaut, figé à la création.
+// Trigramme (`x-trigram`, ticket 68e9dbd1, Gael 10/12/2026) : obligatoire, unique parmi les
+// types ; l’ajout reste grisé tant qu’il manque, est mal formé ou déjà pris par un type connu.
 
 interface Props {
   spaceId: string
   branchId: string
   catalog: CartoCatalog
-  /** Slugs des types déjà présents : un slug pris est refusé avant l'envoi. */
-  taken: Set<string>
+  /** Les types déjà présents : un slug ou un trigramme pris est refusé avant l'envoi. */
+  types: TypeTrigramHolder[]
   onClose: () => void
 }
 
-export function AddTypeDialog({ spaceId, branchId, catalog, taken, onClose }: Props) {
+export function AddTypeDialog({ spaceId, branchId, catalog, types, onClose }: Props) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const [search, setSearch] = useState('')
@@ -38,6 +43,7 @@ export function AddTypeDialog({ spaceId, branchId, catalog, taken, onClose }: Pr
   const pair = useLabelSlug()
   const [typed, setTyped] = useState(false)
   const [detailChoice, setDetailChoice] = useState<CartoDetails>('')
+  const [trigram, setTrigram] = useState('')
   // Ce que la personne saisit dans le libellé « l'emporte » sur le nom par défaut.
   const fields: LabelSlug = {
     ...pair,
@@ -57,17 +63,21 @@ export function AddTypeDialog({ spaceId, branchId, catalog, taken, onClose }: Pr
   const details: CartoDetails = detailChoices.length ? detailChoice : ''
   const label = pair.label.trim()
   const slug = pair.finalSlug
-  const slugTaken = slug !== '' && taken.has(slug)
-  const ready = Boolean(info && label && slug && !slugTaken)
+  const slugTaken = slug !== '' && types.some((ty) => ty.slug === slug)
+  const ready = Boolean(info && label && slug && !slugTaken && !typeTrigramBlocks(trigram, types, null))
   const create = useMutation({
     mutationFn: () =>
-      api.createCartoType(spaceId, branchId, { label, slug, archimate: selected ?? '', ...(details ? { details } : {}) }),
+      api.createCartoType(spaceId, branchId, { label, slug, archimate: selected ?? '', trigram, ...(details ? { details } : {}) }),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ['carto-types'] })
       await queryClient.invalidateQueries({ queryKey: ['draft'] })
       onClose()
     },
   })
+  const problems: FileProblem[] =
+    create.error instanceof ApiRequestError && Array.isArray(create.error.body.error_args?.problems)
+      ? (create.error.body.error_args.problems as FileProblem[])
+      : []
   return (
     <div role="dialog" aria-label={t('cartoAddTitle')} className="dialog-backdrop">
       <form
@@ -99,6 +109,7 @@ export function AddTypeDialog({ spaceId, branchId, catalog, taken, onClose }: Pr
             <div className="form-grid">
               <LabelSlugFields idPrefix="carto-add" state={fields} labelText={t('fieldLabel')} slugText={t('fieldSlug')} />
             </div>
+            <TypeTrigramField id="carto-add-trigram" value={trigram} onChange={setTrigram} types={types} ownSlug={null} problems={problems} />
             {detailChoices.length ? (
               <div className="field">
                 <label className="field-label" htmlFor="carto-add-details">
@@ -132,6 +143,7 @@ export function AddTypeDialog({ spaceId, branchId, catalog, taken, onClose }: Pr
                 label={label}
                 slug={slug}
                 details={details}
+                trigram={trigram}
               />
             ) : (
               <p className="empty-note">{t('cartoChooseType')}</p>
@@ -215,6 +227,7 @@ function TypeDetails({
   label,
   slug,
   details,
+  trigram,
 }: {
   spaceId: string
   branchId: string
@@ -223,12 +236,13 @@ function TypeDetails({
   label: string
   slug: string
   details: CartoDetails
+  trigram: string
 }) {
   const { t } = useTranslation()
   const relationLabels = new Map(catalog.types.filter((ty) => ty.kind === 'relation').map((ty) => [ty.name, ty.label]))
   // Le fichier exact vient du serveur (même écrivain que l'ajout) ; à la frappe,
   // la demande suit la saisie sans la précéder.
-  const request = useDeferredValue({ label, slug, archimate: info.name, ...(details ? { details } : {}) })
+  const request = useDeferredValue({ label, slug, archimate: info.name, trigram, ...(details ? { details } : {}) })
   const preview = useQuery({
     queryKey: ['carto-type-preview', spaceId, branchId, request],
     queryFn: () => api.previewCartoType(spaceId, branchId, request),

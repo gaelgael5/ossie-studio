@@ -36,7 +36,8 @@ from ossie_studio.cartographie.diagram import (
 )
 from ossie_studio.cartographie.errors import CartographieError
 from ossie_studio.cartographie.model import CartoObject, CartoType
-from ossie_studio.cartographie.space import read_cartographie, save_object, save_type
+from ossie_studio.cartographie.space import read_cartographie, save_object
+from tests.carto_helpers import create_type
 
 # Les trois exemples du ticket, tels qu'écrits à la main (commentaires, style en ligne).
 MODEL = """\
@@ -163,7 +164,7 @@ def root(tmp_path: Path) -> Path:
         ("document-metier", "Document métier", "BusinessObject", {}),
         ("acces", "Accès", "Access", {}),
     ):
-        save_type(tmp_path, CartoType(slug, title, archimate, properties), create=True)
+        create_type(tmp_path, CartoType(slug, title, archimate, properties))
     for obj in (
         CartoObject(
             "APP-BOUTIQUE",

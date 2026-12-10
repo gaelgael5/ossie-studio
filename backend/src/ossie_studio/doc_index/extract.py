@@ -91,8 +91,9 @@ from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 # domaine, un jeu par dataset et un `<domaine>.domain.yaml` (ticket 8962ed8d). 26 :
 # dépendances d'une vue SQL (`x-depends-on`) lues comme références du raw (08/12/2026).
 # 27 : trigramme des objets de la cartographie (`_key`), montré et cherché par la liste des
-# objets (ticket 77a0c330).
-INDEXER_VERSION = 27
+# objets (ticket 77a0c330). 28 : trigramme des types (`x-trigram`), donné par la liste des
+# types pour prévenir un doublon dans la fenêtre « Ajouter un type » (ticket 68e9dbd1).
+INDEXER_VERSION = 28
 
 ANY_TYPE = "*"
 
@@ -194,6 +195,8 @@ def _carto_type(m: re.Match[str], data: bytes) -> IndexedFile:
             # `x-details` tel qu'écrit, en liste (tickets 2b16e67b et 2e089666 ; None : clé
             # absente) ; l'effectif dépend du repère.
             details=list(ctype.details) if ctype.details is not None else None,
+            # `x-trigram` tel qu'écrit (ticket 68e9dbd1) ; "" : aucun.
+            trigram=ctype.trigram or "",
         )
     document = IndexedDocument(
         "carto_type", {"slug": slug}, _text(doc.get("title")) or slug, fields
