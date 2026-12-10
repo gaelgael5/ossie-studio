@@ -43,8 +43,9 @@ def protect_http_logs() -> None:
 
 # L'adresse d'une page publique de contrat porte le secret du lien (ticket a5207031) : il ne
 # doit figurer dans aucun journal du serveur. Uvicorn écrit l'adresse de chaque requête
-# dans son journal d'accès.
-_PUBLIC_LINK = re.compile(r"(/public/contrats/)[^/?#\s\"']+")
+# dans son journal d'accès. Le lien d'un cliché de diagramme (ticket 713ea657) de même : son
+# GUID suffit à ouvrir l'image.
+_PUBLIC_LINK = re.compile(r"(/public/(?:contrats|cliches)/)[^/?#\s\"']+")
 _ACCESS_LOGGERS = ("uvicorn.access", "uvicorn.error")
 
 

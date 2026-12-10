@@ -44,6 +44,7 @@ const EXTEND = {
 const SAVED_MERMAID = `${MERMAID}  boutique-->>client: confirmation\n`
 const SAVED_ITEMS = { client: { reference: CLIENT }, 'm-1a2b': { reference: FLX_COMMANDE } }
 
+const CLICHE = '3f6d2a1e-7b4c-4e8a-9d21-5c0b8e7a6f13'
 const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T
 
 class FakeSequence extends HTMLElement {
@@ -94,7 +95,8 @@ class FakeSequence extends HTMLElement {
     )
     return {
       mermaid: SAVED_MERMAID + this.drawn.join(''),
-      extend: { version: 1 as const, nom: 'Passage de commande', detaille: 'interaction/INT-COMMANDE', origine, ...diagram, items },
+      // `cliches` : les pointeurs des clichés exposés (ticket f67dbc4b), rendus tels que reçus.
+      extend: { version: 1 as const, nom: 'Passage de commande', detaille: 'interaction/INT-COMMANDE', origine, cliches: [CLICHE], ...diagram, items },
     }
   }
   /** Un message tracé à la souris d'un participant à un autre : comme le composant, il est
@@ -269,6 +271,8 @@ function setup(
     problems?: unknown[]
     /** Remplace la boîte à outils (`…/outils`). */
     tools?: typeof TOOLS
+    /** La liste des clichés de la séquence (ticket f67dbc4b). */
+    snapshots?: Record<string, unknown>
   } = {},
 ) {
   const calls: Call[] = []
@@ -301,6 +305,7 @@ function setup(
       else if (path === `${BASE}/sequences/SEQ-COMMANDE/contenu`)
         body = { key: 'SEQ-COMMANDE', mermaid: MERMAID, extend: EXTEND, references: REFERENCES, item_references: ITEM_REFERENCES, ...options.content }
       else if (path === `${BASE}/sequences/SEQ-COMMANDE/outils`) body = options.tools ?? TOOLS
+      else if (path.startsWith('/api/spaces/s1/branches/b1/cliches?')) body = options.snapshots ?? {}
       return Promise.resolve({ ok: status < 400, status, text: () => Promise.resolve(JSON.stringify(body)) })
     }),
   )
@@ -362,7 +367,7 @@ describe('Cartographie — ouvrir et enregistrer une séquence', () => {
     await waitFor(() => expect(element.view).toBe('diagram'))
   })
 
-  it('enregistrer : ce que rend getSource() part au serveur, sans le nom, le rattachement ni l’origine', async () => {
+  it('enregistrer : ce que rend getSource() part au serveur, sans le nom, le rattachement, l’origine ni les clichés', async () => {
     const calls = setup()
     const element = await readyEditor()
     act(() => element.changed())
@@ -372,7 +377,8 @@ describe('Cartographie — ouvrir et enregistrer une séquence', () => {
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
     const put = calls.find((c) => c.method === 'PUT')!
     expect(put.path).toBe(`${BASE}/sequences/SEQ-COMMANDE`)
-    // Le serveur garde le nom, le rattachement et l'origine (import depuis raw) de l'annexe actuelle.
+    // Le serveur garde le nom, le rattachement, l'origine (import depuis raw) et les pointeurs
+    // des clichés (ticket f67dbc4b) de l'annexe actuelle.
     expect(JSON.parse(put.body!)).toEqual({ mermaid: SAVED_MERMAID, extend: { version: 1, items: SAVED_ITEMS } })
     await waitFor(() => expect(screen.queryByText('modifié, non enregistré')).not.toBeInTheDocument())
   })
@@ -398,6 +404,28 @@ describe('Cartographie — ouvrir et enregistrer une séquence', () => {
     // Un message lié à un objet qui n'est pas une relation Flux (critère 7 du ticket 481c0dc1).
     expect(screen.getByText('un message ne porte qu’une relation Flux (application/APP-BOUTIQUE)')).toBeInTheDocument()
     expect(screen.getByText('modifié, non enregistré')).toBeInTheDocument()
+  })
+})
+
+describe('Cartographie — exposer une séquence sur un site tiers (ticket f67dbc4b)', () => {
+  const LIST = { genre: 'sequences', key: 'SEQ-COMMANDE', published: true, fingerprint: 'a'.repeat(64), draft_changed: false }
+
+  it('avec le droit d’exposer : le bouton et la liste des clichés de la séquence', async () => {
+    const calls = setup({ snapshots: { ...LIST, can_expose: true, items: [] } })
+    await editor()
+    expect(await screen.findByRole('button', { name: 'Exposer sur un site tiers' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Clichés exposés (0)' })).toBeInTheDocument()
+    const listed = calls.find((c) => c.path.includes('/cliches?'))!
+    expect(new URLSearchParams(listed.path.split('?')[1]).get('genre')).toBe('sequences')
+    expect(new URLSearchParams(listed.path.split('?')[1]).get('cle')).toBe('SEQ-COMMANDE')
+  })
+
+  it('sans le droit, sans cliché : ni bouton ni liste', async () => {
+    const calls = setup({ snapshots: { ...LIST, can_expose: false, items: [] } })
+    await editor()
+    await waitFor(() => expect(calls.some((c) => c.path.includes('/cliches?'))).toBe(true))
+    expect(screen.queryByRole('button', { name: 'Exposer sur un site tiers' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Clichés exposés/ })).not.toBeInTheDocument()
   })
 })
 

@@ -146,10 +146,11 @@ _env_set() {
 }
 DATA_ROOT="$(_env_get DATA_ROOT)"
 DATA_ROOT="${DATA_ROOT:-${APP_DIR}/data}"
-# Créés s'ils manquent, jamais vidés : ils portent les copies de travail.
-mkdir -p "${DATA_ROOT}/work" "${DATA_ROOT}/sources"
+# Créés s'ils manquent, jamais vidés : ils portent les copies de travail et les clichés
+# des diagrammes exposés sur un site tiers.
+mkdir -p "${DATA_ROOT}/work" "${DATA_ROOT}/sources" "${DATA_ROOT}/snapshots"
 # Le backend tourne en uid 1000 (non root) et doit pouvoir écrire.
-chown -R 1000:1000 "${DATA_ROOT}/work" "${DATA_ROOT}/sources" 2>/dev/null || true
+chown -R 1000:1000 "${DATA_ROOT}/work" "${DATA_ROOT}/sources" "${DATA_ROOT}/snapshots" 2>/dev/null || true
 
 # --- 4. Configuration : compléter sans écraser --------------------------------
 # Un secret régénéré à chaque passage casserait la base (mot de passe) et

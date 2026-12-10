@@ -1,0 +1,203 @@
+"""Resynchroniser les clichés à la publication (epic be2785a7, ticket 417b9411).
+
+Décision de Gael : une image exposée suit son document, sous le même GUID. À la
+publication d'un brouillon, chaque document modifié qui a des clichés est comparé, par
+l'empreinte de son contenu, à l'index de chacun d'eux :
+
+- même empreinte (contenu inchangé, ou seul le fichier de pointeurs a bougé) : rien ;
+- empreinte différente, sans image recalculée pour ce contenu : **à resynchroniser**, la
+  publication est bloquée (`snapshots_stale`) ;
+- image recalculée par l'écran pour ce contenu : **resynchronisé**, elle attend la fusion
+  (`SnapshotStore.save_pending`) ;
+- document supprimé : le lien **va disparaître** à la fusion.
+
+L'image n'est remplacée qu'à la fusion sur la base (`apply_merged`, appelé au règlement
+d'une publication fusionnée) : une PR refusée ou retirée laisse l'image exposée telle
+quelle, et une correction du relecteur change l'empreinte, donc redemande un recalcul
+avant d'accepter (règle d'or du relecteur). Le recalcul se fait dans le navigateur de la
+personne qui publie : le serveur range l'image sans la dessiner.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import uuid
+from collections.abc import Iterable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import asyncpg
+import structlog
+
+from ossie_studio.api.branches import space_credentials
+from ossie_studio.crypto import CryptoService
+from ossie_studio.drafts.store import db_get_draft, db_list_object_states
+from ossie_studio.drafts.workdir import DraftWorkdir
+from ossie_studio.snapshots.genres import document_of, fingerprint, genre_of
+from ossie_studio.snapshots.store import Snapshot, SnapshotStore, audit_id
+from ossie_studio.spaces.branch_service import db_get_branch
+
+log = structlog.get_logger(__name__)
+
+STALE = "stale"
+SYNCED = "synced"
+REMOVED = "removed"
+
+# Un document d'un genre : (genre, clé).
+Document = tuple[str, str]
+
+
+@dataclass(frozen=True)
+class SyncItem:
+    snapshot: Snapshot
+    state: str
+    # L'empreinte du contenu qui va être publié ; None pour un document supprimé.
+    fingerprint: str | None
+
+
+def touched_documents(paths: Iterable[str]) -> set[Document]:
+    """Les documents dont un fichier de contenu est touché ; le fichier de pointeurs seul
+    n'en fait pas partie (critère : il ne déclenche pas de resynchronisation)."""
+    found: set[Document] = set()
+    for path in paths:
+        document = document_of(path)
+        if document is not None:
+            found.add((document[0].slug, document[1]))
+    return found
+
+
+def candidates(
+    store: SnapshotStore, space_id: str, branch_id: str, documents: set[Document]
+) -> dict[Document, list[Snapshot]]:
+    """Les clichés de ces documents sur la branche, en une lecture de l'index."""
+    found: dict[Document, list[Snapshot]] = {}
+    for snapshot in store.entries():
+        document = (snapshot.genre, snapshot.key)
+        if (snapshot.space_id, snapshot.branch_id) == (space_id, branch_id) and (
+            document in documents
+        ):
+            found.setdefault(document, []).append(snapshot)
+    for snapshots in found.values():
+        snapshots.sort(key=lambda s: (s.created_at, s.id))
+    return found
+
+
+def fingerprints(root: Path, documents: set[Document]) -> dict[Document, str | None]:
+    """L'empreinte de chaque document sous `root` (None : absent)."""
+    prints: dict[Document, str | None] = {}
+    for slug, key in documents:
+        genre = genre_of(slug)
+        prints[(slug, key)] = fingerprint(root, genre, key) if genre is not None else None
+    return prints
+
+
+def classify(
+    store: SnapshotStore,
+    found: dict[Document, list[Snapshot]],
+    prints: dict[Document, str | None],
+) -> list[SyncItem]:
+    """Ce que la publication demande pour ces clichés ; un cliché à jour n'y est pas."""
+    items: list[SyncItem] = []
+    for document in sorted(found):
+        target = prints.get(document)
+        for snapshot in found[document]:
+            if target is None:
+                items.append(SyncItem(snapshot, REMOVED, None))
+            elif target == snapshot.fingerprint:
+                continue
+            elif store.has_pending(snapshot, target):
+                items.append(SyncItem(snapshot, SYNCED, target))
+            else:
+                items.append(SyncItem(snapshot, STALE, target))
+    return items
+
+
+def apply_merged(
+    store: SnapshotStore,
+    found: dict[Document, list[Snapshot]],
+    prints: dict[Document, str | None],
+) -> tuple[list[str], list[str]]:
+    """À la fusion, d'après l'empreinte de chaque document sur la base : l'image recalculée
+    pour ce contenu remplace l'image exposée ; un document absent emporte ses clichés
+    (décision de Gael : « les liens sont à supprimer »). Un contenu arrivé sans image
+    recalculée (modifié hors d'Ossie) garde l'image d'avant. Rend (promus, supprimés)."""
+    promoted: list[str] = []
+    deleted: list[str] = []
+    for document in sorted(found):
+        target = prints.get(document)
+        for snapshot in found[document]:
+            if target is None:
+                store.delete(snapshot.id)
+                deleted.append(snapshot.id)
+            elif target != snapshot.fingerprint and store.promote(snapshot, target) is not None:
+                promoted.append(snapshot.id)
+    return promoted, deleted
+
+
+# --- Le brouillon d'une personne ---------------------------------------------------------
+
+
+async def draft_sync(
+    conn: asyncpg.Connection,
+    crypto: CryptoService,
+    workdir: DraftWorkdir,
+    store: SnapshotStore,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+) -> list[SyncItem]:
+    """Ce que le brouillon de la personne demande pour les clichés des documents qu'il
+    touche. Sans cliché concerné, rien n'est lu dans la vue : la page de publication ne
+    paie rien pour un brouillon qui n'en a pas."""
+    draft = await db_get_draft(conn, workdir.user_id, branch_id)
+    if draft is None or draft.space_id != space_id:
+        return []
+    documents = touched_documents(
+        path for path, _state in await db_list_object_states(conn, draft.id)
+    )
+    if not documents:
+        return []
+    found = await asyncio.to_thread(candidates, store, str(space_id), str(branch_id), documents)
+    if not found:
+        return []
+    branch = await db_get_branch(conn, branch_id)
+    if branch is None or branch.space_id != space_id:
+        return []
+    space, username, token = await space_credentials(conn, crypto, space_id)
+    wanted = set(found)
+    # Le contenu qui va être publié : la vue avec le brouillon, même si l'écran a demandé
+    # la vue publiée pour ses lectures.
+    prints: dict[Document, str | None] = await workdir.merged().read_branch(
+        space.id, branch.git_ref, space.repo_url, username, token,
+        lambda root: fingerprints(root, wanted),
+    )  # fmt: skip
+    return await asyncio.to_thread(classify, store, found, prints)
+
+
+async def settle_merged_snapshots(state: Any, access: Any, paths: Iterable[str]) -> None:
+    """Après la fusion d'une publication sur la base (`drafts.settle.settle_merged`) : ses
+    clichés suivent ce qui est arrivé sur la base. La publication est faite : un échec est
+    journalisé sans la faire échouer, et laisse l'image d'avant."""
+    store: SnapshotStore | None = getattr(state, "snapshots", None)
+    documents = touched_documents(paths)
+    if store is None or not documents:
+        return
+    try:
+        found = await asyncio.to_thread(
+            candidates, store, str(access.space_id), str(access.branch_id), documents
+        )
+        if not found:
+            return
+        wanted = set(found)
+        prints: dict[Document, str | None] = await state.workdir_manager.read_branch(
+            access.space_id, access.slug, access.repo_url, access.read_username,
+            access.read_token, lambda root: fingerprints(root, wanted),
+        )  # fmt: skip
+        promoted, deleted = await asyncio.to_thread(apply_merged, store, found, prints)
+    except Exception as exc:  # la publication est faite : ne pas la faire échouer
+        log.warning("snapshots_settle_failed", error=type(exc).__name__)
+        return
+    for snapshot_id in promoted:
+        log.info("snapshot_resynced", snapshot=audit_id(snapshot_id))
+    for snapshot_id in deleted:
+        log.info("snapshot_deleted_with_document", snapshot=audit_id(snapshot_id))

@@ -816,5 +816,9 @@
   "companion_mcp_oauth_failed",
   "watch_interval_too_short",
   "kind_forbidden",
-  "database_busy"
+  "database_busy",
+  "snapshot_document_unpublished",
+  "snapshot_document_changed",
+  "snapshot_image_invalid",
+  "snapshot_image_too_large"
 ]

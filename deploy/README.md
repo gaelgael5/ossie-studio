@@ -112,6 +112,7 @@ sain (`/api/health`) que si le schéma est à jour et les volumes inscriptibles.
 | `work` | copies de travail des espaces Git | oui : les commits non publiés n'existent que là |
 | `sources` | code descendu des sources | non : tout se re-descend |
 | `worktrees` | espaces temporaires | non : vidé à chaque démarrage |
+| `snapshots` | clichés des diagrammes exposés sur un site tiers, et leur index | oui : un cliché perdu ne se reconstruit pas, son lien rend 404 |
 | `litellm-dbdata` | la base de la passerelle LiteLLM, si elle est activée | oui ([voir plus bas](#sauvegarder-la-passerelle)) |
 
 Avec `SECRETS_MASTER_KEY`, sans laquelle la sauvegarde de la base ne suffit pas.

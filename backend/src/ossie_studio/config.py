@@ -36,6 +36,10 @@ class Settings(BaseSettings):
     worktrees_volume_path: Path | None = None
     worktrees_max_open: int = 4
     worktrees_max_bytes: int = 2 * 1024 * 1024 * 1024
+    # Clichés des diagrammes exposés sur un site tiers (ticket 713ea657) : les images et
+    # leur index, hors Git, dans un volume dédié. Absent : un dossier `.cliches` du volume
+    # de travail. À sauvegarder : un cliché perdu ne se reconstruit pas, son lien rend 404.
+    snapshots_volume_path: Path | None = None
 
     session_secret: SecretStr
     session_cookie_secure: bool = False

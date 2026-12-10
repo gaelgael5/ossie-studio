@@ -140,19 +140,31 @@ async def db_save_token(
     token: SecretValue,
     expires_at: datetime | None,
     login: str,
+    *,
+    refresh: SecretValue | None = None,
+    refresh_expires_at: datetime | None = None,
 ) -> None:
-    """Relie (ou relie à nouveau) le compte : le profil agent déjà choisi est gardé."""
+    """Relie (ou relie à nouveau) le compte : le profil agent déjà choisi est gardé.
+
+    Le jeton de renouvellement (ticket b0c3d25b) est toujours réécrit, NULL compris : relier
+    avec une application sans expiration ne doit pas laisser derrière lui celui d'une
+    liaison précédente, que l'on tenterait ensuite de rejouer."""
     await conn.execute(
         "INSERT INTO companion_links "
-        "(user_id, companion_id, token_encrypted, token_expires_at, provider_login) "
-        "VALUES ($1, $2, $3, $4, $5) ON CONFLICT (user_id, companion_id) DO UPDATE SET "
+        "(user_id, companion_id, token_encrypted, token_expires_at, provider_login, "
+        "refresh_token_encrypted, refresh_token_expires_at) "
+        "VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (user_id, companion_id) DO UPDATE SET "
         "token_encrypted = EXCLUDED.token_encrypted, token_expires_at = EXCLUDED.token_expires_at, "
-        "provider_login = EXCLUDED.provider_login, updated_at = now()",
+        "provider_login = EXCLUDED.provider_login, "
+        "refresh_token_encrypted = EXCLUDED.refresh_token_encrypted, "
+        "refresh_token_expires_at = EXCLUDED.refresh_token_expires_at, updated_at = now()",
         user_id,
         companion_id,
         crypto.encrypt(token),
         expires_at,
         login,
+        crypto.encrypt(refresh) if refresh is not None else None,
+        refresh_expires_at if refresh is not None else None,
     )
 
 

@@ -80,6 +80,8 @@ from ossie_studio.forges.base import PR_OPEN, ForgeError, ForgeStrategy, PullReq
 from ossie_studio.forges.registry import get_strategy
 from ossie_studio.models import User
 from ossie_studio.profiles.service import load_capabilities
+from ossie_studio.snapshots.store import SnapshotStore
+from ossie_studio.snapshots.sync import STALE, draft_sync
 from ossie_studio.spaces.branch_service import db_get_branch
 from ossie_studio.spaces.workdir import _COMMIT_PREFIX, PublishObject, WorkdirError
 from ossie_studio.spaces.worktrees import TempWorkspaces
@@ -172,10 +174,13 @@ async def publish_readiness(
     user: User,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
+    *,
+    snapshots: SnapshotStore | None = None,
 ) -> Readiness:
     """Ce qui bloque la publication du brouillon de `user`, lu sans attendre de passe
     de validation : la page de publication et l'agent (`get_publish_readiness`) disent
-    la même chose au même instant (ticket 48618517)."""
+    la même chose au même instant (ticket 48618517). `snapshots` : le volume des clichés,
+    pour bloquer tant qu'une image exposée n'est pas resynchronisée (ticket 417b9411)."""
     ready = Readiness()
     capabilities = await load_capabilities(conn, user, space_id)
     if "spaces:publish" not in capabilities:
@@ -204,6 +209,13 @@ async def publish_readiness(
     _d2, _o, impacts = await draft_impacts(conn, crypto, workdir, space_id, branch_id)
     if any(not i.verified for i in impacts):
         ready.reasons.append("impacts_pending")
+    # Ticket 417b9411 : un document modifié dont une image est exposée sur un site tiers
+    # bloque tant que l'image n'est pas recalculée sur le contenu à publier.
+    if snapshots is not None and any(
+        i.state == STALE
+        for i in await draft_sync(conn, crypto, workdir, snapshots, space_id, branch_id)
+    ):
+        ready.reasons.append("snapshots_stale")
     # Règle d'or (ticket d7139b17) : toute erreur de la vue bloque, et rien ne se
     # publie tant que la vue a des fichiers à valider, n'a pas été comparée au disque
     # ou a une passe dans la file (ticket 48618517).
@@ -230,7 +242,9 @@ async def get_readiness(
 ) -> dict[str, object]:
     # Une PR fusionnée ou fermée sur la forge est réglée avant d'afficher (e1825225).
     await reconcile(request.app.state, conn, crypto, space_id, branch_id, user)
-    ready = await publish_readiness(conn, crypto, workdir, user, space_id, branch_id)
+    ready = await publish_readiness(
+        conn, crypto, workdir, user, space_id, branch_id, snapshots=request.app.state.snapshots
+    )
     return ready.payload()
 
 
@@ -445,7 +459,9 @@ async def _publish_locked(
     await ensure_validated(
         request.app.state.validation, ViewKey(space_id, branch_id, user.id), conn
     )
-    ready = await publish_readiness(conn, crypto, workdir, user, space_id, branch_id)
+    ready = await publish_readiness(
+        conn, crypto, workdir, user, space_id, branch_id, snapshots=request.app.state.snapshots
+    )
     # Le verrou est le nôtre : « publication en cours » ne bloque pas ici.
     reasons = [r for r in ready.reasons if r != "publish_in_progress"]
     if reasons:

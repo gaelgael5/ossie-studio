@@ -16,6 +16,7 @@ import type {
 import { ApiRequestError, errorMessages } from '../errors'
 import { CredentialBlock } from '../components/CredentialBlock'
 import { DraftBlocks } from '../components/DraftTree'
+import { DraftDiagrams } from '../components/DraftDiagrams'
 import { DraftRevertProvider, RevertButton } from '../components/DraftRevert'
 import { SourceChanges } from '../components/SourceChanges'
 import { ErrorList } from '../components/ErrorList'
@@ -25,6 +26,7 @@ import { ImpactsSection } from '../components/ImpactsSection'
 import { MergeDialog } from '../components/MergeDialog'
 import { PageHeader } from '../components/PageHeader'
 import { PublicationQueue } from '../components/PublicationQueue'
+import { SnapshotSyncSection } from '../snapshots/SnapshotSyncSection'
 import { useCommitMessage } from './useCommitMessage'
 import {
   PublicationFiles,
@@ -481,8 +483,12 @@ export function PublishPage() {
           />
         )}
         </DraftRevertProvider>
+        {/* « Consulter » chaque diagramme tel qu'il sera publié (ticket 9ef5b36e). */}
+        <DraftDiagrams spaceId={spaceId} branchId={branchId} files={objects} />
         {opened ? <MergeDialog spaceId={spaceId} branchId={branchId} path={opened} onClose={() => setOpened(null)} /> : null}
         <ImpactsSection spaceId={spaceId} branchId={branchId} />
+        {/* Images exposées sur des sites tiers à recalculer avant de publier (ticket 417b9411). */}
+        <SnapshotSyncSection spaceId={spaceId} branchId={branchId} />
         {credentialIssue ? (
           <div className="stack stack-tight">
             <p className="text-warn">{t('publishCredentialHint')}</p>

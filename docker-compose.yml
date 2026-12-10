@@ -32,6 +32,8 @@ services:
       SOURCES_VOLUME_PATH: /volumes/sources
       # Espaces de travail temporaires (git worktree) de la publication et des PR.
       WORKTREES_VOLUME_PATH: /volumes/worktrees
+      # Clichés des diagrammes exposés sur un site tiers : images et index, hors Git.
+      SNAPSHOTS_VOLUME_PATH: /volumes/snapshots
       SESSION_SECRET: ${SESSION_SECRET:?SESSION_SECRET manquant — généré par dev-deploy.sh}
       SECRETS_MASTER_KEY: ${SECRETS_MASTER_KEY:?SECRETS_MASTER_KEY manquant — généré par dev-deploy.sh}
       SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}
@@ -46,6 +48,8 @@ services:
       - ${DATA_ROOT:-./data}/sources:/volumes/sources
       # Espaces de travail temporaires : vidé au démarrage du backend.
       - ${DATA_ROOT:-./data}/worktrees:/volumes/worktrees
+      # Clichés exposés : un cliché perdu ne se reconstruit pas, son lien rend 404.
+      - ${DATA_ROOT:-./data}/snapshots:/volumes/snapshots
     ports:
       - "${BACKEND_DEV_PORT:-8000}:8000"
 

@@ -33,6 +33,7 @@ import {
 } from './SequenceLinks'
 import { SequenceToolbox } from './SequenceToolbox'
 import { DiagramExportDialog } from './DiagramExport'
+import { ExposeButton } from '../snapshots/ExposeButton'
 import { cartoSequenceContentQuery, sequenceOpening, sequenceServerReferences } from './diagramQueries'
 import { useEditorContent, useEditorDirty } from './editorContent'
 import { ChangedElsewhereNotice } from './ChangedElsewhereNotice'
@@ -74,7 +75,8 @@ const EDITOR_ID = 'carto-sequence'
 // celles de l'annexe actuelle (un rattachement fait pendant l'édition n'est pas défait).
 // `origine` : le diagramme de raw d'une séquence importée depuis raw (ticket 4ddec033).
 // `diagram` (les objets liés, ticket d5c307a2) n'en est pas : il part avec l'annexe.
-const SERVER_KEYS = ['nom', 'detaille', 'origine']
+// `cliches` : les pointeurs des clichés exposés (ticket f67dbc4b), écrits par les clichés seuls.
+const SERVER_KEYS = ['nom', 'detaille', 'origine', 'cliches']
 
 /** La vue d'un diagramme collecté dans l'explorateur raw (page Sources, onglet raw). */
 function rawDiagramHref(origin: CartoSequenceOrigin): string {
@@ -385,6 +387,10 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
             >
               {t('exportMenu')}
             </button>
+          ) : null}
+          {/* Exposer sur un site tiers (ticket f67dbc4b) : un cliché de la version publiée. */}
+          {data ? (
+            <ExposeButton spaceId={spaceId} branchId={branchId} genre="sequences" docKey={sequenceKey} name={name} />
           ) : null}
           {/* Ouvert depuis un autre écran (thème, Documentation) : le retour y ramène. */}
           <BackLink to={SEQUENCES_TAB_PATH}>{t('cartoBackToSequences')}</BackLink>

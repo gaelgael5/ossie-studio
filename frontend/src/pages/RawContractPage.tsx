@@ -1,4 +1,4 @@
-import { type ReactNode, createContext, useContext, useMemo, useState } from 'react'
+import { type ReactNode, Suspense, createContext, useContext, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { api } from '../apiClient'
@@ -15,7 +15,11 @@ import { CodeViewer } from '../components/CodeViewer'
 import { MarkdownView } from '../components/MarkdownView'
 import { baseName, downloadText } from '../components/downloadText'
 import { ExposurePanel } from '../contrats/Exposure'
+import { lazyChunk } from '../lazyChunk'
 import { ContractPropertyFilter, findProperties, locateMatch, matchesQuery } from './ContractPropertyFilter'
+
+// Swagger UI pèse plusieurs centaines de Ko : il n'est chargé qu'à l'ouverture de son onglet.
+const SwaggerView = lazyChunk(() => import('../contrats/SwaggerView'))
 
 const STALE_MS = 30_000
 
@@ -96,7 +100,7 @@ export function RawContractPage({
   onOpenObject: (file: string) => void
 }) {
   const { t } = useTranslation()
-  const [tab, setTab] = useState<'readable' | 'yaml'>('readable')
+  const [tab, setTab] = useState<'readable' | 'swagger' | 'yaml'>('readable')
   const contract = useQuery({
     queryKey: ['rawContract', spaceId, branchId, slug, path],
     queryFn: () => api.getRawContract(spaceId, branchId, slug, path),
@@ -105,7 +109,10 @@ export function RawContractPage({
   })
   const data = contract.data
   const format: ContratFormat = data?.format ?? 'openapi'
-  const showYaml = tab === 'yaml' || (data && !data.readable)
+  // La vue Swagger s'ouvre même quand la lecture facile n'y arrive pas : Swagger UI dit
+  // lui-même ce qui ne va pas dans le fichier.
+  const showSwagger = tab === 'swagger'
+  const showYaml = tab === 'yaml' || (data && !data.readable && !showSwagger)
   return (
     <div className="raw-exclusive">
       <div className="raw-exclusive-nav">
@@ -149,12 +156,21 @@ export function RawContractPage({
                 <button
                   type="button"
                   role="tab"
-                  aria-selected={!showYaml}
-                  className={`tab${!showYaml ? ' active' : ''}`}
+                  aria-selected={!showYaml && !showSwagger}
+                  className={`tab${!showYaml && !showSwagger ? ' active' : ''}`}
                   disabled={!data.readable}
                   onClick={() => setTab('readable')}
                 >
                   {t('rawContract.tabReadable')}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={showSwagger}
+                  className={`tab${showSwagger ? ' active' : ''}`}
+                  onClick={() => setTab('swagger')}
+                >
+                  {t('contratSwagger')}
                 </button>
                 <button
                   type="button"
@@ -166,7 +182,11 @@ export function RawContractPage({
                   {t('rawContract.tabYaml')}
                 </button>
               </div>
-              {showYaml ? (
+              {showSwagger ? (
+                <Suspense fallback={<p className="muted">{t('loading')}</p>}>
+                  <SwaggerView key={path} spec={data.yaml} />
+                </Suspense>
+              ) : showYaml ? (
                 <>
                   {!data.readable ? <p className="muted">{t('rawContract.unreadable')}</p> : null}
                   <CodeViewer value={data.yaml} label={data.title || path} maxHeight={760} />

@@ -76,6 +76,7 @@ from ossie_studio.cartographie.model import (
 from ossie_studio.cartographie.space import Cartographie, read_cartographie
 from ossie_studio.repo_files import DiskFiles, RepoFiles
 from ossie_studio.roundtrip import dump_yaml, write_document
+from ossie_studio.snapshots.pointers import POINTERS_KEY
 
 SEQUENCES_DIR = f"{CARTO_DIR}/sequences"
 SEQUENCE_SUFFIX = ".mmd"
@@ -784,7 +785,23 @@ def save_sequence(
     (root / SEQUENCES_DIR).mkdir(parents=True, exist_ok=True)
     (root / path).write_text(mermaid, encoding="utf-8")
     if annex is not None:
-        write_document(annex_file, annex, dump_yaml)
+        write_document(annex_file, _with_current_pointers(annex, annex_file), dump_yaml)
+
+
+def _with_current_pointers(annex: dict[str, Any], annex_file: Path) -> dict[str, Any]:
+    """Les pointeurs des clichés exposés (`cliches`, ticket f67dbc4b) ne s'écrivent que par
+    les clichés : ceux de l'annexe actuelle restent, quoi que rende l'éditeur ou un agent
+    (un cliché pris pendant l'édition n'est pas perdu à l'enregistrement)."""
+    kept = {k: v for k, v in annex.items() if k != POINTERS_KEY}
+    current: dict[str, Any] = {}
+    try:
+        if annex_file.is_file():
+            current = parse_annex(annex_file.read_text(encoding="utf-8"))
+    except (CartographieError, UnicodeDecodeError):
+        current = {}
+    if POINTERS_KEY in current:
+        kept[POINTERS_KEY] = current[POINTERS_KEY]
+    return kept
 
 
 def _kept_problems(root: Path, key: str, space: Cartographie) -> set[tuple[str, str, str]]:
