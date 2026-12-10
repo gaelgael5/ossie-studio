@@ -2597,6 +2597,7 @@ export const fr = {
       signup_profile_admin: 'Le profil administrateur ne peut pas être donné à un compte inscrit.',
       signup_profile_required: 'Choisissez le profil donné aux comptes inscrits pour accepter les inscriptions.',
       signup_mail_required: 'Activez d’abord le serveur de mail (Réglages › Serveur de mail) : sans lui, aucun lien ne part.',
+      app_title_invalid: 'Le nom de l’application fait au plus 60 caractères, sans caractère de contrôle.',
       signup_public_url_invalid: 'L’adresse publique est une adresse http(s) sans chemin, par exemple https://studio.exemple.fr.',
       display_name_required: 'Le nom est obligatoire.',
       api_user_required: 'L’utilisateur d’API (ou l’identifiant du client) est obligatoire.',
@@ -5982,6 +5983,10 @@ export const fr = {
     parametersSubtitle:
       'Paramètres généraux de l’application. Une valeur posée ici prime sur la configuration du serveur, sans redémarrage.',
     parametersSaved: 'Paramètre enregistré.',
+    parametersAppTitle: 'Nom de l’application',
+    parametersAppTitleHint: 'Remplace « Ossie Studio » dans la barre de navigation, l’onglet du navigateur et l’accueil, pour tout le monde. Vide : le nom par défaut.',
+    parametersAppTitleSave: 'Enregistrer le nom de l’application',
+    parametersAppTitleReset: 'Revenir au nom par défaut',
     parametersPublicUrlSave: 'Enregistrer l’adresse publique',
     parametersPublicUrlReset: 'Revenir à l’adresse de la configuration',
     parametersReset: 'Valeur par défaut rétablie.',

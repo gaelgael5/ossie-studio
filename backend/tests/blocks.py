@@ -143,6 +143,7 @@ BLOCKS: dict[str, tuple[str, ...]] = {
         "test_profiles.py",
         "test_kind_rights.py",
         "test_app_settings.py",
+        "test_app_title.py",
     ),
     "publication-brouillon": (
         "test_draft_*.py",

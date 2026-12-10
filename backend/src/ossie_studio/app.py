@@ -23,6 +23,7 @@ from ossie_studio.api.agent_connections import router as api_agent_connections_r
 from ossie_studio.api.agent_profiles import router as api_agent_profiles_router
 from ossie_studio.api.api_keys import router as api_api_keys_router
 from ossie_studio.api.app_settings import router as api_settings_router
+from ossie_studio.api.app_title import router as api_app_title_router
 from ossie_studio.api.audit import router as api_audit_router
 from ossie_studio.api.branch_watch import router as api_branch_watch_router
 from ossie_studio.api.branches import router as api_branches_router
@@ -417,6 +418,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_session_router)
     app.include_router(api_licences_router)
     app.include_router(api_about_router)
+    app.include_router(api_app_title_router)
     app.include_router(api_secrets_router)
     app.include_router(api_my_secrets_router)
     app.include_router(api_mail_router)

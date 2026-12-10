@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate } from 'react-router-dom'
 import { api, type SessionUser } from '../apiClient'
+import { useAppTitle } from '../components/Brand'
 import { PageHeader } from '../components/PageHeader'
 
 const ISSUES_URL = 'https://github.com/gaelgael5/ossie-studio/issues'
@@ -14,6 +15,7 @@ export function HomePage({
   capabilities: string[]
 }) {
   const { t } = useTranslation()
+  const appTitle = useAppTitle()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const can = (capability: string) => capabilities.includes(capability)
@@ -42,7 +44,7 @@ export function HomePage({
   return (
     <main>
       <PageHeader
-        title={t('appName')}
+        title={appTitle}
         subtitle={t('homeLoggedInAs', { email: user.email, role: user.role })}
         actions={
           <button type="button" className="btn" onClick={() => logout.mutate()}>

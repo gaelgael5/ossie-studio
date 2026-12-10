@@ -7802,6 +7802,11 @@ export const api = {
     apiFetch<void>(`/api/parsing/profiles/${encodeURIComponent(slug)}`, { method: 'DELETE' }),
   listSettings: () => apiFetch<{ settings: AppSetting[] }>('/api/settings'),
   getPublicUrl: () => apiFetch<PublicUrlState>('/api/public-url'),
+  /** Nom de l'application (Réglages › Paramètres, 10/12/2026) ; vide : le nom par défaut.
+   * Lu sans session : la barre de l'écran de connexion le porte aussi. */
+  getAppTitle: () => apiFetch<{ title: string }>('/api/app-title'),
+  saveAppTitle: (title: string) =>
+    apiFetch<{ title: string }>('/api/app-title', { method: 'PUT', body: JSON.stringify({ title }) }),
   savePublicUrl: (publicUrl: string) =>
     apiFetch<PublicUrlState>('/api/public-url', { method: 'PUT', body: JSON.stringify({ public_url: publicUrl }) }),
   setSetting: (key: string, value: number) =>

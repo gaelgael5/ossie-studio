@@ -29,6 +29,7 @@ const PUBLIC_URL = {
   public_url_source: 'relevee',
 }
 const publicUrl: { answer: unknown } = { answer: null }
+const appTitle: { title: string } = { title: '' }
 
 function setup(answers: unknown[]) {
   const calls: { path: string; init?: RequestInit }[] = []
@@ -38,6 +39,11 @@ function setup(answers: unknown[]) {
     vi.fn((path: string, init?: RequestInit) => {
       calls.push({ path, init })
       // L'adresse publique (rangée ici le 03/12/2026) a sa propre route.
+      // Le nom de l'application (10/12/2026) aussi : il renvoie ce qu'on lui envoie.
+      if (path === '/api/app-title') {
+        if (init?.method === 'PUT') appTitle.title = (JSON.parse(String(init.body)) as { title: string }).title.trim()
+        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(appTitle)) })
+      }
       const body = path === '/api/public-url' ? (publicUrl.answer ?? PUBLIC_URL) : answers[Math.min(i++, answers.length - 1)]
       return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
     }),
@@ -55,6 +61,7 @@ function setup(answers: unknown[]) {
 afterEach(() => {
   vi.unstubAllGlobals()
   publicUrl.answer = null
+  appTitle.title = ''
   mockCaps.current = ['settings:read', 'settings:write']
 })
 
@@ -168,5 +175,29 @@ describe('ParametersPage — adresse publique (déplacée depuis Inscriptions le
     setup([{ settings: [DEFAULT] }])
     expect(await screen.findByLabelText('Adresse publique de l’application')).toHaveAttribute('readonly')
     expect(screen.queryByRole('button', { name: 'Enregistrer l’adresse publique' })).not.toBeInTheDocument()
+  })
+
+  it('change le nom de l’application, puis revient au nom par défaut', async () => {
+    const calls = setup([{ settings: [DEFAULT] }])
+    const user = userEvent.setup()
+    const input = await screen.findByRole('textbox', { name: 'Nom de l’application' })
+    expect(input).toHaveAttribute('placeholder', 'Ossie Studio')
+    await user.type(input, 'Carto DPD')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer le nom de l’application' }))
+    await waitFor(() =>
+      expect(calls.some((c) => c.path === '/api/app-title' && c.init?.method === 'PUT' && c.init.body === JSON.stringify({ title: 'Carto DPD' }))).toBe(true),
+    )
+    await user.click(await screen.findByRole('button', { name: 'Revenir au nom par défaut' }))
+    await waitFor(() => expect(appTitle.title).toBe(''))
+  })
+
+  it('sans le droit de modifier : le nom se lit, sans bouton', async () => {
+    mockCaps.current = ['settings:read']
+    appTitle.title = 'Carto DPD'
+    setup([{ settings: [DEFAULT] }])
+    const input = await screen.findByRole('textbox', { name: 'Nom de l’application' })
+    await waitFor(() => expect(input).toHaveValue('Carto DPD'))
+    expect(input).toHaveAttribute('readonly')
+    expect(screen.queryByRole('button', { name: 'Enregistrer le nom de l’application' })).toBeNull()
   })
 })

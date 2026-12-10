@@ -2593,6 +2593,7 @@ export const en = {
       signup_profile_admin: 'The administrator profile cannot be given to a signed-up account.',
       signup_profile_required: 'Choose the profile given to signed-up accounts to accept sign-ups.',
       signup_mail_required: 'Enable the mail server first (Settings › Mail server): without it, no link is sent.',
+      app_title_invalid: 'The application name is at most 60 characters, with no control characters.',
       signup_public_url_invalid: 'The public address is an http(s) address without a path, for example https://studio.example.com.',
       display_name_required: 'The name is required.',
       api_user_required: 'The API user (or client ID) is required.',
@@ -5970,6 +5971,10 @@ export const en = {
     parametersSubtitle:
       'General settings of the application. A value set here overrides the server configuration, without a restart.',
     parametersSaved: 'Setting saved.',
+    parametersAppTitle: 'Application name',
+    parametersAppTitleHint: 'Replaces “Ossie Studio” in the navigation bar, the browser tab and the home page, for everyone. Empty: the default name.',
+    parametersAppTitleSave: 'Save the application name',
+    parametersAppTitleReset: 'Back to the default name',
     parametersPublicUrlSave: 'Save the public address',
     parametersPublicUrlReset: 'Back to the configured address',
     parametersReset: 'Default value restored.',
