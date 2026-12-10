@@ -738,6 +738,8 @@
   "companion_no_license",
   "companion_provider_unavailable",
   "companion_busy",
+  "companion_queue_full",
+  "companion_queue_dropped",
   "companion_turn_failed",
   "companion_choice_required",
   "companion_key_refused",

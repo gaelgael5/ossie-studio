@@ -3439,8 +3439,8 @@ export const fr = {
     companionCount: '{{count}} / {{max}} caractères',
     companionTooLong: 'Message trop long : {{max}} caractères au plus.',
     companionSend: 'Envoyer',
-    companionSending: 'Réponse en cours…',
     companionThinking: 'Le compagnon réfléchit',
+    companionQueued: 'En attente : il partira dès que le compagnon aura fini.',
     companionTool_running: 'en cours…',
     companionTool_ok: '✓ réussi',
     companionTool_refused: '✗ refusé',
@@ -8067,6 +8067,10 @@ export const fr = {
       companion_no_license: 'Votre compte n’a pas de licence pour ce compagnon.',
       companion_provider_unavailable: 'Le service du compagnon ne répond pas ; réessayez dans un moment.',
       companion_busy: 'Le compagnon répond encore au message précédent.',
+      companion_queue_full:
+        '{{max}} messages attendent déjà leur tour : attendez la réponse du compagnon avant d’en envoyer un autre.',
+      companion_queue_dropped:
+        'Message retiré de la file d’attente : la conversation a été remise à zéro avant son tour. Il n’a pas été envoyé.',
       companion_turn_failed: 'Le compagnon n’a pas pu répondre ; réessayez.',
       companion_choice_required: 'Choisissez une connexion et un modèle parmi ceux qui vous sont proposés.',
       companion_key_refused: 'La connexion refuse la clé : un administrateur doit la vérifier. Votre conversation reste là ; réessayez une fois la clé corrigée.',

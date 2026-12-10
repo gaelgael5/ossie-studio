@@ -17,6 +17,7 @@ from copilot.session_events import AssistantMessageDeltaData
 from fastapi import FastAPI
 from httpx import AsyncClient
 
+from ossie_studio import errors as app_errors
 from ossie_studio.api import companions as companions_api
 from ossie_studio.companions import errors
 from ossie_studio.companions.catalog import GITHUB_COPILOT
@@ -25,10 +26,10 @@ from ossie_studio.companions.conversation import ReplyRecorder
 from ossie_studio.companions.copilot import CopilotSession
 from ossie_studio.companions.runtime import CompanionEvent, SessionSpec
 from ossie_studio.companions.sessions import CompanionSessions, _Live
-from ossie_studio.companions.turns import TurnJob, TurnJobs
+from ossie_studio.companions.turns import RECENT_TURNS, TurnJob, TurnJobs
 from ossie_studio.crypto import SecretValue
 from tests.conftest import bootstrap_admin, db_fetch
-from tests.test_companions import FakeRuntime, FakeSession, _accept, _events, _ready
+from tests.test_companions import FakeRuntime, FakeSession, _accept, _browser, _events, _ready
 
 BASE = f"/api/companions/{GITHUB_COPILOT}"
 
@@ -43,22 +44,41 @@ def fake_runtime(app: FastAPI) -> FakeRuntime:
 class GatedSession(FakeSession):
     """Un moteur dont le tour reste ouvert : un premier fragment, puis il attend qu'on le
     laisse finir (`gate`). Porte fermée, il n'émet plus rien, même une fois fermé — comme
-    le moteur réel, qui ne distribue plus d'événement après sa déconnexion."""
+    le moteur réel, qui ne distribue plus d'événement après sa déconnexion.
 
-    def __init__(self, app: FastAPI, spec: SessionSpec, gate: asyncio.Event) -> None:
+    Il note les messages reçus et combien de tours tournent à la fois (`runtime.prompts`,
+    `runtime.most`). Porte ouverte, « panne… » rend l'erreur du moteur, « plante… » le fait
+    échouer, « trop long… » lève l'expiration d'un délai, comme un moteur dont la lecture
+    HTTP ou un appel d'outil dépasse sa durée limite."""
+
+    def __init__(self, app: FastAPI, spec: SessionSpec, runtime: GatedRuntime) -> None:
         super().__init__(app, spec)
-        self.gate = gate
+        self.runtime = runtime
+        self.gate = runtime.gate
 
     async def send(self, prompt: str) -> AsyncIterator[CompanionEvent]:
-        yield CompanionEvent(type="delta", text="je regarde… ")
-        await self.gate.wait()
-        if prompt.startswith("call "):
-            # Un appel d'outil par la vraie surface MCP, une fois la porte ouverte.
-            async for event in self._call(prompt, "c1"):
-                yield event
-        else:
-            yield CompanionEvent(type="delta", text=prompt)
-        yield CompanionEvent(type="done")
+        runtime = self.runtime
+        runtime.prompts.append(prompt)
+        runtime.active += 1
+        runtime.most = max(runtime.most, runtime.active)
+        try:
+            yield CompanionEvent(type="delta", text="je regarde… ")
+            await self.gate.wait()
+            if prompt.startswith("call "):
+                # Un appel d'outil par la vraie surface MCP, une fois la porte ouverte.
+                async for event in self._call(prompt, "c1"):
+                    yield event
+            elif prompt.startswith("panne"):
+                yield CompanionEvent(type="error", code=errors.COMPANION_PROVIDER_UNAVAILABLE)
+            elif prompt.startswith("plante"):
+                raise RuntimeError("moteur planté")
+            elif prompt.startswith("trop long"):
+                raise TimeoutError
+            else:
+                yield CompanionEvent(type="delta", text=prompt)
+            yield CompanionEvent(type="done")
+        finally:
+            runtime.active -= 1
 
 
 class GatedRuntime(FakeRuntime):
@@ -70,11 +90,15 @@ class GatedRuntime(FakeRuntime):
         self.opening = asyncio.Event()
         self.may_open = asyncio.Event()
         self.may_open.set()
+        # Les messages reçus par le moteur, dans l'ordre ; tours en cours, et leur maximum.
+        self.prompts: list[str] = []
+        self.active = 0
+        self.most = 0
 
     async def open(self, spec: SessionSpec) -> GatedSession:  # type: ignore[override]
         self.opening.set()
         await self.may_open.wait()
-        session = GatedSession(self.app, spec, self.gate)
+        session = GatedSession(self.app, spec, self)
         self.sessions.append(session)
         return session
 
@@ -424,6 +448,10 @@ def _copilot_live(sessions: CompanionSessions, user: uuid.UUID) -> tuple[FakeSdk
     return sdk, live
 
 
+def _job(client_turn_id: str, text: str = "bonjour") -> TurnJob:
+    return TurnJob(turn_id=uuid.uuid4(), text=text, attachments=[], client_turn_id=client_turn_id)
+
+
 def _kinds(payloads: list[dict[str, Any]]) -> list[tuple[Any, Any]]:
     return [(p["type"], p.get("code")) for p in payloads]
 
@@ -447,10 +475,7 @@ async def test_session_copilot_fermee_pendant_un_tour_le_tour_se_termine_et_se_r
 
     job = TurnJobs().start(
         (user, GITHUB_COPILOT),
-        uuid.uuid4(),
-        "bonjour",
-        [],
-        "c1",
+        _job("c1"),
         sessions._turn(live, user, GITHUB_COPILOT, "bonjour", ""),
         finish,
     )
@@ -511,10 +536,7 @@ async def test_arret_de_l_application_pendant_un_tour_il_se_range_une_fois_sans_
     jobs = TurnJobs()
     job = jobs.start(
         (user, GITHUB_COPILOT),
-        uuid.uuid4(),
-        "bonjour",
-        [],
-        "c1",
+        _job("c1"),
         sessions._turn(live, user, GITHUB_COPILOT, "bonjour", ""),
         finish,
     )
@@ -640,114 +662,21 @@ def _held_open(gate: asyncio.Event) -> AsyncIterator[CompanionEvent]:
     return events()
 
 
-def _busy(response: Any) -> bool:
-    return bool(response.status_code == 409 and response.json()["error"] == errors.COMPANION_BUSY)
-
-
 async def test_start_ne_remplace_jamais_un_tour_encore_en_cours() -> None:
     jobs, key, gate = TurnJobs(), (uuid.uuid4(), GITHUB_COPILOT), asyncio.Event()
-    first = jobs.start(key, uuid.uuid4(), "un", [], "c-1", _held_open(gate), _no_finish)
+    first = jobs.start(key, _job("c-1", "un"), _held_open(gate), _no_finish)
     assert first.task is not None
     await _has_events(first, 1)
     with pytest.raises(errors.CompanionError) as refused:
-        jobs.start(key, uuid.uuid4(), "deux", [], "c-2", _held_open(gate), _no_finish)
+        jobs.start(key, _job("c-2", "deux"), _held_open(gate), _no_finish)
     assert refused.value.code == errors.COMPANION_BUSY
     # `/turn` désigne toujours le tour qui tourne.
     assert jobs.get(key) is first
     gate.set()
     await asyncio.wait_for(first.task, 2)
-    second = jobs.start(key, uuid.uuid4(), "deux", [], "c-2", _held_open(gate), _no_finish)
+    second = jobs.start(key, _job("c-2", "deux"), _held_open(gate), _no_finish)
     assert jobs.get(key) is second and second.task is not None
     await asyncio.wait_for(second.task, 2)
-
-
-async def test_un_tour_retenu_refuse_le_suivant_tant_qu_il_n_est_ni_rendu_ni_fini() -> None:
-    jobs, gate = TurnJobs(), asyncio.Event()
-    key, other = (uuid.uuid4(), GITHUB_COPILOT), (uuid.uuid4(), GITHUB_COPILOT)
-    jobs.reserve(key)
-    with pytest.raises(errors.CompanionError) as refused:
-        jobs.reserve(key)
-    assert refused.value.code == errors.COMPANION_BUSY
-    # Chacun son tour : une autre personne n'est pas retenue.
-    jobs.reserve(other)
-    # Rendu (le tour accepté n'a pas démarré) : le suivant passe.
-    jobs.release(key)
-    jobs.reserve(key)
-    job = jobs.start(key, uuid.uuid4(), "un", [], "c-1", _held_open(gate), _no_finish)
-    assert job.task is not None
-    # Démarré : retenu par le tour lui-même, jusqu'à ce qu'il ait fini de se ranger.
-    with pytest.raises(errors.CompanionError):
-        jobs.reserve(key)
-    gate.set()
-    await asyncio.wait_for(job.task, 2)
-    jobs.reserve(key)
-
-
-async def test_second_envoi_pendant_l_ouverture_de_la_session_refuse_sans_rien_enregistrer(
-    app: FastAPI, gated: GatedRuntime
-) -> None:
-    await _accept(app)
-    ana = await _ready(app, "ana@example.org", ["spaces:read"])
-    gated.may_open.clear()
-    first = {"text": "bonjour", "client_turn_id": "c-1"}
-    try:
-        async with OpenStream(app, ana, "POST", f"{BASE}/messages", first) as sent:
-            await asyncio.wait_for(gated.opening.wait(), 5)
-            # La réponse du premier envoi s'est perdue pendant l'ouverture de la session :
-            # la personne renvoie son message.
-            again = await asyncio.wait_for(
-                ana.post(f"{BASE}/messages", json={"text": "bonjour", "client_turn_id": "c-2"}), 5
-            )
-            assert _busy(again)
-            gated.may_open.set()
-            await sent.until(_received(1))
-            # `/turn` désigne le tour vivant, celui du premier envoi.
-            state = (await ana.get(f"{BASE}/turn")).json()
-            assert (state["state"], state["client_turn_id"]) == ("running", "c-1")
-            gated.gate.set()
-            await sent.until(_ended)
-    finally:
-        gated.may_open.set()
-        gated.gate.set()
-    assert _kinds(sent.payloads) == [("delta", None), ("delta", None), ("done", None)]
-    state = (await ana.get(f"{BASE}/turn")).json()
-    assert (state["state"], state["client_turn_id"]) == ("done", "c-1")
-    # Le message une seule fois, et aucune fausse réponse « compagnon occupé ».
-    assert await _conversation(ana) == [
-        ("user", "bonjour", None),
-        ("assistant", "je regarde… bonjour", None),
-    ]
-    # Le refus reste tracé au journal, comme les autres refus d'avant le flux.
-    assert await _journal(app) == [
-        ("user", None, False),
-        ("user", None, False),
-        ("assistant", errors.COMPANION_BUSY, True),
-        ("assistant", None, True),
-    ]
-
-
-async def test_deux_envois_au_meme_instant_un_seul_tour_demarre_l_autre_est_refuse(
-    app: FastAPI, fake_runtime: FakeRuntime
-) -> None:
-    await _accept(app)
-    ana = await _ready(app, "ana@example.org", ["spaces:read"])
-    answers = await asyncio.wait_for(
-        asyncio.gather(
-            ana.post(f"{BASE}/messages", json={"text": "bonjour", "client_turn_id": "a"}),
-            ana.post(f"{BASE}/messages", json={"text": "bonjour", "client_turn_id": "b"}),
-        ),
-        10,
-    )
-    assert sorted(a.status_code for a in answers) == [200, 409]
-    assert _busy(next(a for a in answers if a.status_code == 409))
-    accepted = _events(next(a for a in answers if a.status_code == 200))
-    assert accepted[-1]["type"] == "done" and not [e for e in accepted if e["type"] == "error"]
-    stored = await _conversation(ana)
-    assert [(role, error) for role, _content, error in stored] == [
-        ("user", None),
-        ("assistant", None),
-    ]
-    assert len(fake_runtime.sessions) == 1
 
 
 async def test_echec_entre_l_acceptation_et_le_demarrage_le_message_suivant_passe(
@@ -779,54 +708,742 @@ async def test_echec_entre_l_acceptation_et_le_demarrage_le_message_suivant_pass
     assert [m[0] for m in stored] == ["user", "assistant"] and stored[0][1] == "bonjour"
 
 
-async def test_message_pendant_un_tour_refuse_sans_rien_enregistrer_puis_le_suivant_passe(
-    app: FastAPI, gated: GatedRuntime
-) -> None:
-    await _accept(app)
-    ana = await _ready(app, "ana@example.org", ["spaces:read"])
-    try:
-        async with OpenStream(app, ana, "POST", f"{BASE}/messages", {"text": "bonjour"}) as sent:
-            await sent.until(_received(1))
-            refused = await asyncio.wait_for(
-                ana.post(f"{BASE}/messages", json={"text": "tu en es où ?"}), 5
-            )
-            assert _busy(refused)
-            assert await _conversation(ana) == [("user", "bonjour", None)]
-            gated.gate.set()
-            await sent.until(_ended)
-    finally:
-        gated.gate.set()
-    # Le tour fini, la personne peut de nouveau écrire.
-    answered = _events(await ana.post(f"{BASE}/messages", json={"text": "encore"}))
-    assert answered[-1]["type"] == "done"
-    assert [m[0] for m in await _conversation(ana)] == ["user", "assistant", "user", "assistant"]
+# --- Un message envoyé pendant un tour attend son tour (ticket b44dd67c) ---------------
+#
+# Gael, 10/12/2026 : « Faire attendre le second » plutôt que le refuser « occupé ». Les
+# tours restent strictement l'un après l'autre ; la file vit côté serveur.
 
 
-async def test_journal_les_appels_d_outils_restent_sous_leur_tour_apres_un_envoi_refuse(
-    app: FastAPI, gated: GatedRuntime
-) -> None:
-    await _accept(app)
-    ana = await _ready(app, "ana@example.org", ["spaces:read"])
-    try:
-        async with OpenStream(
-            app, ana, "POST", f"{BASE}/messages", {"text": "call list_spaces"}
-        ) as sent:
-            await sent.until(_received(1))
-            refused = await asyncio.wait_for(
-                ana.post(f"{BASE}/messages", json={"text": "tu en es où ?"}), 5
-            )
-            assert _busy(refused)
-            # Le premier tour continue, et appelle maintenant son outil.
-            gated.gate.set()
-            await sent.until(_ended)
-    finally:
-        gated.gate.set()
+def _types(payloads: list[dict[str, Any]]) -> list[str]:
+    return [str(p["type"]) for p in payloads]
+
+
+QUEUED_THEN_ANSWERED = ["queued", "started", "delta", "delta", "done"]
+
+
+def _post(app: FastAPI, http: AsyncClient, text: str, client_turn_id: str) -> OpenStream:
+    body = {"text": text, "client_turn_id": client_turn_id}
+    return OpenStream(app, http, "POST", f"{BASE}/messages", body)
+
+
+async def _turn_of(http: AsyncClient, client_turn_id: str) -> dict[str, Any]:
+    state: dict[str, Any] = (
+        await http.get(f"{BASE}/turn", params={"client_turn_id": client_turn_id})
+    ).json()
+    return state
+
+
+async def _until_done(http: AsyncClient, client_turn_id: str) -> dict[str, Any]:
+    state: dict[str, Any] = {}
+    for _ in range(250):
+        state = await _turn_of(http, client_turn_id)
+        if state["state"] == "done":
+            return state
+        await asyncio.sleep(0.02)
+    raise AssertionError(f"tour {client_turn_id} jamais fini : {state}")
+
+
+async def _journal_turns(app: FastAPI) -> list[list[tuple[str, str | None]]]:
+    """Le journal tour par tour, dans l'ordre d'arrivée des messages : (genre, outil ou
+    erreur) pour chaque ligne du tour."""
     rows = await db_fetch(
-        app, "SELECT turn_id, kind, content, tool, error FROM companion_journal ORDER BY id"
+        app, "SELECT turn_id, kind, tool, error FROM companion_journal ORDER BY id"
     )
     turns: dict[uuid.UUID, list[tuple[str, str | None]]] = {}
     for row in rows:
         turns.setdefault(row["turn_id"], []).append((row["kind"], row["tool"] or row["error"]))
-    running, refused_turn = (r["turn_id"] for r in rows if r["kind"] == "user")
-    assert turns[running] == [("user", None), ("tool", "list_spaces"), ("assistant", None)]
-    assert turns[refused_turn] == [("user", None), ("assistant", errors.COMPANION_BUSY)]
+    return list(turns.values())
+
+
+ANSWERED = [("user", None), ("assistant", None)]
+
+
+async def test_second_envoi_pendant_l_ouverture_de_la_session_attend_son_tour(
+    app: FastAPI, gated: GatedRuntime
+) -> None:
+    """Ticket 6c37b0a7, revu par le ticket b44dd67c : le second envoi arrivé pendant
+    l'ouverture de la session n'est plus refusé « occupé » ; il attend, et n'est écrit
+    dans le fil qu'une fois son tour venu. `/turn` désigne toujours le tour vivant."""
+    await _accept(app)
+    ana = await _ready(app, "ana@example.org", ["spaces:read"])
+    gated.may_open.clear()
+    try:
+        async with _post(app, ana, "bonjour", "c-1") as sent:
+            await asyncio.wait_for(gated.opening.wait(), 5)
+            async with _post(app, ana, "bonjour", "c-2") as again:
+                await again.until(_received(1))
+                assert again.payloads == [{"type": "queued", "position": 1}]
+                assert await _conversation(ana) == []
+                gated.may_open.set()
+                await sent.until(_received(1))
+                state = (await ana.get(f"{BASE}/turn")).json()
+                assert (state["state"], state["client_turn_id"]) == ("running", "c-1")
+                gated.gate.set()
+                await sent.until(_ended)
+                await again.until(_ended)
+    finally:
+        gated.may_open.set()
+        gated.gate.set()
+    assert _kinds(sent.payloads) == [("delta", None), ("delta", None), ("done", None)]
+    assert _types(again.payloads) == QUEUED_THEN_ANSWERED
+    # Chaque message une seule fois, chacun suivi de sa propre réponse.
+    assert await _conversation(ana) == [
+        ("user", "bonjour", None),
+        ("assistant", "je regarde… bonjour", None),
+        ("user", "bonjour", None),
+        ("assistant", "je regarde… bonjour", None),
+    ]
+    assert await _journal_turns(app) == [ANSWERED, ANSWERED]
+
+
+async def test_critere_1_message_pendant_un_tour_attend_puis_part_une_fois_le_tour_range(
+    app: FastAPI, gated: GatedRuntime
+) -> None:
+    await _accept(app)
+    ana = await _ready(app, "ana@example.org", ["spaces:read"])
+    try:
+        async with _post(app, ana, "bonjour", "a") as first:
+            await first.until(_received(1))
+            async with _post(app, ana, "tu en es où ?", "b") as second:
+                await second.until(_received(1))
+                # Accepté, pas refusé : son flux s'ouvre et dit qu'il attend son tour.
+                assert (second.status, second.payloads) == (
+                    200,
+                    [{"type": "queued", "position": 1}],
+                )
+                # Ni envoyé au compagnon, ni écrit dans le fil tant que son tour n'est pas venu.
+                assert gated.prompts == ["bonjour"]
+                assert await _conversation(ana) == [("user", "bonjour", None)]
+                waiting = await _turn_of(ana, "b")
+                assert (waiting["state"], waiting["position"], waiting["text"]) == (
+                    "queued",
+                    1,
+                    "tu en es où ?",
+                )
+                gated.gate.set()
+                await first.until(_ended)
+                await second.until(_ended)
+    finally:
+        gated.gate.set()
+    assert _kinds(first.payloads) == [("delta", None), ("delta", None), ("done", None)]
+    # Son tour venu : `started`, puis les fragments de son propre tour, numérotés depuis 0.
+    assert _types(second.payloads) == QUEUED_THEN_ANSWERED
+    assert [p.get("seq") for p in second.payloads] == [None, None, 0, 1, 2]
+    assert second.payloads[3]["text"] == "tu en es où ?"
+    assert gated.prompts == ["bonjour", "tu en es où ?"]
+    # Parti une fois le premier tour fini et rangé : la réponse à A est écrite avant B.
+    assert await _conversation(ana) == [
+        ("user", "bonjour", None),
+        ("assistant", "je regarde… bonjour", None),
+        ("user", "tu en es où ?", None),
+        ("assistant", "je regarde… tu en es où ?", None),
+    ]
+    assert (await _turn_of(ana, "b"))["state"] == "done"
+    assert await _journal_turns(app) == [ANSWERED, ANSWERED]
+
+
+async def test_critere_2_trois_messages_envoyes_vite_repondus_dans_l_ordre_un_tour_a_la_fois(
+    app: FastAPI, gated: GatedRuntime
+) -> None:
+    await _accept(app)
+    ana = await _ready(app, "ana@example.org", ["spaces:read"])
+    texts = ["un", "deux", "trois"]
+    streams: list[OpenStream] = []
+    try:
+        async with contextlib.AsyncExitStack() as stack:
+            # Chacun part dès que le précédent est accepté, comme les envoie le volet.
+            for text in texts:
+                stream = await stack.enter_async_context(_post(app, ana, text, text))
+                await stream.until(_received(1))
+                streams.append(stream)
+            assert [s.payloads[0] for s in streams[1:]] == [
+                {"type": "queued", "position": 1},
+                {"type": "queued", "position": 2},
+            ]
+            gated.gate.set()
+            for stream in streams:
+                await stream.until(_ended)
+    finally:
+        gated.gate.set()
+    assert gated.prompts == texts
+    # Aucun tour n'a commencé avant la fin du précédent.
+    assert gated.most == 1
+    for stream, text in zip(streams, texts, strict=True):
+        assert [p["text"] for p in stream.payloads if p["type"] == "delta"] == [
+            "je regarde… ",
+            text,
+        ]
+    assert [content for _role, content, _error in await _conversation(ana)] == [
+        "un",
+        "je regarde… un",
+        "deux",
+        "je regarde… deux",
+        "trois",
+        "je regarde… trois",
+    ]
+
+
+class CountedSession(FakeSession):
+    """Le moteur simulé ordinaire, qui compte les tours qui tournent en même temps."""
+
+    def __init__(self, app: FastAPI, spec: SessionSpec, runtime: CountedRuntime) -> None:
+        super().__init__(app, spec)
+        self.runtime = runtime
+
+    async def send(self, prompt: str) -> AsyncIterator[CompanionEvent]:
+        self.runtime.active += 1
+        self.runtime.most = max(self.runtime.most, self.runtime.active)
+        try:
+            async for event in super().send(prompt):
+                yield event
+        finally:
+            self.runtime.active -= 1
+
+
+class CountedRuntime(FakeRuntime):
+    def __init__(self, app: FastAPI) -> None:
+        super().__init__(app)
+        self.active = 0
+        self.most = 0
+
+    async def open(self, spec: SessionSpec) -> CountedSession:  # type: ignore[override]
+        session = CountedSession(self.app, spec, self)
+        self.sessions.append(session)
+        return session
+
+
+@pytest.fixture
+def counted(app: FastAPI) -> CountedRuntime:
+    fake = CountedRuntime(app)
+    app.state.companion_runtimes[GITHUB_COPILOT] = fake
+    return fake
+
+
+async def test_trois_envois_au_meme_instant_tous_repondus_un_tour_a_la_fois(
+    app: FastAPI, counted: CountedRuntime
+) -> None:
+    await _accept(app)
+    ana = await _ready(app, "ana@example.org", ["spaces:read"])
+    texts = ["un", "deux", "trois"]
+    answers = await asyncio.wait_for(
+        asyncio.gather(
+            *(ana.post(f"{BASE}/messages", json={"text": t, "client_turn_id": t}) for t in texts)
+        ),
+        15,
+    )
+    replies = [_events(answer) for answer in answers]
+    for text, reply in zip(texts, replies, strict=True):
+        assert reply[-1]["type"] == "done" and not [e for e in reply if e["type"] == "error"]
+        assert [e["text"] for e in reply if e["type"] == "delta"][-1] == text
+    # Un seul est parti tout de suite ; les deux autres ont attendu leur tour.
+    assert sorted(reply[0]["type"] for reply in replies) == ["delta", "queued", "queued"]
+    assert counted.most == 1 and len(counted.sessions) == 1
+    stored = await _conversation(ana)
+    # Chaque message suivi de sa propre réponse, jamais entremêlés.
+    assert [role for role, _content, _error in stored] == ["user", "assistant"] * 3
+    for (_, question, _), (_, answer, _) in zip(stored[::2], stored[1::2], strict=True):
+        assert answer.endswith(question)
+
+
+async def test_critere_3_deux_onglets_un_message_chacun_aboutissent_l_un_apres_l_autre(
+    app: FastAPI, gated: GatedRuntime
+) -> None:
+    await _accept(app)
+    tab1 = await _ready(app, "ana@example.org", ["spaces:read"])
+    tab2 = await _browser(app, "ana@example.org")
+    try:
+        async with _post(app, tab1, "depuis le premier onglet", "t1") as one:
+            await one.until(_received(1))
+            async with _post(app, tab2, "depuis le second onglet", "t2") as two:
+                await two.until(_received(1))
+                assert two.payloads == [{"type": "queued", "position": 1}]
+                gated.gate.set()
+                await one.until(_ended)
+                await two.until(_ended)
+    finally:
+        gated.gate.set()
+    assert _types(two.payloads) == QUEUED_THEN_ANSWERED
+    assert gated.most == 1
+    full = [
+        ("user", "depuis le premier onglet", None),
+        ("assistant", "je regarde… depuis le premier onglet", None),
+        ("user", "depuis le second onglet", None),
+        ("assistant", "je regarde… depuis le second onglet", None),
+    ]
+    assert await _conversation(tab1) == full
+    assert await _conversation(tab2) == full
+
+
+@pytest.mark.parametrize(
+    ("text", "code"),
+    [
+        ("panne du fournisseur", errors.COMPANION_PROVIDER_UNAVAILABLE),
+        ("plante", errors.COMPANION_TURN_FAILED),
+    ],
+)
+async def test_critere_5_tour_de_a_en_echec_b_part_quand_meme_l_erreur_reste_sur_a(
+    app: FastAPI, gated: GatedRuntime, text: str, code: str
+) -> None:
+    await _accept(app)
+    ana = await _ready(app, "ana@example.org", ["spaces:read"])
+    try:
+        async with _post(app, ana, text, "a") as first:
+            await first.until(_received(1))
+            async with _post(app, ana, "et ensuite ?", "b") as second:
+                await second.until(_received(1))
+                gated.gate.set()
+                await first.until(_ended)
+                await second.until(_ended)
+    finally:
+        gated.gate.set()
+    assert _kinds(first.payloads) == [("delta", None), ("error", code), ("done", None)]
+    assert _types(second.payloads) == QUEUED_THEN_ANSWERED
+    assert await _conversation(ana) == [
+        ("user", text, None),
+        ("assistant", "je regarde… ", code),
+        ("user", "et ensuite ?", None),
+        ("assistant", "je regarde… et ensuite ?", None),
+    ]
+
+
+async def test_critere_5_lancement_refuse_d_un_message_en_attente_le_suivant_part_quand_meme(
+    app: FastAPI, gated: GatedRuntime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _accept(app)
+    ana = await _ready(app, "ana@example.org", ["spaces:read"])
+    real = CompanionSessions.stream
+
+    async def refusing(
+        self: CompanionSessions,
+        user_id: uuid.UUID,
+        companion_id: str,
+        prompt: str,
+        mcp_url: str,
+        replay: str = "",
+    ) -> AsyncIterator[CompanionEvent]:
+        # Le fournisseur ne répond plus au moment où vient le tour du deuxième message.
+        if prompt == "sera refusé":
+            raise errors.CompanionError(errors.COMPANION_PROVIDER_UNAVAILABLE)
+        return await real(self, user_id, companion_id, prompt, mcp_url, replay)
+
+    monkeypatch.setattr(CompanionSessions, "stream", refusing)
+    try:
+        async with contextlib.AsyncExitStack() as stack:
+            first = await stack.enter_async_context(_post(app, ana, "bonjour", "a"))
+            await first.until(_received(1))
+            second = await stack.enter_async_context(_post(app, ana, "sera refusé", "b"))
+            await second.until(_received(1))
+            third = await stack.enter_async_context(_post(app, ana, "puis celui-ci", "c"))
+            await third.until(_received(1))
+            gated.gate.set()
+            for stream in (first, second, third):
+                await stream.until(_ended)
+    finally:
+        gated.gate.set()
+    # Jamais commencé : ni `started`, ni message dans le fil ; l'erreur, puis la fin.
+    assert second.payloads == [
+        {"type": "queued", "position": 1},
+        {"type": "error", "code": errors.COMPANION_PROVIDER_UNAVAILABLE, "seq": 0},
+        {"type": "done", "seq": 1},
+    ]
+    assert _types(third.payloads) == QUEUED_THEN_ANSWERED
+    assert await _conversation(ana) == [
+        ("user", "bonjour", None),
+        ("assistant", "je regarde… bonjour", None),
+        ("user", "puis celui-ci", None),
+        ("assistant", "je regarde… puis celui-ci", None),
+    ]
+    refused = await _turn_of(ana, "b")
+    assert (refused["state"], refused["started"]) == ("done", False)
+    assert await _journal_turns(app) == [
+        ANSWERED,
+        [("user", None), ("assistant", errors.COMPANION_PROVIDER_UNAVAILABLE)],
+        ANSWERED,
+    ]
+
+
+async def test_premier_envoi_refuse_avant_son_tour_le_message_en_attente_part_quand_meme(
+    app: FastAPI, gated: GatedRuntime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _accept(app)
+    ana = await _ready(app, "ana@example.org", ["spaces:read"])
+    real = CompanionSessions.stream
+    opening, refuse_now = asyncio.Event(), asyncio.Event()
+
+    async def slow_refusal(
+        self: CompanionSessions,
+        user_id: uuid.UUID,
+        companion_id: str,
+        prompt: str,
+        mcp_url: str,
+        replay: str = "",
+    ) -> AsyncIterator[CompanionEvent]:
+        if prompt == "premier":
+            opening.set()
+            await refuse_now.wait()
+            raise errors.CompanionError(errors.COMPANION_PROVIDER_UNAVAILABLE)
+        return await real(self, user_id, companion_id, prompt, mcp_url, replay)
+
+    monkeypatch.setattr(CompanionSessions, "stream", slow_refusal)
+    gated.gate.set()
+    first = asyncio.create_task(
+        ana.post(f"{BASE}/messages", json={"text": "premier", "client_turn_id": "a"})
+    )
+    await asyncio.wait_for(opening.wait(), 5)
+    async with _post(app, ana, "second", "b") as second:
+        await second.until(_received(1))
+        assert second.payloads == [{"type": "queued", "position": 1}]
+        refuse_now.set()
+        refused = await asyncio.wait_for(first, 5)
+        # Le premier refusé avant son tour, comme aujourd'hui : en HTTP, avant le flux.
+        assert refused.status_code == 502
+        assert refused.json()["error"] == errors.COMPANION_PROVIDER_UNAVAILABLE
+        await second.until(_ended)
+    assert _types(second.payloads) == QUEUED_THEN_ANSWERED
+    assert await _conversation(ana) == [
+        ("user", "second", None),
+        ("assistant", "je regarde… second", None),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("text", "code"),
+    [
+        # Le moteur lève l'expiration de son délai (lecture HTTP, appel d'outil).
+        ("trop long", errors.COMPANION_TURN_FAILED),
+        # Le moteur dit lui-même que son délai est dépassé (OpenAI : `APITimeoutError`).
+        ("panne : délai dépassé", errors.COMPANION_PROVIDER_UNAVAILABLE),
+    ],
+)
+async def test_critere_6_tour_qui_depasse_sa_duree_limite_termine_et_le_suivant_part(
+    app: FastAPI, gated: GatedRuntime, text: str, code: str
+) -> None:
+    await _accept(app)
+    ana = await _ready(app, "ana@example.org", ["spaces:read"])
+    try:
+        async with _post(app, ana, text, "a") as first:
+            await first.until(_received(1))
+            async with _post(app, ana, "la suite", "b") as second:
+                await second.until(_received(1))
+                gated.gate.set()
+                await first.until(_ended)
+                await second.until(_ended)
+    finally:
+        gated.gate.set()
+    # Terminé comme aujourd'hui : l'erreur, la fin, la réponse partielle rangée.
+    assert _kinds(first.payloads) == [("delta", None), ("error", code), ("done", None)]
+    assert _types(second.payloads) == QUEUED_THEN_ANSWERED
+    assert await _conversation(ana) == [
+        ("user", text, None),
+        ("assistant", "je regarde… ", code),
+        ("user", "la suite", None),
+        ("assistant", "je regarde… la suite", None),
+    ]
+
+
+async def test_critere_6_tour_qui_ne_finit_jamais_nouvelle_conversation_le_termine_et_vide_la_file(
+    app: FastAPI, gated: GatedRuntime
+) -> None:
+    await _accept(app)
+    ana = await _ready(app, "ana@example.org", ["spaces:read"])
+    # La porte reste fermée : le moteur ne finira jamais de lui-même.
+    async with _post(app, ana, "bonjour", "a") as first:
+        await first.until(_received(1))
+        async with _post(app, ana, "en attente", "b") as second:
+            await second.until(_received(1))
+            cleared = await asyncio.wait_for(ana.delete(f"{BASE}/conversation"), 5)
+            assert cleared.status_code == 204
+            await first.until(_ended)
+            await second.until(_ended)
+    # Le message en attente est retiré de la file, et le flux le dit (critère 4 du volet).
+    assert second.payloads == [
+        {"type": "queued", "position": 1},
+        {"type": "error", "code": errors.COMPANION_QUEUE_DROPPED, "seq": 0},
+        {"type": "done", "seq": 1},
+    ]
+    assert _kinds(first.payloads) == [
+        ("delta", None),
+        ("error", errors.COMPANION_TURN_FAILED),
+        ("done", None),
+    ]
+    assert await _conversation(ana) == []
+    # Rien ne part après coup : le message retiré n'est jamais envoyé au compagnon.
+    gated.gate.set()
+    await asyncio.sleep(0.05)
+    assert gated.prompts == ["bonjour"] and len(gated.sessions) == 1
+    assert await _journal_turns(app) == [
+        [("user", None), ("assistant", errors.COMPANION_TURN_FAILED)],
+        [("user", None), ("assistant", errors.COMPANION_QUEUE_DROPPED)],
+    ]
+    # La personne reprend la main.
+    again = _events(await asyncio.wait_for(ana.post(f"{BASE}/messages", json={"text": "re"}), 5))
+    assert again[-1]["type"] == "done" and not [e for e in again if e["type"] == "error"]
+
+
+async def test_nouvelle_conversation_pendant_le_lancement_d_un_message_en_attente_rien_ne_reste(
+    app: FastAPI, gated: GatedRuntime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Le message en attente se lance (ouverture de la session) quand la personne vide la
+    conversation d'un autre onglet : le vidage attend que ce lancement aboutisse, puis
+    termine le tour lancé ; ni son message ni sa réponse ne restent après coup."""
+    await _accept(app)
+    ana = await _ready(app, "ana@example.org", ["spaces:read"])
+    real = CompanionSessions.stream
+    launching, may_launch = asyncio.Event(), asyncio.Event()
+
+    async def slow_launch(
+        self: CompanionSessions,
+        user_id: uuid.UUID,
+        companion_id: str,
+        prompt: str,
+        mcp_url: str,
+        replay: str = "",
+    ) -> AsyncIterator[CompanionEvent]:
+        if prompt == "en lancement":
+            launching.set()
+            await may_launch.wait()
+        return await real(self, user_id, companion_id, prompt, mcp_url, replay)
+
+    monkeypatch.setattr(CompanionSessions, "stream", slow_launch)
+    async with _post(app, ana, "bonjour", "a") as first, _post(app, ana, "en lancement", "b") as b:
+        await first.until(_received(1))
+        await b.until(_received(1))
+        gated.gate.set()
+        await first.until(_ended)
+        await asyncio.wait_for(launching.wait(), 5)
+        cleared = asyncio.create_task(ana.delete(f"{BASE}/conversation"))
+        await asyncio.sleep(0.05)
+        may_launch.set()
+        assert (await asyncio.wait_for(cleared, 10)).status_code == 204
+        await b.until(_ended)
+    assert await _conversation(ana) == []
+
+
+async def test_critere_7_journal_chaque_appel_d_outil_sous_son_tour_sans_melange(
+    app: FastAPI, gated: GatedRuntime
+) -> None:
+    await _accept(app)
+    ana = await _ready(app, "ana@example.org", ["spaces:read"])
+    try:
+        async with _post(app, ana, "call list_spaces", "a") as first:
+            await first.until(_received(1))
+            async with _post(app, ana, "call list_spaces", "b") as second:
+                await second.until(_received(1))
+                # Le premier tour continue, et appelle maintenant son outil ; le second
+                # appelle le sien une fois son tour venu.
+                gated.gate.set()
+                await first.until(_ended)
+                await second.until(_ended)
+    finally:
+        gated.gate.set()
+    assert _types(second.payloads)[:2] == ["queued", "started"]
+    rows = await db_fetch(app, "SELECT kind FROM companion_journal ORDER BY id")
+    # Le second message est rangé au journal dès sa réception, avant l'outil du premier…
+    assert [r["kind"] for r in rows][:2] == ["user", "user"]
+    # … et chaque appel d'outil sous son propre tour.
+    called = [("user", None), ("tool", "list_spaces"), ("assistant", None)]
+    assert await _journal_turns(app) == [called, called]
+
+
+async def test_critere_8_personnes_differentes_aucune_attente_entre_elles(
+    app: FastAPI, gated: GatedRuntime
+) -> None:
+    await _accept(app)
+    ana = await _ready(app, "ana@example.org", ["spaces:read"])
+    bob = await _ready(app, "bob@example.org", ["spaces:read"])
+    try:
+        async with _post(app, ana, "bonjour", "a") as first:
+            await first.until(_received(1))
+            async with _post(app, bob, "salut", "b") as other:
+                await other.until(_received(1))
+                # Bob n'attend pas Ana : son tour commence tout de suite.
+                assert other.payloads == [{"type": "delta", "text": "je regarde… ", "seq": 0}]
+                assert gated.most == 2
+                gated.gate.set()
+                await first.until(_ended)
+                await other.until(_ended)
+    finally:
+        gated.gate.set()
+
+
+async def _never_launched() -> Any:
+    raise AssertionError("aucun lancement attendu")
+
+
+async def _never_failed(_code: str) -> None:
+    raise AssertionError("aucun échec attendu")
+
+
+async def test_critere_8_compagnons_differents_aucune_attente_entre_eux() -> None:
+    jobs, user = TurnJobs(), uuid.uuid4()
+    try:
+        assert jobs.admit((user, "compagnon-a"), _job("a"), _never_launched, _never_failed)
+        assert jobs.admit((user, "compagnon-b"), _job("b"), _never_launched, _never_failed)
+        # Le même compagnon, lui, fait attendre.
+        assert not jobs.admit((user, "compagnon-a"), _job("c"), _never_launched, _never_failed)
+    finally:
+        await jobs.close_all()
+
+
+async def test_critere_9_au_dela_de_trois_messages_en_attente_refus_clair_sans_rien_ecrire(
+    app: FastAPI, gated: GatedRuntime
+) -> None:
+    await _accept(app)
+    ana = await _ready(app, "ana@example.org", ["spaces:read"])
+    texts = ["un", "deux", "trois", "quatre"]
+    streams: list[OpenStream] = []
+    try:
+        async with contextlib.AsyncExitStack() as stack:
+            for text in texts:
+                stream = await stack.enter_async_context(_post(app, ana, text, text))
+                await stream.until(_received(1))
+                streams.append(stream)
+            assert [s.payloads[0].get("position") for s in streams] == [None, 1, 2, 3]
+            refused = await asyncio.wait_for(
+                ana.post(f"{BASE}/messages", json={"text": "cinq", "client_turn_id": "cinq"}), 5
+            )
+            assert refused.status_code == 409
+            assert refused.json() == {
+                "error": errors.COMPANION_QUEUE_FULL,
+                "error_args": {"max": 3},
+            }
+            assert (await _turn_of(ana, "cinq")) == {"state": "unknown"}
+            assert await _conversation(ana) == [("user", "un", None)]
+            gated.gate.set()
+            for stream in streams:
+                await stream.until(_ended)
+    finally:
+        gated.gate.set()
+    assert gated.prompts == texts
+    # Le refus est rangé au journal, comme les autres refus d'avant le flux.
+    assert (await _journal_turns(app))[4] == [
+        ("user", None),
+        ("assistant", errors.COMPANION_QUEUE_FULL),
+    ]
+
+
+def test_critere_10_nouveaux_codes_declares_et_file_pleine_rendue_en_409() -> None:
+    for code in (errors.COMPANION_QUEUE_FULL, errors.COMPANION_QUEUE_DROPPED):
+        assert code in errors.ERROR_CODES
+        assert code in app_errors.ERROR_CODES
+    assert companions_api._STATUS[errors.COMPANION_QUEUE_FULL] == 409
+
+
+# --- Reprise après coupure d'un message en attente (ticket b44dd67c) -------------------
+
+
+async def test_navigateur_ferme_pendant_l_attente_le_message_part_et_se_suit_par_son_identifiant(
+    app: FastAPI, gated: GatedRuntime
+) -> None:
+    await _accept(app)
+    ana = await _ready(app, "ana@example.org", ["spaces:read"])
+    try:
+        async with _post(app, ana, "bonjour", "a") as first:
+            await first.until(_received(1))
+            async with _post(app, ana, "tu en es où ?", "b") as second:
+                await second.until(_received(1))
+                await second.cut()
+            # Le navigateur parti n'a arrêté que sa lecture : le message attend toujours.
+            assert (await _turn_of(ana, "b"))["state"] == "queued"
+            overall = (await ana.get(f"{BASE}/turn")).json()
+            assert (overall["state"], overall["client_turn_id"]) == ("running", "a")
+            assert [
+                (q["client_turn_id"], q["state"], q["position"], q["text"])
+                for q in overall["queue"]
+            ] == [("b", "queued", 1, "tu en es où ?")]
+            assert await _turn_of(ana, "inconnu") == {"state": "unknown"}
+            unknown = await ana.get(f"{BASE}/turn/events", params={"client_turn_id": "inconnu"})
+            assert unknown.status_code == 404
+            path = f"{BASE}/turn/events?client_turn_id=b"
+            async with OpenStream(app, ana, "GET", path) as followed:
+                await followed.until(_received(1))
+                assert followed.payloads == [{"type": "queued", "position": 1}]
+                gated.gate.set()
+                await followed.until(_ended)
+            await first.until(_ended)
+    finally:
+        gated.gate.set()
+    assert _types(followed.payloads) == QUEUED_THEN_ANSWERED
+    assert [content for _role, content, _error in await _conversation(ana)] == [
+        "bonjour",
+        "je regarde… bonjour",
+        "tu en es où ?",
+        "je regarde… tu en es où ?",
+    ]
+
+
+async def test_message_en_attente_parti_et_fini_pendant_la_coupure_reste_reconnu(
+    app: FastAPI, gated: GatedRuntime
+) -> None:
+    await _accept(app)
+    ana = await _ready(app, "ana@example.org", ["spaces:read"])
+    try:
+        async with _post(app, ana, "bonjour", "a") as first:
+            await first.until(_received(1))
+            async with _post(app, ana, "et ça ?", "b") as second:
+                await second.until(_received(1))
+                await second.cut()
+            await first.cut()
+    finally:
+        gated.gate.set()
+    done = await _until_done(ana, "b")
+    assert (done["state"], done["started"], done["events"]) == ("done", True, 3)
+    # Un tour plus récent est passé : `/turn` le désigne, mais le message en attente reste
+    # reconnu par son identifiant — le volet revenu ne le renverra pas.
+    _events(
+        await asyncio.wait_for(
+            ana.post(f"{BASE}/messages", json={"text": "c", "client_turn_id": "c"}), 5
+        )
+    )
+    assert (await ana.get(f"{BASE}/turn")).json()["client_turn_id"] == "c"
+    assert (await _turn_of(ana, "b"))["state"] == "done"
+    rest = _payloads(
+        (await ana.get(f"{BASE}/turn/events", params={"client_turn_id": "b", "after": 1})).text
+    )
+    assert [(p["type"], p.get("seq")) for p in rest] == [
+        ("started", None),
+        ("delta", 1),
+        ("done", 2),
+    ]
+
+
+async def test_seuls_quelques_tours_finis_recents_restent_reconnus() -> None:
+    jobs, key, gate = TurnJobs(), (uuid.uuid4(), GITHUB_COPILOT), asyncio.Event()
+    gate.set()
+    for index in range(RECENT_TURNS + 1):
+        job = jobs.start(key, _job(f"c-{index}"), _held_open(gate), _no_finish)
+        assert job.task is not None
+        await asyncio.wait_for(job.task, 2)
+    assert jobs.find(key, "c-0") is None
+    assert all(jobs.find(key, f"c-{i}") is not None for i in range(1, RECENT_TURNS + 1))
+    # Sans identifiant (navigateur d'avant), rien n'est retrouvé.
+    assert jobs.find(key, "") is None
+
+
+async def test_un_tour_retenu_fait_attendre_le_suivant_qui_part_des_qu_il_est_rendu() -> None:
+    jobs, key, gate = TurnJobs(), (uuid.uuid4(), GITHUB_COPILOT), asyncio.Event()
+    launched: list[str] = []
+
+    async def launch() -> tuple[AsyncIterator[CompanionEvent], Any]:
+        launched.append("b")
+        return _held_open(gate), _no_finish
+
+    try:
+        assert jobs.admit(key, _job("a"), _never_launched, _never_failed)
+        queued = _job("b")
+        assert not jobs.admit(key, queued, launch, _never_failed)
+        await asyncio.sleep(0.02)
+        assert launched == [] and queued.state()["state"] == "queued"
+        # Le tour retenu ne démarrera pas (refus de la session) : le suivant part.
+        jobs.release(key)
+        for _ in range(100):
+            if launched:
+                break
+            await asyncio.sleep(0.01)
+        assert launched == ["b"]
+        assert jobs.get(key) is queued and queued.state()["state"] == "running"
+        gate.set()
+        assert queued.task is not None
+        await asyncio.wait_for(queued.task, 2)
+    finally:
+        await jobs.close_all()

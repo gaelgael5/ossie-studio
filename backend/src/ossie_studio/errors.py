@@ -801,6 +801,9 @@ ERROR_CODES: tuple[str, ...] = (
     "companion_no_license",
     "companion_provider_unavailable",
     "companion_busy",
+    # File d'attente des messages du compagnon (ticket b44dd67c).
+    "companion_queue_full",
+    "companion_queue_dropped",
     "companion_turn_failed",
     # Moteurs sur une connexion de modèles (ticket 9ab86ed6).
     "companion_choice_required",

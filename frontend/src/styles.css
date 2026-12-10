@@ -8472,6 +8472,19 @@ body.split-dragging {
 .companion-user-text {
   white-space: pre-wrap;
 }
+/* Message qui attend son tour (ticket b44dd67c) : pas encore envoyé au compagnon. Bulle
+ * en creux, bordée de la couleur des messages envoyés, pour qu'on ne la prenne pas pour
+ * un message parti. */
+.companion-user-queued {
+  background: transparent;
+  color: var(--text);
+  border: 1px dashed var(--primary);
+  box-shadow: none;
+}
+.companion-queued {
+  color: var(--muted);
+  font-style: italic;
+}
 .companion-assistant {
   background: var(--panel);
   border: 1px solid var(--border);

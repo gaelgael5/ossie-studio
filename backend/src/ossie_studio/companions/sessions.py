@@ -9,9 +9,10 @@ Les consignes de la personne (rôle choisi, consignes personnelles : ticket 89ec
 sont lues à l'ouverture et valent pour toute la session : les changer n'agit que
 sur la session suivante.
 
-Un seul tour à la fois par session : un second message pendant qu'une réponse
-s'écrit est refusé (`companion_busy`) plutôt que mis en file, pour que l'écran
-n'affiche jamais deux réponses entremêlées.
+Un seul tour à la fois par session, pour que l'écran n'affiche jamais deux réponses
+entremêlées. Un second message pendant qu'une réponse s'écrit attend son tour dans la
+file de `turns.py` (ticket b44dd67c) et n'arrive ici qu'une fois le tour précédent fini
+et rangé ; les refus `companion_busy` ci-dessous ne sont plus que des gardes.
 """
 
 from __future__ import annotations

@@ -13,7 +13,15 @@ COMPANION_NO_LICENSE = "companion_no_license"
 # Le fournisseur n'a pas pu être joint ou a répondu de façon inattendue : ni la
 # faute de la personne, ni celle de son jeton.
 COMPANION_PROVIDER_UNAVAILABLE = "companion_provider_unavailable"
+# Un tour tourne déjà sous ce verrou. Depuis la file d'attente (ticket b44dd67c), un
+# message envoyé pendant un tour attend son tour au lieu d'être refusé : ce code ne garde
+# plus que les contrôles de défense de la session et du lancement d'un tour.
 COMPANION_BUSY = "companion_busy"
+# File d'attente des messages (ticket b44dd67c) : trois messages attendent déjà leur tour,
+# en plus du tour en cours ; et message retiré de la file par « Nouvelle conversation » ou
+# un changement de moteur avant que son tour ne commence.
+COMPANION_QUEUE_FULL = "companion_queue_full"
+COMPANION_QUEUE_DROPPED = "companion_queue_dropped"
 # Liaison du compte : la personne a refusé ou abandonné chez le fournisseur, ou
 # l'échange du code de retour a échoué (code expiré, application mal réglée).
 COMPANION_OAUTH_DENIED = "companion_oauth_denied"
@@ -44,6 +52,8 @@ ERROR_CODES: tuple[str, ...] = (
     COMPANION_NO_LICENSE,
     COMPANION_PROVIDER_UNAVAILABLE,
     COMPANION_BUSY,
+    COMPANION_QUEUE_FULL,
+    COMPANION_QUEUE_DROPPED,
     COMPANION_TURN_FAILED,
     COMPANION_CHOICE_REQUIRED,
     COMPANION_KEY_REFUSED,

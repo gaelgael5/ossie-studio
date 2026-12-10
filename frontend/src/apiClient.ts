@@ -3836,9 +3836,21 @@ export interface CompanionAttachment {
   encoding?: 'text' | 'base64'
 }
 
-/** Un fragment de la réponse, reçu au fil de l'eau (SSE). */
+/** Un fragment de la réponse, reçu au fil de l'eau (SSE). Un message envoyé pendant
+ * que le compagnon répond (ticket b44dd67c) reçoit d'abord `queued` (son rang dans la
+ * file), puis `started` quand son tour commence : deux événements sans numéro. */
 export interface CompanionEvent {
-  type: 'delta' | 'message' | 'tool_start' | 'tool_end' | 'confirm' | 'confirmed' | 'error' | 'done'
+  type:
+    | 'delta'
+    | 'message'
+    | 'tool_start'
+    | 'tool_end'
+    | 'confirm'
+    | 'confirmed'
+    | 'error'
+    | 'done'
+    | 'queued'
+    | 'started'
   text?: string
   tool?: string
   tool_call_id?: string
@@ -3849,6 +3861,8 @@ export interface CompanionEvent {
   destructive?: boolean
   /** Numéro du fragment dans le tour : la reprise après coupure part du suivant. */
   seq?: number
+  /** `queued` : le rang du message dans la file, 1 pour le prochain à partir. */
+  position?: number
 }
 
 /** Ce que la personne regarde quand elle écrit : l'écran, et l'objet sélectionné s'il y en a un. */
@@ -3864,24 +3878,36 @@ export interface CompanionContext {
  * `apiFetch`. Hors TanStack Query par nature (flux) : appelé depuis une mutation.
  * Une réponse illisible (page HTML 504 du proxy) ou perdue (coupure réseau, avant ou
  * pendant le flux) lève les mêmes erreurs nommées qu'`apiFetch` (ticket 00e3c301) :
- * le tour a pu aller au bout côté serveur, qui le stocke même interrompu. */
+ * le tour a pu aller au bout côté serveur, qui le stocke même interrompu.
+ * `onArrived` : appelé dès la réponse du serveur, avant son flux. Le message est alors
+ * accepté (tour lancé ou mis en attente) ou refusé (ticket b44dd67c). */
 async function streamCompanionMessage(
   id: string,
-  body: { text: string; context?: CompanionContext; attachments?: CompanionAttachment[] },
+  body: { text: string; context?: CompanionContext; attachments?: CompanionAttachment[]; client_turn_id?: string },
   onEvent: (event: CompanionEvent) => void,
+  onArrived?: () => void,
 ): Promise<void> {
   const response = await send(`/api/companions/${encodeURIComponent(id)}/messages`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   })
+  onArrived?.()
   await readEvents(response, onEvent)
 }
 
 /** La suite du dernier tour à partir du fragment `after` (08/12/2026) : le navigateur
- * revenu après une coupure reçoit les fragments manqués, puis le direct. */
-async function streamCompanionTurn(id: string, after: number, onEvent: (event: CompanionEvent) => void): Promise<void> {
-  const response = await send(`/api/companions/${encodeURIComponent(id)}/turn/events?after=${after}`, {})
+ * revenu après une coupure reçoit les fragments manqués, puis le direct. Avec
+ * `clientTurnId` (ticket b44dd67c) : la suite du tour envoyé sous cet identifiant, même
+ * s'il attend encore son tour. */
+async function streamCompanionTurn(
+  id: string,
+  after: number,
+  onEvent: (event: CompanionEvent) => void,
+  clientTurnId?: string,
+): Promise<void> {
+  const target = clientTurnId ? `&client_turn_id=${encodeURIComponent(clientTurnId)}` : ''
+  const response = await send(`/api/companions/${encodeURIComponent(id)}/turn/events?after=${after}${target}`, {})
   await readEvents(response, onEvent)
 }
 
@@ -3904,15 +3930,23 @@ async function readEvents(response: Response, onEvent: (event: CompanionEvent) =
   }
 }
 
-/** Le dernier tour de la personne avec un compagnon (08/12/2026). */
+/** Le dernier tour de la personne avec un compagnon (08/12/2026). Demandé par son
+ * identifiant (ticket b44dd67c) : `queued` tant qu'il attend son tour, `unknown` si le
+ * serveur ne le connaît pas (jamais arrivé, ou trop ancien). */
 export interface CompanionTurnState {
-  state: 'idle' | 'running' | 'done'
+  state: 'idle' | 'running' | 'done' | 'queued' | 'unknown'
   turn_id?: string
   /** L'identifiant donné par le navigateur à l'envoi : il y reconnaît son tour. */
   client_turn_id?: string
   text?: string
   attachments?: { name: string; size: number }[]
   events?: number
+  /** Faux : son tour n'a pas (encore) commencé (en attente, retiré de la file ou refusé). */
+  started?: boolean
+  /** `queued` : son rang dans la file, 1 pour le prochain à partir. */
+  position?: number
+  /** Sans identifiant : les messages qui attendent leur tour, le prochain d'abord. */
+  queue?: CompanionTurnState[]
 }
 
 /** Le paramétrage des inscriptions (ticket 1061cd69). */
@@ -6148,7 +6182,10 @@ export const api = {
     apiFetch<void>(`/api/companions/${encodeURIComponent(id)}/conversation`, { method: 'DELETE' }),
   streamCompanionMessage,
   streamCompanionTurn,
-  getCompanionTurn: (id: string) => apiFetch<CompanionTurnState>(`/api/companions/${encodeURIComponent(id)}/turn`),
+  getCompanionTurn: (id: string, clientTurnId?: string) =>
+    apiFetch<CompanionTurnState>(
+      `/api/companions/${encodeURIComponent(id)}/turn${clientTurnId ? `?client_turn_id=${encodeURIComponent(clientTurnId)}` : ''}`,
+    ),
   decideCompanionWrite: (id: string, callId: string, accepted: boolean) =>
     apiFetch<void>(`/api/companions/${encodeURIComponent(id)}/confirmations/${encodeURIComponent(callId)}`, {
       method: 'POST',

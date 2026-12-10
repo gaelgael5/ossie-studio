@@ -15,7 +15,7 @@ import { CompanionToggle } from './CompanionToggle'
 // « Une erreur est survenue (unknown) » ; ils rendent maintenant les mêmes erreurs nommées
 // que le reste de l'écran (« l'opération a pu aboutir »), et l'état réel est relu.
 
-type Answer = 'html504' | 'network' | 'cut' | 'garbled' | 'busy' | 'resume'
+type Answer = 'html504' | 'network' | 'cut' | 'garbled' | 'full' | 'resume'
 
 let answer: Answer = 'html504'
 let stored: { id: number; role: 'user' | 'assistant'; content: string; tools: unknown[]; error: null }[] = []
@@ -48,8 +48,10 @@ function messagesResponse(): Promise<Response> {
           headers: { 'Content-Type': 'text/html' },
         }),
       )
-    case 'busy':
-      return Promise.resolve(new Response(JSON.stringify({ error: 'companion_busy' }), { status: 409 }))
+    case 'full':
+      return Promise.resolve(
+        new Response(JSON.stringify({ error: 'companion_queue_full', error_args: { max: 3 } }), { status: 409 }),
+      )
     case 'garbled':
       return Promise.resolve(
         new Response('data: <html>\n\n', { status: 200, headers: { 'Content-Type': 'text/event-stream' } }),
@@ -76,8 +78,12 @@ beforeEach(() => {
         return json([{ id: 'github-copilot', label: 'GitHub Copilot', linked: true, max_chars: 200 }])
       }
       if (path.endsWith('/conversation') && method === 'GET') return json({ messages: stored })
-      if (answer === 'resume' && sentTurnId && path.endsWith('/turn')) {
-        return json({ state: 'running', client_turn_id: sentTurnId, events: 3, text: 'bonjour' })
+      // Le tour demandé par son identifiant (ticket b44dd67c) : seul le message envoyé est
+      // connu ; sans identifiant, le dernier tour.
+      const [route, query = ''] = path.split('?')
+      const asked = new URLSearchParams(query).get('client_turn_id')
+      if (answer === 'resume' && sentTurnId && route!.endsWith('/turn') && (asked === null || asked === sentTurnId)) {
+        return json({ state: 'running', client_turn_id: sentTurnId, events: 3, text: 'bonjour', started: true })
       }
       if (answer === 'resume' && path.includes('/turn/events')) {
         resumed.push(path)
@@ -89,7 +95,7 @@ beforeEach(() => {
         sentTurnId = (JSON.parse(String(init?.body)) as { client_turn_id: string }).client_turn_id
         // Le serveur a pu aller au bout : il stocke la question et la réponse, même
         // quand la réponse n'arrive pas jusqu'à l'écran.
-        if (answer !== 'busy' && answer !== 'network') {
+        if (answer !== 'full' && answer !== 'network') {
           stored = [
             { id: 1, role: 'user', content: 'bonjour', tools: [], error: null },
             { id: 2, role: 'assistant', content: 'Réponse stockée par le serveur', tools: [], error: null },
@@ -102,8 +108,9 @@ beforeEach(() => {
         return json({ ok: true })
       }
       // Contrat du serveur (api/companions.py, turn_state) : aucun tour en mémoire, par
-      // exemple juste après un redémarrage, rend {"state": "idle"} — jamais {} (ticket f025c3fa).
-      if (path.endsWith('/turn')) return json({ state: 'idle' })
+      // exemple juste après un redémarrage, rend {"state": "idle"} — jamais {} (ticket f025c3fa) ;
+      // demandé par son identifiant, un tour qu'il ne connaît pas rend {"state": "unknown"}.
+      if (route!.endsWith('/turn')) return json(asked === null ? { state: 'idle' } : { state: 'unknown' })
       return json({})
     }),
   )
@@ -172,7 +179,10 @@ describe('Volet du compagnon : réponse illisible ou perdue (ticket 00e3c301)', 
   it('flux coupé, tour retrouvé côté serveur : reprise au fragment suivant, sans erreur (08/12/2026)', async () => {
     answer = 'resume'
     const panel = await sendMessage()
-    await waitFor(() => expect(resumed).toEqual(['/api/companions/github-copilot/turn/events?after=0']))
+    // Le tour est suivi par son identifiant d'envoi (ticket b44dd67c).
+    await waitFor(() =>
+      expect(resumed).toEqual([`/api/companions/github-copilot/turn/events?after=0&client_turn_id=${sentTurnId}`]),
+    )
     expect(await within(panel).findByText('Réponse stockée par le serveur')).toBeInTheDocument()
     expect(within(panel).queryByText(/L’opération a pu aboutir/)).not.toBeInTheDocument()
     // Message arrivé (tour retrouvé) : rien n'est rendu, il ne partirait pas en double (ticket 86fb1727).
@@ -205,9 +215,9 @@ describe('Volet du compagnon : réponse illisible ou perdue (ticket 00e3c301)', 
   })
 
   it('refus nommé du serveur : son message, l’écran n’est pas relu', async () => {
-    answer = 'busy'
+    answer = 'full'
     const panel = await sendMessage()
-    expect(await within(panel).findByText('Le compagnon répond encore au message précédent.')).toBeInTheDocument()
+    expect(await within(panel).findByText(/3 messages attendent déjà leur tour/)).toBeInTheDocument()
     await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
     expect(screenReads).toBe(1)
   })
@@ -248,8 +258,8 @@ describe('streamCompanionMessage : les mêmes erreurs nommées qu’apiFetch', (
   })
 
   it('refus JSON : son code, inchangé', async () => {
-    answer = 'busy'
-    expect((await codeOf(run())).code).toBe('companion_busy')
+    answer = 'full'
+    expect((await codeOf(run())).code).toBe('companion_queue_full')
   })
 
   it('apiFetch et apiDownload : une réponse coupée pendant sa lecture devient aussi server_unreachable', async () => {

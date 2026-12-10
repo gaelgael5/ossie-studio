@@ -367,8 +367,8 @@ async def test_deux_onglets_au_moment_de_l_echeance_la_liaison_reste_valide(
     app: FastAPI, github: FakeGitHub, runtime: FakeRuntime
 ) -> None:
     """Deux onglets, un message chacun, en même temps. Un seul tour à la fois par personne
-    et compagnon (ticket 6c37b0a7) : le second peut être refusé « occupé », jamais cassé
-    par le renouvellement."""
+    et compagnon (ticket 6c37b0a7) : le second attend son tour (ticket b44dd67c), puis
+    aboutit ; les deux tours à la suite ne renouvellent le jeton qu'une fois."""
     await _configure(app)
     user_id, tab1 = await _linked(app, "ana@example.org", expires_in=timedelta(minutes=-1))
     tab2 = await _browser(app, "ana@example.org")
@@ -378,8 +378,7 @@ async def test_deux_onglets_au_moment_de_l_echeance_la_liaison_reste_valide(
     codes = [
         r.json()["error"] if r.status_code != 200 else (_errors(r) or ["ok"])[0] for r in responses
     ]
-    assert "ok" in codes
-    assert set(codes) <= {"ok", errors.COMPANION_BUSY}
+    assert codes == ["ok", "ok"]
     assert len(github.refreshes) == 1
     assert (await _stored(app, user_id))["refresh"] == "ghr_2"
     assert _errors(await _say(tab2, "trois")) == []

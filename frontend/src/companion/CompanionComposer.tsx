@@ -98,7 +98,9 @@ export function CompanionComposer({
   const total = files.reduce((sum, f) => sum + f.size, 0)
   const tooLong = draft.length > max
   const hasContent = draft.trim().length > 0 || files.length > 0
-  const canSend = hasContent && !tooLong && !companion.sending
+  // Envoyer pendant que le compagnon répond est permis : le message attend son tour côté
+  // serveur (ticket b44dd67c) ; au-delà de la limite de la file, le serveur refuse.
+  const canSend = hasContent && !tooLong
 
   const addFiles = async (list: FileList | File[]) => {
     setFileError('')
@@ -224,7 +226,6 @@ export function CompanionComposer({
           className="companion-attach"
           aria-label={t('companionAttach')}
           title={t('companionAttachHint', { max: formatSize(maxBytes) })}
-          disabled={companion.sending}
           onClick={() => picker.current?.click()}
         >
           <PaperClip />
@@ -252,15 +253,16 @@ export function CompanionComposer({
         />
         {/* Bouton carré à icône (Gael, 07/12/2026 : « le bouton Envoyer est trop
             volumineux ») ; le libellé reste son nom pour les lecteurs d'écran. */}
+        {/* Ticket b44dd67c : le bouton reste « Envoyer » pendant une réponse ; le message
+            envoyé alors s'affiche « en attente » dans le fil. */}
         <button
           type="submit"
           className="companion-send"
-          aria-label={companion.sending ? t('companionSending') : t('companionSend')}
-          title={companion.sending ? t('companionSending') : t('companionSend')}
-          aria-busy={companion.sending}
+          aria-label={t('companionSend')}
+          title={t('companionSend')}
           disabled={!canSend}
         >
-          {companion.sending ? <span className="spinner" aria-hidden="true" /> : <SendIcon />}
+          <SendIcon />
         </button>
       </div>
       <div className="companion-input-row small">

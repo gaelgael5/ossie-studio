@@ -11,7 +11,7 @@ import { CompanionComposer, formatSize } from './CompanionComposer'
 import { CompanionEngineSelect } from './CompanionEngineSelect'
 import { CompanionEngineRuleNotes, CompanionRuleBlocked, ruleBlocked } from './CompanionEngineRuleNotes'
 import { RobotBubble } from './CompanionToggle'
-import { type LiveReply, replyText, useCompanion } from './CompanionProvider'
+import { type LiveReply, type LiveTurn, replyText, useCompanion, waitingTurn } from './CompanionProvider'
 import { McpGlobalNotice } from './McpGlobalNotice'
 import { WriteConfirmation } from './WriteConfirmation'
 
@@ -47,7 +47,7 @@ export function CompanionPanel() {
           <button
             type="button"
             className="btn btn-sm"
-            disabled={companion.sending || (companion.messages.length === 0 && !companion.live)}
+            disabled={companion.sending || (companion.messages.length === 0 && companion.turns.length === 0)}
             onClick={() => setConfirmReset(true)}
           >
             {t('companionNewConversation')}
@@ -148,15 +148,20 @@ function Conversation() {
   const companion = useCompanion()
   const [draft, setDraft] = useState('')
   const end = useRef<HTMLDivElement>(null)
-  const live = companion?.live ?? null
+  const turns = companion?.turns ?? []
   const count = companion?.messages.length ?? 0
   // Ce qui doit faire descendre le fil : le message envoyé lui-même (Gael, 07/12/2026 : au
   // moment de l'envoi, il restait caché jusqu'à la réponse — la réponse vide ne changeait
-  // pas la longueur suivie), la réponse qui s'écrit, ses outils, ses demandes de
-  // confirmation, et le dernier message à l'ouverture.
-  const follow = live
-    ? `live:${live.prompt.length}:${replyText(live).length}:${live.tools.length}:${live.confirmations.length}`
-    : 'idle'
+  // pas la longueur suivie), un message mis en attente puis parti (ticket b44dd67c), la
+  // réponse qui s'écrit, ses outils, ses demandes de confirmation, et le dernier message à
+  // l'ouverture.
+  const follow =
+    turns
+      .map(
+        (turn) =>
+          `${turn.key}:${turn.phase}:${turn.prompt.length}:${replyText(turn).length}:${turn.tools.length}:${turn.confirmations.length}`,
+      )
+      .join('|') || 'idle'
   // Corps entre accolades : les navigateurs récents font rendre une promesse à
   // scrollIntoView, que React prendrait pour la fonction de nettoyage et appellerait
   // (« u is not a function »).
@@ -168,11 +173,19 @@ function Conversation() {
     <>
       <div className="companion-messages" aria-live="polite">
         {companion.loading ? <p className="muted small">{t('loading')}</p> : null}
-        {!companion.loading && count === 0 && !live ? <Welcome onPick={setDraft} /> : null}
+        {!companion.loading && count === 0 && turns.length === 0 ? <Welcome onPick={setDraft} /> : null}
         {companion.messages.map((m) => (
           <StoredBubble key={m.id} message={m} onEdit={setDraft} />
         ))}
-        {live ? <LiveBubbles live={live} echoed={storedEcho(companion.messages, live)} /> : null}
+        {/* Les messages en route, dans l'ordre d'envoi (ticket b44dd67c) : celui dont le
+            tour tourne avec sa réponse, puis ceux qui attendent le leur. */}
+        {turns.map((turn, index) =>
+          waitingTurn(turn, index) ? (
+            <QueuedBubble key={turn.key} turn={turn} />
+          ) : (
+            <LiveBubbles key={turn.key} live={turn} echoed={storedEcho(companion.messages, turn)} />
+          ),
+        )}
         <div ref={end} />
       </div>
       <ErrorList messages={companion.sendError ? errorMessages(t, companion.sendError) : []} />
@@ -268,21 +281,31 @@ function UserBubble({
   files,
   at,
   onEdit,
+  queued = false,
 }: {
   text: string
   files?: CompanionAttachmentInfo[]
   at?: string
   onEdit?: (text: string) => void
+  /** Message qui attend son tour (ticket b44dd67c) : dessiné à part, et dit. */
+  queued?: boolean
 }) {
   const { t } = useTranslation()
   const companion = useCompanion()
   const stored = onEdit !== undefined
   return (
     <div className="companion-row companion-row-user">
-      <div className="companion-bubble companion-user">
+      <div className={`companion-bubble companion-user${queued ? ' companion-user-queued' : ''}`}>
         <Files files={files} />
         {text ? <div className="companion-user-text">{text}</div> : null}
       </div>
+      {queued ? (
+        <div className="companion-meta">
+          <span className="companion-queued small" role="status">
+            {t('companionQueued')}
+          </span>
+        </div>
+      ) : null}
       {at || (stored && text) ? (
         <div className="companion-meta">
           <Time at={at} />
@@ -302,7 +325,8 @@ function UserBubble({
                 className="icon-action"
                 aria-label={t('companionResendMessage')}
                 title={t('companionResendMessage')}
-                disabled={!companion || companion.sending}
+                // Renvoyer pendant une réponse met le message en attente (ticket b44dd67c).
+                disabled={!companion}
                 onClick={() => void companion?.send(text)}
               >
                 <RetryIcon />
@@ -353,11 +377,19 @@ function StoredBubble({ message, onEdit }: { message: CompanionMessage; onEdit: 
  * Le serveur le range dès le tour accepté, la réponse seulement à la fin : relue pendant le
  * tour (page rouverte, retour sur l'onglet), la conversation finit par lui. Le texte seul
  * ne suffit pas (« ok » deux fois, ou un tour précédent resté sans réponse) : pour un envoi
- * d'ici, il faut aussi un message stocké de plus qu'à l'envoi. */
+ * d'ici, il faut aussi un message stocké de plus qu'à l'envoi. Avec la file d'attente
+ * (ticket b44dd67c), cela reste vrai : le message suivant n'est rangé qu'au début de son
+ * tour, donc après la réponse de celui-ci. */
 function storedEcho(messages: CompanionMessage[], live: LiveReply): boolean {
   const last = messages[messages.length - 1]
   if (!last || last.role !== 'user' || last.content !== live.prompt) return false
   return live.storedBefore === undefined || messages.length > live.storedBefore
+}
+
+/** Un message envoyé pendant que le compagnon répond (ticket b44dd67c) : il attend la fin
+ * du tour en cours, et n'est jamais montré comme envoyé au compagnon. */
+function QueuedBubble({ turn }: { turn: LiveTurn }) {
+  return <UserBubble text={turn.prompt} files={turn.attachments} queued />
 }
 
 function LiveBubbles({ live, echoed }: { live: LiveReply; echoed: boolean }) {

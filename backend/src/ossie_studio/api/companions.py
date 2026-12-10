@@ -8,6 +8,11 @@ surface MCP (profil agent accordé ∩ capacités de la personne).
 La réponse arrive en flux SSE (`text/event-stream`), un événement JSON par ligne
 `data:`. Les refus connus avant la première ligne (compagnon inconnu, non accepté,
 jeton, licence…) sont des réponses d'erreur ordinaires, avec leur code.
+
+Un message envoyé pendant que le compagnon répond attend son tour (ticket b44dd67c) : son
+flux, le même, commence par `{"type": "queued", "position": n}`, puis `{"type":
+"started"}` quand son tour commence, avant les fragments du tour. Un message dont le tour
+n'a pas pu commencer reçoit `error` puis `done`, sans `started`.
 """
 
 from __future__ import annotations
@@ -44,9 +49,10 @@ from ossie_studio.companions.conversation import (
 )
 from ossie_studio.companions.errors import CompanionError
 from ossie_studio.companions.file_skills import db_file_type_skills, skills_block
+from ossie_studio.companions.runtime import CompanionEvent
 from ossie_studio.companions.sessions import CompanionSessions
 from ossie_studio.companions.settings import db_list_accepted
-from ossie_studio.companions.turns import Finish, TurnJob, TurnJobs
+from ossie_studio.companions.turns import MAX_WAITING, Finish, Launch, Refused, TurnJob, TurnJobs
 from ossie_studio.deps import ConnDep, get_settings
 from ossie_studio.errors import ApiError
 from ossie_studio.mcp_surface.guard import resource_url
@@ -86,6 +92,8 @@ _STATUS = {
     companion_errors.COMPANION_TOKEN_REVOKED: 409,
     companion_errors.COMPANION_NO_LICENSE: 409,
     companion_errors.COMPANION_BUSY: 409,
+    # Trois messages attendent déjà leur tour (ticket b44dd67c).
+    companion_errors.COMPANION_QUEUE_FULL: 409,
     companion_errors.COMPANION_PROVIDER_UNAVAILABLE: 502,
     companion_errors.COMPANION_TURN_FAILED: 502,
     # Moteur sur connexion (ticket 9ab86ed6) : rien de choisi, ou un choix qui n'est plus
@@ -226,6 +234,74 @@ def _finisher(
     return finish
 
 
+def _refuser(
+    request: Request, user_id: uuid.UUID, companion_id: str, turn_id: uuid.UUID, started: float
+) -> Refused:
+    """Range au journal la fin d'un message dont le tour n'a pas commencé : refus d'avant
+    le flux, file pleine, lancement refusé ou message retiré de la file (ticket b44dd67c).
+    Le journal garde ainsi chaque message reçu, même jamais envoyé au compagnon."""
+
+    async def refused(code: str) -> None:
+        async with request.app.state.pool.acquire() as conn:
+            await journal.end_turn(
+                conn,
+                turn_id=turn_id,
+                user_id=user_id,
+                companion_id=companion_id,
+                content="",
+                tools=[],
+                error=code,
+                duration_ms=_elapsed(started),
+            )
+
+    return refused
+
+
+async def _store_message(request: Request, user: User, companion_id: str, body: MessageIn) -> None:
+    """Écrit le message de la personne dans le fil, tel que tapé (sans le contexte), avec la
+    page d'où elle écrit : au moment où son tour commence, jamais avant (ticket 6c37b0a7,
+    et ticket b44dd67c pour un message en attente), donc une seule fois."""
+    async with request.app.state.pool.acquire() as conn:
+        if body.context is not None:
+            await _remember_page(conn, user, body.context)
+        await db_add_message(
+            conn,
+            user.id,
+            companion_id,
+            "user",
+            body.text,
+            attachments=attached.summary(body.attachments),
+        )
+
+
+def _launcher(
+    request: Request,
+    user: User,
+    companion_id: str,
+    body: MessageIn,
+    prompt: str,
+    turn_id: uuid.UUID,
+    mcp_url: str,
+) -> Launch:
+    """Ce qui se fait quand vient le tour d'un message en attente, et non à son envoi
+    (ticket b44dd67c) : relire le fil pour la reprise d'une session neuve, ouvrir la
+    session, écrire le message, rattacher les appels d'outils à ce tour. Les mêmes pas, dans
+    le même ordre, que pour un message parti tout de suite (`send_message`)."""
+
+    async def launch() -> tuple[AsyncIterator[CompanionEvent], Finish]:
+        launched = time.perf_counter()
+        async with request.app.state.pool.acquire() as conn:
+            history = await db_list_messages(conn, user.id, companion_id)
+        events = await _sessions(request).stream(
+            user.id, companion_id, prompt, mcp_url, replay_prefix(history)
+        )
+        await _store_message(request, user, companion_id, body)
+        journal.follow_turn(request.app.state, user.id, companion_id, turn_id)
+        return events, _finisher(request, user.id, companion_id, turn_id, launched)
+
+    return launch
+
+
 async def _sse(job: TurnJob, after: int) -> AsyncIterator[str]:
     """Les fragments du tour en SSE, chacun avec son numéro (`seq`) : le navigateur coupé
     reprend au suivant. Sa déconnexion n'arrête que cette lecture, jamais le tour."""
@@ -243,6 +319,9 @@ _SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
 # Ce que « Nouvelle conversation » attend, au plus, qu'un tour interrompu ait fini de se
 # ranger (deux écritures, après l'attente éventuelle d'une connexion du pool).
 TURN_SETTLE_SECONDS = 15.0
+# … et, avant cela, qu'un message accepté devienne le tour en cours (ticket b44dd67c) :
+# l'ouverture de sa session dure jusqu'à 15 s, plus deux écritures.
+TURN_LAUNCH_SECONDS = 20.0
 
 
 def _elapsed(started: float) -> float:
@@ -311,13 +390,26 @@ async def reset_conversation(request: Request, user_id: uuid.UUID, companion_id:
     """Le geste de « Nouvelle conversation », repris tel quel par le changement de moteur
     ou de modèle (ticket 9ab86ed6, règle du ticket 6f84fe9f). Ne tient aucune connexion
     pendant l'attente : la fin du tour en demande une au pool."""
+    turns, key = _turns(request), (user_id, companion_id)
+    # Les messages en attente sont retirés de la file d'abord (ticket b44dd67c) : sinon le
+    # suivant partirait dès la fin du tour interrompu ci-dessous, sur une session neuve,
+    # et répondrait dans la conversation qu'on vide. Chacun le dit dans son flux.
+    await turns.drop_waiting(key)
+    try:
+        # Un message entre son acceptation et le début de son tour (session qui s'ouvre)
+        # écrirait son message et sa réponse après le vidage : on attend qu'il devienne le
+        # tour en cours, pour l'interrompre et le ranger comme lui.
+        async with asyncio.timeout(TURN_LAUNCH_SECONDS):
+            await turns.launched(key)
+    except TimeoutError:
+        log.warning("companion_turn_not_launched", companion_id=companion_id)
     # La session d'abord, puis la fin du tour qu'elle interrompt, puis le vidage (ticket
     # 1c640278) : un tour en cours — lancé d'un autre onglet — range sa réponse partielle
     # en se terminant ; vidée avant, la conversation la recevait après coup. Aucune
     # connexion n'est tenue pendant cette attente (`UserOnly`) : la fin du tour en demande
     # une au pool.
     await _sessions(request).reset(user_id, companion_id)
-    job = _turns(request).get((user_id, companion_id))
+    job = turns.get(key)
     if job is not None:
         try:
             async with asyncio.timeout(TURN_SETTLE_SECONDS):
@@ -364,8 +456,8 @@ async def send_message(
             conn, {attached.extension(a.name) for a in body.attachments}
         )
         prompt = _prompt(body, skills_block(file_skills))
-        # Journal (08/12/2026) : le message y est rangé avant l'appel au moteur ; un refus
-        # (du moteur, ou « compagnon occupé ») y est rangé aussi.
+        # Journal (08/12/2026) : le message y est rangé dès sa réception, avant l'appel au
+        # moteur — même s'il attend son tour ; un refus y est rangé aussi.
         started = time.perf_counter()
         turn_id = await journal.start_turn(
             conn,
@@ -378,58 +470,52 @@ async def send_message(
             keep_days=await value_of(conn, await get_settings(request), COMPANION_JOURNAL_DAYS),
         )
     turns, key = _turns(request), (user.id, companion_id)
+    job = TurnJob(
+        turn_id=turn_id,
+        text=body.text,
+        attachments=attached.summary(body.attachments),
+        client_turn_id=body.client_turn_id,
+    )
+    mcp_url = resource_url(request)
+    refuse = _refuser(request, user.id, companion_id, turn_id, started)
     try:
         # Le tour est retenu avant l'ouverture de la session et avant toute écriture dans
-        # la conversation (ticket 6c37b0a7) : un second envoi — double appui, réponse
-        # perdue pendant l'ouverture — est refusé ici, sans attendre et sans rien laisser.
-        turns.reserve(key)
+        # la conversation (ticket 6c37b0a7). Si un tour tourne ou se prépare déjà — double
+        # appui, second onglet, message tapé pendant la réponse —, ce message attend son
+        # tour dans la file (ticket b44dd67c), sans rien écrire dans le fil.
+        immediate = turns.admit(
+            key,
+            job,
+            _launcher(request, user, companion_id, body, prompt, turn_id, mcp_url),
+            refuse,
+        )
+    except CompanionError as exc:
+        await refuse(exc.code)
+        raise ApiError(exc.code, status_code=_STATUS[exc.code], max=MAX_WAITING) from exc
+    if not immediate:
+        # Son flux s'ouvre tout de suite : `queued`, puis son tour quand il vient. Le
+        # navigateur parti, le message part quand même (Gael, 08/12/2026, voir `turns.py`).
+        return StreamingResponse(_sse(job, 0), media_type="text/event-stream", headers=_SSE_HEADERS)
+    try:
         try:
             events = await _sessions(request).stream(
-                user.id, companion_id, prompt, resource_url(request), replay_prefix(history)
+                user.id, companion_id, prompt, mcp_url, replay_prefix(history)
             )
         except BaseException:
             turns.release(key)
             raise
     except CompanionError as exc:
-        async with pool.acquire() as conn:
-            await journal.end_turn(
-                conn,
-                turn_id=turn_id,
-                user_id=user.id,
-                companion_id=companion_id,
-                content="",
-                tools=[],
-                error=exc.code,
-                duration_ms=_elapsed(started),
-            )
+        await refuse(exc.code)
         raise ApiError(exc.code, status_code=_STATUS[exc.code]) from exc
     try:
-        async with pool.acquire() as conn:
-            if body.context is not None:
-                await _remember_page(conn, user, body.context)
-            # Stocké tel que tapé (sans le contexte), une fois le tour accepté.
-            await db_add_message(
-                conn,
-                user.id,
-                companion_id,
-                "user",
-                body.text,
-                attachments=attached.summary(body.attachments),
-            )
+        await _store_message(request, user, companion_id, body)
         # Accepté et rangé : les appels d'outils de la personne avec ce compagnon se
-        # rattachent désormais à ce tour — jamais à un envoi refusé (ticket 6c37b0a7).
+        # rattachent désormais à ce tour — jamais à un envoi refusé ou qui attend son tour
+        # (tickets 6c37b0a7, b44dd67c).
         journal.follow_turn(request.app.state, user.id, companion_id, turn_id)
         # Le tour tourne dans une tâche du serveur (08/12/2026) : il va au bout même si le
         # navigateur se coupe ; celui-ci lit les fragments et peut reprendre (`/turn/events`).
-        job = turns.start(
-            key,
-            turn_id,
-            body.text,
-            attached.summary(body.attachments),
-            body.client_turn_id,
-            events,
-            _finisher(request, user.id, companion_id, turn_id, started),
-        )
+        turns.start(key, job, events, _finisher(request, user.id, companion_id, turn_id, started))
     except BaseException:
         # Le tour accepté ne démarrera pas (base coupée, pool épuisé, requête annulée) : sa
         # réservation est rendue, sinon la personne resterait « occupée » pour toujours. Le
@@ -441,22 +527,41 @@ async def send_message(
 
 
 @router.get("/{companion_id}/turn")
-async def turn_state(companion_id: str, request: Request, user: CurrentUser) -> dict[str, Any]:
-    """Le dernier tour de la personne avec ce compagnon : en cours, fini, ou aucun. Le
-    navigateur revenu (réseau rétabli, page rouverte) sait s'il doit reprendre la lecture."""
+async def turn_state(
+    companion_id: str, request: Request, user: CurrentUser, client_turn_id: str = ""
+) -> dict[str, Any]:
+    """Le dernier tour de la personne avec ce compagnon : en cours, fini, ou aucun ; et les
+    messages qui attendent leur tour (`queue`, absente s'il n'y en a pas). Le navigateur
+    revenu (réseau rétabli, page rouverte) sait s'il doit reprendre la lecture.
+
+    Avec `client_turn_id` (ticket b44dd67c) : le tour envoyé sous cet identifiant, en
+    attente (avec son rang), en cours, fini — parmi les plus récents —, ou `unknown`. Le
+    navigateur coupé à l'envoi sait ainsi si son message est arrivé, même s'il attendait
+    derrière un autre, et ne le renvoie pas en double."""
     _companion_or_404(companion_id)
-    job = _turns(request).get((user.id, companion_id))
-    return job.state() if job is not None else {"state": "idle"}
+    turns, key = _turns(request), (user.id, companion_id)
+    if client_turn_id:
+        found = turns.find(key, client_turn_id)
+        return found.state() if found is not None else {"state": "unknown"}
+    job = turns.get(key)
+    state: dict[str, Any] = job.state() if job is not None else {"state": "idle"}
+    queue = turns.waiting(key)
+    if queue:
+        state["queue"] = [waiting.state() for waiting in queue]
+    return state
 
 
 @router.get("/{companion_id}/turn/events")
 async def turn_events(
-    companion_id: str, request: Request, user: UserOnly, after: int = 0
+    companion_id: str, request: Request, user: UserOnly, after: int = 0, client_turn_id: str = ""
 ) -> StreamingResponse:
-    """La suite du dernier tour à partir du fragment `after` : les fragments manqués,
-    puis le direct jusqu'à la fin. `UserOnly` : la lecture ne tient aucune connexion."""
+    """La suite du dernier tour — ou, avec `client_turn_id`, du tour envoyé sous cet
+    identifiant, même encore en attente (ticket b44dd67c) — à partir du fragment `after` :
+    les fragments manqués, puis le direct jusqu'à la fin. `UserOnly` : la lecture ne tient
+    aucune connexion."""
     _companion_or_404(companion_id)
-    job = _turns(request).get((user.id, companion_id))
+    turns, key = _turns(request), (user.id, companion_id)
+    job = turns.find(key, client_turn_id) if client_turn_id else turns.get(key)
     if job is None:
         raise ApiError("not_found", status_code=404)
     return StreamingResponse(_sse(job, after), media_type="text/event-stream", headers=_SSE_HEADERS)

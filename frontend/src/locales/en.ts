@@ -3433,8 +3433,8 @@ export const en = {
     companionCount: '{{count}} / {{max}} characters',
     companionTooLong: 'Message too long: {{max}} characters at most.',
     companionSend: 'Send',
-    companionSending: 'Answering…',
     companionThinking: 'The companion is thinking',
+    companionQueued: 'Waiting: it will be sent once the companion has finished.',
     companionTool_running: 'running…',
     companionTool_ok: '✓ done',
     companionTool_refused: '✗ refused',
@@ -8051,6 +8051,10 @@ export const en = {
       companion_no_license: 'Your account has no license for this companion.',
       companion_provider_unavailable: 'The companion’s service is not responding; try again in a moment.',
       companion_busy: 'The companion is still answering the previous message.',
+      companion_queue_full:
+        '{{max}} messages are already waiting their turn: wait for the companion’s reply before sending another one.',
+      companion_queue_dropped:
+        'Message removed from the queue: the conversation was reset before its turn. It was not sent.',
       companion_turn_failed: 'The companion could not answer; try again.',
       companion_choice_required: 'Choose a connection and a model among those offered to you.',
       companion_key_refused: 'The connection refuses the key: an administrator must check it. Your conversation stays; try again once the key is fixed.',
