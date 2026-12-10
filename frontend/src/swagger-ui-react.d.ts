@@ -13,6 +13,7 @@ declare module 'swagger-ui-react' {
     docExpansion?: 'list' | 'full' | 'none'
     supportedSubmitMethods?: string[]
     requestInterceptor?: (request: SwaggerRequest) => SwaggerRequest | Promise<SwaggerRequest>
+    plugins?: object[]
   }
 
   const SwaggerUI: ComponentType<SwaggerUIProps>

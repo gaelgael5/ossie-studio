@@ -40,6 +40,37 @@ describe('SwaggerView', () => {
     expect(fetchSpy).not.toHaveBeenCalled()
   })
 
+  it('contrat avec schémas de sécurité : ni « Authorize » ni cadenas', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new Error('aucune requête attendue'))))
+    const secured = SPEC.replace(
+      'paths:',
+      `components:
+  securitySchemes:
+    cle: { type: apiKey, in: header, name: X-Key }
+    oauth:
+      type: oauth2
+      flows:
+        authorizationCode:
+          authorizationUrl: https://auth.exemple.test/authorize
+          tokenUrl: https://auth.exemple.test/token
+          scopes: { lire: lire }
+security: [{ cle: [] }]
+paths:`,
+    )
+    const { container } = render(<SwaggerView spec={secured} />)
+    await screen.findByText('/elements', {}, { timeout: 5000 })
+    expect(screen.queryByRole('button', { name: /authorize/i })).toBeNull()
+    expect(container.querySelector('.authorization__btn')).toBeNull()
+  })
+
+  it('fichier illisible ou qui n’est pas un contrat : Swagger UI le dit, sans planter', async () => {
+    const { unmount } = render(<SwaggerView spec={'{{{ pas du yaml'} />)
+    expect(await screen.findByText(/Parser error/, {}, { timeout: 5000 })).toBeInTheDocument()
+    unmount()
+    render(<SwaggerView spec={'a: 1\n'} />)
+    expect(await screen.findByText(/does not specify a valid version field/, {}, { timeout: 5000 })).toBeInTheDocument()
+  })
+
   it('refuseRequest rejette toute requête', () => {
     expect(() => refuseRequest({ url: 'https://exemple.test/x.json' })).toThrow(/requête refusée/)
   })
