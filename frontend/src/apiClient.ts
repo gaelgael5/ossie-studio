@@ -1217,13 +1217,18 @@ export interface RawClassDiagramClass {
   file: string
   title: string
   external: boolean
+  /** Dossier de l'objet dans l'arbre de l'explorateur (selon le mode), comme un nœud du graphe. */
+  folder: string
 }
 
 /** Diagramme de classes d'un objet raw et de son voisinage (ticket docflow 3e4c5040) : le
- * texte `classDiagram` généré par le serveur depuis l'index, jamais stocké. `center` : la
- * classe de l'objet ouvert ; `truncated` : plafond de la vue graphe atteint. */
+ * texte `classDiagram` généré par le serveur depuis l'index, jamais stocké. Chaque classe
+ * collectée est une boîte par référence (`extend`, `reference.cle` = `<source>/<fichier>`) :
+ * ses attributs viennent de `getRawClassSchema`. `center` : la classe de l'objet ouvert ;
+ * `truncated` : plafond de la vue graphe atteint. */
 export interface RawClassDiagram {
   mermaid: string
+  extend: ClassExtend
   center: string
   depth: number
   truncated: boolean
@@ -6237,6 +6242,11 @@ export const api = {
   ) =>
     apiFetch<RawClassDiagram>(
       `/api/spaces/${spaceId}/branches/${branchId}/raw-explorer/${slug}/class-diagram?mode=${mode}&depth=${depth}&file=${encodeURIComponent(file)}`,
+    ),
+  /** Le JSON Schema d'une classe du diagramme raw, pour le délégué `schemaResolver`. */
+  getRawClassSchema: (spaceId: string, branchId: string, slug: string, file: string) =>
+    apiFetch<Record<string, unknown>>(
+      `/api/spaces/${spaceId}/branches/${branchId}/raw-explorer/${slug}/class-diagram/schema?file=${encodeURIComponent(file)}`,
     ),
   getRawDocument: (spaceId: string, branchId: string, slug: string, mode: RawExplorerMode, path: string) =>
     apiFetch<RawDocumentDetail>(

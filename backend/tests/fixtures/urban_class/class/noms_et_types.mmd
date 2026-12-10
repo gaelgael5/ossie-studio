@@ -1,20 +1,6 @@
 classDiagram
-  class Facture_client["Facture client"] {
-    Money montant
-    Map~note~ notes_par_page
-    Ligne[] lignes
-    Ligne homonyme
-    Dictionary~string,List~int~~ index
-    enum état
-    string[] tags
-    int? age
-    number prix_
-    decimal_10,2_ calcul_ttc_
-    any libre
-  }
-  class Piece["Pièce"] {
-    string numéro
-  }
+  class Facture_client["Facture client"]
+  class Piece["Pièce"]
   class Auditable {
     <<external>>
   }

@@ -37,6 +37,7 @@ import { RawModulePreview } from './RawModulePreview'
 import { RetainFolderBar } from './RawRetainFolder'
 import { RefMenu } from './RawRefMenu'
 import { setReadingMode, useReadingMode } from '../readingMode'
+import { RawClassDiagram } from './RawClassDiagram'
 import { RawGraph } from './RawGraph'
 import { RawDocumentPage, RawExclusive } from './RawExclusive'
 import { RawReadOnlyContext } from './rawReadOnly'
@@ -292,6 +293,9 @@ export function RawExplorer({
   // Centre du graphe : `center` (« source/fichier ») s'il est posé — un clic sur
   // un nœud sélectionne sans recentrer — sinon l'objet sélectionné.
   const centerParam = params.get('center')
+  // Affichage du voisinage dans la vue graphe : graphe des références (défaut) ou
+  // diagramme de classes (`rendu=classes`, ticket 3e4c5040).
+  const classView = params.get('rendu') === 'classes'
   const graphCenter = centerParam?.includes('/')
     ? {
         slug: centerParam.slice(0, centerParam.indexOf('/')),
@@ -317,7 +321,7 @@ export function RawExplorer({
   // entré dans le graphe (`back`), vignettes par défaut.
   const leaveGraph = (): Record<string, string | null> =>
     view === 'graph'
-      ? { view: params.get('back') === 'list' ? 'list' : null, back: null, center: null }
+      ? { view: params.get('back') === 'list' ? 'list' : null, back: null, center: null, rendu: null }
       : view === 'application'
         ? { view: null, module: null }
         : {}
@@ -1168,23 +1172,60 @@ export function RawExplorer({
             )
           ) : view === 'graph' ? (
             graphCenter ? (
-              <RawGraph
-                spaceId={spaceId}
-                branchId={branchId}
-                mode={mode}
-                center={graphCenter}
-                onSelect={(n) =>
-                  go({
-                    source: n.slug,
-                    path: n.folder || null,
-                    sel: n.file,
-                    center: `${graphCenter.slug}/${graphCenter.file}`,
-                  })
-                }
-                onRecenter={(n) =>
-                  go({ source: n.slug, path: n.folder || null, sel: n.file, center: null })
-                }
-              />
+              <>
+                <div className="raw-graph-rendering" role="group" aria-label={t('rawGraphRendering')}>
+                  <button
+                    type="button"
+                    className={`btn btn-sm${classView ? '' : ' btn-primary'}`}
+                    aria-pressed={!classView}
+                    onClick={() => go({ rendu: null }, true)}
+                  >
+                    {t('rawViewReferenceGraph')}
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn btn-sm${classView ? ' btn-primary' : ''}`}
+                    aria-pressed={classView}
+                    onClick={() => go({ rendu: 'classes' }, true)}
+                  >
+                    {t('rawViewClassDiagram')}
+                  </button>
+                </div>
+                {classView ? (
+                  <RawClassDiagram
+                    spaceId={spaceId}
+                    branchId={branchId}
+                    mode={mode}
+                    center={graphCenter}
+                    onOpen={(c) =>
+                      go({
+                        source: c.slug,
+                        path: c.folder || null,
+                        sel: c.file,
+                        center: `${graphCenter.slug}/${graphCenter.file}`,
+                      })
+                    }
+                  />
+                ) : (
+                  <RawGraph
+                    spaceId={spaceId}
+                    branchId={branchId}
+                    mode={mode}
+                    center={graphCenter}
+                    onSelect={(n) =>
+                      go({
+                        source: n.slug,
+                        path: n.folder || null,
+                        sel: n.file,
+                        center: `${graphCenter.slug}/${graphCenter.file}`,
+                      })
+                    }
+                    onRecenter={(n) =>
+                      go({ source: n.slug, path: n.folder || null, sel: n.file, center: null })
+                    }
+                  />
+                )}
+              </>
             ) : (
               <div className="empty-note">{t('rawGraphPick')}</div>
             )

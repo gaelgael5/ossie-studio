@@ -1,17 +1,6 @@
 classDiagram
-  class Commande {
-    +string reference
-    +date-time creeeLe
-    -double total
-    +Client client
-    #LigneCommande[] lignes
-  }
-  class Client {
-    string nom
-    boolean actif
-  }
-  class LigneCommande {
-    ~int32 quantite
-  }
+  class Commande
+  class Client
+  class LigneCommande
   Commande --> "1" Client : client
   Commande --> "*" LigneCommande : lignes

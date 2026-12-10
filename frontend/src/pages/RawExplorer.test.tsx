@@ -2,7 +2,8 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, useLocation } from 'react-router-dom'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act } from 'react'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RawExplorer } from './RawExplorer'
 import { setCurrentWorkspace } from '../apiClient'
 
@@ -12,6 +13,42 @@ vi.mock('../components/MarkdownEditor', () => ({
     <pre aria-label={`document ${label}`}>{initial}</pre>
   ),
 }))
+
+// Diagramme de classes (ticket 3e4c5040) : le composant `<urban-class>` est remplacé par un
+// élément qui note ce qu'on lui donne.
+vi.mock('../urbanClass', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../urbanClass')>()),
+  loadUrbanClass: () => Promise.resolve(),
+}))
+class FakeClass extends HTMLElement {
+  readonly = false
+  schemaResolver: unknown = null
+  delegates = {}
+  sources: unknown[] = []
+  setSource(source: unknown) {
+    this.sources.push(source)
+  }
+}
+beforeAll(() => {
+  if (!customElements.get('urban-class')) customElements.define('urban-class', FakeClass)
+})
+const CLASS_DIAGRAM = {
+  mermaid: 'classDiagram\n  class Order\n  class Customer\n  Order --> "1" Customer : customer\n',
+  extend: {
+    version: 1,
+    items: {
+      Order: { contenu: 'reference', reference: { cle: 'app/order.schema.yaml', type: 'raw', nom: 'Order' } },
+      Customer: { contenu: 'reference', reference: { cle: 'app/customer.schema.yaml', type: 'raw', nom: 'Customer' } },
+    },
+  },
+  center: 'Order',
+  depth: 1,
+  truncated: false,
+  classes: [
+    { id: 'Order', slug: 'app', file: 'order.schema.yaml', title: 'Order', external: false, folder: 'src/Domain' },
+    { id: 'Customer', slug: 'app', file: 'customer.schema.yaml', title: 'Customer', external: false, folder: 'src/Domain/Sub' },
+  ],
+}
 
 const SOURCES = {
   sources: [
@@ -436,6 +473,7 @@ function mockApi(sources = SOURCES, declared: unknown = DECLARED) {
             : { ...TREE, mode: u.searchParams.get('mode') }
       else if (u.pathname.endsWith('/folder')) body = folderBody(u.searchParams.get('path') ?? '')
       else if (u.pathname.endsWith('/graph')) body = GRAPH
+      else if (u.pathname.endsWith('/class-diagram')) body = CLASS_DIAGRAM
       else if (u.pathname.endsWith('/incoming')) body = { incoming: DETAIL.incoming }
       else if (u.pathname.endsWith('/descendants')) body = { descendants: DESCENDANTS.value }
       else if (u.pathname.endsWith('/curation/retain-many')) body = { ok: true, commit: 'abc', retained: [] }
@@ -1255,6 +1293,32 @@ describe('RawExplorer', () => {
     expect(loc).toContain('view=list')
     expect(loc).not.toContain('back=')
     expect(loc).toContain('path=src')
+  })
+
+  it('diagramme de classes : à côté du graphe, même centre ; un clic ouvre l’objet sans recentrer', async () => {
+    const calls = mockApi()
+    const user = userEvent.setup()
+    renderExplorer('/sources?tab=raw&source=app&path=src%2FDomain&sel=order.schema.yaml&view=graph')
+    await screen.findByText('customer · 1')
+    await user.click(screen.getByRole('button', { name: 'Diagramme de classes' }))
+    expect(screen.getByTestId('loc').textContent).toContain('rendu=classes')
+    expect(screen.getByRole('button', { name: 'Diagramme de classes' })).toHaveAttribute('aria-pressed', 'true')
+    await waitFor(() => expect((document.querySelector('urban-class') as FakeClass | null)?.sources).toHaveLength(1))
+    expect(calls.some((c) => c.includes('/raw-explorer/app/class-diagram?mode=origin&depth=1&file=order.schema.yaml'))).toBe(true)
+    const element = document.querySelector('urban-class') as FakeClass
+    expect(element.readonly).toBe(true)
+    act(() => {
+      element.dispatchEvent(new CustomEvent('urban-class-select', { detail: { items: [{ kind: 'class', id: 'Customer' }] }, cancelable: true }))
+    })
+    const loc = screen.getByTestId('loc').textContent ?? ''
+    expect(loc).toContain('sel=customer.schema.yaml')
+    expect(loc).toContain('path=src%2FDomain%2FSub')
+    expect(loc).toContain('center=app%2Forder.schema.yaml')
+    expect(loc).toContain('rendu=classes')
+    // Retour au graphe des références.
+    await user.click(screen.getByRole('button', { name: 'Graphe des références' }))
+    expect(screen.getByTestId('loc').textContent).not.toContain('rendu=')
+    expect(await screen.findByRole('img', { name: /Graphe des références/ })).toBeInTheDocument()
   })
 
   it('graphe : les filtres masquent une catégorie de liens sans recharger', async () => {
