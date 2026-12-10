@@ -141,6 +141,72 @@ def test_modele_objet_supprime_change_l_empreinte_sans_erreur(tmp_path: Path) ->
     assert _print(root, MODELS, "vue") != first
 
 
+def _write(root: Path, rel: str, text: str) -> None:
+    (root / rel).parent.mkdir(parents=True, exist_ok=True)
+    (root / rel).write_text(text, encoding="utf-8")
+
+
+def test_modele_le_nom_ecrit_est_celui_de_la_regle(tmp_path: Path) -> None:
+    """Le fichier de règles du modèle dit quelle valeur de l'objet s'écrit sur le nœud : le
+    bloc de son type, sinon de son type ArchiMate, sinon `defaut`. Le `nom` ne compte plus
+    quand la règle écrit autre chose ; la valeur désignée compte."""
+    root = _space(tmp_path)
+    _write(
+        root,
+        "cartographie/regles/standard.rules.yaml",
+        "defaut:\n  name: $.cle\nelements:\n- type: application\n  name: $.proprietes.libelle\n",
+    )
+    alpha = "application/app-alpha.yaml"
+    _object(root, alpha, OBJECTS[alpha] + "proprietes:\n  libelle: Libellé A\n")
+    first = _print(root, MODELS, "vue")
+    _object(root, alpha, _renamed(alpha, "Alpha 2") + "proprietes:\n  libelle: Libellé A\n")
+    beta = "document-metier/obj-beta.yaml"
+    _object(root, beta, _renamed(beta, "Beta 2"))
+    assert _print(root, MODELS, "vue") == first
+    _object(root, alpha, OBJECTS[alpha] + "proprietes:\n  libelle: Libellé B\n")
+    assert _print(root, MODELS, "vue") != first
+
+
+def test_modele_regle_du_type_archimate(tmp_path: Path) -> None:
+    """Un bloc rangé sous le type ArchiMate du type de l'espace (`x-archimate`)."""
+    root = _space(tmp_path)
+    _write(
+        root,
+        "cartographie/types/application.schema.yaml",
+        "title: Application\nx-archimate: ApplicationComponent\ntype: object\n",
+    )
+    _write(
+        root,
+        "cartographie/regles/standard.rules.yaml",
+        "elements:\n- type: ApplicationComponent\n  name: $.proprietes.libelle\n",
+    )
+    alpha = "application/app-alpha.yaml"
+    first = _print(root, MODELS, "vue")
+    _object(root, alpha, _renamed(alpha, "Alpha 2"))
+    assert _print(root, MODELS, "vue") == first
+    _object(root, alpha, OBJECTS[alpha] + "proprietes:\n  libelle: Libellé\n")
+    assert _print(root, MODELS, "vue") != first
+
+
+def test_modele_etiquettes_du_type_de_relation(tmp_path: Path) -> None:
+    """Les étiquettes d'un type de relation (`etiquettes` de son fichier d'extension,
+    ticket 159bdc09) s'écrivent sur le trait : la valeur qu'elles désignent compte ; une
+    étiquette en texte fixe ne dépend pas de l'objet."""
+    root = _space(tmp_path)
+    _write(
+        root,
+        "cartographie/types/acces.extend.yaml",
+        "etiquettes:\n- valeur: $.proprietes.debit\n- valeur: Texte fixe\n",
+    )
+    rel = "acces/rel-alpha-beta.yaml"
+    _object(root, rel, OBJECTS[rel] + "proprietes:\n  debit: faible\n  note: a\n")
+    first = _print(root, MODELS, "vue")
+    _object(root, rel, OBJECTS[rel] + "proprietes:\n  debit: faible\n  note: b\n")
+    assert _print(root, MODELS, "vue") == first
+    _object(root, rel, OBJECTS[rel] + "proprietes:\n  debit: fort\n  note: b\n")
+    assert _print(root, MODELS, "vue") != first
+
+
 def test_processus_noms_des_elements_rattaches(tmp_path: Path) -> None:
     """Un couloir, une piscine, un objet de données montrent le nom de leur objet ; le
     processus métier détaillé et la collaboration ne sont pas dessinés (bpmn-js ne trace ni

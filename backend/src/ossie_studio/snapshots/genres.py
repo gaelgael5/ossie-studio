@@ -23,6 +23,12 @@ décision de Gael du 10 décembre 2026 : « oui ») : renommer un objet change l
 toucher au document. L'empreinte compte donc ces noms (`shows`), et eux seuls : une autre
 propriété d'un objet, que l'image ne montre pas, ne demande pas de recalcul. Les objets
 désignés se lisent un par un, jamais toute la cartographie.
+
+Le nom qu'un modèle écrit sur un nœud ou un trait est celui que désigne sa règle (`name`
+du fichier de règles, `$.nom` par défaut), et les étiquettes d'un type de relation
+(`x-etiquettes`) s'écrivent sur le trait : l'empreinte suit les valeurs de ces chemins,
+pas le seul `nom`. Un processus et une décision montrent le `nom` de l'objet
+(`referenced_objects`).
 """
 
 from __future__ import annotations
@@ -46,17 +52,24 @@ from ossie_studio.cartographie.diagram import (
     GRAPHIC_SUFFIX,
     MODEL_SUFFIX,
     MODELS_DIR,
+    VALUE_PATH,
+    Rules,
     diagram_path,
     graphic_path,
     parse_diagram,
+    parse_rules,
 )
 from ossie_studio.cartographie.errors import CartographieError
+from ossie_studio.cartographie.labels import parse_labels
 from ossie_studio.cartographie.model import (
     OBJECTS_DIR,
+    TYPES_DIR,
     is_valid_key,
     object_location,
     object_path,
     parse_object,
+    parse_type,
+    type_path,
 )
 from ossie_studio.cartographie.process import (
     PROCESS_SUFFIX,
@@ -80,17 +93,24 @@ from ossie_studio.slugs import is_valid_slug
 from ossie_studio.snapshots.pointers import POINTERS_KEY
 from ossie_studio.tree_guard import is_plain_dir
 
+# Le chemin du nom d'un objet : ce que montrent un processus, une décision, et la règle par
+# défaut d'un modèle (`diagram.default_rule`).
+NAME_PATH = "$.nom"
+
 
 @dataclass(frozen=True, order=True)
 class Shown:
     """Un objet de la cartographie dont l'image montre le nom, tel que le document le
     désigne (ticket 540dbded) : sa clé, et son type quand le document le donne. `by_key` :
     introuvable par son type, l'objet se cherche par sa clé seule, comme à l'ouverture d'un
-    processus ou d'une décision (`resolve_reference`) ; un modèle cite le fichier même."""
+    processus ou d'une décision (`resolve_reference`) ; un modèle cite le fichier même.
+    `paths` : les valeurs de l'objet que l'image écrit (son nom, ou ce que désignent la
+    règle du modèle et les étiquettes de son type)."""
 
     key: str
     type: str = ""
     by_key: bool = True
+    paths: tuple[str, ...] = (NAME_PATH,)
 
 
 @dataclass(frozen=True)
@@ -161,23 +181,84 @@ def _beside(folder: str) -> Callable[[str], str]:
 
 def _model_shows(root: Path, slug: str) -> list[Shown]:
     """Les objets qu'une vue du modèle dessine (nœuds et connexions), par le fichier que le
-    modèle charge pour chacun (`documents`) : le composant y lit le nom (règle par défaut
-    `name` ← `$.nom`). Un objet chargé qu'aucune vue ne place n'est pas dessiné."""
+    modèle charge pour chacun (`documents`), avec les chemins que le composant y lit pour
+    écrire le nœud ou le trait (`_ModelLabels`). Un objet chargé qu'aucune vue ne place
+    n'est pas dessiné."""
+    files = DiskFiles(root)
     rel = diagram_path(slug)
     try:
-        diagram = parse_diagram(DiskFiles(root).read_text(rel), rel)
+        diagram = parse_diagram(files.read_text(rel), rel)
     except (OSError, UnicodeDecodeError, CartographieError):
         return []
-    drawn: set[str] = set()
+    nodes: set[str] = set()
+    lines: set[str] = set()
     for view in diagram.views:
-        drawn.update(node.element.lower() for _where, node in view.walk() if node.element)
-        drawn.update(c.relationship.lower() for c in view.connections)
+        nodes.update(node.element.lower() for _where, node in view.walk() if node.element)
+        lines.update(c.relationship.lower() for c in view.connections)
+    labels = _ModelLabels(files, diagram.rules)
     shown: list[Shown] = []
     for doc in dict.fromkeys(diagram.documents):
         place = object_location(doc)
-        if place is not None and place[1] in drawn and object_path(*place) == doc:
-            shown.append(Shown(place[1].upper(), place[0], by_key=False))
+        if place is None or object_path(*place) != doc:
+            continue
+        type_slug, stem = place
+        if stem in nodes or stem in lines:
+            paths = labels.paths(type_slug, relation=stem not in nodes)
+            shown.append(Shown(stem.upper(), type_slug, by_key=False, paths=paths))
     return shown
+
+
+class _ModelLabels:
+    """Ce que le composant écrit sur un nœud ou un trait d'un modèle : le `name` de la
+    règle de l'objet (bloc de son type, sinon de son type ArchiMate, sinon `defaut`, comme
+    `diagram.rule_block` ; `$.nom` sans fichier de règles lisible ni bloc `defaut`), et
+    pour une relation les étiquettes de son type (`x-etiquettes`, ticket 159bdc09), écrites
+    sur le trait. Seuls les chemins (`$.…`) comptent : un texte fixe ne dépend pas de
+    l'objet. Le fichier de règles et ceux d'un type se lisent une fois par modèle."""
+
+    def __init__(self, files: DiskFiles, rules_rel: str) -> None:
+        self.files = files
+        self.rules = self._rules(rules_rel)
+        self._archimate: dict[str, str] = {}
+
+    def _rules(self, rel: str) -> Rules:
+        try:
+            return parse_rules(self.files.read_text(rel), rel)
+        except (OSError, UnicodeDecodeError, CartographieError):
+            return Rules()
+
+    def _archimate_of(self, type_slug: str) -> str:
+        if type_slug not in self._archimate:
+            try:
+                found = parse_type(type_slug, self.files.read_text(type_path(type_slug)))
+                self._archimate[type_slug] = found.archimate
+            except (OSError, UnicodeDecodeError, CartographieError):
+                self._archimate[type_slug] = ""
+        return self._archimate[type_slug]
+
+    def _name(self, type_slug: str, relation: bool) -> object:
+        section = self.rules.relationships if relation else self.rules.elements
+        by_type = {str(b.get("type")): b for b in section if isinstance(b, dict)}
+        for candidate in (type_slug, self._archimate_of(type_slug)):
+            block = by_type.get(candidate) if candidate else None
+            if block is not None and "name" in block:
+                return block["name"]
+        default = self.rules.default
+        return default.get("name") if isinstance(default, dict) else NAME_PATH
+
+    def _labels(self, type_slug: str) -> list[str]:
+        try:
+            data = yaml.safe_load(self.files.read_text(f"{TYPES_DIR}/{type_slug}{EXTEND_SUFFIX}"))
+            found = parse_labels(data) if isinstance(data, dict) else []
+        except (OSError, UnicodeDecodeError, yaml.YAMLError, CartographieError):
+            return []
+        return [label.value for label in found]
+
+    def paths(self, type_slug: str, *, relation: bool) -> tuple[str, ...]:
+        values = [self._name(type_slug, relation)]
+        if relation:
+            values += self._labels(type_slug)
+        return tuple(dict.fromkeys(v for v in values if isinstance(v, str) and VALUE_PATH.match(v)))
 
 
 def _references(
@@ -281,14 +362,18 @@ def fingerprint(root: Path, genre: Genre, key: str) -> str | None:
             digest.update(b"\x01absent" if data is None else data)
         digest.update(b"\0")
     if genre.shows is not None:
-        # Ticket 540dbded : le nom à jour de chaque objet montré, ou son absence.
+        # Ticket 540dbded : ce que l'image écrit de chaque objet montré (son nom, ou les
+        # valeurs que désignent la règle du modèle et les étiquettes), ou son absence.
         digest.update(b"\x02noms\0")
-        for spot, place, name in shown_names(root, genre, key):
+        for spot, place, values in shown_names(root, genre, key):
             digest.update(f"{spot.type}/{spot.key}\0{place or ''}\0".encode())
             if place is None:
                 digest.update(b"\x01absent")
+            elif values is None:
+                digest.update(b"\x01illisible")
             else:
-                digest.update(b"\x01illisible" if name is None else name.encode("utf-8"))
+                for shown_path, value in zip(spot.paths, values, strict=True):
+                    digest.update(f"{shown_path}\0{value}\0".encode())
             digest.update(b"\0")
     return digest.hexdigest()
 
@@ -328,11 +413,22 @@ class _Objects:
         ]
         return found[0] if len(found) == 1 else None
 
-    def name(self, rel: str) -> str | None:
+    def values(self, rel: str, paths: tuple[str, ...]) -> tuple[str, ...] | None:
+        """La valeur de chaque chemin dans l'objet, en JSON stable (`null` : absente) ;
+        None si le fichier est illisible."""
         try:
-            return parse_object(self.files.read_text(rel)).name
+            data = parse_object(self.files.read_text(rel)).document()
         except (OSError, UnicodeDecodeError, CartographieError):
             return None
+        return tuple(_value_at(data, path) for path in paths)
+
+
+def _value_at(data: dict[str, Any], path: str) -> str:
+    """La valeur d'un chemin `$.a.b` (la grammaire du composant, `VALUE_PATH`)."""
+    value: Any = data
+    for part in path.split(".")[1:]:
+        value = value.get(part) if isinstance(value, dict) else None
+    return json.dumps(value, sort_keys=True, ensure_ascii=False, default=str)
 
 
 def shown_objects(
@@ -346,11 +442,14 @@ def shown_objects(
     return [(spot, objects.resolve(spot)) for spot in sorted(set(genre.shows(root, key)))]
 
 
-def shown_names(root: Path, genre: Genre, key: str) -> list[tuple[Shown, str | None, str | None]]:
-    """`shown_objects`, avec le nom lu dans chaque fichier (None : illisible)."""
+def shown_names(
+    root: Path, genre: Genre, key: str
+) -> list[tuple[Shown, str | None, tuple[str, ...] | None]]:
+    """`shown_objects`, avec les valeurs montrées lues dans chaque fichier (None :
+    introuvable ou illisible)."""
     objects = _Objects(root)
     return [
-        (spot, rel, objects.name(rel) if rel is not None else None)
+        (spot, rel, objects.values(rel, spot.paths) if rel is not None else None)
         for spot, rel in shown_objects(root, genre, key, objects)
     ]
 
