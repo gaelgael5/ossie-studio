@@ -2847,6 +2847,14 @@ td .raw-ref-menu {
 .snapshot-result .input {
   width: 100%;
 }
+/* Image recalculée à la publication, montrée avant la fusion (ticket 417b9411). */
+.snapshot-sync-preview {
+  max-width: min(480px, 100%);
+  height: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+}
 @media (max-width: 900px) {
   .snapshot-body {
     grid-template-columns: minmax(0, 1fr);

@@ -25,6 +25,7 @@ import { ImpactsSection } from '../components/ImpactsSection'
 import { MergeDialog } from '../components/MergeDialog'
 import { PageHeader } from '../components/PageHeader'
 import { PublicationQueue } from '../components/PublicationQueue'
+import { SnapshotSyncSection } from '../snapshots/SnapshotSyncSection'
 import { useCommitMessage } from './useCommitMessage'
 import {
   PublicationFiles,
@@ -483,6 +484,8 @@ export function PublishPage() {
         </DraftRevertProvider>
         {opened ? <MergeDialog spaceId={spaceId} branchId={branchId} path={opened} onClose={() => setOpened(null)} /> : null}
         <ImpactsSection spaceId={spaceId} branchId={branchId} />
+        {/* Images exposées sur des sites tiers à recalculer avant de publier (ticket 417b9411). */}
+        <SnapshotSyncSection spaceId={spaceId} branchId={branchId} />
         {credentialIssue ? (
           <div className="stack stack-tight">
             <p className="text-warn">{t('publishCredentialHint')}</p>

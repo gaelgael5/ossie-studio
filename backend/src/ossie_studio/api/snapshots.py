@@ -1,12 +1,16 @@
 """Exposer un diagramme sur un site tiers : clichés cadrés et liens par GUID (epic
 be2785a7, ticket 713ea657).
 
-Deux routeurs :
+Trois routeurs :
 
 - `router`, sous la branche d'un espace : la liste des clichés d'un document (ce que
   l'écran du cadre doit savoir) et la création d'un cliché. Créer demande le droit à part
   « Diagrammes : exposer » (`diagrammes:expose`, sur le modèle de « Contrats : diffuser »)
-  en plus de celui de lire le document.
+  en plus de celui de lire le document. L'image d'un cliché s'y relit aussi, avec un compte
+  (aperçu, sans toucher à la date du dernier chargement).
+- `draft_router`, sous le brouillon (ticket 417b9411) : les clichés que la publication du
+  brouillon demande de resynchroniser, et le dépôt d'une image recalculée, qui attend la
+  fusion (`snapshots.sync`).
 - `public_router`, sans compte : `/public/cliches/<guid>.<format>` rend l'image telle
   quelle, avec le bon type, et note la date du dernier chargement sans retarder la
   réponse. Un GUID inconnu ou une image absente : 404 nu, qui ne dit rien.
@@ -34,7 +38,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, BackgroundTasks, Form, Query, Request, Response, UploadFile
 
 from ossie_studio.api.cartographie import api_error, cartographie_target
-from ossie_studio.api.common import CurrentUser
+from ossie_studio.api.common import CurrentUser, SpacesRead
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
 from ossie_studio.audit.service import CREATED, audited
 from ossie_studio.cartographie.errors import CartographieError
@@ -43,7 +47,7 @@ from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
 from ossie_studio.models import User
 from ossie_studio.profiles.service import load_capabilities
-from ossie_studio.snapshots.frame import Frame, FrameError, settings_payload
+from ossie_studio.snapshots.frame import IMAGE_SCALE, Frame, FrameError, settings_payload
 from ossie_studio.snapshots.genres import Genre, fingerprint, genre_of
 from ossie_studio.snapshots.image import (
     CONTENT_TYPES,
@@ -56,7 +60,15 @@ from ossie_studio.snapshots.image import (
     check_image,
 )
 from ossie_studio.snapshots.pointers import add_pointer, read_pointers
-from ossie_studio.snapshots.store import Snapshot, SnapshotStore, new_snapshot_id, now_iso
+from ossie_studio.snapshots.store import (
+    Snapshot,
+    SnapshotStore,
+    audit_id,
+    is_fingerprint,
+    new_snapshot_id,
+    now_iso,
+)
+from ossie_studio.snapshots.sync import STALE, SYNCED, SyncItem, draft_sync
 from ossie_studio.spaces.workdir import WorkdirError
 
 PUBLIC_PREFIX = "/public/cliches"
@@ -65,18 +77,16 @@ AUDIT_TYPE = "diagram_snapshot"
 _VIEW_MAX = 200
 
 router = APIRouter(prefix="/api/spaces/{space_id}/branches/{branch_id}/cliches")
+draft_router = APIRouter(prefix="/api/spaces/{space_id}/branches/{branch_id}/draft/cliches")
 public_router = APIRouter(prefix=PUBLIC_PREFIX)
+# Qui publie ou relit resynchronise : le recalcul ne crée pas d'exposition nouvelle, il
+# reprend celle qui existe avec ses paramètres (ticket 417b9411).
+_RESYNC = frozenset({"spaces:publish", "spaces:pr_merge"})
 
 
 def public_path(snapshot: Snapshot) -> str:
     """L'adresse du lien, sans l'origine (l'écran la préfixe, comme pour un contrat)."""
     return f"{PUBLIC_PREFIX}/{snapshot.id}.{snapshot.format}"
-
-
-def audit_id(snapshot_id: str) -> str:
-    """L'identifiant d'un cliché au journal d'audit : une empreinte de son GUID, jamais le
-    GUID lui-même, qui suffit à ouvrir l'image. Elle relie la création et la suppression."""
-    return hashlib.sha256(snapshot_id.encode("ascii")).hexdigest()[:16]
 
 
 def snapshot_store(request: Request) -> SnapshotStore:
@@ -277,6 +287,152 @@ async def create_snapshot(
     ):  # fmt: skip
         pass
     return {**_item(store, snapshot, True), "revision": revision}
+
+
+# --- Un cliché de la branche, avec un compte ---------------------------------------------
+
+
+async def _snapshot_of(
+    request: Request, conn: ConnDep, user: User, space_id: uuid.UUID, branch_id: uuid.UUID,
+    snapshot_id: str,
+) -> tuple[Snapshot, Genre, set[str]]:  # fmt: skip
+    """Le cliché de cette branche (404 s'il est d'ailleurs ou inconnu) et les capacités de
+    la personne ; 403 sans le droit de lire son document."""
+    snapshot = await asyncio.to_thread(snapshot_store(request).get, snapshot_id)
+    if snapshot is None or (snapshot.space_id, snapshot.branch_id) != (
+        str(space_id),
+        str(branch_id),
+    ):
+        raise ApiError("not_found", status_code=404)
+    kind = genre_of(snapshot.genre)
+    if kind is None:
+        raise ApiError("not_found", status_code=404)
+    return snapshot, kind, await _capabilities(conn, user, space_id, kind)
+
+
+# L'aperçu, sur l'origine d'Ossie : mêmes protections que le lien public, jamais gardé
+# par un cache partagé.
+_PREVIEW_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": (
+        "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; sandbox"
+    ),
+    "Cache-Control": "private, no-cache",
+}
+
+
+@router.get("/{snapshot_id}/image")
+async def snapshot_image(
+    request: Request,
+    conn: ConnDep,
+    user: CurrentUser,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    snapshot_id: str,
+    fp: Annotated[str | None, Query(alias="empreinte")] = None,
+) -> Response:
+    """L'image exposée d'un cliché, ou celle recalculée pour le contenu `empreinte` qui
+    attend la fusion (ticket 417b9411). Ne note pas de chargement : ce n'est pas un lecteur
+    du site tiers."""
+    snapshot, _kind, _held = await _snapshot_of(
+        request, conn, user, space_id, branch_id, snapshot_id
+    )
+    store = snapshot_store(request)
+    if fp is None:
+        data = await asyncio.to_thread(store.read_image, snapshot)
+    else:
+        data = await asyncio.to_thread(store.read_pending, snapshot, fp)
+    if data is None:
+        raise ApiError("not_found", status_code=404)
+    return Response(
+        content=data, media_type=CONTENT_TYPES[snapshot.format], headers=_PREVIEW_HEADERS
+    )
+
+
+# --- Resynchroniser à la publication (ticket 417b9411) -----------------------------------
+
+
+def _sync_item(item: SyncItem) -> dict[str, Any]:
+    snapshot = item.snapshot
+    return {
+        "id": snapshot.id,
+        "state": item.state,
+        "genre": snapshot.genre,
+        "key": snapshot.key,
+        "document": snapshot.document,
+        "view": snapshot.view,
+        "format": snapshot.format,
+        "frame": snapshot.frame.as_dict(),
+        "path": public_path(snapshot),
+        "computed_at": snapshot.computed_at,
+        "fingerprint": item.fingerprint,
+    }
+
+
+@draft_router.get("")
+async def draft_snapshots(
+    request: Request,
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: SpacesRead,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+) -> dict[str, object]:
+    """Les clichés que la publication du brouillon concerne : à resynchroniser (elle est
+    bloquée), resynchronisés (l'image attend la fusion), ou dont le lien va disparaître
+    (document supprimé). Un cliché à jour n'y figure pas."""
+    items = await draft_sync(conn, crypto, workdir, snapshot_store(request), space_id, branch_id)
+    held = await load_capabilities(conn, user, space_id)
+    readable = [
+        i
+        for i in items
+        if (kind := genre_of(i.snapshot.genre)) is not None and kind.read_capability in held
+    ]
+    return {
+        "items": [_sync_item(i) for i in readable],
+        "stale": sum(1 for i in readable if i.state == STALE),
+        "scale": IMAGE_SCALE,
+    }
+
+
+@draft_router.post("/{snapshot_id}/resync")
+async def resync_snapshot(
+    request: Request,
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: SpacesRead,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    snapshot_id: str,
+    expected: Annotated[str, Form(alias="empreinte")],
+    image: UploadFile,
+) -> dict[str, object]:
+    """Dépose l'image d'un cliché recalculée par l'écran, avec les paramètres de l'index,
+    sur le contenu qui va être publié (`empreinte`, relue ici dans le brouillon). Elle
+    attend la fusion : le lien sert l'image d'avant jusque-là."""
+    snapshot, kind, held = await _snapshot_of(request, conn, user, space_id, branch_id, snapshot_id)
+    if not _RESYNC & held:
+        raise ApiError("forbidden", status_code=403)
+    if not is_fingerprint(expected):
+        raise ApiError(
+            "invalid_request", status_code=422, problems=[{"field": "empreinte", "type": "format"}]
+        )
+    target = await cartographie_target(conn, crypto, workdir.merged(), space_id, branch_id, user)
+    current: str | None = await _read(
+        target, lambda root: fingerprint(root, kind, snapshot.key), published=False
+    )
+    if current != expected:
+        raise ApiError(
+            "snapshot_document_changed", status_code=409, genre=snapshot.genre, key=snapshot.key
+        )
+    if current == snapshot.fingerprint:
+        # Le contenu à publier est celui de l'image exposée : rien à recalculer.
+        return {"id": snapshot.id, "state": "ok", "fingerprint": current}
+    data = await _image(image, snapshot.format, snapshot.frame)
+    await asyncio.to_thread(snapshot_store(request).save_pending, snapshot, current, data)
+    return {"id": snapshot.id, "state": SYNCED, "fingerprint": current}
 
 
 # --- Lien public, sans compte ------------------------------------------------------------

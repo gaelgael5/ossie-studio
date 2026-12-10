@@ -5742,6 +5742,34 @@ function snapshotsPath(spaceId: string, branchId: string): string {
   return `/api/spaces/${spaceId}/branches/${branchId}/cliches`
 }
 
+/** D'où un cliché tire son dessin : la version publiée (le prendre, ticket 713ea657) ou le
+ * contenu qui va être publié (le recalculer à la publication, ticket 417b9411). */
+export type SnapshotSource = 'published' | 'merged'
+
+/** Un cliché que la publication du brouillon concerne (ticket 417b9411) : à recalculer
+ * (`stale`, la publication est bloquée), recalculé en attente de la fusion (`synced`), ou
+ * dont le lien va disparaître avec son document (`removed`). */
+export interface SnapshotSyncItem {
+  id: string
+  state: 'stale' | 'synced' | 'removed'
+  genre: SnapshotGenre
+  key: string
+  document: string
+  view: string | null
+  format: 'png' | 'svg'
+  frame: SnapshotFrameValue
+  path: string
+  computed_at: string
+  /** L'empreinte du contenu qui va être publié ; null pour un document supprimé. */
+  fingerprint: string | null
+}
+
+export interface SnapshotSyncList {
+  items: SnapshotSyncItem[]
+  stale: number
+  scale: number
+}
+
 export const api = {
   getLicences: () => apiFetch<{ server: LicenceFile | null }>('/api/licences'),
   getAbout: () => apiFetch<AboutInfo>('/api/about'),
@@ -6782,9 +6810,11 @@ export const api = {
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/modeles/${encodeURIComponent(slug)}`,
     ),
   /** Le modèle hydraté que reçoit le composant (forme fixée par son contrat). */
-  getCartoModelHydrated: (spaceId: string, branchId: string, slug: string, published = false) =>
+  // `view` impose la vue lue, quel que soit le choix de l'écran : la version publiée pour
+  // un cliché (ticket 713ea657), le brouillon pour le recalculer à la publication (417b9411).
+  getCartoModelHydrated: (spaceId: string, branchId: string, slug: string, view?: SnapshotSource) =>
     apiFetch<Record<string, unknown>>(
-      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/modeles/${encodeURIComponent(slug)}/hydrate${published ? '?view=published' : ''}`,
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/modeles/${encodeURIComponent(slug)}/hydrate${view ? `?view=${view}` : ''}`,
     ),
   /** Les clichés d'un document et ce que l'écran du cadre doit savoir (ticket 713ea657). */
   listSnapshots: (spaceId: string, branchId: string, genre: SnapshotGenre, key: string) =>
@@ -6802,6 +6832,26 @@ export const api = {
     form.append('empreinte', body.fingerprint)
     form.append('image', body.image, `cliche.${body.format}`)
     return apiUpload<SnapshotItem & { revision: string | null }>(snapshotsPath(spaceId, branchId), form, 'POST')
+  },
+  /** L'image d'un cliché vue avec un compte : l'image exposée, ou celle recalculée pour le
+   * contenu `fingerprint` qui attend la fusion (ticket 417b9411). */
+  snapshotImageUrl: (spaceId: string, branchId: string, id: string, fingerprint?: string) =>
+    `${snapshotsPath(spaceId, branchId)}/${encodeURIComponent(id)}/image${
+      fingerprint ? `?empreinte=${encodeURIComponent(fingerprint)}` : ''
+    }`,
+  /** Les clichés que la publication du brouillon concerne (ticket 417b9411). */
+  draftSnapshots: (spaceId: string, branchId: string) =>
+    apiFetch<SnapshotSyncList>(`/api/spaces/${spaceId}/branches/${branchId}/draft/cliches`),
+  /** Dépose l'image recalculée d'un cliché ; elle attend la fusion pour être servie. */
+  resyncSnapshot: (spaceId: string, branchId: string, id: string, fingerprint: string, image: Blob, format: string) => {
+    const form = new FormData()
+    form.append('empreinte', fingerprint)
+    form.append('image', image, `cliche.${format}`)
+    return apiUpload<{ id: string; state: 'ok' | 'synced'; fingerprint: string }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/draft/cliches/${encodeURIComponent(id)}/resync`,
+      form,
+      'POST',
+    )
   },
   /** La boîte à outils d'une vue ; les relations proposées sont celles entre les éléments
    * du modèle (`elements`), moins celles déjà posées dans la vue (`placed`), ticket da6d73de. */

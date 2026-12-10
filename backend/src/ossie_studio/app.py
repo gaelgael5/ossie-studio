@@ -127,6 +127,7 @@ from ossie_studio.api.shelf import router as api_shelf_router
 from ossie_studio.api.signup import router as api_signup_router
 from ossie_studio.api.signup_configs import router as api_signup_configs_router
 from ossie_studio.api.signup_settings import router as api_signup_settings_router
+from ossie_studio.api.snapshots import draft_router as api_snapshots_draft_router
 from ossie_studio.api.snapshots import public_router as snapshots_public_router
 from ossie_studio.api.snapshots import router as api_snapshots_router
 from ossie_studio.api.sources import router as api_sources_router
@@ -468,6 +469,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(contrats_public_page_router)
     # Clichés de diagramme : liste et création, puis le lien public sans compte (713ea657).
     app.include_router(api_snapshots_router)
+    # Resynchronisation à la publication du brouillon (417b9411).
+    app.include_router(api_snapshots_draft_router)
     app.include_router(snapshots_public_router)
     # Version par URL (ticket 88b24cc4).
     app.include_router(api_contrats_url_router)

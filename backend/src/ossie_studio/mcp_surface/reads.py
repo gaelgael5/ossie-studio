@@ -159,6 +159,8 @@ async def get_publish_readiness(ctx: PrimitiveContext, args: BranchArgs) -> dict
             user,
             space.id,
             branch.id,
+            # Clichés à resynchroniser (ticket 417b9411) : l'agent lit la même chose que la page.
+            snapshots=getattr(ctx.state, "snapshots", None),
         )
     except ApiError as exc:
         raise PrimitiveError(exc.code) from None

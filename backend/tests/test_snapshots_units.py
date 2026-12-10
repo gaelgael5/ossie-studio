@@ -25,8 +25,8 @@ from ossie_studio.snapshots.pointers import (
 from ossie_studio.snapshots.store import Snapshot, SnapshotStore, new_snapshot_id, now_iso
 
 
-def png(width: int, height: int, *, tail: bytes = b"") -> bytes:
-    """Un PNG valide, transparent, de cette taille."""
+def png(width: int, height: int, *, tail: bytes = b"", fill: int = 0) -> bytes:
+    """Un PNG valide de cette taille, transparent ; `fill` donne un autre contenu."""
 
     def chunk(kind: bytes, body: bytes) -> bytes:
         return (
@@ -34,7 +34,7 @@ def png(width: int, height: int, *, tail: bytes = b"") -> bytes:
         )
 
     header = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
-    rows = b"".join(b"\0" + b"\0" * (width * 4) for _ in range(height))
+    rows = b"".join(b"\0" + bytes([fill]) * (width * 4) for _ in range(height))
     return (
         b"\x89PNG\r\n\x1a\n"
         + chunk(b"IHDR", header)

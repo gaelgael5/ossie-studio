@@ -54,6 +54,9 @@ export function withDraftView(path: string, method: string | undefined): string 
   const match = BRANCH_PATH.exec(path)
   // Les routes du brouillon lui-même (…/branches/<id>/draft…) restent telles quelles.
   if (!match || /\/branches\/[^/?]+\/draft(?:[/?]|$)/.test(path)) return path
+  // Une lecture qui nomme sa vue la garde : le recalcul d'un cliché à la publication lit le
+  // contenu qui va être publié, quelle que soit la vue choisie à l'écran (ticket 417b9411).
+  if (/[?&]view=/.test(path)) return path
   if (readDraftView(match[1] ?? null) !== 'published') return path
   return `${path}${path.includes('?') ? '&' : '?'}view=published`
 }

@@ -115,6 +115,15 @@ class DraftWorkdir:
         # charge (interblocage). Hors requête (tests, outils), le pool sert.
         self._conn = conn
 
+    def merged(self) -> DraftWorkdir:
+        """La même personne sur la même branche, vue avec son brouillon quoi qu'ait demandé
+        l'écran : ce qui va être publié (clichés à resynchroniser, ticket 417b9411)."""
+        if not self.published_only:
+            return self
+        return DraftWorkdir(
+            self._manager, self._views, self._pool, self.user_id, self.branch_id, conn=self._conn
+        )
+
     @asynccontextmanager
     async def _db(self) -> AsyncIterator[asyncpg.Connection]:
         if self._conn is not None:

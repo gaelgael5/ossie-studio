@@ -162,6 +162,20 @@ export function cropSvg(svg: string, frame: Frame, scale: number, background = '
   return new XMLSerializer().serializeToString(doc)
 }
 
+/** L'image d'un cliché : la zone du cadre dans le dessin, en SVG telle quelle ou rendue en PNG
+ * à `scale` fois le cadre. Sert à la prise (ticket 713ea657) et au recalcul à la publication
+ * (ticket 417b9411), pour que les deux donnent la même image avec les mêmes paramètres. */
+export async function snapshotImage(
+  drawingSvg: string,
+  frame: Frame,
+  scale: number,
+  format: 'png' | 'svg',
+  raster: (svg: string, size: FrameSize) => Promise<Blob> = rasterize,
+): Promise<Blob> {
+  const svg = cropSvg(drawingSvg, frame, scale)
+  return format === 'svg' ? new Blob([svg], { type: 'image/svg+xml' }) : raster(svg, imageSize(frame, scale))
+}
+
 /** Le PNG d'un SVG à cette taille exacte, dessiné par le navigateur (le SVG du composant porte
  * ses styles : rien n'est chargé d'ailleurs). Navigateur seulement : jsdom n'a pas de canevas. */
 export async function rasterize(svg: string, size: FrameSize): Promise<Blob> {

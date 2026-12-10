@@ -10,7 +10,6 @@ import { CopyButton } from '../components/CopyButton'
 import { ErrorList } from '../components/ErrorList'
 import { IconButton } from '../components/IconButton'
 import {
-  cropSvg,
   displayScale,
   drawingPlacement,
   imageSize,
@@ -20,10 +19,11 @@ import {
   presetFrame,
   rasterize as rasterizeSvg,
   resize,
+  snapshotImage,
   zoomBy,
 } from './snapshotFrame'
 import type { Edge, Frame, FrameLimits, FrameSize } from './snapshotFrame'
-import { publishedDrawing } from './snapshotSources'
+import { documentDrawing } from './snapshotSources'
 import type { DrawFn } from './snapshotSources'
 
 // Le cadre d'un cliché (epic be2785a7, ticket 713ea657). La personne voit le dessin de la version
@@ -84,7 +84,7 @@ export function ExposeDialog({
   const limits: FrameLimits = { min: settings.min, max: settings.max, zoomMin: settings.zoom_min, zoomMax: settings.zoom_max }
   const firstSize = settings.presets[0] ?? { width: 800, height: 600 }
   const produce = useMemo<DrawFn>(
-    () => draw ?? publishedDrawing(genre, { spaceId, branchId, key: docKey }),
+    () => draw ?? documentDrawing(genre, { spaceId, branchId, key: docKey }, 'published'),
     [draw, genre, spaceId, branchId, docKey],
   )
   const [view, setView] = useState<string | undefined>(initialView)
@@ -180,8 +180,7 @@ export function ExposeDialog({
   const take = useMutation({
     mutationFn: async () => {
       if (!drawing.data || !frame || !list.fingerprint) throw new Error('snapshot')
-      const svg = cropSvg(drawing.data.svg, frame, settings.scale)
-      const image = format === 'svg' ? new Blob([svg], { type: 'image/svg+xml' }) : await rasterize(svg, imageSize(frame, settings.scale))
+      const image = await snapshotImage(drawing.data.svg, frame, settings.scale, format, rasterize)
       return api.createSnapshot(spaceId, branchId, {
         genre,
         key: docKey,

@@ -10,6 +10,15 @@ describe('withDraftView', () => {
     expect(withDraftView('/api/spaces/s1/branches/b1/draft/impacts', 'GET')).toBe('/api/spaces/s1/branches/b1/draft/impacts')
     window.localStorage.clear()
   })
+
+  it('une lecture qui nomme sa vue la garde (ticket 417b9411 : resynchroniser sur le brouillon)', () => {
+    writeDraftView('b1', 'published')
+    const hydrate = '/api/spaces/s1/branches/b1/cartographie/modeles/m/hydrate'
+    expect(withDraftView(`${hydrate}?view=merged`, 'GET')).toBe(`${hydrate}?view=merged`)
+    expect(withDraftView(`${hydrate}?x=1&view=published`, 'GET')).toBe(`${hydrate}?x=1&view=published`)
+    expect(withDraftView(`${hydrate}?preview=1`, 'GET')).toBe(`${hydrate}?preview=1&view=published`)
+    window.localStorage.clear()
+  })
 })
 
 describe('mergeViewBeforeWrite (bug a512d8c3)', () => {
