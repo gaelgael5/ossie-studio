@@ -63,6 +63,7 @@ from ossie_studio.domains.documents import (
     read_domain,
     read_layout,
     write_added_diagram,
+    write_added_layout,
     write_domain,
     write_layout,
 )
@@ -252,6 +253,14 @@ class LayoutBody(BaseModel):
 class DatasetLayoutBody(BaseModel):
     """Mise en page du diagramme consultable depuis un dataset : `positions`, par nom de
     dataset. L'annexe du composant n'est pas acceptée ici (voir la route)."""
+
+    model_config = ConfigDict(extra="forbid")
+    positions: dict[str, Any]
+
+
+class AddedLayoutBody(BaseModel):
+    """Mise en page d'un diagramme ajouté (ticket 2edcc93e) : `positions`, par clé de
+    dataset (`<domaine>/<dataset>`). Rien d'autre du diagramme ne s'écrit par là."""
 
     model_config = ConfigDict(extra="forbid")
     positions: dict[str, Any]
@@ -1448,8 +1457,9 @@ async def delete_domain_metric(
 # `domaines/<domaine>.<nom>.class.yaml` (diagramme consultable depuis un dataset), par
 # `domains/documents.py`. Une écriture est une modification du brouillon comme une autre.
 #
-# Epic dfd37035, « Attention pour la mise en page » : aucun écran n'alimente ces routes
-# tant que le placement des boîtes par référence n'est pas corrigé dans le composant.
+# Ticket 2edcc93e : avec le mode « host » d'urban-class 1.1.0, les écrans des diagrammes
+# sortent de la lecture seule pour qui peut modifier les diagrammes de classes, et rangent
+# ici la place des boîtes déplacées (sous la clé `place` de chaque entité servie).
 
 
 async def _layout_result[T](call: Awaitable[T], name: str) -> T:
@@ -1817,6 +1827,37 @@ async def save_class_diagram(
 
     result = await _write_added(ctx, user, name, f"diagramme {slug}", change, slug)
     log.info("class_diagram_saved", name=name, slug=slug, author=user.email)
+    return result
+
+
+@router.put("/{name}/class-diagrams/{slug}/layout")
+async def save_class_diagram_layout(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    workdir: WorkdirDep,
+    user: CurationAccess,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    name: str,
+    slug: str,
+    body: AddedLayoutBody,
+) -> dict[str, object]:
+    """Range la place des boîtes d'un diagramme ajouté, déplacées dans l'écran (ticket
+    2edcc93e) : seul son fichier change, et seulement ses positions ; ses datasets, ses
+    liens propres et son nom restent tels quels (critère 3). Même droit que le reste du
+    diagramme : « modifier » du type « classes »."""
+    await require_kind(conn, user, space_id, diagram_kind(CLASSES), UPDATE)
+    ctx, _ref = await _ctx(conn, crypto, workdir, space_id, branch_id)
+
+    def change(root: Path, domain: Domain) -> AddedDiagram:
+        placed = write_added_layout(root, domain, slug, body.positions)
+        if placed is None:
+            raise _AddedNotFound(slug)
+        return placed
+
+    message = f"mise en page du diagramme {slug}"
+    result = await _write_added(ctx, user, name, message, change, slug)
+    log.info("class_diagram_layout_saved", name=name, slug=slug, author=user.email)
     return result
 
 

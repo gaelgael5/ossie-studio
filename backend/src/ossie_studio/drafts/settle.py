@@ -70,7 +70,7 @@ from ossie_studio.forges.base import PR_CLOSED, PR_MERGED, ForgeError
 from ossie_studio.forges.registry import get_strategy
 from ossie_studio.models import User
 from ossie_studio.profiles.service import load_capabilities
-from ossie_studio.snapshots.sync import settle_merged_snapshots
+from ossie_studio.snapshots.sync import settle_merged_snapshots, settle_returned_snapshots
 from ossie_studio.sources.source_actions import forget_published_removals
 from ossie_studio.spaces.branch_service import db_get_branch
 from ossie_studio.spaces.views import DraftState, ViewContext
@@ -230,8 +230,10 @@ async def settle_returned(
         snapshot = await db_snapshot(tx, publication.id)
         if not await db_settle(tx, publication.id, status):
             return False, None
+        returned.extend(snapshot)
         return True, plan_returned(before.objects, snapshot)
 
+    returned: list[DraftObject] = []
     settled = await workdir.replace_objects(
         access.space_id, access.slug, access.repo_url, access.read_username, access.read_token, plan
     )
@@ -240,6 +242,11 @@ async def settle_returned(
         await db_restore_commit_message(
             conn, publication.user_id, access.branch_id, publication.comment
         )
+        # Ticket b4fdd01b : les images recalculées pour cette publication (par son auteur,
+        # ou par son relecteur avec ses corrections) partent au moment de l'abandon.
+        review = await db_get_review(conn, publication.id)
+        corrected = list(review.loaded) if review is not None else []
+        await settle_returned_snapshots(state, conn, access, [o.path for o in returned] + corrected)
         await _passes(conn, access, publication.user_id)
         await end_review(state, conn, access, publication.id)
         log.info("publication_settled", publication=str(publication.id), status=status)
