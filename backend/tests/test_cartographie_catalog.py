@@ -29,8 +29,8 @@ from ossie_studio.cartographie.space import (
     read_cartographie,
     relation_types_between,
     save_object,
-    save_type,
 )
+from tests.carto_helpers import create_type
 
 # Les éléments d'ArchiMate 3.2 par couche (spécification, chapitres 7 à 13).
 LAYERS = {
@@ -131,7 +131,7 @@ def root(tmp_path: Path) -> Path:
         ("composition", "Composition", "Composition"),
         ("lecture-ecriture", "Lecture et écriture", "Access"),
     ):
-        save_type(tmp_path, CartoType(slug, title, archimate), create=True)
+        create_type(tmp_path, CartoType(slug, title, archimate))
     for key, ctype, name in (
         ("PRC-VENTE", "processus-de-vente", "Vente"),
         ("DOC-BON", "document-metier", "Bon de commande"),

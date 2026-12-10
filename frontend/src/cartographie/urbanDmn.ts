@@ -4,7 +4,7 @@
 // Les types ci-dessous reprennent ce dont Ossie se sert dans son contrat
 // (`/api/dmn/types/contract/types.d.ts`, ticket 370d1409).
 
-import type { CartoDmnObject } from '../apiClient'
+import type { CartoDmnObject, DmnShapeStyle } from '../apiClient'
 import { withBuild } from '../assetBuild'
 import { accepted, cartoObject, diagramMatch, linkedSearch } from '../diagramNavigator'
 import type { DiagramNavigator, LinkedSearch, RelatedNames } from '../diagramNavigator'
@@ -138,6 +138,26 @@ export function nodeStyleOf(style: { fond?: string; trait?: string; police?: str
   if (style.police) out.police = style.police
   if (style.motif) out.traitStyle = style.motif
   return Object.keys(out).length > 0 ? out : undefined
+}
+
+/** Réapplique le motif de trait réglé par type aux éléments rattachés : il n'est pas écrit
+ * dans le fichier DMN (présentation seulement, contrat d'urban-dmn), seules les couleurs y
+ * voyagent. N'appelle que le motif, sans couleur : rien ne change dans le modèle, donc pas de
+ * « modifié » à l'ouverture. En lecture seule aussi : depuis urban-dmn 3.0.1, le composant y
+ * accepte un style fait du seul motif (il refusait tout `setNodeStyle` en 3.0.0, défaut
+ * signalé). Un élément sans forme est ignoré. L'écran d'une décision et l'image d'un cliché
+ * (ticket a4e837bb) passent par ici : l'export reprend ces motifs, l'image montre l'écran. */
+export function applyTypePatterns(element: DmnElement, styles: Record<string, DmnShapeStyle> | undefined) {
+  if (!styles) return
+  for (const ref of element.references()) {
+    const motif = styles[ref.type ?? '']?.motif
+    if (!motif) continue
+    try {
+      element.setNodeStyle(ref.elementId, { traitStyle: motif })
+    } catch {
+      // Élément rattaché sans forme dessinée : pas de trait à styler.
+    }
+  }
 }
 
 /** Le résumé du modèle ouvert (`UrbanDmnSummary`) : des compteurs, pas la liste des éléments. */

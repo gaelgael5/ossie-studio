@@ -4289,6 +4289,11 @@ td.cell-error {
   align-self: flex-start;
 }
 /* Trigramme (`_key`, ticket 77a0c330) : distinct de la clé d'un coup d'œil. */
+/* Trigramme d'un type (`x-trigram`, ticket 68e9dbd1) : trois lettres, un champ court, dans la
+   fenêtre « Ajouter un type » comme dans le Résumé de la fiche du type. */
+.carto-type-trigram-input {
+  max-width: 10rem;
+}
 .carto-trigram {
   font-weight: 600;
   letter-spacing: 0.08em;
@@ -5619,6 +5624,11 @@ urban-class {
   min-width: 0;
   max-height: 68vh;
   overflow: auto;
+}
+/* « Exposer sur un site tiers » d'un diagramme de datasets (ticket 91a40b5e) : à droite,
+   après les boutons de la mise en page. */
+.domain-diagram-expose {
+  margin-left: auto;
 }
 @media (max-width: 1000px) {
   .domain-diagram {

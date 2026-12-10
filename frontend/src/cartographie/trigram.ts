@@ -39,3 +39,34 @@ export function trigramProblem(value: string, objects: TrigramHolder[], ownRef: 
   const holder = trigramHolder(wanted, objects, ownRef)
   return holder ? { kind: 'taken', holder } : null
 }
+
+// --- Trigramme des types (`x-trigram`, ticket 68e9dbd1) ---------------------------------------
+// Même forme que celui des objets, mais unique parmi les TYPES (relations comprises) et distinct
+// de celui des objets. Obligatoire à la création ; un type qui en a un ne le perd pas ; un type
+// d’avant le ticket peut ne pas en avoir (Gael le saisit dans sa fiche). Le serveur fait foi.
+
+/** Ce qu’il faut pour nommer le type qui porte déjà un trigramme. */
+export interface TypeTrigramHolder {
+  slug: string
+  title: string
+  trigram?: string
+}
+
+export type TypeTrigramProblem = { kind: 'required' } | { kind: 'format' } | { kind: 'taken'; holder: TypeTrigramHolder }
+
+/** Le problème d’une saisie pour le type `ownSlug` (null : rien à dire). `required` : le champ ne
+ * peut pas rester vide (création, ou type qui avait déjà un trigramme). Un doublon déjà là n’est
+ * refusé que si le trigramme change (`saved`) : le type qui le porte se modifie encore. */
+export function typeTrigramProblem(
+  value: string,
+  types: TypeTrigramHolder[],
+  ownSlug: string | null,
+  { required, saved = '' }: { required: boolean; saved?: string },
+): TypeTrigramProblem | null {
+  const wanted = normalizeTrigram(value)
+  if (wanted === '') return required ? { kind: 'required' } : null
+  if (!TRIGRAM.test(wanted)) return { kind: 'format' }
+  if (saved !== '' && wanted === saved) return null
+  const holder = types.find((ty) => ty.slug !== ownSlug && (ty.trigram ?? '') === wanted)
+  return holder ? { kind: 'taken', holder } : null
+}

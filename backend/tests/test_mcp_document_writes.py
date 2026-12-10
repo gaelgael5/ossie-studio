@@ -786,12 +786,61 @@ async def test_type_et_objets_dans_le_meme_lot(app: FastAPI, space: ApiSpace) ->
         "content": {
             "title": "Application",
             "x-archimate": "ApplicationComponent",
+            "x-trigram": "APP",
             "type": "object",
         },
     }
     error, body = await _write(app, space, [app_obj, app_type])
     assert not error, body
     assert {d["action"] for d in body["documents"]} == {"created"}
+
+
+async def test_trigramme_d_un_type_par_un_agent(app: FastAPI, space: ApiSpace) -> None:
+    """Ticket 68e9dbd1 : un agent qui crée un type sans `x-trigram` est refusé, sur la clé ;
+    réécrire le type sans la clé garde son trigramme."""
+    entry = {
+        "document_type": "carto_type",
+        "identity": {"slug": "application"},
+        "content": {"title": "Application", "x-archimate": "ApplicationComponent"},
+    }
+    error, refused = await _write(app, space, [entry])
+    assert error
+    [problem] = refused["errors"]
+    assert (problem["path"], problem["code"]) == (
+        "$.documents[0].content.x-trigram",
+        "carto_type_invalid",
+    )
+    assert "obligatoire" in problem["message"]
+    with_trigram = {**entry, "content": {**entry["content"], "x-trigram": "app"}}
+    error, body = await _write(app, space, [with_trigram])
+    assert not error, body
+    text = await _draft(app, space, "cartographie/types/application.schema.yaml") or b""
+    assert b"x-trigram: APP\n" in text
+    error, doc = await _call(
+        app,
+        "read_document",
+        space,
+        document_type="carto_type",
+        identity={"slug": "application"},
+        view="draft",
+    )
+    assert not error, doc
+    content = {k: v for k, v in doc["content"].items() if k != "x-trigram"}
+    rewritten = {**entry, "content": {**content, "title": "Applis"}, "version": doc["version"]}
+    error, body = await _write(app, space, [rewritten])
+    assert not error, body
+    text = await _draft(app, space, "cartographie/types/application.schema.yaml") or b""
+    assert b"title: Applis\n" in text and b"x-trigram: APP\n" in text
+    taken = {
+        "document_type": "carto_type",
+        "identity": {"slug": "service"},
+        "content": {"title": "Service", "x-archimate": "ApplicationService", "x-trigram": "APP"},
+    }
+    error, refused = await _write(app, space, [taken])
+    assert error
+    [problem] = refused["errors"]
+    assert problem["path"] == "$.documents[0].content.x-trigram"
+    assert "Applis (application)" in problem["message"]
 
 
 async def test_taille_maximale_d_un_document(

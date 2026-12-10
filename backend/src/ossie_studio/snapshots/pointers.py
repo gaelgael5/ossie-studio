@@ -2,12 +2,15 @@
 
 Git ne tient que les GUID, sous la clé `cliches` du `<document>.extend.yaml` : jamais les
 paramètres de calcul (cadre, format, empreinte), qui vivent dans l'index du volume des
-clichés. Les autres clés du fichier sont gardées telles quelles.
+clichés. Les autres clés du fichier sont gardées telles quelles. Un genre dont le fichier
+de pointeurs a ses propres règles (mise en page d'un diagramme de datasets, ticket
+91a40b5e) passe son écriture (`write`).
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -60,11 +63,14 @@ def write_pointers(root: Path, rel: str, ids: list[str]) -> None:
         path.unlink()
 
 
-def add_pointer(root: Path, rel: str, snapshot_id: str) -> None:
-    write_pointers(root, rel, [*read_pointers(root, rel), snapshot_id])
+Write = Callable[[Path, str, list[str]], None]
 
 
-def remove_pointer(root: Path, rel: str, snapshot_id: str) -> None:
+def add_pointer(root: Path, rel: str, snapshot_id: str, write: Write = write_pointers) -> None:
+    write(root, rel, [*read_pointers(root, rel), snapshot_id])
+
+
+def remove_pointer(root: Path, rel: str, snapshot_id: str, write: Write = write_pointers) -> None:
     ids = read_pointers(root, rel)
     if snapshot_id in ids:
-        write_pointers(root, rel, [i for i in ids if i != snapshot_id])
+        write(root, rel, [i for i in ids if i != snapshot_id])

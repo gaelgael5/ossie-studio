@@ -14,6 +14,7 @@ from ossie_studio.snapshots.sync import (
     REMOVED,
     STALE,
     SYNCED,
+    abandoned,
     apply_merged,
     candidates,
     classify,
@@ -149,3 +150,39 @@ def test_a_la_fusion(tmp_path: Path) -> None:
     assert store.get(synced.id) is not None and store.get(synced.id).fingerprint == merged  # type: ignore[union-attr]
     assert store.get(stale.id) == stale and store.read_image(stale) == b"avant"
     assert store.get(other.id) is None and store.read_image(other) is None
+
+
+# --- Une publication abandonnée (ticket b4fdd01b) ------------------------------------------
+
+
+def test_abandon_retire_les_images_en_attente_jamais_l_image_exposee(tmp_path: Path) -> None:
+    store = SnapshotStore(tmp_path)
+    snapshot = _with(_snapshot(), FP1)
+    store.save(snapshot, b"exposee")
+    assert not store.has_any_pending(snapshot.id)
+    store.save_pending(snapshot, FP2, b"attente")
+    assert store.has_any_pending(snapshot.id)
+    assert store.discard_pending(snapshot.id) is True
+    assert not store.has_any_pending(snapshot.id) and not store.has_pending(snapshot, FP2)
+    assert store.get(snapshot.id) == snapshot and store.read_image(snapshot) == b"exposee"
+    # Rejouable ; un GUID mal formé ne désigne rien.
+    assert store.discard_pending(snapshot.id) is True
+    assert store.discard_pending("../index") is True
+    assert store.get(snapshot.id) == snapshot
+
+
+def test_abandon_garde_ce_qu_une_autre_publication_concerne(tmp_path: Path) -> None:
+    """Les clichés d'un document qu'une autre publication en cours touche aussi gardent
+    leurs images en attente ; les autres les perdent."""
+    root, store = tmp_path / "vue", SnapshotStore(tmp_path / "cliches")
+    published = _space(root)
+    mine, other = _with(_snapshot(), published), _with(_snapshot(key="autre"), published)
+    for snapshot in (mine, other):
+        store.save(snapshot, b"x")
+        store.save_pending(snapshot, FP2, b"y")
+    documents = touched_documents([GRAPHIC, "cartographie/modeles/autre.graphique.yaml"])
+    found = candidates(store, "s", "b", documents)
+    nothing: tuple[set[tuple[str, str]], frozenset[str]] = (set(), frozenset())
+    assert abandoned(root, found, (documents, frozenset()), nothing) == [other, mine]
+    still = (touched_documents([GRAPHIC]), frozenset[str]())
+    assert abandoned(root, found, (documents, frozenset()), still) == [other]

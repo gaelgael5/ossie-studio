@@ -2274,6 +2274,8 @@ export interface CartoTypeSummary {
   archimate: string
   /** Standards de détail effectifs du type (`x-details`, tickets 2b16e67b, 53812186 et 2e089666) : plusieurs possibles, vide : aucun. */
   details?: CartoDetailStandard[]
+  /** Trigramme du type (`x-trigram`, ticket 68e9dbd1) ; '' : aucun (type d’avant le ticket). */
+  trigram?: string
   path: string
   properties: number
   objects: number
@@ -2285,6 +2287,8 @@ export interface CartoTypeDetail {
   slug: string
   title: string
   archimate: string
+  /** Trigramme du type (`x-trigram`, ticket 68e9dbd1) ; '' : aucun, à saisir dans la fiche. */
+  trigram?: string
   /** Standards de détail effectifs du type (`x-details`, tickets 2b16e67b, 53812186 et 2e089666) : plusieurs possibles, vide : aucun. */
   details?: CartoDetailStandard[]
   /** Les documents de détail rattachés à ses objets, tous standards (ticket 2e089666). */
@@ -2303,7 +2307,7 @@ export interface CartoTypeDetail {
   /** Onglet « Relations » : chaque type de relation de l'espace et les types
    * cibles qu'ArchiMate permet depuis ce type (les écarts sont dans `document`). */
   relations: { relation: string; title: string; archimate: string; archimate_targets: string[] }[]
-  space_types: { slug: string; title: string; archimate: string }[]
+  space_types: { slug: string; title: string; archimate: string; trigram?: string }[]
   /** Catégories des propriétés ajoutées (ticket fc3d76ee), lues du fichier d'extension. */
   categories: CartoCategories
   /** `cartographie/types/<slug>.extend.yaml`. */
@@ -5852,8 +5856,9 @@ function specPath(spaceId: string, branchId: string, key: string, version: strin
 // --- Clichés d'un diagramme exposé sur un site tiers (ticket 713ea657) -------------------
 
 /** Genres de diagramme exposables, tels que le serveur les nomme (séquences : ticket f67dbc4b ;
- * processus BPMN : ticket 59ac0d8d ; décisions DMN, graphe seul : ticket acbc47fe). */
-export type SnapshotGenre = 'modeles' | 'sequences' | 'processus' | 'decisions'
+ * processus BPMN : ticket 59ac0d8d ; décisions DMN, graphe seul : ticket acbc47fe ; diagrammes
+ * de datasets — domaine, dataset, diagramme ajouté : ticket 91a40b5e). */
+export type SnapshotGenre = 'modeles' | 'sequences' | 'processus' | 'decisions' | 'classes'
 
 export interface SnapshotFrameValue {
   cx: number
@@ -6758,7 +6763,7 @@ export const api = {
   getCartoLiaisons: (spaceId: string, branchId: string) =>
     apiFetch<CartoLiaisons>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/liaisons`),
   // Le fichier que créerait l'ajout (chemin et contenu exacts) ; rien n'est écrit.
-  previewCartoType: (spaceId: string, branchId: string, body: { label: string; slug: string; archimate: string; details?: CartoDetails }) =>
+  previewCartoType: (spaceId: string, branchId: string, body: { label: string; slug: string; archimate: string; details?: CartoDetails; trigram?: string }) =>
     apiFetch<CartoTypePreview>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/apercu`, {
       method: 'POST',
       body: JSON.stringify(body),
@@ -7911,7 +7916,7 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ content }),
     }),
-  createCartoType: (spaceId: string, branchId: string, body: { label: string; slug: string; archimate: string; details?: CartoDetails }) =>
+  createCartoType: (spaceId: string, branchId: string, body: { label: string; slug: string; archimate: string; details?: CartoDetails; trigram?: string }) =>
     apiFetch<{ type: CartoTypeSummary; revision: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types`,
       { method: 'POST', body: JSON.stringify(body) },
@@ -7980,20 +7985,22 @@ export const api = {
     apiFetch<DomainDetail>(
       `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}`,
     ),
-  getDomainDiagram: (spaceId: string, branchId: string, name: string) =>
+  // `view` impose la vue lue (cliché d'un diagramme de datasets, ticket 91a40b5e) : la version
+  // publiée pour le prendre, le brouillon pour le recalculer à la publication.
+  getDomainDiagram: (spaceId: string, branchId: string, name: string, view?: SnapshotSource) =>
     apiFetch<DomainDiagram>(
-      `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}/diagram`,
+      `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}/diagram${view ? `?view=${view}` : ''}`,
     ),
   /** Le JSON Schema du dataset de clé `key` : ce que rend le délégué `schemaResolver` du
    *  composant pour une entité « par référence ». */
-  getDomainDiagramSchema: (spaceId: string, branchId: string, name: string, key: string) =>
+  getDomainDiagramSchema: (spaceId: string, branchId: string, name: string, key: string, view?: SnapshotSource) =>
     apiFetch<Record<string, unknown>>(
-      `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}/diagram/schema?cle=${encodeURIComponent(key)}`,
+      `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}/diagram/schema?cle=${encodeURIComponent(key)}${view ? `&view=${view}` : ''}`,
     ),
   /** Le diagramme consultable depuis un dataset : lui et ses voisins directs (947f7416). */
-  getDatasetDiagram: (spaceId: string, branchId: string, name: string, dataset: string) =>
+  getDatasetDiagram: (spaceId: string, branchId: string, name: string, dataset: string, view?: SnapshotSource) =>
     apiFetch<DomainDiagram>(
-      `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}/datasets/${encodeURIComponent(dataset)}/diagram`,
+      `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}/datasets/${encodeURIComponent(dataset)}/diagram${view ? `?view=${view}` : ''}`,
     ),
   /** Range la mise en page du diagramme du domaine entier (toutes les places : elles
    *  remplacent celles qui étaient rangées). Seul `domaines/<domaine>.class.yaml` change. */
@@ -8013,9 +8020,9 @@ export const api = {
     apiFetch<AddedDiagramList>(
       `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}/class-diagrams`,
     ),
-  getClassDiagram: (spaceId: string, branchId: string, name: string, slug: string) =>
+  getClassDiagram: (spaceId: string, branchId: string, name: string, slug: string, view?: SnapshotSource) =>
     apiFetch<AddedDiagram>(
-      `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}/class-diagrams/${encodeURIComponent(slug)}`,
+      `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}/class-diagrams/${encodeURIComponent(slug)}${view ? `?view=${view}` : ''}`,
     ),
   createClassDiagram: (spaceId: string, branchId: string, name: string, body: AddedDiagramInput) =>
     apiFetch<AddedDiagram>(

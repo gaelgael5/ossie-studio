@@ -46,7 +46,8 @@ from ossie_studio.cartographie.diagram import parse_diagram
 from ossie_studio.cartographie.errors import CartographieError
 from ossie_studio.cartographie.service import CartographieTarget
 from ossie_studio.deps import ConnDep
-from ossie_studio.errors import ApiError
+from ossie_studio.domains.documents import DomainError
+from ossie_studio.errors import ERROR_CODES, ApiError
 from ossie_studio.models import User
 from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.snapshots.frame import IMAGE_SCALE, Frame, FrameError, settings_payload
@@ -70,7 +71,7 @@ from ossie_studio.snapshots.store import (
     new_snapshot_id,
     now_iso,
 )
-from ossie_studio.snapshots.sync import STALE, SYNCED, SyncItem, draft_sync
+from ossie_studio.snapshots.sync import STALE, SYNCED, SyncItem, current_key, draft_sync
 from ossie_studio.spaces.workdir import WorkdirError
 
 PUBLIC_PREFIX = "/public/cliches"
@@ -124,6 +125,26 @@ async def _read(target: CartographieTarget, fn: Callable[[Path], Any], *, publis
         raise api_error(exc) from None
     except WorkdirError as exc:
         raise ApiError(exc.code, status_code=502) from None
+
+
+async def _write_pointers(
+    target: CartographieTarget, intent: str, fn: Callable[[Path], None]
+) -> str | None:
+    """Écrit les pointeurs dans le brouillon ; rend sa révision. Le fichier de mise en page
+    d'un diagramme de datasets écrit à la main invalide (ticket 91a40b5e) est refusé
+    comme par ses écrans, sans rien écrire."""
+    try:
+        _none, revision = await target.write(intent, fn)
+    except DomainError as exc:
+        code = exc.code if exc.code in ERROR_CODES else "domain_invalid"
+        raise ApiError(code, status_code=400, detail=exc.detail) from None
+    return revision
+
+
+def _pointed(root: Path, kind: Genre, snapshot: Snapshot) -> bool:
+    """Le GUID est-il dans le fichier de pointeurs de son document (renommé compris) ?"""
+    home = current_key(root, kind, snapshot)
+    return snapshot.id in read_pointers(root, kind.pointers(home))
 
 
 def _view_names(root: Path, kind: Genre, key: str) -> dict[str, str]:
@@ -203,7 +224,21 @@ async def list_snapshots(
     )
     known = {s.id for s in found}
     items = [_item(store, s, s.id in pointers, names) for s in found]
-    items += [{"id": i, "state": "lost", "pointed": True} for i in pointers if i not in known]
+    for i in pointers:
+        if i in known:
+            continue
+        # Un document renommé (ticket 91a40b5e) : son pointeur l'a suivi, l'index prendra
+        # la nouvelle clé à la fusion. C'est le même cliché, pas un pointeur perdu.
+        moved = await asyncio.to_thread(store.get, i) if kind.relocate is not None else None
+        same = moved is not None and (moved.space_id, moved.branch_id, moved.genre) == (
+            str(space_id),
+            str(branch_id),
+            kind.slug,
+        )
+        if moved is not None and same:
+            items.append(_item(store, moved, True, names))
+        else:
+            items.append({"id": i, "state": "lost", "pointed": True})
     return {
         "genre": kind.slug,
         "key": key,
@@ -308,9 +343,10 @@ async def create_snapshot(
     store = snapshot_store(request)
     await asyncio.to_thread(store.save, snapshot, data)
     try:
-        _none, revision = await target.write(
+        revision = await _write_pointers(
+            target,
             f"expose le diagramme {snapshot.document}",
-            lambda root: add_pointer(root, kind.pointers(key), snapshot.id),
+            lambda root: add_pointer(root, kind.pointers(key), snapshot.id, kind.write_pointers),
         )
     except BaseException:
         # Le pointeur n'a pas pu être écrit : rien ne reste du cliché.
@@ -433,10 +469,10 @@ async def reframe_snapshot(
         detail={"genre": kind.slug, "key": snapshot.key, "format": snapshot.format},
     ):  # fmt: skip
         pass
-    pointers: list[str] = await _read(
-        target, lambda root: read_pointers(root, kind.pointers(snapshot.key)), published=False
+    pointed: bool = await _read(
+        target, lambda root: _pointed(root, kind, snapshot), published=False
     )
-    return _item(store, updated, snapshot.id in pointers)
+    return _item(store, updated, pointed)
 
 
 @router.delete("/{snapshot_id}")
@@ -463,7 +499,10 @@ async def delete_snapshot(
         found = genre_of(snapshot.genre)
         same_place = (snapshot.space_id, snapshot.branch_id) == (str(space_id), str(branch_id))
         place = (genre, found.canonical(key or "")) if found is not None else None
-        asked = genre is None or place == (snapshot.genre, snapshot.key)
+        # Un document renommé (ticket 91a40b5e) : l'écran le demande sous sa nouvelle clé
+        # tant que l'index garde l'ancienne ; le fichier qui tient le pointeur le dit.
+        followed = found is not None and found.relocate is not None and genre == snapshot.genre
+        asked = genre is None or place == (snapshot.genre, snapshot.key) or followed
         if found is None or not same_place or not asked:
             raise ApiError("not_found", status_code=404)
         kind, doc_key = found, snapshot.key
@@ -475,6 +514,11 @@ async def delete_snapshot(
     if EXPOSE not in held:
         raise ApiError("forbidden", status_code=403)
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
+    if snapshot is not None and kind.relocate is not None:
+        found_snapshot = snapshot
+        doc_key = await _read(
+            target, lambda root: current_key(root, kind, found_snapshot), published=False
+        )
     rel = kind.pointers(doc_key)
     if snapshot is None:
         pointers: list[str] = await _read(
@@ -483,9 +527,10 @@ async def delete_snapshot(
         if snapshot_id not in pointers:
             raise ApiError("not_found", status_code=404)
     document = kind.document(doc_key)
-    _none, revision = await target.write(
+    revision = await _write_pointers(
+        target,
         f"retire un cliché du diagramme {document}",
-        lambda root: remove_pointer(root, rel, snapshot_id),
+        lambda root: remove_pointer(root, rel, snapshot_id, kind.write_pointers),
     )
     await asyncio.to_thread(store.delete, snapshot_id)
     async with audited(
@@ -505,7 +550,8 @@ def _sync_item(item: SyncItem) -> dict[str, Any]:
         "id": snapshot.id,
         "state": item.state,
         "genre": snapshot.genre,
-        "key": snapshot.key,
+        # La clé du document qui va être publié : celle d'un document renommé (91a40b5e).
+        "key": item.key,
         "document": snapshot.document,
         "view": snapshot.view,
         "format": snapshot.format,
@@ -567,8 +613,12 @@ async def resync_snapshot(
             "invalid_request", status_code=422, problems=[{"field": "empreinte", "type": "format"}]
         )
     target = await cartographie_target(conn, crypto, workdir.merged(), space_id, branch_id, user)
+    # Sous la clé du document qui va être publié : un document renommé garde ses clichés
+    # (ticket 91a40b5e).
     current: str | None = await _read(
-        target, lambda root: fingerprint(root, kind, snapshot.key), published=False
+        target,
+        lambda root: fingerprint(root, kind, current_key(root, kind, snapshot)),
+        published=False,
     )
     if current != expected:
         raise ApiError(

@@ -36,10 +36,12 @@ from ossie_studio.cartographie.model import (
     CARTO_DIR,
     DETAILS_KEY,
     RELATIONS_KEY,
+    TYPE_TRIGRAM_KEY,
     CartoType,
     check_type,
     details_allowed,
     dump_type,
+    normalized_trigram,
     ordered_details,
     parse_relations,
     properties_schema,
@@ -90,6 +92,9 @@ class TypeBody(BaseModel):
     # `dmn` ou `sequence`, selon le type ArchiMate (`DETAIL_BASES`) ; une valeur seule ou
     # une liste ; « » ou vide : aucun.
     details: str | list[str] = ""
+    # Trigramme du type (`x-trigram`, ticket 68e9dbd1) : obligatoire à l'ajout (refus
+    # « carto_type_invalid », problème « type_trigram_required ») ; mis en majuscules.
+    trigram: str = ""
 
 
 class CategoryBody(BaseModel):
@@ -265,6 +270,8 @@ def _summaries(space: IndexedCartographie) -> list[dict[str, Any]]:
             "title": str(fields.get("title") or ""),
             "archimate": str(fields.get("archimate") or ""),
             "details": list(space.details_of(slug)),
+            # Trigramme du type (ticket 68e9dbd1) ; "" : aucun.
+            "trigram": str(fields.get("trigram") or ""),
             "path": type_path(slug),
             "properties": int(fields.get("properties") or 0),
             "objects": counts.get(slug, 0),
@@ -319,8 +326,14 @@ def _candidate(body: TypeBody) -> CartoType:
     ]
     if fields:
         raise ApiError("invalid_request", status_code=400, fields=fields)
+    # Le trigramme n'est pas refusé ici : l'aperçu se montre avant qu'il soit saisi, et
+    # l'ajout le contrôle dans `save_type` (même règle pour l'écran et l'agent).
     return CartoType(
-        slug=slug, title=label, archimate=archimate, details=ordered_details(body.details) or None
+        slug=slug,
+        title=label,
+        archimate=archimate,
+        details=ordered_details(body.details) or None,
+        trigram=normalized_trigram(body.trigram),
     )
 
 
@@ -348,7 +361,9 @@ async def create_type(
     body: TypeBody,
 ) -> dict[str, object]:
     """Ajoute un type à l'espace, dans le brouillon de la personne : un type
-    ArchiMate et un nom. Refus « carto_type_exists » si le slug est déjà pris."""
+    ArchiMate, un nom et un trigramme. Refus « carto_type_exists » si le slug est déjà
+    pris ; « carto_type_invalid » si le trigramme manque, est mal formé ou déjà porté par
+    un autre type (ticket 68e9dbd1)."""
     ctype = _candidate(body)
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
 
@@ -367,6 +382,7 @@ async def create_type(
         "archimate": created.archimate,
         # Un type créé suit toujours `x-details` (le repère est posé s'il le faut).
         "details": list(effective_details(created.archimate, created.details, migrated=True)),
+        "trigram": created.trigram or "",
         "path": type_path(created.slug),
         "properties": len(created.properties),
         "objects": 0,
@@ -384,6 +400,7 @@ _TYPE_KEYS = {
     "title",
     ARCHIMATE_KEY,
     DETAILS_KEY,
+    TYPE_TRIGRAM_KEY,
     "type",
     "properties",
     "required",
@@ -409,6 +426,9 @@ def _from_schema(slug: str, schema: dict[str, Any]) -> CartoType:
             "invalid_request", status_code=400, fields=["schema_relations"], keys=unreadable
         )
     declared = schema.get(DETAILS_KEY)
+    # Trigramme (ticket 68e9dbd1) : absent, celui du type est gardé ; `null` ou "" le vide
+    # (refusé si le type en a un).
+    trigram = schema.get(TYPE_TRIGRAM_KEY)
     return CartoType(
         slug=slug,
         title=str(schema.get("title") or "").strip(),
@@ -420,6 +440,7 @@ def _from_schema(slug: str, schema: dict[str, Any]) -> CartoType:
         # Absent : les standards actuels sont gardés ; une liste vide les retire tous
         # (ticket 2e089666).
         details=None if declared in (None, "") else ordered_details(declared),
+        trigram=None if TYPE_TRIGRAM_KEY not in schema else str(trigram or ""),
     )
 
 
@@ -465,6 +486,8 @@ def _detail(
         "slug": slug,
         "title": ctype.title,
         "archimate": ctype.archimate,
+        # Trigramme du type (ticket 68e9dbd1) ; "" : aucun (type d'avant le ticket).
+        "trigram": ctype.trigram or "",
         # Les standards de détail effectifs (tickets 2b16e67b et 2e089666) : `bpmn`, `dmn`,
         # `sequence`, plusieurs ou aucun.
         "details": list(space.details_of(slug)),
@@ -536,8 +559,9 @@ def _detail(
             }
             for r in space.relation_type_slugs(cat)
         ],
+        # Le trigramme de chaque type (ticket 68e9dbd1) : la fiche prévient un doublon.
         "space_types": [
-            {"slug": t.slug, "title": t.title, "archimate": t.archimate}
+            {"slug": t.slug, "title": t.title, "archimate": t.archimate, "trigram": t.trigram or ""}
             for t in sorted(space.types.values(), key=lambda t: (t.title.casefold(), t.slug))
         ],
     }

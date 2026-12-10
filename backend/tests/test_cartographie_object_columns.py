@@ -8,7 +8,8 @@ from typing import Any
 
 from ossie_studio.cartographie.model import CartoObject, CartoType
 from ossie_studio.cartographie.object_columns import object_columns, property_kind
-from ossie_studio.cartographie.space import read_cartographie, save_object, save_type
+from ossie_studio.cartographie.space import read_cartographie, save_object
+from tests.carto_helpers import create_type
 
 REFERENT = {"type": "string", "title": "Référent architecture"}
 
@@ -24,7 +25,7 @@ def _root(tmp_path: Path) -> Path:
         ),
         ("processus", "Processus", "BusinessProcess", {}),
     ):
-        save_type(tmp_path, CartoType(slug, title, archimate, properties), create=True)
+        create_type(tmp_path, CartoType(slug, title, archimate, properties))
     for key, slug, value in (
         ("APP-A", "application", "Imad ELHAMDI"),
         ("APP-B", "application", "Imad Elhamdi"),
@@ -68,7 +69,7 @@ def test_genres() -> None:
 def _statut(tmp_path: Path, schemas: dict[str, dict[str, Any]]) -> dict[str, Any]:
     archimate = {"application": "ApplicationComponent", "serveur": "Node", "zone": "Location"}
     for slug, schema in schemas.items():
-        save_type(tmp_path, CartoType(slug, slug, archimate[slug], {"statut": schema}), create=True)
+        create_type(tmp_path, CartoType(slug, slug, archimate[slug], {"statut": schema}))
     columns = object_columns(tmp_path, read_cartographie(tmp_path))["properties"]
     return next(p for p in columns if p["name"] == "statut")
 

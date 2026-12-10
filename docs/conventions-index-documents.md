@@ -299,7 +299,7 @@ Dans `domaines/`, à plat ; seule porte d'écriture : `domains/documents.py`.
 | `<domaine>.<nom>.dataset.yaml` | **un** dataset consultable : document Ossie 0.1.1 valide, un seul modèle nommé comme le domaine, ni relation ni métrique | document `dataset` ; il cite son domaine |
 | `<domaine>.<nom>.vdataset.yaml` | **un** dataset non consultable (virtuel), même forme | document `dataset` |
 | `<domaine>.<nom>.extend.yaml` | ce qui sort de la norme pour ce dataset (`derived`, asset, propriété, type et lien de référentiel de chaque champ) ; la nature du dataset n'y est pas : le suffixe du fichier la porte seul. Schéma `EXTEND_SCHEMA`. | faits seulement, aucun document |
-| `<domaine>.class.yaml`, `<domaine>.<nom>.class.yaml` | mise en page des diagrammes (ticket 05744921, ci-dessous) : `version: 1` et `positions`, la position `{x, y}` de chaque boîte par le nom de son dataset. Schéma `CLASS_SCHEMA`. | ni fait ni document : ni un domaine ni un dataset |
+| `<domaine>.class.yaml`, `<domaine>.<nom>.class.yaml` | mise en page des diagrammes (ticket 05744921, ci-dessous) : `version: 1` et `positions`, la position `{x, y}` de chaque boîte par le nom de son dataset ; `cliches` facultatif, les GUID des clichés exposés du diagramme (ticket 91a40b5e). Schéma `CLASS_SCHEMA`. | ni fait ni document : ni un domaine ni un dataset |
 
 - `<nom>` est le slug du nom du dataset (`slugs.slugify`, la même règle que
   `frontend/src/slug.ts`, ticket e5f34151 : œ, æ et ß s'écrivent `oe`, `ae`, `ss` ;
@@ -348,6 +348,13 @@ version: 1
 - Un fichier ne porte que des positions, par **nom** de dataset (coin haut-gauche de la
   boîte, en px à 100 %, comme dans l'annexe du composant `<urban-class>`). Toute autre clé
   est refusée (`CLASS_SCHEMA`) : ni texte du diagramme, ni colonnes, ni relations.
+- Seule exception, `cliches` (ticket 91a40b5e, décision de Gael du 10 décembre 2026) : les
+  GUID des clichés exposés du diagramme sur un site tiers, facultatifs (un fichier d'avant
+  reste valide). Seul `write_diagram_pointers` les écrit ; ranger la mise en page les garde ;
+  un fichier sans position mais avec des GUID reste ; renommé avec son dataset, il les
+  emporte ; retiré avec son dataset, eux aussi. Un diagramme ajouté
+  (`<domaine>.<slug>.diagram.class.yaml`) porte de même ses `cliches`, gardés par chaque
+  écriture et un renommage.
 - Lecture et écriture par `domains/documents.py` : `read_layout(root, domain, dataset)`,
   `write_layout(root, domain, positions, dataset)` ; `dataset` absent : le domaine entier.
   Écrire remplace la mise en page rangée et ne touche aucun autre fichier. Aucune

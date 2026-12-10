@@ -254,6 +254,7 @@ function AddedDiagramEditor({ spaceId, branchId, name, slug, canWrite, onRenamed
         empty={canWrite ? t('addedDiagramEmpty') : t('addedDiagramEmptyReadOnly')}
         resetKey={stamp}
         saveLayout={canWrite ? saveLayout : undefined}
+        expose={{ target: { kind: 'added', domain: name, slug }, name: diagram.name }}
       />
       <div className="added-diagram-panels">
         <section className="panel stack stack-tight">

@@ -10,7 +10,8 @@ plusieurs types (`relation_endpoint_ambiguous`, sans bloquer le reste) ; une
 relation que les règles d'ArchiMate ne permettent pas entre les types de ses
 extrémités ; des propriétés hors du schéma du type, avec la propriété en cause ; un
 trigramme (`_key`) porté par deux objets, quel que soit leur type (`trigram.py`, ticket
-77a0c330), sans bloquer les écritures.
+77a0c330), sans bloquer les écritures ; un trigramme de type (`x-trigram`) porté par deux
+types (ticket 68e9dbd1).
 
 **Identité** (ticket 421832ee) : un objet est désigné par `(type, clé)`, écrit
 `<type>/<CLÉ>` (`Cartographie.objects` est indexé ainsi). Deux types peuvent avoir
@@ -170,7 +171,14 @@ from ossie_studio.cartographie.referentiel_links import (
 )
 from ossie_studio.cartographie.rules import allowed_relations
 from ossie_studio.cartographie.trigram import duplicate_problems as duplicate_trigrams
-from ossie_studio.cartographie.trigram import keep_trigram, taken_problem, trigram_index
+from ossie_studio.cartographie.trigram import (
+    keep_trigram,
+    keep_type_trigram,
+    taken_problem,
+    trigram_index,
+    type_duplicate_problems,
+    type_trigram_problems,
+)
 from ossie_studio.cartographie.type_locks import LOCKS_KEY, TypeLocks, parse_locks
 from ossie_studio.cartographie.views import (
     VIEWS_KEY,
@@ -575,6 +583,8 @@ def read_cartographie(root: Path, cat: Catalog | None = None) -> Cartographie:
             continue
         space.types[slug] = ctype
         space.problems.extend(check_type(ctype, cat))
+    # Un trigramme de type est unique parmi les types (ticket 68e9dbd1).
+    space.problems.extend(type_duplicate_problems(space.types.values()))
     for ctype in space.types.values():
         space.problems.extend(check_relations(space, ctype, cat))
     for file in sorted(types_dir.glob(f"*{EXTEND_SUFFIX}")) if types_dir.is_dir() else []:
@@ -927,6 +937,12 @@ def save_type(
         raise CartographieError("type_not_found", status=404, slug=ctype.slug)
     if current is not None and current.archimate != ctype.archimate:
         raise CartographieError("type_archimate_frozen", status=409, slug=ctype.slug)
+    # Trigramme (`x-trigram`, ticket 68e9dbd1) : omis, celui du type est gardé ; obligatoire à
+    # la création, il ne se vide pas une fois donné, et un trigramme pris par un autre type
+    # est refusé en nommant ce type. Ces refus vont avec ceux de `check_type` (sa forme),
+    # plus bas, pour être montrés ensemble.
+    ctype = keep_type_trigram(ctype, current)
+    trigram_problems = type_trigram_problems(space.types, ctype, current, create=create)
     # `x-details` (ticket 2e089666, qui lève le gel du ticket 2b16e67b) : on ajoute ou on
     # retire des standards, mais retirer un standard dont des documents sont rattachés à
     # des objets du type est refusé, avec la liste de ces documents (ils resteraient
@@ -969,7 +985,7 @@ def save_type(
             },
         )
     changed = replace(space, types={**space.types, ctype.slug: ctype})
-    problems = check_type(ctype, cat) + check_relations(changed, ctype, cat)
+    problems = trigram_problems + check_type(ctype, cat) + check_relations(changed, ctype, cat)
     if problems:
         raise CartographieError("type_invalid", problems=problems)
     after_links = renamed(links, renames)

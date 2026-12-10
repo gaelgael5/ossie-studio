@@ -30,7 +30,8 @@ from ossie_studio.cartographie.diagram import (
     with_default,
 )
 from ossie_studio.cartographie.model import CartoObject, CartoType, object_path
-from ossie_studio.cartographie.space import read_cartographie, save_object, save_type
+from ossie_studio.cartographie.space import read_cartographie, save_object
+from tests.carto_helpers import create_type
 
 SLUG = "boutique"
 CRITICITE = {"type": "string", "enum": ["basse", "moyenne", "haute"]}
@@ -48,7 +49,7 @@ def root(tmp_path: Path) -> Path:
         ("acces", "Accès", "Access", {}),
         ("association", "Association", "Association", {}),
     ):  # fmt: skip
-        save_type(tmp_path, CartoType(slug, title, archimate, properties), create=True)
+        create_type(tmp_path, CartoType(slug, title, archimate, properties))
     objects = (
         CartoObject(
             "APP-BOUTIQUE",

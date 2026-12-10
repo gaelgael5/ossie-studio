@@ -474,7 +474,7 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
           spaceId={spaceId}
           branchId={branchId}
           catalog={catalog.data}
-          taken={new Set(types.map((ty) => ty.slug))}
+          types={types}
           onClose={() => setAdding(false)}
         />
       ) : null}

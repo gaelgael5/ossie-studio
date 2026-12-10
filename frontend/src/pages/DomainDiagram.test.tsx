@@ -110,7 +110,7 @@ function Address() {
 /** Ouvre la page d'un domaine ; `served.diagram` est ce que le serveur rend au moment de
  * l'appel, les tests le changent pour simuler une modification faite ailleurs. */
 function setup(url: string, diagram: unknown = DIAGRAM, capabilities = ['curation:read', 'curation:write']) {
-  const served = { diagram, detail: DETAIL as unknown, refuse: false }
+  const served = { diagram, detail: DETAIL as unknown, refuse: false, snapshots: null as unknown }
   const calls: string[] = []
   const writes: { method: string; path: string; body: unknown }[] = []
   vi.stubGlobal(
@@ -137,6 +137,9 @@ function setup(url: string, diagram: unknown = DIAGRAM, capabilities = ['curatio
         body = { error: 'domain_dataset_not_found', error_args: {} }
       } else if (path === `${BASE}/expedition`) body = served.detail
       else if (path.startsWith('/api/spaces/s1/branches/b1/definitions?')) body = { definitions: [], problems: [], domains: [], total: 0 }
+      // Ticket 91a40b5e : les clichés d'un diagramme ; `served.snapshots` absent, la liste
+      // ne répond rien d'utile et le bouton n'apparaît pas.
+      else if (path.startsWith('/api/spaces/s1/branches/b1/cliches?') && served.snapshots) body = served.snapshots
       return Promise.resolve({ ok: status < 400, status, text: () => Promise.resolve(JSON.stringify(body)) })
     }),
   )
@@ -419,5 +422,27 @@ describe('Diagramme d’un domaine', () => {
     await waitFor(() => expect(element.sources).toHaveLength(2))
     expect(element.sources[1].extend?.items.Colis.position).toEqual({ x: 500, y: 9 })
     expect(screen.getByText('Mise en page modifiée')).toBeInTheDocument()
+  })
+
+  // Ticket 91a40b5e : un diagramme de datasets s'expose comme les autres diagrammes, chacun
+  // sous sa clé (le domaine entier, un dataset et ses voisins).
+  it.each([
+    ['du domaine', '/domaines/expedition?vue=diagramme', 'expedition'],
+    ['d’un dataset et de ses voisins', '/domaines/expedition?vue=diagramme&dataset=Colis', 'expedition%2FColis'],
+  ])('91a40b5e : « Exposer sur un site tiers » sur le diagramme %s', async (_label, url, key) => {
+    const { served, calls } = setup(url)
+    served.snapshots = { items: [], can_expose: true, published: true }
+    await drawn()
+    expect(await screen.findByRole('button', { name: 'Exposer sur un site tiers' })).toBeEnabled()
+    expect(calls).toContain(`/api/spaces/s1/branches/b1/cliches?genre=classes&cle=${key}`)
+    expect(screen.getByRole('button', { name: 'Clichés exposés (0)' })).toBeInTheDocument()
+  })
+
+  it('91a40b5e : sans le droit d’exposer ni cliché, pas de bouton', async () => {
+    const { served, calls } = setup('/domaines/expedition?vue=diagramme', DIAGRAM, ['curation:read'])
+    served.snapshots = { items: [], can_expose: false, published: true }
+    await drawn()
+    await waitFor(() => expect(calls).toContain('/api/spaces/s1/branches/b1/cliches?genre=classes&cle=expedition'))
+    expect(screen.queryByRole('button', { name: 'Exposer sur un site tiers' })).toBeNull()
   })
 })

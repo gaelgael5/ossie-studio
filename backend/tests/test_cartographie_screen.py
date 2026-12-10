@@ -34,10 +34,18 @@ async def _types(space: ApiSpace) -> list[dict[str, object]]:
     return types
 
 
-async def _add(space: ApiSpace, label: str, slug: str, archimate: str) -> dict[str, object]:
-    answer = await space.client.post(
-        _url(space, "/types"), json={"label": label, "slug": slug, "archimate": archimate}
-    )
+async def _add(
+    space: ApiSpace, label: str, slug: str, archimate: str, trigram: str | None = None
+) -> dict[str, object]:
+    # Un trigramme est obligatoire à l'ajout (ticket 68e9dbd1) : par défaut, les trois
+    # premières lettres du slug, en minuscules (l'API les met en majuscules).
+    body = {
+        "label": label,
+        "slug": slug,
+        "archimate": archimate,
+        "trigram": trigram if trigram is not None else slug.replace("-", "")[:3],
+    }
+    answer = await space.client.post(_url(space, "/types"), json=body)
     assert answer.status_code == 201, answer.text
     created: dict[str, object] = answer.json()
     return created
@@ -102,6 +110,7 @@ async def test_ajouter_atelier_sur_interaction_metier(space: ApiSpace) -> None:
         "title": "Atelier",
         "archimate": "BusinessInteraction",
         "details": [],
+        "trigram": "ATE",
         "path": "cartographie/types/atelier.schema.yaml",
         "properties": 0,
         "objects": 0,
@@ -116,12 +125,13 @@ async def test_apercu_du_fichier_cree(space: ApiSpace) -> None:
     answer = await space.client.post(
         _url(space, "/types/apercu"),
         json={"label": "Composant applicatif", "slug": "composant-applicatif",
-              "archimate": "ApplicationComponent"},
+              "archimate": "ApplicationComponent", "trigram": "cpa"},
     )  # fmt: skip
     assert answer.status_code == 200, answer.text
     assert answer.json() == {
         "path": "cartographie/types/composant-applicatif.schema.yaml",
-        "yaml": "title: Composant applicatif\nx-archimate: ApplicationComponent\ntype: object\n",
+        "yaml": "title: Composant applicatif\nx-archimate: ApplicationComponent\n"
+        "x-trigram: CPA\ntype: object\n",
         "problems": [],
     }
     await _add(space, "Composant applicatif", "composant-applicatif", "ApplicationComponent")
@@ -137,7 +147,12 @@ async def test_deux_types_sur_acteur_metier_et_slug_deja_pris(space: ApiSpace) -
     ]
     taken = await space.client.post(
         _url(space, "/types"),
-        json={"label": "Client bis", "slug": "client", "archimate": "BusinessRole"},
+        json={
+            "label": "Client bis",
+            "slug": "client",
+            "archimate": "BusinessRole",
+            "trigram": "CLB",
+        },
     )
     assert taken.status_code == 409
     assert taken.json()["error"] == "carto_type_exists"
@@ -181,7 +196,8 @@ async def test_racine_ecrite_dans_le_brouillon(app: FastAPI, space: ApiSpace) ->
     base = f"/api/spaces/{space.space_id}/branches/{root.id}/cartographie"
     assert (await space.client.get(f"{base}/types")).json()["readonly"] is False
     answer = await space.client.post(
-        f"{base}/types", json={"label": "Atelier", "slug": "atelier", "archimate": "Grouping"}
+        f"{base}/types",
+        json={"label": "Atelier", "slug": "atelier", "archimate": "Grouping", "trigram": "ATE"},
     )
     assert answer.status_code == 201, answer.text
     assert forge_read(space, "cartographie/types/atelier.schema.yaml", ref="main") is None
@@ -204,7 +220,8 @@ async def test_droits_consulter_et_modifier(app: FastAPI, space: ApiSpace) -> No
         assert (await ana.get(_url(space, "/types"))).status_code == 200
         assert (await ana.get(_url(space, "/catalogue"))).status_code == 200
         denied = await ana.post(
-            _url(space, "/types"), json={"label": "X", "slug": "x", "archimate": "Goal"}
+            _url(space, "/types"),
+            json={"label": "X", "slug": "x", "archimate": "Goal", "trigram": "XXX"},
         )
         assert denied.status_code == 403
         async with app.state.pool.acquire() as conn:

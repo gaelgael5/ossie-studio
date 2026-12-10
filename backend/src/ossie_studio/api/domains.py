@@ -33,10 +33,7 @@ from ossie_studio.domains.citations import Citations, file_find_citations, file_
 from ossie_studio.domains.derive import AddPlan, Link, apply_plan, plan_add, remove_dataset
 from ossie_studio.domains.diagram import (
     DomainDiagram,
-    HandLink,
-    chosen_diagram,
     dataset_diagram,
-    dataset_key,
     dataset_schema,
     domain_diagram,
     split_dataset_key,
@@ -67,6 +64,7 @@ from ossie_studio.domains.documents import (
     write_domain,
     write_layout,
 )
+from ossie_studio.domains.drawing import added_drawing, other_domains, stored_positions
 from ossie_studio.domains.follow import (
     ASSET_MISSING,
     AssetState,
@@ -633,17 +631,6 @@ async def _domain_for_diagram(
     return domain
 
 
-def _stored_positions(root: Path, domain: Domain, dataset: str | None = None) -> dict[str, Any]:
-    """Les positions rangées pour le diagramme (ticket 05744921), par nom de dataset. Un
-    fichier de mise en page invalide ne casse pas le diagramme : ses boîtes sont alors
-    placées par le composant, et le défaut est journalisé."""
-    try:
-        return dict(read_layout(root, domain, dataset).positions)
-    except DomainError as exc:
-        log.warning("diagram_layout_unreadable", domain=domain.name, dataset=dataset, code=exc.code)
-        return {}
-
-
 async def _diagram_read[T](
     conn: ConnDep,
     crypto: CryptoService,
@@ -719,7 +706,7 @@ async def get_domain_diagram(
     domaine. La mise en page se range par `/diagram/layout` (ticket 05744921)."""
 
     def read(root: Path, domain: Domain) -> dict[str, object]:
-        return domain_diagram(domain).payload(_stored_positions(root, domain))
+        return domain_diagram(domain).payload(stored_positions(root, domain))
 
     return await _diagram_read(conn, crypto, workdir, space_id, branch_id, name, read)
 
@@ -773,7 +760,7 @@ async def get_dataset_diagram(
         found = domain.dataset(dataset)
         if found is None:
             return None
-        return dataset_diagram(domain, found).payload(_stored_positions(root, domain, dataset))
+        return dataset_diagram(domain, found).payload(stored_positions(root, domain, dataset))
 
     result = await _diagram_read(conn, crypto, workdir, space_id, branch_id, name, read)
     if result is None:
@@ -1641,30 +1628,12 @@ def _added_summary(slug: str, found: AddedDiagram | DomainError) -> dict[str, ob
     }
 
 
-def _other_domains(root: Path, diagram: AddedDiagram) -> dict[str, Domain | None]:
-    """Les domaines des datasets choisis ; un domaine absent ou illisible vaut None (ses
-    boîtes sont dites « introuvables »)."""
-    out: dict[str, Domain | None] = {}
-    for name in dict.fromkeys(o.domain for o in diagram.objects):
-        try:
-            out[name] = read_domain(root, name)
-        except DomainError:
-            out[name] = None
-    return out
-
-
 def _added_payload(
     home: str, diagram: AddedDiagram, domains: Mapping[str, Domain | None]
 ) -> dict[str, object]:
     """Le diagramme ajouté : ce qui est rangé (nom, datasets choisis, liens propres) et le
     diagramme à dessiner, positions comprises (par clé de dataset)."""
-    objects = [(o.domain, o.dataset) for o in diagram.objects]
-    hands = [
-        HandLink(dataset_key(*lk.source), dataset_key(*lk.target), lk.label) for lk in diagram.links
-    ]
-    positions = {
-        dataset_key(o.domain, o.dataset): o.position for o in diagram.objects if o.position
-    }
+    drawn, positions = added_drawing(home, diagram, domains)
     return {
         "slug": diagram.slug,
         "name": diagram.name,
@@ -1680,7 +1649,7 @@ def _added_payload(
             }
             for lk in diagram.links
         ],
-        "diagram": chosen_diagram(objects, domains, hands, home).payload(positions),
+        "diagram": drawn.payload(positions),
     }
 
 
@@ -1753,7 +1722,7 @@ async def get_class_diagram(
         diagram = read_added_diagram(root, domain, slug)
         if diagram is None:
             raise _AddedNotFound(slug)
-        return _added_payload(domain.name, diagram, _other_domains(root, diagram))
+        return _added_payload(domain.name, diagram, other_domains(root, diagram))
 
     result: dict[str, object] = await _added_result(ctx.read(read), name, slug)
     return result
@@ -1772,7 +1741,7 @@ async def _write_added(
     def write(root: Path) -> None:
         domain = _read_or_raise(root, name)
         diagram = change(root, domain)
-        done.append(_added_payload(domain.name, diagram, _other_domains(root, diagram)))
+        done.append(_added_payload(domain.name, diagram, other_domains(root, diagram)))
 
     await _added_result(ctx.write(user.email, f"domaine {name} : {message}", write), name, slug)
     return done[0]

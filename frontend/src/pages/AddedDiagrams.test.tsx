@@ -89,6 +89,7 @@ function Address() {
 function setup(url: string, capabilities = ['curation:read', 'curation:write'], options: { missing?: string[]; doc?: Doc } = {}) {
   const state = { doc: options.doc ?? VUE_A, slug: 'vue-a' }
   const writes: { method: string; path: string; body: unknown }[] = []
+  const reads: string[] = []
   vi.stubGlobal(
     'fetch',
     vi.fn((path: string, init?: RequestInit) => {
@@ -119,6 +120,9 @@ function setup(url: string, capabilities = ['curation:read', 'curation:write'], 
       else if (path.endsWith('/class-diagrams/absent')) {
         status = 404
         body = { error: 'class_diagram_not_found', error_args: { detail: 'absent' } }
+      } else if (path.startsWith('/api/spaces/s1/branches/b1/cliches?')) {
+        reads.push(path)
+        body = { items: [], can_expose: true, published: true }
       }
       return Promise.resolve({ ok: status < 400, status, text: () => Promise.resolve(status === 204 ? '' : JSON.stringify(body)) })
     }),
@@ -141,7 +145,7 @@ function setup(url: string, capabilities = ['curation:read', 'curation:write'], 
       </MemoryRouter>
     </QueryClientProvider>,
   )
-  return { state, writes }
+  return { state, writes, reads }
 }
 
 async function drawn(): Promise<FakeClass> {
@@ -329,6 +333,14 @@ describe('Diagrammes ajoutés à un domaine', () => {
     })
     await userEvent.keyboard('{Control>}s{/Control}')
     expect(writes).toEqual([])
+  })
+
+  // Ticket 91a40b5e : un diagramme ajouté s'expose sous la clé `<domaine>:<slug>`.
+  it('91a40b5e : un diagramme ajouté s’expose sur un site tiers, sous sa clé', async () => {
+    const { reads } = setup('/domaines/modele-a?vue=diagramme&diagramme=vue-a')
+    await drawn()
+    expect(await screen.findByRole('button', { name: 'Exposer sur un site tiers' })).toBeEnabled()
+    expect(reads).toContain('/api/spaces/s1/branches/b1/cliches?genre=classes&cle=modele-a%3Avue-a')
   })
 
   it('un diagramme qui n’existe plus : le refus est dit', async () => {
