@@ -319,8 +319,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Sessions de compagnon (epic « Compagnons ») : une par personne, fermées à l'arrêt.
         # Tours du compagnon détachés de la connexion (08/12/2026).
         app.state.companion_turn_jobs = TurnJobs()
+        # La fabrique HTTP (renouvellement du jeton GitHub, ticket b0c3d25b) est relue à
+        # chaque appel, comme pour la surveillance des branches.
         app.state.companion_sessions = CompanionSessions(
-            pool, app.state.crypto, app.state.companion_runtimes
+            pool,
+            app.state.crypto,
+            app.state.companion_runtimes,
+            lambda: app.state.http_client_factory(),
         )
         # Surveillance des branches distantes (ticket ccb505f1) : une passe par minute ;
         # le rythme de chaque flux vit en base. La fabrique HTTP est relue à chaque passe.

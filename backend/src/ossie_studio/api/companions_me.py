@@ -336,8 +336,26 @@ async def _link(
     redirect_uri = callback_url(request, companion.id)
     grant = await exchange_code(http, settings.client_id, secret, code, redirect_uri)
     login = await check_copilot_access(http, grant.token)
-    expires_at = (
-        datetime.now(UTC) + timedelta(seconds=grant.expires_in) if grant.expires_in else None
+    now = datetime.now(UTC)
+    expires_at = now + timedelta(seconds=grant.expires_in) if grant.expires_in else None
+    # Jeton de renouvellement (ticket b0c3d25b) : gardé seulement avec un jeton d'accès qui
+    # expire — sans échéance, il n'y a rien à renouveler. Son échéance, quand GitHub la
+    # donne, évite de le présenter une fois mort.
+    refresh = grant.refresh_token if expires_at is not None else None
+    refresh_expires_at = (
+        now + timedelta(seconds=grant.refresh_expires_in)
+        if refresh is not None and grant.refresh_expires_in
+        else None
     )
-    await db_save_token(conn, crypto, user.id, companion.id, grant.token, expires_at, login)
+    await db_save_token(
+        conn,
+        crypto,
+        user.id,
+        companion.id,
+        grant.token,
+        expires_at,
+        login,
+        refresh=refresh,
+        refresh_expires_at=refresh_expires_at,
+    )
     return login

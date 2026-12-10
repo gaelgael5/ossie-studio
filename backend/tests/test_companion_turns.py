@@ -438,7 +438,7 @@ async def _has_events(job: TurnJob, count: int) -> None:
 
 async def test_session_copilot_fermee_pendant_un_tour_le_tour_se_termine_et_se_range() -> None:
     user = uuid.uuid4()
-    sessions = CompanionSessions(_NoDatabase(), None, {})  # type: ignore[arg-type]
+    sessions = CompanionSessions(_NoDatabase(), None, {}, AsyncClient)  # type: ignore[arg-type]
     sdk, live = _copilot_live(sessions, user)
     closed: list[ReplyRecorder] = []
 
@@ -480,7 +480,7 @@ async def test_session_copilot_fermee_pendant_un_tour_le_tour_se_termine_et_se_r
 
 async def test_tour_demarre_sur_une_session_deja_fermee_se_termine_par_une_erreur() -> None:
     user = uuid.uuid4()
-    sessions = CompanionSessions(_NoDatabase(), None, {})  # type: ignore[arg-type]
+    sessions = CompanionSessions(_NoDatabase(), None, {}, AsyncClient)  # type: ignore[arg-type]
     _sdk, live = _copilot_live(sessions, user)
     # Le tour est accepté, puis la session est fermée avant qu'il ne commence.
     events = sessions._turn(live, user, GITHUB_COPILOT, "bonjour", "")
@@ -501,7 +501,7 @@ async def test_arret_de_l_application_pendant_un_tour_il_se_range_une_fois_sans_
     """L'arrêt se comporte comme avant le ticket 1c640278 : les tours sont annulés, puis
     les sessions fermées ; fermer la session n'ajoute pas d'erreur au tour annulé."""
     user = uuid.uuid4()
-    sessions = CompanionSessions(_NoDatabase(), None, {})  # type: ignore[arg-type]
+    sessions = CompanionSessions(_NoDatabase(), None, {}, AsyncClient)  # type: ignore[arg-type]
     sdk, live = _copilot_live(sessions, user)
     closed: list[ReplyRecorder] = []
 
