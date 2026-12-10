@@ -624,6 +624,8 @@
   "definition_term_duplicate",
   "definition_term_is_synonym",
   "definition_synonym_is_term",
+  "definition_language_invalid",
+  "definition_plurals_invalid",
   "definition_objects_invalid",
   "definition_object_invalid",
   "definition_object_unknown",

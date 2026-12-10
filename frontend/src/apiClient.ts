@@ -4031,6 +4031,25 @@ export interface DefinitionSummary {
   cited_datasets?: string[]
   /** Filtre `asset_source` + `asset_path` : les champs de cet asset qu'elle cite (ticket 68678a0d). */
   cited_fields?: string[]
+  /** Ticket 071aa423 : la langue appliquée (choisie, sinon détectée), la détectée, et la
+   *  choisie (null tant que la personne n'a rien choisi). */
+  language: DefinitionLanguage
+  language_detected: DefinitionLanguage
+  language_chosen: DefinitionLanguage | null
+  /** Faux : la case « pas de pluriel » est cochée. */
+  plurals_enabled: boolean
+  /** Pluriels calculés par le serveur, à repérer comme des synonymes ; jamais écrits. */
+  plurals: string[]
+}
+
+/** Les langues dont Ossie calcule les pluriels (ticket 071aa423). */
+export type DefinitionLanguage = 'fr' | 'en'
+
+/** Ce que le serveur calcule pendant la saisie d'une définition (ticket 071aa423). */
+export interface DefinitionPluralsPreview {
+  language: DefinitionLanguage
+  language_detected: DefinitionLanguage
+  plurals: string[]
 }
 
 /** Un dataset de domaine cité par une définition (ticket 68678a0d). */
@@ -4131,6 +4150,9 @@ export interface DefinitionFields {
   /** Datasets de domaine et champs d'assets (ticket 68678a0d). */
   datasets: DefinitionDatasetRef[]
   fields: DefinitionFieldRef[]
+  /** Ticket 071aa423 : null, la langue détectée s'applique et rien ne s'écrit. */
+  language: DefinitionLanguage | null
+  plurals_enabled: boolean
 }
 
 export interface DefinitionList {
@@ -7373,6 +7395,16 @@ export const api = {
   deleteDefinition: (spaceId: string, branchId: string, key: string) =>
     apiFetch<void>(`/api/spaces/${spaceId}/branches/${branchId}/definitions/${encodeURIComponent(key)}`, {
       method: 'DELETE',
+    }),
+  /** Langue proposée et pluriels d'une définition en cours de saisie, calculés par le serveur (ticket 071aa423). */
+  previewDefinitionPlurals: (
+    spaceId: string,
+    branchId: string,
+    body: { key: string; term: string; synonyms: string[]; language: DefinitionLanguage | null; plurals_enabled: boolean },
+  ) =>
+    apiFetch<DefinitionPluralsPreview>(`/api/spaces/${spaceId}/branches/${branchId}/definitions/apercu`, {
+      method: 'POST',
+      body: JSON.stringify(body),
     }),
   // --- Espace Documentation (ticket ecd59686) --------------------------------
   /** L'arborescence de `documentation/` : répertoires, documents, problèmes de lecture. */

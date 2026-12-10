@@ -673,6 +673,9 @@ ERROR_CODES: tuple[str, ...] = (
     "definition_term_duplicate",
     "definition_term_is_synonym",
     "definition_synonym_is_term",
+    # Langue (`fr`, `en`) et case des pluriels calculés (ticket 071aa423).
+    "definition_language_invalid",
+    "definition_plurals_invalid",
     # Liens vers les objets de la cartographie (ticket 8b25f7c6).
     "definition_objects_invalid",
     "definition_object_invalid",

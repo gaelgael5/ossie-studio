@@ -175,8 +175,10 @@ async def test_document_et_description_reperes_a_l_enregistrement(space: ApiSpac
 async def test_ne_reperent_rien_cas_pluriel_code_et_liens(space: ApiSpace) -> None:
     """Critère 4 : « CAS », « Clients actifs », un terme dans un bloc de code ou dans un
     lien ne repèrent rien. Critère 5 : « client actif » repère « Client actif », pas
-    « Client »."""
-    await _define(space, CLIENT_ACTIF, CA, CLIENT)
+    « Client ». Depuis le ticket 071aa423, « Clients actifs » n'échappe au repérage que
+    pluriels coupés (voir `test_pluriels_calcules_reperes`)."""
+    no_plurals = {"plurals_enabled": False}
+    await _define(space, CLIENT_ACTIF | no_plurals, CA, CLIENT | no_plurals)
     await _contract(space)
     await _write_document(
         space,
@@ -192,6 +194,27 @@ async def test_ne_reperent_rien_cas_pluriel_code_et_liens(space: ApiSpace) -> No
     await _write_document(space, "regles", "Le client actif du mois.")
     assert await _found(space.client, space, "client-actif") == ([REGLES], [])
     assert await _found(space.client, space, "client") == ([], [])
+
+
+async def test_pluriels_calcules_reperes(space: ApiSpace) -> None:
+    """Ticket 071aa423 : « Nos clients actifs » fait apparaître l'objet dans « Employé
+    dans » de « Client actif », sans que personne ait saisi le pluriel ; le synonyme
+    « client en activité » donne « clients en activité ». La case coupée, plus rien."""
+    await _define(space, CLIENT_ACTIF, CLIENT)
+    await _contract(space)
+    await _write_document(space, "regles", "Le suivi des clients en activité.")
+    await _describe(space, CRM, "CRM", "Nos clients actifs.")
+    assert await _found(space.client, space, "client-actif") == ([REGLES], [CRM])
+    # Le plus long l'emporte : « clients actifs » n'est pas un emploi de « Client ».
+    assert await _found(space.client, space, "client") == ([], [])
+    fields = {k: v for k, v in CLIENT_ACTIF.items() if k != "key"}
+    off = await space.client.put(
+        f"{space.base}/definitions/client-actif", json=fields | {"plurals_enabled": False}
+    )
+    assert off.status_code == 200, off.text
+    assert await _found(space.client, space, "client-actif") == ([], [])
+    # « Client » garde son propre pluriel : « clients » est maintenant à lui.
+    assert await _found(space.client, space, "client") == ([REGLES], [CRM])
 
 
 # --- Mise à jour ------------------------------------------------------------------------------

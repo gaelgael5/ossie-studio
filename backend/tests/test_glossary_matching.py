@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from ossie_studio.definitions.format import Definition
 from ossie_studio.definitions.matching import (
     TEXT_FACT,
     build_glossary,
@@ -19,6 +20,7 @@ from ossie_studio.definitions.matching import (
     terms_in,
     text_facts,
 )
+from ossie_studio.definitions.plurals import glossary_plurals
 
 CASES = json.loads(
     (
@@ -38,8 +40,10 @@ class Entry:
     synonyms: list[str] = field(default_factory=list)
 
 
-def _found(text: str, entries: list[Entry]) -> list[list[str]]:
-    glossary = build_glossary(entries)
+def _found(
+    text: str, entries: list[Entry], plurals: dict[str, list[str]] | None = None
+) -> list[list[str]]:
+    glossary = build_glossary(entries, plurals)
     if glossary is None:
         return []
     return [[text[m.start : m.end], m.key] for m in find_terms(text, glossary)]
@@ -51,7 +55,28 @@ def test_jeu_de_cas_commun_avec_l_ecran(case: dict[str, object]) -> None:
     glossary = case["glossary"]
     assert isinstance(glossary, list)
     chosen = [Entry(key, entries[key]["term"], entries[key]["synonyms"]) for key in glossary]
-    assert _found(str(case["text"]), chosen) == case["found"]
+    # Les pluriels tels que le serveur les rend avec la définition (ticket 071aa423).
+    plurals = {key: entries[key]["plurals"] for key in glossary if "plurals" in entries[key]}
+    assert _found(str(case["text"]), chosen, plurals) == case["found"]
+
+
+def test_jeu_de_cas_commun_pluriels_calcules_par_le_serveur() -> None:
+    """Les pluriels écrits dans le jeu commun sont bien ceux que le serveur calcule : sans
+    ce contrôle, le jeu ne prouverait rien sur les règles (ticket 071aa423)."""
+    entries = {k: e for k, e in CASES["entries"].items() if "plurals" in e}
+    definitions = [
+        Definition(key, e["term"], "x", tuple(e["synonyms"]), language=e.get("language", ""))
+        for key, e in entries.items()
+    ]
+    assert glossary_plurals(definitions) == {k: tuple(e["plurals"]) for k, e in entries.items()}
+
+
+def test_pluriel_repere_apres_les_synonymes() -> None:
+    """Un pluriel compte comme un synonyme, après les synonymes déclarés : au même nom, le
+    synonyme écrit par quelqu'un garde le repérage."""
+    entries = [Entry("a", "Alpha", []), Entry("b", "Beta", ["alphas"])]
+    assert _found("Des alphas.", entries, {"a": ["Alphas"]}) == [["alphas", "b"]]
+    assert _found("Des alphas.", entries[:1], {"a": ["Alphas"]}) == [["alphas", "a"]]
 
 
 def test_glossaire_sans_mot() -> None:

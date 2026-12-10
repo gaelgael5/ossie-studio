@@ -26,6 +26,11 @@ fiche de la définition liste ces propriétés (`properties`), pour qui lit la c
 les documents rédigés des contrats dont le texte, emploient le terme ou un synonyme
 (`/{key}/emplois`, `definitions.mentions`) ; calculé à la lecture depuis l'index des
 documents, sans relire `cartographie/` ni `contrats/`, ni rien écrire dans les fichiers.
+
+Langue et pluriels (ticket 071aa423) : chaque définition est rendue avec sa langue (choisie
+ou détectée) et ses pluriels calculés (`plurals`), dans la liste comme dans la fiche — la
+liste nourrit le surlignage de l'écran, qui repère ces pluriels sans les recalculer.
+`/apercu` les calcule pendant la saisie, sans rien écrire.
 """
 
 from __future__ import annotations
@@ -37,7 +42,7 @@ from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Query
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from ossie_studio.api.cartographie import cartographie_target
 from ossie_studio.api.common import DefinitionsRead, DefinitionsWrite
@@ -45,6 +50,8 @@ from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
 from ossie_studio.cartographie.service import CartographieTarget
 from ossie_studio.definitions.format import (
     DEFINITIONS_DIR,
+    LANGUAGE_INVALID,
+    LANGUAGES,
     Definition,
     DefinitionError,
     DefinitionProblem,
@@ -57,6 +64,7 @@ from ossie_studio.definitions.format import (
     save_definition,
     summary_excerpt,
 )
+from ossie_studio.definitions.language import definition_language, detect_language
 from ossie_studio.definitions.links import (
     DataReader,
     DatasetRef,
@@ -68,6 +76,7 @@ from ossie_studio.definitions.links import (
 )
 from ossie_studio.definitions.matching import build_glossary
 from ossie_studio.definitions.mentions import document_usages, object_usages
+from ossie_studio.definitions.plurals import glossary_plurals
 from ossie_studio.definitions.properties import referring_properties
 from ossie_studio.deps import ConnDep
 from ossie_studio.drafts.store import db_get_draft, db_list_object_states
@@ -122,10 +131,29 @@ class DefinitionFields(BaseModel):
     # Datasets de domaine et champs d'assets (ticket 68678a0d).
     datasets: list[DatasetBody] = Field(default_factory=list)
     fields: list[FieldBody] = Field(default_factory=list)
+    # Ticket 071aa423 : la langue choisie (`fr`, `en`) ; absente ou vide, la langue
+    # détectée s'applique et rien ne s'écrit. Comme les autres champs, l'omettre à la
+    # modification retire une langue déjà choisie (le corps remplace la définition).
+    language: str | None = None
+    # Strict : « non » ou 0 ne valent pas faux, refusés (422) plutôt que devinés.
+    plurals_enabled: StrictBool = True
 
 
 class CreateBody(DefinitionFields):
     key: str
+
+
+class PreviewBody(BaseModel):
+    """Ce qu'on saisit dans la fiche et qui décide des pluriels (ticket 071aa423)."""
+
+    model_config = ConfigDict(extra="forbid")
+    # La clé de la définition modifiée (vide pour une nouvelle) : elle ne se heurte pas
+    # à elle-même.
+    key: str = ""
+    term: str = Field(max_length=MAX_TEXT_CHARS)
+    synonyms: list[str] = Field(default_factory=list)
+    language: str | None = None
+    plurals_enabled: StrictBool = True
 
 
 def _error(exc: DefinitionError) -> ApiError:
@@ -161,7 +189,11 @@ async def _states(conn: ConnDep, workdir: DraftWorkdirDep, branch_id: uuid.UUID)
 # --- Ce que l'écran reçoit -------------------------------------------------------------------
 
 
-def _summary(found: Glossary, definition: Definition) -> dict[str, Any]:
+def _summary(
+    found: Glossary, definition: Definition, plurals: dict[str, tuple[str, ...]]
+) -> dict[str, Any]:
+    """`plurals` : les pluriels de tout le glossaire (`glossary_plurals`), calculés une fois
+    par lecture — un pluriel ne s'écarte qu'au vu des noms des autres définitions."""
     return {
         "key": definition.key,
         "term": definition.term,
@@ -171,6 +203,12 @@ def _summary(found: Glossary, definition: Definition) -> dict[str, Any]:
         "excerpt": summary_excerpt(definition),
         "path": found.paths[definition.key],
         "problems": [p.payload() for p in found.problems_of(definition.key)],
+        # Ticket 071aa423. `language_chosen` : None tant que la personne n'a rien choisi.
+        "language": definition_language(definition),
+        "language_detected": detect_language((definition.term, *definition.synonyms)),
+        "language_chosen": definition.language or None,
+        "plurals_enabled": definition.plurals,
+        "plurals": list(plurals.get(definition.key, ())),
     }
 
 
@@ -212,7 +250,7 @@ def _detail(root: Path, key: str, sight: Sight = Sight()) -> dict[str, Any]:
     # types et propriétés relèvent de la cartographie (`cartographie:read`).
     properties = referring_properties(root, key) if sight.objects else []
     return {
-        **_summary(found, definition),
+        **_summary(found, definition, glossary_plurals(found.definitions)),
         "text": definition.text,
         "objects": objects,
         "datasets": datasets,
@@ -284,6 +322,8 @@ def _definition(key: str, body: DefinitionFields) -> Definition:
         objects=tuple(body.objects),
         datasets=tuple(DatasetRef(d.domain, d.dataset) for d in body.datasets),
         fields=tuple(FieldRef(f.source, f.asset, f.field) for f in body.fields),
+        language=body.language or "",
+        plurals=body.plurals_enabled,
     )
 
 
@@ -332,8 +372,8 @@ async def list_definitions(
             and (not by_asset or bool(cited_fields(d)))
         )
 
-    def item(found: Glossary, d: Definition) -> dict[str, Any]:
-        out = _summary(found, d)
+    def item(found: Glossary, d: Definition, plurals: dict[str, tuple[str, ...]]) -> dict[str, Any]:
+        out = _summary(found, d, plurals)
         if dataset_domain:
             out["cited_datasets"] = cited_datasets(d)
         if by_asset:
@@ -343,7 +383,8 @@ async def list_definitions(
     def read(root: Path) -> dict[str, Any]:
         found = read_definitions(root)
         needle = fold(q)
-        items = [item(found, d) for d in found.definitions if kept(d, needle)]
+        plurals = glossary_plurals(found.definitions)
+        items = [item(found, d, plurals) for d in found.definitions if kept(d, needle)]
         known = set(found.paths.values())
         orphans: list[DefinitionProblem] = [p for p in found.problems if p.path not in known]
         domains = sorted({d.domain for d in found.definitions if d.domain}, key=fold)
@@ -384,6 +425,40 @@ async def create_definition(
             root, definition, create=True, reads_objects=sight.objects, reads_data=sight.data
         ),
     )  # fmt: skip
+
+
+@router.post("/apercu")
+async def preview_definition(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: DefinitionsRead,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    body: PreviewBody,
+) -> dict[str, object]:
+    """La langue proposée et les pluriels d'une définition en cours de saisie (ticket
+    071aa423), calculés par le serveur comme à la lecture — l'écran n'a pas de copie des
+    règles — et au vu des autres définitions de la vue. Rien n'est écrit. Une langue hors
+    de `fr`/`en` est refusée comme à l'enregistrement."""
+    language = (body.language or "").strip()
+    if language and language not in LANGUAGES:
+        raise _error(DefinitionError(LANGUAGE_INVALID, key=body.key, value=language))
+    synonyms = tuple(s.strip() for s in body.synonyms if s.strip())
+    candidate = Definition(
+        body.key, body.term.strip(), "", synonyms, language=language, plurals=body.plurals_enabled
+    )
+
+    def read(root: Path) -> list[str]:
+        others = [d for d in read_definitions(root).definitions if d.key != body.key]
+        return list(glossary_plurals([*others, candidate])[candidate.key])
+
+    plurals = await _read(conn, crypto, workdir, space_id, branch_id, user, read)
+    return {
+        "language": definition_language(candidate),
+        "language_detected": detect_language((candidate.term, *candidate.synonyms)),
+        "plurals": plurals,
+    }
 
 
 @router.get("/{key}")
@@ -437,7 +512,8 @@ async def definition_usages(
     if found.get(key) is None:
         raise _error(DefinitionError("definition_not_found", key=key))
     out: dict[str, object] = {"objects": None, "documents": None}
-    glossary = build_glossary(found.definitions)
+    # Les pluriels calculés comptent comme des synonymes (ticket 071aa423).
+    glossary = build_glossary(found.definitions, glossary_plurals(found.definitions))
     see_objects = "cartographie:read" in capabilities
     see_documents = "contrats:read" in capabilities
     if glossary is None or not (see_objects or see_documents):
