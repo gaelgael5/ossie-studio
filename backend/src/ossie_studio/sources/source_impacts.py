@@ -144,11 +144,6 @@ def source_datasets(root: Path, slug: str) -> list[DatasetImpact]:
     return out
 
 
-def source_asset_paths(root: Path, slug: str) -> set[str]:
-    """Les assets de la source (chemins relatifs à `assets/`), atteints sans lien."""
-    return {a.path for a in _assets(root, slug)}
-
-
 def source_impacts(root: Path, slug: str) -> SourceImpacts:
     """Ce qui dépend de la source `slug` dans la vue `root`."""
     return SourceImpacts(_assets(root, slug), _contracts(root, slug), source_datasets(root, slug))

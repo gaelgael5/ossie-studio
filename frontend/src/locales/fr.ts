@@ -7408,7 +7408,7 @@ export const fr = {
     sourceDeleteContract_document: 'document {{item}}',
     sourceDeleteDatasets_one: '{{count}} dataset de domaine tiré de cette source',
     sourceDeleteDatasets_other: '{{count}} datasets de domaine tirés de cette source',
-    sourceDeleteConvertIntro: 'Cochez un asset pour transformer ses datasets en datasets manuels : ils restent dans leur domaine, avec leurs champs, leurs clés et leurs liens, et deviennent modifiables.',
+    sourceDeleteConvertIntro: 'Cochez un asset pour transformer ses datasets en datasets manuels : ils restent dans leur domaine, avec leurs champs, leurs clés et leurs liens, et deviennent modifiables. Annuler la suppression de la source ne les rend pas : annulez aussi les modifications de ces domaines dans « Mes modifications ».',
     sourceDeleteConvert: 'Transformer en dataset manuel les datasets tirés de {{asset}}',
     sourceDeleteBlockingHint: 'La suppression reste possible : les datasets non transformés seront signalés (sans bloquer la publication). Corrigez-les dans le même brouillon.',
     sourceDeleteDraftHint: 'Le manifeste et les assets ne quittent la branche qu’à votre publication : d’ici là, « Publier › Mes modifications » permet d’annuler la suppression. La source revient alors sans ses objets raw : il faudra la recollecter. Une fois publiés, les fichiers restent dans l’historique Git.',

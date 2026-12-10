@@ -174,6 +174,18 @@ def test_aucune_case_cochee_ne_touche_aucun_domaine(tmp_path: Path) -> None:
     assert files == {p: p.read_bytes() for p in (tmp_path / "domaines").rglob("*") if p.is_file()}
 
 
+def test_asset_deja_disparu_converti_quand_meme(tmp_path: Path) -> None:
+    """Un asset retiré avant la suppression : son dataset est signalé « asset absent »,
+    sa case est cochée d'avance ; la conversion doit passer, c'est elle qui le répare."""
+    _root(tmp_path)
+    (tmp_path / "sources" / "app" / "assets" / "client.schema.yaml").unlink()
+    _convert_datasets_fn("app", frozenset({"client.schema.yaml"}))(tmp_path)
+    domain = read_domain(tmp_path, "ventes")
+    assert domain is not None
+    clients = domain.dataset("clients")
+    assert clients is not None and not clients.derived and clients.asset is None
+
+
 def test_asset_qui_n_est_pas_de_la_source_refuse(tmp_path: Path) -> None:
     _root(tmp_path)
     with pytest.raises(SourceAssetUnknownError) as exc:
@@ -274,3 +286,56 @@ async def test_conversion_sans_droit_de_modifier_les_datasets_refusee(
         # Le même geste sans conversion lui reste permis.
         r = await ada.delete(f"{sp.base}/sources/app")
         assert r.status_code == 204, r.text
+
+
+async def test_annuler_la_source_seule_puis_tout_le_brouillon(
+    client: AsyncClient, app: FastAPI, tmp_path: Path
+) -> None:
+    """Critère « abandon du brouillon » : la conversion écrit les fichiers du domaine,
+    entrées du brouillon distinctes de celles de la source. Annuler tout le brouillon
+    rend la source et le dataset dérivé ; annuler la seule source (`sources/app/`) rend
+    la source, mais le dataset reste manuel."""
+    sp = await make_api_space(client, app, tmp_path)
+    domain_root = tmp_path / "domaine-publie"
+    write_domain(
+        domain_root,
+        Domain(
+            name="ventes",
+            datasets=[
+                Dataset(
+                    "Order",
+                    "raw:app/order.schema.yaml",
+                    False,
+                    True,
+                    AssetRef("app", "order.schema.yaml"),
+                    fields=[DomainField("id", "id", property="id")],
+                )
+            ],
+        ),
+    )
+    files: dict[str, str | None] = dict(_files())
+    files["sources/app/assets/order.schema.yaml"] = files["sources/app/raw/order.schema.yaml"]
+    for path in domain_root.rglob("*"):
+        if path.is_file():
+            files[str(path.relative_to(domain_root))] = path.read_text(encoding="utf-8")
+    await forge_collect(sp.app, sp, files)
+
+    r = await sp.client.request(
+        "DELETE", f"{sp.base}/sources/app", json={"convert_assets": ["order.schema.yaml"]}
+    )
+    assert r.status_code == 204, r.text
+    (ds,) = await _datasets(sp, "ventes")
+    assert not ds["derived"]
+
+    r = await sp.client.post(f"{sp.base}/draft/revert", json={"prefixes": ["sources/app/"]})
+    assert r.status_code == 200, r.text
+    assert [s["slug"] for s in (await sp.client.get(f"{sp.base}/sources")).json()["sources"]] == [
+        "app"
+    ]
+    (ds,) = await _datasets(sp, "ventes")
+    assert not ds["derived"]
+
+    r = await sp.client.post(f"{sp.base}/draft/revert", json={"all": True})
+    assert r.status_code == 200, r.text
+    (ds,) = await _datasets(sp, "ventes")
+    assert ds["derived"] and ds["asset"] == {"source": "app", "path": "order.schema.yaml"}

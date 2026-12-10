@@ -7396,7 +7396,7 @@ export const en = {
     sourceDeleteContract_document: 'document {{item}}',
     sourceDeleteDatasets_one: '{{count}} domain dataset comes from this source',
     sourceDeleteDatasets_other: '{{count}} domain datasets come from this source',
-    sourceDeleteConvertIntro: 'Tick an asset to turn its datasets into manual datasets: they stay in their domain, with their fields, keys and links, and become editable.',
+    sourceDeleteConvertIntro: 'Tick an asset to turn its datasets into manual datasets: they stay in their domain, with their fields, keys and links, and become editable. Undoing the source deletion does not bring them back: also undo the changes to these domains in “My changes”.',
     sourceDeleteConvert: 'Turn the datasets from {{asset}} into manual datasets',
     sourceDeleteBlockingHint: 'Deletion is still possible: datasets that are not turned into manual ones will be flagged (without blocking publication). Fix them in the same draft.',
     sourceDeleteDraftHint: 'The manifest and assets only leave the branch when you publish: until then, “Publish › My changes” lets you undo the deletion. The source then comes back without its raw objects: you will need to collect it again. Once published, the files remain in the Git history.',

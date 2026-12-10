@@ -27,7 +27,7 @@ from ossie_studio.sources.paths import (
     safe_source_path,
 )
 from ossie_studio.sources.raw_store import db_delete_raw
-from ossie_studio.sources.source_impacts import source_asset_paths, source_datasets
+from ossie_studio.sources.source_impacts import source_datasets
 
 log = structlog.get_logger(__name__)
 
@@ -172,17 +172,23 @@ def _convert_datasets_fn(slug: str, assets: frozenset[str]) -> Callable[[Path], 
     dataset »). Appelée dans la même écriture que `_remove_source_fn`, avant elle : une
     conversion refusée n'enregistre rien, pas même la suppression (la vue est jetée,
     `spaces/views.py`). Un asset qui n'est pas de cette source est refusé plutôt
-    qu'ignoré : la personne a coché une case qui ne correspond plus à rien."""
+    qu'ignoré : la personne a coché une case qui ne correspond plus à rien.
+
+    Les assets admis sont ceux que nomment les datasets convertibles, et non les
+    fichiers présents sous `assets/` : un dataset dont l'asset a déjà disparu (« asset
+    absent », `domains/rules.py`) a sa case comme les autres, et c'est justement lui
+    que la conversion répare."""
 
     def write(workdir: Path) -> None:
         if not assets:
             return
-        unknown = sorted(assets - source_asset_paths(workdir, slug))
+        convertible = [d for d in source_datasets(workdir, slug) if d.convertible]
+        unknown = sorted(assets - {d.asset for d in convertible})
         if unknown:
             raise SourceAssetUnknownError(unknown[0])
         wanted: dict[str, list[str]] = {}
-        for d in source_datasets(workdir, slug):
-            if d.convertible and d.asset in assets:
+        for d in convertible:
+            if d.asset in assets:
                 wanted.setdefault(d.domain, []).append(d.dataset)
         for name, datasets in wanted.items():
             domain = read_domain(workdir, name)
