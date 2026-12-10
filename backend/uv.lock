@@ -1842,7 +1842,7 @@ requires-dist = [
     { name = "tree-sitter-language-pack", specifier = "==0.13.0" },
     { name = "tree-sitter-python", specifier = ">=0.25.0" },
     { name = "tree-sitter-typescript", specifier = ">=0.23.2" },
-    { name = "urban-archimate", specifier = "==0.8.0" },
+    { name = "urban-archimate", specifier = "==0.9.0" },
     { name = "urban-bpmn", specifier = "==0.4.0" },
     { name = "urban-class", specifier = "==1.1.0" },
     { name = "urban-dmn", specifier = "==3.0.1" },
@@ -2865,14 +2865,14 @@ wheels = [
 
 [[package]]
 name = "urban-archimate"
-version = "0.8.0"
+version = "0.9.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "starlette" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/81/d2/15090751bd49cd0c54a2a455706a9a348d4fc7e1a2c0330590b58e4edec4/urban_archimate-0.8.0.tar.gz", hash = "sha256:26ade66e8954a875ed0819e4c98e046b30a14bc728d5f3bc66544c792db8a527", size = 1100417, upload-time = "2026-12-10T12:53:40.865Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/e1/e3/954a5309b164b93f2f0f2b6d681b0440d17a8c4923c16e915fe333ac57db/urban_archimate-0.9.0.tar.gz", hash = "sha256:8910fe7b5be76e2ee8f738266cb75461a287891803bee39be1f6e625270b7e4a", size = 1132558, upload-time = "2026-12-10T15:58:09.424Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/c6/b4/202dd06d39979b7b423904e51ce0b7005410a6f8a67f8687ae830e5701b5/urban_archimate-0.8.0-py3-none-any.whl", hash = "sha256:6b5ecb20dc2a19875a8a1d9b992bee161f21de4e13fa87325d603b3957d410f6", size = 1133652, upload-time = "2026-12-10T12:53:39.037Z" },
+    { url = "https://files.pythonhosted.org/packages/f1/3d/f871da3939530a8a99295c2a966266a238b5280baee754596c6c67b628ec/urban_archimate-0.9.0-py3-none-any.whl", hash = "sha256:1ca52d7d884878d6b6ccd6bacd32b6e5fdb05098e99cb2adb1ba950c056bd58d", size = 1166922, upload-time = "2026-12-10T15:58:07.714Z" },
 ]
 
 [[package]]
