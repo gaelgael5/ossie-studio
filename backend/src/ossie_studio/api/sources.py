@@ -12,6 +12,8 @@ from pydantic import BaseModel, ConfigDict
 
 from ossie_studio.api.branches import space_credentials
 from ossie_studio.api.common import SourcesCollect, SourcesDeclare, SourcesRead
+from ossie_studio.api.domains import domain_api_error
+from ossie_studio.authz.kind_rights import DATASET, UPDATE
 from ossie_studio.branch_watch.service import badge_payload
 from ossie_studio.branch_watch.store import KIND_SOURCE, db_list_watches
 from ossie_studio.connections.service import (
@@ -27,11 +29,13 @@ from ossie_studio.deps import (
     get_source_collector,
     get_source_downloader,
 )
+from ossie_studio.domains.documents import DomainError
 from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.errors import ApiError
 from ossie_studio.forges.registry import get_strategy
 from ossie_studio.models import User
 from ossie_studio.parsers.profiles import db_list_profiles, effective_parsers
+from ossie_studio.profiles.kind_guard import require_kind
 from ossie_studio.sources import source_actions as actions
 from ossie_studio.sources.collect import CollectionError, SourceCollector
 from ossie_studio.sources.connection_use import check_connection_use
@@ -49,6 +53,7 @@ from ossie_studio.sources.scan_service import (
     db_list_scan_files,
 )
 from ossie_studio.sources.service import (
+    SourceAssetUnknownError,
     SourceEntry,
     SourceExistsError,
     SourceNotFoundError,
@@ -326,6 +331,15 @@ async def source_deletion_impacts(
     return impacts.payload()
 
 
+class SourceDeleteBody(BaseModel):
+    """Corps facultatif de la suppression (ticket f131a8a5) : les assets (relatifs à
+    `assets/`) dont les datasets de domaine deviennent des datasets manuels."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    convert_assets: list[str] = []
+
+
 @router.delete("/{slug}", status_code=204)
 async def delete_branch_source(
     conn: ConnDep,
@@ -336,14 +350,22 @@ async def delete_branch_source(
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     slug: str,
+    body: SourceDeleteBody | None = None,
 ) -> None:
     branch_slug = await _branch_slug(conn, space_id, branch_id)
     if not is_valid_source_slug(slug):
         raise ApiError("source_not_found", status_code=404, slug=slug)
+    convert = frozenset(body.convert_assets) if body else frozenset()
+    if convert:
+        # Convertir modifie des domaines : même droit que toute écriture d'un dataset
+        # (`api/domains.py`), contrôlé ici au serveur, avant d'écrire. Le droit de
+        # déclarer des sources ne suffit pas ; l'écran masque les cases sans ce droit,
+        # mais ce masquage n'est pas la protection.
+        await require_kind(conn, user, space_id, DATASET, UPDATE)
     space, username, token = await space_credentials(conn, crypto, space_id)
     try:
         await delete_source(
-            workdir, space, branch_slug, username, token, user.email, user.email, slug
+            workdir, space, branch_slug, username, token, user.email, user.email, slug, convert
         )
         # Raw retiré de la base, avec son index de travail (ticket e59f8a26), et code
         # descendu supprimé tout de suite (1e5b3664) ; publiée, sa surveillance reste
@@ -353,6 +375,13 @@ async def delete_branch_source(
         )
     except SourceNotFoundError:
         raise ApiError("source_not_found", status_code=404, slug=slug) from None
+    except SourceAssetUnknownError as exc:
+        raise ApiError("asset_not_retained", status_code=404, path=exc.path) from None
+    except DomainError as exc:
+        # Un domaine refusé à la conversion (fichier écrit à la main invalide…) :
+        # rien n'est enregistré, la source n'est pas supprimée. Mêmes codes que l'écran
+        # des domaines.
+        raise domain_api_error(exc) from None
     except WorkdirError as exc:
         raise _workdir_http_error(exc) from None
 

@@ -7,6 +7,8 @@ from pathlib import Path
 
 import structlog
 
+from ossie_studio.domains.documents import read_domain, write_domain
+from ossie_studio.domains.manual import detach_dataset
 from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.models import GitSpace
 from ossie_studio.roundtrip import write_document
@@ -25,6 +27,7 @@ from ossie_studio.sources.paths import (
     safe_source_path,
 )
 from ossie_studio.sources.raw_store import db_delete_raw
+from ossie_studio.sources.source_impacts import source_asset_paths, source_datasets
 
 log = structlog.get_logger(__name__)
 
@@ -43,6 +46,14 @@ class SourceNotFoundError(Exception):
     def __init__(self, slug: str) -> None:
         super().__init__(slug)
         self.slug = slug
+
+
+class SourceAssetUnknownError(Exception):
+    """Un asset à convertir qui n'est pas un asset de la source (ticket f131a8a5)."""
+
+    def __init__(self, path: str) -> None:
+        super().__init__(path)
+        self.path = path
 
 
 @dataclass(frozen=True)
@@ -155,6 +166,35 @@ def _remove_source_fn(slug: str) -> Callable[[Path], None]:
     return write
 
 
+def _convert_datasets_fn(slug: str, assets: frozenset[str]) -> Callable[[Path], None]:
+    """Les datasets de domaine tirés des `assets` cochés deviennent des datasets
+    manuels (ticket f131a8a5, Gael : « on demande si on veut transformer les asset en
+    dataset »). Appelée dans la même écriture que `_remove_source_fn`, avant elle : une
+    conversion refusée n'enregistre rien, pas même la suppression (la vue est jetée,
+    `spaces/views.py`). Un asset qui n'est pas de cette source est refusé plutôt
+    qu'ignoré : la personne a coché une case qui ne correspond plus à rien."""
+
+    def write(workdir: Path) -> None:
+        if not assets:
+            return
+        unknown = sorted(assets - source_asset_paths(workdir, slug))
+        if unknown:
+            raise SourceAssetUnknownError(unknown[0])
+        wanted: dict[str, list[str]] = {}
+        for d in source_datasets(workdir, slug):
+            if d.convertible and d.asset in assets:
+                wanted.setdefault(d.domain, []).append(d.dataset)
+        for name, datasets in wanted.items():
+            domain = read_domain(workdir, name)
+            if domain is None:  # listé à l'instant par `source_datasets`
+                continue
+            for dataset in datasets:
+                detach_dataset(domain, dataset)
+            write_domain(workdir, domain)
+
+    return write
+
+
 def _has_files(directory: Path) -> bool:
     return directory.is_dir() and any(p.is_file() for p in directory.rglob("*"))
 
@@ -235,7 +275,20 @@ async def delete_source(
     author_name: str,
     author_email: str,
     slug: str,
+    convert_assets: frozenset[str] = frozenset(),
 ) -> None:
+    """`convert_assets` : assets (relatifs à `assets/`) dont les datasets de domaine
+    deviennent manuels avant la suppression (ticket f131a8a5). Vide : rien ne change."""
+    convert = _convert_datasets_fn(slug, convert_assets)
+    remove = _remove_source_fn(slug)
+
+    def write(root: Path) -> None:
+        # La source d'abord vérifiée : une source introuvable ne convertit rien.
+        if not (safe_source_path(root, slug) / MANIFEST_FILENAME).is_file():
+            raise SourceNotFoundError(slug)
+        convert(root)
+        remove(root)
+
     await workdir.commit_to_branch(
         space.id,
         branch_slug,
@@ -245,7 +298,7 @@ async def delete_source(
         author_name,
         author_email,
         f"supprime la source {slug}",
-        _remove_source_fn(slug),
+        write,
     )
     # Son raw quitte la base tout de suite, pour tout l'espace (ticket 1e5b3664, décision
     # de Gael) : annuler la suppression avant publication rend la source au brouillon,
@@ -253,7 +306,7 @@ async def delete_source(
     # source introuvable ne retire rien.
     async with workdir.db() as conn:
         await db_delete_raw(conn, space.id, slug)
-    log.info("source_deleted", space_id=str(space.id), slug=slug)
+    log.info("source_deleted", space_id=str(space.id), slug=slug, converted=sorted(convert_assets))
 
 
 # --- Assets orphelins d'une source supprimée (ticket 014d0d80) ------------------------------

@@ -5402,7 +5402,9 @@ export interface ReferentielDetail {
 export interface SourceImpacts {
   assets: { path: string; enriched: boolean }[]
   contracts: { contract: string; name: string; kind: 'version' | 'document'; item: string }[]
-  datasets: { domain: string; label: string; dataset: string }[]
+  /** `asset` : l'asset dont vient le dataset (relatif à `assets/`) ; `convertible` : dérivé,
+   *  il peut devenir un dataset manuel à la suppression (ticket f131a8a5). */
+  datasets: { domain: string; label: string; dataset: string; asset: string; convertible: boolean }[]
 }
 
 export interface ReferentielProblem {
@@ -6420,9 +6422,12 @@ export const api = {
       `/api/spaces/${spaceId}/branches/${branchId}/draft/leftover-raw`,
       { method: 'DELETE' },
     ),
-  deleteSource: (spaceId: string, branchId: string, slug: string) =>
+  // `convertAssets` : assets dont les datasets de domaine deviennent manuels (ticket
+  // f131a8a5) ; vide, la requête est celle d'avant, sans corps.
+  deleteSource: (spaceId: string, branchId: string, slug: string, convertAssets: string[] = []) =>
     apiFetch(`/api/spaces/${spaceId}/branches/${branchId}/sources/${slug}`, {
       method: 'DELETE',
+      ...(convertAssets.length > 0 ? { body: JSON.stringify({ convert_assets: convertAssets }) } : {}),
     }),
   // Rapport si la collecte finit vite ; sinon l'état « running » (202) à suivre
   // par getCollectStatus — la collecte continue côté serveur.
