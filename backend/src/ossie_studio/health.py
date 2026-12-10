@@ -93,6 +93,10 @@ async def resolve_health(pool: asyncpg.Pool, settings: Settings) -> HealthReport
         check_volume_writable("work", settings.work_volume_path),
         check_volume_writable("sources", settings.sources_volume_path),
     ]
+    # Le volume des clichés (ticket 713ea657), quand il est monté à part : un volume en
+    # lecture seule casserait la création des clichés sans rien dire.
+    if settings.snapshots_volume_path is not None:
+        volumes.append(check_volume_writable("snapshots", settings.snapshots_volume_path))
     for volume in volumes:
         if not volume.writable:
             # Ticket 412b059a : chemin et cause hors de la réponse publique, mais au journal

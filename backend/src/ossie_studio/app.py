@@ -127,6 +127,8 @@ from ossie_studio.api.shelf import router as api_shelf_router
 from ossie_studio.api.signup import router as api_signup_router
 from ossie_studio.api.signup_configs import router as api_signup_configs_router
 from ossie_studio.api.signup_settings import router as api_signup_settings_router
+from ossie_studio.api.snapshots import public_router as snapshots_public_router
+from ossie_studio.api.snapshots import router as api_snapshots_router
 from ossie_studio.api.sources import router as api_sources_router
 from ossie_studio.api.sources import source_error_handler
 from ossie_studio.api.space_plugins import router as api_space_plugins_router
@@ -182,6 +184,7 @@ from ossie_studio.secretstore.access import db_report_unsettled_secrets
 from ossie_studio.signup import public_url
 from ossie_studio.signup.configs import db_report_admin_signup_teams
 from ossie_studio.signup.service import db_purge_account_tokens
+from ossie_studio.snapshots.store import SnapshotStore
 from ossie_studio.sources.collect import SourceCollector
 from ossie_studio.sources.download import SourceDownloader
 from ossie_studio.sources.jobs import CollectJobs
@@ -371,6 +374,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.draft_views = DraftViewManager(app.state.workdir_manager)
     # PDF de contrat déjà produits, resservis tant que leur contenu ne change pas (8fd811ef).
     app.state.pdf_cache = PdfCache(settings.pdf_cache_max_bytes)
+    # Clichés exposés sur un site tiers (ticket 713ea657) : images et index hors Git.
+    app.state.snapshots = SnapshotStore(
+        settings.snapshots_volume_path or settings.work_volume_path / ".cliches"
+    )
     app.state.source_downloader = SourceDownloader(
         settings.sources_volume_path,
         git_timeout=settings.source_git_timeout_seconds,
@@ -459,6 +466,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # publique, lue sans compte (aucune session n'y est lue ni exigée).
     app.include_router(api_contrats_public_router)
     app.include_router(contrats_public_page_router)
+    # Clichés de diagramme : liste et création, puis le lien public sans compte (713ea657).
+    app.include_router(api_snapshots_router)
+    app.include_router(snapshots_public_router)
     # Version par URL (ticket 88b24cc4).
     app.include_router(api_contrats_url_router)
     # Schémas complémentaires d'une opération (tickets 937bfcea, 91d29a37).

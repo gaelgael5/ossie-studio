@@ -40,6 +40,8 @@ BLOCKS: dict[str, tuple[str, ...]] = {
         "test_relation_profiles.py",
         "test_validation_carto_models.py",
         "test_kind_rights_cartographie.py",
+        # Clichés d'un diagramme exposés sur un site tiers (ticket 713ea657).
+        "test_snapshots*.py",
     ),
     "domaines": (
         "test_domain_*.py",
@@ -187,6 +189,8 @@ _SRC = "backend/src/ossie_studio/"
 CODE_BLOCKS: dict[str, tuple[str, ...]] = {
     _SRC + "cartographie/": ("cartographie",),
     _SRC + "diagram_text.py": ("cartographie",),
+    _SRC + "snapshots/": ("cartographie",),
+    _SRC + "api/snapshots.py": ("cartographie",),
     _SRC + "domains/": ("domaines",),
     _SRC + "definitions/": ("domaines",),
     _SRC + "condition_guards.py": ("domaines",),

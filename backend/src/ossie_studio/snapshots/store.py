@@ -1,0 +1,228 @@
+"""Les images des clichés et leur index, sur un volume dédié hors Git (ticket 713ea657).
+
+Disposition du volume (`SNAPSHOTS_VOLUME_PATH`, à défaut un dossier `.cliches` du volume
+de travail) :
+
+- `<guid>.png` ou `<guid>.svg` : l'image servie par le lien ;
+- `index/<guid>.json` : l'entrée d'index — espace, branche, document, cadrage, format,
+  empreinte du contenu, dates de création et de calcul ;
+- `index/<guid>.loaded` : la date et l'heure du dernier chargement, à part pour qu'un
+  chargement (écrit à chaque affichage, en même temps que d'autres) ne réécrive jamais
+  l'entrée et ne perde pas un recadrage fait au même instant ;
+- `tmp/` : les écritures en cours.
+
+Résistance aux arrêts brutaux : chaque fichier s'écrit à côté puis remplace l'ancien d'un
+seul geste (`os.replace`) ; à la création, l'image d'abord, l'entrée d'index ensuite. Le
+cliché existe dès que son entrée existe : une image sans entrée (arrêt entre les deux) n'est
+jamais servie. La suppression retire l'entrée d'abord. Aucune table en base : l'index du
+volume suffit, et se relit au redémarrage.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import uuid
+from collections.abc import Iterator
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from ossie_studio.snapshots.frame import Frame, FrameError
+from ossie_studio.snapshots.image import FORMATS
+from ossie_studio.snapshots.pointers import is_snapshot_id
+
+INDEX_VERSION = 1
+_INDEX = "index"
+_TMP = "tmp"
+
+
+def now_iso() -> str:
+    return datetime.now(UTC).isoformat(timespec="microseconds")
+
+
+def new_snapshot_id() -> str:
+    return str(uuid.uuid4())
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    """Une entrée de l'index : tout ce qu'il faut pour recalculer l'image."""
+
+    id: str
+    space_id: str
+    branch_id: str
+    genre: str
+    key: str
+    # Le chemin du document dans le dépôt de l'espace.
+    document: str
+    # La vue cadrée (un modèle a plusieurs vues) ; None quand le genre n'en a qu'une.
+    view: str | None
+    format: str
+    frame: Frame
+    fingerprint: str
+    created_at: str
+    created_by: str
+    computed_at: str
+    extra: dict[str, Any] = field(default_factory=dict)
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "version": INDEX_VERSION,
+            "id": self.id,
+            "space_id": self.space_id,
+            "branch_id": self.branch_id,
+            "genre": self.genre,
+            "key": self.key,
+            "document": self.document,
+            "view": self.view,
+            "format": self.format,
+            "frame": self.frame.as_dict(),
+            "fingerprint": self.fingerprint,
+            "created_at": self.created_at,
+            "created_by": self.created_by,
+            "computed_at": self.computed_at,
+            **({"extra": self.extra} if self.extra else {}),
+        }
+
+    @classmethod
+    def from_dict(cls, data: Any) -> Snapshot | None:
+        """None pour une entrée illisible : elle est ignorée, jamais servie."""
+        if not isinstance(data, dict):
+            return None
+        try:
+            snapshot = cls(
+                id=str(data["id"]),
+                space_id=str(data["space_id"]),
+                branch_id=str(data["branch_id"]),
+                genre=str(data["genre"]),
+                key=str(data["key"]),
+                document=str(data["document"]),
+                view=None if data.get("view") is None else str(data["view"]),
+                format=str(data["format"]),
+                frame=Frame.from_dict(data["frame"]),
+                fingerprint=str(data["fingerprint"]),
+                created_at=str(data["created_at"]),
+                created_by=str(data.get("created_by") or ""),
+                computed_at=str(data.get("computed_at") or data["created_at"]),
+                extra=dict(data.get("extra") or {}),
+            )
+        except (KeyError, TypeError, ValueError, FrameError):
+            return None
+        if not is_snapshot_id(snapshot.id) or snapshot.format not in FORMATS:
+            return None
+        return snapshot
+
+    def recomputed(self, frame: Frame, fingerprint: str, view: str | None) -> Snapshot:
+        return replace(self, frame=frame, fingerprint=fingerprint, view=view, computed_at=now_iso())
+
+
+class SnapshotStore:
+    """Le volume des clichés. Toute méthode qui reçoit un GUID le vérifie avant de toucher
+    au disque : un GUID mal formé ne désigne aucun fichier."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+
+    # --- Chemins ---------------------------------------------------------------------
+
+    def _index(self, snapshot_id: str) -> Path:
+        return self.root / _INDEX / f"{snapshot_id}.json"
+
+    def _loaded(self, snapshot_id: str) -> Path:
+        return self.root / _INDEX / f"{snapshot_id}.loaded"
+
+    def image_path(self, snapshot: Snapshot) -> Path:
+        return self.root / f"{snapshot.id}.{snapshot.format}"
+
+    def _write(self, target: Path, data: bytes) -> None:
+        """Écrit `data` à côté puis remplace `target` d'un seul geste."""
+        tmp_dir = self.root / _TMP
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = tmp_dir / uuid.uuid4().hex
+        with tmp.open("wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, target)
+
+    def _write_index(self, snapshot: Snapshot) -> None:
+        text = json.dumps(snapshot.as_dict(), ensure_ascii=False, indent=2, sort_keys=True)
+        self._write(self._index(snapshot.id), text.encode("utf-8"))
+
+    # --- Lecture ---------------------------------------------------------------------
+
+    def get(self, snapshot_id: str) -> Snapshot | None:
+        if not is_snapshot_id(snapshot_id):
+            return None
+        try:
+            data = json.loads(self._index(snapshot_id).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        snapshot = Snapshot.from_dict(data)
+        return snapshot if snapshot is not None and snapshot.id == snapshot_id else None
+
+    def read_image(self, snapshot: Snapshot) -> bytes | None:
+        try:
+            return self.image_path(snapshot).read_bytes()
+        except OSError:
+            return None
+
+    def image_mtime(self, snapshot: Snapshot) -> float | None:
+        try:
+            return self.image_path(snapshot).stat().st_mtime
+        except OSError:
+            return None
+
+    def entries(self) -> Iterator[Snapshot]:
+        """Toutes les entrées lisibles de l'index."""
+        folder = self.root / _INDEX
+        if not folder.is_dir():
+            return
+        for path in sorted(folder.glob("*.json")):
+            found = self.get(path.stem)
+            if found is not None:
+                yield found
+
+    def for_document(self, space_id: str, branch_id: str, genre: str, key: str) -> list[Snapshot]:
+        """Les clichés d'un document sur une branche, du plus ancien au plus récent."""
+        found = [
+            s
+            for s in self.entries()
+            if (s.space_id, s.branch_id, s.genre, s.key) == (space_id, branch_id, genre, key)
+        ]
+        return sorted(found, key=lambda s: (s.created_at, s.id))
+
+    def last_loaded(self, snapshot_id: str) -> str | None:
+        if not is_snapshot_id(snapshot_id):
+            return None
+        try:
+            text = self._loaded(snapshot_id).read_text(encoding="utf-8").strip()
+        except OSError:
+            return None
+        return text or None
+
+    # --- Écriture --------------------------------------------------------------------
+
+    def save(self, snapshot: Snapshot, image: bytes) -> None:
+        """Crée le cliché, ou remplace son image et son entrée (recadrage) : l'image
+        d'abord, l'entrée ensuite."""
+        self._write(self.image_path(snapshot), image)
+        self._write_index(snapshot)
+
+    def touch_loaded(self, snapshot_id: str, when: str | None = None) -> None:
+        """Note le dernier chargement d'un cliché qui existe encore."""
+        if self.get(snapshot_id) is None:
+            return
+        self._write(self._loaded(snapshot_id), (when or now_iso()).encode("utf-8"))
+
+    def delete(self, snapshot_id: str) -> None:
+        """Retire l'entrée d'abord (le lien rend 404 dès cet instant), puis l'image."""
+        snapshot = self.get(snapshot_id)
+        if snapshot is None:
+            return
+        self._index(snapshot_id).unlink(missing_ok=True)
+        for path in (self.image_path(snapshot), self._loaded(snapshot_id)):
+            path.unlink(missing_ok=True)

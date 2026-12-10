@@ -1,0 +1,357 @@
+"""Exposer un diagramme sur un site tiers : clichés cadrés et liens par GUID (epic
+be2785a7, ticket 713ea657).
+
+Deux routeurs :
+
+- `router`, sous la branche d'un espace : la liste des clichés d'un document (ce que
+  l'écran du cadre doit savoir) et la création d'un cliché. Créer demande le droit à part
+  « Diagrammes : exposer » (`diagrammes:expose`, sur le modèle de « Contrats : diffuser »)
+  en plus de celui de lire le document.
+- `public_router`, sans compte : `/public/cliches/<guid>.<format>` rend l'image telle
+  quelle, avec le bon type, et note la date du dernier chargement sans retarder la
+  réponse. Un GUID inconnu ou une image absente : 404 nu, qui ne dit rien.
+
+Le cliché montre la version **publiée** du document sur la branche : un lecteur extérieur ne
+voit jamais l'image d'une version non fusionnée (epic). L'écran calcule l'image depuis cette
+version et envoie l'empreinte qu'il a lue ; le serveur la recalcule et refuse l'image si le
+document a changé entre-temps. L'image est rendue dans le navigateur, depuis le composant du
+diagramme : le serveur ne dessine rien, mais ne fait pas confiance à ce qu'il reçoit
+(`snapshots.image`).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import re
+import uuid
+from collections.abc import Callable
+from email.utils import formatdate, parsedate_to_datetime
+from pathlib import Path
+from typing import Annotated, Any
+
+from fastapi import APIRouter, BackgroundTasks, Form, Query, Request, Response, UploadFile
+
+from ossie_studio.api.cartographie import api_error, cartographie_target
+from ossie_studio.api.common import CurrentUser
+from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
+from ossie_studio.audit.service import CREATED, audited
+from ossie_studio.cartographie.errors import CartographieError
+from ossie_studio.cartographie.service import CartographieTarget
+from ossie_studio.deps import ConnDep
+from ossie_studio.errors import ApiError
+from ossie_studio.models import User
+from ossie_studio.profiles.service import load_capabilities
+from ossie_studio.snapshots.frame import Frame, FrameError, settings_payload
+from ossie_studio.snapshots.genres import Genre, fingerprint, genre_of
+from ossie_studio.snapshots.image import (
+    CONTENT_TYPES,
+    FORMATS,
+    PNG_MAX_BYTES,
+    SVG,
+    SVG_MAX_BYTES,
+    ImageRefused,
+    ImageTooLarge,
+    check_image,
+)
+from ossie_studio.snapshots.pointers import add_pointer, read_pointers
+from ossie_studio.snapshots.store import Snapshot, SnapshotStore, new_snapshot_id, now_iso
+from ossie_studio.spaces.workdir import WorkdirError
+
+PUBLIC_PREFIX = "/public/cliches"
+EXPOSE = "diagrammes:expose"
+AUDIT_TYPE = "diagram_snapshot"
+_VIEW_MAX = 200
+
+router = APIRouter(prefix="/api/spaces/{space_id}/branches/{branch_id}/cliches")
+public_router = APIRouter(prefix=PUBLIC_PREFIX)
+
+
+def public_path(snapshot: Snapshot) -> str:
+    """L'adresse du lien, sans l'origine (l'écran la préfixe, comme pour un contrat)."""
+    return f"{PUBLIC_PREFIX}/{snapshot.id}.{snapshot.format}"
+
+
+def audit_id(snapshot_id: str) -> str:
+    """L'identifiant d'un cliché au journal d'audit : une empreinte de son GUID, jamais le
+    GUID lui-même, qui suffit à ouvrir l'image. Elle relie la création et la suppression."""
+    return hashlib.sha256(snapshot_id.encode("ascii")).hexdigest()[:16]
+
+
+def snapshot_store(request: Request) -> SnapshotStore:
+    store: SnapshotStore = request.app.state.snapshots
+    return store
+
+
+# --- Garde et lecture du document --------------------------------------------------------
+
+
+def _genre(slug: str, key: str) -> Genre:
+    genre = genre_of(slug)
+    if genre is None or not genre.valid_key(key):
+        raise ApiError("not_found", status_code=404)
+    return genre
+
+
+async def _capabilities(conn: ConnDep, user: User, space_id: uuid.UUID, genre: Genre) -> set[str]:
+    """Les capacités de la personne dans l'espace ; 403 sans le droit de lire le document."""
+    held = await load_capabilities(conn, user, space_id)
+    if genre.read_capability not in held:
+        raise ApiError("forbidden", status_code=403)
+    return held
+
+
+async def _read(target: CartographieTarget, fn: Callable[[Path], Any], *, published: bool) -> Any:
+    try:
+        return await target.read(fn, published=published)
+    except CartographieError as exc:
+        raise api_error(exc) from None
+    except WorkdirError as exc:
+        raise ApiError(exc.code, status_code=502) from None
+
+
+def _item(store: SnapshotStore, snapshot: Snapshot, pointed: bool) -> dict[str, Any]:
+    return {
+        "id": snapshot.id,
+        "state": "ok",
+        "path": public_path(snapshot),
+        "format": snapshot.format,
+        "view": snapshot.view,
+        "frame": snapshot.frame.as_dict(),
+        "created_at": snapshot.created_at,
+        "computed_at": snapshot.computed_at,
+        "last_loaded_at": store.last_loaded(snapshot.id),
+        "pointed": pointed,
+    }
+
+
+# --- Liste et création -------------------------------------------------------------------
+
+
+@router.get("")
+async def list_snapshots(
+    request: Request,
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: CurrentUser,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    genre: Annotated[str, Query()],
+    key: Annotated[str, Query(alias="cle")],
+) -> dict[str, object]:
+    """Les clichés d'un document et ce que l'écran du cadre doit savoir : l'empreinte de
+    la version publiée (celle que montrera le cliché), si le brouillon la modifie, le droit
+    d'exposer, les tailles du cadre. Un pointeur sans entrée d'index est rendu « lost » ;
+    une entrée sans pointeur (pointeur pas encore publié, ou brouillon abandonné) reste
+    listée."""
+    kind = _genre(genre, key)
+    held = await _capabilities(conn, user, space_id, kind)
+    target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
+    published: str | None = await _read(
+        target, lambda root: fingerprint(root, kind, key), published=True
+    )
+
+    def merged(root: Path) -> tuple[str | None, list[str]]:
+        return fingerprint(root, kind, key), read_pointers(root, kind.pointers(key))
+
+    draft, pointers = await _read(target, merged, published=False)
+    store = snapshot_store(request)
+    found = await asyncio.to_thread(
+        store.for_document, str(space_id), str(branch_id), kind.slug, key
+    )
+    known = {s.id for s in found}
+    items = [_item(store, s, s.id in pointers) for s in found]
+    items += [{"id": i, "state": "lost", "pointed": True} for i in pointers if i not in known]
+    return {
+        "genre": kind.slug,
+        "key": key,
+        "published": published is not None,
+        "fingerprint": published,
+        "draft_changed": draft != published,
+        "can_expose": EXPOSE in held,
+        "frame": settings_payload(),
+        "formats": list(FORMATS),
+        "items": items,
+    }
+
+
+def _frame(raw: str) -> Frame:
+    try:
+        return Frame.from_dict(json.loads(raw))
+    except (ValueError, FrameError) as exc:
+        reason = str(exc) if isinstance(exc, FrameError) else "frame"
+        raise ApiError(
+            "invalid_request", status_code=422, problems=[{"field": "cadre", "type": reason}]
+        ) from None
+
+
+async def _image(upload: UploadFile, fmt: str, frame: Frame) -> bytes:
+    limit = SVG_MAX_BYTES if fmt == SVG else PNG_MAX_BYTES
+    data = await upload.read(limit + 1)
+    try:
+        if len(data) > limit:
+            raise ImageTooLarge(limit)
+        check_image(data, fmt, frame.image_size)
+    except ImageTooLarge as exc:
+        raise ApiError("snapshot_image_too_large", status_code=413, limit=exc.limit) from None
+    except ImageRefused as exc:
+        raise ApiError("snapshot_image_invalid", status_code=422, reason=exc.reason) from None
+    return data
+
+
+@router.post("", status_code=201)
+async def create_snapshot(
+    request: Request,
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: CurrentUser,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    genre: Annotated[str, Form()],
+    key: Annotated[str, Form(alias="cle")],
+    fmt: Annotated[str, Form(alias="format")],
+    frame_raw: Annotated[str, Form(alias="cadre")],
+    expected: Annotated[str, Form(alias="empreinte")],
+    image: UploadFile,
+    view: Annotated[str, Form(alias="vue")] = "",
+) -> dict[str, object]:
+    """Prend un cliché : l'image de la zone cadrée, calculée par l'écran depuis la version
+    publiée du document. Elle est contrôlée, rangée sur le volume des clichés avec son
+    entrée d'index, et son GUID est ajouté au `<document>.extend.yaml` dans le brouillon
+    de la personne. Rend le cliché et l'adresse de son lien."""
+    kind = _genre(genre, key)
+    held = await _capabilities(conn, user, space_id, kind)
+    if EXPOSE not in held:
+        raise ApiError("forbidden", status_code=403)
+    if fmt not in FORMATS:
+        raise ApiError(
+            "invalid_request", status_code=422, problems=[{"field": "format", "type": "enum"}]
+        )
+    if (kind.has_views and not view.strip()) or len(view) > _VIEW_MAX:
+        raise ApiError(
+            "invalid_request", status_code=422, problems=[{"field": "vue", "type": "missing"}]
+        )
+    frame = _frame(frame_raw)
+    data = await _image(image, fmt, frame)
+    target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
+    current: str | None = await _read(
+        target, lambda root: fingerprint(root, kind, key), published=True
+    )
+    if current is None:
+        raise ApiError("snapshot_document_unpublished", status_code=409, genre=genre, key=key)
+    if current != expected:
+        raise ApiError("snapshot_document_changed", status_code=409, genre=genre, key=key)
+    stamp = now_iso()
+    snapshot = Snapshot(
+        id=new_snapshot_id(),
+        space_id=str(space_id),
+        branch_id=str(branch_id),
+        genre=kind.slug,
+        key=key,
+        document=kind.document(key),
+        view=(view.strip() or None) if kind.has_views else None,
+        format=fmt,
+        frame=frame,
+        fingerprint=current,
+        created_at=stamp,
+        created_by=str(user.id),
+        computed_at=stamp,
+    )
+    store = snapshot_store(request)
+    await asyncio.to_thread(store.save, snapshot, data)
+    try:
+        _none, revision = await target.write(
+            f"expose le diagramme {snapshot.document}",
+            lambda root: add_pointer(root, kind.pointers(key), snapshot.id),
+        )
+    except BaseException:
+        # Le pointeur n'a pas pu être écrit : rien ne reste du cliché.
+        await asyncio.to_thread(store.delete, snapshot.id)
+        raise
+    async with audited(
+        conn, user, CREATED, AUDIT_TYPE, audit_id(snapshot.id), label=snapshot.document,
+        detail={"genre": kind.slug, "key": key, "format": fmt},
+    ):  # fmt: skip
+        pass
+    return {**_item(store, snapshot, True), "revision": revision}
+
+
+# --- Lien public, sans compte ------------------------------------------------------------
+
+_NAME = re.compile(
+    r"(?P<id>[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})"
+    r"(?:\.(?P<ext>png|svg))?"
+)
+# Ce que le lien dit au navigateur. Une image ouverte directement dans un onglet ne peut
+# rien exécuter ni charger sur l'origine d'Ossie (`sandbox`, aucune source hors des données
+# embarquées) ; le type n'est jamais deviné ; l'image se revalide à chaque affichage
+# (`no-cache` avec ETag et Last-Modified) pour qu'un recadrage se voie aussitôt ; elle peut
+# être affichée par un autre site (`<img>` d'une page Confluence) ; jamais indexée.
+_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": (
+        "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; sandbox"
+    ),
+    "Cache-Control": "no-cache",
+    "Cross-Origin-Resource-Policy": "cross-origin",
+    "Referrer-Policy": "no-referrer",
+    "X-Robots-Tag": "noindex, nofollow",
+}
+_NOT_FOUND_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "Cache-Control": "no-store",
+    "X-Robots-Tag": "noindex, nofollow",
+}
+
+
+def _not_found() -> Response:
+    return Response(status_code=404, headers=_NOT_FOUND_HEADERS)
+
+
+def _not_modified(request: Request, etag: str, mtime: float) -> bool:
+    match = request.headers.get("if-none-match")
+    if match is not None:
+        tags = {t.strip() for t in match.split(",")}
+        return "*" in tags or etag in tags or f"W/{etag}" in tags
+    since = request.headers.get("if-modified-since")
+    if since is None:
+        return False
+    try:
+        return int(mtime) <= int(parsedate_to_datetime(since).timestamp())
+    except (TypeError, ValueError):
+        return False
+
+
+@public_router.api_route("/{name}", methods=["GET", "HEAD"])
+async def public_snapshot(request: Request, name: str, background: BackgroundTasks) -> Response:
+    """L'image d'un cliché, telle quelle. Le GUID est la seule clé : il ne dit rien de
+    l'espace, du document ni de la personne."""
+    found = _NAME.fullmatch(name)
+    if found is None:
+        return _not_found()
+    store = snapshot_store(request)
+    snapshot = await asyncio.to_thread(store.get, found["id"])
+    if snapshot is None or found["ext"] not in (None, snapshot.format):
+        return _not_found()
+    data = await asyncio.to_thread(store.read_image, snapshot)
+    mtime = store.image_mtime(snapshot)
+    if data is None or mtime is None:
+        return _not_found()
+    etag = f'"{hashlib.sha256(data).hexdigest()}"'
+    headers = {**_HEADERS, "ETag": etag, "Last-Modified": formatdate(mtime, usegmt=True)}
+    if request.method == "GET":
+        # Après l'envoi de la réponse : le chargement ne la retarde pas.
+        background.add_task(store.touch_loaded, snapshot.id)
+    if _not_modified(request, etag, mtime):
+        return Response(status_code=304, headers=headers)
+    media_type = CONTENT_TYPES[snapshot.format]
+    if request.method == "HEAD":
+        return Response(
+            status_code=200,
+            media_type=media_type,
+            headers={**headers, "Content-Length": str(len(data))},
+        )
+    return Response(content=data, media_type=media_type, headers=headers)

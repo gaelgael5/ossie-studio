@@ -2727,6 +2727,121 @@ td .raw-ref-menu {
 .manual-actions {
   white-space: nowrap;
 }
+
+/* Exposer un diagramme sur un site tiers (ticket 713ea657) : la scène où l'on cadre, et les
+   réglages à côté. Le cadre reste au centre ; ce qui est hors du cadre est voilé. */
+.dialog-panel.snapshot-dialog {
+  width: min(1240px, 100%);
+}
+.snapshot-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 260px;
+  gap: 16px;
+  align-items: start;
+}
+.snapshot-stage {
+  position: relative;
+  height: min(62vh, 640px);
+  min-height: 320px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-muted);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.snapshot-stage:active {
+  cursor: grabbing;
+}
+.snapshot-stage:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.snapshot-loading {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+}
+.snapshot-drawing {
+  position: absolute;
+  max-width: none;
+  pointer-events: none;
+}
+.snapshot-frame {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px solid var(--primary);
+  box-shadow: 0 0 0 100vmax rgba(15, 27, 45, 0.35);
+  pointer-events: none;
+}
+.snapshot-handle {
+  position: absolute;
+  pointer-events: auto;
+}
+.snapshot-handle-top,
+.snapshot-handle-bottom {
+  left: 12px;
+  right: 12px;
+  height: 12px;
+  cursor: ns-resize;
+}
+.snapshot-handle-top { top: -7px; }
+.snapshot-handle-bottom { bottom: -7px; }
+.snapshot-handle-left,
+.snapshot-handle-right {
+  top: 12px;
+  bottom: 12px;
+  width: 12px;
+  cursor: ew-resize;
+}
+.snapshot-handle-left { left: -7px; }
+.snapshot-handle-right { right: -7px; }
+.snapshot-handle-top-left,
+.snapshot-handle-top-right,
+.snapshot-handle-bottom-left,
+.snapshot-handle-bottom-right {
+  width: 14px;
+  height: 14px;
+  background: var(--primary);
+  border-radius: 2px;
+}
+.snapshot-handle-top-left { top: -8px; left: -8px; cursor: nwse-resize; }
+.snapshot-handle-bottom-right { bottom: -8px; right: -8px; cursor: nwse-resize; }
+.snapshot-handle-top-right { top: -8px; right: -8px; cursor: nesw-resize; }
+.snapshot-handle-bottom-left { bottom: -8px; left: -8px; cursor: nesw-resize; }
+.snapshot-presets {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.snapshot-zoom {
+  align-items: center;
+  gap: 8px;
+}
+.snapshot-formats {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.snapshot-format-option {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+.snapshot-result .input {
+  width: 100%;
+}
+@media (max-width: 900px) {
+  .snapshot-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 .sr-only {
   position: absolute;
   width: 1px;

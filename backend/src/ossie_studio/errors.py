@@ -875,6 +875,13 @@ ERROR_CODES: tuple[str, ...] = (
     # Pool de connexions épuisé au-delà du délai d'attente (ticket 924b77ee) : 503, le
     # serveur est occupé et la requête peut être retentée.
     "database_busy",
+    # Clichés d'un diagramme exposé sur un site tiers (ticket 713ea657) : le document n'a
+    # pas de version publiée (le cliché montre la version publiée) ; il a changé depuis que
+    # l'écran l'a lu (`genre`, `key`) ; image refusée (`reason`) ou trop lourde (`limit`).
+    "snapshot_document_unpublished",
+    "snapshot_document_changed",
+    "snapshot_image_invalid",
+    "snapshot_image_too_large",
 )
 
 # Le code ci-dessus, nommé pour ceux qui le rendent hors des routes (garde MCP).

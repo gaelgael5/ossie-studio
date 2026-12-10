@@ -18,7 +18,7 @@ RUN useradd --create-home --uid 1000 app
 # Les volumes de données existent dans l'image, à l'utilisateur `app` : un volume nommé
 # neuf monté dessus en reprend le propriétaire. Sans eux, Docker crée le point de montage
 # à root et le backend ne peut pas y écrire (stack d'installation, deploy/compose.yaml).
-RUN mkdir -p /volumes/work /volumes/sources /volumes/worktrees \
+RUN mkdir -p /volumes/work /volumes/sources /volumes/worktrees /volumes/snapshots \
     && chown -R app:app /volumes
 WORKDIR /app
 

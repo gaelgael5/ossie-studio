@@ -5668,6 +5668,75 @@ function specPath(spaceId: string, branchId: string, key: string, version: strin
   return `${contratPath(spaceId, branchId, key)}/versions/${encodeURIComponent(version)}`
 }
 
+// --- Clichés d'un diagramme exposé sur un site tiers (ticket 713ea657) -------------------
+
+/** Genres de diagramme exposables, tels que le serveur les nomme. */
+export type SnapshotGenre = 'modeles'
+
+export interface SnapshotFrameValue {
+  cx: number
+  cy: number
+  zoom: number
+  width: number
+  height: number
+}
+
+/** Un cliché de la liste : `lost` quand le pointeur de Git n'a plus d'entrée d'index. */
+export interface SnapshotItem {
+  id: string
+  state: 'ok' | 'lost'
+  /** L'adresse du lien, sans l'origine. */
+  path?: string
+  format?: 'png' | 'svg'
+  view?: string | null
+  frame?: SnapshotFrameValue
+  created_at?: string
+  computed_at?: string
+  last_loaded_at?: string | null
+  /** Le GUID est listé dans le `<document>.extend.yaml` de la vue lue. */
+  pointed: boolean
+}
+
+/** Le facteur de l'image, les tailles proposées et les bornes du cadre : données par le
+ * serveur, seul endroit où elles s'écrivent. */
+export interface SnapshotFrameSettings {
+  scale: number
+  presets: { width: number; height: number }[]
+  min: number
+  max: number
+  zoom_min: number
+  zoom_max: number
+}
+
+export interface SnapshotList {
+  genre: SnapshotGenre
+  key: string
+  /** Le document a une version publiée : le cliché la montre. */
+  published: boolean
+  /** L'empreinte de la version publiée, renvoyée à la création. */
+  fingerprint: string | null
+  /** Le brouillon modifie le document : le cliché n'en montre pas les modifications. */
+  draft_changed: boolean
+  can_expose: boolean
+  frame: SnapshotFrameSettings
+  formats: ('png' | 'svg')[]
+  items: SnapshotItem[]
+}
+
+export interface SnapshotCreate {
+  genre: SnapshotGenre
+  key: string
+  view?: string
+  format: 'png' | 'svg'
+  frame: SnapshotFrameValue
+  fingerprint: string
+  image: Blob
+}
+
+function snapshotsPath(spaceId: string, branchId: string): string {
+  return `/api/spaces/${spaceId}/branches/${branchId}/cliches`
+}
+
 export const api = {
   getLicences: () => apiFetch<{ server: LicenceFile | null }>('/api/licences'),
   getAbout: () => apiFetch<AboutInfo>('/api/about'),
@@ -6703,10 +6772,27 @@ export const api = {
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/modeles/${encodeURIComponent(slug)}`,
     ),
   /** Le modèle hydraté que reçoit le composant (forme fixée par son contrat). */
-  getCartoModelHydrated: (spaceId: string, branchId: string, slug: string) =>
+  getCartoModelHydrated: (spaceId: string, branchId: string, slug: string, published = false) =>
     apiFetch<Record<string, unknown>>(
-      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/modeles/${encodeURIComponent(slug)}/hydrate`,
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/modeles/${encodeURIComponent(slug)}/hydrate${published ? '?view=published' : ''}`,
     ),
+  /** Les clichés d'un document et ce que l'écran du cadre doit savoir (ticket 713ea657). */
+  listSnapshots: (spaceId: string, branchId: string, genre: SnapshotGenre, key: string) =>
+    apiFetch<SnapshotList>(
+      `${snapshotsPath(spaceId, branchId)}?genre=${encodeURIComponent(genre)}&cle=${encodeURIComponent(key)}`,
+    ),
+  /** Prend un cliché : l'image calculée dans le navigateur, son cadre et l'empreinte lue. */
+  createSnapshot: (spaceId: string, branchId: string, body: SnapshotCreate) => {
+    const form = new FormData()
+    form.append('genre', body.genre)
+    form.append('cle', body.key)
+    if (body.view) form.append('vue', body.view)
+    form.append('format', body.format)
+    form.append('cadre', JSON.stringify(body.frame))
+    form.append('empreinte', body.fingerprint)
+    form.append('image', body.image, `cliche.${body.format}`)
+    return apiUpload<SnapshotItem & { revision: string | null }>(snapshotsPath(spaceId, branchId), form, 'POST')
+  },
   /** La boîte à outils d'une vue ; les relations proposées sont celles entre les éléments
    * du modèle (`elements`), moins celles déjà posées dans la vue (`placed`), ticket da6d73de. */
   getCartoModelToolbox: (
