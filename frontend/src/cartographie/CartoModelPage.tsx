@@ -87,6 +87,11 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
   } | null>(null)
   // La vue courante, que donne le contexte de la boîte à outils.
   const currentView = useRef<string | undefined>(undefined)
+  // La vue affichée quand le dessin est recréé (modèle relu après un enregistrement, ou
+  // relecture du compagnon) : rouverte sur l'élément suivant, qui s'ouvre sinon sur la
+  // première vue (Gael, 10/12/2026 : « il faut que ça reste sur la vue en cours »).
+  const viewToRestore = useRef<string | undefined>(undefined)
+  const displayedView = () => element.current?.editor?.currentVue?.id ?? currentView.current
   // Une relation posée (outil ou fenêtre « Relier ») ne change pas les éléments du modèle :
   // le composant ne redemande pas la boîte, Ossie le fait à la modification qui suit.
   const refreshOnChange = useRef(false)
@@ -206,6 +211,8 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
     // Les saisies de l'inspecteur qui partent avec cet envoi (ticket 8ec42b4f), et le modèle
     // hydraté d'avant l'envoi, pour savoir au retour si l'élément sera recréé.
     onMutate: () => {
+      // Lue avant l'envoi : l'élément est encore là et sait quelle vue il montre.
+      viewToRestore.current = displayedView()
       // Décision de Gael, ticket 8ec42b4f : dessin inerte de l'envoi jusqu'au chargement du
       // modèle relu. Posé ici, et non déduit de `save.isPending` dans un effet : l'envoi et la
       // relecture peuvent finir avant que React ait rendu l'état « en cours ».
@@ -298,7 +305,7 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
             genre="modeles"
             docKey={slug}
             name={data?.name ?? slug}
-            currentView={() => element.current?.editor?.currentVue?.id ?? currentView.current}
+            currentView={displayedView}
           />
           {/* Ouvert depuis un autre écran (thème, Documentation) : le retour y ramène. */}
           <BackLink to={MODELS_TAB_PATH}>{t('cartoBackToModels')}</BackLink>
@@ -380,6 +387,11 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
               }}
               onReady={(ready) => {
                 element.current = ready
+                const wanted = viewToRestore.current
+                viewToRestore.current = undefined
+                // Repli volontaire : une vue disparue du modèle relu (supprimée entre-temps)
+                // ne s'ouvre pas, le dessin reste sur la première vue.
+                if (wanted && ready.editor?.currentVue?.id !== wanted) void ready.setCurrentVue?.(wanted).catch(() => undefined)
                 setAwaitingReload(false)
                 setDirty(false)
                 setSelection(null)
@@ -389,6 +401,9 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
               // chargement du suivant (boîte à outils, sélection) ; on retombe alors sur le
               // modèle relu, celui que le nouvel élément est en train de charger.
               onDetached={() => {
+                // Recréé sans enregistrement d'ici (relecture du compagnon) : la vue retenue
+                // est celle du moment (l'élément retiré a pu perdre son éditeur : `currentView`).
+                viewToRestore.current ??= displayedView()
                 element.current = null
               }}
               onSelection={(next) => {
