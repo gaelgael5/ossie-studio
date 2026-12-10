@@ -44,6 +44,7 @@ class Companion:
 
 GITHUB_COPILOT = "github-copilot"
 CLAUDE = "claude"
+OPENAI = "openai"
 
 CATALOG: tuple[Companion, ...] = (
     Companion(
@@ -63,6 +64,18 @@ CATALOG: tuple[Companion, ...] = (
         app_requires=(),
         user_requires=("model_connection",),
         protocol="anthropic",
+    ),
+    Companion(
+        id=OPENAI,
+        # Le nom choisi au cadrage (« OpenAI et compatibles »), écrit pour se lire aussi en
+        # anglais : le libellé du catalogue s'affiche tel quel dans les deux langues.
+        label="OpenAI & compatibles",
+        # Comme Claude : rien d'autre à régler que l'acceptation ; la personne choisit une
+        # connexion au protocole OpenAI (Mammouth, OpenAI, passerelle LiteLLM, serveur
+        # interne), puis un modèle (ticket a9f3cfea).
+        app_requires=(),
+        user_requires=("model_connection",),
+        protocol="openai",
     ),
 )
 

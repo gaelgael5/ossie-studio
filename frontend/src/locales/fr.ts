@@ -7940,6 +7940,7 @@ export const fr = {
       companion_model_refused: 'La connexion refuse ce modèle avec cette clé : choisissez-en un autre, ou demandez à un administrateur de l’autoriser.',
       companion_limit_reached: 'Plafond atteint (dépense ou nombre d’appels) : réessayez plus tard, ou demandez à un administrateur de le relever.',
       companion_choice_rule_not_found: 'Cette règle n’existe plus.',
+      companion_model_no_tools: 'Ce modèle ne sait pas appeler d’outils : le compagnon ne pourrait rien lire dans Ossie-studio. Choisissez un autre modèle.',
       companion_oauth_denied: 'La connexion à GitHub a été refusée ou abandonnée : rien n’a été enregistré.',
       watch_interval_too_short: 'L’intervalle de vérification doit être d’au moins {{minimum}} minutes.',
       companion_oauth_failed: 'La liaison avec GitHub a échoué (lien expiré ou application mal réglée) : rien n’a été enregistré. Recommencez.',

@@ -56,6 +56,11 @@ dependencies = [
     # programme Claude Code (binaire lié à la seule glibc, ~430 Mo installé), lancé par
     # session. Version épinglée : options et comportement constatés avec elle.
     "claude-agent-sdk==0.2.190",
+    # Compagnon « OpenAI et compatibles » (epic Compagnons — lot 3, ticket a9f3cfea) : l'API
+    # Chat Completions, avec un client par session et le traçage coupé. Version épinglée :
+    # le client d'OpenAI qu'il tire lit l'environnement du serveur, et la parade
+    # (`companions/openai_client.py`) est constatée avec celle-ci.
+    "openai-agents==0.27.0",
     # Appels des imports « API REST » (epic Imports par API, ticket cca4fc61) : modèle de
     # requête, authentification Bearer / Basic, exécution par la bibliothèque standard.
     "urban-http==0.2.0",

@@ -7924,6 +7924,7 @@ export const en = {
       companion_model_refused: 'The connection refuses this model with this key: choose another one, or ask an administrator to allow it.',
       companion_limit_reached: 'Limit reached (spending or number of calls): try again later, or ask an administrator to raise it.',
       companion_choice_rule_not_found: 'This rule no longer exists.',
+      companion_model_no_tools: 'This model cannot call tools: the companion could not read anything in Ossie-studio. Choose another model.',
       companion_oauth_denied: 'The GitHub sign-in was refused or abandoned: nothing was saved.',
       watch_interval_too_short: 'The check interval must be at least {{minimum}} minutes.',
       companion_oauth_failed: 'Linking with GitHub failed (expired link or misconfigured app): nothing was saved. Try again.',

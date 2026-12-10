@@ -30,6 +30,10 @@ COMPANION_CHOICE_REQUIRED = "companion_choice_required"
 COMPANION_KEY_REFUSED = "companion_key_refused"
 COMPANION_MODEL_REFUSED = "companion_model_refused"
 COMPANION_LIMIT_REACHED = "companion_limit_reached"
+# Le modèle choisi ne sait pas appeler d'outils (certains modèles locaux) : le service le dit
+# en refusant une requête qui en porte (ticket a9f3cfea). Sans outils, le compagnon ne peut
+# rien lire d'Ossie-studio ; le volet dit de choisir un autre modèle.
+COMPANION_MODEL_NO_TOOLS = "companion_model_no_tools"
 
 ERROR_CODES: tuple[str, ...] = (
     COMPANION_UNKNOWN,
@@ -45,6 +49,7 @@ ERROR_CODES: tuple[str, ...] = (
     COMPANION_KEY_REFUSED,
     COMPANION_MODEL_REFUSED,
     COMPANION_LIMIT_REACHED,
+    COMPANION_MODEL_NO_TOOLS,
     COMPANION_OAUTH_DENIED,
     COMPANION_OAUTH_FAILED,
 )

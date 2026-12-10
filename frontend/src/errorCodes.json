@@ -744,6 +744,7 @@
   "companion_model_refused",
   "companion_limit_reached",
   "companion_choice_rule_not_found",
+  "companion_model_no_tools",
   "companion_oauth_denied",
   "companion_oauth_failed",
   "companion_skill_not_found",
