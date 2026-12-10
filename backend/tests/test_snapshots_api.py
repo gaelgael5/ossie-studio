@@ -246,8 +246,9 @@ async def test_liens_survivent_au_redemarrage(settings: Settings, space: ApiSpac
 @pytest.mark.parametrize(
     "path",
     [
-        f"/public/cliches/{uuid.uuid4()}.png",
-        f"/public/cliches/{uuid.uuid4()}",
+        # GUID écrits en dur : les lanceurs parallèles doivent collecter les mêmes tests.
+        "/public/cliches/3f6d2a1e-7b4c-4e8a-9d21-5c0b8e7a6f13.png",
+        "/public/cliches/3f6d2a1e-7b4c-4e8a-9d21-5c0b8e7a6f13",
         "/public/cliches/pas-un-guid.png",
         "/public/cliches/..%2Findex%2Fx.json",
         "/public/cliches/%2E%2E",
