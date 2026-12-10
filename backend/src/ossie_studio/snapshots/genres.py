@@ -29,6 +29,10 @@ du fichier de règles, `$.nom` par défaut), et les étiquettes d'un type de rel
 (`x-etiquettes`) s'écrivent sur le trait : l'empreinte suit les valeurs de ces chemins,
 pas le seul `nom`. Un processus et une décision montrent le `nom` de l'objet
 (`referenced_objects`).
+
+Un diagramme de datasets (ticket 91a40b5e) n'est pas un fichier : son empreinte porte sur
+le contenu généré (`content`, `snapshots/classes.py`), il dépend des domaines qu'il lit
+(`domains`) et suit son fichier de mise en page quand il est renommé (`relocate`).
 """
 
 from __future__ import annotations
@@ -90,7 +94,8 @@ from ossie_studio.cartographie.sequence import (
 from ossie_studio.repo_files import DiskFiles
 from ossie_studio.schema_extend import EXTEND_SUFFIX
 from ossie_studio.slugs import is_valid_slug
-from ossie_studio.snapshots.pointers import POINTERS_KEY
+from ossie_studio.snapshots import classes
+from ossie_studio.snapshots.pointers import POINTERS_KEY, write_pointers
 from ossie_studio.tree_guard import is_plain_dir
 
 # Le chemin du nom d'un objet : ce que montrent un processus, une décision, et la règle par
@@ -136,6 +141,17 @@ class Genre:
     # Les objets de la cartographie dont l'image montre le nom à jour (ticket 540dbded),
     # lus dans le document sous la racine ; None : l'image n'en montre aucun.
     shows: Callable[[Path, str], list[Shown]] | None = None
+    # Un document généré (ticket 91a40b5e) : ce que son image montre, lu sous la racine,
+    # dont l'empreinte est tirée à la place de celle des fichiers ; None : absent.
+    content: Callable[[Path, str], bytes | None] | None = None
+    # Les domaines que lit un document généré : une publication qui touche l'un d'eux le
+    # concerne.
+    domains: Callable[[Path, str], frozenset[str]] | None = None
+    # La clé du document dont le fichier de pointeurs tient maintenant ce GUID (document
+    # renommé, ses pointeurs l'ont suivi) ; None s'il n'a pas bougé.
+    relocate: Callable[[Path, str, str], str | None] | None = None
+    # L'écriture des GUID dans le fichier de pointeurs.
+    write_pointers: Callable[[Path, str, list[str]], None] = write_pointers
 
     def document(self, key: str) -> str:
         return self.files(key)[0]
@@ -283,6 +299,7 @@ MODELS = "modeles"
 SEQUENCES = "sequences"
 PROCESSES = "processus"
 DECISIONS = "decisions"
+CLASSES = "classes"
 
 GENRES: dict[str, Genre] = {
     g.slug: g
@@ -333,6 +350,20 @@ GENRES: dict[str, Genre] = {
             canonical=str.upper,
             shows=_references(parse_decision, decision_path, frozenset({"definitions"})),
         ),
+        # Ticket 91a40b5e : le diagramme d'un domaine, d'un dataset ou un diagramme ajouté.
+        # Mêmes droits que ses écrans (`curation:read`) ; ses GUID dans sa mise en page.
+        Genre(
+            CLASSES,
+            "curation:read",
+            classes.files,
+            classes.pointers_path,
+            classes.valid_key,
+            lambda _path: None,
+            content=classes.content,
+            domains=classes.domains_of,
+            relocate=classes.relocate,
+            write_pointers=classes.write_pointers,
+        ),
     )
 }
 
@@ -344,6 +375,11 @@ def genre_of(slug: str) -> Genre | None:
 def fingerprint(root: Path, genre: Genre, key: str) -> str | None:
     """L'empreinte du contenu du document sous `root` ; None s'il n'y est pas. Un lien
     symbolique n'est jamais suivi (il pourrait viser un fichier du serveur)."""
+    if genre.content is not None:
+        drawn = genre.content(root, key)
+        if drawn is None:
+            return None
+        return hashlib.sha256(f"{genre.slug}\0".encode() + drawn).hexdigest()
     files = genre.files(key)
     main = root / files[0]
     if main.is_symlink() or not main.is_file():

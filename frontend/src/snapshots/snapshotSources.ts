@@ -1,5 +1,7 @@
 import { api } from '../apiClient'
-import type { SnapshotGenre, SnapshotSource } from '../apiClient'
+import type { DomainDiagram, SnapshotGenre, SnapshotSource } from '../apiClient'
+import { CLASS_ERROR_EVENT, CLASS_REFERENCE_UNRESOLVED, CLASS_RESOLVED_EVENT, CLASS_TAG, loadUrbanClass } from '../urbanClass'
+import type { ClassErrorDetail, ClassReference, ClassResolvedDetail, ClassSchemaResolver, UrbanClassElement } from '../urbanClass'
 import { ARCHIMATE_TAG, loadUrbanArchimate } from '../cartographie/urbanArchimate'
 import type { ArchimateElement } from '../cartographie/urbanArchimate'
 import { BPMN_TAG, loadUrbanBpmn } from '../cartographie/urbanBpmn'
@@ -17,7 +19,8 @@ import type { SequenceElement } from '../cartographie/urbanSequence'
 //   publication (ticket 417b9411), quelle que soit la vue choisie à l'écran.
 // Le composant rend son SVG complet par le standard d'export urban-* ; le cadre en découpe la
 // zone (`snapshotFrame.ts`). Chaque genre s'enregistre ici (séquences : ticket f67dbc4b ;
-// processus BPMN : ticket 59ac0d8d ; décisions DMN : ticket acbc47fe).
+// processus BPMN : ticket 59ac0d8d ; décisions DMN : ticket acbc47fe ; diagrammes de datasets :
+// ticket 91a40b5e).
 
 export interface Drawing {
   /** Le SVG complet du dessin, en coordonnées du dessin. */
@@ -40,6 +43,86 @@ interface GenreSource {
   tag: string
   define: () => Promise<unknown>
   fill: (element: HTMLElement, at: At, source: SnapshotSource) => Promise<void>
+}
+
+/** Ce que désigne la clé d'un diagramme de datasets exposé (ticket 91a40b5e), la même que
+ * celle du serveur (`snapshots/classes.py`) : `<domaine>` (le domaine entier),
+ * `<domaine>/<dataset>` (le dataset et ses voisins directs) ou `<domaine>:<slug>` (un
+ * diagramme ajouté au domaine). Un nom de domaine n'a ni `/` ni `:`. */
+export type ClassDiagramTarget =
+  | { kind: 'domain'; domain: string }
+  | { kind: 'dataset'; domain: string; dataset: string }
+  | { kind: 'added'; domain: string; slug: string }
+
+export function classDiagramKey(target: ClassDiagramTarget): string {
+  if (target.kind === 'dataset') return `${target.domain}/${target.dataset}`
+  if (target.kind === 'added') return `${target.domain}:${target.slug}`
+  return target.domain
+}
+
+export function classDiagramTarget(key: string): ClassDiagramTarget {
+  const slash = key.indexOf('/')
+  const colon = key.indexOf(':')
+  if (slash >= 0 && (colon < 0 || slash < colon)) return { kind: 'dataset', domain: key.slice(0, slash), dataset: key.slice(slash + 1) }
+  if (colon >= 0) return { kind: 'added', domain: key.slice(0, colon), slug: key.slice(colon + 1) }
+  return { kind: 'domain', domain: key }
+}
+
+/** Le délégué `schemaResolver` d'un diagramme de datasets ouvert depuis le domaine `home` : le
+ * schéma d'un dataset se demande à son domaine (un diagramme ajouté montre des datasets
+ * d'autres domaines), et le titre d'une boîte d'un autre domaine commence par le nom du sien,
+ * comme son libellé dans le texte (ticket 579e0064). `view` : la vue lue, pour un cliché. */
+export function datasetSchemaResolver(spaceId: string, branchId: string, home: string, view?: SnapshotSource): ClassSchemaResolver {
+  return async (reference: ClassReference) => {
+    const slash = reference.cle.indexOf('/')
+    const domain = reference.cle.slice(0, slash)
+    const schema = await api.getDomainDiagramSchema(spaceId, branchId, domain, reference.cle, view)
+    if (domain === home) return schema
+    const title = typeof schema.title === 'string' ? schema.title : reference.cle.slice(slash + 1)
+    return { ...schema, title: `${domain} / ${title}` }
+  }
+}
+
+/** Délai laissé aux boîtes « par référence » pour se résoudre avant l'export. */
+export const CLASS_RESOLVE_TIMEOUT_MS = 20_000
+
+async function classDiagramOf(target: ClassDiagramTarget, at: At, source: SnapshotSource): Promise<DomainDiagram> {
+  if (target.kind === 'dataset') return api.getDatasetDiagram(at.spaceId, at.branchId, target.domain, target.dataset, source)
+  if (target.kind === 'added') return (await api.getClassDiagram(at.spaceId, at.branchId, target.domain, target.slug, source)).diagram
+  return api.getDomainDiagram(at.spaceId, at.branchId, target.domain, source)
+}
+
+/** Charge le diagramme et attend que chaque boîte « par référence » ait son contenu :
+ * l'export part du modèle, une boîte encore vide le serait dans l'image. Une boîte dont le
+ * contenu ne se charge pas fait échouer le dessin plutôt que de figer une image incomplète. */
+function loadClassDiagram(element: UrbanClassElement, diagram: DomainDiagram): Promise<void> {
+  const references = Object.values(diagram.extend?.items ?? {}).some((entry) => entry.contenu === 'reference')
+  if (!references) {
+    element.setSource({ mermaid: diagram.mermaid, extend: diagram.extend })
+    return Promise.resolve()
+  }
+  return new Promise<void>((resolve, reject) => {
+    const messages: string[] = []
+    const onError = (event: Event) => {
+      const detail = (event as CustomEvent<ClassErrorDetail>).detail
+      if (detail?.code === CLASS_REFERENCE_UNRESOLVED) messages.push(detail.message)
+    }
+    const done = (error?: Error) => {
+      window.clearTimeout(timer)
+      element.removeEventListener(CLASS_RESOLVED_EVENT, onResolved)
+      element.removeEventListener(CLASS_ERROR_EVENT, onError)
+      if (error) reject(error)
+      else resolve()
+    }
+    const onResolved = (event: Event) => {
+      const failed = (event as CustomEvent<ClassResolvedDetail>).detail?.failed ?? []
+      done(failed.length > 0 ? new Error(messages.join(' ') || failed.join(', ')) : undefined)
+    }
+    const timer = window.setTimeout(() => done(new Error(CLASS_REFERENCE_UNRESOLVED)), CLASS_RESOLVE_TIMEOUT_MS)
+    element.addEventListener(CLASS_RESOLVED_EVENT, onResolved)
+    element.addEventListener(CLASS_ERROR_EVENT, onError)
+    element.setSource({ mermaid: diagram.mermaid, extend: diagram.extend })
+  })
 }
 
 const SOURCES: Record<SnapshotGenre, GenreSource> = {
@@ -93,6 +176,25 @@ const SOURCES: Record<SnapshotGenre, GenreSource> = {
       dmn.setXml(content.content, { referencedObjects: content.references })
       if (dmn.lastError) throw new Error(dmn.lastError)
       applyTypePatterns(dmn, content.styles)
+    },
+  },
+  // Ticket 91a40b5e : un diagramme de datasets (domaine, dataset, diagramme ajouté), généré par
+  // le serveur à chaque ouverture, avec ses positions rangées ; le contenu des boîtes vient des
+  // schémas des datasets, lus dans la même vue. Couleurs claires de l'export (thème par défaut
+  // du standard) : l'image ne dépend pas de l'apparence de l'écran de qui la calcule.
+  classes: {
+    tag: CLASS_TAG,
+    define: loadUrbanClass,
+    fill: async (element, at, source) => {
+      const target = classDiagramTarget(at.key)
+      const diagram = await classDiagramOf(target, at, source)
+      const drawing = element as UrbanClassElement
+      // Comme à l'écran (`ClassDiagram.tsx`) : la structure à l'hôte, puis la lecture seule.
+      drawing.structure = 'host'
+      drawing.toolbox = 'none'
+      drawing.readonly = true
+      drawing.schemaResolver = datasetSchemaResolver(at.spaceId, at.branchId, target.domain, source)
+      await loadClassDiagram(drawing, diagram)
     },
   },
 }

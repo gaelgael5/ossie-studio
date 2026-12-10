@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
@@ -11,7 +11,10 @@ import { ClassDiagram, withCurrentPositions } from '../components/ClassDiagram'
 import { ErrorList } from '../components/ErrorList'
 import { refreshAfterDraftWrite } from '../draftRefresh'
 import { useSaveShortcut, useUnsaved } from '../referentiels/unsaved'
-import type { ClassItem, ClassReference, UrbanClassElement } from '../urbanClass'
+import { ExposeButton } from '../snapshots/ExposeButton'
+import { classDiagramKey, datasetSchemaResolver } from '../snapshots/snapshotSources'
+import type { ClassDiagramTarget } from '../snapshots/snapshotSources'
+import type { ClassItem, UrbanClassElement } from '../urbanClass'
 
 // Diagrammes entité-relation de datasets (tickets docflow ca36a0b8, 5d908702, 947f7416 et
 // 579e0064, epic dfd37035). Le domaine fait foi : le texte est généré par le serveur à
@@ -219,11 +222,15 @@ interface ModelDiagramProps {
   /** Range la mise en page (places par clé de rangement). Présent : les boîtes se
    *  déplacent et un bouton enregistre ; absent : lecture seule. */
   saveLayout?: (positions: DiagramPositions) => Promise<unknown>
+  /** Le diagramme tel qu'il s'expose sur un site tiers (ticket 91a40b5e) : « Exposer sur un
+   *  site tiers » et la liste de ses clichés, comme pour les autres diagrammes. `name` : le
+   *  nom du diagramme dans la liste et le cadre. */
+  expose?: { target: ClassDiagramTarget; name: string }
 }
 
 /** Un diagramme de datasets, avec son panneau Propriétés : le diagramme d'un domaine, celui
  * d'un dataset et ses voisins, et les diagrammes ajoutés passent tous par ici. */
-export function ModelDiagramView({ spaceId, branchId, home, queryKey, fetch, label, empty, resetKey, saveLayout }: ModelDiagramProps) {
+export function ModelDiagramView({ spaceId, branchId, home, queryKey, fetch, label, empty, resetKey, saveLayout, expose }: ModelDiagramProps) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   // Le diagramme tel que le serveur le génère maintenant ; redemandé régulièrement.
@@ -277,19 +284,9 @@ export function ModelDiagramView({ spaceId, branchId, home, queryKey, fetch, lab
   useUnsaved(unsavedId, { label, dirty, saveable: true, leaveParams: LEAVE_PARAMS }, () => save.mutateAsync())
   useSaveShortcut(() => unsavedId)
 
-  const resolver = useCallback(
-    // Le schéma d'un dataset se demande à son domaine : un diagramme ajouté montre aussi des
-    // datasets d'autres domaines. Le titre d'une telle boîte commence par le nom de son
-    // domaine (ticket 579e0064), comme son libellé dans le texte du diagramme.
-    async (reference: ClassReference) => {
-      const domain = keyDomain(reference.cle)
-      const schema = await api.getDomainDiagramSchema(spaceId, branchId, domain, reference.cle)
-      if (domain === home) return schema
-      const title = typeof schema.title === 'string' ? schema.title : keyDataset(reference.cle)
-      return { ...schema, title: `${domain} / ${title}` }
-    },
-    [spaceId, branchId, home],
-  )
+  // Le schéma d'un dataset se demande à son domaine : un diagramme ajouté montre aussi des
+  // datasets d'autres domaines (ticket 579e0064). Le même délégué dessine un cliché (91a40b5e).
+  const resolver = useMemo(() => datasetSchemaResolver(spaceId, branchId, home), [spaceId, branchId, home])
   const reload = () => {
     if (!latest) return
     // Les boîtes gardent leur place : celle qu'elles ont à l'écran en ce moment.
@@ -326,19 +323,29 @@ export function ModelDiagramView({ spaceId, branchId, home, queryKey, fetch, lab
           {t('domainDiagramSkipped', { count: shown.skipped.length, names: shown.skipped.join(', ') })}
         </p>
       ) : null}
-      {editable ? (
+      {editable || expose ? (
         <div className="row">
-          <BusyButton
-            type="button"
-            className="btn btn-sm btn-primary"
-            busy={save.isPending}
-            busyText={t('domainDiagramLayoutSaving')}
-            disabled={!dirty}
-            onClick={() => save.mutate()}
-          >
-            {t('domainDiagramLayoutSave')}
-          </BusyButton>
-          {dirty ? <span className="badge badge-warn">{t('domainDiagramLayoutChanged')}</span> : <span className="muted small">{t('domainDiagramLayoutHint')}</span>}
+          {editable ? (
+            <>
+              <BusyButton
+                type="button"
+                className="btn btn-sm btn-primary"
+                busy={save.isPending}
+                busyText={t('domainDiagramLayoutSaving')}
+                disabled={!dirty}
+                onClick={() => save.mutate()}
+              >
+                {t('domainDiagramLayoutSave')}
+              </BusyButton>
+              {dirty ? <span className="badge badge-warn">{t('domainDiagramLayoutChanged')}</span> : <span className="muted small">{t('domainDiagramLayoutHint')}</span>}
+            </>
+          ) : null}
+          {/* Exposer sur un site tiers (ticket 91a40b5e) : un cliché de la version publiée. */}
+          {expose ? (
+            <span className="row domain-diagram-expose">
+              <ExposeButton spaceId={spaceId} branchId={branchId} genre="classes" docKey={classDiagramKey(expose.target)} name={expose.name} />
+            </span>
+          ) : null}
         </div>
       ) : null}
       <ErrorList messages={save.error ? errorMessages(t, save.error) : []} />
@@ -387,6 +394,7 @@ export function DomainDiagramView({ spaceId, branchId, name, canWrite = false }:
       fetch={() => api.getDomainDiagram(spaceId, branchId, name)}
       saveLayout={canWrite ? (positions) => api.saveDomainDiagramLayout(spaceId, branchId, name, positions) : undefined}
       label={t('domainDiagram')}
+      expose={{ target: { kind: 'domain', domain: name }, name: t('domainDiagramSnapshotName', { name }) }}
       empty={
         <>
           {t('domainDiagramEmpty')} <Link to="/curation">{t('domainGoCuration')}</Link>
@@ -411,6 +419,7 @@ export function DatasetDiagramView({ spaceId, branchId, name, dataset, canWrite 
       saveLayout={canWrite ? (positions) => api.saveDatasetDiagramLayout(spaceId, branchId, name, dataset, positions) : undefined}
       label={t('domainDatasetDiagramOf', { name: dataset })}
       empty={t('domainDiagramEmpty')}
+      expose={{ target: { kind: 'dataset', domain: name, dataset }, name: t('domainDatasetDiagramOf', { name: dataset }) }}
     />
   )
 }

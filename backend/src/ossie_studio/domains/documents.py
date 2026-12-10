@@ -16,12 +16,14 @@ un jeu de fichiers **par dataset**, tous nommés d'après le domaine. Pour un do
 | `<domaine>.<nom>.extend.yaml` | ce qui sort de la norme pour ce dataset (asset, |
 | | dérivé ; par champ : propriété d'origine, type, lien de référentiel) |
 | `<domaine>.class.yaml` | la mise en page du diagramme du domaine entier (ticket |
-| | 05744921) : la position de chaque boîte, par le nom de son dataset. Rien d'autre |
+| | 05744921) : la position de chaque boîte, par le nom de son dataset, et les GUID |
+| | des clichés exposés du diagramme (`cliches`, ticket 91a40b5e). Rien d'autre |
 | `<domaine>.<nom>.class.yaml` | la mise en page du diagramme consultable depuis ce |
-| | dataset — même forme. Écrit seulement s'il y a au moins une position |
+| | dataset — même forme. Écrit seulement s'il y a au moins une position ou un GUID |
 | `<domaine>.<nom>.diagram.class.yaml` | un diagramme ajouté au domaine (ticket |
 | | 579e0064) : son nom, les datasets choisis (ici ou dans d'autres domaines, par |
-| | domaine et nom) avec leur position, et ses liens propres, purement graphiques |
+| | domaine et nom) avec leur position, ses liens propres, purement graphiques, et |
+| | les GUID de ses clichés exposés |
 
 `<domaine>` est le slug du domaine ; `<nom>` est le slug du nom du dataset
 (`slugs.slugify` : 64 caractères au plus), le vrai nom restant dans le fichier (`name`).
@@ -53,6 +55,13 @@ emporte tous. Un diagramme ajouté (`write_added_diagram`) ne copie rien d'un do
 liens issus des relations et des références sont reconstruits à chaque ouverture ; un
 dataset renommé y prend son nouveau nom, un dataset retiré y reste (« introuvable »).
 
+Les GUID des clichés exposés d'un diagramme (ticket 91a40b5e, décision de Gael du 10
+décembre 2026) vivent dans son fichier de mise en page, sous `cliches`. Seul
+`write_diagram_pointers` les écrit ; toute autre écriture d'un de ces fichiers les garde, et
+un fichier renommé (dataset ou diagramme ajouté renommé) les emporte : le cliché suit son
+diagramme sans perdre son lien. Un diagramme qui disparaît (dataset retiré, diagramme
+ajouté ou domaine supprimé) les emporte avec lui.
+
 Ce module est la **seule** porte d'écriture des fichiers d'un domaine.
 """
 
@@ -78,6 +87,7 @@ from ossie_studio.parsers.conventions import (
 )
 from ossie_studio.roundtrip import write_document
 from ossie_studio.slugs import slugify
+from ossie_studio.snapshots.pointers import POINTERS_KEY, is_snapshot_id
 from ossie_studio.sources.paths import ASSETS_DIR, SOURCES_DIR, is_valid_source_slug
 from ossie_studio.tree_guard import crosses_link, is_plain_dir, is_plain_file
 
@@ -407,6 +417,9 @@ class AddedDiagram:
     name: str
     objects: list[DiagramObject] = field(default_factory=list)
     links: list[DiagramLink] = field(default_factory=list)
+    # Les GUID de ses clichés exposés (ticket 91a40b5e) : lus du fichier, jamais reçus de
+    # l'écran ; seul `write_diagram_pointers` les change.
+    pointers: list[str] = field(default_factory=list)
 
 
 # --- Schémas --------------------------------------------------------------------
@@ -566,11 +579,15 @@ DOMAIN_SCHEMA: dict[str, Any] = {
 
 
 _NUMBER = {"type": "number"}
+# Les GUID des clichés exposés d'un diagramme (ticket 91a40b5e) : facultatifs, un fichier
+# d'avant reste valide.
+_POINTERS = {"type": "array", "items": _STR}
 
 # `<domaine>.class.yaml` et `<domaine>.<nom>.class.yaml` : la mise en page d'un diagramme
 # (ticket 05744921). Seulement ce que la personne a rangé elle-même : la position de
-# chaque boîte, par le nom de son dataset. Rien de ce que le domaine sait déjà — ni texte
-# du diagramme, ni colonnes, ni relations : toute autre clé est refusée.
+# chaque boîte, par le nom de son dataset, et les GUID des clichés du diagramme. Rien de ce
+# que le domaine sait déjà — ni texte du diagramme, ni colonnes, ni relations : toute
+# autre clé est refusée.
 CLASS_SCHEMA: dict[str, Any] = {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "title": "Ossie-studio — mise en page d'un diagramme de domaine",
@@ -588,6 +605,7 @@ CLASS_SCHEMA: dict[str, Any] = {
                 "properties": {"x": _NUMBER, "y": _NUMBER},
             },
         },
+        POINTERS_KEY: _POINTERS,
     },
 }
 
@@ -640,6 +658,7 @@ DIAGRAM_SCHEMA: dict[str, Any] = {
                 "properties": {"from": _OBJECT_REF, "to": _OBJECT_REF, "label": _STR},
             },
         },
+        POINTERS_KEY: _POINTERS,
     },
 }
 
@@ -1183,14 +1202,44 @@ def _layout_positions(file: Path) -> dict[str, Position] | None:
     return found
 
 
-def _store_layout(file: Path, positions: Mapping[str, Position]) -> None:
-    """Écrit ces positions dans ce fichier de mise en page ; aucune position : aucun
-    fichier (il est supprimé s'il existait)."""
+def _pointers_in(file: Path) -> list[str]:
+    """Les GUID de clichés rangés dans ce fichier de mise en page ou de diagramme ajouté
+    (ticket 91a40b5e) ; aucun s'il manque, est un lien ou ne se lit pas."""
+    if file.is_symlink() or not file.is_file():
+        return []
+    try:
+        doc = _load(file)
+    except DomainError:
+        return []
+    found = doc.get(POINTERS_KEY) if isinstance(doc, dict) else None
+    if not isinstance(found, list):
+        return []
+    return list(dict.fromkeys(i for i in found if is_snapshot_id(i)))
+
+
+def _layout_document(positions: Mapping[str, Position], pointers: list[str]) -> dict[str, Any]:
+    doc: dict[str, Any] = {
+        "version": CLASS_VERSION,
+        "positions": {n: dict(p) for n, p in positions.items()},
+    }
+    if pointers:
+        doc[POINTERS_KEY] = pointers
+    return doc
+
+
+def _store_layout(
+    file: Path, positions: Mapping[str, Position], pointers: list[str] | None = None
+) -> None:
+    """Écrit ces positions dans ce fichier de mise en page ; aucune position et aucun GUID
+    de cliché : aucun fichier (il est supprimé s'il existait). `pointers` : les GUID à
+    garder ; absents, ceux du fichier lui-même (une mise en page rangée ne les perd pas,
+    ticket 91a40b5e)."""
     _own_target(file)
-    if not positions:
+    kept = _pointers_in(file) if pointers is None else pointers
+    if not positions and not kept:
         file.unlink(missing_ok=True)
         return
-    doc = {"version": CLASS_VERSION, "positions": {n: dict(p) for n, p in positions.items()}}
+    doc = _layout_document(positions, kept)
     _check(_class_validator(), doc, "class_document_invalid", file.name)
     write_document(file, doc, dump_schema)
 
@@ -1272,7 +1321,7 @@ def _diagram_document(diagram: AddedDiagram) -> dict[str, Any]:
             | ({"label": link.label} if link.label else {})
             for link in diagram.links
         ],
-    }
+    } | ({POINTERS_KEY: diagram.pointers} if diagram.pointers else {})
 
 
 def _diagram_from(slug: str, doc: Any, file: str) -> AddedDiagram:
@@ -1291,7 +1340,8 @@ def _diagram_from(slug: str, doc: Any, file: str) -> AddedDiagram:
         )
         for raw in doc.get("links") or []
     ]
-    return AddedDiagram(slug, doc["name"], objects, links)
+    pointers = list(dict.fromkeys(i for i in doc.get(POINTERS_KEY) or [] if is_snapshot_id(i)))
+    return AddedDiagram(slug, doc["name"], objects, links, pointers)
 
 
 def _added_files(root: Path, domain: Domain) -> list[DomainFile]:
@@ -1346,7 +1396,7 @@ def _clean_diagram(diagram: AddedDiagram) -> AddedDiagram:
         kept = DiagramLink(link.source, link.target, link.label.strip())
         if link.source in seen and link.target in seen and kept not in links:
             links.append(kept)
-    return AddedDiagram(diagram.slug, diagram.name.strip(), objects, links)
+    return AddedDiagram(diagram.slug, diagram.name.strip(), objects, links, diagram.pointers)
 
 
 def write_added_diagram(
@@ -1356,18 +1406,22 @@ def write_added_diagram(
     slug d'avant, quand il est renommé (l'ancien fichier est supprimé). Le slug vient du
     nom : un nom sans slug est refusé (`class_diagram_name_invalid`), un slug déjà pris par
     un autre diagramme du domaine aussi (`class_diagram_name_taken`). Rien d'autre n'est
-    touché : ni le domaine, ni les domaines des datasets choisis."""
+    touché : ni le domaine, ni les domaines des datasets choisis. Les GUID de ses clichés
+    (ticket 91a40b5e) sont ceux de son fichier, gardés, et suivent un renommage."""
     slug = diagram_slug(diagram.name)
     if not slug:
         raise DomainError("class_diagram_name_invalid", diagram.name)
     taken = {f.dataset for f in _added_files(root, domain)}
     if slug != previous and slug in taken:
         raise DomainError("class_diagram_name_taken", slug)
-    clean = _clean_diagram(AddedDiagram(slug, diagram.name, diagram.objects, diagram.links))
+    base = _writable_base(root)
+    source = previous if previous is not None and previous in taken else slug
+    pointers = _pointers_in(base / diagram_file(domain.name, source)) if source in taken else []
+    fresh = AddedDiagram(slug, diagram.name, diagram.objects, diagram.links, pointers)
+    clean = _clean_diagram(fresh)
     doc = _diagram_document(clean)
     target = diagram_file(domain.name, slug)
     _check(_diagram_validator(), doc, "class_diagram_invalid", target)
-    base = _writable_base(root)
     _own_target(base / target)
     base.mkdir(parents=True, exist_ok=True)
     write_document(base / target, doc, dump_schema)
@@ -1403,7 +1457,7 @@ def write_added_layout(
     ]
     if objects == diagram.objects:
         return diagram
-    placed = AddedDiagram(diagram.slug, diagram.name, objects, diagram.links)
+    placed = AddedDiagram(diagram.slug, diagram.name, objects, diagram.links, diagram.pointers)
     target = diagram_file(domain.name, slug)
     doc = _diagram_document(placed)
     _check(_diagram_validator(), doc, "class_diagram_invalid", target)
@@ -1459,7 +1513,8 @@ def _follow_added_diagrams(
         links = [DiagramLink(moved(lk.source), moved(lk.target), lk.label) for lk in diagram.links]
         if objects == diagram.objects and links == diagram.links:
             continue
-        doc = _diagram_document(AddedDiagram(diagram.slug, diagram.name, objects, links))
+        followed = AddedDiagram(diagram.slug, diagram.name, objects, links, diagram.pointers)
+        doc = _diagram_document(followed)
         write_document(_own_target(base / file.name), doc, dump_schema)
 
 
@@ -1473,7 +1528,8 @@ def _follow_layouts(
     retirée (un fichier resté sans position disparaît). Le fichier d'un dataset renommé
     est renommé, celui d'un dataset retiré ou inconnu est supprimé. Un fichier illisible
     ou invalide n'est pas réécrit et ne bloque pas l'écriture du domaine : il suit
-    seulement son dataset."""
+    seulement son dataset. Les GUID de clichés d'un fichier le suivent (ticket 91a40b5e) ;
+    ils restent même si plus aucune position n'y est."""
     renames, domain.renames = domain.renames, {}
     _follow_added_diagrams(base, diagrams, domain, renames)
     known = {d.name for d in domain.datasets}
@@ -1483,7 +1539,7 @@ def _follow_layouts(
     # Tout est lu avant d'écrire : deux datasets renommés dans la même écriture peuvent
     # échanger leurs noms de fichiers. Un fichier qui suit son dataset passe après ceux
     # qui restent en place : il l'emporte sur un fichier orphelin qui portait déjà ce nom.
-    after: dict[Path, dict[str, Position] | bytes] = {}
+    after: dict[Path, tuple[dict[str, Position], list[str]] | bytes] = {}
     for file in sorted(layouts, key=lambda f: f.dataset in moved):
         source = target = base / file.name
         if file.dataset in moved:
@@ -1498,15 +1554,48 @@ def _follow_layouts(
                 after[target] = source.read_bytes()
                 source.unlink()
             continue
+        pointers = _pointers_in(source)
         if target != source:
             source.unlink()
         named = {renames.get(name, name): position for name, position in positions.items()}
-        after[target] = {name: p for name, p in named.items() if name in known}
+        after[target] = ({name: p for name, p in named.items() if name in known}, pointers)
     for target, content in after.items():
         if isinstance(content, bytes):
             _own_target(target).write_bytes(content)
         else:
-            _store_layout(target, content)
+            _store_layout(target, *content)
+
+
+def write_diagram_pointers(root: Path, name: str, ids: list[str]) -> None:
+    """Range les GUID des clichés exposés d'un diagramme dans son fichier de mise en page
+    (`name`, dans `domaines/`), ticket 91a40b5e : seule écriture de la clé `cliches`. Le
+    fichier reste une mise en page valide (`version`, `positions`) ; ses autres clés ne
+    bougent pas. Sans GUID ni position, une mise en page disparaît, comme avant ; un
+    diagramme ajouté, jamais (c'est le diagramme lui-même), et s'il n'est pas dans la copie,
+    rien n'est créé : il n'y a plus de diagramme à exposer. Un fichier écrit à la main
+    invalide est refusé (`class_document_invalid`, `class_diagram_invalid`), sans écrire."""
+    file = parse_file_name(name)
+    if file is None or file.kind not in (CLASS_KIND, DIAGRAM_KIND) or "/" in name:
+        raise DomainError("draft_path_invalid", name)
+    base = _writable_base(root)
+    target = _own_target(base / name)
+    kept = list(dict.fromkeys(i for i in ids if is_snapshot_id(i)))
+    if file.kind == DIAGRAM_KIND:
+        if not target.is_file():
+            return
+        doc = _load(target)
+        _check(_diagram_validator(), doc, "class_diagram_invalid", name)
+    else:
+        doc = _load(target) if target.is_file() else _layout_document({}, [])
+        _check(_class_validator(), doc, "class_document_invalid", name)
+        if not kept and not doc["positions"]:
+            target.unlink(missing_ok=True)
+            return
+    new = {k: v for k, v in doc.items() if k != POINTERS_KEY}
+    if kept:
+        new[POINTERS_KEY] = kept
+    base.mkdir(parents=True, exist_ok=True)
+    write_document(target, new, dump_schema)
 
 
 def list_domains(root: Path) -> list[Domain]:

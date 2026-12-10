@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { api } from '../apiClient'
-import type { CartoSequenceContent } from '../apiClient'
-import { documentDrawing } from './snapshotSources'
+import type { CartoSequenceContent, DomainDiagram } from '../apiClient'
+import { classDiagramKey, classDiagramTarget, documentDrawing } from './snapshotSources'
 
 // Le dessin d'une séquence (ticket f67dbc4b), d'un processus BPMN (ticket 59ac0d8d) ou du graphe
 // d'une décision DMN (ticket acbc47fe) pour un cliché : le composant est chargé en lecture seule avec la vue imposée (publiée pour prendre,
@@ -121,8 +121,92 @@ vi.mock('../cartographie/urbanDmn', async (importOriginal) => ({
   },
 }))
 
+const CLASS = 'x-class-cliche'
+interface ClassState {
+  readonly: boolean
+  structure: string
+  toolbox: string
+  /** Les réglages dans l'ordre où ils sont posés. */
+  setUp: string[]
+  source: unknown
+  resolver: ((reference: unknown) => Promise<unknown>) | null
+  resolved: unknown[]
+  requests: unknown[]
+  /** Le nombre de boîtes résolues quand l'export est demandé. */
+  resolvedAtExport: number[]
+}
+const classLoaded: ClassState[] = []
+
+vi.mock('../urbanClass', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../urbanClass')>()),
+  CLASS_TAG: 'x-class-cliche',
+  loadUrbanClass: async () => {
+    if (customElements.get(CLASS)) return
+    customElements.define(
+      CLASS,
+      class extends HTMLElement {
+        state: ClassState = {
+          readonly: false,
+          structure: 'component',
+          toolbox: 'default',
+          setUp: [],
+          source: null,
+          resolver: null,
+          resolved: [],
+          requests: [],
+          resolvedAtExport: [],
+        }
+        set readonly(value: boolean) {
+          this.state.readonly = value
+          this.state.setUp.push('readonly')
+        }
+        set structure(value: string) {
+          this.state.structure = value
+          this.state.setUp.push('structure')
+        }
+        set toolbox(value: string) {
+          this.state.toolbox = value
+          this.state.setUp.push('toolbox')
+        }
+        set schemaResolver(value: (reference: unknown) => Promise<unknown>) {
+          this.state.resolver = value
+        }
+        setSource(source: { mermaid: string; extend?: { items: Record<string, { contenu?: string; reference?: unknown }> } }) {
+          this.state.source = source
+          classLoaded.push(this.state)
+          // Comme le composant : les boîtes « par référence » se résolvent après coup, puis
+          // `urban-class-resolved` dit lesquelles ont échoué.
+          const pending = Object.entries(source.extend?.items ?? {}).filter(([, entry]) => entry.contenu === 'reference')
+          if (pending.length === 0) return
+          void (async () => {
+            const failed: string[] = []
+            for (const [id, entry] of pending) {
+              try {
+                this.state.resolved.push(await this.state.resolver?.(entry.reference))
+              } catch (error) {
+                failed.push(id)
+                this.dispatchEvent(new CustomEvent('urban-class-error', { detail: { code: 'REFERENCE_UNRESOLVED', message: String(error), id } }))
+              }
+            }
+            this.dispatchEvent(new CustomEvent('urban-class-resolved', { detail: { failed } }))
+          })()
+        }
+        async getExportCapabilities() {
+          return { standard: '1', formats: [] }
+        }
+        async exportDiagram(request: unknown) {
+          this.state.requests.push(request)
+          this.state.resolvedAtExport.push(this.state.resolved.length)
+          return { content: '<svg xmlns="http://www.w3.org/2000/svg"/>', mediaType: 'image/svg+xml', filename: 'x.svg' }
+        }
+      },
+    )
+  },
+}))
+
 afterEach(() => {
   vi.restoreAllMocks()
+  classLoaded.length = 0
   loaded.length = 0
   bpmnLoaded.length = 0
   dmnLoaded.length = 0
@@ -217,5 +301,74 @@ describe('documentDrawing — décisions DMN', () => {
     vi.spyOn(api, 'getCartoDecisionContent').mockResolvedValue({ key: 'DMN-B', content: '<x/>', references: [] })
     dmnError = 'xml_illisible'
     await expect(documentDrawing('decisions', { spaceId: 's1', branchId: 'b1', key: 'DMN-B' }, 'published')()).rejects.toThrow()
+  })
+})
+
+// Ticket 91a40b5e : un diagramme de datasets s'expose comme les autres diagrammes. Sa clé dit
+// lequel (domaine, dataset et voisins, diagramme ajouté) ; le dessin vient de la vue imposée,
+// les boîtes « par référence » sont résolues dans la même vue avant l'export.
+describe('documentDrawing — diagrammes de datasets', () => {
+  const DIAGRAM: DomainDiagram = {
+    mermaid: 'erDiagram\n  A ||--o{ B : ref\n',
+    extend: {
+      version: 1,
+      items: {
+        A: { position: { x: 0, y: 0 }, contenu: 'reference', reference: { cle: 'dom/a', type: 'dataset' } },
+        B: { position: { x: 200, y: 0 }, contenu: 'reference', reference: { cle: 'autre/b', type: 'dataset' } },
+      },
+    },
+    entities: [],
+    relations: [],
+    skipped: [],
+    revision: 'r1',
+  }
+  const EMPTY: DomainDiagram = { ...DIAGRAM, extend: { version: 1, items: {} } }
+
+  it.each([
+    [{ kind: 'domain', domain: 'dom' }, 'dom'],
+    [{ kind: 'dataset', domain: 'dom', dataset: 'a' }, 'dom/a'],
+    [{ kind: 'added', domain: 'dom', slug: 'vue-1' }, 'dom:vue-1'],
+  ] as const)('la clé %j est %s, et se relit', (target, key) => {
+    expect(classDiagramKey(target)).toBe(key)
+    expect(classDiagramTarget(key)).toEqual(target)
+  })
+
+  it.each(['published', 'merged'] as const)('lit la vue %s, résout les boîtes par référence dans cette vue, puis exporte', async (source) => {
+    const read = vi.spyOn(api, 'getDomainDiagram').mockResolvedValue(DIAGRAM)
+    const schema = vi.spyOn(api, 'getDomainDiagramSchema').mockImplementation(async (_s, _b, _d, key) => ({ title: key.split('/')[1] }))
+    const drawing = await documentDrawing('classes', { spaceId: 's1', branchId: 'b1', key: 'dom' }, source)()
+    expect(read).toHaveBeenCalledWith('s1', 'b1', 'dom', source)
+    expect(schema).toHaveBeenCalledWith('s1', 'b1', 'dom', 'dom/a', source)
+    expect(schema).toHaveBeenCalledWith('s1', 'b1', 'autre', 'autre/b', source)
+    expect(drawing.svg).toContain('<svg')
+    expect(drawing.views).toEqual([])
+    const state = classLoaded[0]
+    expect(state).toMatchObject({ readonly: true, structure: 'host', toolbox: 'none' })
+    // La structure à l'hôte avant la lecture seule, comme à l'écran.
+    expect(state.setUp).toEqual(['structure', 'toolbox', 'readonly'])
+    expect(state.source).toEqual({ mermaid: DIAGRAM.mermaid, extend: DIAGRAM.extend })
+    // Un dataset d'un autre domaine porte le nom de son domaine, comme à l'écran.
+    expect(state.resolved).toEqual([{ title: 'a' }, { title: 'autre / b' }])
+    // L'export attend que les deux boîtes aient leur contenu.
+    expect(state.resolvedAtExport).toEqual([2])
+    expect(state.requests).toEqual([{ format: 'svg' }])
+  })
+
+  it('un dataset et ses voisins, un diagramme ajouté : chacun lu par sa route', async () => {
+    const dataset = vi.spyOn(api, 'getDatasetDiagram').mockResolvedValue(EMPTY)
+    await documentDrawing('classes', { spaceId: 's1', branchId: 'b1', key: 'dom/a' }, 'published')()
+    expect(dataset).toHaveBeenCalledWith('s1', 'b1', 'dom', 'a', 'published')
+    const added = vi
+      .spyOn(api, 'getClassDiagram')
+      .mockResolvedValue({ diagram: EMPTY } as unknown as Awaited<ReturnType<typeof api.getClassDiagram>>)
+    await documentDrawing('classes', { spaceId: 's1', branchId: 'b1', key: 'dom:vue-1' }, 'merged')()
+    expect(added).toHaveBeenCalledWith('s1', 'b1', 'dom', 'vue-1', 'merged')
+  })
+
+  it('une boîte dont le contenu ne se résout pas : pas d’image incomplète', async () => {
+    vi.spyOn(api, 'getDomainDiagram').mockResolvedValue(DIAGRAM)
+    vi.spyOn(api, 'getDomainDiagramSchema').mockRejectedValue(new Error('dataset_introuvable'))
+    await expect(documentDrawing('classes', { spaceId: 's1', branchId: 'b1', key: 'dom' }, 'published')()).rejects.toThrow()
+    expect(classLoaded[0].requests).toEqual([])
   })
 })

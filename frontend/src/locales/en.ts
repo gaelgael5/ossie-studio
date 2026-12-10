@@ -6484,6 +6484,8 @@ export const en = {
     domainTabDatasets: 'Datasets',
     domainTabDiagram: 'Diagram',
     domainDiagram: 'Entity-relationship diagram of the domain',
+    // Name of a snapshot of a domain diagram (ticket 91a40b5e).
+    domainDiagramSnapshotName: 'Diagram of the {{name}} domain',
     domainDiagramEmpty: 'This domain has no dataset yet: there is nothing to draw.',
     domainDiagramChanged: 'The model has changed since the diagram was opened.',
     domainDiagramReload: 'Reload',

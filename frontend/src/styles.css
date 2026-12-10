@@ -5620,6 +5620,11 @@ urban-class {
   max-height: 68vh;
   overflow: auto;
 }
+/* « Exposer sur un site tiers » d'un diagramme de datasets (ticket 91a40b5e) : à droite,
+   après les boutons de la mise en page. */
+.domain-diagram-expose {
+  margin-left: auto;
+}
 @media (max-width: 1000px) {
   .domain-diagram {
     grid-template-columns: minmax(0, 1fr);

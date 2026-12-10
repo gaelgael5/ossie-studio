@@ -233,6 +233,9 @@ class DomainDiagram:
     # diagramme ouvert pour dire « le modèle a changé ».
     revision: str = ""
     places: tuple[tuple[str, str], ...] = ()
+    # L'empreinte entière, dont `revision` est le début : celle d'un cliché exposé (ticket
+    # 91a40b5e) la reprend, une collision y ferait garder une image périmée.
+    digest: str = ""
 
     def ids(self) -> dict[str, str]:
         """Clé de rangement d'une boîte → identifiant de son entité."""
@@ -326,9 +329,9 @@ class HandLink:
     label: str = ""
 
 
-def _revision(mermaid: str, schemas: Mapping[str, Any]) -> str:
+def _digest(mermaid: str, schemas: Mapping[str, Any]) -> str:
     text = json.dumps({"mermaid": mermaid, "schemas": schemas}, sort_keys=True, ensure_ascii=False)
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def er_diagram(
@@ -410,13 +413,15 @@ def er_diagram(
         if box.found is not None
     }
     places = tuple((box.place, ids[dataset_key(box.domain, box.dataset)]) for box in boxes)
+    digest = _digest(mermaid, schemas)
     return DomainDiagram(
         mermaid=mermaid,
         entities=tuple(entities),
         relations=tuple(relations),
         skipped=tuple(skipped),
-        revision=_revision(mermaid, schemas),
+        revision=digest[:16],
         places=tuple(dict.fromkeys(places)),
+        digest=digest,
     )
 
 

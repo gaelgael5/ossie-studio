@@ -310,6 +310,14 @@ class SnapshotStore:
         self.drop_pending(snapshot.id)
         return updated
 
+    def moved(self, snapshot: Snapshot, key: str, document: str) -> Snapshot:
+        """À la fusion : le document du cliché a été renommé et son pointeur l'a suivi
+        (ticket 91a40b5e). L'entrée prend la nouvelle clé ; le GUID, l'image et le lien ne
+        changent pas."""
+        updated = replace(snapshot, key=key, document=document)
+        self._write_index(updated)
+        return updated
+
     def drop_pending(self, snapshot_id: str) -> None:
         if is_snapshot_id(snapshot_id):
             shutil.rmtree(self.root / _PENDING / snapshot_id, ignore_errors=True)
