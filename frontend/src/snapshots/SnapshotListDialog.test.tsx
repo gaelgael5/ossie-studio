@@ -108,8 +108,24 @@ describe('Les clichés d’un document (ticket 9ad67d49)', () => {
     expect(seen).toHaveTextContent('vue VUE-A')
     const never = screen.getAllByRole('listitem')[1]!
     expect(never).toHaveTextContent('Dernier chargement : jamais')
-    expect(within(never).getByRole('button', { name: 'copier' })).toBeInTheDocument()
+    // Ticket f77ca91b : « Copier le lien » est un bouton comme « Ouvrir », pas un petit lien.
+    expect(within(never).getByRole('button', { name: 'Copier le lien' })).toHaveClass('btn', 'btn-sm')
     expect(within(never).getByRole('link', { name: 'Ouvrir' })).toHaveAttribute('href', `${window.location.origin}/public/cliches/${NEVER}.png`)
+  })
+
+  it('la vue par son nom, la clé à défaut ; une pastille de format qui se voit (ticket f77ca91b)', () => {
+    stubFetch()
+    renderList({
+      ...LIST,
+      items: [item(SEEN, { view_name: 'Vue applicative' }), item(NEVER, { view_name: null }), item(LOST, { view: null })],
+    })
+    const [named, unnamed, none] = screen.getAllByRole('listitem')
+    expect(named).toHaveTextContent('vue Vue applicative')
+    expect(named).not.toHaveTextContent('VUE-A')
+    expect(unnamed).toHaveTextContent('vue VUE-A')
+    expect(none).not.toHaveTextContent('vue ')
+    // `.badge` seul a un texte blanc sans fond : la pastille prend une teinte qui en a un.
+    expect(within(named!).getByText('PNG')).toHaveClass('badge', 'badge-ok')
   })
 
   it('un pointeur sans entrée d’index : « à recalculer », sans erreur', () => {
@@ -118,7 +134,7 @@ describe('Les clichés d’un document (ticket 9ad67d49)', () => {
     const lost = rowOf(LOST)
     expect(lost).toHaveTextContent('À recalculer')
     expect(within(lost).queryByRole('img')).toBeNull()
-    expect(within(lost).queryByRole('button', { name: 'copier' })).toBeNull()
+    expect(within(lost).queryByRole('button', { name: 'Copier le lien' })).toBeNull()
   })
 
   it('recadrer rouvre le cadre sur le cliché', async () => {
@@ -160,7 +176,7 @@ describe('Les clichés d’un document (ticket 9ad67d49)', () => {
     renderList({ ...LIST, can_expose: false })
     expect(screen.queryByRole('button', { name: 'Recadrer' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Supprimer' })).toBeNull()
-    expect(screen.getAllByRole('button', { name: 'copier' })).toHaveLength(2)
+    expect(screen.getAllByRole('button', { name: 'Copier le lien' })).toHaveLength(2)
   })
 
   it('document sans version publiée : recadrer est inactif et dit pourquoi', () => {

@@ -126,9 +126,9 @@ describe('Exposer sur un site tiers (ticket 713ea657)', () => {
     expect(JSON.parse(fields.cadre!)).toEqual({ cx: 310, cy: 227.5, zoom: 1, width: 1200, height: 800 })
     const svg = new DOMParser().parseFromString(await image.text(), 'image/svg+xml').documentElement
     expect([svg.getAttribute('viewBox'), svg.getAttribute('width'), svg.getAttribute('height')]).toEqual(['-290 -172.5 1200 800', '2400', '1600'])
-    // Le lien, à copier.
+    // Le lien, à copier : un bouton comme « Ouvrir » (ticket f77ca91b).
     expect(await screen.findByDisplayValue(`${window.location.origin}/public/cliches/${GUID}.png`)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'copier' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Copier le lien' })).toHaveClass('btn', 'btn-sm')
   })
 
   it('le PNG fait deux fois le cadre', async () => {
