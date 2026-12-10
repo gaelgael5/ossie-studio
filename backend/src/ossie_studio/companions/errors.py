@@ -20,6 +20,20 @@ COMPANION_OAUTH_DENIED = "companion_oauth_denied"
 COMPANION_OAUTH_FAILED = "companion_oauth_failed"
 # Le moteur a échoué pendant un tour (modèle indisponible, quota…) : la session reste.
 COMPANION_TURN_FAILED = "companion_turn_failed"
+# Moteurs sur une connexion de modèles (ticket 9ab86ed6). Le choix enregistré (connexion,
+# modèle) n'est plus utilisable — connexion supprimée, modèle retiré, clé disparue — ou
+# n'a jamais été fait : le volet demande de choisir, la session ne s'ouvre pas.
+COMPANION_CHOICE_REQUIRED = "companion_choice_required"
+# Refus du service derrière la connexion, pendant un tour, lus sur son statut HTTP : la clé
+# (401), le modèle pour cette clé (403, 404), un plafond ou un quota (429, 402, budget
+# d'une passerelle). Distincts pour que le volet dise quoi faire ; la session reste.
+COMPANION_KEY_REFUSED = "companion_key_refused"
+COMPANION_MODEL_REFUSED = "companion_model_refused"
+COMPANION_LIMIT_REACHED = "companion_limit_reached"
+# Le modèle choisi ne sait pas appeler d'outils (certains modèles locaux) : le service le dit
+# en refusant une requête qui en porte (ticket a9f3cfea). Sans outils, le compagnon ne peut
+# rien lire d'Ossie-studio ; le volet dit de choisir un autre modèle.
+COMPANION_MODEL_NO_TOOLS = "companion_model_no_tools"
 
 ERROR_CODES: tuple[str, ...] = (
     COMPANION_UNKNOWN,
@@ -31,6 +45,11 @@ ERROR_CODES: tuple[str, ...] = (
     COMPANION_PROVIDER_UNAVAILABLE,
     COMPANION_BUSY,
     COMPANION_TURN_FAILED,
+    COMPANION_CHOICE_REQUIRED,
+    COMPANION_KEY_REFUSED,
+    COMPANION_MODEL_REFUSED,
+    COMPANION_LIMIT_REACHED,
+    COMPANION_MODEL_NO_TOOLS,
     COMPANION_OAUTH_DENIED,
     COMPANION_OAUTH_FAILED,
 )

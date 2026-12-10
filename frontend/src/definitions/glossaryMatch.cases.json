@@ -1,5 +1,5 @@
 {
-  "_about": "Jeu de cas commun du repérage des termes du glossaire (tickets 39a9960d et c56a976a) : lu par frontend/src/definitions/glossaryMatch.test.ts et backend/tests/test_glossary_matching.py. Chaque cas : les clés des définitions du glossaire (dans cet ordre : termes d'abord, puis synonymes), le texte, et les repérages attendus [texte repéré, clé], dans l'ordre du texte.",
+  "_about": "Jeu de cas commun du repérage des termes du glossaire (tickets 39a9960d et c56a976a) : lu par frontend/src/definitions/glossaryMatch.test.ts et backend/tests/test_glossary_matching.py. Chaque cas : les clés des définitions du glossaire (dans cet ordre : termes d'abord, puis synonymes), le texte, et les repérages attendus [texte repéré, clé], dans l'ordre du texte. Ticket 071aa423 : une entrée peut porter ses pluriels calculés (`plurals`), tels que le serveur les rend avec la définition ; ils se repèrent comme des synonymes, après eux. Le test du serveur vérifie que `definitions.plurals.glossary_plurals` calcule exactement ces listes pour l'ensemble des entrées qui en portent.",
   "entries": {
     "client-actif": {
       "term": "Client actif",
@@ -44,6 +44,75 @@
       "synonyms": [
         "taxe sur la valeur ajout’e"
       ]
+    },
+    "actif-calcule": {
+      "term": "Client actif",
+      "synonyms": [
+        "client en activité"
+      ],
+      "plurals": [
+        "Clients actifs",
+        "clients en activité"
+      ]
+    },
+    "bon-de-commande": {
+      "term": "Bon de commande",
+      "synonyms": [],
+      "plurals": [
+        "Bons de commande"
+      ]
+    },
+    "chiffre-affaires": {
+      "term": "Chiffre d'affaires",
+      "synonyms": [
+        "CA"
+      ],
+      "plurals": [
+        "Chiffres d'affaires"
+      ]
+    },
+    "journal": {
+      "term": "Journal",
+      "synonyms": [],
+      "plurals": [
+        "Journaux"
+      ]
+    },
+    "prix": {
+      "term": "Prix",
+      "synonyms": [],
+      "plurals": []
+    },
+    "purchase-order": {
+      "term": "Purchase order",
+      "synonyms": [],
+      "plurals": [
+        "Purchase orders"
+      ]
+    },
+    "bill-of-materials": {
+      "term": "Bill of materials",
+      "synonyms": [],
+      "plurals": [
+        "Bills of materials"
+      ]
+    },
+    "company": {
+      "term": "Company",
+      "synonyms": [],
+      "plurals": [
+        "Companies"
+      ]
+    },
+    "commande": {
+      "term": "Commande",
+      "synonyms": [],
+      "plurals": []
+    },
+    "commandes": {
+      "term": "Commandes",
+      "synonyms": [],
+      "plurals": []
     }
   },
   "cases": [
@@ -97,7 +166,7 @@
       ]
     },
     {
-      "title": "un pluriel non déclaré comme synonyme n'est pas repéré",
+      "title": "un pluriel ni déclaré en synonyme ni calculé (pluriels coupés) n'est pas repéré",
       "glossary": [
         "client-actif",
         "ca"
@@ -302,6 +371,92 @@
       "glossary": [],
       "text": "Le Client actif.",
       "found": []
+    },
+    {
+      "title": "pluriels calculés du terme et du synonyme, repérés comme des synonymes (ticket 071aa423)",
+      "glossary": [
+        "actif-calcule"
+      ],
+      "text": "Nos clients actifs et des clients en activité.",
+      "found": [
+        [
+          "clients actifs",
+          "actif-calcule"
+        ],
+        [
+          "clients en activité",
+          "actif-calcule"
+        ]
+      ]
+    },
+    {
+      "title": "pluriels français : bons de commande, chiffres d'affaires, journaux, prix",
+      "glossary": [
+        "bon-de-commande",
+        "chiffre-affaires",
+        "journal",
+        "prix"
+      ],
+      "text": "Deux bons de commande, les chiffres d’affaires, des journaux et les prix.",
+      "found": [
+        [
+          "bons de commande",
+          "bon-de-commande"
+        ],
+        [
+          "chiffres d’affaires",
+          "chiffre-affaires"
+        ],
+        [
+          "journaux",
+          "journal"
+        ],
+        [
+          "prix",
+          "prix"
+        ]
+      ]
+    },
+    {
+      "title": "pluriels anglais : purchase orders, bills of materials, companies",
+      "glossary": [
+        "purchase-order",
+        "bill-of-materials",
+        "company"
+      ],
+      "text": "Purchase orders, bills of materials and companies.",
+      "found": [
+        [
+          "Purchase orders",
+          "purchase-order"
+        ],
+        [
+          "bills of materials",
+          "bill-of-materials"
+        ],
+        [
+          "companies",
+          "company"
+        ]
+      ]
+    },
+    {
+      "title": "un pluriel égal au terme d'une autre définition est ignoré : l'autre garde son repérage",
+      "glossary": [
+        "commande",
+        "commandes"
+      ],
+      "text": "Une commande, des commandes.",
+      "found": [
+        [
+          "commande",
+          "commande"
+        ],
+        [
+          "commandes",
+          "commandes"
+        ]
+      ]
     }
   ]
 }

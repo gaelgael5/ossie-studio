@@ -49,6 +49,8 @@ export function CompanionConnections() {
   const done = async (text: string) => {
     close()
     setNotice(text)
+    // La section des règles de choix (ticket ecde63ad) liste les connexions : elle se relit.
+    void queryClient.invalidateQueries({ queryKey: ['companion-choice-rules'] })
     await queryClient.invalidateQueries({ queryKey: QUERY_KEY })
   }
   const title = t('companionConnectionsTitle')
@@ -576,11 +578,15 @@ function DeleteConnectionDialog({
     mutationFn: () => api.deleteCompanionConnection(connection.id),
     onSuccess: () => onDeleted(t('companionConnectionDeleted', { label: connection.label })),
   })
+  // Les règles de choix qui la citent (ticket ecde63ad) : nommées avant la suppression,
+  // puisqu'elle en sortira.
+  const rules = (connection.rules ?? []).map((r) => r.role_label ?? t('companionRuleEveryone'))
   return (
     <div className="panel stack" role="alertdialog" aria-label={t('companionConnectionDeleteTitle')}>
       <ErrorList messages={remove.error ? errorMessages(t, remove.error) : []} />
       <p>{t('companionConnectionDeleteConfirmText', { label: connection.label })}</p>
       {connection.has_key ? <p>{t('companionConnectionDeleteKey')}</p> : null}
+      {rules.length > 0 ? <p>{t('companionConnectionDeleteRules', { rules: rules.join(', ') })}</p> : null}
       <div className="row">
         <BusyButton
           type="button"

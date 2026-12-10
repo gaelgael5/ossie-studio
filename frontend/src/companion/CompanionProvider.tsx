@@ -7,6 +7,8 @@ import type {
   CompanionAttachmentInfo,
   CompanionAvailable,
   CompanionContext,
+  CompanionEngineChoice,
+  CompanionEngineChoiceInput,
   CompanionEvent,
   CompanionMessage,
   CompanionTurnState,
@@ -55,6 +57,19 @@ export type SelectedObject = { type: string; key: string }
 
 type CompanionState = {
   companion: CompanionAvailable | null
+  /** Le moteur choisi et les options du sélecteur (ticket 9ab86ed6). */
+  engine: CompanionEngineChoice | null
+  /** Moteur sur connexion sans choix utilisable : le volet demande de choisir. */
+  needsChoice: boolean
+  /** Enregistre un autre moteur ou modèle ; le serveur vide la conversation et ferme la session. */
+  chooseEngine: (input: CompanionEngineChoiceInput) => Promise<void>
+  choosing: boolean
+  /** Changement de moteur imposé par les règles (ticket ecde63ad), à expliquer. */
+  engineNotice: EngineNotice | null
+  dismissEngineNotice: () => void
+  /** Échec de l'enregistrement du choix imposé ; `retryImpose` le retente. */
+  imposeError: unknown
+  retryImpose: () => void
   open: boolean
   width: number
   setOpen: (open: boolean) => void
@@ -156,6 +171,50 @@ function waitForNetwork(ms: number): Promise<void> {
   })
 }
 
+/** Le compagnon du volet (ticket 9ab86ed6) : celui que la personne a choisi s'il est
+ * accepté ; sinon le premier où elle est prête (compte relié, ou connexion utilisable) ;
+ * sinon le premier. Sans choix enregistré, c'est le comportement d'avant (Copilot). */
+export function pickCompanion(
+  available: CompanionAvailable[] | undefined,
+  engine: CompanionEngineChoice | undefined,
+): CompanionAvailable | null {
+  // Une réponse qui n'est pas une liste (serveur d'avant, corps vide) ne doit pas faire
+  // tomber toute l'application, qui monte ce fournisseur sur chaque page : pas de compagnon.
+  if (!Array.isArray(available) || available.length === 0) return null
+  // Ticket ecde63ad : un moteur que la règle de la personne ne permet pas (Copilot) n'est
+  // pas pris, même relié — le serveur refuserait chacun de ses messages. Tous interdits : le
+  // premier reste, pour que le volet puisse dire qu'aucun moteur n'est permis.
+  const forbidden = new Set(engine?.forbidden_companions ?? [])
+  const permitted = available.filter((c) => !forbidden.has(c.id))
+  const pool = permitted.length > 0 ? permitted : available
+  const chosen = engine?.choice ? pool.find((c) => c.id === engine.choice?.companion_id) : undefined
+  return chosen ?? pool.find((c) => c.linked) ?? pool[0] ?? null
+}
+
+/** Le choix imposé par la règle (ticket ecde63ad) reste-t-il à enregistrer ? Pas s'il l'est
+ * déjà ; pas non plus pour Copilot sans choix enregistré quand rien n'a changé : c'était déjà
+ * le moteur du volet, et l'enregistrer viderait sa conversation pour rien. */
+export function imposedToSave(engine: CompanionEngineChoice | null): CompanionEngineChoiceInput | null {
+  const imposed = engine?.imposed
+  if (!engine || !imposed) return null
+  const choice = engine.choice
+  const same =
+    choice !== null &&
+    choice.companion_id === imposed.companion_id &&
+    choice.connection_id === imposed.connection_id &&
+    choice.model === imposed.model
+  if (engine.valid && same) return null
+  if (choice === null && imposed.connection_id === null && !engine.stale) return null
+  return imposed.connection_id === null
+    ? { companion_id: imposed.companion_id }
+    : { companion_id: imposed.companion_id, connection_id: imposed.connection_id, model: imposed.model }
+}
+
+/** Ce que le volet dit après un changement de moteur qu'il n'a pas pu faire confirmer
+ * (ticket ecde63ad) : bascule sur le seul choix restant, ou nouveau choix après un choix
+ * devenu interdit. Dans les deux cas, la conversation a été vidée. */
+export type EngineNotice = 'switched' | 'cleared'
+
 export function replyText(reply: { parts: string[]; pending: string }): string {
   return [...reply.parts, ...(reply.pending ? [reply.pending] : [])].join('\n\n')
 }
@@ -181,8 +240,13 @@ export function CompanionProvider({ email, children }: { email: string; children
   )
 
   const available = useQuery({ queryKey: ['companions'], queryFn: api.getCompanions })
-  const companion = available.data?.[0] ?? null
+  const engineQuery = useQuery({ queryKey: ['companion-choice'], queryFn: api.getMyCompanionChoice })
+  const engine = engineQuery.data ?? null
+  const companion = pickCompanion(available.data, engineQuery.data)
   const id = companion?.id ?? ''
+  const needsChoice = Boolean(
+    companion?.connection_engine && !(engine?.valid && engine.choice?.companion_id === companion.id),
+  )
   const conversationKey = useMemo(() => ['companion-conversation', id], [id])
   const conversation = useQuery({
     queryKey: conversationKey,
@@ -306,6 +370,10 @@ export function CompanionProvider({ email, children }: { email: string; children
     // relue ci-dessous comme après chaque tour.
     onError: (error) => {
       if (isLostResponse(error)) void refreshScreen()
+      // Un refus avant le tour peut venir d'un choix devenu inutilisable (connexion
+      // supprimée, modèle retiré : ticket 9ab86ed6) : le choix est relu, pour que le volet
+      // demande de choisir au lieu de montrer encore l'ancien comme valable.
+      else void queryClient.invalidateQueries({ queryKey: ['companion-choice'] })
     },
     onSettled: async () => {
       // La réponse stockée remplace la réponse en cours, sans trou à l'écran.
@@ -353,9 +421,62 @@ export function CompanionProvider({ email, children }: { email: string; children
     mutationFn: () => api.clearCompanionConversation(id),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: conversationKey }),
   })
+  // Changer de moteur ou de modèle (ticket 9ab86ed6) : le serveur enregistre le choix, vide
+  // la conversation de chaque moteur et ferme leurs sessions ; l'écran relit tout.
+  const chooseMutation = useMutation({
+    mutationFn: (input: CompanionEngineChoiceInput) => api.saveMyCompanionChoice(input),
+    onSuccess: async (next) => {
+      queryClient.setQueryData(['companion-choice'], next)
+      await queryClient.invalidateQueries({ queryKey: ['companion-conversation'] })
+    },
+  })
+  const [engineNotice, setEngineNotice] = useState<EngineNotice | null>(null)
+  // Choix imposé par la règle (ticket ecde63ad, décision 5) : enregistré par la route
+  // ordinaire, que le serveur revérifie et qui vide la conversation comme tout changement.
+  // Le serveur n'enregistre rien à la lecture (une lecture reste sans effet). Une seule
+  // tentative par choix imposé (`imposedTried`) : un refus ne boucle pas ; jamais pendant
+  // un tour, qu'un changement interromprait.
+  const toImpose = imposedToSave(engine)
+  const imposeKey = toImpose ? JSON.stringify(toImpose) : ''
+  const wasStale = Boolean(engine?.stale)
+  const [imposedTried, setImposedTried] = useState('')
+  const choose = chooseMutation.mutate
+  const turnRunning = sendMutation.isPending || resumeMutation.isPending
+  // Échec de cet enregistrement (refus, coupure) : dit dans le volet, avec « Réessayer »,
+  // au lieu d'un volet qui demanderait de choisir sans rien proposer.
+  const [imposeError, setImposeError] = useState<unknown>(null)
+  useEffect(() => {
+    if (!toImpose || imposedTried === imposeKey || turnRunning || chooseMutation.isPending) return
+    setImposedTried(imposeKey)
+    setImposeError(null)
+    choose(toImpose, {
+      onSuccess: () => setEngineNotice(wasStale ? 'switched' : null),
+      onError: (error) => {
+        setImposeError(error)
+        void queryClient.invalidateQueries({ queryKey: ['companion-choice'] })
+      },
+    })
+  }, [toImpose, imposeKey, imposedTried, turnRunning, chooseMutation.isPending, choose, wasStale, queryClient])
 
   const value: CompanionState = {
     companion,
+    engine,
+    needsChoice,
+    chooseEngine: async (input) => {
+      await chooseMutation.mutateAsync(input)
+      // Nouveau choix après un choix devenu interdit (ticket ecde63ad) : fait sans
+      // confirmation, puisque rester n'était pas possible ; le volet dit pourquoi la
+      // conversation a été vidée.
+      setEngineNotice(wasStale ? 'cleared' : null)
+    },
+    choosing: chooseMutation.isPending,
+    engineNotice,
+    dismissEngineNotice: () => setEngineNotice(null),
+    imposeError,
+    retryImpose: () => {
+      setImposeError(null)
+      setImposedTried('')
+    },
     open: prefs.open && companion !== null,
     width: Math.max(COMPANION_MIN_WIDTH, prefs.width),
     setOpen: (open) => update({ open }),

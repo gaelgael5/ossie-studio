@@ -141,12 +141,15 @@ function setup(
     creationBlocked?: boolean
     /** Droits par type de la personne sur l'espace (ticket e33f145d) ; absent : la session. */
     kindRights?: { defaults: Record<string, string[]>; kinds: Record<string, string[]> }
+    /** Trigramme d'APP-BOUTIQUE (ticket 77a0c330). */
+    trigram?: string
   } = {},
 ) {
   const calls: Call[] = []
   const capabilities = options.capabilities ?? ['cartographie:read', 'cartographie:write']
   let app = {
     ...appDetail(options.app ?? { criticite: 'haute', responsable: 'Équipe Ventes', version: 'v2', protocole: 'REST' }, options.schema),
+    trigram: options.trigram ?? '',
     categories: options.categories ?? { categories: [], properties: {} },
     computed: options.computed ?? [],
     locked: options.locked ?? false,
@@ -207,9 +210,9 @@ function setup(
         const sent = JSON.parse(String(init?.body)) as Record<string, unknown>
         body = { ...appDetail(sent.properties as Record<string, unknown>), key: sent.key, ref: `${String(sent.type)}/${String(sent.key)}`, name: sent.name, state: 'created', dates: null, revision: 'draft:1' }
       } else if (path === `${BASE}/objets/application/APP-BOUTIQUE` && method === 'PUT') {
-        const sent = JSON.parse(String(init?.body)) as { name: string; documentation: string; properties: Record<string, unknown> }
+        const sent = JSON.parse(String(init?.body)) as { name: string; documentation: string; properties: Record<string, unknown>; trigram?: string }
         const kept = Object.fromEntries(Object.entries(sent.properties).filter(([, v]) => v !== '' && v !== undefined && v !== null))
-        app = { ...app, name: sent.name, documentation: sent.documentation, properties: kept }
+        app = { ...app, name: sent.name, documentation: sent.documentation, properties: kept, trigram: (sent.trigram ?? app.trigram).trim().toUpperCase() }
         body = { ...app, revision: 'draft:2' }
       } else if (path === `${BASE}/objets/application/APP-BOUTIQUE/verrou` && method === 'PUT') {
         const { locked } = JSON.parse(String(init?.body)) as { locked: boolean }
@@ -456,6 +459,24 @@ describe('Cartographie — onglet Objets (ticket 6f71bcba)', () => {
     expect(names()).toContain('Commande')
   })
 
+  it('trigramme : pastille sur la vignette, colonne de la liste, trouvé par la recherche (ticket 77a0c330)', async () => {
+    window.localStorage.clear()
+    setup('/cartographie/objets', {
+      extraObjects: [summary('APP-MDM', 'application', 'Application', 'ApplicationComponent', 'Référentiel', { trigram: 'MDM' })],
+    })
+    await screen.findByRole('link', { name: 'Référentiel' })
+    expect(screen.getByText('MDM', { selector: '.carto-trigram' })).toBeInTheDocument()
+    const user = userEvent.setup()
+    await user.type(screen.getByRole('searchbox', { name: 'Rechercher par nom ou par clé…' }), 'mdm')
+    expect(names()).toEqual(['Référentiel'])
+    await user.click(screen.getByRole('button', { name: 'Liste' }))
+    const table = await screen.findByRole('table')
+    expect(within(table).getByRole('columnheader', { name: 'Trigramme' })).toBeInTheDocument()
+    expect(within(table).getByRole('cell', { name: 'MDM' })).toBeInTheDocument()
+    // La vue choisie est retenue d'un test à l'autre : les suivants attendent les vignettes.
+    window.localStorage.clear()
+  })
+
   it('pastille d’un type avec son compteur ; pastille des relations (critère 3)', async () => {
     setup('/cartographie/objets')
     await screen.findByRole('link', { name: 'Prise de commande' })
@@ -518,6 +539,59 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
       documentation: '',
       properties: { criticite: 'haute' },
     })
+  })
+
+  it('trigramme demandé à la création : mal formé ou pris refusé à la saisie, sinon envoyé (ticket 77a0c330)', async () => {
+    const calls = setup('/cartographie/objets/nouveau', {
+      extraObjects: [summary('APP-MDM', 'application', 'Application', 'ApplicationComponent', 'Référentiel MDM', { trigram: 'MDM' })],
+    })
+    const user = userEvent.setup()
+    await user.selectOptions(await screen.findByLabelText(/Type d’objet/), 'application')
+    await user.type(screen.getByLabelText(/^Nom/), 'Nouvelle application')
+    await user.click(await screen.findByRole('button', { name: 'Modifier criticite' }))
+    await user.click(screen.getByRole('radio', { name: 'haute' }))
+    const create = screen.getByRole('button', { name: 'Créer' })
+    await waitFor(() => expect(create).toBeEnabled())
+    const trigram = screen.getByLabelText(/^Trigramme/)
+    await user.type(trigram, 'MDÉ')
+    expect(screen.getByText('Exactement trois lettres A-Z (ex. MDM), sans chiffre ni accent.')).toBeInTheDocument()
+    expect(create).toBeDisabled()
+    await user.clear(trigram)
+    await user.type(trigram, 'mdm')
+    expect(screen.getByText('Trigramme déjà porté par Application APP-MDM (Référentiel MDM).')).toBeInTheDocument()
+    expect(create).toBeDisabled()
+    await user.clear(trigram)
+    await user.type(trigram, 'nap')
+    await waitFor(() => expect(create).toBeEnabled())
+    await user.click(create)
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true))
+    expect(JSON.parse(calls.find((c) => c.method === 'POST')!.body!).trigram).toBe('nap')
+  })
+
+  it('trigramme sur la fiche : affiché, modifiable comme le nom, envoyé à l’enregistrement (ticket 77a0c330)', async () => {
+    const calls = setup('/cartographie/objets/application/APP-BOUTIQUE', { app: { criticite: 'haute' }, trigram: 'BTQ' })
+    await screen.findByRole('heading', { name: 'Boutique en ligne' })
+    expect(screen.getByText('BTQ', { selector: '.carto-trigram' })).toBeInTheDocument()
+    expect(screen.getByLabelText(/^Trigramme/)).toHaveAttribute('readonly')
+    await startEditing()
+    const user = userEvent.setup()
+    await user.clear(screen.getByLabelText(/^Trigramme/))
+    await user.type(screen.getByLabelText(/^Trigramme/), 'web')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
+    expect(JSON.parse(calls.find((c) => c.method === 'PUT')!.body!).trigram).toBe('web')
+    expect(await screen.findByText('WEB', { selector: '.carto-trigram' })).toBeInTheDocument()
+  })
+
+  it('Annuler remet le trigramme enregistré (ticket 77a0c330)', async () => {
+    setup('/cartographie/objets/application/APP-BOUTIQUE', { app: { criticite: 'haute' }, trigram: 'BTQ' })
+    await screen.findByRole('heading', { name: 'Boutique en ligne' })
+    await startEditing()
+    const user = userEvent.setup()
+    await user.clear(screen.getByLabelText(/^Trigramme/))
+    await user.type(screen.getByLabelText(/^Trigramme/), 'web')
+    await user.click(screen.getByRole('button', { name: 'Annuler' }))
+    expect(screen.getByLabelText(/^Trigramme/)).toHaveValue('BTQ')
   })
 
   it('clé prise ou mal formée : refusée à la saisie (critère 4)', async () => {

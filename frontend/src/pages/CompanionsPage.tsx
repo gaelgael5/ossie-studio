@@ -13,6 +13,7 @@ import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { useSession } from '../hooks'
 import { CompanionImportSources } from './CompanionImportSources'
 import { CompanionConnections } from './CompanionConnections'
+import { CompanionChoiceRules } from './CompanionChoiceRules'
 import { CompanionRoles } from './CompanionRoles'
 import { CompanionSkills } from './CompanionSkills'
 import { CompanionMcpServers } from './CompanionMcpServers'
@@ -48,6 +49,8 @@ export function CompanionsPage() {
         <CompanionImportSources />
         {/* Catalogue des rôles d'agent (ticket 35bdf5ea) : sa propre lecture, ses propres erreurs. */}
         <CompanionRoles />
+        {/* Règles de choix du moteur (ticket ecde63ad) : après les connexions et les rôles qu'elles citent. */}
+        <CompanionChoiceRules />
         <CompanionSkills />
         {/* MCP supplémentaires (ticket e1c4c9ae) : propositions à valider, catalogue, outils autorisés. */}
         <CompanionMcpServers />

@@ -50,6 +50,7 @@ from ossie_studio.companions.personalization import (
 from ossie_studio.companions.roles import clean_instructions, db_list_roles
 from ossie_studio.companions.service import (
     db_delete_link,
+    db_ensure_link,
     db_get_link,
     db_save_token,
     db_set_agent_profile,
@@ -115,7 +116,9 @@ async def _entry(
     return {
         "id": companion.id,
         "label": companion.label,
-        "linked": link is not None and link.token is not None,
+        # Claude (ticket 9ab86ed6) : aucun compte à relier, seulement le profil à accorder.
+        "needs_account": companion.needs_account,
+        "linked": not companion.needs_account or (link is not None and link.token is not None),
         "provider_login": link.provider_login if link else "",
         "agent_profile_id": str(link.agent_profile_id) if link and link.agent_profile_id else None,
     }
@@ -144,11 +147,15 @@ async def choose_profile(
     """Change le profil accordé : pris en compte dès le prochain appel d'outil du
     compagnon (le résolveur MCP relit la liaison), sans relancer la conversation."""
     try:
-        await _accepted(conn, companion_id)
+        companion = await _accepted(conn, companion_id)
     except CompanionError as exc:
         raise ApiError(exc.code, status_code=404) from exc
     raw = (body.agent_profile_id or "").strip()
     profile_id = (await usable_profile(conn, user, raw)).id if raw else None
+    if not companion.needs_account:
+        # Pas de compte à relier (Claude, ticket 9ab86ed6) : la liaison qui porte le profil
+        # se crée au premier choix, au lieu d'un refus « compte non relié ».
+        await db_ensure_link(conn, user.id, companion_id)
     if not await db_set_agent_profile(conn, user.id, companion_id, profile_id):
         raise ApiError(errors.COMPANION_TOKEN_MISSING, status_code=409)
     log.info("companion_profile_chosen", companion_id=companion_id, has_profile=bool(profile_id))
@@ -268,6 +275,9 @@ async def oauth_start(
         companion = await _accepted(conn, companion_id)
     except CompanionError as exc:
         return _back(companion_error=exc.code)
+    if not companion.needs_account:
+        # Claude (ticket 9ab86ed6) n'a pas de compte à relier : aucun flux OAuth à lancer.
+        return _back(companion_error=errors.COMPANION_UNKNOWN)
     settings = await db_get_settings(conn, companion.id)
     if await resolve_missing_fields(conn, companion, settings):
         return _back(companion_error=errors.COMPANION_NOT_ACCEPTED)
@@ -326,8 +336,26 @@ async def _link(
     redirect_uri = callback_url(request, companion.id)
     grant = await exchange_code(http, settings.client_id, secret, code, redirect_uri)
     login = await check_copilot_access(http, grant.token)
-    expires_at = (
-        datetime.now(UTC) + timedelta(seconds=grant.expires_in) if grant.expires_in else None
+    now = datetime.now(UTC)
+    expires_at = now + timedelta(seconds=grant.expires_in) if grant.expires_in else None
+    # Jeton de renouvellement (ticket b0c3d25b) : gardé seulement avec un jeton d'accès qui
+    # expire — sans échéance, il n'y a rien à renouveler. Son échéance, quand GitHub la
+    # donne, évite de le présenter une fois mort.
+    refresh = grant.refresh_token if expires_at is not None else None
+    refresh_expires_at = (
+        now + timedelta(seconds=grant.refresh_expires_in)
+        if refresh is not None and grant.refresh_expires_in
+        else None
     )
-    await db_save_token(conn, crypto, user.id, companion.id, grant.token, expires_at, login)
+    await db_save_token(
+        conn,
+        crypto,
+        user.id,
+        companion.id,
+        grant.token,
+        expires_at,
+        login,
+        refresh=refresh,
+        refresh_expires_at=refresh_expires_at,
+    )
     return login

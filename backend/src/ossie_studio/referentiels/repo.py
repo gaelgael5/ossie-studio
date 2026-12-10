@@ -17,7 +17,7 @@ from typing import Any
 from ossie_studio.imports import files
 from ossie_studio.imports.declaration import Import, ImportDeclaration
 from ossie_studio.imports.errors import ImportsError
-from ossie_studio.property_conditions import check_conditions
+from ossie_studio.property_conditions import check_conditions, with_renamed_conditions
 from ossie_studio.property_controls import (
     check_controls,
     check_units,
@@ -223,15 +223,22 @@ def model_settings_after(
     old, new = _properties(before), _properties(after)
     renames = property_renames(old, new)
     stored = read_model_settings(root, name)
-    # Un gabarit de lien suit le renommage des propriétés qu'il emploie (ticket 04b3b489).
-    settings = with_renamed_templates(
-        followed(stored if sent is None else sent, renames, new), renames
+    # Un gabarit de lien suit le renommage des propriétés qu'il emploie (ticket 04b3b489),
+    # une condition d'affichage aussi (décision de Gael, ticket a8162553, comme pour les
+    # types de la cartographie) : sinon elle lit une propriété disparue et masque le champ
+    # sur toutes les valeurs. Des deux côtés (`settings` et `before`) : `check_conditions`
+    # ne revérifie que ce qui change.
+    settings = with_renamed_conditions(
+        with_renamed_templates(followed(stored if sent is None else sent, renames, new), renames),
+        renames,
     )
     renamed_props = {renames.get(k, k): v for k, v in old.items()}
     settings = without_unfit_controls(settings, renamed_props, new)
     settings = without_unfit_units(settings, renamed_props, new)
     settings = without_stale_display(settings, renamed_props, new)
-    before = with_renamed_templates(followed(stored, renames, new), renames)
+    before = with_renamed_conditions(
+        with_renamed_templates(followed(stored, renames, new), renames), renames
+    )
     check_controls(new, settings, renamed_props, before)
     check_units(new, settings, renamed_props, before)
     # Aide d'une propriété (ticket 77e13556) : `description`, 300 caractères au plus.

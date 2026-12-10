@@ -60,8 +60,24 @@ describe('Repérer les termes du glossaire (ticket 39a9960d)', () => {
     expect(buildGlossary([{ key: 'x', term: ' — ', synonyms: [], excerpt: '' }])).toBeNull()
   })
 
-  // Le même jeu de cas que le serveur (backend/tests/test_glossary_matching.py, ticket c56a976a).
-  const entries: Record<string, { term: string; synonyms: string[] }> = shared.entries
+  it('pluriels calculés par le serveur : repérés comme des synonymes, après eux (ticket 071aa423)', () => {
+    const actif: GlossaryEntry = { ...CLIENT_ACTIF, plurals: ['Clients actifs', 'clients en activité'] }
+    expect(found('Nos clients actifs et des clients en activité.', [actif])).toEqual([
+      ['clients actifs', 'client-actif'],
+      ['clients en activité', 'client-actif'],
+    ])
+    // Sans pluriels reçus, rien n'est deviné à l'écran.
+    expect(found('Nos clients actifs.', [CLIENT_ACTIF])).toEqual([])
+    // Au même nom, le synonyme écrit par quelqu'un garde le repérage.
+    const alpha: GlossaryEntry = { key: 'a', term: 'Alpha', synonyms: [], plurals: ['Alphas'], excerpt: '' }
+    const beta: GlossaryEntry = { key: 'b', term: 'Beta', synonyms: ['alphas'], excerpt: '' }
+    expect(found('Des alphas.', [alpha, beta])).toEqual([['alphas', 'b']])
+    expect(found('Des alphas.', [alpha])).toEqual([['alphas', 'a']])
+  })
+
+  // Le même jeu de cas que le serveur (backend/tests/test_glossary_matching.py, ticket c56a976a) ;
+  // les pluriels y sont écrits tels que le serveur les rend (ticket 071aa423).
+  const entries: Record<string, { term: string; synonyms: string[]; plurals?: string[] }> = shared.entries
   it.each(shared.cases)('jeu de cas commun : $title', ({ glossary, text, found: expected }) => {
     const chosen = glossary.map((key) => ({ key, ...entries[key], excerpt: '' }))
     expect(found(text, chosen)).toEqual(expected)

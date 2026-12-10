@@ -134,6 +134,7 @@ class IndexedObject:
     excerpt: str = ""
     properties: tuple[dict[str, str], ...] = ()
     tags: tuple[str, ...] = ()  # ticket 77a27410
+    trigram: str = ""  # ticket 77a0c330 ; "" : aucun
 
     @property
     def ref(self) -> str:
@@ -163,6 +164,7 @@ def indexed_object(doc: IndexedDoc) -> IndexedObject | None:
         str(found.get("excerpt") or ""),
         tuple(found.get("properties") or ()),
         tuple(str(t) for t in found.get("tags") or ()),
+        str(found.get("trigram") or ""),
     )
 
 

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { Suspense, useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
@@ -16,6 +16,7 @@ import { ContractReadableView } from '../pages/RawContractPage'
 import { GraphqlReadableView } from './GraphqlReadableView'
 import { AvroReadableView } from './AvroReadableView'
 import { WsdlReadableView } from './WsdlReadableView'
+import { lazyChunk } from '../lazyChunk'
 import { useWorkspace } from '../workspace'
 import { cartoObjectPath } from '../cartographie/ObjectsTab'
 import { CONTRAT_DOCUMENT_PARAM, CONTRATS_PATH, contratDomainPath } from './paths'
@@ -510,6 +511,9 @@ function VersionRow({
   )
 }
 
+// Swagger UI pèse plusieurs centaines de Ko : il n'est chargé qu'à l'ouverture de son onglet.
+const SwaggerView = lazyChunk(() => import('./SwaggerView'))
+
 function VersionView({
   spaceId,
   branchId,
@@ -525,7 +529,7 @@ function VersionView({
   const contractKey = contract.key
   // Une opération qui a des schémas complémentaires l'indique, avec un lien (ticket 91d29a37).
   const schemaCount = (operation: string) => (contract.schemas ?? []).filter((s) => s.operation === operation).length
-  const [tab, setTab] = useState<'readable' | 'text'>('readable')
+  const [tab, setTab] = useState<'readable' | 'swagger' | 'text'>('readable')
   const version = useQuery({
     queryKey: ['contrat-version', spaceId, branchId, contractKey, name],
     queryFn: () => api.getContratVersion(spaceId, branchId, contractKey, name),
@@ -537,7 +541,11 @@ function VersionView({
   const view = data?.view ?? null
   const unreadable = data?.readable_error ?? null
   const hasReadable = Boolean(readable || view || unreadable)
-  const showText = !hasReadable || tab === 'text'
+  // La vue Swagger standard, à côté de la lecture facile, pour les versions OpenAPI seulement ;
+  // un fichier illisible l'a aussi : Swagger UI dit lui-même ce qui ne va pas.
+  const hasSwagger = data?.format === 'openapi'
+  const showSwagger = hasSwagger && tab === 'swagger'
+  const showText = (!hasReadable && !showSwagger) || tab === 'text'
   const schemasLink = (operation: string) =>
     schemaCount(operation) > 0 ? (
       <button type="button" className="btn btn-sm" onClick={() => scrollToSchemas(operation)}>
@@ -557,17 +565,30 @@ function VersionView({
       <ErrorList messages={version.error ? errorMessages(t, version.error) : []} />
       {data ? (
         <>
-          {hasReadable ? (
+          {hasReadable || hasSwagger ? (
             <div className="tabs" role="tablist">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={!showText}
-                className={`tab${!showText ? ' active' : ''}`}
-                onClick={() => setTab('readable')}
-              >
-                {t('rawContract.tabReadable')}
-              </button>
+              {hasReadable ? (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={!showText && !showSwagger}
+                  className={`tab${!showText && !showSwagger ? ' active' : ''}`}
+                  onClick={() => setTab('readable')}
+                >
+                  {t('rawContract.tabReadable')}
+                </button>
+              ) : null}
+              {hasSwagger ? (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={showSwagger}
+                  className={`tab${showSwagger ? ' active' : ''}`}
+                  onClick={() => setTab('swagger')}
+                >
+                  {t('contratSwagger')}
+                </button>
+              ) : null}
               <button
                 type="button"
                 role="tab"
@@ -581,6 +602,10 @@ function VersionView({
           ) : null}
           {showText ? (
             <CodeViewer value={data.text} label={`${contractKey} ${name}`} maxHeight={760} />
+          ) : showSwagger ? (
+            <Suspense fallback={<p className="muted">{t('loading')}</p>}>
+              <SwaggerView key={name} spec={data.text} />
+            </Suspense>
           ) : readable ? (
             <ContractReadableView
               view={readable}

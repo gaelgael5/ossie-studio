@@ -246,9 +246,13 @@ async def retain_many(target: CurationTarget, slug: str, paths: list[str]) -> Wr
     written: list[str] = []
 
     def write(root: Path) -> None:
-        assets = safe_assets_path(root, slug)
+        # Garde de traversée et refus d'un `assets/` lié, avant toute écriture du lot.
+        safe_assets_path(root, slug)
         for path in unique:
-            if (assets / path).is_file():
+            # Ticket 2850728e : `is_file()` suit un lien ; un asset en lien passait pour
+            # « déjà retenu » et était sauté en silence. Il compte comme absent : son
+            # écriture est tentée, et refusée par la garde des liens.
+            if plain_asset_file(root, slug, path) is not None:
                 continue
             retain_asset_fn(slug, path, None, raws.get(path))(root)
             written.append(path)

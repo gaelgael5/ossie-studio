@@ -8,6 +8,7 @@ publication ; capacités `definitions:read` / `definitions:write`.
 
 from __future__ import annotations
 
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -34,7 +35,14 @@ from ossie_studio.definitions.format import (
 from ossie_studio.definitions.rules import DefinitionRule
 from tests.conftest import create_plain_user, login
 from tests.link_repo import linked_tree
-from tests.space_fixture import ApiSpace, forge_edit, forge_read, make_api_space, set_credential
+from tests.space_fixture import (
+    ApiSpace,
+    admin_workdir,
+    forge_edit,
+    forge_read,
+    make_api_space,
+    set_credential,
+)
 
 PASSWORD = "motdepasse-solide"
 
@@ -411,3 +419,163 @@ def test_dossier_definitions_derriere_un_lien_vide_et_jamais_ecrit(tmp_path: Pat
         save_definition(root, Definition("neuve", "Neuve", "texte"), create=True)
     assert exc.value.code == "draft_path_invalid"
     assert tree.intact()
+
+
+# --- Langue et pluriels calculés (ticket 071aa423) --------------------------------------------
+
+
+def test_langue_et_case_ecrites_seulement_hors_du_defaut(tmp_path: Path) -> None:
+    """Une définition d'avant (sans `langue` ni `pluriels`) se relit à l'identique ; la
+    langue choisie et la case coupée s'écrivent, les pluriels calculés jamais."""
+    old, invalid = parse_definition(ACTIF_FILE)
+    assert (old.language, old.plurals, invalid) == ("", True, ())
+    assert dump_definition(old) == ACTIF_FILE
+    chosen = Definition("journal", "Journal", "x", ("registre",), language="en", plurals=False)
+    text = dump_definition(chosen)
+    assert text == (
+        "cle: journal\nterme: Journal\ndefinition: x\nsynonymes:\n- registre\n"
+        "langue: en\npluriels: false\n"
+    )
+    assert parse_definition(text) == (chosen, ())
+    save_definition(tmp_path, chosen, create=True)
+    written = (tmp_path / "definitions/journal.yaml").read_text(encoding="utf-8")
+    assert written == text
+    assert "journals" not in written.lower() and "journaux" not in written.lower()
+
+
+def test_langue_ou_case_invalides_signalees_et_refusees(tmp_path: Path) -> None:
+    root = _files(
+        tmp_path,
+        {
+            "definitions/de.yaml": "cle: de\nterme: Kunde\ndefinition: x\nlangue: de\n",
+            "definitions/non.yaml": "cle: non\nterme: Non\ndefinition: x\npluriels: 0\n",
+        },
+    )
+    found = sorted((f.path, f.message_code, f.level) for f in DefinitionRule().check(root))
+    assert found == [
+        ("definitions/de.yaml", "definition_language_invalid", "error"),
+        ("definitions/non.yaml", "definition_plurals_invalid", "error"),
+    ]
+    # Lues comme absentes : langue détectée, pluriels calculés.
+    read = read_definitions(root)
+    assert [(d.key, d.language, d.plurals) for d in read.definitions] == [
+        ("de", "", True),
+        ("non", "", True),
+    ]
+    with pytest.raises(DefinitionError) as refused:
+        save_definition(tmp_path, Definition("kunde", "Kunde", "x", language="de"), create=True)
+    assert (refused.value.code, refused.value.args_dict) == (
+        "definition_language_invalid",
+        {"key": "kunde", "value": "de"},
+    )
+    assert not (tmp_path / "definitions/kunde.yaml").exists()
+
+
+async def _workdir_file(app: FastAPI, space: ApiSpace, path: str) -> str | None:
+    """Le fichier tel que le brouillon de l'administrateur le voit."""
+    workdir = await admin_workdir(app, space)
+
+    def read(root: Path) -> str | None:
+        target = root / path
+        return target.read_text(encoding="utf-8") if target.is_file() else None
+
+    found: str | None = await workdir.read_branch(
+        uuid.UUID(space.space_id), "work/principale", space.url, "x", None, read
+    )
+    return found
+
+
+async def test_fiche_et_liste_rendent_langue_et_pluriels(app: FastAPI, space: ApiSpace) -> None:
+    """Critère : « Client actif » (langue détectée : français) montre « clients actifs » ;
+    le synonyme « client en activité » donne « clients en activité ». Rien d'écrit."""
+    created = await _create(space, CLIENT_ACTIF)
+    assert created.status_code == 201, created.text
+    expected = {
+        "language": "fr",
+        "language_detected": "fr",
+        "language_chosen": None,
+        "plurals_enabled": True,
+        "plurals": ["Clients actifs", "clients en activité"],
+    }
+    body = created.json()
+    assert {k: body[k] for k in expected} == expected
+    listed = (await space.client.get(_url(space))).json()["definitions"][0]
+    assert {k: listed[k] for k in expected} == expected
+    written = await _workdir_file(app, space, ACTIF_PATH)
+    assert written is not None
+    assert "langue" not in written and "pluriels" not in written and "Clients" not in written
+
+
+async def test_changer_la_langue_puis_couper_les_pluriels(app: FastAPI, space: ApiSpace) -> None:
+    """Critères : la langue passe de français à anglais, le pluriel suit et la langue
+    s'écrit ; la case coupée, plus aucun pluriel."""
+    journal = {"key": "journal", "term": "Journal", "text": "Registre des écritures."}
+    assert (await _create(space, journal)).json()["plurals"] == ["Journaux"]
+    fields = {k: v for k, v in journal.items() if k != "key"}
+    english = await space.client.put(_url(space, "/journal"), json=fields | {"language": "en"})
+    assert english.status_code == 200, english.text
+    assert (english.json()["plurals"], english.json()["language_chosen"]) == (["Journals"], "en")
+    written = await _workdir_file(app, space, "definitions/journal.yaml")
+    assert "langue: en\n" in (written or "")
+    off = await space.client.put(
+        _url(space, "/journal"), json=fields | {"language": "en", "plurals_enabled": False}
+    )
+    assert (off.json()["plurals"], off.json()["plurals_enabled"]) == ([], False)
+    written = await _workdir_file(app, space, "definitions/journal.yaml")
+    assert "pluriels: false\n" in (written or "")
+    listed = (await space.client.get(_url(space))).json()["definitions"][0]
+    assert listed["plurals"] == []
+
+
+async def test_modifier_sans_les_nouvelles_cles_fichier_identique(
+    app: FastAPI, space: ApiSpace
+) -> None:
+    """Critère : une définition d'avant reste lue comme avant (langue détectée) et son
+    fichier ne gagne aucune clé quand on l'enregistre sans rien choisir."""
+    forge_edit(space, {ACTIF_PATH: ACTIF_FILE})
+    shown = (await space.client.get(_url(space, "/client-actif"))).json()
+    assert (shown["language"], shown["language_chosen"], shown["plurals"]) == (
+        "fr",
+        None,
+        ["Clients actifs"],
+    )
+    saved = await space.client.put(
+        _url(space, "/client-actif"), json={"term": "Client actif", "text": "x"}
+    )
+    assert saved.status_code == 200, saved.text
+    assert await _workdir_file(app, space, ACTIF_PATH) == ACTIF_FILE
+
+
+async def test_langue_ou_case_invalides_refusees_a_l_ecriture(space: ApiSpace) -> None:
+    refused = await _create(space, CLIENT_ACTIF | {"language": "de"})
+    assert refused.status_code == 422
+    assert refused.json()["error"] == "definition_language_invalid"
+    not_bool = await _create(space, CLIENT_ACTIF | {"plurals_enabled": "non"})
+    assert not_bool.status_code == 422
+    assert set(await _draft(space)) == set()
+
+
+async def test_apercu_des_pluriels_pendant_la_saisie(space: ApiSpace) -> None:
+    """La fiche en édition montre la langue proposée et les pluriels avant d'enregistrer,
+    calculés par le serveur (aucune copie des règles à l'écran), rien d'écrit."""
+    preview = _url(space, "/apercu")
+    english = await space.client.post(preview, json={"term": "Purchase order"})
+    assert english.status_code == 200, english.text
+    assert english.json() == {
+        "language": "en",
+        "language_detected": "en",
+        "plurals": ["Purchase orders"],
+    }
+    french = await space.client.post(preview, json={"term": "Purchase order", "language": "fr"})
+    assert french.json()["language"] == "fr"
+    off = await space.client.post(
+        preview, json={"term": "Purchase order", "plurals_enabled": False}
+    )
+    assert off.json()["plurals"] == []
+    # Un pluriel égal au terme d'une autre définition est ignoré, sans erreur.
+    await _create(space, {"key": "commandes", "term": "Commandes", "text": "x"})
+    other = await space.client.post(preview, json={"key": "commande", "term": "Commande"})
+    assert other.json()["plurals"] == []
+    invalid = await space.client.post(preview, json={"term": "Kunde", "language": "de"})
+    assert (invalid.status_code, invalid.json()["error"]) == (422, "definition_language_invalid")
+    assert set(await _draft(space)) == {"definitions/commandes.yaml"}

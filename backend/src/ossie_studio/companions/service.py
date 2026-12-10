@@ -120,6 +120,18 @@ async def db_set_link(
     )
 
 
+async def db_ensure_link(conn: asyncpg.Connection, user_id: uuid.UUID, companion_id: str) -> None:
+    """Une liaison sans jeton ni profil, si la personne n'en a pas : pour un compagnon sans
+    compte à relier (Claude, ticket 9ab86ed6), c'est elle qui porte le profil agent accordé
+    et que le résolveur des jetons MCP exige. Le profil déjà choisi est gardé."""
+    await conn.execute(
+        "INSERT INTO companion_links (user_id, companion_id) VALUES ($1, $2) "
+        "ON CONFLICT (user_id, companion_id) DO NOTHING",
+        user_id,
+        companion_id,
+    )
+
+
 async def db_save_token(
     conn: asyncpg.Connection,
     crypto: CryptoService,
@@ -128,19 +140,31 @@ async def db_save_token(
     token: SecretValue,
     expires_at: datetime | None,
     login: str,
+    *,
+    refresh: SecretValue | None = None,
+    refresh_expires_at: datetime | None = None,
 ) -> None:
-    """Relie (ou relie à nouveau) le compte : le profil agent déjà choisi est gardé."""
+    """Relie (ou relie à nouveau) le compte : le profil agent déjà choisi est gardé.
+
+    Le jeton de renouvellement (ticket b0c3d25b) est toujours réécrit, NULL compris : relier
+    avec une application sans expiration ne doit pas laisser derrière lui celui d'une
+    liaison précédente, que l'on tenterait ensuite de rejouer."""
     await conn.execute(
         "INSERT INTO companion_links "
-        "(user_id, companion_id, token_encrypted, token_expires_at, provider_login) "
-        "VALUES ($1, $2, $3, $4, $5) ON CONFLICT (user_id, companion_id) DO UPDATE SET "
+        "(user_id, companion_id, token_encrypted, token_expires_at, provider_login, "
+        "refresh_token_encrypted, refresh_token_expires_at) "
+        "VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (user_id, companion_id) DO UPDATE SET "
         "token_encrypted = EXCLUDED.token_encrypted, token_expires_at = EXCLUDED.token_expires_at, "
-        "provider_login = EXCLUDED.provider_login, updated_at = now()",
+        "provider_login = EXCLUDED.provider_login, "
+        "refresh_token_encrypted = EXCLUDED.refresh_token_encrypted, "
+        "refresh_token_expires_at = EXCLUDED.refresh_token_expires_at, updated_at = now()",
         user_id,
         companion_id,
         crypto.encrypt(token),
         expires_at,
         login,
+        crypto.encrypt(refresh) if refresh is not None else None,
+        refresh_expires_at if refresh is not None else None,
     )
 
 

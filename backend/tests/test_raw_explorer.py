@@ -35,6 +35,7 @@ from ossie_studio.sources.explorer import (
     clear_caches,
     collect_source_entries,
     git_blob_id,
+    list_source_slugs,
     match_counts,
     search_objects,
     subtree_file_counts,
@@ -975,6 +976,17 @@ def test_objet_dont_l_asset_est_en_lien_symbolique_non_retenu(tmp_path: Path, fo
     assert BADGE_RETAINED not in badges[LEAK_NAME]
     # Forme « fichier » : l'asset ordinaire voisin reste retenu.
     assert (BADGE_RETAINED in badges["autre.schema.yaml"]) == (form == "fichier")
+    assert tree.intact()
+
+
+@pytest.mark.parametrize("form", ["fichier", "dossier_assets", "dossier_source", "dossier_sources"])
+def test_liste_des_sources_ignore_un_dossier_de_source_en_lien(tmp_path: Path, form: str) -> None:
+    # Ticket 2850728e (constat 3) : `list_source_slugs` suivait le lien d'un dossier de
+    # source (ou de `sources/`) et listait une source dont aucune lecture n'est permise.
+    tree = linked_assets(tmp_path, form)
+    (leak_source_dir(tree, form) / "manifest.yaml").write_text("slug: crm\n", encoding="utf-8")
+    listed = list_source_slugs(tree.root)
+    assert (LEAK_SOURCE in listed) == (form in ("fichier", "dossier_assets"))
     assert tree.intact()
 
 

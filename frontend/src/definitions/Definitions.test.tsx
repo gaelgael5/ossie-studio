@@ -44,6 +44,12 @@ function summary(key: string, term: string, extra: Record<string, unknown> = {})
     path: `definitions/${key}.yaml`,
     problems: [],
     state: null,
+    // Langue et pluriels calculés (ticket 071aa423).
+    language: 'fr',
+    language_detected: 'fr',
+    language_chosen: null,
+    plurals_enabled: true,
+    plurals: [],
     ...extra,
   }
 }
@@ -53,6 +59,7 @@ const ACTIF = summary('client-actif', 'Client actif', {
   domain: 'Ventes',
   owner: 'Direction commerciale',
   excerpt: 'Un client qui a commandé dans les douze derniers mois.',
+  plurals: ['Clients actifs', 'clients en activité'],
 })
 const CA = summary('chiffre-affaires', "Chiffre d'affaires", { synonyms: ['CA'], domain: 'Finance', state: 'created' })
 const LIST = [CA, ACTIF]
@@ -119,6 +126,14 @@ function setup(options: Options = {}) {
           const req = JSON.parse(String(init?.body)) as { key: string; term: string; text: string }
           body = { ...summary(req.key, req.term), text: req.text, objects: [], datasets: [], fields: [], state: 'created' }
         }
+      } else if (path === `${BASE}/apercu` && method === 'POST') {
+        // Ce que le serveur calcule pendant la saisie (ticket 071aa423) : l'écran n'a
+        // aucune règle, le faux serveur répond selon la langue et la case.
+        const req = JSON.parse(String(init?.body)) as { term: string; language: string | null; plurals_enabled: boolean }
+        const detected = /order/i.test(req.term) ? 'en' : 'fr'
+        const language = req.language ?? detected
+        const plural = language === 'en' ? `${req.term}s` : req.term.split(' ').map((w) => `${w}s`).join(' ')
+        body = { language, language_detected: detected, plurals: req.plurals_enabled ? [plural] : [] }
       } else if (path === `${BASE}/client-actif` && method === 'DELETE') {
         status = 204
         body = ''
@@ -231,8 +246,8 @@ describe('Section Définitions — fiche (ticket 2b3be079)', () => {
     expect(screen.getByRole('button', { name: 'Retirer « client en activité »' })).toBeInTheDocument()
     await userEvent.type(screen.getByLabelText('Domaine'), 'Ventes')
     await userEvent.click(screen.getByRole('button', { name: 'Créer la définition' }))
-    await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true))
-    const post = calls.find((c) => c.method === 'POST')!
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === BASE)).toBe(true))
+    const post = calls.find((c) => c.method === 'POST' && c.path === BASE)!
     expect(post.path).toBe(BASE)
     expect(JSON.parse(post.body!)).toEqual({
       key: 'client-actif',
@@ -244,6 +259,9 @@ describe('Section Définitions — fiche (ticket 2b3be079)', () => {
       objects: [],
       datasets: [],
       fields: [],
+      // Rien de choisi : la langue détectée s'applique et rien ne s'écrit (ticket 071aa423).
+      language: null,
+      plurals_enabled: true,
     })
   })
 
@@ -503,6 +521,76 @@ describe('Définitions — propriétés des types qui y renvoient (ticket 0a62d4
     setup({ at: '/definitions/client-actif' })
     await screen.findByRole('region', { name: 'Données' })
     expect(screen.queryByRole('region', { name: 'Propriétés qui y renvoient' })).not.toBeInTheDocument()
+  })
+})
+
+describe('Définitions — langue et pluriels calculés (ticket 071aa423)', () => {
+  const previews = (calls: { method: string; path: string; body?: string }[]) =>
+    calls.filter((c) => c.path === `${BASE}/apercu`).map((c) => JSON.parse(c.body!) as Record<string, unknown>)
+
+  it('la fiche montre la langue proposée et les pluriels calculés reçus du serveur', async () => {
+    setup({ at: '/definitions/client-actif' })
+    const details = await screen.findByRole('region', { name: 'Synonymes, domaine et responsable' })
+    expect(within(details).getByText('Pluriels calculés')).toBeInTheDocument()
+    expect(within(details).getByText('Clients actifs')).toBeInTheDocument()
+    expect(within(details).getByText('clients en activité')).toBeInTheDocument()
+    expect(within(details).getByText('Français')).toBeInTheDocument()
+    expect(within(details).getByText(/proposée par Ossie/)).toBeInTheDocument()
+  })
+
+  it('pluriels coupés : la fiche le dit ; langue choisie : plus « proposée »', async () => {
+    setup({
+      at: '/definitions/client-actif',
+      detail: { ...ACTIF_DETAIL, plurals: [], plurals_enabled: false, language: 'en', language_chosen: 'en' },
+    })
+    const details = await screen.findByRole('region', { name: 'Synonymes, domaine et responsable' })
+    expect(within(details).getByText('coupés')).toBeInTheDocument()
+    expect(within(details).getByText('Anglais')).toBeInTheDocument()
+    expect(within(details).queryByText(/proposée par Ossie/)).not.toBeInTheDocument()
+  })
+
+  it('changer la langue : l’aperçu du serveur suit, la langue part à l’enregistrement', async () => {
+    const calls = setup({ at: '/definitions/client-actif' })
+    await userEvent.click(await screen.findByRole('button', { name: 'Modifier' }))
+    const languages = screen.getByRole('radiogroup', { name: 'Langue du terme' })
+    expect(within(languages).getByRole('radio', { name: /Français/ })).toBeChecked()
+    expect(await screen.findByText('Clients actifs')).toBeInTheDocument()
+    await userEvent.click(within(languages).getByRole('radio', { name: /Anglais/ }))
+    expect(await screen.findByText('Client actifs')).toBeInTheDocument()
+    expect(previews(calls).at(-1)).toEqual({
+      key: 'client-actif',
+      term: 'Client actif',
+      synonyms: ['client en activité'],
+      language: 'en',
+      plurals_enabled: true,
+    })
+    await userEvent.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
+    const put = JSON.parse(calls.find((c) => c.method === 'PUT')!.body!) as Record<string, unknown>
+    expect([put.language, put.plurals_enabled]).toEqual(['en', true])
+  })
+
+  it('la case « pas de pluriel » : plus aucun pluriel, la case part à l’enregistrement', async () => {
+    const calls = setup({ at: '/definitions/client-actif' })
+    await userEvent.click(await screen.findByRole('button', { name: 'Modifier' }))
+    expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Pas de pluriel (terme invariable, sigle)' }))
+    expect(await screen.findByText('coupés')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
+    const put = JSON.parse(calls.find((c) => c.method === 'PUT')!.body!) as Record<string, unknown>
+    expect([put.language, put.plurals_enabled]).toEqual([null, false])
+  })
+
+  it('nouvelle définition : la langue détectée par le serveur est proposée, rien n’est choisi', async () => {
+    const calls = setup({ at: '/definitions/nouvelle' })
+    await userEvent.type(await screen.findByLabelText('Terme'), 'Purchase order')
+    const languages = screen.getByRole('radiogroup', { name: 'Langue du terme' })
+    await waitFor(() => expect(within(languages).getByRole('radio', { name: /Anglais/ })).toBeChecked())
+    expect(within(languages).getByText(/proposée par Ossie/)).toBeInTheDocument()
+    expect(await screen.findByText('Purchase orders')).toBeInTheDocument()
+    // La frappe posée, une seule demande pour le terme complet (pas une par lettre).
+    expect(previews(calls).map((b) => b.term)).toEqual(['Purchase order'])
   })
 })
 

@@ -123,6 +123,8 @@ async def test_relier_enregistre_le_jeton_chiffre_jamais_rendu(
     assert entry == {
         "id": GITHUB_COPILOT,
         "label": "GitHub Copilot",
+        # Ajouté par le ticket 9ab86ed6 : Copilot demande un compte, Claude non.
+        "needs_account": True,
         "linked": True,
         "provider_login": "ana",
         "agent_profile_id": None,

@@ -24,13 +24,21 @@ const object = (key: string, type: string, type_title: string, name: string, is_
   key, type, ref: `${type}/${key}`, type_title, archimate: '', name, excerpt: '', properties: [], relations: 0,
   is_relation, source: null, target: null, path: '', dates: null, state: null,
 })
+const OWNER = {
+  ...object('APP-01', 'application', 'Application', 'Portail client'),
+  archimate: 'ApplicationComponent',
+  excerpt: 'Le portail des clients professionnels',
+  properties: [{ name: 'Éditeur', value: 'Maison' }],
+  tags: ['critique'],
+  relations: 3,
+}
 const OBJECTS = [
-  object('APP-01', 'application', 'Application', 'Portail client'),
+  OWNER,
   object('PRC-01', 'processus', 'Processus', 'Vente'),
   object('REL-01', 'flux', 'Flux', 'Une relation', true),
 ]
 
-function setup(owner: string | null, capabilities = ['contrats:write', 'cartographie:read']) {
+function setup(owner: string | null, capabilities = ['contrats:write', 'cartographie:read'], editable = true) {
   const puts: unknown[] = []
   vi.stubGlobal(
     'fetch',
@@ -38,6 +46,8 @@ function setup(owner: string | null, capabilities = ['contrats:write', 'cartogra
       let body: unknown = {}
       if (path === '/api/session') body = { authenticated: true, capabilities }
       else if (path === `${BASE}/cartographie/objets`) body = { readonly: false, objects: OBJECTS }
+      else if (path === `${BASE}/cartographie/catalogue`)
+        body = { types: [{ name: 'ApplicationComponent', label: 'Composant applicatif', icon: '<svg data-testid="icone-app"></svg>' }], relations: [] }
       else if (path === `${BASE}/contrats/CTR-A/proprietaire` && init?.method === 'PUT') {
         const sent = JSON.parse(String(init.body)) as { owner: string | null }
         puts.push(sent)
@@ -49,7 +59,7 @@ function setup(owner: string | null, capabilities = ['contrats:write', 'cartogra
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <MemoryRouter>
-        <ContractOwnerSection spaceId="s1" branchId="b1" contract={contract(owner)} editable />
+        <ContractOwnerSection spaceId="s1" branchId="b1" contract={contract(owner)} editable={editable} />
       </MemoryRouter>
     </QueryClientProvider>,
   )
@@ -65,20 +75,35 @@ describe('Propriétaire d’un contrat', () => {
   it('choisit un objet dans le sélecteur groupé par type (relations exclues)', async () => {
     const puts = setup(null)
     const user = userEvent.setup()
-    expect(screen.getByText('Aucun propriétaire : choisissez un objet de la cartographie.')).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Choisir un propriétaire' }))
+    // Sans propriétaire : une carte en pointillés à cliquer, comme « + Nouveau » des vignettes.
+    await user.click(screen.getByRole('button', { name: '+ Choisir un propriétaire' }))
     await user.click(await screen.findByRole('button', { name: /Application/ }))
     expect(screen.queryByRole('button', { name: /Flux/ })).toBeNull()
     await user.click(screen.getByRole('option', { name: 'APP-01 — Portail client' }))
     await waitFor(() => expect(puts).toEqual([{ owner: 'application/APP-01' }]))
   })
 
-  it('montre « type — nom » avec un lien vers la fiche, et retire', async () => {
+  it('montre l’objet en vignette de la cartographie, ouvre sa fiche, et retire', async () => {
     const puts = setup('application/APP-01')
-    const link = await screen.findByRole('link', { name: 'Application — Portail client' })
+    // Même vignette que l'onglet Objets : nom, type, clé, extrait, tags, propriétés, relations.
+    const link = await screen.findByRole('link', { name: 'Portail client' })
     expect(link).toHaveAttribute('href', '/cartographie/objets/application/APP-01')
+    expect(screen.getByRole('heading', { name: 'Portail client' })).toBeInTheDocument()
+    expect(screen.getByText('Application')).toBeInTheDocument()
+    expect(screen.getByText('APP-01')).toBeInTheDocument()
+    expect(screen.getByText('Le portail des clients professionnels')).toBeInTheDocument()
+    expect(screen.getByText('Maison')).toBeInTheDocument()
+    expect(screen.getByText(/critique/)).toBeInTheDocument()
+    expect(await screen.findByTestId('icone-app')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Relier/ })).toBeNull()
     await userEvent.setup().click(screen.getByRole('button', { name: 'Retirer le propriétaire' }))
     await waitFor(() => expect(puts).toEqual([{ owner: null }]))
+  })
+
+  it('sans propriétaire et en lecture seule : le texte, sans carte d’ajout', () => {
+    setup(null, ['cartographie:read'], false)
+    expect(screen.getByText('Aucun propriétaire : choisissez un objet de la cartographie.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Choisir un propriétaire/ })).toBeNull()
   })
 
   it('objet disparu de la cartographie : signalé, la référence citée', async () => {

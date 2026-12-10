@@ -18,18 +18,22 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import time
 import uuid
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
 
 import asyncpg
+import httpx
 import structlog
 
 from ossie_studio.companions import errors
 from ossie_studio.companions.catalog import BY_ID
+from ossie_studio.companions.choice import ConnectionTarget, protocol_of, resolve_connection_target
+from ossie_studio.companions.choice_rules import resolve_companion_permitted
 from ossie_studio.companions.confirmations import Confirmations
+from ossie_studio.companions.copilot_token import CopilotTokens
 from ossie_studio.companions.dsl_skills import builtin_skills
 from ossie_studio.companions.errors import CompanionError
 from ossie_studio.companions.mcp_session import attach_external_mcp
@@ -41,8 +45,7 @@ from ossie_studio.companions.runtime import (
     SessionSpec,
 )
 from ossie_studio.companions.service import (
-    CompanionLink,
-    db_get_link,
+    db_ensure_link,
     db_is_accepted,
     db_issue_mcp_token,
     db_revoke_mcp_token,
@@ -71,6 +74,10 @@ class _Live:
     fresh: bool = True
     # Session fermée (`_close`) : plus aucun tour ne peut s'y dérouler (ticket 1c640278).
     closed: bool = False
+    # Moteur sur connexion (ticket 9ab86ed6) : l'empreinte de la connexion, de la clé et
+    # du modèle avec lesquels la session s'est ouverte (`ConnectionTarget.binding`) ;
+    # pour Copilot, l'empreinte du jeton GitHub de l'ouverture (`_token_binding`).
+    binding: str = ""
 
 
 class CompanionSessions:
@@ -79,10 +86,13 @@ class CompanionSessions:
         pool: asyncpg.Pool,
         crypto: CryptoService,
         runtimes: Mapping[str, CompanionRuntime],
+        http_factory: Callable[[], httpx.AsyncClient],
     ) -> None:
         self._pool = pool
         self._crypto = crypto
         self._runtimes = runtimes
+        # Jeton GitHub de Copilot, renouvelé quand il expire (ticket b0c3d25b).
+        self._tokens = CopilotTokens(pool, crypto, http_factory)
         self._live: dict[SessionKey, _Live] = {}
         # Garde l'ouverture, par personne et compagnon : deux premiers messages
         # simultanés n'ouvrent pas deux sessions, et l'ouverture lente de l'un
@@ -158,14 +168,76 @@ class CompanionSessions:
             # Retiré du back-office pendant une session : elle ne survit pas.
             await self.reset(user_id, companion_id)
             raise CompanionError(errors.COMPANION_NOT_ACCEPTED)
+        target = await self._target(user_id, companion_id)
+        if target is None:
+            token = await self._provider_token(user_id, companion_id)
+            binding = _token_binding(token)
+        else:
+            token, binding = target.key, target.binding
         async with self._opening.setdefault((user_id, companion_id), asyncio.Lock()):
             live = self._live.get((user_id, companion_id))
+            if live is not None and _outdated(live, binding):
+                # Pour Copilot, un jeton renouvelé (ticket b0c3d25b) : la session ouverte
+                # garde celui de son ouverture — le moteur le reçoit une fois, à la
+                # création —, il deviendrait échu en pleine conversation. Elle est refaite
+                # avec le nouveau, et reçoit le fil stocké à son premier tour (`fresh`).
+                # Écarté : le fournisseur de jeton par session du Copilot SDK
+                # (`github.token_provider`), expérimental, qui exige une échéance de plus
+                # d'une heure — impossible pour un jeton qui n'expire pas.
+                del self._live[(user_id, companion_id)]
+                await self._close(live, user_id, companion_id, reason="connection_changed")
+                live = None
             if live is None:
-                live = await self._open(runtime, user_id, companion_id, mcp_url)
+                live = await self._open(runtime, user_id, companion_id, mcp_url, token, target)
+                live.binding = binding
                 self._live[(user_id, companion_id)] = live
         if live.lock.locked():
             raise CompanionError(errors.COMPANION_BUSY)
         return live
+
+    async def _target(self, user_id: uuid.UUID, companion_id: str) -> ConnectionTarget | None:
+        """Connexion, clé et modèle d'un moteur sur connexion, revérifiés à chaque tour et
+        non seulement à l'ouverture (ticket 9ab86ed6) : une connexion supprimée ou un
+        modèle retiré ne servent plus, même à une session déjà ouverte. None : Copilot."""
+        if not protocol_of(companion_id):
+            await self._ensure_permitted(user_id, companion_id)
+            return None
+        try:
+            async with self._pool.acquire() as conn:
+                return await resolve_connection_target(conn, self._crypto, user_id, companion_id)
+        except CompanionError:
+            await self.reset(user_id, companion_id)
+            raise
+
+    async def _provider_token(self, user_id: uuid.UUID, companion_id: str) -> SecretValue:
+        """Le jeton GitHub de la personne, vérifié à chaque tour et non seulement à
+        l'ouverture (ticket b0c3d25b) : une session reste ouverte jusqu'à 30 minutes après
+        le dernier message, l'échéance de 8 heures peut tomber pendant ce temps. Renouvelé
+        s'il expire bientôt et que la liaison le permet."""
+        live = self._live.get((user_id, companion_id))
+        if live is not None and live.lock.locked():
+            # Un tour est en cours : on ne renouvelle pas sous lui. Le second message serait
+            # refusé « occupé » plus loin ; il l'est ici, avant tout appel à GitHub.
+            raise CompanionError(errors.COMPANION_BUSY)
+        try:
+            return await self._tokens.resolve(user_id, companion_id)
+        except CompanionError:
+            # Jeton inutilisable : la session ouverte avec lui ne survit pas, comme
+            # lorsqu'une connexion disparaît (`_target`).
+            await self.reset(user_id, companion_id)
+            raise
+
+    async def _ensure_permitted(self, user_id: uuid.UUID, companion_id: str) -> None:
+        """Copilot non permis par la règle de la personne (ticket ecde63ad) : refusé ici, à
+        chaque tour, quoi qu'envoie le navigateur. Les moteurs sur connexion le sont par la
+        liste de leurs connexions utilisables (`resolve_connection_target`) ; Copilot n'y
+        passe pas, d'où ce contrôle à part. `COMPANION_CHOICE_REQUIRED` : le volet relit le
+        choix et bascule ou demande de choisir ; la session ouverte ne survit pas."""
+        async with self._pool.acquire() as conn:
+            permitted = await resolve_companion_permitted(conn, user_id, companion_id)
+        if not permitted:
+            await self.reset(user_id, companion_id)
+            raise CompanionError(errors.COMPANION_CHOICE_REQUIRED)
 
     def _runtime(self, companion_id: str) -> CompanionRuntime:
         runtime = self._runtimes.get(companion_id)
@@ -174,11 +246,20 @@ class CompanionSessions:
         return runtime
 
     async def _open(
-        self, runtime: CompanionRuntime, user_id: uuid.UUID, companion_id: str, mcp_url: str
+        self,
+        runtime: CompanionRuntime,
+        user_id: uuid.UUID,
+        companion_id: str,
+        mcp_url: str,
+        token: SecretValue,
+        target: ConnectionTarget | None = None,
     ) -> _Live:
-        async with self._pool.acquire() as conn:
-            link = await db_get_link(conn, self._crypto, user_id, companion_id)
-        token = _usable_token(link)
+        if target is not None:
+            async with self._pool.acquire() as conn:
+                # Aucun compte à relier (ticket 9ab86ed6), mais une liaison quand même : le
+                # jeton MCP de la session ne se résout qu'avec elle (profil agent accordé,
+                # aucun tant que la personne n'en a pas choisi — fermé par défaut).
+                await db_ensure_link(conn, user_id, companion_id)
         await runtime.check_access(token)
         async with self._pool.acquire() as conn:
             # Rôle choisi et consignes personnelles (ticket 89ec7140) : lus ici, une
@@ -205,10 +286,14 @@ class CompanionSessions:
             # retirer une skill ne change que la session suivante.
             skills=custom.skills,
             builtin_skills=builtin,
+            connection=target.connection if target is not None else None,
+            model=target.model if target is not None else "",
         )
         # MCP supplémentaires (ticket e1c4c9ae) : ceux que la personne a activés parmi le
         # catalogue validé, lus ici, une fois. Un MCP sans accès utilisable, refusé ou
-        # injoignable est ignoré ; rien de tout cela n'empêche la session de s'ouvrir.
+        # injoignable est ignoré ; rien de tout cela n'empêche la session de s'ouvrir. Le
+        # même choix pour tous les moteurs, Claude compris (ticket 038ecb28) : un accès
+        # échu donne donc le même signalement qu'avec Copilot (état noté pour la page).
         spec = await attach_external_mcp(self._pool, self._crypto, spec, confirmations)
         try:
             session = await runtime.open(spec)
@@ -289,10 +374,19 @@ class CompanionSessions:
             await db_revoke_mcp_token(conn, token)
 
 
-def _usable_token(link: CompanionLink | None) -> SecretValue:
-    """Le jeton de la personne chez le fournisseur, s'il est utilisable."""
-    if link is None or link.token is None:
-        raise CompanionError(errors.COMPANION_TOKEN_MISSING)
-    if link.token_expires_at is not None and link.token_expires_at <= datetime.now(UTC):
-        raise CompanionError(errors.COMPANION_TOKEN_EXPIRED)
-    return link.token
+def _outdated(live: _Live, binding: str) -> bool:
+    """La session ouverte n'est plus la bonne (ticket 9ab86ed6) : connexion, clé ou modèle
+    changés depuis l'ouverture — le moteur parle encore à l'ancienne adresse, avec
+    l'ancienne clé —, jeton GitHub renouvelé pour Copilot (ticket b0c3d25b), ou moteur
+    arrêté (`broken`, que seul le moteur Claude pose ; lu par `getattr` pour ne rien
+    demander de plus aux autres moteurs). Elle est refaite ; un tour en cours, lui, finit
+    sur l'ancienne."""
+    stale = live.binding != binding or bool(getattr(live.session, "broken", False))
+    return stale and not live.lock.locked()
+
+
+def _token_binding(token: SecretValue) -> str:
+    """Ce qui distingue le jeton GitHub d'une session de celui d'une autre (ticket
+    b0c3d25b) : une empreinte courte, gardée en mémoire seulement et jamais journalisée —
+    pas le jeton lui-même, qui n'a rien à faire hors de la session du moteur."""
+    return "github:" + hashlib.sha256(token.reveal().encode()).hexdigest()[:16]
