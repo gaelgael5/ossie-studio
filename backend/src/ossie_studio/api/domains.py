@@ -27,26 +27,42 @@ from ossie_studio.authz.kind_rights import CREATE, DATASET, DELETE, DOMAIN, UPDA
 from ossie_studio.cartographie.errors import CartographieError
 from ossie_studio.crypto import CryptoService
 from ossie_studio.deps import ConnDep, get_crypto, get_draft_workdir
-from ossie_studio.diagram_text import position_of
+from ossie_studio.diagram_text import layout_extend, position_of
 from ossie_studio.domains.citation_rights import CitationRights, RenameRefused, check_citations
 from ossie_studio.domains.citations import Citations, file_find_citations, file_write_citations
 from ossie_studio.domains.derive import AddPlan, Link, apply_plan, plan_add, remove_dataset
-from ossie_studio.domains.diagram import DomainDiagram, domain_diagram
+from ossie_studio.domains.diagram import (
+    DomainDiagram,
+    HandLink,
+    chosen_diagram,
+    dataset_diagram,
+    dataset_key,
+    dataset_schema,
+    domain_diagram,
+    split_dataset_key,
+)
 from ossie_studio.domains.documents import (
     DATATYPES,
+    AddedDiagram,
     Dataset,
+    DiagramLink,
+    DiagramObject,
     Domain,
     DomainError,
     DomainField,
     Layout,
     Reference,
     Relationship,
+    delete_added_diagram,
     delete_domain,
     is_valid_domain_name,
+    list_added_diagrams,
     list_domain_names,
     list_domains,
+    read_added_diagram,
     read_domain,
     read_layout,
+    write_added_diagram,
     write_domain,
     write_layout,
 )
@@ -241,6 +257,55 @@ class DatasetLayoutBody(BaseModel):
     positions: dict[str, Any]
 
 
+class DiagramRefBody(BaseModel):
+    """Un dataset d'un domaine, désigné par son domaine et son nom (ticket 579e0064)."""
+
+    model_config = ConfigDict(extra="forbid")
+    domain: str
+    dataset: str
+
+
+class DiagramObjectBody(DiagramRefBody):
+    """Un dataset choisi dans un diagramme ajouté, avec sa position s'il en a une (laissée
+    libre ici : `write_added_diagram` la vérifie, pour un refus au code stable)."""
+
+    position: dict[str, Any] | None = None
+
+
+class DiagramLinkBody(BaseModel):
+    """Un lien propre au diagramme : purement graphique, un libellé facultatif."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    source: DiagramRefBody = Field(alias="from")
+    target: DiagramRefBody = Field(alias="to")
+    label: str = Field(default="", max_length=200)
+
+
+class AddedDiagramBody(BaseModel):
+    """Un diagramme ajouté à un domaine, en entier : son nom (le slug de son fichier en
+    vient), les datasets choisis et ses liens propres. Rien d'autre ne s'y écrit."""
+
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=120)
+    objects: list[DiagramObjectBody] = []
+    links: list[DiagramLinkBody] = []
+
+    def as_diagram(self) -> AddedDiagram:
+        return AddedDiagram(
+            slug="",
+            name=self.name,
+            objects=[DiagramObject(o.domain, o.dataset, o.position) for o in self.objects],
+            links=[
+                DiagramLink(
+                    (lk.source.domain, lk.source.dataset),
+                    (lk.target.domain, lk.target.dataset),
+                    lk.label,
+                )
+                for lk in self.links
+            ],
+        )
+
+
 class _Ctx:
     def __init__(
         self,
@@ -335,6 +400,12 @@ def _domain_error(exc: DomainError) -> ApiError:
         "diagram_position_invalid": 400,
         "diagram_layout_invalid": 400,
         "class_document_invalid": 400,
+        # Diagrammes ajoutés à un domaine (ticket 579e0064) : fichier écrit à la main
+        # invalide, dataset choisi mal désigné, nom sans slug ou déjà pris.
+        "class_diagram_invalid": 400,
+        "class_diagram_object_invalid": 400,
+        "class_diagram_name_invalid": 400,
+        "class_diagram_name_taken": 409,
     }
     code = exc.code if exc.code in known else "domain_invalid"
     return ApiError(code, status_code=known.get(exc.code, 400), detail=exc.detail)
@@ -535,6 +606,56 @@ async def create_branch_domain(
     return _summary(domain)
 
 
+async def _domain_for_diagram(
+    conn: ConnDep,
+    crypto: CryptoService,
+    workdir: DraftWorkdir,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    name: str,
+) -> Domain:
+    ctx, _ref = await _ctx(conn, crypto, workdir, space_id, branch_id)
+    try:
+        domain: Domain = await ctx.read(lambda root: _read_or_raise(root, name))
+    except _NotFound:
+        raise ApiError("domain_not_found", status_code=404, name=name) from None
+    except DomainError as exc:
+        raise _domain_error(exc) from None
+    return domain
+
+
+def _stored_positions(root: Path, domain: Domain, dataset: str | None = None) -> dict[str, Any]:
+    """Les positions rangées pour le diagramme (ticket 05744921), par nom de dataset. Un
+    fichier de mise en page invalide ne casse pas le diagramme : ses boîtes sont alors
+    placées par le composant, et le défaut est journalisé."""
+    try:
+        return dict(read_layout(root, domain, dataset).positions)
+    except DomainError as exc:
+        log.warning("diagram_layout_unreadable", domain=domain.name, dataset=dataset, code=exc.code)
+        return {}
+
+
+async def _diagram_read[T](
+    conn: ConnDep,
+    crypto: CryptoService,
+    workdir: DraftWorkdir,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    name: str,
+    read: Callable[[Path, Domain], T],
+) -> T:
+    """Lit le domaine `name` dans la copie de la branche et applique `read` à la copie et au
+    domaine ; mêmes refus que la lecture du domaine."""
+    ctx, _ref = await _ctx(conn, crypto, workdir, space_id, branch_id)
+    try:
+        result: T = await ctx.read(lambda root: read(root, _read_or_raise(root, name)))
+    except _NotFound:
+        raise ApiError("domain_not_found", status_code=404, name=name) from None
+    except DomainError as exc:
+        raise _domain_error(exc) from None
+    return result
+
+
 @router.get("/{name}")
 async def get_branch_domain(
     conn: ConnDep,
@@ -579,20 +700,76 @@ async def get_domain_diagram(
     branch_id: uuid.UUID,
     name: str,
 ) -> dict[str, object]:
-    """Le diagramme entité-relation du domaine, pour le composant `<urban-class>` (ticket
-    docflow ca36a0b8) : son texte Mermaid, généré depuis le domaine tel qu'il est lu ici
-    et jamais stocké, et ce qui relie chaque boîte et chaque relation du diagramme au
-    dataset et à la relationship qu'elles montrent. Mêmes droits que la lecture du
-    domaine. La mise en page n'est pas dans cette réponse : elle se lit et s'écrit par
-    `/diagram/layout` (ticket 05744921)."""
-    ctx, _ref = await _ctx(conn, crypto, workdir, space_id, branch_id)
-    try:
-        domain: Domain = await ctx.read(lambda root: _read_or_raise(root, name))
-    except _NotFound:
-        raise ApiError("domain_not_found", status_code=404, name=name) from None
-    except DomainError as exc:
-        raise _domain_error(exc) from None
-    return domain_diagram(domain).payload()
+    """Le diagramme entité-relation du domaine, pour le composant `<urban-class>` (tickets
+    docflow ca36a0b8 et 5d908702) : son texte Mermaid, généré depuis le domaine tel qu'il
+    est lu ici et jamais stocké ; son annexe, où chaque entité référence son dataset (le
+    contenu vient de `/diagram/schema`) et porte la position rangée pour elle ; ce qui
+    relie chaque boîte et chaque liaison au dataset, à la relationship ou à la référence
+    qu'elles montrent ; et `revision`, l'empreinte de ce que le diagramme montre, que
+    l'écran compare pour dire « le modèle a changé ». Mêmes droits que la lecture du
+    domaine. La mise en page se range par `/diagram/layout` (ticket 05744921)."""
+
+    def read(root: Path, domain: Domain) -> dict[str, object]:
+        return domain_diagram(domain).payload(_stored_positions(root, domain))
+
+    return await _diagram_read(conn, crypto, workdir, space_id, branch_id, name, read)
+
+
+@router.get("/{name}/diagram/schema")
+async def get_domain_diagram_schema(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    workdir: WorkdirDep,
+    _: CurationRead,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    name: str,
+    cle: str,
+) -> dict[str, object]:
+    """Le JSON Schema du dataset de clé `cle` (`<domaine>/<dataset>`, la `reference.cle`
+    d'une entité du diagramme) : ce que le délégué `schemaResolver` du composant rend pour
+    une boîte « par référence » (ticket 5d908702). Un dataset qui n'est plus dans le domaine
+    donne 404 : le composant affiche alors son avertissement, le reste du diagramme intact."""
+    domain = await _domain_for_diagram(conn, crypto, workdir, space_id, branch_id, name)
+    wanted = split_dataset_key(cle)
+    dataset = (
+        next((d for d in domain.datasets if d.name == wanted[1]), None)
+        if wanted is not None and wanted[0] == domain.name
+        else None
+    )
+    if dataset is None:
+        raise ApiError("domain_dataset_not_found", status_code=404, name=cle)
+    return dataset_schema(domain, dataset)
+
+
+@router.get("/{name}/datasets/{dataset}/diagram")
+async def get_dataset_diagram(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    workdir: WorkdirDep,
+    _: CurationRead,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    name: str,
+    dataset: str,
+) -> dict[str, object]:
+    """Le diagramme consultable depuis un dataset (ticket 947f7416, décisions 7 et 8 de
+    l'epic dfd37035) : le dataset et ses voisins directs, reliés à lui par une relation ou
+    une référence, avec tous les liens du domaine entre ces boîtes. Même forme que le
+    diagramme du domaine ; généré à chaque ouverture, jamais stocké. Sa mise en page se
+    range par `/datasets/{dataset}/diagram/layout`. Un dataset qui n'est pas dans le
+    domaine : `dataset_not_found`. Les positions rangées pour lui y sont, dans l'annexe."""
+
+    def read(root: Path, domain: Domain) -> dict[str, object] | None:
+        found = domain.dataset(dataset)
+        if found is None:
+            return None
+        return dataset_diagram(domain, found).payload(_stored_positions(root, domain, dataset))
+
+    result = await _diagram_read(conn, crypto, workdir, space_id, branch_id, name, read)
+    if result is None:
+        raise ApiError("dataset_not_found", status_code=404, detail=dataset)
+    return result
 
 
 @router.patch("/{name}")
@@ -1312,7 +1489,7 @@ def _domain_layout_payload(layout: Layout, diagram: DomainDiagram) -> dict[str, 
     parce qu'ils ne sont pas des datasets du domaine."""
     return {
         "positions": layout.positions,
-        "extend": diagram.extend(layout.positions),
+        "extend": layout_extend(layout.positions, diagram.ids()),
         "ignored": layout.ignored,
     }
 
@@ -1428,3 +1605,240 @@ async def put_dataset_diagram_layout(
     await _layout_result(ctx.write(user.email, message, write), name)
     log.info("dataset_layout_written", name=name, dataset=dataset, author=user.email)
     return _dataset_layout_payload(done[0])
+
+
+# --- Diagrammes ajoutés à un domaine (ticket 579e0064) --------------------------
+#
+# Décisions de Gael du 6 décembre 2026 : un diagramme ajouté référence des datasets du
+# domaine et d'autres domaines (domaine + nom) avec leur position ; les liens issus des
+# relations et des références Ossie sont reconstruits à chaque ouverture, jamais stockés ;
+# des liens propres au diagramme s'y ajoutent à la main, purement graphiques. Tout y est en
+# lecture seule : rien ne s'écrit dans un domaine depuis ce diagramme. Fichier :
+# `domaines/<domaine>.<nom>.diagram.class.yaml`. Droits : le genre « diagramme », type
+# « classes » (ticket 6aee9bd6) ; sa seule action réglable, « modifier », garde la
+# création, la modification et la suppression.
+
+
+def _added_summary(slug: str, found: AddedDiagram | DomainError) -> dict[str, object]:
+    if isinstance(found, DomainError):
+        return {"slug": slug, "name": slug, "objects": 0, "links": 0, "error": found.code}
+    return {
+        "slug": slug,
+        "name": found.name,
+        "objects": len(found.objects),
+        "links": len(found.links),
+        "error": None,
+    }
+
+
+def _other_domains(root: Path, diagram: AddedDiagram) -> dict[str, Domain | None]:
+    """Les domaines des datasets choisis ; un domaine absent ou illisible vaut None (ses
+    boîtes sont dites « introuvables »)."""
+    out: dict[str, Domain | None] = {}
+    for name in dict.fromkeys(o.domain for o in diagram.objects):
+        try:
+            out[name] = read_domain(root, name)
+        except DomainError:
+            out[name] = None
+    return out
+
+
+def _added_payload(
+    diagram: AddedDiagram, domains: Mapping[str, Domain | None]
+) -> dict[str, object]:
+    """Le diagramme ajouté : ce qui est rangé (nom, datasets choisis, liens propres) et le
+    diagramme à dessiner, positions comprises (par clé de dataset)."""
+    objects = [(o.domain, o.dataset) for o in diagram.objects]
+    hands = [
+        HandLink(dataset_key(*lk.source), dataset_key(*lk.target), lk.label) for lk in diagram.links
+    ]
+    positions = {
+        dataset_key(o.domain, o.dataset): o.position for o in diagram.objects if o.position
+    }
+    return {
+        "slug": diagram.slug,
+        "name": diagram.name,
+        "objects": [
+            {"domain": o.domain, "dataset": o.dataset, "position": o.position}
+            for o in diagram.objects
+        ],
+        "links": [
+            {
+                "from": {"domain": lk.source[0], "dataset": lk.source[1]},
+                "to": {"domain": lk.target[0], "dataset": lk.target[1]},
+                "label": lk.label,
+            }
+            for lk in diagram.links
+        ],
+        "diagram": chosen_diagram(objects, domains, hands).payload(positions),
+    }
+
+
+async def _added_result[T](call: Awaitable[T], name: str, slug: str = "") -> T:
+    try:
+        return await call
+    except _NotFound:
+        raise ApiError("domain_not_found", status_code=404, name=name) from None
+    except _AddedNotFound:
+        raise ApiError("class_diagram_not_found", status_code=404, detail=slug) from None
+    except DomainError as exc:
+        raise _domain_error(exc) from None
+
+
+class _AddedNotFound(Exception):
+    pass
+
+
+@router.get("/{name}/class-diagrams")
+async def list_class_diagrams(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    workdir: WorkdirDep,
+    _: CurationRead,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    name: str,
+) -> dict[str, object]:
+    """Les diagrammes ajoutés au domaine, et les datasets qu'on peut y choisir : ceux de
+    tous les domaines de la branche, chacun avec son domaine."""
+    ctx, _ref = await _ctx(conn, crypto, workdir, space_id, branch_id)
+
+    def read(root: Path) -> tuple[list[tuple[str, AddedDiagram | DomainError]], list[Domain]]:
+        domain = _read_or_raise(root, name)
+        return list_added_diagrams(root, domain), list_domains(root)
+
+    diagrams, domains = await _added_result(ctx.read(read), name)
+    return {
+        "diagrams": [_added_summary(slug, found) for slug, found in diagrams],
+        "datasets": [
+            {
+                "domain": d.name,
+                "domain_label": d.label or d.name,
+                "dataset": ds.name,
+                "consultable": ds.consultable,
+            }
+            for d in domains
+            for ds in d.datasets
+        ],
+    }
+
+
+@router.get("/{name}/class-diagrams/{slug}")
+async def get_class_diagram(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    workdir: WorkdirDep,
+    _: CurationRead,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    name: str,
+    slug: str,
+) -> dict[str, object]:
+    """Un diagramme ajouté, à dessiner : ses datasets (introuvables compris), les liens
+    Ossie reconstruits entre eux et ses liens propres."""
+    ctx, _ref = await _ctx(conn, crypto, workdir, space_id, branch_id)
+
+    def read(root: Path) -> dict[str, object]:
+        domain = _read_or_raise(root, name)
+        diagram = read_added_diagram(root, domain, slug)
+        if diagram is None:
+            raise _AddedNotFound(slug)
+        return _added_payload(diagram, _other_domains(root, diagram))
+
+    result: dict[str, object] = await _added_result(ctx.read(read), name, slug)
+    return result
+
+
+async def _write_added(
+    ctx: _Ctx,
+    user: Any,
+    name: str,
+    message: str,
+    change: Callable[[Path, Domain], AddedDiagram],
+    slug: str = "",
+) -> dict[str, object]:
+    done: list[dict[str, object]] = []
+
+    def write(root: Path) -> None:
+        domain = _read_or_raise(root, name)
+        diagram = change(root, domain)
+        done.append(_added_payload(diagram, _other_domains(root, diagram)))
+
+    await _added_result(ctx.write(user.email, f"domaine {name} : {message}", write), name, slug)
+    return done[0]
+
+
+@router.post("/{name}/class-diagrams", status_code=201)
+async def create_class_diagram(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    workdir: WorkdirDep,
+    user: CurationAccess,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    name: str,
+    body: AddedDiagramBody,
+) -> dict[str, object]:
+    """Ajoute un diagramme au domaine (critère 1) : `<domaine>.<nom>.diagram.class.yaml`
+    est créé dans le brouillon. Un nom dont le slug est déjà pris : 409."""
+    await require_kind(conn, user, space_id, diagram_kind(CLASSES), UPDATE)
+    ctx, _ref = await _ctx(conn, crypto, workdir, space_id, branch_id)
+
+    def change(root: Path, domain: Domain) -> AddedDiagram:
+        return write_added_diagram(root, domain, body.as_diagram())
+
+    result = await _write_added(ctx, user, name, f"ajoute le diagramme {body.name}", change)
+    log.info("class_diagram_created", name=name, slug=result["slug"], author=user.email)
+    return result
+
+
+@router.put("/{name}/class-diagrams/{slug}")
+async def save_class_diagram(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    workdir: WorkdirDep,
+    user: CurationAccess,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    name: str,
+    slug: str,
+    body: AddedDiagramBody,
+) -> dict[str, object]:
+    """Range le diagramme ajouté en entier : nom (un nouveau nom renomme le fichier),
+    datasets choisis et leurs positions, liens propres. Seul son fichier change : aucun
+    fichier de domaine n'est touché (critère 4)."""
+    await require_kind(conn, user, space_id, diagram_kind(CLASSES), UPDATE)
+    ctx, _ref = await _ctx(conn, crypto, workdir, space_id, branch_id)
+
+    def change(root: Path, domain: Domain) -> AddedDiagram:
+        if read_added_diagram(root, domain, slug) is None:
+            raise _AddedNotFound(slug)
+        return write_added_diagram(root, domain, body.as_diagram(), previous=slug)
+
+    result = await _write_added(ctx, user, name, f"diagramme {slug}", change, slug)
+    log.info("class_diagram_saved", name=name, slug=slug, author=user.email)
+    return result
+
+
+@router.delete("/{name}/class-diagrams/{slug}", status_code=204)
+async def delete_class_diagram(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    workdir: WorkdirDep,
+    user: CurationAccess,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    name: str,
+    slug: str,
+) -> None:
+    """Supprime le diagramme ajouté (son fichier seul : les datasets ne bougent pas)."""
+    await require_kind(conn, user, space_id, diagram_kind(CLASSES), UPDATE)
+    ctx, _ref = await _ctx(conn, crypto, workdir, space_id, branch_id)
+
+    def write(root: Path) -> None:
+        if not delete_added_diagram(root, _read_or_raise(root, name), slug):
+            raise _AddedNotFound(slug)
+
+    message = f"domaine {name} : supprime le diagramme {slug}"
+    await _added_result(ctx.write(user.email, message, write), name, slug)
+    log.info("class_diagram_deleted", name=name, slug=slug, author=user.email)

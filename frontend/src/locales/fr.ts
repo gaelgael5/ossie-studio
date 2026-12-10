@@ -6219,6 +6219,27 @@ export const fr = {
     domainGraph: 'Graphe du domaine',
     domainGraphLegend:
       'Trait plein coloré : relation Ossie (clé étrangère). Trait gris : référence d’objet. Cercle en pointillés : dataset virtuel.',
+    domainTabDatasets: 'Datasets',
+    domainTabDiagram: 'Diagramme',
+    domainDiagram: 'Diagramme entité-relation du domaine',
+    domainDiagramEmpty: 'Ce domaine n’a pas encore de dataset : il n’y a rien à dessiner.',
+    domainDiagramChanged: 'Le modèle a changé depuis l’ouverture du diagramme.',
+    domainDiagramReload: 'Recharger',
+    domainDiagramSkipped_one:
+      'Relation non dessinée, un de ses datasets n’est plus dans le domaine : {{names}}.',
+    domainDiagramSkipped_other:
+      '{{count}} relations non dessinées, un de leurs datasets n’est plus dans le domaine : {{names}}.',
+    domainDiagramProperties: 'Propriétés',
+    domainDiagramSelectHint: 'Cliquez une entité ou une relation pour voir ses propriétés.',
+    domainDiagramConsultable: 'consultable',
+    domainDiagramVirtual: 'virtuel',
+    domainDiagramSource: 'Source :',
+    domainDiagramNoField: 'Aucun champ.',
+    domainDiagramField: 'Champ',
+    domainDiagramType: 'Type',
+    domainDiagramKeys: 'Clés',
+    domainDiagramRelationFrom: 'De',
+    domainDiagramRelationTo: 'Vers',
     classDiagramError: 'Le diagramme ne s’ouvre pas : {{message}}',
     classDiagramNoResolver: 'aucune source pour le contenu de cette boîte',
     classDiagramUnresolved_one:
@@ -7853,6 +7874,14 @@ export const fr = {
         'Mise en page refusée : envoyez soit les positions par dataset, soit l’annexe du diagramme avec ses boîtes.',
       class_document_invalid:
         'Fichier de mise en page du diagramme refusé — {{detail}}. Il ne doit contenir que des positions.',
+      class_diagram_invalid:
+        'Fichier de diagramme refusé — {{detail}}. Il ne contient que son nom, les datasets choisis et ses liens propres.',
+      class_diagram_object_invalid:
+        'Dataset refusé dans le diagramme : « {{detail}} » ne désigne pas un dataset d’un domaine.',
+      class_diagram_name_invalid:
+        'Nom de diagramme refusé : il lui faut au moins une lettre ou un chiffre.',
+      class_diagram_name_taken: 'Un diagramme de ce domaine porte déjà ce nom ({{detail}}).',
+      class_diagram_not_found: 'Diagramme introuvable : {{detail}}.',
       dataset_not_found: 'Dataset introuvable : {{detail}}.',
       dataset_change_impacts: 'Cette modification touche des liens du domaine.',
       dataset_rename_forbidden:

@@ -268,6 +268,12 @@ ERROR_CODES: tuple[str, ...] = (
     "diagram_position_invalid",
     "diagram_layout_invalid",
     "class_document_invalid",
+    # Diagrammes ajoutés à un domaine (ticket 579e0064).
+    "class_diagram_invalid",
+    "class_diagram_object_invalid",
+    "class_diagram_name_invalid",
+    "class_diagram_name_taken",
+    "class_diagram_not_found",
     "review_branch_behind",
     "review_stale",
     "draft_path_invalid",

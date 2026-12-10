@@ -6207,6 +6207,27 @@ export const en = {
     domainGraph: 'Domain graph',
     domainGraphLegend:
       'Coloured solid line: Ossie relationship (foreign key). Grey line: object reference. Dashed circle: virtual dataset.',
+    domainTabDatasets: 'Datasets',
+    domainTabDiagram: 'Diagram',
+    domainDiagram: 'Entity-relationship diagram of the domain',
+    domainDiagramEmpty: 'This domain has no dataset yet: there is nothing to draw.',
+    domainDiagramChanged: 'The model has changed since the diagram was opened.',
+    domainDiagramReload: 'Reload',
+    domainDiagramSkipped_one:
+      'Relationship not drawn, one of its datasets is no longer in the domain: {{names}}.',
+    domainDiagramSkipped_other:
+      '{{count}} relationships not drawn, one of their datasets is no longer in the domain: {{names}}.',
+    domainDiagramProperties: 'Properties',
+    domainDiagramSelectHint: 'Click an entity or a relationship to see its properties.',
+    domainDiagramConsultable: 'queryable',
+    domainDiagramVirtual: 'virtual',
+    domainDiagramSource: 'Source:',
+    domainDiagramNoField: 'No field.',
+    domainDiagramField: 'Field',
+    domainDiagramType: 'Type',
+    domainDiagramKeys: 'Keys',
+    domainDiagramRelationFrom: 'From',
+    domainDiagramRelationTo: 'To',
     classDiagramError: 'The diagram does not open: {{message}}',
     classDiagramNoResolver: 'no source for the content of this box',
     classDiagramUnresolved_one:
@@ -7837,6 +7858,14 @@ export const en = {
         'Layout refused: send either the positions by dataset or the diagram annex with its boxes.',
       class_document_invalid:
         'Diagram layout file refused — {{detail}}. It must hold positions only.',
+      class_diagram_invalid:
+        'Diagram file refused — {{detail}}. It holds only its name, the chosen datasets and its own links.',
+      class_diagram_object_invalid:
+        'Dataset refused in the diagram: “{{detail}}” does not name a dataset of a domain.',
+      class_diagram_name_invalid:
+        'Diagram name refused: it needs at least one letter or digit.',
+      class_diagram_name_taken: 'A diagram of this domain already has this name ({{detail}}).',
+      class_diagram_not_found: 'Diagram not found: {{detail}}.',
       dataset_not_found: 'Dataset not found: {{detail}}.',
       dataset_change_impacts: 'This change affects links of the domain.',
       dataset_rename_forbidden:

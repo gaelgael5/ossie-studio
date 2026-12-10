@@ -19,6 +19,9 @@ un jeu de fichiers **par dataset**, tous nommés d'après le domaine. Pour un do
 | | 05744921) : la position de chaque boîte, par le nom de son dataset. Rien d'autre |
 | `<domaine>.<nom>.class.yaml` | la mise en page du diagramme consultable depuis ce |
 | | dataset — même forme. Écrit seulement s'il y a au moins une position |
+| `<domaine>.<nom>.diagram.class.yaml` | un diagramme ajouté au domaine (ticket |
+| | 579e0064) : son nom, les datasets choisis (ici ou dans d'autres domaines, par |
+| | domaine et nom) avec leur position, et ses liens propres, purement graphiques |
 
 `<domaine>` est le slug du domaine ; `<nom>` est le slug du nom du dataset
 (`slugs.slugify` : 64 caractères au plus), le vrai nom restant dans le fichier (`name`).
@@ -41,11 +44,14 @@ domaine s'assemble sans transformation (`_ossie_document`, ticket 02705240).
 Les fichiers d'avant le ticket 8962ed8d (`<nom>.ossie.yaml`, `<nom>.virtuel.ossie.yaml`,
 `<nom>.extend.yaml` au niveau du domaine) ne sont plus ni lus ni écrits.
 
-Un fichier de mise en page n'est ni un domaine ni un dataset : le domaine se lit sans
-lui. Le texte d'un diagramme est généré à chaque ouverture (`domains/diagram.py`) et
-n'est jamais rangé ; seule la mise en page l'est (`read_layout`, `write_layout`). Elle
-suit les datasets à chaque écriture du domaine : un dataset retiré ou renommé emporte
-ou renomme ses positions et son fichier, et la suppression du domaine les emporte tous.
+Un fichier de mise en page ou de diagramme ajouté n'est ni un domaine ni un dataset : le
+domaine se lit sans lui. Le texte d'un diagramme est généré à chaque ouverture
+(`domains/diagram.py`) et n'est jamais rangé ; seule la mise en page l'est (`read_layout`,
+`write_layout`). Elle suit les datasets à chaque écriture du domaine : un dataset retiré ou
+renommé emporte ou renomme ses positions et son fichier, et la suppression du domaine les
+emporte tous. Un diagramme ajouté (`write_added_diagram`) ne copie rien d'un domaine : les
+liens issus des relations et des références sont reconstruits à chaque ouverture ; un
+dataset renommé y prend son nouveau nom, un dataset retiré y reste (« introuvable »).
 
 Ce module est la **seule** porte d'écriture des fichiers d'un domaine.
 """
@@ -83,9 +89,12 @@ DATASET_KIND = "dataset"
 VIRTUAL_KIND = "vdataset"
 EXTEND_KIND = "extend"
 CLASS_KIND = "class"
+# `<domaine>.<nom>.diagram.class.yaml` : un diagramme ajouté au domaine (ticket 579e0064).
+DIAGRAM_KIND = "diagram"
 DOMAIN_VERSION = 1
 EXTEND_VERSION = 1
 CLASS_VERSION = 1
+DIAGRAM_VERSION = 1
 # Dialecte des expressions : le nom de la colonne (consultable) ou de la
 # propriété (virtuel) ; Ossie exige au moins une expression par champ.
 DIALECT = "ANSI_SQL"
@@ -146,14 +155,21 @@ def layout_file(domain: str, dataset: str | None = None) -> str:
     return f"{domain}.{dataset_slug(dataset)}.{CLASS_KIND}.{_YAML}"
 
 
+def diagram_file(domain: str, slug: str) -> str:
+    """Le fichier d'un diagramme ajouté au domaine (ticket 579e0064), d'après le slug de son
+    nom : distinct de la mise en page d'un dataset (`<domaine>.<nom>.class.yaml`)."""
+    return f"{domain}.{slug}.{DIAGRAM_KIND}.{CLASS_KIND}.{_YAML}"
+
+
 @dataclass(frozen=True, order=True)
 class DomainFile:
     """Un fichier de `domaines/` reconnu par son nom."""
 
     name: str  # nom du fichier
     domain: str
-    kind: str  # domain | dataset | vdataset | extend | class
-    dataset: str = ""  # slug du dataset ; vide pour un fichier au niveau du domaine
+    kind: str  # domain | dataset | vdataset | extend | class | diagram
+    # Slug du dataset (ou du diagramme ajouté) ; vide pour un fichier au niveau du domaine.
+    dataset: str = ""
 
 
 def parse_file_name(name: str) -> DomainFile | None:
@@ -167,6 +183,8 @@ def parse_file_name(name: str) -> DomainFile | None:
         return DomainFile(name, parts[0], parts[1])
     if len(parts) == 4 and parts[2] in _DATASET_KINDS and _NAME.fullmatch(parts[1]):
         return DomainFile(name, parts[0], parts[2], parts[1])
+    if len(parts) == 5 and parts[2:4] == [DIAGRAM_KIND, CLASS_KIND] and _NAME.fullmatch(parts[1]):
+        return DomainFile(name, parts[0], DIAGRAM_KIND, parts[1])
     return None
 
 
@@ -207,8 +225,12 @@ def _own_target(file: Path) -> Path:
 
 def domain_file_names(root: Path, name: str, *, layouts: bool = True) -> list[str]:
     """Les noms des fichiers du domaine présents dans la copie `root`, triés ; sans les
-    mises en page de diagrammes (`.class.yaml`) si `layouts` est faux."""
-    return [f.name for f in domain_files(_directory(root), name) if layouts or f.kind != CLASS_KIND]
+    diagrammes (mises en page `.class.yaml` et diagrammes ajoutés) si `layouts` est faux."""
+    return [
+        f.name
+        for f in domain_files(_directory(root), name)
+        if layouts or f.kind not in (CLASS_KIND, DIAGRAM_KIND)
+    ]
 
 
 # --- Modèle en mémoire ----------------------------------------------------------
@@ -354,6 +376,37 @@ class Layout:
 
     positions: dict[str, Position] = field(default_factory=dict)
     ignored: list[str] = field(default_factory=list)
+
+
+@dataclass
+class DiagramObject:
+    """Un dataset choisi dans un diagramme ajouté : désigné par son domaine et son nom,
+    jamais copié ; sa position s'il en a une."""
+
+    domain: str
+    dataset: str
+    position: Position | None = None
+
+
+@dataclass
+class DiagramLink:
+    """Un lien propre à un diagramme ajouté, entre deux datasets choisis (`(domaine,
+    dataset)`) : purement graphique, il n'est jamais écrit dans un domaine."""
+
+    source: tuple[str, str]
+    target: tuple[str, str]
+    label: str = ""
+
+
+@dataclass
+class AddedDiagram:
+    """Un diagramme ajouté à un domaine (ticket 579e0064). `slug` : le `<nom>` de son
+    fichier, tiré de `name`."""
+
+    slug: str
+    name: str
+    objects: list[DiagramObject] = field(default_factory=list)
+    links: list[DiagramLink] = field(default_factory=list)
 
 
 # --- Schémas --------------------------------------------------------------------
@@ -539,6 +592,58 @@ CLASS_SCHEMA: dict[str, Any] = {
 }
 
 
+_OBJECT_REF = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["domain", "dataset"],
+    "properties": {"domain": _STR, "dataset": _STR},
+}
+
+# `<domaine>.<nom>.diagram.class.yaml` : un diagramme ajouté au domaine (ticket 579e0064,
+# décisions de Gael du 6 décembre 2026). Les datasets choisis y sont seulement référencés
+# (domaine et nom), avec leur position ; les liens issus des relations et des références
+# Ossie n'y sont jamais (reconstruits à chaque ouverture) ; un lien propre au diagramme est
+# purement graphique et ne porte qu'un libellé.
+DIAGRAM_SCHEMA: dict[str, Any] = {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "Ossie-studio — diagramme ajouté à un domaine",
+    "type": "object",
+    "required": ["version", "name"],
+    "additionalProperties": False,
+    "properties": {
+        "version": {"const": DIAGRAM_VERSION},
+        "name": {"type": "string", "minLength": 1},
+        "objects": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["domain", "dataset"],
+                "properties": {
+                    "domain": _STR,
+                    "dataset": _STR,
+                    "position": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "required": ["x", "y"],
+                        "properties": {"x": _NUMBER, "y": _NUMBER},
+                    },
+                },
+            },
+        },
+        "links": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["from", "to"],
+                "properties": {"from": _OBJECT_REF, "to": _OBJECT_REF, "label": _STR},
+            },
+        },
+    },
+}
+
+
 @cache
 def _extend_validator() -> Draft202012Validator:
     return Draft202012Validator(EXTEND_SCHEMA)
@@ -547,6 +652,11 @@ def _extend_validator() -> Draft202012Validator:
 @cache
 def _class_validator() -> Draft202012Validator:
     return Draft202012Validator(CLASS_SCHEMA)
+
+
+@cache
+def _diagram_validator() -> Draft202012Validator:
+    return Draft202012Validator(DIAGRAM_SCHEMA)
 
 
 @cache
@@ -1135,6 +1245,173 @@ def write_layout(
     return layout
 
 
+# --- Diagrammes ajoutés à un domaine (ticket 579e0064) ---------------------------
+
+
+def diagram_slug(name: str) -> str:
+    """Le `<nom>` du fichier d'un diagramme ajouté : le slug de son nom (même règle que
+    pour un dataset), vide si le nom n'a ni lettre ni chiffre exploitable."""
+    return slugify(name, fallback="")
+
+
+def _diagram_document(diagram: AddedDiagram) -> dict[str, Any]:
+    return {
+        "version": DIAGRAM_VERSION,
+        "name": diagram.name,
+        "objects": [
+            {"domain": o.domain, "dataset": o.dataset}
+            | ({"position": dict(o.position)} if o.position else {})
+            for o in diagram.objects
+        ],
+        "links": [
+            {
+                "from": {"domain": link.source[0], "dataset": link.source[1]},
+                "to": {"domain": link.target[0], "dataset": link.target[1]},
+            }
+            | ({"label": link.label} if link.label else {})
+            for link in diagram.links
+        ],
+    }
+
+
+def _diagram_from(slug: str, doc: Any, file: str) -> AddedDiagram:
+    _check(_diagram_validator(), doc, "class_diagram_invalid", file)
+    objects: list[DiagramObject] = []
+    for raw in doc.get("objects") or []:
+        position = position_of(raw["position"]) if "position" in raw else None
+        if "position" in raw and position is None:
+            raise DomainError("class_diagram_invalid", f"{file} : position : nombre non fini")
+        objects.append(DiagramObject(raw["domain"], raw["dataset"], position))
+    links = [
+        DiagramLink(
+            (raw["from"]["domain"], raw["from"]["dataset"]),
+            (raw["to"]["domain"], raw["to"]["dataset"]),
+            str(raw.get("label") or ""),
+        )
+        for raw in doc.get("links") or []
+    ]
+    return AddedDiagram(slug, doc["name"], objects, links)
+
+
+def _added_files(root: Path, domain: Domain) -> list[DomainFile]:
+    return [f for f in domain_files(_directory(root), domain.name) if f.kind == DIAGRAM_KIND]
+
+
+def list_added_diagrams(root: Path, domain: Domain) -> list[tuple[str, AddedDiagram | DomainError]]:
+    """Les diagrammes ajoutés au domaine, par slug, triés ; un fichier illisible ou invalide
+    est rendu comme l'erreur qu'il lève (l'écran le signale, rien ne casse)."""
+    out: list[tuple[str, AddedDiagram | DomainError]] = []
+    for file in _added_files(root, domain):
+        try:
+            doc = _load(root / DOMAINS_DIR / file.name)
+            out.append((file.dataset, _diagram_from(file.dataset, doc, file.name)))
+        except DomainError as exc:
+            out.append((file.dataset, exc))
+    return out
+
+
+def read_added_diagram(root: Path, domain: Domain, slug: str) -> AddedDiagram | None:
+    """Le diagramme ajouté de ce slug, None s'il n'existe pas. Un fichier invalide lève
+    DomainError (`class_diagram_invalid`, avec la règle en cause)."""
+    if not _NAME.fullmatch(slug):
+        return None
+    if not any(f.dataset == slug for f in _added_files(root, domain)):
+        return None
+    name = diagram_file(domain.name, slug)
+    return _diagram_from(slug, _load(root / DOMAINS_DIR / name), name)
+
+
+def _clean_diagram(diagram: AddedDiagram) -> AddedDiagram:
+    """Le diagramme tel qu'il s'écrit : un dataset choisi une seule fois, une position en
+    nombres finis (sinon `diagram_position_invalid`), un lien dont les deux bouts sont des
+    datasets choisis (un lien vers un dataset retiré du diagramme part avec lui), sans
+    doublon."""
+    objects: list[DiagramObject] = []
+    seen: set[tuple[str, str]] = set()
+    for o in diagram.objects:
+        if not is_valid_domain_name(o.domain) or not o.dataset:
+            raise DomainError("class_diagram_object_invalid", f"{o.domain}/{o.dataset}")
+        if (o.domain, o.dataset) in seen:
+            continue
+        seen.add((o.domain, o.dataset))
+        position = None
+        if o.position is not None:
+            position = position_of(o.position)
+            if position is None:
+                raise DomainError("diagram_position_invalid", f"{o.domain}/{o.dataset}")
+        objects.append(DiagramObject(o.domain, o.dataset, position))
+    links: list[DiagramLink] = []
+    for link in diagram.links:
+        kept = DiagramLink(link.source, link.target, link.label.strip())
+        if link.source in seen and link.target in seen and kept not in links:
+            links.append(kept)
+    return AddedDiagram(diagram.slug, diagram.name.strip(), objects, links)
+
+
+def write_added_diagram(
+    root: Path, domain: Domain, diagram: AddedDiagram, previous: str | None = None
+) -> AddedDiagram:
+    """Écrit le diagramme ajouté dans la copie `root` (le brouillon) ; `previous` : son
+    slug d'avant, quand il est renommé (l'ancien fichier est supprimé). Le slug vient du
+    nom : un nom sans slug est refusé (`class_diagram_name_invalid`), un slug déjà pris par
+    un autre diagramme du domaine aussi (`class_diagram_name_taken`). Rien d'autre n'est
+    touché : ni le domaine, ni les domaines des datasets choisis."""
+    slug = diagram_slug(diagram.name)
+    if not slug:
+        raise DomainError("class_diagram_name_invalid", diagram.name)
+    taken = {f.dataset for f in _added_files(root, domain)}
+    if slug != previous and slug in taken:
+        raise DomainError("class_diagram_name_taken", slug)
+    clean = _clean_diagram(AddedDiagram(slug, diagram.name, diagram.objects, diagram.links))
+    doc = _diagram_document(clean)
+    target = diagram_file(domain.name, slug)
+    _check(_diagram_validator(), doc, "class_diagram_invalid", target)
+    base = _writable_base(root)
+    _own_target(base / target)
+    base.mkdir(parents=True, exist_ok=True)
+    write_document(base / target, doc, dump_schema)
+    if previous is not None and previous != slug and previous in taken:
+        _own_target(base / diagram_file(domain.name, previous)).unlink()
+    return clean
+
+
+def delete_added_diagram(root: Path, domain: Domain, slug: str) -> bool:
+    """Supprime le diagramme ajouté ; False s'il n'existe pas."""
+    if not any(f.dataset == slug for f in _added_files(root, domain)):
+        return False
+    _own_target(_writable_base(root) / diagram_file(domain.name, slug)).unlink()
+    return True
+
+
+def _follow_added_diagrams(
+    base: Path, files: list[DomainFile], domain: Domain, renames: Mapping[str, str]
+) -> None:
+    """Un dataset renommé est renommé dans les diagrammes ajoutés du même domaine (objets et
+    liens). Un dataset retiré y reste : sa boîte est dite « introuvable » à l'ouverture. Un
+    fichier illisible ou invalide n'est pas touché."""
+    if not renames:
+        return
+
+    def moved(ref: tuple[str, str]) -> tuple[str, str]:
+        return (ref[0], renames.get(ref[1], ref[1])) if ref[0] == domain.name else ref
+
+    for file in files:
+        if file.kind != DIAGRAM_KIND:
+            continue
+        try:
+            diagram = _diagram_from(file.dataset, _load(base / file.name), file.name)
+        except DomainError:
+            continue
+        objects = [
+            DiagramObject(*moved((o.domain, o.dataset)), o.position) for o in diagram.objects
+        ]
+        links = [DiagramLink(moved(lk.source), moved(lk.target), lk.label) for lk in diagram.links]
+        if objects == diagram.objects and links == diagram.links:
+            continue
+        doc = _diagram_document(AddedDiagram(diagram.slug, diagram.name, objects, links))
+        write_document(_own_target(base / file.name), doc, dump_schema)
+
+
 def _follow_layouts(base: Path, files: list[DomainFile], domain: Domain) -> None:
     """Les mises en page suivent les datasets du domaine qu'on vient d'écrire (`files` :
     ses fichiers d'avant l'écriture). Dans chaque fichier, la position d'un dataset
@@ -1144,6 +1421,7 @@ def _follow_layouts(base: Path, files: list[DomainFile], domain: Domain) -> None
     ou invalide n'est pas réécrit et ne bloque pas l'écriture du domaine : il suit
     seulement son dataset."""
     renames, domain.renames = domain.renames, {}
+    _follow_added_diagrams(base, files, domain, renames)
     known = {d.name for d in domain.datasets}
     slugs = {dataset_slug(name) for name in known}
     moved = {dataset_slug(old): new for old, new in renames.items() if new in known}

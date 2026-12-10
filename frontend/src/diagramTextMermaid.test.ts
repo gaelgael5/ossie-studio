@@ -73,18 +73,13 @@ describe('texte Mermaid généré par le backend pour urban-class', () => {
     expect(parsed.diagramType).toMatch(name.startsWith('er/') ? /^er$/ : /^class(Diagram)?$/)
   })
 
-  it('entité-relation : Mermaid comprend les entités, les clés et le sens des relations', async () => {
+  it('entité-relation : Mermaid comprend les entités et le sens des relations', async () => {
     const db = await understood<ErDb>(textOf('er/expedition.mmd'))
     const entities = db.getEntities()
     expect([...entities.keys()]).toEqual(['Colis', 'Commande', 'Tarif'])
-    expect(
-      entities.get('Colis')?.attributes.map((a) => [a.type, a.name, (a.keys ?? []).join(',')]),
-    ).toEqual([
-      ['Integer', 'id', 'PK'],
-      ['Integer', 'commande_id', 'FK'],
-      ['String', 'pays', 'FK'],
-      ['String', 'mode', 'FK'],
-    ])
+    // Entités « par référence » (ticket 5d908702) : le texte ne porte aucun attribut, le
+    // contenu vient du dataset au chargement.
+    expect([...entities.values()].map((e) => e.attributes)).toEqual([[], [], []])
     // `Colis }o--|| Commande` : plusieurs colis (côté gauche) pour une seule commande.
     expect(
       db.getRelationships().map((r) => [r.roleA, r.relSpec.cardB, r.relSpec.cardA]),
@@ -99,18 +94,14 @@ describe('texte Mermaid généré par le backend pour urban-class', () => {
     expect([...entities].map(([id, e]) => [id, e.alias])).toEqual([
       ['Client_web', 'Client web'],
       ['class_', 'class'],
-      ['end_', 'end'],
+      // Un dataset virtuel est marqué dans son libellé.
+      ['end_', 'end (virtuel)'],
       ['D_1er_essai', '1er essai'],
       ['Ete', 'Été'],
       ['Client_web_2', 'Client-web'],
       ['ONE_', 'ONE'],
       ['Taux', 'Taux \uff05'],
     ])
-    // Le nom d'origine d'une colonne renommée est gardé en commentaire.
-    expect(entities.get('Client_web')?.attributes[1]).toMatchObject({
-      name: 'date_de_creation',
-      comment: 'date de création',
-    })
   })
 
   it('classes : Mermaid comprend les attributs, les cardinalités et les libellés', async () => {
