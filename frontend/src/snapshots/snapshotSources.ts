@@ -182,6 +182,10 @@ const SOURCES: Record<SnapshotGenre, GenreSource> = {
   // le serveur à chaque ouverture, avec ses positions rangées ; le contenu des boîtes vient des
   // schémas des datasets, lus dans la même vue. Couleurs claires de l'export (thème par défaut
   // du standard) : l'image ne dépend pas de l'apparence de l'écran de qui la calcule.
+  // Constaté dans Chromium le 10 décembre 2026 : l'export d'urban-class 1.1.0 ne dessine pas
+  // le contenu résolu des boîtes par référence (titres seuls), alors que l'écran le montre.
+  // Ticket du backlog urban-class 3e20ee3d. Ossie attend tout de même la résolution : le jour
+  // où l'export la reprend, l'image montre les attributs sans changement ici.
   classes: {
     tag: CLASS_TAG,
     define: loadUrbanClass,
