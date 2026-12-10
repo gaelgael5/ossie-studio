@@ -107,6 +107,25 @@ describe('Schémas complémentaires sur la fiche du contrat (ticket 91d29a37)', 
     })
   })
 
+  it('ajouter un schéma : la clé se déduit du nom, jusqu’à ce qu’on la tape soi-même', async () => {
+    const calls = setup()
+    await userEvent.click(within(await section()).getByRole('button', { name: '+ Ajouter un schéma' }))
+    const dialog = screen.getByRole('dialog', { name: 'Ajouter un schéma complémentaire' })
+    const key = within(dialog).getByRole('textbox', { name: /Clé/ })
+    await userEvent.type(within(dialog).getByRole('textbox', { name: 'Nom' }), 'Commande annulée (v2)')
+    expect(key).toHaveValue('commande-annulee-v2')
+    // Clé retouchée à la main : le nom ne la change plus.
+    await userEvent.clear(key)
+    await userEvent.type(key, 'Annulation ')
+    await userEvent.type(within(dialog).getByRole('textbox', { name: 'Nom' }), ' bis')
+    expect(key).toHaveValue('annulation-')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Ajouter le schéma' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === `${BASE}/CTR-A/schemas`)).toBe(true))
+    const post = calls.find((c) => c.method === 'POST' && c.path === `${BASE}/CTR-A/schemas`)!
+    // Le tiret laissé en fin de saisie est retiré à l'envoi.
+    expect(JSON.parse(post.body!)).toMatchObject({ key: 'annulation', name: 'Commande annulée (v2) bis' })
+  })
+
   it('contrat sans version (non téléchargeable, 08/12/2026) : l’opération se saisit', async () => {
     const bare = { ...DETAIL, versions: [], versions_deposited: 0, operations: [], schemas: [] }
     const calls = setup({ [`GET ${BASE}/CTR-A`]: { body: bare } })
