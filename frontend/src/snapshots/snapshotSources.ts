@@ -3,6 +3,8 @@ import type { SnapshotGenre, SnapshotSource } from '../apiClient'
 import { ARCHIMATE_TAG, loadUrbanArchimate } from '../cartographie/urbanArchimate'
 import type { ArchimateElement } from '../cartographie/urbanArchimate'
 import { exportSession } from '../cartographie/urbanExport'
+import { SEQUENCE_TAG, loadUrbanSequence } from '../cartographie/urbanSequence'
+import type { SequenceElement } from '../cartographie/urbanSequence'
 
 // D'où vient le dessin d'un cliché. Le composant du genre est chargé avec :
 // - la version PUBLIÉE du document pour prendre un cliché (ticket 713ea657) : un lecteur
@@ -10,8 +12,7 @@ import { exportSession } from '../cartographie/urbanExport'
 // - le contenu qui VA être publié (la vue avec le brouillon) pour le recalculer à la
 //   publication (ticket 417b9411), quelle que soit la vue choisie à l'écran.
 // Le composant rend son SVG complet par le standard d'export urban-* ; le cadre en découpe la
-// zone (`snapshotFrame.ts`). Un genre ajouté plus tard (séquences, BPMN, DMN, classes)
-// s'enregistre ici.
+// zone (`snapshotFrame.ts`). Chaque genre s'enregistre ici (séquences : ticket f67dbc4b).
 
 export interface Drawing {
   /** Le SVG complet du dessin, en coordonnées du dessin. */
@@ -45,6 +46,18 @@ const SOURCES: Record<SnapshotGenre, GenreSource> = {
       const archimate = element as ArchimateElement
       archimate.readOnly = true
       await archimate.loadModel(model)
+    },
+  },
+  // Ticket f67dbc4b : une seule vue, le diagramme entier. Couleurs par défaut du composant
+  // (thème « light ») : l'image ne dépend pas de l'apparence de l'écran de qui la calcule.
+  sequences: {
+    tag: SEQUENCE_TAG,
+    define: loadUrbanSequence,
+    fill: async (element, at, source) => {
+      const content = await api.cartoSequenceContent(at.spaceId, at.branchId, at.key, source)
+      const sequence = element as SequenceElement
+      sequence.readonly = true
+      sequence.setSource({ mermaid: content.mermaid, extend: content.extend })
     },
   },
 }

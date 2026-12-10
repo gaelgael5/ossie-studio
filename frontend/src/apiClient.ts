@@ -5675,8 +5675,8 @@ function specPath(spaceId: string, branchId: string, key: string, version: strin
 
 // --- Clichés d'un diagramme exposé sur un site tiers (ticket 713ea657) -------------------
 
-/** Genres de diagramme exposables, tels que le serveur les nomme. */
-export type SnapshotGenre = 'modeles'
+/** Genres de diagramme exposables, tels que le serveur les nomme (séquences : ticket f67dbc4b). */
+export type SnapshotGenre = 'modeles' | 'sequences'
 
 export interface SnapshotFrameValue {
   cx: number
@@ -7056,10 +7056,11 @@ export const api = {
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/sequences/${encodeURIComponent(key)}`,
       { method: 'DELETE' },
     ),
-  /** Le Mermaid, l'annexe et les objets cités (noms à jour), pour l'éditeur `urban-sequence`. */
-  cartoSequenceContent: (spaceId: string, branchId: string, key: string) =>
+  /** Le Mermaid, l'annexe et les objets cités (noms à jour), pour l'éditeur `urban-sequence`.
+   * `view` impose la vue lue pour un cliché (ticket f67dbc4b), comme pour un modèle. */
+  cartoSequenceContent: (spaceId: string, branchId: string, key: string, view?: SnapshotSource) =>
     apiFetch<CartoSequenceContent>(
-      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/sequences/${encodeURIComponent(key)}/contenu`,
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/sequences/${encodeURIComponent(key)}/contenu${view ? `?view=${view}` : ''}`,
     ),
   /** La boîte à outils de l'éditeur : les objets et les relations Flux de l'espace. */
   getCartoSequenceToolbox: (spaceId: string, branchId: string, key: string) =>

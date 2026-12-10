@@ -7,15 +7,24 @@ DMN, classes) s'enregistre ici.
 
 L'empreinte est calculée sur les fichiers du document eux-mêmes, jamais sur son fichier de
 pointeurs : ajouter ou retirer un cliché ne change pas l'empreinte (ticket 417b9411,
-« un changement du seul fichier extend ne déclenche pas de resynchronisation »).
+« un changement du seul fichier extend ne déclenche pas de resynchronisation »). Une
+séquence (ticket f67dbc4b) tient ses pointeurs dans son annexe, qui porte aussi du contenu
+dessiné (références des items, objets liés) : l'annexe compte, sans sa clé `cliches`.
+
+La clé d'un document de cartographie (séquence, processus, décision) est en majuscules et
+ses fichiers en minuscules : `canonical` donne la clé sous laquelle un cliché est rangé,
+quelle que soit la forme reçue de l'écran, pour que la publication retrouve ses clichés.
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+
+import yaml
 
 from ossie_studio.cartographie.diagram import (
     GRAPHIC_SUFFIX,
@@ -24,8 +33,20 @@ from ossie_studio.cartographie.diagram import (
     diagram_path,
     graphic_path,
 )
+from ossie_studio.cartographie.model import is_valid_key
+from ossie_studio.cartographie.sequence import (
+    ANNEX_SUFFIX,
+    DETAIL_KEY,
+    NAME_KEY,
+    ORIGIN_KEY,
+    SEQUENCE_SUFFIX,
+    SEQUENCES_DIR,
+    annex_path,
+    sequence_path,
+)
 from ossie_studio.schema_extend import EXTEND_SUFFIX
 from ossie_studio.slugs import is_valid_slug
+from ossie_studio.snapshots.pointers import POINTERS_KEY
 
 
 @dataclass(frozen=True)
@@ -43,6 +64,11 @@ class Genre:
     # Le document se dessine en plusieurs vues (un modèle ArchiMate) : la vue cadrée fait
     # partie des paramètres du cliché.
     has_views: bool = False
+    # La clé sous laquelle un cliché est rangé (majuscules pour la cartographie).
+    canonical: Callable[[str], str] = str
+    # Quand le fichier des pointeurs est aussi un fichier du document (annexe d'une
+    # séquence) : ses clés que le dessin ne lit pas, hors de l'empreinte.
+    undrawn: frozenset[str] = frozenset({POINTERS_KEY})
 
     def document(self, key: str) -> str:
         return self.files(key)[0]
@@ -57,7 +83,10 @@ def _model_pointers(slug: str) -> str:
 
 
 def _key_in(
-    folder: str, suffixes: tuple[str, ...], valid: Callable[[str], bool]
+    folder: str,
+    suffixes: tuple[str, ...],
+    valid: Callable[[str], bool],
+    canonical: Callable[[str], str] = str,
 ) -> Callable[[str], str | None]:
     def key_of(path: str) -> str | None:
         name = path.removeprefix(f"{folder}/")
@@ -65,14 +94,20 @@ def _key_in(
             return None
         for suffix in suffixes:
             if name.endswith(suffix):
-                key = name.removesuffix(suffix)
+                key = canonical(name.removesuffix(suffix))
                 return key if valid(key) else None
         return None
 
     return key_of
 
 
+def _upper_key(key: str) -> bool:
+    """Une clé de cartographie, reçue en majuscules ou en minuscules (nom de fichier)."""
+    return is_valid_key(key.upper())
+
+
 MODELS = "modeles"
+SEQUENCES = "sequences"
 
 GENRES: dict[str, Genre] = {
     g.slug: g
@@ -85,6 +120,19 @@ GENRES: dict[str, Genre] = {
             is_valid_slug,
             _key_in(MODELS_DIR, (MODEL_SUFFIX, GRAPHIC_SUFFIX), is_valid_slug),
             has_views=True,
+        ),
+        # Ticket f67dbc4b : le Mermaid et son annexe ; les pointeurs vont dans l'annexe. Le
+        # nom, le rattachement et l'origine sont des clés d'Ossie que le composant ne
+        # dessine pas : les changer ne demande pas de recalcul.
+        Genre(
+            SEQUENCES,
+            "cartographie:read",
+            lambda key: (sequence_path(key), annex_path(key)),
+            annex_path,
+            _upper_key,
+            _key_in(SEQUENCES_DIR, (SEQUENCE_SUFFIX, ANNEX_SUFFIX), is_valid_key, str.upper),
+            canonical=str.upper,
+            undrawn=frozenset({POINTERS_KEY, NAME_KEY, DETAIL_KEY, ORIGIN_KEY}),
         ),
     )
 }
@@ -101,18 +149,37 @@ def fingerprint(root: Path, genre: Genre, key: str) -> str | None:
     main = root / files[0]
     if main.is_symlink() or not main.is_file():
         return None
+    pointers = genre.pointers(key)
     digest = hashlib.sha256()
     for rel in files:
         path = root / rel
         digest.update(rel.encode("utf-8") + b"\0")
         if path.is_symlink():
             digest.update(b"\x01link")
-        elif path.is_file():
-            digest.update(path.read_bytes())
         else:
-            digest.update(b"\x01absent")
+            data = path.read_bytes() if path.is_file() else None
+            if data is not None and rel == pointers:
+                data = _drawn(data, genre.undrawn) or None
+            digest.update(b"\x01absent" if data is None else data)
         digest.update(b"\0")
     return digest.hexdigest()
+
+
+def _drawn(data: bytes, undrawn: frozenset[str]) -> bytes:
+    """Ce que le dessin lit d'un fichier qui tient aussi les pointeurs (annexe d'une
+    séquence) : sa forme lue sans les clés `undrawn`, en JSON stable ; vide s'il ne porte
+    rien d'autre (le premier cliché d'une séquence sans annexe la crée : rien n'a changé).
+    Illisible : tel quel."""
+    try:
+        value = yaml.safe_load(data.decode("utf-8"))
+    except (yaml.YAMLError, UnicodeDecodeError):
+        return data
+    if not isinstance(value, dict):
+        return data
+    rest = {k: v for k, v in value.items() if k not in undrawn}
+    if not rest:
+        return b""
+    return json.dumps(rest, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")
 
 
 def document_of(path: str) -> tuple[Genre, str] | None:

@@ -1,0 +1,111 @@
+"""Les genres exposables au-delà des modèles (epic be2785a7) : séquences (ticket f67dbc4b).
+
+Une séquence tient ses pointeurs dans son annexe (`<clé>.extend.yaml`), qui porte aussi du
+contenu dessiné (références des items, objets liés au diagramme) : l'empreinte suit l'annexe
+sans sa clé `cliches`. Les clés d'une séquence sont en majuscules, ses fichiers en
+minuscules : la clé d'un cliché est toujours la clé canonique."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from ossie_studio.cartographie.sequence import save_sequence
+from ossie_studio.snapshots.genres import GENRES, document_of, fingerprint, genre_of
+from ossie_studio.snapshots.pointers import add_pointer, read_pointers, remove_pointer
+from ossie_studio.snapshots.store import new_snapshot_id
+from ossie_studio.snapshots.sync import touched_documents
+
+SEQUENCES = "sequences"
+MERMAID = "sequenceDiagram\n  participant A\n  participant B\n  A->>B: appel\n"
+ANNEX = "version: 1\nnom: Séquence de test\nitems: {}\n"
+
+
+def _sequence(root: Path, annex: str | None = ANNEX) -> None:
+    folder = root / "cartographie" / "sequences"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "seq-test.mmd").write_text(MERMAID)
+    if annex is not None:
+        (folder / "seq-test.extend.yaml").write_text(annex)
+
+
+def test_sequence_cle_canonique_et_fichiers() -> None:
+    genre = genre_of(SEQUENCES)
+    assert genre is not None and genre is GENRES[SEQUENCES]
+    assert genre.read_capability == "cartographie:read"
+    assert not genre.has_views
+    assert genre.canonical("seq-test") == "SEQ-TEST"
+    assert genre.valid_key("SEQ-TEST") and genre.valid_key("seq-test")
+    assert not genre.valid_key("../x") and not genre.valid_key("")
+    assert genre.document("SEQ-TEST") == "cartographie/sequences/seq-test.mmd"
+    assert genre.pointers("SEQ-TEST") == "cartographie/sequences/seq-test.extend.yaml"
+    assert document_of("cartographie/sequences/seq-test.mmd") == (genre, "SEQ-TEST")
+    # L'annexe est du contenu dessiné : elle désigne le document.
+    assert document_of("cartographie/sequences/seq-test.extend.yaml") == (genre, "SEQ-TEST")
+    assert document_of("cartographie/sequences/sous/seq-test.mmd") is None
+    assert document_of("cartographie/sequences/seq-test.txt") is None
+
+
+def test_sequence_empreinte_suit_l_annexe_jamais_ses_pointeurs(tmp_path: Path) -> None:
+    genre = GENRES[SEQUENCES]
+    assert fingerprint(tmp_path, genre, "SEQ-TEST") is None
+    _sequence(tmp_path)
+    first = fingerprint(tmp_path, genre, "SEQ-TEST")
+    assert first is not None
+    rel = genre.pointers("SEQ-TEST")
+    guid = new_snapshot_id()
+    add_pointer(tmp_path, rel, guid)
+    text = (tmp_path / rel).read_text()
+    assert "nom: Séquence de test" in text and guid in text
+    assert fingerprint(tmp_path, genre, "SEQ-TEST") == first
+    remove_pointer(tmp_path, rel, guid)
+    assert read_pointers(tmp_path, rel) == []
+    assert (tmp_path / rel).is_file()
+    assert fingerprint(tmp_path, genre, "SEQ-TEST") == first
+    # Le nom, le rattachement et l'origine sont à Ossie : le composant ne les dessine pas.
+    renamed = ANNEX.replace("Séquence de test", "Autre nom") + "detaille: interaction/INT-A\n"
+    (tmp_path / rel).write_text(renamed)
+    assert fingerprint(tmp_path, genre, "SEQ-TEST") == first
+    # Une référence posée sur un item est dessinée (un marqueur) : l'empreinte change.
+    linked = ANNEX.replace(
+        "items: {}", "items:\n  A:\n    reference: {cle: APP-A, type: application}"
+    )
+    (tmp_path / rel).write_text(linked)
+    assert fingerprint(tmp_path, genre, "SEQ-TEST") not in (None, first)
+    # Le Mermaid aussi, bien sûr.
+    _sequence(tmp_path)
+    (tmp_path / "cartographie" / "sequences" / "seq-test.mmd").write_text(
+        MERMAID + "  B-->>A: retour\n"
+    )
+    assert fingerprint(tmp_path, genre, "SEQ-TEST") not in (None, first)
+
+
+def test_sequence_sans_annexe_puis_premier_cliche(tmp_path: Path) -> None:
+    """Une séquence sans annexe : le premier cliché la crée (sans rien d'autre que ses
+    pointeurs), et l'empreinte ne bouge pas."""
+    genre = GENRES[SEQUENCES]
+    _sequence(tmp_path, annex=None)
+    first = fingerprint(tmp_path, genre, "SEQ-TEST")
+    add_pointer(tmp_path, genre.pointers("SEQ-TEST"), new_snapshot_id())
+    assert fingerprint(tmp_path, genre, "SEQ-TEST") == first
+
+
+def test_enregistrer_une_sequence_garde_ses_pointeurs(tmp_path: Path) -> None:
+    """L'éditeur (ou un agent) rend l'annexe sans les pointeurs, ou avec d'autres : ceux du
+    fichier restent, seuls les clichés les écrivent."""
+    _sequence(tmp_path)
+    rel = GENRES[SEQUENCES].pointers("SEQ-TEST")
+    guid = new_snapshot_id()
+    add_pointer(tmp_path, rel, guid)
+    for sent in ({"version": 1, "items": {}}, {"version": 1, "items": {}, "cliches": []}):
+        save_sequence(tmp_path, "SEQ-TEST", MERMAID, {**sent, "nom": "Autre"}, create=False)
+        assert read_pointers(tmp_path, rel) == [guid]
+    assert "nom: Autre" in (tmp_path / rel).read_text()
+
+
+def test_annexe_seule_touchee_document_touche_sans_resynchroniser(tmp_path: Path) -> None:
+    """L'annexe d'une séquence désigne son document (elle porte du contenu) ; un changement
+    de ses seuls pointeurs garde l'empreinte, donc ne demande aucun recalcul."""
+    assert touched_documents(["cartographie/sequences/seq-test.extend.yaml"]) == {
+        (SEQUENCES, "SEQ-TEST")
+    }
+    assert touched_documents(["cartographie/modeles/vue.extend.yaml"]) == set()

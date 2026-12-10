@@ -98,11 +98,14 @@ def snapshot_store(request: Request) -> SnapshotStore:
 # --- Garde et lecture du document --------------------------------------------------------
 
 
-def _genre(slug: str, key: str) -> Genre:
+def _genre(slug: str, key: str) -> tuple[Genre, str]:
+    """Le genre et la clé sous laquelle ses clichés sont rangés : une séquence arrive de
+    l'écran en majuscules ou en minuscules, la publication la retrouve en majuscules
+    (ticket f67dbc4b). 404 pour un genre inconnu ou une clé invalide."""
     genre = genre_of(slug)
     if genre is None or not genre.valid_key(key):
         raise ApiError("not_found", status_code=404)
-    return genre
+    return genre, genre.canonical(key)
 
 
 async def _capabilities(conn: ConnDep, user: User, space_id: uuid.UUID, genre: Genre) -> set[str]:
@@ -157,7 +160,7 @@ async def list_snapshots(
     d'exposer, les tailles du cadre. Un pointeur sans entrée d'index est rendu « lost » ;
     une entrée sans pointeur (pointeur pas encore publié, ou brouillon abandonné) reste
     listée."""
-    kind = _genre(genre, key)
+    kind, key = _genre(genre, key)
     held = await _capabilities(conn, user, space_id, kind)
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
     published: str | None = await _read(
@@ -241,7 +244,7 @@ async def create_snapshot(
     publiée du document. Elle est contrôlée, rangée sur le volume des clichés avec son
     entrée d'index, et son GUID est ajouté au `<document>.extend.yaml` dans le brouillon
     de la personne. Rend le cliché et l'adresse de son lien."""
-    kind = _genre(genre, key)
+    kind, key = _genre(genre, key)
     held = await _capabilities(conn, user, space_id, kind)
     if EXPOSE not in held:
         raise ApiError("forbidden", status_code=403)
@@ -433,14 +436,15 @@ async def delete_snapshot(
     if snapshot is not None:
         found = genre_of(snapshot.genre)
         same_place = (snapshot.space_id, snapshot.branch_id) == (str(space_id), str(branch_id))
-        asked = genre is None or (genre, key) == (snapshot.genre, snapshot.key)
+        place = (genre, found.canonical(key or "")) if found is not None else None
+        asked = genre is None or place == (snapshot.genre, snapshot.key)
         if found is None or not same_place or not asked:
             raise ApiError("not_found", status_code=404)
         kind, doc_key = found, snapshot.key
     elif genre is None or key is None:
         raise ApiError("not_found", status_code=404)
     else:
-        kind, doc_key = _genre(genre, key), key
+        kind, doc_key = _genre(genre, key)
     held = await _capabilities(conn, user, space_id, kind)
     if EXPOSE not in held:
         raise ApiError("forbidden", status_code=403)
