@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useRef, useState } from 'react'
+import { Suspense, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
@@ -432,7 +432,7 @@ function VersionRow({
   const { t } = useTranslation()
   const [confirming, setConfirming] = useState(false)
   return (
-    <tr>
+    <tr {...clickableRow(version.available, shown, onShow)}>
       <td className="mono">{version.name}</td>
       <td>
         {version.url ? (
@@ -458,9 +458,6 @@ function VersionRow({
       </td>
       <td>
         <span className="row">
-          <button type="button" className="btn btn-sm" disabled={!version.available} aria-pressed={shown} onClick={onShow}>
-            {shown ? t('contratHide') : t('contratShow')}
-          </button>
           {version.available ? (
             <a className="btn btn-sm" href={downloadUrl} download>
               {t('contratDownload')}
@@ -509,6 +506,27 @@ function VersionRow({
       </td>
     </tr>
   )
+}
+
+/** Ligne de version ou de document : toute la ligne ouvre (ou referme) sa vue, au clic
+ * ou à Entrée — pas de bouton « Afficher » (Gael, 10/12/2026 ; convention des lignes
+ * cliquables). Un clic sur un bouton ou un lien de la ligne (Télécharger, Retirer, adresse
+ * d'origine…) fait son action à lui, sans ouvrir la vue.
+ * Une version ou un document absent (disparu de raw) ne s'ouvre pas : ligne inerte. */
+function clickableRow(available: boolean, shown: boolean, toggle: () => void) {
+  if (!available) return {}
+  return {
+    className: `row-clickable${shown ? ' selected' : ''}`,
+    tabIndex: 0,
+    'aria-expanded': shown,
+    onClick: (e: MouseEvent<HTMLTableRowElement>) => {
+      if ((e.target as HTMLElement).closest('a, button, input, select, textarea, label')) return
+      toggle()
+    },
+    onKeyDown: (e: KeyboardEvent<HTMLTableRowElement>) => {
+      if (e.key === 'Enter' && e.target === e.currentTarget) toggle()
+    },
+  }
 }
 
 // Swagger UI pèse plusieurs centaines de Ko : il n'est chargé qu'à l'ouverture de son onglet.
@@ -906,7 +924,7 @@ function DocumentRow({
   const { t } = useTranslation()
   const [confirming, setConfirming] = useState(false)
   return (
-    <tr>
+    <tr {...clickableRow(document.available, shown, onShow)}>
       <td className="mono">{document.key}</td>
       <td>{document.subject}</td>
       <td className="mono">{document.version}</td>
@@ -927,9 +945,6 @@ function DocumentRow({
       </td>
       <td>
         <span className="row">
-          <button type="button" className="btn btn-sm" disabled={!document.available} aria-pressed={shown} onClick={onShow}>
-            {shown ? t('contratHide') : t('contratShow')}
-          </button>
           {editable && document.origin === 'raw' ? (
             <BusyButton type="button" className="btn btn-sm" busy={migrating} busyText={t('contratMigrating')} onClick={onMigrate}>
               {t('contratMigrate')}
