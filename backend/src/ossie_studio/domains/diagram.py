@@ -328,13 +328,15 @@ def er_diagram(
     domains: Mapping[str, Domain],
     hand_links: Iterable[HandLink] = (),
     whole: Mapping[str, Domain] | None = None,
+    home: str | None = None,
 ) -> DomainDiagram:
     """Le diagramme entité-relation de ces boîtes : leurs entités, dans l'ordre donné, puis
     les relationships et les références de leurs domaines dont les deux bouts sont dessinés,
     puis les liens propres au diagramme. Une relationship ou une référence dont un bout
     n'est pas dans son domaine est nommée dans `skipped`. `whole` : les domaines entiers,
     quand `domains` n'en garde qu'une partie — l'empreinte porte le schéma que rendra le
-    délégué, calculé sur le domaine entier."""
+    délégué, calculé sur le domaine entier. `home` : le domaine du diagramme ; le libellé
+    d'une boîte d'un autre domaine commence par le nom de son domaine."""
     taken: set[str] = set()
     ids: dict[str, str] = {}
     entities: list[DiagramEntity] = []
@@ -348,6 +350,8 @@ def er_diagram(
             label = dataset_label(box.found)
         else:
             label = f"{box.dataset} {MISSING_MARK}"
+        if home is not None and box.domain != home:
+            label = f"{box.domain} / {label}"
         consultable = box.found.consultable if box.found is not None else True
         exists = box.found is not None
         entities.append(DiagramEntity(ids[key], box.domain, box.dataset, consultable, key, exists))
@@ -463,12 +467,14 @@ def chosen_diagram(
     objects: Sequence[tuple[str, str]],
     domains: Mapping[str, Domain | None],
     hand_links: Iterable[HandLink] = (),
+    home: str | None = None,
 ) -> DomainDiagram:
     """Le diagramme ajouté à un domaine (ticket 579e0064) : les datasets choisis
     (`(domaine, dataset)`, dans l'ordre), les liens de leurs domaines entre eux, reconstruits
     à chaque ouverture, et les liens propres au diagramme. Un dataset (ou un domaine)
-    introuvable donne une boîte « (introuvable) », sans contenu. Les positions s'y rangent
-    par clé de dataset (`<domaine>/<dataset>`)."""
+    introuvable donne une boîte « (introuvable) », sans contenu ; une boîte d'un autre
+    domaine que `home` porte le nom de son domaine. Les positions s'y rangent par clé de
+    dataset (`<domaine>/<dataset>`)."""
     boxes: list[Box] = []
     views: dict[str, Domain] = {}
     for domain_name, name in objects:
@@ -483,4 +489,4 @@ def chosen_diagram(
     present = {dataset_key(b.domain, b.dataset) for b in boxes}
     links = [h for h in hand_links if h.source in present and h.target in present]
     whole = {name: d for name, d in domains.items() if d is not None}
-    return er_diagram(boxes, views, links, whole)
+    return er_diagram(boxes, views, links, whole, home)

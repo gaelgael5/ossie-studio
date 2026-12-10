@@ -1644,7 +1644,7 @@ def _other_domains(root: Path, diagram: AddedDiagram) -> dict[str, Domain | None
 
 
 def _added_payload(
-    diagram: AddedDiagram, domains: Mapping[str, Domain | None]
+    home: str, diagram: AddedDiagram, domains: Mapping[str, Domain | None]
 ) -> dict[str, object]:
     """Le diagramme ajouté : ce qui est rangé (nom, datasets choisis, liens propres) et le
     diagramme à dessiner, positions comprises (par clé de dataset)."""
@@ -1670,7 +1670,7 @@ def _added_payload(
             }
             for lk in diagram.links
         ],
-        "diagram": chosen_diagram(objects, domains, hands).payload(positions),
+        "diagram": chosen_diagram(objects, domains, hands, home).payload(positions),
     }
 
 
@@ -1743,7 +1743,7 @@ async def get_class_diagram(
         diagram = read_added_diagram(root, domain, slug)
         if diagram is None:
             raise _AddedNotFound(slug)
-        return _added_payload(diagram, _other_domains(root, diagram))
+        return _added_payload(domain.name, diagram, _other_domains(root, diagram))
 
     result: dict[str, object] = await _added_result(ctx.read(read), name, slug)
     return result
@@ -1762,7 +1762,7 @@ async def _write_added(
     def write(root: Path) -> None:
         domain = _read_or_raise(root, name)
         diagram = change(root, domain)
-        done.append(_added_payload(diagram, _other_domains(root, diagram)))
+        done.append(_added_payload(domain.name, diagram, _other_domains(root, diagram)))
 
     await _added_result(ctx.write(user.email, f"domaine {name} : {message}", write), name, slug)
     return done[0]

@@ -1,5 +1,6 @@
 import { ApiRequestError, apiErrorBody } from './errors'
 import { mergeViewBeforeWrite, resetDraftViewWhenEmpty, withDraftView } from './draftView'
+import type { ClassExtend } from './urbanClass'
 
 // La gouvernance vit dans le dépôt de chaque espace, par branche : les appels
 // « /api/governance/… » visent l'espace et la branche choisis dans l'en-tête
@@ -2059,16 +2060,82 @@ export interface DomainRelationship {
   from_columns: string[]
   to_columns: string[]
 }
-/** Diagramme entité-relation d'un domaine (ticket docflow ca36a0b8) : le texte `erDiagram`
- * généré par le serveur depuis le domaine, jamais stocké, et ce qui relie le dessin au
- * domaine — `entities[].id` et `relations[].id` sont les identifiants des boîtes et des
- * relations dans le composant `<urban-class>`. `skipped` : relationships non dessinées (un
- * de leurs datasets n'est plus dans le domaine). */
+/** Une boîte d'un diagramme de datasets : `id` est son identifiant dans `<urban-class>`,
+ * `key` la clé de son dataset (`<domaine>/<dataset>`, la `reference.cle` de l'annexe).
+ * `found` faux : le dataset n'est plus dans son domaine, la boîte est dite « introuvable ». */
+export interface DiagramEntity {
+  id: string
+  domain: string
+  dataset: string
+  consultable: boolean
+  key: string
+  found: boolean
+}
+/** Une liaison dessinée : une relationship du domaine (trait plein), une référence Ossie
+ * (pointillé, décision 8 de l'epic dfd37035) ou un lien propre à un diagramme ajouté
+ * (`link`). `from` et `to` sont les clés de ses deux datasets. */
+export interface DiagramRelation {
+  id: string
+  kind: 'relationship' | 'reference' | 'link'
+  name: string
+  domain: string
+  from: string
+  to: string
+}
+/** Diagramme entité-relation de datasets (tickets docflow ca36a0b8, 5d908702, 947f7416 et
+ * 579e0064) : le texte `erDiagram` généré par le serveur depuis les domaines, jamais stocké ;
+ * son annexe, où chaque entité référence son dataset (`contenu: reference`, le contenu vient
+ * de `getDomainDiagramSchema`) et porte la position rangée pour elle ; et ce qui relie le
+ * dessin aux domaines. `skipped` : relationships non dessinées (un de leurs datasets n'est
+ * plus dans le domaine). `revision` : empreinte de ce que le diagramme montre. */
 export interface DomainDiagram {
   mermaid: string
-  entities: { id: string; dataset: string; consultable: boolean }[]
-  relations: { id: string; relationship: string }[]
+  extend: ClassExtend
+  entities: DiagramEntity[]
+  relations: DiagramRelation[]
   skipped: string[]
+  revision: string
+}
+/** Un dataset désigné par son domaine et son nom, dans un diagramme ajouté (579e0064). */
+export interface DiagramDatasetRef {
+  domain: string
+  dataset: string
+}
+export interface AddedDiagramObject extends DiagramDatasetRef {
+  position: { x: number; y: number } | null
+}
+/** Lien propre à un diagramme ajouté : graphique, il n'écrit rien dans un domaine. */
+export interface AddedDiagramLink {
+  from: DiagramDatasetRef
+  to: DiagramDatasetRef
+  label: string
+}
+/** Un diagramme ajouté à un domaine : ce qui est rangé et le diagramme à dessiner. */
+export interface AddedDiagram {
+  slug: string
+  name: string
+  objects: AddedDiagramObject[]
+  links: AddedDiagramLink[]
+  diagram: DomainDiagram
+}
+export interface AddedDiagramSummary {
+  slug: string
+  name: string
+  objects: number
+  links: number
+  /** Code d'erreur d'un fichier écrit à la main illisible ou invalide. */
+  error: string | null
+}
+/** Les diagrammes ajoutés au domaine et les datasets qu'on peut y choisir (tous les
+ * domaines de la branche). */
+export interface AddedDiagramList {
+  diagrams: AddedDiagramSummary[]
+  datasets: { domain: string; domain_label: string; dataset: string; consultable: boolean }[]
+}
+export interface AddedDiagramInput {
+  name: string
+  objects?: { domain: string; dataset: string; position?: { x: number; y: number } | null }[]
+  links?: AddedDiagramLink[]
 }
 export interface DomainReference {
   name: string
@@ -7532,6 +7599,42 @@ export const api = {
   getDomainDiagram: (spaceId: string, branchId: string, name: string) =>
     apiFetch<DomainDiagram>(
       `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}/diagram`,
+    ),
+  /** Le JSON Schema du dataset de clé `key` : ce que rend le délégué `schemaResolver` du
+   *  composant pour une entité « par référence ». */
+  getDomainDiagramSchema: (spaceId: string, branchId: string, name: string, key: string) =>
+    apiFetch<Record<string, unknown>>(
+      `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}/diagram/schema?cle=${encodeURIComponent(key)}`,
+    ),
+  /** Le diagramme consultable depuis un dataset : lui et ses voisins directs (947f7416). */
+  getDatasetDiagram: (spaceId: string, branchId: string, name: string, dataset: string) =>
+    apiFetch<DomainDiagram>(
+      `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}/datasets/${encodeURIComponent(dataset)}/diagram`,
+    ),
+  /** Diagrammes ajoutés à un domaine (579e0064). */
+  listClassDiagrams: (spaceId: string, branchId: string, name: string) =>
+    apiFetch<AddedDiagramList>(
+      `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}/class-diagrams`,
+    ),
+  getClassDiagram: (spaceId: string, branchId: string, name: string, slug: string) =>
+    apiFetch<AddedDiagram>(
+      `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}/class-diagrams/${encodeURIComponent(slug)}`,
+    ),
+  createClassDiagram: (spaceId: string, branchId: string, name: string, body: AddedDiagramInput) =>
+    apiFetch<AddedDiagram>(
+      `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}/class-diagrams`,
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
+  /** Range le diagramme en entier (nom, datasets choisis et positions, liens propres). */
+  saveClassDiagram: (spaceId: string, branchId: string, name: string, slug: string, body: AddedDiagramInput) =>
+    apiFetch<AddedDiagram>(
+      `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}/class-diagrams/${encodeURIComponent(slug)}`,
+      { method: 'PUT', body: JSON.stringify(body) },
+    ),
+  deleteClassDiagram: (spaceId: string, branchId: string, name: string, slug: string) =>
+    apiFetch<void>(
+      `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}/class-diagrams/${encodeURIComponent(slug)}`,
+      { method: 'DELETE' },
     ),
   createDomain: (
     spaceId: string,

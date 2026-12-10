@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api } from '../apiClient'
 import type { DefinitionSummary, DomainDataset, DomainDetail, DomainField, DomainSummary } from '../apiClient'
 import { errorMessages } from '../errors'
@@ -12,6 +12,7 @@ import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { NoBranchNote } from '../components/NoBranchNote'
 import { CREATE, DATASET, DELETE, DOMAIN, UPDATE, useKindRights } from '../kindRights'
 import { useWorkspace } from '../workspace'
+import { DomainDiagrams } from './AddedDiagrams'
 import { DomainLinks } from './DomainLinks'
 import { DomainMetrics } from './DomainMetrics'
 import { ManualDatasetDialog } from './ManualDatasetDialog'
@@ -447,6 +448,10 @@ function DatasetRows({
               {t('domainSeeAsset')}
             </Link>
           ) : null}
+          {/* Le diagramme du dataset et de ses voisins directs (ticket 947f7416). */}
+          <Link className="small" to={`?${new URLSearchParams({ vue: 'diagramme', dataset: d.name }).toString()}`} aria-label={t('domainDatasetDiagramOf', { name: d.name })}>
+            {t('domainDatasetDiagram')}
+          </Link>
           </div>
           {/* La description du dataset, reprise de son asset (Gael, 06/12/2026 : « je ne
               vois pas les descriptions dans l'objet dataset »). */}
@@ -704,6 +709,11 @@ function DomainScreen({ spaceId, branchId, name }: { spaceId: string; branchId: 
   const [manual, setManual] = useState<DomainDataset | 'new' | null>(null)
   // Dataset dérivé en cours de renommage (ticket a35376b9).
   const [renaming, setRenaming] = useState<string | null>(null)
+  // Deux vues du domaine : ses datasets, ou son diagramme entité-relation (ticket ca36a0b8).
+  // La vue est dans l'adresse (`?vue=diagramme`) : elle se partage et survit au rechargement.
+  const [search, setSearch] = useSearchParams()
+  const view = search.get('vue') === 'diagramme' ? 'diagram' : 'datasets'
+  const show = (next: 'datasets' | 'diagram') => setSearch(next === 'diagram' ? { vue: 'diagramme' } : {}, { replace: true })
   const detail = useQuery({
     queryKey: ['domain', spaceId, branchId, name],
     queryFn: () => api.getDomain(spaceId, branchId, name),
@@ -825,12 +835,23 @@ function DomainScreen({ spaceId, branchId, name }: { spaceId: string; branchId: 
         </div>
       ) : null}
       {detail.isLoading ? <p className="muted">{t('loading')}</p> : null}
-      {domain && domain.datasets.length === 0 ? (
+      {domain ? (
+        <div className="tabs" role="tablist">
+          <button type="button" role="tab" aria-selected={view === 'datasets'} className={`tab${view === 'datasets' ? ' active' : ''}`} onClick={() => show('datasets')}>
+            {t('domainTabDatasets')}
+          </button>
+          <button type="button" role="tab" aria-selected={view === 'diagram'} className={`tab${view === 'diagram' ? ' active' : ''}`} onClick={() => show('diagram')}>
+            {t('domainTabDiagram')}
+          </button>
+        </div>
+      ) : null}
+      {domain && view === 'diagram' ? <DomainDiagrams spaceId={spaceId} branchId={branchId} name={name} /> : null}
+      {domain && view === 'datasets' && domain.datasets.length === 0 ? (
         <div className="empty-note">
           {t('domainEmpty')} <Link to="/curation">{t('domainGoCuration')}</Link>
         </div>
       ) : null}
-      {domain && domain.datasets.length > 0 ? (
+      {domain && view === 'datasets' && domain.datasets.length > 0 ? (
         <div className="curation-gov">
           <div className="stack">
             {consultable.length > 0 ? (

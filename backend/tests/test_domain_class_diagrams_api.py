@@ -268,6 +268,8 @@ async def test_creer_lister_et_rouvrir(sp: ApiSpace, app: FastAPI) -> None:
         ("link", "voir", _key("Element A"), _key("Element D", B)),
     ]
     assert entities["Element D"]["key"] == f"{B}/Element D"
+    # Critère 3 : une boîte d'un autre domaine porte le nom de son domaine.
+    assert f'{ids["Element D"]}["{B} / Element D (virtuel)"]' in diagram["mermaid"]
     items = diagram["extend"]["items"]
     assert items[ids["Element A"]]["position"] == {"x": 10, "y": 40}
     assert "position" not in items[ids["Element D"]]
