@@ -249,8 +249,9 @@ async def test_publication_refusee_l_image_reste(
     )
     assert refused.status_code == 200, refused.text
     assert await _served(anonymous, first) == old
-    # Revenu au brouillon de l'auteur tel quel : l'image recalculée sert encore.
-    assert [i["state"] for i in (await _sync(author.client, space))["items"]] == ["synced"] * 2
+    # Ticket b4fdd01b (Gael, 10 décembre : « une PR abandonnée supprime les images au moment
+    # où on abandonne ») : revenu au brouillon de l'auteur, le contenu est à recalculer.
+    assert [i["state"] for i in (await _sync(author.client, space))["items"]] == ["stale"] * 2
 
 
 async def test_correction_du_relecteur_redemande_le_recalcul(
