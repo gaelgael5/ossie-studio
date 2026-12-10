@@ -1,4 +1,5 @@
-"""Les genres exposables au-delà des modèles (epic be2785a7) : séquences (ticket f67dbc4b).
+"""Les genres exposables au-delà des modèles (epic be2785a7) : séquences (ticket f67dbc4b),
+processus BPMN (ticket 59ac0d8d).
 
 Une séquence tient ses pointeurs dans son annexe (`<clé>.extend.yaml`), qui porte aussi du
 contenu dessiné (références des items, objets liés au diagramme) : l'empreinte suit l'annexe
@@ -109,3 +110,39 @@ def test_annexe_seule_touchee_document_touche_sans_resynchroniser(tmp_path: Path
         (SEQUENCES, "SEQ-TEST")
     }
     assert touched_documents(["cartographie/modeles/vue.extend.yaml"]) == set()
+
+
+# --- Processus BPMN (ticket 59ac0d8d) ------------------------------------------------------
+
+PROCESSES = "processus"
+
+
+def test_processus_cle_canonique_et_fichiers() -> None:
+    """Un seul fichier, le BPMN ; les pointeurs dans un `<clé>.extend.yaml` à côté, qui ne
+    désigne pas le document (il ne porte que des pointeurs)."""
+    genre = genre_of(PROCESSES)
+    assert genre is not None and genre is GENRES[PROCESSES]
+    assert genre.read_capability == "cartographie:read"
+    assert not genre.has_views
+    assert genre.canonical("prc-retours") == "PRC-RETOURS"
+    assert genre.valid_key("PRC-RETOURS") and genre.valid_key("prc-retours")
+    assert not genre.valid_key("../x")
+    assert genre.files("PRC-RETOURS") == ("cartographie/processus/prc-retours.bpmn",)
+    assert genre.pointers("PRC-RETOURS") == "cartographie/processus/prc-retours.extend.yaml"
+    assert document_of("cartographie/processus/prc-retours.bpmn") == (genre, "PRC-RETOURS")
+    assert document_of("cartographie/processus/prc-retours.extend.yaml") is None
+    assert touched_documents(["cartographie/processus/prc-retours.extend.yaml"]) == set()
+
+
+def test_processus_empreinte_suit_le_bpmn_seul(tmp_path: Path) -> None:
+    genre = GENRES[PROCESSES]
+    folder = tmp_path / "cartographie" / "processus"
+    folder.mkdir(parents=True)
+    assert fingerprint(tmp_path, genre, "PRC-RETOURS") is None
+    (folder / "prc-retours.bpmn").write_text("<definitions/>")
+    first = fingerprint(tmp_path, genre, "PRC-RETOURS")
+    assert first is not None
+    add_pointer(tmp_path, genre.pointers("PRC-RETOURS"), new_snapshot_id())
+    assert fingerprint(tmp_path, genre, "PRC-RETOURS") == first
+    (folder / "prc-retours.bpmn").write_text("<definitions><process/></definitions>")
+    assert fingerprint(tmp_path, genre, "PRC-RETOURS") not in (None, first)

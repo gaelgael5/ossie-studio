@@ -5675,8 +5675,9 @@ function specPath(spaceId: string, branchId: string, key: string, version: strin
 
 // --- Clichés d'un diagramme exposé sur un site tiers (ticket 713ea657) -------------------
 
-/** Genres de diagramme exposables, tels que le serveur les nomme (séquences : ticket f67dbc4b). */
-export type SnapshotGenre = 'modeles' | 'sequences'
+/** Genres de diagramme exposables, tels que le serveur les nomme (séquences : ticket f67dbc4b ;
+ * processus BPMN : ticket 59ac0d8d). */
+export type SnapshotGenre = 'modeles' | 'sequences' | 'processus'
 
 export interface SnapshotFrameValue {
   cx: number
@@ -6942,10 +6943,11 @@ export const api = {
     apiFetch<{ readonly: boolean; processes: CartoProcessSummary[] }>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/processus`),
   getCartoProcess: (spaceId: string, branchId: string, key: string) =>
     apiFetch<CartoProcessSummary & { problems: CartoProblem[] }>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/processus/${encodeURIComponent(key)}`),
-  /** Le fichier BPMN tel quel et les objets référencés (noms à jour), pour le composant. */
-  getCartoProcessContent: (spaceId: string, branchId: string, key: string) =>
+  /** Le fichier BPMN tel quel et les objets référencés (noms à jour), pour le composant.
+   * `view` impose la vue lue pour un cliché (ticket 59ac0d8d), comme pour un modèle. */
+  getCartoProcessContent: (spaceId: string, branchId: string, key: string, view?: SnapshotSource) =>
     apiFetch<{ key: string; content: string; references: { cle: string; nom: string; type: string }[] }>(
-      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/processus/${encodeURIComponent(key)}/contenu`,
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/processus/${encodeURIComponent(key)}/contenu${view ? `?view=${view}` : ''}`,
     ),
   createCartoProcess: (spaceId: string, branchId: string, body: CartoProcessBody) =>
     apiFetch<CartoProcessSummary & { revision: string | null }>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/processus`, {

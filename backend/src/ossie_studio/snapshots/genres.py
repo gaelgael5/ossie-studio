@@ -9,7 +9,9 @@ L'empreinte est calculée sur les fichiers du document eux-mêmes, jamais sur so
 pointeurs : ajouter ou retirer un cliché ne change pas l'empreinte (ticket 417b9411,
 « un changement du seul fichier extend ne déclenche pas de resynchronisation »). Une
 séquence (ticket f67dbc4b) tient ses pointeurs dans son annexe, qui porte aussi du contenu
-dessiné (références des items, objets liés) : l'annexe compte, sans sa clé `cliches`.
+dessiné (références des items, objets liés) : l'annexe compte, sans sa clé `cliches`. Un
+processus BPMN (ticket 59ac0d8d) n'a qu'un fichier : ses pointeurs vont à côté, dans un
+`<clé>.extend.yaml` qui n'est pas du contenu.
 
 La clé d'un document de cartographie (séquence, processus, décision) est en majuscules et
 ses fichiers en minuscules : `canonical` donne la clé sous laquelle un cliché est rangé,
@@ -34,6 +36,7 @@ from ossie_studio.cartographie.diagram import (
     graphic_path,
 )
 from ossie_studio.cartographie.model import is_valid_key
+from ossie_studio.cartographie.process import PROCESS_SUFFIX, PROCESSES_DIR, process_path
 from ossie_studio.cartographie.sequence import (
     ANNEX_SUFFIX,
     DETAIL_KEY,
@@ -106,8 +109,15 @@ def _upper_key(key: str) -> bool:
     return is_valid_key(key.upper())
 
 
+def _beside(folder: str) -> Callable[[str], str]:
+    """Les pointeurs d'un document fait d'un seul fichier (BPMN, DMN) : un
+    `<clé>.extend.yaml` à côté de lui, que rien d'autre n'écrit."""
+    return lambda key: f"{folder}/{key.lower()}{EXTEND_SUFFIX}"
+
+
 MODELS = "modeles"
 SEQUENCES = "sequences"
+PROCESSES = "processus"
 
 GENRES: dict[str, Genre] = {
     g.slug: g
@@ -133,6 +143,16 @@ GENRES: dict[str, Genre] = {
             _key_in(SEQUENCES_DIR, (SEQUENCE_SUFFIX, ANNEX_SUFFIX), is_valid_key, str.upper),
             canonical=str.upper,
             undrawn=frozenset({POINTERS_KEY, NAME_KEY, DETAIL_KEY, ORIGIN_KEY}),
+        ),
+        # Ticket 59ac0d8d : le fichier BPMN seul ; ses pointeurs à côté.
+        Genre(
+            PROCESSES,
+            "cartographie:read",
+            lambda key: (process_path(key),),
+            _beside(PROCESSES_DIR),
+            _upper_key,
+            _key_in(PROCESSES_DIR, (PROCESS_SUFFIX,), is_valid_key, str.upper),
+            canonical=str.upper,
         ),
     )
 }

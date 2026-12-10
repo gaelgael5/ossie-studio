@@ -2,6 +2,8 @@ import { api } from '../apiClient'
 import type { SnapshotGenre, SnapshotSource } from '../apiClient'
 import { ARCHIMATE_TAG, loadUrbanArchimate } from '../cartographie/urbanArchimate'
 import type { ArchimateElement } from '../cartographie/urbanArchimate'
+import { BPMN_TAG, loadUrbanBpmn } from '../cartographie/urbanBpmn'
+import type { BpmnElement } from '../cartographie/urbanBpmn'
 import { exportSession } from '../cartographie/urbanExport'
 import { SEQUENCE_TAG, loadUrbanSequence } from '../cartographie/urbanSequence'
 import type { SequenceElement } from '../cartographie/urbanSequence'
@@ -12,7 +14,8 @@ import type { SequenceElement } from '../cartographie/urbanSequence'
 // - le contenu qui VA être publié (la vue avec le brouillon) pour le recalculer à la
 //   publication (ticket 417b9411), quelle que soit la vue choisie à l'écran.
 // Le composant rend son SVG complet par le standard d'export urban-* ; le cadre en découpe la
-// zone (`snapshotFrame.ts`). Chaque genre s'enregistre ici (séquences : ticket f67dbc4b).
+// zone (`snapshotFrame.ts`). Chaque genre s'enregistre ici (séquences : ticket f67dbc4b ;
+// processus BPMN : ticket 59ac0d8d).
 
 export interface Drawing {
   /** Le SVG complet du dessin, en coordonnées du dessin. */
@@ -58,6 +61,17 @@ const SOURCES: Record<SnapshotGenre, GenreSource> = {
       const sequence = element as SequenceElement
       sequence.readonly = true
       sequence.setSource({ mermaid: content.mermaid, extend: content.extend })
+    },
+  },
+  // Ticket 59ac0d8d : le processus entier, avec les noms à jour des objets référencés.
+  processus: {
+    tag: BPMN_TAG,
+    define: loadUrbanBpmn,
+    fill: async (element, at, source) => {
+      const content = await api.getCartoProcessContent(at.spaceId, at.branchId, at.key, source)
+      const bpmn = element as BpmnElement
+      bpmn.readOnly = true
+      await bpmn.loadXml(content.content, { references: content.references })
     },
   },
 }
