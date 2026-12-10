@@ -9,14 +9,15 @@ publication les ignorent."""
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
+import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient
 
 from ossie_studio.cartographie.process import new_process_xml
-from tests.space_fixture import ApiSpace, forge_edit, forge_read, set_credential
-from tests.test_cartographie_processes import space  # noqa: F401 (fixture)
+from tests.space_fixture import ApiSpace, forge_edit, forge_read, make_api_space, set_credential
 from tests.test_snapshots_api import FRAME, _volume_read, anonymous  # noqa: F401 (fixture)
 from tests.test_snapshots_sync_api import _publish, _reasons, _resync, _sync
 from tests.test_snapshots_units import png
@@ -25,6 +26,15 @@ GENRE = "processus"
 KEY = "PRC-TEST"
 BPMN = "cartographie/processus/prc-test.bpmn"
 POINTERS = "cartographie/processus/prc-test.extend.yaml"
+
+
+@pytest.fixture
+async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
+    """Un espace sans autre contenu que le processus : la publication n'y bloque que sur
+    ce que le test fait."""
+    made = await make_api_space(client, app, tmp_path)
+    forge_edit(made, {"cartographie/format.yaml": "version: 2\n"})
+    return made
 
 
 def _url(space: ApiSpace) -> str:
