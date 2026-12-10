@@ -4,6 +4,8 @@ import { ARCHIMATE_TAG, loadUrbanArchimate } from '../cartographie/urbanArchimat
 import type { ArchimateElement } from '../cartographie/urbanArchimate'
 import { BPMN_TAG, loadUrbanBpmn } from '../cartographie/urbanBpmn'
 import type { BpmnElement } from '../cartographie/urbanBpmn'
+import { DMN_TAG, loadUrbanDmn } from '../cartographie/urbanDmn'
+import type { DmnElement } from '../cartographie/urbanDmn'
 import { exportSession } from '../cartographie/urbanExport'
 import { SEQUENCE_TAG, loadUrbanSequence } from '../cartographie/urbanSequence'
 import type { SequenceElement } from '../cartographie/urbanSequence'
@@ -15,7 +17,7 @@ import type { SequenceElement } from '../cartographie/urbanSequence'
 //   publication (ticket 417b9411), quelle que soit la vue choisie à l'écran.
 // Le composant rend son SVG complet par le standard d'export urban-* ; le cadre en découpe la
 // zone (`snapshotFrame.ts`). Chaque genre s'enregistre ici (séquences : ticket f67dbc4b ;
-// processus BPMN : ticket 59ac0d8d).
+// processus BPMN : ticket 59ac0d8d ; décisions DMN : ticket acbc47fe).
 
 export interface Drawing {
   /** Le SVG complet du dessin, en coordonnées du dessin. */
@@ -72,6 +74,20 @@ const SOURCES: Record<SnapshotGenre, GenreSource> = {
       const bpmn = element as BpmnElement
       bpmn.readOnly = true
       await bpmn.loadXml(content.content, { references: content.references })
+    },
+  },
+  // Ticket acbc47fe : le graphe des décisions (DRD), premier genre de l'export SVG de
+  // urban-dmn. Une table de décision attend un export d'image du composant (ticket 884646c9
+  // du backlog urban-dmn) : Ossie ne la dessine pas lui-même.
+  decisions: {
+    tag: DMN_TAG,
+    define: loadUrbanDmn,
+    fill: async (element, at, source) => {
+      const content = await api.getCartoDecisionContent(at.spaceId, at.branchId, at.key, source)
+      const dmn = element as DmnElement
+      dmn.readOnly = true
+      dmn.setXml(content.content, { referencedObjects: content.references })
+      if (dmn.lastError) throw new Error(dmn.lastError)
     },
   },
 }

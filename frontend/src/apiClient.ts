@@ -5676,8 +5676,8 @@ function specPath(spaceId: string, branchId: string, key: string, version: strin
 // --- Clichés d'un diagramme exposé sur un site tiers (ticket 713ea657) -------------------
 
 /** Genres de diagramme exposables, tels que le serveur les nomme (séquences : ticket f67dbc4b ;
- * processus BPMN : ticket 59ac0d8d). */
-export type SnapshotGenre = 'modeles' | 'sequences' | 'processus'
+ * processus BPMN : ticket 59ac0d8d ; décisions DMN, graphe seul : ticket acbc47fe). */
+export type SnapshotGenre = 'modeles' | 'sequences' | 'processus' | 'decisions'
 
 export interface SnapshotFrameValue {
   cx: number
@@ -6998,9 +6998,10 @@ export const api = {
       { method: 'POST', body: JSON.stringify({ detail_of: detailOf }) },
     ),
   /** Le fichier DMN tel quel et les objets référencés (noms à jour), pour le composant. */
-  getCartoDecisionContent: (spaceId: string, branchId: string, key: string) =>
+  // `view` impose la vue lue pour un cliché (ticket acbc47fe), comme pour un modèle.
+  getCartoDecisionContent: (spaceId: string, branchId: string, key: string, view?: SnapshotSource) =>
     apiFetch<{ key: string; content: string; references: CartoDmnObject[]; styles?: Record<string, DmnShapeStyle> }>(
-      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/decisions/${encodeURIComponent(key)}/contenu`,
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/decisions/${encodeURIComponent(key)}/contenu${view ? `?view=${view}` : ''}`,
     ),
   getDmnSettings: (spaceId: string, branchId: string) =>
     apiFetch<DmnSettingsAnswer>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/personnalisation/dmn`),

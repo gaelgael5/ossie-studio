@@ -223,7 +223,15 @@ const TOOLS = {
 
 type Call = { method: string; path: string; body?: string }
 
-function setup(options: { capabilities?: string[]; detail?: boolean; saveRefused?: boolean } = {}) {
+function setup(
+  options: {
+    capabilities?: string[]
+    detail?: boolean
+    saveRefused?: boolean
+    /** La liste des clichés de la décision (ticket acbc47fe). */
+    snapshots?: Record<string, unknown>
+  } = {},
+) {
   const calls: Call[] = []
   const capabilities = options.capabilities ?? ['cartographie:read', 'cartographie:write']
   let detail = options.detail ?? true
@@ -263,7 +271,7 @@ function setup(options: { capabilities?: string[]; detail?: boolean; saveRefused
         // Triés par nom, comme le serveur ; Panier n'est pas relié à l'objet détaillé.
         const tools = [...TOOLS.groupes[0].outils, ...TOOLS.groupes[1].outils]
         body = { element: 'inputData', objets: detail ? tools : tools.map((t) => ({ ...t, relation_manquante: undefined })) }
-      }
+      } else if (p === '/api/spaces/s1/branches/b1/cliches') body = options.snapshots ?? {}
       return Promise.resolve({ ok: status < 400, status, text: () => Promise.resolve(JSON.stringify(body)) })
     }),
   )
@@ -390,6 +398,27 @@ describe('Cartographie — ouvrir et enregistrer une décision (ticket 370d1409)
     const element = await editor()
     expect(element.readOnlyAtConnect).toBe(false)
     expect(await screen.findByRole('button', { name: 'Poser Client (Donnée d’entrée)' })).toBeInTheDocument()
+  })
+})
+
+describe('Cartographie — exposer une décision sur un site tiers (ticket acbc47fe)', () => {
+  const LIST = { genre: 'decisions', key: 'DMN-REMISE', published: true, fingerprint: 'a'.repeat(64), draft_changed: false }
+
+  it('avec le droit d’exposer : le bouton et la liste des clichés de la décision', async () => {
+    const calls = setup({ snapshots: { ...LIST, can_expose: true, items: [] } })
+    await editor()
+    expect(await screen.findByRole('button', { name: 'Exposer sur un site tiers' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Clichés exposés (0)' })).toBeInTheDocument()
+    const query = new URLSearchParams(calls.find((c) => c.path.includes('/cliches?'))!.path.split('?')[1])
+    expect([query.get('genre'), query.get('cle')]).toEqual(['decisions', 'DMN-REMISE'])
+  })
+
+  it('sans le droit, sans cliché : ni bouton ni liste', async () => {
+    const calls = setup({ snapshots: { ...LIST, can_expose: false, items: [] } })
+    await editor()
+    await waitFor(() => expect(calls.some((c) => c.path.includes('/cliches?'))).toBe(true))
+    expect(screen.queryByRole('button', { name: 'Exposer sur un site tiers' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Clichés exposés/ })).not.toBeInTheDocument()
   })
 })
 

@@ -10,8 +10,8 @@ pointeurs : ajouter ou retirer un cliché ne change pas l'empreinte (ticket 417b
 « un changement du seul fichier extend ne déclenche pas de resynchronisation »). Une
 séquence (ticket f67dbc4b) tient ses pointeurs dans son annexe, qui porte aussi du contenu
 dessiné (références des items, objets liés) : l'annexe compte, sans sa clé `cliches`. Un
-processus BPMN (ticket 59ac0d8d) n'a qu'un fichier : ses pointeurs vont à côté, dans un
-`<clé>.extend.yaml` qui n'est pas du contenu.
+processus BPMN (ticket 59ac0d8d) ou une décision DMN (ticket acbc47fe) n'a qu'un fichier :
+ses pointeurs vont à côté, dans un `<clé>.extend.yaml` qui n'est pas du contenu.
 
 La clé d'un document de cartographie (séquence, processus, décision) est en majuscules et
 ses fichiers en minuscules : `canonical` donne la clé sous laquelle un cliché est rangé,
@@ -28,6 +28,7 @@ from pathlib import Path
 
 import yaml
 
+from ossie_studio.cartographie.decision import DECISION_SUFFIX, DECISIONS_DIR, decision_path
 from ossie_studio.cartographie.diagram import (
     GRAPHIC_SUFFIX,
     MODEL_SUFFIX,
@@ -118,6 +119,7 @@ def _beside(folder: str) -> Callable[[str], str]:
 MODELS = "modeles"
 SEQUENCES = "sequences"
 PROCESSES = "processus"
+DECISIONS = "decisions"
 
 GENRES: dict[str, Genre] = {
     g.slug: g
@@ -152,6 +154,17 @@ GENRES: dict[str, Genre] = {
             _beside(PROCESSES_DIR),
             _upper_key,
             _key_in(PROCESSES_DIR, (PROCESS_SUFFIX,), is_valid_key, str.upper),
+            canonical=str.upper,
+        ),
+        # Ticket acbc47fe : le fichier DMN seul ; le cliché cadre le graphe des décisions.
+        # Une table de décision attend un export d'image de urban-dmn (son ticket 884646c9).
+        Genre(
+            DECISIONS,
+            "cartographie:read",
+            lambda key: (decision_path(key),),
+            _beside(DECISIONS_DIR),
+            _upper_key,
+            _key_in(DECISIONS_DIR, (DECISION_SUFFIX,), is_valid_key, str.upper),
             canonical=str.upper,
         ),
     )

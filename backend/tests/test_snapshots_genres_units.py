@@ -146,3 +146,30 @@ def test_processus_empreinte_suit_le_bpmn_seul(tmp_path: Path) -> None:
     assert fingerprint(tmp_path, genre, "PRC-RETOURS") == first
     (folder / "prc-retours.bpmn").write_text("<definitions><process/></definitions>")
     assert fingerprint(tmp_path, genre, "PRC-RETOURS") not in (None, first)
+
+
+# --- Décisions DMN (ticket acbc47fe) --------------------------------------------------------
+
+DECISIONS = "decisions"
+
+
+def test_decision_cle_canonique_fichiers_et_empreinte(tmp_path: Path) -> None:
+    """Le fichier DMN seul (graphe et tables) ; les pointeurs à côté, hors empreinte. Le
+    graphe des décisions seul se cadre : urban-dmn n'exporte pas encore les tables."""
+    genre = genre_of(DECISIONS)
+    assert genre is not None and genre is GENRES[DECISIONS]
+    assert genre.read_capability == "cartographie:read"
+    assert not genre.has_views
+    assert genre.canonical("dmn-remise") == "DMN-REMISE"
+    assert genre.files("DMN-REMISE") == ("cartographie/decisions/dmn-remise.dmn",)
+    assert genre.pointers("DMN-REMISE") == "cartographie/decisions/dmn-remise.extend.yaml"
+    assert document_of("cartographie/decisions/dmn-remise.dmn") == (genre, "DMN-REMISE")
+    assert document_of("cartographie/decisions/dmn-remise.extend.yaml") is None
+    folder = tmp_path / "cartographie" / "decisions"
+    folder.mkdir(parents=True)
+    (folder / "dmn-remise.dmn").write_text("<definitions/>")
+    first = fingerprint(tmp_path, genre, "DMN-REMISE")
+    add_pointer(tmp_path, genre.pointers("DMN-REMISE"), new_snapshot_id())
+    assert fingerprint(tmp_path, genre, "DMN-REMISE") == first is not None
+    (folder / "dmn-remise.dmn").write_text("<definitions><decision/></definitions>")
+    assert fingerprint(tmp_path, genre, "DMN-REMISE") not in (None, first)
