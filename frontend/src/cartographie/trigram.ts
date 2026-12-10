@@ -52,11 +52,24 @@ export interface TypeTrigramHolder {
   trigram?: string
 }
 
-export type TypeTrigramProblem = { kind: 'required' } | { kind: 'format' } | { kind: 'taken'; holder: TypeTrigramHolder }
+export type TypeTrigramProblem =
+  | { kind: 'required' }
+  | { kind: 'format' }
+  | { kind: 'taken'; holder: TypeTrigramHolder }
+  | { kind: 'frozen'; saved: string }
+
+/** Le trigramme enregistré du type `ownSlug` est figé (ticket 590b2342, phase 2 : il ne change
+ * plus une fois enregistré) : présent, bien formé et porté par ce seul type. Un trigramme
+ * enregistré en erreur (mal formé, doublon écrit à la main) se corrige encore. */
+export function settledTypeTrigram(saved: string, types: TypeTrigramHolder[], ownSlug: string | null): boolean {
+  if (ownSlug === null || saved === '' || !TRIGRAM.test(saved)) return false
+  return !types.some((ty) => ty.slug !== ownSlug && (ty.trigram ?? '') === saved)
+}
 
 /** Le problème d’une saisie pour le type `ownSlug` (null : rien à dire). `required` : le champ ne
- * peut pas rester vide (création, ou type qui avait déjà un trigramme). Un doublon déjà là n’est
- * refusé que si le trigramme change (`saved`) : le type qui le porte se modifie encore. */
+ * peut pas rester vide (création, ou type qui avait déjà un trigramme). Un trigramme enregistré et
+ * figé ne change plus (`frozen`). Un doublon déjà là n’est refusé que si le trigramme change
+ * (`saved`) : le type qui le porte se modifie encore. */
 export function typeTrigramProblem(
   value: string,
   types: TypeTrigramHolder[],
@@ -65,6 +78,7 @@ export function typeTrigramProblem(
 ): TypeTrigramProblem | null {
   const wanted = normalizeTrigram(value)
   if (wanted === '') return required ? { kind: 'required' } : null
+  if (wanted !== saved && settledTypeTrigram(saved, types, ownSlug)) return { kind: 'frozen', saved }
   if (!TRIGRAM.test(wanted)) return { kind: 'format' }
   if (saved !== '' && wanted === saved) return null
   const holder = types.find((ty) => ty.slug !== ownSlug && (ty.trigram ?? '') === wanted)

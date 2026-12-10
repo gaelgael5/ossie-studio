@@ -841,6 +841,29 @@ async def test_trigramme_d_un_type_par_un_agent(app: FastAPI, space: ApiSpace) -
     [problem] = refused["errors"]
     assert problem["path"] == "$.documents[0].content.x-trigram"
     assert "Applis (application)" in problem["message"]
+    # Phase 2 (ticket 590b2342, critère 5) : un autre trigramme est refusé sur la clé.
+    error, doc = await _call(
+        app,
+        "read_document",
+        space,
+        document_type="carto_type",
+        identity={"slug": "application"},
+        view="draft",
+    )
+    assert not error, doc
+    changed = {
+        **entry,
+        "content": {**doc["content"], "x-trigram": "APL"},
+        "version": doc["version"],
+    }
+    error, refused = await _write(app, space, [changed])
+    assert error
+    [problem] = refused["errors"]
+    assert (problem["path"], problem["code"]) == (
+        "$.documents[0].content.x-trigram",
+        "carto_type_invalid",
+    )
+    assert "ne change plus" in problem["message"] and '"APP"' in problem["message"]
 
 
 async def test_taille_maximale_d_un_document(

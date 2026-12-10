@@ -1,15 +1,16 @@
 import { useTranslation } from 'react-i18next'
 import { problemLabel } from './problemLine'
 import type { FileProblem } from './problemLine'
-import { typeTrigramProblem } from './trigram'
+import { settledTypeTrigram, typeTrigramProblem } from './trigram'
 import type { TypeTrigramHolder, TypeTrigramProblem } from './trigram'
 
 // Champ « Trigramme » d’un TYPE (`x-trigram`, ticket 68e9dbd1, epic 2908ef8e) : dans la fenêtre
-// « Ajouter un type », où il est obligatoire, et dans le Résumé de la fiche du type, où il se
-// modifie. Gael (10/12/2026) : unique parmi les types ; les types d’avant le ticket le
-// reçoivent à la main dans leur fiche (le champ vide y est signalé « à saisir », sans bloquer
-// l’enregistrement). La saisie est envoyée telle quelle : le serveur la met en forme et la
-// contrôle de nouveau (il fait foi).
+// « Ajouter un type », où il est obligatoire, et dans le Résumé de la fiche du type. Gael
+// (10/12/2026) : unique parmi les types ; les types d’avant le ticket le reçoivent à la main dans
+// leur fiche (le champ vide y est signalé « à saisir », sans bloquer l’enregistrement).
+// Phase 2 (ticket 590b2342) : une fois enregistré, il s’affiche en lecture seule et ne change
+// plus ; seul un trigramme enregistré en erreur (mal formé, doublon) reste saisissable. La saisie
+// est envoyée telle quelle : le serveur la met en forme et la contrôle de nouveau (il fait foi).
 
 /** Le champ du serveur qui porte le trigramme d’un type dans ses refus (`problems[].field`). */
 export const TYPE_TRIGRAM_FIELD = 'x-trigram'
@@ -43,6 +44,27 @@ export function TypeTrigramField({ id, value, onChange, readOnly = false, types,
   const { t } = useTranslation()
   const local = readOnly ? null : problemOf(value, types, ownSlug, saved)
   const server = problems.filter((p) => p.field === TYPE_TRIGRAM_FIELD).map((p) => problemLabel(t, p) || p.code)
+  if (settledTypeTrigram(saved, types, ownSlug)) {
+    // Figé : le trigramme enregistré, en lecture seule. Un message seulement si la valeur a été
+    // changée ailleurs (texte du modèle) : l’enregistrement reste alors grisé.
+    const fixedMessages = local?.kind === 'frozen' ? [t('cartoTypeTrigramFrozen', { saved })] : local ? [] : server
+    return (
+      <div className="field">
+        <span className="field-label" id={`${id}-label`}>
+          {t('cartoTrigram')}
+        </span>
+        <span id={id} className="mono carto-type-trigram-value" aria-labelledby={`${id}-label`}>
+          {saved}
+        </span>
+        {fixedMessages.map((m) => (
+          <span key={m} className="field-error">
+            {m}
+          </span>
+        ))}
+        <span className="field-hint">{t('cartoTypeTrigramFixedHint')}</span>
+      </div>
+    )
+  }
   // Vide à la création : le bouton reste grisé et l’aide dit « obligatoire », sans erreur
   // rouge avant toute saisie. Vidé dans la fiche d’un type qui en avait un : c’est une erreur.
   const message =

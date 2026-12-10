@@ -22,6 +22,11 @@ le créé on donne un trigram au type. A la saisie, il est obligatoire ») : mê
 **parmi les types** (relations comprises), distinct de celui des objets. Obligatoire à la
 création (écran, API, agent) ; un type qui en a un ne le perd pas ; un type d'avant ce ticket
 s'enregistre sans, Gael le saisit à la main dans sa fiche (décision 3).
+
+Phase 2 (ticket 590b2342, Gael 10/12/2026 : « quand j'aurai renseigné les trigram des types,
+on passera le champs trigram dans la fiche en lecture seule ») : un trigramme enregistré ne
+change plus, pour aucun écrivain (écran, API, agent, import). Un type sans trigramme le reçoit
+encore une fois ; un trigramme enregistré en erreur (mal formé, doublon) se corrige encore.
 """
 
 from __future__ import annotations
@@ -130,12 +135,26 @@ def type_label(ctype: CartoType) -> str:
     return f"{ctype.title} ({ctype.slug})"
 
 
+def settled_trigram(types: Mapping[str, CartoType], ctype: CartoType) -> bool:
+    """Le trigramme enregistré d'un type est figé : présent, bien formé, et porté par ce seul
+    type (ticket 590b2342)."""
+    trigram = ctype.trigram
+    if not trigram or not is_valid_trigram(trigram):
+        return False
+    return not any(t.slug != ctype.slug and t.trigram == trigram for t in types.values())
+
+
 def type_trigram_problems(
     types: Mapping[str, CartoType], ctype: CartoType, before: CartoType | None, *, create: bool
 ) -> list[Problem]:
     """Les refus du trigramme d'un type à écrire (`keep_type_trigram` déjà passé) :
 
     - absent à la création, ou vidé alors que le type en avait un : « type_trigram_required » ;
+    - changé alors que le type en a déjà un, bien formé et à lui seul : « type_trigram_frozen »,
+      avec le trigramme enregistré (ticket 590b2342, phase 2 : un trigramme enregistré ne
+      change plus). Un trigramme enregistré en erreur (mal formé, ou porté aussi par un autre
+      type, écrit à la main ou par deux brouillons) se corrige encore : sinon le type
+      resterait bloqué sur son erreur ;
     - nouveau ou changé, et déjà porté par un autre type : « type_trigram_taken », avec ce
       type nommé. Un doublon déjà là (deux brouillons publiés) est signalé par la lecture,
       et le type qui le porte se modifie encore (même règle que les objets).
@@ -146,6 +165,9 @@ def type_trigram_problems(
         if create or (before is not None and before.trigram):
             return [Problem(where, "type_trigram_required", field=TYPE_TRIGRAM_KEY)]
         return []
+    saved = before.trigram if before is not None else None
+    if before is not None and saved and ctype.trigram != saved and settled_trigram(types, before):
+        return [Problem(where, "type_trigram_frozen", saved, field=TYPE_TRIGRAM_KEY)]
     if not is_valid_trigram(ctype.trigram):
         return []
     if before is not None and before.trigram == ctype.trigram:

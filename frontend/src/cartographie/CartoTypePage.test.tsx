@@ -174,6 +174,8 @@ function setup(
     object?: Record<string, unknown>
     /** Refus du serveur à l'enregistrement du type. */
     putError?: Record<string, unknown>
+    /** Le type tel que le serveur le rend après l'enregistrement (puis le relit). */
+    putResult?: ReturnType<typeof detailOf>
     /** Le type tel que le serveur le rend après « Corriger » (ticket c945c778). */
     repaired?: ReturnType<typeof detailOf>
     /** Un autre catalogue ArchiMate (ticket 2e089666 : les standards de détail permis). */
@@ -186,6 +188,7 @@ function setup(
   // Ticket 18f04aa8 : après « Corriger », le type relu n'a plus ses écarts caducs.
   let repaired = false
   let iconsCreated = false
+  let afterPut: ReturnType<typeof detailOf> | null = null
   vi.stubGlobal(
     'fetch',
     vi.fn((path: string, init?: RequestInit) => {
@@ -196,14 +199,17 @@ function setup(
       else if (path === `${BASE}/catalogue`) body = options.catalog ?? CATALOG
       // Le glossaire (ticket 0a62d480).
       else if (path === '/api/spaces/s1/branches/b1/definitions') body = { definitions: GLOSSARY, problems: [], domains: [], total: 1 }
-      else if (path === `${BASE}/types/processus-de-vente` && method === 'GET') body = repaired ? (options.repaired ?? { ...detail, problems: [] }) : detail
+      else if (path === `${BASE}/types/processus-de-vente` && method === 'GET') body = afterPut ?? (repaired ? (options.repaired ?? { ...detail, problems: [] }) : detail)
       else if (path === `${BASE}/types/processus-de-vente/relations/correction` && method === 'POST') {
         repaired = true
         body = { ...(options.repaired ?? { ...detail, problems: [] }), fixed: detail.problems, revision: 'draft:6' }
       }
       else if (path === `${BASE}/types/processus-de-vente` && method === 'PUT' && options.putError)
         return Promise.resolve({ ok: false, status: 409, text: () => Promise.resolve(JSON.stringify(options.putError)) })
-      else if (path === `${BASE}/types/processus-de-vente` && method === 'PUT') {
+      else if (path === `${BASE}/types/processus-de-vente` && method === 'PUT' && options.putResult) {
+        afterPut = options.putResult
+        body = { ...options.putResult, revision: 'draft:2' }
+      } else if (path === `${BASE}/types/processus-de-vente` && method === 'PUT') {
         const sent = JSON.parse(String(init?.body)) as { schema: Record<string, unknown>; categories?: Cats }
         const schema = sent.schema
         body = { ...detail, document: schema, yaml: stringify(schema), categories: sent.categories ?? detail.categories, revision: 'draft:2' }
@@ -1624,15 +1630,29 @@ describe('Cartographie — trigramme du type dans le Résumé (ticket 68e9dbd1)'
     expect(lastPut(calls)).toEqual({ ...documentOf(), 'x-trigram': 'prv' })
   })
 
-  it('type qui a un trigramme : le vider grise l’enregistrement, avec la raison', async () => {
+  it('type qui a un trigramme : affiché en lecture seule, sans champ de saisie (phase 2, ticket 590b2342)', async () => {
     setup({ detail: withTrigram('PRV') })
-    const user = userEvent.setup()
-    const field = await screen.findByRole('textbox', { name: 'Trigramme' })
-    expect(field).toHaveValue('PRV')
+    const shown = await screen.findByLabelText('Trigramme', { selector: 'span' })
+    expect(shown).toHaveTextContent('PRV')
+    expect(screen.queryByRole('textbox', { name: 'Trigramme' })).not.toBeInTheDocument()
+    expect(screen.getByText('Le trigramme d’un type ne change plus une fois enregistré.')).toBeInTheDocument()
     expect(screen.queryByText('Ce type n’a pas encore de trigramme : à saisir.')).not.toBeInTheDocument()
-    await user.clear(field)
-    expect(screen.getByText('Le trigramme est obligatoire : il ne peut pas être vidé.')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
+  })
+
+  it('trigramme enregistré en doublon (écrit à la main) : il reste saisissable pour être corrigé', async () => {
+    const detail = withTrigram('APP')
+    setup({ detail })
+    expect(await screen.findByRole('textbox', { name: 'Trigramme' })).toHaveValue('APP')
+  })
+
+  it('type sans trigramme : une fois enregistré, le trigramme passe en lecture seule', async () => {
+    const calls = setup({ detail: withTrigram(''), putResult: withTrigram('PRV') })
+    const user = userEvent.setup()
+    await user.type(await screen.findByRole('textbox', { name: 'Trigramme' }), 'prv')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(lastPut(calls)).not.toBeNull())
+    expect(await screen.findByLabelText('Trigramme', { selector: 'span' })).toHaveTextContent('PRV')
+    expect(screen.queryByRole('textbox', { name: 'Trigramme' })).not.toBeInTheDocument()
   })
 
   it('refus du serveur : montré sous le champ', async () => {
@@ -1649,8 +1669,8 @@ describe('Cartographie — trigramme du type dans le Résumé (ticket 68e9dbd1)'
     expect((await screen.findAllByText(/trigramme déjà porté par le type Vente \(vente\)/)).length).toBeGreaterThan(0)
   })
 
-  it('lecture seule : le champ ne se modifie pas', async () => {
-    setup({ detail: withTrigram('PRV'), capabilities: ['cartographie:read'] })
+  it('lecture seule (sans droit d’écriture) : un type sans trigramme montre un champ non modifiable', async () => {
+    setup({ detail: withTrigram(''), capabilities: ['cartographie:read'] })
     expect(await screen.findByRole('textbox', { name: 'Trigramme' })).toHaveAttribute('readonly')
   })
 })
