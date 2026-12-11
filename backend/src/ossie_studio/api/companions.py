@@ -25,7 +25,8 @@ session neuve.
 
 Chaque réponse est rangée avec la question à laquelle elle répond (`reply_to`) et la suit
 directement dans le fil : un refus « file pleine » survenu pendant un tour vient après la
-réponse de ce tour (troisième tour de revue de Gael, 11/12/2026).
+réponse de ce tour (troisième tour de revue de Gael, 11/12/2026). Si ce tour est remis à
+zéro, ses refus reparaissent après le vidage, comme les messages retirés de la file.
 """
 
 from __future__ import annotations
@@ -56,10 +57,13 @@ from ossie_studio.companions.catalog import BY_ID, CATALOG
 from ossie_studio.companions.connections import resolve_usable_connections
 from ossie_studio.companions.conversation import (
     ReplyRecorder,
+    StoredMessage,
     db_add_message,
     db_clear_messages,
+    db_copy_messages,
     db_list_messages,
     db_mark_unsent,
+    db_unsent_since,
     replay_prefix,
 )
 from ossie_studio.companions.errors import CompanionError
@@ -413,6 +417,7 @@ def _launcher(
     prompt: str,
     turn_id: uuid.UUID,
     mcp_url: str,
+    job: TurnJob,
 ) -> Launch:
     """Ce qui se fait quand vient le tour d'un message en attente, et non à son envoi
     (ticket b44dd67c) : relire le fil pour la reprise d'une session neuve, ouvrir la
@@ -426,7 +431,7 @@ def _launcher(
         events = await _sessions(request).stream(
             user.id, companion_id, prompt, mcp_url, replay_prefix(history)
         )
-        message_id = await _store_message(request, user, companion_id, body)
+        message_id = job.question_id = await _store_message(request, user, companion_id, body)
         journal.follow_turn(request.app.state, user.id, companion_id, turn_id)
         return events, _finisher(request, user.id, companion_id, turn_id, launched, message_id)
 
@@ -535,22 +540,38 @@ async def reset_conversations(
     (`companion_queue_dropped`), dans la conversation de `shown_in` une fois toutes vidées :
     celle que la personne a sous les yeux après la remise à zéro (Gael, 11/12/2026 : « je
     préfère qu'il apparaisse avec l'erreur »). Écrits avant, ils partiraient avec le vidage,
-    qui efface (aucune archive)."""
+    qui efface (aucune archive).
+
+    Les refus rangés pendant le tour interrompu (file pleine) suivent la même règle : ils
+    reparaissent, avec leur raison, dans la conversation de `shown_in`, avant les messages
+    retirés — l'ordre qu'aurait eu le fil sans remise à zéro. Toujours jamais envoyés.
+    Ceux des tours d'avant partent avec le vidage (troisième tour de revue de Gael,
+    11/12/2026)."""
     turns = _turns(request)
     dropped: list[tuple[TurnKey, list[Waiting]]] = []
+    refused: list[StoredMessage] = []
     try:
         for companion_id in companion_ids:
             key = (user_id, companion_id)
             dropped.append((key, turns.drop_waiting(key)))
-            await _reset_one(request, user_id, companion_id)
+            refused.extend(await _reset_one(request, user_id, companion_id))
     finally:
-        # Même si le vidage a échoué : chaque message retiré est rangé, et son flux finit
-        # au lieu de dire « en attente » pour toujours.
-        for key, items in dropped:
-            await turns.refuse_dropped(key, items, shown_in)
+        try:
+            if refused:
+                async with request.app.state.pool.acquire() as conn, conn.transaction():
+                    await db_copy_messages(conn, user_id, shown_in, refused)
+        finally:
+            # Même si le vidage a échoué : chaque message retiré est rangé, et son flux
+            # finit au lieu de dire « en attente » pour toujours.
+            for key, items in dropped:
+                await turns.refuse_dropped(key, items, shown_in)
 
 
-async def _reset_one(request: Request, user_id: uuid.UUID, companion_id: str) -> None:
+async def _reset_one(
+    request: Request, user_id: uuid.UUID, companion_id: str
+) -> list[StoredMessage]:
+    """Interrompt le tour, ferme la session et vide la conversation ; rend les refus rangés
+    pendant le tour interrompu, effacés avec elle, pour qu'ils soient récrits après."""
     turns, key = _turns(request), (user_id, companion_id)
     try:
         # Un message entre son acceptation et le début de son tour (session qui s'ouvre)
@@ -565,6 +586,8 @@ async def _reset_one(request: Request, user_id: uuid.UUID, companion_id: str) ->
     # en se terminant ; vidée avant, la conversation la recevait après coup. Aucune
     # connexion n'est tenue pendant cette attente (`UserOnly`) : la fin du tour en demande
     # une au pool.
+    running = turns.get(key)
+    question_id = running.question_id if running is not None and not running.done else None
     await _sessions(request).reset(user_id, companion_id)
     job = turns.get(key)
     if job is not None:
@@ -575,8 +598,14 @@ async def _reset_one(request: Request, user_id: uuid.UUID, companion_id: str) ->
             # Le vidage a lieu quand même : la personne l'a demandé. Si ce tour finit par
             # se ranger, sa réponse reparaîtra dans la conversation — d'où cette trace.
             log.warning("companion_turn_not_settled", companion_id=companion_id)
-    async with request.app.state.pool.acquire() as conn:
+    async with request.app.state.pool.acquire() as conn, conn.transaction():
+        refused = (
+            await db_unsent_since(conn, user_id, companion_id, question_id)
+            if question_id is not None
+            else []
+        )
         await db_clear_messages(conn, user_id, companion_id)
+    return refused
 
 
 @router.post("/{companion_id}/messages")
@@ -647,7 +676,7 @@ async def send_message(
         immediate = turns.admit(
             key,
             job,
-            _launcher(request, user, companion_id, body, prompt, turn_id, mcp_url),
+            _launcher(request, user, companion_id, body, prompt, turn_id, mcp_url, job),
             _unsender(request, user.id, body, refuse),
             max_waiting=settings.queue_max,
         )
@@ -683,7 +712,7 @@ async def send_message(
         turns.release(key)
         raise
     try:
-        message_id = await _store_message(request, user, companion_id, body)
+        message_id = job.question_id = await _store_message(request, user, companion_id, body)
         # Accepté et rangé : les appels d'outils de la personne avec ce compagnon se
         # rattachent désormais à ce tour — jamais à un envoi refusé ou qui attend son tour
         # (tickets 6c37b0a7, b44dd67c).

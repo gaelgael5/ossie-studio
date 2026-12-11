@@ -97,6 +97,9 @@ class TurnJob:
     started: bool = True
     # Son rang dans la file, 1 pour le prochain à partir (tenu par `TurnJobs`).
     position: int = 0
+    # Son message, une fois écrit dans le fil au début de son tour : une remise à zéro
+    # pendant ce tour récrit après le vidage les refus rangés depuis (`reset_conversations`).
+    question_id: int | None = None
     # Au-delà de ce délai sans aucune activité, le tour est terminé (`companion_turn_stalled`).
     idle_seconds: float = IDLE_SECONDS
     # L'échéance de l'arrêt sans activité, tant que le tour relaie le moteur (`_relay`).
