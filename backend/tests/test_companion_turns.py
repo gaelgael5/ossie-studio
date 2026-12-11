@@ -2032,3 +2032,176 @@ async def test_message_abandonne_avant_le_moteur_montre_jamais_rejoue(
     _events(await asyncio.wait_for(ana.post(f"{BASE}/messages", json={"text": "suite"}), 5))
     assert gated.prompts == ["suite"]
     assert len(gated.sessions) == 2 and gated.sessions[0].closed
+
+
+# --- Troisième tour de revue de Gael (11/12/2026) : une réponse suit toujours sa question -
+#
+# Un refus « file pleine » survenu pendant un tour s'affiche après la réponse de ce tour,
+# dans le fil enregistré (rechargement, autres onglets), et non plus entre la question et
+# sa réponse. Il reste jamais envoyé, donc jamais rejoué au moteur.
+
+QUEUE_FULL = errors.COMPANION_QUEUE_FULL
+
+
+async def _companion_settings(app: FastAPI, queue_max: int, turn_idle_minutes: int = 10) -> None:
+    async with app.state.pool.acquire() as conn:
+        await conn.execute(
+            "INSERT INTO companion_settings (companion_id, queue_max, turn_idle_minutes) "
+            "VALUES ($1, $2, $3)",
+            GITHUB_COPILOT,
+            queue_max,
+            turn_idle_minutes,
+        )
+
+
+async def _refused_stored(http: AsyncClient, text: str) -> None:
+    refused = await asyncio.wait_for(
+        http.post(f"{BASE}/messages", json={"text": text, "client_turn_id": text}), 5
+    )
+    assert refused.status_code == 409, refused.text
+    assert refused.json() == {"error": QUEUE_FULL, "error_args": {"max": 1, "stored": True}}
+
+
+async def test_refus_pendant_un_tour_ranges_apres_sa_reponse_dans_leur_ordre(
+    app: FastAPI, gated: GatedRuntime
+) -> None:
+    await _accept(app)
+    ana = await _ready(app, "ana@example.org", ["spaces:read"])
+    await _companion_settings(app, queue_max=1)
+    try:
+        async with contextlib.AsyncExitStack() as stack:
+            first = await stack.enter_async_context(_post(app, ana, "un", "un"))
+            await first.until(_received(1))
+            second = await stack.enter_async_context(_post(app, ana, "deux", "deux"))
+            await second.until(_received(1))
+            # Deux refus pendant le tour de « un » : rangés dès maintenant (rechargement,
+            # autres onglets)…
+            await _refused_stored(ana, "trois")
+            await _refused_stored(ana, "quatre")
+            assert [m[1] for m in await _conversation(ana)] == ["un", "trois", "", "quatre", ""]
+            gated.gate.set()
+            await first.until(_ended)
+            await second.until(_ended)
+    finally:
+        gated.gate.set()
+    # … mais montrés après la réponse de ce tour, dans leur ordre ; le message en attente
+    # vient ensuite, à son tour.
+    assert await _conversation(ana) == [
+        ("user", "un", None),
+        ("assistant", "je regarde… un", None),
+        ("user", "trois", None),
+        ("assistant", "", QUEUE_FULL),
+        ("user", "quatre", None),
+        ("assistant", "", QUEUE_FULL),
+        ("user", "deux", None),
+        ("assistant", "je regarde… deux", None),
+    ]
+    assert await _unsent(ana) == [False, False, True, True, True, True, False, False]
+    assert gated.prompts == ["un", "deux"]
+
+
+@pytest.mark.parametrize("ending", ["échec", "sans activité"])
+async def test_refus_pendant_un_tour_en_echec_ou_sans_activite_apres_sa_reponse(
+    app: FastAPI, gated: GatedRuntime, monkeypatch: pytest.MonkeyPatch, ending: str
+) -> None:
+    await _accept(app)
+    ana = await _ready(app, "ana@example.org", ["spaces:read"])
+    stalled = ending == "sans activité"
+    if stalled:
+        # 3 « minutes » sans activité, réduites à 0,5 s chacune.
+        monkeypatch.setattr(companions_api, "MINUTE_SECONDS", 0.5)
+        await _companion_settings(app, queue_max=1, turn_idle_minutes=3)
+    else:
+        await _companion_settings(app, queue_max=1)
+    text, code = ("bonjour", STALLED) if stalled else ("plante", errors.COMPANION_TURN_FAILED)
+    try:
+        async with contextlib.AsyncExitStack() as stack:
+            first = await stack.enter_async_context(_post(app, ana, text, "a"))
+            await first.until(_received(1))
+            second = await stack.enter_async_context(_post(app, ana, "et ensuite ?", "b"))
+            await second.until(_received(1))
+            await _refused_stored(ana, "refusé")
+            if stalled:
+                # La porte reste fermée : le tour finit sans activité, puis la suite part.
+                await first.until(_ended)
+            gated.gate.set()
+            await first.until(_ended)
+            await second.until(_ended)
+    finally:
+        gated.gate.set()
+    assert _kinds(first.payloads) == [("delta", None), ("error", code), ("done", None)]
+    stored = await _conversation(ana)
+    assert stored[:4] == [
+        ("user", text, None),
+        ("assistant", "je regarde… ", code),
+        ("user", "refusé", None),
+        ("assistant", "", QUEUE_FULL),
+    ]
+    assert [m[:2] for m in stored[4:]] == [("user", "et ensuite ?"), ("assistant", stored[5][1])]
+    assert stored[5][1].startswith("je regarde… ") and stored[5][2] is None
+    # Jamais rejoué : une session neuve (après le tour figé) ne reçoit que le tour envoyé.
+    assert "refusé" not in "".join(gated.prompts)
+
+
+async def test_refus_pendant_l_ouverture_du_tour_range_apres_sa_reponse(
+    app: FastAPI, gated: GatedRuntime
+) -> None:
+    """Le tour en cours s'ouvre encore (session lente) : sa question n'est pas encore
+    rangée. Le refus attend qu'elle le soit, pour venir après sa réponse."""
+    await _accept(app)
+    ana = await _ready(app, "ana@example.org", ["spaces:read"])
+    await _companion_settings(app, queue_max=1)
+    gated.may_open.clear()
+    try:
+        async with contextlib.AsyncExitStack() as stack:
+            first = await stack.enter_async_context(_post(app, ana, "un", "un"))
+            await asyncio.wait_for(gated.opening.wait(), 5)
+            second = await stack.enter_async_context(_post(app, ana, "deux", "deux"))
+            await second.until(_received(1))
+            refusal = asyncio.create_task(_refused_stored(ana, "trois"))
+            await asyncio.sleep(0.2)
+            assert not refusal.done()
+            gated.may_open.set()
+            await asyncio.wait_for(refusal, 5)
+            gated.gate.set()
+            await first.until(_ended)
+            await second.until(_ended)
+    finally:
+        gated.may_open.set()
+        gated.gate.set()
+    assert await _conversation(ana) == [
+        ("user", "un", None),
+        ("assistant", "je regarde… un", None),
+        ("user", "trois", None),
+        ("assistant", "", QUEUE_FULL),
+        ("user", "deux", None),
+        ("assistant", "je regarde… deux", None),
+    ]
+
+
+async def test_remise_a_zero_pendant_le_tour_efface_ses_refus_comme_le_tour(
+    app: FastAPI, gated: GatedRuntime
+) -> None:
+    """Même règle que les messages abandonnés : ce qui a été rangé pendant le tour
+    interrompu part avec le vidage. Seul le message retiré de la file reste, avec sa
+    raison, dans la conversation d'après (retours du 11/12/2026)."""
+    await _accept(app)
+    ana = await _ready(app, "ana@example.org", ["spaces:read"])
+    await _companion_settings(app, queue_max=1)
+    async with contextlib.AsyncExitStack() as stack:
+        first = await stack.enter_async_context(_post(app, ana, "un", "un"))
+        await first.until(_received(1))
+        second = await stack.enter_async_context(_post(app, ana, "deux", "deux"))
+        await second.until(_received(1))
+        await _refused_stored(ana, "trois")
+        cleared = await asyncio.wait_for(ana.delete(f"{BASE}/conversation"), 5)
+        assert cleared.status_code == 204
+        await first.until(_ended)
+        await second.until(_ended)
+    assert await _conversation(ana) == [
+        ("user", "deux", None),
+        ("assistant", "", errors.COMPANION_QUEUE_DROPPED),
+    ]
+    gated.gate.set()
+    _events(await asyncio.wait_for(ana.post(f"{BASE}/messages", json={"text": "re"}), 5))
+    assert gated.prompts == ["un", "re"]

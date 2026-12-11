@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { Fragment, type ReactNode, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import type { CompanionAttachmentInfo, CompanionMessage } from '../apiClient'
@@ -169,21 +169,33 @@ function Conversation() {
     end.current?.scrollIntoView?.({ block: 'end' })
   }, [follow, count])
   if (!companion?.companion) return null
+  const messages = companion.messages
+  // Où est rangé le message de chaque tour en cours (-1 : pas encore, ou en attente).
+  const echoes = turns.map((turn, index) => (waitingTurn(turn, index) ? -1 : storedEcho(messages, turn)))
+  // Une réponse suit toujours sa question (troisième tour du ticket b44dd67c) : la réponse
+  // en cours s'affiche juste après son message rangé ; ce qui a été rangé après lui (un
+  // refus « file pleine » pendant le tour) vient ensuite, comme dans le fil enregistré.
+  const cut = echoes.find((at) => at >= 0) ?? -1
+  const before = cut >= 0 ? messages.slice(0, cut + 1) : messages
+  const after = cut >= 0 ? messages.slice(cut + 1) : []
+  const stored = (list: CompanionMessage[]) =>
+    list.map((m) => <StoredBubble key={m.id} message={m} onEdit={setDraft} />)
   return (
     <>
       <div className="companion-messages" aria-live="polite">
         {companion.loading ? <p className="muted small">{t('loading')}</p> : null}
         {!companion.loading && count === 0 && turns.length === 0 ? <Welcome onPick={setDraft} /> : null}
-        {companion.messages.map((m) => (
-          <StoredBubble key={m.id} message={m} onEdit={setDraft} />
-        ))}
+        {stored(before)}
         {/* Les messages en route, dans l'ordre d'envoi (ticket b44dd67c) : celui dont le
             tour tourne avec sa réponse, puis ceux qui attendent le leur. */}
         {turns.map((turn, index) =>
           waitingTurn(turn, index) ? (
             <QueuedBubble key={turn.key} turn={turn} />
           ) : (
-            <LiveBubbles key={turn.key} live={turn} echoed={storedEcho(companion.messages, turn)} />
+            <Fragment key={turn.key}>
+              <LiveBubbles live={turn} echoed={echoes[index]! >= 0} />
+              {echoes[index] === cut && cut >= 0 ? stored(after) : null}
+            </Fragment>
           ),
         )}
         <div ref={end} />
@@ -374,6 +386,7 @@ function StoredBubble({ message, onEdit }: { message: CompanionMessage; onEdit: 
 }
 
 /** Le message du tour en cours est-il déjà dans la conversation stockée (ticket 84a2fc7b) ?
+ * Rend sa place, ou -1.
  * Le serveur le range dès le tour accepté, la réponse seulement à la fin : relue pendant le
  * tour (page rouverte, retour sur l'onglet), la conversation finit par lui. Le texte seul
  * ne suffit pas (« ok » deux fois, ou un tour précédent resté sans réponse) : pour un envoi
@@ -382,11 +395,12 @@ function StoredBubble({ message, onEdit }: { message: CompanionMessage; onEdit: 
  * tour, donc après la réponse de celui-ci. Seuls comptent les messages envoyés au moteur :
  * un message refusé pendant le tour (file pleine) est rangé avec son erreur après celui du
  * tour, sans qu'il ait sa réponse (second tour du ticket b44dd67c). */
-function storedEcho(messages: CompanionMessage[], live: LiveReply): boolean {
+function storedEcho(messages: CompanionMessage[], live: LiveReply): number {
   const sent = sentMessages(messages)
   const last = sent[sent.length - 1]
-  if (!last || last.role !== 'user' || last.content !== live.prompt) return false
-  return live.storedBefore === undefined || sent.length > live.storedBefore
+  if (!last || last.role !== 'user' || last.content !== live.prompt) return -1
+  if (live.storedBefore !== undefined && sent.length <= live.storedBefore) return -1
+  return messages.indexOf(last)
 }
 
 /** Un message envoyé pendant que le compagnon répond (ticket b44dd67c) : il attend la fin

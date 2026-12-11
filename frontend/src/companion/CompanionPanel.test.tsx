@@ -559,26 +559,56 @@ describe('Volet du compagnon : refus écrit dans la conversation (ticket b44dd67
     await waitFor(() => expect(posts).toHaveLength(1))
     act(() => nextReply!.push(sse([{ type: 'delta', text: 'Je réponds' }])))
     expect(await within(panel).findByText('Je réponds')).toBeInTheDocument()
-    // Le refus « file pleine » est rangé après le message du tour en cours, avant sa
+    // Le refus « file pleine » est rangé pendant le tour, après son message et avant sa
     // réponse : la conversation relue ne doit pas faire réapparaître « un ».
     refuse = { status: 409, body: { error: 'companion_queue_full', error_args: { max: 3, stored: true } } }
     await user.type(input(panel), 'cinq{Enter}')
     expect(await within(panel).findByText(QUEUE_FULL_TEXT)).toBeInTheDocument()
     await waitFor(() => expect(within(panel).getAllByText('cinq')).toHaveLength(1))
     expect(within(panel).getAllByText('un')).toHaveLength(1)
-    expect(within(panel).getByText('Je réponds')).toBeInTheDocument()
-    // Le tour finit : sa réponse stockée prend la place de la réponse en cours.
+    // Troisième tour (Gael, 11/12/2026) : une réponse suit toujours sa question. La réponse
+    // en cours s'affiche juste après « un », le refus après elle.
+    expect(inOrder(panel, ['un', 'Je réponds', 'cinq', QUEUE_FULL_TEXT])).toBe(true)
+    // Le tour finit. Le serveur range sa réponse juste après sa question.
     refuse = null
-    stored = [...stored, { id: stored.length + 1, role: 'assistant', content: 'Je réponds, fini', tools: [], error: null }]
+    const [question, ...refused] = stored
+    stored = [
+      question!,
+      { id: stored.length + 1, role: 'assistant', content: 'Je réponds, fini', tools: [], error: null },
+      ...refused,
+    ]
     act(() => {
       nextReply!.push(sse([{ type: 'message', text: 'Je réponds, fini' }, { type: 'done' }]))
       nextReply!.close()
     })
     expect(await within(panel).findByText('Je réponds, fini')).toBeInTheDocument()
     expect(within(panel).getAllByText('un')).toHaveLength(1)
+    expect(inOrder(panel, ['un', 'Je réponds, fini', 'cinq', QUEUE_FULL_TEXT])).toBe(true)
     expect(within(panel).queryByRole('alert')).not.toBeInTheDocument()
   })
+
+  it('page rouverte pendant un tour, refus déjà rangé : la réponse en cours suit sa question', async () => {
+    stored = [
+      { id: 1, role: 'user', content: 'question en cours', tools: [], error: null },
+      { id: 2, role: 'user', content: 'refusé', tools: [], error: null, unsent: true },
+      { id: 3, role: 'assistant', content: '', tools: [], error: 'companion_queue_full', unsent: true },
+    ]
+    turnState = { state: 'running', turn_id: 't1', client_turn_id: 'c1', text: 'question en cours', events: 1 }
+    turnStream = controlledStream()
+    setup()
+    const { panel } = await openPanel()
+    act(() => turnStream!.push(sse([{ type: 'delta', text: 'Je réponds', seq: 0 }])))
+    expect(await within(panel).findByText('Je réponds')).toBeInTheDocument()
+    expect(within(panel).getAllByText('question en cours')).toHaveLength(1)
+    expect(inOrder(panel, ['question en cours', 'Je réponds', 'refusé', QUEUE_FULL_TEXT])).toBe(true)
+  })
 })
+
+/** Les textes apparaissent-ils dans cet ordre dans le volet ? */
+function inOrder(panel: HTMLElement, texts: string[]): boolean {
+  const nodes = texts.map((text) => within(panel).getByText(text))
+  return nodes.every((node, i) => i === 0 || Boolean(nodes[i - 1]!.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING))
+}
 
 describe('Volet du compagnon : le message du tour en cours affiché une seule fois (ticket 84a2fc7b)', () => {
   // Ce que fait TanStack au retour sur l'onglet : la conversation est relue.

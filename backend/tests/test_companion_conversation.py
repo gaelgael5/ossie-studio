@@ -14,7 +14,12 @@ from ossie_studio.api.companions import MAX_PROMPT_CHARS
 from ossie_studio.app_settings.service import COMPANION_ATTACHMENT_MAX_BYTES, db_set
 from ossie_studio.companions import errors
 from ossie_studio.companions.catalog import GITHUB_COPILOT
-from ossie_studio.companions.conversation import REPLAY_MAX_CHARS, StoredMessage, replay_prefix
+from ossie_studio.companions.conversation import (
+    REPLAY_MAX_CHARS,
+    StoredMessage,
+    in_reply_order,
+    replay_prefix,
+)
 from tests.test_companions import FakeRuntime, _accept, _events, _ready, _say
 
 CONVERSATION = f"/api/companions/{GITHUB_COPILOT}/conversation"
@@ -260,6 +265,27 @@ def test_la_reprise_ne_rejoue_que_ce_que_le_moteur_a_recu() -> None:
     # Les messages écartés ne sont pas des échanges « omis » faute de place.
     assert "(oldest ones omitted)" not in prefix
     assert replay_prefix(history[2:]) == ""
+
+
+def test_chaque_reponse_suit_sa_question_le_reste_dans_l_ordre_d_ecriture() -> None:
+    """Troisième tour de revue de Gael (11/12/2026) : une réponse suit toujours sa
+    question. Les messages d'avant (sans question liée) gardent l'ordre d'écriture, et une
+    réponse dont la question a été vidée garde sa place."""
+    now = datetime.now(UTC)
+
+    def message(i: int, role: str, reply_to: int | None = None) -> StoredMessage:
+        return StoredMessage(i, role, f"m{i}", [], None, now, reply_to=reply_to)
+
+    written = [
+        message(1, "user"),
+        message(2, "assistant"),  # d'avant : sans question liée
+        message(3, "user"),
+        message(4, "user"),  # refusé pendant le tour de 3…
+        message(5, "assistant", reply_to=4),
+        message(6, "assistant", reply_to=3),  # … dont la réponse arrive après
+        message(7, "assistant", reply_to=99),  # question vidée entre-temps
+    ]
+    assert [m.id for m in in_reply_order(written)] == [1, 2, 3, 6, 4, 5, 7]
 
 
 def test_la_reprise_cite_les_fichiers_joints_sans_leur_contenu() -> None:

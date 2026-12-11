@@ -22,11 +22,16 @@ conversation avec son erreur, comme un message dont le tour échoue (Gael, 11/12
 Un message jamais envoyé au moteur (refusé, retiré de la file, abandonné avant d'atteindre
 le moteur) est marqué comme tel (`unsent`) : montré, il n'est jamais rejoué en tête d'une
 session neuve.
+
+Chaque réponse est rangée avec la question à laquelle elle répond (`reply_to`) et la suit
+directement dans le fil : un refus « file pleine » survenu pendant un tour vient après la
+réponse de ce tour (troisième tour de revue de Gael, 11/12/2026).
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import time
 import uuid
@@ -251,6 +256,7 @@ def _finisher(
                     recorder.tools,
                     recorder.error,
                     unsent=recorder.undelivered,
+                    reply_to=message_id,
                 )
             if recorder.undelivered:
                 await db_mark_unsent(conn, message_id)
@@ -331,7 +337,7 @@ async def _store_unsent(
     """Le message jamais envoyé au moteur et la réponse vide qui porte son erreur, ensemble
     ou pas du tout, marqués comme jamais envoyés : montrés, jamais rejoués au moteur."""
     async with request.app.state.pool.acquire() as conn, conn.transaction():
-        await db_add_message(
+        message_id = await db_add_message(
             conn,
             user_id,
             companion_id,
@@ -340,7 +346,17 @@ async def _store_unsent(
             attachments=attached.summary(body.attachments),
             unsent=True,
         )
-        await db_add_message(conn, user_id, companion_id, "assistant", "", (), code, unsent=True)
+        await db_add_message(
+            conn,
+            user_id,
+            companion_id,
+            "assistant",
+            "",
+            (),
+            code,
+            unsent=True,
+            reply_to=message_id,
+        )
 
 
 def _kept_in_conversation(code: str) -> bool:
@@ -636,6 +652,14 @@ async def send_message(
             max_waiting=settings.queue_max,
         )
     except CompanionError as exc:
+        # File pleine : le tour en cours se lance peut-être encore (session qui s'ouvre),
+        # sa question pas encore rangée. Le refus attend qu'elle le soit, pour venir après
+        # la réponse de ce tour dans le fil (troisième tour de revue de Gael, 11/12/2026 ;
+        # `in_reply_order` fait le reste). Borné : un lancement qui traîne ne retient pas
+        # le refus au-delà de ce qu'attend « Nouvelle conversation ».
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(TURN_LAUNCH_SECONDS):
+                await turns.launched(key)
         raise await _refused_now(
             request, user.id, companion_id, body, refuse, exc.code, max=settings.queue_max
         ) from exc

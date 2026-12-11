@@ -35,6 +35,8 @@ class StoredMessage:
     attachments: list[dict[str, object]] = field(default_factory=list)
     # Jamais envoyé au moteur (retiré, refusé, abandonné) : montré, jamais rejoué.
     unsent: bool = False
+    # Réponse du compagnon : le message de la personne auquel elle répond.
+    reply_to: int | None = None
 
     def payload(self) -> dict[str, object]:
         return {
@@ -65,24 +67,48 @@ async def db_list_messages(
     conn: asyncpg.Connection, user_id: uuid.UUID, companion_id: str
 ) -> list[StoredMessage]:
     rows = await conn.fetch(
-        "SELECT id, role, content, tools, error, created_at, attachments, unsent "
+        "SELECT id, role, content, tools, error, created_at, attachments, unsent, reply_to "
         "FROM companion_messages WHERE user_id = $1 AND companion_id = $2 ORDER BY id",
         user_id,
         companion_id,
     )
-    return [
-        StoredMessage(
-            r["id"],
-            r["role"],
-            r["content"],
-            _json_list(r["tools"]),
-            r["error"],
-            r["created_at"],
-            _json_list(r["attachments"]),
-            r["unsent"],
-        )
-        for r in rows
-    ]
+    return in_reply_order(
+        [
+            StoredMessage(
+                r["id"],
+                r["role"],
+                r["content"],
+                _json_list(r["tools"]),
+                r["error"],
+                r["created_at"],
+                _json_list(r["attachments"]),
+                r["unsent"],
+                r["reply_to"],
+            )
+            for r in rows
+        ]
+    )
+
+
+def in_reply_order(messages: Sequence[StoredMessage]) -> list[StoredMessage]:
+    """Les messages dans l'ordre d'écriture, chaque réponse juste après sa question
+    (troisième tour de revue de Gael, 11/12/2026 : « une réponse doit toujours suivre
+    directement la question à laquelle elle répond »). Un refus « file pleine » rangé
+    pendant un tour vient ainsi après la réponse de ce tour, écrite plus tard. Une réponse
+    dont la question n'est plus là (vidée entre-temps) garde sa place d'écriture."""
+    questions = {message.id for message in messages if message.reply_to is None}
+    answers: dict[int, list[StoredMessage]] = {}
+    others: list[StoredMessage] = []
+    for message in messages:
+        if message.reply_to is not None and message.reply_to in questions:
+            answers.setdefault(message.reply_to, []).append(message)
+        else:
+            others.append(message)
+    ordered: list[StoredMessage] = []
+    for message in others:
+        ordered.append(message)
+        ordered.extend(answers.get(message.id, ()))
+    return ordered
 
 
 async def db_add_message(
@@ -96,12 +122,14 @@ async def db_add_message(
     attachments: Sequence[dict[str, object]] = (),
     *,
     unsent: bool = False,
+    reply_to: int | None = None,
 ) -> int:
-    """Ajoute un message à la conversation ; rend son identifiant."""
+    """Ajoute un message à la conversation ; rend son identifiant. `reply_to` : pour une
+    réponse, le message de la personne auquel elle répond (`in_reply_order`)."""
     message_id: int = await conn.fetchval(
         "INSERT INTO companion_messages "
-        "(user_id, companion_id, role, content, tools, error, attachments, unsent) "
-        "VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id",
+        "(user_id, companion_id, role, content, tools, error, attachments, unsent, reply_to) "
+        "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id",
         user_id,
         companion_id,
         role,
@@ -110,6 +138,7 @@ async def db_add_message(
         error,
         json.dumps(list(attachments)),
         unsent,
+        reply_to,
     )
     return message_id
 
