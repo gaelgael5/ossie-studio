@@ -74,7 +74,11 @@ async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
         f"{FLUX_DIR}/cr2-3751.yaml": _flux(
             "CR2-3751", "PAIE", "SAGE", "tags:\n- critique\nlocked: true\n"
         ),
-        f"{FLUX_DIR}/cr2-3752.yaml": _flux("CR2-3752", "PAIE", "SAGE"),
+        # Bouts écrits en clés seules (forme d'avant) : ils valent application/PAIE et
+        # application/SAGE (critère 4).
+        f"{FLUX_DIR}/cr2-3752.yaml": (
+            "cle: CR2-3752\ntype: flux\nnom: Flux CR2-3752\nsource: PAIE\ncible: SAGE\n"
+        ),
         f"{FLUX_DIR}/cr2-3753.yaml": _flux("CR2-3753", "PAIE", "SAGE"),
         "cartographie/objets/association/asso-1.yaml": (
             "cle: ASSO-1\ntype: association\nnom: Note\nsource: application/CRM\n"
@@ -266,9 +270,10 @@ async def test_source_seule_changee_relation_non_utilisee_remplacee(space: ApiSp
 
 
 async def test_memes_bouts_mise_a_jour_comme_avant(space: ApiSpace) -> None:
-    """Critère 4 : mêmes bouts (écrits en clés seules : `SAGE` vaut application/SAGE),
-    nom changé : « modifiée », pas « remplacée », même pour une relation dessinée."""
-    content = _csv("CR2-3752;Nouveau nom;PAIE;SAGE")
+    """Critère 4 : mêmes bouts, nom changé : « modifiée », pas « remplacée », même pour une
+    relation dessinée. Le fichier de CR2-3752 écrit ses bouts en clés seules, la ligne en
+    `type/CLÉ` : comparés résolus, ils sont les mêmes."""
+    content = _csv("CR2-3752;Nouveau nom;application/PAIE;application/SAGE")
     trial = await _trial(space, content)
     assert (trial["modified"], trial["replaced"], trial["errors"]) == (1, 0, 0)
     assert trial["differences"][0]["kind"] == "modified"
