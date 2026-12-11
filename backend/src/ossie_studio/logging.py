@@ -84,15 +84,22 @@ def setup_logging() -> None:
     protect_http_logs()
     protect_access_logs()
     renderer: structlog.typing.Processor
+    # Ticket 80ff1256 : hors terminal, la pile d'un `log.exception` est mise en texte dans
+    # l'événement (clé `exception`) avant la copie en base et le rendu JSON ; sans ce
+    # processeur, la ligne ne portait que `"exc_info": true`. En terminal,
+    # `ConsoleRenderer` met lui-même la pile en forme.
+    formatting: list[structlog.typing.Processor] = []
     if sys.stderr.isatty():
         renderer = structlog.dev.ConsoleRenderer()
     else:
+        formatting = [structlog.processors.format_exc_info]
         renderer = structlog.processors.JSONRenderer()
     structlog.configure(
         processors=[
             structlog.contextvars.merge_contextvars,
             structlog.processors.add_log_level,
             structlog.processors.TimeStamper(fmt="iso"),
+            *formatting,
             # Copie en base, quand l'administrateur l'a activée (08/12/2026) : l'événement
             # tel qu'il va sortir sur stdout.
             logsink.tap,

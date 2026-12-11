@@ -91,3 +91,26 @@ describe('Blocs de l’écran de publication (ticket 9774a263)', () => {
     expect(onOpen).toHaveBeenCalledWith('cartographie/imports/communique/flux.jslt')
   })
 })
+
+describe('Fiches produites dans la liste des changements (epic bc81f597, ticket cae6084d)', () => {
+  const files = [
+    { path: 'cartographie/objets/application/paiement.yaml', state: 'modified' },
+    { path: 'cartographie/types/application.extend.yaml', state: 'modified' },
+    { path: 'cartographie/generated/application/paiement.indexation.gab.md', state: 'modified' },
+    { path: 'cartographie/generated/application/portail.indexation.gab.md', state: 'created' },
+  ]
+
+  it('regroupées dans leur bloc, après la cartographie, et distinguées des changements saisis', async () => {
+    render(<DraftBlocks files={files} conflicts={new Set()} onOpen={() => undefined} />)
+    const heads = screen.getAllByRole('button', { name: /^Déplier / })
+    expect(heads.map((h) => h.getAttribute('aria-label'))).toEqual(['Déplier Cartographie', 'Déplier Fiches produites'])
+    expect(heads[0]).toHaveTextContent('2 fichiers · 2 modifié')
+    expect(heads[1]).toHaveTextContent('2 fichiers · 1 créé · 1 modifié')
+    const user = userEvent.setup()
+    await user.click(heads[1])
+    expect(screen.getByText('Recalculées à la publication, quelle que soit leur version dans le brouillon.')).toBeInTheDocument()
+    const tree = screen.getByRole('list', { name: 'Fiches produites' })
+    expect(within(tree).getByText('paiement.indexation.gab.md')).toBeInTheDocument()
+    expect(within(tree).queryByText('generated/')).not.toBeInTheDocument()
+  })
+})

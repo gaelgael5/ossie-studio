@@ -48,6 +48,7 @@ from ossie_studio.governance.repo import GOVERNANCE_DIR, Scheme
 from ossie_studio.governance.tag_rules import is_valid_pattern
 from ossie_studio.repo_files import DiskFiles, RepoFiles
 from ossie_studio.roundtrip import write_yaml
+from ossie_studio.tree_guard import plain_path
 
 CLASSIFICATION_RULES_DIR = f"{GOVERNANCE_DIR}/classification-rules"
 
@@ -287,7 +288,8 @@ def builtin_rules_on_level(root: Path, scheme_id: str, name: str) -> list[Classi
 
 
 def delete_classification_rule(root: Path, rule_id: str) -> bool:
-    target = root / rule_path(rule_id)
+    # Un dossier lié ferait supprimer (ou créer) hors de la vue (ticket 792a7773).
+    target = plain_path(root, root / rule_path(rule_id))
     if not target.is_file():
         return False
     target.unlink()
@@ -319,7 +321,8 @@ def builtin_disabled_from(files: RepoFiles) -> set[str]:
 
 
 def write_builtin_disabled(root: Path, disabled: set[str]) -> None:
-    file = root / BUILTIN_STATE_FILE
+    # Un dossier lié ferait supprimer (ou créer) hors de la vue (ticket 792a7773).
+    file = plain_path(root, root / BUILTIN_STATE_FILE)
     if not disabled:
         if file.is_file():
             file.unlink()
@@ -439,7 +442,8 @@ def parse_classification_removals(text: str | None) -> list[ClassificationRemova
 
 
 def write_classification_removals(root: Path, removals: list[ClassificationRemoval]) -> None:
-    target = root / CLASSIFICATION_REMOVALS_FILE
+    # Un dossier lié ferait supprimer (ou créer) hors de la vue (ticket 792a7773).
+    target = plain_path(root, root / CLASSIFICATION_REMOVALS_FILE)
     unique = {r.key: r for r in removals}
     if not unique:
         if target.is_file():

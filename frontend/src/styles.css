@@ -7593,6 +7593,21 @@ body.split-dragging {
 .carto-rel-filter-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .carto-rel-filter-fold{border:none;background:none;cursor:pointer;color:var(--muted);font-size:12px;white-space:nowrap}
 
+/* Onglet « Producteurs de contenu » d'un type (epic bc81f597, ticket 28c8d16b) : l'arbre du
+   gabarit à gauche, l'aperçu de la fiche à droite ; l'un sous l'autre sur un écran étroit. */
+.carto-gabarits-list { list-style: none; margin: 0; padding: 0; flex-wrap: wrap; gap: 6px; }
+.carto-gabarit-add .input { width: auto; flex: 0 1 260px; }
+.carto-gabarit-editor { display: grid; grid-template-columns: minmax(320px, 1fr) minmax(320px, 1fr); gap: 16px; align-items: start; }
+@media (max-width: 960px) { .carto-gabarit-editor { grid-template-columns: 1fr; } }
+.carto-gabarit-head { align-items: center; gap: 8px; flex-wrap: wrap; }
+.carto-gabarit-group { gap: 6px; }
+.carto-gabarit-item { align-items: center; gap: 8px; flex-wrap: wrap; }
+.carto-gabarit-title { width: auto; flex: 1 1 200px; max-width: 420px; }
+.carto-gabarit-cap-input { width: 7em; }
+.carto-fiches-check .num { text-align: right; font-variant-numeric: tabular-nums; }
+.carto-gabarit-preview .select { width: auto; flex: 1 1 220px; max-width: 360px; }
+.carto-gabarit-fiche { white-space: pre-wrap; word-break: break-word; max-height: 70vh; overflow: auto; margin: 0; }
+
 /* Étiquettes des liens d'un type de relation (ticket 159bdc09). */
 .carto-labels { margin-bottom: 16px; }
 .carto-labels-list { list-style: none; margin: 0; padding: 0; }
@@ -8482,6 +8497,19 @@ body.split-dragging {
 }
 .companion-user-text {
   white-space: pre-wrap;
+}
+/* Message qui attend son tour (ticket b44dd67c) : pas encore envoyé au compagnon. Bulle
+ * en creux, bordée de la couleur des messages envoyés, pour qu'on ne la prenne pas pour
+ * un message parti. */
+.companion-user-queued {
+  background: transparent;
+  color: var(--text);
+  border: 1px dashed var(--primary);
+  box-shadow: none;
+}
+.companion-queued {
+  color: var(--muted);
+  font-style: italic;
 }
 .companion-assistant {
   background: var(--panel);

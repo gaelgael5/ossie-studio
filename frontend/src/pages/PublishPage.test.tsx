@@ -118,6 +118,9 @@ function mockApi(
     restore?: unknown
     restoreError?: { status: number; body: unknown }
     publishError?: { status: number; body: unknown }
+    /** La réponse de « Publier » attend cette promesse (calcul des fiches en cours). */
+    publishGate?: Promise<void>
+    progress?: unknown
   } = {},
 ) {
   const calls: { method: string; path: string; body?: BodyInit | null }[] = []
@@ -134,6 +137,10 @@ function mockApi(
       if (method === 'POST' && path.endsWith('/draft/publish') && options.publishError) {
         const { status, body: error } = options.publishError
         return Promise.resolve({ ok: false, status, text: () => Promise.resolve(JSON.stringify(error)) })
+      }
+      if (method === 'POST' && path.endsWith('/draft/publish') && options.publishGate) {
+        const answer = { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(options.publish ?? PUBLISHED_MERGED)) }
+        return options.publishGate.then(() => answer)
       }
       if (path.endsWith('/raw-explorer/changes') && options.changesFail)
         return Promise.resolve({ ok: false, status: 403, text: () => Promise.resolve(JSON.stringify({ error: 'forbidden' })) })
@@ -154,6 +161,7 @@ function mockApi(
       else if (path.includes('/draft/validation/state')) body = options.state ?? STATE
       else if (path.endsWith('/draft/validation/passes')) body = { queued: true }
       else if (path.endsWith('/publish')) body = options.publish ?? PUBLISHED_MERGED
+      else if (path.endsWith('/draft/publish/progress')) body = options.progress ?? { step: null, done: 0, total: 0 }
       else if (path.endsWith('/impacts')) body = { impacts: [], pending: 0 }
       else if (path.endsWith('/draft/shelve')) body = options.shelve
       else if (path.endsWith('/draft/publications'))
@@ -354,6 +362,76 @@ describe('PublishPage', () => {
     // Au-delà du délai d'enregistrement (600 ms) : toujours aucune écriture.
     await new Promise((resolve) => setTimeout(resolve, 900))
     expect(calls.some((c) => c.method === 'PUT')).toBe(false)
+  })
+
+  it('publication : l’avancement du calcul des fiches est montré pendant l’attente, puis ce qui a été produit (ticket cae6084d)', async () => {
+    let release: () => void = () => undefined
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const calls = mockApi(
+      { ok: true, reasons: [], conflicts: [] },
+      {
+        publishGate: gate,
+        progress: { step: 'fiches', done: 2, total: 5 },
+        publish: {
+          ...PUBLISHED_MERGED,
+          fiches: {
+            written: ['cartographie/generated/application/a.indexation.gab.md', 'cartographie/generated/application/b.indexation.gab.md'],
+            removed: ['cartographie/generated/application/c.indexation.gab.md'],
+            computed: 5,
+          },
+        },
+      },
+    )
+    const user = userEvent.setup()
+    renderPage()
+    await screen.findByRole('button', { name: 'Déplier Sources' })
+    await user.type(screen.getByLabelText('Commentaire du commit'), 'Ma modif')
+    await user.click(screen.getByRole('button', { name: 'Publier' }))
+    expect(await screen.findByText('Calcul des fiches produites : 2 / 5')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Publier' })).toBeDisabled()
+    expect(calls.some((c) => c.method === 'GET' && c.path.endsWith('/draft/publish/progress'))).toBe(true)
+    release()
+    const status = await screen.findByText('Publié et fusionné sur la base : 1 objet.')
+    expect(status.closest('[role="status"]')).toHaveTextContent('Fiches produites : 2 écrites, 1 supprimée.')
+    expect(screen.queryByText('Calcul des fiches produites : 2 / 5')).toBeNull()
+  })
+
+  it('publication sans fiche produite : rien n’est dit des fiches (ticket cae6084d)', async () => {
+    mockApi({ ok: true, reasons: [], conflicts: [] }, { publish: { ...PUBLISHED_MERGED, fiches: { written: [], removed: [], computed: 0 } } })
+    const user = userEvent.setup()
+    renderPage()
+    await screen.findByRole('button', { name: 'Déplier Sources' })
+    await user.type(screen.getByLabelText('Commentaire du commit'), 'Ma modif')
+    await user.click(screen.getByRole('button', { name: 'Publier' }))
+    const status = await screen.findByText('Publié et fusionné sur la base : 1 objet.')
+    expect(status.closest('[role="status"]')).not.toHaveTextContent('Fiches produites')
+  })
+
+  it('une fiche qui ne se calcule pas : le refus nomme l’objet et le gabarit (ticket cae6084d)', async () => {
+    mockApi(
+      { ok: true, reasons: [], conflicts: [] },
+      {
+        publishError: {
+          status: 409,
+          body: {
+            error: 'publish_fiche_failed',
+            error_args: { objet: 'Paiement', ref: 'application/PAIEMENT', gabarit: 'indexation', cause: 'titre introuvable' },
+          },
+        },
+      },
+    )
+    const user = userEvent.setup()
+    renderPage()
+    await screen.findByRole('button', { name: 'Déplier Sources' })
+    await user.type(screen.getByLabelText('Commentaire du commit'), 'Ma modif')
+    await user.click(screen.getByRole('button', { name: 'Publier' }))
+    expect(
+      await screen.findByText(
+        'La fiche « indexation » de l’objet « Paiement » (application/PAIEMENT) n’a pas pu être calculée : titre introuvable. Rien n’a été publié.',
+      ),
+    ).toBeInTheDocument()
   })
 
   it('PR ouverte : le résultat donne le lien de la PR (ticket ee6b9813)', async () => {

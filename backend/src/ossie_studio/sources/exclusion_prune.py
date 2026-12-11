@@ -128,11 +128,27 @@ async def db_prune_excluded_raw(
 ) -> list[str]:
     """Applique `prune_excluded` au raw de la source en base (raw de l'espace) : les
     objets exclus en sortent tout de suite, la collecte suivante n'a plus rien à
-    retirer. Rend les chemins retirés (relatifs à `raw/`). Idempotent."""
-    files = await db_load_raw_files(conn, space_id, slug)
-    if not files:
-        return []
-    pruned = prune_excluded(files, exclusions)
-    if pruned.removed or pruned.rewritten:
-        await db_prune_raw(conn, space_id, slug, rewritten=pruned.rewritten, removed=pruned.removed)
-    return pruned.removed
+    retirer. Rend les chemins retirés (relatifs à `raw/`). Idempotent.
+
+    Lecture et élagage dans une transaction, sous le verrou de l'inscription d'une
+    collecte (ticket 96ac63ca) : lus avant une collecte inscrite entre les deux, les index
+    réécrits l'auraient été d'après l'état d'avant elle. La transaction est courte : rien
+    n'est tenu pendant la collecte elle-même."""
+    async with conn.transaction():
+        # La ligne de la collecte d'abord, comme `db_store_collection` et `db_prune_raw`
+        # (même ordre de verrous, ticket 4e64ba7b) : une inscription en cours finit avant
+        # la lecture, qui voit alors son état.
+        await conn.execute(
+            "SELECT 1 FROM raw_collections WHERE space_id = $1 AND source_slug = $2 FOR UPDATE",
+            space_id,
+            slug,
+        )
+        files = await db_load_raw_files(conn, space_id, slug)
+        if not files:
+            return []
+        pruned = prune_excluded(files, exclusions)
+        if pruned.removed or pruned.rewritten:
+            await db_prune_raw(
+                conn, space_id, slug, rewritten=pruned.rewritten, removed=pruned.removed
+            )
+        return pruned.removed

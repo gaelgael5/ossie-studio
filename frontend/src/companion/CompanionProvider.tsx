@@ -1,4 +1,4 @@
-import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useLocation } from 'react-router-dom'
 import { api } from '../apiClient'
@@ -13,7 +13,7 @@ import type {
   CompanionMessage,
   CompanionTurnState,
 } from '../apiClient'
-import { isLostResponse } from '../errors'
+import { ApiRequestError, isLostResponse } from '../errors'
 import { useOptionalWorkspace } from '../workspace'
 
 // État du volet de conversation avec le compagnon (epic « Compagnons », ticket
@@ -48,9 +48,39 @@ export type LiveReply = {
   tools: { id: string; tool: string; success?: boolean }[]
   confirmations: WriteRequest[]
   error: string | null
-  /** Envoi depuis ce volet : nombre de messages stockés connus à l'envoi. Absent pour un
-   * tour repris à l'ouverture, dont le message est déjà stocké (ticket 84a2fc7b). */
+  /** Envoi depuis ce volet : nombre de messages stockés et envoyés au moteur connus à
+   * l'envoi (`sentMessages`). Absent pour un tour repris à l'ouverture, dont le message
+   * est déjà stocké (ticket 84a2fc7b). */
   storedBefore?: number
+}
+
+/** Les messages stockés qui ont été envoyés au moteur : sans ceux qui n'y sont jamais
+ * partis (refusés, retirés de la file, abandonnés : ticket b44dd67c). */
+export function sentMessages(messages: CompanionMessage[]): CompanionMessage[] {
+  return messages.filter((message) => !message.unsent)
+}
+
+/** Refus écrit dans la conversation (second tour du ticket b44dd67c) : le serveur a rangé
+ * le message avec une réponse vide qui porte l'erreur. Le fil le montre une fois la
+ * conversation relue ; la saisie reste vide et aucune alerte ne s'ajoute. */
+function storedRefusal(error: unknown): boolean {
+  return error instanceof ApiRequestError && error.body.error_args?.stored === true
+}
+
+/** Où en est un message envoyé (ticket b44dd67c) : `sending` tant que le serveur n'a
+ * rien dit, `queued` s'il attend la fin du tour en cours, `live` une fois son tour
+ * commencé. */
+export type TurnPhase = 'sending' | 'queued' | 'live'
+
+/** Un message envoyé ou repris, et sa réponse. Plusieurs peuvent être en route à la
+ * fois (ticket b44dd67c) : chacun est reconnu par l'identifiant donné à l'envoi
+ * (`client_turn_id`), pour que la fin de l'un n'efface jamais l'autre. */
+export type LiveTurn = LiveReply & { key: string; phase: TurnPhase }
+
+/** Le message attend-il encore son tour ? `queued`, ou parti d'ici derrière un autre
+ * message pas encore fini : il n'est pas montré comme envoyé au compagnon. */
+export function waitingTurn(turn: LiveTurn, index: number): boolean {
+  return turn.phase === 'queued' || (turn.phase === 'sending' && index > 0)
 }
 
 export type SelectedObject = { type: string; key: string }
@@ -76,14 +106,19 @@ type CompanionState = {
   setWidth: (width: number) => void
   messages: CompanionMessage[]
   loading: boolean
-  live: LiveReply | null
+  /** Les messages en route, dans l'ordre d'envoi : celui dont le tour tourne, puis ceux
+   * qui attendent le leur (ticket b44dd67c). */
+  turns: LiveTurn[]
   /** Une écriture attend la personne : signalée sur le bouton, même volet fermé. */
   awaiting: boolean
   decide: (callId: string, accepted: boolean) => Promise<void>
+  /** Au moins un message en route (tour en cours ou en attente). */
   sending: boolean
   sendError: unknown
   /** Rend `false` quand le message n'est sûrement pas arrivé au serveur (refus avant le
-   * tour, envoi coupé sans tour retrouvé) : la saisie peut alors être rendue. */
+   * tour, envoi coupé sans tour retrouvé) : la saisie peut alors être rendue. Un message en
+   * attente retiré de la file, ou dont le tour n'a pas pu commencer, est arrivé : il est
+   * écrit dans la conversation avec son erreur, comme un tour en échec (Gael, 11/12/2026). */
   send: (text: string, attachments?: CompanionAttachment[]) => Promise<boolean>
   reset: () => Promise<void>
   resetting: boolean
@@ -114,7 +149,7 @@ function writePrefs(email: string, prefs: Prefs): void {
 }
 
 /** Applique un fragment à la réponse en cours (mêmes règles que le stockage côté serveur). */
-export function applyEvent(reply: LiveReply, event: CompanionEvent): LiveReply {
+export function applyEvent<R extends LiveReply>(reply: R, event: CompanionEvent): R {
   switch (event.type) {
     case 'delta':
       return { ...reply, pending: reply.pending + (event.text ?? '') }
@@ -225,7 +260,12 @@ export function CompanionProvider({ email, children }: { email: string; children
   const spaceId = useOptionalWorkspace()?.spaceId ?? null
   const [prefs, setPrefs] = useState<Prefs>(() => readPrefs(email))
   const [selection, setSelection] = useState<SelectedObject | null>(null)
-  const [live, setLive] = useState<LiveReply | null>(null)
+  const [turns, setTurns] = useState<LiveTurn[]>([])
+  const [sendError, setSendError] = useState<unknown>(null)
+  // Les identifiants des messages suivis ici : un message n'est jamais suivi deux fois.
+  const known = useRef(new Set<string>())
+  // L'arrivée au serveur du dernier envoi : le suivant part après (ordre d'envoi gardé).
+  const arrival = useRef<Promise<void>>(Promise.resolve())
   useEffect(() => {
     setPrefs(readPrefs(email))
   }, [email])
@@ -259,18 +299,48 @@ export function CompanionProvider({ email, children }: { email: string; children
   const refreshScreen = () =>
     queryClient.invalidateQueries({ predicate: (q) => !String(q.queryKey[0]).startsWith('compan') })
 
-  /** Applique les fragments reçus et retient le dernier numéro (reprise au suivant). */
-  const eventFollower = () => {
+  const setPhase = (key: string, phase: TurnPhase) =>
+    setTurns((list) => list.map((t) => (t.key === key && t.phase !== phase ? { ...t, phase } : t)))
+
+  /** Applique les fragments reçus à un message et retient le dernier numéro (reprise au
+   * suivant). `queued` et `started` (ticket b44dd67c), sans numéro, disent si le message
+   * attend son tour. Une erreur avant `started` (retiré de la file, tour qui n'a pas pu
+   * commencer) se lit comme celle d'un tour en échec : le serveur a écrit le message et son
+   * erreur dans la conversation, relue à la fin (Gael, 11/12/2026 : « je préfère qu'il
+   * apparaisse avec l'erreur »). */
+  const eventFollower = (key: string) => {
     const confirmed = new Set<string>()
     const follower = {
+      key,
       lastSeq: -1,
+      /** Passé par la file d'attente : son tour ne commence qu'à `started`. */
+      queued: false,
+      started: false,
       onEvent: (event: CompanionEvent) => {
+        if (event.type === 'queued' || event.type === 'started') {
+          if (event.type === 'queued') follower.queued = true
+          else follower.started = true
+          setPhase(key, follower.started ? 'live' : 'queued')
+          return
+        }
         if (typeof event.seq === 'number') {
           // Un fragment déjà reçu (reprise qui chevauche) n'est pas rejoué.
           if (event.seq <= follower.lastSeq) return
           follower.lastSeq = event.seq
         }
-        setLive((reply) => (reply ? applyEvent(reply, event) : reply))
+        // Sans `queued` en tête du flux, le tour a commencé dès l'envoi (chemin immédiat).
+        if (!follower.queued) follower.started = true
+        // Message en attente qui ne partira pas : retiré par une remise à zéro (peut-être un
+        // changement de moteur fait d'un autre onglet), ou refusé au début de son tour (choix
+        // devenu inutilisable…). Le choix est relu, comme après un refus avant le tour : le
+        // volet montre alors la conversation où le message est écrit, celle du moteur choisi.
+        if (event.type === 'error' && !follower.started) {
+          void queryClient.invalidateQueries({ queryKey: ['companion-choice'] })
+        }
+        const live = follower.started
+        setTurns((list) =>
+          list.map((t) => (t.key === key ? { ...applyEvent(t, event), ...(live ? { phase: 'live' as const } : {}) } : t)),
+        )
         if (event.type === 'confirmed' && event.success && event.tool_call_id) confirmed.add(event.tool_call_id)
         // Écriture acceptée et faite : l'écran de gauche relit ses données.
         if (event.type === 'tool_end' && event.success && event.tool_call_id && confirmed.has(event.tool_call_id)) {
@@ -281,52 +351,60 @@ export function CompanionProvider({ email, children }: { email: string; children
     return follower
   }
 
-  /** Se rebranche au tour en cours jusqu'à sa fin, en attendant le réseau entre deux
-   * essais. `clientTurnId` : le tour attendu ; s'il n'est pas arrivé au serveur (coupure
-   * à l'envoi), l'erreur d'origine est rendue. */
-  const resumeTurn = async (
-    follower: ReturnType<typeof eventFollower>,
-    clientTurnId: string | null,
-    original: unknown,
-  ) => {
+  /** Se rebranche à un message jusqu'à la fin de son tour, en attendant le réseau entre
+   * deux essais. `target` : son identifiant d'envoi (ticket b44dd67c) ; vide pour un tour
+   * envoyé sans, que seul le « dernier tour » désigne. `lost` : l'erreur de l'envoi coupé,
+   * rendue si le message n'est pas arrivé au serveur ; `null` à la reprise d'une page
+   * rouverte. */
+  const resumeTurn = async (follower: ReturnType<typeof eventFollower>, target: string, lost: unknown) => {
     for (let attempt = 0; ; attempt += 1) {
       if (attempt > 0) await waitForNetwork(Math.min(15_000, 1_000 * 2 ** (attempt - 1)))
       try {
-        const state = await api.getCompanionTurn(id)
-        // Après un envoi coupé, « aucun tour » prouve que le message n'est pas arrivé
-        // (serveur redémarré, tours en mémoire) : l'erreur d'origine, pas un succès muet
-        // (ticket f025c3fa). À la reprise d'une page rouverte, il n'y a rien à reprendre.
-        if (state.state === 'idle') {
-          if (clientTurnId !== null) throw original
+        const state = await api.getCompanionTurn(id, target || undefined)
+        // Après un envoi coupé, un message inconnu du serveur n'y est pas arrivé (serveur
+        // redémarré, tours en mémoire) : l'erreur d'origine, pas un succès muet (ticket
+        // f025c3fa). À la reprise d'une page rouverte, il n'y a rien à reprendre. Tout état
+        // autre que les trois d'un message connu se lit comme « inconnu ».
+        if (state.state !== 'queued' && state.state !== 'running' && state.state !== 'done') {
+          if (lost !== null) throw lost
           return
         }
-        if (clientTurnId !== null && state.client_turn_id !== clientTurnId) throw original
+        // Arrivé : en attente (ou retiré de la file sans être parti), ou son tour a commencé.
+        if (state.started === false) follower.queued = true
+        else follower.started = true
+        setPhase(follower.key, follower.started ? 'live' : 'queued')
         if (state.state === 'done' && follower.lastSeq + 1 >= (state.events ?? 0)) return
-        await api.streamCompanionTurn(id, follower.lastSeq + 1, follower.onEvent)
+        await api.streamCompanionTurn(id, follower.lastSeq + 1, follower.onEvent, target || undefined)
         return
       } catch (error) {
-        if (error === original || !isLostResponse(error)) throw error
+        if (error === lost || !isLostResponse(error)) throw error
       }
     }
   }
 
-  const sendMutation = useMutation({
-    mutationFn: async ({
-      text,
-      attachments,
-      outcome,
-    }: {
-      text: string
-      attachments: CompanionAttachment[]
-      outcome: { received: boolean }
-    }) => {
-      // L'espace regardé n'est pas dans le chemin : joint pour get_current_page (08/12/2026).
-      const context: CompanionContext = {
-        screen: pathname,
-        ...(selection ? { object: selection } : {}),
-        ...(spaceId ? { space_id: spaceId } : {}),
-      }
-      setLive({
+  /** La réponse stockée remplace celle du message, sans trou à l'écran. Seul ce message
+   * quitte la liste : la fin de l'un n'efface pas le suivant (ticket b44dd67c). */
+  const finishTurn = async (key: string) => {
+    await queryClient.invalidateQueries({ queryKey: conversationKey })
+    known.current.delete(key)
+    setTurns((list) => list.filter((t) => t.key !== key))
+  }
+
+  const send = async (text: string, attachments: CompanionAttachment[] = []): Promise<boolean> => {
+    // L'espace regardé n'est pas dans le chemin : joint pour get_current_page (08/12/2026).
+    const context: CompanionContext = {
+      screen: pathname,
+      ...(selection ? { object: selection } : {}),
+      ...(spaceId ? { space_id: spaceId } : {}),
+    }
+    const key = newTurnId()
+    known.current.add(key)
+    setSendError(null)
+    setTurns((list) => [
+      ...list,
+      {
+        key,
+        phase: 'sending',
         prompt: text,
         attachments: attachments.map((a) => ({ name: a.name, size: new Blob([a.content]).size })),
         parts: [],
@@ -334,58 +412,74 @@ export function CompanionProvider({ email, children }: { email: string; children
         tools: [],
         confirmations: [],
         error: null,
-        storedBefore: conversation.data?.messages.length ?? 0,
-      })
-      const clientTurnId = newTurnId()
-      const body = {
-        text,
-        context,
-        client_turn_id: clientTurnId,
-        ...(attachments.length > 0 ? { attachments } : {}),
-      }
-      const follower = eventFollower()
+        storedBefore: sentMessages(conversation.data?.messages ?? []).length,
+      },
+    ])
+    const body = { text, context, client_turn_id: key, ...(attachments.length > 0 ? { attachments } : {}) }
+    const follower = eventFollower(key)
+    // Les envois partent un par un : chacun attend que le serveur ait répondu au précédent
+    // (tour lancé, mis en attente ou refusé), pour que la file garde l'ordre d'envoi.
+    const previous = arrival.current
+    let arrived = () => {}
+    arrival.current = new Promise<void>((resolve) => {
+      arrived = resolve
+    })
+    let received = true
+    try {
+      await previous
       try {
-        await api.streamCompanionMessage(id, body, follower.onEvent)
+        await api.streamCompanionMessage(id, body, follower.onEvent, arrived)
       } catch (error) {
+        arrived()
         // Coupure (train, navigateur en veille…) : le tour continue côté serveur
         // (08/12/2026) ; on s'y rebranche dès que le réseau revient, et on rattrape.
         // Ticket 86fb1727 : seuls ces deux cas prouvent que le message n'est pas arrivé
-        // (refus nommé avant le tour, ou aucun tour à lui côté serveur). Une réponse perdue
+        // (refus nommé avant le tour, ou message inconnu du serveur). Une réponse perdue
         // après acceptation n'en est pas un : rendre la saisie ferait renvoyer en double.
+        // Un refus écrit dans la conversation est arrivé, lui : il y reste avec son erreur.
         if (!isLostResponse(error)) {
-          outcome.received = false
+          if (!storedRefusal(error)) received = false
           throw error
         }
         try {
-          await resumeTurn(follower, clientTurnId, error)
+          await resumeTurn(follower, key, error)
         } catch (resumeError) {
-          if (resumeError === error) outcome.received = false
+          if (resumeError === error) received = false
           throw resumeError
         }
       }
-    },
-    // Réponse perdue (ticket 00e3c301 : page HTML 504 du proxy, coupure avant ou pendant
-    // le flux) : le tour a pu aller au bout côté serveur, écriture acceptée comprise. Le
-    // message le dit ; l'écran de gauche relit ses données, la conversation stockée est
-    // relue ci-dessous comme après chaque tour.
-    onError: (error) => {
+    } catch (error) {
+      if (!storedRefusal(error)) setSendError(error)
+      // Réponse perdue (ticket 00e3c301 : page HTML 504 du proxy, coupure avant ou pendant
+      // le flux) : le tour a pu aller au bout côté serveur, écriture acceptée comprise.
+      // L'écran de gauche relit ses données ; la conversation est relue comme après chaque
+      // tour.
       if (isLostResponse(error)) void refreshScreen()
       // Un refus avant le tour peut venir d'un choix devenu inutilisable (connexion
       // supprimée, modèle retiré : ticket 9ab86ed6) : le choix est relu, pour que le volet
       // demande de choisir au lieu de montrer encore l'ancien comme valable.
       else void queryClient.invalidateQueries({ queryKey: ['companion-choice'] })
-    },
-    onSettled: async () => {
-      // La réponse stockée remplace la réponse en cours, sans trou à l'écran.
-      await queryClient.invalidateQueries({ queryKey: conversationKey })
-      setLive(null)
-    },
-  })
-  // Page rouverte (ou rechargée) pendant un tour : on le reprend depuis le début, la
-  // réponse se reconstruit, puis la conversation stockée la remplace (08/12/2026).
-  const resumeMutation = useMutation({
-    mutationFn: async (state: CompanionTurnState) => {
-      setLive({
+    } finally {
+      arrived()
+      await finishTurn(key)
+    }
+    return received
+  }
+
+  /** Page rouverte (ou rechargée) : un message en route est repris depuis le début, sa
+   * réponse se reconstruit, puis la conversation stockée la remplace (08/12/2026). Ceux
+   * qui attendent leur tour sont repris de même, chacun par son identifiant (ticket
+   * b44dd67c). Un message déjà suivi ici ne l'est pas deux fois. */
+  const adopt = async (state: CompanionTurnState) => {
+    const target = state.client_turn_id ?? ''
+    const key = target || newTurnId()
+    if (known.current.has(key)) return
+    known.current.add(key)
+    setTurns((list) => [
+      ...list,
+      {
+        key,
+        phase: state.started === false ? 'queued' : 'live',
         prompt: state.text ?? '',
         attachments: state.attachments ?? [],
         parts: [],
@@ -393,15 +487,21 @@ export function CompanionProvider({ email, children }: { email: string; children
         tools: [],
         confirmations: [],
         error: null,
-      })
-      await resumeTurn(eventFollower(), null, null)
-    },
-    onSettled: async () => {
-      await queryClient.invalidateQueries({ queryKey: conversationKey })
-      setLive(null)
-    },
+      },
+    ])
+    const follower = eventFollower(key)
+    try {
+      await resumeTurn(follower, target, null)
+    } catch {
+      // Comme avant : la conversation relue ci-dessous dit où en est l'échange.
+    } finally {
+      await finishTurn(key)
+    }
+  }
+  const adoptLatest = useRef(adopt)
+  useEffect(() => {
+    adoptLatest.current = adopt
   })
-  const resumeStart = resumeMutation.mutate
   const linked = Boolean(companion?.linked)
   useEffect(() => {
     if (!id || !linked) return
@@ -409,13 +509,18 @@ export function CompanionProvider({ email, children }: { email: string; children
     api
       .getCompanionTurn(id)
       .then((state) => {
-        if (!gone && state.state === 'running') resumeStart(state)
+        if (gone) return
+        // Le tour en cours d'abord, puis les messages en attente, dans l'ordre de la file.
+        if (state.state === 'running') void adoptLatest.current(state)
+        for (const waiting of state.queue ?? []) {
+          if (waiting.client_turn_id) void adoptLatest.current(waiting)
+        }
       })
       .catch(() => undefined)
     return () => {
       gone = true
     }
-  }, [id, linked, resumeStart])
+  }, [id, linked])
 
   const resetMutation = useMutation({
     mutationFn: () => api.clearCompanionConversation(id),
@@ -441,7 +546,7 @@ export function CompanionProvider({ email, children }: { email: string; children
   const wasStale = Boolean(engine?.stale)
   const [imposedTried, setImposedTried] = useState('')
   const choose = chooseMutation.mutate
-  const turnRunning = sendMutation.isPending || resumeMutation.isPending
+  const turnRunning = turns.length > 0
   // Échec de cet enregistrement (refus, coupure) : dit dans le volet, avec « Réessayer »,
   // au lieu d'un volet qui demanderait de choisir sans rien proposer.
   const [imposeError, setImposeError] = useState<unknown>(null)
@@ -483,22 +588,15 @@ export function CompanionProvider({ email, children }: { email: string; children
     setWidth: (width) => update({ width: Math.max(COMPANION_MIN_WIDTH, Math.round(width)) }),
     messages: conversation.data?.messages ?? [],
     loading: conversation.isLoading,
-    live,
-    awaiting: Boolean(live?.confirmations.some((c) => c.accepted === undefined)),
+    turns,
+    awaiting: turns.some((turn) => turn.confirmations.some((c) => c.accepted === undefined)),
     decide: async (callId, accepted) => {
       await api.decideCompanionWrite(id, callId, accepted)
     },
-    sending: sendMutation.isPending || resumeMutation.isPending,
-    sendError: sendMutation.error,
-    send: async (text, attachments = []) => {
-      const outcome = { received: true }
-      try {
-        await sendMutation.mutateAsync({ text, attachments, outcome })
-      } catch {
-        // L'erreur est déjà dans `sendError`, affichée par le volet.
-      }
-      return outcome.received
-    },
+    sending: turnRunning,
+    // L'erreur reste dans `sendError`, affichée par le volet.
+    sendError,
+    send,
     reset: async () => {
       await resetMutation.mutateAsync()
     },

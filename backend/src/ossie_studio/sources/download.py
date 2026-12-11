@@ -15,6 +15,7 @@ from ossie_studio.spaces.gitcli import (
     run_git,
     write_askpass,
 )
+from ossie_studio.tree_guard import remove_tree
 
 log = structlog.get_logger(__name__)
 
@@ -92,6 +93,11 @@ class SourceDownloader:
 
     def _lock(self, key: str) -> asyncio.Lock:
         return self._locks.setdefault(key, asyncio.Lock())
+
+    async def remove_space(self, space_id: uuid.UUID) -> list[str]:
+        """Retire du volume le code descendu de toutes les sources d'un espace supprimé
+        (ticket d26bd25a) ; rend ce qui n'a pas pu être retiré (`remove_tree`)."""
+        return await asyncio.to_thread(remove_tree, self._root / str(space_id))
 
     def _safe_dir(self, space_id: uuid.UUID, slug: str) -> Path:
         # L'espace sépare deux sources de même slug ; la garde empêche toute

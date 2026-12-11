@@ -682,3 +682,26 @@ async def test_objet_modifie_avec_un_nombre_non_fini_refuse(space: ApiSpace) -> 
         {"field": "", "type": "json_number_not_finite"}
     ]
     assert await _draft_paths(space) == set()
+
+
+async def test_diagramme_qui_ecrit_un_objet_ne_fige_pas_le_serveur(
+    space: ApiSpace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ticket ccbb8cdc, critère 2 : l'enregistrement d'un diagramme qui écrit des objets
+    (leurs champs calculés passent par le processus isolé, simulé lent ici) tourne hors de
+    la boucle du serveur."""
+    from ossie_studio.api import cartographie_models as api
+    from ossie_studio.cartographie.diagram import save_drawing
+    from tests.test_contrats_api import _SLOW, _longest_pause, _slowed
+
+    modele, graphique = await _saved_form(space)
+    change = {"ref": "acces/REL-ECRIT-COMMANDE", "name": "Lit la commande"}
+    monkeypatch.setattr(api, "save_drawing", _slowed(save_drawing))
+    answer, pause = await _longest_pause(
+        space.client.put(
+            _url(space, "/boutique-applicatif"),
+            json={"modele": modele, "graphique": graphique, "objets": [change]},
+        )
+    )
+    assert answer.status_code == 200, answer.text
+    assert pause < _SLOW / 2, f"boucle prise {pause:.2f} s pendant l'enregistrement"

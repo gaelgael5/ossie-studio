@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
@@ -162,6 +162,9 @@ const GLOSSARY = [
   { key: 'commande', term: 'Commande', synonyms: [], domain: '', owner: '', excerpt: '', path: 'definitions/commande.yaml', problems: [], state: null },
 ]
 
+// Le client du dernier écran monté : un test y relit le type comme après une écriture faite ailleurs.
+let queryClient: QueryClient
+
 function setup(
   options: {
     capabilities?: string[]
@@ -180,6 +183,8 @@ function setup(
     repaired?: ReturnType<typeof detailOf>
     /** Un autre catalogue ArchiMate (ticket 2e089666 : les standards de détail permis). */
     catalog?: Record<string, unknown>
+    /** Le type servi, changeable par le test : une écriture faite ailleurs (ticket 042e28a1). */
+    served?: { current: ReturnType<typeof detailOf> }
   } = {},
 ) {
   const calls: { method: string; path: string; body?: string }[] = []
@@ -199,6 +204,7 @@ function setup(
       else if (path === `${BASE}/catalogue`) body = options.catalog ?? CATALOG
       // Le glossaire (ticket 0a62d480).
       else if (path === '/api/spaces/s1/branches/b1/definitions') body = { definitions: GLOSSARY, problems: [], domains: [], total: 1 }
+      else if (path === `${BASE}/types/processus-de-vente` && method === 'GET' && options.served) body = afterPut ?? options.served.current
       else if (path === `${BASE}/types/processus-de-vente` && method === 'GET') body = afterPut ?? (repaired ? (options.repaired ?? { ...detail, problems: [] }) : detail)
       else if (path === `${BASE}/types/processus-de-vente/relations/correction` && method === 'POST') {
         repaired = true
@@ -275,8 +281,9 @@ function setup(
       return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
     }),
   )
+  queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={['/cartographie/types/processus-de-vente']}>
         <Routes>
           <Route path="/cartographie/types" element={<p>liste des types</p>} />
@@ -313,7 +320,7 @@ describe('Cartographie — personnaliser un type (ticket 5c39d4df)', () => {
   it('s’ouvre sur « Résumé » avec le bandeau ArchiMate ; Supprimer est à droite d’Enregistrer (ticket e2b9d7de)', async () => {
     setup()
     await screen.findByRole('heading', { name: 'Processus de vente' })
-    expect(screen.getAllByRole('tab').map((b) => b.textContent)).toEqual(['Résumé', 'Propriétés', 'Relations', 'Imports'])
+    expect(screen.getAllByRole('tab').map((b) => b.textContent)).toEqual(['Résumé', 'Propriétés', 'Relations', 'Imports', 'Producteurs de contenu'])
     expect(screen.getByRole('tab', { name: 'Résumé' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByRole('region', { name: 'Type ArchiMate' })).toHaveTextContent('Processus métier')
     const save = screen.getByRole('button', { name: 'Enregistrer' })
@@ -530,6 +537,24 @@ describe('Cartographie — aller sur Imports avec une définition non enregistr�
     expect(calls.some((c) => c.method === 'PUT')).toBe(false)
     await user.click(screen.getByRole('tab', { name: 'Propriétés' }))
     expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
+  })
+})
+
+describe('Cartographie — onglet « Producteurs de contenu » (epic bc81f597, ticket 28c8d16b)', () => {
+  it('après les onglets existants ; en sortir avec un gabarit non enregistré le demande', async () => {
+    const calls = setup()
+    await screen.findByRole('heading', { name: 'Processus de vente' })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('tab', { name: 'Producteurs de contenu' }))
+    await user.click(await screen.findByRole('button', { name: '+ Ajouter un gabarit' }))
+    await user.type(screen.getByRole('textbox', { name: 'Nom du gabarit' }), 'indexation')
+    await user.click(screen.getByRole('button', { name: 'Ajouter' }))
+    await user.click(screen.getByRole('tab', { name: 'Résumé' }))
+    expect(screen.getByRole('dialog', { name: 'Modifications non enregistrées' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Rester' }))
+    expect(screen.getByRole('tab', { name: 'Producteurs de contenu' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: 'indexation' })).toBeInTheDocument()
+    expect(calls.some((c) => c.method === 'PUT')).toBe(false)
   })
 })
 
@@ -1672,5 +1697,70 @@ describe('Cartographie — trigramme du type dans le Résumé (ticket 68e9dbd1)'
   it('lecture seule (sans droit d’écriture) : un type sans trigramme montre un champ non modifiable', async () => {
     setup({ detail: withTrigram(''), capabilities: ['cartographie:read'] })
     expect(await screen.findByRole('textbox', { name: 'Trigramme' })).toHaveAttribute('readonly')
+  })
+})
+
+// Ticket 042e28a1 : le compagnon (ou un autre onglet) écrit sur le type pendant qu'il est
+// modifié ; l'écran relit le type. La relecture remplaçait les modifications en silence.
+describe('écriture faite ailleurs pendant une modification (ticket 042e28a1)', () => {
+  const elsewhere = { ...detailOf(), document: documentOf({}, 'Processus ailleurs'), yaml: stringify(documentOf({}, 'Processus ailleurs')) }
+
+  async function rename(user: ReturnType<typeof userEvent.setup>, label: string) {
+    await user.click(screen.getByRole('button', { name: 'Modifier le libellé' }))
+    const input = screen.getByLabelText('Libellé')
+    await user.clear(input)
+    await user.type(input, `${label}{enter}`)
+  }
+
+  async function writtenElsewhere(served: { current: ReturnType<typeof detailOf> }) {
+    served.current = elsewhere
+    await act(() => queryClient.invalidateQueries({ queryKey: ['carto-type'] }))
+  }
+
+  it('type modifié : le texte en cours reste, un message propose de recharger, « Enregistrer » reste actif (critère 1)', async () => {
+    const served = { current: detailOf() }
+    const calls = setup({ served })
+    const user = userEvent.setup()
+    await screen.findByRole('heading', { name: 'Processus de vente' })
+    await rename(user, 'Vente')
+    await writtenElsewhere(served)
+    expect(await screen.findByText(/Ce type a été modifié ailleurs/)).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Vente' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeEnabled()
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(lastPut(calls)).toEqual({ ...documentOf(), title: 'Vente' }))
+  })
+
+  it('« Recharger » abandonne les modifications et montre la version écrite ailleurs', async () => {
+    const served = { current: detailOf() }
+    setup({ served })
+    const user = userEvent.setup()
+    await screen.findByRole('heading', { name: 'Processus de vente' })
+    await rename(user, 'Vente')
+    await writtenElsewhere(served)
+    await user.click(await screen.findByRole('button', { name: 'Recharger' }))
+    expect(screen.getByRole('heading', { name: 'Processus ailleurs' })).toBeInTheDocument()
+    expect(screen.queryByText(/Ce type a été modifié ailleurs/)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
+  })
+
+  it('type non modifié : la relecture remplace le document, sans message (critère 2)', async () => {
+    const served = { current: detailOf() }
+    setup({ served })
+    await screen.findByRole('heading', { name: 'Processus de vente' })
+    await writtenElsewhere(served)
+    expect(await screen.findByRole('heading', { name: 'Processus ailleurs' })).toBeInTheDocument()
+    expect(screen.queryByText(/Ce type a été modifié ailleurs/)).not.toBeInTheDocument()
+  })
+
+  it('après un enregistrement de l’écran : la relecture remplace le texte, sans message (critère 3)', async () => {
+    const calls = setup({ putResult: elsewhere })
+    const user = userEvent.setup()
+    await screen.findByRole('heading', { name: 'Processus de vente' })
+    await rename(user, 'Vente')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(lastPut(calls)).not.toBeNull())
+    expect(await screen.findByRole('heading', { name: 'Processus ailleurs' })).toBeInTheDocument()
+    expect(screen.queryByText(/Ce type a été modifié ailleurs/)).not.toBeInTheDocument()
   })
 })

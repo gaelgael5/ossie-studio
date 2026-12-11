@@ -182,6 +182,8 @@ ERROR_CODES: tuple[str, ...] = (
     "collect_failed",
     # Raw retiré pendant la collecte, qui abandonne (décision de Gael, ticket 4e64ba7b).
     "collect_raw_removed",
+    # Fichier du code descendu disparu pendant la lecture : rien d'écrit (ticket 96ac63ca).
+    "collect_source_changed",
     # Arrêt demandé quand la collecte inscrit déjà son résultat (ticket 3abe7ca7).
     "collect_stop_too_late",
     # Même nom, autres réglages qu'une source collectée dans l'espace (ticket e59f8a26).
@@ -377,6 +379,16 @@ ERROR_CODES: tuple[str, ...] = (
     "carto_view_relations_invalid",
     "carto_view_propagation_relation",
     "carto_view_propagation_unknown",
+    # Gabarits des producteurs de contenu (epic bc81f597, ticket 47a22a91).
+    "carto_gabarit_name_empty",
+    "carto_gabarit_name_dot",
+    "carto_gabarit_name_invalid",
+    "carto_gabarit_name_taken",
+    "carto_gabarit_direction_unknown",
+    "carto_gabarit_title_too_long",
+    "carto_gabarit_cap_invalid",
+    "carto_fiche_failed",
+    "carto_gabarit_not_found",
     "carto_property_hidden_required",
     "property_gauge_type",
     "property_gauge_bounds",
@@ -515,6 +527,7 @@ ERROR_CODES: tuple[str, ...] = (
     "carto_property_exists",
     "publish_in_progress",
     "publish_not_ready",
+    "publish_fiche_failed",
     "branch_changed_conflict",
     "publish_credential_rejected",
     "shelve_not_allowed",
@@ -802,7 +815,12 @@ ERROR_CODES: tuple[str, ...] = (
     "companion_no_license",
     "companion_provider_unavailable",
     "companion_busy",
+    # File d'attente des messages du compagnon (ticket b44dd67c).
+    "companion_queue_full",
+    "companion_queue_dropped",
     "companion_turn_failed",
+    # Tour terminé faute d'activité pendant le délai réglé (ticket b44dd67c, 11/12/2026).
+    "companion_turn_stalled",
     # Moteurs sur une connexion de modèles (ticket 9ab86ed6).
     "companion_choice_required",
     "companion_key_refused",

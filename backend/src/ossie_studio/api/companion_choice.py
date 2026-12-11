@@ -24,7 +24,7 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from ossie_studio.api.common import CurrentUser
-from ossie_studio.api.companions import UserOnly, reset_conversation
+from ossie_studio.api.companions import UserOnly, reset_conversations
 from ossie_studio.companions import errors
 from ossie_studio.companions.catalog import BY_ID, CATALOG, GITHUB_COPILOT
 from ossie_studio.companions.choice import (
@@ -272,9 +272,12 @@ async def save_choice(
     if changed:
         # Rien n'est gardé de l'ancienne conversation (ticket 6f84fe9f) : celle de chaque
         # moteur est vidée et sa session fermée — la nouvelle repart avec le nouveau choix.
-        # Sans connexion tenue : la fin d'un tour interrompu en demande une au pool.
-        for companion in CATALOG:
-            await reset_conversation(request, user.id, companion.id)
+        # Sans connexion tenue : la fin d'un tour interrompu en demande une au pool. Les
+        # messages qui attendaient leur tour sont écrits, avec leur raison, dans la
+        # conversation du moteur choisi : celle que le volet montre ensuite (ticket b44dd67c).
+        await reset_conversations(
+            request, user.id, [c.id for c in CATALOG], shown_in=wanted.companion_id
+        )
     log.info(
         "companion_choice_saved",
         user_id=str(user.id),

@@ -34,6 +34,7 @@ from ossie_studio.forges.registry import get_strategy
 from ossie_studio.models import GitSpace
 from ossie_studio.profiles.service import is_admin, load_capabilities
 from ossie_studio.slugs import free_slug, is_valid_slug, slugify
+from ossie_studio.sources.download import SourceDownloader
 from ossie_studio.spaces.branch_service import db_get_viewed_branch, db_list_branches
 from ossie_studio.spaces.forms import (
     is_repo_under_connection,
@@ -271,7 +272,9 @@ async def reprobe_space(
 
 
 @router.delete("/{space_id}", status_code=204)
-async def delete_space(conn: ConnDep, user: SpacesDelete, space_id: uuid.UUID) -> None:
+async def delete_space(
+    request: Request, conn: ConnDep, user: SpacesDelete, space_id: uuid.UUID
+) -> None:
     """Supprimer un espace ne touche pas au dépôt, mais emporte les brouillons de tout le
     monde : la garde exige `spaces:read` ET `spaces:delete` sur cet espace, et non plus
     `spaces:create` (décision de Gael, ticket 19a24032), et la suppression est inscrite au
@@ -283,6 +286,17 @@ async def delete_space(conn: ConnDep, user: SpacesDelete, space_id: uuid.UUID) -
             raise ApiError("space_not_found", status_code=404)
         entry.target(space.id, space.name)
         entry.detail = _audit_detail(space)
+    # Une fois la suppression validée seulement (ticket d26bd25a) : ses copies locales
+    # quittent les volumes (clones et vues, code descendu des sources). Un retrait qui
+    # échoue est journalisé sans faire échouer la suppression ; aucun lien n'est suivi.
+    workdirs: WorkdirManager = request.app.state.workdir_manager
+    downloader: SourceDownloader = request.app.state.source_downloader
+    for volume, left in (
+        ("work", await workdirs.remove_space(space_id)),
+        ("sources", await downloader.remove_space(space_id)),
+    ):
+        if left:
+            log.warning("space_copies_left", space_id=str(space_id), volume=volume, paths=left[:10])
 
 
 def _railmap_payload(rm: RailMap) -> dict[str, object]:

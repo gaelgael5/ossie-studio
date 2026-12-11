@@ -32,6 +32,7 @@ from typing import Any
 from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 from ossie_studio.referentiels.model import dump_model
 from ossie_studio.roundtrip import write_document
+from ossie_studio.tree_guard import is_plain_file, plain_path
 
 SCHEMA_SUFFIX = ".schema.yaml"
 EXTEND_SUFFIX = ".extend.yaml"
@@ -73,7 +74,9 @@ def read_extend(root: Path, schema: str) -> dict[str, Any]:
     """Le contenu brut du fichier d'extension d'un schéma ({} s'il est absent).
     Illisible : `ExtendUnreadable`."""
     file = root / extend_path_of(schema)
-    if not file.is_file():
+    # Un lien (ou un dossier lié) désigne un fichier du serveur : il n'est pas lu
+    # (ticket 792a7773, règle de `tree_guard`).
+    if not is_plain_file(root, file):
         return {}
     try:
         data = load_schema(file.read_text(encoding="utf-8"))
@@ -90,7 +93,8 @@ def write_sections(root: Path, schema: str, sections: Mapping[str, Any]) -> None
     """Remplace des sections du fichier d'extension en gardant les autres. Une section
     à None est retirée ; un fichier sans section disparaît. Sur un fichier existant,
     seules les lignes modifiées bougent (aller-retour, ticket 14bb8eb8)."""
-    file = root / extend_path_of(schema)
+    # Un dossier lié ferait supprimer (ou créer) hors de la vue (ticket 792a7773).
+    file = plain_path(root, root / extend_path_of(schema))
     data = read_extend(root, schema)
     for key, value in sections.items():
         if value is None:

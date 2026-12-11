@@ -38,7 +38,13 @@ async def db_list_spaces(conn: asyncpg.Connection) -> list[GitSpace]:
 async def list_visible_spaces(conn: asyncpg.Connection, user: User) -> list[GitSpace]:
     """Espaces qu'une personne voit : tous si son profil de base a `spaces:read`,
     sinon seulement ceux où une de ses équipes est rattachée avec ce droit."""
-    spaces = await db_list_spaces(conn)
+    return await visible_among(conn, user, await db_list_spaces(conn))
+
+
+async def visible_among(
+    conn: asyncpg.Connection, user: User, spaces: list[GitSpace]
+) -> list[GitSpace]:
+    """Ceux des `spaces` que la personne voit (même règle que `list_visible_spaces`)."""
     if "spaces:read" in await load_capabilities(conn, user):
         return spaces
     by_space = await load_capabilities_by_space(conn, user.id)
@@ -52,11 +58,11 @@ async def db_get_space(conn: asyncpg.Connection, space_id: uuid.UUID) -> GitSpac
 
 async def db_spaces_using_connection(
     conn: asyncpg.Connection, connection_id: uuid.UUID
-) -> list[str]:
+) -> list[GitSpace]:
     rows = await conn.fetch(
-        "SELECT name FROM git_spaces WHERE connection_id = $1 ORDER BY name", connection_id
+        "SELECT * FROM git_spaces WHERE connection_id = $1 ORDER BY name", connection_id
     )
-    return [row["name"] for row in rows]
+    return [GitSpace.from_row(row) for row in rows]
 
 
 async def db_create_space(

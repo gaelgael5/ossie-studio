@@ -50,7 +50,7 @@ function setup() {
         body = { error: 'secret_slug_taken', error_args: { slug: 'gl' } }
       } else if (method === 'DELETE' && path.startsWith('/api/connections/c1')) {
         status = 409
-        body = { error: 'connection_in_use', error_args: { spaces: 'Ossie' } }
+        body = { error: 'connection_in_use', error_args: { count: 2, spaces: 'Ossie' } }
       } else if (path === '/api/connections') body = { connections: [EXISTING] }
       else if (path === '/api/connections/forges') body = { forges: [GITLAB] }
       else if (path.startsWith('/api/me/secrets/choices')) body = { secrets: [{ slug: 'gl', label: 'Jeton GitLab', category: 'gitlab' }] }
@@ -168,7 +168,8 @@ describe('Forges et connexions : erreurs dans la popup (ticket fd8223ac)', () =>
     const row = (await screen.findByText('GitLab interne')).closest('tr') as HTMLElement
     await user.click(within(row).getByRole('button', { name: 'Supprimer' }))
     await user.click(within(row).getByRole('button', { name: 'Confirmer la suppression' }))
-    expect(await screen.findByText('Connexion utilisée par un ou plusieurs espaces : Ossie.')).toBeInTheDocument()
+    // Ticket c0e44166 : le nombre d’espaces, et le nom de ceux que la personne voit.
+    expect(await screen.findByText('Suppression refusée : 2 espace(s) Git utilisent cette connexion. Ossie')).toBeInTheDocument()
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 })

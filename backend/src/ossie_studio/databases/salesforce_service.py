@@ -127,16 +127,26 @@ async def connection_access(
 
 
 async def open_session(
-    conn: asyncpg.Connection, crypto: CryptoService, connection: DbConnection
+    conn: asyncpg.Connection,
+    crypto: CryptoService,
+    connection: DbConnection,
+    *,
+    store: asyncpg.Pool | None = None,
 ) -> SalesforceSession:
     """La session d'une connexion enregistrée (à utiliser dans un `async with`). Un
-    jeton de rafraîchissement que Salesforce remplace est rangé aussitôt, par `conn`."""
+    jeton de rafraîchissement que Salesforce remplace est rangé aussitôt, par `conn` ;
+    par une connexion brève de `store` quand la session survit à `conn` (tâche de
+    collecte, qui ne tient pas de connexion pendant la lecture de l'org, ticket 098123c3)."""
     access = await connection_access(conn, crypto, connection)
     slug = connection.token_secret_slug
 
     async def rotated(refresh_token: str) -> None:
         if slug:
-            await _store_token(conn, crypto, slug, refresh_token)
+            if store is None:
+                await _store_token(conn, crypto, slug, refresh_token)
+            else:
+                async with store.acquire() as stored:
+                    await _store_token(stored, crypto, slug, refresh_token)
             log.info("salesforce_refresh_token_rotated", connection=connection.slug)
 
     return SalesforceSession(access, on_rotated=rotated if slug else None)

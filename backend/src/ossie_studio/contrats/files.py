@@ -57,12 +57,15 @@ from ossie_studio.contrats.format import (
     files_content_file,
     is_frozen,
     is_valid_version_name,
+    plain_target,
     read_contract,
 )
 
 
 def _write(root: Path, rel: str, content: str) -> None:
-    target = root / rel
+    # Jamais à travers un lien symbolique du dépôt (ticket cfe61975) : `plain_target`,
+    # comme les autres écritures des contrats (refus `draft_path_invalid`).
+    target = plain_target(root, rel)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(content, encoding="utf-8")
 

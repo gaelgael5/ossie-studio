@@ -68,7 +68,7 @@ export function CompanionEngineSelect() {
     // Conversation vide : rien à perdre, pas de confirmation (règle du ticket 6f84fe9f).
     // Choix d'avant devenu interdit (ticket ecde63ad) : rester n'est pas possible, donc rien
     // à confirmer — le volet dira ensuite pourquoi la conversation a été vidée.
-    if ((companion.messages.length === 0 && !companion.live) || engine?.stale) void save(input)
+    if ((companion.messages.length === 0 && companion.turns.length === 0) || engine?.stale) void save(input)
     else setPending(input)
   }
   const onEngine = (key: string) => {

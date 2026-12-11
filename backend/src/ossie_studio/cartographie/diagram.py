@@ -80,6 +80,7 @@ from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 from ossie_studio.repo_files import DiskFiles, RepoFiles
 from ossie_studio.roundtrip import write_document
 from ossie_studio.slugs import is_valid_slug
+from ossie_studio.tree_guard import plain_path
 
 MODELS_DIR = f"{CARTO_DIR}/modeles"
 RULES_DIR = f"{CARTO_DIR}/regles"
@@ -983,8 +984,11 @@ def save_diagram(
         raise CartographieError("model_invalid", problems=problems)
     warnings = check_graphic(graphic, diagram.graphic, diagram)
     if missing_rules:  # création : le fichier de règles est créé vide, la règle par défaut suffit
-        (root / RULES_DIR).mkdir(parents=True, exist_ok=True)
-        (root / diagram.rules).write_text(dump_rules(Rules(lang=DEFAULT_LANG)), encoding="utf-8")
+        # Jamais à travers un lien symbolique du dépôt (ticket cfe61975) : un fichier de
+        # règles lié (cible absente) ou un dossier `regles/` lié ferait écrire dehors.
+        rules_file = plain_path(root, root / diagram.rules)
+        rules_file.parent.mkdir(parents=True, exist_ok=True)
+        rules_file.write_text(dump_rules(Rules(lang=DEFAULT_LANG)), encoding="utf-8")
     (root / MODELS_DIR).mkdir(parents=True, exist_ok=True)
     _write_if_changed(root / path, diagram, parse_diagram, dump_diagram, Diagram.document)
     _write_if_changed(
@@ -1043,11 +1047,14 @@ def save_rules(root: Path, slug: str, rules: Rules, cat: Catalog | None = None) 
 def delete_diagram(root: Path, slug: str) -> None:
     """Supprime un modèle et son graphique ; jamais les objets, ni le fichier de
     règles (d'autres modèles peuvent s'en servir)."""
-    path = diagram_path(slug)
-    if not is_valid_slug(slug) or not (root / path).is_file():
+    if not is_valid_slug(slug):
         raise CartographieError("model_not_found", status=404, slug=slug)
-    (root / path).unlink()
-    graphic = root / graphic_path(slug)
+    # Un dossier lié ferait supprimer les fichiers de même nom hors de la vue (cfe61975).
+    model = plain_path(root, root / diagram_path(slug))
+    graphic = plain_path(root, root / graphic_path(slug))
+    if not model.is_file():
+        raise CartographieError("model_not_found", status=404, slug=slug)
+    model.unlink()
     if graphic.is_file():
         graphic.unlink()
 

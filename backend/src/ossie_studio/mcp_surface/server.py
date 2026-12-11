@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 import time
 import uuid
-from contextlib import AbstractAsyncContextManager, nullcontext
+from contextlib import AbstractAsyncContextManager, AbstractContextManager, nullcontext
 from importlib.metadata import version
 from typing import Any
 
@@ -38,6 +38,8 @@ from starlette.applications import Starlette
 from ossie_studio import read_timing
 from ossie_studio.companions import journal
 from ossie_studio.contrats.raw import db_raw_scope
+from ossie_studio.db import PoolBusyError
+from ossie_studio.errors import DATABASE_BUSY, ApiError
 from ossie_studio.mcp_surface.authz import allowed_primitives, authorize, caller_user
 from ossie_studio.mcp_surface.branch import (
     BranchArgs,
@@ -149,7 +151,15 @@ def build_session_manager(app: Starlette) -> StreamableHTTPSessionManager:
         written: list[str] | None = None
         journal_result = ""
         try:
-            result = await _run(caller, name, params.arguments or {})
+            with _turn_activity(caller):
+                try:
+                    result = await _run(caller, name, params.arguments or {})
+                except PoolBusyError:
+                    # Ticket bcdd77c6 : pool épuisé après la garde de `/mcp` (prise de la
+                    # connexion de l'outil, ou d'une seconde connexion pendant son
+                    # exécution). Le SDK MCP en faisait une erreur interne sans nom ;
+                    # l'agent reçoit le même refus nommé que la garde et l'API.
+                    result = _refusal(DATABASE_BUSY)
             journal_result = _result_text(result)
             structured = result.structured_content
             content = structured if isinstance(structured, dict) else {}
@@ -182,6 +192,20 @@ def build_session_manager(app: Starlette) -> StreamableHTTPSessionManager:
                 **extra,
                 **caller.log_fields(),
             )
+
+    def _turn_activity(caller: McpCaller) -> AbstractContextManager[None]:
+        """Un outil d'Ossie qui s'exécute pour le compagnon d'une personne est de l'activité
+        pour le tour en cours de cette personne avec lui (ticket b44dd67c, 11/12/2026) : un
+        tour n'est pas arrêté « sans activité » pendant qu'Ossie travaille pour lui."""
+        jobs = getattr(app.state, "companion_turn_jobs", None)
+        if jobs is None or caller.kind != "companion" or not caller.user_id:
+            return nullcontext()
+        if not caller.client_id:
+            return nullcontext()
+        activity: AbstractContextManager[None] = jobs.tool_running(
+            (caller.user_id, str(caller.client_id))
+        )
+        return activity
 
     async def _journal_tool(
         caller: McpCaller,
@@ -252,6 +276,15 @@ def build_session_manager(app: Starlette) -> StreamableHTTPSessionManager:
                     return _result(await implementation.run(ctx, args))
             except PrimitiveError as exc:
                 return _primitive_refusal(name, exc.code, exc.detail)
+            except ApiError as exc:
+                # Ticket 6eedfa6c : une migration de format du brouillon en échec
+                # (`DraftWorkdir.commit_to_branch`) est rendue par l'application HTTP via son
+                # gestionnaire global ; la surface MCP n'en a pas. L'agent reçoit le même
+                # refus nommé que l'écran, avec le fichier en cause. Les autres codes gardent
+                # leur forme (changer le contrat MCP pour eux est laissé à Gael).
+                if exc.code != "draft_migration_failed":
+                    raise
+                return _primitive_refusal(name, exc.code, dict(exc.args_dict))
 
     server: Server[Any] = Server(
         "ossie-studio",

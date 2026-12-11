@@ -82,10 +82,31 @@ async def db_space_rights_for_users(
     return out
 
 
+async def db_personal_space_rights_for_users(
+    conn: asyncpg.Connection, user_ids: list[uuid.UUID]
+) -> dict[uuid.UUID, list[dict[str, str]]]:
+    """Droits tenus par la personne elle-même sur un espace, hors équipe (ticket b698df8e) :
+    l'administrer (`spaces:admin`) et le supprimer (`spaces:delete`), table
+    `space_user_rights` (ticket 19a24032)."""
+    rows = await conn.fetch(
+        "SELECT r.user_id, s.id AS space_id, s.name AS space_name, r.right_key "
+        "FROM space_user_rights r JOIN git_spaces s ON s.id = r.space_id "
+        "WHERE r.user_id = ANY($1::uuid[]) ORDER BY s.name, r.right_key",
+        user_ids,
+    )
+    out: dict[uuid.UUID, list[dict[str, str]]] = {}
+    for r in rows:
+        out.setdefault(r["user_id"], []).append(
+            {"space_id": str(r["space_id"]), "space_name": r["space_name"], "right": r["right_key"]}
+        )
+    return out
+
+
 def _user_payload(
     row: asyncpg.Record,
     teams: list[dict[str, str]],
     space_rights: list[dict[str, str]] | None = None,
+    personal_rights: list[dict[str, str]] | None = None,
 ) -> dict[str, object]:
     return {
         "id": str(row["id"]),
@@ -101,6 +122,9 @@ def _user_payload(
         "teams": teams,
         # Droits par espace gagnés par ses équipes (espace, profil, équipe).
         "space_rights": space_rights or [],
+        # Droits tenus en personne sur un espace (administrer, supprimer), à part des
+        # droits venus d'une équipe (ticket b698df8e).
+        "space_personal_rights": personal_rights or [],
     }
 
 
@@ -125,9 +149,15 @@ async def list_users(
     ids = [r["id"] for r in rows]
     teams_by_user = await db_teams_for_users(conn, ids)
     rights_by_user = await db_space_rights_for_users(conn, ids)
+    personal_by_user = await db_personal_space_rights_for_users(conn, ids)
     return {
         "users": [
-            _user_payload(r, teams_by_user.get(r["id"], []), rights_by_user.get(r["id"]))
+            _user_payload(
+                r,
+                teams_by_user.get(r["id"], []),
+                rights_by_user.get(r["id"]),
+                personal_by_user.get(r["id"]),
+            )
             for r in rows
         ],
         "total": total,

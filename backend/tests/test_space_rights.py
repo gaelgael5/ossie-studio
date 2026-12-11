@@ -235,6 +235,57 @@ async def test_routes_de_rattachement(client: AsyncClient, app: FastAPI) -> None
     assert unknown.status_code == 404
 
 
+async def _team_audit(app: FastAPI) -> list[tuple[str, str, str, dict[str, object]]]:
+    async with app.state.pool.acquire() as conn:
+        rows = await conn.fetch(
+            "SELECT action, object_id, object_label, detail FROM audit_log "
+            "WHERE object_type = 'space_team' ORDER BY id"
+        )
+    return [(r["action"], r["object_id"], r["object_label"], dict(r["detail"])) for r in rows]
+
+
+async def test_rattacher_changer_detacher_une_equipe_laisse_une_ligne_d_audit(
+    client: AsyncClient, app: FastAPI
+) -> None:
+    """Ticket ef6c5aa5 : rattacher une équipe à un espace, changer son profil et la
+    détacher laissent chacun une ligne d'audit (espace, équipe, profil) ; un profil
+    inchangé ou une écriture refusée n'en laissent aucune."""
+    await bootstrap_admin(client)
+    lecteur = await _profile(app, "Lecteur", ["spaces:read"])
+    contrib = await _profile(app, "Contrib", ["spaces:read", "spaces:publish"])
+    e1 = await _space(app, "e1")
+    _kim, data = await _user_in_team(app, "kim@x.org", "data")
+    base = f"/api/spaces/{e1}/teams/{data}"
+    target = f"{e1}:{data}"
+    detail = {"space": "e1", "team": "data"}
+
+    assert (await client.put(base, json={"profile_id": str(lecteur)})).status_code == 200
+    assert (await client.put(base, json={"profile_id": str(lecteur)})).status_code == 200
+    assert (await client.put(base, json={"profile_id": str(contrib)})).status_code == 200
+    assert (await client.delete(base)).status_code == 204
+    assert await _team_audit(app) == [
+        ("created", target, "e1 · data", {**detail, "profile": "Lecteur"}),
+        (
+            "updated",
+            target,
+            "e1 · data",
+            {**detail, "profile": "Contrib", "previous_profile": "Lecteur"},
+        ),
+        ("deleted", target, "e1 · data", {**detail, "profile": "Contrib"}),
+    ]
+
+    # Refus : équipe, profil ou rattachement inconnus, droit manquant.
+    unknown = await client.put(
+        f"/api/spaces/{e1}/teams/{uuid.uuid4()}", json={"profile_id": str(lecteur)}
+    )
+    assert unknown.status_code == 404
+    assert (await client.put(base, json={"profile_id": str(uuid.uuid4())})).status_code == 404
+    assert (await client.delete(base)).status_code == 404
+    async with _as(app, "kim@x.org") as kim:
+        assert (await kim.put(base, json={"profile_id": str(lecteur)})).status_code == 403
+    assert len(await _team_audit(app)) == 3
+
+
 async def test_mes_capacites_sur_un_espace(app: FastAPI) -> None:
     contrib = await _profile(app, "Contrib", ["spaces:read", "sources:declare"])
     e1 = await _space(app, "e1")

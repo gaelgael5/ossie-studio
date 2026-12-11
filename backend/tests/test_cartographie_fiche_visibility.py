@@ -344,3 +344,65 @@ def test_visibility_sans_reglage_par_type_tout_est_visible() -> None:
     vis = _visibility({}, {"cartographie-relation:flux": ()})
     assert not vis.active
     assert vis.ref("serveur/INCONNU")
+
+
+async def test_mcp_fiche_produite_refusee_comme_la_fiche_de_son_objet(
+    app: FastAPI, space: ApiSpace
+) -> None:
+    """Epic bc81f597, ticket 47a22a91 : lire la fiche produite d'un objet (type de document
+    `carto_fiche`), c'est lire l'objet ; même refus que sa fiche à l'écran."""
+    forge_edit(
+        space,
+        {
+            "cartographie/generated/serveur/srv-1.indexation.gab.md": "# SRV-1\n",
+            "cartographie/generated/application/app-a.indexation.gab.md": "# APP-A\n",
+        },
+    )
+    await _blind_to_servers(app, "ana@example.org")
+    await _agents(app, ana="ana@example.org")
+
+    async def read(identity: dict[str, str], who: str = "ana") -> tuple[bool, dict[str, Any]]:
+        return await _mcp(
+            app, space, who, "read_document", document_type="carto_fiche", identity=identity
+        )
+
+    error, body = await read({"type": "serveur", "key": "SRV-1", "gabarit": "indexation"})
+    assert error and _refusal(body) == ("kind_forbidden", SRV, "view")
+    assert "content" not in body
+    error, body = await read({"key": "SRV-1"})
+    assert error and _refusal(body) == ("kind_forbidden", SRV, "view")
+    error, body = await read({"type": "application", "key": "APP-A", "gabarit": "indexation"})
+    assert not error and body["content"] == {"markdown": "# APP-A\n"}
+    # Une clé d'API n'agit pour personne : aucun droit par type ne s'applique à elle.
+    error, body = await read(
+        {"type": "serveur", "key": "SRV-1", "gabarit": "indexation"}, who=API_KEY
+    )
+    assert not error, body
+
+
+async def test_apercu_d_une_fiche_refuse_comme_la_fiche_de_son_objet(
+    app: FastAPI, space: ApiSpace
+) -> None:
+    """Epic bc81f597, ticket 5e7cb508 : l'aperçu rend le contenu de l'objet, il est refusé
+    comme sa fiche ; l'objet non visible reste cité (en lien) dans la fiche d'un objet
+    visible, comme dans les listes."""
+    await _blind_to_servers(app, "ana@example.org")
+    draft = {"nom": "indexation", "reglage": {}}
+    async with _as(app, "ana@example.org") as ana:
+        base = f"{space.base}/cartographie/types"
+        refused = await ana.post(
+            f"{base}/serveur/gabarits/apercu", json={"objet": "SRV-1", **draft}
+        )
+        assert refused.status_code == 403, refused.text
+        assert refused.json()["error"] == "kind_forbidden"
+        assert "fiche" not in refused.json()
+        allowed = await ana.post(
+            f"{base}/application/gabarits/apercu", json={"objet": "APP-A", **draft}
+        )
+        assert allowed.status_code == 200, allowed.text
+        assert "[SRV-1](" in allowed.json()["fiche"]
+        # Un objet inconnu garde son 404.
+        missing = await ana.post(
+            f"{base}/serveur/gabarits/apercu", json={"objet": "SRV-9", **draft}
+        )
+        assert (missing.status_code, missing.json()["error"]) == (404, "carto_object_not_found")

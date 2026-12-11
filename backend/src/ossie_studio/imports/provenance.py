@@ -21,6 +21,7 @@ from typing import Any
 import yaml
 
 from ossie_studio.imports.errors import ImportsError
+from ossie_studio.tree_guard import plain_path
 
 SUFFIX = ".provenance.yaml"
 CREATED_KEY = "created"
@@ -52,8 +53,10 @@ def read_created(root: Path, folder: str, slug: str) -> set[Hashable]:
 
 
 def write_created(root: Path, folder: str, slug: str, keys: Iterable[Hashable]) -> None:
-    """Réécrit la liste (triée : même contenu, mêmes octets) ; vide : le fichier part."""
-    file = root / provenance_path(folder, slug)
+    """Réécrit la liste (triée : même contenu, mêmes octets) ; vide : le fichier part.
+    Règle de sécurité (ticket bed6872e) : refusé (LinkedPathError) si le chemin passe par
+    un lien symbolique."""
+    file = plain_path(root, root / provenance_path(folder, slug))
     ordered = sorted((_plain(k) for k in keys), key=repr)
     if not ordered:
         if file.is_file():

@@ -22,6 +22,8 @@ export const WIKI_PAGES = {
   cartoTypeProperties: 'Cartographie-Type-Propriétés',
   cartoTypeRelations: 'Cartographie-Type-Relations',
   cartoTypeImports: 'Cartographie-Type-Imports',
+  // Onglet « Producteurs de contenu » (epic bc81f597, ticket 28c8d16b).
+  cartoTypeProducers: 'Cartographie-Type-Producteurs-de-contenu',
   cartoImportRun: 'Cartographie-Exécution-import',
   cartoObjects: 'Cartographie-Objets',
   cartoObject: 'Cartographie-Fiche-objet',

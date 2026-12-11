@@ -13,6 +13,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict
 
 from ossie_studio.api.common import ProfilesWrite, SpacesRead
+from ossie_studio.audit.service import CREATED, DELETED, UPDATED, AuditEntry, audited
 from ossie_studio.credentials.service import ensure_credentials_for_space_team
 from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
@@ -20,6 +21,10 @@ from ossie_studio.errors import ApiError
 log = structlog.get_logger(__name__)
 
 router = APIRouter(prefix="/api/spaces/{space_id}/teams")
+
+# Rattacher, changer de profil, détacher : une ligne d'audit chacun, dans la transaction
+# de l'écriture (ticket ef6c5aa5) — ces gestes donnent ou retirent des droits.
+AUDIT_TYPE = "space_team"
 
 
 class AttachBody(BaseModel):
@@ -56,36 +61,71 @@ async def list_space_teams(conn: ConnDep, _: SpacesRead, space_id: uuid.UUID) ->
     return {"teams": await db_list_space_teams(conn, space_id)}
 
 
+def _audit_target(entry: AuditEntry, space: str, team: str, **detail: object) -> None:
+    """Libellé et détail figés : lisibles après la suppression de l'espace ou de l'équipe."""
+    entry.object_label = f"{space} · {team}"
+    entry.detail = {"space": space, "team": team, **detail}
+
+
 @router.put("/{team_id}")
 async def attach_team(
-    conn: ConnDep, _: ProfilesWrite, space_id: uuid.UUID, team_id: uuid.UUID, body: AttachBody
+    conn: ConnDep, user: ProfilesWrite, space_id: uuid.UUID, team_id: uuid.UUID, body: AttachBody
 ) -> dict[str, object]:
-    if not await conn.fetchval("SELECT 1 FROM git_spaces WHERE id = $1", space_id):
-        raise ApiError("space_not_found", status_code=404)
-    if not await conn.fetchval("SELECT 1 FROM teams WHERE id = $1", team_id):
-        raise ApiError("team_not_found", status_code=404)
-    if not await conn.fetchval("SELECT 1 FROM profiles WHERE id = $1", body.profile_id):
-        raise ApiError("profile_not_found", status_code=404)
-    await conn.execute(
-        "INSERT INTO space_team_profiles (space_id, team_id, profile_id) VALUES ($1, $2, $3) "
-        "ON CONFLICT (space_id, team_id) DO UPDATE SET profile_id = EXCLUDED.profile_id",
-        space_id,
-        team_id,
-        body.profile_id,
-    )
-    # Profil qui écrit → identifiants personnels « à saisir » pour les membres.
-    await ensure_credentials_for_space_team(conn, space_id, team_id)
+    object_id = f"{space_id}:{team_id}"
+    async with audited(conn, user, CREATED, AUDIT_TYPE, object_id) as entry:
+        space = await conn.fetchval("SELECT name FROM git_spaces WHERE id = $1", space_id)
+        if space is None:
+            raise ApiError("space_not_found", status_code=404)
+        team = await conn.fetchval(
+            "SELECT COALESCE(NULLIF(label, ''), name) FROM teams WHERE id = $1", team_id
+        )
+        if team is None:
+            raise ApiError("team_not_found", status_code=404)
+        profile = await conn.fetchval("SELECT name FROM profiles WHERE id = $1", body.profile_id)
+        if profile is None:
+            raise ApiError("profile_not_found", status_code=404)
+        # Le rattachement d'avant, verrouillé : « créé » ou « modifié », dit d'après lui.
+        previous = await conn.fetchrow(
+            "SELECT p.id, p.name FROM space_team_profiles stp "
+            "JOIN profiles p ON p.id = stp.profile_id "
+            "WHERE stp.space_id = $1 AND stp.team_id = $2 FOR UPDATE OF stp",
+            space_id,
+            team_id,
+        )
+        await conn.execute(
+            "INSERT INTO space_team_profiles (space_id, team_id, profile_id) VALUES ($1, $2, $3) "
+            "ON CONFLICT (space_id, team_id) DO UPDATE SET profile_id = EXCLUDED.profile_id",
+            space_id,
+            team_id,
+            body.profile_id,
+        )
+        # Profil qui écrit → identifiants personnels « à saisir » pour les membres.
+        await ensure_credentials_for_space_team(conn, space_id, team_id)
+        _audit_target(entry, space, team, profile=profile)
+        if previous is not None:
+            entry.action = UPDATED
+            entry.detail["previous_profile"] = previous["name"]
+            # Même profil : rien n'a changé, pas de ligne.
+            entry.skip = previous["id"] == body.profile_id
     log.info("space_team_attached", space_id=str(space_id), team_id=str(team_id))
     return {"teams": await db_list_space_teams(conn, space_id)}
 
 
 @router.delete("/{team_id}", status_code=204)
 async def detach_team(
-    conn: ConnDep, _: ProfilesWrite, space_id: uuid.UUID, team_id: uuid.UUID
+    conn: ConnDep, user: ProfilesWrite, space_id: uuid.UUID, team_id: uuid.UUID
 ) -> None:
-    result: str = await conn.execute(
-        "DELETE FROM space_team_profiles WHERE space_id = $1 AND team_id = $2", space_id, team_id
-    )
-    if result == "DELETE 0":
-        raise ApiError("not_found", status_code=404)
+    async with audited(conn, user, DELETED, AUDIT_TYPE, f"{space_id}:{team_id}") as entry:
+        removed = await conn.fetchrow(
+            "DELETE FROM space_team_profiles stp USING git_spaces s, teams t, profiles p "
+            "WHERE stp.space_id = $1 AND stp.team_id = $2 "
+            "AND s.id = stp.space_id AND t.id = stp.team_id AND p.id = stp.profile_id "
+            "RETURNING s.name AS space, COALESCE(NULLIF(t.label, ''), t.name) AS team, "
+            "p.name AS profile",
+            space_id,
+            team_id,
+        )
+        if removed is None:
+            raise ApiError("not_found", status_code=404)
+        _audit_target(entry, removed["space"], removed["team"], profile=removed["profile"])
     log.info("space_team_detached", space_id=str(space_id), team_id=str(team_id))
