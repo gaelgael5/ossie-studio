@@ -928,6 +928,15 @@ ERROR_CODES: tuple[str, ...] = (
 DATABASE_BUSY = "database_busy"
 
 
+# Codes dont le statut HTTP ne dépend pas de la route qui les rend. Décision de Gael du
+# 11/12/2026 (ticket 2850728e) : `draft_path_invalid` (chemin qui traverse un lien
+# symbolique du dépôt, qui sort de la vue, ou qu'un fichier bloque) est un refus de la
+# demande, en conflit avec le contenu de la branche, et non une panne de la forge : 409,
+# en ce seul point, au lieu du 502 (ou 400) que chaque route donnait en traduisant sa
+# `WorkdirError`.
+_FIXED_STATUS: dict[str, int] = {"draft_path_invalid": 409}
+
+
 class ApiError(Exception):
     """Erreur applicative portée par un code stable et ses paramètres.
 
@@ -941,7 +950,7 @@ class ApiError(Exception):
             raise ValueError(msg)
         super().__init__(code)
         self.code = code
-        self.status_code = status_code
+        self.status_code = _FIXED_STATUS.get(code, status_code)
         self.args_dict = args
 
 

@@ -347,9 +347,17 @@ def test_write_objects_fichiers_ordinaires_ecrits_et_supprimes(tmp_path: Path) -
     assert not (root / "governance" / "ancien.yaml").exists()
 
 
-async def test_push_objects_sur_un_lien_du_depot_refuse_et_ne_publie_rien(tmp_path: Path) -> None:
+@pytest.mark.parametrize("legacy", [True, False], ids=["lien-extrait", "fichier-texte"])
+async def test_push_objects_sur_un_lien_du_depot_refuse_et_ne_publie_rien(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, legacy: bool
+) -> None:
     """La publication directe : le lien poussé sur la forge est recréé par git dans
-    l'arbre de publication ; l'objet publié ne le traverse pas, rien n'est poussé."""
+    l'arbre de publication (`lien-extrait`, comme avant `core.symlinks=false`), ou extrait
+    en fichier texte dont git garde le mode de lien (`fichier-texte`, option B du ticket
+    15e80eea : y écrire changerait la cible du lien). Dans les deux cas l'objet est
+    refusé, rien n'est poussé."""
+    if legacy:
+        monkeypatch.setattr("ossie_studio.spaces.gitcli.CHECKOUT_OPTIONS", ())
     victim = tmp_path / "askpass-du-serveur.sh"
     victim.write_text("intact\n")
     url = _seed_bare_with(
@@ -377,6 +385,41 @@ async def test_push_objects_sur_un_lien_du_depot_refuse_et_ne_publie_rien(tmp_pa
     assert exc.value.code == "draft_path_invalid"
     assert victim.read_text() == "intact\n"
     assert (_refs(url), _head_of(url, "main")) == before
+
+
+async def test_push_objects_supprime_un_lien_du_depot(tmp_path: Path) -> None:
+    """Option B du ticket 15e80eea : supprimer le lien lui-même ne passe par aucun lien ;
+    la publication le retire de la branche."""
+    victim = tmp_path / "secret.env"
+    victim.write_text("intact\n")
+    url = _seed_bare_with(
+        tmp_path, lambda seed: os.symlink(str(victim), seed / "governance" / "regles.yaml")
+    )
+    link_blob = _head_of(url, "main:governance/regles.yaml")
+    await WorkdirManager(tmp_path / "vol").push_objects(
+        uuid.uuid4(),
+        "main",
+        url,
+        "x",
+        None,
+        "bob",
+        "jeton",
+        [PublishObject("governance/regles.yaml", link_blob, None)],
+        "Bob",
+        "bob@exemple.org",
+        "retire le lien",
+    )
+    assert _names_of(url, "main") == ["governance/tags.yaml"]
+    assert victim.read_text() == "intact\n"
+
+
+def _names_of(url: str, ref: str) -> list[str]:
+    return subprocess.run(
+        ["git", "--git-dir", url.removeprefix("file://"), "ls-tree", "-r", "--name-only", ref],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split()
 
 
 def _head_of(url: str, ref: str) -> str:

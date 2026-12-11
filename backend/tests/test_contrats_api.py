@@ -509,7 +509,9 @@ async def test_contrat_range_dans_un_domaine_cree(space: ApiSpace) -> None:
     assert (refused.status_code, refused.json()["error"]) == (409, "contract_domain_taken")
 
 
-async def test_version_liee_a_un_fichier_du_serveur_jamais_rendue(space: ApiSpace) -> None:
+async def test_version_liee_a_un_fichier_du_serveur_jamais_rendue(
+    space: ApiSpace, legacy_symlinks: None
+) -> None:
     """Ticket 15e80eea, critère 1 : le fichier d'une version est, sur la forge, un lien
     symbolique vers un fichier du serveur. La version est indisponible — ni la fiche ni
     le téléchargement ne rendent la cible — et rien n'échoue en 500."""

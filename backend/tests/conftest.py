@@ -103,6 +103,14 @@ def _db_dropper() -> Iterator[BackgroundDropper]:
 
 
 @pytest.fixture
+def legacy_symlinks(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Une vue extraite avant la décision de Gael du 11/12/2026 (ticket 15e80eea) : git y
+    recrée les liens symboliques poussés sur la forge. Les gardes de `tree_guard`, qui
+    couvrent ces vues, se testent ainsi de bout en bout."""
+    monkeypatch.setattr("ossie_studio.spaces.gitcli.CHECKOUT_OPTIONS", ())
+
+
+@pytest.fixture
 def _db_source(request: pytest.FixtureRequest) -> WorkingDatabase | BackgroundDropper:
     """D'où vient la base de ce test : la base de travail, ou une base neuve comme avant.
 
