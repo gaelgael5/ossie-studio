@@ -3,7 +3,18 @@ import { useTranslation } from 'react-i18next'
 import { ImportModelsCiting } from './ImportModelsCiting'
 import { ImportReadingNotes } from './ImportReadingNotes'
 import { Link } from 'react-router-dom'
-import type { ImportDiagnosis, ImportErrorGroup, ImportTag, ImportTaggedLine, ImportTrial, ImportTrialDifference, ImportTrialError, ImportUsage } from '../apiClient'
+import type {
+  ImportDiagnosis,
+  ImportErrorGroup,
+  ImportErrorObject,
+  ImportTag,
+  ImportTaggedLine,
+  ImportTrial,
+  ImportTrialDifference,
+  ImportTrialError,
+  ImportUsage,
+} from '../apiClient'
+import { errorMessages } from '../errors'
 import { explainProblem } from './templateHint'
 
 // Compte rendu d'un essai ou d'un import (tickets cda9c43a, a909dc66) : compteurs,
@@ -155,6 +166,7 @@ export function ImportReport({
   itemPath,
   download,
   after = false,
+  onDeleteObject,
 }: {
   report: ImportTrial
   /** Le compte rendu d'un import fait, pas d'un essai (avertissements au passé). */
@@ -164,6 +176,9 @@ export function ImportReport({
   itemPath?: (ref: string) => string
   /** Le compte rendu des erreurs en CSV (ticket 941de5c4) : le fichier et son nom. */
   download?: { fetch: () => Promise<Blob>; name: string }
+  /** « Supprimer » un objet existant cité par une erreur de dédoublonnage (ticket
+   * 468a71e0) ; absent (lecture seule, page d'une exécution passée) : pas de bouton. */
+  onDeleteObject?: (ref: string) => Promise<void>
 }) {
   const { t } = useTranslation()
   const csv = download && (report.template_problems.length > 0 || (report.errors ?? 0) > 0) ? <DownloadErrors download={download} /> : null
@@ -207,6 +222,14 @@ export function ImportReport({
         {/* Fond primaire : sans fond, le texte blanc du badge était illisible (ticket 21e44635). */}
         <span className="badge badge-ok">{t('refImportNew', { count: report.new ?? 0 })}</span>
         <span className="badge badge-warn">{t('refImportModified', { count: report.modified ?? 0 })}</span>
+        {/* Ticket 91d9830f : les relations dont la source ou la cible change sont comptées à
+            part, « pour que la personne les voie avant d'importer » ; le badge n'apparaît
+            que s'il y en a (les référentiels n'en ont jamais). */}
+        {report.replaced ? (
+          <span className="badge badge-warn" title={t('refImportReplacedHelp')}>
+            {t('refImportReplaced', { count: report.replaced })}
+          </span>
+        ) : null}
         <span className="badge badge-muted">{t('refImportUnchanged', { count: report.unchanged ?? 0 })}</span>
         {report.deleted ? (
           <span className="badge badge-danger">{t('refImportDeleted', { count: report.deleted })}</span>
@@ -224,9 +247,13 @@ export function ImportReport({
       <TaggedLines lines={report.tagged_lines ?? []} />
       {report.diagnosis ? <Diagnosis diagnosis={report.diagnosis} /> : null}
       {(report.error_groups ?? []).length > 0 ? (
-        <ErrorGroups groups={report.error_groups ?? []} details={report.error_details ?? []} />
+        <ErrorGroups
+          groups={report.error_groups ?? []}
+          details={report.error_details ?? []}
+          objects={{ itemPath, onDelete: onDeleteObject }}
+        />
       ) : (report.error_details ?? []).length > 0 ? (
-        <ErrorLines errors={report.error_details ?? []} />
+        <ErrorLines errors={report.error_details ?? []} objects={{ itemPath, onDelete: onDeleteObject }} />
       ) : null}
       {(report.differences ?? []).length > 0 ? (
         <ul className="plain-list small" aria-label={t('refImportDifferences')}>
@@ -241,7 +268,10 @@ export function ImportReport({
               ) : d.kind === 'deleted' || d.kind === 'kept' ? (
                 <Absent d={d} itemPath={itemPath} />
               ) : (
-                (d.changes ?? []).map((c) => `${c.property} : ${shownCell(c.before)} → ${shownCell(c.after)}`).join(' · ')
+                <>
+                  {d.kind === 'replaced' ? <span className="badge badge-warn">{t('refImportDiffReplaced')}</span> : null}{' '}
+                  {(d.changes ?? []).map((c) => `${c.property} : ${shownCell(c.before)} → ${shownCell(c.after)}`).join(' · ')}
+                </>
               )}
             </li>
           ))}
@@ -251,8 +281,14 @@ export function ImportReport({
   )
 }
 
+/** Ce qu'il faut pour lister les objets existants d'une erreur de dédoublonnage. */
+interface ObjectActions {
+  itemPath?: (ref: string) => string
+  onDelete?: (ref: string) => Promise<void>
+}
+
 /** Les erreurs ligne à ligne (rendues par le serveur, 200 au plus). */
-function ErrorLines({ errors }: { errors: ImportTrialError[] }) {
+function ErrorLines({ errors, objects }: { errors: ImportTrialError[]; objects?: ObjectActions }) {
   const { t } = useTranslation()
   return (
     <ul className="plain-list" aria-label={t('refImportErrorList')}>
@@ -274,11 +310,93 @@ function ErrorLines({ errors }: { errors: ImportTrialError[] }) {
             ) : (
               e.message || e.code
             )}
+            {(e.objects ?? []).length > 0 ? <ErrorObjects items={e.objects ?? []} actions={objects} /> : null}
           </li>
         )
       })}
     </ul>
   )
+}
+
+/**
+ * Les objets existants en cause d'une erreur de dédoublonnage (ticket 468a71e0, Gael :
+ * « si on est pas sure on peut prévoir de pouvoir lister les éléments avec un bouton
+ * supprimer directement dans l'erreur ») : type, clé, nom, lien vers la fiche, et
+ * « Supprimer », qui se confirme. La suppression est celle de la fiche : un refus
+ * (objet dans un modèle, utilisé par une relation, verrouillé) est dit sous l'objet.
+ */
+function ErrorObjects({ items, actions }: { items: ImportErrorObject[]; actions?: ObjectActions }) {
+  const { t } = useTranslation()
+  const [asking, setAsking] = useState<string | null>(null)
+  const [busy, setBusy] = useState<string | null>(null)
+  const [failed, setFailed] = useState<{ ref: string; error: unknown } | null>(null)
+  const remove = async (ref: string) => {
+    if (!actions?.onDelete) return
+    setAsking(null)
+    setBusy(ref)
+    setFailed(null)
+    try {
+      await actions.onDelete(ref)
+    } catch (error) {
+      setFailed({ ref, error })
+    } finally {
+      setBusy(null)
+    }
+  }
+  return (
+    <ul className="plain-list ref-error-objects" aria-label={t('refImportDedupObjects')}>
+      {items.map((o) => (
+        <li key={o.ref} className="row">
+          <span>
+            {o.type_title}{' '}
+            <strong>
+              <ItemLink to={actions?.itemPath?.(o.ref)}>{o.key}</ItemLink>
+            </strong>
+            {o.name && o.name !== o.key ? ` — ${o.name}` : ''}{' '}
+            <span className="muted">
+              ({[...(o.by_key ? [t('refImportDedupByKey')] : []), ...o.by.map((name) => t('refImportDedupBy', { name }))].join(', ')})
+            </span>
+          </span>
+          {actions?.onDelete ? (
+            <button
+              type="button"
+              className="btn btn-sm btn-danger"
+              disabled={busy !== null}
+              aria-busy={busy === o.ref}
+              aria-label={t('refImportDedupDeleteOf', { key: o.key })}
+              onClick={() => setAsking(o.ref)}
+            >
+              {t('refPanelDelete')}
+            </button>
+          ) : null}
+          {asking === o.ref ? (
+            <span role="alertdialog" aria-label={t('refImportDedupDeleteConfirm', { key: o.key, type: o.type_title })} className="row">
+              <span>{t('refImportDedupDeleteConfirm', { key: o.key, type: o.type_title })}</span>
+              <button type="button" className="btn btn-sm" onClick={() => setAsking(null)}>
+                {t('cancelEdit')}
+              </button>
+              <button type="button" className="btn btn-sm btn-danger" onClick={() => void remove(o.ref)}>
+                {t('refPanelDelete')}
+              </button>
+            </span>
+          ) : null}
+          {failed?.ref === o.ref ? (
+            <span className="text-danger" role="alert">
+              {errorMessages(t, failed.error).join(' ')}
+            </span>
+          ) : null}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+/** Les erreurs dont le message est propre à chaque ligne : le titre d'un groupe est alors
+ * leur libellé. Dédoublonnage (ticket 468a71e0) : le message nomme la ligne et les objets ;
+ * relation encore utilisée dont un bout change (ticket 91d9830f) : il nomme la relation,
+ * le bout, d'où à où, et les modèles ou relations qui l'utilisent. */
+function isPerLineCode(code: string): boolean {
+  return code.startsWith('import_dedup_') || code === 'import_relation_ends_in_use'
 }
 
 /** Le champ d'un groupe, lisible : « $.cible » → « cible ». */
@@ -293,14 +411,22 @@ function fieldLabel(field: string): string {
  * de valeurs distinctes, les valeurs les plus fréquentes ; « Voir les lignes » déplie
  * les messages de ce groupe parmi ceux rendus ligne à ligne.
  */
-function ErrorGroups({ groups, details }: { groups: ImportErrorGroup[]; details: ImportTrialError[] }) {
+function ErrorGroups({
+  groups,
+  details,
+  objects,
+}: {
+  groups: ImportErrorGroup[]
+  details: ImportTrialError[]
+  objects?: ObjectActions
+}) {
   const { t } = useTranslation()
   const [open, setOpen] = useState<Set<number>>(new Set())
   return (
     <div className="stack ref-error-groups" aria-label={t('refImportErrorGroups')}>
       {groups.map((g, i) => {
         const label = t(`refValueError_${g.code}`, { defaultValue: '' })
-        const title = g.message || label || g.code
+        const title = (isPerLineCode(g.code) && label) || g.message || label || g.code
         const mine = details.filter((e) => e.code === g.code && (e.field || e.path || '') === g.field)
         const shown = open.has(i)
         return (
@@ -345,7 +471,7 @@ function ErrorGroups({ groups, details }: { groups: ImportErrorGroup[]; details:
                 {shown ? t('refImportGroupHide') : t('refImportGroupShow', { count: mine.length })}
               </button>
             ) : null}
-            {shown ? <ErrorLines errors={mine} /> : null}
+            {shown ? <ErrorLines errors={mine} objects={objects} /> : null}
           </section>
         )
       })}

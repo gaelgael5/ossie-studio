@@ -6,14 +6,21 @@ Différences avec les référentiels, décidées avec Gael : **fusion seulement*
 (aucune suppression par import, sujet à part), écran seulement (aucun import par
 clé d'API ni par MCP), droit « Cartographie : modifier » pour importer. Imports
 rangés sous `cartographie/imports/<slug du type>/`.
+
+Le template peut calculer la clé avec `sequence`, `object` et `type` (epic « Identifiants
+générés », ticket b2dbad17) : catalogue élargi (`registry`) et portée de leur évaluation
+(`_functions`).
 """
 
 from __future__ import annotations
 
 import uuid
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
+
+from fastapi import Request
 
 from ossie_studio.api.cartographie import api_error, cartographie_target
 from ossie_studio.api.common import require_capability
@@ -21,12 +28,21 @@ from ossie_studio.api.import_routes import ImportAdapter, Skeleton, import_route
 from ossie_studio.cartographie.catalog import catalog
 from ossie_studio.cartographie.errors import CartographieError
 from ossie_studio.cartographie.import_target import JOURNAL_TYPE, imports_dir, target_of
+from ossie_studio.cartographie.key_counters import (
+    Counters,
+    MemoryCounters,
+    db_counter_values,
+    loop_counters,
+)
+from ossie_studio.cartographie.key_generation import generation_scope
+from ossie_studio.cartographie.key_rules import key_registry, uses_functions
 from ossie_studio.cartographie.model import BASE_PROPERTIES
 from ossie_studio.cartographie.service import CartographieTarget
 from ossie_studio.cartographie.space import read_cartographie, save_type
 from ossie_studio.errors import ApiError
 from ossie_studio.imports.errors import ImportsError
 from ossie_studio.imports.target import ImportTarget
+from ossie_studio.profiles.kind_rights import load_kind_rights
 from ossie_studio.slugs import is_valid_slug
 from ossie_studio.spaces.workdir import WorkdirError
 
@@ -108,6 +124,14 @@ def _properties(root: Path, slug: str) -> list[str]:
     ]
 
 
+def _dedup_fields(root: Path, slug: str) -> list[str]:
+    """Les champs qu'un identifiant de dédoublonnage peut retenir (ticket 468a71e0 :
+    « parmi nom, source, cible et les propriétés du type ») : ceux d'une ligne, sans la
+    clé (comparée de toute façon) ni la documentation (un texte libre ne désigne pas
+    un objet)."""
+    return [p for p in _properties(root, slug) if p not in ("cle", "documentation")]
+
+
 def _add_property(root: Path, slug: str, prop: str, kind: str) -> None:
     """« Ajouter au modèle » : une propriété ajoutée au type, par le service (nom
     valide, non réservé, objets toujours valides)."""
@@ -140,6 +164,26 @@ def _skeleton(root: Path, slug: str) -> Skeleton:
     return fields, ("proprietes", inner)
 
 
+async def _functions(
+    request: Request, conn: Any, user: Any, space_id: uuid.UUID, template: str, trial: bool
+) -> AbstractContextManager[None]:
+    """La portée de `sequence`, `object` et `type` dans le template (ticket b2dbad17) : les
+    droits de la personne (ce que `object()` lit de la vue) et les compteurs de l'espace.
+    À l'import, de vrais numéros ; à l'essai, des compteurs en mémoire partis des valeurs
+    actuelles : l'essai montre les numéros qui suivent sans en tirer aucun (la même valeur
+    pour toutes les lignes en ferait des doublons). Un template qui n'appelle aucune des
+    trois fonctions : rien, l'import se passe exactement comme avant."""
+    if not uses_functions(template):
+        return nullcontext()
+    rights = await load_kind_rights(conn, user, space_id)
+    counters: Counters
+    if trial:
+        counters = MemoryCounters(await db_counter_values(conn, space_id))
+    else:
+        counters = loop_counters(request.app.state.pool, space_id)
+    return generation_scope(counters, rights)
+
+
 ADAPTER = ImportAdapter(
     journal_type=JOURNAL_TYPE,
     read_dependency=require_capability("cartographie:read"),
@@ -154,6 +198,9 @@ ADAPTER = ImportAdapter(
     properties=_properties,
     add_property=_add_property,
     skeleton=_skeleton,
+    registry=key_registry(),
+    functions=_functions,
+    dedup_fields=_dedup_fields,
 )
 
 router = import_router(

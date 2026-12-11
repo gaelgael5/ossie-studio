@@ -13,7 +13,7 @@ Dans le dossier d'imports de la cible (`referentiels/<nom>/imports/`,
 
 | Fichier | Contenu |
 |---|---|
-| `<slug>.yaml` | la déclaration : libellé, format (csv, json, xlsx, rest, graphql), lecture (séparateur, encodage, en-tête, feuille), correspondances colonne → propriété, **stratégie de suppression** (`deletion`), contrat d'import lu (`contract`, formats d'API) |
+| `<slug>.yaml` | la déclaration : libellé, format (csv, json, xlsx, rest, graphql), lecture (séparateur, encodage, en-tête, feuille), correspondances colonne → propriété, **stratégie de suppression** (`deletion`), contrat d'import lu (`contract`, formats d'API), identifiants de dédoublonnage (`dedup`, cartographie) |
 | `<slug>.jslt` | le template JSLT : une ligne du fichier → un élément |
 | `<slug>.exemple.<format>` | le fichier d'exemple |
 | `<slug>.provenance.yaml` | tenu par l'import : `created`, les clés des éléments qu'il a créés |
@@ -444,6 +444,71 @@ rien, la présence dans un modèle non plus. Pour un référentiel : aucune règ
 d'utilisation aujourd'hui. Les suppressions passent par le service
 (`cartographie.space.delete_objects`, `referentiels.repo.write_referentiel`).
 
+## Identifiants de dédoublonnage de la cartographie (ticket 468a71e0)
+
+Gael : « ajouter un identifiant de dédoublonnage, puis choisir les champs. on peut en
+ajouter plusieurs. quand ca match avec un item de dédoublonage, on identifie que c est
+le meme item. il ne peut pas y avoir d'item en double. »
+
+- **Réglage par import** (onglet « 4. Dédoublonnage ») : rangé dans la déclaration,
+  écrit seulement s'il y en a (sans identifiant, la déclaration ne change pas) :
+
+  ```yaml
+  dedup:
+  - name: source-cible
+    fields:
+    - source
+    - cible
+  ```
+
+  Champs permis : `nom`, `source` et `cible` (type de relation) et les propriétés du
+  type ; ni `cle` ni `documentation`. Routes `GET`/`PUT …/imports/{slug}/dedoublonnage`
+  (cartographie seulement). L'essai, l'import et le CSV des erreurs prennent aussi les
+  identifiants affichés non enregistrés (`dedup`).
+- **Règle** : une ligne est l'objet existant du type de même clé, **ou** celui dont,
+  pour un identifiant, tous les champs sont égaux. Comparaison exacte (sources et
+  cibles sous leur forme `type/CLÉ`) ; un champ vide sur la ligne, l'identifiant ne
+  s'applique pas.
+- **Erreurs** (la ligne n'est pas importée) : `import_dedup_key_differs` (un seul objet
+  trouvé, de clé différente : une clé existante ne change pas),
+  `import_dedup_several` (plusieurs objets trouvés), `import_dedup_duplicate` (une autre
+  ligne du fichier, de clé différente, a les mêmes valeurs). Les deux premières
+  portent les objets en cause (`objects` : clé, fiche, nom, par quoi trouvés) ; l'écran
+  les liste avec « Supprimer », qui passe par la suppression de la fiche. Un objet
+  désigné par une ligne en erreur n'est pas supprimé par la stratégie de suppression.
+- La règle ne produit que des erreurs : une ligne valide retrouve toujours l'objet de
+  même clé, et le moteur commun compare toujours par la clé.
+
+## Relation dont la source ou la cible change (ticket 91d9830f)
+
+Gael (11/12/2026) : « Remplacer le flux » — puisque le fichier fait foi, une ligne de
+même clé qu'une relation existante, dont la source ou la cible diffère, la **remplace**
+sous la même clé (nom, propriétés et bouts de la ligne ; tags et verrou gardés comme pour
+toute mise à jour). Bouts comparés résolus (`SAGE` vaut `application/SAGE`,
+`space.changed_ends`).
+
+- **Essai et import** : comptée à part, `replaced` (« N remplacée(s) »), différence de
+  `kind: replaced` ; repris dans le journal de l'exécution (`counts.replaced`). La
+  relation remplacée passe les vérifications d'une création (nouveaux bouts existants,
+  relation permise).
+- **Encore utilisée** (dessinée dans un modèle, citée en source ou en cible par une autre
+  relation de l'état final) : pas remplacée, la ligne est en erreur
+  `import_relation_ends_in_use` (champ : le bout qui change) ; le message dit le bout,
+  d'où à où, et ce qui l'utilise : « CR2-3751 : cible actuelle application/SAGE, le
+  fichier donne application/CRM ; dessinée dans le modèle Paiements. Relation encore
+  utilisée : elle n'est pas remplacée. » Ici, le modèle retient (contrairement à la
+  suppression d'un absent).
+- **Historique Git** : le fichier est réécrit au même chemin (la clé ne change pas) :
+  une modification, jamais une suppression suivie d'une création.
+- **Ailleurs** (fiche, agent, écriture commune) : les bouts restent figés. Le refus
+  `relation_ends_frozen` de l'agent nomme le bout : « La cible d'une relation existante
+  ne change pas : actuelle "application/SAGE", reçue "application/CRM". Créer la nouvelle
+  relation et supprimer l'ancienne. » La fiche n'envoie pas les bouts (elle garde ceux
+  du fichier).
+- Réglage du code : `replace_ends=True` passé par la cible d'import de la cartographie à
+  `space.check_batch` (via `check_import(…, check=…)`) et à `save_objects` (via
+  `CartoObjectStore.write_batch`). Les référentiels n'ont pas de relation : inchangés.
+
 ## Lignes taguées (ticket 43478978)
 
 Gael : « taguer la ligne et laisser l'utilisateur la refuser ». Une cible peut taguer
@@ -461,6 +526,37 @@ ligne dont une propriété liée à un référentiel a une valeur absente de ce 
   quel) et n'est **pas absente** du fichier : la stratégie de suppression ne la touche
   pas. Une ligne taguée non refusée est écrite ; l'objet est signalé sur sa fiche.
 - Compte rendu et journal : `tagged` et `refused` en plus des autres nombres.
+
+## Clé calculée dans le template d'un import de la cartographie (ticket b2dbad17)
+
+Gael (epic « Identifiants générés ») : « on place la formule dans le template. le reste c
+est la procedure d'import qui gère. si la formule plante ca remonte une erreur dans la trace
+d'import. » Le template d'un import vers un type de la cartographie peut appeler les trois
+fonctions de la règle d'un type (`cartographie/key_rules.py`) ; celui d'un référentiel, non.
+
+```
+{"cle": upper(slugify(concat([get(type(), "trigram"), "-", padleft(sequence("flx"), 5, "0")]))),
+ "nom": $.nom}
+```
+
+- `type()` rend le type visé par l'import ; `object(<clé>, <type ou null>)` lit un objet de
+  la vue de la personne (ce qu'elle peut consulter) ; `sequence("<compteur>")` tire le
+  numéro suivant du compteur de l'espace, à chaque appel, dans l'ordre des lignes.
+- **Import** : de vrais numéros ; un import refusé ensuite (aucune ligne valide, lignes
+  taguées à revoir) ne les rend pas (trous admis).
+- **Essai** (« Tester ») et compte rendu des erreurs en CSV : rien n'est tiré. Les compteurs
+  sont copiés en mémoire : l'essai montre les numéros qui suivraient (`FLX-00004`,
+  `FLX-00005`…), un par ligne, sans faire bouger le compteur.
+- Une formule qui échoue sur une ligne est l'erreur de cette ligne
+  (`template_evaluation`, avec le message de la règle : « aucun objet de clé … dans la
+  cartographie », « propriété absente ou vide : … ») ; les autres lignes suivent la
+  procédure d'import (import partiel).
+- Ni la règle du type, ni le contrôle d'unicité avec nouvel essai ne s'appliquent : la clé
+  est celle que rend le template, et la fusion par la clé reste celle de toujours. Un
+  template sans aucune de ces fonctions s'évalue exactement comme avant.
+- Catalogue : enregistrement du template, essai, import et règle de publication admettent
+  les trois fonctions pour la cartographie (`ImportAdapter.registry`) ; l'éditeur les
+  propose (`/api/jslt-functions/identifiants`).
 
 ## Compte rendu, journal et page des éléments gardés
 
