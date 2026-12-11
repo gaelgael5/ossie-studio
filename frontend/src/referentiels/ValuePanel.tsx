@@ -24,7 +24,7 @@ export type FieldProblems = Map<string, string[]>
 // La saisie, la validation par le modèle, la clé unique et l'enregistrement restent
 // ceux de l'onglet Valeurs.
 
-function useMessages(problems: FieldProblems): Map<string, string[]> {
+function useMessages(problems: FieldProblems, referentielTitle?: (field: string) => string | undefined): Map<string, string[]> {
   const { t } = useTranslation()
   return useMemo(
     () =>
@@ -33,10 +33,13 @@ function useMessages(problems: FieldProblems): Map<string, string[]> {
           .filter(([field]) => field !== '')
           .map(([field, codes]) => [
             field,
-            codes.map((code) => t(`refValueError_${code}`, { defaultValue: t('refValueError_other') })),
+            // Ticket f3363062 : le refus d'une valeur absente nomme le référentiel visé.
+            codes.map((code) =>
+              t(`refValueError_${code}`, { defaultValue: t('refValueError_other'), referentiel: referentielTitle?.(field) ?? '' }),
+            ),
           ]),
       ),
-    [problems, t],
+    [problems, t, referentielTitle],
   )
 }
 
@@ -59,6 +62,8 @@ export function ValuePanel({
   settings,
   conditions,
   onVisibility,
+  warnings,
+  referentielTitle,
 }: {
   model: RefModel
   draft: Value
@@ -78,6 +83,10 @@ export function ValuePanel({
   conditions?: ConditionState | null
   /** La visibilité courante, que la liste reprend quand la valeur est appliquée. */
   onVisibility?: (visibility: Visibility) => void
+  /** Les valeurs absentes de leur référentiel visé mais déjà là (ticket f3363062) : signalées. */
+  warnings?: string[]
+  /** Le titre du référentiel qui contraint le champ d'un problème (ticket f3363062). */
+  referentielTitle?: (field: string) => string | undefined
 }) {
   const { t } = useTranslation()
   const [sheetErrors, setSheetErrors] = useState<Set<string>>(new Set())
@@ -93,7 +102,7 @@ export function ValuePanel({
     () => sheetUiSchema([{ label: null, names: propertiesOf(schema).map(([name]) => name) }]),
     [schema],
   )
-  const messages = useMessages(problems)
+  const messages = useMessages(problems, referentielTitle)
   const title = isNew ? t('refPanelNew') : t('refPanelTitle', { key: keyLabel(draft, key) })
   const whole = problems.get('')
   const changed = changesOf(draft, saved)
@@ -115,6 +124,13 @@ export function ValuePanel({
         <p className="empty-note text-danger" role="alert">
           {whole.map((code) => t(`refValueError_${code}`, { defaultValue: t('refValueError_other') })).join(' · ')}
         </p>
+      ) : null}
+      {warnings && warnings.length > 0 ? (
+        <ul className="empty-note plain-list ref-panel-flagged" role="status" aria-label={t('refRowFlagged')}>
+          {warnings.map((w) => (
+            <li key={w}>{w}</li>
+          ))}
+        </ul>
       ) : null}
       <PropertySheet
         schema={schema}

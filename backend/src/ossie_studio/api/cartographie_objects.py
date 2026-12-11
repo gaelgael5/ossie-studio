@@ -118,9 +118,6 @@ _OBJECTS_INDEX: ListIndex[list[dict[str, Any]]] = ListIndex()
 MAX_BULK_DELETE = 5000
 # Raison d'un objet gardé par la suppression en masse : pas le droit sur son type.
 FORBIDDEN = "forbidden"
-# Assez pour une saisie entourée de blancs ; la forme exacte se vérifie à l'écriture, avec
-# un refus qui dit la forme attendue plutôt qu'une erreur de validation du corps.
-TRIGRAM_INPUT_MAX = 32
 
 
 class ObjectBody(BaseModel):
@@ -132,10 +129,8 @@ class ObjectBody(BaseModel):
     properties: dict[str, Any] = {}
     source: str | None = None
     target: str | None = None
-    # Trigramme (`_key` du fichier, ticket 77a0c330), facultatif dans ce lot. Nommé
-    # `trigram` ici : un champ pydantic qui commence par `_` est un attribut privé, jamais
-    # lu dans le corps. Mis en forme et contrôlé par l'écriture commune (`save_object`).
-    trigram: str | None = Field(default=None, max_length=TRIGRAM_INPUT_MAX)
+    # Plus de `trigram` (ticket cbd86bc0) : `extra="forbid"` refuse un corps qui en donne
+    # encore un (Gael 11/12/2026 : refus plutôt que perte silencieuse).
 
 
 class ObjectChange(BaseModel):
@@ -143,9 +138,6 @@ class ObjectChange(BaseModel):
     name: str = ""
     documentation: str = ""
     properties: dict[str, Any] = {}
-    # Modifiable comme le nom (décision 6). None (absent) : gardé tel quel — la fiche
-    # l'envoie toujours ; "" le retire.
-    trigram: str | None = Field(default=None, max_length=TRIGRAM_INPUT_MAX)
 
 
 def dates_payload(found: FileDates | None) -> dict[str, str] | None:
@@ -202,8 +194,6 @@ def _summary(
         "properties": list(obj.properties),
         # Tags gouvernés (ticket 77a27410) : badges de la vignette et filtre par tag.
         "tags": list(obj.tags),
-        # Trigramme (ticket 77a0c330) : vignette, colonne et recherche ; "" : aucun.
-        "trigram": obj.trigram,
         "relations": len(space.users(obj.ref)),
         "is_relation": obj.is_relation,
         "source": space.resolve(obj.source) or obj.source,
@@ -337,8 +327,6 @@ def _detail(
         # la fiche montre une section par standard.
         "details": list(space.details_of(obj.type)),
         "name": obj.name,
-        # Trigramme (ticket 77a0c330), tel qu'écrit dans le fichier ; "" : aucun.
-        "trigram": obj.trigram or "",
         "documentation": obj.documentation,
         "properties": obj.properties,
         "source": _canonical(space, obj.source),
@@ -657,7 +645,6 @@ async def create_object(
         properties=body.properties,
         source=body.source,
         target=body.target,
-        trigram=body.trigram,
     )
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
     # Droit « créer » sur le type de l'objet ou de la relation (ticket e33f145d).
@@ -855,7 +842,6 @@ async def save_object_route(
             properties=body.properties,
             source=existing.source,
             target=existing.target,
-            trigram=body.trigram,
         )
         return save_object(root, obj, create=False)
 

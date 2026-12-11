@@ -18,8 +18,8 @@ Content — the type's schema file:
   a type without it is refused (`type_trigram_required`). **Once saved, a type's trigram
   never changes**: writing another value is refused (`type_trigram_frozen`, with the saved
   trigram), and a type that has one cannot lose it. Writing the type without the key, or with
-  the same value, keeps its current trigram. It is distinct from the trigram of the map's
-  objects (`_key`). Types created before this rule may have none: they can still be written
+  the same value, keeps its current trigram. Only types have a trigram, objects do not.
+  Types created before this rule may have none: they can still be written
   without one, and receive one once. A saved trigram that is malformed or also held by
   another type (hand-written files) can still be corrected.
 - `x-details` (optional): the standards of the documents that detail the type's objects —

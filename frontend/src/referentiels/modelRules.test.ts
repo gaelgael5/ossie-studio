@@ -2,8 +2,12 @@ import { describe, expect, it } from 'vitest'
 import {
   fromVisual,
   keyViolation,
+  labelViolation,
   modelInternal,
   modelKey,
+  modelLabel,
+  modelViolation,
+  withLabel,
   modelTags,
   modelText,
   parseModel,
@@ -125,5 +129,37 @@ describe('usage interne', () => {
     const visual = { type: 'object', required: MODEL.required, properties: MODEL.properties }
     expect(modelInternal(fromVisual(internal, visual))).toBe(true)
     expect(modelInternal(MODEL)).toBe(false)
+  })
+})
+
+describe('label du référentiel (`x-label`, ticket 16802124)', () => {
+  const LABELLED: RefModel = withLabel(MODEL, 'delai')
+
+  it('poser puis retirer le label ; « Aucun » le retire du fichier', () => {
+    expect(modelLabel(LABELLED)).toBe('delai')
+    expect(modelLabel(MODEL)).toBeNull()
+    expect('x-label' in withLabel(LABELLED, null)).toBe(false)
+  })
+
+  it('garde : la propriété du label ne se supprime pas et reste simple ; facultative, permis', () => {
+    expect(labelViolation(LABELLED)).toBeNull()
+    const removed = { ...LABELLED, properties: { ...LABELLED.properties } }
+    delete removed.properties!.delai
+    expect(labelViolation(removed)).toEqual({ kind: 'label_removed', property: 'delai' })
+    const objet = { ...LABELLED, properties: { ...LABELLED.properties, delai: { type: 'object', properties: {} } } }
+    expect(labelViolation(objet)).toEqual({ kind: 'label_not_simple', property: 'delai' })
+    // `delai` n'est pas dans `required` : un label facultatif est permis (label vide → clé).
+    expect(LABELLED.required).not.toContain('delai')
+    // La clé passe d'abord.
+    expect(modelViolation({ ...removed, required: ['pays'] }, modelKey(MODEL))).toEqual({ kind: 'optional', property: 'mode' })
+    expect(modelViolation(removed, modelKey(MODEL))).toEqual({ kind: 'label_removed', property: 'delai' })
+  })
+
+  it('l’éditeur visuel garde le label et le fait suivre un renommage', () => {
+    const visual = { type: 'object', required: MODEL.required, properties: MODEL.properties }
+    expect(modelLabel(fromVisual(LABELLED, visual))).toBe('delai')
+    const { delai, ...others } = MODEL.properties!
+    const renamed = { type: 'object', required: MODEL.required, properties: { ...others, duree: delai } }
+    expect(modelLabel(fromVisual(LABELLED, renamed))).toBe('duree')
   })
 })

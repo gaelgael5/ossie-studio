@@ -62,7 +62,6 @@ from ossie_studio.cartographie.errors import CartographieError, Problem
 from ossie_studio.cartographie.model import (
     CARTO_DIR,
     LOCKED_KEY,
-    TRIGRAM_KEY,
     CartoObject,
     object_path,
     split_ref,
@@ -1140,10 +1139,6 @@ def model_document(space: Cartographie, obj: CartoObject) -> dict[str, Any]:
     doc.pop("tags", None)
     # Le verrou de fiche (ticket fb3e6ee5) aussi : clé inconnue du contrat du composant.
     doc.pop(LOCKED_KEY, None)
-    # Le trigramme (ticket 77a0c330) aussi : sans quoi tout modèle qui retient un objet
-    # muni d'un trigramme ne s'ouvrirait plus. L'inspecteur ne le rend pas : l'écriture le
-    # garde (`trigram.keep_trigram`).
-    doc.pop(TRIGRAM_KEY, None)
     for field_name, value in (("source", obj.source), ("cible", obj.target)):
         end = space.find(value)
         if field_name in doc and end is not None:

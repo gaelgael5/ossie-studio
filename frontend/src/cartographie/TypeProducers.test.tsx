@@ -58,6 +58,10 @@ function serve(state: { gabarits: CartoGabarit[]; tree?: CartoGabaritTree }, cal
         answer = { gabarits: state.gabarits, arbre: tree, revision: 'r1' }
       } else if (path.endsWith('/gabarits')) {
         answer = { gabarits: state.gabarits, arbre: tree }
+      } else if (path.includes('/fiches/controle')) {
+        // La forme rendue par le serveur : un compte par gabarit et le total.
+        const count = { a_jour: 3, differentes: 0, manquantes: 0, en_trop: 0 }
+        answer = { gabarits: [{ type: 'application', gabarit: 'indexation', ...count }], total: count }
       } else if (path.endsWith('/cartographie/objets')) {
         answer = {
           readonly: false,
@@ -320,6 +324,7 @@ describe('Contrôle et « Tout régénérer » dans l’onglet (ticket 79eb7c44)
     await user.click(screen.getByRole('button', { name: 'Contrôler les fiches' }))
     await waitFor(() => expect(calls.some((c) => c.path.includes('/fiches/controle'))).toBe(true))
     expect(calls.find((c) => c.path.includes('/fiches/controle'))!.path).toMatch(/\?type=application$/)
+    expect(await screen.findByText('Les 3 fiches sont à jour.')).toBeInTheDocument()
     first.unmount()
     tab(true)
     await screen.findByRole('heading', { name: 'Fiches produites sur la branche publiée' })

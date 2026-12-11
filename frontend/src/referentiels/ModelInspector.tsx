@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { CartoCategories } from '../apiClient'
+import type { CartoCategories, ReferentielSummary } from '../apiClient'
 import { type Schema, requiredOf } from '../propertyGrid/controls'
 import { PropertyInspector, withEntry } from '../propertyGrid/PropertyInspector'
 import type { PropertySettings } from '../propertyGrid/valueKinds'
@@ -8,6 +8,8 @@ import type { DisplaySource } from '../propertyGrid/DisplaySettingsDialog'
 import type { ConditionTargets } from '../propertyGrid/ConditionField'
 import { applySettings, settingsOf } from '../cartographie/propertySettings'
 import type { RefModel } from './modelRules'
+import { ConstraintSetting } from './ConstraintSetting'
+import { fieldPath } from './constraints'
 
 // L'Inspecteur de l'onglet Modèle d'un référentiel (ticket 2795a926) : le panneau commun
 // à tous les schémas, pour le champ choisi dans l'éditeur visuel. Seuls les réglages qui
@@ -32,6 +34,8 @@ export function ModelInspector({
   onSettings,
   display,
   conditionTargets,
+  path = null,
+  referentiels,
 }: {
   model: RefModel
   /** Le modèle enregistré : un réglage qui en diffère porte le trait « modifié ». */
@@ -50,6 +54,10 @@ export function ModelInspector({
   display?: DisplaySource
   /** Les valeurs sur lesquelles tester une condition d'affichage (ticket 10b654fa). */
   conditionTargets?: ConditionTargets
+  /** Le champ choisi à toute profondeur (noms de ses cartes, ticket f3363062). */
+  path?: string[] | null
+  /** Les référentiels de l'espace que la contrainte peut viser ; absent : pas de réglage. */
+  referentiels?: ReferentielSummary[]
 }) {
   const { t } = useTranslation()
   const props = (model.properties ?? {}) as Record<string, Schema>
@@ -64,24 +72,41 @@ export function ModelInspector({
     [name, savedSchema, saved],
   )
   if (name === null || !schema || typeof schema !== 'object') return <p className="empty-note">{t('pgInspPick')}</p>
-  return (
-    <PropertyInspector
-      key={name}
-      kind="referentiel"
-      name={name}
-      schema={schema}
-      current={current}
-      before={before}
+  // Ticket f3363062 : le champ désigné, à toute profondeur (Contracts › Type) ; seulement
+  // s'il est dans la propriété de premier niveau choisie, sinon c'est elle.
+  const parts = (path && path[0] === name ? fieldPath(model, path) : null) ?? [name]
+  const constraint = referentiels ? (
+    <ConstraintSetting
+      key={`constraint:${parts.join('\u0000')}`}
+      model={model}
+      saved={saved}
+      parts={parts}
+      referentiels={referentiels}
       readOnly={readOnly}
-      onApply={(value) => onApply(applySettings(model, NO_CATEGORIES, name, value).model)}
-      onInvalid={onInvalid}
-      extension={settings?.[name]}
-      savedExtension={savedSettings?.[name]}
-      onExtension={onSettings ? (entry) => onSettings(withEntry(settings ?? {}, name, entry)) : undefined}
-      display={display}
-      templateFields={Object.keys(props)}
-      conditionTargets={conditionTargets}
-      schemaSettings={settings}
+      onApply={onApply}
     />
+  ) : null
+  return (
+    <>
+      {constraint}
+      <PropertyInspector
+        key={name}
+        kind="referentiel"
+        name={name}
+        schema={schema}
+        current={current}
+        before={before}
+        readOnly={readOnly}
+        onApply={(value) => onApply(applySettings(model, NO_CATEGORIES, name, value).model)}
+        onInvalid={onInvalid}
+        extension={settings?.[name]}
+        savedExtension={savedSettings?.[name]}
+        onExtension={onSettings ? (entry) => onSettings(withEntry(settings ?? {}, name, entry)) : undefined}
+        display={display}
+        templateFields={Object.keys(props)}
+        conditionTargets={conditionTargets}
+        schemaSettings={settings}
+      />
+    </>
   )
 }

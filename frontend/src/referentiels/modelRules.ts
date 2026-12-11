@@ -9,6 +9,23 @@ export type RefModel = Record<string, unknown> & {
   'x-tags'?: string[]
   /** À usage interne de l'application (ticket 46a4c5cb). */
   'x-interne'?: boolean
+  /** La propriété qui donne le libellé d'une valeur (ticket 16802124). */
+  'x-label'?: string
+}
+
+/** La propriété qui sert de label, null sans label. */
+export function modelLabel(model: RefModel): string | null {
+  const label = model['x-label']
+  return typeof label === 'string' && label !== '' ? label : null
+}
+
+/** Le modèle avec ce label ; « Aucun » (null) retire `x-label` du fichier : sans label,
+ *  la clé s'affiche comme avant (ticket 16802124). */
+export function withLabel(model: RefModel, label: string | null): RefModel {
+  const next: RefModel = { ...model }
+  if (label) next['x-label'] = label
+  else delete next['x-label']
+  return next
 }
 
 /** Le référentiel est-il à usage interne de l'application ? */
@@ -93,7 +110,10 @@ export function withKey(model: RefModel, key: string[]): RefModel {
   return { ...model, 'x-key': key, required }
 }
 
-export type KeyViolation = { kind: 'removed' | 'optional' | 'not_simple'; property: string }
+export type KeyViolation = {
+  kind: 'removed' | 'optional' | 'not_simple' | 'label_removed' | 'label_not_simple'
+  property: string
+}
 
 /** Une modification qui retirerait une propriété de la clé, la rendrait
  * facultative, ou en ferait un objet ou un tableau : la première violation, ou null. */
@@ -109,6 +129,24 @@ export function keyViolation(next: RefModel, key: string[]): KeyViolation | null
   return null
 }
 
+/** La garde du label (ticket 16802124, critère 8) : la même que celle de la clé — la
+ *  propriété du label ne se supprime pas et ne devient pas un objet ou un tableau tant
+ *  qu'elle est le label (le renommage la fait suivre, `fromVisual`). Sans l'obligation :
+ *  une valeur au label vide montre sa clé. */
+export function labelViolation(next: RefModel): KeyViolation | null {
+  const label = modelLabel(next)
+  if (label === null) return null
+  const schema = (next.properties ?? {})[label]
+  if (schema === undefined) return { kind: 'label_removed', property: label }
+  if (!SIMPLE_TYPES.has(String(schema?.type ?? ''))) return { kind: 'label_not_simple', property: label }
+  return null
+}
+
+/** La première violation de la clé, puis du label. */
+export function modelViolation(next: RefModel, key: string[]): KeyViolation | null {
+  return keyViolation(next, key) ?? labelViolation(next)
+}
+
 /** Ce que l'éditeur visuel renvoie, avec la clé et les annotations de premier
  * niveau du modèle courant : la clé se règle dans le bandeau, jamais dans l'éditeur
  * (qui ignore `x-key`). */
@@ -119,6 +157,9 @@ export function fromVisual(current: RefModel, visual: Record<string, unknown>): 
   if (current['x-tags'] !== undefined) next['x-tags'] = current['x-tags']
   // L'usage interne se règle dans son bandeau (ticket 46a4c5cb).
   if (current['x-interne'] !== undefined) next['x-interne'] = current['x-interne']
+  // Le label se règle dans son bandeau (ticket 16802124) : sans cette ligne, la
+  // première modification dans l'éditeur visuel le ferait disparaître.
+  if (current['x-label'] !== undefined) next['x-label'] = current['x-label']
   // Renommage (bug 38bc8dc0) : une seule propriété disparaît et une seule
   // apparaît. Sans cela, renommer `code` (dans la clé) se lisait comme sa
   // suppression, la garde refusait et l'éditeur revenait à l'ancien nom. La clé
@@ -128,6 +169,8 @@ export function fromVisual(current: RefModel, visual: Record<string, unknown>): 
     const [from, to] = rename
     const swap = (names: string[]) => names.map((n) => (n === from ? to : n))
     if (Array.isArray(next['x-key'])) next['x-key'] = swap(next['x-key'])
+    // Le label suit le renommage comme la clé (ticket 16802124, critère 8).
+    if (next['x-label'] === from) next['x-label'] = to
     if (Array.isArray(next.required)) {
       next.required = [...new Set(swap(next.required))]
     } else if (current.required?.includes(from)) {
