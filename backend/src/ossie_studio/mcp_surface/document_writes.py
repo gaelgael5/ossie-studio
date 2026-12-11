@@ -39,6 +39,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from ossie_studio.app_settings.service import document_max_bytes
 from ossie_studio.authz.catalog import SPACE_SCOPED
 from ossie_studio.authz.kind_rights import CREATE, DELETE, UPDATE, KindRights
+from ossie_studio.cartographie.key_counters import loop_counters
+from ossie_studio.cartographie.key_generation import generation_scope
 from ossie_studio.cartographie.space import read_cartographie
 from ossie_studio.doc_index.queue import WRITE_BATCH, request_pass
 from ossie_studio.doc_index.store import ViewKey
@@ -364,7 +366,7 @@ def _duplicates(args: WriteDocumentsArgs, skipped: set[int]) -> list[Refusal]:
     seen: dict[str, int] = {}
     out = []
     for i, doc in enumerate(args.documents):
-        if i in skipped:
+        if i in skipped or _generated(doc):
             continue
         key = _identity_key(doc)
         if key in seen:
@@ -381,13 +383,36 @@ def _duplicates(args: WriteDocumentsArgs, skipped: set[int]) -> list[Refusal]:
     return out
 
 
+def _generated(doc: DocumentArg) -> list[str]:
+    """Les champs d'identité que le service calculera (la clé d'un objet d'un type à
+    identifiant généré, ticket bf0709ed) : deux créations sans clé ne sont pas en double."""
+    try:
+        return get_document_type(doc.document_type).missing_generated(doc.identity)
+    except DocumentError:
+        return []
+
+
+def _not_generated(base: str, doc_type: DocumentType, names: list[str]) -> Refusal:
+    shown = ", ".join(names)
+    return Refusal(
+        jsonpath(base, "identity"),
+        "write_identity_invalid",
+        f"Le champ « {shown} » ne s'omet qu'à la création d'un document « {doc_type.label} » "
+        "(le service le calcule) : pour remplacer ou supprimer un document, le donner.",
+    )
+
+
 def _play(root: Path, index: int, doc: DocumentArg, limit: int, rights: KindRights) -> _Step:
     """Prépare et joue un document : emplacement, état actuel, version, puis le
     validateur. Lève _StepRefused (refus de forme ou de version) ou un refus de
-    service (DOMAIN_ERRORS)."""
+    service (DOMAIN_ERRORS). Une création peut omettre un champ d'identité que le service
+    calcule (ticket bf0709ed) : le validateur l'ajoute à l'identité de l'emplacement."""
     base = f"$.documents[{index}]"
     doc_type = get_document_type(doc.document_type)
-    location = doc_type.locate(root, doc.identity, doc.path)
+    location = doc_type.locate(root, doc.identity, doc.path, creating=True)
+    generated = doc_type.missing_generated(doc.identity)
+    if generated and (doc.delete or doc.version):
+        raise _StepRefused([_not_generated(base, doc_type, generated)], final=True)
     current = doc_type.store.read(root, location)
     refusals: list[Refusal] = []
     step = _decide(doc_type, location, current, doc, base, refusals)
@@ -580,7 +605,10 @@ async def write_documents(ctx: PrimitiveContext, args: WriteDocumentsArgs) -> di
             warnings += [{"document": step.base, "message": w} for w in step.warnings]
         return {"documents": documents, "warnings": warnings}
 
-    result, revision = await _commit(ctx, bv, args.message.strip(), write)
+    # Les compteurs de `sequence` et ce que `object()` peut lire, pour une création sans clé
+    # d'un objet d'un type à identifiant généré (ticket bf0709ed) ; rien d'autre ne s'en sert.
+    with generation_scope(loop_counters(ctx.state.pool, bv.space.id), rights):
+        result, revision = await _commit(ctx, bv, args.message.strip(), write)
     changed = [d["path"] for d in result["documents"] if d["action"] != "unchanged"]
     if revision and len(args.documents) > 1 and ctx.user is not None:
         # Fin d'une modification en masse (un lot) : une passe de validation est demandée

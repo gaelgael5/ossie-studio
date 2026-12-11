@@ -124,6 +124,7 @@ from ossie_studio.cartographie.gabarits import (
 from ossie_studio.cartographie.gabarits import check as check_gabarits
 from ossie_studio.cartographie.gabarits import cleaned as cleaned_gabarit
 from ossie_studio.cartographie.gabarits import problems as gabarit_problems
+from ossie_studio.cartographie.key_generation import generate_key, needs_key
 from ossie_studio.cartographie.key_rule_setting import (
     KEY_RULE_KEY,
     KeyRule,
@@ -1496,6 +1497,10 @@ def save_object(
         obj, computed_problems = apply_computed(
             space, obj, rules, create=create, path=object_path(obj.type, obj.key)
         )
+    # Identifiant généré (ticket bf0709ed) : la création sans clé d'un type à règle active
+    # reçoit la clé de la formule, libre dans le type ; calculée une fois, figée ensuite.
+    if needs_key(space, obj, create=create):
+        obj = replace(obj, key=generate_key(root, space, obj))
     path = object_path(obj.type, obj.key)
     existing = space.objects.get(obj.ref)
     if create and (existing is not None or (root / path).exists()):

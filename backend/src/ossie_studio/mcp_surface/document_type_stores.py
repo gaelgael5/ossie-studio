@@ -27,6 +27,7 @@ import yaml
 from ossie_studio.cartographie import diagram as carto_diagram
 from ossie_studio.cartographie.decision import delete_decision, save_decision
 from ossie_studio.cartographie.errors import CartographieError
+from ossie_studio.cartographie.key_generation import active_rule
 from ossie_studio.cartographie.key_rule_setting import (
     ACTIVE_KEY,
     FORMULA_KEY,
@@ -326,9 +327,21 @@ class CartoObjectStore:
 
     def _object(self, location: Location, content: Any) -> CartoObject:
         obj = carto_object(content)
-        _same("cle", obj.key or None, location.identity["key"], "objet de cartographie")
+        key = location.identity.get("key")
+        if key is None and obj.key:
+            # Sans clé dans l'identité, elle est calculée par la règle du type (ticket
+            # bf0709ed) : une clé dans le contenu ne dirait pas laquelle prendre.
+            raise DocumentError(
+                "write_identity_mismatch",
+                "$.cle",
+                f"Le contenu dit « cle: {obj.key} » mais l'identité ne donne pas de clé : sans "
+                "clé dans l'identité, elle est calculée par la règle du type (x-identifiant). "
+                "Donner la même clé dans l'identité, ou retirer cle du contenu.",
+                received=obj.key,
+            )
+        _same("cle", obj.key or None, key, "objet de cartographie")
         _same("type", obj.type or None, location.identity["type"], "objet de cartographie")
-        obj.key = obj.key or location.identity["key"]
+        obj.key = obj.key or key or ""
         obj.type = obj.type or location.identity["type"]
         return obj
 
@@ -349,10 +362,29 @@ class CartoObjectStore:
         return sorted(refused, key=lambda r: r[0])
 
     def write(self, root: Path, location: Location, content: Any, *, create: bool) -> list[str]:
+        if "key" not in location.identity:
+            return self._create_generated(root, location, content)
         refused = self.check(read_cartographie(root), [(location, content)])
         if refused:
             raise refused[0][1]
         save_object(root, self._object(location, content), create=create)
+        return []
+
+    def _create_generated(self, root: Path, location: Location, content: Any) -> list[str]:
+        """Une création sans clé (ticket bf0709ed) : la clé est calculée par la règle active du
+        type, par le même chemin d'écriture que l'écran (`save_object`, qui fait aussi tous
+        les contrôles de `check`), puis ajoutée à l'identité de l'emplacement : la réponse et
+        la suite du lot désignent l'objet écrit."""
+        obj = self._object(location, content)
+        if active_rule(read_cartographie(root), obj.type) is None:
+            raise DocumentError(
+                "write_identity_invalid",
+                "key",
+                f"Le champ « key » est obligatoire : le type « {obj.type} » n'a pas de règle "
+                "d'identifiant généré active (x-identifiant) qui calculerait la clé.",
+            )
+        saved = save_object(root, obj, create=True)
+        location.identity["key"] = saved.key
         return []
 
     def write_batch(self, root: Path, entries: Sequence[tuple[Location, Any, bool]]) -> None:

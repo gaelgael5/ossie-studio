@@ -216,6 +216,24 @@ identifiant:
   sans la règle la garde ; l'agent la lit et l'écrit dans `carto_type` (`x-identifiant`) ;
 - changer ou désactiver la règle ne touche à aucune clé existante.
 
+À la création d'un objet d'un type à règle active (ticket bf0709ed,
+`cartographie/key_generation.py`) :
+
+- la clé ne se saisit pas : le champ, en lecture seule, montre l'aperçu de la formule (numéro
+  fictif `0`), relu quand la saisie s'arrête ; la création l'envoie vide ;
+- à l'enregistrement, la formule est évaluée une fois sur l'objet tel qu'il est rempli, puis
+  la clé obtenue est cherchée dans le type (vue de la personne, fichiers compris) ; prise,
+  la formule entière est réévaluée (nouveaux numéros). Deux essais de suite qui donnent la
+  même clé : refus « identifiant déjà pris » (`key_rule_key_taken`) ; au plus autant
+  d'essais que de clés du type, plus un (`key_rule_attempts`) ;
+- refus, rien d'écrit : la formule ne s'évalue pas (`key_rule_failed`, avec la raison du
+  refus de la règle), la clé n'a pas la forme d'une clé (`key_rule_key_invalid`) ;
+- même calcul pour l'écran (fiche de création, « Relier », « Rattacher »), l'API (création
+  sans clé) et les agents (`carto_objet` créé sans `key` dans l'identité) ; une clé envoyée
+  est gardée telle quelle ; les imports ne calculent rien (leur formule vit dans le template
+  de l'import) ;
+- dans une formule, `object()` accepte aussi `type/CLÉ` (l'extrémité d'une relation).
+
 ## Un objet, une relation
 
 Un fichier par objet : `cartographie/objets/<slug du type>/<clé en minuscules>.yaml`.

@@ -12,7 +12,8 @@ que nous allons ajouter dans ossie », Gael, 10/12/2026), sans rien changer à u
   qu'il est dans la vue de la personne (publié et son brouillon). Avec un type : l'objet de
   ce type. Avec `null` : la clé est cherchée dans tous les types ; trouvée dans plusieurs,
   refus qui les nomme (une clé n'est unique que dans son type : on n'en choisit pas un en
-  silence) ;
+  silence). Une désignation `type/CLÉ` (l'extrémité d'une relation) vaut objet de ce type
+  (ticket bf0709ed) ;
 - `type()` : le type de l'objet en cours d'évaluation (`slug`, `title`, `archimate`,
   `trigram` : la valeur de `x-trigram`).
 
@@ -54,6 +55,7 @@ from ossie_studio.cartographie.model import (
     is_empty,
     is_valid_key,
     object_ref,
+    split_ref,
 )
 from ossie_studio.imports.jslt_engine import (
     EvaluationError,
@@ -203,7 +205,14 @@ def find_object(
     `("error", code, détail)`. `visible` : la personne peut-elle consulter la fiche de cet
     objet (`CartoVisibility.ref`) ? Sinon ses propriétés ne sortent pas par une règle
     (ticket 11e4a372 : consulter la fiche est interdit, la voir dans une liste ne l'est
-    pas — la clé ambiguë peut donc nommer les types qui la portent)."""
+    pas — la clé ambiguë peut donc nommer les types qui la portent).
+
+    Sans type, une désignation `type/CLÉ` (l'extrémité d'une relation telle que l'écran
+    l'écrit, ticket bf0709ed) désigne l'objet de ce type : une clé ne contient jamais `/`."""
+    if type_slug is None:
+        designated_type, designated_key = split_ref(key)
+        if designated_type:
+            type_slug, key = designated_type, designated_key
     if type_slug is not None:
         if type_slug not in space.types:
             return ("error", TYPE_UNKNOWN, type_slug)
