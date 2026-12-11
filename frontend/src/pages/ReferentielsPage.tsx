@@ -668,6 +668,13 @@ const MODEL_PROBLEM_CODES = new Set([
   'label_invalid',
   'label_property_unknown',
   'label_property_not_simple',
+  // Contrainte d'un champ vers un référentiel (ticket f3363062).
+  'constraint_invalid',
+  'constraint_not_simple',
+  'constraint_with_enum',
+  'constraint_target_unknown',
+  'constraint_target_composite',
+  'constraint_type_mismatch',
 ])
 
 /** Le message d'un problème du modèle (codes de `referentiels/model.py`) ; un type
@@ -753,7 +760,16 @@ function ModelTab({
   // Inspecteur commun (ticket 2795a926) : le champ choisi dans l'éditeur visuel, et un
   // réglage refusé qui fait attendre l'enregistrement.
   const [picked, setPicked] = useState<string | null>(null)
+  // Le champ choisi à toute profondeur (ticket f3363062) : la contrainte d'un champ des
+  // éléments d'une liste (Clients › Contracts › Type) se règle dans l'Inspecteur.
+  const [pickedPath, setPickedPath] = useState<string[] | null>(null)
   const [inspectorInvalid, setInspectorInvalid] = useState(false)
+  // Les référentiels que la contrainte d'un champ peut viser : la liste de la page (même
+  // requête, déjà en cache).
+  const referentiels = useQuery({
+    queryKey: ['referentiels', spaceId, branchId],
+    queryFn: () => api.listReferentiels(spaceId, branchId),
+  })
   // Réglages par propriété du fichier d'extension (contrôle, ticket 2cdb871a) : en
   // mémoire, enregistrés avec le modèle ; relus quand l'enregistré change.
   const savedSettings = useMemo(() => detail.proprietes ?? {}, [detail.proprietes])
@@ -866,6 +882,20 @@ function ModelTab({
         readOnly={readOnly || !parsed.ok || !canInternal}
         onInternal={(internal) => apply(withInternal(model, internal), modelKey(model))}
       />
+      {(detail.constraint_problems ?? []).length > 0 ? (
+        // Ticket f3363062, critère 8 : un modèle venu de Git qui vise un référentiel absent ou
+        // à clé composée est signalé ici ; l'enregistrement le refuse tant qu'il n'est pas corrigé.
+        <div className="empty-note text-danger" role="alert">
+          <p>{t('refConstraintBroken')}</p>
+          <ul className="ref-model-problems">
+            {(detail.constraint_problems ?? []).map((p, i) => (
+              <li key={`${i}-${p.path}`}>
+                <strong>{p.path}</strong> : {modelProblemText(t, p)}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
       {violation ? (
         <p className="empty-note text-danger" role="alert">
           {t(`refGuard_${violation.kind}`, { property: violation.property })}
@@ -890,6 +920,8 @@ function ModelTab({
         onYaml={onYaml}
         picked={picked}
         onPick={setPicked}
+        pickedPath={pickedPath}
+        onPickPath={setPickedPath}
         inspector={
           <ModelInspector
             model={model}
@@ -903,6 +935,8 @@ function ModelTab({
             onSettings={setSettings}
             display={display}
             conditionTargets={conditionTargets}
+            path={pickedPath}
+            referentiels={referentiels.data?.referentiels}
           />
         }
       />

@@ -5397,6 +5397,18 @@ export interface ReferentielDetail {
   proprietes?: Record<string, Record<string, unknown>>
   /** Les icônes qu'emploient les affichages par valeur ({code: {label, svg}}, ticket 1341837e). */
   icones?: Record<string, { label: string; svg: string }>
+  /** Les champs contraints dont le référentiel visé est absent ou à clé composée (modèle
+   *  venu de Git, ticket f3363062) : signalés, pas refusés à la lecture. */
+  constraint_problems?: ReferentielProblem[]
+}
+
+/** Les valeurs d'un référentiel visé par un champ contraint (ticket f3363062) : la clé,
+ *  enregistrée, et son label (`x-label`, null sans label). */
+export interface ReferentielChoices {
+  title: string
+  labelled: boolean
+  error: string | null
+  items: { key: string | number | boolean; label: string | null }[]
 }
 
 export interface SourceImpacts {
@@ -7966,11 +7978,19 @@ export const api = {
       body: JSON.stringify({ expression, objet }),
     }),
   getReferentielValues: (spaceId: string, branchId: string, name: string) =>
-    apiFetch<{ values: Record<string, unknown>[]; count: number; conditions?: ConditionState[] }>(
+    apiFetch<{
+      values: Record<string, unknown>[]
+      count: number
+      conditions?: ConditionState[]
+      /** Référentiel visé → ses valeurs, pour les champs contraints (ticket f3363062). */
+      choices?: Record<string, ReferentielChoices>
+    }>(
       `/api/spaces/${spaceId}/branches/${branchId}/referentiels/${encodeURIComponent(name)}/valeurs`,
     ),
+  // `warnings` : valeurs absentes de leur référentiel visé mais déjà là (ticket f3363062),
+  // signalées sans bloquer l'enregistrement.
   verifyReferentielValues: (spaceId: string, branchId: string, name: string, values: Record<string, unknown>[]) =>
-    apiFetch<{ ok: boolean; problems: ReferentielProblem[] }>(
+    apiFetch<{ ok: boolean; problems: ReferentielProblem[]; warnings?: ReferentielProblem[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/referentiels/${encodeURIComponent(name)}/valeurs/verification`,
       { method: 'POST', body: JSON.stringify({ values }) },
     ),

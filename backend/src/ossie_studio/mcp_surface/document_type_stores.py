@@ -70,6 +70,7 @@ from ossie_studio.mcp_surface.document_type_base import Document, DocumentError,
 from ossie_studio.parsers import application
 from ossie_studio.parsers.conventions import SCHEMA_SUFFIX, SchemaReadError, load_schema
 from ossie_studio.problems import Problem
+from ossie_studio.referentiels.constraints import refuse_new_absent, validate_model_targets
 from ossie_studio.referentiels.errors import ReferentielError
 from ossie_studio.referentiels.model import model_key
 from ossie_studio.referentiels.repo import read_referentiel, write_referentiel
@@ -516,6 +517,9 @@ class ReferentielModelStore:
         name = location.identity["referentiel"]
         model = _mapping(content, "modèle de référentiel")
         values = [] if create else read_referentiel(root, name).values
+        # Ticket f3363062 : la même règle que l'écran pour les référentiels visés par
+        # `x-referentiel` (présents, à clé simple), avant toute écriture.
+        validate_model_targets(root, name, model)
         write_referentiel(root, name, model, values, create=create)
         return []
 
@@ -590,6 +594,10 @@ class ReferentielValueStore:
             values.append(value)
         else:
             values[index] = value
+        # Ticket f3363062 : hors de `check`, que l'import appelle aussi et qui doit
+        # taguer, pas refuser, une valeur absente du référentiel visé. Ici, comme à
+        # l'écran : nouvelle, elle est refusée ; déjà dans le fichier, elle passe.
+        refuse_new_absent(root, ref.name, ref.model, values, ref.values)
         write_referentiel(root, ref.name, ref.model, values, create=False)
         return []
 

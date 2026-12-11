@@ -10,6 +10,7 @@ import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import type { RefModel } from './modelRules'
+import { constraintAtField, constraintOf, ownChoices, withChoices } from './constraints'
 import { type FieldProblems, ValuePanel } from './ValuePanel'
 import {
   NOTHING,
@@ -26,7 +27,7 @@ import { ConflictChoice, ConflictList, valueLabel } from './ConflictChoice'
 import { SplitPane } from '../components/SplitPane'
 import { CompactValue, type PropertySettings, kindKeyOf } from '../propertyGrid/valueKinds'
 import { HelpIcon, helpOf } from '../propertyGrid/HelpIcon'
-import type { Schema } from '../propertyGrid/controls'
+import { type Schema, enumLabel } from '../propertyGrid/controls'
 import {
   type Value,
   compareByKey,
@@ -82,8 +83,6 @@ export function ValuesTab({
   // Une liste réglée en affichage par valeur (badges, ticket 6baab99c) tient sur une ligne :
   // elle a sa colonne, au rendu compact.
   const inColumn = ([name, s]: [string, Schema]) => isSimple(s) || kindKeyOf(s, settings?.[name]) === 'affichage'
-  const columns = propertiesOf(model).filter(inColumn)
-  const complex = propertiesOf(model).filter((entry) => !inColumn(entry))
   const loaded = useQuery({
     queryKey: ['referentielValues', spaceId, branchId, name],
     queryFn: () => api.getReferentielValues(spaceId, branchId, name),
@@ -103,8 +102,29 @@ export function ValuesTab({
   const pending = held.scope === scope ? held.pending : NOTHING
   const setPending = (next: Pending) => setHeld({ scope, pending: settled(next, loaded.data?.values) })
   const rows = useMemo(() => mergeRows(server, pending), [server, pending])
+  // Ticket f3363062 : un champ contraint par un référentiel se saisit dans une liste de
+  // choix (label affiché, clé enregistrée), dans les colonnes comme dans la fiche. Le
+  // modèle ainsi enrichi ne sert qu'à l'écran ; c'est le modèle enregistré qui est validé.
+  const choices = loaded.data?.choices
+  const entryModel = useMemo(() => {
+    // Un référentiel qui se vise lui-même : ses valeurs à l'écran, en attente comprises.
+    const own = rows.filter((r) => !r.deleted).map((r) => r.value)
+    const offered = choices && name in choices ? { ...choices, [name]: ownChoices(model, own) } : choices
+    return withChoices(model, offered, loaded.data?.values ?? [], (value, referentiel) =>
+      t('refChoiceAbsent', { value, referentiel }),
+    )
+  }, [model, choices, rows, name, loaded.data, t])
+  const referentielTitle = (field: string) => {
+    const target = constraintAtField(model, field)
+    return target ? (choices?.[target]?.title ?? target) : undefined
+  }
+  const columns = propertiesOf(entryModel).filter(inColumn)
+  const complex = propertiesOf(entryModel).filter((entry) => !inColumn(entry))
   const [panel, setPanel] = useState<Panel | null>(null)
   const [problems, setProblems] = useState<Map<string, FieldProblems>>(new Map())
+  // Valeurs absentes de leur référentiel visé mais déjà là (ticket f3363062, critère 5) :
+  // signalées sur leur ligne et dans leur fiche, sans bloquer l'enregistrement.
+  const [flagged, setFlagged] = useState<Map<string, string[]>>(new Map())
   const [problemCount, setProblemCount] = useState(0)
   const [query, setQuery] = useState(initialQuery)
   const [filterProp, setFilterProp] = useState('')
@@ -158,6 +178,13 @@ export function ValuesTab({
           }
           setProblems(byRow)
           setProblemCount(count)
+          const kept = new Map<string, string[]>()
+          for (const p of (result.warnings ?? []) as ReferentielProblem[]) {
+            const target = p.index !== undefined ? checked[p.index] : undefined
+            if (!target) continue
+            kept.set(target.uid, [...(kept.get(target.uid) ?? []), t('refValueFlagged', { field: p.field ?? '', detail: p.detail })])
+          }
+          setFlagged(kept)
         })
         .catch(() => undefined)
     }, 300)
@@ -286,7 +313,14 @@ export function ValuesTab({
                   {columns.map(([c, s]) => (
                     <td key={c} className={errors?.has(c) ? 'cell-error' : undefined}>
                       {row.conditions?.cachees.includes(c) ? null : (
-                        <CompactValue schema={s} value={row.value[c]} settings={settings?.[c]} record={row.value} />
+                        // Ticket f3363062 (décision 3 de l'epic, « le label s'affiche partout ») :
+                        // un champ contraint montre le label de la valeur visée ; le rendu
+                        // compact commun des énumérations montre la valeur brute.
+                        constraintOf(s) ? (
+                          <>{row.value[c] === undefined || row.value[c] === null ? '' : enumLabel(s, row.value[c])}</>
+                        ) : (
+                          <CompactValue schema={s} value={row.value[c]} settings={settings?.[c]} record={row.value} />
+                        )
                       )}
                     </td>
                   ))}
@@ -305,6 +339,11 @@ export function ValuesTab({
                       <ConflictChoice onKeepMine={() => keepMine(row.uid)} onTakeServer={() => takeServer(row.uid)} />
                     ) : null}
                     {errors ? <span className="badge badge-danger">{t('refRowError')}</span> : null}
+                    {flagged.has(row.uid) ? (
+                      <span className="badge badge-warn" title={flagged.get(row.uid)?.join('\n')}>
+                        {t('refRowFlagged')}
+                      </span>
+                    ) : null}
                   </td>
                 </tr>
               )
@@ -392,7 +431,7 @@ export function ValuesTab({
           right={
             <ValuePanel
               key={panel.uid ?? 'new'}
-              model={model}
+              model={entryModel}
               draft={panel.draft}
               // Changée ailleurs : le trait « modifiée » se lit contre la version du serveur.
               saved={(opened?.elsewhere === 'changed' ? server.find((r) => r.uid === panel.uid)?.value : opened?.value) ?? {}}
@@ -406,6 +445,8 @@ export function ValuesTab({
               settings={settings}
               conditions={opened?.conditions ?? null}
               onVisibility={onVisibility}
+              warnings={flagged.get(panel.uid ?? 'new')}
+              referentielTitle={referentielTitle}
             />
           }
         />

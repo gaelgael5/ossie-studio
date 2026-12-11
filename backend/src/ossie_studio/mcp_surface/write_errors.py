@@ -301,10 +301,43 @@ def _model_refusal(p: Problem, content_path: str) -> Refusal:
         "le label est une propriété de premier niveau de type texte, nombre ou booléen",
     }
     where = jsonpath(content_path, head) if head.startswith("x-") else content_path
+    if p.code.startswith("constraint_"):
+        # Ticket f3363062 : la contrainte vit sur le schéma du champ, à toute profondeur ;
+        # le chemin désigne son mot-clé `x-referentiel`, le message ce qu'il faut corriger.
+        texts = _constraint_texts(p.path.replace(SEPARATOR, "."), p.detail)
+        where = _constraint_jsonpath(content_path, p.path)
     text = texts.get(p.code) or f"{p.path or 'modèle'} : {p.code}" + (
         f" ({p.detail})" if p.detail else ""
     )
     return Refusal(where, "model_invalid", f"Modèle refusé : {text}.", extra={"problem": p.code})
+
+
+def _constraint_texts(field_name: str, target: str) -> dict[str, str]:
+    return {
+        "constraint_invalid": f"{field_name} : x-referentiel doit être le nom d'un "
+        "référentiel (minuscules, chiffres, tirets)",
+        "constraint_not_simple": f"{field_name} : seul un champ simple (texte, nombre, "
+        "booléen) peut être contraint par un référentiel",
+        "constraint_with_enum": f"{field_name} : un champ contraint par le référentiel "
+        f"« {target} » n'a pas d'enum ; retirez l'enum, la liste de choix vient du référentiel",
+        "constraint_target_unknown": f"{field_name} : le référentiel « {target} » n'existe pas",
+        "constraint_target_composite": f"{field_name} : le référentiel « {target} » a une "
+        "clé composée ; seul un référentiel à clé simple peut être visé",
+        "constraint_type_mismatch": f"{field_name} : la clé du référentiel visé ({target}) "
+        "n'est pas du type du champ",
+    }
+
+
+def _constraint_jsonpath(content_path: str, path: str) -> str:
+    """Le JSONPath du mot-clé : `Contracts[] > Type` donne
+    `…properties.Contracts.items.properties.Type.x-referentiel`."""
+    where = content_path
+    for part in path.split(SEPARATOR) if path else []:
+        name, _, rest = part.partition("[")
+        where = jsonpath(where, "properties", name)
+        for _item in range(rest.count("]")):
+            where = jsonpath(where, "items")
+    return jsonpath(where, "x-referentiel")
 
 
 def _value_message(p: Problem) -> str:
@@ -319,6 +352,8 @@ def _value_message(p: Problem) -> str:
         "value_format": f"{name} : format {p.detail} attendu",
         "value_unknown_property": f"{name} n'est pas une propriété du modèle",
         "key_duplicate": f"la clé {p.detail or label} est déjà présente",
+        # Ticket f3363062 : le message nomme le référentiel visé (son titre) et la valeur.
+        "value_referentiel_unknown": f"{name} : valeur absente du référentiel {p.detail}",
     }
     text = texts.get(p.code) or f"{name} : {p.code}" + (f" ({p.detail})" if p.detail else "")
     return f"Valeur {label} : {text}."

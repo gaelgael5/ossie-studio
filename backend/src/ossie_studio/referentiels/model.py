@@ -21,6 +21,12 @@ référentiel (« entreprise », « contrainte »…). Gael : « on dit simpleme
 peut taguer les référentiels et que tout se résout comme pour les référentiels ».
 Facultatifs ; chacun non vide, au plus 40 caractères, sans doublon (casse comprise).
 
+La **contrainte** d'un champ (`x-referentiel`, ticket f3363062) : posée sur le
+schéma d'un champ simple, à toute profondeur, elle nomme le référentiel (à clé simple)
+dont les clés sont les seules valeurs admises. Gael : « je voudrais que coté referentiel
+on puisse avoir une contrainte vers un autre referentiel. j'enlèverais l'enum ». Règles
+liées au contenu de l'espace : `constraints.py`.
+
 L'**usage interne** (`x-interne`, ticket 46a4c5cb) : un booléen ; vrai, le
 référentiel sert l'application elle-même (les icônes de la cartographie…), et le
 voir comme le modifier demandent des capacités en plus (`referentiels:internal_*`).
@@ -31,15 +37,20 @@ modèle, mêmes octets.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from typing import Any
 
 import yaml
 
 from ossie_studio.parsers.conventions import SchemaReadError, check_json_types, load_schema
 from ossie_studio.referentiels.errors import Problem, ReferentielError
+from ossie_studio.slugs import is_valid_slug
 
 KEY_KEYWORD = "x-key"
 LABEL_KEYWORD = "x-label"
+CONSTRAINT_KEYWORD = "x-referentiel"
+# Segment du chemin d'un champ qui désigne les éléments d'un tableau (« Contracts[] »).
+ITEMS = "[]"
 TAGS_KEYWORD = "x-tags"
 INTERNAL_KEYWORD = "x-interne"
 MAX_TAG_LENGTH = 40
@@ -152,6 +163,7 @@ def check_model(model: Any) -> list[Problem]:
     if not isinstance(model, dict) or model.get("type") != "object":
         return [Problem("", "model_not_object")]
     problems = _check_object(model, "")
+    problems.extend(_check_constraints(model))
     raw_properties = model.get("properties")
     properties: dict[str, Any] = raw_properties if isinstance(raw_properties, dict) else {}
     raw_required = model.get("required")
@@ -197,6 +209,68 @@ def _check_label(model: dict[str, Any], properties: dict[str, Any]) -> list[Prob
     if not is_simple(properties[label]):
         return [Problem(where, "label_property_not_simple")]
     return []
+
+
+# --- Contrainte d'un champ vers un référentiel (ticket f3363062) ---------------------------
+# Le mot-clé vit sur le schéma du champ, dans le modèle, et non dans le fichier d'extension
+# comme les liens de la cartographie (`cartographie/referentiel_links.py`) : écart voulu, le
+# ticket demande la contrainte « sur le champ, dans le modèle du référentiel », à toute
+# profondeur. Elle suit ainsi un renommage dans l'éditeur visuel sans règle de plus, et un
+# champ des éléments d'une liste (Clients > Contracts > Type) se règle comme un autre.
+
+
+def walk_fields(schema: Any, parts: tuple[str, ...] = ()) -> Iterator[tuple[tuple[str, ...], Any]]:
+    """Chaque champ sous `schema`, à toute profondeur : (chemin, schéma du champ). Les
+    éléments d'un tableau sont le segment `ITEMS` : (« Contracts », « [] », « Type »)."""
+    if not isinstance(schema, dict):
+        return
+    if schema.get("type") == "object" and isinstance(schema.get("properties"), dict):
+        for name, sub in schema["properties"].items():
+            yield (*parts, str(name)), sub
+            yield from walk_fields(sub, (*parts, str(name)))
+    elif schema.get("type") == "array" and isinstance(schema.get("items"), dict):
+        yield (*parts, ITEMS), schema["items"]
+        yield from walk_fields(schema["items"], (*parts, ITEMS))
+
+
+def shown_path(parts: tuple[str, ...]) -> str:
+    """« Contracts[] > Type » : la forme des chemins des problèmes du modèle."""
+    out = ""
+    for part in parts:
+        out = out + ITEMS if part == ITEMS else _join(out, part)
+    return out
+
+
+def constrained_fields(model: Any) -> list[tuple[tuple[str, ...], str, dict[str, Any]]]:
+    """Les champs contraints bien formés : (chemin, référentiel visé, schéma du champ). Un
+    mot-clé mal formé n'y est pas : `check_model` le refuse."""
+    out = []
+    for parts, schema in walk_fields(model):
+        if not isinstance(schema, dict) or CONSTRAINT_KEYWORD not in schema:
+            continue
+        target = schema[CONSTRAINT_KEYWORD]
+        if is_valid_slug(target) and is_simple(schema) and "enum" not in schema:
+            out.append((parts, str(target), schema))
+    return out
+
+
+def _check_constraints(model: dict[str, Any]) -> list[Problem]:
+    problems = []
+    for parts, schema in walk_fields(model):
+        if not isinstance(schema, dict) or CONSTRAINT_KEYWORD not in schema:
+            continue
+        target = schema[CONSTRAINT_KEYWORD]
+        where = shown_path(parts)
+        if not is_valid_slug(target):
+            problems.append(Problem(where, "constraint_invalid", str(target)))
+        elif not is_simple(schema):
+            # « pour un champ simple » (ticket f3363062) : une clé de référentiel est simple.
+            problems.append(Problem(where, "constraint_not_simple", target))
+        elif "enum" in schema:
+            # Décision validée par Gael (ticket f3363062) : pas d'`enum` ET de contrainte,
+            # sinon deux listes de valeurs divergent ; Gael retire lui-même ses `enum`.
+            problems.append(Problem(where, "constraint_with_enum", target))
+    return problems
 
 
 def validate_model(model: Any) -> dict[str, Any]:

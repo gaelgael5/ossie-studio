@@ -93,7 +93,7 @@ const PREVIEW = {
 
 function setup(
   url: string,
-  options: { readonly?: boolean; capabilities?: string[]; deleteRefused?: boolean; preview?: unknown } = {},
+  options: { readonly?: boolean; capabilities?: string[]; deleteRefused?: boolean; preview?: unknown; detail?: Record<string, unknown> } = {},
 ) {
   const calls: { method: string; path: string; body?: string }[] = []
   const capabilities = options.capabilities ?? ['referentiels:read', 'referentiels:write']
@@ -128,7 +128,7 @@ function setup(
           text: () => Promise.resolve(JSON.stringify({ error: 'referentiel_in_use', error_args: { name: 'delais', types: 'Application' } })),
         })
       else if (path === `${BASE}/delais` && method === 'DELETE') body = { deleted: 'delais', revision: 'draft:9' }
-      else if (path === `${BASE}/delais`) body = { ...DETAIL, readonly: options.readonly ?? false }
+      else if (path === `${BASE}/delais`) body = { ...DETAIL, readonly: options.readonly ?? false, ...options.detail }
       else if (path === `${BASE}/tarifs`) body = { ...DETAIL, name: 'tarifs', title: 'Tarifs' }
       // Ticket 95fec2d9 : le référentiel des icônes créé avant le genre « tracé SVG ».
       else if (path === `${BASE}/icones/modele`) body = { ...ICONS_DETAIL, model: JSON.parse(String(init?.body)).model }
@@ -553,6 +553,33 @@ describe('Référentiels — label (`x-label`, ticket 16802124)', () => {
     expect(await screen.findByText('Modèle invalide : 1 problème(s).')).toBeInTheDocument()
     expect(screen.getAllByRole('listitem').map((li) => li.textContent)).toContain(
       'x-label › paliers : le label doit être une propriété simple (texte, nombre ou booléen)',
+    )
+  })
+})
+
+describe('Référentiels — contrainte vers un autre référentiel (ticket f3363062)', () => {
+  it('un modèle venu de Git qui vise un référentiel absent est signalé (critère 8)', async () => {
+    setup('/referentiels/delais/parametrage', {
+      detail: { constraint_problems: [{ path: 'paliers[] › transporteur', code: 'constraint_target_unknown', detail: 'fantome' }] },
+    })
+    const alert = await screen.findByText('Ce modèle vise un référentiel qui ne peut pas l’être : corrigez-le avant d’enregistrer.')
+    expect(alert.closest('[role="alert"]')).toHaveTextContent('paliers[] › transporteur : le référentiel visé « fantome » n’existe pas')
+  })
+
+  it('enum et contrainte sur un même champ : le refus dit quoi corriger (critère 6)', async () => {
+    setup('/referentiels/delais/parametrage', {
+      preview: {
+        ...PREVIEW,
+        ok: false,
+        model_problems: [{ path: 'paliers[] › mode', code: 'constraint_with_enum', detail: 'modes' }],
+      },
+    })
+    await screen.findByText('referentiels/delais/modele.schema.yaml', { exact: false })
+    visualChange.current = (m) => ({ ...m, title: 'Délais modifiés' })
+    await userEvent.setup().click(screen.getByRole('button', { name: 'visuel' }))
+    expect(await screen.findByText('Modèle invalide : 1 problème(s).')).toBeInTheDocument()
+    expect(screen.getAllByRole('listitem').map((li) => li.textContent)).toContain(
+      'paliers[] › mode : ce champ a une liste de valeurs (enum) et une contrainte vers « modes » : retirez l’enum, la liste de choix vient du référentiel',
     )
   })
 })
