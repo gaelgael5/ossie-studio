@@ -11,7 +11,7 @@ import { CompanionComposer, formatSize } from './CompanionComposer'
 import { CompanionEngineSelect } from './CompanionEngineSelect'
 import { CompanionEngineRuleNotes, CompanionRuleBlocked, ruleBlocked } from './CompanionEngineRuleNotes'
 import { RobotBubble } from './CompanionToggle'
-import { type LiveReply, type LiveTurn, replyText, useCompanion, waitingTurn } from './CompanionProvider'
+import { type LiveReply, type LiveTurn, replyText, sentMessages, useCompanion, waitingTurn } from './CompanionProvider'
 import { McpGlobalNotice } from './McpGlobalNotice'
 import { WriteConfirmation } from './WriteConfirmation'
 
@@ -379,11 +379,14 @@ function StoredBubble({ message, onEdit }: { message: CompanionMessage; onEdit: 
  * ne suffit pas (« ok » deux fois, ou un tour précédent resté sans réponse) : pour un envoi
  * d'ici, il faut aussi un message stocké de plus qu'à l'envoi. Avec la file d'attente
  * (ticket b44dd67c), cela reste vrai : le message suivant n'est rangé qu'au début de son
- * tour, donc après la réponse de celui-ci. */
+ * tour, donc après la réponse de celui-ci. Seuls comptent les messages envoyés au moteur :
+ * un message refusé pendant le tour (file pleine) est rangé avec son erreur après celui du
+ * tour, sans qu'il ait sa réponse (second tour du ticket b44dd67c). */
 function storedEcho(messages: CompanionMessage[], live: LiveReply): boolean {
-  const last = messages[messages.length - 1]
+  const sent = sentMessages(messages)
+  const last = sent[sent.length - 1]
   if (!last || last.role !== 'user' || last.content !== live.prompt) return false
-  return live.storedBefore === undefined || messages.length > live.storedBefore
+  return live.storedBefore === undefined || sent.length > live.storedBefore
 }
 
 /** Un message envoyé pendant que le compagnon répond (ticket b44dd67c) : il attend la fin

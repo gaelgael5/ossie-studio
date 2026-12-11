@@ -55,7 +55,10 @@ class _Handle:
 
     async def write(self, intent: str, fn: Any) -> tuple[Any, str | None]:
         try:
-            result: tuple[Any, str | None] = await self._target.write(intent, fn)
+            # Ticket ccbb8cdc : l'application d'un import attend le calcul des champs
+            # calculés (processus isolé, jusqu'à une centaine de secondes pour 5 000
+            # objets) dans un fil, sous le verrou de la vue : la boucle reste libre.
+            result: tuple[Any, str | None] = await self._target.write(intent, fn, offload=True)
         except (CartographieError, ImportsError, WorkdirError) as exc:
             raise _translated(exc) from None
         return result

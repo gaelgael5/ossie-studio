@@ -13,7 +13,7 @@ import type {
   CompanionMessage,
   CompanionTurnState,
 } from '../apiClient'
-import { isLostResponse } from '../errors'
+import { ApiRequestError, isLostResponse } from '../errors'
 import { useOptionalWorkspace } from '../workspace'
 
 // État du volet de conversation avec le compagnon (epic « Compagnons », ticket
@@ -48,9 +48,23 @@ export type LiveReply = {
   tools: { id: string; tool: string; success?: boolean }[]
   confirmations: WriteRequest[]
   error: string | null
-  /** Envoi depuis ce volet : nombre de messages stockés connus à l'envoi. Absent pour un
-   * tour repris à l'ouverture, dont le message est déjà stocké (ticket 84a2fc7b). */
+  /** Envoi depuis ce volet : nombre de messages stockés et envoyés au moteur connus à
+   * l'envoi (`sentMessages`). Absent pour un tour repris à l'ouverture, dont le message
+   * est déjà stocké (ticket 84a2fc7b). */
   storedBefore?: number
+}
+
+/** Les messages stockés qui ont été envoyés au moteur : sans ceux qui n'y sont jamais
+ * partis (refusés, retirés de la file, abandonnés : ticket b44dd67c). */
+export function sentMessages(messages: CompanionMessage[]): CompanionMessage[] {
+  return messages.filter((message) => !message.unsent)
+}
+
+/** Refus écrit dans la conversation (second tour du ticket b44dd67c) : le serveur a rangé
+ * le message avec une réponse vide qui porte l'erreur. Le fil le montre une fois la
+ * conversation relue ; la saisie reste vide et aucune alerte ne s'ajoute. */
+function storedRefusal(error: unknown): boolean {
+  return error instanceof ApiRequestError && error.body.error_args?.stored === true
 }
 
 /** Où en est un message envoyé (ticket b44dd67c) : `sending` tant que le serveur n'a
@@ -398,7 +412,7 @@ export function CompanionProvider({ email, children }: { email: string; children
         tools: [],
         confirmations: [],
         error: null,
-        storedBefore: conversation.data?.messages.length ?? 0,
+        storedBefore: sentMessages(conversation.data?.messages ?? []).length,
       },
     ])
     const body = { text, context, client_turn_id: key, ...(attachments.length > 0 ? { attachments } : {}) }
@@ -422,8 +436,9 @@ export function CompanionProvider({ email, children }: { email: string; children
         // Ticket 86fb1727 : seuls ces deux cas prouvent que le message n'est pas arrivé
         // (refus nommé avant le tour, ou message inconnu du serveur). Une réponse perdue
         // après acceptation n'en est pas un : rendre la saisie ferait renvoyer en double.
+        // Un refus écrit dans la conversation est arrivé, lui : il y reste avec son erreur.
         if (!isLostResponse(error)) {
-          received = false
+          if (!storedRefusal(error)) received = false
           throw error
         }
         try {
@@ -434,7 +449,7 @@ export function CompanionProvider({ email, children }: { email: string; children
         }
       }
     } catch (error) {
-      setSendError(error)
+      if (!storedRefusal(error)) setSendError(error)
       // Réponse perdue (ticket 00e3c301 : page HTML 504 du proxy, coupure avant ou pendant
       // le flux) : le tour a pu aller au bout côté serveur, écriture acceptée comprise.
       // L'écran de gauche relit ses données ; la conversation est relue comme après chaque

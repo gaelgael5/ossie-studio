@@ -226,7 +226,10 @@ class BranchView:
     # Chemins (depuis la racine du dépôt) modifiés dans le brouillon lu.
     draft_paths: frozenset[str]
 
-    async def read(self, fn: Callable[..., _T]) -> _T:
+    async def read(self, fn: Callable[..., _T], *, offload: bool = False) -> _T:
+        """`offload` : `fn` tourne dans un fil, sous le verrou de la vue — pour une lecture
+        lourde (espace Contrats, tickets cec00d29 et 04b5a07f)."""
+
         async def run() -> _T:
             return await self.workdir.read_branch(
                 self.space.id,
@@ -235,6 +238,7 @@ class BranchView:
                 self.username,
                 self.token,
                 fn,
+                offload=offload,
             )
 
         try:

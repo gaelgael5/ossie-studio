@@ -76,6 +76,7 @@ from ossie_studio.sources.raw_store import (
     db_list_raw_collections,
     db_raw_digest,
 )
+from ossie_studio.sources.tri import TRI_PATTERN_ENGINE
 
 log = structlog.get_logger(__name__)
 
@@ -86,7 +87,7 @@ _PREFIXES = (_SOURCES_PREFIX, GOVERNANCE_PREFIX)
 # règle refusée jusqu'ici peut s'appliquer). Une nouvelle livraison recalcule.
 _PRODUCT = (
     f"v{INDEX_FORMAT}.{BUILTIN_RULES_VERSION}.{BUILTIN_CLASSIFICATION_RULES_VERSION}"
-    f".{BUILTIN_PROFILES_VERSION}.{INDEXER_VERSION}.{PATTERN_ENGINE}"
+    f".{BUILTIN_PROFILES_VERSION}.{INDEXER_VERSION}.{PATTERN_ENGINE}.tri-{TRI_PATTERN_ENGINE}"
 )
 
 

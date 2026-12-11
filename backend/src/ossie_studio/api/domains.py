@@ -333,7 +333,11 @@ class _Ctx:
         except WorkdirError as exc:
             raise _workdir_error(exc) from None
 
-    async def write(self, author: str, message: str, fn: Any) -> str | None:
+    async def write(
+        self, author: str, message: str, fn: Any, *, offload: bool = False
+    ) -> str | None:
+        """`offload` : `fn` tourne dans un fil, sous le verrou de la vue (tickets
+        cec00d29 et ccbb8cdc)."""
         try:
             return await self.workdir.commit_to_branch(
                 self.space.id,
@@ -345,6 +349,7 @@ class _Ctx:
                 author,
                 message,
                 fn,
+                offload=offload,
             )
         except WorkdirError as exc:
             raise _workdir_error(exc) from None
@@ -914,7 +919,9 @@ async def _save_manual(
     if current is not None and not structure:
         intent = f"domaine {name} : renommer le dataset {current} en {body.name.strip()}"
     try:
-        await ctx.write(user_email, intent, write)
+        # Ticket ccbb8cdc : les objets de cartographie qui citent le dataset sont réécrits
+        # avec leurs champs calculés (processus isolé) ; l'attente se fait dans un fil.
+        await ctx.write(user_email, intent, write, offload=True)
     except _NotFound:
         raise ApiError("domain_not_found", status_code=404, name=name) from None
     except _NeedsConfirm as exc:

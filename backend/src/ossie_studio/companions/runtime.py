@@ -36,6 +36,10 @@ class CompanionEvent:
     # la primitive est marquée destructrice.
     arguments: dict[str, Any] | None = None
     destructive: bool | None = None
+    # Erreur d'un tour dont le message n'a jamais atteint le moteur (session fermée ou
+    # occupée au premier pas, ticket b44dd67c) : le message n'est pas rejoué. Jamais
+    # transmis au navigateur.
+    undelivered: bool = False
 
     def payload(self) -> dict[str, object]:
         data = {

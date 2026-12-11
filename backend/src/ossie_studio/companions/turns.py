@@ -24,7 +24,10 @@ compagnon (`turn_idle_minutes`) se termine en erreur (`companion_turn_stalled`),
 comme tout tour, et la file repart (retours de Gael du 11/12/2026). L'activité, c'est
 chaque fragment du tour (texte, appel ou résultat d'outil, demande de confirmation…) et
 chaque outil d'Ossie qui s'exécute pour la personne avec ce compagnon (`tool_running`).
-Pas une durée totale : un long travail actif n'est jamais coupé.
+Pas une durée totale : un long travail actif n'est jamais coupé. Pendant qu'une écriture
+attend la confirmation de la personne (entre `confirm` et `confirmed`), le délai est
+suspendu ; il repart en entier à sa réponse (second tour de revue, 11/12/2026). Une
+confirmation n'a pas d'échéance à elle : elle attend la réponse ou la fin du tour.
 
 Le dernier tour lancé reste consultable jusqu'au suivant (le navigateur revenu après la
 fin voit qu'il est fini et relit la conversation), et quelques tours récents le restent
@@ -98,6 +101,9 @@ class TurnJob:
     idle_seconds: float = IDLE_SECONDS
     # L'échéance de l'arrêt sans activité, tant que le tour relaie le moteur (`_relay`).
     _watch: asyncio.Timeout | None = field(default=None, repr=False)
+    # Confirmations d'écriture posées à la personne et sans réponse encore (identifiants
+    # d'appel) : tant qu'il y en a, le délai sans activité est suspendu.
+    _asking: set[str] = field(default_factory=set, repr=False)
 
     def state(self) -> dict[str, Any]:
         state = "done" if self.done else "running" if self.started else "queued"
@@ -350,6 +356,7 @@ class TurnJobs:
                     self._rearm(key, job)
                     async for event in events:
                         recorder.add(event)
+                        _note_confirmation(job, event)
                         await job._push(event.payload())
                         self._rearm(key, job)
                 finally:
@@ -364,11 +371,12 @@ class TurnJobs:
 
     def _rearm(self, key: TurnKey, job: TurnJob) -> None:
         """Repousse l'arrêt du tour sans activité : à `idle_seconds` d'ici, ou à plus tard
-        tant qu'un outil d'Ossie s'exécute pour cette personne et ce compagnon."""
+        tant qu'un outil d'Ossie s'exécute pour cette personne et ce compagnon, ou qu'une
+        écriture attend sa confirmation."""
         watch = job._watch
         if watch is None or watch.expired():
             return
-        if self._tools.get(key):
+        if self._tools.get(key) or job._asking:
             watch.reschedule(None)
         else:
             watch.reschedule(asyncio.get_running_loop().time() + job.idle_seconds)
@@ -533,6 +541,17 @@ class TurnJobs:
         self._launching.clear()
         self._recent.clear()
         self._tools.clear()
+
+
+def _note_confirmation(job: TurnJob, event: CompanionEvent) -> None:
+    """Suit les confirmations d'écriture en attente de la personne, d'après le flux même
+    qu'elle voit : `confirm` pose la question, `confirmed` porte sa réponse — ou le refus
+    d'une question restée sans réponse à la fin du tour."""
+    call_id = event.tool_call_id or ""
+    if event.type == "confirm":
+        job._asking.add(call_id)
+    elif event.type == "confirmed":
+        job._asking.discard(call_id)
 
 
 async def _close(events: AsyncIterator[CompanionEvent]) -> None:

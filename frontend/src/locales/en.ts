@@ -8134,7 +8134,7 @@ export const en = {
       companion_provider_unavailable: 'The companion’s service is not responding; try again in a moment.',
       companion_busy: 'The companion is still answering the previous message.',
       companion_queue_full:
-        '{{max}} messages are already waiting their turn: wait for the companion’s reply before sending another one.',
+        'The companion’s queue was full: this message was not sent. Wait for its reply before sending another one.',
       companion_queue_dropped:
         'Message removed from the queue: the conversation was reset before its turn. It was not sent.',
       companion_turn_failed: 'The companion could not answer; try again.',
