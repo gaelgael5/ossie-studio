@@ -31,6 +31,7 @@ from ossie_studio.sources.collect import (
     SOURCE_CHANGED,
     STEP_CRASHED,
     CollectionError,
+    CollectReport,
     SourceCollector,
     SourceMeta,
     _read_source_files,
@@ -40,6 +41,7 @@ from ossie_studio.sources.collect_core import (
     TechManifest,
     dump_tech_manifest,
     parse_tech_manifest,
+    schema_index_name,
 )
 from ossie_studio.sources.download import SourceDownloader
 from ossie_studio.sources.exclusion_prune import Pruned, db_prune_excluded_raw, prune_excluded
@@ -1570,3 +1572,57 @@ async def test_collecte_inscrit_le_libelle_et_le_type_de_la_source(
     assert collection.source_connection == "github"
     assert collection.source_parameters == {"repository": "o/api", "exclusions": ["docs"]}
     assert [r["path"] for r in scan] == ["a.schema.json"]
+
+
+# --- Ticket 752b7d0e : un parseur retiré du choix de la source -----------------------------
+
+
+async def _collect_with(
+    collector: DraftCollector, space: GitSpace, source_url: str, parsers: list[str]
+) -> CollectReport:
+    return await collector.collect(
+        space=space,
+        branch_slug="work/principale",
+        branch_label="principale",
+        space_username="x",
+        space_token=None,
+        source_slug="api",
+        source_clone_url=source_url,
+        source_branch="main",
+        source_username="x",
+        source_token=None,
+        author_email="a@a",
+        force=False,
+        parsers=parsers,
+    )
+
+
+async def test_parseur_retire_du_choix_ses_objets_et_index_quittent_le_raw(
+    setup: tuple[DraftCollector, GitSpace, Path, Path],
+) -> None:
+    """Ticket 752b7d0e : un parseur retiré du choix de la source n'était plus lancé et
+    rien ne retirait ce qu'il avait écrit (l'état raw part du précédent). À la collecte
+    suivante, ses objets et ses index quittent le raw ; ceux de l'autre parseur restent.
+    Remis, il relit ses fichiers (pas de faux « inchangé »)."""
+    collector, space, tmp_path, _ = setup
+    await _base_branch(collector, space)
+    src, _work = _make_bare_with(
+        tmp_path, "src", {"a.schema.json": _schema("A"), "src/Foo.cs": _FOO_A}
+    )
+    demo, csharp = DemoJsonSchemaParser().id, CSharpParser().id
+    await _collect_with(collector, space, src, [demo, csharp])
+    first = await _stored(collector, space)
+    assert {"a.schema.yaml", "app-foo.schema.yaml"} <= set(first)
+    assert schema_index_name(demo) in first and schema_index_name(csharp) in first
+
+    report = await _collect_with(collector, space, src, [csharp])
+    after = await _stored(collector, space)
+    assert "a.schema.yaml" not in after
+    assert schema_index_name(demo) not in after
+    assert "app-foo.schema.yaml" in after and schema_index_name(csharp) in after
+    assert after["app-foo.schema.yaml"] == first["app-foo.schema.yaml"]
+    assert report.deleted >= 1
+
+    again = await _collect_with(collector, space, src, [demo, csharp])
+    assert again.added == 1
+    assert "a.schema.yaml" in await _stored(collector, space)
