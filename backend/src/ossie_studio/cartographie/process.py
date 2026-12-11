@@ -55,6 +55,7 @@ from ossie_studio.cartographie.xml_text import (
     with_reference,
 )
 from ossie_studio.repo_files import DiskFiles, RepoFiles
+from ossie_studio.tree_guard import plain_path
 
 PROCESSES_DIR = f"{CARTO_DIR}/processus"
 PROCESS_SUFFIX = ".bpmn"
@@ -509,8 +510,11 @@ def save_process(
     problems = check_process(process, path, key, read_cartographie(root, cat), cat)
     if problems:
         raise CartographieError("process_invalid", problems=problems, key=key)
-    (root / PROCESSES_DIR).mkdir(parents=True, exist_ok=True)
-    (root / path).write_text(text, encoding="utf-8")
+    # Règle de sécurité (ticket cfe61975) : jamais à travers un lien symbolique du dépôt —
+    # le fichier, ou un dossier parent lié, ferait écrire hors de la vue (`plain_path`).
+    target = plain_path(root, root / path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text, encoding="utf-8")
     return []
 
 
@@ -537,8 +541,11 @@ def _split_reference_keys(text: str) -> str:
 
 def delete_process(root: Path, key: str) -> None:
     """Supprime le fichier d'un processus ; jamais les objets rattachés."""
-    path = root / process_path(key)
-    if not is_valid_key(key) or not path.is_file():
+    if not is_valid_key(key):
+        raise CartographieError("process_not_found", status=404, key=key)
+    # Un dossier lié ferait supprimer le fichier de même nom hors de la vue (cfe61975).
+    path = plain_path(root, root / process_path(key))
+    if not path.is_file():
         raise CartographieError("process_not_found", status=404, key=key)
     path.unlink()
 

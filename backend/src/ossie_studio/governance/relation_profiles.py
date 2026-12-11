@@ -46,6 +46,7 @@ from ossie_studio.governance.repo import GOVERNANCE_DIR
 from ossie_studio.governance.tag_rules import BUILTIN_PREFIX, _compiled, is_valid_rule_id
 from ossie_studio.repo_files import DiskFiles, RepoFiles
 from ossie_studio.roundtrip import write_yaml
+from ossie_studio.tree_guard import read_plain_text
 
 RELATION_PROFILES_DIR = f"{GOVERNANCE_DIR}/relation-profiles"
 # À incrémenter quand le profil fourni change : les index se reconstruisent.
@@ -255,13 +256,14 @@ def fill(template: str, groups: dict[str, str]) -> str:
 
 def source_relation_profiles(root: Path, slug: str) -> list[str]:
     """Profils choisis par une source (`parameters.relation_profiles` de son
-    manifeste) ; [] si le manifeste est absent ou illisible."""
+    manifeste) ; [] si le manifeste est absent ou illisible. Ticket 2850728e : un
+    manifeste atteint par un lien symbolique compte comme absent (`read_plain_text`)."""
     from ossie_studio.sources.manifest import ManifestError, parse_manifest
     from ossie_studio.sources.paths import MANIFEST_FILENAME, SOURCES_DIR
 
     try:
         manifest = parse_manifest(
-            (root / SOURCES_DIR / slug / MANIFEST_FILENAME).read_text("utf-8")
+            read_plain_text(root, root / SOURCES_DIR / slug / MANIFEST_FILENAME)
         )
     except (OSError, UnicodeDecodeError, ManifestError):
         return []

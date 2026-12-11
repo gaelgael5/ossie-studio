@@ -903,7 +903,7 @@ export const fr = {
     validation_relation_profile_id_reserved: 'profil de relations : identifiant réservé à un profil fourni',
     validation_relation_profile_rules_missing: 'profil de relations : aucune règle valide',
     validation_relation_profile_unknown: 'la source cite le profil de relations {{profile}}, qui n’existe pas',
-    validation_governance_id_invalid: 'identifiant « {{id}} » inutilisable comme nom de fichier (ni « / », ni « \\ », ni point en tête) : ce fichier est ignoré',
+    validation_governance_id_invalid: 'identifiant « {{id}} » inutilisable comme nom de fichier : ce fichier est ignoré. Un tag s’écrit en segments séparés par « / », chacun en minuscules, chiffres, « - » ou « _ », commençant par une lettre ou un chiffre ; une classification ou une certification n’admet ni espace, ni caractère de contrôle, ni « / », ni « \\ », ni point en tête',
     validation_asset_classification_invalid: 'valeur de classification {{value}} invalide pour le schéma {{scheme}} (schéma ou niveau inconnu, ou une seule valeur permise)',
     validation_asset_field_classification_invalid: 'champ {{field}} : valeur de classification {{value}} invalide pour le schéma {{scheme}} (schéma ou niveau inconnu, ou une seule valeur permise)',
     validation_asset_referentiel_link_broken: 'lien cassé vers le référentiel {{referentiel}} (propriété {{field}})',

@@ -901,7 +901,7 @@ export const en = {
     validation_relation_profile_id_reserved: 'relationship profile: id reserved for a built-in profile',
     validation_relation_profile_rules_missing: 'relationship profile: no valid rule',
     validation_relation_profile_unknown: 'the source cites the relationship profile {{profile}}, which does not exist',
-    validation_governance_id_invalid: 'identifier “{{id}}” cannot be used as a file name (no “/”, “\\” or leading dot): this file is ignored',
+    validation_governance_id_invalid: 'identifier “{{id}}” cannot be used as a file name: this file is ignored. A tag is written as segments separated by “/”, each made of lowercase letters, digits, “-” or “_”, starting with a letter or a digit; a classification or certification allows no space, no control character, no “/”, no “\\” and no leading dot',
     validation_asset_classification_invalid: 'classification value {{value}} invalid for the scheme {{scheme}} (unknown scheme or level, or a single value allowed)',
     validation_asset_field_classification_invalid: 'field {{field}}: classification value {{value}} invalid for the scheme {{scheme}} (unknown scheme or level, or a single value allowed)',
     validation_asset_referentiel_link_broken: 'broken link to the reference list {{referentiel}} (property {{field}})',
