@@ -168,7 +168,9 @@ async def db_report_unsettled_secrets(
     tolérance (décision de Gael, ticket 1491e6ba), les imports qui les citent sont refusés
     à qui n'administre pas les secrets, tant que le partage n'est pas réglé. Les slugs
     seulement, jamais une valeur. Les imports eux-mêmes vivent dans les fichiers des
-    branches : ils sont nommés au journal à chaque refus (`import_secret_sharing_unsettled`)."""
+    branches : ils sont nommés au journal à chaque refus (`import_secret_sharing_unsettled`)
+    et, avant tout refus, sur la page Secrets d'après l'index des documents (ticket
+    666d7d9a, `imports/secret_citations.py`)."""
     slugs: list[str] = [
         row["slug"]
         for row in await conn.fetch(

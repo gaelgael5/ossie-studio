@@ -30,7 +30,9 @@ les fichiers. Raw n'entre plus dans l'index (epic « Raw hors du dépôt de trav
 ticket 1e5b3664) : il vit en base, avec ses faits (`sources/raw_index.py`), et un
 `sources/<source>/raw/` resté dans un dépôt n'est pas indexé (`service.indexable`).
 Pour un référentiel (ticket c854ad1e) : le modèle, les valeurs
-entières et la lisibilité de ses déclarations d'import (`referentiels/indexed.py`).
+entières et la lisibilité de ses déclarations d'import (`referentiels/indexed.py`). Pour
+toute déclaration d'import par API (ticket 666d7d9a) : le secret qu'elle cite
+(`imports/secret_citations.py`).
 Pour un domaine (ticket fc5bb3b4) : ses documents lus (`domains/indexed.py`). Pour la
 gouvernance (ticket bb279dd6) : le texte de ses fichiers (`governance/files.py`). Pour
 les modèles de la cartographie (ticket 3ad04bfc) : le texte des modèles, graphiques et
@@ -98,8 +100,10 @@ from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 # leur branche). 30 : le trigramme des objets est retiré (ticket cbd86bc0) ; la nouvelle
 # version fait réindexer chaque vue, dont les objets perdent le champ. 31 : schéma SQL
 # d'une table d'un projet SQL Server (`x-db-schema`) gardé dans les faits d'un schéma
-# raw, pour la règle de tri « Schéma SQL » (ticket 2d89ce07).
-INDEXER_VERSION = 31
+# raw, pour la règle de tri « Schéma SQL » (ticket 2d89ce07). 32 : secret cité par la
+# déclaration d'un import par API (`import_secret`), pour nommer les imports qui citent un
+# secret au partage jamais réglé (ticket 666d7d9a, réindexation acceptée par Gael).
+INDEXER_VERSION = 32
 
 ANY_TYPE = "*"
 
@@ -718,6 +722,7 @@ def index_file(path: str, data: bytes) -> IndexedFile:
     from ossie_studio.documentation.indexed import file_facts as documentation_facts
     from ossie_studio.domains.indexed import file_facts as domain_facts
     from ossie_studio.governance.files import file_facts as governance_facts
+    from ossie_studio.imports.secret_citations import file_facts as import_secret_facts
     from ossie_studio.referentiels.indexed import file_facts as referentiel_facts
     from ossie_studio.sources.raw_facts import file_facts as source_facts
     from ossie_studio.themes.indexed import file_facts as theme_facts
@@ -732,4 +737,9 @@ def index_file(path: str, data: bytes) -> IndexedFile:
         or documentation_facts(path, data)
         or theme_facts(path, data)
     )
+    # Le secret cité par une déclaration d'import (ticket 666d7d9a), à côté des faits du
+    # référentiel pour un import de référentiel.
+    cited = import_secret_facts(path, data)
+    if cited is not None:
+        facts = {**(facts or {}), **cited}
     return IndexedFile(found.documents, list(dict.fromkeys(keys)), refs, facts)

@@ -407,6 +407,11 @@ export const en = {
     secretSharingUnsettled: 'Sharing to set',
     secretSharingUnsettledHint:
       'Sharing never set: API imports that use this secret are refused to people who do not administer secrets. Share it, or share then unshare it to keep it for yourself.',
+    secretCitedBy: 'Published imports that use it:',
+    secretCitedByReferentiel: '{{space}} / {{branch}} — reference data “{{owner}}”, import “{{label}}”',
+    secretCitedByCarto: '{{space}} / {{branch}} — cartography type “{{owner}}”, import “{{label}}”',
+    secretCitedElsewhere_one: '{{count}} import in a space you cannot see',
+    secretCitedElsewhere_other: '{{count}} imports in spaces you cannot see',
     secretSharedHint:
       'Shared: any signed-in person can choose this secret, without ever seeing its value. Only you can change it.',
     navMySecrets: 'My secrets',
@@ -5428,6 +5433,7 @@ export const en = {
     refGuard_label_not_simple: '“{{property}}” is the label: it cannot become an object or an array.',
     refPreviewOk: 'The {{count}} existing values remain valid.',
     refPreviewRemoved: 'Removing “{{property}}” would remove it from {{count}} value(s).',
+    refPreviewRenamed: '“{{from}}” becomes “{{to}}”: {{count}} value(s) keep their data under the new name.',
     refPreviewProblems: '{{count}} problem(s) in the values: saving will be refused.',
     refPreviewDuplicates: 'The key is no longer unique: {{keys}}.',
     refPreviewModel: 'Invalid model: {{count}} problem(s).',

@@ -5542,6 +5542,10 @@ export interface ReferentielModelPreview {
   values: number
   valid: number
   removed: { property: string; values: number }[]
+  /** Ticket fdc18553 : les propriétés renommées, à toute profondeur (chemins
+   *  « parent › enfant », « [] » pour les éléments d'une liste) ; leurs valeurs
+   *  gardent leur donnée sous le nouveau nom. Absent d'un serveur plus ancien. */
+  renamed?: { from: string; to: string; values: number }[]
   problems: ReferentielProblem[]
   problem_count: number
   duplicates: string[]
@@ -5942,6 +5946,21 @@ export type SecretRow = {
   /** Secret d'import dont le partage n'a jamais été réglé (décision de Gael, ticket
    * 1491e6ba) : la page Secrets le marque pour que l'administrateur le règle. */
   sharing_unsettled?: boolean
+  /** Pour un secret au partage jamais réglé (ticket 666d7d9a) : les imports publiés qui le
+   * citent, dans les espaces que la personne voit ; les autres sont seulement comptés. */
+  cited_by?: SecretCitingImport[]
+  cited_elsewhere?: number
+}
+
+/** Un import publié qui cite un secret : où, sa cible (référentiel ou type de la
+ * cartographie), ce qui le porte, son slug et son libellé (ticket 666d7d9a). */
+export type SecretCitingImport = {
+  space: string
+  branch: string
+  target: 'referentiel' | 'cartographie'
+  owner: string
+  import: string
+  label: string
 }
 
 type SecretCatalog = {

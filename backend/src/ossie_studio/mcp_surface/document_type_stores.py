@@ -73,7 +73,14 @@ from ossie_studio.problems import Problem
 from ossie_studio.referentiels.constraints import refuse_new_absent, validate_model_targets
 from ossie_studio.referentiels.errors import ReferentielError
 from ossie_studio.referentiels.model import model_key
-from ossie_studio.referentiels.repo import read_referentiel, write_referentiel
+from ossie_studio.referentiels.model_change import adapt_values, renamed_counts
+from ossie_studio.referentiels.repo import (
+    follow_import_renames,
+    model_settings_after,
+    read_referentiel,
+    write_model_settings,
+    write_referentiel,
+)
 from ossie_studio.referentiels.values import check_values, key_of
 from ossie_studio.sources.collect_core import RAW_DIR
 from ossie_studio.sources.curation import read_tri_rules_raw, set_tri_rules_fn
@@ -516,12 +523,35 @@ class ReferentielModelStore:
     def write(self, root: Path, location: Location, content: Any, *, create: bool) -> list[str]:
         name = location.identity["referentiel"]
         model = _mapping(content, "modèle de référentiel")
-        values = [] if create else read_referentiel(root, name).values
         # Ticket f3363062 : la même règle que l'écran pour les référentiels visés par
         # `x-referentiel` (présents, à clé simple), avant toute écriture.
         validate_model_targets(root, name, model)
-        write_referentiel(root, name, model, values, create=create)
-        return []
+        if create:
+            write_referentiel(root, name, model, [], create=True)
+            return []
+        # Gael, 11/12/2026 (ticket fdc18553) : la même règle que l'écran
+        # (`api/referentiels.put_model`). Une propriété renommée, à toute profondeur, garde
+        # sa donnée sous son nouveau nom ; une propriété retirée l'est des valeurs ; les
+        # réglages par propriété et les imports déclarés suivent. L'agent est averti de
+        # chaque renommage et de chaque retrait qui touche des valeurs.
+        current = read_referentiel(root, name)
+        settings = model_settings_after(root, name, current.model, model)
+        values, removed = adapt_values(model, current.values, current.model)
+        write_referentiel(root, name, model, values, create=False)
+        write_model_settings(root, name, settings)
+        follow_import_renames(root, name, current.model, model)
+        renamed = renamed_counts(current.model, model, current.values)
+        return [
+            *(
+                f"Propriété « {old} » renommée en « {new} » : {count} valeur(s) gardent "
+                "leur donnée sous le nouveau nom."
+                for old, new, count in renamed
+            ),
+            *(
+                f"Propriété « {where} » retirée du modèle : retirée de {count} valeur(s)."
+                for where, count in removed.items()
+            ),
+        ]
 
     def delete(self, root: Path, location: Location) -> None:
         raise _unsupported("modèle de référentiel")

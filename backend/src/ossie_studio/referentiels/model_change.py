@@ -31,12 +31,15 @@ PREVIEW_PROBLEMS_MAX = 50
 # Un renommage est un changement de nom, pas un retrait suivi d'un ajout : le serveur le
 # reconnaît déjà pour les réglages d'affichage (`repo.model_settings_after`), les valeurs
 # suivent par la MÊME règle, `schema_extend.property_renames` (même position, même
-# définition). Hypothèse retenue pour la question posée à Gael dans le ticket (réponse
-# attendue : oui) : les valeurs suivent, comme les objets d'un type de cartographie
-# (`cartographie/space.py`, `save_type`). On ne devine jamais un renommage par
-# ressemblance : une suppression voulue garderait des données. Premier niveau seulement,
-# comme la règle ; les propriétés imbriquées et les imports déclarés du référentiel ne
-# suivent pas (latitude du ticket : à demander à Gael).
+# définition), comme les objets d'un type de cartographie (`cartographie/space.py`,
+# `save_type`). On ne devine jamais un renommage par ressemblance : une suppression voulue
+# garderait des données.
+#
+# Gael, 11/12/2026 (ticket fdc18553, « oui aux quatre ») : les propriétés imbriquées
+# suivent aussi, par la même règle appliquée à chaque niveau (objet dans un objet, objets
+# d'un tableau) ; les imports déclarés du référentiel suivent les renommages de premier
+# niveau, les seuls que leurs colonnes visent (`repo.follow_import_renames`) ; l'agent
+# suit la même règle que l'écran (`ReferentielModelStore.write`).
 
 
 def _properties(model: Any) -> dict[str, Any]:
@@ -50,19 +53,105 @@ def model_renames(before: Any, after: Any) -> dict[str, str]:
     return property_renames(_properties(before), _properties(after))
 
 
-def _renamed(value: Any, renames: Mapping[str, str]) -> Any:
-    """La valeur avec ses propriétés renommées, chacune à sa place."""
-    if not renames or not isinstance(value, dict):
+@dataclass(frozen=True)
+class Renames:
+    """Les renommages d'un niveau du modèle (ancien nom → nouveau nom) et, sous chaque
+    propriété gardée ou renommée (par son nouveau nom), ceux de ses propriétés imbriquées
+    — `True` pour les objets d'un tableau."""
+
+    names: dict[str, str] = field(default_factory=dict)
+    inner: dict[str, tuple[bool, Renames]] = field(default_factory=dict)
+
+    def __bool__(self) -> bool:
+        return bool(self.names or self.inner)
+
+    def paths(self) -> list[tuple[list[str], list[str]]]:
+        """Chaque renommage, de la racine : (chemin d'avant, chemin d'après), chaque
+        chemin en noms, `[]` marquant les éléments d'un tableau."""
+        out = [([old], [new]) for old, new in self.names.items()]
+        back = {new: old for old, new in self.names.items()}
+        for name, (array, sub) in self.inner.items():
+            mark = ["[]"] if array else []
+            for old, new in sub.paths():
+                out.append(([back.get(name, name), *mark, *old], [name, *mark, *new]))
+        return out
+
+
+def _nested(schema: Any) -> tuple[bool, dict[str, Any]] | None:
+    """Les propriétés imbriquées d'une propriété : celles de son objet (`False`), ou
+    celles des objets de son tableau (`True`) ; None pour une propriété simple."""
+    if not isinstance(schema, dict):
+        return None
+    if schema.get("type") == "object":
+        return False, _properties(schema)
+    items = schema.get("items")
+    if schema.get("type") == "array" and isinstance(items, dict) and items.get("type") == "object":
+        return True, _properties(items)
+    return None
+
+
+def _renames_between(before: Mapping[str, Any], after: Mapping[str, Any]) -> Renames:
+    names = property_renames(before, after)
+    back = {new: old for old, new in names.items()}
+    inner: dict[str, tuple[bool, Renames]] = {}
+    for name, schema in after.items():
+        old_nested, new_nested = _nested(before.get(back.get(name, name))), _nested(schema)
+        if old_nested is None or new_nested is None or old_nested[0] != new_nested[0]:
+            continue
+        sub = _renames_between(old_nested[1], new_nested[1])
+        if sub:
+            inner[name] = (new_nested[0], sub)
+    return Renames(names, inner)
+
+
+def model_rename_tree(before: Any, after: Any) -> Renames:
+    """Les propriétés renommées entre deux modèles, à toute profondeur ; vide sans modèle
+    d'avant."""
+    return _renames_between(_properties(before), _properties(after))
+
+
+def _renamed(value: Any, renames: Renames) -> Any:
+    """La valeur avec ses propriétés renommées, chacune à sa place, à toute profondeur."""
+    if not renames:
+        return value
+    if isinstance(value, list):
+        return [_renamed(item, renames) for item in value]
+    if not isinstance(value, dict):
         return value
     # Le nouveau nom n'était pas une propriété du modèle d'avant (règle du renommage) :
     # ce qu'une valeur portait déjà sous ce nom n'était pas une donnée du référentiel,
     # elle cède la place à la propriété renommée au lieu de l'écraser.
-    targets = set(renames.values())
-    return {
-        renames.get(name, name): sub
+    targets = set(renames.names.values())
+    out = {
+        renames.names.get(name, name): sub
         for name, sub in value.items()
-        if name in renames or name not in targets
+        if name in renames.names or name not in targets
     }
+    for name, (_array, sub) in renames.inner.items():
+        if name in out:
+            out[name] = _renamed(out[name], sub)
+    return out
+
+
+def _carries(value: Any, path: list[str]) -> bool:
+    """La valeur porte-t-elle la propriété au bout de `path` (au moins une fois) ?"""
+    if not path:
+        return True
+    head, rest = path[0], path[1:]
+    if head == "[]":
+        return isinstance(value, list) and any(_carries(item, rest) for item in value)
+    return isinstance(value, dict) and head in value and _carries(value[head], rest)
+
+
+def _shown(path: list[str]) -> str:
+    """Un chemin tel que l'aperçu l'écrit, comme les propriétés retirées (`_strip`)."""
+    shown = ""
+    for part in path:
+        if part == "[]":
+            shown += "[]"
+        else:
+            shown = f"{shown}{SEPARATOR}{part}" if shown else part
+    return shown
 
 
 def _strip(schema: Any, value: Any, path: str, removed: Counter[str]) -> Any:
@@ -94,7 +183,7 @@ def adapt_values(
     sous lequel les valeurs ont été saisies ; une propriété renommée entre `before`
     et `model` garde sa donnée sous le nouveau nom au lieu d'être retirée. Sans lui,
     rien ne dit qu'un nom nouveau en remplace un ancien : tout nom absent est retiré."""
-    renames = model_renames(before, model)
+    renames = model_rename_tree(before, model)
     adapted: list[Any] = []
     totals: Counter[str] = Counter()
     for value in values:
@@ -154,8 +243,14 @@ def preview(model: Any, values: list[Any], before: Mapping[str, Any] | None = No
     key = model_key(model)
     valid = sum(1 for i, v in enumerate(adapted) if key_label(v, key, i) not in touched)
     duplicates = sorted({p.detail for p in problems if p.code == "key_duplicate"})
-    renamed = [
-        (old, new, sum(1 for v in values if isinstance(v, dict) and old in v))
-        for old, new in model_renames(before, model).items()
-    ]
+    renamed = renamed_counts(before, model, values)
     return ModelPreview([], len(values), valid, removed, problems, duplicates, renamed)
+
+
+def renamed_counts(before: Any, after: Any, values: list[Any]) -> list[tuple[str, str, int]]:
+    """Chaque propriété renommée, à toute profondeur, chemins tels que l'aperçu les
+    écrit : (ancien chemin, nouveau chemin, nombre de valeurs qui la portent)."""
+    return [
+        (_shown(old), _shown(new), sum(1 for v in values if _carries(v, old)))
+        for old, new in model_rename_tree(before, after).paths()
+    ]

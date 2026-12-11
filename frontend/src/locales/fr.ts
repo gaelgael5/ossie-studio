@@ -408,6 +408,11 @@ export const fr = {
     secretSharingUnsettled: 'Partage à régler',
     secretSharingUnsettledHint:
       'Partage jamais réglé : les imports par API qui citent ce secret sont refusés aux personnes qui n’administrent pas les secrets. Partagez-le, ou partagez puis retirez le partage pour le garder pour vous.',
+    secretCitedBy: 'Imports publiés qui le citent :',
+    secretCitedByReferentiel: '{{space}} / {{branch}} — référentiel « {{owner}} », import « {{label}} »',
+    secretCitedByCarto: '{{space}} / {{branch}} — type « {{owner}} » de la cartographie, import « {{label}} »',
+    secretCitedElsewhere_one: '{{count}} import dans un espace que vous ne voyez pas',
+    secretCitedElsewhere_other: '{{count}} imports dans des espaces que vous ne voyez pas',
     secretSharedHint:
       'Partagé : toute personne connectée peut choisir ce secret, sans jamais voir sa valeur. Vous seul le modifiez.',
     navMySecrets: 'Mes secrets',
@@ -5438,6 +5443,7 @@ export const fr = {
     refGuard_label_not_simple: '« {{property}} » est le label : elle ne peut pas devenir un objet ou un tableau.',
     refPreviewOk: 'Les {{count}} valeurs existantes restent valides.',
     refPreviewRemoved: 'Retirer « {{property}} » la retirerait de {{count}} valeur(s).',
+    refPreviewRenamed: '« {{from}} » devient « {{to}} » : {{count}} valeur(s) gardent leur donnée sous le nouveau nom.',
     refPreviewProblems: '{{count}} problème(s) dans les valeurs : l’enregistrement sera refusé.',
     refPreviewDuplicates: 'La clé n’est plus unique : {{keys}}.',
     refPreviewModel: 'Modèle invalide : {{count}} problème(s).',
