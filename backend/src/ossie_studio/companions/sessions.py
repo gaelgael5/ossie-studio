@@ -121,14 +121,15 @@ class CompanionSessions:
         # Verrou pris dans le générateur, non dans `stream` : un flux jamais
         # parcouru (navigateur parti avant la première ligne) ne le garde pas.
         if live.lock.locked():
-            yield CompanionEvent(type="error", code=errors.COMPANION_BUSY)
+            yield CompanionEvent(type="error", code=errors.COMPANION_BUSY, undelivered=True)
             yield CompanionEvent(type="done")
             return
         if live.closed:
             # Session fermée entre l'acceptation du tour et son premier pas (ticket
             # 1c640278) : le moteur déconnecté ne répondrait jamais. Le tour le dit et
-            # finit, au lieu d'attendre une réponse qui ne viendra pas.
-            yield CompanionEvent(type="error", code=errors.COMPANION_TURN_FAILED)
+            # finit, au lieu d'attendre une réponse qui ne viendra pas. Le message n'a pas
+            # atteint le moteur : il ne sera pas rejoué (ticket b44dd67c).
+            yield CompanionEvent(type="error", code=errors.COMPANION_TURN_FAILED, undelivered=True)
             yield CompanionEvent(type="done")
             return
         async with live.lock:

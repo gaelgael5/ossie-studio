@@ -11,6 +11,7 @@ import yaml
 
 from ossie_studio.cartographie.errors import CartographieError
 from ossie_studio.cartographie.gabarits import (
+    DEFAULT_CAP,
     Case,
     Gabarit,
     Seen,
@@ -357,6 +358,47 @@ def test_section_illisible_signalee_sur_le_fichier(root: Path) -> None:
     space = read_cartographie(root)
     assert "application" not in space.gabarits
     assert [c for c, _d in _codes(root)] == ["type_extend_unreadable"]
+
+
+# --- Plafond de lignes par section (décision de Gael du 11/12/2026) -----------------------
+
+
+def test_plafond_par_defaut_et_plafond_regle(root: Path) -> None:
+    """Le plafond se règle dans chaque gabarit, à 200 lignes par section par défaut ; il ne
+    s'écrit que s'il diffère du défaut, et se relit tel qu'écrit."""
+    assert DEFAULT_CAP == 200
+    assert Gabarit("indexation").cap == 200
+    save_gabarits(root, "application", [Gabarit("indexation"), Gabarit("resume", cap=50)])
+    written = yaml.safe_load((root / EXTEND).read_text(encoding="utf-8"))
+    assert written["gabarits"] == [
+        {"nom": "indexation"},
+        {"nom": "resume", "plafond_par_section": 50},
+    ]
+    indexation, resume = read_cartographie(root).gabarits["application"]
+    assert (indexation.cap, resume.cap) == (200, 50)
+    assert _codes(root) == []
+
+
+@pytest.mark.parametrize("cap", [0, -3])
+def test_plafond_refuse_s_il_n_est_pas_positif(root: Path, cap: int) -> None:
+    with pytest.raises(CartographieError) as exc:
+        save_gabarits(root, "application", [Gabarit("indexation"), Gabarit("resume", cap=cap)])
+    assert (exc.value.code, exc.value.status, exc.value.detail) == (
+        "gabarit_cap_invalid",
+        400,
+        {"rank": 2, "name": "resume", "min": 1},
+    )
+    assert not (root / EXTEND).exists()
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "beaucoup", "true", "12.5"])
+def test_plafond_ecrit_a_la_main_invalide_est_signale(root: Path, value: str) -> None:
+    """Un plafond écrit à la main qui n'est pas un entier positif est signalé sur le
+    fichier ; le gabarit reste lu, avec le plafond par défaut."""
+    _write(root, {EXTEND: f"gabarits:\n  - nom: indexation\n    plafond_par_section: {value}\n"})
+    space = read_cartographie(root)
+    assert _codes(root) == [("gabarit_cap_invalid", f"indexation : {value}")]
+    assert [g.cap for g in space.gabarits["application"]] == [200]
 
 
 # --- Critère 4 : l'emplacement d'une fiche, et son en-tête --------------------------------

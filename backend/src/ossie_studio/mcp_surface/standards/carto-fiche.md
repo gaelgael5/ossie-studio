@@ -20,7 +20,9 @@ object file without its extension (its key in lowercase). Example: the object
 `cartographie/generated/application/portail-client.indexation.gab.md`.
 
 The file starts with a YAML header (`type`, `cle`, `gabarit`), so that a sheet read alone stays
-identifiable, then the Markdown body.
+identifiable, then the Markdown body. Each relationship section of the body cites at most the
+cap of its template (`plafond_par_section`, 200 lines by default), the first ones by name; beyond
+that, a last line says how many links are not shown (« … et 37 autres liens non affichés »).
 
 Content returned by `read_document` — an object with:
 
@@ -39,3 +41,8 @@ Reading:
   partial identity (`{key}`, `{key, gabarit}`) is completed when a single sheet carries it.
 - Reading a sheet follows the right to see the object: a sheet is refused to whoever cannot
   open the object page.
+
+Rights in the search index: a sheet is a file of the space's Git repository, and the document
+search engine indexes it with the rights of that repository. Anyone who can read the repository
+can read every sheet there; nothing is filtered by type in the index. Only the read primitives
+of Ossie above follow the right to see the object.

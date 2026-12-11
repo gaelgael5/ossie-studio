@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import '../i18n'
 import type { CartoGabarit, CartoGabaritTree } from '../apiClient'
 import { UnsavedProvider } from '../referentiels/unsaved'
-import { TypeProducers, nameRefusal, settingOf } from './TypeProducers'
+import { TypeProducers, capRefusal, nameRefusal, settingOf } from './TypeProducers'
 
 // Epic bc81f597, ticket 28c8d16b : l'onglet « Producteurs de contenu » de la page d'un
 // type. Le serveur est simulé : l'arbre, l'enregistrement (qui range `vus`) et un aperçu
@@ -246,6 +246,64 @@ describe('Onglet « Producteurs de contenu » (ticket 28c8d16b)', () => {
     expect(await screen.findByRole('group', { name: 'Propriétés' })).toBeInTheDocument()
     expect(screen.queryByRole('group', { name: 'Flux' })).not.toBeInTheDocument()
     expect(screen.getByText(/la fiche ne contient que ses propriétés/)).toBeInTheDocument()
+  })
+})
+
+describe('Plafond de lignes par section (décision du 11/12/2026)', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  const capBox = () => screen.getByRole('spinbutton', { name: 'Lignes au plus par section' })
+
+  it('le plafond se règle dans le gabarit : l’aperçu le suit, l’enregistrement l’écrit', async () => {
+    const calls: Call[] = []
+    serve({ gabarits: [{ nom: 'indexation' }] }, calls)
+    tab()
+    const user = userEvent.setup()
+    await waitFor(() => expect(fiche()).toHaveTextContent('## Flux : reçoit de'))
+    // 200 par défaut : le champ vide le montre, rien ne part au serveur.
+    expect(capBox()).toHaveValue(null)
+    expect(capBox()).toHaveAttribute('placeholder', '200')
+    await user.type(capBox(), '25')
+    await waitFor(() =>
+      expect(calls.filter((c) => c.path.endsWith('/apercu')).at(-1)!.body).toEqual({
+        objet: 'PORTAIL',
+        nom: 'indexation',
+        reglage: { plafond_par_section: 25 },
+      }),
+    )
+    await user.click(screen.getByRole('button', { name: 'Enregistrer les gabarits' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
+    expect(calls.find((c) => c.method === 'PUT')!.body).toEqual({ gabarits: [{ nom: 'indexation', plafond_par_section: 25 }] })
+  })
+
+  it('un plafond qui n’est pas un entier positif est refusé sous le champ, sans enregistrement', async () => {
+    serve({ gabarits: [{ nom: 'indexation', plafond_par_section: 50 }] }, [])
+    tab()
+    const user = userEvent.setup()
+    await waitFor(() => expect(capBox()).toHaveValue(50))
+    await user.clear(capBox())
+    await user.type(capBox(), '0')
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Gabarit « indexation » : le nombre de lignes par section s’écrit en entier, au moins 1.',
+    )
+    expect(screen.getByRole('button', { name: 'Enregistrer les gabarits' })).toBeDisabled()
+    // Vidé, le champ revient au plafond par défaut.
+    await user.clear(capBox())
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Enregistrer les gabarits' })).toBeEnabled()
+  })
+
+  it('capRefusal et settingOf suivent le serveur', () => {
+    expect(capRefusal({ nom: 'g' }, 1)).toBeNull()
+    expect(capRefusal({ nom: 'g', plafond_par_section: 1 }, 1)).toBeNull()
+    for (const bad of [0, -2, 2.5]) {
+      expect(capRefusal({ nom: 'g', plafond_par_section: bad }, 3)).toEqual({
+        code: 'carto_gabarit_cap_invalid',
+        args: { rank: 3, name: 'g', min: 1 },
+      })
+    }
+    expect(settingOf({ nom: 'g', plafond_par_section: 200 })).toEqual({ nom: 'g' })
+    expect(settingOf({ nom: 'g', plafond_par_section: 12 })).toEqual({ nom: 'g', plafond_par_section: 12 })
   })
 })
 

@@ -15,7 +15,7 @@ import { CompanionToggle } from './CompanionToggle'
 // « Une erreur est survenue (unknown) » ; ils rendent maintenant les mêmes erreurs nommées
 // que le reste de l'écran (« l'opération a pu aboutir »), et l'état réel est relu.
 
-type Answer = 'html504' | 'network' | 'cut' | 'garbled' | 'full' | 'resume'
+type Answer = 'html504' | 'network' | 'cut' | 'garbled' | 'refused' | 'resume'
 
 let answer: Answer = 'html504'
 let stored: { id: number; role: 'user' | 'assistant'; content: string; tools: unknown[]; error: null }[] = []
@@ -48,9 +48,11 @@ function messagesResponse(): Promise<Response> {
           headers: { 'Content-Type': 'text/html' },
         }),
       )
-    case 'full':
+    case 'refused':
+      // Un refus qui ne s'écrit pas dans la conversation (second tour du ticket b44dd67c) :
+      // un droit manquant.
       return Promise.resolve(
-        new Response(JSON.stringify({ error: 'companion_queue_full', error_args: { max: 3 } }), { status: 409 }),
+        new Response(JSON.stringify({ error: 'companion_not_accepted', error_args: {} }), { status: 403 }),
       )
     case 'garbled':
       return Promise.resolve(
@@ -95,7 +97,7 @@ beforeEach(() => {
         sentTurnId = (JSON.parse(String(init?.body)) as { client_turn_id: string }).client_turn_id
         // Le serveur a pu aller au bout : il stocke la question et la réponse, même
         // quand la réponse n'arrive pas jusqu'à l'écran.
-        if (answer !== 'full' && answer !== 'network') {
+        if (answer !== 'refused' && answer !== 'network') {
           stored = [
             { id: 1, role: 'user', content: 'bonjour', tools: [], error: null },
             { id: 2, role: 'assistant', content: 'Réponse stockée par le serveur', tools: [], error: null },
@@ -215,9 +217,9 @@ describe('Volet du compagnon : réponse illisible ou perdue (ticket 00e3c301)', 
   })
 
   it('refus nommé du serveur : son message, l’écran n’est pas relu', async () => {
-    answer = 'full'
+    answer = 'refused'
     const panel = await sendMessage()
-    expect(await within(panel).findByText(/3 messages attendent déjà leur tour/)).toBeInTheDocument()
+    expect(await within(panel).findByText(/n’est pas accepté sur l’application/)).toBeInTheDocument()
     await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
     expect(screenReads).toBe(1)
   })
@@ -258,8 +260,8 @@ describe('streamCompanionMessage : les mêmes erreurs nommées qu’apiFetch', (
   })
 
   it('refus JSON : son code, inchangé', async () => {
-    answer = 'full'
-    expect((await codeOf(run())).code).toBe('companion_queue_full')
+    answer = 'refused'
+    expect((await codeOf(run())).code).toBe('companion_not_accepted')
   })
 
   it('apiFetch et apiDownload : une réponse coupée pendant sa lecture devient aussi server_unreachable', async () => {

@@ -27,7 +27,14 @@ from ossie_studio.cartographie.fiches import (
     save_gabarit_settings,
     type_tree,
 )
-from ossie_studio.cartographie.gabarits import MAX_TITLE, Case, Gabarit, check, normalized
+from ossie_studio.cartographie.gabarits import (
+    DEFAULT_CAP,
+    MAX_TITLE,
+    Case,
+    Gabarit,
+    check,
+    normalized,
+)
 from ossie_studio.cartographie.model import CartoObject, object_ref
 from ossie_studio.cartographie.visibility import CartoVisibility, space_lookup
 from ossie_studio.config import Settings
@@ -44,6 +51,7 @@ SettingsDep = Annotated[Settings, Depends(get_settings)]
 # Bornes de sécurité de la requête ; les refus métier ont leurs codes nommés.
 _MAX_ENTRIES = 2000
 _MAX_TEXT = 200
+_MAX_CAP = 1_000_000
 
 
 class CaseBody(BaseModel):
@@ -58,12 +66,14 @@ class TitleBody(CaseBody):
 
 
 class SettingBody(BaseModel):
-    """Le réglage d'un gabarit : ce qui y est décoché et retitré."""
+    """Le réglage d'un gabarit : ce qui y est décoché et retitré, et son plafond de lignes
+    par section (un plafond sous 1 est refusé avec un code nommé par `check`)."""
 
     model_config = ConfigDict(extra="forbid")
     proprietes_decochees: list[str] = Field(default_factory=list, max_length=_MAX_ENTRIES)
     relations_decochees: list[CaseBody] = Field(default_factory=list, max_length=_MAX_ENTRIES)
     titres: list[TitleBody] = Field(default_factory=list, max_length=_MAX_ENTRIES)
+    plafond_par_section: int = Field(default=DEFAULT_CAP, le=_MAX_CAP)
 
 
 class GabaritBody(SettingBody):
@@ -93,6 +103,7 @@ def gabarit_of(name: str, setting: SettingBody) -> Gabarit:
         tuple(setting.proprietes_decochees),
         tuple(Case(c.relation, c.sens) for c in setting.relations_decochees),
         tuple((Case(t.relation, t.sens), t.titre) for t in setting.titres),
+        cap=setting.plafond_par_section,
     )
 
 

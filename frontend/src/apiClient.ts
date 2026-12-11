@@ -2872,6 +2872,8 @@ export interface CartoGabarit {
   proprietes_decochees?: string[]
   relations_decochees?: CartoGabaritCase[]
   titres?: (CartoGabaritCase & { titre: string })[]
+  // Lignes au plus par section de relation ; absent : 200 (décision du 11/12/2026).
+  plafond_par_section?: number
   vus?: { proprietes: string[]; relations: CartoGabaritCase[] }
 }
 
@@ -3856,6 +3858,9 @@ export interface CompanionMessage {
   created_at: string
   /** Fichiers joints au message de la personne : nom et taille (le contenu n'est pas gardé). */
   attachments?: CompanionAttachmentInfo[]
+  /** Jamais envoyé au moteur (refusé, retiré de la file, abandonné : ticket b44dd67c) :
+   * montré avec son erreur, jamais rejoué au compagnon. */
+  unsent?: boolean
 }
 
 /** Un fichier joint, tel que la conversation le montre. */

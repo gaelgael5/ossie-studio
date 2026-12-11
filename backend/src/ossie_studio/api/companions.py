@@ -7,13 +7,21 @@ surface MCP (profil agent accordé ∩ capacités de la personne).
 
 La réponse arrive en flux SSE (`text/event-stream`), un événement JSON par ligne
 `data:`. Les refus connus avant la première ligne (compagnon inconnu, non accepté,
-jeton, licence…) sont des réponses d'erreur ordinaires, avec leur code.
+jeton, licence…) sont des réponses d'erreur ordinaires, avec leur code. Sauf ceux qui
+viennent du message lui-même (vide, trop long, fichier refusé), d'un compagnon inconnu ou
+d'un droit (403), ils sont aussi écrits dans la conversation, comme un message dont le
+tour échoue, et la réponse le dit (`stored: true`) : file pleine, choix, jeton ou moteur
+indisponible… (second tour de revue de Gael, 11/12/2026).
 
 Un message envoyé pendant que le compagnon répond attend son tour (ticket b44dd67c) : son
 flux, le même, commence par `{"type": "queued", "position": n}`, puis `{"type":
 "started"}` quand son tour commence, avant les fragments du tour. Un message dont le tour
 n'a pas pu commencer reçoit `error` puis `done`, sans `started` ; il est écrit dans la
 conversation avec son erreur, comme un message dont le tour échoue (Gael, 11/12/2026).
+
+Un message jamais envoyé au moteur (refusé, retiré de la file, abandonné avant d'atteindre
+le moteur) est marqué comme tel (`unsent`) : montré, il n'est jamais rejoué en tête d'une
+session neuve.
 """
 
 from __future__ import annotations
@@ -46,6 +54,7 @@ from ossie_studio.companions.conversation import (
     db_add_message,
     db_clear_messages,
     db_list_messages,
+    db_mark_unsent,
     replay_prefix,
 )
 from ossie_studio.companions.errors import CompanionError
@@ -211,10 +220,19 @@ def _check_message(body: MessageIn, max_bytes: int) -> None:
 
 
 def _finisher(
-    request: Request, user_id: uuid.UUID, companion_id: str, turn_id: uuid.UUID, started: float
+    request: Request,
+    user_id: uuid.UUID,
+    companion_id: str,
+    turn_id: uuid.UUID,
+    started: float,
+    message_id: int,
 ) -> Finish:
     """Ce que le tour range à sa fin, navigateur présent ou non : la réponse dans la
-    conversation (même interrompue), et toujours dans le journal, même vide."""
+    conversation (même interrompue), et toujours dans le journal, même vide.
+
+    Un tour fini sans que son message atteigne le moteur (`undelivered` : session fermée ou
+    occupée au premier pas) marque le message (`message_id`) et sa réponse comme jamais
+    envoyés : ils ne seront pas rejoués (ticket b44dd67c)."""
 
     async def finish(recorder: ReplyRecorder) -> None:
         # Le flux est fini : plus aucun appel d'outil n'appartient à ce tour (ticket
@@ -232,7 +250,10 @@ def _finisher(
                     recorder.content,
                     recorder.tools,
                     recorder.error,
+                    unsent=recorder.undelivered,
                 )
+            if recorder.undelivered:
+                await db_mark_unsent(conn, message_id)
             await journal.end_turn(
                 conn,
                 turn_id=turn_id,
@@ -298,29 +319,67 @@ def _unsender(request: Request, user_id: uuid.UUID, body: MessageIn, refuse: Ref
     raison. La page d'où il a été écrit n'est pas retenue : le compagnon ne l'a jamais vu."""
 
     async def unsent(code: str, shown_in: str) -> None:
-        async with request.app.state.pool.acquire() as conn, conn.transaction():
-            await db_add_message(
-                conn,
-                user_id,
-                shown_in,
-                "user",
-                body.text,
-                attachments=attached.summary(body.attachments),
-            )
-            await db_add_message(conn, user_id, shown_in, "assistant", "", (), code)
+        await _store_unsent(request, user_id, shown_in, body, code)
         await refuse(code)
 
     return unsent
 
 
-async def _store_message(request: Request, user: User, companion_id: str, body: MessageIn) -> None:
+async def _store_unsent(
+    request: Request, user_id: uuid.UUID, companion_id: str, body: MessageIn, code: str
+) -> None:
+    """Le message jamais envoyé au moteur et la réponse vide qui porte son erreur, ensemble
+    ou pas du tout, marqués comme jamais envoyés : montrés, jamais rejoués au moteur."""
+    async with request.app.state.pool.acquire() as conn, conn.transaction():
+        await db_add_message(
+            conn,
+            user_id,
+            companion_id,
+            "user",
+            body.text,
+            attachments=attached.summary(body.attachments),
+            unsent=True,
+        )
+        await db_add_message(conn, user_id, companion_id, "assistant", "", (), code, unsent=True)
+
+
+def _kept_in_conversation(code: str) -> bool:
+    """Un refus immédiat qui s'écrit dans la conversation (second tour de revue de Gael,
+    11/12/2026) : tous, sauf un compagnon inconnu (aucune conversation où l'écrire) et un
+    refus de droit (403). Les refus du message lui-même (vide, trop long, fichier) ne sont
+    jamais des `CompanionError` : ils partent avant, sans rien écrire."""
+    return code != companion_errors.COMPANION_UNKNOWN and _STATUS[code] != 403
+
+
+async def _refused_now(
+    request: Request,
+    user_id: uuid.UUID,
+    companion_id: str,
+    body: MessageIn,
+    refuse: Refuse,
+    code: str,
+    **args: object,
+) -> ApiError:
+    """Un refus avant tout tour, rendu en erreur ordinaire. S'il ne vient ni du message ni
+    d'un droit, il est d'abord écrit dans la conversation, exactement comme un message en
+    attente qui échoue (`_unsender`) ; `stored` le dit au volet, qui relit la conversation
+    au lieu de rendre le texte à la saisie. Puis le journal, comme avant."""
+    if _kept_in_conversation(code):
+        await _store_unsent(request, user_id, companion_id, body, code)
+        args["stored"] = True
+    await refuse(code)
+    return ApiError(code, status_code=_STATUS[code], **args)
+
+
+async def _store_message(request: Request, user: User, companion_id: str, body: MessageIn) -> int:
     """Écrit le message de la personne dans le fil, tel que tapé (sans le contexte), avec la
     page d'où elle écrit : au moment où son tour commence, jamais avant (ticket 6c37b0a7,
-    et ticket b44dd67c pour un message en attente), donc une seule fois."""
+    et ticket b44dd67c pour un message en attente), donc une seule fois. Rend son
+    identifiant."""
     async with request.app.state.pool.acquire() as conn:
         if body.context is not None:
             await _remember_page(conn, user, body.context)
-        await db_add_message(
+        return await db_add_message(
             conn,
             user.id,
             companion_id,
@@ -351,9 +410,9 @@ def _launcher(
         events = await _sessions(request).stream(
             user.id, companion_id, prompt, mcp_url, replay_prefix(history)
         )
-        await _store_message(request, user, companion_id, body)
+        message_id = await _store_message(request, user, companion_id, body)
         journal.follow_turn(request.app.state, user.id, companion_id, turn_id)
-        return events, _finisher(request, user.id, companion_id, turn_id, launched)
+        return events, _finisher(request, user.id, companion_id, turn_id, launched, message_id)
 
     return launch
 
@@ -577,32 +636,38 @@ async def send_message(
             max_waiting=settings.queue_max,
         )
     except CompanionError as exc:
-        await refuse(exc.code)
-        raise ApiError(exc.code, status_code=_STATUS[exc.code], max=settings.queue_max) from exc
+        raise await _refused_now(
+            request, user.id, companion_id, body, refuse, exc.code, max=settings.queue_max
+        ) from exc
     if not immediate:
         # Son flux s'ouvre tout de suite : `queued`, puis son tour quand il vient. Le
         # navigateur parti, le message part quand même (Gael, 08/12/2026, voir `turns.py`).
         return StreamingResponse(_sse(job, 0), media_type="text/event-stream", headers=_SSE_HEADERS)
     try:
-        try:
-            events = await _sessions(request).stream(
-                user.id, companion_id, prompt, mcp_url, replay_prefix(history)
-            )
-        except BaseException:
-            turns.release(key)
-            raise
+        events = await _sessions(request).stream(
+            user.id, companion_id, prompt, mcp_url, replay_prefix(history)
+        )
     except CompanionError as exc:
-        await refuse(exc.code)
-        raise ApiError(exc.code, status_code=_STATUS[exc.code]) from exc
+        # Le refus est écrit avant de rendre la réservation : un message qui attendait
+        # derrière lui ne passe pas devant dans la conversation.
+        try:
+            refusal = await _refused_now(request, user.id, companion_id, body, refuse, exc.code)
+        finally:
+            turns.release(key)
+        raise refusal from exc
+    except BaseException:
+        turns.release(key)
+        raise
     try:
-        await _store_message(request, user, companion_id, body)
+        message_id = await _store_message(request, user, companion_id, body)
         # Accepté et rangé : les appels d'outils de la personne avec ce compagnon se
         # rattachent désormais à ce tour — jamais à un envoi refusé ou qui attend son tour
         # (tickets 6c37b0a7, b44dd67c).
         journal.follow_turn(request.app.state, user.id, companion_id, turn_id)
         # Le tour tourne dans une tâche du serveur (08/12/2026) : il va au bout même si le
         # navigateur se coupe ; celui-ci lit les fragments et peut reprendre (`/turn/events`).
-        turns.start(key, job, events, _finisher(request, user.id, companion_id, turn_id, started))
+        finish = _finisher(request, user.id, companion_id, turn_id, started, message_id)
+        turns.start(key, job, events, finish)
     except BaseException:
         # Le tour accepté ne démarrera pas (base coupée, pool épuisé, requête annulée) : sa
         # réservation est rendue, sinon la personne resterait « occupée » pour toujours. Le
