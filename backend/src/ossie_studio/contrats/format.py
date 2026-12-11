@@ -532,6 +532,13 @@ def source_exists(root: Path, source: str) -> bool:
     )
 
 
+def source_known(root: Path, raw: RawContracts | None, source: str) -> bool:
+    """La source est dans la vue, ou en attente de publication pour elle (déclarée dans
+    le brouillon d'une autre personne, ticket 15183a72) : son raw se lit, sans alerte
+    « source disparue ». Raw inconnu ici (`raw` None) : la vue seule."""
+    return source_exists(root, source) or (raw is not None and source in raw.pending)
+
+
 def raw_contract_path(
     root: Path, raw: RawContracts | None, fmt: str, source: str, path: str
 ) -> str | None:
@@ -540,7 +547,7 @@ def raw_contract_path(
     n'est plus dans la vue, si le contrat n'est pas dans raw, ou si raw n'est pas connu
     ici (`raw` None). Rien n'est copié dans `contrats/` : l'espace lit raw, et suit donc
     chaque collecte."""
-    if raw is None or not source_exists(root, source):
+    if raw is None or not source_known(root, raw, source):
         return None
     copy = raw.copy(fmt, source, path)
     return raw_path(source, copy) if copy is not None else None
@@ -549,7 +556,7 @@ def raw_contract_path(
 def raw_contract_format(root: Path, raw: RawContracts, source: str, path: str) -> str | None:
     """Le format du contrat `path` collecté dans la source (celui de l'index de copies
     qui le porte), ou None s'il n'y est pas."""
-    if not source_exists(root, source):
+    if not source_known(root, raw, source):
         return None
     return raw.contract_format(source, path)
 
@@ -559,7 +566,7 @@ def raw_contract_declared_version(
 ) -> str:
     """La version déclarée d'un contrat collecté (`info.version` d'OpenAPI, retenue par
     l'index des copies), vide sinon."""
-    if not source_exists(root, source):
+    if not source_known(root, raw, source):
         return ""
     return raw.declared_version(fmt, source, path)
 
@@ -580,7 +587,7 @@ def raw_document_path(root: Path, raw: RawContracts | None, source: str, path: s
     """Le chemin de la copie d'un markdown collecté (`raw/docs/<chemin>`), si elle est en
     base et la source dans la vue ; None sinon (ou si raw n'est pas connu ici)."""
     rel = raw_document_rel(source, path)
-    if rel is None or raw is None or not source_exists(root, source):
+    if rel is None or raw is None or not source_known(root, raw, source):
         return None
     return rel if raw.has(source, f"{DOCS_DIR}/{path}") else None
 
@@ -645,7 +652,8 @@ def detect_format(filename: str, raw: bytes) -> str | None:
         return FORMAT_OPENAPI
     if graphql.sniff_contract(filename, raw) is not None:
         return FORMAT_GRAPHQL
-    if wsdl.sniff_contract(filename, raw) == wsdl.CONTRACT_WSDL:
+    # WSDL 1.1 ou 2.0 (ticket 9ea15661) : le même format, le même lecteur.
+    if wsdl.sniff_contract(filename, raw) in (wsdl.CONTRACT_WSDL, wsdl.CONTRACT_WSDL20):
         return FORMAT_WSDL
     if avro.sniff_contract(filename, raw) is not None:
         return FORMAT_AVRO
@@ -891,7 +899,7 @@ def _version_problems(
     # Marquée depuis raw : signalée si sa cible a disparu, jamais supprimée. La source
     # se lit dans la vue (son manifeste), l'objet en base — pas vérifié si raw n'est pas
     # connu ici.
-    if not source_exists(root, version.source):
+    if not source_known(root, raw, version.source):
         return [problem("contract_version_source_missing", version.source)]
     copy = raw_contract_path(root, raw, contract.format, version.source, version.path)
     if raw is not None and copy is None:
@@ -1304,7 +1312,7 @@ def expose_version(
         raise ContractError("contract_version_name_invalid", name)
     if contract.version(name) is not None:
         raise ContractError("contract_version_taken", name)
-    if not source_exists(root, source):
+    if not source_known(root, raw, source):
         raise ContractError("contract_version_source_missing", source)
     exposed = exposed_version(root, source, path)
     if exposed is not None:

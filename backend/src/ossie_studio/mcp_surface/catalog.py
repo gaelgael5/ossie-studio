@@ -512,8 +512,8 @@ CATALOG: tuple[Primitive, ...] = (
         capability="contrats:write",
         description=(
             "Deposit a file as a new version of a contract of the Contracts space, in the "
-            "contract's format (OpenAPI 3.x, GraphQL, WSDL 1.1 or Avro; a Swagger 2.0 file is "
-            "converted to OpenAPI 3 and kept alongside); a file of another "
+            "contract's format (OpenAPI 3.x, GraphQL, WSDL 1.1 or 2.0, or Avro; a Swagger 2.0 "
+            "file is converted to OpenAPI 3 and kept alongside); a file of another "
             "format is refused. Never replaces an existing version: remove it first. Nothing "
             "is written to raw. Written to the user's draft."
         ),

@@ -5,6 +5,8 @@ import asyncio
 from typing import Any
 
 from ossie_studio.databases.base import (
+    CATALOG_QUERY_TIMEOUT_SECONDS,
+    CATALOG_TIMEOUT,
     VERIFY_TIMEOUT_SECONDS,
     CatalogColumn,
     CatalogObject,
@@ -16,6 +18,7 @@ from ossie_studio.databases.base import (
     DbIdentity,
     DbTable,
     checked_port,
+    timeout_seconds,
 )
 from ossie_studio.databases.catalog_build import fk_groups, grouped_keys
 from ossie_studio.databases.sqlserver_types import type_fragment as _ss_type_fragment
@@ -210,12 +213,16 @@ class SqlServerEngine(DatabaseEngine):
         *,
         schemas: list[str] | None,
         exclusions: list[str] | None,
+        query_timeout: float = CATALOG_QUERY_TIMEOUT_SECONDS,
     ) -> CatalogRead:
         def _work() -> CatalogRead:
             pyodbc = _driver()
             cn = _connect(params, secret_value)
             queries = 0
             try:
+                # Délai de requête du pilote (ticket 098123c3) : la requête est annulée et
+                # le fil rendu ; `timeout` vaut pour chaque requête de la connexion.
+                cn.timeout = timeout_seconds(query_timeout)
                 cur = cn.cursor()
 
                 def q(sql: str) -> list[dict[str, Any]]:
@@ -323,7 +330,9 @@ class SqlServerEngine(DatabaseEngine):
                         "AND cref.column_id=fkc.referenced_column_id"
                     )
                 ]
-            except pyodbc.Error:
+            except pyodbc.Error as exc:
+                if _query_timed_out(exc):
+                    raise DbEngineError(CATALOG_TIMEOUT) from None
                 # Requête refusée après une connexion réussie (droits sur `sys.*`…) :
                 # un code stable que l'écran sait dire, comme Snowflake (ticket 7acabc3a).
                 raise DbEngineError("db_query_failed") from None
@@ -371,6 +380,14 @@ class SqlServerEngine(DatabaseEngine):
                 ),
             ),
         )
+
+
+def _query_timed_out(exc: Exception) -> bool:
+    """Requête arrêtée par le délai du pilote : SQLSTATE HYT00 (« Query timeout
+    expired »), en premier argument de l'erreur pyodbc ou dans son message."""
+    state = str(exc.args[0]) if exc.args else ""
+    message = str(exc).lower()
+    return state == "HYT00" or "hyt00" in message or "query timeout expired" in message
 
 
 def _map_error(exc: Exception) -> DbEngineError:

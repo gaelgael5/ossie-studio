@@ -54,6 +54,7 @@ from ossie_studio.doc_index.store import EN_ERREUR, VALIDE, View, ViewKey
 from ossie_studio.drafts.store import git_blob_sha
 from ossie_studio.drafts.validation import Finding, raw_wanted, run_rules
 from ossie_studio.forges.registry import get_strategy
+from ossie_studio.sources.pending import db_pending_sources
 from ossie_studio.sources.raw_reads import db_raw_state, db_raw_texts
 from ossie_studio.spaces.branch_service import db_get_branch
 from ossie_studio.spaces.service import db_get_space
@@ -253,14 +254,17 @@ class Validation:
                 comparison = await compare_view(
                     conn, key, head, listing, blob_reader(root, env), known
                 )
-                raw = await db_raw_state(conn, key.space_id)
+                # Les sources en attente de publication pour cette vue (ticket 15183a72) :
+                # les règles ne les disent ni disparues ni orphelines.
+                pending = await db_pending_sources(conn, key.space_id, key.branch_id, key.user_id)
+                raw = replace(await db_raw_state(conn, key.space_id), pending=pending)
                 fingerprint = raw.fingerprint()
                 unchanged = await _unchanged(
                     conn, key, comparison.touched, request.trigger, fingerprint
                 )
                 # Les contrats marqués depuis raw (relations Flux) se lisent en base
                 # (ticket fe9b62bd) : les règles les trouvent dans la portée.
-                contracts_raw = await db_raw_contracts(conn, key.space_id)
+                contracts_raw = (await db_raw_contracts(conn, key.space_id)).with_pending(pending)
             if unchanged is not None:
                 # Rien n'a bougé depuis la dernière passe complète de ce processus :
                 # les règles rendraient le même verdict. Sans ce raccourci, une passe

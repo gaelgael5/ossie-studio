@@ -39,6 +39,7 @@ from ossie_studio.sources.curation_actions import (
     WriteResult,
     domain_changes,
 )
+from ossie_studio.sources.pending import db_pending_sources
 from ossie_studio.spaces.workdir import WorkdirError
 
 # --- Arguments --------------------------------------------------------------------------
@@ -133,9 +134,15 @@ def write_target(ctx: PrimitiveContext, bv: BranchView, author: str) -> Curation
     )
 
 
-async def _source_ready(bv: BranchView, slug: str) -> None:
+async def _source_ready(ctx: PrimitiveContext, bv: BranchView, slug: str) -> None:
+    """La source est dans la vue, ou en attente de publication pour la personne (déclarée
+    dans le brouillon d'une autre personne sur la branche) : l'agent garde la règle de
+    l'écran (décision de Gael du 11/12/2026, ticket 15183a72)."""
     directory = source_dir(slug)
-    if not await bv.read(lambda root: (root / directory).is_dir()):
+    if await bv.read(lambda root: (root / directory).is_dir()):
+        return
+    user_id = ctx.user.id if ctx.user is not None else None
+    if slug not in await db_pending_sources(ctx.conn, bv.space.id, bv.branch.id, user_id):
         raise PrimitiveError("source_not_found", source=slug)
 
 
@@ -195,7 +202,7 @@ async def _asset_after(ctx: PrimitiveContext, args: ObjectWriteArgs) -> dict[str
 async def retain_asset(ctx: PrimitiveContext, args: RetainArgs) -> dict[str, Any]:
     _check_path(args.path)
     bv, user = await open_for_write(ctx, args)
-    await _source_ready(bv, args.source)
+    await _source_ready(ctx, bv, args.source)
     target = write_target(ctx, bv, user.email)
     result = await _write(
         lambda: curation_actions.retain(target, args.source, args.path, args.fields)
@@ -206,7 +213,7 @@ async def retain_asset(ctx: PrimitiveContext, args: RetainArgs) -> dict[str, Any
 async def remove_asset(ctx: PrimitiveContext, args: ObjectWriteArgs) -> dict[str, Any]:
     _check_path(args.path)
     bv, user = await open_for_write(ctx, args)
-    await _source_ready(bv, args.source)
+    await _source_ready(ctx, bv, args.source)
     target = write_target(ctx, bv, user.email)
     result = await _write(lambda: curation_actions.remove(target, args.source, args.path))
     return {**written_payload(result), "asset": await _asset_after(ctx, args)}
@@ -215,7 +222,7 @@ async def remove_asset(ctx: PrimitiveContext, args: ObjectWriteArgs) -> dict[str
 async def enrich_asset(ctx: PrimitiveContext, args: EnrichArgs) -> dict[str, Any]:
     _check_path(args.path)
     bv, user = await open_for_write(ctx, args)
-    await _source_ready(bv, args.source)
+    await _source_ready(ctx, bv, args.source)
     target = write_target(ctx, bv, user.email)
     object_values = args.object.model_dump(exclude_unset=True) if args.object else None
     field_values = {name: v.model_dump(exclude_unset=True) for name, v in args.fields.items()}
@@ -229,7 +236,7 @@ async def refresh_assets(ctx: PrimitiveContext, args: RefreshArgs) -> dict[str, 
     for path in args.paths or []:
         _check_path(path)
     bv, user = await open_for_write(ctx, args)
-    await _source_ready(bv, args.source)
+    await _source_ready(ctx, bv, args.source)
     target = write_target(ctx, bv, user.email)
     result = await _write(lambda: curation_actions.refresh(target, args.source, args.paths))
     return {**written_payload(result), "refreshed": [p.rsplit("/", 1)[-1] for p in result.paths]}
@@ -254,7 +261,7 @@ async def apply_review(ctx: PrimitiveContext, args: ApplyReviewArgs) -> dict[str
     for path in (*(r.path for r in refs), *args.remove_objects, *args.retain_objects):
         _check_path(path)
     bv, user = await open_for_write(ctx, args)
-    await _source_ready(bv, args.source)
+    await _source_ready(ctx, bv, args.source)
     decisions = ReviewDecisions(
         apply_fields=_group(args.apply_fields),
         take_fields=_group(args.take_fields),

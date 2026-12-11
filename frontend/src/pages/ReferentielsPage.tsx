@@ -707,6 +707,9 @@ function PreviewNotice({ preview }: { preview: ReferentielModelPreview }) {
   return (
     <div className="empty-note" role="status">
       {preview.ok ? <p>{t('refPreviewOk', { count: preview.values })}</p> : null}
+      {(preview.renamed ?? []).map((r) => (
+        <p key={`renamed-${r.from}`}>{t('refPreviewRenamed', { from: r.from, to: r.to, count: r.values })}</p>
+      ))}
       {preview.removed.map((r) => (
         <p key={r.property}>{t('refPreviewRemoved', { property: r.property, count: r.values })}</p>
       ))}

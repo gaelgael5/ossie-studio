@@ -109,8 +109,22 @@ request:                    # la requête, forme du modèle d'urban-http
   vaut pour chaque page et pour l'adresse du jeton OAuth2), aucune redirection suivie
   (`Authorization` partirait vers l'hôte cible), réponse bornée pendant la lecture,
   `timeout_ms` pour l'appel entier, pas de mandataire de l'environnement, ni identifiant
-  ni mot de passe dans l'adresse. Aucun réglage ne lève ces règles : une API sur un
-  réseau privé n'est pas appelée (`import_api_address_forbidden`, 422).
+  ni mot de passe dans l'adresse. Une API sur un réseau privé n'est pas appelée
+  (`import_api_address_forbidden`, 422), sauf si l'administrateur d'Ossie l'admet.
+- **Adresses internes admises** (décision de Gael du 11/12/2026, ticket 5172f09c) :
+  Réglages > Paramètres, « Imports par API vers une API interne » (`settings:write`,
+  `PUT /api/import-api-hosts`, réglage global `import_api_internal_hosts`, journalisé).
+  Liste vide par défaut : la règle stricte ci-dessus. Une entrée par ligne, au plus 100 :
+  un nom d'hôte exact (sans joker) ou une adresse ou plage privée (10/8, 172.16/12,
+  192.168/16, 100.64/10, fc00::/7). La boucle locale, le lien local (dont les
+  métadonnées 169.254.169.254), les adresses publiques et les noms faits de chiffres sont
+  refusés à l'écriture (`import_api_hosts_invalid`, 422, entrées nommées). À l'appel,
+  **chaque** adresse résolue doit être publique ou admise (le nom listé, ou une plage qui
+  la contient) **et** dans une plage privée ; la connexion part vers l'adresse vérifiée,
+  les redirections ne sont toujours pas suivies, et l'adresse du jeton OAuth2 passe par la
+  même règle (l'API admise n'admet pas son jeton). La liste ne vaut que pour les imports
+  par API (`imports/internal_hosts.py`, passée par `api_send.admitting`) : la garde des
+  MCP supplémentaires reste stricte.
   Échecs nommés (502) : `import_rest_status` (statut, motif, extrait), `import_rest_not_json`,
   `import_rest_timeout`, `import_rest_unreachable` (cause) ; rien n'est importé ni journalisé.
 - **Le secret ne sort jamais** : la déclaration porte son slug ; toute occurrence de sa
@@ -512,6 +526,37 @@ ligne dont une propriété liée à un référentiel a une valeur absente de ce 
   quel) et n'est **pas absente** du fichier : la stratégie de suppression ne la touche
   pas. Une ligne taguée non refusée est écrite ; l'objet est signalé sur sa fiche.
 - Compte rendu et journal : `tagged` et `refused` en plus des autres nombres.
+
+## Clé calculée dans le template d'un import de la cartographie (ticket b2dbad17)
+
+Gael (epic « Identifiants générés ») : « on place la formule dans le template. le reste c
+est la procedure d'import qui gère. si la formule plante ca remonte une erreur dans la trace
+d'import. » Le template d'un import vers un type de la cartographie peut appeler les trois
+fonctions de la règle d'un type (`cartographie/key_rules.py`) ; celui d'un référentiel, non.
+
+```
+{"cle": upper(slugify(concat([get(type(), "trigram"), "-", padleft(sequence("flx"), 5, "0")]))),
+ "nom": $.nom}
+```
+
+- `type()` rend le type visé par l'import ; `object(<clé>, <type ou null>)` lit un objet de
+  la vue de la personne (ce qu'elle peut consulter) ; `sequence("<compteur>")` tire le
+  numéro suivant du compteur de l'espace, à chaque appel, dans l'ordre des lignes.
+- **Import** : de vrais numéros ; un import refusé ensuite (aucune ligne valide, lignes
+  taguées à revoir) ne les rend pas (trous admis).
+- **Essai** (« Tester ») et compte rendu des erreurs en CSV : rien n'est tiré. Les compteurs
+  sont copiés en mémoire : l'essai montre les numéros qui suivraient (`FLX-00004`,
+  `FLX-00005`…), un par ligne, sans faire bouger le compteur.
+- Une formule qui échoue sur une ligne est l'erreur de cette ligne
+  (`template_evaluation`, avec le message de la règle : « aucun objet de clé … dans la
+  cartographie », « propriété absente ou vide : … ») ; les autres lignes suivent la
+  procédure d'import (import partiel).
+- Ni la règle du type, ni le contrôle d'unicité avec nouvel essai ne s'appliquent : la clé
+  est celle que rend le template, et la fusion par la clé reste celle de toujours. Un
+  template sans aucune de ces fonctions s'évalue exactement comme avant.
+- Catalogue : enregistrement du template, essai, import et règle de publication admettent
+  les trois fonctions pour la cartographie (`ImportAdapter.registry`) ; l'éditeur les
+  propose (`/api/jslt-functions/identifiants`).
 
 ## Compte rendu, journal et page des éléments gardés
 

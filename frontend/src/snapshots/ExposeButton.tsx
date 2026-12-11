@@ -7,8 +7,9 @@ import { ExposeDialog, snapshotsKey } from './ExposeDialog'
 import { SnapshotListDialog } from './SnapshotListDialog'
 
 // Le bouton « Exposer sur un site tiers » de l'écran d'un diagramme (ticket 713ea657). Il
-// n'apparaît qu'à qui a le droit « Diagrammes : exposer » sur l'espace (le serveur le dit :
-// `can_expose`, et refuse la création sans lui). Un document sans version publiée ne s'expose
+// n'apparaît qu'à qui a le droit « Diagrammes : exposer » sur l'espace, et pour un diagramme
+// de datasets celui de modifier les domaines (ticket d3278ec4) : le serveur le dit
+// (`can_expose`) et refuse la création, le recadrage et la suppression sans lui. Un document sans version publiée ne s'expose
 // pas encore : le cliché montre la version publiée, le bouton dit pourquoi il est inactif.
 //
 // À côté, « Clichés exposés (N) » ouvre la liste des clichés du document (ticket 9ad67d49) :

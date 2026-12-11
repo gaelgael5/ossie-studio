@@ -186,6 +186,8 @@ ERROR_CODES: tuple[str, ...] = (
     "collect_raw_removed",
     # Fichier du code descendu disparu pendant la lecture : rien d'écrit (ticket 96ac63ca).
     "collect_source_changed",
+    # Requête de lecture du catalogue d'une base au-delà du délai (ticket 098123c3).
+    "collect_catalog_timeout",
     # Arrêt demandé quand la collecte inscrit déjà son résultat (ticket 3abe7ca7).
     "collect_stop_too_late",
     # Même nom, autres réglages qu'une source collectée dans l'espace (ticket e59f8a26).
@@ -206,6 +208,8 @@ ERROR_CODES: tuple[str, ...] = (
     # Ancres des liens de la vue « Application » (ticket a1fd0663).
     "module_link_not_found",
     "view_unreadable",
+    # Mise en page du diagramme de classes raw (ticket d3011223).
+    "raw_class_layout_unreadable",
     "asset_not_retained",
     # Classification d'un asset refusée (ticket 5e8680d7).
     "classification_unknown_level",
@@ -217,6 +221,9 @@ ERROR_CODES: tuple[str, ...] = (
     "domain_name_taken",
     "domain_dataset_not_found",
     "domain_invalid",
+    # Document Ossie complet d'un domaine (ticket 02705240) : aucun dataset de la sorte
+    # demandée (la norme en demande au moins un).
+    "domain_ossie_empty",
     "dataset_name_taken",
     "relationship_cross_document",
     "relationship_columns_mismatch",
@@ -443,6 +450,12 @@ ERROR_CODES: tuple[str, ...] = (
     # par les tags ; fabriqué par préfixe dans `api_error`, absent d'ici il donnait un 500.
     "carto_object_unreadable",
     "carto_object_key_taken",
+    # Identifiants générés (ticket bf0709ed) : la clé d'une création calculée par la règle
+    # du type ne convient pas (`cartographie/key_generation.py`).
+    "carto_key_rule_failed",
+    "carto_key_rule_key_invalid",
+    "carto_key_rule_key_taken",
+    "carto_key_rule_attempts",
     "carto_object_type_frozen",
     "carto_object_invalid",
     "carto_object_in_use",
@@ -814,6 +827,8 @@ ERROR_CODES: tuple[str, ...] = (
     "import_api_oauth2_token_unreachable",
     # Imports par API : adresse qui ne mène pas à une machine publique (ticket 5172f09c).
     "import_api_address_forbidden",
+    # Adresses internes admises des imports par API : entrée refusée (ticket 5172f09c).
+    "import_api_hosts_invalid",
     "companion_unknown",
     "companion_not_accepted",
     "companion_token_missing",

@@ -6,8 +6,9 @@ Inscriptions. La page enregistre la liste entière."""
 from __future__ import annotations
 
 import uuid
-from typing import Any
+from typing import Any, cast
 
+import structlog
 from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -15,8 +16,16 @@ from ossie_studio.api.common import SettingsRead, SettingsWrite
 from ossie_studio.audit.service import UPDATED, audited
 from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
+from ossie_studio.models import User
+from ossie_studio.profiles.service import db_get_profile, is_admin
 from ossie_studio.signup import configs
 from ossie_studio.signup.configs import ConfigError, ConfigInput
+from ossie_studio.users.grants import (
+    resolve_given_profile_refusal,
+    resolve_team_inclusion_refusal,
+)
+
+log = structlog.get_logger(__name__)
 
 router = APIRouter(prefix="/api")
 
@@ -77,6 +86,9 @@ async def save_configs(conn: ConnDep, user: SettingsWrite, body: ConfigsBody) ->
         kept = await configs.resolve_configs(conn, wanted)
     except ConfigError as refused:
         raise ApiError(refused.code, status_code=400, **refused.params) from refused
+    refusal = await _beyond_own_rights(conn, user, kept)
+    if refusal is not None:
+        raise ApiError(refusal, status_code=403)
     async with audited(
         conn,
         user,
@@ -88,6 +100,46 @@ async def save_configs(conn: ConnDep, user: SettingsWrite, body: ConfigsBody) ->
     ):
         await configs.db_replace_configs(conn, kept, user.id)
     return await _payload(conn)
+
+
+async def _beyond_own_rights(conn: Any, user: User, kept: list[ConfigInput]) -> str | None:
+    """Décision de Gael du 11/12/2026 (ticket fe7a46f9) : chaque compte inscrit reçoit
+    l'équipe ou le profil de sa configuration ; un non-administrateur ne donne jamais plus
+    que ce qu'il a, et jamais le profil Administrateur (règle de `profiles:write`, ticket
+    2ea36fe8). Seules les configurations **nouvelles ou modifiées** sont vérifiées : une
+    configuration enregistrée par un administrateur et laissée telle quelle (mêmes
+    domaines, même cible) ne donne rien de plus, et ne doit pas empêcher d'enregistrer le
+    reste de la page. L'administrateur n'est pas concerné."""
+    if await is_admin(conn, user):
+        return None
+    before = {
+        (
+            frozenset(cast(list[str], c["domains"])),
+            uuid.UUID(str(c["team_id"])) if c["team_id"] else None,
+            uuid.UUID(str(c["profile_id"])) if c["profile_id"] else None,
+        )
+        for c in await configs.db_list_configs(conn)
+    }
+    for config in kept:
+        if (frozenset(config.domains), config.team_id, config.profile_id) in before:
+            continue
+        refusal: str | None = None
+        if config.team_id is not None:
+            refusal = await resolve_team_inclusion_refusal(conn, user, config.team_id)
+        elif config.profile_id is not None:
+            profile = await db_get_profile(conn, config.profile_id)
+            if profile is not None:
+                refusal = await resolve_given_profile_refusal(conn, user, profile)
+        if refusal is not None:
+            log.warning(
+                "signup_config_refused",
+                reason=refusal,
+                team=str(config.team_id) if config.team_id else None,
+                profile=str(config.profile_id) if config.profile_id else None,
+                author=user.email,
+            )
+            return refusal
+    return None
 
 
 async def _journal_lines(conn: Any, kept: list[ConfigInput]) -> list[str]:

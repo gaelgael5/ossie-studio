@@ -412,3 +412,129 @@ async def _insert_member(app: FastAPI) -> uuid.UUID:
         )
     assert isinstance(value, uuid.UUID)
     return value
+
+
+# --- Ticket fe7a46f9 : correspondance de rôle OIDC et configuration d'inscription ----------
+# Décision de Gael du 11/12/2026 : « même règle d'inclusion que 2ea36fe8 pour oidc:write
+# (correspondance de rôle) et settings:write (équipe d'inscription) : un non-administrateur ne
+# donne jamais plus que ce qu'il a, et jamais le profil Administrateur. Rien ne change pour
+# les administrateurs. »
+
+_OIDC_MANAGER = ["oidc:read", "oidc:write", "users:read"]
+_SIGNUP_MANAGER = ["settings:read", "settings:write", "users:read", "spaces:read"]
+
+
+async def _connector(app: FastAPI) -> uuid.UUID:
+    async with app.state.pool.acquire() as conn:
+        slug = f"oidc-{uuid.uuid4().hex}"
+        await conn.execute(
+            "INSERT INTO secrets (slug, label, category, value_encrypted) "
+            "VALUES ($1, 'Secret', 'oidc', '\\x00'::bytea)",
+            slug,
+        )
+        value = await conn.fetchval(
+            "INSERT INTO oidc_connectors (label, issuer, client_id, client_secret_slug) "
+            "VALUES ('IdP', $1, 'cid', $2) RETURNING id",
+            f"http://idp.test/{uuid.uuid4()}",
+            slug,
+        )
+    assert isinstance(value, uuid.UUID)
+    return value
+
+
+async def _mappings(app: FastAPI, connector: uuid.UUID) -> list[str]:
+    async with app.state.pool.acquire() as conn:
+        rows = await conn.fetch(
+            "SELECT role_value FROM oidc_role_mappings WHERE connector_id = $1 ORDER BY 1",
+            connector,
+        )
+    return [r["role_value"] for r in rows]
+
+
+async def _signup_configs(client: AsyncClient) -> list[dict[str, object]]:
+    configs = (await client.get("/api/signup/configs")).json()["configs"]
+    assert isinstance(configs, list)
+    return configs
+
+
+async def test_correspondance_de_role_plus_large_que_ses_droits_refusee(
+    admin: AsyncClient, app: FastAPI
+) -> None:
+    connector = await _connector(app)
+    admin_profile = await _admin_profile(app)
+    wider = await _profile(app, ["users:write"])
+    # Le réglage par genre étend : « créer » des assets à un profil de lecture.
+    extends = await _profile(app, ["users:read"], '{"asset": ["create"]}')
+    included = await _profile(app, ["users:read"])
+    await _manager(app, admin, _OIDC_MANAGER)
+    url = f"/api/oidc/connectors/{connector}/mappings"
+    for role, profile in (("admins", admin_profile), ("ecrivains", wider), ("etend", extends)):
+        response = await admin.post(url, json={"role_value": role, "profile_id": str(profile)})
+        _refused(response, "grant_exceeds_own_rights")
+    assert await _mappings(app, connector) == []  # rien n'est écrit
+    response = await admin.post(url, json={"role_value": "lecteurs", "profile_id": str(included)})
+    assert response.status_code == 201, response.text
+    assert await _mappings(app, connector) == ["lecteurs"]
+
+
+async def test_configuration_d_inscription_plus_large_que_ses_droits_refusee(
+    admin: AsyncClient, app: FastAPI
+) -> None:
+    wider = await _profile(app, ["users:write"])
+    included = await _profile(app, ["users:read"])
+    broad_team = await _team(app, wider)
+    space, attached_team = await _space(app), await _team(app)
+    await _attach(app, space, attached_team, await _profile(app, ["sources:declare"]))
+    await _manager(app, admin, _SIGNUP_MANAGER)
+    for target in (
+        {"team_id": str(broad_team)},
+        {"team_id": str(attached_team)},  # droits sur un espace qu'il n'a pas
+        {"profile_id": str(wider)},
+    ):
+        response = await admin.put(
+            "/api/signup/configs", json={"configs": [{"domains": ["exemple.fr"], **target}]}
+        )
+        _refused(response, "grant_exceeds_own_rights")
+    assert await _signup_configs(admin) == []  # rien n'est écrit
+    response = await admin.put(
+        "/api/signup/configs",
+        json={"configs": [{"domains": ["exemple.fr"], "profile_id": str(included)}]},
+    )
+    assert response.status_code == 200, response.text
+
+
+async def test_configuration_d_un_administrateur_gardee_telle_quelle_n_empeche_pas_d_enregistrer(
+    admin: AsyncClient, app: FastAPI
+) -> None:
+    """Seules les configurations nouvelles ou modifiées comptent : celle qu'un administrateur
+    a posée reste enregistrable telle quelle, mais elle ne s'étend pas à d'autres domaines."""
+    broad_team = await _team(app, await _profile(app, ["users:write"]))
+    included = await _profile(app, ["users:read"])
+    set_by_admin = {"domains": ["filiale.fr"], "team_id": str(broad_team)}
+    response = await admin.put("/api/signup/configs", json={"configs": [set_by_admin]})
+    assert response.status_code == 200, response.text
+    await _manager(app, admin, _SIGNUP_MANAGER)
+    added = {"domains": ["exemple.fr"], "profile_id": str(included)}
+    response = await admin.put("/api/signup/configs", json={"configs": [set_by_admin, added]})
+    assert response.status_code == 200, response.text
+    widened = {"domains": ["filiale.fr", "autre.fr"], "team_id": str(broad_team)}
+    response = await admin.put("/api/signup/configs", json={"configs": [widened, added]})
+    _refused(response, "grant_exceeds_own_rights")
+    assert len(await _signup_configs(admin)) == 2
+
+
+async def test_l_administrateur_regle_correspondances_et_inscriptions_comme_avant(
+    admin: AsyncClient, app: FastAPI
+) -> None:
+    connector = await _connector(app)
+    response = await admin.post(
+        f"/api/oidc/connectors/{connector}/mappings",
+        json={"role_value": "admins", "profile_id": str(await _admin_profile(app))},
+    )
+    assert response.status_code == 201, response.text
+    broad_team = await _team(app, await _profile(app, ["secrets:write"]))
+    response = await admin.put(
+        "/api/signup/configs",
+        json={"configs": [{"domains": ["exemple.fr"], "team_id": str(broad_team)}]},
+    )
+    assert response.status_code == 200, response.text

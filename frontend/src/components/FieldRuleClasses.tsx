@@ -1,7 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { api, sessionCapabilities } from '../apiClient'
-import { useRawReadOnly } from '../pages/rawReadOnly'
 import type { ClassificationRemoval, FieldClassification } from '../apiClient'
 import { errorMessages } from '../errors'
 import { useSession } from '../hooks'
@@ -44,9 +43,9 @@ function useRefresh() {
 
 export function useCanRemoveClasses(): boolean {
   const session = useSession()
-  // Pas sur une source déclarée dans le brouillon d'un autre (ticket 490a4b3c).
-  const readOnly = useRawReadOnly()
-  return !readOnly && sessionCapabilities(session.data).includes('governance:write')
+  // Permis aussi sur une source déclarée dans le brouillon d'un autre (décision de Gael,
+  // ticket 15183a72) : le retrait s'écrit dans la gouvernance du brouillon de la personne.
+  return sessionCapabilities(session.data).includes('governance:write')
 }
 
 export function FieldRuleClasses({

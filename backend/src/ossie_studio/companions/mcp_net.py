@@ -25,7 +25,9 @@ c'est le moteur du compagnon qui appelle le MCP ; il reçoit l'URL validée, pas
 transport.
 
 Les tests remplacent `transport_factory` par de faux serveurs en mémoire : il n'existe
-ni réglage ni variable d'environnement pour lever ces règles.
+ni réglage ni variable d'environnement pour lever ces règles. Les imports par API
+réutilisent la garde avec une liste d'adresses internes admises par l'administrateur
+(`admitted`, ticket 5172f09c, `imports/internal_hosts.py`) ; les MCP n'en ont aucune.
 """
 
 from __future__ import annotations
@@ -36,6 +38,7 @@ import socket
 from collections.abc import AsyncIterator, Callable, Iterable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+from typing import Protocol
 from urllib.parse import urlsplit, urlunsplit
 
 import httpcore2
@@ -58,6 +61,12 @@ IpAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
 
 # Préfixe NAT64 : les 32 derniers bits sont une adresse IPv4.
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")
+
+
+class Admission(Protocol):
+    """Des adresses non publiques qu'un appelant admet (imports par API, ticket 5172f09c)."""
+
+    def admits(self, host: str, address: IpAddress) -> bool: ...
 
 
 class McpUrlError(ValueError):
@@ -153,10 +162,13 @@ def is_public_address(address: IpAddress) -> bool:
     )
 
 
-async def resolve_public(host: str, port: int) -> list[str]:
+async def resolve_public(host: str, port: int, admitted: Admission | None = None) -> list[str]:
     """Les adresses du nom, toutes publiques ; lève `BlockedAddressError` si une seule
     ne l'est pas (un nom qui répond à la fois une adresse publique et une adresse
-    interne est refusé en entier), `httpcore2.ConnectError` si le nom ne se résout pas."""
+    interne est refusé en entier), `httpcore2.ConnectError` si le nom ne se résout pas.
+
+    `admitted` : adresses non publiques admises pour CE nom (`admits(host, adresse)`) ;
+    la règle « toutes les adresses » demeure, chacune publique ou admise."""
     try:
         literal: IpAddress | None = ipaddress.ip_address(host.strip("[]"))
     except ValueError:
@@ -179,7 +191,10 @@ async def resolve_public(host: str, port: int) -> list[str]:
                 raise BlockedAddressError("unreadable address") from None
     if not found:
         raise httpcore2.ConnectError("name resolution failed")
-    if not all(is_public_address(address) for address in found):
+    if not all(
+        is_public_address(address) or (admitted is not None and admitted.admits(host, address))
+        for address in found
+    ):
         raise BlockedAddressError("address is not public")
     return [str(address) for address in dict.fromkeys(found)]
 
@@ -188,8 +203,9 @@ class GuardedBackend(httpcore2.AsyncNetworkBackend):
     """Ouvre les connexions vers une adresse vérifiée, jamais vers un nom : la résolution
     faite ici est la seule (pas de seconde résolution qui répondrait autre chose)."""
 
-    def __init__(self) -> None:
+    def __init__(self, admitted: Admission | None = None) -> None:
         self._inner = httpcore2.AnyIOBackend()
+        self._admitted = admitted
 
     async def connect_tcp(
         self,
@@ -199,7 +215,7 @@ class GuardedBackend(httpcore2.AsyncNetworkBackend):
         local_address: str | None = None,
         socket_options: Iterable[httpcore2.SOCKET_OPTION] | None = None,
     ) -> httpcore2.AsyncNetworkStream:
-        addresses = await resolve_public(host, port)
+        addresses = await resolve_public(host, port, self._admitted)
         return await self._inner.connect_tcp(
             addresses[0],
             port,
@@ -222,9 +238,10 @@ class GuardedBackend(httpcore2.AsyncNetworkBackend):
 
 class GuardedTransport(httpx2.AsyncHTTPTransport):
     """Le transport de production : connexion directe (aucun mandataire), certificat
-    vérifié sur le nom demandé, adresse contrôlée par `GuardedBackend`."""
+    vérifié sur le nom demandé, adresse contrôlée par `GuardedBackend` (avec les adresses
+    internes `admitted`, imports par API seulement)."""
 
-    def __init__(self) -> None:
+    def __init__(self, admitted: Admission | None = None) -> None:
         super().__init__(trust_env=False)
         self._pool = httpcore2.AsyncConnectionPool(
             ssl_context=httpx2.create_ssl_context(trust_env=False),
@@ -233,7 +250,7 @@ class GuardedTransport(httpx2.AsyncHTTPTransport):
             http1=True,
             http2=False,
             retries=0,
-            network_backend=GuardedBackend(),
+            network_backend=GuardedBackend(admitted),
         )
 
 

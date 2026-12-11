@@ -179,7 +179,7 @@ def test_tables_et_vues_inchangees() -> None:
     with_all = _writes(_run(files))
     alone = _writes(_run(without))
     names = [*TABLES, "V1", "V2"]
-    objects = [schema_file(f"boutique-database-dbo-{n.lower()}") for n in names]
+    objects = [schema_file(f"boutique-database.dbo.{n.lower()}") for n in names]
     assert all(with_all[o] == alone[o] for o in objects)
 
 

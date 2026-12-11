@@ -13,6 +13,7 @@ import json
 import socket
 import threading
 import time
+import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -25,6 +26,8 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
 from ossie_studio.crypto import SecretValue
+from ossie_studio.doc_index.queue import PUBLISH, request_pass
+from ossie_studio.doc_index.store import ViewKey
 from ossie_studio.imports import api_send
 from ossie_studio.imports.contracts import create_contract, read_contract
 from ossie_studio.imports.declaration import (
@@ -48,7 +51,7 @@ from ossie_studio.referentiels.model import dump_model
 from ossie_studio.referentiels.repo import model_path, values_path
 from ossie_studio.referentiels.values import dump_values
 from tests.conftest import create_plain_user, login
-from tests.space_fixture import ApiSpace, forge_edit, make_api_space
+from tests.space_fixture import ApiSpace, forge_edit, make_api_space, run_passes
 
 TOKEN = "jeton-ultra-secret-4242"
 PASSWORD = "mdp-tres-secret-77"
@@ -994,6 +997,62 @@ async def test_secret_au_partage_non_regle_l_import_refuse_en_le_nommant(
     refused = await ana.post(_ref(space, "/api/rest/tester"))
     assert (refused.status_code, refused.json()) == (409, _missing("jeton-pays"))
     assert len(fake_api.received) == calls
+
+
+async def test_secret_au_partage_non_regle_la_page_secrets_nomme_les_imports_publies(
+    app: FastAPI, space: ApiSpace, fake_api: FakeApi, person: Person
+) -> None:
+    """Ticket 666d7d9a (décision A de Gael, ticket 1491e6ba) : pour un secret « Partage à
+    régler », la page Secrets nomme, avant tout refus, les imports publiés qui le citent
+    (espace, branche, cible, import), lus dans l'index des documents. Une personne qui ne
+    voit pas l'espace n'en a que le nombre ; aucune valeur n'est montrée."""
+    ana = await legacy_secret_import(app, space, fake_api, person)
+    async with app.state.pool.acquire() as conn:
+        view = ViewKey(uuid.UUID(space.space_id), uuid.UUID(space.branch_id), None)
+        await request_pass(conn, view, PUBLISH)
+        names = await conn.fetchrow(
+            "SELECT s.name AS space, b.label AS branch FROM git_spaces s "
+            "JOIN space_branches b ON b.space_id = s.id WHERE b.id = $1",
+            uuid.UUID(space.branch_id),
+        )
+    await run_passes(app)
+
+    async def row(http: AsyncClient) -> dict[str, Any]:
+        listed = await http.get("/api/secrets")
+        assert listed.status_code == 200, listed.text
+        assert TOKEN not in listed.text
+        found: dict[str, Any] = next(
+            s for s in listed.json()["secrets"] if s["slug"] == "jeton-pays"
+        )
+        return found
+
+    unsettled = await row(space.client)
+    assert unsettled["sharing_unsettled"] is True
+    assert unsettled["cited_by"] == [
+        {
+            "space": names["space"],
+            "branch": names["branch"],
+            "target": "referentiel",
+            "owner": "pays",
+            "import": "api",
+            "label": "Depuis l'API",
+        }
+    ]
+    assert unsettled["cited_elsewhere"] == 0
+    # Lectrice des secrets qui ne voit pas l'espace : le nombre, pas le nom.
+    async with app.state.pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE profiles SET capabilities = $2 WHERE name = $1",
+            "ana@example.org",
+            ["secrets:read"],
+        )
+    hidden = await row(ana)
+    assert (hidden["cited_by"], hidden["cited_elsewhere"]) == ([], 1)
+    # Le partage réglé, plus rien à signaler.
+    await _share(space, "jeton-pays", True)
+    settled = await row(space.client)
+    assert settled["sharing_unsettled"] is False
+    assert "cited_by" not in settled
 
 
 # --- La tolérance ne sert que l'appel enregistré (ticket docflow 1491e6ba) -----------------

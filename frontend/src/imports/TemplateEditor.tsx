@@ -54,6 +54,7 @@ export function TemplateEditor({
   paths,
   errorLine,
   loading,
+  catalogUrl,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -65,6 +66,8 @@ export function TemplateEditor({
   /** La ligne que le serveur a refusée, à partir de 1. `null` : rien à signaler. */
   errorLine?: number | null;
   loading: string;
+  /** Le catalogue de fonctions de l'auto-complétion ; absent : celui des imports. */
+  catalogUrl?: string;
 }) {
   const [area, setArea] = useState<HTMLTextAreaElement | null>(null);
   const [scrollTop, setScrollTop] = useState(0);
@@ -182,6 +185,7 @@ export function TemplateEditor({
             readOnly={readOnly}
             ariaLabel={ariaLabel}
             paths={paths}
+            catalogUrl={catalogUrl}
           />
         </Suspense>
       </div>

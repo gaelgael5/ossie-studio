@@ -7512,6 +7512,12 @@ body.split-dragging {
 .carto-computed-badge {
   margin-left: 8px;
 }
+/* Identifiant généré (ticket 7734ac1c) : l'objet du test et « Tester » sur une ligne. */
+.carto-key-rule-test .select {
+  flex: 1 1 16rem;
+  width: auto;
+  max-width: 32rem;
+}
 .pg-cell .carto-check {
   display: inline-flex;
   align-items: center;

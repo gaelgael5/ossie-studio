@@ -37,7 +37,7 @@ from ossie_studio.deps import (
 )
 from ossie_studio.errors import ApiError
 from ossie_studio.forges.registry import get_strategy
-from ossie_studio.models import GitSpace
+from ossie_studio.models import GitSpace, SpaceBranch
 from ossie_studio.profiles.service import is_admin, load_capabilities
 from ossie_studio.slugs import free_slug, is_valid_slug, slugify
 from ossie_studio.sources.download import SourceDownloader
@@ -131,10 +131,16 @@ async def _run_probe(
         raise ApiError("invalid_request", status_code=400, fields=["connection_required"])
     # Règle de sécurité (ticket d1a2c1c4) : contrôlé ici, avant de déchiffrer le jeton,
     # pour la création comme pour une nouvelle épreuve d'un espace déjà enregistré —
-    # la sonde remettrait le jeton à l'hôte de `repo_url`. Code de champ existant
-    # (`repo_url_invalid`) : un code dédié, visible à l'écran, reste à décider avec Gael.
+    # la sonde remettrait le jeton à l'hôte de `repo_url`. Champ dédié, avec l'adresse de
+    # la connexion pour le message (décision de Gael du 11/12/2026, ticket e096c6c5) :
+    # `repo_url_invalid` disait « doit être une URL http(s) » d'une adresse en https.
     if not is_repo_under_connection(repo_url, connection.url):
-        raise ApiError("invalid_request", status_code=400, fields=["repo_url_invalid"])
+        raise ApiError(
+            "invalid_request",
+            status_code=400,
+            fields=["repo_url_outside_connection"],
+            connection_url=connection.url,
+        )
     token = (await resolve_connection_token(conn, crypto, connection)).reveal()
     username = get_strategy(connection.forge).git_username()
     return await git_probe(repo_url, username=username, token=token)
@@ -358,6 +364,28 @@ def _railmap_payload(rm: RailMap) -> dict[str, object]:
     }
 
 
+async def _shown_branch(
+    request: Request,
+    conn: ConnDep,
+    space_id: uuid.UUID,
+    branch_rows: list[SpaceBranch],
+    branch_id: uuid.UUID | None,
+) -> str | None:
+    """La référence git de la branche dont l'historique montre les commits non publiés.
+    La branche passée par l'écran, celle qu'il montre (ticket 37b89b0f, Gael le
+    11/12/2026), doit être une branche de l'espace ; sans elle, la branche regardée
+    enregistrée, ou aucune."""
+    if branch_id is not None:
+        shown = next((b.git_ref for b in branch_rows if b.id == branch_id), None)
+        if shown is None:
+            raise ApiError("branch_not_found", status_code=404)
+        return shown
+    user = await get_current_user(request, conn)
+    assert user is not None
+    viewed_id = await db_get_viewed_branch(conn, user.id, space_id)
+    return next((b.git_ref for b in branch_rows if b.id == viewed_id), None)
+
+
 @router.get("/{space_id}/railmap")
 async def get_railmap(
     request: Request,
@@ -368,14 +396,12 @@ async def get_railmap(
     space_id: uuid.UUID,
     limit: int = 200,
     offset: int = 0,
+    branch_id: uuid.UUID | None = None,
 ) -> dict[str, object]:
     space, username, token = await space_credentials(conn, crypto, space_id)
     branch_rows = await db_list_branches(conn, space_id)
     branches = [(b.git_ref, b.slug, b.kind) for b in branch_rows]
-    user = await get_current_user(request, conn)
-    assert user is not None
-    viewed_id = await db_get_viewed_branch(conn, user.id, space_id)
-    viewed_slug = next((b.git_ref for b in branch_rows if b.id == viewed_id), None)
+    viewed_slug = await _shown_branch(request, conn, space_id, branch_rows, branch_id)
     window = max(1, min(limit, _RAILMAP_MAX))
     start = max(0, offset)
     try:
@@ -411,14 +437,12 @@ async def get_commit(
     workdir: WorkdirDep,
     space_id: uuid.UUID,
     sha: str,
+    branch_id: uuid.UUID | None = None,
 ) -> dict[str, object]:
     """Le détail d'un commit du diagramme des versions (Gael, 08/12/2026)."""
     space, username, token = await space_credentials(conn, crypto, space_id)
     branch_rows = await db_list_branches(conn, space_id)
-    user = await get_current_user(request, conn)
-    assert user is not None
-    viewed_id = await db_get_viewed_branch(conn, user.id, space_id)
-    viewed_slug = next((b.git_ref for b in branch_rows if b.id == viewed_id), None)
+    viewed_slug = await _shown_branch(request, conn, space_id, branch_rows, branch_id)
     try:
         found = await workdir.commit_details(
             space_id, space.repo_url, username, token, viewed_slug, sha.lower()

@@ -41,6 +41,11 @@ class ImportTarget(Protocol):
         """La clé lisible d'un élément, pour le compte rendu."""
         ...
 
+    # Facultatif (ticket b2dbad17) : `registry` (les fonctions que le template peut appeler
+    # en plus du catalogue des imports) et `evaluator(source)`, qui rend de quoi évaluer
+    # un lot de lignes à sa façon (`engine.LineEvaluator`), ou None pour l'évaluation
+    # commune. La cartographie s'en sert pour `sequence`, `object` et `type`.
+    #
     # Facultatif (ticket 43478978) : `tags(produced) -> {rang: [tag, …]}` tague des
     # éléments valides sans les refuser (une valeur absente du référentiel lié) ; la
     # personne peut refuser ces lignes avant d'importer. Un tag : `code`, et ce que

@@ -15,6 +15,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
 from ossie_studio.api.common import CurrentUser, require_capability_anywhere
+from ossie_studio.cartographie.key_rules import key_registry
 from ossie_studio.errors import ApiError
 from ossie_studio.imports.jslt_engine import function_registry
 from ossie_studio.models import User
@@ -66,6 +67,13 @@ def jslt_functions(_: CurrentUser) -> dict[str, list[dict[str, Any]]]:
     imports (registre isolé : cœur seulement, sans plugin ni fonction écartée), pas tout
     le registre global d'urban-json."""
     return {"functions": urban_json_editor.catalog(function_registry())}
+
+
+@router.get("/api/jslt-functions/identifiants")
+def key_rule_functions(_: CurrentUser) -> dict[str, list[dict[str, Any]]]:
+    """Les fonctions d'une règle d'identifiant généré (ticket 7734ac1c) : celles des
+    imports, plus `sequence`, `object` et `type` (`key_rules`)."""
+    return {"functions": urban_json_editor.catalog(key_registry())}
 
 
 class ConditionTest(BaseModel):

@@ -26,7 +26,7 @@ from ossie_studio.governance.actions import create_certification, create_scheme,
 from ossie_studio.mcp_surface import document_type_stores, document_types
 from ossie_studio.mcp_surface.document_type_base import DocumentError, IdentityField
 from ossie_studio.mcp_surface.document_types import DOCUMENT_TYPES, DocumentType, get_document_type
-from ossie_studio.referentiels.repo import write_referentiel
+from ossie_studio.referentiels.repo import read_referentiel, write_referentiel
 from tests.carto_helpers import create_type
 
 MODEL = {
@@ -385,6 +385,56 @@ def test_validateurs_referentiel(tmp_path: Path) -> None:
             get_document_type("referentiel_modele").locate(tmp_path, {"referentiel": "delais"}),
         )
     assert refused.value.code == "write_delete_unsupported"
+
+
+def test_agent_modele_de_referentiel_meme_regle_que_l_ecran(tmp_path: Path) -> None:
+    """Ticket fdc18553 (Gael, 11/12/2026, point 4) : l'agent qui réécrit le modèle d'un
+    référentiel suit la règle de l'écran (`api/referentiels.save_model`) au lieu d'être
+    refusé : une propriété renommée, même imbriquée, garde sa donnée sous son nouveau
+    nom ; une propriété retirée l'est des valeurs ; il est averti de l'un et de l'autre."""
+    text = {"type": "string"}
+
+    def model(nom: str, ville: str, *extra: str) -> dict[str, object]:
+        properties: dict[str, object] = {
+            "code": text,
+            nom: text,
+            "adresse": {"type": "object", "properties": {ville: text}},
+        }
+        properties.update({name: text for name in extra})
+        return {**PAYS, "properties": properties}
+
+    write_referentiel(
+        tmp_path,
+        "pays",
+        model("nom", "ville", "zone"),
+        [
+            {"code": "FR", "nom": "France", "adresse": {"ville": "Paris"}, "zone": "UE"},
+            {"code": "CH"},
+        ],
+        create=True,
+    )
+    kind = get_document_type("referentiel_modele")
+    location = kind.locate(tmp_path, {"referentiel": "pays"})
+    warnings = kind.store.write(
+        tmp_path, location, model("libelle", "commune", "zone"), create=False
+    )
+    # Les valeurs sont rangées par clé à l'écriture.
+    assert read_referentiel(tmp_path, "pays").values == [
+        {"code": "CH"},
+        {"code": "FR", "libelle": "France", "adresse": {"commune": "Paris"}, "zone": "UE"},
+    ]
+    assert warnings == [
+        "Propriété « nom » renommée en « libelle » : 1 valeur(s) gardent leur donnée sous le "
+        "nouveau nom.",
+        "Propriété « adresse \u203a ville » renommée en « adresse \u203a commune » : 1 "
+        "valeur(s) gardent leur donnée sous le nouveau nom.",
+    ]
+    removed = kind.store.write(tmp_path, location, model("libelle", "commune"), create=False)
+    assert read_referentiel(tmp_path, "pays").values == [
+        {"code": "CH"},
+        {"code": "FR", "libelle": "France", "adresse": {"commune": "Paris"}},
+    ]
+    assert removed == ["Propriété « zone » retirée du modèle : retirée de 1 valeur(s)."]
 
 
 def test_validateurs_gouvernance(tmp_path: Path) -> None:

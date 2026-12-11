@@ -86,7 +86,7 @@ function Address() {
   return <output data-testid="address">{location.pathname + location.search}</output>
 }
 
-function setup(url: string, capabilities = ['curation:read', 'curation:write'], options: { missing?: string[]; doc?: Doc } = {}) {
+function setup(url: string, capabilities = ['curation:read', 'curation:write'], options: { missing?: string[]; doc?: Doc; snapshots?: unknown } = {}) {
   const state = { doc: options.doc ?? VUE_A, slug: 'vue-a' }
   const writes: { method: string; path: string; body: unknown }[] = []
   const reads: string[] = []
@@ -122,7 +122,7 @@ function setup(url: string, capabilities = ['curation:read', 'curation:write'], 
         body = { error: 'class_diagram_not_found', error_args: { detail: 'absent' } }
       } else if (path.startsWith('/api/spaces/s1/branches/b1/cliches?')) {
         reads.push(path)
-        body = { items: [], can_expose: true, published: true }
+        body = options.snapshots ?? { items: [], can_expose: true, published: true }
       }
       return Promise.resolve({ ok: status < 400, status, text: () => Promise.resolve(status === 204 ? '' : JSON.stringify(body)) })
     }),
@@ -341,6 +341,33 @@ describe('Diagrammes ajoutés à un domaine', () => {
     await drawn()
     expect(await screen.findByRole('button', { name: 'Exposer sur un site tiers' })).toBeEnabled()
     expect(reads).toContain('/api/spaces/s1/branches/b1/cliches?genre=classes&cle=modele-a%3Avue-a')
+  })
+
+  // Ticket d3278ec4 : sans le droit de modifier les domaines, le serveur ne permet pas
+  // d'exposer (`can_expose` faux) ; la liste des clichés reste lisible.
+  it('d3278ec4 : lectrice des domaines, diagramme ajouté : liste en lecture, pas d’Exposer', async () => {
+    const item = {
+      id: '22222222-2222-4222-8222-222222222222',
+      state: 'ok',
+      path: '/public/cliches/22222222-2222-4222-8222-222222222222.svg',
+      format: 'svg',
+      view: null,
+      frame: { cx: 0, cy: 0, width: 800, height: 600, zoom: 1 },
+      created_at: '2026-12-10T10:00:00+00:00',
+      computed_at: '2026-12-10T10:00:00+00:00',
+      last_loaded_at: null,
+      pointed: true,
+    }
+    setup('/domaines/modele-a?vue=diagramme&diagramme=vue-a', ['curation:read'], {
+      snapshots: { items: [item], can_expose: false, published: true, frame: {}, formats: ['png', 'svg'] },
+    })
+    await drawn()
+    await userEvent.click(await screen.findByRole('button', { name: 'Clichés exposés (1)' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByRole('button', { name: 'Copier le lien' })).toBeInTheDocument()
+    expect(within(dialog).queryByRole('button', { name: 'Recadrer' })).toBeNull()
+    expect(within(dialog).queryByRole('button', { name: 'Supprimer' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Exposer sur un site tiers' })).toBeNull()
   })
 
   it('un diagramme qui n’existe plus : le refus est dit', async () => {

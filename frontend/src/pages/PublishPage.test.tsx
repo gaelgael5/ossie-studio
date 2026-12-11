@@ -118,6 +118,7 @@ function mockApi(
     restore?: unknown
     restoreError?: { status: number; body: unknown }
     publishError?: { status: number; body: unknown }
+    acceptError?: { status: number; body: unknown }
     /** La réponse de « Publier » attend cette promesse (calcul des fiches en cours). */
     publishGate?: Promise<void>
     progress?: unknown
@@ -132,6 +133,10 @@ function mockApi(
       let body: unknown = {}
       if (method === 'POST' && path.endsWith('/draft/archive') && options.restoreError) {
         const { status, body: error } = options.restoreError
+        return Promise.resolve({ ok: false, status, text: () => Promise.resolve(JSON.stringify(error)) })
+      }
+      if (method === 'POST' && path.endsWith('/review/accept') && options.acceptError) {
+        const { status, body: error } = options.acceptError
         return Promise.resolve({ ok: false, status, text: () => Promise.resolve(JSON.stringify(error)) })
       }
       if (method === 'POST' && path.endsWith('/draft/publish') && options.publishError) {
@@ -202,6 +207,15 @@ function renderPage() {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('PublishPage', () => {
+  it('historique de la branche : il porte sur la branche de la page (ticket 37b89b0f)', async () => {
+    const calls = mockApi({ ok: true, reasons: [], conflicts: [] })
+    renderPage()
+    await userEvent.click(await screen.findByRole('button', { name: 'Voir l’historique' }))
+    await waitFor(() =>
+      expect(calls.some((c) => c.path === '/api/spaces/s1/railmap?limit=200&branch_id=b1')).toBe(true),
+    )
+  })
+
   it('bouton inactif tant qu’une raison bloque, raisons affichées', async () => {
     mockApi({ ok: false, reasons: ['impacts_pending', 'credential_missing'], conflicts: [] })
     renderPage()
@@ -211,6 +225,42 @@ describe('PublishPage', () => {
     expect(screen.getByText('Votre jeton personnel n’est pas saisi.')).toBeInTheDocument()
     expect(screen.getByText('Pour publier, saisissez puis testez votre jeton personnel.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Publier' })).toBeDisabled()
+  })
+
+  it('source en attente de publication : la raison nomme chaque source et dit d’attendre (ticket 15183a72)', async () => {
+    mockApi({ ok: false, reasons: ['source_pending_publication'], conflicts: [], pending_sources: ['crm', 'erp'] })
+    renderPage()
+    expect(
+      await screen.findByText(
+        'Votre brouillon s’appuie sur les sources « crm », « erp », en attente de publication : elles ne sont déclarées que dans le brouillon d’une autre personne. Attendez leur publication pour publier.',
+      ),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Publier' })).toBeDisabled()
+  })
+
+  it('refus de « Publier » pour une source en attente : le message la nomme (ticket 15183a72)', async () => {
+    mockApi(
+      { ok: true, reasons: [], conflicts: [] },
+      {
+        publishError: {
+          status: 409,
+          body: {
+            error: 'publish_not_ready',
+            error_args: { reasons: ['source_pending_publication'], pending_sources: ['crm'] },
+          },
+        },
+      },
+    )
+    const user = userEvent.setup()
+    renderPage()
+    await screen.findByRole('button', { name: 'Déplier Sources' })
+    await user.type(screen.getByLabelText('Commentaire du commit'), 'Ma modif')
+    await user.click(screen.getByRole('button', { name: 'Publier' }))
+    expect(
+      await screen.findByText(
+        'Votre brouillon s’appuie sur la source « crm », en attente de publication : elle n’est déclarée que dans le brouillon d’une autre personne. Attendez sa publication pour publier.',
+      ),
+    ).toBeInTheDocument()
   })
 
   it('sauvegarder mon brouillon : un lien qui télécharge l’archive du brouillon', async () => {
@@ -703,6 +753,36 @@ describe('PublishPage', () => {
     expect(await screen.findByText('Publication fusionnée sur work/principale.')).toBeInTheDocument()
     expect(calls.some((c) => c.method === 'POST' && c.path.endsWith('/review/accept'))).toBe(true)
   })
+
+  it.each([
+    [['draft_changed'], 'Le brouillon de traitement a changé pendant l’acceptation : vérifiez puis acceptez de nouveau.'],
+    [['validation_errors'], 'La publication n’est pas possible pour l’instant (voir ce qui bloque).'],
+  ])(
+    'traitement : « Accepter » refusé (%s), le message dit pourquoi (décision de Gael, ticket 74096333)',
+    async (reasons, message) => {
+      const first = { ...PUBLICATION, position: 1, author: 'a@x.org', files: 1, reviewer: 'moi', processable: false }
+      const review = {
+        publication: first,
+        started_at: '2026-11-29T12:00:00Z',
+        files: [],
+        corrections: 0,
+        golden: { ok: true, reasons: [], conflicts: [] },
+      }
+      mockApi(
+        { ok: false, reasons: ['publication_queue'], conflicts: [], queue: 1 },
+        {
+          queue: { base: 'work/principale', items: [first], review_blocked: [], review },
+          acceptError: { status: 409, body: { error: 'publish_not_ready', error_args: { reasons } } },
+        },
+      )
+      const user = userEvent.setup()
+      renderPage()
+      const panel = await screen.findByRole('region', { name: 'Traitement de la publication' })
+      await user.click(within(panel).getByRole('button', { name: 'Accepter et fusionner sur work/principale' }))
+      expect(await within(panel).findByText(message)).toBeInTheDocument()
+      expect(screen.queryByText('Publication fusionnée sur work/principale.')).toBeNull()
+    },
+  )
 
   it('bloc Sources : la vue par source, chargée à l’ouverture ; le titre ouvre la fusion, que le serveur dit en lecture seule ou non (tickets 173c6ed6, 1e5b3664)', async () => {
     const calls = mockApi({ ok: true, reasons: [], conflicts: [] })

@@ -75,12 +75,27 @@ export type TurnPhase = 'sending' | 'queued' | 'live'
 /** Un message envoyé ou repris, et sa réponse. Plusieurs peuvent être en route à la
  * fois (ticket b44dd67c) : chacun est reconnu par l'identifiant donné à l'envoi
  * (`client_turn_id`), pour que la fin de l'un n'efface jamais l'autre. */
-export type LiveTurn = LiveReply & { key: string; phase: TurnPhase }
+export type LiveTurn = LiveReply & {
+  key: string
+  phase: TurnPhase
+  /** Tour fini dont la conversation n'a pas pu être relue (ticket 54859478) : l'heure de
+   * l'échec de la relecture. La réponse en cours reste affichée, sans compter comme un
+   * tour qui tourne, jusqu'à une relecture réussie. */
+  ended?: number
+}
 
 /** Le message attend-il encore son tour ? `queued`, ou parti d'ici derrière un autre
- * message pas encore fini : il n'est pas montré comme envoyé au compagnon. */
+ * message pas encore fini : il n'est pas montré comme envoyé au compagnon. `index` : son
+ * rang parmi les tours pas encore finis. */
 export function waitingTurn(turn: LiveTurn, index: number): boolean {
+  if (turn.ended !== undefined) return false
   return turn.phase === 'queued' || (turn.phase === 'sending' && index > 0)
+}
+
+/** Les tours qui tournent encore (sans ceux qui ne restent affichés que faute d'une
+ * conversation relue). */
+export function runningTurns(turns: LiveTurn[]): LiveTurn[] {
+  return turns.filter((turn) => turn.ended === undefined)
 }
 
 export type SelectedObject = { type: string; key: string }
@@ -383,12 +398,30 @@ export function CompanionProvider({ email, children }: { email: string; children
   }
 
   /** La réponse stockée remplace celle du message, sans trou à l'écran. Seul ce message
-   * quitte la liste : la fin de l'un n'efface pas le suivant (ticket b44dd67c). */
+   * quitte la liste : la fin de l'un n'efface pas le suivant (ticket b44dd67c). Le rendu
+   * qui retire le message lit déjà la conversation relue (`useQuery` lit le dernier
+   * résultat au rendu) : ni bulle en double ni réponse absente entre les deux. Relecture
+   * en échec (ticket 54859478) : la réponse en cours reste affichée plutôt que de
+   * disparaître, jusqu'à la prochaine relecture réussie. */
   const finishTurn = async (key: string) => {
     await queryClient.invalidateQueries({ queryKey: conversationKey })
     known.current.delete(key)
+    const read = queryClient.getQueryState(conversationKey)
+    if (read?.status === 'error') {
+      const ended = read.errorUpdatedAt
+      setTurns((list) => list.map((t) => (t.key === key ? { ...t, ended } : t)))
+      return
+    }
     setTurns((list) => list.filter((t) => t.key !== key))
   }
+  // Un tour resté affiché faute de relecture s'efface dans le rendu même où la
+  // conversation relue depuis arrive (ticket 54859478).
+  const readAt = conversation.dataUpdatedAt
+  const shownTurns = turns.filter((t) => t.ended === undefined || readAt <= t.ended)
+  const stale = shownTurns.length < turns.length
+  useEffect(() => {
+    if (stale) setTurns((list) => list.filter((t) => t.ended === undefined || readAt <= t.ended))
+  }, [stale, readAt])
 
   const send = async (text: string, attachments: CompanionAttachment[] = []): Promise<boolean> => {
     // L'espace regardé n'est pas dans le chemin : joint pour get_current_page (08/12/2026).
@@ -546,7 +579,8 @@ export function CompanionProvider({ email, children }: { email: string; children
   const wasStale = Boolean(engine?.stale)
   const [imposedTried, setImposedTried] = useState('')
   const choose = chooseMutation.mutate
-  const turnRunning = turns.length > 0
+  const running = runningTurns(turns)
+  const turnRunning = running.length > 0
   // Échec de cet enregistrement (refus, coupure) : dit dans le volet, avec « Réessayer »,
   // au lieu d'un volet qui demanderait de choisir sans rien proposer.
   const [imposeError, setImposeError] = useState<unknown>(null)
@@ -588,8 +622,8 @@ export function CompanionProvider({ email, children }: { email: string; children
     setWidth: (width) => update({ width: Math.max(COMPANION_MIN_WIDTH, Math.round(width)) }),
     messages: conversation.data?.messages ?? [],
     loading: conversation.isLoading,
-    turns,
-    awaiting: turns.some((turn) => turn.confirmations.some((c) => c.accepted === undefined)),
+    turns: shownTurns,
+    awaiting: running.some((turn) => turn.confirmations.some((c) => c.accepted === undefined)),
     decide: async (callId, accepted) => {
       await api.decideCompanionWrite(id, callId, accepted)
     },

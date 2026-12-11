@@ -51,6 +51,10 @@ class IdentityField:
     name: str
     description: str  # en anglais, pour l'agent
     format: str  # la forme attendue, en clair
+    # Le champ peut manquer à la création (write_documents) : le service le calcule (la clé
+    # d'un objet d'un type à identifiant généré, ticket bf0709ed). Jamais pour lire,
+    # remplacer ou supprimer.
+    generated: bool = False
 
 
 @dataclass(frozen=True)

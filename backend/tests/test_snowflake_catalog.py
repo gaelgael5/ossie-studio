@@ -389,3 +389,84 @@ def test_tags_droits_insuffisants_signales_sans_bloquer() -> None:
     )
     assert len(read.objects) == 1
     assert ("tags", "insufficient_privilege") in read.errors
+
+
+# --- Ticket 098123c3 (décision de Gael du 11/12/2026) : lecture du catalogue bornée ------
+
+
+class _SfTimeout(Exception):
+    """L'erreur du pilote Snowflake quand une requête dépasse STATEMENT_TIMEOUT_IN_SECONDS
+    (`ProgrammingError` : numéro et état SQL)."""
+
+    errno = 630
+    sqlstate = "57014"
+
+    def __init__(self) -> None:
+        super().__init__(
+            "000630 (57014): Statement reached its statement or warehouse timeout of 42 "
+            "second(s) and was canceled."
+        )
+
+
+class _SfCursor:
+    def __init__(self, failing: str) -> None:
+        self.failing = failing
+        self.description: list[tuple[str]] = []
+
+    def execute(self, sql: str) -> _SfCursor:
+        if self.failing in sql:
+            raise _SfTimeout()
+        return self
+
+    def fetchall(self) -> list[tuple[object, ...]]:
+        return []
+
+
+class _SfConnection:
+    def __init__(self, failing: str) -> None:
+        self.failing, self.closed = failing, False
+
+    def cursor(self) -> _SfCursor:
+        return _SfCursor(self.failing)
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class _SfConnector:
+    def __init__(self, failing: str) -> None:
+        self.failing = failing
+        self.kwargs: dict[str, object] = {}
+        self.connection: _SfConnection | None = None
+
+    def connect(self, **kwargs: object) -> _SfConnection:
+        self.kwargs = kwargs
+        self.connection = _SfConnection(self.failing)
+        return self.connection
+
+
+@pytest.mark.parametrize(
+    "failing",
+    # Une lecture indispensable (tables), et une lecture qui tolère un refus de droits :
+    # un dépassement de délai n'y devient pas « droits insuffisants ».
+    ["INFORMATION_SCHEMA.TABLES", "SHOW IMPORTED KEYS"],
+)
+async def test_requete_de_catalogue_trop_longue_code_stable_et_connexion_fermee(
+    monkeypatch: pytest.MonkeyPatch, failing: str
+) -> None:
+    """Le délai est donné au pilote : paramètre de session STATEMENT_TIMEOUT_IN_SECONDS ;
+    une requête qui le dépasse donne `collect_catalog_timeout`."""
+    from ossie_studio.databases import snowflake
+    from ossie_studio.databases.base import DbEngineError
+    from ossie_studio.databases.snowflake import SnowflakeEngine
+
+    connector = _SfConnector(failing)
+    monkeypatch.setattr(snowflake, "_driver", lambda: connector)
+    params = {"account": "acme", "username": "ossie"}
+    with pytest.raises(DbEngineError) as exc:
+        await SnowflakeEngine().read_catalog(
+            params, "mot-de-passe", schemas=None, exclusions=None, query_timeout=42
+        )
+    assert exc.value.code == "collect_catalog_timeout"
+    assert connector.kwargs["session_parameters"] == {"STATEMENT_TIMEOUT_IN_SECONDS": 42}
+    assert connector.connection is not None and connector.connection.closed

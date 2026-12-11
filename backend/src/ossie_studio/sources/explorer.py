@@ -919,6 +919,10 @@ class SourceEntries:
     # en lecture ; rien ne s'écrit dessus. `collected_by` : l'auteur de sa collecte.
     declared: bool = True
     collected_by: str = ""
+    # Non déclarée mais en attente de publication (ticket 15183a72, `sources.pending`) :
+    # le brouillon d'une autre personne sur la branche la crée. Gael : on peut la curer,
+    # copier ses documents et lire ses contrats ; la publication attend la sienne.
+    pending: bool = False
 
 
 @dataclass(frozen=True)

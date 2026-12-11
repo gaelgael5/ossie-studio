@@ -198,6 +198,17 @@ describe('Domaines (tickets a7baaaa3, 36d35a88)', () => {
     await waitFor(() => expect(calls.slice(deleted + 1).some((c) => c.method === 'GET' && c.path === BASE)).toBe(true))
   })
 
+  // Ticket 02705240 : lire le domaine suffit pour télécharger son document Ossie complet.
+  it('écran du domaine : « Télécharger le document Ossie » avec le seul droit de lire (ticket 02705240)', async () => {
+    setup('/domaines/expedition', [], { capabilities: ['curation:read'] })
+    await screen.findByRole('heading', { name: 'Expédition' })
+    const button = await screen.findByRole('button', { name: 'Télécharger le document Ossie' })
+    // Seulement des datasets virtuels : pas de choix, le fichier du document virtuel.
+    expect(button).toHaveAttribute('title', 'expedition.virtuel.ossie.yaml')
+    expect(screen.queryByRole('combobox', { name: 'Document Ossie à télécharger' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Éditer' })).toBeNull()
+  })
+
   it('écran du domaine : datasets virtuels, liens, retrait d’un dataset', async () => {
     const calls = setup('/domaines/expedition')
     expect(await screen.findByText('Datasets virtuels (2)')).toBeInTheDocument()

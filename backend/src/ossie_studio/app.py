@@ -41,6 +41,7 @@ from ossie_studio.api.cartographie_dmn_settings import (
 from ossie_studio.api.cartographie_fiches import router as api_cartographie_fiches_router
 from ossie_studio.api.cartographie_gabarits import router as api_cartographie_gabarits_router
 from ossie_studio.api.cartographie_imports import router as api_cartographie_imports_router
+from ossie_studio.api.cartographie_key_rules import router as api_cartographie_key_rules_router
 from ossie_studio.api.cartographie_liaisons import router as api_cartographie_liaisons_router
 from ossie_studio.api.cartographie_model_export import (
     router as api_cartographie_model_export_router,
@@ -105,6 +106,7 @@ from ossie_studio.api.drafts import router as api_drafts_router
 from ossie_studio.api.export_theme import router as api_export_theme_router
 from ossie_studio.api.governance import certifications_router as api_certifications_router
 from ossie_studio.api.governance import router as api_governance_router
+from ossie_studio.api.import_api_hosts import router as api_import_api_hosts_router
 from ossie_studio.api.import_contracts import router as api_import_contracts_router
 from ossie_studio.api.jslt_editor import JSLT_EDITOR_PATH
 from ossie_studio.api.jslt_editor import router as api_jslt_editor_router
@@ -153,6 +155,7 @@ from ossie_studio.branch_watch.scheduler import BranchWatcher
 from ossie_studio.branch_watch.service import KnownCommits
 from ossie_studio.cartographie import format as _carto_format  # noqa: F401 — migration au brouillon
 from ossie_studio.cartographie import trigram_cleanup as _carto_trigram  # noqa: F401 — idem
+from ossie_studio.companions import journal as companion_journal
 from ossie_studio.companions.catalog import CLAUDE, GITHUB_COPILOT, OPENAI
 from ossie_studio.companions.claude import ClaudeRuntime
 from ossie_studio.companions.copilot import CopilotRuntime
@@ -259,11 +262,13 @@ async def _purge_once(app: FastAPI) -> None:
             log.info("account_tokens_purged", count=purged)
     except Exception:
         log.warning("account_tokens_purge_failed", exc_info=True)
-    # Compagnons : sessions inactives fermées (jeton MCP révoqué), jetons périmés supprimés.
+    # Compagnons : sessions inactives fermées (jeton MCP révoqué), jetons périmés supprimés,
+    # fins de tours gardées au journal faute de connexion rangées (ticket bcdd77c6).
     try:
         await app.state.companion_sessions.close_idle()
         async with app.state.pool.acquire() as conn:
             purged = await db_purge_companion_tokens(conn)
+            await companion_journal.catch_up(conn, app.state)
         if purged:
             log.info("companion_tokens_purged", count=purged)
     except Exception:
@@ -285,7 +290,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         pool = await create_pool(settings.asyncpg_dsn())
         app.state.pool = pool
         # Le collecteur tient le raw des sources en base (ticket 8f46251b).
-        app.state.source_collector = SourceCollector(app.state.source_downloader, pool)
+        app.state.source_collector = SourceCollector(
+            app.state.source_downloader,
+            pool,
+            catalog_timeout=settings.collect_catalog_timeout_seconds,
+        )
         # Serveur d'autorisation de la surface MCP (a besoin du pool).
         app.state.oauth_endpoints = OAuthEndpoints(pool, app.state.crypto)
         await run_migrations(pool)
@@ -357,6 +366,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             sink.cancel()
         await app.state.companion_turn_jobs.close_all()
         await app.state.companion_sessions.close_all()
+        # Dernières fins de tours gardées au journal (ticket bcdd77c6), avant de fermer.
+        try:
+            async with pool.acquire() as conn:
+                await companion_journal.catch_up(conn, app.state)
+        except Exception:
+            log.warning("companion_journal_catch_up_failed", exc_info=True)
         purge.cancel()
         if worker is not None:
             worker.cancel()
@@ -454,6 +469,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_signup_settings_router)
     app.include_router(api_signup_configs_router)
     app.include_router(api_public_url_router)
+    app.include_router(api_import_api_hosts_router)
     app.include_router(api_signup_router)
     app.include_router(api_oidc_router)
     app.include_router(api_connections_router)
@@ -467,6 +483,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_referentiels_router)
     app.include_router(api_cartographie_router)
     app.include_router(api_cartographie_objects_router)
+    app.include_router(api_cartographie_key_rules_router)
     app.include_router(api_cartographie_object_tags_router)
     app.include_router(api_cartographie_object_related_router)
     app.include_router(api_cartographie_object_lock_router)

@@ -223,6 +223,29 @@ describe('Référentiels — page et onglet Modèle (ticket 829a86a7)', () => {
     expect(calls.some((c) => c.path === `${BASE}/delais/modele/apercu`)).toBe(true)
   })
 
+  it('aperçu : une propriété renommée, même imbriquée, est annoncée (ticket fdc18553)', async () => {
+    setup('/referentiels/delais/parametrage', {
+      preview: {
+        ...PREVIEW,
+        removed: [],
+        renamed: [
+          { from: 'libelle', to: 'nom', values: 37 },
+          { from: 'adresse › rue', to: 'adresse › voie', values: 12 },
+        ],
+      },
+    })
+    await screen.findByText('referentiels/delais/modele.schema.yaml', { exact: false })
+    visualChange.current = (m) => ({ ...m, title: 'Délais modifiés' })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'visuel' }))
+    expect(
+      await screen.findByText('« libelle » devient « nom » : 37 valeur(s) gardent leur donnée sous le nouveau nom.'),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText('« adresse › rue » devient « adresse › voie » : 12 valeur(s) gardent leur donnée sous le nouveau nom.'),
+    ).toBeInTheDocument()
+  })
+
   it('modèle invalide : chaque problème dit où et quoi (ticket c7407566)', async () => {
     setup('/referentiels/delais/parametrage', {
       preview: {

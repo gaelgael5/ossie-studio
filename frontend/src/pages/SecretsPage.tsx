@@ -153,6 +153,28 @@ function SecretRow({
                 {t('secretSharingUnsettled')}
               </span>
             ) : null}
+            {/* Les imports publiés qui attendent ce réglage, avant tout refus (ticket
+                666d7d9a) : nommés dans les espaces visibles, comptés ailleurs. */}
+            {secret.cited_by?.length || secret.cited_elsewhere ? (
+              <div className="muted">
+                {t('secretCitedBy')}
+                <ul>
+                  {(secret.cited_by ?? []).map((c) => (
+                    <li key={`${c.space}/${c.branch}/${c.target}/${c.owner}/${c.import}`}>
+                      {t(c.target === 'referentiel' ? 'secretCitedByReferentiel' : 'secretCitedByCarto', {
+                        space: c.space,
+                        branch: c.branch,
+                        owner: c.owner,
+                        label: c.label,
+                      })}
+                    </li>
+                  ))}
+                  {secret.cited_elsewhere ? (
+                    <li>{t('secretCitedElsewhere', { count: secret.cited_elsewhere })}</li>
+                  ) : null}
+                </ul>
+              </div>
+            ) : null}
           </td>
         </>
       ) : null}

@@ -37,6 +37,7 @@ import httpx
 import structlog
 
 from ossie_studio.databases.base import (
+    CATALOG_QUERY_TIMEOUT_SECONDS,
     CatalogRead,
     DbEngineError,
     DbEngineFormSpec,
@@ -535,6 +536,7 @@ class SalesforceEngine:
         *,
         schemas: list[str] | None,
         exclusions: list[str] | None,
+        query_timeout: float = CATALOG_QUERY_TIMEOUT_SECONDS,
     ) -> CatalogRead:
         # Une org n'a pas de catalogue SQL : sa structure est lue par l'extracteur
         # d'org, dans le format des objets Salesforce.

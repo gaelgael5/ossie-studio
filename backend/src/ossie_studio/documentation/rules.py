@@ -25,6 +25,13 @@ portée, l'état de l'original est inconnu : rien n'est signalé, jamais « disp
 d'avoir pu le vérifier. Un original qui a seulement changé n'est pas un problème : la
 copie se rafraîchit depuis l'écran.
 
+**Source en attente de publication** (ticket 15183a72, décision de Gael du 11/12/2026) :
+une copie dont la source n'est déclarée que dans le brouillon d'une autre personne sur la
+même branche (`RawContracts.pending`) n'a pas perdu son original : pas d'« original
+disparu », un avertissement `source_pending_publication` qui nomme la source. La
+publication attend la sienne. Brouillon de l'autre supprimé sans publier : « original
+disparu » revient.
+
 Le type de document `documentation` déclare cette règle au niveau « erreur » : un constat
 garde le niveau que la règle lui donne (`doc_index.rules.level_for`).
 """
@@ -33,6 +40,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from ossie_studio.contrats.format import source_exists
 from ossie_studio.contrats.raw import scoped_raw
 from ossie_studio.documentation.format import (
     NATURE_RAW_COPY,
@@ -42,6 +50,7 @@ from ossie_studio.documentation.format import (
     read_tree,
 )
 from ossie_studio.drafts.validation import Finding, Level, ParseableRule, _digest
+from ossie_studio.sources.pending import SOURCE_PENDING
 
 RULE = "documentation"
 ORIGINAL_MISSING = "documentation_original_missing"
@@ -83,6 +92,16 @@ class DocumentationRule:
             origin = document.origin
             if document.nature != NATURE_RAW_COPY or origin is None:
                 continue  # une liaison illisible est déjà une erreur de l'annexe
+            if (
+                raw is not None
+                and origin.source in raw.pending
+                and not source_exists(view, origin.source)
+            ):
+                out.append(
+                    Finding("warning", document.annex, self.name, SOURCE_PENDING,
+                            {"id": document.id, "source": origin.source},
+                            _digest(view / document.annex))
+                )  # fmt: skip
             if origin_state(view, origin, raw) != ORIGIN_MISSING:
                 continue
             args = {"id": document.id, "source": origin.source, "path": origin.path}

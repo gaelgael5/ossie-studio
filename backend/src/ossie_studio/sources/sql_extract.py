@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Iterable, Mapping
+from itertools import pairwise
 from typing import TYPE_CHECKING, Any
 
 from ossie_studio.databases.base import CatalogObject
@@ -45,9 +46,82 @@ def _slug(name: str) -> str:
     return _SLUG.sub("-", name).strip("-").lower() or "objet"
 
 
+def object_key(schema: str, name: str) -> str:
+    """Clé (nom du fichier raw et `$id`) d'un objet d'une base : `schéma.objet`, chaque
+    nom passé par `_slug`, le point qui les sépare gardé.
+
+    Décision de Gael du 11/12/2026 (ticket 37a9e957) : `RAW.SALES_ORDERS` donne
+    `raw.sales-orders` et `RAW_SALES.ORDERS` donne `raw-sales.orders`, deux objets
+    distincts ; avant, le point devenait `-` et les deux se confondaient en
+    `raw-sales-orders`. Deux noms que `_slug` confond encore (casse : `Order` et
+    `order` ; ponctuation dans un même nom : `a-b` et `a_b`) restent une collision, en
+    erreur `key_collision`, jamais départagée par un suffixe qui dépendrait de l'ordre
+    de lecture."""
+    return f"{_slug(schema)}.{_slug(name)}"
+
+
+# Au-delà, un pointeur aux points innombrables n'est cherché que sous ses trois découpes
+# les plus probables : 2^(n-1) - 1 découpes sinon.
+_MAX_KEY_PARTS = 8
+
+
+def table_keys(table: str) -> set[str]:
+    """Les clés d'objet que peut désigner un pointeur `SCHÉMA.TABLE` (`x-references`,
+    `x-depends-on`) ou `PROJET.SCHÉMA.TABLE` (projet SQL Server), sous la forme de
+    `object_key` (ticket 37a9e957).
+
+    Le pointeur joint les noms par des points, et un nom peut lui-même en contenir : sa
+    découpe n'est pas connue. Toutes les découpes en au moins deux noms sont rendues
+    (`a.b.c` : `a.b-c`, `a-b.c`, `a.b.c`) ; celle qui nomme un objet de la source est la
+    bonne, et `SpaceObjects.by_table` refuse de choisir quand plusieurs en nomment un."""
+    parts = table.split(".")
+    if len(parts) < 2:
+        return set()
+    if len(parts) > _MAX_KEY_PARTS:
+        cuts = [[1], [len(parts) - 1], list(range(1, len(parts)))]
+    else:
+        cuts = [
+            [i for i in range(1, len(parts)) if mask >> (i - 1) & 1]
+            for mask in range(1, 1 << (len(parts) - 1))
+        ]
+    keys: set[str] = set()
+    for at in cuts:
+        bounds = [0, *at, len(parts)]
+        keys.add(".".join(_slug(".".join(parts[a:b])) for a, b in pairwise(bounds)))
+    return keys
+
+
 def source_key(obj: CatalogObject) -> str:
     """Clé d'un objet dans la table de travail : `schéma.objet`."""
     return f"{obj.schema}.{obj.name}"
+
+
+def catalog_sources(objects: Iterable[CatalogObject]) -> dict[str, bytes]:
+    """Les fichiers d'origine d'une collecte de base, un par clé de travail (`source_key`).
+
+    Décision de Gael du 11/12/2026 (ticket a27e55ed) : `schéma.objet` n'est pas injective
+    dès qu'un schéma ou un nom contient un point (table `c` du schéma `a.b`, table `b.c`
+    du schéma `a` : `a.b.c` toutes les deux). Avant, la seconde écrasait la première en
+    silence avant même l'extracteur. Le fichier d'une clé disputée porte maintenant tous
+    ses objets, et l'extracteur le refuse en `key_collision` en les nommant : aucun n'est
+    écrit, l'objet raw déjà collecté sous cette clé reste tel quel, comme pour une
+    collision de clé raw (ticket 37a9e957). La forme de la clé de travail ne change pas :
+    elle se voit dans la table de travail et le compte rendu (question laissée à Gael)."""
+    groups: dict[str, list[CatalogObject]] = {}
+    for obj in objects:
+        groups.setdefault(source_key(obj), []).append(obj)
+    return {
+        key: object_to_source(same[0]) if len(same) == 1 else _collision_source(same)
+        for key, same in groups.items()
+    }
+
+
+def _collision_source(objects: list[CatalogObject]) -> bytes:
+    """L'original d'une clé de travail disputée : les objets qui la partagent, dans un
+    ordre qui ne dépend pas de la lecture du catalogue (checksum stable)."""
+    named = sorted((o.schema, o.name, o.kind) for o in objects)
+    mapping = {"collision": [{"schema": s, "name": n, "kind": k} for s, n, k in named]}
+    return (json.dumps(mapping, sort_keys=True, ensure_ascii=False) + "\n").encode("utf-8")
 
 
 def sql_schemas(
@@ -129,7 +203,7 @@ def _references_by_column(foreign_keys: list[dict[str, Any]]) -> dict[str, list[
 
 
 def _build_schema(data: dict[str, Any]) -> dict[str, Any]:
-    key = _slug(f"{data['schema']}.{data['name']}")
+    key = object_key(data["schema"], data["name"])
     schema: dict[str, Any] = {
         "$id": schema_file(key),
         "title": data["name"],
@@ -183,7 +257,10 @@ class SqlExtractor:
     il transforme des objets normalisés déjà lus en JSON Schema."""
 
     cible = CIBLE_RAW
-    version = "1.0"
+    # 1.1 : clé `schéma.objet` qui garde le point (ticket 37a9e957, décision de Gael du
+    # 11/12/2026). Toutes les sources base sont relues à la collecte suivante : chaque
+    # objet change de fichier raw, l'ancien part.
+    version = "1.1"
 
     def __init__(self, dialect: str) -> None:
         self.id = dialect
@@ -199,11 +276,19 @@ class SqlExtractor:
         from ossie_studio.sources.collect_core import schema_plugin_run
 
         present = set(context.contents)
-        # Seulement les objets encore au catalogue : une entrée donnée ici n'est plus
-        # tenue pour disparue, et le fichier raw d'un objet disparu ne partirait jamais.
-        return schema_plugin_run(
-            context, self, stale=lambda previous: _sharing_a_file(previous) & present
-        )
+
+        def stale(previous: TechManifest) -> set[str]:
+            # Version changée (clé `schéma.objet` du ticket 37a9e957) : tout est relu, et
+            # les entrées d'avant doivent rester pour que leurs anciens fichiers partent.
+            # Rendues ici, elles seraient oubliées avec leur fichier fondu
+            # (`raw-sales-orders`), que plus rien ne retirerait.
+            if previous.parsers.get(self.id) != self.version:
+                return set()
+            # Seulement les objets encore au catalogue : une entrée donnée ici n'est plus
+            # tenue pour disparue, et le fichier raw d'un objet disparu ne partirait jamais.
+            return _sharing_a_file(previous) & present
+
+        return schema_plugin_run(context, self, stale=stale)
 
     def handles(self, path: str) -> bool:
         return matches_globs(_GLOBS, path)
@@ -215,10 +300,17 @@ class SqlExtractor:
                 data = json.loads(raw)
             except json.JSONDecodeError as exc:
                 raise ParserError("unreadable", str(exc)) from exc
+            if "collision" in data:
+                # Ticket a27e55ed : plusieurs objets du catalogue pour une même clé de
+                # travail (`catalog_sources`), nommés un par un.
+                from ossie_studio.sources.collect_core import KEY_COLLISION
+
+                named = ", ".join(f"{o['name']} (schéma {o['schema']})" for o in data["collision"])
+                raise ParserError(KEY_COLLISION, f"{path}: {named}")
             schema = _build_schema(data)
             objects.append(
                 ParsedObject(
-                    key=_slug(f"{data['schema']}.{data['name']}"),
+                    key=object_key(data["schema"], data["name"]),
                     sources=[path],
                     schema=dump_schema(schema),
                 )

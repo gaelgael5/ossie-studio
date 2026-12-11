@@ -1764,3 +1764,71 @@ describe('écriture faite ailleurs pendant une modification (ticket 042e28a1)', 
     expect(screen.queryByText(/Ce type a été modifié ailleurs/)).not.toBeInTheDocument()
   })
 })
+
+describe('Identifiant généré dans le Résumé (ticket 7734ac1c)', () => {
+  const ACTIVE = 'Calculer la clé des nouveaux objets par une règle'
+  const DEFAULT_PRV = 'upper(slugify(concat([get(type(), "trigram"), "-", padleft(sequence("prv"), 5, "0")])))'
+  function withTrigram() {
+    const base = detailOf()
+    const document = { ...base.document, 'x-trigram': 'PRV' }
+    return { ...base, trigram: 'PRV', document, yaml: stringify(document) }
+  }
+  function lastBody(calls: { method: string; path: string; body?: string }[]) {
+    const put = calls.filter((c) => c.method === 'PUT').at(-1)
+    return put ? (JSON.parse(put.body!) as Record<string, unknown>) : null
+  }
+
+  it('critère 1 : activer la case préremplit la formule par défaut ; « Enregistrer » l’envoie avec le type', async () => {
+    const calls = setup({ detail: withTrigram() })
+    const user = userEvent.setup()
+    const box = await screen.findByRole('checkbox', { name: ACTIVE })
+    expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
+    await user.click(box)
+    expect(await screen.findByRole('textbox', { name: 'Formule de la clé' })).toHaveValue(DEFAULT_PRV)
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(lastBody(calls)).not.toBeNull())
+    expect(lastBody(calls)!.identifiant).toEqual({ actif: true, formule: DEFAULT_PRV })
+  })
+
+  it('un enregistrement qui ne touche pas la règle ne l’envoie pas (le serveur garde celle du fichier)', async () => {
+    const calls = setup({ detail: { ...withTrigram(), identifiant: { actif: true, formule: DEFAULT_PRV } } as ReturnType<typeof detailOf> })
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Modifier le libellé' }))
+    const input = screen.getByLabelText('Libellé')
+    await user.clear(input)
+    await user.type(input, 'Vente{enter}')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(lastBody(calls)).not.toBeNull())
+    expect(lastBody(calls)).not.toHaveProperty('identifiant')
+  })
+
+  it('critère 4 : formule refusée à l’enregistrement, le message s’affiche sous le champ', async () => {
+    setup({
+      detail: withTrigram(),
+      putError: {
+        error: 'carto_type_invalid',
+        error_args: {
+          problems: [
+            { path: 'cartographie/types/processus-de-vente.extend.yaml', code: 'key_rule_function_unknown', detail: 'inconnue', field: 'formule' },
+          ],
+        },
+      },
+    })
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('checkbox', { name: ACTIVE }))
+    const editor = await screen.findByRole('textbox', { name: 'Formule de la clé' })
+    await user.clear(editor)
+    await user.type(editor, 'inconnue(1)')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    const region = screen.getByRole('region', { name: 'Identifiant généré' })
+    expect(await within(region).findByRole('alert')).toHaveTextContent('fonction inconnue : inconnue')
+  })
+
+  it('critère 7 : sans le droit de modifier, le réglage se lit sans case à cocher', async () => {
+    setup({ capabilities: ['cartographie:read'], detail: { ...withTrigram(), identifiant: { actif: false, formule: DEFAULT_PRV } } as ReturnType<typeof detailOf> })
+    const region = await screen.findByRole('region', { name: 'Identifiant généré' })
+    expect(within(region).queryByRole('checkbox')).not.toBeInTheDocument()
+    expect(within(region).getByText(`${ACTIVE} : Non`)).toBeInTheDocument()
+    expect(within(region).getByRole('textbox', { name: 'Formule de la clé' })).toHaveAttribute('readonly')
+  })
+})

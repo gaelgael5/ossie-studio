@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import { api } from '../apiClient'
-import type { DiagramEntity, DiagramPositions, DiagramRelation, DomainDataset, DomainDetail, DomainDiagram } from '../apiClient'
+import type { DiagramEntity, DiagramPositions, DiagramRelation, DomainDataset, DomainDetail, DomainDiagram, DomainRelationship } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ClassDiagram, withCurrentPositions } from '../components/ClassDiagram'
@@ -14,7 +14,9 @@ import { useSaveShortcut, useUnsaved } from '../referentiels/unsaved'
 import { ExposeButton } from '../snapshots/ExposeButton'
 import { classDiagramKey, datasetSchemaResolver } from '../snapshots/snapshotSources'
 import type { ClassDiagramTarget } from '../snapshots/snapshotSources'
-import type { ClassItem, UrbanClassElement } from '../urbanClass'
+import type { ClassConnectDetail, ClassItem, ClassRequestDetail, UrbanClassElement } from '../urbanClass'
+import { RelationshipForm } from './DomainLinks'
+import type { RelationshipEnds } from './DomainLinks'
 
 // Diagrammes entité-relation de datasets (tickets docflow ca36a0b8, 5d908702, 947f7416 et
 // 579e0064, epic dfd37035). Le domaine fait foi : le texte est généré par le serveur à
@@ -36,6 +38,16 @@ import type { ClassItem, UrbanClassElement } from '../urbanClass'
 // la garde des modifications non enregistrées s'applique), sous la clé de rangement de
 // chaque boîte (`DiagramEntity.place`). Seul le fichier de mise en page du diagramme change
 // (ticket 05744921). Sans le droit : lecture seule, rien à enregistrer.
+//
+// Relations du domaine (ticket 9493835b) : avec le droit de modifier les domaines, le
+// diagramme du domaine écrit ses relations par le formulaire de l'onglet des datasets
+// (`RelationshipForm`). Tracer un lien d'une boîte A vers une boîte B l'ouvre prérempli
+// (A côté plusieurs, comme `from`) ; un double-clic sur une relation, ou « Modifier » dans
+// ses propriétés, l'ouvre en modification ; Suppr (demande `remove` du composant) ou
+// « Retirer » demandent confirmation puis retirent la relation du domaine. Chaque écriture
+// est suivie d'un rechargement du diagramme, les boîtes gardant leur place à l'écran. Le
+// composant n'exécute rien lui-même (`apply()` jamais appelé) ; toute autre demande de
+// structure est refusée avec un renvoi à la curation et à la fiche du dataset.
 
 /** Délai entre deux vérifications de l'empreinte, onglet visible. */
 const WATCH_INTERVAL_MS = 15_000
@@ -164,7 +176,22 @@ function End({ value, home }: { value: string; home: string }) {
   )
 }
 
-function RelationProperties({ spaceId, branchId, relation, home }: { spaceId: string; branchId: string; relation: DiagramRelation; home: string }) {
+function RelationProperties({
+  spaceId,
+  branchId,
+  relation,
+  home,
+  onEdit,
+  onRemove,
+}: {
+  spaceId: string
+  branchId: string
+  relation: DiagramRelation
+  home: string
+  /** Présents : la relation se modifie et se retire d'ici (9493835b). */
+  onEdit?: (relationship: DomainRelationship) => void
+  onRemove?: (relationship: DomainRelationship) => void
+}) {
   const { t } = useTranslation()
   const detail = useDomainDetail(spaceId, branchId, relation.kind === 'link' ? null : relation.domain)
   const relationship = relation.kind === 'relationship' ? detail.data?.relationships.find((r) => r.name === relation.name) : undefined
@@ -202,6 +229,20 @@ function RelationProperties({ spaceId, branchId, relation, home }: { spaceId: st
       <p className="muted small">
         {relation.kind === 'link' ? t('domainDiagramLinkHint') : t('domainDiagramDomainLinkHint')}
       </p>
+      {relationship && (onEdit || onRemove) ? (
+        <div className="row">
+          {onEdit ? (
+            <button type="button" className="btn btn-sm" aria-label={t('domainRelEdit', { name: relationship.name })} onClick={() => onEdit(relationship)}>
+              {t('domainDiagramRelEdit')}
+            </button>
+          ) : null}
+          {onRemove ? (
+            <button type="button" className="btn btn-sm" aria-label={t('domainDiagramRelRemoveNamed', { name: relationship.name })} onClick={() => onRemove(relationship)}>
+              {t('domainDiagramRelRemove')}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   )
 }
@@ -226,11 +267,18 @@ interface ModelDiagramProps {
    *  site tiers » et la liste de ses clichés, comme pour les autres diagrammes. `name` : le
    *  nom du diagramme dans la liste et le cadre. */
   expose?: { target: ClassDiagramTarget; name: string }
+  /** Les relations du domaine `home` se créent, se modifient et se retirent depuis le
+   *  dessin (ticket 9493835b) ; absent : le dessin n'en change aucune. */
+  editRelations?: boolean
 }
+
+/** Le formulaire de relation ouvert depuis le dessin : une nouvelle (bouts préremplis) ou
+ * une existante. */
+type RelationEditing = { current: null; ends: RelationshipEnds } | { current: DomainRelationship }
 
 /** Un diagramme de datasets, avec son panneau Propriétés : le diagramme d'un domaine, celui
  * d'un dataset et ses voisins, et les diagrammes ajoutés passent tous par ici. */
-export function ModelDiagramView({ spaceId, branchId, home, queryKey, fetch, label, empty, resetKey, saveLayout, expose }: ModelDiagramProps) {
+export function ModelDiagramView({ spaceId, branchId, home, queryKey, fetch, label, empty, resetKey, saveLayout, expose, editRelations = false }: ModelDiagramProps) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   // Le diagramme tel que le serveur le génère maintenant ; redemandé régulièrement.
@@ -302,6 +350,69 @@ export function ModelDiagramView({ spaceId, branchId, home, queryKey, fetch, lab
     setSelected(id ? id.split('#')[0] : null)
   }
 
+  // Relations du domaine (9493835b) : le domaine lu pour le formulaire, le formulaire ouvert,
+  // la relation à retirer en attente de confirmation, et ce qui est dit d'un lien refusé.
+  const domain = useDomainDetail(spaceId, branchId, editRelations ? home : null)
+  const [editing, setEditing] = useState<RelationEditing | null>(null)
+  const [removing, setRemoving] = useState<DomainRelationship | null>(null)
+  const [refusedLink, setRefusedLink] = useState<string | null>(null)
+  /** Redessine depuis le domaine écrit, les boîtes gardant leur place à l'écran. */
+  const redraw = async () => {
+    const fresh = (await watched.refetch()).data
+    if (!fresh) return
+    const extend = element.current ? withCurrentPositions(element.current, fresh.extend) : fresh.extend
+    setShown({ ...fresh, extend })
+    setSelected(null)
+  }
+  /** La relation du domaine dessinée sous cet identifiant ; undefined pour une boîte, une
+   *  référence, un lien propre au diagramme ou une relation d'un autre domaine. */
+  const relationshipOf = (id: string): DomainRelationship | undefined => {
+    const drawn = shown?.relations.find((r) => r.id === id)
+    if (!drawn || drawn.kind !== 'relationship' || drawn.domain !== home) return undefined
+    return domain.data?.relationships.find((r) => r.name === drawn.name)
+  }
+  const onConnect = (link: ClassConnectDetail) => {
+    if (!editRelations || !domain.data) return
+    const ofHome = (id: string) => shown?.entities.find((e) => e.id === id && e.found && e.domain === home)
+    const from = ofHome(link.from)
+    const to = ofHome(link.to)
+    if (!from || !to) {
+      // Une relation relie deux datasets du même domaine : une boîte d'un autre domaine (ou
+      // introuvable) n'en est pas un bout.
+      const away = from ? link.to : link.from
+      const name = shown?.entities.find((e) => e.id === away)?.dataset ?? away
+      setRefusedLink(t('domainDiagramRelOtherDomain', { domain: home, name }))
+      return
+    }
+    setRefusedLink(null)
+    setRemoving(null)
+    setEditing({ current: null, ends: { from_dataset: from.dataset, to_dataset: to.dataset } })
+  }
+  const onRequest = (request: ClassRequestDetail): boolean => {
+    if (!editRelations || request.action !== 'remove') return false
+    const ids = request.args.ids
+    if (!Array.isArray(ids) || ids.length !== 1 || typeof ids[0] !== 'string') return false
+    const found = relationshipOf(ids[0])
+    if (!found) return false
+    setEditing(null)
+    setRemoving(found)
+    return true
+  }
+  const openRelation = (id: string) => {
+    const found = editRelations ? relationshipOf(id) : undefined
+    if (!found) return
+    setRemoving(null)
+    setEditing({ current: found })
+  }
+  const remove = useMutation({
+    mutationFn: (name: string) => api.deleteDomainRelationship(spaceId, branchId, home, name),
+    onSuccess: async () => {
+      setRemoving(null)
+      await refreshAfterDraftWrite(queryClient, ['domain'])
+      await redraw()
+    },
+  })
+
   const entity = shown?.entities.find((e) => e.id === selected)
   const relation = entity ? undefined : shown?.relations.find((r) => r.id === selected)
 
@@ -349,6 +460,37 @@ export function ModelDiagramView({ spaceId, branchId, home, queryKey, fetch, lab
         </div>
       ) : null}
       <ErrorList messages={save.error ? errorMessages(t, save.error) : []} />
+      {refusedLink ? (
+        <p className="banner" role="status">
+          {refusedLink}
+        </p>
+      ) : null}
+      {editing && domain.data ? (
+        <RelationshipForm
+          key={editing.current ? `edit:${editing.current.name}` : `new:${editing.ends.from_dataset}>${editing.ends.to_dataset}`}
+          spaceId={spaceId}
+          branchId={branchId}
+          domain={domain.data}
+          current={editing.current}
+          initial={editing.current ? undefined : editing.ends}
+          onDone={(saved) => {
+            setEditing(null)
+            if (saved) void redraw()
+          }}
+        />
+      ) : null}
+      {removing ? (
+        <div className="banner row" role="alertdialog" aria-label={t('domainDiagramRelRemoveNamed', { name: removing.name })}>
+          <span>{t('domainDiagramRelRemoveConfirm', { name: removing.name })}</span>
+          <button type="button" className="btn btn-sm" onClick={() => setRemoving(null)}>
+            {t('cancelEdit')}
+          </button>
+          <BusyButton type="button" className="btn btn-sm btn-primary" busy={remove.isPending} busyText={t('domainDiagramRelRemoving')} onClick={() => remove.mutate(removing.name)}>
+            {t('domainDiagramRelRemoveAction')}
+          </BusyButton>
+        </div>
+      ) : null}
+      <ErrorList messages={remove.error ? errorMessages(t, remove.error) : []} />
       <div className="domain-diagram">
         <section className="panel domain-diagram-canvas">
           <ClassDiagram
@@ -367,6 +509,10 @@ export function ModelDiagramView({ spaceId, branchId, home, queryKey, fetch, lab
             onReady={(created) => {
               element.current = created
             }}
+            onConnect={editRelations ? onConnect : undefined}
+            onRequest={editRelations ? onRequest : undefined}
+            onOpen={editRelations ? openRelation : undefined}
+            refusedNote={editRelations ? t('domainDiagramStructureElsewhere') : undefined}
           />
           <p className="muted small">{t('domainDiagramLegend')}</p>
         </section>
@@ -374,7 +520,16 @@ export function ModelDiagramView({ spaceId, branchId, home, queryKey, fetch, lab
           <h3>{t('domainDiagramProperties')}</h3>
           {!entity && !relation ? <p className="muted small">{t('domainDiagramSelectHint')}</p> : null}
           {entity ? <EntityProperties spaceId={spaceId} branchId={branchId} entity={entity} home={home} /> : null}
-          {relation ? <RelationProperties spaceId={spaceId} branchId={branchId} relation={relation} home={home} /> : null}
+          {relation ? (
+            <RelationProperties
+              spaceId={spaceId}
+              branchId={branchId}
+              relation={relation}
+              home={home}
+              onEdit={editRelations && relation.domain === home ? (found) => setEditing({ current: found }) : undefined}
+              onRemove={editRelations && relation.domain === home ? setRemoving : undefined}
+            />
+          ) : null}
         </aside>
       </div>
     </div>
@@ -382,8 +537,21 @@ export function ModelDiagramView({ spaceId, branchId, home, queryKey, fetch, lab
 }
 
 /** Le diagramme du domaine entier (ticket ca36a0b8). `canWrite` : sa mise en page se range
- * (2edcc93e). */
-export function DomainDiagramView({ spaceId, branchId, name, canWrite = false }: { spaceId: string; branchId: string; name: string; canWrite?: boolean }) {
+ * (2edcc93e). `canEditRelations` : ses relations se tracent, se modifient et se retirent
+ * depuis le dessin (9493835b). */
+export function DomainDiagramView({
+  spaceId,
+  branchId,
+  name,
+  canWrite = false,
+  canEditRelations = false,
+}: {
+  spaceId: string
+  branchId: string
+  name: string
+  canWrite?: boolean
+  canEditRelations?: boolean
+}) {
   const { t } = useTranslation()
   return (
     <ModelDiagramView
@@ -395,6 +563,7 @@ export function DomainDiagramView({ spaceId, branchId, name, canWrite = false }:
       saveLayout={canWrite ? (positions) => api.saveDomainDiagramLayout(spaceId, branchId, name, positions) : undefined}
       label={t('domainDiagram')}
       expose={{ target: { kind: 'domain', domain: name }, name: t('domainDiagramSnapshotName', { name }) }}
+      editRelations={canEditRelations}
       empty={
         <>
           {t('domainDiagramEmpty')} <Link to="/curation">{t('domainGoCuration')}</Link>
@@ -406,8 +575,24 @@ export function DomainDiagramView({ spaceId, branchId, name, canWrite = false }:
 
 /** Le diagramme consultable depuis un dataset : lui et ses voisins directs (ticket
  * 947f7416). Un dataset qui n'est plus dans le domaine (lien périmé) : le refus du serveur
- * est dit, l'écran n'est pas vide. */
-export function DatasetDiagramView({ spaceId, branchId, name, dataset, canWrite = false }: { spaceId: string; branchId: string; name: string; dataset: string; canWrite?: boolean }) {
+ * est dit, l'écran n'est pas vide. `canEditRelations` : ses relations se tracent, se
+ * modifient et se retirent depuis le dessin, comme sur le diagramme du domaine (92480ae3) ;
+ * un voisin dont le seul lien est retiré quitte le diagramme au redessin. */
+export function DatasetDiagramView({
+  spaceId,
+  branchId,
+  name,
+  dataset,
+  canWrite = false,
+  canEditRelations = false,
+}: {
+  spaceId: string
+  branchId: string
+  name: string
+  dataset: string
+  canWrite?: boolean
+  canEditRelations?: boolean
+}) {
   const { t } = useTranslation()
   return (
     <ModelDiagramView
@@ -420,6 +605,7 @@ export function DatasetDiagramView({ spaceId, branchId, name, dataset, canWrite 
       label={t('domainDatasetDiagramOf', { name: dataset })}
       empty={t('domainDiagramEmpty')}
       expose={{ target: { kind: 'dataset', domain: name, dataset }, name: t('domainDatasetDiagramOf', { name: dataset }) }}
+      editRelations={canEditRelations}
     />
   )
 }

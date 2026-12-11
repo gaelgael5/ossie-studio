@@ -16,6 +16,7 @@ from ossie_studio.sources.explorer import (
     clear_caches,
     schema_refs,
 )
+from ossie_studio.sources.explorer_detail import SpaceObjects
 from ossie_studio.sources.explorer_graph import MAX_NODES, ReferenceGraph
 from tests.raw_helpers import forge_collect
 from tests.space_fixture import ApiSpace, make_api_space
@@ -456,6 +457,78 @@ def test_cle_etrangere_absente_de_sa_source_reste_externe_meme_si_une_autre_sour
     assert _incoming_of(graph, ("a-prod", "public-customers.schema.yaml")) == [
         ("a-prod", "public-orders.schema.yaml")
     ]
+
+
+# --- Ticket 37a9e957 : la clé d'un objet d'une base garde le point schéma/objet ----------
+
+
+def _warehouse() -> SourceEntries:
+    """`RAW.SALES_ORDERS` et `RAW_SALES.ORDERS` sont deux objets ; `RAW.ORDERS$2024`
+    a une clé (`raw.orders-2024`) que l'ancienne résolution ne retrouvait pas."""
+    lines = _db_object(
+        "raw.lines.schema.yaml",
+        "LINES",
+        (
+            SchemaRef("SO_ID", "foreign_key", "RAW.SALES_ORDERS", "1"),
+            SchemaRef("O_ID", "foreign_key", "RAW_SALES.ORDERS", "0..1"),
+            SchemaRef("Y_ID", "foreign_key", "RAW.ORDERS$2024", "0..1"),
+        ),
+    )
+    view = _db_object(
+        "raw.v-orders.schema.yaml",
+        "V_ORDERS",
+        (
+            SchemaRef("", "depends_on", "RAW_SALES.ORDERS", ""),
+            SchemaRef("", "depends_on", "RAW.ORDERS$2024", ""),
+        ),
+        kind="view",
+    )
+    objects = [
+        _db_object("raw.sales-orders.schema.yaml", "SALES_ORDERS"),
+        _db_object("raw-sales.orders.schema.yaml", "ORDERS"),
+        _db_object("raw.orders-2024.schema.yaml", "ORDERS$2024"),
+        lines,
+        view,
+    ]
+    return SourceEntries("snow", "snow", "snowflake", "DB", True, objects, [])
+
+
+def test_cles_etrangeres_et_dependances_visent_le_bon_objet_sous_la_nouvelle_cle() -> None:
+    """Critère 3 du ticket 37a9e957 : chaque pointeur vise son objet, jamais l'autre."""
+    space = SpaceObjects([_warehouse()], "origin")
+    for table, file in (
+        ("RAW.SALES_ORDERS", "raw.sales-orders.schema.yaml"),
+        ("RAW_SALES.ORDERS", "raw-sales.orders.schema.yaml"),
+        ("RAW.ORDERS$2024", "raw.orders-2024.schema.yaml"),
+    ):
+        found = space.by_table(table, "snow")
+        assert found is not None and found.file == file, table
+    graph = ReferenceGraph([_warehouse()], "origin")
+    built = graph.build(("snow", "raw.lines.schema.yaml"), 1, "outgoing")
+    assert built is not None
+    assert sorted(e["to"] for e in built["edges"]) == [
+        "snow/raw-sales.orders.schema.yaml",
+        "snow/raw.orders-2024.schema.yaml",
+        "snow/raw.sales-orders.schema.yaml",
+    ]
+    assert [d["file"] for d in graph.descendants(("snow", "raw.v-orders.schema.yaml"))] == [
+        "raw-sales.orders.schema.yaml",
+        "raw.orders-2024.schema.yaml",
+    ]
+
+
+def test_pointeur_que_deux_decoupes_attribuent_a_deux_objets_reste_sans_cible() -> None:
+    """`A.B.C` désigne aussi bien le schéma `A` et la table `B.C` que le schéma `A.B` et
+    la table `C` : quand les deux existent, aucune flèche plutôt qu'une fausse."""
+    objects = [
+        _db_object("a.b-c.schema.yaml", "B.C"),
+        _db_object("a-b.c.schema.yaml", "C"),
+        _db_object("a.d.schema.yaml", "D"),
+    ]
+    space = SpaceObjects([SourceEntries("db", "db", "postgres", "DB", True, objects, [])], "x")
+    assert space.by_table("A.B.C", "db") is None
+    found = space.by_table("A.D", "db")
+    assert found is not None and found.file == "a.d.schema.yaml"
 
 
 def _code(slug: str, *objects: ExplorerObject) -> SourceEntries:

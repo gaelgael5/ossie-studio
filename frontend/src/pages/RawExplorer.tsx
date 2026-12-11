@@ -171,6 +171,13 @@ function kindGlyph(kind: string): string {
   }
 }
 
+/** Les paramètres de l'adresse qui désignent le diagramme de classes ouvert (ticket d3011223) :
+ * en changer avec une mise en page non enregistrée, c'est le quitter. Ouvrir une classe depuis
+ * le diagramme garde le centre (`center`) : ce n'est pas le quitter. Sans `center` dans
+ * l'adresse, le centre est l'objet sélectionné (`source`, `sel`). */
+const CLASS_DIAGRAM_PARAMS = ['tab', 'view', 'rendu', 'mode', 'center'] as const
+const CLASS_DIAGRAM_PARAMS_BY_SELECTION = [...CLASS_DIAGRAM_PARAMS, 'source', 'sel'] as const
+
 export function RawExplorer({
   spaceId,
   branchId,
@@ -363,9 +370,13 @@ export function RawExplorer({
   })
   const sourceList = useMemo(() => sources.data?.sources ?? [], [sources.data])
   const current: RawExplorerSource | undefined = sourceList.find((s) => s.slug === sourceSlug)
-  // Collectée dans l'espace mais déclarée dans le brouillon d'un autre (ticket 490a4b3c) :
-  // explorable par qui a `sources:read`, sans aucun geste d'écriture.
-  const readOnly = current?.declared === false
+  // Collectée dans l'espace mais pas déclarée dans la vue (ticket 490a4b3c) : explorable
+  // par qui a `sources:read`, sans aucun geste d'écriture. Sauf une source en attente de
+  // publication, déclarée dans le brouillon d'une autre personne (décision de Gael,
+  // ticket 15183a72) : elle se cure, et la publication attendra la sienne.
+  const readOnly = current?.declared === false && !current.pending
+  // Valeur du contexte : `'pending'` ouvre la curation, pas les ancres ni la mise en page.
+  const readOnlyScope: boolean | 'pending' = current?.declared === false ? (current.pending ? 'pending' : true) : false
 
   // Configuration de la source (manifeste) : ses répertoires exclus se voient
   // dans l'arbre et se règlent d'ici. Les exclusions ne valent que pour une
@@ -695,7 +706,7 @@ export function RawExplorer({
     const back = () => go({ open: null, sel: opened })
     if (isDiagramSelection(opened)) {
       return (
-        <RawReadOnlyContext.Provider value={readOnly}>
+        <RawReadOnlyContext.Provider value={readOnlyScope}>
         <RawDiagramPage
           spaceId={spaceId}
           branchId={branchId}
@@ -710,7 +721,7 @@ export function RawExplorer({
     }
     if (isContractSelection(opened)) {
       return (
-        <RawReadOnlyContext.Provider value={readOnly}>
+        <RawReadOnlyContext.Provider value={readOnlyScope}>
         <RawContractPage
           spaceId={spaceId}
           branchId={branchId}
@@ -726,7 +737,7 @@ export function RawExplorer({
     }
     if (!isObjectSelection(opened)) {
       return (
-        <RawReadOnlyContext.Provider value={readOnly}>
+        <RawReadOnlyContext.Provider value={readOnlyScope}>
         <RawDocumentPage
           spaceId={spaceId}
           branchId={branchId}
@@ -740,7 +751,7 @@ export function RawExplorer({
     const folderParams = new URLSearchParams(params)
     folderParams.delete('open')
     return (
-      <RawReadOnlyContext.Provider value={readOnly}>
+      <RawReadOnlyContext.Provider value={readOnlyScope}>
       <RawExclusive
         // La source dans la clé (ticket 81530fc2) : deux sources peuvent avoir un objet du
         // même nom ; sans elle, l'onglet choisi passait de l'un à l'autre.
@@ -778,7 +789,7 @@ export function RawExplorer({
   }
 
   return (
-    <RawReadOnlyContext.Provider value={readOnly}>
+    <RawReadOnlyContext.Provider value={readOnlyScope}>
       <ErrorList messages={messages} />
       <div
         ref={frame}
@@ -828,8 +839,11 @@ export function RawExplorer({
                   <span className="raw-tree-glyph">SRC</span>
                   {s.label}
                   {s.declared === false ? (
-                    <span className="pill raw-undeclared-pill" title={t('rawUndeclared', { who: s.collected_by || '?' })}>
-                      {t('rawUndeclaredPill')}
+                    <span
+                      className="pill raw-undeclared-pill"
+                      title={t(s.pending ? 'rawPending' : 'rawUndeclared', { who: s.collected_by || '?' })}
+                    >
+                      {t(s.pending ? 'rawPendingPill' : 'rawUndeclaredPill')}
                     </span>
                   ) : null}
                   <span className="raw-count">
@@ -1122,9 +1136,9 @@ export function RawExplorer({
                 </p>
               ) : null}
               <CollectLine source={tree.data ?? current} />
-              {readOnly ? (
+              {current.declared === false ? (
                 <p className="raw-undeclared muted" role="note">
-                  {t('rawUndeclared', { who: current.collected_by || '?' })}
+                  {t(current.pending ? 'rawPending' : 'rawUndeclared', { who: current.collected_by || '?' })}
                 </p>
               ) : null}
               {exclusionsApply && path && declaredSource ? (
@@ -1186,7 +1200,9 @@ export function RawExplorer({
                     type="button"
                     className={`btn btn-sm${classView ? ' btn-primary' : ''}`}
                     aria-pressed={classView}
-                    onClick={() => go({ rendu: 'classes' }, true)}
+                    // Le centre est écrit dans l'adresse : il désigne le diagramme, et la garde
+                    // d'une mise en page non enregistrée (ticket d3011223) le surveille.
+                    onClick={() => go({ rendu: 'classes', center: `${graphCenter.slug}/${graphCenter.file}` }, true)}
                   >
                     {t('rawViewClassDiagram')}
                   </button>
@@ -1197,6 +1213,7 @@ export function RawExplorer({
                     branchId={branchId}
                     mode={mode}
                     center={graphCenter}
+                    leaveParams={centerParam ? CLASS_DIAGRAM_PARAMS : CLASS_DIAGRAM_PARAMS_BY_SELECTION}
                     onOpen={(c) =>
                       go({
                         source: c.slug,

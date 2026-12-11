@@ -4,6 +4,7 @@ import re
 import uuid
 from typing import Annotated
 
+import asyncpg
 import structlog
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict
@@ -51,6 +52,7 @@ from ossie_studio.sources.paths import (
     is_valid_source_slug,
     source_rel_dir,
 )
+from ossie_studio.sources.pending import db_pending_sources
 from ossie_studio.sources.raw_reads import db_raw_docs, db_raw_schemas
 from ossie_studio.sources.tri import TRI_KINDS, TRI_TARGETS
 from ossie_studio.spaces.branch_service import db_get_branch
@@ -168,6 +170,7 @@ def _workdir_error(exc: WorkdirError) -> ApiError:
 
 
 async def _require_declared(
+    conn: asyncpg.Connection,
     workdir: DraftWorkdir,
     space: GitSpace,
     branch_slug: str,
@@ -175,11 +178,12 @@ async def _require_declared(
     token: str | None,
     slug: str,
 ) -> None:
-    """Retenir crée un asset dans le brouillon : seulement pour une source que la vue
-    de la personne déclare (son manifeste y est). Le raw vit en base pour tout l'espace
-    et l'Explorateur montre aussi les sources déclarées dans le brouillon d'un autre
-    (ticket 490a4b3c) : sans cette garde, retenir un de leurs objets écrirait des assets
-    pour une source que la vue ne connaît pas. Ouvrir ce geste est à demander à Gael."""
+    """Retenir crée un asset dans le brouillon : pour une source que la vue de la
+    personne déclare (son manifeste y est), ou en attente de publication pour elle
+    (déclarée dans le brouillon d'une autre personne sur la même branche : décision de
+    Gael du 11/12/2026, ticket 15183a72 ; la publication attendra celle de la source).
+    Une source que seule la base connaît, sans brouillon qui la déclare (ticket
+    490a4b3c), reste refusée : ses assets seraient orphelins."""
     manifest = f"{source_rel_dir(slug)}/{MANIFEST_FILENAME}"
     try:
         declared = await workdir.read_branch(
@@ -188,7 +192,9 @@ async def _require_declared(
         )  # fmt: skip
     except WorkdirError as exc:
         raise _workdir_error(exc) from None
-    if not declared:
+    if declared:
+        return
+    if slug not in await db_pending_sources(conn, space.id, workdir.branch_id, workdir.user_id):
         raise ApiError("source_not_found", status_code=404, slug=slug)
 
 
@@ -489,7 +495,7 @@ async def retain_source_asset(
     _check(slug, body.path)
     branch_slug = await _branch_slug(conn, space_id, branch_id)
     space, username, token = await space_credentials(conn, crypto, space_id)
-    await _require_declared(workdir, space, branch_slug, username, token, slug)
+    await _require_declared(conn, workdir, space, branch_slug, username, token, slug)
     try:
         retained = await workdir.read_branch(
             space.id, branch_slug, space.repo_url, username, token,
@@ -541,7 +547,7 @@ async def retain_source_assets(
         _check(slug, path)
     branch_slug = await _branch_slug(conn, space_id, branch_id)
     space, username, token = await space_credentials(conn, crypto, space_id)
-    await _require_declared(workdir, space, branch_slug, username, token, slug)
+    await _require_declared(conn, workdir, space, branch_slug, username, token, slug)
     try:
         result = await curation_actions.retain_many(
             _target(workdir, space, branch_slug, username, token, user), slug, body.paths

@@ -19,6 +19,15 @@ voisins, même profondeur de 1 à 3, même plafond de 40 objets, mêmes droits) 
   l'index a lue dans le schéma (`1`, `0..1`, `1..*`, `*` pour un tableau) ;
 - un type externe non collecté = une classe vide marquée `<<external>>`, sans référence
   (il n'y a pas d'objet à lire).
+
+Mise en page (ticket d3011223, décision de Gael du 11 décembre 2026 dans 27b4eb50) : elle
+n'est pas rangée dans raw, elle est rejouée sur le diagramme recalculé. Chaque boîte a une
+clé stable d'une collecte à l'autre (`DiagramClass.place`, l'identifiant de son nœud dans le
+graphe) ; `ClassDiagram.extend(positions)` rejoue des positions rangées par clé,
+`ClassDiagram.positions(extend)` les relit dans l'annexe rendue par le composant, comme
+`domains/diagram.py` le fait pour un domaine. Le rangement lui-même attend la réponse de
+Gael (il s'oppose à `docs/regle-git-source-de-verite.md`) : aujourd'hui la route ne passe
+aucune position.
 """
 
 from __future__ import annotations
@@ -28,7 +37,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from ossie_studio.diagram_text import EXTEND_VERSION, INDENT, box_id, box_label
+from ossie_studio.diagram_text import EXTEND_VERSION, INDENT, box_id, box_label, position_of
 from ossie_studio.sources.explorer_detail import REF_INHERITS
 
 CLASS_HEADER = "classDiagram"
@@ -66,6 +75,10 @@ class DiagramClass:
     title: str
     external: bool
     folder: str = ""  # dossier de l'objet dans l'arbre de l'explorateur (selon le mode)
+    # Clé de rangement de sa position (ticket d3011223) : l'identifiant de son nœud dans le
+    # graphe des références, `<source>/<fichier>` (ou `<source>/ext:<nom>` pour un type
+    # externe). Stable d'une collecte à l'autre, contrairement à `id`, tiré du titre.
+    place: str = ""
 
     @property
     def key(self) -> str:
@@ -82,24 +95,47 @@ class ClassDiagram:
     truncated: bool  # plafond du graphe atteint : l'écran propose de filtrer
     classes: tuple[DiagramClass, ...]
 
-    def extend(self) -> dict[str, Any]:
+    def extend(self, positions: Mapping[str, Any] | None = None) -> dict[str, Any]:
         """L'annexe à donner au composant avec le texte : chaque classe collectée tire son
-        contenu de l'objet qu'elle référence. Aucune position : le composant place les
-        boîtes (la mise en page d'un diagramme raw n'est pas conservée, ticket 27b4eb50)."""
+        contenu de l'objet qu'elle référence, et porte la position rangée sous sa clé
+        (`place`) s'il y en a une. C'est le rejeu décidé par Gael le 11 décembre 2026
+        (ticket 27b4eb50, réalisation d3011223) : une boîte connue reprend sa place, une
+        boîte nouvelle n'a pas de position et le composant la place sans chevaucher les
+        autres (contrat, `annexe.positions`), une position dont l'objet n'est plus dans le
+        diagramme n'y est pas. Sans positions, aucune : le composant place tout."""
+        found = positions or {}
         items: dict[str, Any] = {}
         for c in self.classes:
-            if c.external:
-                continue
-            items[c.id] = {
-                "contenu": CONTENT_REFERENCE,
-                "reference": {"cle": c.key, "type": REFERENCE_RAW, "nom": c.title},
-            }
+            entry: dict[str, Any] = {}
+            if not c.external:
+                entry["contenu"] = CONTENT_REFERENCE
+                entry["reference"] = {"cle": c.key, "type": REFERENCE_RAW, "nom": c.title}
+            position = position_of(found.get(c.place)) if c.place else None
+            if position is not None:
+                entry["position"] = position
+            if entry:
+                items[c.id] = entry
         return {"version": EXTEND_VERSION, "items": items}
 
-    def payload(self) -> dict[str, Any]:
+    def positions(self, extend: Any) -> dict[str, dict[str, float | int]]:
+        """Les positions à ranger, par clé de boîte (`place`), d'après l'annexe rendue par
+        le composant. Tout le reste de l'annexe est ignoré : seule la mise en page se
+        garde, le contenu des boîtes vient toujours de raw."""
+        items = extend.get("items") if isinstance(extend, Mapping) else None
+        if not isinstance(items, Mapping):
+            return {}
+        out: dict[str, dict[str, float | int]] = {}
+        for c in self.classes:
+            entry = items.get(c.id)
+            position = position_of(entry.get("position")) if isinstance(entry, Mapping) else None
+            if position is not None and c.place:
+                out[c.place] = position
+        return out
+
+    def payload(self, positions: Mapping[str, Any] | None = None) -> dict[str, Any]:
         return {
             "mermaid": self.mermaid,
-            "extend": self.extend(),
+            "extend": self.extend(positions),
             "center": self.center,
             "depth": self.depth,
             "truncated": self.truncated,
@@ -111,6 +147,8 @@ class ClassDiagram:
                     "title": c.title,
                     "external": c.external,
                     "folder": c.folder,
+                    # Clé sous laquelle se range la place de cette boîte (d3011223).
+                    "place": c.place,
                 }
                 for c in self.classes
             ],
@@ -189,7 +227,7 @@ def class_diagram(graph: Mapping[str, Any]) -> ClassDiagram:
         ids[node_id] = class_id
         classes.append(
             DiagramClass(class_id, str(node.get("slug") or ""), str(node.get("file") or ""),
-                         title, external, str(node.get("folder") or ""))
+                         title, external, str(node.get("folder") or ""), node_id)
         )  # fmt: skip
         lines += _class(box_label(class_id, title), external)
     for edge in graph.get("edges") or []:

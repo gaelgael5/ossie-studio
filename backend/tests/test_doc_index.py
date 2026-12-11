@@ -158,6 +158,28 @@ def test_types_modeles_referentiels_domaines() -> None:
     assert index_file("domaines/ventes.ossie.yaml", b"version: 1\n").facts is None
 
 
+def test_secret_cite_par_une_declaration_d_import_par_api() -> None:
+    """Ticket 666d7d9a : l'index garde le secret cité par la déclaration d'un import par
+    API, d'un référentiel comme d'un type de la cartographie ; rien pour un autre fichier
+    du dossier, un import de fichier ou une déclaration illisible."""
+    declaration = b"format: rest\nlabel: Pays\nsecret: jeton-pays\n"
+    cited = {"import_secret": {"secret": "jeton-pays", "label": "Pays"}}
+    referentiel = index_file("referentiels/pays/imports/api.yaml", declaration).facts
+    assert referentiel == {"referentiel_import": {"error": None}, **cited}
+    assert index_file("cartographie/imports/application/api.yaml", declaration).facts == cited
+    graphql = b"format: graphql\nsecret: jeton-pays\n"
+    graphql_facts = index_file("cartographie/imports/application/gql.yaml", graphql).facts
+    assert graphql_facts == {"import_secret": {"secret": "jeton-pays", "label": "gql"}}
+    for path, data in (
+        ("cartographie/imports/application/api.provenance.yaml", declaration),
+        ("cartographie/imports/application/csv.yaml", b"format: csv\nsecret: jeton-pays\n"),
+        ("cartographie/imports/application/api.yaml", b"format: [\n"),
+        ("cartographie/imports/application/api.yaml", b"format: rest\n"),
+        ("referentiels/pays/api.yaml", declaration),
+    ):
+        assert not (index_file(path, data).facts or {}).get("import_secret"), path
+
+
 def test_fichier_inconnu_ou_illisible() -> None:
     assert index_file("README.md", b"# x").keys == ["path:README.md"]
     broken = index_file(APP, b"cle: [ouvert\n")

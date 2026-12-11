@@ -13,7 +13,11 @@ from typing import Any
 import asyncpg
 import structlog
 
-from ossie_studio.databases.base import DatabaseEngine, DbEngineError
+from ossie_studio.databases.base import (
+    CATALOG_QUERY_TIMEOUT_SECONDS,
+    DatabaseEngine,
+    DbEngineError,
+)
 from ossie_studio.databases.salesforce import QUOTA_EXHAUSTED, SalesforceSession
 from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.models import GitSpace
@@ -80,7 +84,7 @@ from ossie_studio.sources.schema_resolve import (
     read_project_map,
     resolve_source_schemas,
 )
-from ossie_studio.sources.sql_extract import object_to_source, source_key, sql_extractor
+from ossie_studio.sources.sql_extract import catalog_sources, sql_extractor
 from ossie_studio.spaces.workdir import WorkdirError
 from ossie_studio.tree_guard import crosses_link
 
@@ -421,12 +425,21 @@ class SourceCollector:
     lance. La collecte n'écrit rien dans le dépôt de travail ni dans le brouillon
     (ticket 1e5b3664) : c'est une action partagée, dont le résultat se lit en base."""
 
-    def __init__(self, downloader: SourceDownloader, pool: asyncpg.Pool) -> None:
+    def __init__(
+        self,
+        downloader: SourceDownloader,
+        pool: asyncpg.Pool,
+        *,
+        catalog_timeout: float = CATALOG_QUERY_TIMEOUT_SECONDS,
+    ) -> None:
         # La copie de travail n'est plus fixée ici : chaque collecte reçoit celle de la
         # personne qui la lance (DraftWorkdir), pour vérifier que sa vue déclare encore
         # la source (`require_manifest`) ; elle n'y écrit rien.
         self._downloader = downloader
         self._pool = pool
+        # Délai d'une requête de lecture du catalogue d'une base (ticket 098123c3,
+        # réglage `collect_catalog_timeout_seconds`).
+        self.catalog_timeout = catalog_timeout
         self._locks: dict[str, asyncio.Lock] = {}
 
     def _lock(self, key: str) -> asyncio.Lock:
@@ -1045,11 +1058,15 @@ class SourceCollector:
             progress.enter("download")
             try:
                 read = await engine.read_catalog(
-                    db_params, secret_value, schemas=schemas, exclusions=exclusions
+                    db_params,
+                    secret_value,
+                    schemas=schemas,
+                    exclusions=exclusions,
+                    query_timeout=self.catalog_timeout,
                 )
             except DbEngineError as exc:
                 raise CollectionError(exc.code) from None
-            source_files = {source_key(obj): object_to_source(obj) for obj in read.objects}
+            source_files = catalog_sources(read.objects)
             report = await self._run(
                 workdir=workdir,
                 space=space,

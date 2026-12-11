@@ -1,0 +1,1700 @@
+{
+  "wsdl20": {
+    "kind": "wsdl",
+    "name": "ServiceElements",
+    "description": "Les éléments de test, en WSDL 2.0.",
+    "services": [
+      {
+        "name": "ServiceElements",
+        "description": "Le service des éléments de test.",
+        "ports": [
+          {
+            "name": "ElementsEndpoint",
+            "address": "https://soap.exemple.test/elements",
+            "protocol": "SOAP 1.2",
+            "style": ""
+          }
+        ]
+      }
+    ],
+    "interfaces": [
+      {
+        "name": "InterfaceElements",
+        "description": "Les opérations sur les éléments.",
+        "operations": [
+          {
+            "name": "LireElement",
+            "label": "LireElement",
+            "description": "Lit un élément par son identifiant.",
+            "action": "urn:exemple:LireElement",
+            "input": {
+              "name": "LireElementRequete",
+              "message": "LireElementRequete",
+              "undescribed": false,
+              "parts": [
+                {
+                  "name": "",
+                  "type": {
+                    "before": "",
+                    "name": "LireElementRequete",
+                    "after": "",
+                    "anchor": "wsdl-element-LireElementRequete",
+                    "undescribed": false
+                  },
+                  "structure": {
+                    "base": null,
+                    "derivation": "",
+                    "content": null,
+                    "fields": [
+                      {
+                        "name": "identifiant",
+                        "type": {
+                          "before": "",
+                          "name": "string",
+                          "after": "",
+                          "anchor": "",
+                          "undescribed": false
+                        },
+                        "required": true,
+                        "repeated": false,
+                        "choice": false,
+                        "attribute": false,
+                        "description": "",
+                        "restriction": null,
+                        "fields": []
+                      }
+                    ],
+                    "restriction": null
+                  }
+                }
+              ]
+            },
+            "output": {
+              "name": "LireElementReponse",
+              "message": "LireElementReponse",
+              "undescribed": false,
+              "parts": [
+                {
+                  "name": "",
+                  "type": {
+                    "before": "",
+                    "name": "LireElementReponse",
+                    "after": "",
+                    "anchor": "wsdl-element-LireElementReponse",
+                    "undescribed": false
+                  },
+                  "structure": {
+                    "base": null,
+                    "derivation": "",
+                    "content": null,
+                    "fields": [
+                      {
+                        "name": "element",
+                        "type": {
+                          "before": "",
+                          "name": "Element",
+                          "after": "",
+                          "anchor": "wsdl-type-Element",
+                          "undescribed": false
+                        },
+                        "required": true,
+                        "repeated": false,
+                        "choice": false,
+                        "attribute": false,
+                        "description": "",
+                        "restriction": null,
+                        "fields": []
+                      }
+                    ],
+                    "restriction": null
+                  }
+                }
+              ]
+            },
+            "faults": [
+              {
+                "name": "ErreurElement",
+                "message": "ErreurElement",
+                "undescribed": false,
+                "parts": [
+                  {
+                    "name": "",
+                    "type": {
+                      "before": "",
+                      "name": "ErreurElement",
+                      "after": "",
+                      "anchor": "wsdl-element-ErreurElement",
+                      "undescribed": false
+                    },
+                    "structure": {
+                      "base": null,
+                      "derivation": "",
+                      "content": null,
+                      "fields": [
+                        {
+                          "name": "raison",
+                          "type": {
+                            "before": "",
+                            "name": "string",
+                            "after": "",
+                            "anchor": "",
+                            "undescribed": false
+                          },
+                          "required": true,
+                          "repeated": false,
+                          "choice": false,
+                          "attribute": false,
+                          "description": "",
+                          "restriction": null,
+                          "fields": []
+                        }
+                      ],
+                      "restriction": null
+                    }
+                  }
+                ]
+              }
+            ],
+            "pattern": "in-out"
+          },
+          {
+            "name": "CreerElement",
+            "label": "CreerElement",
+            "description": "",
+            "action": "",
+            "input": {
+              "name": "CreerElementRequete",
+              "message": "CreerElementRequete",
+              "undescribed": false,
+              "parts": [
+                {
+                  "name": "",
+                  "type": {
+                    "before": "",
+                    "name": "CreerElementRequete",
+                    "after": "",
+                    "anchor": "wsdl-element-CreerElementRequete",
+                    "undescribed": false
+                  },
+                  "structure": {
+                    "base": null,
+                    "derivation": "",
+                    "content": null,
+                    "fields": [
+                      {
+                        "name": "element",
+                        "type": {
+                          "before": "",
+                          "name": "Element",
+                          "after": "",
+                          "anchor": "wsdl-type-Element",
+                          "undescribed": false
+                        },
+                        "required": true,
+                        "repeated": false,
+                        "choice": false,
+                        "attribute": false,
+                        "description": "",
+                        "restriction": null,
+                        "fields": []
+                      }
+                    ],
+                    "restriction": null
+                  }
+                }
+              ]
+            },
+            "output": {
+              "name": "CreerElementReponse",
+              "message": "CreerElementReponse",
+              "undescribed": false,
+              "parts": [
+                {
+                  "name": "",
+                  "type": {
+                    "before": "",
+                    "name": "CreerElementReponse",
+                    "after": "",
+                    "anchor": "wsdl-element-CreerElementReponse",
+                    "undescribed": false
+                  },
+                  "structure": {
+                    "base": {
+                      "before": "",
+                      "name": "Element",
+                      "after": "",
+                      "anchor": "wsdl-type-Element",
+                      "undescribed": false
+                    },
+                    "derivation": "type",
+                    "content": null,
+                    "fields": [
+                      {
+                        "name": "identifiant",
+                        "type": {
+                          "before": "",
+                          "name": "string",
+                          "after": "",
+                          "anchor": "",
+                          "undescribed": false
+                        },
+                        "required": true,
+                        "repeated": false,
+                        "choice": false,
+                        "attribute": false,
+                        "description": "",
+                        "restriction": null,
+                        "fields": []
+                      },
+                      {
+                        "name": "libelle",
+                        "type": {
+                          "before": "",
+                          "name": "string",
+                          "after": "",
+                          "anchor": "",
+                          "undescribed": false
+                        },
+                        "required": false,
+                        "repeated": false,
+                        "choice": false,
+                        "attribute": false,
+                        "description": "",
+                        "restriction": null,
+                        "fields": []
+                      },
+                      {
+                        "name": "statut",
+                        "type": {
+                          "before": "",
+                          "name": "StatutElement",
+                          "after": "",
+                          "anchor": "wsdl-type-StatutElement",
+                          "undescribed": false
+                        },
+                        "required": true,
+                        "repeated": false,
+                        "choice": false,
+                        "attribute": false,
+                        "description": "",
+                        "restriction": null,
+                        "fields": []
+                      }
+                    ],
+                    "restriction": null
+                  }
+                }
+              ]
+            },
+            "faults": [],
+            "pattern": "in-out"
+          },
+          {
+            "name": "NotifierElement",
+            "label": "NotifierElement",
+            "description": "",
+            "action": "",
+            "input": {
+              "name": "NotifierElementMessage",
+              "message": "NotifierElementMessage",
+              "undescribed": false,
+              "parts": [
+                {
+                  "name": "",
+                  "type": {
+                    "before": "",
+                    "name": "NotifierElementMessage",
+                    "after": "",
+                    "anchor": "wsdl-element-NotifierElementMessage",
+                    "undescribed": false
+                  },
+                  "structure": {
+                    "base": null,
+                    "derivation": "",
+                    "content": null,
+                    "fields": [
+                      {
+                        "name": "identifiant",
+                        "type": {
+                          "before": "",
+                          "name": "string",
+                          "after": "",
+                          "anchor": "",
+                          "undescribed": false
+                        },
+                        "required": true,
+                        "repeated": false,
+                        "choice": false,
+                        "attribute": false,
+                        "description": "",
+                        "restriction": null,
+                        "fields": []
+                      },
+                      {
+                        "name": "statut",
+                        "type": {
+                          "before": "",
+                          "name": "StatutElement",
+                          "after": "",
+                          "anchor": "wsdl-type-StatutElement",
+                          "undescribed": false
+                        },
+                        "required": true,
+                        "repeated": false,
+                        "choice": false,
+                        "attribute": false,
+                        "description": "",
+                        "restriction": null,
+                        "fields": []
+                      }
+                    ],
+                    "restriction": null
+                  }
+                }
+              ]
+            },
+            "output": null,
+            "faults": [],
+            "pattern": "in-only"
+          }
+        ]
+      }
+    ],
+    "types": [
+      {
+        "name": "Element",
+        "kind": "complex",
+        "anchor": "wsdl-type-Element",
+        "description": "Un élément de test.",
+        "base": null,
+        "derivation": "",
+        "content": null,
+        "fields": [
+          {
+            "name": "identifiant",
+            "type": {
+              "before": "",
+              "name": "string",
+              "after": "",
+              "anchor": "",
+              "undescribed": false
+            },
+            "required": true,
+            "repeated": false,
+            "choice": false,
+            "attribute": false,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          },
+          {
+            "name": "libelle",
+            "type": {
+              "before": "",
+              "name": "string",
+              "after": "",
+              "anchor": "",
+              "undescribed": false
+            },
+            "required": false,
+            "repeated": false,
+            "choice": false,
+            "attribute": false,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          },
+          {
+            "name": "statut",
+            "type": {
+              "before": "",
+              "name": "StatutElement",
+              "after": "",
+              "anchor": "wsdl-type-StatutElement",
+              "undescribed": false
+            },
+            "required": true,
+            "repeated": false,
+            "choice": false,
+            "attribute": false,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          }
+        ],
+        "restriction": null
+      },
+      {
+        "name": "StatutElement",
+        "kind": "simple",
+        "anchor": "wsdl-type-StatutElement",
+        "description": "",
+        "base": {
+          "before": "",
+          "name": "string",
+          "after": "",
+          "anchor": "",
+          "undescribed": false
+        },
+        "derivation": "restriction",
+        "content": null,
+        "fields": [],
+        "restriction": {
+          "values": [
+            "ACTIF",
+            "INACTIF"
+          ],
+          "facets": [],
+          "item": null,
+          "members": []
+        }
+      },
+      {
+        "name": "CreerElementReponse",
+        "kind": "element",
+        "anchor": "wsdl-element-CreerElementReponse",
+        "description": "",
+        "base": {
+          "before": "",
+          "name": "Element",
+          "after": "",
+          "anchor": "wsdl-type-Element",
+          "undescribed": false
+        },
+        "derivation": "type",
+        "content": null,
+        "fields": [],
+        "restriction": null
+      },
+      {
+        "name": "CreerElementRequete",
+        "kind": "element",
+        "anchor": "wsdl-element-CreerElementRequete",
+        "description": "",
+        "base": null,
+        "derivation": "",
+        "content": null,
+        "fields": [
+          {
+            "name": "element",
+            "type": {
+              "before": "",
+              "name": "Element",
+              "after": "",
+              "anchor": "wsdl-type-Element",
+              "undescribed": false
+            },
+            "required": true,
+            "repeated": false,
+            "choice": false,
+            "attribute": false,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          }
+        ],
+        "restriction": null
+      },
+      {
+        "name": "ErreurElement",
+        "kind": "element",
+        "anchor": "wsdl-element-ErreurElement",
+        "description": "",
+        "base": null,
+        "derivation": "",
+        "content": null,
+        "fields": [
+          {
+            "name": "raison",
+            "type": {
+              "before": "",
+              "name": "string",
+              "after": "",
+              "anchor": "",
+              "undescribed": false
+            },
+            "required": true,
+            "repeated": false,
+            "choice": false,
+            "attribute": false,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          }
+        ],
+        "restriction": null
+      },
+      {
+        "name": "LireElementReponse",
+        "kind": "element",
+        "anchor": "wsdl-element-LireElementReponse",
+        "description": "",
+        "base": null,
+        "derivation": "",
+        "content": null,
+        "fields": [
+          {
+            "name": "element",
+            "type": {
+              "before": "",
+              "name": "Element",
+              "after": "",
+              "anchor": "wsdl-type-Element",
+              "undescribed": false
+            },
+            "required": true,
+            "repeated": false,
+            "choice": false,
+            "attribute": false,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          }
+        ],
+        "restriction": null
+      },
+      {
+        "name": "LireElementRequete",
+        "kind": "element",
+        "anchor": "wsdl-element-LireElementRequete",
+        "description": "",
+        "base": null,
+        "derivation": "",
+        "content": null,
+        "fields": [
+          {
+            "name": "identifiant",
+            "type": {
+              "before": "",
+              "name": "string",
+              "after": "",
+              "anchor": "",
+              "undescribed": false
+            },
+            "required": true,
+            "repeated": false,
+            "choice": false,
+            "attribute": false,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          }
+        ],
+        "restriction": null
+      },
+      {
+        "name": "NotifierElementMessage",
+        "kind": "element",
+        "anchor": "wsdl-element-NotifierElementMessage",
+        "description": "",
+        "base": null,
+        "derivation": "",
+        "content": null,
+        "fields": [
+          {
+            "name": "identifiant",
+            "type": {
+              "before": "",
+              "name": "string",
+              "after": "",
+              "anchor": "",
+              "undescribed": false
+            },
+            "required": true,
+            "repeated": false,
+            "choice": false,
+            "attribute": false,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          },
+          {
+            "name": "statut",
+            "type": {
+              "before": "",
+              "name": "StatutElement",
+              "after": "",
+              "anchor": "wsdl-type-StatutElement",
+              "undescribed": false
+            },
+            "required": true,
+            "repeated": false,
+            "choice": false,
+            "attribute": false,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          }
+        ],
+        "restriction": null
+      }
+    ],
+    "imports": [],
+    "version": "2.0"
+  },
+  "speciaux": {
+    "kind": "wsdl",
+    "name": "ServiceElements",
+    "description": "Les éléments de test, en WSDL 2.0.",
+    "services": [
+      {
+        "name": "ServiceElements",
+        "description": "Le service des éléments de test.",
+        "ports": [
+          {
+            "name": "ElementsEndpoint",
+            "address": "https://soap.exemple.test/elements",
+            "protocol": "SOAP 1.2",
+            "style": ""
+          }
+        ]
+      }
+    ],
+    "interfaces": [
+      {
+        "name": "InterfaceElements",
+        "description": "Les opérations sur les éléments.",
+        "operations": [
+          {
+            "name": "LireElement",
+            "label": "LireElement",
+            "description": "Lit un élément par son identifiant.",
+            "action": "urn:exemple:LireElement",
+            "input": {
+              "name": "LireElementRequete",
+              "message": "LireElementRequete",
+              "undescribed": false,
+              "parts": [
+                {
+                  "name": "",
+                  "type": {
+                    "before": "",
+                    "name": "LireElementRequete",
+                    "after": "",
+                    "anchor": "wsdl-element-LireElementRequete",
+                    "undescribed": false
+                  },
+                  "structure": {
+                    "base": null,
+                    "derivation": "",
+                    "content": null,
+                    "fields": [
+                      {
+                        "name": "identifiant",
+                        "type": {
+                          "before": "",
+                          "name": "string",
+                          "after": "",
+                          "anchor": "",
+                          "undescribed": false
+                        },
+                        "required": true,
+                        "repeated": false,
+                        "choice": false,
+                        "attribute": false,
+                        "description": "",
+                        "restriction": null,
+                        "fields": []
+                      }
+                    ],
+                    "restriction": null
+                  }
+                }
+              ]
+            },
+            "output": {
+              "name": "LireElementReponse",
+              "message": "LireElementReponse",
+              "undescribed": false,
+              "parts": [
+                {
+                  "name": "",
+                  "type": {
+                    "before": "",
+                    "name": "LireElementReponse",
+                    "after": "",
+                    "anchor": "wsdl-element-LireElementReponse",
+                    "undescribed": false
+                  },
+                  "structure": {
+                    "base": null,
+                    "derivation": "",
+                    "content": null,
+                    "fields": [
+                      {
+                        "name": "element",
+                        "type": {
+                          "before": "",
+                          "name": "Element",
+                          "after": "",
+                          "anchor": "wsdl-type-Element",
+                          "undescribed": false
+                        },
+                        "required": true,
+                        "repeated": false,
+                        "choice": false,
+                        "attribute": false,
+                        "description": "",
+                        "restriction": null,
+                        "fields": []
+                      }
+                    ],
+                    "restriction": null
+                  }
+                }
+              ]
+            },
+            "faults": [
+              {
+                "name": "ErreurElement",
+                "message": "ErreurElement",
+                "undescribed": false,
+                "parts": [
+                  {
+                    "name": "",
+                    "type": {
+                      "before": "",
+                      "name": "ErreurElement",
+                      "after": "",
+                      "anchor": "wsdl-element-ErreurElement",
+                      "undescribed": false
+                    },
+                    "structure": {
+                      "base": null,
+                      "derivation": "",
+                      "content": null,
+                      "fields": [
+                        {
+                          "name": "raison",
+                          "type": {
+                            "before": "",
+                            "name": "string",
+                            "after": "",
+                            "anchor": "",
+                            "undescribed": false
+                          },
+                          "required": true,
+                          "repeated": false,
+                          "choice": false,
+                          "attribute": false,
+                          "description": "",
+                          "restriction": null,
+                          "fields": []
+                        }
+                      ],
+                      "restriction": null
+                    }
+                  }
+                ]
+              }
+            ],
+            "pattern": "in-out"
+          },
+          {
+            "name": "CreerElement",
+            "label": "CreerElement",
+            "description": "",
+            "action": "",
+            "input": {
+              "name": "CreerElementRequete",
+              "message": "CreerElementRequete",
+              "undescribed": false,
+              "parts": [
+                {
+                  "name": "",
+                  "type": {
+                    "before": "",
+                    "name": "CreerElementRequete",
+                    "after": "",
+                    "anchor": "wsdl-element-CreerElementRequete",
+                    "undescribed": false
+                  },
+                  "structure": {
+                    "base": null,
+                    "derivation": "",
+                    "content": null,
+                    "fields": [
+                      {
+                        "name": "element",
+                        "type": {
+                          "before": "",
+                          "name": "Element",
+                          "after": "",
+                          "anchor": "wsdl-type-Element",
+                          "undescribed": false
+                        },
+                        "required": true,
+                        "repeated": false,
+                        "choice": false,
+                        "attribute": false,
+                        "description": "",
+                        "restriction": null,
+                        "fields": []
+                      }
+                    ],
+                    "restriction": null
+                  }
+                }
+              ]
+            },
+            "output": {
+              "name": "CreerElementReponse",
+              "message": "CreerElementReponse",
+              "undescribed": false,
+              "parts": [
+                {
+                  "name": "",
+                  "type": {
+                    "before": "",
+                    "name": "CreerElementReponse",
+                    "after": "",
+                    "anchor": "wsdl-element-CreerElementReponse",
+                    "undescribed": false
+                  },
+                  "structure": {
+                    "base": {
+                      "before": "",
+                      "name": "Element",
+                      "after": "",
+                      "anchor": "wsdl-type-Element",
+                      "undescribed": false
+                    },
+                    "derivation": "type",
+                    "content": null,
+                    "fields": [
+                      {
+                        "name": "identifiant",
+                        "type": {
+                          "before": "",
+                          "name": "string",
+                          "after": "",
+                          "anchor": "",
+                          "undescribed": false
+                        },
+                        "required": true,
+                        "repeated": false,
+                        "choice": false,
+                        "attribute": false,
+                        "description": "",
+                        "restriction": null,
+                        "fields": []
+                      },
+                      {
+                        "name": "libelle",
+                        "type": {
+                          "before": "",
+                          "name": "string",
+                          "after": "",
+                          "anchor": "",
+                          "undescribed": false
+                        },
+                        "required": false,
+                        "repeated": false,
+                        "choice": false,
+                        "attribute": false,
+                        "description": "",
+                        "restriction": null,
+                        "fields": []
+                      },
+                      {
+                        "name": "statut",
+                        "type": {
+                          "before": "",
+                          "name": "StatutElement",
+                          "after": "",
+                          "anchor": "wsdl-type-StatutElement",
+                          "undescribed": false
+                        },
+                        "required": true,
+                        "repeated": false,
+                        "choice": false,
+                        "attribute": false,
+                        "description": "",
+                        "restriction": null,
+                        "fields": []
+                      }
+                    ],
+                    "restriction": null
+                  }
+                }
+              ]
+            },
+            "faults": [],
+            "pattern": "in-out"
+          },
+          {
+            "name": "NotifierElement",
+            "label": "NotifierElement",
+            "description": "",
+            "action": "",
+            "input": {
+              "name": "NotifierElementMessage",
+              "message": "NotifierElementMessage",
+              "undescribed": false,
+              "parts": [
+                {
+                  "name": "",
+                  "type": {
+                    "before": "",
+                    "name": "NotifierElementMessage",
+                    "after": "",
+                    "anchor": "wsdl-element-NotifierElementMessage",
+                    "undescribed": false
+                  },
+                  "structure": {
+                    "base": null,
+                    "derivation": "",
+                    "content": null,
+                    "fields": [
+                      {
+                        "name": "identifiant",
+                        "type": {
+                          "before": "",
+                          "name": "string",
+                          "after": "",
+                          "anchor": "",
+                          "undescribed": false
+                        },
+                        "required": true,
+                        "repeated": false,
+                        "choice": false,
+                        "attribute": false,
+                        "description": "",
+                        "restriction": null,
+                        "fields": []
+                      },
+                      {
+                        "name": "statut",
+                        "type": {
+                          "before": "",
+                          "name": "StatutElement",
+                          "after": "",
+                          "anchor": "wsdl-type-StatutElement",
+                          "undescribed": false
+                        },
+                        "required": true,
+                        "repeated": false,
+                        "choice": false,
+                        "attribute": false,
+                        "description": "",
+                        "restriction": null,
+                        "fields": []
+                      }
+                    ],
+                    "restriction": null
+                  }
+                }
+              ]
+            },
+            "output": null,
+            "faults": [],
+            "pattern": "in-only"
+          },
+          {
+            "name": "Sonder",
+            "label": "Sonder",
+            "description": "",
+            "action": "",
+            "input": {
+              "name": "",
+              "message": "",
+              "undescribed": false,
+              "parts": [],
+              "content": "any"
+            },
+            "output": {
+              "name": "",
+              "message": "",
+              "undescribed": false,
+              "parts": [],
+              "content": "none"
+            },
+            "faults": [
+              {
+                "name": "FauteAbsente",
+                "message": "FauteAbsente",
+                "undescribed": true,
+                "parts": []
+              }
+            ],
+            "pattern": "in-out"
+          },
+          {
+            "name": "Deposer",
+            "label": "Deposer",
+            "description": "",
+            "action": "",
+            "input": {
+              "name": "",
+              "message": "",
+              "undescribed": false,
+              "parts": [],
+              "content": "other"
+            },
+            "output": null,
+            "faults": [],
+            "pattern": "robust-in-only"
+          }
+        ]
+      }
+    ],
+    "types": [
+      {
+        "name": "Element",
+        "kind": "complex",
+        "anchor": "wsdl-type-Element",
+        "description": "Un élément de test.",
+        "base": null,
+        "derivation": "",
+        "content": null,
+        "fields": [
+          {
+            "name": "identifiant",
+            "type": {
+              "before": "",
+              "name": "string",
+              "after": "",
+              "anchor": "",
+              "undescribed": false
+            },
+            "required": true,
+            "repeated": false,
+            "choice": false,
+            "attribute": false,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          },
+          {
+            "name": "libelle",
+            "type": {
+              "before": "",
+              "name": "string",
+              "after": "",
+              "anchor": "",
+              "undescribed": false
+            },
+            "required": false,
+            "repeated": false,
+            "choice": false,
+            "attribute": false,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          },
+          {
+            "name": "statut",
+            "type": {
+              "before": "",
+              "name": "StatutElement",
+              "after": "",
+              "anchor": "wsdl-type-StatutElement",
+              "undescribed": false
+            },
+            "required": true,
+            "repeated": false,
+            "choice": false,
+            "attribute": false,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          }
+        ],
+        "restriction": null
+      },
+      {
+        "name": "StatutElement",
+        "kind": "simple",
+        "anchor": "wsdl-type-StatutElement",
+        "description": "",
+        "base": {
+          "before": "",
+          "name": "string",
+          "after": "",
+          "anchor": "",
+          "undescribed": false
+        },
+        "derivation": "restriction",
+        "content": null,
+        "fields": [],
+        "restriction": {
+          "values": [
+            "ACTIF",
+            "INACTIF"
+          ],
+          "facets": [],
+          "item": null,
+          "members": []
+        }
+      },
+      {
+        "name": "CreerElementReponse",
+        "kind": "element",
+        "anchor": "wsdl-element-CreerElementReponse",
+        "description": "",
+        "base": {
+          "before": "",
+          "name": "Element",
+          "after": "",
+          "anchor": "wsdl-type-Element",
+          "undescribed": false
+        },
+        "derivation": "type",
+        "content": null,
+        "fields": [],
+        "restriction": null
+      },
+      {
+        "name": "CreerElementRequete",
+        "kind": "element",
+        "anchor": "wsdl-element-CreerElementRequete",
+        "description": "",
+        "base": null,
+        "derivation": "",
+        "content": null,
+        "fields": [
+          {
+            "name": "element",
+            "type": {
+              "before": "",
+              "name": "Element",
+              "after": "",
+              "anchor": "wsdl-type-Element",
+              "undescribed": false
+            },
+            "required": true,
+            "repeated": false,
+            "choice": false,
+            "attribute": false,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          }
+        ],
+        "restriction": null
+      },
+      {
+        "name": "ErreurElement",
+        "kind": "element",
+        "anchor": "wsdl-element-ErreurElement",
+        "description": "",
+        "base": null,
+        "derivation": "",
+        "content": null,
+        "fields": [
+          {
+            "name": "raison",
+            "type": {
+              "before": "",
+              "name": "string",
+              "after": "",
+              "anchor": "",
+              "undescribed": false
+            },
+            "required": true,
+            "repeated": false,
+            "choice": false,
+            "attribute": false,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          }
+        ],
+        "restriction": null
+      },
+      {
+        "name": "LireElementReponse",
+        "kind": "element",
+        "anchor": "wsdl-element-LireElementReponse",
+        "description": "",
+        "base": null,
+        "derivation": "",
+        "content": null,
+        "fields": [
+          {
+            "name": "element",
+            "type": {
+              "before": "",
+              "name": "Element",
+              "after": "",
+              "anchor": "wsdl-type-Element",
+              "undescribed": false
+            },
+            "required": true,
+            "repeated": false,
+            "choice": false,
+            "attribute": false,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          }
+        ],
+        "restriction": null
+      },
+      {
+        "name": "LireElementRequete",
+        "kind": "element",
+        "anchor": "wsdl-element-LireElementRequete",
+        "description": "",
+        "base": null,
+        "derivation": "",
+        "content": null,
+        "fields": [
+          {
+            "name": "identifiant",
+            "type": {
+              "before": "",
+              "name": "string",
+              "after": "",
+              "anchor": "",
+              "undescribed": false
+            },
+            "required": true,
+            "repeated": false,
+            "choice": false,
+            "attribute": false,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          }
+        ],
+        "restriction": null
+      },
+      {
+        "name": "NotifierElementMessage",
+        "kind": "element",
+        "anchor": "wsdl-element-NotifierElementMessage",
+        "description": "",
+        "base": null,
+        "derivation": "",
+        "content": null,
+        "fields": [
+          {
+            "name": "identifiant",
+            "type": {
+              "before": "",
+              "name": "string",
+              "after": "",
+              "anchor": "",
+              "undescribed": false
+            },
+            "required": true,
+            "repeated": false,
+            "choice": false,
+            "attribute": false,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          },
+          {
+            "name": "statut",
+            "type": {
+              "before": "",
+              "name": "StatutElement",
+              "after": "",
+              "anchor": "wsdl-type-StatutElement",
+              "undescribed": false
+            },
+            "required": true,
+            "repeated": false,
+            "choice": false,
+            "attribute": false,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          }
+        ],
+        "restriction": null
+      }
+    ],
+    "imports": [],
+    "version": "2.0"
+  },
+  "heritage": {
+    "kind": "wsdl",
+    "name": "Base",
+    "description": "",
+    "services": [],
+    "interfaces": [
+      {
+        "name": "Base",
+        "description": "",
+        "operations": [
+          {
+            "name": "Lire",
+            "label": "Lire",
+            "description": "",
+            "action": "",
+            "input": {
+              "name": "Demande",
+              "message": "Demande",
+              "undescribed": false,
+              "parts": [
+                {
+                  "name": "",
+                  "type": {
+                    "before": "",
+                    "name": "Demande",
+                    "after": "",
+                    "anchor": "wsdl-element-Demande",
+                    "undescribed": false
+                  },
+                  "structure": {
+                    "base": {
+                      "before": "",
+                      "name": "string",
+                      "after": "",
+                      "anchor": "",
+                      "undescribed": false
+                    },
+                    "derivation": "type",
+                    "content": null,
+                    "fields": [],
+                    "restriction": null
+                  }
+                }
+              ]
+            },
+            "output": null,
+            "faults": [],
+            "pattern": "in-only"
+          }
+        ]
+      },
+      {
+        "name": "Derivee",
+        "description": "",
+        "operations": [
+          {
+            "name": "Ecrire",
+            "label": "Ecrire",
+            "description": "",
+            "action": "",
+            "input": {
+              "name": "Demande",
+              "message": "Demande",
+              "undescribed": false,
+              "parts": [
+                {
+                  "name": "",
+                  "type": {
+                    "before": "",
+                    "name": "Demande",
+                    "after": "",
+                    "anchor": "wsdl-element-Demande",
+                    "undescribed": false
+                  },
+                  "structure": {
+                    "base": {
+                      "before": "",
+                      "name": "string",
+                      "after": "",
+                      "anchor": "",
+                      "undescribed": false
+                    },
+                    "derivation": "type",
+                    "content": null,
+                    "fields": [],
+                    "restriction": null
+                  }
+                }
+              ]
+            },
+            "output": null,
+            "faults": [],
+            "pattern": "in-only"
+          },
+          {
+            "name": "Lire",
+            "label": "Lire",
+            "description": "",
+            "action": "",
+            "input": {
+              "name": "Demande",
+              "message": "Demande",
+              "undescribed": false,
+              "parts": [
+                {
+                  "name": "",
+                  "type": {
+                    "before": "",
+                    "name": "Demande",
+                    "after": "",
+                    "anchor": "wsdl-element-Demande",
+                    "undescribed": false
+                  },
+                  "structure": {
+                    "base": {
+                      "before": "",
+                      "name": "string",
+                      "after": "",
+                      "anchor": "",
+                      "undescribed": false
+                    },
+                    "derivation": "type",
+                    "content": null,
+                    "fields": [],
+                    "restriction": null
+                  }
+                }
+              ]
+            },
+            "output": null,
+            "faults": [],
+            "pattern": "in-only",
+            "inherited": "Base"
+          }
+        ]
+      },
+      {
+        "name": "Aller",
+        "description": "",
+        "operations": [
+          {
+            "name": "Partir",
+            "label": "Partir",
+            "description": "",
+            "action": "",
+            "input": {
+              "name": "Demande",
+              "message": "Demande",
+              "undescribed": false,
+              "parts": [
+                {
+                  "name": "",
+                  "type": {
+                    "before": "",
+                    "name": "Demande",
+                    "after": "",
+                    "anchor": "wsdl-element-Demande",
+                    "undescribed": false
+                  },
+                  "structure": {
+                    "base": {
+                      "before": "",
+                      "name": "string",
+                      "after": "",
+                      "anchor": "",
+                      "undescribed": false
+                    },
+                    "derivation": "type",
+                    "content": null,
+                    "fields": [],
+                    "restriction": null
+                  }
+                }
+              ]
+            },
+            "output": {
+              "name": "Demande",
+              "message": "Demande",
+              "undescribed": false,
+              "parts": [
+                {
+                  "name": "",
+                  "type": {
+                    "before": "",
+                    "name": "Demande",
+                    "after": "",
+                    "anchor": "wsdl-element-Demande",
+                    "undescribed": false
+                  },
+                  "structure": {
+                    "base": {
+                      "before": "",
+                      "name": "string",
+                      "after": "",
+                      "anchor": "",
+                      "undescribed": false
+                    },
+                    "derivation": "type",
+                    "content": null,
+                    "fields": [],
+                    "restriction": null
+                  }
+                }
+              ]
+            },
+            "faults": [],
+            "pattern": "in-out"
+          },
+          {
+            "name": "Revenir",
+            "label": "Revenir",
+            "description": "",
+            "action": "",
+            "input": null,
+            "output": {
+              "name": "Demande",
+              "message": "Demande",
+              "undescribed": false,
+              "parts": [
+                {
+                  "name": "",
+                  "type": {
+                    "before": "",
+                    "name": "Demande",
+                    "after": "",
+                    "anchor": "wsdl-element-Demande",
+                    "undescribed": false
+                  },
+                  "structure": {
+                    "base": {
+                      "before": "",
+                      "name": "string",
+                      "after": "",
+                      "anchor": "",
+                      "undescribed": false
+                    },
+                    "derivation": "type",
+                    "content": null,
+                    "fields": [],
+                    "restriction": null
+                  }
+                }
+              ]
+            },
+            "faults": [],
+            "pattern": "out-only",
+            "inherited": "Retour"
+          }
+        ]
+      },
+      {
+        "name": "Retour",
+        "description": "",
+        "operations": [
+          {
+            "name": "Revenir",
+            "label": "Revenir",
+            "description": "",
+            "action": "",
+            "input": null,
+            "output": {
+              "name": "Demande",
+              "message": "Demande",
+              "undescribed": false,
+              "parts": [
+                {
+                  "name": "",
+                  "type": {
+                    "before": "",
+                    "name": "Demande",
+                    "after": "",
+                    "anchor": "wsdl-element-Demande",
+                    "undescribed": false
+                  },
+                  "structure": {
+                    "base": {
+                      "before": "",
+                      "name": "string",
+                      "after": "",
+                      "anchor": "",
+                      "undescribed": false
+                    },
+                    "derivation": "type",
+                    "content": null,
+                    "fields": [],
+                    "restriction": null
+                  }
+                }
+              ]
+            },
+            "faults": [],
+            "pattern": "out-only"
+          },
+          {
+            "name": "Partir",
+            "label": "Partir",
+            "description": "",
+            "action": "",
+            "input": {
+              "name": "Demande",
+              "message": "Demande",
+              "undescribed": false,
+              "parts": [
+                {
+                  "name": "",
+                  "type": {
+                    "before": "",
+                    "name": "Demande",
+                    "after": "",
+                    "anchor": "wsdl-element-Demande",
+                    "undescribed": false
+                  },
+                  "structure": {
+                    "base": {
+                      "before": "",
+                      "name": "string",
+                      "after": "",
+                      "anchor": "",
+                      "undescribed": false
+                    },
+                    "derivation": "type",
+                    "content": null,
+                    "fields": [],
+                    "restriction": null
+                  }
+                }
+              ]
+            },
+            "output": {
+              "name": "Demande",
+              "message": "Demande",
+              "undescribed": false,
+              "parts": [
+                {
+                  "name": "",
+                  "type": {
+                    "before": "",
+                    "name": "Demande",
+                    "after": "",
+                    "anchor": "wsdl-element-Demande",
+                    "undescribed": false
+                  },
+                  "structure": {
+                    "base": {
+                      "before": "",
+                      "name": "string",
+                      "after": "",
+                      "anchor": "",
+                      "undescribed": false
+                    },
+                    "derivation": "type",
+                    "content": null,
+                    "fields": [],
+                    "restriction": null
+                  }
+                }
+              ]
+            },
+            "faults": [],
+            "pattern": "in-out",
+            "inherited": "Aller"
+          }
+        ]
+      }
+    ],
+    "types": [
+      {
+        "name": "Demande",
+        "kind": "element",
+        "anchor": "wsdl-element-Demande",
+        "description": "",
+        "base": {
+          "before": "",
+          "name": "string",
+          "after": "",
+          "anchor": "",
+          "undescribed": false
+        },
+        "derivation": "type",
+        "content": null,
+        "fields": [],
+        "restriction": null
+      }
+    ],
+    "imports": [],
+    "version": "2.0"
+  }
+}

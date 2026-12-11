@@ -162,6 +162,18 @@ describe('notes de lecture du fichier (ticket a05d54fb)', () => {
     expect(notes).toHaveTextContent('Colonne 4 : l’en-tête « date » est en double, la colonne est lue sous le nom « date_2 ».')
   })
 
+  it.each([
+    [[3], 1, 'Ligne 3 : des cellules après la colonne 2, la dernière de l’en-tête, ne sont pas lues.'],
+    [[3, 7], 2, 'Lignes 3, 7 : des cellules après la colonne 2, la dernière de l’en-tête, ne sont pas lues.'],
+    [[2, 3, 4, 5, 6], 6, 'Lignes 2, 3, 4, 5, 6 et 1 autre : des cellules après la colonne 2, la dernière de l’en-tête, ne sont pas lues.'],
+    [[2, 3, 4, 5, 6], 8, 'Lignes 2, 3, 4, 5, 6 et 3 autres : des cellules après la colonne 2, la dernière de l’en-tête, ne sont pas lues.'],
+  ])('cellules en trop (lignes %j) : la note dit les lignes (décision de Gael, ticket bc637374)', (lines, count, text) => {
+    const note = { code: 'extra_cells' as const, lines, count, columns: 2 }
+    render(<ImportReport report={{ ok: true, template_problems: [], lines: 1, reading_notes: [note] }} />)
+    const notes = screen.getByRole('list', { name: 'Notes de lecture du fichier' })
+    expect(notes).toHaveTextContent(text)
+  })
+
   it('aucun renommage : pas de note', () => {
     render(<ImportReport report={{ ok: true, template_problems: [], lines: 1, reading_notes: [] }} />)
     expect(screen.queryByRole('list', { name: 'Notes de lecture du fichier' })).not.toBeInTheDocument()
