@@ -8382,6 +8382,7 @@ export const en = {
       carto_gabarit_name_taken: 'The type already has a template “{{name}}”.',
       carto_gabarit_direction_unknown: 'Template “{{name}}”: the direction “{{direction}}” of the relationship {{relation}} is unknown (outgoing or incoming).',
       carto_gabarit_title_too_long: 'Template “{{name}}”: the title of the relationship {{relation}} is longer than {{max}} characters.',
+      carto_gabarit_not_found: 'The type {{slug}} has no template “{{name}}”.',
       carto_presentation_color_by_unknown: 'Presentation {{rank}}: label colours follow “{{property}}”, which no labelled object type has.',
       carto_presentation_empty_text_too_long: 'Presentation {{rank}}: the text of an item without labels or value is longer than {{max}} characters.',
       carto_presentation_column_unknown: 'Presentation {{rank}}: the column “{{property}}” does not exist on “{{on}}” (property of the relation type, or of the object types shown).',

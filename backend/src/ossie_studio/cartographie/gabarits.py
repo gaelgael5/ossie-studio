@@ -317,6 +317,17 @@ def check(items: list[Gabarit]) -> None:
                 )
 
 
+def producing(items: Iterable[Gabarit]) -> list[Gabarit]:
+    """Les gabarits qui produisent des fiches, dans l'ordre du fichier : un nom invalide
+    (écrit à la main) n'en produit pas ; de deux gabarits du même nom, seul le premier en
+    produit (les deux sont signalés par `problems`)."""
+    out: dict[str, Gabarit] = {}
+    for item in items:
+        if _name_problem(item.name) is None and item.name not in out:
+            out[item.name] = item
+    return list(out.values())
+
+
 def cleaned(item: Gabarit, properties: Iterable[str], relations: Iterable[str]) -> Gabarit:
     """Le gabarit sans les entrées qui ne désignent plus rien : une propriété absente des
     propriétés du type, un type de relation absent de l'espace."""

@@ -8398,6 +8398,7 @@ export const fr = {
       carto_gabarit_name_taken: 'Le type a déjà un gabarit « {{name}} ».',
       carto_gabarit_direction_unknown: 'Gabarit « {{name}} » : le sens « {{direction}} » de la relation {{relation}} n’est pas connu (sortantes ou entrantes).',
       carto_gabarit_title_too_long: 'Gabarit « {{name}} » : le titre de la relation {{relation}} dépasse {{max}} caractères.',
+      carto_gabarit_not_found: 'Le type {{slug}} n’a pas de gabarit « {{name}} ».',
       carto_presentation_color_by_unknown: 'Présentation {{rank}} : la couleur des étiquettes suit « {{property}} », qu’aucun type d’objet étiqueté ne porte.',
       carto_presentation_empty_text_too_long: 'Présentation {{rank}} : le texte d’un élément sans étiquette ou sans valeur dépasse {{max}} caractères.',
       carto_presentation_column_unknown: 'Présentation {{rank}} : la colonne « {{property}} » n’existe pas sur « {{on}} » (propriété du type de relation, ou des types d’objet montrés).',
