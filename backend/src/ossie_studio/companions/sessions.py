@@ -53,6 +53,7 @@ from ossie_studio.companions.service import (
     resolve_companion_primitives,
 )
 from ossie_studio.crypto import CryptoService, SecretValue
+from ossie_studio.db import PoolBusyError
 
 log = structlog.get_logger(__name__)
 
@@ -99,6 +100,9 @@ class CompanionSessions:
         # simultanés n'ouvrent pas deux sessions, et l'ouverture lente de l'un
         # (appel au fournisseur) ne retient pas celle des autres.
         self._opening: dict[SessionKey, asyncio.Lock] = {}
+        # Jetons MCP de sessions fermées dont la révocation a trouvé le pool épuisé
+        # (ticket bcdd77c6) : retentée au prochain passage de la maintenance.
+        self._unrevoked: list[SecretValue] = []
 
     async def stream(
         self,
@@ -331,6 +335,7 @@ class CompanionSessions:
             await self._close(live, user_id, cid, reason="withdrawn")
 
     async def close_idle(self) -> None:
+        await self._retry_revocations()
         limit = time.monotonic() - IDLE_SECONDS
         idle = [k for k, v in self._live.items() if v.last_used < limit and not v.lock.locked()]
         for user_id, companion_id in idle:
@@ -341,6 +346,7 @@ class CompanionSessions:
         for (user_id, companion_id), live in list(self._live.items()):
             await self._close(live, user_id, companion_id, reason="shutdown")
         self._live.clear()
+        await self._retry_revocations()
         for runtime in self._runtimes.values():
             await runtime.stop()
 
@@ -374,8 +380,26 @@ class CompanionSessions:
         )
 
     async def _revoke(self, token: SecretValue) -> None:
-        async with self._pool.acquire() as conn:
-            await db_revoke_mcp_token(conn, token)
+        """Révoque le jeton MCP d'une session fermée ou jamais ouverte.
+
+        Pool épuisé (ticket bcdd77c6) : la session du moteur est déjà fermée, mais son jeton
+        restait valable jusqu'à son expiration (12 h) et l'appelant recevait un 503. Le
+        jeton est gardé pour être révoqué au prochain passage de la maintenance
+        (`close_idle`, toutes les 5 minutes) ; la fermeture, elle, se termine."""
+        try:
+            async with self._pool.acquire() as conn:
+                await db_revoke_mcp_token(conn, token)
+        except PoolBusyError:
+            self._unrevoked.append(token)
+            log.warning("companion_revoke_deferred", pending=len(self._unrevoked))
+
+    async def _retry_revocations(self) -> None:
+        pending, self._unrevoked = self._unrevoked, []
+        for token in pending:
+            # Un nouvel échec remet le jeton dans la liste, pour le passage suivant.
+            await self._revoke(token)
+        if pending and not self._unrevoked:
+            log.info("companion_revoke_caught_up", count=len(pending))
 
 
 def _outdated(live: _Live, binding: str) -> bool:

@@ -5150,6 +5150,9 @@ export const fr = {
     cartoTypeTab_properties: 'Propriétés',
     cartoTypeLabel: 'Libellé',
     cartoTypeLabelEdit: 'Modifier le libellé',
+    cartoTypeChangedElsewhere:
+      'Ce type a été modifié ailleurs (compagnon, autre onglet) pendant que vous le modifiiez. Vos modifications sont gardées ; « Recharger » les abandonne et affiche la version enregistrée.',
+    cartoTypeReload: 'Recharger',
     cartoRelTargets: 'Cibles acceptées',
     cartoTypeTab_imports: 'Imports',
     cartoTypeTab_producers: 'Producteurs de contenu',

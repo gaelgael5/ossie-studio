@@ -5140,6 +5140,9 @@ export const en = {
     cartoTypeTab_properties: 'Properties',
     cartoTypeLabel: 'Label',
     cartoTypeLabelEdit: 'Edit label',
+    cartoTypeChangedElsewhere:
+      'This type was changed elsewhere (companion, another tab) while you were editing it. Your changes are kept; “Reload” discards them and shows the saved version.',
+    cartoTypeReload: 'Reload',
     cartoRelTargets: 'Accepted targets',
     cartoTypeTab_imports: 'Imports',
     cartoTypeTab_producers: 'Content producers',

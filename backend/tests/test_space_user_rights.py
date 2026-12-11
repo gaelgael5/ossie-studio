@@ -16,6 +16,7 @@ from httpx import ASGITransport, AsyncClient
 
 from ossie_studio.models import User
 from ossie_studio.profiles.service import load_capabilities
+from ossie_studio.spaces.user_rights import db_grant_creator_rights
 from tests.conftest import bootstrap_admin, create_plain_user, db_fetch, db_fetchval, login
 
 PASSWORD = "motdepasse-solide"
@@ -358,16 +359,20 @@ async def test_fiche_d_une_personne_montre_ses_droits_personnels_d_espace(
     client: AsyncClient, app: FastAPI
 ) -> None:
     """La liste des personnes montre, par espace, les droits tenus en personne (administrer,
-    supprimer), à part des droits venus d'une équipe. La route reste réservée à
-    `users:read`."""
+    supprimer), à part des droits venus d'une équipe ; les droits reçus par le créateur
+    d'un espace (`db_grant_creator_rights`, appelée à la création) y figurent aussi. La
+    route reste réservée à `users:read`."""
     await bootstrap_admin(client)
     lecteur = await _profile(app, "Lecteur", ["spaces:read"])
     bob = await _person(app, "bob@x.org", lecteur)
     cleo = await _person(app, "cleo@x.org", lecteur)
-    e1, e2 = await _space(app, "e1"), await _space(app, "e2")
+    dan = await _person(app, "dan@x.org", lecteur)
+    e1, e2, e3 = await _space(app, "e1"), await _space(app, "e2"), await _space(app, "e3")
     await _grant(app, e1, bob, "spaces:delete")
     await _grant(app, e2, cleo, "spaces:delete")
     await _grant(app, e2, cleo, "spaces:admin")
+    async with app.state.pool.acquire() as conn:
+        await db_grant_creator_rights(conn, e3, dan)
 
     listed = await client.get("/api/users")
     assert listed.status_code == 200, listed.text
@@ -378,6 +383,10 @@ async def test_fiche_d_une_personne_montre_ses_droits_personnels_d_espace(
     assert users["cleo@x.org"]["space_personal_rights"] == [
         {"space_id": str(e2), "space_name": "e2", "right": "spaces:admin"},
         {"space_id": str(e2), "space_name": "e2", "right": "spaces:delete"},
+    ]
+    assert users["dan@x.org"]["space_personal_rights"] == [
+        {"space_id": str(e3), "space_name": "e3", "right": "spaces:admin"},
+        {"space_id": str(e3), "space_name": "e3", "right": "spaces:delete"},
     ]
     assert users["bob@x.org"]["space_rights"] == []
     async with _as(app, "bob@x.org") as bob_client:

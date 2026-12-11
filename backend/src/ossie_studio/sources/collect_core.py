@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import traceback
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -169,6 +169,16 @@ def _destination_name(key: str) -> str:
     return schema_file(key)
 
 
+def linked_destinations(parser: Parser, destinations: Iterable[str]) -> set[str]:
+    """Les destinations dont dépend la clé des objets écrits dans `destinations`, d'après
+    la méthode facultative `linked_destinations(destination) -> set[str]` du parseur
+    (comme `claims`) ; rien sans elle (ticket 6cca030b)."""
+    method = getattr(parser, "linked_destinations", None)
+    if method is None:
+        return set()
+    return {linked for dest in destinations for linked in method(dest)}
+
+
 def _key_collision(objects: list[ParsedObject]) -> str:
     """Les objets d'une même lecture qui ont la même clé, donc le même fichier raw :
     `fichier: Nom (origines), Nom (origines)` par fichier disputé ; "" s'il n'y en a pas.
@@ -252,12 +262,23 @@ def run_collection(
     # C#, même classe dans deux fichiers) : ces fichiers, inchangés, sont relus pour
     # réécrire l'objet sans lui (bug 58995a14). Sans cela, l'objet gardait la part du
     # fichier disparu tant qu'aucun autre fichier ne changeait.
+    # Destinations dont dépend la clé des objets d'un fichier inchangé (ticket 6cca030b :
+    # `n-result-1`, générique C# suffixé, dépend de `n-result`, son homonyme non
+    # générique). Comptées comme les siennes pour la relecture et les groupes : quand le
+    # fichier de l'homonyme change ou disparaît, celui du générique est relu avec lui, et
+    # sa clé suit l'état réel des homonymes dès cette collecte.
+    links = {
+        path: linked_destinations(handled[path], previous.entries[path].destinations)
+        for path in handled
+        if path in previous.entries
+    }
     gone = {dest for source in deleted_sources for dest in previous.entries[source].destinations}
     if gone:
         dirty |= {
             path
             for path in handled
-            if path in previous.entries and gone & set(previous.entries[path].destinations)
+            if path in previous.entries
+            and gone & (set(previous.entries[path].destinations) | links[path])
         }
 
     # Destination connue par source (pour grouper les fichiers qui composent un
@@ -268,7 +289,7 @@ def run_collection(
     for path in handled:
         old = previous.entries.get(path)
         if old is not None and old.checksum == checks[path]:
-            dest_of[path] = set(old.destinations)
+            dest_of[path] = set(old.destinations) | links[path]
         elif path in dirty:
             try:
                 produced = handled[path].parse({path: source_files[path]})
@@ -288,7 +309,7 @@ def run_collection(
                 # objet de même clé, ticket 9b0ebec0). Sans cela il était relu seul, et
                 # son objet écrasait l'autre sans rien dire. Ses anciennes destinations
                 # restent : un objet partagé qu'il ne produit plus doit être réécrit.
-                dest_of[path] |= set(old.destinations)
+                dest_of[path] |= set(old.destinations) | links[path]
         else:
             dest_of[path] = set()
 

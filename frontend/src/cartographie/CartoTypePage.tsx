@@ -283,6 +283,19 @@ function TypeEditor({
   // retirer du fichier, et le YAML que la correction a rendu. Relu, ce YAML ne remplace
   // pas le texte : les modifications non enregistrées sont gardées.
   const [rebased, setRebased] = useState<{ yaml: string; text: string } | null>(null)
+  // Ticket 042e28a1 : un type relu après une écriture faite ailleurs (compagnon, autre
+  // onglet) ne remplace plus en silence les modifications en cours ; un message le dit
+  // et propose de recharger. Après un enregistrement de l'écran (`ownSave`), la relecture
+  // remplace le texte comme avant ; un import ne se lance qu'avec un type enregistré.
+  const [ownSave, setOwnSave] = useState(false)
+  const [changedElsewhere, setChangedElsewhere] = useState(false)
+  const loaded = JSON.stringify([detail.yaml, detail.categories, savedConstraints, savedComputed, savedHidden, savedSettings, savedRelationComputed])
+  const [seenLoaded, setSeenLoaded] = useState(loaded)
+  if (loaded !== seenLoaded) {
+    // La relecture qui suit un enregistrement est passée : la suivante vient d'ailleurs.
+    setSeenLoaded(loaded)
+    if (ownSave) setOwnSave(false)
+  }
   let keptEdits = false
   if (rebased && shown !== detail.yaml) {
     setRebased(null)
@@ -304,14 +317,30 @@ function TypeEditor({
       !sameConstraints(shownConstraints, savedConstraints) ||
       !sameComputed(shownComputed, savedComputed))
   ) {
-    setShownComputed(savedComputed)
-    setComputed(savedComputed)
-    setShown(detail.yaml)
-    setText(detail.yaml)
-    setShownCats(detail.categories)
-    setCats(detail.categories)
-    setShownConstraints(savedConstraints)
-    setConstraints(savedConstraints)
+    const editing =
+      text !== shown ||
+      !sameCategories(cats, shownCats) ||
+      !sameConstraints(constraints, shownConstraints) ||
+      !sameComputed(computed, shownComputed)
+    if (editing && !ownSave) {
+      // Les modifications restent ; la version relue devient la référence, pour que la
+      // relecture suivante ne se compare pas à l'ancienne.
+      setShownComputed(savedComputed)
+      setShown(detail.yaml)
+      setShownCats(detail.categories)
+      setShownConstraints(savedConstraints)
+      setChangedElsewhere(true)
+    } else {
+      setShownComputed(savedComputed)
+      setComputed(savedComputed)
+      setShown(detail.yaml)
+      setText(detail.yaml)
+      setShownCats(detail.categories)
+      setCats(detail.categories)
+      setShownConstraints(savedConstraints)
+      setConstraints(savedConstraints)
+      setChangedElsewhere(false)
+    }
   }
   // `?onglet=imports` ouvre l'onglet Imports (lien « Importé par » d'une fiche, ticket 3a6ab906).
   const [params] = useSearchParams()
@@ -373,6 +402,7 @@ function TypeEditor({
     onSuccess: () => {
       dropConfirmed.current = false
       setConfirmDrop(false)
+      setOwnSave(true)
       return invalidate()
     },
   })
@@ -453,21 +483,24 @@ function TypeEditor({
     setText(modelText(next))
   }
   const saveable = parsed.ok && guard === null && !inspectorInvalid && !trigramRefused
+  /** « Annuler », ou « Recharger » après une écriture faite ailleurs : la version enregistrée. */
+  const discard = () => {
+    setText(detail.yaml)
+    setCats(detail.categories)
+    setConstraints(savedConstraints)
+    setComputed(savedComputed)
+    setRelationComputed(savedRelationComputed)
+    setHidden(savedHidden)
+    setSettings(savedSettings)
+    setChangedElsewhere(false)
+    // Un réglage refusé en attente dans l'Inspecteur est abandonné aussi.
+    setResetId((n) => n + 1)
+  }
   useUnsaved(
     EDITOR_ID,
     { label: detail.title, dirty: !readOnly && dirty, saveable },
     () => (parsed.ok ? save.mutateAsync(parsed.model) : Promise.reject(new Error('unreadable'))),
-    () => {
-      setText(detail.yaml)
-      setCats(detail.categories)
-      setConstraints(savedConstraints)
-      setComputed(savedComputed)
-      setRelationComputed(savedRelationComputed)
-      setHidden(savedHidden)
-      setSettings(savedSettings)
-      // Un réglage refusé en attente dans l'Inspecteur est abandonné aussi.
-      setResetId((n) => n + 1)
-    },
+    discard,
   )
   // Le bouton « Enregistrer » du haut enregistre aussi le template et les réglages
   // de l'import ouvert (ticket 91ce0a65 : plus de bouton « Enregistrer le template »).
@@ -689,6 +722,14 @@ function TypeEditor({
         </Link>
       </div>
       )}
+      {changedElsewhere && !readOnly ? (
+        <div className="notice row" role="status">
+          <span>{t('cartoTypeChangedElsewhere')}</span>
+          <button type="button" className="btn btn-sm" onClick={discard}>
+            {t('cartoTypeReload')}
+          </button>
+        </div>
+      ) : null}
       <ErrorList
         messages={detail.problems.filter((p) => !isRepairable(p)).map((p) => fileProblemLine(t, p))}
       />
