@@ -375,6 +375,8 @@ export function RawExplorer({
   // publication, déclarée dans le brouillon d'une autre personne (décision de Gael,
   // ticket 15183a72) : elle se cure, et la publication attendra la sienne.
   const readOnly = current?.declared === false && !current.pending
+  // Valeur du contexte : `'pending'` ouvre la curation, pas les ancres ni la mise en page.
+  const readOnlyScope: boolean | 'pending' = current?.declared === false ? (current.pending ? 'pending' : true) : false
 
   // Configuration de la source (manifeste) : ses répertoires exclus se voient
   // dans l'arbre et se règlent d'ici. Les exclusions ne valent que pour une
@@ -704,7 +706,7 @@ export function RawExplorer({
     const back = () => go({ open: null, sel: opened })
     if (isDiagramSelection(opened)) {
       return (
-        <RawReadOnlyContext.Provider value={readOnly}>
+        <RawReadOnlyContext.Provider value={readOnlyScope}>
         <RawDiagramPage
           spaceId={spaceId}
           branchId={branchId}
@@ -719,7 +721,7 @@ export function RawExplorer({
     }
     if (isContractSelection(opened)) {
       return (
-        <RawReadOnlyContext.Provider value={readOnly}>
+        <RawReadOnlyContext.Provider value={readOnlyScope}>
         <RawContractPage
           spaceId={spaceId}
           branchId={branchId}
@@ -735,7 +737,7 @@ export function RawExplorer({
     }
     if (!isObjectSelection(opened)) {
       return (
-        <RawReadOnlyContext.Provider value={readOnly}>
+        <RawReadOnlyContext.Provider value={readOnlyScope}>
         <RawDocumentPage
           spaceId={spaceId}
           branchId={branchId}
@@ -749,7 +751,7 @@ export function RawExplorer({
     const folderParams = new URLSearchParams(params)
     folderParams.delete('open')
     return (
-      <RawReadOnlyContext.Provider value={readOnly}>
+      <RawReadOnlyContext.Provider value={readOnlyScope}>
       <RawExclusive
         // La source dans la clé (ticket 81530fc2) : deux sources peuvent avoir un objet du
         // même nom ; sans elle, l'onglet choisi passait de l'un à l'autre.
@@ -787,7 +789,7 @@ export function RawExplorer({
   }
 
   return (
-    <RawReadOnlyContext.Provider value={readOnly}>
+    <RawReadOnlyContext.Provider value={readOnlyScope}>
       <ErrorList messages={messages} />
       <div
         ref={frame}

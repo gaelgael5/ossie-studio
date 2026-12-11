@@ -13,7 +13,7 @@ import { useSession } from '../hooks'
 import { UnsavedProvider, useSaveShortcut, useSwitchGuard, useUnsaved } from '../referentiels/unsaved'
 import { slugify } from '../slug'
 import type { ClassItem, ClassSchemaResolver, UrbanClassElement } from '../urbanClass'
-import { useRawReadOnly } from './rawReadOnly'
+import { useRawViewsReadOnly } from './rawReadOnly'
 
 // Explorateur raw : diagramme de classes de l'objet ouvert et de son voisinage (ticket docflow
 // 3e4c5040, epic dfd37035). Le serveur l'écrit à la demande depuis l'index (mêmes objets, même
@@ -77,7 +77,7 @@ function RawClassDiagramView({ spaceId, branchId, mode, center, onOpen, leavePar
   const element = useRef<UrbanClassElement | null>(null)
   // Mise en page (d3011223) : enregistrable par qui peut collecter, sur une source déclarée.
   const session = useSession()
-  const readOnly = useRawReadOnly()
+  const readOnly = useRawViewsReadOnly()
   const canSave = !readOnly && sessionCapabilities(session.data).includes('sources:collect')
   const [moved, setMoved] = useState(false)
   // Nombre de déplacements : un déplacement fait pendant l'enregistrement reste à enregistrer.

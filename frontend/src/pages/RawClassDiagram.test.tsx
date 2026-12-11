@@ -87,8 +87,9 @@ const SCHEMA_B = { title: 'Element B', type: 'object', properties: { code: { typ
 interface Options {
   /** Capacités de la session (ticket d3011223 : `sources:collect` enregistre la mise en page). */
   capabilities?: string[]
-  /** Source que la vue ne déclare pas (ticket 490a4b3c) : rien ne s'y écrit. */
-  readOnly?: boolean
+  /** Source que la vue ne déclare pas (ticket 490a4b3c) : rien ne s'y écrit ; en attente
+   * de publication (`'pending'`, ticket 15183a72) : la mise en page reste fermée. */
+  readOnly?: boolean | 'pending'
   /** Réponse de l'enregistrement de la mise en page. */
   saved?: { status: number; body: unknown }
 }
@@ -334,6 +335,14 @@ describe('Explorateur raw — mise en page du diagramme de classes (d3011223)', 
     await act(() => Promise.resolve())
     expect(screen.queryByRole('button', { name: 'Enregistrer la mise en page' })).toBeNull()
     expect(other.writes).toEqual([])
+  })
+
+  it('source en attente de publication : elle se cure, mais sa mise en page ne s’enregistre pas (ticket 15183a72)', async () => {
+    const { writes } = setup(DIAGRAM, 200, { capabilities: COLLECT, readOnly: 'pending' })
+    move(await drawn(), PLACES)
+    await act(() => Promise.resolve())
+    expect(screen.queryByRole('button', { name: 'Enregistrer la mise en page' })).toBeNull()
+    expect(writes).toEqual([])
   })
 
   it('changer de profondeur avec une mise en page non enregistrée : la question est posée', async () => {
