@@ -338,3 +338,21 @@ async def test_renommer_un_champ_lie_demande_confirmation(sp: ApiSpace, app: Fas
     assert cross.status_code == 400, cross.text
     assert cross.json()["error"] == "relationship_cross_document"
     assert cross.json()["error_args"]["detail"] == "sac_colis"
+
+
+async def test_dataset_et_ses_citations_ne_figent_pas_le_serveur(
+    sp: ApiSpace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ticket ccbb8cdc, critère 2 : l'écriture d'un dataset réécrit les objets de
+    cartographie qui le citent (leurs champs calculés passent par le processus isolé,
+    simulé lent ici) hors de la boucle du serveur."""
+    from ossie_studio.api import domains as api
+    from ossie_studio.domains.citations import file_write_citations
+    from tests.test_contrats_api import _SLOW, _longest_pause, _slowed
+
+    monkeypatch.setattr(api, "file_write_citations", _slowed(file_write_citations))
+    answer, pause = await _longest_pause(
+        sp.client.post(f"{sp.base}/domains/expedition/datasets", json=_colis())
+    )
+    assert answer.status_code == 201, answer.text
+    assert pause < _SLOW / 2, f"boucle prise {pause:.2f} s pendant l'écriture du dataset"

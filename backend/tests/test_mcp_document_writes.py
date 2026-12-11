@@ -895,3 +895,29 @@ async def test_taille_maximale_d_un_document(
         [{"op": "add", "path": "$.documentation", "value": "y" * 6000}],
     )
     assert error and body["errors"][0]["code"] == "write_document_too_large"
+
+
+async def test_depot_avec_champ_calcule_ne_fige_pas_le_serveur(
+    app: FastAPI, space: ApiSpace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ticket ccbb8cdc, critère 2 : un dépôt de l'agent qui déclenche des champs calculés
+    attend le processus isolé (simulé lent) hors de la boucle du serveur."""
+    from ossie_studio.cartographie import space as carto_space
+    from ossie_studio.cartographie.computed import apply_computed, apply_computed_many
+    from tests.test_contrats_api import _SLOW, _longest_pause, _slowed
+
+    forge_edit(
+        space,
+        {
+            "cartographie/types/role.extend.yaml": (
+                "calculs:\n  documentation:\n    template: '$.nom'\n"
+                "    mode: chaque_enregistrement\n"
+            )
+        },
+    )
+    monkeypatch.setattr(carto_space, "apply_computed", _slowed(apply_computed))
+    monkeypatch.setattr(carto_space, "apply_computed_many", _slowed(apply_computed_many))
+    (error, body), pause = await _longest_pause(_write(app, space, [ROLE]))
+    assert not error, body
+    assert pause < _SLOW / 2, f"boucle prise {pause:.2f} s pendant le dépôt"
+

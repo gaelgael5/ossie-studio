@@ -95,6 +95,13 @@ def document_error(exc: DomainError, standard: str = "") -> PrimitiveError:
     return PrimitiveError(refusal.code, **detail)
 
 
+def _heavy(doc_type: DocumentType) -> bool:
+    """Ticket 04b5a07f : un document de l'espace Contrats (contrat de quelques centaines
+    de Ko, schéma, document rédigé) se lit dans un fil, comme à l'écran (cec00d29) ; les
+    autres types lisent toujours dans la boucle (changement transversal laissé à Gael)."""
+    return doc_type.standard == "contrat"
+
+
 def resolve_document_type(name: str) -> DocumentType:
     try:
         return get_document_type(name)
@@ -238,7 +245,7 @@ async def read_document(ctx: PrimitiveContext, args: ReadDocumentArgs) -> dict[s
     if doc_type.raw_reader is not None:
         location, found = await _read_raw(ctx, bv, doc_type, doc_type.raw_reader, identity, args)
     else:
-        location, found = await bv.read(read)
+        location, found = await bv.read(read, offload=_heavy(doc_type))
     if found is None:
         raise PrimitiveError(
             "document_not_found",
@@ -471,5 +478,5 @@ async def list_documents(ctx: PrimitiveContext, args: ListDocumentsArgs) -> dict
             raise document_error(exc, doc_type.standard) from None
         return page_of(items, root, internal.internal_names(root) if guard else set())
 
-    found = await bv.read(read)
+    found = await bv.read(read, offload=_heavy(doc_type))
     return {"view": bv.view, "document_type": doc_type.name, **found}

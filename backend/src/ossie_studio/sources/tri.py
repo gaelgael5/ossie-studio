@@ -10,9 +10,11 @@ sans accès disque.
 from __future__ import annotations
 
 import fnmatch
-import re
+import functools
 from dataclasses import dataclass
 from typing import Any
+
+import re2  # type: ignore[import-untyped]
 
 from ossie_studio.parsers.conventions import schema_key
 
@@ -30,6 +32,16 @@ _RULE_KEYS = {"target", "pattern", "kind", "label"}
 # dans raw changerait le format et ferait recollecter toutes les sources base :
 # décision laissée à Gael.
 SQL_SCHEMA_KEY = "x-sql-schema"
+
+# Ticket 7d4d4efa, d'après la décision de Gael du 9 décembre 2026 pour les motifs de la
+# gouvernance (ticket a25d5ee4) : un motif `regex` passe par RE2, en temps linéaire. Avec
+# `re`, un seul motif comme `(.|\w)+_dto` bloquait la curation et l'Explorateur des
+# minutes. Ce que RE2 ne sait pas compiler (référence arrière, regard avant ou arrière,
+# groupe atomique…) est refusé à la validation (`pattern_invalid`) et ne correspond
+# jamais ; `\w`, `\d`, `\s`, `\b` ne lisent que l'ASCII (`\pL` pour une lettre
+# accentuée). Entre dans la version des index de l'Explorateur (`explorer_service`) :
+# changer de moteur change ce que les règles écartent, les index se recalculent.
+TRI_PATTERN_ENGINE = "re2"
 
 
 @dataclass(frozen=True)
@@ -62,11 +74,8 @@ def validate_tri_rules(raw: Any) -> list[str]:
         kind = item.get("kind")
         if kind not in TRI_KINDS:
             errors.append(f"triage[{i}]:kind_invalid")
-        elif kind == "regex" and isinstance(pattern, str):
-            try:
-                re.compile(pattern)
-            except re.error:
-                errors.append(f"triage[{i}]:pattern_invalid")
+        elif kind == "regex" and isinstance(pattern, str) and _regex(pattern, False) is None:
+            errors.append(f"triage[{i}]:pattern_invalid")
         if "label" in item and not isinstance(item["label"], str):
             errors.append(f"triage[{i}]:label_invalid")
     return errors
@@ -99,6 +108,19 @@ def rule_label(rule: TriRule) -> str:
     return rule.label or f"{rule.target} {rule.kind}: {rule.pattern}"
 
 
+@functools.lru_cache(maxsize=1024)
+def _regex(pattern: str, fold: bool) -> Any | None:
+    """Le motif compilé par RE2 (sans la casse si `fold`), ou None s'il est refusé."""
+    options = re2.Options()
+    # Un motif refusé est un refus nommé, pas une ligne sur la sortie d'erreur du serveur.
+    options.log_errors = False
+    options.case_sensitive = not fold
+    try:
+        return re2.compile(pattern, options)
+    except re2.error:
+        return None
+
+
 def _matches(rule: TriRule, value: str) -> bool:
     if not value:
         return False
@@ -109,10 +131,9 @@ def _matches(rule: TriRule, value: str) -> bool:
     # casse sont écartés ensemble : sans gravité, une règle ne supprime rien.
     fold = rule.target == "sql-schema"
     if rule.kind == "regex":
-        try:
-            return re.search(rule.pattern, value, re.IGNORECASE if fold else 0) is not None
-        except re.error:
-            return False
+        rx = _regex(rule.pattern, fold)
+        # Recherche n'importe où dans le texte, comme `re.search` avant RE2.
+        return rx is not None and rx.search(value) is not None
     if fold:
         return fnmatch.fnmatchcase(value.lower(), rule.pattern.lower())
     return fnmatch.fnmatchcase(value, rule.pattern)
