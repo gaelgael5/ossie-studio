@@ -2857,6 +2857,30 @@ export interface CartoView {
   [key: string]: unknown
 }
 
+/** Une case de relation d'un gabarit (epic bc81f597) : un type de relation et le sens
+ *  (l'objet est la source : `sortantes` ; la cible : `entrantes`). */
+export interface CartoGabaritCase {
+  relation: string
+  sens: string
+}
+
+/** Un gabarit des producteurs de contenu d'un type (epic bc81f597, ticket 47a22a91) : ce
+ *  qui est décoché et retitré ; `vus`, rangé par le serveur, est l'arbre du type au
+ *  dernier réglage. */
+export interface CartoGabarit {
+  nom: string
+  proprietes_decochees?: string[]
+  relations_decochees?: CartoGabaritCase[]
+  titres?: (CartoGabaritCase & { titre: string })[]
+  vus?: { proprietes: string[]; relations: CartoGabaritCase[] }
+}
+
+/** L'arbre d'un type (ticket 5e7cb508) : ce qu'un gabarit peut contenir. */
+export interface CartoGabaritTree {
+  proprietes: { nom: string; libelle: string }[]
+  relations: (CartoGabaritCase & { titre_relation: string; titre_calcule: string })[]
+}
+
 /** La taille des blocs d'un treemap (ticket faf9d73f) : le nombre d'objets reliés par une
  *  relation, ou la valeur d'une propriété numérique de l'objet. */
 export type CartoTreemapSize =
@@ -6871,6 +6895,27 @@ export const api = {
     apiFetch<{ vues: CartoView[]; revision: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}/vues`,
       { method: 'PUT', body: JSON.stringify({ vues }) },
+    ),
+  // Les gabarits des producteurs de contenu d'un type et l'arbre du type (epic bc81f597).
+  getCartoGabarits: (spaceId: string, branchId: string, slug: string) =>
+    apiFetch<{ gabarits: CartoGabarit[]; arbre: CartoGabaritTree }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}/gabarits`,
+    ),
+  saveCartoGabarits: (spaceId: string, branchId: string, slug: string, gabarits: CartoGabarit[]) =>
+    apiFetch<{ gabarits: CartoGabarit[]; arbre: CartoGabaritTree; revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}/gabarits`,
+      { method: 'PUT', body: JSON.stringify({ gabarits }) },
+    ),
+  // L'aperçu de la fiche d'un objet : `reglage` absent, le gabarit enregistré `nom`.
+  previewCartoFiche: (
+    spaceId: string,
+    branchId: string,
+    slug: string,
+    body: { objet: string; nom: string; reglage?: Omit<CartoGabarit, 'nom' | 'vus'> },
+  ) =>
+    apiFetch<{ fiche: string; tokens: number; chemin: string }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}/gabarits/apercu`,
+      { method: 'POST', body: JSON.stringify(body) },
     ),
   saveCartoPresentations: (spaceId: string, branchId: string, slug: string, presentations: CartoPresentation[]) =>
     apiFetch<{ presentations: CartoPresentation[]; revision: string | null }>(

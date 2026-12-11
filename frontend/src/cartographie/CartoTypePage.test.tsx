@@ -313,7 +313,7 @@ describe('Cartographie — personnaliser un type (ticket 5c39d4df)', () => {
   it('s’ouvre sur « Résumé » avec le bandeau ArchiMate ; Supprimer est à droite d’Enregistrer (ticket e2b9d7de)', async () => {
     setup()
     await screen.findByRole('heading', { name: 'Processus de vente' })
-    expect(screen.getAllByRole('tab').map((b) => b.textContent)).toEqual(['Résumé', 'Propriétés', 'Relations', 'Imports'])
+    expect(screen.getAllByRole('tab').map((b) => b.textContent)).toEqual(['Résumé', 'Propriétés', 'Relations', 'Imports', 'Producteurs de contenu'])
     expect(screen.getByRole('tab', { name: 'Résumé' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByRole('region', { name: 'Type ArchiMate' })).toHaveTextContent('Processus métier')
     const save = screen.getByRole('button', { name: 'Enregistrer' })
@@ -530,6 +530,24 @@ describe('Cartographie — aller sur Imports avec une définition non enregistr�
     expect(calls.some((c) => c.method === 'PUT')).toBe(false)
     await user.click(screen.getByRole('tab', { name: 'Propriétés' }))
     expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
+  })
+})
+
+describe('Cartographie — onglet « Producteurs de contenu » (epic bc81f597, ticket 28c8d16b)', () => {
+  it('après les onglets existants ; en sortir avec un gabarit non enregistré le demande', async () => {
+    const calls = setup()
+    await screen.findByRole('heading', { name: 'Processus de vente' })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('tab', { name: 'Producteurs de contenu' }))
+    await user.click(await screen.findByRole('button', { name: '+ Ajouter un gabarit' }))
+    await user.type(screen.getByRole('textbox', { name: 'Nom du gabarit' }), 'indexation')
+    await user.click(screen.getByRole('button', { name: 'Ajouter' }))
+    await user.click(screen.getByRole('tab', { name: 'Résumé' }))
+    expect(screen.getByRole('dialog', { name: 'Modifications non enregistrées' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Rester' }))
+    expect(screen.getByRole('tab', { name: 'Producteurs de contenu' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: 'indexation' })).toBeInTheDocument()
+    expect(calls.some((c) => c.method === 'PUT')).toBe(false)
   })
 })
 

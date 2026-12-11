@@ -23,6 +23,7 @@ import { RelationLabels } from './RelationLabels'
 import { TypeDefinition } from './TypeDefinition'
 import { TypeLocks } from './TypeLocks'
 import { TypePresentations } from './TypePresentations'
+import { GABARITS_EDITOR_ID, TypeProducers } from './TypeProducers'
 import { TypeViews } from './TypeViews'
 import { ArchimateIcon } from './ArchimateIcon'
 import { TypeObjects } from './TypeObjects'
@@ -58,7 +59,7 @@ const ARCHIMATE = 'x-archimate'
 // associables » du Résumé (ticket 2e089666).
 // `x-trigram` : le trigramme du type (ticket 68e9dbd1), saisi dans le Résumé.
 const TYPE_KEYS = new Set(['$schema', 'title', ARCHIMATE, 'type', 'properties', 'required', RELATIONS, 'x-details', TYPE_TRIGRAM_KEY])
-type Tab = 'summary' | 'properties' | 'relations' | 'imports'
+type Tab = 'summary' | 'properties' | 'relations' | 'imports' | 'producers'
 
 // La page d'aide du wiki de chaque onglet (ticket ba275df4).
 const TAB_HELP: Record<Tab, WikiTopic> = {
@@ -66,6 +67,7 @@ const TAB_HELP: Record<Tab, WikiTopic> = {
   properties: 'cartoTypeProperties',
   relations: 'cartoTypeRelations',
   imports: 'cartoTypeImports',
+  producers: 'cartoTypeProducers',
 }
 
 
@@ -469,23 +471,29 @@ function TypeEditor({
   )
   // Le bouton « Enregistrer » du haut enregistre aussi le template et les réglages
   // de l'import ouvert (ticket 91ce0a65 : plus de bouton « Enregistrer le template »).
-  const all = useSaveDirty(embedded ? [EDITOR_ID] : [EDITOR_ID, 'import'])
+  const all = useSaveDirty(embedded ? [EDITOR_ID] : [EDITOR_ID, 'import', GABARITS_EDITOR_ID])
   const tabRef = useRef<Tab>('summary')
   tabRef.current = tab
   // Dans la fenêtre, Ctrl+S reste celui de la fiche de l'objet : le préfixe ne
   // désigne rien ici, le type s'enregistre par le bouton de la fenêtre.
-  useSaveShortcut(() => (embedded ? '\u0000' : tabRef.current === 'imports' ? 'import' : EDITOR_ID))
+  useSaveShortcut(() =>
+    embedded ? '\u0000' : tabRef.current === 'imports' ? 'import' : tabRef.current === 'producers' ? GABARITS_EDITOR_ID : EDITOR_ID,
+  )
   // Changer d'onglet (bug 9cf80cdb) : Résumé, Propriétés et Relations partagent le
   // texte en mémoire, rien à demander entre eux. Imports lit le type enregistré :
   // y aller avec un type modifié le demande. En sortir démonte l'import ouvert :
   // un template, des réglages ou des correspondances en attente le demandent aussi.
   const { guard: guardSwitch, dialog: switchDialog } = useSwitchGuard()
+  // « Producteurs de contenu » (epic bc81f597) garde ses gabarits en mémoire : en sortir
+  // avec des gabarits modifiés le demande.
   const openTab = (key: Tab) => {
     if (key === tab) return
-    if (key === 'imports') guardSwitch([EDITOR_ID, 'object:'], () => setTab(key))
+    const leaving = tab === 'producers' ? [GABARITS_EDITOR_ID] : []
+    if (key === 'imports') guardSwitch([EDITOR_ID, 'object:', ...leaving], () => setTab(key))
     else if (tab === 'imports') guardSwitch(['import:', 'import-mapping:'], () => setTab(key))
     // La fiche d'un objet modifiée dans le Résumé (epic « Property grid ») se démonte.
     else if (tab === 'summary') guardSwitch(['object:'], () => setTab(key))
+    else if (leaving.length > 0) guardSwitch(leaving, () => setTab(key))
     else setTab(key)
   }
   const onVisual = (schema: Record<string, unknown>) => {
@@ -713,7 +721,7 @@ function TypeEditor({
       <ErrorList messages={remove.error ? errorMessages(t, remove.error) : []} />
       {embedded ? null : (
       <div className="tabs" role="tablist">
-        {(['summary', 'properties', 'relations', 'imports'] as Tab[]).map((key) => (
+        {(['summary', 'properties', 'relations', 'imports', 'producers'] as Tab[]).map((key) => (
           <button
             key={key}
             type="button"
@@ -837,6 +845,11 @@ function TypeEditor({
         ) : (
           <p className="empty-note text-danger">{t('cartoRelationsUnreadable')}</p>
         )
+      ) : null}
+      {tab === 'producers' ? (
+        // Les gabarits des fiches des objets du type (epic bc81f597, ticket 28c8d16b) :
+        // enregistrement propre, comme les vues et les présentations.
+        <TypeProducers spaceId={spaceId} branchId={branchId} slug={detail.slug} typeTitle={detail.title} readOnly={readOnly} />
       ) : null}
       {tab === 'imports' ? (
         // Une ligne = un objet du type ; fusion seulement (ticket 49952be0). Sans le

@@ -38,6 +38,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from ossie_studio.cartographie.catalog import Catalog, catalog
@@ -53,7 +54,7 @@ from ossie_studio.cartographie.gabarits import (
     producing,
 )
 from ossie_studio.cartographie.model import CartoObject, is_empty, object_ref
-from ossie_studio.cartographie.space import Cartographie
+from ossie_studio.cartographie.space import Cartographie, save_gabarits
 
 # Le lien vers la page d'un objet dans l'application.
 Linker = Callable[[CartoObject], str]
@@ -313,3 +314,13 @@ def fiche_preview(
         "fiche": text,
         "tokens": estimate_tokens(text),
     }
+
+
+def save_gabarit_settings(
+    root: Path, slug: str, items: list[Gabarit], cat: Catalog | None = None
+) -> None:
+    """Enregistre les gabarits d'un type depuis son onglet (ticket 28c8d16b) : comme
+    `space.save_gabarits`, avec l'arbre du type d'aujourd'hui dans `vus` de chaque gabarit
+    réglé."""
+    cat = cat or catalog()
+    save_gabarits(root, slug, items, cat, seen_of=lambda space: type_tree(space, slug, cat).seen())

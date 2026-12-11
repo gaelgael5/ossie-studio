@@ -46,7 +46,7 @@ from __future__ import annotations
 import posixpath
 import re
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import yaml
@@ -315,6 +315,31 @@ def check(items: list[Gabarit]) -> None:
                     direction=case.direction,
                     max=MAX_TITLE,
                 )
+
+
+def _setting(item: Gabarit) -> tuple[frozenset[str], frozenset[Case], frozenset[tuple[Case, str]]]:
+    return (
+        frozenset(item.unchecked_properties),
+        frozenset(item.unchecked_cases),
+        frozenset(item.titles),
+    )
+
+
+def with_seen(items: Iterable[Gabarit], saved: Iterable[Gabarit], seen: Seen) -> list[Gabarit]:
+    """Les gabarits à écrire, avec leur `vus` : l'arbre `seen` pour un gabarit réglé (nom
+    nouveau, ou ce qui est décoché ou retitré change, l'ordre des listes n'y comptant pas),
+    le `vus` enregistré pour un gabarit inchangé. Ce qui est apparu depuis le dernier
+    réglage d'un gabarit reste ainsi signalé tant qu'on ne le règle pas, même quand on en
+    règle un autre du même type."""
+    before: dict[str, Gabarit] = {}
+    for item in saved:
+        before.setdefault(item.name, item)
+    out: list[Gabarit] = []
+    for item in items:
+        old = before.get(item.name)
+        kept = old is not None and _setting(old) == _setting(item)
+        out.append(replace(item, seen=old.seen if kept and old is not None else seen))
+    return out
 
 
 def producing(items: Iterable[Gabarit]) -> list[Gabarit]:
