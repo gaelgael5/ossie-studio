@@ -9046,6 +9046,9 @@ export interface ImportsApi {
   itemPath?: (ref: string) => string
   /** Clés de cache que rend périmées un import abouti (ce que la cible affiche). */
   invalidates: string[]
+  /** Le catalogue de fonctions de l'éditeur du template, s'il est plus large que celui des
+   * imports (cartographie : `sequence`, `object`, `type`, ticket b2dbad17). */
+  catalogUrl?: string
   list: () => Promise<{ imports: ReferentielImportSummary[] }>
   get: (slug: string) => Promise<ReferentielImportDetail>
   create: (body: { label: string; slug: string; format: ImportFormat }) => Promise<ReferentielImportDetail>
@@ -9100,12 +9103,13 @@ export interface ImportsApi {
 
 export function importsApi(
   base: string,
-  options: { invalidates?: string[]; screen?: string; itemPath?: (ref: string) => string } = {},
+  options: { invalidates?: string[]; screen?: string; itemPath?: (ref: string) => string; catalogUrl?: string } = {},
 ): ImportsApi {
   const one = (slug: string, rest = '') => `${base}/${encodeURIComponent(slug)}${rest}`
   return {
     base,
     itemPath: options.itemPath,
+    catalogUrl: options.catalogUrl,
     runPath: (slug, runId) => `${options.screen ?? ''}/imports/${encodeURIComponent(slug)}/executions/${runId}`,
     invalidates: options.invalidates ?? [],
     list: () => apiFetch(base),
@@ -9195,6 +9199,9 @@ export function cartoImports(spaceId: string, branchId: string, typeSlug: string
     invalidates: ['carto-objects', 'carto-types', 'carto-type', 'carto-object'],
     screen: `/cartographie/types/${encodeURIComponent(typeSlug)}`,
     itemPath: (ref) => `/cartographie/objets/${cartoRefPath(ref)}`,
+    // Le template d'un import de la cartographie peut calculer la clé (ticket b2dbad17) :
+    // l'éditeur propose `sequence`, `object` et `type`, comme pour la règle d'un type.
+    catalogUrl: '/api/jslt-functions/identifiants',
   })
 }
 

@@ -4,7 +4,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ImportsTab } from './ImportsTab'
-import { referentielImports } from '../apiClient'
+import { cartoImports, referentielImports } from '../apiClient'
+import type { ImportsApi } from '../apiClient'
 import { UnsavedProvider, useSaveDirty } from '../referentiels/unsaved'
 
 // Le bouton « Enregistrer » du haut de l'écran (ticket 91ce0a65), tel que la page
@@ -28,6 +29,7 @@ vi.mock('./TemplateEditor', () => ({
     readOnly,
     errorLine,
     paths,
+    catalogUrl,
   }: {
     value: string
     onChange: (v: string) => void
@@ -35,9 +37,10 @@ vi.mock('./TemplateEditor', () => ({
     readOnly: boolean
     errorLine?: number | null
     paths?: { path: string }[]
+    catalogUrl?: string
   }) => (
     <div>
-      <textarea aria-label="Template JSLT" value={value} readOnly={readOnly} onChange={(e) => onChange(e.target.value)} />
+      <textarea aria-label="Template JSLT" value={value} readOnly={readOnly} data-catalog={catalogUrl ?? ''} onChange={(e) => onChange(e.target.value)} />
       <span data-testid="error-line">{errorLine ?? ''}</span>
       <span data-testid="paths">{(paths ?? []).map((p) => p.path).join(',')}</span>
       <button type="button" onClick={() => onRun?.()}>
@@ -108,6 +111,7 @@ function setup(
     detection?: Record<string, unknown>
     sheets?: string[]
     notes?: unknown[]
+    api?: ImportsApi
   } = {},
 ) {
   let detail: Record<string, unknown> = { ...DETAIL, ...options.detail }
@@ -203,7 +207,7 @@ function setup(
       <MemoryRouter>
         <UnsavedProvider>
           <TopSave />
-          <ImportsTab spaceId="s1" branchId="b1" name="delais" imports={referentielImports('s1', 'b1', 'delais')} readOnly={options.readOnly ?? false} />
+          <ImportsTab spaceId="s1" branchId="b1" name="delais" imports={options.api ?? referentielImports('s1', 'b1', 'delais')} readOnly={options.readOnly ?? false} />
         </UnsavedProvider>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -305,6 +309,23 @@ describe('Référentiels — onglet Imports (ticket cda9c43a)', () => {
     expect(calls.find((c) => c.path.endsWith('/exemple'))!.body).toBeInstanceOf(FormData)
     // La lecture affichée est réécrite après le dépôt (qui la redevine).
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.path.endsWith('/lecture'))).toBe(true))
+  })
+
+  it('le catalogue de l’éditeur d’un référentiel reste celui des imports ; celui d’un type de la cartographie y ajoute sequence, object et type (ticket b2dbad17)', async () => {
+    expect(referentielImports('s1', 'b1', 'delais').catalogUrl).toBeUndefined()
+    expect(cartoImports('s1', 'b1', 'flux').catalogUrl).toBe('/api/jslt-functions/identifiants')
+    const user = userEvent.setup()
+    setup()
+    await user.click(await screen.findByRole('tab', { name: '3. Template JSLT' }))
+    expect(screen.getByLabelText('Template JSLT')).toHaveAttribute('data-catalog', '')
+  })
+
+  it('le template d’un import de la cartographie se complète avec sequence, object et type (ticket b2dbad17)', async () => {
+    const user = userEvent.setup()
+    // Mêmes réponses, adresse du référentiel : seul le catalogue de la cartographie change.
+    setup({ api: { ...referentielImports('s1', 'b1', 'delais'), catalogUrl: cartoImports('s1', 'b1', 'flux').catalogUrl } })
+    await user.click(await screen.findByRole('tab', { name: '3. Template JSLT' }))
+    expect(screen.getByLabelText('Template JSLT')).toHaveAttribute('data-catalog', '/api/jslt-functions/identifiants')
   })
 
   it('exécuter le template : compteurs, erreurs rattachées à la ligne, différences', async () => {

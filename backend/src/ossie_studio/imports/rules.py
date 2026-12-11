@@ -20,6 +20,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from ossie_studio.cartographie.import_target import IMPORTS_DIR as CARTO_IMPORTS_DIR
+from ossie_studio.cartographie.key_rules import key_registry
 from ossie_studio.drafts.validation import Finding, _digest
 from ossie_studio.imports.declaration import check_declaration, parse_declaration
 from ossie_studio.imports.engine import check_template
@@ -76,7 +77,10 @@ class ImportRule:
         except (OSError, UnicodeDecodeError):
             out.append(error(template_rel, "template_syntax", _digest(template)))
             return out
-        for problem in check_template(source):
+        # Le template d'un import de la cartographie peut appeler `sequence`, `object` et
+        # `type` (ticket b2dbad17) ; celui d'un référentiel, non.
+        registry = key_registry() if folder.startswith(f"{CARTO_IMPORTS_DIR}/") else None
+        for problem in check_template(source, registry):
             out.append(
                 error(template_rel, problem.code, _digest(template), detail=problem.message,
                       line=str(problem.line) if problem.line is not None else "")

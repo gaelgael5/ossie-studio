@@ -27,6 +27,7 @@ import binascii
 import functools
 import uuid
 from collections.abc import Awaitable, Callable
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Annotated, Any, Literal, Protocol
@@ -35,6 +36,7 @@ import structlog
 from fastapi import APIRouter, Depends, Form, Request, Response, UploadFile
 from graphql import GraphQLSchema
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from urban_json import FunctionRegistry
 
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
 from ossie_studio.contrats.format import FORMAT_GRAPHQL, FORMAT_OPENAPI
@@ -265,6 +267,16 @@ class ImportAdapter:
     # La forme d'un élément pour « Résoudre le template » (ticket 0598c41b) : les
     # champs de premier niveau (nom, type JSON Schema) et un groupe imbriqué éventuel.
     skeleton: Callable[[Path, str], Skeleton]
+    # Facultatif (ticket b2dbad17) : les fonctions que le template peut appeler en plus du
+    # catalogue des imports (cartographie : `sequence`, `object`, `type`)…
+    registry: FunctionRegistry | None = None
+    # … et la portée de leur évaluation, posée autour de l'essai et de l'import :
+    # (requête, connexion, personne, espace, template, essai). À l'essai (`True`), rien
+    # n'est consommé.
+    functions: (
+        Callable[[Request, Any, Any, uuid.UUID, str, bool], Awaitable[AbstractContextManager[None]]]
+        | None
+    ) = None
 
 
 def _kept_payload(absent: Absent) -> dict[str, Any]:
@@ -748,6 +760,15 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
     async def last_of(conn: Any, branch_id: uuid.UUID, owner: str) -> dict[str, LastImport]:
         return await last_imports(conn, adapter.journal_type, branch_id, owner)
 
+    async def functions_scope(
+        request: Request, conn: Any, user: Any, space_id: uuid.UUID, template: str, *, trial: bool
+    ) -> AbstractContextManager[None]:
+        """La portée des fonctions propres à la cible (ticket b2dbad17), à poser autour du
+        calcul du template : le fil qui l'évalue en hérite. Sans fonctions : rien."""
+        if adapter.functions is None:
+            return nullcontext()
+        return await adapter.functions(request, conn, user, space_id, template, trial)
+
     @router.get("")
     async def list_imports(
         request: Request,
@@ -963,7 +984,8 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
             "template de l'import",
             lambda imp: (imp.declaration, body.template, imp.example),
         )  # fmt: skip
-        return {**found, "template_problems": [p.payload() for p in check_template(body.template)]}
+        problems = check_template(body.template, adapter.registry)
+        return {**found, "template_problems": [p.payload() for p in problems]}
 
     @router.post("/{slug}/apercu")
     async def preview_example(
@@ -1464,10 +1486,12 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         else:
             example = _example_of(imp, body.reading, _pending(body.example))
         # Dans un fil, comme l'application (plus bas) : le template s'évalue dans un
-        # processus d'évaluation que l'essai attend (ticket f285aac7).
-        return await asyncio.to_thread(
-            run_template, target, current, body.template, example, deletion, created
-        )
+        # processus d'évaluation que l'essai attend (ticket f285aac7). L'essai ne
+        # consomme rien (ticket b2dbad17 : `sequence` ne tire aucun numéro).
+        with await functions_scope(request, conn, user, space_id, body.template, trial=True):
+            return await asyncio.to_thread(
+                run_template, target, current, body.template, example, deletion, created
+            )
 
     @router.post("/{slug}/erreurs.csv")
     async def errors_report(
@@ -1512,7 +1536,8 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
             raw = answer.content.encode("utf-8")
         example = _example_of(imp, None, raw)
         source = imp.template if template is None else template
-        done = await asyncio.to_thread(transform, target, source, example)
+        with await functions_scope(request, conn, user, space_id, source, trial=True):
+            done = await asyncio.to_thread(transform, target, source, example)
         return Response(
             content=errors_csv(done, example).encode("utf-8"),
             media_type="text/csv; charset=utf-8",
@@ -1617,8 +1642,11 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         example = _example_of(imp, shown_reading, raw)
         if not example.records:
             raise ApiError("import_file_empty", status_code=400)
-        # Le calcul (une évaluation du template par ligne) ne bloque pas le serveur.
-        done = await asyncio.to_thread(transform, target, applied, example)
+        # Le calcul (une évaluation du template par ligne) ne bloque pas le serveur. Un
+        # template qui appelle `sequence` tire ici de vrais numéros (ticket b2dbad17) : un
+        # import refusé ensuite ne les rend pas (trous admis, décision de Gael).
+        with await functions_scope(request, conn, user, space_id, applied, trial=False):
+            done = await asyncio.to_thread(transform, target, applied, example)
         journal: dict[str, Any] = {"file": file_name, "deletion": strategy}
         if unsaved:
             journal["unsaved"] = True

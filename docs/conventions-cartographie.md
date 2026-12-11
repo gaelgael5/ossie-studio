@@ -231,7 +231,7 @@ identifiant:
 - même calcul pour l'écran (fiche de création, « Relier », « Rattacher »), l'API (création
   sans clé) et les agents (`carto_objet` créé sans `key` dans l'identité) ; une clé envoyée
   est gardée telle quelle ; les imports ne calculent rien (leur formule vit dans le template
-  de l'import) ;
+  de l'import, ticket b2dbad17 : voir `conventions-imports.md`) ;
 - dans une formule, `object()` accepte aussi `type/CLÉ` (l'extrémité d'une relation).
 
 ## Un objet, une relation

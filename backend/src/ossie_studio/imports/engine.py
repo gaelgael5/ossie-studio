@@ -44,6 +44,7 @@ from datetime import date, datetime, time
 from typing import Any
 
 import openpyxl
+from urban_json import FunctionRegistry
 
 from ossie_studio import jslt_sandbox
 from ossie_studio.imports.declaration import (
@@ -516,9 +517,11 @@ class TemplateProblem:
         }
 
 
-def check_template(source: str) -> list[TemplateProblem]:
+def check_template(source: str, registry: FunctionRegistry | None = None) -> list[TemplateProblem]:
+    """Les problèmes d'un template (analyse, fonctions inconnues). `registry` : le
+    catalogue de la cible s'il est plus large que celui des imports (ticket b2dbad17)."""
     try:
-        compile_template(source)
+        compile_template(source, registry)
     except TemplateSyntaxError as exc:
         return [TemplateProblem("template_syntax", exc.message, exc.line, exc.column)]
     except UnknownFunctionError as exc:
@@ -590,8 +593,16 @@ class Transformed:
         return frozenset(i for i in self.tags if self.origins[i] in refused)
 
 
-def _evaluated(source: str, records: list[Any]) -> list[tuple[Any, ...]]:
-    """Le template appliqué à chaque ligne (`jslt_jobs.records`), par lots.
+# Une évaluation propre à la cible (ticket b2dbad17) : un lot de lignes → un résultat par
+# ligne, de la forme de `jslt_jobs.records` ; `jslt_sandbox.SandboxError` si le lot échoue.
+LineEvaluator = Callable[[list[Any]], list[tuple[Any, ...]]]
+
+
+def _evaluated(
+    source: str, records: list[Any], lines: LineEvaluator | None = None
+) -> list[tuple[Any, ...]]:
+    """Le template appliqué à chaque ligne (`jslt_jobs.records`), par lots. `lines` :
+    l'évaluation propre à la cible, s'il y en a une (`ImportTarget.evaluator`).
 
     Règle de sécurité (décision de Gael, ticket f285aac7) : le template est écrit par une
     personne ; il s'évalue dans un processus séparé qu'on tue au-delà du délai, jamais
@@ -604,7 +615,12 @@ def _evaluated(source: str, records: list[Any]) -> list[tuple[Any, ...]]:
     for start in range(0, len(records), IMPORT_CHUNK):
         chunk = [record.data for record in records[start : start + IMPORT_CHUNK]]
         try:
-            out.extend(jslt_sandbox.run("records", (source, chunk, BUDGET), IMPORT_CHUNK_SECONDS))
+            if lines is None:
+                out.extend(
+                    jslt_sandbox.run("records", (source, chunk, BUDGET), IMPORT_CHUNK_SECONDS)
+                )
+            else:
+                out.extend(lines(chunk))
         except jslt_sandbox.SandboxError as exc:
             failed = ("error", "evaluation", exc.message, None, None)
             out.extend([failed] * (len(records) - start))
@@ -614,10 +630,13 @@ def _evaluated(source: str, records: list[Any]) -> list[tuple[Any, ...]]:
 
 def transform(target: ImportTarget, source: str, example: Example) -> Transformed:
     """Applique le template à chaque ligne du fichier et fait valider ce qu'il
-    rend par la cible (module commun, enabler 4f32c8c6)."""
-    problems = check_template(source)
+    rend par la cible (module commun, enabler 4f32c8c6). La cible peut élargir le
+    catalogue du template et l'évaluer à sa façon (`registry`, `evaluator`)."""
+    problems = check_template(source, getattr(target, "registry", None))
     if problems:
         return Transformed(problems, reading_notes=list(example.notes))
+    evaluator = getattr(target, "evaluator", None)
+    lines: LineEvaluator | None = evaluator(source) if evaluator is not None else None
     produced: list[Any] = []
     origins: list[str] = []
     errors: list[dict[str, Any]] = []
@@ -626,7 +645,7 @@ def transform(target: ImportTarget, source: str, example: Example) -> Transforme
     # écrit à ce qui existe sans voir de faux changements.
     normalize = getattr(target, "normalize", None)
     records = list(example.records)
-    for record, outcome in zip(records, _evaluated(source, records), strict=True):
+    for record, outcome in zip(records, _evaluated(source, records, lines), strict=True):
         try:
             if outcome[0] == "error":
                 _status, code, message, path, expected = outcome

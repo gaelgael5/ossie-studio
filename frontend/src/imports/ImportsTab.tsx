@@ -1137,6 +1137,7 @@ function ImportView({
               paths={preview.data?.paths}
               errorLine={errorLine}
               loading={t('loading')}
+              catalogUrl={imports.catalogUrl}
             />
           </div>
           <div className="stack ref-template-side">

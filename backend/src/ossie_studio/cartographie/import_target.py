@@ -30,6 +30,16 @@ portent le même code et le même message que par MCP. Aucune validation n'est p
 **Valeur absente du référentiel lié** (ticket 43478978) : la ligne n'est pas refusée,
 elle est **taguée** (`tags`) ; la personne choisit de la refuser avant d'importer.
 L'index des clés des référentiels liés est lu une fois par import (`target_of`).
+
+**Clé calculée dans le template** (epic « Identifiants générés », ticket b2dbad17) : le
+template peut appeler `sequence`, `object` et `type` (`key_rules`) — Gael : « on place la
+formule dans le template. le reste c est la procedure d'import qui gère ». `type()` rend le
+type visé. À l'import, `sequence` tire de vrais numéros ; à l'essai, les compteurs sont en
+mémoire (`import_routes`) et rien n'est tiré. Une formule qui échoue est l'erreur de sa
+ligne dans la trace (`template_evaluation`, message du ticket 02199190). La règle du type
+ne s'applique pas à un import, ni le contrôle d'unicité avec nouvel essai : une ligne qui
+donne sa clé garde celle-là. Un template qui n'appelle aucune des trois fonctions est
+évalué exactement comme avant (`evaluator` rend None).
 """
 
 from __future__ import annotations
@@ -39,10 +49,23 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from urban_json import FunctionRegistry
+
+from ossie_studio import jslt_sandbox
 from ossie_studio.cartographie.catalog import Catalog, catalog
 from ossie_studio.cartographie.constraints import TYPE, Constraint, text_of
 from ossie_studio.cartographie.diagram import models_by_document
 from ossie_studio.cartographie.import_diagnosis import diagnose_endpoints
+from ossie_studio.cartographie.key_counters import current_counters
+from ossie_studio.cartographie.key_generation import visibility_in_scope
+from ossie_studio.cartographie.key_rules import (
+    Outcome,
+    find_object,
+    key_registry,
+    run_lines,
+    type_record,
+    uses_functions,
+)
 from ossie_studio.cartographie.model import (
     LOCKED_KEY,
     CartoObject,
@@ -52,6 +75,7 @@ from ossie_studio.cartographie.model import (
 )
 from ossie_studio.cartographie.referentiel_links import KeyIndex, absent_values, shown
 from ossie_studio.cartographie.space import Cartographie, constraint_index, delete_objects
+from ossie_studio.imports.engine import BUDGET, IMPORT_CHUNK_SECONDS, LineEvaluator
 from ossie_studio.imports.target import ItemProblem
 from ossie_studio.mcp_surface.document_type_imports import check_import, checking_store
 from ossie_studio.mcp_surface.document_type_stores import CartoObjectStore
@@ -68,6 +92,17 @@ FIELDS = ("cle", "type", "source", "cible", "nom", "documentation", "proprietes"
 
 def imports_dir(slug: str) -> str:
     return f"{IMPORTS_DIR}/{slug}"
+
+
+def _lines_sandbox(args: tuple[Any, ...]) -> list[Outcome]:
+    """Un tour du template d'un import dans le processus d'évaluation (ticket b2dbad17),
+    avec le délai d'un lot d'import ; `SandboxError` remonte à l'import (`engine._evaluated`)."""
+    outcomes: list[Outcome] = jslt_sandbox.run("key_records", args, IMPORT_CHUNK_SECONDS)
+    return outcomes
+
+
+# Le moteur des tours : le processus d'évaluation (un test le remplace pour les compter).
+lines_runner = _lines_sandbox
 
 
 def _document(obj: CartoObject, space: Cartographie) -> dict[str, Any]:
@@ -105,6 +140,38 @@ class CartoImportTarget:
 
     def current(self) -> list[dict[str, Any]]:
         return [_document(o, self.space) for _p, o in self.space.objects_of(self.slug)]
+
+    @property
+    def registry(self) -> FunctionRegistry:
+        """Le catalogue du template : celui des imports, plus `sequence`, `object` et
+        `type` (ticket b2dbad17)."""
+        return key_registry()
+
+    def evaluator(self, source: str) -> LineEvaluator | None:
+        """L'évaluation d'un template qui appelle `sequence`, `object` ou `type` (ticket
+        b2dbad17) : par tours (`key_rules.run_lines`), avec les compteurs et les droits de
+        la portée posée par la route (`key_generation.generation_scope` : de vrais numéros
+        à l'import, des compteurs en mémoire à l'essai). None : le template n'en appelle
+        aucune, il s'évalue exactement comme avant."""
+        ctype = self.space.types.get(self.slug)
+        if ctype is None or not uses_functions(source):
+            return None
+        visible = visibility_in_scope(self.space)
+        counters = current_counters()
+        type_info = type_record(ctype)
+
+        def lines(documents: list[Any]) -> list[tuple[Any, ...]]:
+            return run_lines(
+                source,
+                documents,
+                type_info,
+                find=lambda key, type_slug: find_object(self.space, key, type_slug, visible),
+                counters=counters,
+                budget=BUDGET,
+                runner=lines_runner,
+            )
+
+        return lines
 
     def normalize(self, item: Any) -> Any:
         """Forme canonique, celle qu'écrirait le fichier : sans documentation ni

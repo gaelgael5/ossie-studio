@@ -35,10 +35,10 @@ d'objet (`key_rule_key_invalid`, qui montre la clé).
 **Portée** (`generation_scope`) : l'écriture est synchrone, dans un fil. Elle trouve les
 compteurs (`key_counters.counters_scope`) et les droits de la personne (ce que `object()`
 peut lire de la vue, comme l'aperçu) dans la portée posée par la couche asynchrone qui
-l'appelle : l'écran et l'API (création d'un objet, « Relier », relation créée dans un
-diagramme), les agents MCP. Les imports ne posent pas de portée et n'appellent pas ce
-calcul (décision de Gael du 11/12/2026 : la formule d'un import vit dans son template,
-ticket b2dbad17).
+l'appelle : l'écran et l'API (création d'un objet : fiche, « Relier », « Rattacher »), les
+agents MCP. Les imports n'appellent pas ce calcul (décision de Gael du 11/12/2026 : la
+formule d'un import vit dans son template, ticket b2dbad17) ; ils posent la même portée
+pour les fonctions de ce template (`import_target.CartoImportTarget.evaluator`).
 
 Une clé envoyée par l'appelant pour un type à règle active est gardée telle quelle (aucun
 changement pour lui) : refuser ou accepter cette clé est une question ouverte de l'epic,
@@ -104,6 +104,14 @@ def generation_scope(counters: Counters | None, rights: KindRights | None) -> It
         _RIGHTS.reset(token)
 
 
+def visibility_in_scope(space: Cartographie) -> Callable[[str], bool] | None:
+    """Ce que `object()` peut lire de la vue, d'après les droits posés par
+    `generation_scope` : la personne peut-elle consulter cette fiche ? None : hors portée,
+    aucun filtre (outils, tests)."""
+    rights = _RIGHTS.get()
+    return CartoVisibility(rights, space_lookup(space)).ref if rights is not None else None
+
+
 def active_rule(space: Cartographie, type_slug: str) -> KeyRule | None:
     """La règle du type si elle est active, sinon None (clé saisie à la main)."""
     rule = space.key_rules.get(type_slug)
@@ -147,8 +155,7 @@ def generate_key(root: Path, space: Cartographie, obj: CartoObject) -> str:
     ctype = space.types.get(obj.type)
     if rule is None or ctype is None:
         raise CartographieError("object_not_found", status=404, key=obj.ref)
-    rights = _RIGHTS.get()
-    visible = CartoVisibility(rights, space_lookup(space)).ref if rights is not None else None
+    visible = visibility_in_scope(space)
     counters = current_counters()
     taken, existing = _taken_keys(root, space, obj.type)
     limit = attempts_for(existing)

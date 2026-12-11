@@ -462,6 +462,37 @@ ligne dont une propriété liée à un référentiel a une valeur absente de ce 
   pas. Une ligne taguée non refusée est écrite ; l'objet est signalé sur sa fiche.
 - Compte rendu et journal : `tagged` et `refused` en plus des autres nombres.
 
+## Clé calculée dans le template d'un import de la cartographie (ticket b2dbad17)
+
+Gael (epic « Identifiants générés ») : « on place la formule dans le template. le reste c
+est la procedure d'import qui gère. si la formule plante ca remonte une erreur dans la trace
+d'import. » Le template d'un import vers un type de la cartographie peut appeler les trois
+fonctions de la règle d'un type (`cartographie/key_rules.py`) ; celui d'un référentiel, non.
+
+```
+{"cle": upper(slugify(concat([get(type(), "trigram"), "-", padleft(sequence("flx"), 5, "0")]))),
+ "nom": $.nom}
+```
+
+- `type()` rend le type visé par l'import ; `object(<clé>, <type ou null>)` lit un objet de
+  la vue de la personne (ce qu'elle peut consulter) ; `sequence("<compteur>")` tire le
+  numéro suivant du compteur de l'espace, à chaque appel, dans l'ordre des lignes.
+- **Import** : de vrais numéros ; un import refusé ensuite (aucune ligne valide, lignes
+  taguées à revoir) ne les rend pas (trous admis).
+- **Essai** (« Tester ») et compte rendu des erreurs en CSV : rien n'est tiré. Les compteurs
+  sont copiés en mémoire : l'essai montre les numéros qui suivraient (`FLX-00004`,
+  `FLX-00005`…), un par ligne, sans faire bouger le compteur.
+- Une formule qui échoue sur une ligne est l'erreur de cette ligne
+  (`template_evaluation`, avec le message de la règle : « aucun objet de clé … dans la
+  cartographie », « propriété absente ou vide : … ») ; les autres lignes suivent la
+  procédure d'import (import partiel).
+- Ni la règle du type, ni le contrôle d'unicité avec nouvel essai ne s'appliquent : la clé
+  est celle que rend le template, et la fusion par la clé reste celle de toujours. Un
+  template sans aucune de ces fonctions s'évalue exactement comme avant.
+- Catalogue : enregistrement du template, essai, import et règle de publication admettent
+  les trois fonctions pour la cartographie (`ImportAdapter.registry`) ; l'éditeur les
+  propose (`/api/jslt-functions/identifiants`).
+
 ## Compte rendu, journal et page des éléments gardés
 
 - Compte rendu (essai et import) : nouveaux, modifiés, inchangés, en erreur, supprimés
