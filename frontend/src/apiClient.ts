@@ -2906,13 +2906,23 @@ export interface CartoGabarit {
   titres?: (CartoGabaritCase & { titre: string })[]
   // Lignes au plus par section de relation ; absent : 200 (décision du 11/12/2026).
   plafond_par_section?: number
-  vus?: { proprietes: string[]; relations: CartoGabaritCase[] }
+  // Par case, les propriétés de la relation à ne pas écrire sur les lignes (ticket 6991e1d8).
+  proprietes_relation_decochees?: CartoGabaritRelationProperties[]
+  vus?: { proprietes: string[]; relations: CartoGabaritCase[]; proprietes_relation?: CartoGabaritRelationProperties[] }
 }
 
-/** L'arbre d'un type (ticket 5e7cb508) : ce qu'un gabarit peut contenir. */
+/** Des propriétés de la relation d'une case (ticket 6991e1d8). */
+export type CartoGabaritRelationProperties = CartoGabaritCase & { proprietes: string[] }
+
+/** L'arbre d'un type (ticket 5e7cb508) : ce qu'un gabarit peut contenir ; sous chaque case,
+ *  les propriétés de son type de relation (ticket 6991e1d8). */
 export interface CartoGabaritTree {
   proprietes: { nom: string; libelle: string }[]
-  relations: (CartoGabaritCase & { titre_relation: string; titre_calcule: string })[]
+  relations: (CartoGabaritCase & {
+    titre_relation: string
+    titre_calcule: string
+    proprietes: { nom: string; libelle: string }[]
+  })[]
 }
 
 /** La taille des blocs d'un treemap (ticket faf9d73f) : le nombre d'objets reliés par une

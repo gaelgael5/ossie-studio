@@ -1766,7 +1766,9 @@ def save_gabarits(
     items = [normalized(item) for item in items]
     check_gabarits(items)
     properties = space.type_properties(slug, cat)
-    relations = space.relation_type_slugs(cat)
+    # Avec les propriétés de chaque type de relation : une propriété de relation décochée
+    # puis retirée de son type disparaît du gabarit à cette écriture (ticket 6991e1d8).
+    relations = {r: space.type_properties(r, cat) for r in space.relation_type_slugs(cat)}
     items = [cleaned_gabarit(item, properties, relations) for item in items]
     if seen_of is not None:
         saved = [

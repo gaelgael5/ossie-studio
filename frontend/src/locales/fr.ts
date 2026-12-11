@@ -5207,6 +5207,8 @@ export const fr = {
     cartoGabaritDirection_sortantes: 'l’objet est la source',
     cartoGabaritDirection_entrantes: 'l’objet est la cible',
     cartoGabaritTitleOf: 'Titre de la section {{relation}}, {{direction}}',
+    cartoGabaritRelationProperties: 'Propriétés de la relation écrites sur les lignes, {{relation}}, {{direction}}',
+    cartoGabaritRelationPropertiesHint: 'Propriétés de la relation écrites sur chaque ligne, quand elles sont renseignées :',
     cartoGabaritTitleReset: 'Remettre le titre calculé',
     cartoGabaritPreviewObject: 'Aperçu pour l’objet',
     cartoGabaritPreviewNoObject: 'Ce type n’a encore aucun objet à prévisualiser.',
