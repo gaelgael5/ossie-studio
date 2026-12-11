@@ -25,7 +25,11 @@ Content — a JSON Schema 2020-12 of one value:
   e.g. `parent`: the value must be a key of the same list). Screens offer the target's values
   with their label (`x-label`); the **key** is what gets stored. Writing a value
   (`referentiel_valeur`) that is missing from the target is refused; a value already stored that
-  has since gone missing is kept (and reported).
+  has since gone missing is kept (and reported). Publication checks consistency across reference
+  lists in the same view (draft included): every value missing from its target, and every model
+  whose target is missing or has a composite key, **blocks publication** until fixed. Removing a
+  value from the target is allowed (what uses it is then reported); deleting a reference list
+  that another one targets is refused while the constraint exists.
 - Objects are **closed**: a value cannot carry an undeclared property. Types: string (with `enum`,
   `format: date` / `date-time`), number, integer, boolean, object, array.
 - Replacing the model re-checks every existing value: a value that no longer fits refuses the
