@@ -106,14 +106,18 @@ export function ValuesTab({
   // choix (label affiché, clé enregistrée), dans les colonnes comme dans la fiche. Le
   // modèle ainsi enrichi ne sert qu'à l'écran ; c'est le modèle enregistré qui est validé.
   const choices = loaded.data?.choices
-  const entryModel = useMemo(() => {
+  const offered = useMemo(() => {
     // Un référentiel qui se vise lui-même : ses valeurs à l'écran, en attente comprises.
     const own = rows.filter((r) => !r.deleted).map((r) => r.value)
-    const offered = choices && name in choices ? { ...choices, [name]: ownChoices(model, own) } : choices
-    return withChoices(model, offered, loaded.data?.values ?? [], (value, referentiel) =>
-      t('refChoiceAbsent', { value, referentiel }),
-    )
-  }, [model, choices, rows, name, loaded.data, t])
+    return choices && name in choices ? { ...choices, [name]: ownChoices(model, own) } : choices
+  }, [model, choices, rows, name])
+  const entryModelOf = useCallback(
+    (kept: Record<string, unknown>[]) =>
+      withChoices(model, offered, kept, (value, referentiel) => t('refChoiceAbsent', { value, referentiel })),
+    [model, offered, t],
+  )
+  // Les colonnes : toutes les valeurs lues, pour qu'une valeur gardée absente s'y lise aussi.
+  const entryModel = useMemo(() => entryModelOf(loaded.data?.values ?? []), [entryModelOf, loaded.data])
   const referentielTitle = (field: string) => {
     const target = constraintAtField(model, field)
     return target ? (choices?.[target]?.title ?? target) : undefined
@@ -121,6 +125,9 @@ export function ValuesTab({
   const columns = propertiesOf(entryModel).filter(inColumn)
   const complex = propertiesOf(entryModel).filter((entry) => !inColumn(entry))
   const [panel, setPanel] = useState<Panel | null>(null)
+  // La fiche : la seule valeur ouverte telle qu'enregistrée garde ses valeurs absentes dans
+  // la liste de choix — le serveur ne les garde que pour elle (rien pour une valeur nouvelle).
+  const panelModel = useMemo(() => entryModelOf(panel?.base ? [panel.base] : []), [entryModelOf, panel?.base])
   const [problems, setProblems] = useState<Map<string, FieldProblems>>(new Map())
   // Valeurs absentes de leur référentiel visé mais déjà là (ticket f3363062, critère 5) :
   // signalées sur leur ligne et dans leur fiche, sans bloquer l'enregistrement.
@@ -431,7 +438,7 @@ export function ValuesTab({
           right={
             <ValuePanel
               key={panel.uid ?? 'new'}
-              model={entryModel}
+              model={panelModel}
               draft={panel.draft}
               // Changée ailleurs : le trait « modifiée » se lit contre la version du serveur.
               saved={(opened?.elsewhere === 'changed' ? server.find((r) => r.uid === panel.uid)?.value : opened?.value) ?? {}}

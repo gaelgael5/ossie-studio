@@ -10,7 +10,6 @@ import type { RefModel } from './modelRules'
 // Gael : Clients › Contracts › Type, contraint par Prestations (label ≠ clé : « Livraison »
 // pour `Delivery`). `Express` a été enregistré avant de disparaître de Prestations.
 
-const BASE = '/api/spaces/s1/branches/b1/referentiels/clients/valeurs'
 const MODEL: RefModel = {
   title: 'Clients',
   type: 'object',
@@ -51,7 +50,13 @@ const KEPT: Problem = {
   field: 'Contracts[1] › Type',
 }
 
-function setup(verify: (values: Record<string, unknown>[]) => { problems: Problem[]; warnings: Problem[] }) {
+function setup(
+  verify: (values: Record<string, unknown>[]) => { problems: Problem[]; warnings: Problem[] },
+  options: { name?: string; model?: RefModel; values?: Record<string, unknown>[]; choices?: unknown } = {},
+) {
+  const name = options.name ?? 'clients'
+  const base = `/api/spaces/s1/branches/b1/referentiels/${name}/valeurs`
+  const values = options.values ?? VALUES
   const calls: { method: string; path: string; body?: string }[] = []
   vi.stubGlobal(
     'fetch',
@@ -59,17 +64,17 @@ function setup(verify: (values: Record<string, unknown>[]) => { problems: Proble
       const method = init?.method ?? 'GET'
       calls.push({ method, path, body: init?.body as string | undefined })
       let body: unknown = {}
-      if (path === BASE && method === 'GET') body = { values: VALUES, count: VALUES.length, choices: CHOICES }
-      else if (path === `${BASE}/verification`) {
+      if (path === base && method === 'GET') body = { values, count: values.length, choices: options.choices ?? CHOICES }
+      else if (path === `${base}/verification`) {
         const result = verify(JSON.parse(String(init?.body)).values)
         body = { ok: result.problems.length === 0, ...result }
-      } else if (path === BASE && method === 'PUT') body = { ...JSON.parse(String(init?.body)), revision: 'draft:2' }
+      } else if (path === base && method === 'PUT') body = { ...JSON.parse(String(init?.body)), revision: 'draft:2' }
       return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
     }),
   )
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <ValuesTab spaceId="s1" branchId="b1" name="clients" model={MODEL} readOnly={false} onErrorCount={() => undefined} />
+      <ValuesTab spaceId="s1" branchId="b1" name={name} model={options.model ?? MODEL} readOnly={false} onErrorCount={() => undefined} />
     </QueryClientProvider>,
   )
   return calls
@@ -92,17 +97,12 @@ describe('Valeurs : champ contraint par un autre référentiel (ticket f3363062)
     await user.click(within(panel).getByRole('button', { name: /0 élément/ }))
     await user.click(within(panel).getByRole('button', { name: '+ Ajouter un élément' }))
     await user.click(within(panel).getByRole('button', { name: 'Modifier Type' }))
-    // La liste de choix : les labels de Prestations, et la valeur gardée signalée.
-    const choice = within(panel).getByRole('combobox', { name: 'Type' })
-    expect(within(choice).getAllByRole('option').map((o) => o.textContent)).toEqual([
-      expect.any(String),
-      'Livraison',
-      'Dépôt',
-      'Shop to shop',
-      'Swap',
-      'Express (absente de Prestations)',
-    ])
-    await user.selectOptions(choice, 'Livraison')
+    // Les labels de Prestations, et rien d'autre : la valeur gardée absente de C01 n'est pas
+    // un choix pour C02 (le serveur la refuserait). Quatre choix : boutons segmentés,
+    // le rendu commun d'une énumération courte.
+    const choice = within(panel).getByRole('radiogroup', { name: 'Type' })
+    expect(within(choice).getAllByRole('radio').map((o) => o.textContent)).toEqual(['—', 'Livraison', 'Dépôt', 'Shop to shop', 'Swap'])
+    await user.click(within(choice).getByRole('radio', { name: 'Livraison' }))
     await user.click(within(panel).getByRole('button', { name: 'Appliquer à la valeur' }))
     await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
@@ -120,6 +120,13 @@ describe('Valeurs : champ contraint par un autre référentiel (ticket f3363062)
     expect(row).toHaveTextContent('C01')
     await user.click(within(row).getByText('C01'))
     const panel = screen.getByRole('dialog', { name: 'Valeur C01' })
+    // C01, qui l'avait : la valeur gardée est dans sa liste, marquée.
+    await user.click(within(panel).getByRole('button', { name: /2 éléments/ }))
+    await user.click(within(panel).getAllByRole('button', { name: 'Modifier Type' })[1])
+    const choice = within(panel).getByRole('combobox', { name: 'Type' })
+    expect(within(choice).getAllByRole('option').map((o) => o.textContent)).toContain('Express (absente de Prestations)')
+    expect(choice).toHaveDisplayValue('Express (absente de Prestations)')
+    await user.keyboard('{Escape}')
     expect(within(panel).getByRole('status', { name: 'signalée' })).toHaveTextContent(
       'Contracts[1] › Type : valeur absente du référentiel (Prestations : Express), gardée et signalée',
     )
@@ -140,5 +147,43 @@ describe('Valeurs : champ contraint par un autre référentiel (ticket f3363062)
     expect(await within(panel).findByText('valeur absente du référentiel Prestations')).toBeInTheDocument()
     await user.click(within(panel).getByRole('button', { name: 'Fermer' }))
     expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
+  })
+})
+
+describe('Valeurs : référentiel visé sans valeur (ticket f3363062)', () => {
+  const EQUIPES: RefModel = {
+    title: 'Équipes',
+    type: 'object',
+    'x-key': ['code'],
+    required: ['code'],
+    properties: { code: { type: 'string' }, parent: { type: 'string', 'x-referentiel': 'equipes' } },
+  }
+
+  it('un référentiel qui se vise lui-même, sans valeur : la première se saisit (critère 9)', async () => {
+    const calls = setup(() => ({ problems: [], warnings: [] }), {
+      name: 'equipes',
+      model: EQUIPES,
+      values: [],
+      choices: { equipes: { title: 'Équipes', labelled: false, error: null, items: [] } },
+    })
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: '+ Ajouter' }))
+    const panel = screen.getByRole('dialog', { name: 'Nouvelle valeur' })
+    await user.click(within(panel).getByRole('button', { name: 'Modifier code' }))
+    await user.type(within(panel).getByRole('textbox', { name: 'code' }), 'DSI{Enter}')
+    await user.click(within(panel).getByRole('button', { name: 'Appliquer à la valeur' }))
+    // Une fois appliquée, elle devient un choix pour la suivante (le lot en cours compte).
+    await user.click(screen.getByRole('button', { name: '+ Ajouter' }))
+    const next = screen.getByRole('dialog', { name: 'Nouvelle valeur' })
+    await user.click(within(next).getByRole('button', { name: 'Modifier parent' }))
+    expect(within(within(next).getByRole('radiogroup', { name: 'parent' })).getAllByRole('radio').map((r) => r.textContent)).toEqual(['—', 'DSI'])
+    await user.click(within(next).getByRole('radio', { name: 'DSI' }))
+    await user.click(within(next).getByRole('button', { name: 'Modifier code' }))
+    await user.type(within(next).getByRole('textbox', { name: 'code' }), 'ETUDES{Enter}')
+    await user.click(within(next).getByRole('button', { name: 'Appliquer à la valeur' }))
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
+    const sent = JSON.parse(calls.find((c) => c.method === 'PUT')!.body!).values
+    expect(sent).toEqual([{ code: 'DSI' }, { code: 'ETUDES', parent: 'DSI' }])
   })
 })

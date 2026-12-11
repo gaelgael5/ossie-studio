@@ -126,7 +126,11 @@ class TargetIndex:
 
     def get(self, name: str) -> Target:
         if self.own is not None and name == self.own[0]:
-            return _target_of(name, self.own[1], self.own[2])
+            # Gardé une fois construit : `split_absent` le demande pour chaque occurrence, la
+            # vérification de l'écran tourne à chaque saisie (sinon coût quadratique).
+            if name not in self._targets:
+                self._targets[name] = _target_of(name, self.own[1], self.own[2])
+            return self._targets[name]
         if name not in self._targets:
             self._targets[name] = self._read(name)
         return self._targets[name]

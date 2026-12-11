@@ -135,9 +135,10 @@ export function ownChoices(model: RefModel, values: Record<string, unknown>[]): 
  *
  * - Deux labels identiques se distinguent par la clé entre parenthèses (même règle que la
  *   cartographie, ticket 16802124) ; une valeur sans label montre sa clé.
- * - `kept` : les valeurs déjà enregistrées absentes du référentiel visé restent dans la liste,
- *   marquées (`absentLabel`) : elles sont signalées, pas refusées (critère 5), et la fiche ne
- *   doit pas les compter en erreur.
+ * - `kept` : les valeurs enregistrées dont les absentes du référentiel visé restent dans la
+ *   liste, marquées (`absentLabel`) : elles sont signalées, pas refusées (critère 5), et la
+ *   fiche ne doit pas les compter en erreur. Pour une fiche, la seule valeur ouverte telle
+ *   qu'enregistrée : le serveur ne garde une valeur absente que pour la valeur qui l'avait.
  * - Un référentiel visé illisible ou sans choix connus laisse le champ en saisie libre : le
  *   serveur ne vérifie rien contre lui (le modèle est signalé).
  */
@@ -160,6 +161,10 @@ export function withChoices(
     })
     const known = new Set(keys.map(String))
     const absent = [...new Set(kept.flatMap((v) => valuesAt(v, parts)).filter((v) => !known.has(String(v))))]
+    // Aucun choix (référentiel visé vide, ou qui se vise lui-même avant sa première valeur) :
+    // pas d'`enum` vide, que la fiche ne saurait pas rendre ; le champ reste libre et le
+    // serveur refuse une valeur absente.
+    if (keys.length === 0 && absent.length === 0) continue
     for (const value of absent) labels[String(value)] = absentLabel(String(value), offered.title)
     next = setAt(next, parts, (field) => ({ ...field, enum: [...keys, ...absent], 'x-labels': labels })) as RefModel
   }
