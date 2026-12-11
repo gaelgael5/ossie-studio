@@ -58,11 +58,11 @@ from ossie_studio.drafts.validation import (
 )
 from ossie_studio.imports.rules import ImportRule
 from ossie_studio.parsers.conventions import SchemaReadError, load_schema
-from ossie_studio.referentiels.constraints import (
-    TargetIndex,
+from ossie_studio.referentiels.constraint_publication import (
     model_publication_problems,
     values_publication_problems,
 )
+from ossie_studio.referentiels.constraints import TargetIndex
 from ossie_studio.referentiels.errors import ReferentielError
 from ossie_studio.referentiels.model import check_model
 from ossie_studio.referentiels.repo import (

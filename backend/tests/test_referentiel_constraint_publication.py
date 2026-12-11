@@ -25,7 +25,7 @@ from httpx import AsyncClient
 from ossie_studio.doc_index import rules as rules_module
 from ossie_studio.doc_index.rules import ReferentielRule
 from ossie_studio.referentiels import constraints as constraints_module
-from ossie_studio.referentiels.constraints import referentiels_targeting
+from ossie_studio.referentiels.constraint_publication import referentiels_targeting
 from ossie_studio.referentiels.model import SEPARATOR
 from tests.space_fixture import ApiSpace, forge_edit, forge_read, make_api_space, set_credential
 
@@ -205,6 +205,36 @@ def test_modele_qui_vise_un_absent_ou_un_compose_bloque_sur_le_modele(
             {"referentiel": "Clients", "where": f"Contracts[]{S}Type", "target": target},
         )
     ]
+
+
+NUMEROS: dict[str, Any] = {
+    "title": "Numéros",
+    "type": "object",
+    "x-key": ["n"],
+    "required": ["n"],
+    "properties": {"n": {"type": "integer"}},
+}
+
+
+@pytest.mark.parametrize(
+    ("target", "extra", "code", "kind"),
+    [
+        # Une clé entière pour un champ texte : refusé à l'enregistrement, bloquant ici.
+        ("numeros", json.dumps(NUMEROS), "constraint_type_mismatch", {"kind": "integer"}),
+        # Un modèle visé illisible : vu comme absent, il ne peut pas être visé.
+        ("casse", "title: [ouvert\n", "constraint_target_unknown", {}),
+    ],
+)
+def test_modele_qui_vise_un_autre_type_ou_un_illisible_bloque_sur_le_modele(
+    tmp_path: Path, target: str, extra: str, code: str, kind: dict[str, str]
+) -> None:
+    files = _files(clients_model=_clients(target))
+    files[f"referentiels/{target}/modele.schema.yaml"] = extra
+    found = [
+        (p, lv, c, a) for p, lv, c, a in _found(_view(tmp_path, files)) if p == CLIENTS_MODEL_PATH
+    ]
+    expected = {"referentiel": "Clients", "where": f"Contracts[]{S}Type", "target": target, **kind}
+    assert found == [(CLIENTS_MODEL_PATH, "error", code, expected)]
 
 
 def test_cle_du_vise_lue_sans_relire_son_fichier(

@@ -38,13 +38,13 @@ from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.property_conditions import conditions_of, conditions_payloads
 from ossie_studio.property_display import needs_icons, used_icons
 from ossie_studio.referentiels import published
+from ossie_studio.referentiels.constraint_publication import referentiels_targeting
 from ossie_studio.referentiels.constraints import (
     TargetIndex,
     absent_problems,
     check_targets,
     choices,
     model_problems,
-    referentiels_targeting,
     refuse_new_absent,
     targets_of,
     validate_model_targets,
