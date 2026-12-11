@@ -5509,6 +5509,8 @@ export const en = {
     refImportDedupProblem_name_required: 'Give this identifier a name.',
     refImportDedupProblem_name_duplicate: 'Another identifier is already named “{{name}}”.',
     refImportDedupProblem_fields_required: 'Choose at least one field.',
+    refImportDedupProblem_field_unknown: 'A field no longer exists in the type: untick it; the identifier does not apply while it keeps it.',
+    refImportDedupFieldGone: '(removed from the type)',
     refImportDedupObjects: 'Existing objects involved',
     refImportDedupByKey: 'by its key',
     refImportDedupBy: 'identifier “{{name}}”',

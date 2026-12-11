@@ -84,7 +84,13 @@ const SEVERAL: ImportTrial = {
 const PASSED: ImportTrial = { ...SEVERAL, ok: true, errors: 0, unchanged: 1, error_details: [], error_groups: [] }
 
 function setup(
-  options: { kind?: 'carto' | 'referentiel'; saved?: unknown[]; deleteRefused?: boolean; readOnly?: boolean } = {},
+  options: {
+    kind?: 'carto' | 'referentiel'
+    saved?: unknown[]
+    deleteRefused?: boolean
+    readOnly?: boolean
+    saveRefused?: boolean
+  } = {},
 ) {
   const kind = options.kind ?? 'carto'
   const base = kind === 'carto' ? CARTO : REFERENTIEL
@@ -99,9 +105,16 @@ function setup(
       let body: unknown = {}
       let status = 200
       if (path === base && method === 'GET') body = { imports: [DETAIL] }
-      else if (path === `${base}/fichier/dedoublonnage` && method === 'PUT') {
+      else if (path === `${base}/fichier/dedoublonnage` && method === 'PUT' && options.saveRefused) {
+        status = 422
+        body = { error: 'import_dedup_field_unknown', error_args: { identifier: 'sc', field: 'code' } }
+      } else if (path === `${base}/fichier/dedoublonnage` && method === 'PUT') {
         saved = (JSON.parse(String(init?.body)) as { identifiers: unknown[] }).identifiers
         body = { identifiers: saved, fields: ['nom', 'source', 'cible', 'code'] }
+      } else if (path === `${base}/fichier/import`) {
+        // Toutes les lignes en erreur : import refusé, compte rendu joint.
+        status = 422
+        body = { error: 'import_refused', error_args: { errors: 1, report: SEVERAL } }
       } else if (path === `${base}/fichier/dedoublonnage`) body = { identifiers: saved, fields: ['nom', 'source', 'cible', 'code'] }
       else if (path === `${base}/fichier/essai`) {
         trials += 1
@@ -228,6 +241,48 @@ describe('Import d’un type de la cartographie — dédoublonnage (ticket 468a7
     await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Supprimer' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Cet objet est retenu par un modèle : Paiements.')
     expect(calls.filter((c) => c.path.endsWith('/essai'))).toHaveLength(1)
+  })
+
+  it('« Supprimer » aussi dans le compte rendu de l’import refusé ; l’essai se relance ensuite', async () => {
+    const calls = setup({ saved: [{ name: 'source-cible', fields: ['source', 'cible'] }] })
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('tab', { name: '3. Template JSLT' }))
+    await user.click(await screen.findByRole('button', { name: 'Importer le fichier d’exemple (f.csv)' }))
+    const panel = await screen.findByRole('region', { name: 'Importer' })
+    await user.click(await within(panel).findByRole('button', { name: 'Voir les lignes (1)' }))
+    await user.click(within(panel).getByRole('button', { name: 'Supprimer CR2-5001' }))
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Supprimer' }))
+    await waitFor(() => expect(calls.filter((c) => c.path.endsWith('/essai'))).toHaveLength(1))
+    expect(calls.filter((c) => c.method === 'DELETE').map((c) => c.path)).toEqual([OBJECT])
+  })
+
+  it('un champ supprimé du type depuis : montré pour être retiré, et signalé', async () => {
+    const calls = setup({ saved: [{ name: 'ancien', fields: ['nom', 'gone'] }] })
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('tab', { name: '4. Dédoublonnage' }))
+    const fields = await screen.findByRole('group', { name: 'Champs de l’identifiant ancien' })
+    expect(within(fields).getByRole('checkbox', { name: /gone/ })).toBeChecked()
+    expect(within(fields).getByText('(supprimé du type)')).toBeInTheDocument()
+    expect(screen.getByText(/Un champ n’existe plus dans le type/)).toBeInTheDocument()
+    await user.click(within(fields).getByRole('checkbox', { name: /gone/ }))
+    expect(screen.queryByText(/Un champ n’existe plus dans le type/)).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Enregistrer en haut' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.path.endsWith('/dedoublonnage'))).toBe(true))
+    const put = calls.find((c) => c.method === 'PUT' && c.path.endsWith('/dedoublonnage'))!
+    expect(JSON.parse(String(put.body))).toEqual({ identifiers: [{ name: 'ancien', fields: ['nom'] }] })
+  })
+
+  it('un refus du serveur à l’enregistrement est dit sur l’écran', async () => {
+    setup({ saveRefused: true })
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('tab', { name: '4. Dédoublonnage' }))
+    await user.click(await screen.findByRole('button', { name: '+ Ajouter un identifiant' }))
+    const fields = screen.getByRole('group', { name: 'Champs de l’identifiant identifiant-1' })
+    await user.click(within(fields).getByRole('checkbox', { name: 'code' }))
+    await user.click(screen.getByRole('button', { name: 'Enregistrer en haut' }))
+    expect(
+      await screen.findByText('L’identifiant « sc » retient le champ « code », que le type ne connaît pas.'),
+    ).toBeInTheDocument()
   })
 
   it('lecture seule : réglage visible, ni ajout ni « Supprimer »', async () => {

@@ -9,9 +9,12 @@ import type { ImportDedupIdentifier } from '../apiClient'
 // l'appliquent déjà (ticket c8cdafe4).
 
 /** Ce qui empêche d'enregistrer la liste affichée : le serveur refuserait de même. */
-export type DedupProblem = 'name_required' | 'name_duplicate' | 'fields_required'
+export type DedupProblem = 'name_required' | 'name_duplicate' | 'fields_required' | 'field_unknown'
 
-export function dedupProblems(identifiers: ImportDedupIdentifier[]): Map<number, DedupProblem> {
+/** `fields` : les champs que le type connaît ; un champ retenu hors de cette liste vient
+ * d'une propriété supprimée du type depuis (un renommage, lui, suit) : il ne s'applique
+ * plus jamais, et le serveur refuserait la liste. */
+export function dedupProblems(identifiers: ImportDedupIdentifier[], fields?: string[]): Map<number, DedupProblem> {
   const found = new Map<number, DedupProblem>()
   const seen = new Set<string>()
   identifiers.forEach((identifier, index) => {
@@ -19,6 +22,7 @@ export function dedupProblems(identifiers: ImportDedupIdentifier[]): Map<number,
     if (!name) found.set(index, 'name_required')
     else if (seen.has(name)) found.set(index, 'name_duplicate')
     else if (identifier.fields.length === 0) found.set(index, 'fields_required')
+    else if (fields && identifier.fields.some((f) => !fields.includes(f))) found.set(index, 'field_unknown')
     seen.add(name)
   })
   return found
@@ -54,13 +58,16 @@ export function DedupTab({
   readOnly: boolean
 }) {
   const { t } = useTranslation()
-  const problems = dedupProblems(identifiers)
+  const problems = dedupProblems(identifiers, fields)
   const change = (index: number, next: ImportDedupIdentifier) => onChange(identifiers.map((x, i) => (i === index ? next : x)))
+  // Les cases d'un identifiant : les champs du type, puis ceux qu'il retient encore mais
+  // que le type ne connaît plus (propriété supprimée), montrés pour pouvoir les retirer.
+  const shownFields = (identifier: ImportDedupIdentifier) => [...fields, ...identifier.fields.filter((f) => !fields.includes(f))]
   const toggle = (index: number, field: string) => {
     const current = identifiers[index]
     const chosen = current.fields.includes(field) ? current.fields.filter((f) => f !== field) : [...current.fields, field]
     // L'ordre des champs suit celui de la liste proposée, quel que soit l'ordre des clics.
-    change(index, { ...current, fields: fields.filter((f) => chosen.includes(f)) })
+    change(index, { ...current, fields: shownFields(current).filter((f) => chosen.includes(f)) })
   }
   return (
     <section className="stack ref-import-dedup" aria-label={t('refImportDedupTitle')}>
@@ -105,7 +112,7 @@ export function DedupTab({
               ) : null}
             </div>
             <div className="row ref-import-dedup-fields" role="group" aria-label={t('refImportDedupFieldsOf', { name: identifier.name })}>
-              {fields.map((field) => (
+              {shownFields(identifier).map((field) => (
                 <label key={field} className="row">
                   <input
                     type="checkbox"
@@ -114,6 +121,7 @@ export function DedupTab({
                     onChange={() => toggle(index, field)}
                   />
                   <span className="mono">{field}</span>
+                  {!fields.includes(field) ? <span className="text-danger small">{t('refImportDedupFieldGone')}</span> : null}
                 </label>
               ))}
             </div>

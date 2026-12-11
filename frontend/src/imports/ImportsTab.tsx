@@ -781,6 +781,7 @@ function ImportView({
   const [graphqlDraft, setGraphqlDraft] = useState<GraphqlDraft | null>(null)
   const [tested, setTested] = useState<ImportRestTest | null>(null)
   const [restSaveError, setRestSaveError] = useState<unknown>(null)
+  const [dedupSaveError, setDedupSaveError] = useState<unknown>(null)
   // Identifiants de dédoublonnage (ticket 468a71e0) : `null` = ceux enregistrés ; une
   // liste = celle affichée, en attente jusqu'à « Enregistrer » et déjà appliquée par
   // l'essai et l'import (ticket c8cdafe4), comme la stratégie de suppression.
@@ -794,7 +795,10 @@ function ImportView({
   const savedDedup = dedup.data?.identifiers ?? []
   const shownDedup = dedupDraft ?? savedDedup
   const dedupDirty = dedupDraft !== null && !sameDedup(dedupDraft, savedDedup)
-  const dedupInvalid = dedupProblems(shownDedup).size > 0
+  // Seule une liste modifiée bloque « Enregistrer » : un identifiant enregistré dont un
+  // champ a disparu du type est signalé dans l'onglet, sans empêcher d'enregistrer le
+  // template ou la lecture.
+  const dedupInvalid = dedupDirty && dedupProblems(shownDedup, dedup.data?.fields).size > 0
   const dedupShown = dedupDirty ? shownDedup : undefined
   useEffect(() => {
     if (data) {
@@ -1043,7 +1047,15 @@ function ImportView({
       }
       if (deletionDirty && pendingDeletion) await imports.setDeletion(slug, pendingDeletion)
       if (dedupDirty && dedupDraft && dedupApi) {
-        await dedupApi.save(slug, dedupDraft)
+        // Comme pour l'appel d'API : l'enregistrement du haut ne montre pas l'erreur,
+        // elle est dite sur l'écran (un refus du serveur, ou un droit retiré).
+        setDedupSaveError(null)
+        try {
+          await dedupApi.save(slug, dedupDraft)
+        } catch (error) {
+          setDedupSaveError(error)
+          throw error
+        }
         await queryClient.invalidateQueries({ queryKey: ['importDedup'] })
       }
       if (templateDirty) await imports.saveTemplate(slug, template ?? '')
@@ -1071,6 +1083,7 @@ function ImportView({
       if (data.format === 'rest') setRestDraft(restDraftOf(data))
       if (data.format === 'graphql') setGraphqlDraft(graphqlDraftOf(data))
       setRestSaveError(null)
+      setDedupSaveError(null)
     },
   )
   if (!data || !effective) {
@@ -1310,7 +1323,7 @@ function ImportView({
         ) : null}
       </div>
       <ErrorList
-        messages={[rename.error, remove.error, saveTemplate.error, run.error, resolve.error, restSaveError].flatMap((e) =>
+        messages={[rename.error, remove.error, saveTemplate.error, run.error, resolve.error, restSaveError, dedupSaveError].flatMap((e) =>
           e ? errorMessages(t, e) : [],
         )}
       />

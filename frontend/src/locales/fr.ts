@@ -5519,6 +5519,8 @@ export const fr = {
     refImportDedupProblem_name_required: 'Donnez un nom à cet identifiant.',
     refImportDedupProblem_name_duplicate: 'Un autre identifiant s’appelle déjà « {{name}} ».',
     refImportDedupProblem_fields_required: 'Choisissez au moins un champ.',
+    refImportDedupProblem_field_unknown: 'Un champ n’existe plus dans le type : décochez-le, l’identifiant ne s’applique plus tant qu’il le retient.',
+    refImportDedupFieldGone: '(supprimé du type)',
     refImportDedupObjects: 'Objets existants en cause',
     refImportDedupByKey: 'par sa clé',
     refImportDedupBy: 'identifiant « {{name}} »',
