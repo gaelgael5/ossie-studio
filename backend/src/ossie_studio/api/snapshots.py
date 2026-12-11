@@ -7,7 +7,9 @@ Trois routeurs :
   l'écran du cadre doit savoir), la création d'un cliché, son recadrage et sa suppression
   (ticket 9ad67d49). Créer, recadrer et supprimer demandent le droit à part « Diagrammes :
   exposer » (`diagrammes:expose`, sur le modèle de « Contrats : diffuser ») en plus de
-  celui de lire le document ; la liste ne demande que la lecture. L'image d'un cliché s'y
+  celui de lire le document, et celui d'écrire le fichier qui tient le pointeur quand la
+  lecture ne le donne pas (diagramme de datasets : `curation:write`, ticket d3278ec4) ; la
+  liste ne demande que la lecture. L'image d'un cliché s'y
   relit aussi, avec un compte (aperçu, sans toucher à la date du dernier chargement).
 - `draft_router`, sous le brouillon (ticket 417b9411) : les clichés que la publication du
   brouillon demande de resynchroniser, et le dépôt d'une image recalculée, qui attend la
@@ -116,6 +118,17 @@ async def _capabilities(conn: ConnDep, user: User, space_id: uuid.UUID, genre: G
     if genre.read_capability not in held:
         raise ApiError("forbidden", status_code=403)
     return held
+
+
+def _may_expose(kind: Genre, held: set[str]) -> bool:
+    """Prendre, recadrer ou supprimer un cliché : le droit d'exposer, et celui d'écrire le
+    fichier de son pointeur quand le genre en demande un (ticket d3278ec4)."""
+    return EXPOSE in held and (kind.write_capability is None or kind.write_capability in held)
+
+
+def _require_expose(kind: Genre, held: set[str]) -> None:
+    if not _may_expose(kind, held):
+        raise ApiError("forbidden", status_code=403)
 
 
 async def _read(target: CartographieTarget, fn: Callable[[Path], Any], *, published: bool) -> Any:
@@ -245,7 +258,7 @@ async def list_snapshots(
         "published": published is not None,
         "fingerprint": published,
         "draft_changed": draft != published,
-        "can_expose": EXPOSE in held,
+        "can_expose": _may_expose(kind, held),
         "frame": settings_payload(),
         "formats": list(FORMATS),
         "items": items,
@@ -307,8 +320,7 @@ async def create_snapshot(
     de la personne. Rend le cliché et l'adresse de son lien."""
     kind, key = _genre(genre, key)
     held = await _capabilities(conn, user, space_id, kind)
-    if EXPOSE not in held:
-        raise ApiError("forbidden", status_code=403)
+    _require_expose(kind, held)
     if fmt not in FORMATS:
         raise ApiError(
             "invalid_request", status_code=422, problems=[{"field": "format", "type": "enum"}]
@@ -443,8 +455,7 @@ async def reframe_snapshot(
     recalculée pour une publication en cours (ticket 417b9411) l'a été avec l'ancien cadre :
     elle est retirée, et la publication redemande le recalcul avec le nouveau."""
     snapshot, kind, held = await _snapshot_of(request, conn, user, space_id, branch_id, snapshot_id)
-    if EXPOSE not in held:
-        raise ApiError("forbidden", status_code=403)
+    _require_expose(kind, held)
     shown = _view(kind, view)
     frame = _frame(frame_raw)
     data = await _image(image, snapshot.format, frame)
@@ -511,8 +522,7 @@ async def delete_snapshot(
     else:
         kind, doc_key = _genre(genre, key)
     held = await _capabilities(conn, user, space_id, kind)
-    if EXPOSE not in held:
-        raise ApiError("forbidden", status_code=403)
+    _require_expose(kind, held)
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
     if snapshot is not None and kind.relocate is not None:
         found_snapshot = snapshot

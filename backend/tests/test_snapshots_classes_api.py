@@ -26,7 +26,12 @@ from ossie_studio.sources.explorer import clear_caches
 from tests.space_fixture import ApiSpace, admin_workdir, make_api_space, set_credential
 from tests.test_contrats_api import _as
 from tests.test_domain_files_api import _dataset, _ventes
-from tests.test_snapshots_api import FRAME, _volume_read, anonymous  # noqa: F401 (fixture)
+from tests.test_snapshots_api import (  # noqa: F401 (fixture)
+    FRAME,
+    _volume_files,
+    _volume_read,
+    anonymous,
+)
 from tests.test_snapshots_sync_api import _publish, _reasons, _resync, _sync
 from tests.test_snapshots_units import png, svg
 
@@ -294,6 +299,78 @@ async def test_renommer_et_supprimer_des_diagrammes_exposes(
     done = await _publish(app, sp, sp.client, "Retire la vue")
     assert done.status_code == 200, done.text
     assert (await anonymous.get(f"/public/cliches/{vue_id}.png")).status_code == 404
+
+
+async def _try_take(client: AsyncClient, sp: ApiSpace, key: str, fingerprint: str) -> Any:
+    return await client.post(
+        _url(sp),
+        data={
+            "genre": GENRE,
+            "cle": key,
+            "format": "png",
+            "cadre": json.dumps(FRAME),
+            "empreinte": fingerprint,
+        },
+        files={"image": ("cliche.png", png(*IMAGE), "image/png")},
+    )
+
+
+async def test_exposer_demande_de_modifier_les_domaines(
+    app: FastAPI, sp: ApiSpace, anonymous: AsyncClient
+) -> None:
+    """Ticket d3278ec4 : prendre, recadrer ou supprimer un cliché d'un diagramme de
+    datasets demande `curation:write` (le pointeur va dans un fichier du domaine). Avec la
+    seule lecture des domaines : pas d'« Exposer » (`can_expose` faux), la liste reste
+    lisible, les trois actions sont refusées (403) sans rien écrire ; le lien public d'un
+    cliché existant s'ouvre toujours sans compte. Avec `curation:write` : comme avant."""
+    await _published_domain(app, sp)
+    taken = await _take(sp, "ventes")
+    published = await _publish(app, sp, sp.client, "Expose le diagramme")
+    assert published.status_code == 200, published.text
+    before = _volume_files(app)
+    reader = await _as(
+        app, "lectrice@example.org", ["spaces:read", "curation:read", "diagrammes:expose"]
+    )
+    writer = await _as(
+        app,
+        "curatrice@example.org",
+        ["spaces:read", "curation:read", "curation:write", "diagrammes:expose"],
+    )
+    try:
+        for key in KEYS:
+            listed = await reader.get(_url(sp), params={"genre": GENRE, "cle": key})
+            assert listed.status_code == 200, listed.text
+            assert listed.json()["can_expose"] is False
+        listed = (await reader.get(_url(sp), params={"genre": GENRE, "cle": "ventes"})).json()
+        assert [i["id"] for i in listed["items"]] == [taken["id"]]
+        # Critère 3 : les trois actions, refusées sans rien écrire.
+        refused = await _try_take(reader, sp, "ventes/Commande", listed["fingerprint"])
+        assert refused.status_code == 403, refused.text
+        reframed = await reader.put(
+            f"{_url(sp)}/{taken['id']}",
+            data={"cadre": json.dumps(FRAME), "empreinte": listed["fingerprint"]},
+            files={"image": ("cliche.png", png(*IMAGE, fill=3), "image/png")},
+        )
+        assert reframed.status_code == 403, reframed.text
+        deleted = await reader.delete(
+            f"{_url(sp)}/{taken['id']}", params={"genre": GENRE, "cle": "ventes"}
+        )
+        assert deleted.status_code == 403, deleted.text
+        assert _volume_files(app) == before
+        draft = await reader.get(f"{sp.base}/draft")
+        assert (draft.status_code, draft.json()["objects"]) == (200, []), draft.text
+        # Critère 4 : le lien public s'ouvre toujours sans compte.
+        assert (await anonymous.get(taken["path"])).status_code == 200
+
+        # Critère 1 : avec `curation:write`, l'exposition marche comme avant.
+        params = {"genre": GENRE, "cle": "ventes/Commande"}
+        mine = (await writer.get(_url(sp), params=params)).json()
+        assert mine["can_expose"] is True
+        created = await _try_take(writer, sp, "ventes/Commande", mine["fingerprint"])
+        assert created.status_code == 201, created.text
+    finally:
+        await reader.aclose()
+        await writer.aclose()
 
 
 async def test_lecture_des_domaines_requise(app: FastAPI, sp: ApiSpace) -> None:

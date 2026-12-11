@@ -152,6 +152,10 @@ class Genre:
     relocate: Callable[[Path, str, str], str | None] | None = None
     # L'écriture des GUID dans le fichier de pointeurs.
     write_pointers: Callable[[Path, str, list[str]], None] = write_pointers
+    # La capacité qu'il faut en plus de « Diagrammes : exposer » pour prendre, recadrer ou
+    # supprimer un cliché, quand son pointeur va dans un fichier que la lecture ne permet
+    # pas d'écrire (ticket d3278ec4) ; None : la lecture suffit.
+    write_capability: str | None = None
 
     def document(self, key: str) -> str:
         return self.files(key)[0]
@@ -351,7 +355,9 @@ GENRES: dict[str, Genre] = {
             shows=_references(parse_decision, decision_path, frozenset({"definitions"})),
         ),
         # Ticket 91a40b5e : le diagramme d'un domaine, d'un dataset ou un diagramme ajouté.
-        # Mêmes droits que ses écrans (`curation:read`) ; ses GUID dans sa mise en page.
+        # Se lit avec les droits de ses écrans (`curation:read`) ; ses GUID vont dans sa
+        # mise en page, un fichier du domaine : l'exposer demande de pouvoir modifier les
+        # domaines (ticket d3278ec4, décision de Gael du 10 décembre 2026 : « ok »).
         Genre(
             CLASSES,
             "curation:read",
@@ -363,6 +369,7 @@ GENRES: dict[str, Genre] = {
             domains=classes.domains_of,
             relocate=classes.relocate,
             write_pointers=classes.write_pointers,
+            write_capability="curation:write",
         ),
     )
 }

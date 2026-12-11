@@ -438,6 +438,48 @@ describe('Diagramme d’un domaine', () => {
     expect(screen.getByRole('button', { name: 'Clichés exposés (0)' })).toBeInTheDocument()
   })
 
+  // Ticket d3278ec4 : exposer un diagramme de datasets demande de pouvoir modifier les
+  // domaines ; le serveur le dit (`can_expose`). Une lectrice des domaines voit la liste
+  // des clichés exposés, en lecture, sans « Exposer », « Recadrer » ni « Supprimer ».
+  const SNAPSHOT = {
+    id: '11111111-1111-4111-8111-111111111111',
+    state: 'ok',
+    path: '/public/cliches/11111111-1111-4111-8111-111111111111.png',
+    format: 'png',
+    view: null,
+    view_name: null,
+    frame: { cx: 0, cy: 0, width: 800, height: 600, zoom: 1 },
+    created_at: '2026-12-10T10:00:00+00:00',
+    computed_at: '2026-12-10T10:00:00+00:00',
+    last_loaded_at: null,
+    pointed: true,
+  }
+  it.each([
+    ['du domaine', '/domaines/expedition?vue=diagramme'],
+    ['d’un dataset et de ses voisins', '/domaines/expedition?vue=diagramme&dataset=Colis'],
+  ])('d3278ec4 : lectrice des domaines, diagramme %s : liste en lecture, ni Exposer, ni Recadrer, ni Supprimer', async (_label, url) => {
+    const { served } = setup(url, DIAGRAM, ['curation:read'])
+    served.snapshots = { items: [SNAPSHOT], can_expose: false, published: true, frame: {}, formats: ['png', 'svg'] }
+    await drawn()
+    await userEvent.click(await screen.findByRole('button', { name: 'Clichés exposés (1)' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByRole('button', { name: 'Copier le lien' })).toBeInTheDocument()
+    expect(within(dialog).queryByRole('button', { name: 'Recadrer' })).toBeNull()
+    expect(within(dialog).queryByRole('button', { name: 'Supprimer' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Exposer sur un site tiers' })).toBeNull()
+  })
+
+  it('d3278ec4 : qui peut modifier les domaines expose, recadre et supprime', async () => {
+    const { served } = setup('/domaines/expedition?vue=diagramme')
+    served.snapshots = { items: [SNAPSHOT], can_expose: true, published: true, frame: {}, formats: ['png', 'svg'] }
+    await drawn()
+    expect(await screen.findByRole('button', { name: 'Exposer sur un site tiers' })).toBeEnabled()
+    await userEvent.click(screen.getByRole('button', { name: 'Clichés exposés (1)' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByRole('button', { name: 'Recadrer' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Supprimer' })).toBeInTheDocument()
+  })
+
   it('91a40b5e : sans le droit d’exposer ni cliché, pas de bouton', async () => {
     const { served, calls } = setup('/domaines/expedition?vue=diagramme', DIAGRAM, ['curation:read'])
     served.snapshots = { items: [], can_expose: false, published: true }
