@@ -14,6 +14,7 @@ from __future__ import annotations
 from typing import Any
 
 from ossie_studio.cartographie.computed import evaluate_rules
+from ossie_studio.cartographie.key_rules import Found, evaluate_round
 from ossie_studio.imports.jslt_engine import EvaluationError, compile_template, evaluate
 from ossie_studio.property_conditions import (
     CONDITION_KEY,
@@ -68,3 +69,16 @@ def records(source: str, documents: list[Any], budget: int) -> list[Outcome]:
         except EvaluationError as exc:
             out.append(("error", exc.code, exc.message, exc.path, exc.expected))
     return out
+
+
+def key_rule(
+    source: str,
+    record: dict[str, Any],
+    type_info: dict[str, Any],
+    objects: dict[tuple[str, str | None], Found],
+    draws: dict[str, list[int]],
+    preview: bool,
+) -> Outcome:
+    """Un tour d'évaluation d'une règle de clé (epic d7de066e, ticket 02199190) : la clé,
+    le refus, ou l'objet ou le numéro que la formule demande (`key_rules.evaluate_round`)."""
+    return evaluate_round(source, record, type_info, objects, draws, preview)

@@ -41,6 +41,7 @@ from ossie_studio.api.cartographie_dmn_settings import (
 from ossie_studio.api.cartographie_fiches import router as api_cartographie_fiches_router
 from ossie_studio.api.cartographie_gabarits import router as api_cartographie_gabarits_router
 from ossie_studio.api.cartographie_imports import router as api_cartographie_imports_router
+from ossie_studio.api.cartographie_key_rules import router as api_cartographie_key_rules_router
 from ossie_studio.api.cartographie_liaisons import router as api_cartographie_liaisons_router
 from ossie_studio.api.cartographie_model_export import (
     router as api_cartographie_model_export_router,
@@ -482,6 +483,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_referentiels_router)
     app.include_router(api_cartographie_router)
     app.include_router(api_cartographie_objects_router)
+    app.include_router(api_cartographie_key_rules_router)
     app.include_router(api_cartographie_object_tags_router)
     app.include_router(api_cartographie_object_related_router)
     app.include_router(api_cartographie_object_lock_router)
