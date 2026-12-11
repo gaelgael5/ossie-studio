@@ -34,6 +34,8 @@ function stub(branches: unknown[], viewed: string | null, spaceCaps: string[] = 
     else if (path.endsWith('/versions') && method === 'GET') body = { versions: [] }
     else if (path.endsWith('/versions')) body = { number: 1, commit: 'abc', already_exists: false }
     else if (path.endsWith('/draft')) body = { count: 0, items: [] }
+    // Le contrôle des fiches produites (ticket 79eb7c44), dans la forme rendue par le serveur.
+    else if (path.endsWith('/cartographie/fiches/controle')) body = { gabarits: [], total: { a_jour: 0, differentes: 0, manquantes: 0, en_trop: 0 } }
     return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
   }))
   return calls
@@ -237,6 +239,7 @@ describe('SpaceDetailPage : fiches produites (ticket 79eb7c44)', () => {
     expect(screen.getByRole('button', { name: 'Tout régénérer' })).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Contrôler les fiches' }))
     await waitFor(() => expect(calls).toContain('GET /api/spaces/s1/branches/b1/cartographie/fiches/controle'))
+    expect(await screen.findByText('Aucun gabarit ne produit de fiche.')).toBeInTheDocument()
   })
 
   it('lecture seule : le contrôle sans « Tout régénérer »', async () => {
