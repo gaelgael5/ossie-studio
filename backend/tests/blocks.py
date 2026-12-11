@@ -108,6 +108,8 @@ BLOCKS: dict[str, tuple[str, ...]] = {
         "test_curation*.py",
         "test_classification_*.py",
         "test_tag_rules.py",
+        # Sources en attente de publication (ticket 15183a72).
+        "test_pending_sources.py",
     ),
     "index-gouvernance": (
         "test_index_search*.py",

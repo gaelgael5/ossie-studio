@@ -10,9 +10,15 @@ est, il doit être le même).
 
 Décisions de Gael : comparaison par la **clé** (dans le type importé : deux types
 peuvent avoir la même clé, ticket 421832ee), **fusion seulement** (un objet
-absent est créé, un objet présent modifié — jamais sa clé, son type, ni la source
-ou la cible d'une relation) ; écriture dans le brouillon, tout ou rien, un seul
-enregistrement.
+absent est créé, un objet présent modifié — jamais sa clé ni son type) ; écriture
+dans le brouillon, tout ou rien, un seul enregistrement.
+
+**Relation dont la source ou la cible change** (ticket 91d9830f, Gael 11/12/2026 :
+« Remplacer le flux » ; « puisque le fichier fait foi ») : elle est **remplacée** sous la
+même clé (nom, propriétés et bouts de la ligne), comptée « remplacée » à l'essai
+(`replaces`). Seul l'import le permet (`replace_ends`) : la fiche et l'agent gardent la
+règle des bouts figés. Une relation **encore utilisée** (dessinée dans un modèle, citée
+par une autre relation) est gardée et la ligne est en erreur (`_replacement_problems`).
 
 **Suppressions** (ticket 6d36073b) : les objets absents du fichier suivent la
 stratégie de suppression de l'import (module commun). Un objet est **encore
@@ -24,8 +30,8 @@ retient rien. Les suppressions passent par le service (`space.delete_objects`).
 ticket 1612cce4) : la cible est le type de document `carto_objet` du registre. Chaque ligne est
 validée par la méthode du validateur de ce type de document — celle de `write_documents`, qui
 applique les règles du service (`space.check_batch`) — et écrite par lui ; ses refus
-portent le même code et le même message que par MCP. Aucune validation n'est propre
-à l'import.
+portent le même code et le même message que par MCP. Seul réglage propre à l'import :
+les bouts d'une relation peuvent changer (ticket 91d9830f, ci-dessus).
 
 **Valeur absente du référentiel lié** (ticket 43478978) : la ligne n'est pas refusée,
 elle est **taguée** (`tags`) ; la personne choisit de la refuser avant d'importer.
@@ -40,12 +46,21 @@ ligne dans la trace (`template_evaluation`, message du ticket 02199190). La règ
 ne s'applique pas à un import, ni le contrôle d'unicité avec nouvel essai : une ligne qui
 donne sa clé garde celle-là. Un template qui n'appelle aucune des trois fonctions est
 évalué exactement comme avant (`evaluator` rend None).
+
+**Identifiants de dédoublonnage** (ticket 468a71e0, Gael : « quand ca match avec un item
+de dédoublonage, on identifie que c est le meme item. il ne peut pas y avoir d'item en
+double ») : réglés par import (`ImportDeclaration.dedup`, posés par `with_dedup`), ils
+ne produisent **que des erreurs** (`_dedup_problems`). Une ligne valide ne retrouve donc
+jamais que l'objet de même clé, et le moteur commun, qui compare par la clé, reste juste
+sans changer pour les référentiels.
 """
 
 from __future__ import annotations
 
+import json
 from collections.abc import Hashable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -74,7 +89,13 @@ from ossie_studio.cartographie.model import (
     object_ref,
 )
 from ossie_studio.cartographie.referentiel_links import KeyIndex, absent_values, shown
-from ossie_studio.cartographie.space import Cartographie, constraint_index, delete_objects
+from ossie_studio.cartographie.space import (
+    Cartographie,
+    changed_ends,
+    constraint_index,
+    delete_objects,
+)
+from ossie_studio.imports.declaration import DedupIdentifier
 from ossie_studio.imports.engine import BUDGET, IMPORT_CHUNK_SECONDS, LineEvaluator
 from ossie_studio.imports.target import ItemProblem
 from ossie_studio.mcp_surface.document_type_imports import check_import, checking_store
@@ -124,6 +145,48 @@ def _document(obj: CartoObject, space: Cartographie) -> dict[str, Any]:
     return doc
 
 
+# Les champs d'un identifiant de dédoublonnage lus à la racine d'un objet ; tout autre
+# champ est une propriété du type (ticket 468a71e0 : « parmi nom, source, cible et les
+# propriétés du type »).
+DEDUP_BASE_FIELDS = ("nom", "source", "cible")
+# Codes des erreurs de dédoublonnage (une ligne en erreur n'est pas importée).
+DEDUP_KEY_DIFFERS = "import_dedup_key_differs"
+DEDUP_SEVERAL = "import_dedup_several"
+DEDUP_DUPLICATE = "import_dedup_duplicate"
+# Relation dont un bout change mais encore utilisée : pas remplacée (ticket 91d9830f).
+RELATION_ENDS_IN_USE = "import_relation_ends_in_use"
+
+
+def _dedup_value(doc: dict[str, Any], name: str) -> str | None:
+    """La valeur d'un champ, en texte comparable ; None si elle est vide.
+
+    Comparaison **exacte** (décision de Gael, ticket 468a71e0 : « au caractère près ») :
+    aucune mise en minuscules ni retrait d'accents. Le texte JSON garde le type, car
+    l'égalité de Python confond `1`, `1.0` et `True`, et `"1"` ne doit pas valoir `1`.
+    Une valeur vide, ou faite d'espaces, rend None : « deux valeurs vides ne prouvent
+    pas que c'est le même objet »."""
+    if name in DEDUP_BASE_FIELDS:
+        value = doc.get(name)
+    else:
+        properties = doc.get("proprietes")
+        value = properties.get(name) if isinstance(properties, dict) else None
+    if is_empty(value) or (isinstance(value, str) and not value.strip()):
+        return None
+    return json.dumps(value, sort_keys=True, ensure_ascii=False)
+
+
+def _signature(doc: dict[str, Any], identifier: DedupIdentifier) -> tuple[str, ...] | None:
+    """Les valeurs d'un identifiant pour un objet ou une ligne ; None si l'un de ses
+    champs est vide : l'identifiant ne s'applique pas (ticket 468a71e0)."""
+    values: list[str] = []
+    for name in identifier.fields:
+        value = _dedup_value(doc, name)
+        if value is None:
+            return None
+        values.append(value)
+    return tuple(values)
+
+
 @dataclass(frozen=True)
 class CartoImportTarget:
     space: Cartographie
@@ -137,6 +200,14 @@ class CartoImportTarget:
     # Les modèles qui retiennent chaque document d'objet, lus tout de suite dans la vue
     # de la personne (ticket c2639308) : chemin → [(slug, nom)].
     models: dict[str, list[tuple[str, str]]] = field(default_factory=dict)
+    # Les identifiants de dédoublonnage de l'import en cours (ticket 468a71e0) ; vide :
+    # comparaison par la clé seule, comme avant.
+    dedup: tuple[DedupIdentifier, ...] = ()
+
+    def with_dedup(self, identifiers: tuple[DedupIdentifier, ...]) -> CartoImportTarget:
+        """La même cible, avec les identifiants d'un import : la cible se construit par
+        type (`target_of`), les identifiants se règlent par import."""
+        return replace(self, dedup=tuple(identifiers))
 
     def current(self) -> list[dict[str, Any]]:
         return [_document(o, self.space) for _p, o in self.space.objects_of(self.slug)]
@@ -206,10 +277,236 @@ class CartoImportTarget:
 
     def check(self, produced: list[Any]) -> list[ItemProblem]:
         entries = [(self._identity(item), item) for item in produced]
-        return [
-            ItemProblem(r.index, r.code, r.message, r.path, self.label(produced[r.index], r.index))
-            for r in check_import(DOCUMENT_TYPE, self.space, entries, space=self.space)
-        ]
+        # Les bouts d'une relation peuvent changer à l'import (ticket 91d9830f) : la
+        # relation est remplacée. Le refus d'une relation encore utilisée est le nôtre
+        # (`_replacement_problems`), pas celui des bouts figés de l'agent.
+        check = partial(_store().check, replace_ends=True)
+        refusals = check_import(DOCUMENT_TYPE, self.space, entries, space=self.space, check=check)
+        return (
+            [
+                ItemProblem(
+                    r.index, r.code, r.message, r.path, self.label(produced[r.index], r.index)
+                )
+                for r in refusals
+            ]
+            + self._dedup_problems(produced)
+            + self._replacement_problems(produced)
+        )
+
+    def replaces(self, before: Any, value: Any) -> bool:
+        """La ligne `value` remplace-t-elle la relation actuelle `before` (même clé, une
+        source ou une cible différente) ? Le compte rendu la compte alors « remplacée »
+        et non « modifiée » (ticket 91d9830f : « pour que la personne les voie avant
+        d'importer »). Même comparaison que l'écriture (`space.changed_ends`)."""
+        if not isinstance(before, dict) or not isinstance(value, dict):
+            return False
+        obj = self._object(value)
+        existing = self.space.objects.get(object_ref(self.slug, str(before.get("cle"))))
+        if obj is None or existing is None:
+            return False
+        return bool(changed_ends(self.space, existing[1], self.space, obj))
+
+    def _replacement_problems(self, produced: list[Any]) -> list[ItemProblem]:
+        """Les lignes qui remplaceraient une relation **encore utilisée** : dessinée dans
+        un modèle, ou citée (en source ou en cible) par une autre relation de l'état
+        final (l'espace et les lignes). Décision de Gael (ticket 91d9830f) : « Une
+        relation encore utilisée (dessinée dans un modèle, citée par une autre relation)
+        est gardée et signalée, comme aujourd'hui un élément encore utilisé que l'import
+        devrait supprimer ». La ligne est en erreur : la relation n'est pas touchée, et
+        la stratégie de suppression ne la supprime pas (`line_in_error`).
+
+        Contrairement à la suppression d'un absent (ticket 6d36073b, où la présence dans
+        un modèle ne retient rien), le modèle retient ici : le ticket le demande, un
+        trait dessiné entre deux boîtes changerait de bouts sans que le dessin suive.
+        Une relation citante que le même import supprimerait retient quand même :
+        prudence, le plan de suppression se calcule après la validation."""
+        merged = Cartographie(types=self.space.types, objects=dict(self.space.objects))
+        lines: list[tuple[int, CartoObject]] = []
+        for index, item in enumerate(produced):
+            obj = self._object(item) if isinstance(item, dict) else None
+            if obj is not None and obj.key:
+                merged.put(object_path(obj.type, obj.key), obj)
+                lines.append((index, obj))
+        problems: list[ItemProblem] = []
+        for index, obj in lines:
+            existing = self.space.objects.get(obj.ref)
+            if existing is None:
+                continue
+            changes = changed_ends(self.space, existing[1], merged, obj)
+            if not changes:
+                continue
+            models = [name for _slug, name in self.models.get(existing[0], [])]
+            users = [u for u in merged.users(obj.ref) if u != obj.ref]
+            if not models and not users:
+                continue
+            problems.append(
+                ItemProblem(
+                    index,
+                    RELATION_ENDS_IN_USE,
+                    self._in_use_message(obj.key, changes, models, users),
+                    changes[0][0],
+                    obj.key,
+                )
+            )
+        return problems
+
+    @staticmethod
+    def _in_use_message(
+        key: str,
+        changes: list[tuple[str, str | None, str | None]],
+        models: list[str],
+        users: list[str],
+    ) -> str:
+        """« CR2-3751 : cible actuelle application/SAGE, le fichier donne
+        application/CRM ; dessinée dans le modèle Paiements » (exemple du ticket
+        91d9830f) : quel bout change, d'où à où, et ce qui utilise la relation."""
+        ends = " ; ".join(
+            f"{end} actuelle {old or '(aucune)'}, le fichier donne {new or '(aucune)'}"
+            for end, old, new in changes
+        )
+        uses: list[str] = []
+        if models:
+            word = "le modèle" if len(models) == 1 else "les modèles"
+            uses.append(f"dessinée dans {word} {', '.join(models)}")
+        if users:
+            word = "la relation" if len(users) == 1 else "les relations"
+            uses.append(f"citée par {word} {', '.join(users)}")
+        return (
+            f"{key} : {ends} ; {' ; '.join(uses)}. Relation encore utilisée : elle n'est "
+            "pas remplacée."
+        )
+
+    def _dedup_problems(self, produced: list[Any]) -> list[ItemProblem]:
+        """Les lignes refusées par la règle d'identité du ticket 468a71e0 : une ligne est
+        l'objet existant de même clé **ou** celui dont, pour un identifiant, tous les
+        champs sont égaux. Erreur (la ligne n'est pas importée) quand :
+
+        - elle retrouve par un identifiant un seul objet, dont la clé diffère de la sienne
+          (décision 3 de Gael : « Signaler en erreur » ; changer la clé d'un objet
+          existant est interdit) ;
+        - elle retrouve plusieurs objets (sa clé et un identifiant, ou deux identifiants) ;
+        - une autre ligne du fichier, de clé différente, a les mêmes valeurs pour un
+          identifiant (« il ne peut pas y avoir d'item en double ») ; deux lignes de même
+          clé sont déjà refusées par l'écriture commune (`key_duplicate`).
+
+        Les rangs sont ceux de `produced` : le moteur rappelle `check` sur les lignes
+        restantes après en avoir écarté (cascade)."""
+        if not self.dedup:
+            return []
+        existing = {d["cle"]: d for d in self.current() if isinstance(d.get("cle"), str)}
+        # Valeurs d'un identifiant → clés des objets qui les ont : une liste, car deux
+        # objets existants peuvent déjà être en double (critère 5 du ticket).
+        indexes: list[dict[tuple[str, ...], list[str]]] = []
+        for identifier in self.dedup:
+            index: dict[tuple[str, ...], list[str]] = {}
+            for key, doc in existing.items():
+                signature = _signature(doc, identifier)
+                if signature is not None:
+                    index.setdefault(signature, []).append(key)
+            indexes.append(index)
+        lines: list[tuple[int, str, dict[str, Any]]] = []
+        for i, item in enumerate(produced):
+            key = self.key(item)
+            if isinstance(key, str):
+                lines.append((i, key, item))
+        problems: list[ItemProblem] = []
+        for i, key, item in lines:
+            problem = self._existing_match(i, key, item, existing, indexes)
+            if problem is not None:
+                problems.append(problem)
+        return problems + self._file_duplicates(lines)
+
+    def _existing_match(
+        self,
+        index: int,
+        key: str,
+        item: dict[str, Any],
+        existing: dict[str, dict[str, Any]],
+        indexes: list[dict[tuple[str, ...], list[str]]],
+    ) -> ItemProblem | None:
+        # Objet trouvé → par quoi : None pour la clé, sinon le nom de l'identifiant.
+        found: dict[str, list[str | None]] = {}
+        if key in existing:
+            found[key] = [None]
+        for identifier, by_values in zip(self.dedup, indexes, strict=True):
+            signature = _signature(item, identifier)
+            for other in by_values.get(signature, []) if signature is not None else []:
+                found.setdefault(other, []).append(identifier.name)
+        if all(k == key for k in found):
+            return None  # nouvelle ligne, ou l'objet de même clé : comme avant
+        names = [n for ways in found.values() for n in ways if n is not None]
+        objects = tuple(self._object_payload(k, existing[k], found[k]) for k in found)
+        if len(found) == 1:
+            [other] = found
+            name = names[0]
+            message = (
+                f"Même objet que {self._shown(other, existing[other])} par l'identifiant "
+                f"« {name} » ({self._fields_of(name)}), mais la clé calculée {key} "
+                "diffère : la clé d'un objet existant ne change pas."
+            )
+            return ItemProblem(index, DEDUP_KEY_DIFFERS, message, name, key, objects)
+        listed = ", ".join(
+            f"{self._shown(k, existing[k])} ({self._ways(ways)})" for k, ways in found.items()
+        )
+        message = (
+            f"La ligne correspond à plusieurs objets existants : {listed}. "
+            "Il ne peut pas y avoir d'objet en double."
+        )
+        return ItemProblem(index, DEDUP_SEVERAL, message, names[0], key, objects)
+
+    def _file_duplicates(self, lines: list[tuple[int, str, dict[str, Any]]]) -> list[ItemProblem]:
+        """Les lignes qui ont, pour un identifiant, les mêmes valeurs qu'une ligne de clé
+        différente : erreur sur chacune (critère 4), une fois par ligne et par
+        identifiant, en nommant les autres lignes."""
+        problems: list[ItemProblem] = []
+        for identifier in self.dedup:
+            groups: dict[tuple[str, ...], list[tuple[int, str]]] = {}
+            for i, key, item in lines:
+                signature = _signature(item, identifier)
+                if signature is not None:
+                    groups.setdefault(signature, []).append((i, key))
+            for group in groups.values():
+                for i, key in group:
+                    others = sorted({k for _j, k in group if k != key})
+                    if not others:
+                        continue
+                    message = (
+                        f"Même identifiant « {identifier.name} » "
+                        f"({', '.join(identifier.fields)}) que la ligne de clé "
+                        f"{', '.join(others)} du fichier : il ne peut pas y avoir "
+                        "d'objet en double."
+                    )
+                    problems.append(ItemProblem(i, DEDUP_DUPLICATE, message, identifier.name, key))
+        return problems
+
+    def _fields_of(self, name: str) -> str:
+        identifier = next(i for i in self.dedup if i.name == name)
+        return ", ".join(identifier.fields)
+
+    @staticmethod
+    def _ways(ways: list[str | None]) -> str:
+        return ", ".join("par sa clé" if w is None else f"identifiant « {w} »" for w in ways)
+
+    @staticmethod
+    def _shown(key: str, doc: dict[str, Any]) -> str:
+        name = doc.get("nom")
+        return f"{key} ({name})" if name and name != key else key
+
+    def _object_payload(
+        self, key: str, doc: dict[str, Any], ways: list[str | None]
+    ) -> dict[str, Any]:
+        """Un objet existant en cause, tel que le compte rendu le liste avec son bouton
+        « Supprimer » : type, clé, nom, fiche, et par quoi la ligne l'a retrouvé."""
+        ctype = self.space.types.get(self.slug)
+        return {
+            "key": key,
+            "ref": object_ref(self.slug, key),
+            "type": self.slug,
+            "type_title": ctype.title if ctype is not None and ctype.title else self.slug,
+            "name": doc.get("nom") or "",
+            "by": [w for w in ways if w is not None],
+            "by_key": None in ways,
+        }
 
     def diagnose(self, groups: list[dict[str, Any]], lines: int) -> dict[str, Any] | None:
         """Diagnostic d'ensemble des extrémités introuvables (ticket 94ad0499)."""
@@ -349,11 +646,7 @@ class CartoImportTarget:
         l'ordre des lignes — l'écriture objet par objet relisait tout trois fois
         par objet et rejouait les refus d'ordre. Tout ou rien."""
         doc_type = get_document_type(DOCUMENT_TYPE)
-        store = checking_store(doc_type)
-        if not isinstance(store, CartoObjectStore):
-            raise TypeError(
-                f"le type de document {doc_type.name} n'écrit pas d'objets de cartographie"
-            )
+        store = _store()
         before = {d["cle"]: d for d in self.current()}
         pending = [item for item in items if before.get(item.get("cle")) != item]
         kept = {item.get("cle") for item in items}
@@ -371,11 +664,23 @@ class CartoImportTarget:
                     )
                     for item in pending
                 ],
+                # Comme l'essai (`check`) : une relation dont un bout change est remplacée
+                # (ticket 91d9830f), réécrite au même chemin.
+                replace_ends=True,
             )
         # Les absents que la stratégie supprime, après les créations et corrections :
         # une relation créée ou gardée par cet import retient son extrémité.
         if going:
             delete_objects(root, going)
+
+
+def _store() -> CartoObjectStore:
+    """Le validateur du type de document `carto_objet`, celui de write_documents."""
+    doc_type = get_document_type(DOCUMENT_TYPE)
+    store = checking_store(doc_type)
+    if not isinstance(store, CartoObjectStore):
+        raise TypeError(f"le type de document {doc_type.name} n'écrit pas d'objets de cartographie")
+    return store
 
 
 def target_of(space: Cartographie, slug: str, root: Path | None = None) -> CartoImportTarget:

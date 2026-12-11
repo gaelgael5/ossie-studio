@@ -7,9 +7,10 @@ Trois routeurs :
   l'écran du cadre doit savoir), la création d'un cliché, son recadrage et sa suppression
   (ticket 9ad67d49). Créer, recadrer et supprimer demandent le droit à part « Diagrammes :
   exposer » (`diagrammes:expose`, sur le modèle de « Contrats : diffuser ») en plus de
-  celui de lire le document, et celui d'écrire le fichier qui tient le pointeur quand la
-  lecture ne le donne pas (diagramme de datasets : `curation:write`, ticket d3278ec4) ; la
-  liste ne demande que la lecture. L'image d'un cliché s'y
+  celui de lire le document, et celui d'écrire le fichier qui tient le pointeur (diagramme
+  de datasets : `curation:write`, ticket d3278ec4 ; modèle, séquence, processus et décision :
+  `cartographie:write`, ticket 61baa446) ; la liste ne demande que la lecture. L'image d'un
+  cliché s'y
   relit aussi, avec un compte (aperçu, sans toucher à la date du dernier chargement).
 - `draft_router`, sous le brouillon (ticket 417b9411) : les clichés que la publication du
   brouillon demande de resynchroniser, et le dépôt d'une image recalculée, qui attend la
@@ -53,7 +54,7 @@ from ossie_studio.errors import ERROR_CODES, ApiError
 from ossie_studio.models import User
 from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.snapshots.frame import IMAGE_SCALE, Frame, FrameError, settings_payload
-from ossie_studio.snapshots.genres import Genre, fingerprint, genre_of
+from ossie_studio.snapshots.genres import FINGERPRINT_VERSION, Genre, fingerprint, genre_of
 from ossie_studio.snapshots.image import (
     CONTENT_TYPES,
     FORMATS,
@@ -623,18 +624,23 @@ async def resync_snapshot(
             "invalid_request", status_code=422, problems=[{"field": "empreinte", "type": "format"}]
         )
     target = await cartographie_target(conn, crypto, workdir.merged(), space_id, branch_id, user)
+
     # Sous la clé du document qui va être publié : un document renommé garde ses clichés
-    # (ticket 91a40b5e).
-    current: str | None = await _read(
-        target,
-        lambda root: fingerprint(root, kind, current_key(root, kind, snapshot)),
-        published=False,
-    )
+    # (ticket 91a40b5e). L'image exposée se compare avec le calcul qui a fait son empreinte
+    # (un cliché pris avant 88dbc03a, décision de Gael du 11 décembre 2026).
+    def prints(root: Path) -> tuple[str | None, str | None]:
+        home = current_key(root, kind, snapshot)
+        current = fingerprint(root, kind, home)
+        if snapshot.fingerprint_version == FINGERPRINT_VERSION:
+            return current, current
+        return current, fingerprint(root, kind, home, snapshot.fingerprint_version)
+
+    current, exposed = await _read(target, prints, published=False)
     if current != expected:
         raise ApiError(
             "snapshot_document_changed", status_code=409, genre=snapshot.genre, key=snapshot.key
         )
-    if current == snapshot.fingerprint:
+    if exposed == snapshot.fingerprint:
         # Le contenu à publier est celui de l'image exposée : rien à recalculer.
         return {"id": snapshot.id, "state": "ok", "fingerprint": current}
     data = await _image(image, snapshot.format, snapshot.frame)

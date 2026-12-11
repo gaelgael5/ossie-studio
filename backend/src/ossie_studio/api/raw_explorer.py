@@ -13,10 +13,13 @@ Accès : capacité `sources:read` — l'explorateur est un onglet de la page
 « Sources » et ne fait que lire ce que cette page déclare et collecte ; une
 capacité distincte n'apporterait rien tant qu'il ne modifie rien.
 
-Une seule écriture (ticket a1fd0663) : l'ancre d'un lien de la vue
-« Application », dans le `.view.yaml` du module de départ, rangé hors de raw sous
+Deux écritures, toutes deux du travail humain rangé hors de raw sous
 `sources/<source>/views/` (ticket 1e5b3664), dans le brouillon de la personne —
-capacité `sources:collect` (celle qui produit raw).
+capacité `sources:collect` (celle qui produit raw) :
+- l'ancre d'un lien de la vue « Application » (ticket a1fd0663), dans le `.view.yaml` du
+  module de départ ;
+- la mise en page du diagramme de classes d'un objet (ticket d3011223), dans son
+  `.class.yaml` (`sources/class_layouts.py`).
 """
 
 from __future__ import annotations
@@ -24,7 +27,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import asdict
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 import structlog
 from fastapi import APIRouter, Depends, Query
@@ -40,6 +43,7 @@ from ossie_studio.api.tag_rules import TagRuleBody
 from ossie_studio.connections.service import db_get_connection_by_slug
 from ossie_studio.crypto import CryptoService
 from ossie_studio.deps import ConnDep, get_crypto, get_draft_workdir
+from ossie_studio.diagram_text import position_of
 from ossie_studio.drafts.store import db_get_draft, db_list_object_states
 from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.errors import ApiError
@@ -57,6 +61,16 @@ from ossie_studio.parsers.openapi import OpenApiError, load_document, schema_fil
 from ossie_studio.parsers.openapi_full import CONTRACTS_DIR, readable_contract
 from ossie_studio.read_timing import measured_read
 from ossie_studio.sources.class_diagram import class_diagram, resolver_schema
+from ossie_studio.sources.class_layouts import (
+    LayoutUnreadable,
+    Position,
+    class_layout_path,
+    is_external_key,
+    layout_keys_in,
+    merged_layout,
+    read_class_layout,
+    store_class_layout,
+)
 from ossie_studio.sources.curation import is_schema_file
 from ossie_studio.sources.diagrams import diagram_raw_path, search_diagrams
 from ossie_studio.sources.draft_changes import asset_names, group_changes
@@ -277,8 +291,11 @@ async def list_explorer_sources(
                 "last_collect": _collect_state(scan),
                 # Source que seule la base connaît (ticket 490a4b3c) : l'écran la marque
                 # « collectée par …, pas encore publiée » et n'y propose aucune écriture.
+                # Sauf en attente de publication (ticket 15183a72) : déclarée dans le
+                # brouillon d'un autre, elle se cure (« Source en attente »).
                 "declared": source.declared,
                 "collected_by": source.collected_by,
+                "pending": source.pending,
             }
         )
     return {"sources": out}
@@ -1169,15 +1186,122 @@ async def get_explorer_class_diagram(
     droits), écrit en `classDiagram` Mermaid pour le composant `<urban-class>`, chaque
     classe collectée étant une boîte par référence (annexe `extend`) : ses propriétés
     viennent de `…/class-diagram/schema`, demandé par le composant. Généré à la demande
-    depuis l'index ; rien n'est stocké."""
+    depuis l'index. La mise en page rangée pour l'objet (ticket d3011223, fichier
+    `sources/<source>/views/<clé>.class.yaml` de la vue que lit la personne) est rejouée
+    dans l'annexe : une boîte connue reprend sa place, les autres sont placées par le
+    composant. Un fichier illisible n'empêche pas l'affichage."""
     if not is_valid_source_slug(slug) or not is_schema_file(file):
         raise ApiError("raw_explorer_object_not_found", status_code=404, file=file)
     _check_mode(mode)
-    explorer, _branch_ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
+    explorer, branch_ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
     graph = reference_graph(explorer, mode).build((slug, file), depth)
     if graph is None:
         raise ApiError("raw_explorer_object_not_found", status_code=404, file=file)
-    return class_diagram(graph).payload()
+    path = class_layout_path(slug, file)
+    space, username, token = await space_credentials(conn, crypto, space_id)
+
+    def read(root: Path) -> dict[str, Position]:
+        try:
+            return read_class_layout(root, path)
+        except (LayoutUnreadable, OSError):
+            return {}
+
+    try:
+        positions = await workdir.read_branch(
+            space.id, branch_ref, space.repo_url, username, token, read
+        )
+    except WorkdirError as exc:
+        raise _workdir_error(exc) from None
+    return class_diagram(graph).payload(positions)
+
+
+class ClassLayoutBody(BaseModel):
+    """La mise en page du diagramme centré sur l'objet `file` (ticket d3011223) : les
+    positions des boîtes, par clé de boîte (`place` de chaque classe du diagramme). Les
+    valeurs sont laissées libres ici, vérifiées par la route pour un refus au code
+    stable."""
+
+    model_config = ConfigDict(extra="forbid")
+    file: str
+    positions: dict[str, Any]
+
+
+@router.put("/{slug}/class-diagram/layout")
+async def put_explorer_class_layout(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    workdir: WorkdirDep,
+    user: SourcesCollect,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    slug: str,
+    body: ClassLayoutBody,
+) -> dict[str, object]:
+    """Range la mise en page du diagramme de classes centré sur l'objet `body.file`
+    (ticket d3011223, décision de Gael du 11 décembre 2026) : dans
+    `sources/<source>/views/<clé>.class.yaml`, dans le brouillon de la personne, comme
+    les ancres des vues de module. Chaque position envoyée remplace celle de sa boîte ;
+    les autres restent (boîte hors de la profondeur affichée), sauf celles d'un objet
+    disparu de raw. Une position qui n'est pas `{x, y}` en nombres est refusée
+    (`diagram_position_invalid`) sans rien écrire ; une clé qui ne désigne aucun objet
+    de l'espace ni aucun type externe est ignorée (`ignored`). Un fichier illisible n'est
+    jamais écrasé (`raw_class_layout_unreadable`)."""
+    if not is_valid_source_slug(slug) or not is_schema_file(body.file):
+        raise ApiError("raw_explorer_object_not_found", status_code=404, file=body.file)
+    explorer, branch_ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
+    # Écriture dans le brouillon : seulement sur une source que la vue déclare. Une source
+    # que seule la base connaît (ticket 490a4b3c) est introuvable ici, comme pour les
+    # ancres des vues de module.
+    entries = explorer.source(slug)
+    center = (
+        next((o for o in entries.objects if o.file == body.file), None)
+        if entries is not None and entries.declared
+        else None
+    )
+    if center is None:
+        raise ApiError("raw_explorer_object_not_found", status_code=404, file=body.file)
+    sent: dict[str, Position] = {}
+    for key, value in body.positions.items():
+        position = position_of(value)
+        if position is None:
+            raise ApiError("diagram_position_invalid", status_code=400, detail=key)
+        sent[key] = position
+    # Les voisins peuvent venir d'autres sources, y compris d'une source que la vue ne
+    # déclare pas : toutes les sources lues comptent.
+    known = layout_keys_in(explorer.sources)
+
+    def exists(key: str) -> bool:
+        return key in known or is_external_key(key)
+
+    kept = {key: value for key, value in sent.items() if exists(key)}
+    ignored = sorted(key for key in sent if key not in kept)
+    path = class_layout_path(slug, body.file)
+    done: list[dict[str, Position]] = []
+
+    def write(root: Path) -> None:
+        merged = merged_layout(read_class_layout(root, path), kept, exists)
+        store_class_layout(root, path, merged)
+        done.append(merged)
+
+    space, username, token = await space_credentials(conn, crypto, space_id)
+    try:
+        await workdir.commit_to_branch(
+            space.id,
+            branch_ref,
+            space.repo_url,
+            username,
+            token,
+            user.email,
+            user.email,
+            f"diagramme de classes raw : mise en page de {center.title}",
+            write,
+        )
+    except LayoutUnreadable:
+        raise ApiError("raw_class_layout_unreadable", status_code=409, file=path) from None
+    except WorkdirError as exc:
+        raise _workdir_error(exc) from None
+    log.info("raw_class_layout_written", source=slug, file=body.file, boxes=len(done[0]))
+    return {"positions": done[0], "ignored": ignored}
 
 
 @router.get("/{slug}/class-diagram/schema")

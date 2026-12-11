@@ -27,7 +27,8 @@ prend large, sans chercher quel champ a bougé :
 - le schéma d'un type : toutes les fiches de ce type (libellés du type et des propriétés,
   libellés des valeurs) ; et toutes celles des types dont l'arbre change (un type de relation
   renommé change le titre calculé de ses cases, un couple désactivé ou ajouté change les
-  cases d'un autre type). Un type supprimé perd toutes ses fiches ;
+  cases d'un autre type) ou qui ont une case du type de relation changé (ses propriétés
+  s'écrivent sur les lignes, ticket 6991e1d8). Un type supprimé perd toutes ses fiches ;
 - une fiche présente dans le brouillon (régénérée à la demande, ou chargée dans la vue d'un
   relecteur) : recalculée sur l'état publié, quelle qu'ait été sa version du brouillon.
   C'est aussi ainsi que se résout un conflit sur une fiche (`drafts/merge.py`) : il n'est
@@ -309,7 +310,12 @@ def _moved_trees(
         except CartographieError:
             moved.add(slug)
             continue
-        if old_tree != type_tree(space, slug, cat).payload():
+        tree = type_tree(space, slug, cat)
+        # Ticket 6991e1d8 : les lignes d'une section citent les propriétés de la relation,
+        # rendues par le schéma de son type (libellé d'une valeur énumérée…). Un schéma de
+        # type de relation changé recalcule donc les fiches des types qui ont une case de
+        # cette relation, même quand l'arbre (noms et libellés des propriétés) ne bouge pas.
+        if old_tree != tree.payload() or any(c.case.relation in schemas for c in tree.cases):
             moved.add(slug)
     return moved
 

@@ -173,3 +173,15 @@ def test_decision_cle_canonique_fichiers_et_empreinte(tmp_path: Path) -> None:
     assert fingerprint(tmp_path, genre, "DMN-REMISE") == first is not None
     (folder / "dmn-remise.dmn").write_text("<definitions><decision/></definitions>")
     assert fingerprint(tmp_path, genre, "DMN-REMISE") not in (None, first)
+
+
+def test_exposer_demande_d_ecrire_le_fichier_des_pointeurs() -> None:
+    """Ticket 61baa446 : les quatre genres de la cartographie écrivent leurs pointeurs dans
+    `cartographie/`, ce qui demande `cartographie:write` ; le diagramme de classes garde
+    `curation:write` (ticket d3278ec4)."""
+    for slug in ("modeles", "sequences", "processus", "decisions"):
+        genre = GENRES[slug]
+        assert genre.pointers(genre.canonical("abc-test")).startswith("cartographie/")
+        assert genre.write_capability == "cartographie:write", slug
+    assert GENRES["classes"].write_capability == "curation:write"
+    assert set(GENRES) == {"modeles", "sequences", "processus", "decisions", "classes"}

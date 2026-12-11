@@ -15,22 +15,26 @@ ordonnée d'entrées, chacune avec :
   unique dans le type ; il ne se renomme pas (on crée le nouveau, on supprime l'ancien) ;
 - `proprietes_decochees` : les propriétés de l'objet à ne pas écrire ;
 - `relations_decochees` : les cases de relation décochées, `{relation, sens}` ;
+- `proprietes_relation_decochees` : par case, les propriétés de la relation à ne pas écrire
+  sur les lignes de sa section, `{relation, sens, proprietes}` (ticket 6991e1d8) ;
 - `titres` : les titres saisis à la place du titre calculé, `{relation, sens, titre}` ;
 - `plafond_par_section` : le nombre de lignes au plus d'une section de relation de la fiche
   (200 par défaut, écrit seulement s'il diffère) ; au-delà, la fiche dit combien de liens ne
   sont pas affichés (décision de Gael du 11/12/2026) ;
-- `vus` : `{proprietes, relations}`, l'arbre du type tel qu'il était au dernier réglage du
-  gabarit ; un élément de l'arbre qui n'y figure pas est apparu depuis (l'écran le montre
-  coché et signalé comme nouveau). Absente : rien n'est signalé.
+- `vus` : `{proprietes, relations, proprietes_relation}`, l'arbre du type tel qu'il était au
+  dernier réglage du gabarit ; un élément de l'arbre qui n'y figure pas est apparu depuis
+  (l'écran le montre coché et signalé comme nouveau). Absente : rien n'est signalé.
+  `proprietes_relation` (`{relation, sens, proprietes}`, seules les cases qui ont des
+  propriétés) : une propriété de relation qu'elle ne liste pas pour sa case est nouvelle.
 
 `sens` vaut `sortantes` (l'objet est la source) ou `entrantes` (l'objet est la cible), les
 mots des présentations.
 
 **On enregistre ce qui est décoché, pas ce qui est coché** (Gael : « il faut que ce soit
-dynamique ») : une propriété ou un type de relation ajoutés plus tard entrent dans les
-fiches sans que personne ne revienne régler le gabarit. Une entrée qui désigne une
-propriété ou un type de relation qui n'existe plus est lue sans erreur et retirée à la
-prochaine écriture (`cleaned`).
+dynamique ») : une propriété, un type de relation ou une propriété d'un type de relation
+ajoutés plus tard entrent dans les fiches sans que personne ne revienne régler le gabarit.
+Une entrée qui désigne une propriété, un type de relation ou une propriété de relation qui
+n'existe plus est lue sans erreur et retirée à la prochaine écriture (`cleaned`).
 
 Lecture : une forme illisible (pas une liste, une entrée qui n'est pas un objet…) rend le
 fichier d'extension illisible, comme pour les autres sections. Un nom invalide ou en double,
@@ -69,6 +73,13 @@ GABARITS_KEY = "gabarits"
 NAME_KEY = "nom"
 PROPERTIES_KEY = "proprietes_decochees"
 CASES_KEY = "relations_decochees"
+# Ticket 6991e1d8 (Gael, 11/12/2026 : « Dans les flux à gauche, je veux choisir les
+# propriétés du flux que je veux afficher dans la fiche. je veux les cocher ») : par case,
+# les propriétés de la relation décochées. Par case et non par type de relation : Gael a
+# décidé que le choix se règle « sens par sens ».
+RELATION_PROPERTIES_KEY = "proprietes_relation_decochees"
+# Dans `vus` : par case, les propriétés de la relation telles qu'elles étaient.
+SEEN_RELATION_PROPERTIES_KEY = "proprietes_relation"
 TITLES_KEY = "titres"
 SEEN_KEY = "vus"
 CAP_KEY = "plafond_par_section"
@@ -100,15 +111,43 @@ class Case:
         return {"relation": self.relation, "sens": self.direction}
 
 
+# Par case, des noms de propriétés de sa relation (décochées, ou vues au dernier réglage).
+RelationProperties = tuple[tuple[Case, tuple[str, ...]], ...]
+
+
 @dataclass(frozen=True)
 class Seen:
     """L'arbre d'un type tel qu'il était au dernier réglage d'un gabarit."""
 
     properties: tuple[str, ...] = ()
     cases: tuple[Case, ...] = ()
+    # Les propriétés de la relation de chaque case qui en a (ticket 6991e1d8).
+    relation_properties: RelationProperties = ()
 
     def payload(self) -> dict[str, Any]:
-        return {"proprietes": list(self.properties), "relations": [c.payload() for c in self.cases]}
+        out: dict[str, Any] = {
+            "proprietes": list(self.properties),
+            "relations": [c.payload() for c in self.cases],
+        }
+        if self.relation_properties:
+            out[SEEN_RELATION_PROPERTIES_KEY] = _relation_properties_payload(
+                self.relation_properties
+            )
+        return out
+
+    def is_new_relation_property(self, case: Case, name: str) -> bool:
+        """La propriété `name` de la relation de `case` est-elle apparue depuis ce réglage ?
+        Une case absente de la liste n'avait aucune propriété : tout y est nouveau. Un `vus`
+        écrit avant le ticket 6991e1d8 n'a pas la liste, et ses propriétés de relation sont
+        donc toutes nouvelles, ce qui est vrai (le gabarit ne les a jamais montrées).
+        Alternative écartée : liste absente, rien de signalé ; la première propriété
+        ajoutée à un type de relation qui n'en avait aucune (le flux ArchiMate n'a pas
+        d'attribut) n'aurait alors jamais été marquée nouvelle (critère 4 du ticket)."""
+        return name not in dict(self.relation_properties).get(case, ())
+
+
+def _relation_properties_payload(entries: RelationProperties) -> list[dict[str, Any]]:
+    return [{**c.payload(), "proprietes": list(names)} for c, names in entries]
 
 
 @dataclass(frozen=True)
@@ -122,16 +161,30 @@ class Gabarit:
     titles: tuple[tuple[Case, str], ...] = ()
     seen: Seen | None = None
     cap: int = DEFAULT_CAP
+    # Par case, les propriétés de la relation décochées (ticket 6991e1d8). Compte dans
+    # l'égalité : la publication compare les gabarits d'avant et d'après pour savoir quelles
+    # fiches recalculer (`production._plan`).
+    unchecked_relation_properties: RelationProperties = ()
     _titles: dict[Case, str] = field(default_factory=dict, init=False, repr=False, compare=False)
+    _unchecked_relation: dict[Case, set[str]] = field(
+        default_factory=dict, init=False, repr=False, compare=False
+    )
 
     def __post_init__(self) -> None:
         self._titles.update(self.titles)
+        for case, names in self.unchecked_relation_properties:
+            self._unchecked_relation.setdefault(case, set()).update(names)
 
     def is_checked_property(self, name: str) -> bool:
         return name not in self.unchecked_properties
 
     def is_checked(self, case: Case) -> bool:
         return case not in self.unchecked_cases
+
+    def is_checked_relation_property(self, case: Case, name: str) -> bool:
+        """La propriété `name` de la relation s'écrit-elle sur les lignes de la section de
+        `case` ? Cochée d'office (décision de Gael du 11/12/2026)."""
+        return name not in self._unchecked_relation.get(case, ())
 
     def title_of(self, case: Case) -> str | None:
         """Le titre saisi pour une case ; None : le titre calculé."""
@@ -147,6 +200,10 @@ class Gabarit:
             out[CASES_KEY] = [c.payload() for c in self.unchecked_cases]
         if self.titles:
             out[TITLES_KEY] = [{**c.payload(), "titre": t} for c, t in self.titles]
+        if self.unchecked_relation_properties:
+            out[RELATION_PROPERTIES_KEY] = _relation_properties_payload(
+                self.unchecked_relation_properties
+            )
         if self.cap != DEFAULT_CAP:
             out[CAP_KEY] = self.cap
         if self.seen is not None:
@@ -181,6 +238,26 @@ def _cases(raw: Any, where: str, with_title: bool = False) -> list[tuple[Case, s
             raise _unreadable(f"{where}[{index}] : {{{', '.join(keys)}}} attendu")
         out.append((Case(entry["relation"], entry["sens"]), str(entry.get("titre", ""))))
     return out
+
+
+def _relation_properties(raw: Any, where: str) -> RelationProperties:
+    """Une liste `{relation, sens, proprietes}` lue ; une case au sens inconnu ne désigne
+    rien et n'est pas lue (`problems` la signale)."""
+    if raw is None:
+        return ()
+    if not isinstance(raw, list):
+        raise _unreadable(f"{where} : liste attendue")
+    out: list[tuple[Case, tuple[str, ...]]] = []
+    for index, entry in enumerate(raw):
+        if not isinstance(entry, dict) or not all(
+            isinstance(entry.get(k), str) for k in ("relation", "sens")
+        ):
+            raise _unreadable(f"{where}[{index}] : {{relation, sens, proprietes}} attendu")
+        names = _texts(entry.get("proprietes"), f"{where}[{index}].proprietes")
+        case = Case(entry["relation"], entry["sens"])
+        if case.direction in DIRECTIONS:
+            out.append((case, names))
+    return tuple(out)
 
 
 def _known(cases: Iterable[tuple[Case, str]]) -> list[tuple[Case, str]]:
@@ -229,6 +306,10 @@ def parse_gabarits(data: Mapping[str, Any]) -> list[Gabarit]:
                         _cases(seen_raw.get("relations"), f"{where}.{SEEN_KEY}.relations")
                     )
                 ),
+                _relation_properties(
+                    seen_raw.get(SEEN_RELATION_PROPERTIES_KEY),
+                    f"{where}.{SEEN_KEY}.{SEEN_RELATION_PROPERTIES_KEY}",
+                ),
             )
         out.append(
             Gabarit(
@@ -238,6 +319,9 @@ def parse_gabarits(data: Mapping[str, Any]) -> list[Gabarit]:
                 tuple(_known(_cases(entry.get(TITLES_KEY), f"{where}.{TITLES_KEY}", True))),
                 seen,
                 _cap(entry.get(CAP_KEY)),
+                _relation_properties(
+                    entry.get(RELATION_PROPERTIES_KEY), f"{where}.{RELATION_PROPERTIES_KEY}"
+                ),
             )
         )
     return out
@@ -263,7 +347,7 @@ def problems(path: str, data: Mapping[str, Any]) -> list[Problem]:
             found.append(
                 Problem(path, "gabarit_cap_invalid", f"{name} : {_shown(cap)}", field=GABARITS_KEY)
             )
-        for key in (CASES_KEY, TITLES_KEY):
+        for key in (CASES_KEY, TITLES_KEY, RELATION_PROPERTIES_KEY):
             for case in entry.get(key) or []:
                 if case["sens"] not in DIRECTIONS:
                     found.append(
@@ -309,7 +393,11 @@ def normalized(item: Gabarit) -> Gabarit:
             titles[case] = _title(text)
     seen = item.seen
     if seen is not None:
-        seen = Seen(tuple(dict.fromkeys(seen.properties)), tuple(dict.fromkeys(seen.cases)))
+        seen = Seen(
+            tuple(dict.fromkeys(seen.properties)),
+            tuple(dict.fromkeys(seen.cases)),
+            _merged(seen.relation_properties),
+        )
     return Gabarit(
         item.name.strip(),
         tuple(dict.fromkeys(item.unchecked_properties)),
@@ -317,7 +405,17 @@ def normalized(item: Gabarit) -> Gabarit:
         tuple(titles.items()),
         seen,
         item.cap,
+        _merged(item.unchecked_relation_properties),
     )
+
+
+def _merged(entries: RelationProperties) -> RelationProperties:
+    """Une entrée par case (deux entrées de la même case réunies), chaque nom une fois,
+    sans case vide."""
+    out: dict[Case, dict[str, None]] = {}
+    for case, names in entries:
+        out.setdefault(case, {}).update(dict.fromkeys(names))
+    return tuple((c, tuple(names)) for c, names in out.items() if names)
 
 
 def check(items: list[Gabarit]) -> None:
@@ -335,9 +433,14 @@ def check(items: list[Gabarit]) -> None:
         if item.name in names:
             raise CartographieError("gabarit_name_taken", status=400, rank=rank, name=item.name)
         names.add(item.name)
-        cases = [*item.unchecked_cases, *(c for c, _t in item.titles)]
+        cases = [
+            *item.unchecked_cases,
+            *(c for c, _t in item.titles),
+            *(c for c, _n in item.unchecked_relation_properties),
+        ]
         if item.seen is not None:
             cases += item.seen.cases
+            cases += [c for c, _n in item.seen.relation_properties]
         for case in cases:
             if case.direction not in DIRECTIONS:
                 raise CartographieError(
@@ -367,12 +470,22 @@ def check(items: list[Gabarit]) -> None:
 
 def _setting(
     item: Gabarit,
-) -> tuple[frozenset[str], frozenset[Case], frozenset[tuple[Case, str]], int]:
+) -> tuple[
+    frozenset[str],
+    frozenset[Case],
+    frozenset[tuple[Case, str]],
+    int,
+    frozenset[tuple[Case, frozenset[str]]],
+]:
+    # Les propriétés de relation décochées comptent dans le réglage (ticket 6991e1d8) :
+    # sans elles, décocher « Protocole » laisserait `vus` à l'ancien arbre, et ce qui y est
+    # signalé nouveau le resterait après le réglage.
     return (
         frozenset(item.unchecked_properties),
         frozenset(item.unchecked_cases),
         frozenset(item.titles),
         item.cap,
+        frozenset((c, frozenset(n)) for c, n in item.unchecked_relation_properties),
     )
 
 
@@ -405,15 +518,28 @@ def producing(items: Iterable[Gabarit]) -> list[Gabarit]:
     return list(out.values())
 
 
-def cleaned(item: Gabarit, properties: Iterable[str], relations: Iterable[str]) -> Gabarit:
+def cleaned(
+    item: Gabarit, properties: Iterable[str], relations: Mapping[str, Iterable[str]]
+) -> Gabarit:
     """Le gabarit sans les entrées qui ne désignent plus rien : une propriété absente des
-    propriétés du type, un type de relation absent de l'espace."""
+    propriétés du type, un type de relation absent de l'espace, une propriété absente des
+    propriétés de son type de relation (critère 5 du ticket 6991e1d8). `relations` : les
+    types de relation de l'espace, et les noms des propriétés de chacun."""
     props, rels = set(properties), set(relations)
+    names = {r: set(n) for r, n in relations.items()}
+
+    def kept(entries: RelationProperties) -> RelationProperties:
+        out = (
+            (c, tuple(n for n in found if n in names.get(c.relation, ()))) for c, found in entries
+        )
+        return tuple((c, found) for c, found in out if found)
+
     seen = item.seen
     if seen is not None:
         seen = Seen(
             tuple(p for p in seen.properties if p in props),
             tuple(c for c in seen.cases if c.relation in rels),
+            kept(seen.relation_properties),
         )
     return Gabarit(
         item.name,
@@ -422,6 +548,7 @@ def cleaned(item: Gabarit, properties: Iterable[str], relations: Iterable[str]) 
         tuple((c, t) for c, t in item.titles if c.relation in rels),
         seen,
         item.cap,
+        kept(item.unchecked_relation_properties),
     )
 
 

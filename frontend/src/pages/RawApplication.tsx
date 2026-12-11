@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useRawReadOnly } from './rawReadOnly'
+import { useRawViewsReadOnly } from './rawReadOnly'
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
@@ -218,7 +218,7 @@ export function RawApplication({
   // Ancres des liens (ticket a1fd0663) : modifiables par qui peut collecter.
   const session = useSession()
   // Ancres écrites dans le brouillon : pas sur une source qu'il ne déclare pas (ticket 490a4b3c).
-  const readOnly = useRawReadOnly()
+  const readOnly = useRawViewsReadOnly()
   const canEdit = !readOnly && sessionCapabilities(session.data).includes('sources:collect')
   const queryClient = useQueryClient()
   const svgRef = useRef<SVGSVGElement>(null)

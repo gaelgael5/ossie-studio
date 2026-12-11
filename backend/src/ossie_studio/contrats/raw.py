@@ -102,17 +102,27 @@ class _Catalog:
 class RawContracts:
     """Le raw de l'espace tel que l'espace Contrats le lit (voir le module). `asked` :
     les contenus demandés par une lecture alors qu'ils n'étaient pas chargés (présents en
-    base) — une portée `db_raw_scope` les charge et refait la lecture (`reread`)."""
+    base) — une portée `db_raw_scope` les charge et refait la lecture (`reread`).
+    `pending` : les sources en attente de publication pour la vue lue (ticket 15183a72,
+    `sources.pending`) ; leur raw se lit comme celui d'une source de la vue."""
 
     def __init__(
-        self, catalog: _Catalog | None = None, contents: Mapping[RawKey, str] | None = None
+        self,
+        catalog: _Catalog | None = None,
+        contents: Mapping[RawKey, str] | None = None,
+        pending: frozenset[str] = frozenset(),
     ) -> None:
         self._catalog = catalog or _Catalog()
         self._contents = dict(contents or {})
+        self.pending = pending
         self.asked: set[RawKey] = set()
 
     def with_contents(self, contents: Mapping[RawKey, str]) -> RawContracts:
-        return RawContracts(self._catalog, {**self._contents, **contents})
+        return RawContracts(self._catalog, {**self._contents, **contents}, self.pending)
+
+    def with_pending(self, pending: frozenset[str]) -> RawContracts:
+        """Le même raw, pour une vue dont ces sources sont en attente de publication."""
+        return RawContracts(self._catalog, self._contents, pending)
 
     @classmethod
     def from_files(cls, files: Mapping[str, Mapping[str, str]]) -> RawContracts:

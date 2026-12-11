@@ -606,8 +606,26 @@ async def test_declarer_des_sources_par_une_equipe_ouvre_ses_connexions_en_lectu
         # Celle d'un autre, non partagée : introuvable, comme pour qui a `connections:read`.
         hidden = await zoe.get(f"/api/connections/{private}/repositories")
         assert hidden.status_code == 404, hidden.text
-        # Les connexions de bases suivent la même règle (le formulaire d'une source de base).
-        assert (await zoe.get("/api/db-connections")).status_code == 200
+        # Les connexions de bases suivent la même règle (le formulaire d'une source de base,
+        # décision de Gael du 11/12/2026) : la partagée, jamais celle d'un autre.
+        for label, slug, is_shared in (
+            ("Base partagée", "pg-p", True),
+            ("Base privée", "pg-x", False),
+        ):
+            await db_fetchval(
+                app,
+                "INSERT INTO db_connections (label, slug, engine, target, secret_slug, identity, "
+                "owner_id, shared) SELECT $1, $2, 'postgres', $2, secret_slug, 'x', owner_id, $3 "
+                "FROM connections WHERE label = 'Partagée' RETURNING id",
+                label,
+                slug,
+                is_shared,
+            )
+        bases = await zoe.get("/api/db-connections")
+        assert bases.status_code == 200, bases.text
+        assert [c["label"] for c in bases.json()["connections"]] == ["Base partagée"]
+        other = await db_fetchval(app, "SELECT id FROM db_connections WHERE slug = 'pg-x'")
+        assert (await zoe.get(f"/api/db-connections/{other}/schemas")).status_code == 404
         # Rien en écriture, ni la gestion des forges.
         assert (await zoe.get("/api/connections/forges")).status_code == 403
         created = await zoe.post(

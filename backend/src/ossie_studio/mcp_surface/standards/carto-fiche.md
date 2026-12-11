@@ -2,7 +2,8 @@
 
 A Markdown sheet written by Ossie for one object of the map and one template (`gabarit`) of its
 type: the name, documentation and properties of the object, then the objects related to it, each
-cited by its name with a link to its page. Sheets exist for the types where a template was added
+cited by its name with a link to its page, followed by the filled properties of the relationship
+that the template keeps. Sheets exist for the types where a template was added
 (tab « Producteurs de contenu » of the type page); they are made to be indexed by a document
 search engine, so that an agent reads one short sheet instead of opening the files one by one.
 
@@ -35,7 +36,23 @@ object file without its extension (its key in lowercase). Example: the object
 `cartographie/generated/application/portail-client.indexation.gab.md`.
 
 The file starts with a YAML header (`type`, `cle`, `gabarit`), so that a sheet read alone stays
-identifiable, then the Markdown body. Each relationship section of the body cites at most the
+identifiable, then the Markdown body. Each line of a relationship section cites the object at the
+other end, then the properties of the relationship itself that have a value, label then readable
+value (label of an enumerated value, label of a referential value when the referential has one),
+separated by « ; »: `- [CRM](/cartographie/objets/application/CRM) — Protocole : REST ;
+Fréquence : quotidienne`. A relationship with no filled property gives the link alone. Two
+relationships to the same object whose written properties differ give two lines.
+
+The template chooses those properties direction by direction: in the section `gabarits` of the
+extension file of the type, `proprietes_relation_decochees` lists, per box
+`{relation, sens, proprietes}` (`sens`: `sortantes` when the object is the source, `entrantes`
+when it is the target), the properties of the relationship **not** written. Every property is
+written by default, including one added later to the relationship type; a listed property that
+no longer exists is ignored and removed at the next save of the template. `vus.proprietes_relation`
+records, per box, the relationship properties as they were at the last setting (the screen marks
+the others as new).
+
+Each relationship section of the body cites at most the
 cap of its template (`plafond_par_section`, 200 lines by default), the first ones by name; beyond
 that, a last line says how many links are not shown (« … et 37 autres liens non affichés »).
 

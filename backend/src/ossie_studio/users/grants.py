@@ -12,6 +12,10 @@ Il ne fait plus entrer quelqu'un dans une équipe, ne donne plus un profil à un
 un rattachement d'espace, n'ajoute plus à un profil une capacité qui lui manque, et jamais
 le profil Administrateur : sans cela, `profiles:write` était un droit d'administrateur.
 
+Décision de Gael du 11 décembre 2026 (ticket fe7a46f9) : la même règle vaut pour les deux
+autres chemins qui donnent des profils, une correspondance de rôle OIDC (`oidc:write`) et
+l'équipe ou le profil d'une configuration d'inscription (`settings:write`).
+
 Ce module rend le **code de refus** (ou None) ; la route décide du statut HTTP.
 """
 
@@ -144,19 +148,31 @@ async def db_team_grants_rights(conn: asyncpg.Connection, team_id: uuid.UUID) ->
     return bool(found)
 
 
-async def resolve_team_join_refusal(
+async def resolve_given_profile_refusal(
+    conn: asyncpg.Connection, author: User, profile: Profile
+) -> str | None:
+    """Pourquoi `author` ne peut pas faire donner `profile` comme profil personnel par une
+    correspondance de rôle OIDC ou une configuration d'inscription, ou None (ticket
+    fe7a46f9). Ces routes ont leur propre droit (`oidc:write`, `settings:write`) : pas de
+    droit fort ici, seulement la règle d'inclusion. Un non-administrateur ne donne jamais
+    le profil Administrateur, et chaque capacité donnée doit être l'une des siennes,
+    globales ; le réglage par genre compte par sa capacité de repli
+    (`team_grant_footprint`), comme pour les profils et les équipes."""
+    if await is_admin(conn, author):
+        return None
+    if profile.is_admin:
+        return EXCEEDS_OWN_RIGHTS
+    granted = team_grant_footprint(profile.capabilities, profile.kind_rights)
+    return None if granted <= await load_capabilities(conn, author) else EXCEEDS_OWN_RIGHTS
+
+
+async def resolve_team_inclusion_refusal(
     conn: asyncpg.Connection, author: User, team_id: uuid.UUID
 ) -> str | None:
-    """Pourquoi `author` ne peut pas rattacher une personne à l'équipe, ou None.
-
-    Le droit fort d'abord (ticket a3d3957d) ; puis, décision de Gael du 11 décembre 2026
-    (ticket 2ea36fe8), la règle d'inclusion pour un non-administrateur : le profil de
-    l'équipe et chacun de ses rattachements d'espace passent par
-    `resolve_team_profile_refusal`, comme s'il les donnait lui-même à l'équipe."""
-    if not await db_team_grants_rights(conn, team_id):
-        return None
-    if _STRONG_RIGHT not in await load_capabilities(conn, author):
-        return NEEDS_PROFILES_WRITE
+    """Pourquoi `author` ne peut pas faire entrer quelqu'un dans l'équipe au regard de la
+    seule règle d'inclusion, ou None : le profil de l'équipe et chacun de ses rattachements
+    d'espace passent par `resolve_team_profile_refusal`, comme s'il les donnait lui-même à
+    l'équipe (tickets 2ea36fe8 et fe7a46f9). L'administrateur n'est pas concerné."""
     if await is_admin(conn, author):
         return None
     grants: list[tuple[uuid.UUID, uuid.UUID | None]] = []
@@ -175,3 +191,18 @@ async def resolve_team_join_refusal(
         if refusal is not None:
             return refusal
     return None
+
+
+async def resolve_team_join_refusal(
+    conn: asyncpg.Connection, author: User, team_id: uuid.UUID
+) -> str | None:
+    """Pourquoi `author` ne peut pas rattacher une personne à l'équipe, ou None.
+
+    Le droit fort d'abord (ticket a3d3957d) ; puis, décision de Gael du 11 décembre 2026
+    (ticket 2ea36fe8), la règle d'inclusion pour un non-administrateur
+    (`resolve_team_inclusion_refusal`)."""
+    if not await db_team_grants_rights(conn, team_id):
+        return None
+    if _STRONG_RIGHT not in await load_capabilities(conn, author):
+        return NEEDS_PROFILES_WRITE
+    return await resolve_team_inclusion_refusal(conn, author, team_id)

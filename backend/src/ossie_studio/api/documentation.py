@@ -48,7 +48,7 @@ from ossie_studio.api.cartographie import cartographie_target
 from ossie_studio.api.common import DocumentationRead, DocumentationWrite, SourcesRead
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
 from ossie_studio.cartographie.service import CartographieTarget
-from ossie_studio.contrats.format import source_exists
+from ossie_studio.contrats.format import source_known
 from ossie_studio.contrats.raw import RawContracts
 from ossie_studio.deps import ConnDep
 from ossie_studio.documentation.format import (
@@ -522,8 +522,10 @@ async def copy_raw_document(
     sous `docs/`) dans le répertoire choisi, avec sa liaison (source, chemin, empreinte
     de la version copiée). La copie est en lecture seule. Le même original se copie
     autant de fois qu'on veut, sous des slugs ou dans des répertoires différents.
-    Refusé si le document n'est plus dans raw, si la source n'est pas dans la vue, ou si
-    le slug est pris. Lire raw demande aussi `sources:read`."""
+    Refusé si le document n'est plus dans raw, si la source n'est pas dans la vue (sauf
+    une source en attente de publication, déclarée dans le brouillon d'une autre personne :
+    permis, décision de Gael du 11/12/2026, ticket 15183a72), ou si le slug est pris.
+    Lire raw demande aussi `sources:read`."""
     path = body.path.strip()
     doc_id = join_id(body.directory.strip().strip("/"), body.slug.strip())
     target = await _target(conn, crypto, workdir, space_id, branch_id, user)
@@ -531,7 +533,7 @@ async def copy_raw_document(
     origin = Origin(body.source, path, original.checksum)
 
     def write(root: Path) -> Document:
-        if not source_exists(root, body.source):
+        if not source_known(root, target.contracts_raw, body.source):
             raise ApiError("documentation_original_missing", status_code=404)
         return save_raw_copy(root, doc_id, origin, original.content, create=True)
 
@@ -562,7 +564,9 @@ async def refresh_raw_copy(
         document, _text = read_document(root, body.id)
         if document.nature != NATURE_RAW_COPY:
             raise DocumentationError("documentation_not_raw_copy", id=body.id)
-        if document.origin is None or not source_exists(root, document.origin.source):
+        if document.origin is None or not source_known(
+            root, target.contracts_raw, document.origin.source
+        ):
             raise ApiError("documentation_original_missing", status_code=409)
         return document.origin
 

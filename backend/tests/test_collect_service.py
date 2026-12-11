@@ -364,6 +364,42 @@ async def test_collect_sql_ecrit_les_schemas(
     assert (second.added, second.modified, second.deleted) == (0, 0, 0)
 
 
+async def test_collect_sql_deux_objets_de_meme_cle_de_travail_nommes_en_erreur(
+    setup: tuple[SourceCollector, GitSpace, Path, Path],
+) -> None:
+    """Ticket a27e55ed (décision de Gael du 11/12/2026) : la table `c` du schéma `a.b` et
+    la table `b.c` du schéma `a` ont la même clé de travail `a.b.c`. Avant, la seconde
+    écrasait la première sans rien dire ; maintenant la collecte les nomme toutes les deux
+    en erreur `key_collision`, n'écrit aucune des deux, et l'objet déjà collecté reste."""
+    from ossie_studio.databases.base import CatalogColumn, CatalogObject
+    from ossie_studio.sources.collect_core import KEY_COLLISION
+
+    def table(schema: str, name: str, column: str) -> CatalogObject:
+        col = CatalogColumn(name=column, schema={"type": "string"}, required=False, position=1)
+        return CatalogObject(schema=schema, name=name, kind="table", columns=(col,))
+
+    collector, space, tmp_path, _ = setup
+    await _base_branch(collector, space)
+    first = await _collect_sql(collector, space, _FakeEngine([table("a.b", "c", "UN")]))
+    assert first.errors == [] and first.added == 1
+    raw = _raw(tmp_path, space, "db")
+    before = (raw / "a-b.c.schema.yaml").read_text(encoding="utf-8")
+    both = [table("a", "b.c", "DEUX"), table("a.b", "c", "UN")]
+    for _ in range(2):  # dite à chaque collecte tant qu'elle dure
+        report = await _collect_sql(collector, space, _FakeEngine(both))
+        found = [(e.source, e.cause, e.detail) for e in report.errors]
+        assert found == [
+            (
+                "a.b.c",
+                KEY_COLLISION,
+                "a.b.c: b.c (schéma a), c (schéma a.b)",
+            )
+        ]
+        assert (report.added, report.modified, report.deleted) == (0, 0, 0)
+        assert (raw / "a-b.c.schema.yaml").read_text(encoding="utf-8") == before
+        assert not (raw / "a.b-c.schema.yaml").exists()
+
+
 async def test_collect_sql_signale_les_schemas_inaccessibles(
     setup: tuple[SourceCollector, GitSpace, Path, Path],
 ) -> None:

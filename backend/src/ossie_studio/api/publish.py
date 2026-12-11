@@ -87,6 +87,7 @@ from ossie_studio.models import User
 from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.snapshots.store import SnapshotStore
 from ossie_studio.snapshots.sync import STALE, draft_sync
+from ossie_studio.sources.pending import SOURCE_PENDING, db_waited_sources
 from ossie_studio.spaces.branch_service import db_get_branch
 from ossie_studio.spaces.workdir import _COMMIT_PREFIX, PublishObject, WorkdirError
 from ossie_studio.spaces.worktrees import TempWorkspaces
@@ -117,6 +118,9 @@ class Readiness:
     # La mise de côté (ticket e1825225) : « Mettre de côté » possible, combien
     # d'objets, et ce qui empêche de rappeler.
     shelf: ShelfState | None = None
+    # Les sources en attente de publication dont le brouillon dépend (ticket 15183a72) :
+    # la page les nomme, et dit d'attendre leur publication.
+    waiting: list[str] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
@@ -130,6 +134,7 @@ class Readiness:
             "validation": self.validation,
             "pending_publication": self.pending.payload() if self.pending else None,
             "queue": self.queue,
+            "pending_sources": self.waiting,
             **(self.shelf.payload() if self.shelf else {}),
         }
 
@@ -225,6 +230,12 @@ async def publish_readiness(
     # publie tant que la vue a des fichiers à valider, n'a pas été comparée au disque
     # ou a une passe dans la file (ticket 48618517).
     ready.reasons += state.reasons()
+    # Décision de Gael du 11/12/2026 (ticket 15183a72) : une copie, un contrat ou des
+    # curations d'une source déclarée seulement dans le brouillon d'une autre personne
+    # sont permis dans le brouillon ; la publication attend celle de la source.
+    ready.waiting = await db_waited_sources(conn, space_id, branch_id, user.id)
+    if ready.waiting:
+        ready.reasons.append(SOURCE_PENDING)
     space = await conn.fetchrow("SELECT connection_id FROM git_spaces WHERE id = $1", space_id)
     reason = await _credential_reason(conn, user, space["connection_id"])
     if reason:
@@ -481,7 +492,8 @@ async def _publish_locked(
     # Le verrou est le nôtre : « publication en cours » ne bloque pas ici.
     reasons = [r for r in ready.reasons if r != "publish_in_progress"]
     if reasons:
-        raise ApiError("publish_not_ready", status_code=409, reasons=reasons)
+        extra = {"pending_sources": ready.waiting} if ready.waiting else {}
+        raise ApiError("publish_not_ready", status_code=409, reasons=reasons, **extra)
     draft, objects = await _objects_as_verified(conn, user.id, branch_id, verified)
     _d, _o, impacts = await draft_impacts(conn, crypto, workdir, space_id, branch_id)
     space, read_username, read_token = await space_credentials(conn, crypto, space_id)
@@ -500,7 +512,7 @@ async def _publish_locked(
     worktrees: TempWorkspaces = request.app.state.worktrees
     progress: PublishProgress = request.app.state.publish_progress
     progress_key = (branch_id, user.id)
-    link = object_linker(request.app.state.settings, space.slug)
+    link = object_linker()
     try:
         # La branche personnelle repart toujours de la base du moment.
         async with worktrees.open(

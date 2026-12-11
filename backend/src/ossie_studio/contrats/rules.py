@@ -17,6 +17,13 @@ regarde que les manifestes des sources, dans la vue (travail humain, dans Git) ;
 les contrats sans raw (`read_contracts(view)`), l'objet absent de la base n'étant
 signalé que par l'espace Contrats.
 
+**Source en attente de publication** (ticket 15183a72, décision de Gael du 11/12/2026) :
+une source absente de la vue mais créée dans le brouillon d'une autre personne sur la même
+branche (`sources.pending`, posée dans la portée par la passe : `RawContracts.pending`)
+n'est pas « absente » : pas d'erreur, un avertissement `source_pending_publication` qui la
+nomme. La publication attend la sienne (condition `source_pending_publication` de la page
+Publier). Brouillon de l'autre supprimé sans publier : l'erreur revient.
+
 Le type `contrat` du registre ne déclare pas cette règle : un constat garde alors le
 niveau que la règle lui donne (`doc_index.rules.level_for`), ici l'erreur.
 """
@@ -27,7 +34,9 @@ import hashlib
 from pathlib import Path
 
 from ossie_studio.contrats.format import read_contracts, source_exists
-from ossie_studio.drafts.validation import VALIDATION_RULES, Finding, _digest
+from ossie_studio.contrats.raw import scoped_raw
+from ossie_studio.drafts.validation import VALIDATION_RULES, Finding, Level, _digest
+from ossie_studio.sources.pending import SOURCE_PENDING
 
 RULE = "contract_sources"
 
@@ -37,6 +46,8 @@ class ContractSourceRule:
 
     def check(self, view: Path) -> list[Finding]:
         out: list[Finding] = []
+        raw = scoped_raw()
+        pending = raw.pending if raw is not None else frozenset()
         read = read_contracts(view, raw=None)  # les sources seules : raw n'importe pas ici
         for contract in read.contracts:
             rel = read.paths[contract.key]
@@ -44,8 +55,9 @@ class ContractSourceRule:
             for version in contract.versions:
                 if version.deposited or source_exists(view, version.source):
                     continue
+                level, code = _missing(version.source, pending, "contract_version_source_missing")
                 out.append(
-                    Finding("error", rel, self.name, "contract_version_source_missing",
+                    Finding(level, rel, self.name, code,
                             {"contract": contract.key, "version": version.name,
                              "source": version.source},
                             _fingerprint(digest, f"v:{version.name}"))
@@ -53,13 +65,22 @@ class ContractSourceRule:
             for document in contract.documents:
                 if document.written or source_exists(view, document.source):
                     continue
+                level, code = _missing(document.source, pending, "contract_document_source_missing")
                 out.append(
-                    Finding("error", rel, self.name, "contract_document_source_missing",
+                    Finding(level, rel, self.name, code,
                             {"contract": contract.key, "document": document.key,
                              "source": document.source},
                             _fingerprint(digest, f"d:{document.key}"))
                 )  # fmt: skip
         return out
+
+
+def _missing(source: str, pending: frozenset[str], code: str) -> tuple[Level, str]:
+    """Une source absente de la vue : en attente de publication (avertissement qui la
+    nomme), ou disparue (erreur `code`)."""
+    if source in pending:
+        return "warning", SOURCE_PENDING
+    return "error", code
 
 
 def _fingerprint(digest: str, what: str) -> str:

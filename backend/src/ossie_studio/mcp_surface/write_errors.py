@@ -659,12 +659,23 @@ def _problem(p: Problem, prefix: str, content: dict[str, Any], space: Cartograph
         "object_not_relation": ("source", "Ce type n'est pas une relation : ni source ni cible"),
         "object_key_duplicate": ("cle", "Cette clé apparaît plusieurs fois dans la liste"),
         "object_type_frozen": ("type", "Le type d'un objet existant ne change pas"),
-        "relation_ends_frozen": (
-            "source",
-            "La source et la cible d'une relation existante ne changent pas : créer la "
-            "nouvelle relation et supprimer l'ancienne",
-        ),
     }
+    if p.code == "relation_ends_frozen":
+        # Le bout qui change, d'où à où (ticket 91d9830f) : avant, le message montrait
+        # toujours la source reçue, même quand c'était la cible qui changeait. Un
+        # problème par bout changé (`space.changed_ends`) : `field` le bout, `detail` sa
+        # valeur actuelle.
+        end = "cible" if p.field == "cible" else "source"
+        received = content.get(end)
+        word = "La cible" if end == "cible" else "La source"
+        return Refusal(
+            jsonpath(prefix, end),
+            code,
+            f"{word} d'une relation existante ne change pas : actuelle "
+            f"{show(p.detail) if p.detail else '(aucune)'}, reçue {show(received)}. "
+            "Créer la nouvelle relation et supprimer l'ancienne.",
+            received=received,
+        )
     if p.code in ("relation_endpoint_unknown", "relation_endpoint_ambiguous"):
         end = "source" if p.field == "source" else "cible"
         value = content.get(end)

@@ -46,10 +46,13 @@ Schemas = dict[str, dict[str, Any]]
 class RawState:
     """L'état raw de l'espace en base : par source, les fichiers de sa dernière collecte
     (chemin relatif à `raw/` → empreinte), et le contenu des fichiers chargés pour une
-    lecture (`texts`, par (source, chemin)). Une source jamais collectée n'y est pas."""
+    lecture (`texts`, par (source, chemin)). Une source jamais collectée n'y est pas.
+    `pending` : les sources en attente de publication pour la vue validée (ticket
+    15183a72, `sources.pending`), posées par la passe de validation."""
 
     files: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
     texts: Mapping[tuple[str, str], str] = field(default_factory=dict)
+    pending: frozenset[str] = frozenset()
 
     def has(self, source: str, path: str) -> bool:
         """L'objet existe en base pour la source ; sinon, l'asset qui le retient est
@@ -64,11 +67,15 @@ class RawState:
     def fingerprint(self) -> str:
         """Empreinte de l'état : change dès qu'un fichier raw de l'espace apparaît,
         disparaît ou change de contenu (une collecte, une exclusion). Les règles de la
-        publication s'en servent pour savoir si leur verdict d'avant tient encore."""
+        publication s'en servent pour savoir si leur verdict d'avant tient encore. Les
+        sources en attente en font partie : une source abandonnée (le brouillon de l'autre
+        supprimé) change le verdict sans que raw ni la vue bougent (ticket 15183a72)."""
         digest = hashlib.sha256()
         for source in sorted(self.files):
             for path, blob in sorted(self.files[source].items()):
                 digest.update(f"{source}\0{path}\0{blob}\n".encode())
+        for source in sorted(self.pending):
+            digest.update(f"pending\0{source}\n".encode())
         return digest.hexdigest()
 
 

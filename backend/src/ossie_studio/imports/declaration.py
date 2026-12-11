@@ -22,6 +22,10 @@ trois fichiers, dans le dossier d'imports que fixe sa cible (pour un référenti
     <slug>.exemple.csv | .json    le fichier d'exemple (octets tels quels) ; pour les
                                   formats d'API, la dernière réponse enregistrée
 
+La déclaration d'un import d'un type de la cartographie porte aussi ses **identifiants
+de dédoublonnage** (`dedup`, ticket 468a71e0) ; la clé est absente quand il n'y en a
+aucun.
+
 et, tenu par l'import lui-même, `<slug>.provenance.yaml` : les clés des éléments que
 cet import a créés (voir `provenance`).
 
@@ -77,6 +81,15 @@ _SECRET_SLUG = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 
 
 @dataclass(frozen=True)
+class DedupIdentifier:
+    """Un identifiant de dédoublonnage (ticket 468a71e0) : un nom, et les champs dont
+    les valeurs, toutes égales, désignent le même élément."""
+
+    name: str
+    fields: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class ImportDeclaration:
     slug: str
     label: str
@@ -120,6 +133,13 @@ class ImportDeclaration:
     # audience et envoi de l'identifiant d'un client OAuth2. Jamais une valeur secrète.
     # None : aucun réglage (jeton Bearer, Basic, sans secret).
     auth: dict[str, Any] | None = None
+    # Identifiants de dédoublonnage (ticket 468a71e0, Gael : « ajouter un identifiant de
+    # dédoublonnage, puis choisir les champs. on peut en ajouter plusieurs ») : réglés
+    # **par import** (décision de Gael : deux imports du même type peuvent venir de
+    # sources différentes), donc rangés ici. Seule la cible de la cartographie les lit.
+    # Les champs permis dépendent du type : la route les contrôle à l'enregistrement,
+    # pas `check_declaration`, que la règle de publication applique sans connaître le type.
+    dedup: tuple[DedupIdentifier, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -246,7 +266,31 @@ def declaration_document(decl: ImportDeclaration) -> dict[str, Any]:
             data["request"] = decl.request
         if decl.pagination is not None:
             data["pagination"] = decl.pagination
+    # Écrite seulement s'il y en a : sans identifiant, la déclaration reste la même à
+    # l'octet près (ticket 468a71e0), celle d'un référentiel comprise.
+    if decl.dedup:
+        data["dedup"] = [{"name": i.name, "fields": list(i.fields)} for i in decl.dedup]
     return data
+
+
+def parse_dedup(raw: Any) -> tuple[DedupIdentifier, ...]:
+    """Les identifiants lus dans une déclaration. Une entrée mal formée (fichier écrit à
+    la main) est ignorée plutôt que de rendre l'import illisible : un identifiant de
+    moins ne fait qu'un contrôle de moins, alors qu'une déclaration illisible bloque
+    l'essai, l'import et la publication."""
+    if not isinstance(raw, list):
+        return ()
+    out: list[DedupIdentifier] = []
+    for entry in raw:
+        if not isinstance(entry, dict):
+            continue
+        name, fields = entry.get("name"), entry.get("fields")
+        if not isinstance(name, str) or not name.strip() or not isinstance(fields, list):
+            continue
+        kept = tuple(dict.fromkeys(f for f in fields if isinstance(f, str) and f))
+        if kept:
+            out.append(DedupIdentifier(name.strip(), kept))
+    return tuple(out)
 
 
 def parse_declaration(slug: str, text: str) -> ImportDeclaration:
@@ -286,4 +330,5 @@ def parse_declaration(slug: str, text: str) -> ImportDeclaration:
         secret=str(data.get("secret") or ""),
         pagination=pagination if isinstance(pagination, dict) else None,
         auth=auth if isinstance(auth, dict) else None,
+        dedup=parse_dedup(data.get("dedup")),
     )

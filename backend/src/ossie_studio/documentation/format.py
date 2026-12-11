@@ -72,7 +72,7 @@ from urllib.parse import urlsplit
 
 import yaml
 
-from ossie_studio.contrats.format import source_exists
+from ossie_studio.contrats.format import source_known
 from ossie_studio.contrats.raw import RawContracts
 from ossie_studio.parsers.markdown import DOCS_DIR
 from ossie_studio.referentiels.model import dump_model
@@ -588,7 +588,9 @@ def origin_state(root: Path, origin: Origin | None, raw: RawContracts | None) ->
         return ORIGIN_MISSING
     if raw is None:
         return ORIGIN_UNKNOWN
-    if not source_exists(root, origin.source):
+    # Une source en attente de publication (ticket 15183a72) n'a pas disparu : son raw
+    # est en base, la copie se compare à lui.
+    if not source_known(root, raw, origin.source):
         return ORIGIN_MISSING
     checksum = raw.checksum(origin.source, origin.raw_rel)
     if checksum is None:

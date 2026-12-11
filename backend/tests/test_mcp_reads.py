@@ -393,6 +393,8 @@ async def test_brouillon_et_preparation_de_la_publication(app: FastAPI, space: A
         "shelve_allowed",
         "shelvable",
         "recall_blocked",
+        # Sources en attente de publication dont le brouillon dépend (ticket 15183a72).
+        "pending_sources",
     }
     assert readiness["shelf"] is None and readiness["shelve_allowed"] is False
     # Sans identifiant personnel saisi, la publication n'est pas prête.

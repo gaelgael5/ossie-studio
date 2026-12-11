@@ -1127,6 +1127,38 @@ describe('RawExplorer', () => {
     expect(screen.getByRole('button', { name: 'Rétablir la classification gdpr de customer' })).toBeInTheDocument()
   })
 
+  it('source en attente (déclarée dans le brouillon d’un autre) : marquée « en attente », la curation est permise (ticket 15183a72)', async () => {
+    SESSION_CAPS.value = ['curation:write', 'governance:write', 'sources:collect']
+    DETAIL_OVERRIDE.value = { exposure: { retained: false, exposed: 0, hidden: 3, missing: [] } }
+    const pending = { ...SOURCES.sources[0], declared: false, pending: true, collected_by: 'ana@example.org' }
+    mockApi({ sources: [pending] }, { sources: [] })
+    renderExplorer('/sources?tab=raw&source=app&path=src%2FDomain&sel=order.schema.yaml')
+    await screen.findByText('Une commande du client.')
+    expect(screen.getByText('en attente')).toBeInTheDocument()
+    expect(screen.queryByText('non publiée')).not.toBeInTheDocument()
+    expect(screen.getByRole('note')).toHaveTextContent(
+      'Source en attente : collectée par ana@example.org, déclarée dans le brouillon d’une autre personne et pas encore publiée.',
+    )
+    expect(await screen.findByRole('button', { name: 'Créer un asset' })).toBeInTheDocument()
+  })
+
+  it('source en attente : la mise en page du diagramme de classes reste fermée, le serveur ne l’écrit pas (ticket 15183a72)', async () => {
+    for (const declared of [false, true]) {
+      SESSION_CAPS.value = ['curation:write', 'governance:write', 'sources:collect']
+      const source = { ...SOURCES.sources[0], declared, pending: !declared, collected_by: 'ana@example.org' }
+      mockApi({ sources: [source] }, { sources: [] })
+      const user = userEvent.setup()
+      const { unmount } = renderExplorer('/sources?tab=raw&source=app&path=src%2FDomain&sel=order.schema.yaml&view=graph')
+      await screen.findByText('customer · 1')
+      await user.click(screen.getByRole('button', { name: 'Diagramme de classes' }))
+      await waitFor(() => expect((document.querySelector('urban-class') as FakeClass | null)?.sources).toHaveLength(1))
+      // Témoin : sur la source déclarée, le bouton est là.
+      if (declared) expect(await screen.findByRole('button', { name: 'Enregistrer la mise en page' })).toBeInTheDocument()
+      else expect(screen.queryByRole('button', { name: 'Enregistrer la mise en page' })).toBeNull()
+      unmount()
+    }
+  })
+
   it('source déclarée, mêmes droits : les gestes d’écriture sont là (témoin du test précédent)', async () => {
     SESSION_CAPS.value = ['curation:write', 'governance:write', 'sources:collect']
     DETAIL_OVERRIDE.value = { exposure: { retained: false, exposed: 0, hidden: 3, missing: [] } }

@@ -20,6 +20,11 @@ class ItemProblem:
     detail: str = ""
     field: str = ""
     key: str = ""
+    # Facultatif (ticket 468a71e0) : les éléments **existants** que la ligne désigne
+    # sans porter leur clé (identifiant de dédoublonnage de la cartographie). Chacun
+    # porte `key`, la clé au sens de `ImportTarget.key`, et ce que l'écran en montre
+    # (fiche, nom…). Vide pour les référentiels : leur compte rendu ne change pas.
+    objects: tuple[dict[str, Any], ...] = ()
 
 
 class ImportTarget(Protocol):

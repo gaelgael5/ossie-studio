@@ -33,6 +33,7 @@ from ossie_studio.imports.contracts import IMPORT_CONTRACTS_DIR
 from ossie_studio.parsers.conventions import SCHEMA_SUFFIX, load_schema
 from ossie_studio.sources.manifest import ManifestError, parse_manifest
 from ossie_studio.sources.paths import is_raw_path
+from ossie_studio.sources.pending import SOURCE_PENDING
 
 if TYPE_CHECKING:
     from ossie_studio.sources.raw_reads import RawState
@@ -248,6 +249,15 @@ class OrphanAssetRule:
             source = file.parent.parent
             rel = file.relative_to(view).as_posix()
             if not (source / "manifest.yaml").is_file():
+                if self.raw is not None and source.name in self.raw.pending:
+                    # Source en attente de publication (ticket 15183a72) : déclarée dans
+                    # le brouillon d'un autre, pas disparue. Ni orphelin ni « source
+                    # supprimée » ; la publication attend la sienne.
+                    out.append(
+                        Finding("warning", rel, self.name, SOURCE_PENDING,
+                                {"source": source.name}, _digest(file))
+                    )  # fmt: skip
+                    continue
                 # La source elle-même a disparu (ticket 014d0d80) : un message à part,
                 # car le geste diffère (supprimer les assets orphelins, pas recollecter).
                 out.append(
