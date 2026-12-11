@@ -7,7 +7,7 @@ très difficile à lire ; le partenaire lit un document, pas du code source. Une
 mettent en pages ici (`wsdl_content`) avec les mêmes mots (`wsdlReadable.*` de
 `frontend/src/locales/fr.ts`).
 
-La vue est tirée du lecteur WSDL 1.1 (`parsers/wsdl.py`) :
+La vue est tirée du lecteur WSDL (`parsers/wsdl.py`), 1.1 ou 2.0 :
 
 - **les services** et leurs points d'accès : adresse, protocole (SOAP 1.1, SOAP 1.2, HTTP)
   et style, quand le fichier les donne ;
@@ -27,6 +27,15 @@ La vue est tirée du lecteur WSDL 1.1 (`parsers/wsdl.py`) :
   choix), comme le fait la conversion des schémas raw (`parsers/wsdl.py`). Un groupe absent
   du fichier est une ligne « champs du groupe », son nom marqué « non décrit » ; un groupe
   qui se cite lui-même n'est déplié qu'une fois.
+
+**Un WSDL 2.0** (ticket 9ea15661) a la même présentation, avec ce que le 1.1 n'a pas, en
+clés présentes pour lui seul (la vue d'un WSDL 1.1 ne change pas) : la version du WSDL
+(`version`), le motif d'échange de chaque opération en mots simples (`pattern`, `PATTERNS`),
+dont la phrase de l'opération est tirée, les opérations reçues d'une interface étendue
+(`inherited` : l'interface qui les déclare ; une extension circulaire n'est suivie qu'une
+fois) et les contenus spéciaux d'une entrée, d'une sortie ou d'une faute (`content` :
+`#any`, `#none`, `#other`, `CONTENTS`). Le nombre d'opérations du contrat ne compte pas deux
+fois une opération héritée.
 
 La documentation du fichier (`wsdl:documentation`, `xs:documentation`) est du texte : ses
 balises sont ôtées par le lecteur, elle n'est jamais interprétée comme du HTML et ne
@@ -56,10 +65,12 @@ from ossie_studio.parsers.base import ParserError
 from ossie_studio.parsers.wsdl import (
     ATTRIBUTE_GROUP,
     GROUP,
+    WSDL20_NS,
     XSD_NS,
     XSD_TYPES,
     Wsdl,
     WsdlMessageRef,
+    WsdlOperation,
     WsdlPart,
     WsdlPortType,
     WsdlService,
@@ -106,7 +117,39 @@ SENTENCES = {
     "request": "On envoie une demande, le service répond.",
     "one_way": "On envoie un message, le service ne répond pas.",
     "notification": "Le service envoie un message, sans qu'on le demande.",
+    "solicit": "Le service envoie une demande, on lui répond.",
 }
+# WSDL 2.0 : les motifs d'échange de la norme (`http://www.w3.org/ns/wsdl/<motif>`), en mots
+# simples, et la phrase de l'opération qu'ils donnent.
+PATTERNS = {
+    "in-out": "demande et réponse",
+    "in-opt-out": "demande, réponse facultative",
+    "in-only": "envoi sans réponse",
+    "robust-in-only": "envoi sans réponse, une erreur peut revenir",
+    "out-in": "demande du service et réponse",
+    "out-opt-in": "demande du service, réponse facultative",
+    "out-only": "envoi du service, sans réponse",
+    "robust-out-only": "envoi du service, sans réponse, une erreur peut revenir",
+}
+PATTERN_SENTENCES = {
+    "in-out": "request",
+    "in-opt-out": "request",
+    "in-only": "one_way",
+    "robust-in-only": "one_way",
+    "out-in": "solicit",
+    "out-opt-in": "solicit",
+    "out-only": "notification",
+    "robust-out-only": "notification",
+}
+PATTERN_LABEL = "Motif d'échange :"
+INHERITED = "Héritée de l'interface {name}"
+# WSDL 2.0 : les contenus spéciaux (`#any`, `#none`, `#other`).
+CONTENTS = {
+    "any": "N'importe quel contenu.",
+    "none": "Rien.",
+    "other": "Un contenu décrit hors XSD.",
+}
+VERSION_SENTENCE = "Ce contrat est écrit en WSDL {version}."
 
 
 # --- La vue, commune à la fiche, à la page publique et au PDF --------------------------------
@@ -165,6 +208,8 @@ class MessageView(TypedDict):
     message: str
     undescribed: bool  # message cité mais absent du fichier
     parts: list[PartView]
+    # WSDL 2.0 : contenu spécial (`any`, `none`, `other`, cf. `CONTENTS`), sans parties.
+    content: NotRequired[str]
 
 
 class OperationView(TypedDict):
@@ -175,6 +220,10 @@ class OperationView(TypedDict):
     input: MessageView | None
     output: MessageView | None
     faults: list[MessageView]
+    # WSDL 2.0 : le motif d'échange (une clé de `PATTERNS`, ou l'URI d'un autre motif) et,
+    # pour une opération reçue d'une interface étendue, le nom de cette interface.
+    pattern: NotRequired[str]
+    inherited: NotRequired[str]
 
 
 class InterfaceView(TypedDict):
@@ -204,15 +253,16 @@ class WsdlView(TypedDict):
     interfaces: list[InterfaceView]
     types: list[TypeView]
     imports: list[str]
+    version: NotRequired[str]  # « 2.0 » : un WSDL 2.0 (absent pour un WSDL 1.1)
 
 
 def wsdl_view(wsdl: Wsdl) -> WsdlView:
-    """La lecture facile d'un WSDL 1.1."""
+    """La lecture facile d'un WSDL 1.1 ou 2.0."""
     reader = _Reader(wsdl)
     namespaces = set(wsdl.schema_namespaces)
     # Un import par espace de noms seul, d'un schéma du fichier, n'est pas une lacune.
     imports = list(dict.fromkeys(i for i in wsdl.imports if i not in namespaces))
-    return WsdlView(
+    view = WsdlView(
         kind="wsdl",
         name=wsdl.name,
         description=wsdl.documentation,
@@ -221,6 +271,15 @@ def wsdl_view(wsdl: Wsdl) -> WsdlView:
         types=reader.types(),
         imports=imports,
     )
+    if wsdl.version != "1.1":
+        view["version"] = wsdl.version
+    return view
+
+
+def pattern_key(uri: str) -> str:
+    """`in-out` pour `http://www.w3.org/ns/wsdl/in-out` ; l'URI d'un motif hors norme."""
+    short = uri.removeprefix(f"{WSDL20_NS}/")
+    return short if short in PATTERNS else uri
 
 
 def _text(name: str, anchor: str = "", *, undescribed: bool = False) -> TypeText:
@@ -552,32 +611,73 @@ class _Reader:
         )
 
     def message(self, ref: WsdlMessageRef) -> MessageView:
-        parts = self.wsdl.messages.get(ref.message)
+        if ref.content:  # WSDL 2.0 : `#any`, `#none`, `#other`
+            return MessageView(
+                name=ref.name, message="", undescribed=False, parts=[], content=ref.content
+            )
+        # Sans message : une faute WSDL 2.0 citée mais pas déclarée sur l'interface.
+        parts = self.wsdl.messages.get(ref.message) if ref.message else None
         return MessageView(
             name=ref.name or ref.message,
-            message=ref.message,
+            message=ref.message or ref.name,
             undescribed=parts is None,
             parts=[self.part(p) for p in parts or ()],
         )
 
     def interface(self, port_type: WsdlPortType) -> InterfaceView:
-        bindings = [b for b in self.wsdl.bindings.values() if b.port_type == port_type.name]
+        operations = [self.operation(port_type, op, port_type) for op in port_type.operations]
+        if self.wsdl.version != "1.1":
+            names = {op.name for op in port_type.operations}
+            for origin, op in self.inherited(port_type):
+                if op.name not in names:
+                    names.add(op.name)
+                    operations.append(self.operation(port_type, op, origin))
         return InterfaceView(
-            name=port_type.name,
-            description=port_type.documentation,
-            operations=[
-                OperationView(
-                    name=op.name,
-                    label=op.name,
-                    description=op.documentation,
-                    action=next((b.actions[op.name] for b in bindings if op.name in b.actions), ""),
-                    input=self.message(op.input) if op.input else None,
-                    output=self.message(op.output) if op.output else None,
-                    faults=[self.message(f) for f in op.faults],
-                )
-                for op in port_type.operations
-            ],
+            name=port_type.name, description=port_type.documentation, operations=operations
         )
+
+    def inherited(self, port_type: WsdlPortType) -> list[tuple[WsdlPortType, WsdlOperation]]:
+        """WSDL 2.0 : les opérations des interfaces que `port_type` étend, de proche en
+        proche ; chaque interface n'est suivie qu'une fois (extension circulaire), une
+        interface absente du fichier est ignorée."""
+        by_name = {p.name: p for p in self.wsdl.port_types}
+        seen = {port_type.name}
+        out: list[tuple[WsdlPortType, WsdlOperation]] = []
+
+        def walk(current: WsdlPortType) -> None:
+            for name in current.extends:
+                parent = by_name.get(name)
+                if parent is None or name in seen:
+                    continue
+                seen.add(name)
+                out.extend((parent, op) for op in parent.operations)
+                walk(parent)
+
+        walk(port_type)
+        return out
+
+    def operation(
+        self, port_type: WsdlPortType, op: WsdlOperation, origin: WsdlPortType
+    ) -> OperationView:
+        """Une opération de `port_type`, déclarée par `origin` (elle-même, ou une interface
+        WSDL 2.0 qu'elle étend)."""
+        bindings = [b for b in self.wsdl.bindings.values() if b.port_type == port_type.name]
+        if origin is not port_type:
+            bindings += [b for b in self.wsdl.bindings.values() if b.port_type == origin.name]
+        found = OperationView(
+            name=op.name,
+            label=op.name,
+            description=op.documentation,
+            action=next((b.actions[op.name] for b in bindings if op.name in b.actions), ""),
+            input=self.message(op.input) if op.input else None,
+            output=self.message(op.output) if op.output else None,
+            faults=[self.message(f) for f in op.faults],
+        )
+        if self.wsdl.version != "1.1":
+            found["pattern"] = pattern_key(op.pattern)
+            if origin is not port_type:
+                found["inherited"] = origin.name
+        return found
 
     def service(self, service: WsdlService) -> ServiceView:
         ports = []
@@ -621,7 +721,8 @@ def wsdl_content(view: WsdlView, contract: Contract) -> PdfContent:
 
 
 def operation_count(view: WsdlView) -> int:
-    return sum(len(i["operations"]) for i in view["interfaces"])
+    """Les opérations du contrat ; une opération héritée (WSDL 2.0) compte une fois."""
+    return sum(1 for i in view["interfaces"] for op in i["operations"] if not op.get("inherited"))
 
 
 def protocols(view: WsdlView) -> list[str]:
@@ -649,11 +750,11 @@ def lead_sentence(view: WsdlView) -> str:
 
 
 def _presentation(view: WsdlView) -> Html:
-    parts = [
-        Html(f'<p class="lead">{esc(lead_sentence(view))}</p>'),
-        text_html(view["description"], "op-desc"),
-        tag("h3", esc("Les services")),
-    ]
+    parts = [Html(f'<p class="lead">{esc(lead_sentence(view))}</p>')]
+    if "version" in view:
+        version = VERSION_SENTENCE.format(version=view["version"])
+        parts.append(Html(f'<p class="technical">{esc(version)}</p>'))
+    parts += [text_html(view["description"], "op-desc"), tag("h3", esc("Les services"))]
     if not view["services"]:
         parts.append(Html(f'<p class="muted">{esc("Le fichier ne donne aucun service.")}</p>'))
     for service in view["services"]:
@@ -687,10 +788,27 @@ def _operations(view: WsdlView, contract: Contract) -> Html:
     return Html(f'<section class="api-operations"><h2>Les opérations</h2>{join(parts)}</section>')
 
 
-def sentence(op: OperationView) -> str:
+def sentence_key(op: OperationView) -> str:
+    """La phrase de l'opération : d'après son motif d'échange (WSDL 2.0), sinon d'après
+    son entrée et sa sortie."""
+    pattern = op.get("pattern", "")
+    if pattern in PATTERN_SENTENCES:
+        return PATTERN_SENTENCES[pattern]
     if op["input"] and op["output"]:
-        return SENTENCES["request"]
-    return SENTENCES["one_way"] if op["input"] else SENTENCES["notification"]
+        return "request"
+    return "one_way" if op["input"] else "notification"
+
+
+def sentence(op: OperationView) -> str:
+    return SENTENCES[sentence_key(op)]
+
+
+def _pattern(op: OperationView) -> Html:
+    if "pattern" not in op:
+        return Html("")
+    words = PATTERNS.get(op["pattern"])
+    shown = esc(words) if words else mono(op["pattern"])
+    return Html(f'<p class="technical">{muted(PATTERN_LABEL)} {shown}</p>')
 
 
 def _operation(op: OperationView, contract: Contract) -> Html:
@@ -709,10 +827,15 @@ def _operation(op: OperationView, contract: Contract) -> Html:
         if op["action"]
         else ""
     )
+    inherited = (
+        f'<p class="muted">{esc(INHERITED.format(name=op["inherited"]))}</p>'
+        if op.get("inherited")
+        else ""
+    )
     return Html(
         '<article class="op op-soap">'
-        f'<h4 class="op-head">{head}</h4>'
-        f'<p class="sentence">{esc(sentence(op))}</p>'
+        f'<h4 class="op-head">{head}</h4>{inherited}'
+        f'<p class="sentence">{esc(sentence(op))}</p>{_pattern(op)}'
         f"{text_html(op['description'], 'op-desc')}"
         '<div class="give-get">'
         f'<div class="give">{tag("h5", esc("Ce que tu envoies"))}{_message(op["input"])}</div>'
@@ -726,6 +849,9 @@ def _operation(op: OperationView, contract: Contract) -> Html:
 def _message(message: MessageView | None) -> Html:
     if message is None:
         return Html(f'<p class="muted">{esc("Rien.")}</p>')
+    if message.get("content"):
+        label = f"{esc(message['name'])} — " if message["name"] else ""
+        return Html(f'<p class="muted">{label}{esc(CONTENTS[message["content"]])}</p>')
     if message["undescribed"]:
         return Html(f"<p>{type_html(_text(message['message'], undescribed=True))}</p>")
     if not message["parts"]:

@@ -61,8 +61,7 @@ function StatusCell({ contract, chosen }: { contract: FoundContract; chosen: boo
     )
   }
   if (contract.status === 'unsupported') {
-    const key = contract.format === 'wsdl' ? 'contractsSearchUnsupportedWsdl' : 'contractsSearchUnsupported'
-    return <span className="muted">{t(key)}</span>
+    return <span className="muted">{t('contractsSearchUnsupported')}</span>
   }
   return (
     <span className="text-danger">

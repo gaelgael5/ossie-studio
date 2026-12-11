@@ -1967,7 +1967,7 @@ export type AgentProfileBody = {
 
 export type FoundContract = {
   path: string
-  /** supported | unsupported (Swagger 2.0, WSDL 2.0) | invalid (mal formé) */
+  /** supported | unsupported (Swagger 2.0) | invalid (mal formé) */
   status: 'supported' | 'unsupported' | 'invalid'
   title: string
   version: string
@@ -5076,7 +5076,14 @@ export interface WsdlMessage {
   /** Message cité mais absent du fichier. */
   undescribed: boolean
   parts: { name: string; type: ReadableTypeText; structure: WsdlStructure | null }[]
+  /** WSDL 2.0 (ticket 9ea15661) : contenu spécial (`#any`, `#none`, `#other`), sans parties. */
+  content?: WsdlContent
 }
+
+export type WsdlContent = 'any' | 'none' | 'other'
+
+/** Motifs d'échange WSDL 2.0 de la norme (`wsdlReadable.pattern.*`). */
+export const WSDL_PATTERNS = ['in-out', 'in-opt-out', 'in-only', 'robust-in-only', 'out-in', 'out-opt-in', 'out-only', 'robust-out-only'] as const
 
 export interface WsdlOperation {
   name: string
@@ -5088,6 +5095,10 @@ export interface WsdlOperation {
   input: WsdlMessage | null
   output: WsdlMessage | null
   faults: WsdlMessage[]
+  /** WSDL 2.0 : le motif d'échange (un de `WSDL_PATTERNS`, ou l'URI d'un autre motif). */
+  pattern?: string
+  /** WSDL 2.0 : opération reçue d'une interface étendue, qui la déclare. */
+  inherited?: string
 }
 
 export interface WsdlView {
@@ -5099,6 +5110,8 @@ export interface WsdlView {
   types: WsdlType[]
   /** Fichiers cités sans être lus. */
   imports: string[]
+  /** « 2.0 » pour un WSDL 2.0 (ticket 9ea15661) ; absent pour un WSDL 1.1. */
+  version?: string
 }
 
 // Lecture facile Avro (ticket c25b606e) : `backend/src/ossie_studio/contrats/pdf/avro.py`.

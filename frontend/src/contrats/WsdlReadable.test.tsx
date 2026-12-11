@@ -5,8 +5,11 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { WsdlView } from '../apiClient'
 import { ContratPage } from './ContratPage'
+import { en } from '../locales/en'
+import { fr } from '../locales/fr'
 import cases from './wsdlReadable.cases.json'
 import groupCases from './wsdlGroups.cases.json'
+import wsdl20Cases from './wsdl20.cases.json'
 
 // Lecture facile d'un contrat WSDL sur la fiche (ticket docflow 48c488ed). Exemple abstrait et
 // inventé : « Contrat SOAP de test ». Les vues sont celles que le serveur rend
@@ -17,6 +20,10 @@ const RICHE = cases.riche as WsdlView
 // Groupes réutilisables dépliés (ticket dd80c797), vue tenue à jour par
 // `backend/tests/test_contracts_wsdl_groups.py`.
 const GROUPES = groupCases.groupes as WsdlView
+// WSDL 2.0 (ticket 9ea15661), vues tenues à jour par `backend/tests/test_contracts_wsdl20.py`.
+const WSDL20 = wsdl20Cases.wsdl20 as WsdlView
+const SPECIAUX = wsdl20Cases.speciaux as WsdlView
+const HERITAGE = wsdl20Cases.heritage as WsdlView
 const BASE = '/api/spaces/s1/branches/b1/contrats'
 vi.mock('../workspace', () => ({ useWorkspace: () => ({ spaceId: 's1', branchId: 'b1' }) }))
 
@@ -188,5 +195,75 @@ describe('Groupes réutilisables d’un contrat WSDL (ticket dd80c797)', () => {
     expect(within(rows[0]).getByText('non décrit')).toBeInTheDocument()
     expect(within(rows[1]).getByText('AttributsAbsents')).toBeInTheDocument()
     expect(within(lacune).queryByRole('link', { name: 'GroupeAbsent' })).toBeNull()
+  })
+})
+
+describe('Lecture facile d’un contrat WSDL 2.0 (ticket 9ea15661)', () => {
+  it('même présentation qu’en 1.1, avec la version du WSDL et le motif d’échange de chaque opération', async () => {
+    setup({ view: WSDL20, readable_error: null })
+    const view = await open()
+    expect(within(view).getByText('Ce contrat propose 3 opérations.')).toBeInTheDocument()
+    expect(within(view).getByText('Ce contrat est écrit en WSDL 2.0.')).toBeInTheDocument()
+    const services = within(view).getByRole('region', { name: 'Les services' })
+    expect(within(services).getByText('https://soap.exemple.test/elements')).toBeInTheDocument()
+    expect(within(services).getByText('SOAP 1.2')).toBeInTheDocument()
+
+    const lire = within(view).getByRole('article', { name: 'LireElement' })
+    expect(within(lire).getByText('On envoie une demande, le service répond.')).toBeInTheDocument()
+    expect(within(lire).getByText('demande et réponse')).toBeInTheDocument()
+    expect(within(lire).getByRole('link', { name: 'LireElementRequete' })).toHaveAttribute('href', '#wsdl-element-LireElementRequete')
+    expect(within(lire).getByRole('link', { name: 'LireElementReponse' })).toBeInTheDocument()
+    expect(within(lire).getByRole('link', { name: 'ErreurElement' })).toBeInTheDocument()
+    expect(within(lire).getByText('urn:exemple:LireElement')).toBeInTheDocument()
+
+    const notifier = within(view).getByRole('article', { name: 'NotifierElement' })
+    expect(within(notifier).getByText('On envoie un message, le service ne répond pas.')).toBeInTheDocument()
+    expect(within(notifier).getByText('Motif d’échange :')).toBeInTheDocument()
+    expect(within(notifier).getByText('envoi sans réponse')).toBeInTheDocument()
+    expect(within(notifier).getByText('Rien.')).toBeInTheDocument()
+
+    const statut = within(view).getByRole('article', { name: 'StatutElement' })
+    expect(within(statut).getByText('ACTIF')).toBeInTheDocument()
+  })
+
+  it('#any, #none et #other en mots simples ; une faute non déclarée reste nommée, non décrite', async () => {
+    setup({ view: SPECIAUX, readable_error: null })
+    const view = await open()
+    const sonder = within(view).getByRole('article', { name: 'Sonder' })
+    expect(within(sonder).getByText('N’importe quel contenu.')).toBeInTheDocument()
+    expect(within(sonder).getByText('Rien.')).toBeInTheDocument()
+    expect(within(sonder).getByText('FauteAbsente')).toBeInTheDocument()
+    expect(within(sonder).getByText('non décrit')).toBeInTheDocument()
+    expect(within(sonder).queryByText(/#any|#none/)).toBeNull()
+    const deposer = within(view).getByRole('article', { name: 'Deposer' })
+    expect(within(deposer).getByText('Un contenu décrit hors XSD.')).toBeInTheDocument()
+    expect(within(deposer).getByText('envoi sans réponse, une erreur peut revenir')).toBeInTheDocument()
+  })
+
+  it('les opérations héritées d’une interface étendue apparaissent, comptées une fois', async () => {
+    setup({ view: HERITAGE, readable_error: null })
+    const view = await open()
+    expect(within(view).getByText('Ce contrat propose 4 opérations.')).toBeInTheDocument()
+    const lire = within(view).getAllByRole('article', { name: 'Lire' })
+    expect(lire).toHaveLength(2)
+    expect(within(lire[0]).queryByText(/Héritée/)).toBeNull()
+    expect(within(lire[1]).getByText('Héritée de l’interface Base')).toBeInTheDocument()
+    // Extension circulaire : chaque interface reçoit l'opération de l'autre, une fois.
+    expect(within(view).getAllByRole('article', { name: 'Partir' })).toHaveLength(2)
+    expect(within(view).getByText('Héritée de l’interface Aller')).toBeInTheDocument()
+    expect(within(view).getByText('Héritée de l’interface Retour')).toBeInTheDocument()
+    expect(within(view).getAllByText('Le service envoie un message, sans qu’on le demande.').length).toBeGreaterThan(0)
+  })
+
+  it('le message « WSDL 2.0 n’est pas pris en charge » et son conseil ont disparu des traductions', () => {
+    for (const locale of [fr, en]) {
+      const tr = locale.translation as Record<string, unknown> & {
+        collectCause: Record<string, string>
+        collectCauseHelp: Record<string, string>
+      }
+      expect(tr.contractsSearchUnsupportedWsdl).toBeUndefined()
+      expect(tr.collectCause.wsdl20_unsupported).toBeUndefined()
+      expect(tr.collectCauseHelp.wsdl20_unsupported).toBeUndefined()
+    }
   })
 })

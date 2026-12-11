@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
+import { WSDL_PATTERNS } from '../apiClient'
 import type { WsdlField, WsdlKind, WsdlMessage, WsdlOperation, WsdlRestriction, WsdlStructure, WsdlView } from '../apiClient'
 import { PlainText, Required, TypeName } from './ReadableParts'
 
@@ -8,6 +9,9 @@ import { PlainText, Required, TypeName } from './ReadableParts'
 // (`backend/src/ossie_studio/contrats/pdf/wsdl.py`), avec les mêmes mots (`wsdlReadable.*`).
 // Les services et leurs adresses, les opérations par interface (ce qu'on envoie, ce qu'on
 // reçoit, les erreurs), puis les types XSD ; chaque nom de type mène à sa description.
+// Un WSDL 2.0 (ticket 9ea15661) dit en plus sa version, le motif d'échange de chaque
+// opération, les opérations reçues d'une interface étendue et les contenus spéciaux
+// (`#any`, `#none`, `#other`).
 
 function joined(items: ReactNode[], separator = ', '): ReactNode[] {
   return items.flatMap((item, index) => (index === 0 ? [item] : [separator, item]))
@@ -150,6 +154,14 @@ function Structure({ structure, empty }: { structure: WsdlStructure; empty: bool
 function Message({ message }: { message: WsdlMessage | null }) {
   const { t } = useTranslation()
   if (!message) return <p className="muted">{t('wsdlReadable.nothing')}</p>
+  if (message.content) {
+    return (
+      <p className="muted">
+        {message.name ? `${message.name} — ` : null}
+        {t(`wsdlReadable.contents.${message.content}`)}
+      </p>
+    )
+  }
   if (message.undescribed) {
     return (
       <p>
@@ -173,9 +185,38 @@ function Message({ message }: { message: WsdlMessage | null }) {
   )
 }
 
-function sentence(op: WsdlOperation): 'request' | 'one_way' | 'notification' {
+type Sentence = 'request' | 'one_way' | 'notification' | 'solicit'
+
+// WSDL 2.0 : la phrase d'une opération suit son motif d'échange.
+const PATTERN_SENTENCES: Record<(typeof WSDL_PATTERNS)[number], Sentence> = {
+  'in-out': 'request',
+  'in-opt-out': 'request',
+  'in-only': 'one_way',
+  'robust-in-only': 'one_way',
+  'out-in': 'solicit',
+  'out-opt-in': 'solicit',
+  'out-only': 'notification',
+  'robust-out-only': 'notification',
+}
+
+function knownPattern(pattern: string | undefined): pattern is (typeof WSDL_PATTERNS)[number] {
+  return (WSDL_PATTERNS as readonly string[]).includes(pattern ?? '')
+}
+
+function sentence(op: WsdlOperation): Sentence {
+  if (knownPattern(op.pattern)) return PATTERN_SENTENCES[op.pattern]
   if (op.input && op.output) return 'request'
   return op.input ? 'one_way' : 'notification'
+}
+
+function Pattern({ pattern }: { pattern: string }) {
+  const { t } = useTranslation()
+  return (
+    <p className="small">
+      <span className="muted">{t('wsdlReadable.patternLabel')}</span>{' '}
+      {knownPattern(pattern) ? t(`wsdlReadable.pattern.${pattern}`) : <span className="mono">{pattern}</span>}
+    </p>
+  )
 }
 
 export function WsdlReadableView({
@@ -187,11 +228,13 @@ export function WsdlReadableView({
   operationExtra?: (label: string) => ReactNode
 }) {
   const { t } = useTranslation()
-  const total = view.interfaces.reduce((sum, i) => sum + i.operations.length, 0)
+  // Une opération héritée (WSDL 2.0) ne compte qu'une fois.
+  const total = view.interfaces.reduce((sum, i) => sum + i.operations.filter((op) => !op.inherited).length, 0)
   const kinds = [...new Set(view.types.map((type) => type.kind))]
   return (
     <div className="oas-body wsdl" aria-label={t('wsdlReadable.label')}>
       <p className="oas-lead">{total === 0 ? t('wsdlReadable.noOperation') : t('wsdlReadable.lead', { count: total })}</p>
+      {view.version ? <p className="small">{t('wsdlReadable.version', { version: view.version })}</p> : null}
       <PlainText text={view.description} />
       <section aria-label={t('wsdlReadable.services')}>
         <h3>{t('wsdlReadable.services')}</h3>
@@ -241,7 +284,9 @@ export function WsdlReadableView({
                     <span className="oas-path mono">{op.name}</span>
                   </header>
                   <div className="oas-op-body">
+                    {op.inherited ? <p className="muted">{t('wsdlReadable.inherited', { name: op.inherited })}</p> : null}
                     <p className="oas-sentence">{t(`wsdlReadable.sentence.${sentence(op)}`)}</p>
+                    {op.pattern ? <Pattern pattern={op.pattern} /> : null}
                     <PlainText text={op.description} />
                     <div className="oas-columns">
                       <div className="oas-col oas-give">
