@@ -502,7 +502,10 @@ async def test_apercu_et_arbre_par_l_api(
     )
     assert preview.status_code == 200, preview.text
     fiche = preview.json()["fiche"]
-    assert f"[Paiement]({BASE}/cartographie/objets/application/PAIEMENT?espace={slug})" in fiche
+    # Le chemin seul, même avec une adresse publique réglée (Gael, 11/12/2026 : « on enlève
+    # le host et pas besoin de préciser que c'est la carto-pickup »).
+    assert "[Paiement](/cartographie/objets/application/PAIEMENT)" in fiche
+    assert BASE not in fiche and "espace=" not in fiche and slug not in fiche
     assert preview.json()["tokens"] == estimate_tokens(fiche)
     # Un réglage en cours de saisie.
     draft = await api_space.client.post(
@@ -536,12 +539,9 @@ async def test_apercu_et_arbre_par_l_api(
         assert refused.json()["error"] == code, refused.text
     missing = await api_space.client.get(f"{api_space.base}/cartographie/types/inconnu/gabarits")
     assert (missing.status_code, missing.json()["error"]) == (404, "carto_type_not_found")
-    # Sans adresse publique réglée : le chemin seul, avec l'espace.
+    # Sans adresse publique réglée : le même chemin seul.
     monkeypatch.setattr(app.state.settings, "public_base_url", "")
     preview = await api_space.client.post(
         f"{base}/apercu", json={"objet": "PORTAIL-CLIENT", "nom": "indexation"}
     )
-    assert (
-        f"[Paiement](/cartographie/objets/application/PAIEMENT?espace={slug})"
-        in (preview.json()["fiche"])
-    )
+    assert "[Paiement](/cartographie/objets/application/PAIEMENT)" in preview.json()["fiche"]

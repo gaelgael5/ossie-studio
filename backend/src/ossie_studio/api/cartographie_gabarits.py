@@ -12,9 +12,9 @@ saisie.
 from __future__ import annotations
 
 import uuid
-from typing import Annotated, Any
+from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict, Field
 
 from ossie_studio.api.cartographie import api_error, cartographie_target
@@ -37,16 +37,14 @@ from ossie_studio.cartographie.gabarits import (
 )
 from ossie_studio.cartographie.model import CartoObject, object_ref
 from ossie_studio.cartographie.visibility import CartoVisibility, space_lookup
-from ossie_studio.config import Settings
-from ossie_studio.deps import ConnDep, get_settings
+from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
-from ossie_studio.mcp_surface.page_links import carto_object_url
+from ossie_studio.mcp_surface.page_links import carto_object_path
 from ossie_studio.profiles.kind_rights import load_kind_rights
 from ossie_studio.spaces.workdir import WorkdirError
 
 router = APIRouter(prefix="/api/spaces/{space_id}/branches/{branch_id}/cartographie")
 
-SettingsDep = Annotated[Settings, Depends(get_settings)]
 
 # Bornes de sécurité de la requête ; les refus métier ont leurs codes nommés.
 _MAX_ENTRIES = 2000
@@ -107,13 +105,11 @@ def gabarit_of(name: str, setting: SettingBody) -> Gabarit:
     )
 
 
-def object_linker(settings: Settings, space_slug: str) -> Linker:
-    """Le lien vers la page d'un objet : l'adresse publique de l'application, la page de
-    l'objet et l'espace, comme `get_document_url`."""
-    base = settings.public_base_url
+def object_linker() -> Linker:
+    """Le lien vers la page d'un objet : son chemin seul (`carto_object_path`)."""
 
     def link(obj: CartoObject) -> str:
-        return carto_object_url(base, space_slug, obj.type, obj.key)
+        return carto_object_path(obj.type, obj.key)
 
     return link
 
@@ -181,7 +177,6 @@ async def save_gabarits_route(
 async def preview_fiche(
     conn: ConnDep,
     crypto: CryptoDep,
-    settings: SettingsDep,
     user: CartographieRead,
     workdir: DraftWorkdirDep,
     space_id: uuid.UUID,
@@ -204,7 +199,7 @@ async def preview_fiche(
         ref = object_ref(slug, body.objet)
         if ref in space.objects:
             CartoVisibility(rights, space_lookup(space)).require(ref)
-        link = object_linker(settings, target.space.slug)
+        link = object_linker()
         return fiche_preview(space, slug, body.objet, body.nom, draft, link)
     except CartographieError as exc:
         raise api_error(exc) from None

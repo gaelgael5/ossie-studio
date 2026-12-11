@@ -31,8 +31,8 @@ premières dans cet ordre, puis dit en clair combien de liens ne sont pas affich
 entrée, même fichier à l'octet près** : les fiches sont committées, et on ne réécrit une
 fiche que si son contenu change.
 
-Le lien d'un objet est fourni par l'appelant (`Linker`), qui connaît l'adresse publique
-de l'application et l'espace (`page_links.page_url`, comme `get_document_url`)."""
+Le lien d'un objet est fourni par l'appelant (`Linker`) : le chemin de sa page, sans le site
+ni l'espace (`page_links.carto_object_path`)."""
 
 from __future__ import annotations
 
