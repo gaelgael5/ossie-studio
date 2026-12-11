@@ -9,9 +9,7 @@ source ou la cible n'existe pas, ou désignée par une clé seule présente dans
 plusieurs types (`relation_endpoint_ambiguous`, sans bloquer le reste) ; une
 relation que les règles d'ArchiMate ne permettent pas entre les types de ses
 extrémités ; des propriétés hors du schéma du type, avec la propriété en cause ; un
-trigramme (`_key`) porté par deux objets, quel que soit leur type (`trigram.py`, ticket
-77a0c330), sans bloquer les écritures ; un trigramme de type (`x-trigram`) porté par deux
-types (ticket 68e9dbd1).
+trigramme de type (`x-trigram`) porté par deux types (ticket 68e9dbd1).
 
 **Identité** (ticket 421832ee) : un objet est désigné par `(type, clé)`, écrit
 `<type>/<CLÉ>` (`Cartographie.objects` est indexé ainsi). Deux types peuvent avoir
@@ -182,12 +180,8 @@ from ossie_studio.cartographie.referentiel_links import (
     write_links,
 )
 from ossie_studio.cartographie.rules import allowed_relations
-from ossie_studio.cartographie.trigram import duplicate_problems as duplicate_trigrams
 from ossie_studio.cartographie.trigram import (
-    keep_trigram,
     keep_type_trigram,
-    taken_problem,
-    trigram_index,
     type_duplicate_problems,
     type_trigram_problems,
 )
@@ -728,8 +722,6 @@ def read_cartographie(root: Path, cat: Catalog | None = None) -> Cartographie:
         if len(paths) > 1:
             space.duplicates.add(ref)
             space.problems.extend(Problem(p, "object_key_duplicate", ref) for p in paths)
-    # Un trigramme, lui, est unique dans toute la cartographie (ticket 77a0c330).
-    space.problems.extend(duplicate_trigrams(space))
     for ref, (rel, obj) in space.objects.items():
         for end, value in (("source", obj.source), ("cible", obj.target)):
             if value and space.resolve(value) is None:
@@ -1482,13 +1474,8 @@ def save_object(
     if not create and existing is None:
         raise CartographieError("object_not_found", status=404, key=obj.ref)
     before = existing[1] if existing is not None else None
-    obj = keep_trigram(keep_marks(obj, before), before)
+    obj = keep_marks(obj, before)
     problems = computed_problems + check_object(obj, path, space.types.get(obj.type), cat)
-    # Trigramme unique dans toute la cartographie (ticket 77a0c330), vu sur l'espace déjà lu.
-    index = trigram_index(o for _p, o in space.objects.values())
-    taken = taken_problem(space, index, obj, path, before)
-    if taken is not None:
-        problems.append(taken)
     obj, end_problems = _canonical_ends(space, obj, path)
     problems += end_problems
     refused = _relation_not_allowed(space, obj, path, cat)
@@ -1599,13 +1586,6 @@ def _check_batch(
             objects.append(obj)
             problems.extend(replace(p, index=index) for p in found)
     first: dict[str, int] = {}
-    # Le trigramme réglé (gardé ou mis en forme, ticket 77a0c330) AVANT d'entrer dans l'état
-    # final : l'unicité se juge sur ce qui sera écrit, lot compris (un échange de trigrammes
-    # entre deux objets du lot est permis).
-    objects = [
-        keep_trigram(obj, prior[1] if (prior := space.objects.get(obj.ref)) else None)
-        for obj in objects
-    ]
     for index, obj in enumerate(objects):
         if obj.ref in first:
             path = object_path(obj.type, obj.key)
@@ -1613,7 +1593,6 @@ def _check_batch(
             continue
         first[obj.ref] = index
         merged.put(object_path(obj.type, obj.key), obj)
-    trigrams = trigram_index(o for _p, o in merged.objects.values())
     written: list[CartoObject] = []
     for index, obj in enumerate(objects):
         if first.get(obj.ref) != index:
@@ -1625,9 +1604,6 @@ def _check_batch(
             problems.append(Problem(path, "relation_ends_frozen", obj.key, index=index))
             continue
         found = check_object(obj, path, space.types.get(obj.type), cat)
-        taken = taken_problem(space, trigrams, obj, path, existing[1] if existing else None)
-        if taken is not None:
-            found.append(taken)
         canonical, end_problems = _canonical_ends(merged, obj, path)
         found += end_problems
         refused = _relation_not_allowed(merged, canonical, path, cat)

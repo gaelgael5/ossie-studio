@@ -382,7 +382,8 @@ describe('Accès à la page', () => {
     const items = within(menu)
       .getAllByRole('menuitem')
       .map((item) => item.textContent)
-    expect(items.slice(1, 3)).toEqual(['Mes connexions agents', 'Personnalisation du compagnon'])
+    // En tête du menu depuis le retrait de « Accueil » (Gael, 11/12/2026 : l'accueil passe par la marque).
+    expect(items.slice(0, 2)).toEqual(['Mes connexions agents', 'Personnalisation du compagnon'])
     await user.click(within(menu).getByRole('menuitem', { name: 'Personnalisation du compagnon' }))
     expect(await screen.findByRole('heading', { level: 1, name: 'Personnalisation du compagnon' })).toBeInTheDocument()
   })

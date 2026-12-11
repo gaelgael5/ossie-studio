@@ -198,6 +198,15 @@ input[type='radio'] {
   padding: 10px 0;
   white-space: nowrap;
 }
+/* La marque de la barre connectée mène à l'accueil : même allure qu'en texte. */
+.topnav-brand-link {
+  text-decoration: none;
+}
+.topnav-brand-link:hover,
+.topnav-brand-link:focus-visible {
+  color: var(--nav-fg-active);
+  opacity: 0.85;
+}
 /* Pictogramme : une ligne et ses trois stations, la dernière pleine. */
 .brand-mark {
   width: 26px;
@@ -4299,10 +4308,6 @@ td.cell-error {
   font-weight: 600;
   letter-spacing: 0.08em;
   padding: 0.25rem 0;
-}
-.carto-trigram {
-  font-weight: 600;
-  letter-spacing: 0.08em;
 }
 .carto-excerpt {
   margin: 0;

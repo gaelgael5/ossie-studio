@@ -14,8 +14,8 @@ from fastapi import FastAPI
 from httpx import AsyncClient
 
 from ossie_studio.cartographie.errors import CartographieError
-from ossie_studio.cartographie.model import CartoObject, CartoType, type_path
-from ossie_studio.cartographie.space import read_cartographie, save_object, save_type
+from ossie_studio.cartographie.model import CartoType, type_path
+from ossie_studio.cartographie.space import read_cartographie, save_type
 from tests.space_fixture import ApiSpace, forge_edit, make_api_space
 
 
@@ -80,15 +80,6 @@ def test_trigramme_pris_par_un_autre_type_refuse(tmp_path: Path) -> None:
     # Remettre le sien (casse comprise) n'est ni un doublon ni un changement.
     save_type(tmp_path, CartoType("acces", "Accès bis", "Access", trigram="acc"), create=False)
     assert read_cartographie(tmp_path).types["acces"].title == "Accès bis"
-
-
-def test_trigramme_de_type_distinct_de_celui_des_objets(tmp_path: Path) -> None:
-    """Hors du ticket : un type `APP` n'empêche pas un objet `APP`, ni l'inverse."""
-    save_type(tmp_path, replace(APP, trigram="APP"), create=True)
-    save_object(
-        tmp_path, CartoObject("APP-CAISSE", "application", "Caisse", trigram="APP"), create=True
-    )
-    assert read_cartographie(tmp_path).problems == []
 
 
 def test_type_existant_sans_trigramme(tmp_path: Path) -> None:

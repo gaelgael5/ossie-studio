@@ -2512,8 +2512,6 @@ export interface CartoObjectSummary {
   properties: { name: string; value: string }[]
   /** Tags gouvernés (ticket 77a27410) ; absent : serveur d'avant. */
   tags?: string[]
-  /** Trigramme (`_key`, ticket 77a0c330) ; '' : aucun ; absent : serveur d'avant. */
-  trigram?: string
   relations: number
   is_relation: boolean
   /** Relation : ses extrémités, `type/CLÉ`. */
@@ -2546,6 +2544,9 @@ export interface CartoObjectColumns {
   /** Par objet (`type/CLÉ`), ses valeurs non vides de ces propriétés. */
   values: Record<string, Record<string, unknown>>
   icons: Record<string, { label: string; svg: string }>
+  /** Ticket 16802124 : par objet, le label des valeurs de ses propriétés liées à un
+   *  référentiel qui a un `x-label` ; absent : la valeur s'affiche. Absent : serveur d'avant. */
+  labels?: Record<string, Record<string, string>>
 }
 
 /** Les champs calculés d'une relation précise (ticket 12892431) : propriétés et règle
@@ -2706,8 +2707,6 @@ export interface CartoObjectDetail {
   /** Standards de détail effectifs du type (`x-details`, tickets 2b16e67b, 53812186 et 2e089666) : plusieurs possibles, vide : aucun. */
   details?: CartoDetailStandard[]
   name: string
-  /** Trigramme (`_key`, ticket 77a0c330) ; '' : aucun ; absent : serveur d'avant. */
-  trigram?: string
   documentation: string
   properties: Record<string, unknown>
   source: CartoRef | null
@@ -3056,6 +3055,9 @@ export interface CartoLinkChoices {
      * (`referentiel` porte alors la cible) ; absent : un référentiel. */
     kind?: 'type' | 'domaine'
     title?: string
+    /** Ticket 16802124 : le référentiel a un label (`x-label`) ; les choix portent alors le
+     *  label en `label` et la clé en `hint`. Absent : serveur d'avant, ou une contrainte. */
+    labelled?: boolean
     choices: CartoLinkChoice[]
     truncated: boolean
   }[]
@@ -3065,8 +3067,6 @@ export interface CartoObjectBody {
   name: string
   documentation: string
   properties: Record<string, unknown>
-  /** Trigramme (ticket 77a0c330) : absent, le serveur garde celui de l'objet ; '' le retire. */
-  trigram?: string
 }
 
 export interface CartoTypePreview {
@@ -5505,6 +5505,18 @@ export interface ReferentielDetail {
   proprietes?: Record<string, Record<string, unknown>>
   /** Les icônes qu'emploient les affichages par valeur ({code: {label, svg}}, ticket 1341837e). */
   icones?: Record<string, { label: string; svg: string }>
+  /** Les champs contraints dont le référentiel visé est absent ou à clé composée (modèle
+   *  venu de Git, ticket f3363062) : signalés, pas refusés à la lecture. */
+  constraint_problems?: ReferentielProblem[]
+}
+
+/** Les valeurs d'un référentiel visé par un champ contraint (ticket f3363062) : la clé,
+ *  enregistrée, et son label (`x-label`, null sans label). */
+export interface ReferentielChoices {
+  title: string
+  labelled: boolean
+  error: string | null
+  items: { key: string | number | boolean; label: string | null }[]
 }
 
 export interface SourceImpacts {
@@ -8114,11 +8126,19 @@ export const api = {
       body: JSON.stringify({ expression, objet }),
     }),
   getReferentielValues: (spaceId: string, branchId: string, name: string) =>
-    apiFetch<{ values: Record<string, unknown>[]; count: number; conditions?: ConditionState[] }>(
+    apiFetch<{
+      values: Record<string, unknown>[]
+      count: number
+      conditions?: ConditionState[]
+      /** Référentiel visé → ses valeurs, pour les champs contraints (ticket f3363062). */
+      choices?: Record<string, ReferentielChoices>
+    }>(
       `/api/spaces/${spaceId}/branches/${branchId}/referentiels/${encodeURIComponent(name)}/valeurs`,
     ),
+  // `warnings` : valeurs absentes de leur référentiel visé mais déjà là (ticket f3363062),
+  // signalées sans bloquer l'enregistrement.
   verifyReferentielValues: (spaceId: string, branchId: string, name: string, values: Record<string, unknown>[]) =>
-    apiFetch<{ ok: boolean; problems: ReferentielProblem[] }>(
+    apiFetch<{ ok: boolean; problems: ReferentielProblem[]; warnings?: ReferentielProblem[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/referentiels/${encodeURIComponent(name)}/valeurs/verification`,
       { method: 'POST', body: JSON.stringify({ values }) },
     ),

@@ -5,7 +5,7 @@ import { SplitPane } from '../components/SplitPane'
 import { useTranslation } from 'react-i18next'
 
 import type { Parsed } from './modelRules'
-import { markPicked, pickedField } from './fieldPicker'
+import { markPicked, markPickedPath, pickedField, pickedPath } from './fieldPicker'
 import { lazyChunk } from '../lazyChunk'
 
 // Monaco ne se charge qu'à l'ouverture de l'onglet Modèle (comme dans Miles).
@@ -42,6 +42,8 @@ export default function SchemaEditor({
   inspector,
   picked = null,
   onPick,
+  pickedPath: pickedNames = null,
+  onPickPath,
 }: {
   path: string
   text: string
@@ -62,6 +64,10 @@ export default function SchemaEditor({
   /** La propriété sélectionnée dans l'éditeur visuel (trait de sélection). */
   picked?: string | null
   onPick?: (name: string) => void
+  /** Le champ sélectionné à toute profondeur (noms de ses cartes, ticket f3363062) : la
+   *  contrainte d'un champ des éléments d'une liste se règle dans l'Inspecteur. */
+  pickedPath?: string[] | null
+  onPickPath?: (path: string[]) => void
 }) {
   const { t, i18n } = useTranslation()
   const visual = (
@@ -69,7 +75,7 @@ export default function SchemaEditor({
         <h2>{visualTitle ?? t('refModelVisual')}</h2>
         {before}
         {parsed.ok ? (
-          <FieldPicker picked={picked} onPick={onPick}>
+          <FieldPicker picked={picked} onPick={onPick} pickedPath={pickedNames} onPickPath={onPickPath}>
             <SchemaFieldsEditor
               value={parsed.model as JsonSchema}
               onChange={(schema) => onVisual(schema as Record<string, unknown>)}
@@ -107,16 +113,34 @@ export default function SchemaEditor({
 }
 
 /** L'éditeur visuel, où un clic ou un focus dans la carte d'une propriété la sélectionne. */
-function FieldPicker({ picked, onPick, children }: { picked: string | null; onPick?: (name: string) => void; children: ReactNode }) {
+function FieldPicker({
+  picked,
+  onPick,
+  pickedPath: pickedNames,
+  onPickPath,
+  children,
+}: {
+  picked: string | null
+  onPick?: (name: string) => void
+  pickedPath?: string[] | null
+  onPickPath?: (path: string[]) => void
+  children: ReactNode
+}) {
   const root = useRef<HTMLDivElement>(null)
-  // Après chaque rendu : la liste se redessine avec le schéma, le repère suit.
+  // Après chaque rendu : la liste se redessine avec le schéma, le repère suit. Un champ
+  // imbriqué choisi porte le repère lui-même (ticket f3363062), sinon sa propriété de
+  // premier niveau, comme avant.
   useLayoutEffect(() => {
-    if (root.current && onPick) markPicked(root.current, picked)
+    if (!root.current || !onPick) return
+    if (onPickPath && pickedNames && pickedNames.length > 1) markPickedPath(root.current, pickedNames)
+    else markPicked(root.current, picked)
   })
   if (!onPick) return <>{children}</>
   const pick = (target: EventTarget | null) => {
     const name = root.current ? pickedField(target, root.current) : null
     if (name && name !== picked) onPick(name)
+    const path = root.current && onPickPath ? pickedPath(target, root.current) : null
+    if (path && onPickPath && path.join('\u0000') !== (pickedNames ?? []).join('\u0000')) onPickPath(path)
   }
   return (
     <div ref={root} className="schema-picker" onClickCapture={(e) => pick(e.target)} onFocusCapture={(e) => pick(e.target)}>

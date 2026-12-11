@@ -27,7 +27,12 @@ import yaml
 from ossie_studio.cartographie import diagram as carto_diagram
 from ossie_studio.cartographie.decision import delete_decision, save_decision
 from ossie_studio.cartographie.errors import CartographieError
-from ossie_studio.cartographie.model import CartoObject, object_ref, parse_type
+from ossie_studio.cartographie.model import (
+    REMOVED_OBJECT_TRIGRAM_KEY,
+    CartoObject,
+    object_ref,
+    parse_type,
+)
 from ossie_studio.cartographie.process import (
     Process,
     delete_process,
@@ -65,6 +70,7 @@ from ossie_studio.mcp_surface.document_type_base import Document, DocumentError,
 from ossie_studio.parsers import application
 from ossie_studio.parsers.conventions import SCHEMA_SUFFIX, SchemaReadError, load_schema
 from ossie_studio.problems import Problem
+from ossie_studio.referentiels.constraints import refuse_new_absent, validate_model_targets
 from ossie_studio.referentiels.errors import ReferentielError
 from ossie_studio.referentiels.model import model_key
 from ossie_studio.referentiels.repo import read_referentiel, write_referentiel
@@ -76,8 +82,7 @@ from ossie_studio.sources.paths import source_rel_dir
 from ossie_studio.sources.tri import validate_tri_rules
 
 # Champs d'un objet de cartographie (format du fichier), dans l'ordre d'écriture.
-# `_key` : le trigramme (ticket 77a0c330), lu avec l'objet et écrit par les mêmes primitives.
-OBJECT_FIELDS = ("cle", "_key", "type", "source", "cible", "nom", "documentation", "proprietes")
+OBJECT_FIELDS = ("cle", "type", "source", "cible", "nom", "documentation", "proprietes")
 
 
 # --- Outils communs -----------------------------------------------------------------------
@@ -181,8 +186,19 @@ def carto_object(content: Any) -> CartoObject:
     """Le document envoyé, en objet du service : seule la forme est vérifiée (champs
     connus, textes) ; le fond est l'affaire du service."""
     data = _mapping(content, "objet de cartographie")
+    # Ticket cbd86bc0 (Gael 11/12/2026 : « Refuser ») : un ancien trigramme d'objet est refusé
+    # par un message qui dit où il est passé, pas jeté en silence ni noyé dans « champ
+    # inconnu ». Cette vérification sert aussi aux imports (`import_target`).
+    if REMOVED_OBJECT_TRIGRAM_KEY in data:
+        raise DocumentError(
+            "write_content_invalid",
+            f"$.{REMOVED_OBJECT_TRIGRAM_KEY}",
+            "Le trigramme ne se donne plus sur les objets (_key) : il porte sur leur type "
+            "(x-trigram, dans le schéma du type). Retirer _key de l'objet.",
+            received=data[REMOVED_OBJECT_TRIGRAM_KEY],
+        )
     _unknown(data, OBJECT_FIELDS, "objet de cartographie")
-    for name in ("cle", "_key", "type", "nom", "documentation", "source", "cible"):
+    for name in ("cle", "type", "nom", "documentation", "source", "cible"):
         value = data.get(name)
         if value is not None and not isinstance(value, str):
             raise DocumentError(
@@ -209,11 +225,18 @@ def carto_object(content: Any) -> CartoObject:
         properties=dict(properties or {}),
         source=data.get("source"),
         target=data.get("cible"),
-        # Absent ou null : l'écriture garde le trigramme de l'objet (`trigram.keep_trigram`),
-        # comme les tags ; un agent ou un import qui l'ignore ne l'efface pas. Le vider
-        # demande une valeur vide explicite (`_key: ""`), dit le standard `carto-objet.md`.
-        trigram=data.get("_key"),
     )
+
+
+def _carto_object_yaml(data: bytes) -> Any:
+    """Le fichier d'un objet tel que l'agent le lit : sans l'ancien trigramme `_key` (ticket
+    cbd86bc0), qu'un fichier pas encore nettoyé porte encore (`trigram_cleanup`). Sinon
+    l'agent qui relit puis réécrit l'objet renverrait `_key`, refusé par `carto_object`. La
+    version rendue reste l'empreinte du fichier : c'est elle que l'écriture compare."""
+    content = _yaml(data)
+    if isinstance(content, dict):
+        content.pop(REMOVED_OBJECT_TRIGRAM_KEY, None)
+    return content
 
 
 def _by_index(problems: list[Problem]) -> dict[int, list[Problem]]:
@@ -229,7 +252,7 @@ class CartoObjectStore:
     commune comme de l'import (ticket 1612cce4)."""
 
     def read(self, root: Path, location: Location) -> Document | None:
-        return _file_document(root, location.path, _yaml)
+        return _file_document(root, location.path, _carto_object_yaml)
 
     def _object(self, location: Location, content: Any) -> CartoObject:
         obj = carto_object(content)
@@ -494,6 +517,9 @@ class ReferentielModelStore:
         name = location.identity["referentiel"]
         model = _mapping(content, "modèle de référentiel")
         values = [] if create else read_referentiel(root, name).values
+        # Ticket f3363062 : la même règle que l'écran pour les référentiels visés par
+        # `x-referentiel` (présents, à clé simple), avant toute écriture.
+        validate_model_targets(root, name, model)
         write_referentiel(root, name, model, values, create=create)
         return []
 
@@ -568,6 +594,10 @@ class ReferentielValueStore:
             values.append(value)
         else:
             values[index] = value
+        # Ticket f3363062 : hors de `check`, que l'import appelle aussi et qui doit
+        # taguer, pas refuser, une valeur absente du référentiel visé. Ici, comme à
+        # l'écran : nouvelle, elle est refusée ; déjà dans le fichier, elle passe.
+        refuse_new_absent(root, ref.name, ref.model, values, ref.values)
         write_referentiel(root, ref.name, ref.model, values, create=False)
         return []
 

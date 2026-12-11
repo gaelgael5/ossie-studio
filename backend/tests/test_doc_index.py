@@ -72,7 +72,6 @@ def test_objet_et_relation() -> None:
             "excerpt": "",
             "properties": [],
             "tags": [],
-            "trigram": "",  # ticket 77a0c330 : aucun
         },
     }
 

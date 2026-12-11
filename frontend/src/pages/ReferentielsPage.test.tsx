@@ -93,7 +93,7 @@ const PREVIEW = {
 
 function setup(
   url: string,
-  options: { readonly?: boolean; capabilities?: string[]; deleteRefused?: boolean; preview?: unknown } = {},
+  options: { readonly?: boolean; capabilities?: string[]; deleteRefused?: boolean; deleteTargeted?: boolean; preview?: unknown; detail?: Record<string, unknown> } = {},
 ) {
   const calls: { method: string; path: string; body?: string }[] = []
   const capabilities = options.capabilities ?? ['referentiels:read', 'referentiels:write']
@@ -127,8 +127,15 @@ function setup(
           status: 409,
           text: () => Promise.resolve(JSON.stringify({ error: 'referentiel_in_use', error_args: { name: 'delais', types: 'Application' } })),
         })
+      // Ticket 6ee89aff : refusée aussi si un autre référentiel le vise par une contrainte.
+      else if (path === `${BASE}/delais` && method === 'DELETE' && options.deleteTargeted)
+        return Promise.resolve({
+          ok: false,
+          status: 409,
+          text: () => Promise.resolve(JSON.stringify({ error: 'referentiel_targeted', error_args: { name: 'delais', referentiels: 'Clients, Tarifs' } })),
+        })
       else if (path === `${BASE}/delais` && method === 'DELETE') body = { deleted: 'delais', revision: 'draft:9' }
-      else if (path === `${BASE}/delais`) body = { ...DETAIL, readonly: options.readonly ?? false }
+      else if (path === `${BASE}/delais`) body = { ...DETAIL, readonly: options.readonly ?? false, ...options.detail }
       else if (path === `${BASE}/tarifs`) body = { ...DETAIL, name: 'tarifs', title: 'Tarifs' }
       // Ticket 95fec2d9 : le référentiel des icônes créé avant le genre « tracé SVG ».
       else if (path === `${BASE}/icones/modele`) body = { ...ICONS_DETAIL, model: JSON.parse(String(init?.body)).model }
@@ -451,6 +458,15 @@ describe('Référentiels — supprimer un référentiel (ticket e2518639)', () =
     expect(screen.getByRole('heading', { name: 'Délais' })).toBeInTheDocument()
   })
 
+  it('visé par un autre référentiel : le refus nomme les référentiels qui le visent, rien ne change (ticket 6ee89aff)', async () => {
+    setup('/referentiels/delais/parametrage', { deleteTargeted: true })
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Supprimer le référentiel' }))
+    await user.click(screen.getByRole('button', { name: 'Supprimer' }))
+    expect(await screen.findByText(/Suppression refusée : d’autres référentiels le visent.*Clients, Tarifs/)).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Délais' })).toBeInTheDocument()
+  })
+
   it('sans le droit d’écrire : pas de bouton', async () => {
     setup('/referentiels/delais', { capabilities: ['referentiels:read'] })
     await screen.findByRole('heading', { name: 'Délais' })
@@ -471,5 +487,115 @@ describe('Référentiels — bouton Aide (ticket 2557e78c)', () => {
     const links = screen.getAllByRole('link', { name: 'Aide' })
     expect(links).toHaveLength(1)
     expect(links[0]).toHaveAttribute('href', 'https://github.com/gaelgael5/ossie-studio/wiki/Fiche-r%C3%A9f%C3%A9rentiel')
+  })
+})
+
+describe('Référentiels — label (`x-label`, ticket 16802124)', () => {
+  const sentModel = (calls: { method: string; path: string; body?: string }[]) =>
+    JSON.parse(calls.find((c) => c.method === 'PUT' && c.path === `${BASE}/delais/modele`)!.body!).model
+  const yamlText = () => (screen.getByLabelText('YAML') as HTMLTextAreaElement).value
+  const withoutLabel = (m: Record<string, unknown>) => Object.fromEntries(Object.entries(m).filter(([k]) => k !== 'x-label'))
+
+  it('choisir le label parmi les propriétés simples, puis enregistrer : le modèle porte x-label', async () => {
+    const calls = setup('/referentiels/delais/parametrage')
+    const bar = await screen.findByRole('region', { name: 'Label' })
+    const select = within(bar).getByRole('combobox', { name: 'Label' })
+    expect(select).toHaveDisplayValue('Aucun (la clé s’affiche)')
+    // Les propriétés simples seulement : pas la liste d'objets `paliers`.
+    expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual(['Aucun (la clé s’affiche)', 'pays', 'mode', 'libelle'])
+    const user = userEvent.setup()
+    await user.selectOptions(select, 'libelle')
+    expect(yamlText()).toMatch(/\nx-label: libelle\n/)
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.path === `${BASE}/delais/modele`)).toBe(true))
+    expect(sentModel(calls)['x-label']).toBe('libelle')
+    expect(sentModel(calls)['x-key']).toEqual(['pays', 'mode'])
+  })
+
+  it('« Aucun » retire x-label du modèle', async () => {
+    setup('/referentiels/delais/parametrage')
+    const select = within(await screen.findByRole('region', { name: 'Label' })).getByRole('combobox', { name: 'Label' })
+    const user = userEvent.setup()
+    await user.selectOptions(select, 'libelle')
+    await user.selectOptions(select, 'Aucun (la clé s’affiche)')
+    expect(yamlText()).not.toMatch(/x-label/)
+  })
+
+  it('une modification dans l’éditeur visuel garde le label ; un renommage le fait suivre', async () => {
+    setup('/referentiels/delais/parametrage')
+    const select = within(await screen.findByRole('region', { name: 'Label' })).getByRole('combobox', { name: 'Label' })
+    const user = userEvent.setup()
+    await user.selectOptions(select, 'libelle')
+    // L'éditeur visuel ignore les mots-clés x- : il renvoie le modèle sans x-label.
+    visualChange.current = (m) => ({ ...withoutLabel(m), title: 'Délais modifiés' })
+    await user.click(screen.getByRole('button', { name: 'visuel' }))
+    expect(yamlText()).toMatch(/\nx-label: libelle\n/)
+    visualChange.current = (m) => {
+      const entries = Object.entries(m.properties as Record<string, unknown>)
+      const properties = Object.fromEntries(entries.map(([k, v]) => [k === 'libelle' ? 'intitule' : k, v]))
+      return { ...withoutLabel(m), properties }
+    }
+    await user.click(screen.getByRole('button', { name: 'visuel' }))
+    expect(yamlText()).toMatch(/\nx-label: intitule\n/)
+    expect(select).toHaveDisplayValue('intitule')
+  })
+
+  it('la propriété du label ne se supprime pas depuis l’éditeur visuel (même règle que la clé)', async () => {
+    setup('/referentiels/delais/parametrage')
+    const select = within(await screen.findByRole('region', { name: 'Label' })).getByRole('combobox', { name: 'Label' })
+    const user = userEvent.setup()
+    await user.selectOptions(select, 'libelle')
+    visualChange.current = (m) => {
+      const properties = { ...(m.properties as Record<string, unknown>) }
+      delete properties.libelle
+      return { ...m, properties, required: ['pays', 'mode'] }
+    }
+    await user.click(screen.getByRole('button', { name: 'visuel' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('« libelle » est le label : choisissez un autre label (ou Aucun) avant de la supprimer.')
+    expect(yamlText()).toMatch(/\n {2}libelle:/)
+  })
+
+  it('label refusé par le serveur : le problème dit quoi corriger', async () => {
+    setup('/referentiels/delais/parametrage', {
+      preview: {
+        ...PREVIEW,
+        ok: false,
+        model_problems: [{ path: 'x-label › paliers', code: 'label_property_not_simple', detail: '' }],
+      },
+    })
+    await screen.findByText('referentiels/delais/modele.schema.yaml', { exact: false })
+    visualChange.current = (m) => ({ ...m, title: 'Délais modifiés' })
+    await userEvent.setup().click(screen.getByRole('button', { name: 'visuel' }))
+    expect(await screen.findByText('Modèle invalide : 1 problème(s).')).toBeInTheDocument()
+    expect(screen.getAllByRole('listitem').map((li) => li.textContent)).toContain(
+      'x-label › paliers : le label doit être une propriété simple (texte, nombre ou booléen)',
+    )
+  })
+})
+
+describe('Référentiels — contrainte vers un autre référentiel (ticket f3363062)', () => {
+  it('un modèle venu de Git qui vise un référentiel absent est signalé (critère 8)', async () => {
+    setup('/referentiels/delais/parametrage', {
+      detail: { constraint_problems: [{ path: 'paliers[] › transporteur', code: 'constraint_target_unknown', detail: 'fantome' }] },
+    })
+    const alert = await screen.findByText('Ce modèle vise un référentiel qui ne peut pas l’être : corrigez-le avant d’enregistrer.')
+    expect(alert.closest('[role="alert"]')).toHaveTextContent('paliers[] › transporteur : le référentiel visé « fantome » n’existe pas')
+  })
+
+  it('enum et contrainte sur un même champ : le refus dit quoi corriger (critère 6)', async () => {
+    setup('/referentiels/delais/parametrage', {
+      preview: {
+        ...PREVIEW,
+        ok: false,
+        model_problems: [{ path: 'paliers[] › mode', code: 'constraint_with_enum', detail: 'modes' }],
+      },
+    })
+    await screen.findByText('referentiels/delais/modele.schema.yaml', { exact: false })
+    visualChange.current = (m) => ({ ...m, title: 'Délais modifiés' })
+    await userEvent.setup().click(screen.getByRole('button', { name: 'visuel' }))
+    expect(await screen.findByText('Modèle invalide : 1 problème(s).')).toBeInTheDocument()
+    expect(screen.getAllByRole('listitem').map((li) => li.textContent)).toContain(
+      'paliers[] › mode : ce champ a une liste de valeurs (enum) et une contrainte vers « modes » : retirez l’enum, la liste de choix vient du référentiel',
+    )
   })
 })
