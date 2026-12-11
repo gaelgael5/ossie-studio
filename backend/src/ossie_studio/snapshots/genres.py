@@ -205,8 +205,8 @@ class Genre:
     # L'écriture des GUID dans le fichier de pointeurs.
     write_pointers: Callable[[Path, str, list[str]], None] = write_pointers
     # La capacité qu'il faut en plus de « Diagrammes : exposer » pour prendre, recadrer ou
-    # supprimer un cliché, quand son pointeur va dans un fichier que la lecture ne permet
-    # pas d'écrire (ticket d3278ec4) ; None : la lecture suffit.
+    # supprimer un cliché : celle qui écrit le fichier de son pointeur (tickets d3278ec4
+    # et 61baa446) ; None : la lecture suffit.
     write_capability: str | None = None
 
     def document(self, key: str) -> str:
@@ -527,6 +527,12 @@ PROCESSES = "processus"
 DECISIONS = "decisions"
 CLASSES = "classes"
 
+# Les pointeurs des quatre genres de la cartographie vont dans `cartographie/`, qu'écrit
+# cette capacité : sans elle, lire la cartographie ne permet plus d'y écrire un pointeur
+# par un cliché (ticket 61baa446, décision de Gael du 11 décembre 2026 : aligner ces genres
+# sur le diagramme de classes).
+CARTOGRAPHIE_WRITE = "cartographie:write"
+
 GENRES: dict[str, Genre] = {
     g.slug: g
     for g in (
@@ -541,6 +547,7 @@ GENRES: dict[str, Genre] = {
             shows=_model_shows,
             settings=_model_settings,
             watches=_model_watches,
+            write_capability=CARTOGRAPHIE_WRITE,
         ),
         # Ticket f67dbc4b : le Mermaid et son annexe ; les pointeurs vont dans l'annexe. Le
         # nom, le rattachement et l'origine sont des clés d'Ossie que le composant ne
@@ -554,6 +561,7 @@ GENRES: dict[str, Genre] = {
             _key_in(SEQUENCES_DIR, (SEQUENCE_SUFFIX, ANNEX_SUFFIX), is_valid_key, str.upper),
             canonical=str.upper,
             undrawn=frozenset({POINTERS_KEY, NAME_KEY, DETAIL_KEY, ORIGIN_KEY}),
+            write_capability=CARTOGRAPHIE_WRITE,
         ),
         # Ticket 59ac0d8d : le fichier BPMN seul ; ses pointeurs à côté.
         Genre(
@@ -565,6 +573,7 @@ GENRES: dict[str, Genre] = {
             _key_in(PROCESSES_DIR, (PROCESS_SUFFIX,), is_valid_key, str.upper),
             canonical=str.upper,
             shows=_references(parse_process, process_path, frozenset({"process", "collaboration"})),
+            write_capability=CARTOGRAPHIE_WRITE,
         ),
         # Ticket acbc47fe : le fichier DMN seul ; le cliché cadre le graphe des décisions.
         # Une table de décision attend un export d'image de urban-dmn (son ticket 884646c9).
@@ -581,6 +590,7 @@ GENRES: dict[str, Genre] = {
             ),
             settings=lambda _root, _key: frozenset({DMN_SETTINGS_PATH}),
             watches=lambda path: path == DMN_SETTINGS_PATH,
+            write_capability=CARTOGRAPHIE_WRITE,
         ),
         # Ticket 91a40b5e : le diagramme d'un domaine, d'un dataset ou un diagramme ajouté.
         # Se lit avec les droits de ses écrans (`curation:read`) ; ses GUID vont dans sa

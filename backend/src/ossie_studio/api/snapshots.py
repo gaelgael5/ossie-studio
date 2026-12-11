@@ -7,9 +7,10 @@ Trois routeurs :
   l'écran du cadre doit savoir), la création d'un cliché, son recadrage et sa suppression
   (ticket 9ad67d49). Créer, recadrer et supprimer demandent le droit à part « Diagrammes :
   exposer » (`diagrammes:expose`, sur le modèle de « Contrats : diffuser ») en plus de
-  celui de lire le document, et celui d'écrire le fichier qui tient le pointeur quand la
-  lecture ne le donne pas (diagramme de datasets : `curation:write`, ticket d3278ec4) ; la
-  liste ne demande que la lecture. L'image d'un cliché s'y
+  celui de lire le document, et celui d'écrire le fichier qui tient le pointeur (diagramme
+  de datasets : `curation:write`, ticket d3278ec4 ; modèle, séquence, processus et décision :
+  `cartographie:write`, ticket 61baa446) ; la liste ne demande que la lecture. L'image d'un
+  cliché s'y
   relit aussi, avec un compte (aperçu, sans toucher à la date du dernier chargement).
 - `draft_router`, sous le brouillon (ticket 417b9411) : les clichés que la publication du
   brouillon demande de resynchroniser, et le dépôt d'une image recalculée, qui attend la

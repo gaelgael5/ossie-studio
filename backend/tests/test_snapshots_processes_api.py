@@ -9,6 +9,7 @@ publication les ignorent."""
 from __future__ import annotations
 
 import json
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -17,8 +18,21 @@ from fastapi import FastAPI
 from httpx import AsyncClient
 
 from ossie_studio.cartographie.process import new_process_xml
-from tests.space_fixture import ApiSpace, forge_edit, forge_read, make_api_space, set_credential
-from tests.test_snapshots_api import FRAME, _volume_read, anonymous  # noqa: F401 (fixture)
+from tests.space_fixture import (
+    ApiSpace,
+    admin_workdir,
+    forge_edit,
+    forge_read,
+    make_api_space,
+    set_credential,
+)
+from tests.test_contrats_api import _as
+from tests.test_snapshots_api import (  # noqa: F401 (fixture)
+    FRAME,
+    _volume_read,
+    _volume_state,
+    anonymous,
+)
 from tests.test_snapshots_sync_api import _publish, _reasons, _resync, _sync
 from tests.test_snapshots_units import png
 
@@ -65,6 +79,20 @@ async def _take(client: AsyncClient, space: ApiSpace, key: str = KEY) -> Any:
         },
         files={"image": ("cliche.png", png(FRAME["width"] * 2, FRAME["height"] * 2), "image/png")},
     )
+
+
+async def _draft_pointers(app: FastAPI, space: ApiSpace) -> str | None:
+    """Le fichier des pointeurs du processus dans le brouillon de l'administrateur."""
+    workdir = await admin_workdir(app, space)
+
+    def read(root: Path) -> str | None:
+        path = root / POINTERS
+        return path.read_text() if path.is_file() else None
+
+    found: str | None = await workdir.read_branch(
+        uuid.UUID(space.space_id), "work/principale", space.url, "x", None, read
+    )
+    return found
 
 
 async def _save(space: ApiSpace, content: str) -> None:
@@ -142,3 +170,53 @@ async def test_supprimer_le_cliche_puis_le_processus(
     done = await _publish(app, space, space.client, "Retire le processus")
     assert done.status_code == 200, done.text
     assert (await anonymous.get(second["path"])).status_code == 404
+
+
+async def test_exposer_un_processus_demande_de_modifier_la_cartographie(
+    app: FastAPI, space: ApiSpace, anonymous: AsyncClient
+) -> None:
+    """Ticket 61baa446 : les pointeurs d'un processus vont dans `cartographie/processus/`,
+    qu'écrit `cartographie:write`. Sans cette capacité, la liste reste lisible mais la
+    prise, le recadrage et la suppression sont refusés (403) sans rien écrire ; avec elle,
+    comme avant."""
+    _published(space)
+    taken = (await _take(space.client, space)).json()
+    before = _volume_state(app)
+    pointers = await _draft_pointers(app, space)
+    reader = await _as(
+        app, "lecteur@example.org", ["spaces:read", "cartographie:read", "diagrammes:expose"]
+    )
+    writer = await _as(
+        app,
+        "cartographe@example.org",
+        ["spaces:read", "cartographie:read", "cartographie:write", "diagrammes:expose"],
+    )
+    try:
+        listed = await _list(reader, space)
+        assert listed["can_expose"] is False
+        assert [i["id"] for i in listed["items"]] == [taken["id"]]
+        refused = await _take(reader, space)
+        assert refused.status_code == 403, refused.text
+        assert refused.json()["error"] == "forbidden"
+        image = png(FRAME["width"] * 2, FRAME["height"] * 2, fill=5)
+        reframed = await reader.put(
+            f"{_url(space)}/{taken['id']}",
+            data={"cadre": json.dumps(FRAME), "empreinte": listed["fingerprint"]},
+            files={"image": ("cliche.png", image, "image/png")},
+        )
+        assert reframed.status_code == 403, reframed.text
+        deleted = await reader.delete(
+            f"{_url(space)}/{taken['id']}", params={"genre": GENRE, "cle": KEY}
+        )
+        assert deleted.status_code == 403, deleted.text
+        assert _volume_state(app) == before
+        assert await _draft_pointers(app, space) == pointers
+        assert (await anonymous.get(taken["path"])).status_code == 200
+
+        mine = await _list(writer, space)
+        assert mine["can_expose"] is True
+        created = await _take(writer, space)
+        assert created.status_code == 201, created.text
+    finally:
+        await reader.aclose()
+        await writer.aclose()
