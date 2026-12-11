@@ -467,7 +467,9 @@ test('détail espace : affiche le diagramme réseau ferroviaire', async () => {
         viewed_branch_id: null,
       },
     },
-    '/api/spaces/s1/railmap?limit=200': {
+    // Ticket 37b89b0f : l'écran passe la branche montrée (ici la base, rien n'étant
+    // enregistré) à l'historique.
+    '/api/spaces/s1/railmap?limit=200&branch_id=b1': {
       body: {
         lines: [
           { ref: 'origin/main', name: 'main', slug: '', kind: 'root', lane: 0, shape: 'circle' },
@@ -484,7 +486,7 @@ test('détail espace : affiche le diagramme réseau ferroviaire', async () => {
         has_more: false,
       },
     },
-    '/api/spaces/s1/commits/h1': {
+    '/api/spaces/s1/commits/h1?branch_id=b1': {
       body: {
         sha: 'h1'.padEnd(40, '0'), short: 'h1', parents: [], author: 'A', date: '2026-01-01T00:00:00Z',
         committer: 'A', committed: '2026-01-01T00:00:00Z', subject: 'init', body: 'Premier import',
