@@ -32,13 +32,19 @@ pas le seul `nom`. Un processus et une décision montrent le `nom` de l'objet
 
 Un diagramme de datasets (ticket 91a40b5e) n'est pas un fichier : son empreinte porte sur
 le contenu généré (`content`, `snapshots/classes.py`), il dépend des domaines qu'il lit
-(`domains`) et suit son fichier de mise en page quand il est renommé (`relocate`).
+(`domains`) et suit son fichier de mise en page quand il est renommé (`relocate`). Ce
+contenu coûte à générer : son empreinte est mémorisée dans le processus (ticket 94ec5892),
+sous une clé faite du contenu des fichiers lus (`content_inputs`), jamais pour une durée :
+une entrée changée change la clé, une empreinte périmée ne peut pas être rendue. Plusieurs
+processus serveur ont chacun leur mémoire ; aucun ne rend de résultat faux.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import threading
+from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -147,6 +153,10 @@ class Genre:
     # Les domaines que lit un document généré : une publication qui touche l'un d'eux le
     # concerne.
     domains: Callable[[Path, str], frozenset[str]] | None = None
+    # La clé sous laquelle l'empreinte d'un document généré est mémorisée (ticket
+    # 94ec5892) : faite de tout ce que lit `content`, lu sous la racine ; None : ne pas
+    # mémoriser.
+    content_inputs: Callable[[Path, str], str | None] | None = None
     # La clé du document dont le fichier de pointeurs tient maintenant ce GUID (document
     # renommé, ses pointeurs l'ont suivi) ; None s'il n'a pas bougé.
     relocate: Callable[[Path, str, str], str | None] | None = None
@@ -366,6 +376,7 @@ GENRES: dict[str, Genre] = {
             classes.valid_key,
             lambda _path: None,
             content=classes.content,
+            content_inputs=classes.inputs_digest,
             domains=classes.domains_of,
             relocate=classes.relocate,
             write_pointers=classes.write_pointers,
@@ -379,14 +390,69 @@ def genre_of(slug: str) -> Genre | None:
     return GENRES.get(slug)
 
 
+class _Memo:
+    """Les empreintes de documents générés déjà calculées (ticket 94ec5892), par clé
+    d'entrées, les plus anciennes oubliées au-delà de `size`. Partagée par les fils
+    d'exécution du processus (`asyncio.to_thread`)."""
+
+    def __init__(self, size: int) -> None:
+        self.size = size
+        self._found: OrderedDict[str, str | None] = OrderedDict()
+        self._lock = threading.Lock()
+
+    def get(self, key: str) -> tuple[bool, str | None]:
+        with self._lock:
+            if key not in self._found:
+                return False, None
+            self._found.move_to_end(key)
+            return True, self._found[key]
+
+    def put(self, key: str, value: str | None) -> None:
+        with self._lock:
+            self._found[key] = value
+            self._found.move_to_end(key)
+            while len(self._found) > self.size:
+                self._found.popitem(last=False)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._found.clear()
+
+
+# Une entrée par diagramme et par état de ses fichiers : quelques centaines suffisent aux
+# diagrammes exposés d'un serveur ; chacune ne pèse que deux empreintes.
+_MEMO = _Memo(1024)
+
+
+def clear_fingerprint_memo() -> None:
+    _MEMO.clear()
+
+
+def _generated(
+    root: Path, genre: Genre, key: str, content: Callable[[Path, str], bytes | None]
+) -> str | None:
+    """L'empreinte d'un document généré, mémorisée sous la clé de ses entrées quand le
+    genre en donne une."""
+    inputs = genre.content_inputs(root, key) if genre.content_inputs is not None else None
+    memo = f"{genre.slug}\0{inputs}" if inputs is not None else None
+    if memo is not None:
+        known, found = _MEMO.get(memo)
+        if known:
+            return found
+    drawn = content(root, key)
+    result = None
+    if drawn is not None:
+        result = hashlib.sha256(f"{genre.slug}\0".encode() + drawn).hexdigest()
+    if memo is not None:
+        _MEMO.put(memo, result)
+    return result
+
+
 def fingerprint(root: Path, genre: Genre, key: str) -> str | None:
     """L'empreinte du contenu du document sous `root` ; None s'il n'y est pas. Un lien
     symbolique n'est jamais suivi (il pourrait viser un fichier du serveur)."""
     if genre.content is not None:
-        drawn = genre.content(root, key)
-        if drawn is None:
-            return None
-        return hashlib.sha256(f"{genre.slug}\0".encode() + drawn).hexdigest()
+        return _generated(root, genre, key, genre.content)
     files = genre.files(key)
     main = root / files[0]
     if main.is_symlink() or not main.is_file():

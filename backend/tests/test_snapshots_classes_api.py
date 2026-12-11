@@ -22,6 +22,8 @@ import yaml
 from fastapi import FastAPI
 from httpx import AsyncClient
 
+from ossie_studio.snapshots import classes as classes_module
+from ossie_studio.snapshots.genres import clear_fingerprint_memo
 from ossie_studio.sources.explorer import clear_caches
 from tests.space_fixture import ApiSpace, admin_workdir, make_api_space, set_credential
 from tests.test_contrats_api import _as
@@ -299,6 +301,85 @@ async def test_renommer_et_supprimer_des_diagrammes_exposes(
     done = await _publish(app, sp, sp.client, "Retire la vue")
     assert done.status_code == 200, done.text
     assert (await anonymous.get(f"/public/cliches/{vue_id}.png")).status_code == 404
+
+
+@pytest.fixture
+def drawings(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Les diagrammes générés pour une empreinte (le calcul coûteux, ticket 94ec5892)."""
+    clear_fingerprint_memo()
+    done: list[str] = []
+    real = classes_module._drawing
+
+    def counted(root: Path, target: classes_module.ClassTarget) -> object:
+        done.append(classes_module.key_of(target))
+        return real(root, target)
+
+    monkeypatch.setattr(classes_module, "_drawing", counted)
+    yield done
+    clear_fingerprint_memo()
+
+
+async def test_lectures_de_la_publication_sans_recalcul(
+    app: FastAPI, sp: ApiSpace, drawings: list[str]
+) -> None:
+    """Ticket 94ec5892. Critère 1 : deux lectures de l'état d'une même publication sans
+    changement, la seconde ne génère aucun diagramme. Critère 2 : une position déplacée ou
+    un schéma modifié, relus, sont recalculés et rendent le cliché « à resynchroniser ».
+    Critère 3 : un domaine cité par un diagramme ajouté qui change, le diagramme ajouté est
+    recalculé."""
+    await _published_domain(app, sp)
+    await _ventes(sp, "autre")
+    vue = (await sp.client.get(f"{sp.base}/domains/ventes/class-diagrams/vue-a")).json()
+    objects = [_ref(o["domain"], o["dataset"]) for o in vue["objects"]]
+    saved = await sp.client.put(
+        f"{sp.base}/domains/ventes/class-diagrams/vue-a",
+        json={"name": "Vue A", "objects": [*objects, _ref("autre", "Panier")], "links": []},
+    )
+    assert saved.status_code == 200, saved.text
+    published = await _publish(app, sp, sp.client, "Un domaine cité")
+    assert published.status_code == 200, published.text
+    taken = {key: await _take(sp, key) for key in KEYS}
+    published = await _publish(app, sp, sp.client, "Expose les diagrammes")
+    assert published.status_code == 200, published.text
+
+    # Une modification que l'image ne montre pas : la publication touche le domaine.
+    edited = await sp.client.patch(
+        f"{sp.base}/domains/ventes", json={"label": "Ventes", "description": "Autre texte."}
+    )
+    assert edited.status_code == 200, edited.text
+    drawings.clear()
+    assert (await _sync(sp.client, sp))["items"] == []
+    assert sorted(set(drawings)) == sorted(KEYS)
+    drawings.clear()
+    assert (await _sync(sp.client, sp))["items"] == []
+    assert drawings == []
+
+    # Critère 2 : une boîte déplacée dans le diagramme du domaine entier.
+    moved = await sp.client.put(
+        f"{sp.base}/domains/ventes/diagram/layout",
+        json={"positions": {"Client web": {"x": 40, "y": 60}}},
+    )
+    assert moved.status_code == 200, moved.text
+    drawings.clear()
+    sync = await _sync(sp.client, sp)
+    assert [(i["key"], i["state"]) for i in sync["items"]] == [("ventes", "stale")]
+    assert "ventes" in drawings
+    drawings.clear()
+    assert [i["key"] for i in (await _sync(sp.client, sp))["items"]] == ["ventes"]
+    assert drawings == []
+
+    # Critère 3 : un champ ajouté au dataset cité de l'autre domaine.
+    body = {**_dataset("Panier", "", "client", "total", consultable=False), "confirm": True}
+    changed = await sp.client.put(f"{sp.base}/domains/autre/datasets/Panier", json=body)
+    assert changed.status_code == 200, changed.text
+    drawings.clear()
+    sync = await _sync(sp.client, sp)
+    assert sorted((i["key"], i["state"]) for i in sync["items"]) == [
+        ("ventes", "stale"),
+        ("ventes:vue-a", "stale"),
+    ]
+    assert drawings.count("ventes:vue-a") >= 1
+    assert {i["id"] for i in sync["items"]} == {taken["ventes"]["id"], taken["ventes:vue-a"]["id"]}
 
 
 async def _try_take(client: AsyncClient, sp: ApiSpace, key: str, fingerprint: str) -> Any:

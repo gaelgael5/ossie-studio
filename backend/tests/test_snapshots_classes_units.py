@@ -8,6 +8,7 @@ vont dans le fichier de mise en page du diagramme, pas dans un fichier de plus."
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 import pytest
@@ -30,14 +31,22 @@ from ossie_studio.domains.documents import (
     write_layout,
 )
 from ossie_studio.domains.manual import DatasetInput, FieldInput, save_manual_dataset
+from ossie_studio.snapshots import classes as classes_module
 from ossie_studio.snapshots.classes import (
+    inputs_digest,
     parse_key,
     pointers_path,
     relocate,
     touched_domains,
     valid_key,
 )
-from ossie_studio.snapshots.genres import CLASSES, GENRES, document_of, fingerprint
+from ossie_studio.snapshots.genres import (
+    CLASSES,
+    GENRES,
+    clear_fingerprint_memo,
+    document_of,
+    fingerprint,
+)
 from ossie_studio.snapshots.pointers import read_pointers
 from ossie_studio.snapshots.store import Snapshot, SnapshotStore
 from ossie_studio.snapshots.sync import (
@@ -325,6 +334,131 @@ def test_diagramme_absent_ou_illisible(tmp_path: Path) -> None:
     (tmp_path / "domaines" / "ventes.domain.yaml").write_text("{ pas du yaml", encoding="utf-8")
     broken = fingerprint(tmp_path, GENRE, "ventes")
     assert broken is not None and broken == fingerprint(tmp_path, GENRE, "ventes")
+
+
+# --- Empreinte mémorisée (ticket 94ec5892) ---------------------------------------------
+
+
+@pytest.fixture
+def drawings(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Les diagrammes générés pour une empreinte (le calcul coûteux), par clé ; la mémoire
+    des empreintes part vide."""
+    clear_fingerprint_memo()
+    done: list[str] = []
+    real = classes_module._drawing
+
+    def counted(root: Path, target: classes_module.ClassTarget) -> object:
+        done.append(classes_module.key_of(target))
+        return real(root, target)
+
+    monkeypatch.setattr(classes_module, "_drawing", counted)
+    yield done
+    clear_fingerprint_memo()
+
+
+def test_empreinte_memorisee_meme_contenu_un_seul_calcul(
+    tmp_path: Path, drawings: list[str]
+) -> None:
+    """Critère 1 : le même contenu ne se calcule qu'une fois, quelle que soit la copie qui le
+    porte (la vue publiée et celle du brouillon ont souvent les mêmes fichiers)."""
+    root = tmp_path / "a"
+    _written(root)
+    _autre(root)
+    _added(root)
+    first = _prints(root)
+    assert sorted(drawings) == sorted(first)
+    drawings.clear()
+    assert _prints(root) == first
+    assert drawings == []
+    copy = tmp_path / "b"
+    shutil.copytree(root, copy)
+    assert _prints(copy) == first
+    assert drawings == []
+    # Les GUID ne sont pas du contenu, mais ils sont dans un fichier lu : le recalcul a
+    # lieu, et donne la même empreinte.
+    write_diagram_pointers(root, "ventes.class.yaml", [ID1])
+    assert fingerprint(root, GENRE, "ventes") == first["ventes"]
+
+
+def _fresh(root: Path) -> dict[str, str | None]:
+    """Les empreintes recalculées sans mémoire : ce que la mémoire doit rendre."""
+    clear_fingerprint_memo()
+    found = _prints(root)
+    clear_fingerprint_memo()
+    return found
+
+
+def test_empreinte_memorisee_jamais_perimee(tmp_path: Path, drawings: list[str]) -> None:
+    """Critères 2 et 3 : chaque entrée qui change le contenu généré change la clé de la
+    mémoire. Après chaque changement, l'empreinte rendue (mémoire remplie juste avant) est
+    celle d'un calcul sans mémoire."""
+    _written(tmp_path)
+    _autre(tmp_path)
+    _added(tmp_path)
+    commande = DatasetInput(
+        "Commande", source="crm.commande",
+        fields=[FieldInput("id", "id"), FieldInput("client_id", "client_id"),
+                FieldInput("total", "total")],
+    )  # fmt: skip
+
+    def schema_change() -> None:
+        domain = _domain(tmp_path)
+        save_manual_dataset(domain, commande, "Commande")
+        write_domain(tmp_path, domain)
+
+    def cited_domain_change() -> None:
+        other = _domain(tmp_path, "autre")
+        save_manual_dataset(other, commande, "Commande")
+        write_domain(tmp_path, other)
+
+    def removed_dataset() -> None:
+        domain = _domain(tmp_path)
+        remove_dataset(domain, "Commande")
+        write_domain(tmp_path, domain)
+
+    changes = [
+        ("position d'une boîte (domaine entier)", lambda: write_layout(
+            tmp_path, _domain(tmp_path), POSITIONS)),
+        ("position d'une boîte (dataset)", lambda: write_layout(
+            tmp_path, _domain(tmp_path), POSITIONS, "Client web")),
+        ("position d'une boîte (diagramme ajouté)", lambda: write_added_layout(
+            tmp_path, _domain(tmp_path), "vue-a", {"ventes/Client web": {"x": 5, "y": 6}})),
+        ("schéma d'un dataset montré", schema_change),
+        ("domaine cité par un diagramme ajouté", cited_domain_change),
+        ("dataset retiré", removed_dataset),
+        ("fichier de mise en page retiré", lambda: (
+            tmp_path / "domaines" / "ventes.class.yaml").unlink()),
+        ("domaine illisible", lambda: (tmp_path / "domaines" / "ventes.domain.yaml").write_text(
+            "{ pas du yaml", encoding="utf-8")),
+    ]  # fmt: skip
+    for label, change in changes:
+        before = _prints(tmp_path)
+        change()
+        drawings.clear()
+        after = _prints(tmp_path)
+        assert after == _fresh(tmp_path), label
+        assert after != before, label
+        assert drawings, label
+
+
+def test_empreinte_memorisee_cle_des_entrees(tmp_path: Path) -> None:
+    """La clé de la mémoire : les fichiers que lit le diagramme (ceux de son domaine, et des
+    domaines cités par un diagramme ajouté), par leur contenu ; rien pour une clé invalide.
+    Un fichier d'un autre domaine n'y entre pas."""
+    _written(tmp_path)
+    _autre(tmp_path)
+    _added(tmp_path)
+    assert inputs_digest(tmp_path, "Ventes/../x") is None
+    keys = ("ventes", "ventes/Commande", "ventes:vue-a")
+    before = {key: inputs_digest(tmp_path, key) for key in keys}
+    assert None not in before.values() and len(set(before.values())) == 3
+    other = _domain(tmp_path, "autre")
+    other.description = "Autre texte."
+    write_domain(tmp_path, other)
+    after = {key: inputs_digest(tmp_path, key) for key in keys}
+    assert after["ventes"] == before["ventes"]
+    assert after["ventes/Commande"] == before["ventes/Commande"]
+    assert after["ventes:vue-a"] != before["ventes:vue-a"]
 
 
 def test_domaines_touches_par_une_publication() -> None:

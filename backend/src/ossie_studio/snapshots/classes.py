@@ -18,6 +18,13 @@ La clé d'un diagramme dit lequel, comme l'écran l'ouvre :
 Un nom de domaine n'a ni `/` ni `:` : le premier de ces signes dit le genre de diagramme,
 même si le nom du dataset en porte un.
 
+Calculer ce contenu coûte : environ 0,3 s pour un domaine de 200 datasets, une seconde pour
+un diagramme ajouté qui cite deux tels domaines. L'empreinte est donc mémorisée (ticket
+94ec5892, `genres.fingerprint`) sous la clé `inputs_digest` : le contenu de chacun des
+fichiers que lit le diagramme. Le contenu généré ne dépend que d'eux (le domaine se lit
+dans ses seuls fichiers de `domaines/`, `documents.domain_from`) : même clé, même contenu,
+quelle que soit la copie qui les porte.
+
 Une publication touche un diagramme quand elle touche un fichier d'un domaine qu'il lit
 (`domains_of`) ; seuls les diagrammes exposés de la branche sont alors relus. Renommer un
 dataset ou un diagramme ajouté renomme son fichier de mise en page, et ses GUID le suivent
@@ -27,6 +34,7 @@ garde son lien.
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -159,6 +167,30 @@ def content(root: Path, key: str) -> bytes | None:
     diagram, positions = drawn
     shown = {"diagramme": diagram.digest, "annexe": diagram.extend(positions)}
     return json.dumps(shown, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")
+
+
+def inputs_digest(root: Path, key: str) -> str | None:
+    """La clé sous laquelle l'empreinte du diagramme est mémorisée (ticket 94ec5892) : sa
+    clé, et le nom et le contenu de chaque fichier des domaines qu'il lit (`domains_of`) :
+    `<domaine>.domain.yaml`, ses datasets et leurs extensions, ses mises en page et ses
+    diagrammes ajoutés. Tout ce que lit `content` est parmi eux : un changement d'une entrée
+    (schéma d'un dataset, position d'une boîte, domaine cité) change la clé, et l'empreinte
+    est recalculée. Un fichier en trop (le diagramme d'un autre dataset) ne fait qu'un
+    recalcul de plus, jamais une empreinte périmée. Les fichiers se listent comme le
+    domaine se lit (`domain_file_names`, aucun lien symbolique). None : clé invalide ou
+    fichier illisible, rien n'est mémorisé."""
+    if parse_key(key) is None:
+        return None
+    digest = hashlib.sha256(f"{key}\0".encode())
+    for domain in sorted(domains_of(root, key)):
+        digest.update(f"\x01{domain}\0".encode())
+        for name in domain_file_names(root, domain):
+            try:
+                data = (root / DOMAINS_DIR / name).read_bytes()
+            except OSError:
+                return None
+            digest.update(f"{name}\0{len(data)}\0".encode() + hashlib.sha256(data).digest())
+    return digest.hexdigest()
 
 
 def domains_of(root: Path, key: str) -> frozenset[str]:
