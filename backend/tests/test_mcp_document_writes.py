@@ -921,3 +921,25 @@ async def test_depot_avec_champ_calcule_ne_fige_pas_le_serveur(
     assert not error, body
     assert pause < _SLOW / 2, f"boucle prise {pause:.2f} s pendant le dépôt"
 
+
+async def test_migration_du_brouillon_en_echec_refus_nomme_pour_l_agent(
+    app: FastAPI, space: ApiSpace
+) -> None:
+    """Ticket 6eedfa6c : une migration de format du brouillon qui échoue (le repère
+    `cartographie/format.yaml` est un dossier dans Git) rend à l'agent le refus nommé de
+    l'écran, `draft_migration_failed`, avec le fichier en cause et sans chemin du serveur ;
+    rien n'est écrit. Avant : erreur générique de l'outil."""
+    from ossie_studio.cartographie.format import FORMAT_PATH
+
+    forge_edit(space, {f"{FORMAT_PATH}/note.txt": "un dossier à la place du repère\n"})
+    result = await call_tool(
+        app, AGENT, "write_documents", _ids(space, message="Atelier ventes", documents=[ROLE])
+    )
+    assert result.is_error
+    body = json.loads(result.content[0].text)
+    assert body["error"] == "draft_migration_failed"
+    assert body["path"] == FORMAT_PATH
+    assert body["detail"] and str(space.tmp) not in body["detail"]
+    async with app.state.pool.acquire() as conn:
+        drafts = await conn.fetchval("SELECT count(*) FROM drafts")
+    assert drafts == 0

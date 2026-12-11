@@ -116,6 +116,21 @@ async def db_save_loaded(
     )
 
 
+async def db_save_corrected(
+    conn: asyncpg.Connection, publication_id: uuid.UUID, loaded: dict[str, str | None], head: str
+) -> None:
+    """Après des corrections poussées : le contenu chargé et la tête, sans toucher au
+    brouillon de traitement retenu (ticket 45250f63 : il a pu être recréé, et repris par
+    `drafts.store._claim_for_review`, pendant que les corrections partaient)."""
+    await conn.execute(
+        "UPDATE publication_reviews SET loaded = $2::jsonb, head = $3, heartbeat_at = now() "
+        "WHERE publication_id = $1",
+        publication_id,
+        json.dumps(loaded),
+        head,
+    )
+
+
 async def db_touch(
     conn: asyncpg.Connection, publication_id: uuid.UUID, reviewer_id: uuid.UUID
 ) -> bool:

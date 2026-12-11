@@ -152,6 +152,25 @@ async def db_list_object_states(
     ]
 
 
+async def _claim_for_review(
+    conn: asyncpg.Connection, user_id: uuid.UUID, branch_id: uuid.UUID, draft_id: uuid.UUID
+) -> None:
+    """Ticket 45250f63 : un brouillon créé pendant que la personne traite une publication
+    de la branche est son brouillon de traitement, si celui qui avait été chargé a disparu
+    (fusion « publié » ou correction qui ramène tout au publié) ou n'a jamais existé.
+    `end_review` le reconnaît alors et le vide à la fin du traitement. Un brouillon d'une
+    autre personne, ou d'une autre branche, n'est jamais pris ; le brouillon chargé, tant
+    qu'il existe, reste le seul brouillon de la personne sur la branche (ticket 64a91c1c)."""
+    await conn.execute(
+        "UPDATE publication_reviews r SET draft_id = $3 FROM publications p "
+        "WHERE r.publication_id = p.id AND r.reviewer_id = $1 AND p.branch_id = $2 "
+        "AND (r.draft_id IS NULL OR NOT EXISTS (SELECT 1 FROM drafts d WHERE d.id = r.draft_id))",
+        user_id,
+        branch_id,
+        draft_id,
+    )
+
+
 async def db_replace_draft(
     conn: asyncpg.Connection,
     *,
@@ -185,6 +204,7 @@ async def db_replace_draft(
                 head_commit,
             )
             draft = Draft.from_row(row)
+            await _claim_for_review(conn, user_id, branch_id, draft.id)
             known: dict[str, str | None] = {}
         else:
             rows = await conn.fetch(
@@ -263,6 +283,7 @@ async def db_set_objects(
                 head_commit,
             )
             draft = Draft.from_row(row)
+            await _claim_for_review(conn, user_id, branch_id, draft.id)
         await conn.execute(
             "DELETE FROM draft_objects WHERE draft_id = $1 AND NOT (path = ANY($2::text[]))",
             draft.id,
