@@ -1,0 +1,43 @@
+semantic_model:
+- datasets:
+  - fields:
+    - expression:
+        dialects:
+        - dialect: ANSI_SQL
+          expression: Code
+      name: Code
+    - expression:
+        dialects:
+        - dialect: ANSI_SQL
+          expression: ArticleCode
+      name: ArticleCode
+    name: Panier
+    source: raw:depot-essai/panier.schema.yaml
+  - fields:
+    - expression:
+        dialects:
+        - dialect: ANSI_SQL
+          expression: Code
+      name: Code
+    name: Article
+    primary_key:
+    - Code
+    source: raw:depot-essai/article.schema.yaml
+  description: Des datasets consultables et virtuels.
+  metrics:
+  - description: Nombre de paniers.
+    expression:
+      dialects:
+      - dialect: ANSI_SQL
+        expression: COUNT(Panier.Code)
+    name: nb_paniers
+  name: mixte
+  relationships:
+  - from: Panier
+    from_columns:
+    - ArticleCode
+    name: panier_article
+    to: Article
+    to_columns:
+    - Code
+version: 0.1.1

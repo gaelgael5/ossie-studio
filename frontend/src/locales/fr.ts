@@ -6489,6 +6489,15 @@ export const fr = {
     domainEditBusy: 'Enregistrement…',
     domainSlugFixed: 'il nomme les fichiers et ne se modifie pas.',
     domainDelete: 'Supprimer le domaine',
+    // Document Ossie complet du domaine, assemblé à la demande (ticket 02705240).
+    domainOssieDownload: 'Télécharger le document Ossie',
+    domainOssieDownloading: 'Préparation du document…',
+    domainOssieKind: 'Document Ossie à télécharger',
+    domainOssieKinds: {
+      consultable: 'Datasets consultables ({{file}})',
+      virtual: 'Datasets virtuels ({{file}})',
+    },
+    domainOssieNone: 'Pas de document Ossie : le domaine n’a aucun dataset, et la norme en demande au moins un.',
     domainDeleteConfirm:
       'Supprimer le domaine « {{name}} » ? Ses fichiers sont retirés de votre brouillon (récupérables dans l’historique Git) ; les assets restent retenus.',
     domainConsultableTitle: 'Datasets consultables ({{count}})',
@@ -8347,6 +8356,8 @@ export const fr = {
       domain_name_taken: 'Un domaine « {{name}} » existe déjà.',
       domain_dataset_not_found: 'Dataset introuvable dans ce domaine : {{name}}.',
       domain_invalid: 'Domaine invalide : {{detail}}.',
+      domain_ossie_empty:
+        'Pas de document Ossie {{detail}} : le domaine n’a aucun dataset de cette sorte, et la norme en demande au moins un.',
       dataset_name_taken: 'Deux datasets portent le même nom : {{detail}}.',
       relationship_cross_document:
         'Une relation ne peut pas relier un dataset consultable et un dataset virtuel ({{detail}}).',

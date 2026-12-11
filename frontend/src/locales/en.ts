@@ -6477,6 +6477,15 @@ export const en = {
     domainEditBusy: 'Saving…',
     domainSlugFixed: 'it names the files and cannot be changed.',
     domainDelete: 'Delete the domain',
+    // Full Ossie document of the domain, assembled on demand (ticket 02705240).
+    domainOssieDownload: 'Download the Ossie document',
+    domainOssieDownloading: 'Preparing the document…',
+    domainOssieKind: 'Ossie document to download',
+    domainOssieKinds: {
+      consultable: 'Queryable datasets ({{file}})',
+      virtual: 'Virtual datasets ({{file}})',
+    },
+    domainOssieNone: 'No Ossie document: the domain has no dataset, and the standard requires at least one.',
     domainDeleteConfirm:
       'Delete domain “{{name}}”? Its files are removed from your draft (recoverable from the Git history); the assets stay retained.',
     domainConsultableTitle: 'Queryable datasets ({{count}})',
@@ -8331,6 +8340,7 @@ export const en = {
       domain_name_taken: 'A domain “{{name}}” already exists.',
       domain_dataset_not_found: 'Dataset not found in this domain: {{name}}.',
       domain_invalid: 'Invalid domain: {{detail}}.',
+      domain_ossie_empty: 'No Ossie document {{detail}}: the domain has no dataset of that kind, and the standard requires at least one.',
       dataset_name_taken: 'Two datasets have the same name: {{detail}}.',
       relationship_cross_document:
         'A relationship cannot link a queryable dataset and a virtual dataset ({{detail}}).',

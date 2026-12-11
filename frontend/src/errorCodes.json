@@ -467,6 +467,7 @@
   "domain_name_taken",
   "domain_dataset_not_found",
   "domain_invalid",
+  "domain_ossie_empty",
   "dataset_name_taken",
   "relationship_cross_document",
   "relationship_columns_mismatch",

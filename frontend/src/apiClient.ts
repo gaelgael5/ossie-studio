@@ -104,6 +104,14 @@ async function apiDownload(path: string, form: FormData): Promise<Blob> {
   return reached(() => response.blob())
 }
 
+/** Un fichier rendu par une lecture (GET) : la vue choisie pour la branche s'applique, comme
+ * pour `apiFetch` ; une erreur reste du JSON. */
+async function apiGetBlob(path: string): Promise<Blob> {
+  const response = await send(withDraftView(governancePath(path), 'GET'))
+  if (!response.ok) throw new ApiRequestError(apiErrorBody(await readJson(response), response.status), response.status)
+  return reached(() => response.blob())
+}
+
 export interface SessionUser {
   email: string
   role: string
@@ -2204,6 +2212,13 @@ export interface DomainDetail extends DomainSummary {
   metrics?: DomainMetric[]
   /** Types de champ proposés (liste d'Ossie 0.3), servis par le serveur. */
   datatypes: string[]
+}
+/** Document Ossie complet d'un domaine (ticket 02705240) : ses datasets consultables, ou
+ * ses datasets virtuels. */
+export type DomainOssieKind = 'consultable' | 'virtual'
+/** Nom du fichier téléchargé, le même que celui que le serveur donne (validé par Gael). */
+export function ossieDocumentName(domain: string, kind: DomainOssieKind): string {
+  return kind === 'consultable' ? `${domain}.ossie.yaml` : `${domain}.virtuel.ossie.yaml`
 }
 export interface DomainLink {
   id: string
@@ -8207,6 +8222,11 @@ export const api = {
   getDomain: (spaceId: string, branchId: string, name: string) =>
     apiFetch<DomainDetail>(
       `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}`,
+    ),
+  // Document Ossie complet du domaine, assemblé à la demande et jamais écrit (ticket 02705240).
+  getDomainOssieDocument: (spaceId: string, branchId: string, name: string, kind: DomainOssieKind) =>
+    apiGetBlob(
+      `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}/ossie-document?kind=${kind}`,
     ),
   // `view` impose la vue lue (cliché d'un diagramme de datasets, ticket 91a40b5e) : la version
   // publiée pour le prendre, le brouillon pour le recalculer à la publication.
