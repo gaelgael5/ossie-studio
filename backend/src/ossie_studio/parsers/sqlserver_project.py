@@ -728,13 +728,18 @@ class _Project:
     def object_key(self, *parts: str) -> str:
         """Clé d'un objet du projet : **toujours** préfixée par le nom du projet
         (décision de Gael, ticket 1986dd5d) — `A/A.sqlproj`, `dbo.Client` →
-        `a-dbo-client`. Deux projets d'une source sont deux bases : sans le préfixe,
+        `a.dbo.client`. Deux projets d'une source sont deux bases : sans le préfixe,
         leurs tables homonymes étaient fondues en un objet aux colonnes mélangées.
         « Toujours », et non en cas d'homonymie seulement : la clé d'une table ne
         change pas le jour où un autre projet de la source en déclare une de même nom.
         Le nom du projet (celui du fichier, comme le module) et non son chemin : la
-        clé reste lisible ; deux projets de même nom donnent `key_collision`."""
-        return _slug(".".join(p for p in (self.name, *parts) if p))
+        clé reste lisible ; deux projets de même nom donnent `key_collision`.
+
+        Chaque nom passe par `_slug` et les points qui les séparent sont gardés, comme
+        pour les objets d'une base (décision de Gael du 11/12/2026, ticket 37a9e957) :
+        `dbo.a_b` (`a.dbo.a-b`) et `dbo_a.b` (`a.dbo-a.b`) ne se confondent plus ; la
+        casse (`dbo.Order`, `dbo.order`) reste une collision."""
+        return ".".join(_slug(p) for p in (self.name, *parts) if p)
 
 
 class SqlServerProjectParser:
@@ -755,7 +760,9 @@ class SqlServerProjectParser:
     # les tables et vues déjà collectées changent de clé, d'où la relecture.
     # 1.5 : `Include` / `Remove` à plusieurs éléments séparés par `;` (ticket
     # 28c3041c) ; les projets déjà collectés sont relus pour retrouver ces tables.
-    version = f"1.5-sqlglot{_pkg_version('sqlglot')}"
+    # 1.6 : clés qui gardent les points entre projet, schéma et objet (ticket 37a9e957,
+    # décision de Gael du 11/12/2026) : toutes les tables et vues changent de fichier.
+    version = f"1.6-sqlglot{_pkg_version('sqlglot')}"
 
     def globs(self) -> list[str]:
         return list(_GLOBS)
@@ -991,7 +998,7 @@ class SqlServerProjectParser:
         if not proj_files:
             plan.errors.append(PluginError(source="(projet)", cause="no_sqlproj"))
             # Sans `.sqlproj`, aucun nom de projet : les clés restent sans préfixe
-            # (`dbo-t`). Repli voulu (ticket 1986dd5d) : un préfixe inventé (le dossier,
+            # (`dbo.t`). Repli voulu (ticket 1986dd5d) : un préfixe inventé (le dossier,
             # « projet ») changerait au premier `.sqlproj` ajouté, sans être plus juste.
             return [_Project("", "", "", frozenset(all_sql))]
         projects: list[_Project] = []
@@ -1221,8 +1228,9 @@ def _normalized(obj: _Obj, json_cols: dict[str, str], project: str) -> dict[str,
     extra: dict[str, Any] = {"x-engine": "sqlserver", "x-source": sources}
     # Une clé étrangère vise une table de **sa** base, donc de son projet (critère 3 du
     # ticket 1986dd5d) : `x-references.table` porte le nom du projet (`A.dbo.Client`).
-    # L'explorateur et les domaines retrouvent la cible en slugifiant ce nom ; `dbo.Client`
-    # seul ne désignerait plus aucun fichier une fois les clés préfixées.
+    # L'explorateur et les domaines retrouvent la cible par `sql_extract.table_keys`
+    # (`a.dbo.client`) ; `dbo.Client` seul ne désignerait plus aucun fichier une fois les
+    # clés préfixées.
     foreign_keys = [
         {**fk, "ref_schema": f"{project}.{fk['ref_schema']}"} if project else fk
         for fk in obj.foreign_keys

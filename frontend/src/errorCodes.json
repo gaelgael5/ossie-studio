@@ -743,6 +743,7 @@
   "import_api_oauth2_token_invalid_response",
   "import_api_oauth2_token_unreachable",
   "import_api_address_forbidden",
+  "import_api_hosts_invalid",
   "companion_unknown",
   "companion_not_accepted",
   "companion_token_missing",

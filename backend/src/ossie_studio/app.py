@@ -105,6 +105,7 @@ from ossie_studio.api.drafts import router as api_drafts_router
 from ossie_studio.api.export_theme import router as api_export_theme_router
 from ossie_studio.api.governance import certifications_router as api_certifications_router
 from ossie_studio.api.governance import router as api_governance_router
+from ossie_studio.api.import_api_hosts import router as api_import_api_hosts_router
 from ossie_studio.api.import_contracts import router as api_import_contracts_router
 from ossie_studio.api.jslt_editor import JSLT_EDITOR_PATH
 from ossie_studio.api.jslt_editor import router as api_jslt_editor_router
@@ -454,6 +455,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_signup_settings_router)
     app.include_router(api_signup_configs_router)
     app.include_router(api_public_url_router)
+    app.include_router(api_import_api_hosts_router)
     app.include_router(api_signup_router)
     app.include_router(api_oidc_router)
     app.include_router(api_connections_router)

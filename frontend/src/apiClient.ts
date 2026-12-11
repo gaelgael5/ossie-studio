@@ -8382,6 +8382,11 @@ export const api = {
     apiFetch<{ title: string }>('/api/app-title', { method: 'PUT', body: JSON.stringify({ title }) }),
   savePublicUrl: (publicUrl: string) =>
     apiFetch<PublicUrlState>('/api/public-url', { method: 'PUT', body: JSON.stringify({ public_url: publicUrl }) }),
+  /** Adresses internes admises des imports par API (ticket 5172f09c) : noms d'hôte,
+   * adresses IP ou plages d'un réseau privé ; vide, adresses publiques seulement. */
+  getImportApiHosts: () => apiFetch<{ hosts: string[] }>('/api/import-api-hosts'),
+  saveImportApiHosts: (hosts: string[]) =>
+    apiFetch<{ hosts: string[] }>('/api/import-api-hosts', { method: 'PUT', body: JSON.stringify({ hosts }) }),
   setSetting: (key: string, value: number) =>
     apiFetch<AppSetting>(`/api/settings/${encodeURIComponent(key)}`, {
       method: 'PUT',

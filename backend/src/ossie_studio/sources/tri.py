@@ -27,10 +27,11 @@ _RULE_KEYS = {"target", "pattern", "kind", "label"}
 # écrite dans le schéma raw : le lecteur la pose sur le schéma réduit qu'il donne aux
 # règles (`with_sql_schema`), d'après le manifeste technique de la collecte, qui garde
 # la clé `schéma.objet` de chaque objet d'une base (`sql_extract.sql_schemas`). Le `$id`
-# ne peut pas servir (ticket ad8e0181) : l'extracteur y remplace le point par `-`, et
-# `raw-sales-orders` est aussi bien `RAW.SALES_ORDERS` que `RAW_SALES.ORDERS`. L'écrire
-# dans raw changerait le format et ferait recollecter toutes les sources base :
-# décision laissée à Gael.
+# ne peut pas servir (ticket ad8e0181) : il garde bien le point depuis le ticket 37a9e957
+# (`raw.sales-orders`), mais chaque nom y est passé par `_slug` (casse et ponctuation
+# perdues : `RAW_SALES` y devient `raw-sales`) et un nom peut lui-même contenir un
+# point. Le manifeste garde le nom exact du catalogue. L'écrire dans raw changerait le
+# format : décision laissée à Gael.
 SQL_SCHEMA_KEY = "x-sql-schema"
 
 # Ticket 7d4d4efa, d'après la décision de Gael du 9 décembre 2026 pour les motifs de la

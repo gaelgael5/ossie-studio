@@ -33,7 +33,7 @@ from urban_http import AuthSpec
 
 from ossie_studio.companions import mcp_net
 from ossie_studio.crypto import SecretValue
-from ossie_studio.imports import api_send, rest
+from ossie_studio.imports import api_send, internal_hosts, rest
 from ossie_studio.imports.api_auth import AuthSettings, parse_auth
 from ossie_studio.imports.api_pages import fetch_pages
 from ossie_studio.imports.graphql_api import call as graphql_call
@@ -44,7 +44,7 @@ from ossie_studio.imports.rest_request import RestRequestError, parse_request
 from ossie_studio.referentiels.model import dump_model
 from ossie_studio.referentiels.repo import model_path, values_path
 from ossie_studio.referentiels.values import dump_values
-from tests.conftest import create_plain_user, login
+from tests.conftest import bootstrap_admin, create_plain_user, login
 from tests.space_fixture import ApiSpace, forge_edit, make_api_space
 from tests.test_import_rest import CARTO_TYPE, MODEL, PAYS_TEMPLATE, _carto, _publish, _ref
 
@@ -71,6 +71,8 @@ class Net:
     asked: list[str] = field(default_factory=list)
     # Les connexions tentées : (adresse, port).
     connects: list[tuple[str, int]] = field(default_factory=list)
+    # Les adresses servies par le faux serveur du test ; les autres : réseau coupé.
+    routed: set[str] = field(default_factory=lambda: {PUBLIC})
 
 
 def _infos(addresses: list[str], port: int) -> list[Any]:
@@ -127,7 +129,7 @@ def net(dns: Net, monkeypatch: pytest.MonkeyPatch) -> Net:
         backend: httpcore2.AnyIOBackend, host: str, port: int, **kwargs: Any
     ) -> httpcore2.AsyncNetworkStream:
         dns.connects.append((host, port))
-        if host != PUBLIC:
+        if host not in dns.routed:
             raise httpcore2.ConnectError("réseau coupé dans les tests")
         return await original(backend, "127.0.0.1", port, **kwargs)
 
@@ -277,9 +279,12 @@ def _oauth(token_url: str) -> AuthSpec:
 
 
 def test_transport_de_production_par_defaut() -> None:
-    """Aucun réglage ne lève la garde : sans remplacement par un test, l'envoi passe par
-    le transport gardé des MCP supplémentaires."""
-    assert api_send.transport_factory is mcp_net.GuardedTransport
+    """Sans remplacement par un test, l'envoi passe par le transport gardé des MCP
+    supplémentaires ; hors d'un appel lancé par `admitting`, aucune adresse interne
+    n'est admise (ticket 5172f09c)."""
+    assert api_send.transport_factory is api_send._guarded_transport
+    assert isinstance(api_send.transport_factory(), mcp_net.GuardedTransport)
+    assert api_send._admitted.get() is None
 
 
 @pytest.mark.parametrize(
@@ -644,6 +649,170 @@ def test_adresse_avec_identifiant_ou_illisible_refusee_a_la_lecture(url: str) ->
     assert (auth.value.code, auth.value.field) == ("import_api_auth_invalid", "auth.token_url")
 
 
+# --- Adresses internes admises par l'administrateur (décision de Gael du 11/12/2026) -------
+
+INTERNAL = "10.20.1.5"
+
+
+def _admitted(*entries: str) -> internal_hosts.AdmittedHosts:
+    return internal_hosts.admitted_from(internal_hosts.parse_entries(entries))
+
+
+def _call_admitted(admitted: internal_hosts.AdmittedHosts, request: Any, auth: Any = None) -> Any:
+    return api_send.admitting(admitted, call, request, auth)
+
+
+@pytest.mark.parametrize(
+    ("given", "kept"),
+    [
+        ("api.interne.exemple", "api.interne.exemple"),
+        (" API.Interne.Exemple. ", "api.interne.exemple"),
+        ("10.20.1.5", "10.20.1.5"),
+        ("10.20.1.5/32", "10.20.1.5"),
+        ("10.20.1.9/16", "10.20.0.0/16"),
+        ("172.16.0.0/12", "172.16.0.0/12"),
+        ("192.168.4.0/24", "192.168.4.0/24"),
+        ("100.64.0.1", "100.64.0.1"),
+        ("fd00:1::/64", "fd00:1::/64"),
+    ],
+)
+def test_liste_entree_acceptee_et_mise_en_forme(given: str, kept: str) -> None:
+    assert internal_hosts.parse_entries([given, "", kept]) == [kept]
+
+
+@pytest.mark.parametrize(
+    "given",
+    [
+        "127.0.0.1",
+        "127.0.0.0/8",
+        "::1",
+        "169.254.169.254",
+        "169.254.0.0/16",
+        "fe80::1",
+        "0.0.0.0",  # noqa: S104 - une entrée refusée, aucune écoute
+        "224.0.0.1",
+        "8.8.8.8",
+        "93.184.216.0/24",
+        "10.0.0.0/7",
+        "::ffff:10.0.0.1",
+        "2130706433",
+        "10.1",
+        "*.interne.exemple",
+        "http://api.interne.exemple",
+        "api_interne.exemple",
+        "-api.exemple",
+        "a..b",
+        "x" * 300,
+    ],
+)
+def test_liste_entree_refusee_nommee(given: str) -> None:
+    with pytest.raises(internal_hosts.HostsError) as refused:
+        internal_hosts.parse_entries(["api.interne.exemple", given])
+    assert refused.value.entries == [given.strip()[: internal_hosts.MAX_ENTRY]]
+
+
+def test_liste_de_plus_de_cent_entrees_refusee() -> None:
+    entries = [f"10.0.{i // 250}.{i % 250}" for i in range(internal_hosts.MAX_ENTRIES + 1)]
+    with pytest.raises(internal_hosts.HostsError):
+        internal_hosts.parse_entries(entries)
+    assert len(internal_hosts.parse_entries(entries[:-1])) == internal_hosts.MAX_ENTRIES
+
+
+def test_api_interne_admise_par_son_nom_connexion_vers_l_adresse_verifiee(
+    net: Net, api: FakeApi
+) -> None:
+    net.table["api.interne.exemple"] = [[INTERNAL]]
+    net.routed.add(INTERNAL)
+    request = parse_request({"url": api.url("/pays", "api.interne.exemple")})
+    answer = _call_admitted(_admitted("api.interne.exemple"), request)
+    assert answer.status == 200 and json.loads(answer.content) == PAYS
+    assert net.connects == [(INTERNAL, api.port)]
+    # Hors de l'appel admis, la règle stricte revient : refus, aucune connexion de plus.
+    assert api_send._admitted.get() is None
+    refused = _refused(lambda: call(request, None))
+    assert (refused.code, refused.detail) == (FORBIDDEN, {"host": "api.interne.exemple"})
+    assert net.connects == [(INTERNAL, api.port)]
+
+
+def test_api_interne_admise_par_sa_plage_quel_que_soit_le_nom(net: Net, api: FakeApi) -> None:
+    net.table["autre.interne.exemple"] = [["10.20.9.9"]]
+    net.routed |= {INTERNAL, "10.20.9.9"}
+    admitted = _admitted("10.20.0.0/16")
+    by_address = parse_request({"url": api.url("/pays", INTERNAL)})
+    by_name = parse_request({"url": api.url("/pays", "autre.interne.exemple")})
+    assert _call_admitted(admitted, by_address).status == 200
+    assert _call_admitted(admitted, by_name).status == 200
+    assert net.connects == [(INTERNAL, api.port), ("10.20.9.9", api.port)]
+    outside = parse_request({"url": api.url("/pays", "10.21.0.1")})
+    assert _refused(lambda: _call_admitted(admitted, outside)).code == FORBIDDEN
+    assert len(net.connects) == 2
+
+
+@pytest.mark.parametrize(
+    ("answers", "entries"),
+    [
+        # Un nom listé ne rend jamais admise la boucle locale ni les métadonnées.
+        (["127.0.0.1"], ["api.interne.exemple"]),
+        (["169.254.169.254"], ["api.interne.exemple"]),
+        # Toutes les adresses du nom : une seule non admise refuse tout.
+        ([INTERNAL, "127.0.0.1"], ["api.interne.exemple"]),
+        ([INTERNAL, "10.99.0.1"], ["10.20.0.0/16"]),
+        # Un autre nom vers la même adresse : le nom listé n'admet que lui-même.
+        ([INTERNAL], ["sso.interne.exemple"]),
+    ],
+    ids=["boucle", "metadonnees", "mixte-boucle", "mixte-hors-plage", "autre-nom"],
+)
+def test_adresse_admise_n_ouvre_pas_la_voie_a_une_autre(
+    net: Net, answers: list[str], entries: list[str]
+) -> None:
+    net.table["api.interne.exemple"] = [answers]
+    net.routed.add(INTERNAL)
+    request = parse_request({"url": "http://api.interne.exemple/pays"})
+    refused = _refused(lambda: _call_admitted(_admitted(*entries), request))
+    assert (refused.code, refused.detail) == (FORBIDDEN, {"host": "api.interne.exemple"})
+    assert net.connects == []
+
+
+def test_api_interne_admise_redirection_non_suivie(net: Net, api: FakeApi) -> None:
+    """La redirection vers les métadonnées n'est pas suivie : seule l'adresse admise est
+    jointe."""
+    net.table["api.interne.exemple"] = [[INTERNAL]]
+    net.routed.add(INTERNAL)
+    request = parse_request({"url": api.url("/redirection", "api.interne.exemple")})
+    refused = _refused(lambda: _call_admitted(_admitted("api.interne.exemple"), request))
+    assert refused.code == "import_rest_status"
+    assert net.connects == [(INTERNAL, api.port)]
+
+
+def test_jeton_oauth2_interne_admis_seulement_si_son_adresse_est_listee(
+    net: Net, api: FakeApi
+) -> None:
+    """L'adresse du jeton passe par la même règle : l'API admise n'admet pas son jeton."""
+    net.table.update({"api.interne.exemple": [[INTERNAL]], "sso.interne.exemple": [["10.30.0.2"]]})
+    net.routed |= {INTERNAL, "10.30.0.2"}
+    request = parse_request({"url": api.url("/pays", "api.interne.exemple")})
+    auth = _oauth(api.url("/oauth/token", "sso.interne.exemple"))
+    refused = _refused(lambda: _call_admitted(_admitted("api.interne.exemple"), request, auth))
+    assert (refused.code, refused.detail) == (FORBIDDEN, {"host": "sso.interne.exemple"})
+    assert api.tokens == [] and net.connects == []
+    both = _admitted("api.interne.exemple", "sso.interne.exemple")
+    assert _call_admitted(both, request, auth).status == 200
+    assert len(api.tokens) == 1
+    assert api.received[-1]["headers"]["authorization"] == f"Bearer {ACCESS_TOKEN}"
+
+
+def test_les_mcp_ne_lisent_pas_la_liste(dns: Net) -> None:
+    """La garde des MCP supplémentaires reste stricte : la liste n'est passée que par
+    l'envoi des imports par API."""
+    dns.table["api.interne.exemple"] = [[INTERNAL]]
+    with pytest.raises(mcp_net.BlockedAddressError):
+        asyncio.run(mcp_net.resolve_public("api.interne.exemple", 443))
+    found = asyncio.run(
+        mcp_net.resolve_public("api.interne.exemple", 443, _admitted("api.interne.exemple"))
+    )
+    assert found == [INTERNAL]
+
+
 # --- Par les routes : les cinq portes, sur un référentiel et sur un type de cartographie ---
 #
 # Tests avec base. L'import est réglé vers un nom public (jamais appelé ici) ; chaque route
@@ -810,3 +979,74 @@ async def test_route_adresse_avec_identifiant_refusee_et_non_enregistree(
     saved = await space.client.put(_ref(space, "/api/rest"), json={"request": request})
     assert (saved.status_code, saved.json()["error"]) == (400, "import_rest_request_invalid")
     assert net.connects == []
+
+
+# --- Le réglage des adresses internes (Réglages > Paramètres, ticket 5172f09c) ------------
+
+
+async def test_reglage_des_adresses_internes_lu_ecrit_et_journalise(
+    app: FastAPI, client: AsyncClient
+) -> None:
+    await bootstrap_admin(client)
+    assert (await client.get("/api/import-api-hosts")).json() == {"hosts": []}
+    saved = await client.put(
+        "/api/import-api-hosts", json={"hosts": [" API.Interne.Exemple ", "10.20.1.9/16", ""]}
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json() == {"hosts": ["api.interne.exemple", "10.20.0.0/16"]}
+    assert (await client.get("/api/import-api-hosts")).json() == saved.json()
+    refused = await client.put(
+        "/api/import-api-hosts", json={"hosts": ["api.interne.exemple", "127.0.0.1", "8.8.8.8"]}
+    )
+    assert (refused.status_code, refused.json()) == (
+        422,
+        {"error": "import_api_hosts_invalid", "error_args": {"entries": "127.0.0.1, 8.8.8.8"}},
+    )
+    assert (await client.get("/api/import-api-hosts")).json() == saved.json()
+    async with app.state.pool.acquire() as conn:
+        audited = await conn.fetchval(
+            "SELECT count(*) FROM audit_log WHERE object_type = 'app_setting' "
+            "AND object_id = 'import_api_internal_hosts'"
+        )
+    assert audited == 1
+    cleared = await client.put("/api/import-api-hosts", json={"hosts": []})
+    assert cleared.json() == {"hosts": []}
+    async with app.state.pool.acquire() as conn:
+        row = await conn.fetchval(
+            "SELECT count(*) FROM app_settings WHERE key = 'import_api_internal_hosts'"
+        )
+    assert row == 0
+
+
+async def test_reglage_des_adresses_internes_reserve_aux_reglages(
+    app: FastAPI, space: ApiSpace, reader: AsyncClient
+) -> None:
+    """Sans `settings:read` ni `settings:write` : ni lecture ni écriture."""
+    assert (await reader.get("/api/import-api-hosts")).status_code == 403
+    put = await reader.put("/api/import-api-hosts", json={"hosts": ["api.interne.exemple"]})
+    assert put.status_code == 403
+
+
+async def test_route_tester_api_interne_appelee_une_fois_listee(
+    app: FastAPI, space: ApiSpace, net: Net, api: FakeApi
+) -> None:
+    """Le réglage est lu à chaque appel : refusée avant, l'API interne est appelée dès
+    qu'elle est listée, à l'adresse vérifiée ; la liste vidée, la règle stricte revient."""
+    net.table["api.interne.exemple"] = [[INTERNAL]]
+    net.routed.add(INTERNAL)
+    shown = {"request": {"method": "GET", "url": api.url("/pays", "api.interne.exemple")}}
+    url = _ref(space, "/api/rest/tester")
+    before = await space.client.post(url, json=shown)
+    assert _is_forbidden(before, "api.interne.exemple"), before.text
+    assert net.connects == []
+    listed = await space.client.put(
+        "/api/import-api-hosts", json={"hosts": ["api.interne.exemple"]}
+    )
+    assert listed.status_code == 200, listed.text
+    tested = await space.client.post(url, json=shown)
+    assert tested.status_code == 200, tested.text
+    assert net.connects == [(INTERNAL, api.port)]
+    await space.client.put("/api/import-api-hosts", json={"hosts": []})
+    after = await space.client.post(url, json=shown)
+    assert _is_forbidden(after, "api.interne.exemple"), after.text
+    assert net.connects == [(INTERNAL, api.port)]

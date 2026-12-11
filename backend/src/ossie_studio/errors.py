@@ -809,6 +809,8 @@ ERROR_CODES: tuple[str, ...] = (
     "import_api_oauth2_token_unreachable",
     # Imports par API : adresse qui ne mène pas à une machine publique (ticket 5172f09c).
     "import_api_address_forbidden",
+    # Adresses internes admises des imports par API : entrée refusée (ticket 5172f09c).
+    "import_api_hosts_invalid",
     "companion_unknown",
     "companion_not_accepted",
     "companion_token_missing",

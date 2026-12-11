@@ -42,7 +42,7 @@ from ossie_studio.deps import ConnDep
 from ossie_studio.doc_index.queue import IMPORT, request_pass
 from ossie_studio.doc_index.store import ViewKey
 from ossie_studio.errors import ApiError
-from ossie_studio.imports import files
+from ossie_studio.imports import api_send, files, internal_hosts
 from ossie_studio.imports.api_auth import (
     NO_AUTH_SETTINGS,
     AuthSettings,
@@ -603,9 +603,18 @@ async def _rest_fetch(
             raise ApiError(
                 exc.code, status_code=exc.status, secret=settings.secret, **exc.detail
             ) from None
+    # Les adresses internes admises par l'administrateur (ticket 5172f09c) : lues ici, à
+    # chaque appel, et posées pour lui seul dans le fil de l'appel.
+    admitted = await internal_hosts.db_admitted(conn)
     try:
         return await asyncio.to_thread(
-            fetch_pages, settings.request, auth, settings.pagination, only_first=only_first
+            api_send.admitting,
+            admitted,
+            fetch_pages,
+            settings.request,
+            auth,
+            settings.pagination,
+            only_first=only_first,
         )
     except RestError as exc:
         raise ApiError(exc.code, status_code=exc.status, **exc.detail) from None

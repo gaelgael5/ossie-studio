@@ -6359,6 +6359,11 @@ export const en = {
     parametersAppTitleReset: 'Back to the default name',
     parametersPublicUrlSave: 'Save the public address',
     parametersPublicUrlReset: 'Back to the configured address',
+    parametersImportApiHosts: 'Internal addresses for API imports',
+    parametersImportApiHostsHint:
+      '“REST API” and “GraphQL” imports only call public addresses. An API on a private network is called if its host name, IP address or range (10.20.0.0/16) is listed here, one entry per line. Empty: public addresses only.',
+    parametersImportApiHostsSave: 'Save the internal addresses for API imports',
+    parametersImportApiHostsReset: 'Clear the list of internal addresses',
     parametersReset: 'Default value restored.',
     parametersResetButton: 'Default value',
     parametersDefault: 'Default: {{value}} KB',
@@ -7027,7 +7032,7 @@ export const en = {
     rawFilterState: 'State',
     rawFilterStateAll: 'All states',
     rawLastCollect: 'Last collection: {{date}} · {{objects}} object(s) · {{errors}} error(s)',
-    rawUndeclared: 'Source collected by {{who}}, not yet published: you are exploring it read-only. It becomes editable here once published, or declared in your draft.',
+    rawUndeclared: 'Source collected by {{who}}, not yet published: you can explore it and remove its rule-set tags or classifications. Everything else becomes editable here once published, or declared in your draft.',
     rawUndeclaredPill: 'unpublished',
     rawObjectsOnly: '{{objects}} object(s) · no collection tracked on this instance',
     rawSectionFolders: 'Folders',
@@ -8153,7 +8158,9 @@ export const en = {
       import_api_oauth2_token_unreachable:
         'OAuth2 token endpoint ({{host}}) unreachable ({{problem}}): no API call was made, nothing is imported.',
       import_api_address_forbidden:
-        'The address “{{host}}” is on an internal network (loopback, private network, cloud metadata): the server does not call it, nothing is imported.',
+        'The address “{{host}}” is on an internal network (loopback, private network, cloud metadata): the server does not call it, nothing is imported. An API on a private network can only be called once the administrator has allowed it (Settings > Parameters).',
+      import_api_hosts_invalid:
+        'Rejected entries: {{entries}}. An entry is a host name, an IP address or a range (10.20.0.0/16) on a private network (10/8, 172.16/12, 192.168/16, 100.64/10, fc00::/7), 100 at most; loopback, link-local and public addresses cannot be listed.',
       companion_unknown: 'This companion does not exist.',
       companion_not_accepted: 'This companion is not accepted on the application; an administrator can accept it.',
       companion_token_missing: 'Your account is not linked to this companion: link it from your profile.',

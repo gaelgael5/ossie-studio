@@ -109,8 +109,22 @@ request:                    # la requête, forme du modèle d'urban-http
   vaut pour chaque page et pour l'adresse du jeton OAuth2), aucune redirection suivie
   (`Authorization` partirait vers l'hôte cible), réponse bornée pendant la lecture,
   `timeout_ms` pour l'appel entier, pas de mandataire de l'environnement, ni identifiant
-  ni mot de passe dans l'adresse. Aucun réglage ne lève ces règles : une API sur un
-  réseau privé n'est pas appelée (`import_api_address_forbidden`, 422).
+  ni mot de passe dans l'adresse. Une API sur un réseau privé n'est pas appelée
+  (`import_api_address_forbidden`, 422), sauf si l'administrateur d'Ossie l'admet.
+- **Adresses internes admises** (décision de Gael du 11/12/2026, ticket 5172f09c) :
+  Réglages > Paramètres, « Imports par API vers une API interne » (`settings:write`,
+  `PUT /api/import-api-hosts`, réglage global `import_api_internal_hosts`, journalisé).
+  Liste vide par défaut : la règle stricte ci-dessus. Une entrée par ligne, au plus 100 :
+  un nom d'hôte exact (sans joker) ou une adresse ou plage privée (10/8, 172.16/12,
+  192.168/16, 100.64/10, fc00::/7). La boucle locale, le lien local (dont les
+  métadonnées 169.254.169.254), les adresses publiques et les noms faits de chiffres sont
+  refusés à l'écriture (`import_api_hosts_invalid`, 422, entrées nommées). À l'appel,
+  **chaque** adresse résolue doit être publique ou admise (le nom listé, ou une plage qui
+  la contient) **et** dans une plage privée ; la connexion part vers l'adresse vérifiée,
+  les redirections ne sont toujours pas suivies, et l'adresse du jeton OAuth2 passe par la
+  même règle (l'API admise n'admet pas son jeton). La liste ne vaut que pour les imports
+  par API (`imports/internal_hosts.py`, passée par `api_send.admitting`) : la garde des
+  MCP supplémentaires reste stricte.
   Échecs nommés (502) : `import_rest_status` (statut, motif, extrait), `import_rest_not_json`,
   `import_rest_timeout`, `import_rest_unreachable` (cause) ; rien n'est importé ni journalisé.
 - **Le secret ne sort jamais** : la déclaration porte son slug ; toute occurrence de sa

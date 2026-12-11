@@ -354,7 +354,7 @@ async def test_collect_sql_ecrit_les_schemas(
     assert report.added == 1
     raw = _raw(tmp_path, space, "db")
     assert (raw / "manifest-postgres.yaml").is_file()
-    schema = load_schema((raw / "app-client.schema.yaml").read_text(encoding="utf-8"))
+    schema = load_schema((raw / "app.client.schema.yaml").read_text(encoding="utf-8"))
     assert schema["x-kind"] == "table" and schema["x-primary-key"] == ["id"]
     # Même règle que la collecte Git (ticket 1e5b3664) : rien dans le brouillon.
     assert await _draft(collector) == (0, {})
@@ -644,20 +644,20 @@ async def test_source_base_table_ajoutee_puis_supprimee(
         )
 
     await _collect_sql(collector, space, _FakeEngine([table("client")]))
-    assert (await _states(collector, space, "db"))["app-client.schema.yaml"] == STATE_NEW
+    assert (await _states(collector, space, "db"))["app.client.schema.yaml"] == STATE_NEW
     async with collector._pool.acquire() as conn:
         collection = await db_get_raw_collection(conn, space.id, "db")
     assert collection is not None and collection.source_head == ""
 
     await _collect_sql(collector, space, _FakeEngine([table("client"), table("commande")]))
     states = await _states(collector, space, "db")
-    assert states["app-commande.schema.yaml"] == STATE_NEW
-    assert states["app-client.schema.yaml"] == STATE_UNCHANGED
+    assert states["app.commande.schema.yaml"] == STATE_NEW
+    assert states["app.client.schema.yaml"] == STATE_UNCHANGED
 
     await _collect_sql(collector, space, _FakeEngine([table("commande")]))
     states = await _states(collector, space, "db")
-    assert "app-client.schema.yaml" not in states
-    assert states["app-commande.schema.yaml"] == STATE_UNCHANGED
+    assert "app.client.schema.yaml" not in states
+    assert states["app.commande.schema.yaml"] == STATE_UNCHANGED
 
 
 async def test_deux_branches_le_raw_est_celui_de_la_derniere_collecte(

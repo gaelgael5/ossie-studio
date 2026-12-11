@@ -30,6 +30,9 @@ const PUBLIC_URL = {
 }
 const publicUrl: { answer: unknown } = { answer: null }
 const appTitle: { title: string } = { title: '' }
+// Les adresses internes des imports par API (ticket 5172f09c) : leur propre route, qui
+// renvoie ce qu'on lui envoie, ou le refus posé par le test.
+const importHosts: { hosts: string[]; refusal: unknown } = { hosts: [], refusal: null }
 
 function setup(answers: unknown[]) {
   const calls: { path: string; init?: RequestInit }[] = []
@@ -43,6 +46,12 @@ function setup(answers: unknown[]) {
       if (path === '/api/app-title') {
         if (init?.method === 'PUT') appTitle.title = (JSON.parse(String(init.body)) as { title: string }).title.trim()
         return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(appTitle)) })
+      }
+      if (path === '/api/import-api-hosts') {
+        if (init?.method === 'PUT' && importHosts.refusal)
+          return Promise.resolve({ ok: false, status: 422, text: () => Promise.resolve(JSON.stringify(importHosts.refusal)) })
+        if (init?.method === 'PUT') importHosts.hosts = (JSON.parse(String(init.body)) as { hosts: string[] }).hosts
+        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify({ hosts: importHosts.hosts })) })
       }
       const body = path === '/api/public-url' ? (publicUrl.answer ?? PUBLIC_URL) : answers[Math.min(i++, answers.length - 1)]
       return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
@@ -62,6 +71,8 @@ afterEach(() => {
   vi.unstubAllGlobals()
   publicUrl.answer = null
   appTitle.title = ''
+  importHosts.hosts = []
+  importHosts.refusal = null
   mockCaps.current = ['settings:read', 'settings:write']
 })
 
@@ -199,5 +210,44 @@ describe('ParametersPage — adresse publique (déplacée depuis Inscriptions le
     await waitFor(() => expect(input).toHaveValue('Carto DPD'))
     expect(input).toHaveAttribute('readonly')
     expect(screen.queryByRole('button', { name: 'Enregistrer le nom de l’application' })).toBeNull()
+  })
+})
+
+describe('ParametersPage — adresses internes des imports par API (ticket 5172f09c)', () => {
+  const label = 'Adresses internes des imports par API'
+
+  it('vide par défaut ; une entrée par ligne, lignes vides retirées, puis la liste se vide', async () => {
+    const calls = setup([{ settings: [DEFAULT] }])
+    const user = userEvent.setup()
+    const area = await screen.findByRole('textbox', { name: label })
+    expect(area).toHaveValue('')
+    expect(screen.queryByRole('button', { name: 'Vider la liste des adresses internes' })).toBeNull()
+    await user.type(area, ' api.interne.exemple {Enter}{Enter}10.20.0.0/16')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer les adresses internes des imports par API' }))
+    await waitFor(() => expect(importHosts.hosts).toEqual(['api.interne.exemple', '10.20.0.0/16']))
+    const put = calls.find((c) => c.path === '/api/import-api-hosts' && c.init?.method === 'PUT')
+    expect(JSON.parse(String(put?.init?.body))).toEqual({ hosts: ['api.interne.exemple', '10.20.0.0/16'] })
+    expect(await screen.findByText('Paramètre enregistré.')).toBeInTheDocument()
+    await user.click(await screen.findByRole('button', { name: 'Vider la liste des adresses internes' }))
+    await waitFor(() => expect(importHosts.hosts).toEqual([]))
+  })
+
+  it('une entrée refusée par le serveur est nommée', async () => {
+    importHosts.refusal = { error: 'import_api_hosts_invalid', error_args: { entries: '127.0.0.1' } }
+    setup([{ settings: [DEFAULT] }])
+    const user = userEvent.setup()
+    await user.type(await screen.findByRole('textbox', { name: label }), '127.0.0.1')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer les adresses internes des imports par API' }))
+    expect(await screen.findByText(/Entrées refusées : 127\.0\.0\.1\./)).toBeInTheDocument()
+  })
+
+  it('sans settings:write : la liste se lit, sans bouton', async () => {
+    mockCaps.current = ['settings:read']
+    importHosts.hosts = ['api.interne.exemple']
+    setup([{ settings: [DEFAULT] }])
+    const area = await screen.findByRole('textbox', { name: label })
+    await waitFor(() => expect(area).toHaveValue('api.interne.exemple'))
+    expect(area).toHaveAttribute('readonly')
+    expect(screen.queryByRole('button', { name: 'Enregistrer les adresses internes des imports par API' })).toBeNull()
   })
 })

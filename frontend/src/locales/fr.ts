@@ -6371,6 +6371,11 @@ export const fr = {
     parametersAppTitleReset: 'Revenir au nom par défaut',
     parametersPublicUrlSave: 'Enregistrer l’adresse publique',
     parametersPublicUrlReset: 'Revenir à l’adresse de la configuration',
+    parametersImportApiHosts: 'Adresses internes des imports par API',
+    parametersImportApiHostsHint:
+      'Les imports « API REST » et « GraphQL » n’appellent que des adresses publiques. Une API d’un réseau privé est appelée si son nom d’hôte, son adresse IP ou sa plage (10.20.0.0/16) est listé ici, une entrée par ligne. Vide : adresses publiques seulement.',
+    parametersImportApiHostsSave: 'Enregistrer les adresses internes des imports par API',
+    parametersImportApiHostsReset: 'Vider la liste des adresses internes',
     parametersReset: 'Valeur par défaut rétablie.',
     parametersResetButton: 'Valeur par défaut',
     parametersDefault: 'Par défaut : {{value}} Ko',
@@ -7039,7 +7044,7 @@ export const fr = {
     rawFilterState: 'État',
     rawFilterStateAll: 'Tous les états',
     rawLastCollect: 'Dernière collecte : {{date}} · {{objects}} objet(s) · {{errors}} erreur(s)',
-    rawUndeclared: 'Source collectée par {{who}}, pas encore publiée : vous l’explorez en lecture seule. Elle sera modifiable ici une fois publiée, ou déclarée dans votre brouillon.',
+    rawUndeclared: 'Source collectée par {{who}}, pas encore publiée : vous pouvez l’explorer et retirer ses tags ou classifications posés par règle. Le reste sera modifiable ici une fois publiée, ou déclarée dans votre brouillon.',
     rawUndeclaredPill: 'non publiée',
     rawObjectsOnly: '{{objects}} objet(s) · aucune collecte suivie sur cette instance',
     rawSectionFolders: 'Dossiers',
@@ -8169,7 +8174,9 @@ export const fr = {
       import_api_oauth2_token_unreachable:
         'Point d’accès du jeton OAuth2 ({{host}}) injoignable ({{problem}}) : aucun appel à l’API n’est parti, rien n’est importé.',
       import_api_address_forbidden:
-        'L’adresse « {{host}} » est sur un réseau interne (boucle locale, réseau privé, métadonnées de l’hébergeur) : le serveur ne l’appelle pas, rien n’est importé.',
+        'L’adresse « {{host}} » est sur un réseau interne (boucle locale, réseau privé, métadonnées de l’hébergeur) : le serveur ne l’appelle pas, rien n’est importé. Une API d’un réseau privé ne peut être appelée que si l’administrateur l’a admise (Réglages > Paramètres).',
+      import_api_hosts_invalid:
+        'Entrées refusées : {{entries}}. Une entrée est un nom d’hôte, une adresse IP ou une plage (10.20.0.0/16) d’un réseau privé (10/8, 172.16/12, 192.168/16, 100.64/10, fc00::/7), au plus 100 ; la boucle locale, le lien local et les adresses publiques ne se listent pas.',
       companion_unknown: 'Ce compagnon n’existe pas.',
       companion_not_accepted: 'Ce compagnon n’est pas accepté sur l’application ; un administrateur peut l’accepter.',
       companion_token_missing: 'Votre compte n’est pas relié à ce compagnon : reliez-le depuis votre profil.',

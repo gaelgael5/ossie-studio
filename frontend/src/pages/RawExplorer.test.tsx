@@ -1103,7 +1103,9 @@ describe('RawExplorer', () => {
   })
 
   // Ticket 490a4b3c : source collectée dans l'espace, déclarée dans le brouillon d'un autre.
-  it('source d’un autre brouillon : marquée « non publiée », explorée sans aucun geste d’écriture', async () => {
+  // Décision de Gael (ticket 15183a72) : retirer et remettre un tag ou une classification
+  // posés par règle y est permis ; les autres gestes d'écriture restent absents.
+  it('source d’un autre brouillon : marquée « non publiée », seuls les retraits de gouvernance', async () => {
     SESSION_CAPS.value = ['curation:write', 'governance:write', 'sources:collect']
     DETAIL_OVERRIDE.value = { exposure: { retained: false, exposed: 0, hidden: 3, missing: [] } }
     const undeclared = { ...SOURCES.sources[0], declared: false, collected_by: 'ana@example.org' }
@@ -1112,16 +1114,17 @@ describe('RawExplorer', () => {
     await screen.findByText('Une commande du client.')
     expect(screen.getByText('non publiée')).toBeInTheDocument()
     expect(screen.getByRole('note')).toHaveTextContent(
-      'Source collectée par ana@example.org, pas encore publiée : vous l’explorez en lecture seule.',
+      'Source collectée par ana@example.org, pas encore publiée : vous pouvez l’explorer et retirer ses tags ou classifications posés par règle.',
     )
-    // Lecture : l'aperçu et ses tags sont là ; écriture : ni asset, ni retrait de tag.
+    // Tags : retirer et remettre ; pas d'asset.
     const section = (await screen.findByText('Tags de gouvernance (posés par règle)')).closest('section')!
-    expect(within(section).queryByRole('button', { name: 'retirer' })).not.toBeInTheDocument()
+    expect((await within(section).findAllByRole('button', { name: 'retirer' })).length).toBeGreaterThan(0)
+    expect(within(section).getByRole('button', { name: 'remettre' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Créer un asset' })).not.toBeInTheDocument()
-    // Classifications posées par règle : visibles, ni retrait ni rétablissement.
+    // Classifications posées par règle : retrait et rétablissement.
     expect(screen.getByText('customer · gdpr : retirée, la règle ne la repose plus')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Retirer la valeur posée par règle sur id (gdpr)' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Rétablir la classification gdpr de customer' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Retirer la valeur posée par règle sur id (gdpr)' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Rétablir la classification gdpr de customer' })).toBeInTheDocument()
   })
 
   it('source déclarée, mêmes droits : les gestes d’écriture sont là (témoin du test précédent)', async () => {

@@ -851,6 +851,38 @@ async def test_api_source_d_un_autre_brouillon_ecritures_refusees(
     assert all("retained" not in o["badges"] for o in folder.json()["objects"])
 
 
+async def test_api_source_d_un_autre_brouillon_retraits_de_gouvernance_permis(
+    sp: ApiSpace, app: FastAPI
+) -> None:
+    """Décision de Gael (ticket 15183a72) : sur une source que la vue ne déclare pas,
+    retirer et remettre un tag ou une classification posés par règle réussit ; le retrait
+    s'écrit dans la gouvernance du brouillon de la personne."""
+    from tests.raw_helpers import store_source_raw
+
+    raw = {p.split("/raw/", 1)[1]: t for p, t in _git_files("erp").items() if "/raw/" in p}
+    await store_source_raw(app, sp.space_id, "erp", raw)
+    (erp,) = (await sp.client.get(f"{sp.base}/raw-explorer")).json()["sources"]
+    assert erp["declared"] is False
+    obj = "erp/order.schema.yaml"
+    tags = f"{sp.base}/governance/tag-removals"
+    classes = f"{sp.base}/governance/classification-removals"
+    r = await sp.client.post(tags, json={"object": obj, "tag": "donnees/personnelles"})
+    assert r.status_code == 200, r.text
+    removal = {"object": obj, "field": "id", "scheme": "gdpr", "rule": "ids", "title": "Order"}
+    r = await sp.client.post(classes, json=removal)
+    assert r.status_code == 200, r.text
+    assert (await sp.client.get(tags)).json()["removals"] == [
+        {"object": obj, "tag": "donnees/personnelles", "title": ""}
+    ]
+    assert (await sp.client.get(classes)).json()["removals"] == [removal]
+    r = await sp.client.post(f"{tags}/restore", json={"object": obj, "tag": "donnees/personnelles"})
+    assert r.status_code == 200, r.text
+    r = await sp.client.post(f"{classes}/restore", json=removal)
+    assert r.status_code == 200, r.text
+    assert (await sp.client.get(tags)).json()["removals"] == []
+    assert (await sp.client.get(classes)).json()["removals"] == []
+
+
 # --- Bug e59f8a26 : « dernière collecte » et erreurs quand on regarde depuis une autre branche
 
 

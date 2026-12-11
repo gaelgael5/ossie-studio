@@ -26,9 +26,13 @@ mandataire de l'environnement. urban-http reste ce qui **prépare** la requête
 réponse du point d'accès du jeton (`parse_token_response`, `TokenCache`) ; seul l'envoi
 est fait ici. `contrats/url_fetch.py` a fait le même choix pour la lecture d'un contrat.
 
-Il n'existe ni réglage ni variable d'environnement pour lever ces règles : une API sur un
-réseau privé n'est pas appelée (question ouverte à Gael dans le ticket 5172f09c). Les
-tests remplacent `transport_factory`.
+Une API sur un réseau privé n'est appelée que si l'administrateur d'Ossie l'a listée dans
+le réglage « Adresses internes des imports par API » (décision de Gael du 11/12/2026,
+`imports/internal_hosts.py`) : liste vide par défaut, donc règle stricte. La liste ne
+change que la règle 1, adresse par adresse ; les autres règles valent toujours. Elle est
+posée pour un appel par `admitting`, dans le fil de l'appel ; sans elle, rien n'est
+admis. Aucune variable d'environnement ne lève ces règles. Les tests remplacent
+`transport_factory`.
 """
 
 from __future__ import annotations
@@ -38,6 +42,8 @@ import base64
 import os
 import socket
 from collections.abc import Callable
+from contextvars import ContextVar
+from typing import Any
 from urllib.parse import urlencode, urlsplit
 
 import httpx2
@@ -57,6 +63,7 @@ from urban_http.oauth2 import (  # type: ignore[import-untyped]
 )
 
 from ossie_studio.companions import mcp_net
+from ossie_studio.imports.internal_hosts import AdmittedHosts
 
 # La réponse d'une API pèse ce qu'un fichier importé peut peser.
 MAX_RESPONSE_BYTES = 10 * 1024 * 1024
@@ -86,9 +93,28 @@ class ResponseTooLargeError(Exception):
         self.limit = limit
 
 
+# Les adresses internes admises pour l'appel en cours (`admitting`) ; aucune par défaut.
+_admitted: ContextVar[AdmittedHosts | None] = ContextVar("import_api_admitted", default=None)
+
+
+def admitting[T](admitted: AdmittedHosts, fn: Callable[..., T], /, *args: Any, **kwargs: Any) -> T:
+    """Lance `fn` avec la liste des adresses internes admises (réglage de l'administrateur,
+    lu par l'appelant) : à passer à `asyncio.to_thread`, l'appel bloquant s'y fait et les
+    connexions qu'il ouvre lisent la liste. Hors de cette enveloppe, rien n'est admis."""
+    token = _admitted.set(admitted or None)
+    try:
+        return fn(*args, **kwargs)
+    finally:
+        _admitted.reset(token)
+
+
+def _guarded_transport() -> httpx2.AsyncBaseTransport:
+    return mcp_net.GuardedTransport(_admitted.get())
+
+
 # Remplacé par les tests dont l'API est un faux serveur sur la boucle locale. Aucun
 # réglage ne le change : en production, c'est toujours le transport gardé.
-transport_factory: Callable[[], httpx2.AsyncBaseTransport] = mcp_net.GuardedTransport
+transport_factory: Callable[[], httpx2.AsyncBaseTransport] = _guarded_transport
 
 # Les jetons OAuth2 obtenus, gardés en mémoire pour le processus (comme le faisait
 # `execute` d'urban-http avec son propre cache).
