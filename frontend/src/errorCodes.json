@@ -293,6 +293,7 @@
   "carto_gabarit_name_taken",
   "carto_gabarit_direction_unknown",
   "carto_gabarit_title_too_long",
+  "carto_gabarit_cap_invalid",
   "carto_gabarit_not_found",
   "carto_property_hidden_required",
   "property_gauge_type",

@@ -633,6 +633,10 @@ _REFERENCES = RuleDeclaration("references", "references")
 # règle. Reste la vue d'un module, au plus une information.
 _RAW_READABLE = RuleDeclaration("parseable", "document", "warning")
 _CARTO = RuleDeclaration("carto", "cross_file")
+# Les fiches des producteurs de contenu (epic bc81f597) : produites par la publication, jamais
+# écrites à la main. Ce qu'une règle y trouverait est au plus une information : un défaut
+# d'une fiche ne bloque pas la publication qui la réécrit.
+_PRODUCED_READABLE = RuleDeclaration("parseable", "document", "warning")
 _GOVERNANCE = RuleDeclaration("governance", "cross_file")
 _DOMAIN = RuleDeclaration("domain", "cross_file")
 _MANIFEST = RuleDeclaration("source_manifest", "cross_file")
@@ -825,6 +829,7 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
     # publication d'après le gabarit du type, lues et listées par les primitives communes.
     DocumentType(
         name=fiche_documents.DOCUMENT_TYPE,
+        validation=(_PRODUCED_READABLE,),
         description=(
             "The Markdown sheet produced for an object of the map and a template (gabarit) of "
             "its type, in the generated folder of the map (describe_standard): the name, "

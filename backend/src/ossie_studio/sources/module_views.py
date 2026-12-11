@@ -20,11 +20,33 @@ dépôt d'avant l'epic n'est lu par personne.
 
 from __future__ import annotations
 
-from ossie_studio.parsers.application import view_file
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+from ossie_studio.parsers.application import custom_links, set_view_link, view_file
 from ossie_studio.sources.paths import VIEWS_DIR, source_rel_dir
+from ossie_studio.tree_guard import plain_path
 
 
 def module_view_path(source: str, key: str) -> str:
     """Le fichier des ancres choisies d'un module, relatif au dépôt de travail. Lève
     ValueError si le slug de la source est invalide (`source_rel_dir`)."""
     return f"{source_rel_dir(source)}/{VIEWS_DIR}/{view_file(key)}"
+
+
+def store_module_link(root: Path, rel: str, target: str, link: Mapping[str, Any]) -> None:
+    """Range dans le fichier `rel` de la vue `root` les ancres choisies du lien vers
+    `target` (`set_view_link`) ; un fichier qui ne garde plus aucune ancre choisie part.
+    Règle de sécurité (ticket bed6872e) : un chemin qui passe par un lien symbolique est
+    refusé (LinkedPathError) avant toute lecture, écriture ou suppression."""
+    file = plain_path(root, root / rel)
+    text = file.read_text(encoding="utf-8") if file.is_file() else None
+    updated = set_view_link(text, target, link)
+    if updated is None:
+        return
+    if not custom_links(updated):
+        file.unlink(missing_ok=True)
+        return
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(updated, encoding="utf-8")

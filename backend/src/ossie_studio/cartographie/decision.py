@@ -62,6 +62,7 @@ from ossie_studio.cartographie.xml_text import (
     with_reference,
 )
 from ossie_studio.repo_files import DiskFiles, RepoFiles
+from ossie_studio.tree_guard import plain_path
 
 DECISIONS_DIR = f"{CARTO_DIR}/decisions"
 # Ce qu'écrit une décision neuve (DMN 1.5, comme l'éditeur d'Apache KIE).
@@ -480,15 +481,21 @@ def save_decision(root: Path, key: str, text: str, *, create: bool) -> list[Prob
     blocking = [p for p in problems if p.code not in WARNING_CODES]
     if blocking:
         raise CartographieError("decision_invalid", problems=blocking, key=key)
-    (root / DECISIONS_DIR).mkdir(parents=True, exist_ok=True)
-    (root / path).write_text(text, encoding="utf-8")
+    # Règle de sécurité (ticket cfe61975) : jamais à travers un lien symbolique du dépôt —
+    # le fichier, ou un dossier parent lié, ferait écrire hors de la vue (`plain_path`).
+    target = plain_path(root, root / path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text, encoding="utf-8")
     return []
 
 
 def delete_decision(root: Path, key: str) -> None:
     """Supprime le fichier d'une décision ; jamais les objets rattachés."""
-    path = root / decision_path(key)
-    if not is_valid_key(key) or not path.is_file():
+    if not is_valid_key(key):
+        raise CartographieError("decision_not_found", status=404, key=key)
+    # Un dossier lié ferait supprimer le fichier de même nom hors de la vue (cfe61975).
+    path = plain_path(root, root / decision_path(key))
+    if not path.is_file():
         raise CartographieError("decision_not_found", status=404, key=key)
     path.unlink()
 

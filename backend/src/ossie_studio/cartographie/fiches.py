@@ -25,10 +25,11 @@ section par case cochée qui a au moins un objet relié, dans l'ordre de l'arbre
 cite l'objet à l'autre bout, par son nom, en lien vers sa page, sans propriété de la
 relation (Gael) ; un objet relié plusieurs fois par la même case n'apparaît qu'une fois ;
 une relation dont l'autre bout est introuvable est ignorée (signalée par la lecture de la
-cartographie) ; les lignes sont rangées par nom, puis par clé. **Même entrée, même fichier
-à l'octet près** : les fiches sont committées, et on ne réécrit une fiche que si son
-contenu change. Aucun plafond de lignes par section : c'est une question ouverte de
-l'epic.
+cartographie) ; les lignes sont rangées par nom, puis par clé. **Plafond** (décision de Gael du
+11/12/2026) : une section cite au plus le plafond du gabarit (200 lignes par défaut), les
+premières dans cet ordre, puis dit en clair combien de liens ne sont pas affichés. **Même
+entrée, même fichier à l'octet près** : les fiches sont committées, et on ne réécrit une
+fiche que si son contenu change.
 
 Le lien d'un objet est fourni par l'appelant (`Linker`), qui connaît l'adresse publique
 de l'application et l'espace (`page_links.page_url`, comme `get_document_url`)."""
@@ -38,6 +39,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from ossie_studio.cartographie.catalog import Catalog, catalog
@@ -53,7 +55,7 @@ from ossie_studio.cartographie.gabarits import (
     producing,
 )
 from ossie_studio.cartographie.model import CartoObject, is_empty, object_ref
-from ossie_studio.cartographie.space import Cartographie
+from ossie_studio.cartographie.space import Cartographie, save_gabarits
 
 # Le lien vers la page d'un objet dans l'application.
 Linker = Callable[[CartoObject], str]
@@ -229,6 +231,13 @@ def _sorted(objects: Mapping[str, CartoObject]) -> list[CartoObject]:
     return sorted(objects.values(), key=lambda o: (_display(o).casefold(), o.key, o.type))
 
 
+def _hidden(count: int, cap: int) -> str:
+    """La phrase qui suit une section coupée au plafond : combien de liens n'y sont pas."""
+    if count == 1:
+        return f"… et 1 autre lien non affiché (au plus {cap} par section)."
+    return f"… et {count} autres liens non affichés (au plus {cap} par section)."
+
+
 def render_fiche(
     space: Cartographie,
     obj: CartoObject,
@@ -268,7 +277,10 @@ def render_fiche(
         if not related or not gabarit.is_checked(item.case):
             continue
         title = gabarit.title_of(item.case) or item.computed_title
-        rows = "\n".join(_line(o, link) for o in _sorted(related))
+        ordered = _sorted(related)
+        rows = "\n".join(_line(o, link) for o in ordered[: gabarit.cap])
+        if len(ordered) > gabarit.cap:
+            rows += "\n\n" + _hidden(len(ordered) - gabarit.cap, gabarit.cap)
         blocks.append(f"## {title}\n\n{rows}")
     header = fiche_header(obj.type, obj.key, gabarit.name)
     return header + "\n\n".join(blocks) + "\n"
@@ -313,3 +325,13 @@ def fiche_preview(
         "fiche": text,
         "tokens": estimate_tokens(text),
     }
+
+
+def save_gabarit_settings(
+    root: Path, slug: str, items: list[Gabarit], cat: Catalog | None = None
+) -> None:
+    """Enregistre les gabarits d'un type depuis son onglet (ticket 28c8d16b) : comme
+    `space.save_gabarits`, avec l'arbre du type d'aujourd'hui dans `vus` de chaque gabarit
+    réglé."""
+    cat = cat or catalog()
+    save_gabarits(root, slug, items, cat, seen_of=lambda space: type_tree(space, slug, cat).seen())

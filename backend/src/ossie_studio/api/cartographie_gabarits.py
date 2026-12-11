@@ -1,6 +1,6 @@
 """Les producteurs de contenu d'un type de la cartographie (epic bc81f597) : les gabarits du
-type, l'arbre de ce qu'un gabarit peut contenir, et l'aperçu de la fiche d'un objet
-(ticket 5e7cb508).
+type, l'arbre de ce qu'un gabarit peut contenir, l'aperçu de la fiche d'un objet (ticket
+5e7cb508) et l'enregistrement des gabarits depuis l'onglet du type (ticket 28c8d16b).
 
 Comme les autres écrans de la cartographie, ces routes voient la vue de la personne
 (publié + son brouillon). Le calcul est celui de `cartographie.fiches`, le format celui de
@@ -18,11 +18,23 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field
 
 from ossie_studio.api.cartographie import api_error, cartographie_target
-from ossie_studio.api.common import CartographieRead
+from ossie_studio.api.common import CartographieRead, CartographieWrite
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
 from ossie_studio.cartographie.errors import CartographieError
-from ossie_studio.cartographie.fiches import Linker, fiche_preview, type_tree
-from ossie_studio.cartographie.gabarits import MAX_TITLE, Case, Gabarit, check, normalized
+from ossie_studio.cartographie.fiches import (
+    Linker,
+    fiche_preview,
+    save_gabarit_settings,
+    type_tree,
+)
+from ossie_studio.cartographie.gabarits import (
+    DEFAULT_CAP,
+    MAX_TITLE,
+    Case,
+    Gabarit,
+    check,
+    normalized,
+)
 from ossie_studio.cartographie.model import CartoObject, object_ref
 from ossie_studio.cartographie.visibility import CartoVisibility, space_lookup
 from ossie_studio.config import Settings
@@ -39,6 +51,7 @@ SettingsDep = Annotated[Settings, Depends(get_settings)]
 # Bornes de sécurité de la requête ; les refus métier ont leurs codes nommés.
 _MAX_ENTRIES = 2000
 _MAX_TEXT = 200
+_MAX_CAP = 1_000_000
 
 
 class CaseBody(BaseModel):
@@ -53,12 +66,26 @@ class TitleBody(CaseBody):
 
 
 class SettingBody(BaseModel):
-    """Le réglage d'un gabarit : ce qui y est décoché et retitré."""
+    """Le réglage d'un gabarit : ce qui y est décoché et retitré, et son plafond de lignes
+    par section (un plafond sous 1 est refusé avec un code nommé par `check`)."""
 
     model_config = ConfigDict(extra="forbid")
     proprietes_decochees: list[str] = Field(default_factory=list, max_length=_MAX_ENTRIES)
     relations_decochees: list[CaseBody] = Field(default_factory=list, max_length=_MAX_ENTRIES)
     titres: list[TitleBody] = Field(default_factory=list, max_length=_MAX_ENTRIES)
+    plafond_par_section: int = Field(default=DEFAULT_CAP, le=_MAX_CAP)
+
+
+class GabaritBody(SettingBody):
+    """Un gabarit reçu de l'onglet : son nom et son réglage. `vus` n'est jamais reçu : le
+    serveur le range (`fiches.save_gabarit_settings`)."""
+
+    nom: str = Field(max_length=_MAX_TEXT)
+
+
+class GabaritsBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    gabarits: list[GabaritBody] = Field(default_factory=list, max_length=_MAX_ENTRIES)
 
 
 class PreviewBody(BaseModel):
@@ -76,6 +103,7 @@ def gabarit_of(name: str, setting: SettingBody) -> Gabarit:
         tuple(setting.proprietes_decochees),
         tuple(Case(c.relation, c.sens) for c in setting.relations_decochees),
         tuple((Case(t.relation, t.sens), t.titre) for t in setting.titres),
+        cap=setting.plafond_par_section,
     )
 
 
@@ -113,6 +141,39 @@ async def get_gabarits(
     return {
         "gabarits": [g.payload() for g in space.gabarits.get(slug, [])],
         "arbre": tree.payload(),
+    }
+
+
+@router.put("/types/{slug}/gabarits")
+async def save_gabarits_route(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: CartographieWrite,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    slug: str,
+    body: GabaritsBody,
+) -> dict[str, Any]:
+    """Remplace les gabarits du type, dans le brouillon (liste vide : section retirée).
+    Rend les gabarits relus, l'arbre du type et la révision du brouillon."""
+    items = [gabarit_of(b.nom, b) for b in body.gabarits]
+    target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
+    try:
+        _none, revision = await target.write(
+            f"gabarits des producteurs de contenu du type {slug}",
+            lambda root: save_gabarit_settings(root, slug, items),
+        )
+        space = await target.cartographie()
+        tree = type_tree(space, slug)
+    except CartographieError as exc:
+        raise api_error(exc) from None
+    except WorkdirError as exc:
+        raise ApiError(exc.code, status_code=502) from None
+    return {
+        "gabarits": [g.payload() for g in space.gabarits.get(slug, [])],
+        "arbre": tree.payload(),
+        "revision": revision,
     }
 
 
