@@ -48,6 +48,7 @@ from ossie_studio.problems import Problem
 from ossie_studio.referentiels.repo import imports_dir as referentiel_imports_dir
 from ossie_studio.referentiels.repo import list_referentiels
 from ossie_studio.slugs import is_valid_slug
+from ossie_studio.tree_guard import plain_path
 
 # Le rangement d'un contrat d'import : le répertoire dédié, puis le manifeste dans le
 # répertoire du contrat (`{key}` : la clé en minuscules). PROPOSITION en attente de
@@ -353,7 +354,8 @@ class ContractInUse(ContractError):
 
 
 def _write(root: Path, rel: str, content: str | bytes) -> None:
-    target = root / rel
+    # Règle de sécurité (ticket bed6872e) : jamais d'écriture à travers un lien symbolique.
+    target = plain_path(root, root / rel)
     target.parent.mkdir(parents=True, exist_ok=True)
     if isinstance(content, bytes):
         target.write_bytes(content)
@@ -405,7 +407,7 @@ def deposit_version(
         and existing.file != version.file
         and _well_placed(contract.format, existing)
     ):
-        (root / version_path(contract, existing)).unlink(missing_ok=True)
+        plain_path(root, root / version_path(contract, existing)).unlink(missing_ok=True)
     versions = [version if v.name == name else v for v in contract.versions]
     if existing is None:
         versions.append(version)
@@ -422,4 +424,5 @@ def delete_contract(root: Path, key: str) -> None:
     uses = contract_uses(root).get(contract.key, [])
     if uses:
         raise ContractInUse(contract.key, uses)
-    shutil.rmtree(root / contract_dir(key))
+    # Règle de sécurité (ticket bed6872e) : un dossier lié n'est jamais vidé.
+    shutil.rmtree(plain_path(root, root / contract_dir(key)))

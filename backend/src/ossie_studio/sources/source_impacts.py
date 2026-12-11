@@ -9,7 +9,10 @@ recensement couvre, dans la vue de la personne :
 - les **versions et documents de contrat** marqués depuis cette source, qui seront
   signalés dans l'espace Contrats (`contract_version_source_missing`) ;
 - les **datasets de domaine** tirés d'un asset de la source ou de son raw
-  (`raw:<source>/…`), signalés en avertissement par la validation.
+  (`raw:<source>/…`), signalés en avertissement par la validation. Chacun dit de
+  quel asset il vient et s'il peut devenir un dataset manuel (ticket f131a8a5, Gael :
+  « on demande si on veut transformer les asset en dataset ») : la fenêtre propose une
+  case par asset, et `sources/service.py delete_source` fait la conversion.
 
 Décision : prévenir sans bloquer. Ni l'un ni l'autre ne bloque la publication
 aujourd'hui (constat du ticket 4de5cdde, question posée à Gael).
@@ -47,6 +50,8 @@ class DatasetImpact:
     domain: str
     label: str
     dataset: str
+    asset: str = ""  # relatif à `assets/`, comme `AssetImpact.path` ; vide si inconnu
+    convertible: bool = False  # dérivé : peut devenir un dataset manuel
 
 
 @dataclass
@@ -63,7 +68,14 @@ class SourceImpacts:
                 for c in self.contracts
             ],
             "datasets": [
-                {"domain": d.domain, "label": d.label, "dataset": d.dataset} for d in self.datasets
+                {
+                    "domain": d.domain,
+                    "label": d.label,
+                    "dataset": d.dataset,
+                    "asset": d.asset,
+                    "convertible": d.convertible,
+                }
+                for d in self.datasets
             ],
         }
 
@@ -106,16 +118,32 @@ def _contracts(root: Path, slug: str) -> list[ContractImpact]:
     return out
 
 
-def _datasets(root: Path, slug: str) -> list[DatasetImpact]:
+def source_datasets(root: Path, slug: str) -> list[DatasetImpact]:
+    """Les datasets de domaine tirés de la source `slug`, avec l'asset dont chacun vient.
+    Un dataset virtuel tiré de raw (`raw:<source>/<fichier>`, `domains/derive.py`) a
+    toujours son asset ; le fichier de la source sert de repli pour un fichier écrit à
+    la main sans lui. Seul un dataset dérivé qui nomme son asset est convertible : la
+    case de la fenêtre désigne un asset, pas un dataset."""
     out: list[DatasetImpact] = []
+    prefix = f"raw:{slug}/"
     for domain in list_domains(root):
         for ds in domain.datasets:
             from_asset = ds.asset is not None and ds.asset.source == slug
-            if from_asset or ds.source.startswith(f"raw:{slug}/"):
-                out.append(DatasetImpact(domain.name, domain.label or domain.name, ds.name))
+            if not from_asset and not ds.source.startswith(prefix):
+                continue
+            asset = ds.asset.path if from_asset and ds.asset else ds.source.removeprefix(prefix)
+            out.append(
+                DatasetImpact(
+                    domain.name,
+                    domain.label or domain.name,
+                    ds.name,
+                    asset,
+                    ds.derived and from_asset,
+                )
+            )
     return out
 
 
 def source_impacts(root: Path, slug: str) -> SourceImpacts:
     """Ce qui dépend de la source `slug` dans la vue `root`."""
-    return SourceImpacts(_assets(root, slug), _contracts(root, slug), _datasets(root, slug))
+    return SourceImpacts(_assets(root, slug), _contracts(root, slug), source_datasets(root, slug))

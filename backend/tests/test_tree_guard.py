@@ -4,13 +4,62 @@ la garde commune aux lectures et aux écritures, éprouvée sur de vrais liens."
 from __future__ import annotations
 
 import os
+import shutil
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from ossie_studio.cartographie.decision import (
+    decision_path,
+    delete_decision,
+    new_decision_xml,
+    save_decision,
+)
+from ossie_studio.cartographie.diagram import (
+    Diagram,
+    Graphic,
+    delete_diagram,
+    diagram_path,
+    graphic_path,
+    rules_path,
+    save_diagram,
+)
+from ossie_studio.cartographie.dmn_settings import DMN_SETTINGS_PATH, write_dmn_settings
+from ossie_studio.cartographie.process import (
+    delete_process,
+    new_process_xml,
+    process_path,
+    save_process,
+)
+from ossie_studio.cartographie.sequence import (
+    delete_sequence,
+    new_annex,
+    new_sequence_mermaid,
+    save_sequence,
+    sequence_path,
+)
+from ossie_studio.contrats.files import create_files_version
+from ossie_studio.contrats.format import (
+    FORMAT_FILES,
+    Contract,
+    ContractError,
+    contract_file,
+    files_content_file,
+    save_contract,
+)
 from ossie_studio.governance.repo import Tag, delete_tag, read_tags, write_tag
-from ossie_studio.mcp_surface.contrat_documents import _file
+from ossie_studio.imports.contracts import create_contract as create_import_contract
+from ossie_studio.imports.contracts import delete_contract as delete_import_contract
+from ossie_studio.imports.declaration import ImportDeclaration
+from ossie_studio.imports.errors import ImportsError
+from ossie_studio.imports.files import delete_import, write_import
+from ossie_studio.imports.provenance import write_created
+from ossie_studio.mcp_surface.contrat_documents import ContratStore, _file, locate_contrat
+from ossie_studio.mcp_surface.document_type_base import DocumentError
 from ossie_studio.repo_files import DiskFiles
+from ossie_studio.sources.module_views import module_view_path, store_module_link
 from ossie_studio.tree_guard import (
     LinkedPathError,
     crosses_link,
@@ -211,3 +260,322 @@ def test_contrat_lu_par_un_agent_derriere_un_lien_absent(tmp_path: Path) -> None
     assert _file(tree.root, "contrats/lie/secret.env", bytes) is None
     found = _file(tree.root, "contrats/d.api.contrat.yaml", bytes)
     assert found is not None and found.content == b"cle: API\n"
+
+
+# --- Écrivains directs (ticket cfe61975) ------------------------------------------------------
+#
+# Six écrivains n'écrivaient pas par `roundtrip.write_document` et ne passaient par aucune
+# garde : `Path.write_text` suivait le lien, jusqu'à un fichier hors de la vue. Chacun est
+# éprouvé sur un arbre extrait par git, sous les trois formes : fichier lié vers une cible
+# absente (créée hors de la vue), fichier lié vers une cible existante (écrasée), dossier
+# parent lié. Une forme qui n'atteint pas l'écriture (un contrôle la refuse avant) n'est pas
+# jouée pour cet écrivain.
+
+_CTR_KEY = "CTR-LIEN"
+_NOW = "2026-12-11T10:00:00Z"
+
+
+def _seed_contract(root: Path) -> None:
+    contract = Contract(key=_CTR_KEY, name="Contrat lié", format=FORMAT_FILES, domain="tests")
+    assert save_contract(root, contract, create=True) == []
+
+
+def _seeded_tree(
+    tmp_path: Path, seed: Callable[[Path], object] | None, links: dict[str, str]
+) -> LinkedTree:
+    """L'arbre extrait par git avec `links`, et les fichiers que `seed` écrit dans un
+    dossier ordinaire (un contrat déjà présent, par exemple)."""
+    # Un fichier au moins : git refuse un commit vide.
+    files: dict[str, str] = {"LISEZMOI.txt": "vue\n"}
+    if seed is not None:
+        seeded = tmp_path / "graine"
+        seeded.mkdir()
+        seed(seeded)
+        files |= {
+            p.relative_to(seeded).as_posix(): p.read_text(encoding="utf-8")
+            for p in seeded.rglob("*")
+            if p.is_file()
+        }
+    return linked_tree(
+        tmp_path, files=files, links=links, outside_files={"existant.txt": "DEHORS\n"}
+    )
+
+
+_EMPTY_MODEL = Diagram(
+    id="MOD-VIDE", rules=rules_path("standard"), graphic=graphic_path("vide"), name="Vide"
+)
+
+# Écrivain -> (fichier écrit, fonction d'écriture selon `create`, graine, formes jouées).
+_DIRECT_WRITERS: dict[str, tuple[str, Callable[[Path, bool], object], Any, tuple[str, ...]]] = {
+    "processus": (
+        process_path("PRC-X"),
+        lambda root, create: save_process(
+            root, "PRC-X", new_process_xml("PRC-X", "X"), create=create
+        ),
+        None,
+        ("cible_absente", "cible_existante", "dossier_parent"),
+    ),
+    "decision": (
+        decision_path("DEC-X"),
+        lambda root, create: save_decision(
+            root, "DEC-X", new_decision_xml("DEC-X", "X"), create=create
+        ),
+        None,
+        ("cible_absente", "cible_existante", "dossier_parent"),
+    ),
+    "sequence": (
+        sequence_path("SEQ-X"),
+        lambda root, create: save_sequence(
+            root, "SEQ-X", new_sequence_mermaid(), new_annex("X"), create=create
+        ),
+        None,
+        ("cible_absente", "cible_existante", "dossier_parent"),
+    ),
+    # Le fichier de règles n'est écrit que s'il manque : une cible existante n'est pas
+    # réécrite, la forme n'est pas jouée.
+    "regles_d_un_modele": (
+        rules_path("standard"),
+        lambda root, _create: save_diagram(root, "vide", _EMPTY_MODEL, Graphic(), create=True),
+        None,
+        ("cible_absente", "dossier_parent"),
+    ),
+    "reglages_dmn": (
+        DMN_SETTINGS_PATH,
+        lambda root, _create: write_dmn_settings(
+            root, {"admis": {"decision": ["Principle"]}, "styles": {}}
+        ),
+        None,
+        ("cible_absente", "cible_existante", "dossier_parent"),
+    ),
+    # Le dossier `contrats/` porte aussi le manifeste : lié, le contrat est introuvable
+    # avant toute écriture ; la forme n'est pas jouée.
+    "contrat_de_fichiers": (
+        contract_file("tests", _CTR_KEY, files_content_file("1.0")),
+        lambda root, _create: create_files_version(root, _CTR_KEY, "1.0", now=_NOW),
+        _seed_contract,
+        ("cible_absente", "cible_existante"),
+    ),
+}
+
+_CASES = [
+    pytest.param(name, form, id=f"{name}-{form}")
+    for name, (_rel, _write, _seed, forms) in _DIRECT_WRITERS.items()
+    for form in forms
+]
+
+
+@pytest.mark.parametrize(("writer", "form"), _CASES)
+def test_ecrivain_direct_n_ecrit_jamais_a_travers_un_lien(
+    tmp_path: Path, writer: str, form: str
+) -> None:
+    """Ticket cfe61975 : le fichier écrit, lié (cible absente ou existante), ou atteint à
+    travers un dossier lié, est refusé ; rien n'est créé ni écrasé hors de la vue. Par la
+    route, le refus devient `draft_path_invalid` (`DraftWorkdir.commit_to_branch`)."""
+    rel, write, seed, _forms = _DIRECT_WRITERS[writer]
+    link, target = {
+        "cible_absente": (rel, "{outside}/cree.txt"),
+        "cible_existante": (rel, "{outside}/existant.txt"),
+        "dossier_parent": (rel.rsplit("/", 1)[0], "{outside}"),
+    }[form]
+    tree = _seeded_tree(tmp_path, seed, {link: target})
+    # Une cible existante se modifie (create=False) ; les autres formes se créent.
+    with pytest.raises((LinkedPathError, ContractError)) as refused:
+        write(tree.root, form != "cible_existante")
+    if isinstance(refused.value, ContractError):
+        assert refused.value.code == "draft_path_invalid"
+    assert tree.intact()
+
+
+@pytest.mark.parametrize("writer", list(_DIRECT_WRITERS))
+def test_ecrivain_direct_ecrit_toujours_un_fichier_ordinaire(tmp_path: Path, writer: str) -> None:
+    """Ticket cfe61975, critère 2 : sans lien, chaque écrivain écrit comme avant."""
+    rel, write, seed, _forms = _DIRECT_WRITERS[writer]
+    tree = _seeded_tree(tmp_path, seed, {})
+    write(tree.root, True)
+    assert (tree.root / rel).is_file()
+    assert tree.intact()
+
+
+@pytest.mark.parametrize(
+    ("rel", "remove"),
+    [
+        (process_path("PRC-X"), lambda root: delete_process(root, "PRC-X")),
+        (decision_path("DEC-X"), lambda root: delete_decision(root, "DEC-X")),
+        (sequence_path("SEQ-X"), lambda root: delete_sequence(root, "SEQ-X")),
+        (diagram_path("vide"), lambda root: delete_diagram(root, "vide")),
+    ],
+    ids=["processus", "decision", "sequence", "modele"],
+)
+def test_suppression_ne_passe_pas_par_un_dossier_lie(
+    tmp_path: Path, rel: str, remove: Callable[[Path], None]
+) -> None:
+    """Défaut voisin vu en corrigeant cfe61975 : supprimer un document dont le dossier
+    est un lien supprimait le fichier de même nom hors de la vue (`unlink` suit les
+    dossiers liés). Refusé, rien n'est supprimé dehors."""
+    name = rel.rsplit("/", 1)[1]
+    tree = linked_tree(
+        tmp_path,
+        files={},
+        links={rel.rsplit("/", 1)[0]: "{outside}"},
+        outside_files={name: "DEHORS\n"},
+    )
+    with pytest.raises(LinkedPathError):
+        remove(tree.root)
+    assert tree.intact()
+
+
+# --- Autres écrivains directs (ticket bed6872e) -----------------------------------------------
+
+_LINK = {"from": {"side": "top", "at": 0.5}, "to": "auto"}
+_IMPORT = ImportDeclaration("poids", "Poids", "csv", separator=";")
+_IMPORT_CSV = b"code;nom\nA;Alpha\n"
+_IMPORT_TEMPLATE = '{"code": $.code, "nom": $.nom}'
+_IMPORT_OPENAPI = (
+    "openapi: 3.1.0\ninfo:\n  title: API\n  version: 1.0.0\npaths:\n  /a:\n    get:\n"
+    "      responses:\n        '200':\n          description: ok\n"
+)
+
+
+def _write_contract_document(root: Path) -> None:
+    content = {
+        "domaine": "tests",
+        "cle": _CTR_KEY,
+        "nom": "Contrat lié",
+        "format": FORMAT_FILES,
+        "documents": [{"cle": "guide", "sujet": "Le guide"}],
+    }
+    ContratStore().write(root, locate_contrat(root, {"key": _CTR_KEY}), content, create=False)
+
+
+# Écrivain -> (chemin lié, fonction d'écriture, graine). Le lien vise une cible absente
+# hors de la vue ; les formes « dossier » visent le dossier qui contient le fichier.
+_MORE_WRITERS: dict[str, tuple[str, Callable[[Path], object], Any]] = {
+    "lien_d_un_module-fichier": (
+        module_view_path("crm", "app"),
+        lambda root: store_module_link(
+            root, module_view_path("crm", "app"), "module-lib.schema.yaml", _LINK
+        ),
+        None,
+    ),
+    "lien_d_un_module-dossier": (
+        module_view_path("crm", "app").rsplit("/", 1)[0],
+        lambda root: store_module_link(
+            root, module_view_path("crm", "app"), "module-lib.schema.yaml", _LINK
+        ),
+        None,
+    ),
+    "import-modele": (
+        "r/imports/poids.jslt",
+        lambda root: write_import(
+            root, "r/imports", _IMPORT, _IMPORT_TEMPLATE, _IMPORT_CSV, create=True
+        ),
+        None,
+    ),
+    "import-exemple": (
+        "r/imports/poids.exemple.csv",
+        lambda root: write_import(
+            root, "r/imports", _IMPORT, _IMPORT_TEMPLATE, _IMPORT_CSV, create=True
+        ),
+        None,
+    ),
+    "import-dossier": (
+        "r/imports",
+        lambda root: write_import(
+            root, "r/imports", _IMPORT, _IMPORT_TEMPLATE, _IMPORT_CSV, create=True
+        ),
+        None,
+    ),
+    "provenance-fichier": (
+        "r/imports/poids.provenance.yaml",
+        lambda root: write_created(root, "r/imports", "poids", {"A"}),
+        None,
+    ),
+    "provenance-dossier": (
+        "r/imports",
+        lambda root: write_created(root, "r/imports", "poids", {"A"}),
+        None,
+    ),
+    "contrat_d_import-dossier": (
+        "contrats-imports",
+        lambda root: create_import_contract(
+            root, "CTR-IMP", "Imp", "v1", "api.yaml", _IMPORT_OPENAPI.encode()
+        ),
+        None,
+    ),
+    "document_redige_par_l_agent-fichier": (
+        contract_file("tests", _CTR_KEY, "documents/guide.md"),
+        _write_contract_document,
+        _seed_contract,
+    ),
+}
+
+
+@pytest.mark.parametrize("writer", list(_MORE_WRITERS))
+def test_autre_ecrivain_n_ecrit_jamais_a_travers_un_lien(tmp_path: Path, writer: str) -> None:
+    """Ticket bed6872e : un fichier lié vers une cible absente, ou un dossier lié, est
+    refusé ; rien n'est créé hors de la vue."""
+    rel, write, seed = _MORE_WRITERS[writer]
+    target = "{outside}" if writer.endswith("-dossier") else "{outside}/cree.txt"
+    tree = _seeded_tree(tmp_path, seed, {rel: target})
+    with pytest.raises((LinkedPathError, ContractError, DocumentError)):
+        write(tree.root)
+    assert tree.intact()
+
+
+@pytest.mark.parametrize("writer", sorted({w.rsplit("-", 1)[0] for w in _MORE_WRITERS}))
+def test_autre_ecrivain_ecrit_toujours_un_fichier_ordinaire(tmp_path: Path, writer: str) -> None:
+    """Ticket bed6872e, critère 2 : sans lien, chaque écrivain écrit comme avant."""
+    name = next(w for w in _MORE_WRITERS if w.startswith(writer + "-"))
+    rel, write, seed = _MORE_WRITERS[name]
+    tree = _seeded_tree(tmp_path, seed, {})
+    write(tree.root)
+    assert (tree.root / rel).exists()
+    assert tree.intact()
+
+
+def _seeded_import(root: Path) -> None:
+    write_import(root, "r/imports", _IMPORT, _IMPORT_TEMPLATE, _IMPORT_CSV, create=True)
+    write_created(root, "r/imports", "poids", {"A"})
+
+
+@pytest.mark.parametrize(
+    "remove",
+    [
+        lambda root: delete_import(root, "r/imports", "poids"),
+        lambda root: write_created(root, "r/imports", "poids", set()),
+    ],
+    ids=["import", "provenance"],
+)
+def test_suppression_d_un_import_ne_passe_pas_par_un_dossier_lie(
+    tmp_path: Path, remove: Callable[[Path], None]
+) -> None:
+    """Ticket bed6872e : le dossier des imports est un lien vers un dossier du serveur qui
+    porte les mêmes noms de fichiers ; la suppression ne les touche pas."""
+    seeded = tmp_path / "graine"
+    seeded.mkdir()
+    _seeded_import(seeded)
+    names = {p.name: p.read_text(encoding="utf-8") for p in (seeded / "r/imports").iterdir()}
+    tree = linked_tree(
+        tmp_path, files={"LISEZMOI.txt": "vue\n"}, links={"r/imports": "{outside}"},
+        outside_files=names,
+    )  # fmt: skip
+    with pytest.raises((LinkedPathError, ImportsError)):
+        remove(tree.root)
+    assert tree.intact()
+
+
+def test_suppression_d_un_contrat_d_import_ne_passe_pas_par_un_dossier_lie(
+    tmp_path: Path,
+) -> None:
+    """Ticket bed6872e : `contrats-imports/` est un lien vers un dossier du serveur qui
+    porte un contrat de même clé ; le supprimer ne retire pas ce dossier."""
+    seeded = tmp_path / "graine"
+    seeded.mkdir()
+    create_import_contract(seeded, "CTR-IMP", "Imp", "v1", "api.yaml", _IMPORT_OPENAPI.encode())
+    tree = linked_tree(
+        tmp_path, files={"LISEZMOI.txt": "vue\n"}, links={"contrats-imports": "{outside}/ci"}
+    )
+    shutil.copytree(seeded / "contrats-imports", tree.outside / "ci")
+    with pytest.raises(LinkedPathError):
+        delete_import_contract(tree.root, "CTR-IMP")
+    assert (tree.outside / "ci" / "ctr-imp" / "contrat.yaml").is_file()

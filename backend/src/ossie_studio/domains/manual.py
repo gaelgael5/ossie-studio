@@ -302,3 +302,37 @@ def save_manual_dataset(
         # domaine (ticket 05744921).
         domain.rename_dataset(current, new.name)
     return new, impacts
+
+
+def detach_dataset(domain: Domain, name: str) -> Dataset:
+    """Le dataset dérivé `name` devient un dataset manuel, en place (ticket f131a8a5).
+
+    Gael, 10/12/2026, à la suppression d'une source : « on demande si on veut
+    transformer les asset en dataset ». Sans cela, le dataset d'un asset supprimé reste
+    dérivé, en lecture seule, et pointe vers un asset absent. Il garde son nom, ses
+    champs (types, textes, liens de référentiel), ses clés, et les relations,
+    références et métriques du domaine qui le citent : rien d'autre ne bouge.
+
+    Le résultat a la forme exacte que `_build` donne à un dataset manuel, pour que
+    l'écran du domaine le modifie comme les siens : un virtuel prend
+    `manuel:<domaine>/<dataset>` et l'expression de chaque champ est son nom ; un
+    consultable garde sa table et ses colonnes. La propriété d'asset de chaque champ
+    est oubliée : elle désignait l'asset qui disparaît."""
+    old = domain.dataset(name)
+    if old is None:
+        raise DomainError("dataset_not_found", name)
+    if not old.derived:
+        raise DomainError("dataset_not_derived", name)
+    new = replace(
+        old,
+        derived=False,
+        asset=None,
+        source=old.source if old.consultable else manual_source(domain.name, old.name),
+        fields=[
+            replace(f, property="", expression=f.expression if old.consultable else f.name)
+            for f in old.fields
+        ],
+    )
+    domain.datasets[domain.datasets.index(old)] = new
+    check_domain(domain)
+    return new

@@ -22,6 +22,7 @@ from ossie_studio.imports.errors import ImportsError
 from ossie_studio.imports.provenance import SUFFIX as PROVENANCE_SUFFIX
 from ossie_studio.roundtrip import write_document
 from ossie_studio.slugs import is_valid_slug
+from ossie_studio.tree_guard import plain_path
 
 
 def import_paths(folder: str, decl: ImportDeclaration) -> list[str]:
@@ -62,7 +63,7 @@ def read_import(root: Path, folder: str, slug: str) -> Import:
 
 
 def _write_text(root: Path, rel: str, text: str) -> None:
-    target = root / rel
+    target = plain_path(root, root / rel)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(text, encoding="utf-8")
 
@@ -93,10 +94,15 @@ def write_import(
     if not create and not declaration.is_file():
         raise ImportsError("import_not_found", 404, slug=decl.slug)
     yaml_rel, jslt_rel, example_rel = import_paths(folder, decl)
+    # Règle de sécurité (ticket bed6872e) : aucun des trois fichiers, ni l'ancien exemple
+    # retiré, ne s'écrit ou ne se supprime à travers un lien symbolique ; tout est contrôlé
+    # avant la première écriture.
+    declaration_file = plain_path(root, root / yaml_rel)
+    target = plain_path(root, root / example_rel)
+    plain_path(root, root / jslt_rel)
     # Aller-retour (14bb8eb8) : la déclaration garde commentaires et forme.
-    write_document(root / yaml_rel, declaration_document(decl), lambda _d: dump_declaration(decl))
+    write_document(declaration_file, declaration_document(decl), lambda _d: dump_declaration(decl))
     _write_text(root, jslt_rel, template)
-    target = root / example_rel
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(example)
     # Format changé : l'ancien fichier d'exemple (autre extension) disparaît. Comparé par
@@ -104,7 +110,7 @@ def write_import(
     # extension que le JSON.
     current = example_name(decl.slug, decl.format)
     for other in {example_name(decl.slug, f) for f in FORMATS} - {current}:
-        stale = directory / other
+        stale = plain_path(root, directory / other)
         if stale.is_file():
             stale.unlink()
     return Import(decl, template, example)
@@ -118,6 +124,7 @@ def delete_import(root: Path, folder: str, slug: str) -> None:
         raise ImportsError("import_not_found", 404, slug=slug)
     files = [f"{slug}.yaml", f"{slug}.jslt", *{example_name(slug, f) for f in FORMATS}]
     for file in [*files, f"{slug}{PROVENANCE_SUFFIX}"]:
-        target = directory / file
+        # Règle de sécurité (ticket bed6872e) : rien ne se supprime à travers un lien.
+        target = plain_path(root, directory / file)
         if target.is_file():
             target.unlink()

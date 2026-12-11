@@ -46,6 +46,7 @@ from ossie_studio.governance.repo import (
 from ossie_studio.governance.tag_rules import TAG_REMOVALS_FILE, read_tag_rules, removal_errors
 from ossie_studio.governance.tags import validate_tag_fields
 from ossie_studio.parsers.conventions import SCHEMA_SUFFIX
+from ossie_studio.repo_files import DiskFiles
 from ossie_studio.sources.asset_files import load_asset
 from ossie_studio.sources.paths import MANIFEST_FILENAME, SOURCES_DIR
 from ossie_studio.tree_guard import is_plain_file
@@ -139,6 +140,10 @@ class GovernanceRule:
         known = set(all_profiles(view))
         base = view / SOURCES_DIR
         for manifest in sorted(base.glob(f"*/{MANIFEST_FILENAME}")) if base.is_dir() else []:
+            # Ticket 2850728e, constat 3 : le glob traverse un dossier de source lié ; un
+            # manifeste atteint par un lien désigne un fichier du serveur, jamais lu.
+            if not is_plain_file(view, manifest):
+                continue
             slug = manifest.parent.name
             for profile in source_relation_profiles(view, slug):
                 if profile not in known:
@@ -155,11 +160,13 @@ def _unsafe_id(view: Path, directory: str, value: str, add: Callable[..., None])
 def _file_declaring(view: Path, directory: str, value: str) -> str:
     """Le fichier de `directory` qui déclare l'identifiant `value` (le modèle n'en garde
     pas le chemin), avec la règle des lecteurs : la clé `id`, sinon le nom du fichier ;
-    à défaut, le dossier lui-même."""
-    base = view / directory
-    for file in sorted(base.rglob("*.yaml")):
+    à défaut, le dossier lui-même. Ticket 2850728e, constat 3 : la liste et la lecture
+    passent par `DiskFiles`, qui ne suit aucun lien symbolique (un fichier lié n'est ni
+    lu ni désigné)."""
+    files = DiskFiles(view)
+    for rel in files.files_in(directory, ".yaml", recursive=True):
         try:
-            data = yaml.safe_load(file.read_text(encoding="utf-8"))
+            data = yaml.safe_load(files.read_text(rel))
         except (OSError, UnicodeDecodeError, yaml.YAMLError):
             # Ticket cd5968b4, comme cd2326e5 : un fichier illisible est nommé par la
             # règle « fichier lisible » ; ici il est passé, la recherche continue.
@@ -167,9 +174,10 @@ def _file_declaring(view: Path, directory: str, value: str) -> str:
         # Ticket 29c0e047 : sans clé `id`, un tag a pour identifiant son chemin sous
         # `governance/tags/` (hiérarchie par « / », `repo.tags_from`), pas son seul nom de
         # fichier ; sinon un tag rangé dans un sous-dossier n'était jamais retrouvé.
-        default = file.relative_to(base).as_posix()[:-5] if directory == TAGS_DIR else file.stem
+        inner = rel[len(directory) + 1 : -5]
+        default = inner if directory == TAGS_DIR else inner.rsplit("/", 1)[-1]
         if isinstance(data, dict) and str(data.get("id") or default) == value:
-            return file.relative_to(view).as_posix()
+            return rel
     return directory
 
 

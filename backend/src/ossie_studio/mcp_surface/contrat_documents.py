@@ -50,6 +50,7 @@ from ossie_studio.contrats.format import (
     manifest_path,
     move_contract,
     parse_contract,
+    plain_target,
     raw_contract_format,
     raw_document_path,
     raw_document_rel,
@@ -437,10 +438,19 @@ class ContratStore:
         _check_new_raw_targets(
             root, raw, contract, None if create else read_contract(root, contract.key)
         )
-        # Un document rédigé ajouté reçoit son fichier (vide), comme à l'écran.
+        # Un document rédigé ajouté reçoit son fichier (vide), comme à l'écran. Règle de
+        # sécurité (ticket bed6872e) : le chemin est contrôlé avant `exists`, qui suivrait un
+        # lien symbolique ; un lien est refusé, jamais suivi.
         for document in contract.documents:
-            target = root / document_path(contract.domain, contract.key, document.key)
-            if document.written and is_valid_document_key(document.key) and not target.exists():
+            if not (document.written and is_valid_document_key(document.key)):
+                continue
+            try:
+                target = plain_target(
+                    root, document_path(contract.domain, contract.key, document.key)
+                )
+            except ContractError as exc:
+                raise _refusal(exc) from None
+            if not target.exists():
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text("", encoding="utf-8")
         before = None if create else read_contract(root, contract.key)
@@ -455,7 +465,11 @@ class ContratStore:
             if schema.key in kept or not is_valid_schema_key(schema.key):
                 continue
             for version in schema.versions:
-                (root / contract_path(contract, version.file)).unlink(missing_ok=True)
+                try:
+                    stale = plain_target(root, contract_path(contract, version.file))
+                except ContractError as exc:
+                    raise _refusal(exc) from None
+                stale.unlink(missing_ok=True)
         return [
             _message(p.code, p.detail)
             for p in check_contract(root, contract, raw=raw)

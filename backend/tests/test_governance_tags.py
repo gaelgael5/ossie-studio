@@ -302,3 +302,44 @@ def test_fichier_d_un_tag_introuvable_aucun_chemin_invente(tmp_path: Path) -> No
 
     _put(tmp_path, "governance/tags/rgpd-sensible.yaml", b"id: rgpd-sensible\n")
     assert _tag_file_of(tmp_path, "rgpd") == "governance/tags"
+
+
+# --- Ticket 2850728e, constat 3 : les listes de la règle de gouvernance ne suivent aucun lien
+
+
+def test_fichier_declarant_ne_lit_pas_a_travers_un_lien(tmp_path: Path) -> None:
+    """Ticket 2850728e, constat 3 : le `rglob` de `_file_declaring` lisait un fichier lié
+    (rangé avant le vrai) et y posait le constat ; un lien désigne un fichier du serveur,
+    il n'est jamais lu (`tree_guard`)."""
+    from ossie_studio.governance.rules import GovernanceRule
+
+    view, outside = tmp_path / "vue", tmp_path / "dehors"
+    _put(outside, "faux.yaml", b'id: "A B"\n')
+    _put(view, "governance/tags/vrai.yaml", b'id: "A B"\n')
+    (view / "governance/tags/a-lien.yaml").symlink_to(outside / "faux.yaml")
+    findings = {(f.path, f.message_code) for f in GovernanceRule().check(view)}
+    assert findings == {("governance/tags/vrai.yaml", "governance_id_invalid")}
+
+
+@pytest.mark.parametrize("linked", ["dossier_source", "manifeste"])
+def test_profils_d_une_source_liee_jamais_lus(tmp_path: Path, linked: str) -> None:
+    """Ticket 2850728e, constat 3 : le `glob` des manifestes de `_rules_and_profiles`
+    traversait un dossier de source lié (ou un manifeste lié) et recopiait dans un
+    constat les profils lus hors de la vue."""
+    from ossie_studio.governance.rules import GovernanceRule
+    from tests.test_raw_explorer import _manifest
+
+    view, outside = tmp_path / "vue", tmp_path / "dehors"
+    text = _manifest(
+        "crm", "snowflake", database="DB", relation_profiles=["profil-secret"]
+    ).encode()
+    _put(outside, "crm/manifest.yaml", text)
+    (view / "sources").mkdir(parents=True)
+    if linked == "dossier_source":
+        (view / "sources/crm").symlink_to(outside / "crm")
+    else:
+        (view / "sources/crm").mkdir()
+        (view / "sources/crm/manifest.yaml").symlink_to(outside / "crm/manifest.yaml")
+    findings = GovernanceRule().check(view)
+    assert not any("profil-secret" in f.args.values() for f in findings)
+    assert not any(f.path.startswith("sources/crm") for f in findings)
