@@ -22,7 +22,7 @@ import yaml
 from fastapi import FastAPI
 from httpx import AsyncClient
 
-from ossie_studio.cartographie.fiche_check import check_fiches
+from ossie_studio.cartographie.fiche_check import check_fiches, regenerate
 from ossie_studio.cartographie.fiches import (
     TreeProperty,
     render_fiche,
@@ -363,6 +363,32 @@ def test_la_publication_et_le_controle_suivent_le_reglage(tmp_path: Path) -> Non
     # vers Portail).
     _write(branch.root, {APP_EXTEND: GABARIT})
     assert check_fiches(branch.root, branch_link).payload()["total"]["differentes"] == 2
+    regenerate(branch.root, check_fiches(branch.root, branch_link).expected)
+    assert "— Protocole : REST" in (branch.read(PORTAIL_FICHE) or "")
+    # « Tout régénérer » suit lui aussi le réglage : décoché, le protocole sortant disparaît.
+    _write(branch.root, {APP_EXTEND: UNCHECKED_OUT})
+    check = check_fiches(branch.root, branch_link)
+    assert check.payload()["total"]["differentes"] == 2
+    regenerate(branch.root, check.expected)
+    text = branch.read(PORTAIL_FICHE) or ""
+    assert "Protocole : REST" not in text and "Protocole : SFTP" in text
+    assert check_fiches(branch.root, branch_link).payload()["total"]["differentes"] == 0
+
+
+def test_les_contrats_d_un_flux_ecrits_sur_la_ligne(root: Path) -> None:
+    """La propriété de base `contrats` d'un flux (ticket 38b57b11) est une propriété du
+    type de relation comme les autres : cochée d'office, rendue comme une liste d'objets
+    l'est pour une propriété de l'objet. Ligne figée pour la montrer à Gael."""
+    contracts = (
+        "  contrats:\n  - contrat: API-CLIENTS\n    operation: lireClient\n"
+        "  - contrat: FICHIERS-CRM\n    fichier: export-quotidien\n"
+    )
+    _write(root, {F1: _flux("F1", "PORTAIL", "CRM", "  protocole: REST\n" + contracts)})
+    sent = _section(_fiche(read_cartographie(root), _gabarit()), "Flux : transmet à")
+    assert sent.split("\n")[0] == (
+        f"{CRM_LINE} — Contrats : contrat: API-CLIENTS, operation: lireClient, "
+        "contrat: FICHIERS-CRM, fichier: export-quotidien ; Protocole : REST"
+    )
 
 
 def test_publier_une_propriete_ajoutee_au_flux_recalcule_les_fiches_qui_citent_des_flux(
