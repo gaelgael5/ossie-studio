@@ -376,6 +376,13 @@ ERROR_CODES: tuple[str, ...] = (
     "carto_view_relations_invalid",
     "carto_view_propagation_relation",
     "carto_view_propagation_unknown",
+    # Gabarits des producteurs de contenu (epic bc81f597, ticket 47a22a91).
+    "carto_gabarit_name_empty",
+    "carto_gabarit_name_dot",
+    "carto_gabarit_name_invalid",
+    "carto_gabarit_name_taken",
+    "carto_gabarit_direction_unknown",
+    "carto_gabarit_title_too_long",
     "carto_property_hidden_required",
     "property_gauge_type",
     "property_gauge_bounds",

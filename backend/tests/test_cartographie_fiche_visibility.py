@@ -344,3 +344,37 @@ def test_visibility_sans_reglage_par_type_tout_est_visible() -> None:
     vis = _visibility({}, {"cartographie-relation:flux": ()})
     assert not vis.active
     assert vis.ref("serveur/INCONNU")
+
+
+async def test_mcp_fiche_produite_refusee_comme_la_fiche_de_son_objet(
+    app: FastAPI, space: ApiSpace
+) -> None:
+    """Epic bc81f597, ticket 47a22a91 : lire la fiche produite d'un objet (type de document
+    `carto_fiche`), c'est lire l'objet ; même refus que sa fiche à l'écran."""
+    forge_edit(
+        space,
+        {
+            "cartographie/generated/serveur/srv-1.indexation.gab.md": "# SRV-1\n",
+            "cartographie/generated/application/app-a.indexation.gab.md": "# APP-A\n",
+        },
+    )
+    await _blind_to_servers(app, "ana@example.org")
+    await _agents(app, ana="ana@example.org")
+
+    async def read(identity: dict[str, str], who: str = "ana") -> tuple[bool, dict[str, Any]]:
+        return await _mcp(
+            app, space, who, "read_document", document_type="carto_fiche", identity=identity
+        )
+
+    error, body = await read({"type": "serveur", "key": "SRV-1", "gabarit": "indexation"})
+    assert error and _refusal(body) == ("kind_forbidden", SRV, "view")
+    assert "content" not in body
+    error, body = await read({"key": "SRV-1"})
+    assert error and _refusal(body) == ("kind_forbidden", SRV, "view")
+    error, body = await read({"type": "application", "key": "APP-A", "gabarit": "indexation"})
+    assert not error and body["content"] == {"markdown": "# APP-A\n"}
+    # Une clé d'API n'agit pour personne : aucun droit par type ne s'applique à elle.
+    error, body = await read(
+        {"type": "serveur", "key": "SRV-1", "gabarit": "indexation"}, who=API_KEY
+    )
+    assert not error, body

@@ -82,6 +82,7 @@ from ossie_studio.mcp_surface import (
     contrat_documents,
     contrat_schemas,
     documentation_documents,
+    fiche_documents,
     raw_documents,
     theme_documents,
 )
@@ -819,6 +820,42 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
         index_types=("carto_type", "carto_objet"),
         index_facts=f"{SEQUENCES_DIR}/",
         list_filters=(lists.SEQUENCE_DETAIL_OF,),
+    ),
+    # Les fiches des producteurs de contenu (epic bc81f597, ticket 47a22a91) : produites à la
+    # publication d'après le gabarit du type, lues et listées par les primitives communes.
+    DocumentType(
+        name=fiche_documents.DOCUMENT_TYPE,
+        description=(
+            "The Markdown sheet produced for an object of the map and a template (gabarit) of "
+            "its type, in the generated folder of the map (describe_standard): the name, "
+            "documentation and properties of the object, then the objects related to it, each "
+            "cited by its name with a link. Content: the header of the sheet (type, cle, "
+            "gabarit) and its body (markdown). Read-only: produced by the publication, from "
+            "the templates of the type."
+        ),
+        label=fiche_documents.LABEL,
+        identity=(
+            IdentityField("type", "Slug of the type of the object.", f"{_SLUG}"),
+            IdentityField("key", "Functional key of the object.", f"{_KEY}, e.g. 'APP-CAISSE'"),
+            IdentityField(
+                "gabarit",
+                "Name of the template of the type that produced the sheet.",
+                f"{_SLUG}, no dot, e.g. 'indexation'",
+            ),
+        ),
+        standard=fiche_documents.STANDARD,
+        syntax="jsonpath",
+        capability="cartographie:write",
+        read_capability="cartographie:read",
+        locator=fiche_documents.locate,
+        store=fiche_documents.FicheStore(),
+        index_lister=fiche_documents.fiches_indexed,
+        index_types=(fiche_documents.DOCUMENT_TYPE,),
+        writable=False,
+        produced_by=fiche_documents.PRODUCED_BY,
+        read_only_reason=fiche_documents.READ_ONLY_REASON,
+        # Lire la fiche d'un objet, c'est lire l'objet : même refus que sa fiche à l'écran.
+        view_refusal=_carto_objet_view,
     ),
     DocumentType(
         name="referentiel_modele",
