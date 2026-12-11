@@ -207,6 +207,15 @@ function renderPage() {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('PublishPage', () => {
+  it('historique de la branche : il porte sur la branche de la page (ticket 37b89b0f)', async () => {
+    const calls = mockApi({ ok: true, reasons: [], conflicts: [] })
+    renderPage()
+    await userEvent.click(await screen.findByRole('button', { name: 'Voir l’historique' }))
+    await waitFor(() =>
+      expect(calls.some((c) => c.path === '/api/spaces/s1/railmap?limit=200&branch_id=b1')).toBe(true),
+    )
+  })
+
   it('bouton inactif tant qu’une raison bloque, raisons affichées', async () => {
     mockApi({ ok: false, reasons: ['impacts_pending', 'credential_missing'], conflicts: [] })
     renderPage()
@@ -216,6 +225,42 @@ describe('PublishPage', () => {
     expect(screen.getByText('Votre jeton personnel n’est pas saisi.')).toBeInTheDocument()
     expect(screen.getByText('Pour publier, saisissez puis testez votre jeton personnel.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Publier' })).toBeDisabled()
+  })
+
+  it('source en attente de publication : la raison nomme chaque source et dit d’attendre (ticket 15183a72)', async () => {
+    mockApi({ ok: false, reasons: ['source_pending_publication'], conflicts: [], pending_sources: ['crm', 'erp'] })
+    renderPage()
+    expect(
+      await screen.findByText(
+        'Votre brouillon s’appuie sur les sources « crm », « erp », en attente de publication : elles ne sont déclarées que dans le brouillon d’une autre personne. Attendez leur publication pour publier.',
+      ),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Publier' })).toBeDisabled()
+  })
+
+  it('refus de « Publier » pour une source en attente : le message la nomme (ticket 15183a72)', async () => {
+    mockApi(
+      { ok: true, reasons: [], conflicts: [] },
+      {
+        publishError: {
+          status: 409,
+          body: {
+            error: 'publish_not_ready',
+            error_args: { reasons: ['source_pending_publication'], pending_sources: ['crm'] },
+          },
+        },
+      },
+    )
+    const user = userEvent.setup()
+    renderPage()
+    await screen.findByRole('button', { name: 'Déplier Sources' })
+    await user.type(screen.getByLabelText('Commentaire du commit'), 'Ma modif')
+    await user.click(screen.getByRole('button', { name: 'Publier' }))
+    expect(
+      await screen.findByText(
+        'Votre brouillon s’appuie sur la source « crm », en attente de publication : elle n’est déclarée que dans le brouillon d’une autre personne. Attendez sa publication pour publier.',
+      ),
+    ).toBeInTheDocument()
   })
 
   it('sauvegarder mon brouillon : un lien qui télécharge l’archive du brouillon', async () => {

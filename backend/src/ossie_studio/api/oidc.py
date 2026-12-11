@@ -49,6 +49,7 @@ from ossie_studio.profiles.service import db_get_profile, db_list_profiles
 from ossie_studio.secretstore.access import db_application_secret, db_remove_secret_with_object
 from ossie_studio.slugs import free_slug, is_valid_slug, slugify
 from ossie_studio.teams.service import db_list_teams_for_connector, db_set_team_claim
+from ossie_studio.users.grants import resolve_given_profile_refusal
 from ossie_studio.users.service import db_count_pinned_users
 
 log = structlog.get_logger(__name__)
@@ -355,8 +356,22 @@ async def add_mapping(
         profile_id = uuid.UUID(body.profile_id)
     except ValueError:
         raise ApiError("profile_not_found", status_code=404) from None
-    if await db_get_profile(conn, profile_id) is None:
+    profile = await db_get_profile(conn, profile_id)
+    if profile is None:
         raise ApiError("profile_not_found", status_code=404)
+    # Décision de Gael du 11/12/2026 (ticket fe7a46f9) : la correspondance donne ce profil à
+    # chaque connexion ; un non-administrateur ne donne jamais plus que ce qu'il a, et
+    # jamais le profil Administrateur (même règle que `profiles:write`, ticket 2ea36fe8).
+    refusal = await resolve_given_profile_refusal(conn, user, profile)
+    if refusal is not None:
+        log.warning(
+            "oidc_mapping_refused",
+            reason=refusal,
+            connector_id=str(connector_id),
+            profile=str(profile_id),
+            author=user.email,
+        )
+        raise ApiError(refusal, status_code=403)
     try:
         async with _connector_changed(conn, user, connector_id, label, "mapping_added"):
             mapping = await db_create_mapping(conn, connector_id, role_value, profile_id)

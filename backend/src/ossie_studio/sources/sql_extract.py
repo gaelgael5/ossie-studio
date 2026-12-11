@@ -96,6 +96,34 @@ def source_key(obj: CatalogObject) -> str:
     return f"{obj.schema}.{obj.name}"
 
 
+def catalog_sources(objects: Iterable[CatalogObject]) -> dict[str, bytes]:
+    """Les fichiers d'origine d'une collecte de base, un par clé de travail (`source_key`).
+
+    Décision de Gael du 11/12/2026 (ticket a27e55ed) : `schéma.objet` n'est pas injective
+    dès qu'un schéma ou un nom contient un point (table `c` du schéma `a.b`, table `b.c`
+    du schéma `a` : `a.b.c` toutes les deux). Avant, la seconde écrasait la première en
+    silence avant même l'extracteur. Le fichier d'une clé disputée porte maintenant tous
+    ses objets, et l'extracteur le refuse en `key_collision` en les nommant : aucun n'est
+    écrit, l'objet raw déjà collecté sous cette clé reste tel quel, comme pour une
+    collision de clé raw (ticket 37a9e957). La forme de la clé de travail ne change pas :
+    elle se voit dans la table de travail et le compte rendu (question laissée à Gael)."""
+    groups: dict[str, list[CatalogObject]] = {}
+    for obj in objects:
+        groups.setdefault(source_key(obj), []).append(obj)
+    return {
+        key: object_to_source(same[0]) if len(same) == 1 else _collision_source(same)
+        for key, same in groups.items()
+    }
+
+
+def _collision_source(objects: list[CatalogObject]) -> bytes:
+    """L'original d'une clé de travail disputée : les objets qui la partagent, dans un
+    ordre qui ne dépend pas de la lecture du catalogue (checksum stable)."""
+    named = sorted((o.schema, o.name, o.kind) for o in objects)
+    mapping = {"collision": [{"schema": s, "name": n, "kind": k} for s, n, k in named]}
+    return (json.dumps(mapping, sort_keys=True, ensure_ascii=False) + "\n").encode("utf-8")
+
+
 def sql_schemas(
     entries: Iterable[tuple[str, str, Iterable[str]]], titles: Mapping[str, str]
 ) -> dict[str, str]:
@@ -272,6 +300,13 @@ class SqlExtractor:
                 data = json.loads(raw)
             except json.JSONDecodeError as exc:
                 raise ParserError("unreadable", str(exc)) from exc
+            if "collision" in data:
+                # Ticket a27e55ed : plusieurs objets du catalogue pour une même clé de
+                # travail (`catalog_sources`), nommés un par un.
+                from ossie_studio.sources.collect_core import KEY_COLLISION
+
+                named = ", ".join(f"{o['name']} (schéma {o['schema']})" for o in data["collision"])
+                raise ParserError(KEY_COLLISION, f"{path}: {named}")
             schema = _build_schema(data)
             objects.append(
                 ParsedObject(

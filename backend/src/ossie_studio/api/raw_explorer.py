@@ -277,8 +277,11 @@ async def list_explorer_sources(
                 "last_collect": _collect_state(scan),
                 # Source que seule la base connaît (ticket 490a4b3c) : l'écran la marque
                 # « collectée par …, pas encore publiée » et n'y propose aucune écriture.
+                # Sauf en attente de publication (ticket 15183a72) : déclarée dans le
+                # brouillon d'un autre, elle se cure (« Source en attente »).
                 "declared": source.declared,
                 "collected_by": source.collected_by,
+                "pending": source.pending,
             }
         )
     return {"sources": out}

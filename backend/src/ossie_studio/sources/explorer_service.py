@@ -68,6 +68,7 @@ from ossie_studio.sources.explorer_graph import ReferenceGraph
 from ossie_studio.sources.explorer_relations import apply_relation_profiles
 from ossie_studio.sources.explorer_tags import apply_tag_rules
 from ossie_studio.sources.paths import SOURCES_DIR
+from ossie_studio.sources.pending import db_pending_sources
 from ossie_studio.sources.raw_facts import IndexedSources
 from ossie_studio.sources.raw_index import Facts, db_raw_index, with_raw
 from ossie_studio.sources.raw_store import (
@@ -103,6 +104,7 @@ class SourceSummary:
     documents: int
     declared: bool = True
     collected_by: str = ""
+    pending: bool = False
 
 
 @dataclass(frozen=True)
@@ -134,6 +136,7 @@ class ExplorerIndex:
                 documents=len(s.documents) + len(s.contracts) + len(s.diagrams),
                 declared=s.declared,
                 collected_by=s.collected_by,
+                pending=s.pending,
             )
             for s in self.sources
         ]
@@ -143,13 +146,15 @@ def explorer_sources(
     files: Mapping[str, tuple[str, Facts]],
     previous: Mapping[str, tuple[str, None]] | None,
     undeclared: Mapping[str, RawCollection] | None = None,
+    pending: frozenset[str] = frozenset(),
 ) -> list[SourceEntries]:
     """Les sources de l'Explorateur, depuis les fichiers d'une vue de l'index fusionnés
     avec le raw de la base (`files` : sous `sources/` et `governance/`, avec leurs faits,
     voir `with_raw`) ; `previous` : les empreintes raw de la collecte d'avant
     (`RawIndex.previous`), base des badges « nouveau » / « modifié » (None : aucun
     badge). `undeclared` : les sources collectées que la vue ne déclare pas, avec leur
-    dernière collecte (ticket 490a4b3c) ; leur raw doit être dans `files`."""
+    dernière collecte (ticket 490a4b3c) ; leur raw doit être dans `files`. `pending` :
+    celles d'entre elles en attente de publication (ticket 15183a72)."""
     sources = IndexedSources(files)
     before = IndexedSources(previous) if previous is not None else None
     governance = index_files(files)
@@ -187,7 +192,12 @@ def explorer_sources(
             source.raw_blobs(),
         )
         if collection is not None:
-            entry = replace(entry, declared=False, collected_by=collection.collected_by)
+            entry = replace(
+                entry,
+                declared=False,
+                collected_by=collection.collected_by,
+                pending=slug in pending,
+            )
         entries.append(entry)
     # Les tags se calculent sur toutes les sources à la fois (une chaîne d'héritage
     # peut en traverser deux) ; puis la classification des champs (ticket cfc33d51),
@@ -212,7 +222,7 @@ _CACHE_MAX = 16
 # Le dernier résultat par état bon marché de la vue (espace, branche, personne, vue lue,
 # tête publiée et révision du brouillon, empreinte du raw de l'espace) : un clic qui ne
 # change rien ne relit rien.
-_RecentKey = tuple[uuid.UUID, uuid.UUID, uuid.UUID, str, str, str, bool]
+_RecentKey = tuple[uuid.UUID, uuid.UUID, uuid.UUID, str, str, str, bool, str]
 _RECENT: dict[_RecentKey, ExplorerIndex] = {}
 _RECENT_MAX = 32
 # Graphe des références (avec l'index inverse) par (vue, signature, mode).
@@ -221,16 +231,18 @@ _GRAPH_CACHE_MAX = 32
 
 
 async def _signature(
-    conn: asyncpg.Connection, view: ViewKey, raw_digest: str, everything: bool
+    conn: asyncpg.Connection, view: ViewKey, raw_digest: str, everything: bool, pending: str
 ) -> str:
     mine = await search.view_digest(conn, view, _PREFIXES) or ""
     # Les deux index d'une même vue (avec ou sans les sources non déclarées) ne se
-    # confondent ni dans le cache des index ni dans celui des graphes.
-    return f"{_PRODUCT}:{mine}:{raw_digest}:{'all' if everything else 'declared'}"
+    # confondent ni dans le cache des index ni dans celui des graphes ; une source qui
+    # n'est plus en attente (brouillon de l'autre supprimé, ticket 15183a72) non plus.
+    scope = "all" if everything else "declared"
+    return f"{_PRODUCT}:{mine}:{raw_digest}:{scope}:{pending}"
 
 
 async def _build(
-    conn: asyncpg.Connection, view: ViewKey, everything: bool
+    conn: asyncpg.Connection, view: ViewKey, everything: bool, pending: frozenset[str]
 ) -> list[SourceEntries]:
     snap: Snapshot = await search.snapshot(conn, view, (), facts_prefix=_PREFIXES)
     # Le raw des sources que la vue déclare, pris en base (raw est par espace).
@@ -246,7 +258,7 @@ async def _build(
             if c.source_slug not in declared
         }
     raw = await db_raw_index(conn, view.space_id, sources=[*declared, *undeclared])
-    return explorer_sources(with_raw(snap.files, raw), raw.previous, undeclared)
+    return explorer_sources(with_raw(snap.files, raw), raw.previous, undeclared, pending)
 
 
 async def ensure_index(
@@ -288,14 +300,29 @@ async def _ensure_index(
     )
     # Une collecte change le raw de l'espace sans toucher à la vue lue.
     raw_digest = await db_raw_digest(conn, space.id)
+    # Les sources en attente de publication (ticket 15183a72) changent avec le brouillon
+    # des autres, sans toucher à la vue lue ni au raw.
+    pending = (
+        await db_pending_sources(conn, space.id, workdir.branch_id, workdir.user_id)
+        if everything
+        else frozenset()
+    )
+    waiting = ",".join(sorted(pending))
     recent_key = (
-        space.id, workdir.branch_id, workdir.user_id, seen, state, raw_digest, everything
+        space.id,
+        workdir.branch_id,
+        workdir.user_id,
+        seen,
+        state,
+        raw_digest,
+        everything,
+        waiting,
     )
     found = _RECENT.get(recent_key)
     if found is not None:
         return found
     view = await workdir.indexed_view(space.id, branch_ref, space.repo_url, username, token)
-    signature = await _signature(conn, view, raw_digest, everything)
+    signature = await _signature(conn, view, raw_digest, everything, waiting)
     found = _CACHE.get((view, signature))
     if found is not None:
         _remember(recent_key, found)
@@ -305,7 +332,9 @@ async def _ensure_index(
         if found is not None:
             _remember(recent_key, found)
             return found
-        index = ExplorerIndex(view, signature, tuple(await _build(conn, view, everything)))
+        index = ExplorerIndex(
+            view, signature, tuple(await _build(conn, view, everything, pending))
+        )
         if len(_CACHE) >= _CACHE_MAX:
             _CACHE.clear()
         _CACHE[(view, signature)] = index

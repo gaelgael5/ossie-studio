@@ -21,7 +21,7 @@ from fastapi import FastAPI
 
 from ossie_studio.spaces.workdir import PublishObject, WorkdirError, WorkdirManager
 from ossie_studio.spaces.worktrees import TempWorkspaces, base_lock_key, pg_base_lock
-from tests.test_workdir import _refs, _seed_bare, _seed_bare_with
+from tests.test_workdir import _head_of, _names_of, _refs, _seed_bare, _seed_bare_with
 
 BASE = "main"
 
@@ -257,6 +257,28 @@ async def test_objet_publie_sur_un_lien_du_depot_refuse_hors_de_l_espace(
     assert sorted(p.name for p in outside.iterdir()) == ["askpass.sh"]
     assert "refs/heads/ossie/bob" not in _refs(url)
     assert service.open_paths() == []
+
+
+async def test_publier_la_suppression_d_un_lien_du_depot_le_retire(tmp_path: Path) -> None:
+    """Décision de Gael du 11/12/2026 (ticket 15e80eea) : supprimer un lien symbolique
+    existant reste permis à la publication, par l'espace de travail temporaire de
+    « Publier » (recréé depuis la base, le lien y est extrait en fichier texte) : le lien
+    quitte la branche, sa cible hors de l'espace reste intacte."""
+    outside = tmp_path / "serveur"
+    outside.mkdir()
+    (outside / "askpass.sh").write_text("intact\n")
+    url = _seed_bare_with(
+        tmp_path,
+        lambda seed: os.symlink(str(outside / "askpass.sh"), seed / "governance" / "regles.yaml"),
+    )
+    link_blob = _head_of(url, "main:governance/regles.yaml")
+    service, manager = _service(tmp_path)
+    async with service.open(uuid.uuid4(), BASE, url, "x", None, branch="ossie/bob") as ws:
+        await ws.write([PublishObject("governance/regles.yaml", link_blob, None)])
+        assert await ws.commit("retire le lien", "Bob", "bob@exemple.org")
+        await ws.push(manager.env_for("bob", None))
+    assert "governance/regles.yaml" not in _names_of(url, "ossie/bob")
+    assert (outside / "askpass.sh").read_text() == "intact\n"
 
 
 # --- Le verrou de base sur la connexion de l'appelant (ticket 91befa23) ----------------------

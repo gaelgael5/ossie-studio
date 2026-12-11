@@ -331,6 +331,9 @@ export interface PublishReadiness {
   shelve_allowed?: boolean
   shelvable?: number
   recall_blocked?: string[]
+  /** Les sources en attente de publication dont le brouillon dépend (ticket 15183a72) :
+   *  déclarées seulement dans le brouillon d'une autre personne ; la publication attend. */
+  pending_sources?: string[]
 }
 
 /** Une publication de la file d'une base (ticket 64a91c1c). */
@@ -823,6 +826,11 @@ export interface RawExplorerSource {
   declared?: boolean
   /** Auteur de la dernière collecte (pour la marque « pas encore publiée »). */
   collected_by?: string
+  /**
+   * Non déclarée mais en attente de publication (ticket 15183a72) : créée dans le
+   * brouillon d'une autre personne sur la branche. Elle se cure ; la publication attend.
+   */
+  pending?: boolean
 }
 
 export interface RawFolderItem {

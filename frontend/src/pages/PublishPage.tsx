@@ -60,8 +60,18 @@ type Translate = (key: string, options?: Record<string, unknown>) => string
 // Relecture de l'avancement pendant que « Publier » attend sa réponse (ticket cae6084d).
 const PROGRESS_POLL_MS = 500
 
+/** Décision de Gael (ticket 15183a72) : la publication attend les sources déclarées
+ * seulement dans le brouillon d'une autre personne ; le message nomme chacune. */
+function pendingSourcesText(t: Translate, sources: string[]): string {
+  return t('publishReason_source_pending_publication', {
+    count: sources.length,
+    sources: sources.map((source) => t('publishPendingSourceName', { source })).join(', '),
+  })
+}
+
 function reasonText(t: Translate, reason: string, readiness: PublishReadiness | undefined): string {
   const v = readiness?.validation
+  if (reason === 'source_pending_publication') return pendingSourcesText(t, readiness?.pending_sources ?? [])
   if (reason === 'validation_errors' && v)
     return t('publishReason_validation_errors', { count: v.errors, outside: v.errors_outside_draft })
   if (reason === 'validation_pending' && v)
@@ -80,6 +90,8 @@ function publishErrorMessages(t: TFunction, err: unknown): string[] {
   if (err instanceof ApiRequestError && err.body.error === 'publish_not_ready') {
     const reasons = err.body.error_args?.reasons
     if (Array.isArray(reasons) && reasons.includes('draft_changed')) return [t('publishDraftChanged')]
+    const sources = err.body.error_args?.pending_sources
+    if (Array.isArray(sources) && sources.length > 0) return [pendingSourcesText(t, sources as string[])]
   }
   return errorMessages(t, err)
 }
@@ -453,7 +465,9 @@ export function PublishPage() {
               <h2 className="section-title">{t('railmapTitle')}</h2>
             </div>
             <p className="muted">{t('railmapIntro')}</p>
-            <BranchHistory spaceId={spaceId} />
+            {/* Décision de Gael du 11/12/2026 (ticket 37b89b0f) : l'historique porte sur la
+                branche de la page, comme celui de la fiche de l'espace. */}
+            <BranchHistory spaceId={spaceId} branchId={branchId} />
           </section>
         ) : null}
         {readiness.data?.pending_publication ? (

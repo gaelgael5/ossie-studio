@@ -67,6 +67,7 @@ from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.errors import ApiError
 from ossie_studio.models import User
 from ossie_studio.slugs import is_valid_slug
+from ossie_studio.sources.pending import db_pending_sources
 from ossie_studio.spaces.branch_service import db_get_branch
 from ossie_studio.spaces.workdir import WorkdirError
 
@@ -189,7 +190,11 @@ async def cartographie_target(
     space, username, token = await space_credentials(conn, crypto, space_id)
     # Le raw de l'espace en base (ticket fe9b62bd) : relations Flux → contrats marqués
     # depuis raw, et espace Contrats. Une empreinte par requête tant que raw ne change pas.
-    raw = await db_raw_contracts(conn, space_id)
+    # Les sources en attente de publication pour la personne (ticket 15183a72) s'y lisent
+    # comme celles de sa vue : copier un document, lire un contrat, sans « disparue ».
+    raw = (await db_raw_contracts(conn, space_id)).with_pending(
+        await db_pending_sources(conn, space_id, branch_id, workdir.user_id)
+    )
     return CartographieTarget(
         workdir, space, branch.git_ref, username, token, user.email, contracts_raw=raw
     )

@@ -48,6 +48,7 @@ from ossie_studio.sources.manifest import (
     GIT_TYPE,
 )
 from ossie_studio.sources.paths import is_valid_source_slug
+from ossie_studio.sources.pending import db_pending_sources
 from ossie_studio.sources.scan_service import (
     ScanFile,
     db_list_scan_files,
@@ -185,14 +186,21 @@ async def list_branch_orphan_assets(
     branch_id: uuid.UUID,
 ) -> dict[str, object]:
     """Les assets restés sous une source qui n'existe plus (ticket 014d0d80), dans la
-    vue de l'utilisateur : un dossier par source, avec ses fichiers."""
+    vue de l'utilisateur : un dossier par source, avec ses fichiers. Une source en
+    attente de publication (déclarée dans le brouillon d'une autre personne, ticket
+    15183a72) n'a pas disparu : ses assets ne sont pas orphelins."""
     slug = await _branch_slug(conn, space_id, branch_id)
     space, username, token = await space_credentials(conn, crypto, space_id)
     try:
         orphans = await list_orphan_assets(workdir, space, slug, username, token)
     except WorkdirError as exc:
         raise _workdir_http_error(exc) from None
-    return {"sources": [{"source": o.source, "files": list(o.files)} for o in orphans]}
+    pending = await db_pending_sources(conn, space_id, branch_id, workdir.user_id)
+    return {
+        "sources": [
+            {"source": o.source, "files": list(o.files)} for o in orphans if o.source not in pending
+        ]
+    }
 
 
 @router.delete("/orphan-assets/{slug}", status_code=204)
@@ -206,9 +214,12 @@ async def delete_branch_orphan_assets(
     slug: str,
 ) -> None:
     """Retire, dans le brouillon, le dossier d'une source supprimée qui ne garde que
-    ses assets ; refus `source_not_found` si la source existe ou n'a pas d'orphelins."""
+    ses assets ; refus `source_not_found` si la source existe (dans la vue, ou en attente
+    de publication : ticket 15183a72) ou n'a pas d'orphelins."""
     branch_slug = await _branch_slug(conn, space_id, branch_id)
-    if not is_valid_source_slug(slug):
+    if not is_valid_source_slug(slug) or slug in await db_pending_sources(
+        conn, space_id, branch_id, workdir.user_id
+    ):
         raise ApiError("source_not_found", status_code=404, slug=slug)
     space, username, token = await space_credentials(conn, crypto, space_id)
     try:

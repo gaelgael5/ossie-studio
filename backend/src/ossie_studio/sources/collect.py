@@ -84,7 +84,7 @@ from ossie_studio.sources.schema_resolve import (
     read_project_map,
     resolve_source_schemas,
 )
-from ossie_studio.sources.sql_extract import object_to_source, source_key, sql_extractor
+from ossie_studio.sources.sql_extract import catalog_sources, sql_extractor
 from ossie_studio.spaces.workdir import WorkdirError
 from ossie_studio.tree_guard import crosses_link
 
@@ -1066,7 +1066,7 @@ class SourceCollector:
                 )
             except DbEngineError as exc:
                 raise CollectionError(exc.code) from None
-            source_files = {source_key(obj): object_to_source(obj) for obj in read.objects}
+            source_files = catalog_sources(read.objects)
             report = await self._run(
                 workdir=workdir,
                 space=space,

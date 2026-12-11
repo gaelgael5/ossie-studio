@@ -363,9 +363,11 @@ export function RawExplorer({
   })
   const sourceList = useMemo(() => sources.data?.sources ?? [], [sources.data])
   const current: RawExplorerSource | undefined = sourceList.find((s) => s.slug === sourceSlug)
-  // Collectée dans l'espace mais déclarée dans le brouillon d'un autre (ticket 490a4b3c) :
-  // explorable par qui a `sources:read`, sans aucun geste d'écriture.
-  const readOnly = current?.declared === false
+  // Collectée dans l'espace mais pas déclarée dans la vue (ticket 490a4b3c) : explorable
+  // par qui a `sources:read`, sans aucun geste d'écriture. Sauf une source en attente de
+  // publication, déclarée dans le brouillon d'une autre personne (décision de Gael,
+  // ticket 15183a72) : elle se cure, et la publication attendra la sienne.
+  const readOnly = current?.declared === false && !current.pending
 
   // Configuration de la source (manifeste) : ses répertoires exclus se voient
   // dans l'arbre et se règlent d'ici. Les exclusions ne valent que pour une
@@ -828,8 +830,11 @@ export function RawExplorer({
                   <span className="raw-tree-glyph">SRC</span>
                   {s.label}
                   {s.declared === false ? (
-                    <span className="pill raw-undeclared-pill" title={t('rawUndeclared', { who: s.collected_by || '?' })}>
-                      {t('rawUndeclaredPill')}
+                    <span
+                      className="pill raw-undeclared-pill"
+                      title={t(s.pending ? 'rawPending' : 'rawUndeclared', { who: s.collected_by || '?' })}
+                    >
+                      {t(s.pending ? 'rawPendingPill' : 'rawUndeclaredPill')}
                     </span>
                   ) : null}
                   <span className="raw-count">
@@ -1122,9 +1127,9 @@ export function RawExplorer({
                 </p>
               ) : null}
               <CollectLine source={tree.data ?? current} />
-              {readOnly ? (
+              {current.declared === false ? (
                 <p className="raw-undeclared muted" role="note">
-                  {t('rawUndeclared', { who: current.collected_by || '?' })}
+                  {t(current.pending ? 'rawPending' : 'rawUndeclared', { who: current.collected_by || '?' })}
                 </p>
               ) : null}
               {exclusionsApply && path && declaredSource ? (
