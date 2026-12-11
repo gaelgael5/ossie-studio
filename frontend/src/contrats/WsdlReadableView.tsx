@@ -92,20 +92,33 @@ function Fields({ fields }: { fields: WsdlField[] }) {
           </tr>
         </thead>
         <tbody>
-          {flatten(fields).map(({ path, field }) => (
-            <tr key={path}>
-              <td>
-                <strong className="mono">{path}</strong> <Pills field={field} />
-              </td>
-              <td>
-                {field.type.name ? <TypeName type={field.type} /> : <span className="muted">{t('wsdlReadable.structure')}</span>}
-                {field.restriction ? <Rules restriction={field.restriction} className="small" /> : null}
-              </td>
-              <td>
-                <PlainText text={field.description} />
-              </td>
-            </tr>
-          ))}
+          {flatten(fields).map(({ path, field }) =>
+            field.group ? (
+              // Un groupe absent du fichier (ticket dd80c797) : ses champs sont inconnus.
+              <tr key={`#${path}`}>
+                <td>
+                  <span className="muted">{t('wsdlReadable.groupFields')}</span>
+                </td>
+                <td>
+                  <TypeName type={field.type} />
+                </td>
+                <td />
+              </tr>
+            ) : (
+              <tr key={path}>
+                <td>
+                  <strong className="mono">{path}</strong> <Pills field={field} />
+                </td>
+                <td>
+                  {field.type.name ? <TypeName type={field.type} /> : <span className="muted">{t('wsdlReadable.structure')}</span>}
+                  {field.restriction ? <Rules restriction={field.restriction} className="small" /> : null}
+                </td>
+                <td>
+                  <PlainText text={field.description} />
+                </td>
+              </tr>
+            ),
+          )}
         </tbody>
       </table>
     </div>

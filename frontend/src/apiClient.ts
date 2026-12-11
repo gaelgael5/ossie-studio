@@ -5045,6 +5045,9 @@ export interface WsdlField {
   description: string
   restriction: WsdlRestriction | null
   fields: WsdlField[]
+  /** Un groupe cité mais absent du fichier (ticket dd80c797) : la ligne « champs du
+   * groupe », son nom (`name`, `type`) marqué « non décrit ». Absent sinon. */
+  group?: boolean
 }
 
 export type WsdlDerivation = 'extension' | 'restriction' | 'type' | ''

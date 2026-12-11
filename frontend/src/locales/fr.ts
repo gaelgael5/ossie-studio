@@ -7219,6 +7219,7 @@ export const fr = {
       },
       content: 'Contenu :',
       structure: 'structure',
+      groupFields: 'champs du groupe',
       choice: 'au choix',
       repeated: 'répété',
       attribute: 'attribut',

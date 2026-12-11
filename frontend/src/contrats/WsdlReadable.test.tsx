@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { WsdlView } from '../apiClient'
 import { ContratPage } from './ContratPage'
 import cases from './wsdlReadable.cases.json'
+import groupCases from './wsdlGroups.cases.json'
 
 // Lecture facile d'un contrat WSDL sur la fiche (ticket docflow 48c488ed). Exemple abstrait et
 // inventé : « Contrat SOAP de test ». Les vues sont celles que le serveur rend
@@ -13,6 +14,9 @@ import cases from './wsdlReadable.cases.json'
 
 const SOAP = cases.soap_1_0 as WsdlView
 const RICHE = cases.riche as WsdlView
+// Groupes réutilisables dépliés (ticket dd80c797), vue tenue à jour par
+// `backend/tests/test_contracts_wsdl_groups.py`.
+const GROUPES = groupCases.groupes as WsdlView
 const BASE = '/api/spaces/s1/branches/b1/contrats'
 vi.mock('../workspace', () => ({ useWorkspace: () => ({ spaceId: 's1', branchId: 'b1' }) }))
 
@@ -144,5 +148,45 @@ describe('Lecture facile d’un contrat WSDL sur la fiche (ticket 48c488ed)', ()
     expect(within(banner).getByText('Détail : WSDL 2.0')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('tab', { name: 'Texte brut' }))
     expect(await screen.findByText(/wsdl:definitions name="ServiceElements"/)).toBeInTheDocument()
+  })
+})
+
+describe('Groupes réutilisables d’un contrat WSDL (ticket dd80c797)', () => {
+  const row = (article: HTMLElement, name: string) => within(article).getByText(name).closest('tr')!
+
+  it('les champs d’un groupe et d’un groupe d’attributs apparaissent dans le type, dans l’ordre du fichier', async () => {
+    setup({ view: GROUPES, readable_error: null })
+    const view = await open()
+    const element = within(view).getByRole('article', { name: 'Element' })
+    const names = within(element)
+      .getAllByRole('row')
+      .slice(1)
+      .map((tr) => tr.querySelector('strong')?.textContent)
+    expect(names).toEqual(['identifiant', 'libelle', 'statut', 'creePar', 'version'])
+    expect(within(row(element, 'identifiant')).getByText('obligatoire')).toBeInTheDocument()
+    expect(within(row(element, 'libelle')).getByText('facultatif')).toBeInTheDocument()
+    expect(within(row(element, 'creePar')).getByText('obligatoire')).toBeInTheDocument()
+    expect(within(row(element, 'creePar')).getByText('attribut')).toBeInTheDocument()
+    expect(within(row(element, 'version')).getByText('facultatif')).toBeInTheDocument()
+
+    const variante = within(view).getByRole('article', { name: 'Variante' })
+    for (const name of ['identifiant', 'libelle', 'code']) {
+      expect(within(row(variante, name)).getByText('au choix')).toBeInTheDocument()
+    }
+    const liste = within(view).getByRole('article', { name: 'Liste' })
+    expect(within(row(liste, 'identifiant')).getByText('facultatif')).toBeInTheDocument()
+    expect(within(row(liste, 'identifiant')).getByText('répété')).toBeInTheDocument()
+  })
+
+  it('un groupe absent du fichier est signalé à l’endroit du type, non décrit', async () => {
+    setup({ view: GROUPES, readable_error: null })
+    const view = await open()
+    const lacune = within(view).getByRole('article', { name: 'Lacune' })
+    const rows = within(lacune).getAllByText('champs du groupe').map((label) => label.closest('tr')!)
+    expect(rows).toHaveLength(2)
+    expect(within(rows[0]).getByText('GroupeAbsent')).toBeInTheDocument()
+    expect(within(rows[0]).getByText('non décrit')).toBeInTheDocument()
+    expect(within(rows[1]).getByText('AttributsAbsents')).toBeInTheDocument()
+    expect(within(lacune).queryByRole('link', { name: 'GroupeAbsent' })).toBeNull()
   })
 })

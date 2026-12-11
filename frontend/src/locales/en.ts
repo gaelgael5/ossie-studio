@@ -7207,6 +7207,7 @@ export const en = {
       },
       content: 'Content:',
       structure: 'structure',
+      groupFields: 'fields of group',
       choice: 'one of',
       repeated: 'repeated',
       attribute: 'attribute',

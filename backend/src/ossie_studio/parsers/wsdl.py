@@ -12,7 +12,14 @@
   éléments et types de ses messages ;
 - **identité par le chemin** du fichier dans le dépôt, extension comprise ;
 - un `xsd:import` / `xsd:include` externe, ou un type introuvable, n'est pas suivi : le
-  schéma garde un `x-unresolved-type`, et la collecte le signale dans son compte rendu.
+  schéma garde un `x-unresolved-type`, et la collecte le signale dans son compte rendu ;
+- **les groupes réutilisables** (`xs:group`, `xs:attributeGroup`, ticket dd80c797) sont
+  dépliés à l'endroit où ils sont cités, avec les mêmes règles que des champs écrits là :
+  les `minOccurs` / `maxOccurs` de la référence valent pour tout le groupe, et un groupe
+  cité dans un `xs:choice` (ou qui en est un) rend ses champs « au choix ». Un groupe n'est
+  pas un type : il n'a pas de schéma à lui. Un groupe absent du fichier laisse un
+  `x-unresolved-type` dans l'`allOf` du type qui le cite (signalé comme un type
+  introuvable) ; un groupe qui se cite lui-même, directement ou non, est déplié une fois.
 
 Le modèle (`Wsdl`) porte aussi, pour la lecture facile d'un contrat WSDL (ticket docflow
 48c488ed), les services et leurs adresses, les liaisons (protocole, style, actions SOAP),
@@ -50,7 +57,9 @@ from ossie_studio.parsers.conventions import dump_schema, schema_file
 from ossie_studio.parsers.openapi import FoundContract, path_prefix
 
 WSDL_PARSER_ID = "wsdl"
-WSDL_PARSER_VERSION = "1.0"
+# 1.1 : groupes réutilisables dépliés (ticket dd80c797) : les WSDL déjà collectés sont relus
+# une fois.
+WSDL_PARSER_VERSION = "1.1"
 _REPO_GLOBS = ["**/*.wsdl", "**/*.xml"]
 WSDL11_NS = "http://schemas.xmlsoap.org/wsdl/"
 WSDL20_NS = "http://www.w3.org/ns/wsdl"
@@ -216,6 +225,9 @@ class Wsdl:
     complex_types: dict[str, Any] = field(default_factory=dict)  # nom -> nœud lxml
     simple_types: dict[str, Any] = field(default_factory=dict)
     elements: dict[str, Any] = field(default_factory=dict)
+    # Groupes réutilisables, nommés au niveau du schéma (ticket dd80c797).
+    groups: dict[str, Any] = field(default_factory=dict)  # `xs:group`
+    attribute_groups: dict[str, Any] = field(default_factory=dict)  # `xs:attributeGroup`
     imports: list[str] = field(default_factory=list)  # emplacements non suivis
     operations: list[tuple[str, set[str]]] = field(default_factory=list)
     # Pour la lecture facile (ticket 48c488ed).
@@ -229,6 +241,31 @@ class Wsdl:
 
 def xsd_children(node: Any, name: str) -> list[Any]:
     return [c for c in node if local_name(c.tag) == (XSD_NS, name)]
+
+
+def occurs_optional(node: Any) -> bool:
+    """`minOccurs="0"`."""
+    return str(node.get("minOccurs") or "1") == "0"
+
+
+def occurs_many(node: Any) -> bool:
+    """`maxOccurs` au-delà de 1 (`unbounded` compris)."""
+    max_occurs = str(node.get("maxOccurs") or "1")
+    return max_occurs == "unbounded" or (max_occurs.isdigit() and int(max_occurs) > 1)
+
+
+GROUP = "group"
+ATTRIBUTE_GROUP = "attributeGroup"
+
+
+def cited_group(wsdl: Wsdl, node: Any) -> tuple[str, str, Any | None]:
+    """Le groupe cité par `<xs:group ref>` ou `<xs:attributeGroup ref>` : son nom tel
+    qu'écrit, son nom local et sa définition (None : absent du fichier). Un groupe et un
+    groupe d'attributs ont chacun leurs noms."""
+    ref = str(node.get("ref") or "")
+    local = qname_local(ref)
+    known = wsdl.groups if local_name(node.tag)[1] == GROUP else wsdl.attribute_groups
+    return ref, local, known.get(local)
 
 
 def _plain(nodes: Iterable[Any]) -> str:
@@ -273,6 +310,10 @@ def read_wsdl(raw: bytes) -> Wsdl:
                     wsdl.simple_types[name] = child
                 elif kind == "element" and name:
                     wsdl.elements[name] = child
+                elif kind == GROUP and name:
+                    wsdl.groups[name] = child
+                elif kind == ATTRIBUTE_GROUP and name:
+                    wsdl.attribute_groups[name] = child
                 elif kind in ("import", "include", "redefine"):
                     location = child.get("schemaLocation") or child.get("namespace") or kind
                     wsdl.imports.append(str(location))
@@ -387,6 +428,17 @@ def _key(name: str) -> str:
     return "".join(c if c.isalnum() else "-" for c in name).strip("-").lower() or "type"
 
 
+@dataclass(frozen=True)
+class _Scope:
+    """Les règles qu'un groupe cité (`xs:group ref`) apporte à ses champs : facultatifs,
+    répétés, au choix. Elles valent pour tout ce que le groupe contient, et s'y combinent
+    avec celles des séquences et des choix imbriqués, comme dans la lecture facile."""
+
+    optional: bool = False
+    repeated: bool = False
+    choice: bool = False
+
+
 class _Converter:
     def __init__(self, wsdl: Wsdl, prefix: str) -> None:
         self.wsdl, self.prefix = wsdl, prefix
@@ -396,6 +448,10 @@ class _Converter:
             name: f"{_key(name)}-element" if name in wsdl.complex_types else _key(name)
             for name in wsdl.elements
         }
+        # Groupes en cours de dépliage (sorte, nom) : un groupe qui se cite n'est déplié
+        # qu'une fois. Groupes absents cités par le type en cours de conversion.
+        self.expanding: set[tuple[str, str]] = set()
+        self.missing: list[str] = []
 
     def type_dest(self, name: str) -> str:
         return schema_file(f"{self.prefix}-{_key(name)}")
@@ -451,64 +507,145 @@ class _Converter:
             return self.simple(simple_type)
         return {}
 
-    def particles(self, node: Any, properties: dict[str, Any], required: list[str]) -> None:
-        """Les éléments d'une séquence, d'un `all` ou d'un `choice` (imbriqués)."""
+    def particles(
+        self,
+        node: Any,
+        properties: dict[str, Any],
+        required: list[str],
+        scope: _Scope | None = None,
+    ) -> None:
+        """Les éléments d'une séquence, d'un `all` ou d'un `choice` (imbriqués), et ceux
+        des groupes cités. `scope` : les règles du groupe cité dans lequel on se trouve
+        (None hors de tout groupe : la lecture d'avant les groupes, inchangée)."""
         for child in node:
             ns, kind = local_name(child.tag)
             if ns != XSD_NS:
                 continue
             if kind in ("sequence", "all", "choice"):
-                self.particles(child, properties, required)
+                inner = (
+                    None
+                    if scope is None
+                    else _Scope(
+                        scope.optional or occurs_optional(child),
+                        scope.repeated or occurs_many(child),
+                        scope.choice or kind == "choice",
+                    )
+                )
+                self.particles(child, properties, required, inner)
+            elif kind == GROUP:
+                self.group(child, node, properties, required, scope or _Scope())
             elif kind == "element":
                 name = str(child.get("name") or qname_local(str(child.get("ref") or "")))
                 if not name:
                     continue
                 prop = self.element_schema(child)
-                max_occurs = str(child.get("maxOccurs") or "1")
-                if max_occurs == "unbounded" or (max_occurs.isdigit() and int(max_occurs) > 1):
+                if occurs_many(child) or (scope is not None and scope.repeated):
                     prop = {"type": "array", "items": prop}
                 properties[name] = prop
                 in_choice = local_name(node.tag)[1] == "choice"
-                if str(child.get("minOccurs") or "1") != "0" and not in_choice:
+                inherited = scope is not None and (scope.optional or scope.choice)
+                if not occurs_optional(child) and not in_choice and not inherited:
                     required.append(name)
 
+    def group(
+        self,
+        node: Any,
+        parent: Any,
+        properties: dict[str, Any],
+        required: list[str],
+        scope: _Scope,
+    ) -> None:
+        """Les champs d'un groupe cité (`<xs:group ref>`), dépliés à sa place."""
+        ref, local, target = cited_group(self.wsdl, node)
+        if not ref:
+            return
+        if target is None:
+            self.unresolved.add(ref)
+            self.missing.append(ref)
+            return
+        if (GROUP, local) in self.expanding:
+            return  # le groupe se cite : déjà déplié plus haut
+        inner = _Scope(
+            scope.optional or occurs_optional(node),
+            scope.repeated or occurs_many(node),
+            scope.choice or local_name(parent.tag)[1] == "choice",
+        )
+        self.expanding.add((GROUP, local))
+        try:
+            self.particles(target, properties, required, inner)
+        finally:
+            self.expanding.discard((GROUP, local))
+
     def attributes(self, node: Any, properties: dict[str, Any], required: list[str]) -> None:
-        for attribute in xsd_children(node, "attribute"):
-            name = str(attribute.get("name") or "")
+        """Les attributs, et ceux des groupes d'attributs cités, dans l'ordre du fichier."""
+        for child in node:
+            ns, kind = local_name(child.tag)
+            if ns != XSD_NS:
+                continue
+            if kind == ATTRIBUTE_GROUP:
+                self.attribute_group(child, properties, required)
+                continue
+            if kind != "attribute":
+                continue
+            name = str(child.get("name") or "")
             if not name:
                 continue
-            value = attribute.get("type")
-            prop = self.type_ref(attribute, str(value)) if value else {"type": "string"}
+            value = child.get("type")
+            prop = self.type_ref(child, str(value)) if value else {"type": "string"}
             properties[name] = {**prop, "x-xml-attribute": True}
-            if attribute.get("use") == "required":
+            if child.get("use") == "required":
                 required.append(name)
+
+    def attribute_group(self, node: Any, properties: dict[str, Any], required: list[str]) -> None:
+        ref, local, target = cited_group(self.wsdl, node)
+        if not ref:
+            return
+        if target is None:
+            self.unresolved.add(ref)
+            self.missing.append(ref)
+            return
+        if (ATTRIBUTE_GROUP, local) in self.expanding:
+            return
+        self.expanding.add((ATTRIBUTE_GROUP, local))
+        try:
+            self.attributes(target, properties, required)
+        finally:
+            self.expanding.discard((ATTRIBUTE_GROUP, local))
 
     def complex(self, node: Any) -> dict[str, Any]:
         properties: dict[str, Any] = {}
         required: list[str] = []
         base: dict[str, Any] | None = None
-        for content in (
-            *xsd_children(node, "complexContent"),
-            *xsd_children(node, "simpleContent"),
-        ):
-            for derived in (
-                *xsd_children(content, "extension"),
-                *xsd_children(content, "restriction"),
+        outer, self.missing = self.missing, []
+        try:
+            for content in (
+                *xsd_children(node, "complexContent"),
+                *xsd_children(node, "simpleContent"),
             ):
-                value = derived.get("base")
-                if value:
-                    if local_name(content.tag)[1] == "simpleContent":
-                        properties["value"] = self.type_ref(derived, str(value))
-                    else:
-                        base = self.type_ref(derived, str(value))
-                self.particles(derived, properties, required)
-                self.attributes(derived, properties, required)
-        self.particles(node, properties, required)
-        self.attributes(node, properties, required)
+                for derived in (
+                    *xsd_children(content, "extension"),
+                    *xsd_children(content, "restriction"),
+                ):
+                    value = derived.get("base")
+                    if value:
+                        if local_name(content.tag)[1] == "simpleContent":
+                            properties["value"] = self.type_ref(derived, str(value))
+                        else:
+                            base = self.type_ref(derived, str(value))
+                    self.particles(derived, properties, required)
+                    self.attributes(derived, properties, required)
+            self.particles(node, properties, required)
+            self.attributes(node, properties, required)
+            missing = list(dict.fromkeys(self.missing))
+        finally:
+            self.missing = outer
         out: dict[str, Any] = {"type": "object", "properties": properties}
         if required:
             out["required"] = required
-        return {"allOf": [base, out]} if base else out
+        # Un groupe absent du fichier : ses champs sont inconnus, le type le dit comme
+        # pour un type de base introuvable.
+        parts = ([base] if base else []) + [{"x-unresolved-type": m} for m in missing]
+        return {"allOf": [*parts, out]} if parts else out
 
     def documentation(self, node: Any) -> str:
         texts = [

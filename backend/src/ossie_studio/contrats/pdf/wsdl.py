@@ -21,7 +21,12 @@ La vue est tirée du lecteur WSDL 1.1 (`parsers/wsdl.py`) :
   son champ ; un type nommé est cité par un lien vers sa description, si bien qu'un type
   qui se cite lui-même ne fait pas boucler le rendu ;
 - **un type cité mais absent du fichier** garde son nom, sans lien, marqué « non décrit » ;
-  **les imports** que le lecteur ne suit pas sont listés comme tels (rien n'est chargé).
+  **les imports** que le lecteur ne suit pas sont listés comme tels (rien n'est chargé) ;
+- **les groupes réutilisables** (`xs:group`, `xs:attributeGroup`, ticket dd80c797) apportent
+  leurs champs là où ils sont cités, avec les règles de la référence (facultatif, répété, au
+  choix), comme le fait la conversion des schémas raw (`parsers/wsdl.py`). Un groupe absent
+  du fichier est une ligne « champs du groupe », son nom marqué « non décrit » ; un groupe
+  qui se cite lui-même n'est déplié qu'une fois.
 
 La documentation du fichier (`wsdl:documentation`, `xs:documentation`) est du texte : ses
 balises sont ôtées par le lecteur, elle n'est jamais interprétée comme du HTML et ne
@@ -32,7 +37,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Sequence
-from typing import Any, Literal, TypedDict
+from typing import Any, Literal, NotRequired, TypedDict
 
 from ossie_studio.contrats.format import Contract, ContractError
 from ossie_studio.contrats.pdf.api import (
@@ -49,6 +54,8 @@ from ossie_studio.contrats.pdf.document import PdfContent
 from ossie_studio.contrats.pdf.html import Html, esc, facts, join, mono, muted, table, tag
 from ossie_studio.parsers.base import ParserError
 from ossie_studio.parsers.wsdl import (
+    ATTRIBUTE_GROUP,
+    GROUP,
     XSD_NS,
     XSD_TYPES,
     Wsdl,
@@ -56,7 +63,10 @@ from ossie_studio.parsers.wsdl import (
     WsdlPart,
     WsdlPortType,
     WsdlService,
+    cited_group,
     local_name,
+    occurs_many,
+    occurs_optional,
     qname_local,
     qname_namespace,
     read_wsdl,
@@ -91,6 +101,7 @@ FACETS = {
     "totalDigits": "Chiffres au plus",
     "fractionDigits": "Décimales au plus",
 }
+GROUP_FIELDS = "champs du groupe"
 SENTENCES = {
     "request": "On envoie une demande, le service répond.",
     "one_way": "On envoie un message, le service ne répond pas.",
@@ -123,6 +134,9 @@ class FieldView(TypedDict):
     description: str  # texte (documentation XSD)
     restriction: RestrictionView | None
     fields: list[FieldView]
+    # Présent et vrai seulement pour un groupe cité mais absent du fichier (ticket
+    # dd80c797) : la ligne « champs du groupe `name` », son nom marqué « non décrit ».
+    group: NotRequired[bool]
 
 
 class StructureView(TypedDict):
@@ -224,13 +238,24 @@ def _sorted(names: Iterable[str]) -> list[str]:
     return sorted(names, key=lambda n: (n.casefold(), n))
 
 
-def _optional(node: Any) -> bool:
-    return str(node.get("minOccurs") or "1") == "0"
+_optional = occurs_optional
+_many = occurs_many
 
 
-def _many(node: Any) -> bool:
-    max_occurs = str(node.get("maxOccurs") or "1")
-    return max_occurs == "unbounded" or (max_occurs.isdigit() and int(max_occurs) > 1)
+def _missing_group(name: str, *, attribute: bool, repeated: bool, choice: bool) -> FieldView:
+    """La ligne d'un groupe cité mais absent du fichier : ses champs sont inconnus."""
+    return FieldView(
+        name=name,
+        type=_text(name, undescribed=True),
+        required=False,
+        repeated=repeated,
+        choice=choice,
+        attribute=attribute,
+        description="",
+        restriction=None,
+        fields=[],
+        group=True,
+    )
 
 
 class _Reader:
@@ -244,6 +269,8 @@ class _Reader:
         # Types et éléments ont chacun leurs noms : deux préfixes d'ancre.
         self.type_anchors = _anchors("wsdl-type", self.complex_names + self.simple_names)
         self.element_anchors = _anchors("wsdl-element", self.element_names)
+        # Groupes en cours de dépliage (sorte, nom) : un groupe qui se cite ne l'est qu'une fois.
+        self.expanding: set[tuple[str, str]] = set()
 
     # Les noms cités ---------------------------------------------------------------------
 
@@ -333,7 +360,30 @@ class _Reader:
                 )
             elif kind in ("element", "any"):
                 out.append(self.field(child, optional=optional, repeated=repeated, choice=choice))
+            elif kind == GROUP:
+                out += self.group(
+                    child,
+                    optional=optional or _optional(child),
+                    repeated=repeated or _many(child),
+                    choice=choice,
+                )
         return out
+
+    def group(self, node: Any, *, optional: bool, repeated: bool, choice: bool) -> list[FieldView]:
+        """Les champs d'un groupe cité (`<xs:group ref>`), à sa place ; un groupe absent du
+        fichier, une ligne qui le signale."""
+        ref, local, target = cited_group(self.wsdl, node)
+        if not ref:
+            return []
+        if target is None:
+            return [_missing_group(local, attribute=False, repeated=repeated, choice=choice)]
+        if (GROUP, local) in self.expanding:
+            return []  # le groupe se cite : déjà déplié plus haut
+        self.expanding.add((GROUP, local))
+        try:
+            return self.particles(target, optional=optional, repeated=repeated, choice=choice)
+        finally:
+            self.expanding.discard((GROUP, local))
 
     def field(self, node: Any, *, optional: bool, repeated: bool, choice: bool) -> FieldView:
         restriction: RestrictionView | None = None
@@ -373,8 +423,17 @@ class _Reader:
         return _text(default), None, []
 
     def attributes(self, node: Any) -> list[FieldView]:
+        """Les attributs, et ceux des groupes d'attributs cités, dans l'ordre du fichier."""
         out: list[FieldView] = []
-        for attribute in xsd_children(node, "attribute"):
+        for attribute in node:
+            ns, kind = local_name(attribute.tag)
+            if ns != XSD_NS:
+                continue
+            if kind == ATTRIBUTE_GROUP:
+                out += self.attribute_group(attribute)
+                continue
+            if kind != "attribute":
+                continue
             ref = attribute.get("ref")
             name = str(attribute.get("name") or qname_local(str(ref or "")))
             if not name:
@@ -397,6 +456,20 @@ class _Reader:
                 )
             )
         return out
+
+    def attribute_group(self, node: Any) -> list[FieldView]:
+        ref, local, target = cited_group(self.wsdl, node)
+        if not ref:
+            return []
+        if target is None:
+            return [_missing_group(local, attribute=True, repeated=False, choice=False)]
+        if (ATTRIBUTE_GROUP, local) in self.expanding:
+            return []
+        self.expanding.add((ATTRIBUTE_GROUP, local))
+        try:
+            return self.attributes(target)
+        finally:
+            self.expanding.discard((ATTRIBUTE_GROUP, local))
 
     def element(self, node: Any, *, expand: bool) -> StructureView:
         """La structure d'un élément. `expand` : un type complexe nommé montre aussi ses
@@ -751,6 +824,10 @@ def _pills(f: FieldView) -> Html:
 def _rows(fields: Sequence[FieldView], prefix: str = "") -> Iterable[tuple[Html, Html, Html]]:
     """Les champs à plat : un champ d'une structure anonyme s'écrit `parent.champ`."""
     for f in fields:
+        if f.get("group"):
+            # Un groupe absent du fichier : « champs du groupe », son nom non décrit.
+            yield muted(GROUP_FIELDS), type_html(f["type"]), Html("")
+            continue
         path = f"{prefix}{f['name']}"
         name = Html(f'<strong class="mono">{esc(path)}</strong> {_pills(f)}')
         shown = type_html(f["type"]) if f["type"]["name"] else muted("structure")
