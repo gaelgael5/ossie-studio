@@ -2329,6 +2329,7 @@ export const en = {
     spaceRightRevokeNamed: 'Remove “{{right}}” from {{who}}',
     spaceRightLabel: { admin: 'Administer the space', delete: 'Delete the space' },
     userSpaceRight: '{{space}}: {{profile}} (via {{team}})',
+    userSpacePersonalRight: '{{space}}: {{right}} (personal right)',
     accountOidc: 'OIDC',
     accountLocal: 'Local',
     userTeamFilterLabel: 'Filter by team',

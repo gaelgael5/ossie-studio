@@ -193,6 +193,8 @@ export interface UserItem {
   profile_pinned: boolean
   teams: UserTeam[]
   space_rights: SpaceRight[]
+  // Droits tenus en personne sur un espace, hors équipe (ticket b698df8e).
+  space_personal_rights?: SpacePersonalRight[]
 }
 
 export interface SpaceRight {
@@ -200,6 +202,12 @@ export interface SpaceRight {
   space_name: string
   profile_name: string
   team_name: string
+}
+
+export interface SpacePersonalRight {
+  space_id: string
+  space_name: string
+  right: string
 }
 
 export interface PersonalCredential {

@@ -236,6 +236,14 @@ export function UsersPage() {
                               {t('userSpaceRight', { space: r.space_name, profile: r.profile_name, team: r.team_name })}
                             </span>
                           ))}
+                          {(u.space_personal_rights ?? []).map((r) => (
+                            <span key={`${r.space_id}-${r.right}`} className="muted small">
+                              {t('userSpacePersonalRight', {
+                                space: r.space_name,
+                                right: t(`spaceRightLabel.${r.right.split(':')[1] ?? r.right}`, { defaultValue: r.right }),
+                              })}
+                            </span>
+                          ))}
                           <select
                             className="select"
                             value=""

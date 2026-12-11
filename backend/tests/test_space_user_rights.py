@@ -349,3 +349,36 @@ async def test_admin_global_tient_ces_droits_sur_tout_espace(
     listing = await client.get(f"/api/spaces/{e1}/rights")
     assert listing.status_code == 200
     assert listing.json() == {"rights": []}
+
+
+# --- Fiche d'une personne (ticket b698df8e) -------------------------------------------
+
+
+async def test_fiche_d_une_personne_montre_ses_droits_personnels_d_espace(
+    client: AsyncClient, app: FastAPI
+) -> None:
+    """La liste des personnes montre, par espace, les droits tenus en personne (administrer,
+    supprimer), à part des droits venus d'une équipe. La route reste réservée à
+    `users:read`."""
+    await bootstrap_admin(client)
+    lecteur = await _profile(app, "Lecteur", ["spaces:read"])
+    bob = await _person(app, "bob@x.org", lecteur)
+    cleo = await _person(app, "cleo@x.org", lecteur)
+    e1, e2 = await _space(app, "e1"), await _space(app, "e2")
+    await _grant(app, e1, bob, "spaces:delete")
+    await _grant(app, e2, cleo, "spaces:delete")
+    await _grant(app, e2, cleo, "spaces:admin")
+
+    listed = await client.get("/api/users")
+    assert listed.status_code == 200, listed.text
+    users = {u["email"]: u for u in listed.json()["users"]}
+    assert users["bob@x.org"]["space_personal_rights"] == [
+        {"space_id": str(e1), "space_name": "e1", "right": "spaces:delete"}
+    ]
+    assert users["cleo@x.org"]["space_personal_rights"] == [
+        {"space_id": str(e2), "space_name": "e2", "right": "spaces:admin"},
+        {"space_id": str(e2), "space_name": "e2", "right": "spaces:delete"},
+    ]
+    assert users["bob@x.org"]["space_rights"] == []
+    async with _as(app, "bob@x.org") as bob_client:
+        assert (await bob_client.get("/api/users")).status_code == 403

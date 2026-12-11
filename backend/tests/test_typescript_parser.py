@@ -200,8 +200,9 @@ def test_fichier_sans_type_ne_produit_rien() -> None:
 
 
 def test_version_inclut_la_grammaire() -> None:
-    # 1.4 : la sortie a changé (ticket 5639625a), les fichiers collectés sont relus.
-    assert TypeScriptParser().version.startswith("1.4-ts")
+    # 1.5 : paramètres de type des déclarations génériques (ticket e200c3db) ; les
+    # fichiers collectés sont relus une fois.
+    assert TypeScriptParser().version.startswith("1.5-ts")
 
 
 def test_module_comme_espace_de_noms() -> None:
@@ -612,3 +613,50 @@ def test_methode_ecartee_tracee_au_journal() -> None:
 def test_fonction_exportee_avec_parametre_sans_nom_ecartee() -> None:
     code = b"export function find(?: number): void {}\nexport function ok(a: number): void {}\n"
     assert [f["name"] for f in file_functions("f.ts", code)] == ["ok"]
+
+
+# --- Paramètres de type d'une déclaration générique (ticket e200c3db) ----------
+
+
+def test_interface_generique_parametre_de_type_nomme() -> None:
+    box = _parse("export interface Box<T> { v: T; w: T[]; n?: T | null; }\n")["a-box"]
+    assert box["x-generic-parameters"] == ["T"]
+    assert _prop(box, "v") == {"x-generic-type": "T"}
+    assert _prop(box, "w") == {"type": "array", "items": {"x-generic-type": "T"}}
+    assert _prop(box, "n") == {"x-generic-type": "T"}
+    assert box["required"] == ["v", "w"]
+
+
+def test_alias_objet_et_classe_generiques_parametres_nommes() -> None:
+    schemas = _parse(
+        "export type Paire<K, V extends object = {}> = { cle: K; valeur: { v: V } };\n"
+        "export class Depot<T> { item: T; constructor(public dernier: T) {} }\n"
+    )
+    paire = schemas["a-paire"]
+    assert paire["x-generic-parameters"] == ["K", "V"]
+    assert _prop(paire, "cle") == {"x-generic-type": "K"}
+    assert _prop(paire, "valeur")["properties"]["v"] == {
+        "x-generic-type": "V",
+        "x-visibility": "public",
+    }
+    depot = schemas["a-depot"]
+    assert depot["x-generic-parameters"] == ["T"]
+    assert _prop(depot, "item") == {"x-generic-type": "T"}
+    assert _prop(depot, "dernier") == {"x-generic-type": "T"}
+
+
+def test_vrai_type_t_hors_des_declarations_qui_le_prennent_en_parametre() -> None:
+    schemas = _parse(
+        "export interface T { id: number }\n"
+        "export interface Box<T> { v: T }\n"
+        "export interface Autre { t: T; b: Box<T> }\n"
+        "export type Nullable<U> = U | null;\n"
+        "export interface Enveloppe<T> { n: Nullable<T> }\n"
+    )
+    assert _prop(schemas["a-box"], "v") == {"x-generic-type": "T"}
+    autre = schemas["a-autre"]
+    assert "x-generic-parameters" not in autre
+    assert _prop(autre, "t") == {"$ref": "a-t.schema.yaml"}
+    assert _prop(autre, "b") == {"$ref": "a-box.schema.yaml"}
+    # Un alias générique inliné dans une déclaration générique garde le paramètre.
+    assert _prop(schemas["a-enveloppe"], "n") == {"x-generic-type": "T"}
