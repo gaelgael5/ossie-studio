@@ -38,6 +38,22 @@ Content — the type's schema file:
   `_`). The base (key, name, documentation, the ArchiMate attributes of the type) comes from the
   catalogue and is not rewritten; an added property cannot take an ArchiMate attribute's name.
 - `x-relations` (optional): relationships disabled or added for this type.
+- `x-identifiant` (optional): the **generated key** rule of the type,
+  `{actif: true|false, formule: "<JSLT expression>"}`. It is kept in the type's extension
+  file, not in its schema file; read_document returns it with the schema when the type has
+  one. `actif` says whether the rule applies; a disabled rule keeps its `formule`. The
+  formula is a JSLT expression (urban-json functions) with three more functions:
+  `sequence("<counter>")` draws the next number of the named counter, as text, at each call;
+  `object(<key>, <type or null>)` is the map object with this key (null: any type);
+  `type()` is the type of the object (`slug`, `title`, `archimate`, `trigram`). Read a
+  property of a function's result with `get(...)`: `get(type(), "trigram")`, not
+  `type().trigram`. The rule proposed on screen when it is first enabled, for a type of
+  trigram `FLX`, gives `FLX-00001`, `FLX-00002`…:
+  `upper(slugify(concat([get(type(), "trigram"), "-", padleft(sequence("flx"), 5, "0")])))`.
+  A formula that does not parse, calls an unknown function, or is missing on an enabled
+  rule is refused (`carto_type_invalid`, problem `key_rule_*`, at `x-identifiant.formule`).
+  Writing the type without the key keeps the current rule. Changing or disabling the rule
+  never changes the key of an existing object.
 
 ```yaml example
 document_type: carto_type

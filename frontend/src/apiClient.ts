@@ -2387,6 +2387,24 @@ export interface CartoTypeDetail {
   definition?: string
   /** Verrous du type (ticket 77515264). */
   verrous?: CartoTypeLocks
+  /** Identifiant généré (ticket 7734ac1c) : la règle, active ou non (une règle désactivée garde sa formule). */
+  identifiant?: CartoKeyRule
+  /** Ce qui ne va pas dans une formule écrite à la main (fichier d'extension). */
+  identifiant_problems?: { path: string; code: string; detail: string; field: string }[]
+}
+
+/** Identifiant généré d'un type (epic d7de066e, ticket 7734ac1c) : section `identifiant` du fichier d'extension. */
+export interface CartoKeyRule {
+  actif: boolean
+  formule: string
+}
+
+/** L'aperçu d'une règle d'identifiant (ticket 02199190) : la clé avec le numéro fictif, ou le refus. */
+export interface CartoKeyPreview {
+  key: string | null
+  key_valid: boolean
+  preview_number: string
+  error: { code: string; detail: string; message: string } | null
 }
 
 /** Verrous d'un type de la cartographie (ticket 77515264). */
@@ -6987,6 +7005,8 @@ export const api = {
     hidden?: string[],
     // Ticket 2cdb871a : réglages par propriété (contrôle…) ; absents, ceux du fichier restent.
     proprietes?: Record<string, Record<string, unknown>>,
+    // Ticket 7734ac1c : l'identifiant généré ; absent, celui du fichier reste.
+    identifiant?: CartoKeyRule,
   ) =>
     apiFetch<CartoTypeDetail & { revision: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}`,
@@ -7003,8 +7023,21 @@ export const api = {
           ...(dropRemoved ? { drop_removed: true } : {}),
           ...(hidden ? { hidden } : {}),
           ...(proprietes ? { proprietes } : {}),
+          ...(identifiant ? { identifiant } : {}),
         }),
       },
+    ),
+  // Ticket 02199190 : la clé que donnerait une règle d'identifiant pour un objet du type
+  // (formule absente : celle enregistrée), sans tirer de numéro.
+  previewCartoKeyRule: (
+    spaceId: string,
+    branchId: string,
+    slug: string,
+    body: { formula?: string; key?: string; object?: { name?: string; documentation?: string; properties?: Record<string, unknown>; source?: string | null; target?: string | null } },
+  ) =>
+    apiFetch<CartoKeyPreview>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}/identifiant/apercu`,
+      { method: 'POST', body: JSON.stringify(body) },
     ),
   // Ticket f16cdab5 : les valeurs saisies d'une propriété dans les objets du type.
   getCartoPropertyValues: (spaceId: string, branchId: string, slug: string, property: string) =>

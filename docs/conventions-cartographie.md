@@ -193,6 +193,29 @@ referentiels:
 - l'agent lit le lien dans `read_schema` (`x-referentiel` sur la propriété,
   `extras.referentiels`).
 
+### Identifiant généré (epic d7de066e, ticket 7734ac1c)
+
+La règle qui calcule la clé des objets créés d'un type, activable type par type, dans le
+même fichier d'extension (section `identifiant`) :
+
+```yaml
+identifiant:
+  actif: true
+  formule: upper(slugify(concat([get(type(), "trigram"), "-", padleft(sequence("flx"), 5, "0")])))
+```
+
+- `formule` : une expression JSLT (moteur urban-json) avec trois fonctions d'Ossie,
+  `sequence("<compteur>")`, `object(<clé>, <type ou null>)` et `type()`
+  (`cartographie/key_rules.py`) ; une règle désactivée garde sa formule ;
+- réglée dans le Résumé de la fiche du type (bloc « Identifiant généré » : case, formule,
+  « Tester » sur un objet du type, par l'aperçu qui ne tire aucun numéro), enregistrée
+  avec le type ; à la première activation, l'écran préremplit la formule ci-dessus avec
+  le trigramme du type ;
+- une formule qui ne s'analyse pas, ou une règle active sans formule, est refusée
+  (`type_invalid`, problème `key_rule_*` sur `formule`) ; un écrivain qui réécrit le type
+  sans la règle la garde ; l'agent la lit et l'écrit dans `carto_type` (`x-identifiant`) ;
+- changer ou désactiver la règle ne touche à aucune clé existante.
+
 ## Un objet, une relation
 
 Un fichier par objet : `cartographie/objets/<slug du type>/<clé en minuscules>.yaml`.

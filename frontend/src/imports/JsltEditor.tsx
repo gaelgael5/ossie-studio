@@ -75,6 +75,7 @@ export default function JsltEditor({
   readOnly,
   ariaLabel,
   paths,
+  catalogUrl = CATALOG,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -92,6 +93,11 @@ export default function JsltEditor({
   ariaLabel: string;
   /** Chemins du modèle source, proposés sur « $ » et « @ » (composant >= 0.2.0). */
   paths?: unknown[];
+  /**
+   * Le catalogue des fonctions proposées ; par défaut celui des imports. Une règle
+   * d'identifiant généré (ticket 7734ac1c) y ajoute `sequence`, `object` et `type`.
+   */
+  catalogUrl?: string;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<EditorElement | null>(null);
@@ -119,7 +125,7 @@ export default function JsltEditor({
         return;
       }
       const element = document.createElement("jslt-editor") as EditorElement;
-      element.setAttribute("catalog-url", CATALOG);
+      element.setAttribute("catalog-url", catalogUrl);
       element.setAttribute("aria-label", ariaLabel);
       element.value = value;
       element.addEventListener("input", () => changed.current(element.value));

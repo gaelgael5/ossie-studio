@@ -22,6 +22,7 @@ import { ImportsTab } from '../imports/ImportsTab'
 import { RelationLabels } from './RelationLabels'
 import { TypeDefinition } from './TypeDefinition'
 import { TypeLocks } from './TypeLocks'
+import { NO_KEY_RULE, TypeKeyRule, sameKeyRule } from './TypeKeyRule'
 import { TypePresentations } from './TypePresentations'
 import { GABARITS_EDITOR_ID, TypeProducers } from './TypeProducers'
 import { TypeViews } from './TypeViews'
@@ -269,6 +270,14 @@ function TypeEditor({
     setShownSettings(savedSettings)
     setSettings(savedSettings)
   }
+  // Identifiant généré (ticket 7734ac1c) : même règle, enregistré avec le type.
+  const savedKeyRule = useMemo(() => detail.identifiant ?? NO_KEY_RULE, [detail.identifiant])
+  const [keyRule, setKeyRule] = useState(savedKeyRule)
+  const [shownKeyRule, setShownKeyRule] = useState(savedKeyRule)
+  if (!sameKeyRule(shownKeyRule, savedKeyRule)) {
+    setShownKeyRule(savedKeyRule)
+    setKeyRule(savedKeyRule)
+  }
   // Règles par couple de la page Relations (ticket 692dcd89) : même règle.
   const savedRelationComputed = useMemo(() => detail.relation_computed ?? [], [detail.relation_computed])
   const [relationComputed, setRelationComputed] = useState<CartoRelationComputed[]>(savedRelationComputed)
@@ -289,7 +298,7 @@ function TypeEditor({
   // remplace le texte comme avant ; un import ne se lance qu'avec un type enregistré.
   const [ownSave, setOwnSave] = useState(false)
   const [changedElsewhere, setChangedElsewhere] = useState(false)
-  const loaded = JSON.stringify([detail.yaml, detail.categories, savedConstraints, savedComputed, savedHidden, savedSettings, savedRelationComputed])
+  const loaded = JSON.stringify([detail.yaml, detail.categories, savedConstraints, savedComputed, savedHidden, savedSettings, savedRelationComputed, savedKeyRule])
   const [seenLoaded, setSeenLoaded] = useState(loaded)
   if (loaded !== seenLoaded) {
     // La relecture qui suit un enregistrement est passée : la suivante vient d'ailleurs.
@@ -360,8 +369,9 @@ function TypeEditor({
   const relationComputedDirty = !sameRelationComputed(relationComputed, savedRelationComputed)
   const hiddenDirty = JSON.stringify([...hidden].sort()) !== JSON.stringify([...savedHidden].sort())
   const settingsDirty = JSON.stringify(settings) !== JSON.stringify(savedSettings)
+  const keyRuleDirty = !sameKeyRule(keyRule, savedKeyRule)
   const dirty =
-    (parsed.ok ? JSON.stringify(parsed.model) !== JSON.stringify(saved) : text !== detail.yaml) || catsDirty || constraintsDirty || computedDirty || relationComputedDirty || hiddenDirty || settingsDirty
+    (parsed.ok ? JSON.stringify(parsed.model) !== JSON.stringify(saved) : text !== detail.yaml) || catsDirty || constraintsDirty || computedDirty || relationComputedDirty || hiddenDirty || settingsDirty || keyRuleDirty
   const added = parsed.ok && parsed.model.properties ? Object.keys(parsed.model.properties) : []
   const guard = parsed.ok ? guardOf(parsed.model, detail) : null
   const title = parsed.ok && typeof parsed.model.title === 'string' ? parsed.model.title : detail.title
@@ -398,6 +408,7 @@ function TypeEditor({
         dropConfirmed.current,
         hiddenDirty ? hidden : undefined,
         settingsDirty ? settings : undefined,
+        keyRuleDirty ? keyRule : undefined,
       ),
     onSuccess: () => {
       dropConfirmed.current = false
@@ -492,6 +503,7 @@ function TypeEditor({
     setRelationComputed(savedRelationComputed)
     setHidden(savedHidden)
     setSettings(savedSettings)
+    setKeyRule(savedKeyRule)
     setChangedElsewhere(false)
     // Un réglage refusé en attente dans l'Inspecteur est abandonné aussi.
     setResetId((n) => n + 1)
@@ -794,6 +806,23 @@ function TypeEditor({
               problems={saveProblems}
             />
           </section>
+          {/* Identifiant généré (ticket 7734ac1c), près du trigramme qu'emploie la règle par défaut. */}
+          <TypeKeyRule
+            spaceId={spaceId}
+            branchId={branchId}
+            slug={detail.slug}
+            trigram={trigramValue}
+            value={keyRule}
+            onChange={parsed.ok ? setKeyRule : null}
+            readOnly={readOnly}
+            problems={
+              saveProblems.some((p) => p.code.startsWith('key_rule_'))
+                ? saveProblems.filter((p) => p.code.startsWith('key_rule_')).map((p) => ({ code: p.code, detail: p.detail ?? '' }))
+                : keyRuleDirty
+                  ? []
+                  : (detail.identifiant_problems ?? [])
+            }
+          />
           {info?.kind !== 'relation' ? (
             <TypeDetailStandards
               allowed={info?.details ?? []}
