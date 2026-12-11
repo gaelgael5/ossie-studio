@@ -19,7 +19,6 @@ relâche si le backend tombe."""
 
 from __future__ import annotations
 
-import asyncio
 import uuid
 from dataclasses import dataclass, field
 from typing import Annotated, Any
@@ -33,20 +32,14 @@ from pydantic import BaseModel, ConfigDict
 from ossie_studio.api.branches import space_credentials
 from ossie_studio.api.cartographie_gabarits import object_linker
 from ossie_studio.api.common import CurrentUser, SpacesRead
-from ossie_studio.cartographie.fiches import Linker
-from ossie_studio.cartographie.gabarits import GENERATED_DIR, fiche_of_path
-from ossie_studio.cartographie.production import (
-    Change,
-    FicheFailed,
-    Production,
-    is_relevant,
-    produce,
-)
+from ossie_studio.cartographie.gabarits import fiche_of_path
+from ossie_studio.cartographie.production import FicheFailed
 from ossie_studio.connections.service import db_get_connection
 from ossie_studio.credentials.service import STATUS_VALID, resolve_personal_token
 from ossie_studio.crypto import CryptoService
 from ossie_studio.deps import ConnDep, get_crypto, get_draft_workdir
 from ossie_studio.doc_index.store import ViewKey
+from ossie_studio.drafts.branch_fiches import fiche_failed_error, produce_fiches
 from ossie_studio.drafts.preparation import (
     auto_merge,
     draft_impacts,
@@ -67,7 +60,7 @@ from ossie_studio.drafts.publications import (
     db_save_snapshot,
     personal_branch,
 )
-from ossie_studio.drafts.publish_progress import STEP_FICHES, ProgressKey, PublishProgress
+from ossie_studio.drafts.publish_progress import PublishProgress
 from ossie_studio.drafts.settle import (
     ShelfState,
     branch_access,
@@ -95,9 +88,8 @@ from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.snapshots.store import SnapshotStore
 from ossie_studio.snapshots.sync import STALE, draft_sync
 from ossie_studio.spaces.branch_service import db_get_branch
-from ossie_studio.spaces.gitcli import read_blobs, tree_blobs
 from ossie_studio.spaces.workdir import _COMMIT_PREFIX, PublishObject, WorkdirError
-from ossie_studio.spaces.worktrees import TempWorkspace, TempWorkspaces
+from ossie_studio.spaces.worktrees import TempWorkspaces
 
 log = structlog.get_logger(__name__)
 
@@ -392,37 +384,6 @@ async def get_publish_progress(
     return progress.payload((branch_id, user.id))
 
 
-async def _produce_fiches(
-    ws: TempWorkspace,
-    objects: list[PublishObject],
-    link: Linker,
-    progress: PublishProgress,
-    key: ProgressKey,
-) -> Production:
-    """Les fiches du lot (epic bc81f597, ticket cae6084d), calculées dans l'arbre de la
-    branche personnelle, qui porte déjà le brouillon. Ce que la publication change se lit
-    contre la tête de la branche (la base du moment) ; les fiches de la branche aussi, pour
-    n'écrire que celles qui diffèrent. Le calcul tourne hors de la boucle des requêtes et
-    rend compte de son avancement."""
-    relevant = [o for o in objects if is_relevant(o.path)]
-    if not relevant:
-        # Rien de ce qui fait une fiche : la cartographie n'est même pas lue.
-        return Production()
-    progress.set(key, STEP_FICHES)
-    blobs = await tree_blobs(ws.path, ws.env, "HEAD", [o.path for o in relevant])
-    contents = await read_blobs(ws.path, ws.env, list(blobs.values()))
-    changes = [
-        Change(o.path, contents.get(blobs[o.path]) if o.path in blobs else None, o.content)
-        for o in relevant
-    ]
-    head = await tree_blobs(ws.path, ws.env, "HEAD", [GENERATED_DIR])
-
-    def report(done: int, total: int) -> None:
-        progress.set(key, STEP_FICHES, done, total)
-
-    return await asyncio.to_thread(produce, ws.path, changes, head, link, report)
-
-
 @router.post("/publish")
 async def publish_draft(
     request: Request,
@@ -560,7 +521,7 @@ async def _publish_locked(
             ws.write(publish_objects)
             # Les fiches partent dans le même commit que les changements, pour les trois
             # issues ; la publication attend la fin du calcul.
-            fiches = await _produce_fiches(ws, publish_objects, link, progress, progress_key)
+            fiches = await produce_fiches(ws, publish_objects, link, progress, progress_key)
             ws.write([PublishObject(w.path, None, w.content) for w in fiches.writes])
             sha = await ws.commit(message, user.display_name or user.email, user.email)
             if sha is None:
@@ -571,14 +532,7 @@ async def _publish_locked(
     except FicheFailed as exc:
         # Comme la règle d'or : rien n'est poussé, rien n'est enregistré.
         log.info("publication_fiche_failed", ref=exc.ref, gabarit=exc.gabarit)
-        raise ApiError(
-            "publish_fiche_failed",
-            status_code=409,
-            objet=exc.name,
-            ref=exc.ref,
-            gabarit=exc.gabarit,
-            cause=exc.cause,
-        ) from None
+        raise fiche_failed_error(exc) from None
     finally:
         progress.clear(progress_key)
     capabilities = await load_capabilities(conn, user, space_id)
