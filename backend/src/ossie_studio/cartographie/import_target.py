@@ -10,9 +10,15 @@ est, il doit être le même).
 
 Décisions de Gael : comparaison par la **clé** (dans le type importé : deux types
 peuvent avoir la même clé, ticket 421832ee), **fusion seulement** (un objet
-absent est créé, un objet présent modifié — jamais sa clé, son type, ni la source
-ou la cible d'une relation) ; écriture dans le brouillon, tout ou rien, un seul
-enregistrement.
+absent est créé, un objet présent modifié — jamais sa clé ni son type) ; écriture
+dans le brouillon, tout ou rien, un seul enregistrement.
+
+**Relation dont la source ou la cible change** (ticket 91d9830f, Gael 11/12/2026 :
+« Remplacer le flux » ; « puisque le fichier fait foi ») : elle est **remplacée** sous la
+même clé (nom, propriétés et bouts de la ligne), comptée « remplacée » à l'essai
+(`replaces`). Seul l'import le permet (`replace_ends`) : la fiche et l'agent gardent la
+règle des bouts figés. Une relation **encore utilisée** (dessinée dans un modèle, citée
+par une autre relation) est gardée et la ligne est en erreur (`_replacement_problems`).
 
 **Suppressions** (ticket 6d36073b) : les objets absents du fichier suivent la
 stratégie de suppression de l'import (module commun). Un objet est **encore
@@ -24,8 +30,8 @@ retient rien. Les suppressions passent par le service (`space.delete_objects`).
 ticket 1612cce4) : la cible est le type de document `carto_objet` du registre. Chaque ligne est
 validée par la méthode du validateur de ce type de document — celle de `write_documents`, qui
 applique les règles du service (`space.check_batch`) — et écrite par lui ; ses refus
-portent le même code et le même message que par MCP. Aucune validation n'est propre
-à l'import.
+portent le même code et le même message que par MCP. Seul réglage propre à l'import :
+les bouts d'une relation peuvent changer (ticket 91d9830f, ci-dessus).
 
 **Valeur absente du référentiel lié** (ticket 43478978) : la ligne n'est pas refusée,
 elle est **taguée** (`tags`) ; la personne choisit de la refuser avant d'importer.
@@ -44,6 +50,7 @@ from __future__ import annotations
 import json
 from collections.abc import Hashable
 from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -59,7 +66,12 @@ from ossie_studio.cartographie.model import (
     object_ref,
 )
 from ossie_studio.cartographie.referentiel_links import KeyIndex, absent_values, shown
-from ossie_studio.cartographie.space import Cartographie, constraint_index, delete_objects
+from ossie_studio.cartographie.space import (
+    Cartographie,
+    changed_ends,
+    constraint_index,
+    delete_objects,
+)
 from ossie_studio.imports.declaration import DedupIdentifier
 from ossie_studio.imports.target import ItemProblem
 from ossie_studio.mcp_surface.document_type_imports import check_import, checking_store
@@ -106,6 +118,8 @@ DEDUP_BASE_FIELDS = ("nom", "source", "cible")
 DEDUP_KEY_DIFFERS = "import_dedup_key_differs"
 DEDUP_SEVERAL = "import_dedup_several"
 DEDUP_DUPLICATE = "import_dedup_duplicate"
+# Relation dont un bout change mais encore utilisée : pas remplacée (ticket 91d9830f).
+RELATION_ENDS_IN_USE = "import_relation_ends_in_use"
 
 
 def _dedup_value(doc: dict[str, Any], name: str) -> str | None:
@@ -196,10 +210,104 @@ class CartoImportTarget:
 
     def check(self, produced: list[Any]) -> list[ItemProblem]:
         entries = [(self._identity(item), item) for item in produced]
-        return [
-            ItemProblem(r.index, r.code, r.message, r.path, self.label(produced[r.index], r.index))
-            for r in check_import(DOCUMENT_TYPE, self.space, entries, space=self.space)
-        ] + self._dedup_problems(produced)
+        # Les bouts d'une relation peuvent changer à l'import (ticket 91d9830f) : la
+        # relation est remplacée. Le refus d'une relation encore utilisée est le nôtre
+        # (`_replacement_problems`), pas celui des bouts figés de l'agent.
+        check = partial(_store().check, replace_ends=True)
+        refusals = check_import(DOCUMENT_TYPE, self.space, entries, space=self.space, check=check)
+        return (
+            [
+                ItemProblem(
+                    r.index, r.code, r.message, r.path, self.label(produced[r.index], r.index)
+                )
+                for r in refusals
+            ]
+            + self._dedup_problems(produced)
+            + self._replacement_problems(produced)
+        )
+
+    def replaces(self, before: Any, value: Any) -> bool:
+        """La ligne `value` remplace-t-elle la relation actuelle `before` (même clé, une
+        source ou une cible différente) ? Le compte rendu la compte alors « remplacée »
+        et non « modifiée » (ticket 91d9830f : « pour que la personne les voie avant
+        d'importer »). Même comparaison que l'écriture (`space.changed_ends`)."""
+        if not isinstance(before, dict) or not isinstance(value, dict):
+            return False
+        obj = self._object(value)
+        existing = self.space.objects.get(object_ref(self.slug, str(before.get("cle"))))
+        if obj is None or existing is None:
+            return False
+        return bool(changed_ends(self.space, existing[1], self.space, obj))
+
+    def _replacement_problems(self, produced: list[Any]) -> list[ItemProblem]:
+        """Les lignes qui remplaceraient une relation **encore utilisée** : dessinée dans
+        un modèle, ou citée (en source ou en cible) par une autre relation de l'état
+        final (l'espace et les lignes). Décision de Gael (ticket 91d9830f) : « Une
+        relation encore utilisée (dessinée dans un modèle, citée par une autre relation)
+        est gardée et signalée, comme aujourd'hui un élément encore utilisé que l'import
+        devrait supprimer ». La ligne est en erreur : la relation n'est pas touchée, et
+        la stratégie de suppression ne la supprime pas (`line_in_error`).
+
+        Contrairement à la suppression d'un absent (ticket 6d36073b, où la présence dans
+        un modèle ne retient rien), le modèle retient ici : le ticket le demande, un
+        trait dessiné entre deux boîtes changerait de bouts sans que le dessin suive.
+        Une relation citante que le même import supprimerait retient quand même :
+        prudence, le plan de suppression se calcule après la validation."""
+        merged = Cartographie(types=self.space.types, objects=dict(self.space.objects))
+        lines: list[tuple[int, CartoObject]] = []
+        for index, item in enumerate(produced):
+            obj = self._object(item) if isinstance(item, dict) else None
+            if obj is not None and obj.key:
+                merged.put(object_path(obj.type, obj.key), obj)
+                lines.append((index, obj))
+        problems: list[ItemProblem] = []
+        for index, obj in lines:
+            existing = self.space.objects.get(obj.ref)
+            if existing is None:
+                continue
+            changes = changed_ends(self.space, existing[1], merged, obj)
+            if not changes:
+                continue
+            models = [name for _slug, name in self.models.get(existing[0], [])]
+            users = [u for u in merged.users(obj.ref) if u != obj.ref]
+            if not models and not users:
+                continue
+            problems.append(
+                ItemProblem(
+                    index,
+                    RELATION_ENDS_IN_USE,
+                    self._in_use_message(obj.key, changes, models, users),
+                    changes[0][0],
+                    obj.key,
+                )
+            )
+        return problems
+
+    @staticmethod
+    def _in_use_message(
+        key: str,
+        changes: list[tuple[str, str | None, str | None]],
+        models: list[str],
+        users: list[str],
+    ) -> str:
+        """« CR2-3751 : cible actuelle application/SAGE, le fichier donne
+        application/CRM ; dessinée dans le modèle Paiements » (exemple du ticket
+        91d9830f) : quel bout change, d'où à où, et ce qui utilise la relation."""
+        ends = " ; ".join(
+            f"{end} actuelle {old or '(aucune)'}, le fichier donne {new or '(aucune)'}"
+            for end, old, new in changes
+        )
+        uses: list[str] = []
+        if models:
+            word = "le modèle" if len(models) == 1 else "les modèles"
+            uses.append(f"dessinée dans {word} {', '.join(models)}")
+        if users:
+            word = "la relation" if len(users) == 1 else "les relations"
+            uses.append(f"citée par {word} {', '.join(users)}")
+        return (
+            f"{key} : {ends} ; {' ; '.join(uses)}. Relation encore utilisée : elle n'est "
+            "pas remplacée."
+        )
 
     def _dedup_problems(self, produced: list[Any]) -> list[ItemProblem]:
         """Les lignes refusées par la règle d'identité du ticket 468a71e0 : une ligne est
@@ -471,11 +579,7 @@ class CartoImportTarget:
         l'ordre des lignes — l'écriture objet par objet relisait tout trois fois
         par objet et rejouait les refus d'ordre. Tout ou rien."""
         doc_type = get_document_type(DOCUMENT_TYPE)
-        store = checking_store(doc_type)
-        if not isinstance(store, CartoObjectStore):
-            raise TypeError(
-                f"le type de document {doc_type.name} n'écrit pas d'objets de cartographie"
-            )
+        store = _store()
         before = {d["cle"]: d for d in self.current()}
         pending = [item for item in items if before.get(item.get("cle")) != item]
         kept = {item.get("cle") for item in items}
@@ -493,11 +597,23 @@ class CartoImportTarget:
                     )
                     for item in pending
                 ],
+                # Comme l'essai (`check`) : une relation dont un bout change est remplacée
+                # (ticket 91d9830f), réécrite au même chemin.
+                replace_ends=True,
             )
         # Les absents que la stratégie supprime, après les créations et corrections :
         # une relation créée ou gardée par cet import retient son extrémité.
         if going:
             delete_objects(root, going)
+
+
+def _store() -> CartoObjectStore:
+    """Le validateur du type de document `carto_objet`, celui de write_documents."""
+    doc_type = get_document_type(DOCUMENT_TYPE)
+    store = checking_store(doc_type)
+    if not isinstance(store, CartoObjectStore):
+        raise TypeError(f"le type de document {doc_type.name} n'écrit pas d'objets de cartographie")
+    return store
 
 
 def target_of(space: Cartographie, slug: str, root: Path | None = None) -> CartoImportTarget:

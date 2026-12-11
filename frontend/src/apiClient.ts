@@ -5773,7 +5773,9 @@ export type ImportKeptReason = 'strategy_keep' | 'not_created' | 'in_use' | 'lin
 
 export interface ImportTrialDifference {
   key: string
-  kind: 'new' | 'modified' | 'deleted' | 'kept'
+  /** `replaced` : une relation de la cartographie dont la source ou la cible change,
+   * remplacée sous la même clé (ticket 91d9830f). */
+  kind: 'new' | 'modified' | 'replaced' | 'deleted' | 'kept'
   where: string
   value?: Record<string, unknown>
   changes?: { property: string; before: unknown; after: unknown }[]
@@ -5791,6 +5793,9 @@ export interface ImportTrial {
   lines?: number
   new?: number
   modified?: number
+  /** Relations dont la source ou la cible change, remplacées (ticket 91d9830f) : comptées
+   * à part des modifiées pour que la personne les voie avant d'importer. */
+  replaced?: number
   unchanged?: number
   deleted?: number
   /** Absents du fichier gardés (toutes raisons), dont gardés car encore utilisés. */
@@ -5842,7 +5847,7 @@ export interface ImportTag {
 export interface ImportTaggedLine {
   where: string
   key: string
-  kind: 'new' | 'modified' | 'unchanged'
+  kind: 'new' | 'modified' | 'replaced' | 'unchanged'
   tags: ImportTag[]
   refused: boolean
 }
@@ -5925,7 +5930,7 @@ export interface ImportRun {
   deletion: ImportDeletion
   deletion_label: string
   outcome: string
-  counts: { new: number; modified: number; deleted: number; kept: number; tagged?: number; refused?: number }
+  counts: { new: number; modified: number; replaced?: number; deleted: number; kept: number; tagged?: number; refused?: number }
   kept_in_use: { key: string; ref: string | null; usages: ImportUsage[] }[]
 }
 

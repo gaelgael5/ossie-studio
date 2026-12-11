@@ -222,6 +222,14 @@ export function ImportReport({
         {/* Fond primaire : sans fond, le texte blanc du badge était illisible (ticket 21e44635). */}
         <span className="badge badge-ok">{t('refImportNew', { count: report.new ?? 0 })}</span>
         <span className="badge badge-warn">{t('refImportModified', { count: report.modified ?? 0 })}</span>
+        {/* Ticket 91d9830f : les relations dont la source ou la cible change sont comptées à
+            part, « pour que la personne les voie avant d'importer » ; le badge n'apparaît
+            que s'il y en a (les référentiels n'en ont jamais). */}
+        {report.replaced ? (
+          <span className="badge badge-warn" title={t('refImportReplacedHelp')}>
+            {t('refImportReplaced', { count: report.replaced })}
+          </span>
+        ) : null}
         <span className="badge badge-muted">{t('refImportUnchanged', { count: report.unchanged ?? 0 })}</span>
         {report.deleted ? (
           <span className="badge badge-danger">{t('refImportDeleted', { count: report.deleted })}</span>
@@ -260,7 +268,10 @@ export function ImportReport({
               ) : d.kind === 'deleted' || d.kind === 'kept' ? (
                 <Absent d={d} itemPath={itemPath} />
               ) : (
-                (d.changes ?? []).map((c) => `${c.property} : ${shownCell(c.before)} → ${shownCell(c.after)}`).join(' · ')
+                <>
+                  {d.kind === 'replaced' ? <span className="badge badge-warn">{t('refImportDiffReplaced')}</span> : null}{' '}
+                  {(d.changes ?? []).map((c) => `${c.property} : ${shownCell(c.before)} → ${shownCell(c.after)}`).join(' · ')}
+                </>
               )}
             </li>
           ))}
@@ -380,10 +391,12 @@ function ErrorObjects({ items, actions }: { items: ImportErrorObject[]; actions?
   )
 }
 
-/** Les erreurs de dédoublonnage (ticket 468a71e0) : leur message nomme la ligne et les
- * objets, propres à chaque ligne ; le titre d'un groupe est donc leur libellé. */
-function isDedupCode(code: string): boolean {
-  return code.startsWith('import_dedup_')
+/** Les erreurs dont le message est propre à chaque ligne : le titre d'un groupe est alors
+ * leur libellé. Dédoublonnage (ticket 468a71e0) : le message nomme la ligne et les objets ;
+ * relation encore utilisée dont un bout change (ticket 91d9830f) : il nomme la relation,
+ * le bout, d'où à où, et les modèles ou relations qui l'utilisent. */
+function isPerLineCode(code: string): boolean {
+  return code.startsWith('import_dedup_') || code === 'import_relation_ends_in_use'
 }
 
 /** Le champ d'un groupe, lisible : « $.cible » → « cible ». */
@@ -413,7 +426,7 @@ function ErrorGroups({
     <div className="stack ref-error-groups" aria-label={t('refImportErrorGroups')}>
       {groups.map((g, i) => {
         const label = t(`refValueError_${g.code}`, { defaultValue: '' })
-        const title = (isDedupCode(g.code) && label) || g.message || label || g.code
+        const title = (isPerLineCode(g.code) && label) || g.message || label || g.code
         const mine = details.filter((e) => e.code === g.code && (e.field || e.path || '') === g.field)
         const shown = open.has(i)
         return (

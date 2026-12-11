@@ -43,6 +43,9 @@ _COUNTS = (
     "lines", "new", "modified", "unchanged", "deleted", "kept", "kept_in_use", "errors",
     "tagged", "refused",
 )  # fmt: skip
+# Repris seulement quand le compte rendu les donne : les relations remplacées (ticket
+# 91d9830f) n'existent que pour la cartographie ; le journal d'un référentiel ne change pas.
+_OPTIONAL_COUNTS = ("replaced",)
 
 
 @dataclass(frozen=True)
@@ -90,6 +93,7 @@ async def record_import(
         "deletion": deletion,
         "file": file[:MAX_FILE_NAME],
         **{name_: int(result.get(name_) or 0) for name_ in _COUNTS},
+        **{name_: int(result[name_] or 0) for name_ in _OPTIONAL_COUNTS if name_ in result},
     }
     if revision:
         detail["revision"] = revision

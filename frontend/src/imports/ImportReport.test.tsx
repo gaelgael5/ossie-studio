@@ -167,3 +167,57 @@ describe('notes de lecture du fichier (ticket a05d54fb)', () => {
     expect(screen.queryByRole('list', { name: 'Notes de lecture du fichier' })).not.toBeInTheDocument()
   })
 })
+
+// Ticket 91d9830f : à l'import, une relation dont la source ou la cible change est
+// remplacée ; l'essai la compte à part, « pour que la personne les voie avant d'importer ».
+describe('relations remplacées (ticket 91d9830f)', () => {
+  const inUse =
+    'CR2-3752 : cible actuelle application/SAGE, le fichier donne application/CRM ; dessinée dans le modèle Paiements. Relation encore utilisée : elle n’est pas remplacée.'
+  const report: ImportTrial = {
+    ok: false,
+    partial: true,
+    template_problems: [],
+    lines: 3,
+    new: 0,
+    modified: 1,
+    replaced: 1,
+    unchanged: 0,
+    errors: 1,
+    error_details: [
+      { where: 'ligne 3', code: 'import_relation_ends_in_use', message: inUse, path: null, expected: null, field: 'cible', key: 'CR2-3752' },
+    ],
+    error_groups: [
+      { code: 'import_relation_ends_in_use', field: 'cible', message: inUse, lines: 1, count: 1, distinct: 1, values: [{ value: 'CRM', count: 1, where: 'ligne 3' }] },
+    ],
+    differences: [
+      { key: 'CR2-3751', kind: 'replaced', where: 'ligne 2', changes: [{ property: 'cible', before: 'application/SAGE', after: 'application/CRM' }] },
+      { key: 'CR2-3754', kind: 'modified', where: 'ligne 4', changes: [{ property: 'nom', before: 'A', after: 'B' }] },
+    ],
+  }
+
+  it('compteur « remplacée(s) » à part des modifiées, et la différence marquée « remplacée »', () => {
+    render(<ImportReport report={report} />)
+    expect(screen.getByText('1 remplacée(s)')).toHaveAttribute(
+      'title',
+      'Relations dont la source ou la cible change : remplacées sous la même clé.',
+    )
+    expect(screen.getByText('1 modifiée(s)')).toBeInTheDocument()
+    const differences = screen.getByRole('list', { name: 'Différences avec les valeurs actuelles' })
+    const [replaced, modified] = within(differences).getAllByRole('listitem')
+    expect(replaced).toHaveTextContent('CR2-3751 (ligne 2) — remplacée cible : application/SAGE → application/CRM')
+    expect(modified).not.toHaveTextContent('remplacée')
+  })
+
+  it('relation encore utilisée : le groupe a le libellé, la ligne dit le bout, d’où à où, et le modèle', async () => {
+    render(<ImportReport report={report} />)
+    const group = within(screen.getByLabelText('Erreurs regroupées')).getByRole('region')
+    expect(group).toHaveTextContent('relation encore utilisée : sa source ou sa cible ne peut pas être remplacée')
+    await userEvent.setup().click(within(group).getByRole('button', { name: 'Voir les lignes (1)' }))
+    expect(within(group).getByText(/ligne 3/).closest('li')).toHaveTextContent(inUse)
+  })
+
+  it('aucune relation remplacée (référentiel, ou bouts inchangés) : pas de compteur', () => {
+    render(<ImportReport report={{ ...report, replaced: 0 }} />)
+    expect(screen.queryByText(/remplacée\(s\)/)).not.toBeInTheDocument()
+  })
+})
