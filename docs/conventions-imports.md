@@ -465,6 +465,36 @@ le meme item. il ne peut pas y avoir d'item en double. »
 - La règle ne produit que des erreurs : une ligne valide retrouve toujours l'objet de
   même clé, et le moteur commun compare toujours par la clé.
 
+## Relation dont la source ou la cible change (ticket 91d9830f)
+
+Gael (11/12/2026) : « Remplacer le flux » — puisque le fichier fait foi, une ligne de
+même clé qu'une relation existante, dont la source ou la cible diffère, la **remplace**
+sous la même clé (nom, propriétés et bouts de la ligne ; tags et verrou gardés comme pour
+toute mise à jour). Bouts comparés résolus (`SAGE` vaut `application/SAGE`,
+`space.changed_ends`).
+
+- **Essai et import** : comptée à part, `replaced` (« N remplacée(s) »), différence de
+  `kind: replaced` ; repris dans le journal de l'exécution (`counts.replaced`). La
+  relation remplacée passe les vérifications d'une création (nouveaux bouts existants,
+  relation permise).
+- **Encore utilisée** (dessinée dans un modèle, citée en source ou en cible par une autre
+  relation de l'état final) : pas remplacée, la ligne est en erreur
+  `import_relation_ends_in_use` (champ : le bout qui change) ; le message dit le bout,
+  d'où à où, et ce qui l'utilise : « CR2-3751 : cible actuelle application/SAGE, le
+  fichier donne application/CRM ; dessinée dans le modèle Paiements. Relation encore
+  utilisée : elle n'est pas remplacée. » Ici, le modèle retient (contrairement à la
+  suppression d'un absent).
+- **Historique Git** : le fichier est réécrit au même chemin (la clé ne change pas) :
+  une modification, jamais une suppression suivie d'une création.
+- **Ailleurs** (fiche, agent, écriture commune) : les bouts restent figés. Le refus
+  `relation_ends_frozen` de l'agent nomme le bout : « La cible d'une relation existante
+  ne change pas : actuelle "application/SAGE", reçue "application/CRM". Créer la nouvelle
+  relation et supprimer l'ancienne. » La fiche n'envoie pas les bouts (elle garde ceux
+  du fichier).
+- Réglage du code : `replace_ends=True` passé par la cible d'import de la cartographie à
+  `space.check_batch` (via `check_import(…, check=…)`) et à `save_objects` (via
+  `CartoObjectStore.write_batch`). Les référentiels n'ont pas de relation : inchangés.
+
 ## Lignes taguées (ticket 43478978)
 
 Gael : « taguer la ligne et laisser l'utilisateur la refuser ». Une cible peut taguer
