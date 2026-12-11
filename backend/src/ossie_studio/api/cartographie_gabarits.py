@@ -1,0 +1,151 @@
+"""Les producteurs de contenu d'un type de la cartographie (epic bc81f597) : les gabarits du
+type, l'arbre de ce qu'un gabarit peut contenir, et l'aperçu de la fiche d'un objet
+(ticket 5e7cb508).
+
+Comme les autres écrans de la cartographie, ces routes voient la vue de la personne
+(publié + son brouillon). Le calcul est celui de `cartographie.fiches`, le format celui de
+`cartographie.gabarits`, jamais refaits ici. L'aperçu n'écrit rien : il rend la fiche que
+la publication produira pour cet objet, avec le gabarit enregistré ou celui en cours de
+saisie.
+"""
+
+from __future__ import annotations
+
+import uuid
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel, ConfigDict, Field
+
+from ossie_studio.api.cartographie import api_error, cartographie_target
+from ossie_studio.api.common import CartographieRead
+from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
+from ossie_studio.cartographie.errors import CartographieError
+from ossie_studio.cartographie.fiches import Linker, fiche_preview, type_tree
+from ossie_studio.cartographie.gabarits import MAX_TITLE, Case, Gabarit, check, normalized
+from ossie_studio.cartographie.model import CartoObject, object_ref
+from ossie_studio.cartographie.visibility import CartoVisibility, space_lookup
+from ossie_studio.config import Settings
+from ossie_studio.deps import ConnDep, get_settings
+from ossie_studio.errors import ApiError
+from ossie_studio.mcp_surface.page_links import carto_object_url
+from ossie_studio.profiles.kind_rights import load_kind_rights
+from ossie_studio.spaces.workdir import WorkdirError
+
+router = APIRouter(prefix="/api/spaces/{space_id}/branches/{branch_id}/cartographie")
+
+SettingsDep = Annotated[Settings, Depends(get_settings)]
+
+# Bornes de sécurité de la requête ; les refus métier ont leurs codes nommés.
+_MAX_ENTRIES = 2000
+_MAX_TEXT = 200
+
+
+class CaseBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    relation: str = Field(max_length=_MAX_TEXT)
+    sens: str = Field(max_length=_MAX_TEXT)
+
+
+class TitleBody(CaseBody):
+    # Le plafond métier (`MAX_TITLE`) est refusé avec un code nommé par `check`.
+    titre: str = Field(max_length=MAX_TITLE * 10)
+
+
+class SettingBody(BaseModel):
+    """Le réglage d'un gabarit : ce qui y est décoché et retitré."""
+
+    model_config = ConfigDict(extra="forbid")
+    proprietes_decochees: list[str] = Field(default_factory=list, max_length=_MAX_ENTRIES)
+    relations_decochees: list[CaseBody] = Field(default_factory=list, max_length=_MAX_ENTRIES)
+    titres: list[TitleBody] = Field(default_factory=list, max_length=_MAX_ENTRIES)
+
+
+class PreviewBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    objet: str = Field(max_length=_MAX_TEXT)  # la clé de l'objet
+    nom: str = Field(max_length=_MAX_TEXT)  # le nom du gabarit
+    # Absent : le gabarit enregistré `nom` ; présent : le gabarit en cours de saisie.
+    reglage: SettingBody | None = None
+
+
+def gabarit_of(name: str, setting: SettingBody) -> Gabarit:
+    """Le gabarit que décrit un réglage reçu, tel quel (normalisé et vérifié ensuite)."""
+    return Gabarit(
+        name,
+        tuple(setting.proprietes_decochees),
+        tuple(Case(c.relation, c.sens) for c in setting.relations_decochees),
+        tuple((Case(t.relation, t.sens), t.titre) for t in setting.titres),
+    )
+
+
+def object_linker(settings: Settings, space_slug: str) -> Linker:
+    """Le lien vers la page d'un objet : l'adresse publique de l'application, la page de
+    l'objet et l'espace, comme `get_document_url`."""
+    base = settings.public_base_url
+
+    def link(obj: CartoObject) -> str:
+        return carto_object_url(base, space_slug, obj.type, obj.key)
+
+    return link
+
+
+@router.get("/types/{slug}/gabarits")
+async def get_gabarits(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: CartographieRead,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    slug: str,
+) -> dict[str, Any]:
+    """Les gabarits du type, tels qu'enregistrés, et l'arbre de ce qu'un gabarit peut
+    contenir (propriétés, cases de relation et leurs titres calculés)."""
+    target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
+    try:
+        space = await target.cartographie()
+        tree = type_tree(space, slug)
+    except CartographieError as exc:
+        raise api_error(exc) from None
+    except WorkdirError as exc:
+        raise ApiError(exc.code, status_code=502) from None
+    return {
+        "gabarits": [g.payload() for g in space.gabarits.get(slug, [])],
+        "arbre": tree.payload(),
+    }
+
+
+@router.post("/types/{slug}/gabarits/apercu")
+async def preview_fiche(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    settings: SettingsDep,
+    user: CartographieRead,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    slug: str,
+    body: PreviewBody,
+) -> dict[str, Any]:
+    """L'aperçu de la fiche d'un objet du type : son chemin, son texte et sa taille estimée
+    en tokens. Rien n'est écrit. La fiche rend le contenu de l'objet : elle est refusée
+    comme la page de l'objet à qui ne peut pas la consulter."""
+    draft = None
+    if body.reglage is not None:
+        draft = normalized(gabarit_of(body.nom, body.reglage))
+    target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
+    rights = await load_kind_rights(conn, user, space_id)
+    try:
+        if draft is not None:
+            check([draft])
+        space = await target.cartographie()
+        ref = object_ref(slug, body.objet)
+        if ref in space.objects:
+            CartoVisibility(rights, space_lookup(space)).require(ref)
+        link = object_linker(settings, target.space.slug)
+        return fiche_preview(space, slug, body.objet, body.nom, draft, link)
+    except CartographieError as exc:
+        raise api_error(exc) from None
+    except WorkdirError as exc:
+        raise ApiError(exc.code, status_code=502) from None

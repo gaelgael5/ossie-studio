@@ -378,3 +378,31 @@ async def test_mcp_fiche_produite_refusee_comme_la_fiche_de_son_objet(
         {"type": "serveur", "key": "SRV-1", "gabarit": "indexation"}, who=API_KEY
     )
     assert not error, body
+
+
+async def test_apercu_d_une_fiche_refuse_comme_la_fiche_de_son_objet(
+    app: FastAPI, space: ApiSpace
+) -> None:
+    """Epic bc81f597, ticket 5e7cb508 : l'aperçu rend le contenu de l'objet, il est refusé
+    comme sa fiche ; l'objet non visible reste cité (en lien) dans la fiche d'un objet
+    visible, comme dans les listes."""
+    await _blind_to_servers(app, "ana@example.org")
+    draft = {"nom": "indexation", "reglage": {}}
+    async with _as(app, "ana@example.org") as ana:
+        base = f"{space.base}/cartographie/types"
+        refused = await ana.post(
+            f"{base}/serveur/gabarits/apercu", json={"objet": "SRV-1", **draft}
+        )
+        assert refused.status_code == 403, refused.text
+        assert refused.json()["error"] == "kind_forbidden"
+        assert "fiche" not in refused.json()
+        allowed = await ana.post(
+            f"{base}/application/gabarits/apercu", json={"objet": "APP-A", **draft}
+        )
+        assert allowed.status_code == 200, allowed.text
+        assert "[SRV-1](" in allowed.json()["fiche"]
+        # Un objet inconnu garde son 404.
+        missing = await ana.post(
+            f"{base}/serveur/gabarits/apercu", json={"objet": "SRV-9", **draft}
+        )
+        assert (missing.status_code, missing.json()["error"]) == (404, "carto_object_not_found")
