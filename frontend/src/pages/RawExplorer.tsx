@@ -171,6 +171,13 @@ function kindGlyph(kind: string): string {
   }
 }
 
+/** Les paramètres de l'adresse qui désignent le diagramme de classes ouvert (ticket d3011223) :
+ * en changer avec une mise en page non enregistrée, c'est le quitter. Ouvrir une classe depuis
+ * le diagramme garde le centre (`center`) : ce n'est pas le quitter. Sans `center` dans
+ * l'adresse, le centre est l'objet sélectionné (`source`, `sel`). */
+const CLASS_DIAGRAM_PARAMS = ['tab', 'view', 'rendu', 'mode', 'center'] as const
+const CLASS_DIAGRAM_PARAMS_BY_SELECTION = [...CLASS_DIAGRAM_PARAMS, 'source', 'sel'] as const
+
 export function RawExplorer({
   spaceId,
   branchId,
@@ -1186,7 +1193,9 @@ export function RawExplorer({
                     type="button"
                     className={`btn btn-sm${classView ? ' btn-primary' : ''}`}
                     aria-pressed={classView}
-                    onClick={() => go({ rendu: 'classes' }, true)}
+                    // Le centre est écrit dans l'adresse : il désigne le diagramme, et la garde
+                    // d'une mise en page non enregistrée (ticket d3011223) le surveille.
+                    onClick={() => go({ rendu: 'classes', center: `${graphCenter.slug}/${graphCenter.file}` }, true)}
                   >
                     {t('rawViewClassDiagram')}
                   </button>
@@ -1197,6 +1206,7 @@ export function RawExplorer({
                     branchId={branchId}
                     mode={mode}
                     center={graphCenter}
+                    leaveParams={centerParam ? CLASS_DIAGRAM_PARAMS : CLASS_DIAGRAM_PARAMS_BY_SELECTION}
                     onOpen={(c) =>
                       go({
                         source: c.slug,

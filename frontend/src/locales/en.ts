@@ -6825,7 +6825,11 @@ export const en = {
     rawClassDiagramExportFailed: 'Export failed: {{message}}',
     rawClassDiagramTruncated: 'Diagram limited to {{count}} classes: reduce the depth, or filter link categories in the reference graph.',
     rawClassDiagramExternal: '{{title}} is an external type that was not collected: there is no object to open.',
-    rawClassDiagramHint: 'Click a class to open the object. Attributes come from each object’s schema. Boxes can be moved, their position is not saved: reopening gives the generated layout again.',
+    rawClassDiagramHint: 'Click a class to open the object. Attributes come from each object’s schema. Boxes can be moved.',
+    rawClassDiagramHintReadOnly:
+      'Click a class to open the object. Attributes come from each object’s schema. Boxes can be moved to read better; only someone who can collect this source saves their position.',
+    rawClassDiagramLayoutHint: 'The layout is saved in your draft; others see it after publication. It is replayed after each collection.',
+    rawClassDiagramLayoutLabel: 'Class diagram layout of {{title}}',
     rawGraphRendering: 'Neighbourhood display',
     rawViewReferenceGraph: 'Reference graph',
     rawViewClassDiagram: 'Class diagram',
@@ -8438,6 +8442,8 @@ export const en = {
       raw_explorer_object_not_found: 'This item no longer exists in the raw layer: {{file}}.',
       module_link_not_found: 'This link no longer exists between these modules: reload the view.',
       view_unreadable: 'The module view file is unreadable ({{file}}): fix it first, it is never overwritten.',
+      raw_class_layout_unreadable:
+        'The class diagram layout file is unreadable ({{file}}): fix it first, it is never overwritten.',
       asset_not_retained: 'This asset has not been retained.',
       review_branch_behind:
         'The forge moved ahead and local commits are pending: publish or realign before reviewing.',

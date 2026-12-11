@@ -1252,6 +1252,9 @@ export interface RawClassDiagramClass {
   external: boolean
   /** Dossier de l'objet dans l'arbre de l'explorateur (selon le mode), comme un nœud du graphe. */
   folder: string
+  /** Clé de la boîte, stable d'une collecte à l'autre : `<source>/<fichier>`, ou `/ext:<nom>`
+   *  pour un type externe. Sa place se range sous cette clé (ticket d3011223). */
+  place: string
 }
 
 /** Diagramme de classes d'un objet raw et de son voisinage (ticket docflow 3e4c5040) : le
@@ -6645,6 +6648,13 @@ export const api = {
     apiFetch<{ module: string; target: string } & RawLinkAnchors>(
       `/api/spaces/${spaceId}/branches/${branchId}/raw-explorer/${slug}/module/link`,
       { method: 'PUT', body: JSON.stringify(body) },
+    ),
+  /** Mise en page du diagramme de classes centré sur l'objet `file` (ticket d3011223) :
+   *  `sources/<source>/views/<clé>.class.yaml`, dans le brouillon. */
+  saveRawClassLayout: (spaceId: string, branchId: string, slug: string, file: string, positions: DiagramPositions) =>
+    apiFetch<{ positions: DiagramPositions; ignored: string[] }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/raw-explorer/${slug}/class-diagram/layout`,
+      { method: 'PUT', body: JSON.stringify({ file, positions }) },
     ),
   /** Aperçu d'un module : points d'entrée et méthodes publiques par classe. */
   getRawModule: (spaceId: string, branchId: string, slug: string, file: string) =>
