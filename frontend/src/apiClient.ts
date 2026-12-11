@@ -5740,6 +5740,20 @@ export interface ImportTrialError {
   expected: string | null
   field: string
   key?: string
+  /** Les objets existants en cause d'une erreur de dédoublonnage (ticket 468a71e0). */
+  objects?: ImportErrorObject[]
+}
+
+/** Un objet existant qu'une ligne désigne (ticket 468a71e0) : sa fiche, et par quoi la
+ * ligne l'a retrouvé (sa clé, des identifiants de dédoublonnage). */
+export interface ImportErrorObject {
+  key: string
+  ref: string
+  type: string
+  type_title: string
+  name: string
+  by: string[]
+  by_key: boolean
 }
 
 /** Une utilisation qui retient un élément à supprimer (pour la cartographie : une
@@ -5860,6 +5874,21 @@ export interface ImportShown {
   example?: File
   /** « API REST » : la requête et le secret affichés (ticket cca4fc61). */
   rest?: ImportRest
+  /** Les identifiants de dédoublonnage affichés, non enregistrés (ticket 468a71e0). */
+  dedup?: ImportDedupIdentifier[]
+}
+
+/** Un identifiant de dédoublonnage d'un import (ticket 468a71e0) : un nom, et les champs
+ * dont les valeurs, toutes égales, désignent le même objet. */
+export interface ImportDedupIdentifier {
+  name: string
+  fields: string[]
+}
+
+/** Le réglage du dédoublonnage d'un import, et les champs qu'un identifiant peut retenir. */
+export interface ImportDedup {
+  identifiers: ImportDedupIdentifier[]
+  fields: string[]
 }
 
 export interface ImportReview {
@@ -8975,6 +9004,8 @@ export interface ImportsApi {
     deletion?: ImportDeletion,
     pending?: { example: string; reading: ImportReading },
     rest?: ImportRest,
+    /** Les identifiants de dédoublonnage affichés (ticket 468a71e0) ; absents : les enregistrés. */
+    dedup?: ImportDedupIdentifier[],
   ) => Promise<ImportTrial>
   /** `review` : les lignes taguées ont été vues, celles de `refuse` ne sont pas écrites. */
   /** `shown` : le contenu affiché, non enregistré, à appliquer à cet import seulement
@@ -8985,7 +9016,10 @@ export interface ImportsApi {
   saveTemplate: (slug: string, template: string) => Promise<ReferentielImportDetail>
   /** Le compte rendu des erreurs en CSV (ticket 941de5c4) : le template donné (sinon
    * l'enregistré), le fichier donné (sinon l'exemple). */
-  errorsCsv: (slug: string, options?: { template?: string; file?: File; rest?: ImportRest }) => Promise<Blob>
+  errorsCsv: (
+    slug: string,
+    options?: { template?: string; file?: File; rest?: ImportRest; dedup?: ImportDedupIdentifier[] },
+  ) => Promise<Blob>
   /** « API REST » (ticket cca4fc61) : enregistre contrat, opération, requête et secret. */
   setRest: (slug: string, rest: ImportRest) => Promise<ReferentielImportDetail>
   /** « Tester » : l'appel part du serveur (ceux affichés, sinon ceux enregistrés). */
@@ -8996,6 +9030,15 @@ export interface ImportsApi {
   testGraphql: (slug: string, call?: ImportRest) => Promise<ImportRestTest>
   /** Vérifie la requête GraphQL affichée par rapport au contrat, sans appel. */
   checkGraphql: (slug: string, call: ImportRest) => Promise<ImportGraphqlCheck>
+  /** Identifiants de dédoublonnage (ticket 468a71e0) : la cartographie seulement ;
+   * absent, l'onglet « Dédoublonnage » n'apparaît pas. */
+  dedup?: {
+    get: (slug: string) => Promise<ImportDedup>
+    save: (slug: string, identifiers: ImportDedupIdentifier[]) => Promise<ImportDedup>
+  }
+  /** « Supprimer » un objet existant cité par une erreur (ticket 468a71e0) : la
+   * suppression à la main de la cible, mêmes droits et mêmes refus. */
+  deleteItem?: (ref: string) => Promise<unknown>
 }
 
 export function importsApi(
@@ -9032,10 +9075,10 @@ export function importsApi(
       // Une lecture : pas de fusion du brouillon avant écriture (comme le CSV).
       return apiDownload(one(slug, '/exemple/detection'), form).then(async (blob) => JSON.parse(await blob.text()) as ImportReading)
     },
-    trial: (slug, template, deletion, pending, rest) =>
+    trial: (slug, template, deletion, pending, rest, dedup) =>
       apiFetch(one(slug, '/essai'), {
         method: 'POST',
-        body: JSON.stringify({ template, deletion, ...pending, ...(rest ? { rest } : {}) }),
+        body: JSON.stringify({ template, deletion, ...pending, ...(rest ? { rest } : {}), ...(dedup ? { dedup } : {}) }),
       }),
     /** Importer : le fichier donné, ou sans fichier le fichier d'exemple (ticket a909dc66). */
     errorsCsv: (slug, options = {}) => {
@@ -9043,6 +9086,7 @@ export function importsApi(
       if (options.template !== undefined) form.append('template', options.template)
       if (options.file) form.append('file', options.file)
       if (options.rest) form.append('rest', JSON.stringify(options.rest))
+      if (options.dedup) form.append('dedup', JSON.stringify(options.dedup))
       return apiDownload(one(slug, '/erreurs.csv'), form)
     },
     setRest: (slug, rest) => apiFetch(one(slug, '/rest'), { method: 'PUT', body: JSON.stringify(rest) }),
@@ -9064,6 +9108,7 @@ export function importsApi(
       if (shown?.deletion) form.append('deletion', shown.deletion)
       if (shown?.reading) form.append('reading', JSON.stringify(shown.reading))
       if (shown?.rest) form.append('rest', JSON.stringify(shown.rest))
+      if (shown?.dedup) form.append('dedup', JSON.stringify(shown.dedup))
       return apiUpload(one(slug, '/import'), form, 'POST')
     },
     setDeletion: (slug, deletion) =>
@@ -9091,11 +9136,23 @@ export function referentielImports(spaceId: string, branchId: string, name: stri
 
 /** Les imports d'un type de cartographie (ticket 49952be0). */
 export function cartoImports(spaceId: string, branchId: string, typeSlug: string): ImportsApi {
-  return importsApi(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(typeSlug)}/imports`, {
-    invalidates: ['carto-objects', 'carto-types', 'carto-type', 'carto-object'],
-    screen: `/cartographie/types/${encodeURIComponent(typeSlug)}`,
-    itemPath: (ref) => `/cartographie/objets/${cartoRefPath(ref)}`,
-  })
+  const base = `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(typeSlug)}/imports`
+  const one = (slug: string) => `${base}/${encodeURIComponent(slug)}/dedoublonnage`
+  return {
+    ...importsApi(base, {
+      invalidates: ['carto-objects', 'carto-types', 'carto-type', 'carto-object'],
+      screen: `/cartographie/types/${encodeURIComponent(typeSlug)}`,
+      itemPath: (ref) => `/cartographie/objets/${cartoRefPath(ref)}`,
+    }),
+    // Ticket 468a71e0 : identifiants de dédoublonnage, et « Supprimer » dans l'erreur par
+    // la route de suppression de la fiche (mêmes droits, mêmes refus : modèle, relation,
+    // verrou), plutôt qu'une suppression propre à l'import.
+    dedup: {
+      get: (slug) => apiFetch(one(slug)),
+      save: (slug, identifiers) => apiFetch(one(slug), { method: 'PUT', body: JSON.stringify({ identifiers }) }),
+    },
+    deleteItem: (ref) => api.deleteCartoObject(spaceId, branchId, ref),
+  }
 }
 
 // --- Clés personnelles des connexions de modèles (ticket cbcd24b2) ---------------------

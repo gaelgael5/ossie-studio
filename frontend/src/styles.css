@@ -7442,6 +7442,16 @@ body.split-dragging {
   background: var(--surface-muted);
   font-size: 0.8rem;
 }
+/* Objets existants d'une erreur de dédoublonnage, avec « Supprimer » (ticket 468a71e0) :
+   en couleur du texte, la ligne d'erreur au-dessus restant en rouge. */
+.ref-error-objects {
+  margin: 4px 0 2px 12px;
+  color: var(--text);
+}
+.ref-error-objects > li {
+  flex-wrap: wrap;
+  gap: 6px;
+}
 /* Diagnostic d'ensemble d'un import de relations (ticket 94ad0499). */
 .ref-diagnosis {
   display: flex;

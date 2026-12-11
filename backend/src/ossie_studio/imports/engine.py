@@ -630,6 +630,15 @@ def transform(target: ImportTarget, source: str, example: Example) -> Transforme
                 "value": _shown_at(item, p.field),
             }
         )
+        if p.objects:
+            # Ticket 468a71e0 : les éléments existants en cause, pour le bouton
+            # « Supprimer » du compte rendu. Clé ajoutée seulement s'il y en a : sans
+            # identifiant de dédoublonnage, l'erreur garde sa forme d'avant.
+            errors[-1]["objects"] = list(p.objects)
+            # Une ligne en erreur garde ce qu'elle visait (ticket e55c6b19) : l'objet
+            # qu'elle désigne par un identifiant aussi, sinon la stratégie « tous les
+            # absents » supprimerait, dans le même import, l'objet que l'erreur nomme.
+            error_keys.update(o["key"] for o in p.objects if o.get("key") is not None)
         invalid.add(index)
         try:
             key = target.key(item)

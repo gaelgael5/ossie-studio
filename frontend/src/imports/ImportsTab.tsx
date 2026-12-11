@@ -5,6 +5,7 @@ import { useSwitchGuard, useUnsaved } from '../referentiels/unsaved'
 import { useTranslation } from 'react-i18next'
 import { IMPORT_DELETIONS, isApiImportFormat } from '../apiClient'
 import type {
+  ImportDedupIdentifier,
   ImportDeletion,
   ImportFormat,
   ImportRest,
@@ -32,6 +33,7 @@ import { GraphqlSource } from './GraphqlSource'
 import { graphqlDraftOf, graphqlTextChanged, parseGraphqlDraft, type GraphqlDraft } from './graphqlRequest'
 import { NO_PAGINATION, checkPagination, paginationDocument, paginationDraftOf, samePagination } from './apiPagination'
 import { EMPTY_AUTH, authChanged, authDocument, authDraftOf, checkAuth } from './apiAuth'
+import { DedupTab, dedupProblems, sameDedup } from './DedupTab'
 
 // Onglet Imports (ticket cda9c43a). Gael : « mets la liste des fichiers d'import sous
 // forme de liste avec un bouton ajouter qui affiche une popup et une sélection dans la
@@ -39,7 +41,9 @@ import { EMPTY_AUTH, authChanged, authDocument, authDraftOf, checkAuth } from '.
 // deuxième pour éditer le template. » L'essai n'écrit rien ; « Importer », au pied du
 // sous-onglet Template, écrit les valeurs dans les modifications (ticket a909dc66).
 
-type Sub = 'example' | 'preview' | 'template'
+// « dedup » : le 4e onglet, pour une cible qui a des identifiants de dédoublonnage
+// (la cartographie, ticket 468a71e0).
+type Sub = 'example' | 'preview' | 'template' | 'dedup'
 const SEPARATORS = [';', ',', '\t', '|']
 // utf-16 : ce qu'Excel écrit en « Texte Unicode » ; détecté au dépôt par son BOM (ticket 123631e5).
 const ENCODINGS = ['utf-8', 'cp1252', 'latin-1', 'utf-16']
@@ -777,6 +781,21 @@ function ImportView({
   const [graphqlDraft, setGraphqlDraft] = useState<GraphqlDraft | null>(null)
   const [tested, setTested] = useState<ImportRestTest | null>(null)
   const [restSaveError, setRestSaveError] = useState<unknown>(null)
+  // Identifiants de dédoublonnage (ticket 468a71e0) : `null` = ceux enregistrés ; une
+  // liste = celle affichée, en attente jusqu'à « Enregistrer » et déjà appliquée par
+  // l'essai et l'import (ticket c8cdafe4), comme la stratégie de suppression.
+  const dedupApi = imports.dedup
+  const dedup = useQuery({
+    queryKey: ['importDedup', imports.base, slug],
+    queryFn: () => dedupApi!.get(slug),
+    enabled: dedupApi !== undefined,
+  })
+  const [dedupDraft, setDedupDraft] = useState<ImportDedupIdentifier[] | null>(null)
+  const savedDedup = dedup.data?.identifiers ?? []
+  const shownDedup = dedupDraft ?? savedDedup
+  const dedupDirty = dedupDraft !== null && !sameDedup(dedupDraft, savedDedup)
+  const dedupInvalid = dedupProblems(shownDedup).size > 0
+  const dedupShown = dedupDirty ? shownDedup : undefined
   useEffect(() => {
     if (data) {
       // Une lecture en attente rejointe par la fiche (enregistrée) cesse d'être en attente ;
@@ -915,6 +934,7 @@ function ImportView({
         pendingDeletion ?? undefined,
         pendingFile && effective && !isApi ? { example: pendingFile.base64, reading: effective } : undefined,
         restDirty ? restShown : undefined,
+        dedupShown,
       ),
     onSuccess: (result, source) => {
       setTrial(result)
@@ -969,7 +989,21 @@ function ImportView({
       (reading.sheet ?? '') !== (data.sheet ?? ''))
   const templateDirty = !!data && template !== null && template !== data.template
   const deletionDirty = !!data && pendingDeletion !== null && pendingDeletion !== data.deletion
-  const dirty = !readOnly && (readingDirty || templateDirty || deletionDirty || pendingFile !== null || restDirty)
+  const dirty = !readOnly && (readingDirty || templateDirty || deletionDirty || pendingFile !== null || restDirty || dedupDirty)
+  // « Supprimer » dans une erreur de dédoublonnage (ticket 468a71e0) : la suppression de
+  // la fiche (mêmes droits, mêmes refus), puis l'essai se relance, pour voir la ligne
+  // passer. Le refus remonte au bouton, qui le dit sous l'objet.
+  const deleteItem = imports.deleteItem
+  const deleteObject =
+    deleteItem && !readOnly
+      ? async (ref: string) => {
+          await deleteItem(ref)
+          await Promise.all(
+            [...imports.invalidates, 'draft', 'draftChanges'].map((k) => queryClient.invalidateQueries({ queryKey: [k] })),
+          )
+          run.mutate(trial ? trialSource : (template ?? ''))
+        }
+      : undefined
   // Choisir un fichier : ses réglages de lecture devinés tout de suite (comme le
   // dépôt les aurait devinés), le contenu gardé pour l'aperçu ; rien n'est écrit.
   const pick = useMutation({
@@ -984,7 +1018,7 @@ function ImportView({
     {
       label: `${t('refTab_imports')} · ${data?.label ?? slug}`,
       dirty,
-      saveable: !restBlocked,
+      saveable: !restBlocked && !dedupInvalid,
     },
     async () => {
       if (restDirty && restShown) {
@@ -1008,9 +1042,14 @@ function ImportView({
         await imports.setReading(slug, reading)
       }
       if (deletionDirty && pendingDeletion) await imports.setDeletion(slug, pendingDeletion)
+      if (dedupDirty && dedupDraft && dedupApi) {
+        await dedupApi.save(slug, dedupDraft)
+        await queryClient.invalidateQueries({ queryKey: ['importDedup'] })
+      }
       if (templateDirty) await imports.saveTemplate(slug, template ?? '')
       setPendingFile(null)
       setPendingDeletion(null)
+      setDedupDraft(null)
       await Promise.all(
         ['referentielImport', 'referentielImports', 'referentielImportPreview', 'draft', 'draftChanges'].map((k) =>
           queryClient.invalidateQueries({ queryKey: [k] }),
@@ -1028,6 +1067,7 @@ function ImportView({
       setTemplate(data.template)
       setPendingFile(null)
       setPendingDeletion(null)
+      setDedupDraft(null)
       if (data.format === 'rest') setRestDraft(restDraftOf(data))
       if (data.format === 'graphql') setGraphqlDraft(graphqlDraftOf(data))
       setRestSaveError(null)
@@ -1092,6 +1132,14 @@ function ImportView({
             ) : undefined
           }
         />
+      ) : sub === 'dedup' ? (
+        dedup.data ? (
+          <DedupTab identifiers={shownDedup} fields={dedup.data.fields} onChange={setDedupDraft} readOnly={readOnly} />
+        ) : dedup.isLoading ? (
+          <p className="muted">{t('loading')}</p>
+        ) : (
+          <ErrorList messages={dedup.error ? errorMessages(t, dedup.error) : []} />
+        )
       ) : sub === 'preview' ? (
         <>
           <ErrorList messages={clearExample.error ? errorMessages(t, clearExample.error) : []} />
@@ -1160,8 +1208,10 @@ function ImportView({
                       // Formats d'API : pas de fichier envoyé, le serveur refait l'appel.
                       example: isApi ? undefined : pendingFile?.file,
                       rest: restDirty ? restShown : undefined,
+                      dedup: dedupShown,
                     }
               }
+              onDeleteObject={deleteObject}
               disabled={callBlocked}
               readOnly={readOnly}
               toolbarHost={toolbarHost}
@@ -1215,6 +1265,7 @@ function ImportView({
                   report={trial}
                   source={trialSource}
                   itemPath={imports.itemPath}
+                  onDeleteObject={deleteObject}
                   // Le CSV refait l'essai avec le template essayé (ticket 941de5c4).
                   download={{
                     fetch: () =>
@@ -1222,6 +1273,7 @@ function ImportView({
                         template: trialSource,
                         file: isApi ? undefined : pendingFile?.file,
                         rest: restDirty ? restShown : undefined,
+                        dedup: dedupShown,
                       }),
                     name: `erreurs-${slug}.csv`,
                   }}
@@ -1289,7 +1341,7 @@ function ImportView({
       {/* Les icônes du template se posent à droite de cette ligne (ticket 21e44635). */}
       <div className="row ref-import-subtabs">
       <div className="tabs" role="tablist">
-        {(['example', 'preview', 'template'] as Sub[]).map((key, index) => (
+        {(['example', 'preview', 'template', ...(dedupApi ? ['dedup'] : [])] as Sub[]).map((key, index) => (
           <button
             key={key}
             type="button"

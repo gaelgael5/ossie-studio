@@ -292,6 +292,11 @@ ERROR_CODES: tuple[str, ...] = (
     "merge_choice_invalid",
     "merge_value_invalid",
     "import_lines_invalid",
+    # Identifiants de dédoublonnage d'un import de la cartographie (ticket 468a71e0).
+    "import_dedup_name_required",
+    "import_dedup_name_duplicate",
+    "import_dedup_fields_required",
+    "import_dedup_field_unknown",
     "merge_unresolved",
     "impact_not_found",
     "validation_busy",

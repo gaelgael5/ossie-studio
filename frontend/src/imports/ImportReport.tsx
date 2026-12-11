@@ -3,7 +3,18 @@ import { useTranslation } from 'react-i18next'
 import { ImportModelsCiting } from './ImportModelsCiting'
 import { ImportReadingNotes } from './ImportReadingNotes'
 import { Link } from 'react-router-dom'
-import type { ImportDiagnosis, ImportErrorGroup, ImportTag, ImportTaggedLine, ImportTrial, ImportTrialDifference, ImportTrialError, ImportUsage } from '../apiClient'
+import type {
+  ImportDiagnosis,
+  ImportErrorGroup,
+  ImportErrorObject,
+  ImportTag,
+  ImportTaggedLine,
+  ImportTrial,
+  ImportTrialDifference,
+  ImportTrialError,
+  ImportUsage,
+} from '../apiClient'
+import { errorMessages } from '../errors'
 import { explainProblem } from './templateHint'
 
 // Compte rendu d'un essai ou d'un import (tickets cda9c43a, a909dc66) : compteurs,
@@ -155,6 +166,7 @@ export function ImportReport({
   itemPath,
   download,
   after = false,
+  onDeleteObject,
 }: {
   report: ImportTrial
   /** Le compte rendu d'un import fait, pas d'un essai (avertissements au passé). */
@@ -164,6 +176,9 @@ export function ImportReport({
   itemPath?: (ref: string) => string
   /** Le compte rendu des erreurs en CSV (ticket 941de5c4) : le fichier et son nom. */
   download?: { fetch: () => Promise<Blob>; name: string }
+  /** « Supprimer » un objet existant cité par une erreur de dédoublonnage (ticket
+   * 468a71e0) ; absent (lecture seule, page d'une exécution passée) : pas de bouton. */
+  onDeleteObject?: (ref: string) => Promise<void>
 }) {
   const { t } = useTranslation()
   const csv = download && (report.template_problems.length > 0 || (report.errors ?? 0) > 0) ? <DownloadErrors download={download} /> : null
@@ -224,9 +239,13 @@ export function ImportReport({
       <TaggedLines lines={report.tagged_lines ?? []} />
       {report.diagnosis ? <Diagnosis diagnosis={report.diagnosis} /> : null}
       {(report.error_groups ?? []).length > 0 ? (
-        <ErrorGroups groups={report.error_groups ?? []} details={report.error_details ?? []} />
+        <ErrorGroups
+          groups={report.error_groups ?? []}
+          details={report.error_details ?? []}
+          objects={{ itemPath, onDelete: onDeleteObject }}
+        />
       ) : (report.error_details ?? []).length > 0 ? (
-        <ErrorLines errors={report.error_details ?? []} />
+        <ErrorLines errors={report.error_details ?? []} objects={{ itemPath, onDelete: onDeleteObject }} />
       ) : null}
       {(report.differences ?? []).length > 0 ? (
         <ul className="plain-list small" aria-label={t('refImportDifferences')}>
@@ -251,8 +270,14 @@ export function ImportReport({
   )
 }
 
+/** Ce qu'il faut pour lister les objets existants d'une erreur de dédoublonnage. */
+interface ObjectActions {
+  itemPath?: (ref: string) => string
+  onDelete?: (ref: string) => Promise<void>
+}
+
 /** Les erreurs ligne à ligne (rendues par le serveur, 200 au plus). */
-function ErrorLines({ errors }: { errors: ImportTrialError[] }) {
+function ErrorLines({ errors, objects }: { errors: ImportTrialError[]; objects?: ObjectActions }) {
   const { t } = useTranslation()
   return (
     <ul className="plain-list" aria-label={t('refImportErrorList')}>
@@ -274,11 +299,91 @@ function ErrorLines({ errors }: { errors: ImportTrialError[] }) {
             ) : (
               e.message || e.code
             )}
+            {(e.objects ?? []).length > 0 ? <ErrorObjects items={e.objects ?? []} actions={objects} /> : null}
           </li>
         )
       })}
     </ul>
   )
+}
+
+/**
+ * Les objets existants en cause d'une erreur de dédoublonnage (ticket 468a71e0, Gael :
+ * « si on est pas sure on peut prévoir de pouvoir lister les éléments avec un bouton
+ * supprimer directement dans l'erreur ») : type, clé, nom, lien vers la fiche, et
+ * « Supprimer », qui se confirme. La suppression est celle de la fiche : un refus
+ * (objet dans un modèle, utilisé par une relation, verrouillé) est dit sous l'objet.
+ */
+function ErrorObjects({ items, actions }: { items: ImportErrorObject[]; actions?: ObjectActions }) {
+  const { t } = useTranslation()
+  const [asking, setAsking] = useState<string | null>(null)
+  const [busy, setBusy] = useState<string | null>(null)
+  const [failed, setFailed] = useState<{ ref: string; error: unknown } | null>(null)
+  const remove = async (ref: string) => {
+    if (!actions?.onDelete) return
+    setAsking(null)
+    setBusy(ref)
+    setFailed(null)
+    try {
+      await actions.onDelete(ref)
+    } catch (error) {
+      setFailed({ ref, error })
+    } finally {
+      setBusy(null)
+    }
+  }
+  return (
+    <ul className="plain-list ref-error-objects" aria-label={t('refImportDedupObjects')}>
+      {items.map((o) => (
+        <li key={o.ref} className="row">
+          <span>
+            {o.type_title}{' '}
+            <strong>
+              <ItemLink to={actions?.itemPath?.(o.ref)}>{o.key}</ItemLink>
+            </strong>
+            {o.name && o.name !== o.key ? ` — ${o.name}` : ''}{' '}
+            <span className="muted">
+              ({[...(o.by_key ? [t('refImportDedupByKey')] : []), ...o.by.map((name) => t('refImportDedupBy', { name }))].join(', ')})
+            </span>
+          </span>
+          {actions?.onDelete ? (
+            <button
+              type="button"
+              className="btn btn-sm btn-danger"
+              disabled={busy !== null}
+              aria-busy={busy === o.ref}
+              aria-label={t('refImportDedupDeleteOf', { key: o.key })}
+              onClick={() => setAsking(o.ref)}
+            >
+              {t('refPanelDelete')}
+            </button>
+          ) : null}
+          {asking === o.ref ? (
+            <span role="alertdialog" aria-label={t('refImportDedupDeleteConfirm', { key: o.key, type: o.type_title })} className="row">
+              <span>{t('refImportDedupDeleteConfirm', { key: o.key, type: o.type_title })}</span>
+              <button type="button" className="btn btn-sm" onClick={() => setAsking(null)}>
+                {t('cancelEdit')}
+              </button>
+              <button type="button" className="btn btn-sm btn-danger" onClick={() => void remove(o.ref)}>
+                {t('refPanelDelete')}
+              </button>
+            </span>
+          ) : null}
+          {failed?.ref === o.ref ? (
+            <span className="text-danger" role="alert">
+              {errorMessages(t, failed.error).join(' ')}
+            </span>
+          ) : null}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+/** Les erreurs de dédoublonnage (ticket 468a71e0) : leur message nomme la ligne et les
+ * objets, propres à chaque ligne ; le titre d'un groupe est donc leur libellé. */
+function isDedupCode(code: string): boolean {
+  return code.startsWith('import_dedup_')
 }
 
 /** Le champ d'un groupe, lisible : « $.cible » → « cible ». */
@@ -293,14 +398,22 @@ function fieldLabel(field: string): string {
  * de valeurs distinctes, les valeurs les plus fréquentes ; « Voir les lignes » déplie
  * les messages de ce groupe parmi ceux rendus ligne à ligne.
  */
-function ErrorGroups({ groups, details }: { groups: ImportErrorGroup[]; details: ImportTrialError[] }) {
+function ErrorGroups({
+  groups,
+  details,
+  objects,
+}: {
+  groups: ImportErrorGroup[]
+  details: ImportTrialError[]
+  objects?: ObjectActions
+}) {
   const { t } = useTranslation()
   const [open, setOpen] = useState<Set<number>>(new Set())
   return (
     <div className="stack ref-error-groups" aria-label={t('refImportErrorGroups')}>
       {groups.map((g, i) => {
         const label = t(`refValueError_${g.code}`, { defaultValue: '' })
-        const title = g.message || label || g.code
+        const title = (isDedupCode(g.code) && label) || g.message || label || g.code
         const mine = details.filter((e) => e.code === g.code && (e.field || e.path || '') === g.field)
         const shown = open.has(i)
         return (
@@ -345,7 +458,7 @@ function ErrorGroups({ groups, details }: { groups: ImportErrorGroup[]; details:
                 {shown ? t('refImportGroupHide') : t('refImportGroupShow', { count: mine.length })}
               </button>
             ) : null}
-            {shown ? <ErrorLines errors={mine} /> : null}
+            {shown ? <ErrorLines errors={mine} objects={objects} /> : null}
           </section>
         )
       })}

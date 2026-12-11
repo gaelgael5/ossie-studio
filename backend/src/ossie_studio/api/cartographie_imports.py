@@ -108,6 +108,14 @@ def _properties(root: Path, slug: str) -> list[str]:
     ]
 
 
+def _dedup_fields(root: Path, slug: str) -> list[str]:
+    """Les champs qu'un identifiant de dédoublonnage peut retenir (ticket 468a71e0 :
+    « parmi nom, source, cible et les propriétés du type ») : ceux d'une ligne, sans la
+    clé (comparée de toute façon) ni la documentation (un texte libre ne désigne pas
+    un objet)."""
+    return [p for p in _properties(root, slug) if p not in ("cle", "documentation")]
+
+
 def _add_property(root: Path, slug: str, prop: str, kind: str) -> None:
     """« Ajouter au modèle » : une propriété ajoutée au type, par le service (nom
     valide, non réservé, objets toujours valides)."""
@@ -154,6 +162,7 @@ ADAPTER = ImportAdapter(
     properties=_properties,
     add_property=_add_property,
     skeleton=_skeleton,
+    dedup_fields=_dedup_fields,
 )
 
 router = import_router(

@@ -30,12 +30,20 @@ portent le même code et le même message que par MCP. Aucune validation n'est p
 **Valeur absente du référentiel lié** (ticket 43478978) : la ligne n'est pas refusée,
 elle est **taguée** (`tags`) ; la personne choisit de la refuser avant d'importer.
 L'index des clés des référentiels liés est lu une fois par import (`target_of`).
+
+**Identifiants de dédoublonnage** (ticket 468a71e0, Gael : « quand ca match avec un item
+de dédoublonage, on identifie que c est le meme item. il ne peut pas y avoir d'item en
+double ») : réglés par import (`ImportDeclaration.dedup`, posés par `with_dedup`), ils
+ne produisent **que des erreurs** (`_dedup_problems`). Une ligne valide ne retrouve donc
+jamais que l'objet de même clé, et le moteur commun, qui compare par la clé, reste juste
+sans changer pour les référentiels.
 """
 
 from __future__ import annotations
 
+import json
 from collections.abc import Hashable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -52,6 +60,7 @@ from ossie_studio.cartographie.model import (
 )
 from ossie_studio.cartographie.referentiel_links import KeyIndex, absent_values, shown
 from ossie_studio.cartographie.space import Cartographie, constraint_index, delete_objects
+from ossie_studio.imports.declaration import DedupIdentifier
 from ossie_studio.imports.target import ItemProblem
 from ossie_studio.mcp_surface.document_type_imports import check_import, checking_store
 from ossie_studio.mcp_surface.document_type_stores import CartoObjectStore
@@ -89,6 +98,46 @@ def _document(obj: CartoObject, space: Cartographie) -> dict[str, Any]:
     return doc
 
 
+# Les champs d'un identifiant de dédoublonnage lus à la racine d'un objet ; tout autre
+# champ est une propriété du type (ticket 468a71e0 : « parmi nom, source, cible et les
+# propriétés du type »).
+DEDUP_BASE_FIELDS = ("nom", "source", "cible")
+# Codes des erreurs de dédoublonnage (une ligne en erreur n'est pas importée).
+DEDUP_KEY_DIFFERS = "import_dedup_key_differs"
+DEDUP_SEVERAL = "import_dedup_several"
+DEDUP_DUPLICATE = "import_dedup_duplicate"
+
+
+def _dedup_value(doc: dict[str, Any], name: str) -> str | None:
+    """La valeur d'un champ, en texte comparable ; None si elle est vide.
+
+    Comparaison **exacte** (décision de Gael, ticket 468a71e0 : « au caractère près ») :
+    aucune mise en minuscules ni retrait d'accents. Le texte JSON garde le type, car
+    l'égalité de Python confond `1`, `1.0` et `True`, et `"1"` ne doit pas valoir `1`.
+    Une valeur vide, ou faite d'espaces, rend None : « deux valeurs vides ne prouvent
+    pas que c'est le même objet »."""
+    if name in DEDUP_BASE_FIELDS:
+        value = doc.get(name)
+    else:
+        properties = doc.get("proprietes")
+        value = properties.get(name) if isinstance(properties, dict) else None
+    if is_empty(value) or (isinstance(value, str) and not value.strip()):
+        return None
+    return json.dumps(value, sort_keys=True, ensure_ascii=False)
+
+
+def _signature(doc: dict[str, Any], identifier: DedupIdentifier) -> tuple[str, ...] | None:
+    """Les valeurs d'un identifiant pour un objet ou une ligne ; None si l'un de ses
+    champs est vide : l'identifiant ne s'applique pas (ticket 468a71e0)."""
+    values: list[str] = []
+    for name in identifier.fields:
+        value = _dedup_value(doc, name)
+        if value is None:
+            return None
+        values.append(value)
+    return tuple(values)
+
+
 @dataclass(frozen=True)
 class CartoImportTarget:
     space: Cartographie
@@ -102,6 +151,14 @@ class CartoImportTarget:
     # Les modèles qui retiennent chaque document d'objet, lus tout de suite dans la vue
     # de la personne (ticket c2639308) : chemin → [(slug, nom)].
     models: dict[str, list[tuple[str, str]]] = field(default_factory=dict)
+    # Les identifiants de dédoublonnage de l'import en cours (ticket 468a71e0) ; vide :
+    # comparaison par la clé seule, comme avant.
+    dedup: tuple[DedupIdentifier, ...] = ()
+
+    def with_dedup(self, identifiers: tuple[DedupIdentifier, ...]) -> CartoImportTarget:
+        """La même cible, avec les identifiants d'un import : la cible se construit par
+        type (`target_of`), les identifiants se règlent par import."""
+        return replace(self, dedup=tuple(identifiers))
 
     def current(self) -> list[dict[str, Any]]:
         return [_document(o, self.space) for _p, o in self.space.objects_of(self.slug)]
@@ -142,7 +199,139 @@ class CartoImportTarget:
         return [
             ItemProblem(r.index, r.code, r.message, r.path, self.label(produced[r.index], r.index))
             for r in check_import(DOCUMENT_TYPE, self.space, entries, space=self.space)
-        ]
+        ] + self._dedup_problems(produced)
+
+    def _dedup_problems(self, produced: list[Any]) -> list[ItemProblem]:
+        """Les lignes refusées par la règle d'identité du ticket 468a71e0 : une ligne est
+        l'objet existant de même clé **ou** celui dont, pour un identifiant, tous les
+        champs sont égaux. Erreur (la ligne n'est pas importée) quand :
+
+        - elle retrouve par un identifiant un seul objet, dont la clé diffère de la sienne
+          (décision 3 de Gael : « Signaler en erreur » ; changer la clé d'un objet
+          existant est interdit) ;
+        - elle retrouve plusieurs objets (sa clé et un identifiant, ou deux identifiants) ;
+        - une autre ligne du fichier, de clé différente, a les mêmes valeurs pour un
+          identifiant (« il ne peut pas y avoir d'item en double ») ; deux lignes de même
+          clé sont déjà refusées par l'écriture commune (`key_duplicate`).
+
+        Les rangs sont ceux de `produced` : le moteur rappelle `check` sur les lignes
+        restantes après en avoir écarté (cascade)."""
+        if not self.dedup:
+            return []
+        existing = {d["cle"]: d for d in self.current() if isinstance(d.get("cle"), str)}
+        # Valeurs d'un identifiant → clés des objets qui les ont : une liste, car deux
+        # objets existants peuvent déjà être en double (critère 5 du ticket).
+        indexes: list[dict[tuple[str, ...], list[str]]] = []
+        for identifier in self.dedup:
+            index: dict[tuple[str, ...], list[str]] = {}
+            for key, doc in existing.items():
+                signature = _signature(doc, identifier)
+                if signature is not None:
+                    index.setdefault(signature, []).append(key)
+            indexes.append(index)
+        lines: list[tuple[int, str, dict[str, Any]]] = []
+        for i, item in enumerate(produced):
+            key = self.key(item)
+            if isinstance(key, str):
+                lines.append((i, key, item))
+        problems: list[ItemProblem] = []
+        for i, key, item in lines:
+            problem = self._existing_match(i, key, item, existing, indexes)
+            if problem is not None:
+                problems.append(problem)
+        return problems + self._file_duplicates(lines)
+
+    def _existing_match(
+        self,
+        index: int,
+        key: str,
+        item: dict[str, Any],
+        existing: dict[str, dict[str, Any]],
+        indexes: list[dict[tuple[str, ...], list[str]]],
+    ) -> ItemProblem | None:
+        # Objet trouvé → par quoi : None pour la clé, sinon le nom de l'identifiant.
+        found: dict[str, list[str | None]] = {}
+        if key in existing:
+            found[key] = [None]
+        for identifier, by_values in zip(self.dedup, indexes, strict=True):
+            signature = _signature(item, identifier)
+            for other in by_values.get(signature, []) if signature is not None else []:
+                found.setdefault(other, []).append(identifier.name)
+        if all(k == key for k in found):
+            return None  # nouvelle ligne, ou l'objet de même clé : comme avant
+        names = [n for ways in found.values() for n in ways if n is not None]
+        objects = tuple(self._object_payload(k, existing[k], found[k]) for k in found)
+        if len(found) == 1:
+            [other] = found
+            name = names[0]
+            message = (
+                f"Même objet que {self._shown(other, existing[other])} par l'identifiant "
+                f"« {name} » ({self._fields_of(name)}), mais la clé calculée {key} "
+                "diffère : la clé d'un objet existant ne change pas."
+            )
+            return ItemProblem(index, DEDUP_KEY_DIFFERS, message, name, key, objects)
+        listed = ", ".join(
+            f"{self._shown(k, existing[k])} ({self._ways(ways)})" for k, ways in found.items()
+        )
+        message = (
+            f"La ligne correspond à plusieurs objets existants : {listed}. "
+            "Il ne peut pas y avoir d'objet en double."
+        )
+        return ItemProblem(index, DEDUP_SEVERAL, message, names[0], key, objects)
+
+    def _file_duplicates(self, lines: list[tuple[int, str, dict[str, Any]]]) -> list[ItemProblem]:
+        """Les lignes qui ont, pour un identifiant, les mêmes valeurs qu'une ligne de clé
+        différente : erreur sur chacune (critère 4), une fois par ligne et par
+        identifiant, en nommant les autres lignes."""
+        problems: list[ItemProblem] = []
+        for identifier in self.dedup:
+            groups: dict[tuple[str, ...], list[tuple[int, str]]] = {}
+            for i, key, item in lines:
+                signature = _signature(item, identifier)
+                if signature is not None:
+                    groups.setdefault(signature, []).append((i, key))
+            for group in groups.values():
+                for i, key in group:
+                    others = sorted({k for _j, k in group if k != key})
+                    if not others:
+                        continue
+                    message = (
+                        f"Même identifiant « {identifier.name} » "
+                        f"({', '.join(identifier.fields)}) que la ligne de clé "
+                        f"{', '.join(others)} du fichier : il ne peut pas y avoir "
+                        "d'objet en double."
+                    )
+                    problems.append(ItemProblem(i, DEDUP_DUPLICATE, message, identifier.name, key))
+        return problems
+
+    def _fields_of(self, name: str) -> str:
+        identifier = next(i for i in self.dedup if i.name == name)
+        return ", ".join(identifier.fields)
+
+    @staticmethod
+    def _ways(ways: list[str | None]) -> str:
+        return ", ".join("par sa clé" if w is None else f"identifiant « {w} »" for w in ways)
+
+    @staticmethod
+    def _shown(key: str, doc: dict[str, Any]) -> str:
+        name = doc.get("nom")
+        return f"{key} ({name})" if name and name != key else key
+
+    def _object_payload(
+        self, key: str, doc: dict[str, Any], ways: list[str | None]
+    ) -> dict[str, Any]:
+        """Un objet existant en cause, tel que le compte rendu le liste avec son bouton
+        « Supprimer » : type, clé, nom, fiche, et par quoi la ligne l'a retrouvé."""
+        ctype = self.space.types.get(self.slug)
+        return {
+            "key": key,
+            "ref": object_ref(self.slug, key),
+            "type": self.slug,
+            "type_title": ctype.title if ctype is not None and ctype.title else self.slug,
+            "name": doc.get("nom") or "",
+            "by": [w for w in ways if w is not None],
+            "by_key": None in ways,
+        }
 
     def diagnose(self, groups: list[dict[str, Any]], lines: int) -> dict[str, Any] | None:
         """Diagnostic d'ensemble des extrémités introuvables (ticket 94ad0499)."""
