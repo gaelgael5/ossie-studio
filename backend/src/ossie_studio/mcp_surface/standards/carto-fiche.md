@@ -17,8 +17,12 @@ publication recomputes the sheets that what it publishes can change (the sheet o
 object and those of its direct neighbours, every sheet of a type whose templates or schema
 changed), writes only those whose content differs, removes those of a deleted object, template
 or type, and joins them to the same commit as the published changes. A sheet that cannot be
-computed stops the publication. A sheet can still drift from the published state (a pull
-request merged after its target moved, a sheet edited by hand): the check of the screen (tab
+computed stops the publication. While a publication waits in the queue, the corrections a
+reviewer saves on its branch recompute the sheets they touch the same way, and « Accepter et
+fusionner » first merges the base into the branch and recomputes its sheets, so that two
+queued publications touching the same sheet never conflict on the forge. A sheet can still
+drift from the published state (a pull request merged by hand on the forge, a sheet edited by
+hand): the check of the screen (tab
 « Producteurs de contenu » of a type, tab « Fiches produites » of the space) recomputes the
 sheets on the published branch and counts those up to date, different, missing or extra, and
 « Tout régénérer » fixes them in the draft of the person, who publishes them.
