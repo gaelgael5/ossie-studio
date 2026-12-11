@@ -76,6 +76,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ossie_studio.cartographie.errors import CartographieError
+from ossie_studio.cartographie.gabarits import fiche_of_path, split_fiche
 from ossie_studio.cartographie.model import parse_object, parse_type
 from ossie_studio.cartographie.summary import excerpt, shown_properties
 from ossie_studio.parsers.conventions import SchemaReadError, load_schema
@@ -218,6 +219,29 @@ def _carto_type_extend(m: re.Match[str], data: bytes) -> IndexedFile:
         if isinstance(name, str) and name:
             refs.append(doc_key("referentiel", name))
     return IndexedFile([], [], refs)
+
+
+def _carto_fiche(m: re.Match[str], data: bytes) -> IndexedFile:
+    """Une fiche des producteurs de contenu (epic bc81f597, ticket 47a22a91) : son identité
+    se lit dans le chemin (`gabarits.fiche_of_path`) et, pour la clé, dans son en-tête (à
+    défaut, le nom du fichier de l'objet en majuscules) ; son nom est son titre. Elle ne
+    cite rien : une fiche suit son objet, elle ne le fait pas exister."""
+    found = fiche_of_path(m.group(0))
+    if found is None:
+        return IndexedFile()
+    type_slug, stem, gabarit = found
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        text = ""
+    header, body = split_fiche(text)
+    key = _text((header or {}).get("cle")) or stem.upper()
+    title = next((line[2:].strip() for line in body.splitlines() if line.startswith("# ")), "")
+    identity = {"type": type_slug, "key": key, "gabarit": gabarit}
+    document = IndexedDocument(
+        "carto_fiche", identity, title or key, {"readable": header is not None}
+    )
+    return IndexedFile([document], [doc_key("carto_fiche", type_slug, key, gabarit)], [])
 
 
 def _referentiel_extend(m: re.Match[str], _data: bytes) -> IndexedFile:
@@ -606,6 +630,8 @@ _RECOGNIZERS: list[tuple[re.Pattern[str], Extractor]] = [
     (re.compile(r"^cartographie/types/(?P<slug>[^/]+)\.extend\.yaml$"), _carto_type_extend),
     (re.compile(r"^cartographie/types/(?P<slug>[^/]+)\.schema\.yaml$"), _carto_type),
     (re.compile(r"^cartographie/objets/(?P<type>[^/]+)/(?P<stem>[^/]+)\.yaml$"), _carto_objet),
+    # Les fiches des producteurs de contenu (epic bc81f597) : `<objet>.<gabarit>.gab.md`.
+    (re.compile(r"^cartographie/generated/[^/]+/[^/]+\.gab\.md$"), _carto_fiche),
     (re.compile(rf"^cartographie/modeles/(?P<slug>{_SLUG})\.modele\.yaml$"), _carto_modele),
     (
         re.compile(rf"^cartographie/modeles/(?P<slug>{_SLUG})\.graphique\.yaml$"),
