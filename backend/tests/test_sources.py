@@ -580,10 +580,13 @@ async def test_arreter_la_collecte_etat_arretee_connexion_rendue_et_droit_exige(
     held: list[asyncpg.Connection] = []
     entered = asyncio.Event()
 
-    async def frozen(conn: asyncpg.Connection, *_args: object, **_kw: object) -> dict[str, object]:
-        held.append(conn)  # la connexion propre à la tâche
-        entered.set()
-        await asyncio.Event().wait()  # une forge qui ne répond plus
+    async def frozen(pool: asyncpg.Pool, *_args: object, **_kw: object) -> dict[str, object]:
+        # Une étape qui tient une connexion (ticket 098123c3 : la tâche n'en tient plus
+        # d'un bout à l'autre, chaque étape en base emprunte la sienne).
+        async with pool.acquire() as conn:
+            held.append(conn)
+            entered.set()
+            await asyncio.Event().wait()  # une base qui ne répond plus
         return {}
 
     monkeypatch.setattr(source_actions, "collect", frozen)
@@ -607,6 +610,82 @@ async def test_arreter_la_collecte_etat_arretee_connexion_rendue_et_droit_exige(
     assert (await client.get(base)).json()["state"] == "stopped"
     with pytest.raises(asyncpg.InterfaceError):  # rendue au pool : plus utilisable
         await held[0].fetchval("SELECT 1")
+
+
+async def test_collecte_qui_attend_le_verrou_ou_la_descente_ne_tient_aucune_connexion(
+    branch: tuple[AsyncClient, str, str, str],
+    app: FastAPI,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ticket 098123c3, critère 2 : pendant l'attente du verrou de la source et pendant la
+    descente du code, la tâche de collecte n'emprunte aucune connexion du pool. Avant, elle
+    en tenait une d'un bout à l'autre : dix collectes en attente vidaient le pool."""
+    import asyncio
+    from typing import Literal
+
+    import asyncpg
+
+    from ossie_studio.api import sources as sources_api
+
+    monkeypatch.setattr(sources_api, "COLLECT_WAIT_SECONDS", 0.0)
+    client, space_id, branch_id, connection_id = branch
+    base = f"/api/spaces/{space_id}/branches/{branch_id}/sources"
+    await _declare_local_git(client, base, connection_id, tmp_path, monkeypatch)
+    pool: asyncpg.Pool = app.state.pool
+
+    async def no_connection_held() -> bool:
+        # Les requêtes de l'écran ont rendu les leurs : seule la tâche pourrait en tenir.
+        for _ in range(100):
+            if pool.get_size() - pool.get_idle_size() == 0:
+                return True
+            await asyncio.sleep(0.02)
+        return False
+
+    waiting = asyncio.Event()
+
+    class _WatchedLock(asyncio.Lock):
+        async def acquire(self) -> Literal[True]:
+            waiting.set()
+            return await super().acquire()
+
+    lock = _WatchedLock()
+    await lock.acquire()  # une autre collecte de la même source tourne
+    waiting.clear()
+    collector = app.state.source_collector
+    monkeypatch.setitem(collector._locks, f"{space_id}/api-paiement", lock)
+
+    downloader = app.state.source_downloader
+    real_download = downloader.download
+    downloading, release = asyncio.Event(), asyncio.Event()
+
+    async def slow_download(*args: object, **kwargs: object) -> str:
+        downloading.set()
+        await release.wait()  # une forge lente
+        result: str = await real_download(*args, **kwargs)
+        return result
+
+    monkeypatch.setattr(downloader, "download", slow_download)
+
+    started = await client.post(f"{base}/api-paiement/collect")
+    assert started.status_code == 202, started.text
+    await asyncio.wait_for(waiting.wait(), timeout=10)
+    assert await no_connection_held(), "connexion tenue pendant l'attente du verrou"
+
+    lock.release()
+    await asyncio.wait_for(downloading.wait(), timeout=10)
+    assert await no_connection_held(), "connexion tenue pendant la descente du code"
+
+    release.set()
+    status: dict[str, object] = {}
+    for _ in range(200):
+        status = (await client.get(f"{base}/api-paiement/collect")).json()
+        if status["state"] != "running":
+            break
+        await asyncio.sleep(0.05)
+    assert status["state"] == "done", status
+    report = status["report"]
+    assert isinstance(report, dict) and report["added"] == 2
 
 
 async def test_collecte_en_echec_rapporte_l_erreur(

@@ -7579,6 +7579,7 @@ export const fr = {
       syntax: 'Le parseur n’a pas pu lire ce fichier (syntaxe invalide).',
       parser_crashed: 'Le parseur a rencontré une erreur inattendue en lisant ce fichier.',
       plugin_crashed: 'Le parseur s’est arrêté sur une erreur inattendue : aucun de ses fichiers n’a été lu à cette collecte.',
+      step_crashed: 'Une étape de la collecte (modules, résolution des références ou liens aux contrats) s’est arrêtée sur une erreur inattendue.',
       convention_missing_id: 'Schéma produit sans identifiant ($id).',
       convention_unknown_key: 'Schéma produit avec une clé non standard.',
       convention_not_object: 'Le parseur a produit un schéma qui n’est pas un objet.',
@@ -7640,6 +7641,7 @@ export const fr = {
       syntax: 'Corrigez la syntaxe à l’endroit indiqué, ou excluez ce fichier de la source.',
       parser_crashed: 'Défaut du parseur (l’erreur est indiquée ci-dessus) : signalez-le avec le nom du fichier. Les autres fichiers sont lus ; l’objet de celui-ci garde son dernier schéma.',
       plugin_crashed: 'Défaut du parseur (son nom et l’erreur sont indiqués ci-dessus) : signalez-le. Les autres parseurs de la source ont été collectés ; les objets de celui-ci gardent leur dernier schéma, et ses fichiers seront relus à la prochaine collecte.',
+      step_crashed: 'Défaut du logiciel (l’étape et l’erreur sont indiquées ci-dessus) : signalez-le. Les parseurs ont été collectés ; ce que cette étape produit garde l’état de la collecte précédente, et elle sera rejouée à la prochaine collecte.',
       convention_missing_id: 'Défaut du parseur : signalez-le avec le nom du fichier.',
       convention_unknown_key: 'Défaut du parseur (la clé est indiquée ci-dessus) : signalez-le avec le nom du fichier.',
       convention_not_object: 'Défaut du parseur : signalez-le avec le nom du fichier.',
@@ -8230,6 +8232,8 @@ export const fr = {
       collect_failed: 'Collecte impossible ({{cause}}).',
       collect_raw_removed:
         'Collecte abandonnée : le raw de cette source a été retiré pendant qu’elle tournait (source supprimée dans un brouillon). Rien n’a été écrit.',
+      collect_source_changed:
+        'Collecte abandonnée : des fichiers du code descendu ont disparu pendant leur lecture (une autre opération modifiait la copie de la source). Rien n’a été écrit ; relancez la collecte.',
       collect_stop_too_late:
         'La collecte inscrit déjà son résultat : elle ne peut plus être arrêtée et se termine dans un instant.',
       source_collected_with_other_settings:

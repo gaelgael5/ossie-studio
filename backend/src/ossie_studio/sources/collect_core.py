@@ -66,10 +66,10 @@ def crash_detail(exc: Exception) -> str:
 
 
 def log_crash(event: str, exc: Exception, **context: object) -> None:
-    """Journalise une exception inattendue d'un parseur : la ligne d'erreur du compte
-    rendu ne doit pas masquer le défaut (ticket d9de1dd8). Type, message et pile sont
-    des champs explicites plutôt que `log.exception` : hors terminal, la configuration
-    des journaux n'a pas de mise en forme de `exc_info` et n'écrirait que `true`."""
+    """Journalise une exception inattendue d'un parseur ou d'une étape de la collecte :
+    la ligne d'erreur du compte rendu ne doit pas masquer le défaut (tickets d9de1dd8,
+    80ff1256). Type, message et pile sont des champs explicites, lisibles un par un dans
+    la copie en base des journaux."""
     log.error(
         event,
         error_type=type(exc).__name__,

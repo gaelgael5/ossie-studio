@@ -240,3 +240,30 @@ async def test_ligne_deja_rangee_en_chaine_relue_et_trouvee(app: FastAPI) -> Non
     assert kind == "string"
     found = [r for r in rows if r["event"] == "ancien_c5166934"]
     assert len(found) == 1 and found[0]["data"] == {"code": "y"}
+
+
+def test_log_exception_hors_terminal_ecrit_la_pile(capsys: pytest.CaptureFixture[str]) -> None:
+    """Ticket 80ff1256, point 2 : hors terminal (rendu JSON), un `log.exception` écrit la
+    pile dans la ligne JSON et dans la copie en base ; avant, seulement `exc_info: true`."""
+    import structlog
+
+    from ossie_studio.logging import setup_logging
+
+    setup_logging()  # sous pytest, la sortie d'erreur n'est pas un terminal : rendu JSON
+    log = structlog.get_logger("test-pile-80ff1256")
+    try:
+        raise ValueError("boum-80ff1256")
+    except ValueError:
+        log.exception("echec_de_test")
+    line = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert line["event"] == "echec_de_test"
+    assert "Traceback" in line["exception"] and "boum-80ff1256" in line["exception"]
+    copied = [e for e in _drain() if e.get("event") == "echec_de_test"]
+    assert copied and "boum-80ff1256" in copied[0]["exception"]
+
+
+def _drain() -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    while not logsink._queue.empty():
+        out.append(logsink._queue.get_nowait())
+    return out

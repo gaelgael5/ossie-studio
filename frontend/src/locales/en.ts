@@ -7566,6 +7566,7 @@ export const en = {
       syntax: 'The parser could not read this file (invalid syntax).',
       parser_crashed: 'The parser hit an unexpected error while reading this file.',
       plugin_crashed: 'The parser stopped on an unexpected error: none of its files was read in this collection.',
+      step_crashed: 'A collection step (modules, reference resolution or contract links) stopped on an unexpected error.',
       convention_missing_id: 'Generated schema has no identifier ($id).',
       convention_unknown_key: 'Generated schema has a non-standard key.',
       convention_not_object: 'The parser produced a schema that is not an object.',
@@ -7627,6 +7628,7 @@ export const en = {
       syntax: 'Fix the syntax at the indicated place, or exclude this file from the source.',
       parser_crashed: 'Parser defect (the error is shown above): report it with the file name. The other files are read; this file’s object keeps its last schema.',
       plugin_crashed: 'Parser defect (its name and the error are shown above): report it. The other parsers of the source were collected; this parser’s objects keep their last schema, and its files will be read again at the next collection.',
+      step_crashed: 'Software defect (the step and the error are shown above): report it. The parsers were collected; what this step produces keeps its state from the previous collection, and it will run again at the next collection.',
       convention_missing_id: 'Parser defect: report it with the file name.',
       convention_unknown_key: 'Parser defect (the key is shown above): report it with the file name.',
       convention_not_object: 'Parser defect: report it with the file name.',
@@ -8214,6 +8216,8 @@ export const en = {
       collect_failed: 'Collection failed ({{cause}}).',
       collect_raw_removed:
         'Collection abandoned: the raw of this source was removed while it was running (source deleted in a draft). Nothing was written.',
+      collect_source_changed:
+        'Collection abandoned: files of the downloaded code disappeared while they were being read (another operation was changing the source copy). Nothing was written; run the collection again.',
       collect_stop_too_late:
         'The collection is already recording its result: it can no longer be stopped and will finish shortly.',
       source_collected_with_other_settings:

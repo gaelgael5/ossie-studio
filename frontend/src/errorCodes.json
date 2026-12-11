@@ -164,6 +164,7 @@
   "collect_branch_behind",
   "collect_failed",
   "collect_raw_removed",
+  "collect_source_changed",
   "collect_stop_too_late",
   "source_collected_with_other_settings",
   "contract_version_taken",

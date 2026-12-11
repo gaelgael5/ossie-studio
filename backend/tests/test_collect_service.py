@@ -28,6 +28,8 @@ from ossie_studio.parsers.demo import DemoJsonSchemaParser, _key_from_path
 from ossie_studio.sources.collect import (
     PLUGIN_CRASHED,
     RAW_REMOVED,
+    SOURCE_CHANGED,
+    STEP_CRASHED,
     CollectionError,
     SourceCollector,
     SourceMeta,
@@ -46,13 +48,16 @@ from ossie_studio.sources.raw_store import (
     STATE_MODIFIED,
     STATE_NEW,
     STATE_UNCHANGED,
+    CollectionInfo,
     db_delete_raw,
     db_get_raw_collection,
     db_get_raw_object,
     db_list_raw_objects,
     db_load_raw_files,
+    db_store_collection,
 )
 from ossie_studio.sources.service import declare_source, delete_source, update_source
+from ossie_studio.sources.source_actions import collect_error
 from ossie_studio.spaces.views import DraftState, DraftViewManager
 from tests.draft_helpers import DraftCollector, draft_workdir, raw_copy_dir
 from tests.link_repo import SECRET_TEXT, linked_tree
@@ -908,6 +913,159 @@ def test_lecture_du_code_descendu_ne_suit_aucun_lien_symbolique(tmp_path: Path) 
     }
 
 
+# --- Bug 96ac63ca : deux courses restantes de la collecte ---
+#
+# 1. Un fichier du code descendu listé puis disparu avant sa lecture arrête la collecte
+#    sous un code nommé : sauté, il passait pour un fichier retiré du dépôt.
+# 2. L'élagage des exclusions lit et élague sous le verrou de l'inscription d'une collecte.
+
+
+def _vanishing_after_listing(monkeypatch: pytest.MonkeyPatch, victim: str) -> None:
+    """Le parcours du code descendu liste `victim`, qui disparaît juste après."""
+    real = Path.rglob
+
+    def rglob(self: Path, pattern: str) -> object:
+        found = list(real(self, pattern))
+        if (self / victim).exists():
+            (self / victim).unlink()
+        return iter(found)
+
+    monkeypatch.setattr(Path, "rglob", rglob)
+
+
+def test_fichier_liste_puis_disparu_arrete_la_lecture(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "code"
+    for rel in ("a.py", "pkg/b.py", "exclu/c.py"):
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text("x = 1\n", encoding="utf-8")
+    assert _read_source_files(root) == {
+        "a.py": b"x = 1\n",
+        "exclu/c.py": b"x = 1\n",
+        "pkg/b.py": b"x = 1\n",
+    }
+
+    _vanishing_after_listing(monkeypatch, "pkg/b.py")
+    with pytest.raises(CollectionError) as caught:
+        _read_source_files(root)
+    assert caught.value.code == SOURCE_CHANGED
+    monkeypatch.undo()
+
+    # Disparu entre le contrôle et la lecture.
+    (root / "pkg" / "b.py").write_text("x = 1\n", encoding="utf-8")
+    real_read = Path.read_bytes
+
+    def read_bytes(self: Path) -> bytes:
+        if self.name == "b.py":
+            self.unlink()
+        return real_read(self)
+
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    with pytest.raises(CollectionError) as caught:
+        _read_source_files(root)
+    assert caught.value.code == SOURCE_CHANGED
+    monkeypatch.undo()
+
+    # Un fichier exclu qui disparaît ne compte pas : il n'aurait pas été lu.
+    (root / "pkg" / "b.py").write_text("x = 1\n", encoding="utf-8")
+    _vanishing_after_listing(monkeypatch, "exclu/c.py")
+    assert _read_source_files(root, exclusions=["exclu"]) == {
+        "a.py": b"x = 1\n",
+        "pkg/b.py": b"x = 1\n",
+    }
+
+
+async def test_collecte_dont_un_fichier_disparait_pendant_la_lecture_n_inscrit_rien(
+    setup: tuple[DraftCollector, GitSpace, Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Critère 1 : la collecte échoue sous un code nommé et le raw reste celui d'avant ;
+    avant, l'objet du fichier disparu quittait le raw comme si le fichier avait quitté
+    le dépôt."""
+    collector, space, tmp_path, _ = setup
+    await _base_branch(collector, space)
+    src, work = _make_bare_with(
+        tmp_path, "src", {"a.schema.json": _schema("A"), "b.schema.json": _schema("B")}
+    )
+    first = await _collect(collector, space, src)
+    before = await _stored(collector, space)
+    assert f"{_key_from_path('b.schema.json')}.schema.yaml" in before
+
+    (work / "a.schema.json").write_text(_schema("A2"), encoding="utf-8")
+    _push(work)
+    _vanishing_after_listing(monkeypatch, "b.schema.json")
+    with pytest.raises(CollectionError) as caught:
+        await _collect(collector, space, src)
+    assert caught.value.code == SOURCE_CHANGED
+    assert await _stored(collector, space) == before
+    async with collector._pool.acquire() as conn:
+        collection = await db_get_raw_collection(conn, space.id, "api")
+    assert collection is not None and collection.source_head == first.source_commit
+    # Pour l'écran et l'agent : un refus nommé, et non `collect_failed` (502).
+    refusal = collect_error(caught.value.code)
+    assert (refusal.code, refusal.status) == ("collect_source_changed", 409)
+
+
+async def test_elagage_pendant_l_inscription_d_une_collecte_s_applique_sur_son_etat(
+    setup: tuple[DraftCollector, GitSpace, Path, Path],
+) -> None:
+    """Critère 2, rendu déterministe : une collecte inscrit son état (transaction ouverte)
+    quand l'élagage des exclusions démarre. L'élagage attend la fin de l'inscription et
+    s'applique sur l'état de la collecte ; avant, il réécrivait l'index technique d'après
+    l'état lu avant elle, et l'entrée ajoutée par la collecte disparaissait."""
+    collector, space, tmp_path, _ = setup
+    await _base_branch(collector, space)
+    src, _ = _make_bare_with(
+        tmp_path, "src", {"a.schema.json": _schema("A"), "tests/t.schema.json": _schema("T")}
+    )
+    await _collect(collector, space, src)
+    before = await _stored(collector, space)
+    tests_schema = f"{_key_from_path('tests/t.schema.json')}.schema.yaml"
+    (index,) = [p for p in before if p.startswith("manifest") and "tests/t" in before[p]]
+    tech = parse_tech_manifest(before[index])
+    model = tech.entries["tests/t.schema.json"]
+    tech.entries["b.schema.json"] = TechEntry(
+        checksum="c" * 64,
+        destinations=["b.schema.yaml"],
+        branch=model.branch,
+        parser=model.parser,
+    )
+    after = {**before, index: dump_tech_manifest(tech), "b.schema.yaml": _schema("B")}
+
+    pool = collector._pool
+    async with pool.acquire() as collecting, pool.acquire() as pruning, pool.acquire() as watch:
+        inscription = collecting.transaction()
+        await inscription.start()
+        await db_store_collection(
+            collecting,
+            space.id,
+            "api",
+            before=before,
+            after=after,
+            info=CollectionInfo(source_head="suivante"),
+            require_existing=True,
+        )
+        task = asyncio.create_task(db_prune_excluded_raw(pruning, space.id, "api", ["tests"]))
+        pid = pruning.get_server_pid()
+        for _ in range(500):
+            waiting = await watch.fetchval(
+                "SELECT wait_event_type FROM pg_stat_activity WHERE pid = $1", pid
+            )
+            if waiting == "Lock":
+                break
+            await asyncio.sleep(0.01)
+        else:
+            pytest.fail("l'élagage n'a pas attendu le verrou de l'inscription")
+        await inscription.commit()
+        removed = await asyncio.wait_for(task, timeout=10)
+
+    assert removed == [tests_schema]
+    stored = await _stored(collector, space)
+    entries = parse_tech_manifest(stored[index]).entries
+    assert "b.schema.json" in entries and "tests/t.schema.json" not in entries
+    assert "b.schema.yaml" in stored and tests_schema not in stored
+
+
 # --- Bug d9de1dd8 : un parseur qui lève une exception inattendue n'arrête pas la collecte ---
 #
 # Les autres parseurs de la source sont collectés et inscrits, le compte rendu nomme le
@@ -1079,6 +1237,94 @@ async def test_parseur_de_code_en_echec_les_autres_parseurs_sont_collectes(
     report = await _collect(collector, space, src)
     assert report.errors == [PluginError(source=parser_id, cause=PLUGIN_CRASHED, detail=_CRASH)]
     assert "app-foo.schema.yaml" in await _stored(collector, space)
+
+
+# --- Bug 80ff1256 : une étape qui suit les parseurs et lève une exception inattendue ---
+#
+# Modules, fonctions des modules, résolution des références, liens aux contrats : la
+# collecte finit, le compte rendu nomme l'étape, sa pile est au journal, et ce que l'étape
+# avait produit (les objets module) garde l'état de la collecte précédente.
+
+_STEP_CRASH = "RuntimeError: panne simulée"
+_CSPROJ = (
+    '<Project Sdk="Microsoft.NET.Sdk">'
+    "<PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>"
+)
+
+
+def _step_crash(*_args: object) -> None:
+    raise RuntimeError("panne simulée")
+
+
+@pytest.mark.parametrize(
+    ("function", "step"),
+    [
+        ("read_project_map", "csharp-projects"),
+        ("csharp_module_actions", "csharp-modules"),
+        ("read_jvm_projects", "jvm-modules"),
+        ("jvm_module_actions", "jvm-modules"),
+        ("read_npm_projects", "npm-modules"),
+        ("npm_module_actions", "npm-modules"),
+        ("read_python_projects", "python-modules"),
+        ("python_module_actions", "python-modules"),
+        ("sync_module_functions", "module-functions"),
+        ("resolve_source_schemas", "schema-resolution"),
+        ("sync_contract_links", "contract-links"),
+    ],
+)
+async def test_etape_apres_les_parseurs_en_echec_la_collecte_finit_et_la_nomme(
+    setup: tuple[DraftCollector, GitSpace, Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    function: str,
+    step: str,
+) -> None:
+    collector, space, tmp_path, _ = setup
+    await _base_branch(collector, space)
+    src, work = _make_bare_with(
+        tmp_path, "src", {"src/App/App.csproj": _CSPROJ, "src/App/Foo.cs": _FOO_A}
+    )
+    first = await _collect(collector, space, src)
+    assert first.errors == []
+    before = await _stored(collector, space)
+    modules = {path: text for path, text in before.items() if path.startswith("module-")}
+    assert modules, "la source doit produire un objet module"
+
+    events: list[tuple[str, dict[str, object]]] = []
+
+    class _Spy:
+        def error(self, event: str, **kw: object) -> None:
+            events.append((event, kw))
+
+    monkeypatch.setattr("ossie_studio.sources.collect_core.log", _Spy())
+    monkeypatch.setattr(f"ossie_studio.sources.collect.{function}", _step_crash)
+    (work / "src" / "App" / "Foo.cs").write_text(_FOO_AB, encoding="utf-8")
+    _push(work)
+    report = await _collect(collector, space, src)
+
+    # La collecte finit et nomme l'étape ; avant, rien n'était inscrit (`collect_failed`).
+    assert report.errors == [PluginError(source=step, cause=STEP_CRASHED, detail=_STEP_CRASH)]
+    after = await _stored(collector, space)
+    # Le parseur est inscrit.
+    assert set(load_schema(after["app-foo.schema.yaml"])["properties"]) == {"A", "B"}
+    # Les objets module de la collecte précédente restent (jamais retirés par l'échec).
+    assert {path: after.get(path) for path in modules} == modules
+    async with collector._pool.acquire() as conn:
+        collection = await db_get_raw_collection(conn, space.id, "api")
+    assert collection is not None and collection.source_head == report.source_commit
+    # La pile est au journal, avec l'étape et la source.
+    assert [name for name, _ in events] == ["collect_step_crashed"]
+    crash = events[0][1]
+    assert (crash["step"], crash["slug"], crash["space_id"]) == (step, "api", str(space.id))
+    assert str(crash["traceback"]).startswith("Traceback") and "_step_crash" in str(
+        crash["traceback"]
+    )
+
+    # Le défaut parti, la collecte suivante rejoue l'étape sans erreur.
+    monkeypatch.undo()
+    (work / "src" / "App" / "Foo.cs").write_text(_FOO_A, encoding="utf-8")
+    _push(work)
+    fixed = await _collect(collector, space, src)
+    assert fixed.errors == []
 
 
 async def test_fichier_graphql_mal_forme_n_empeche_pas_la_collecte_du_csharp(
