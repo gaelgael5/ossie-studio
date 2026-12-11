@@ -307,6 +307,26 @@ describe('Plafond de lignes par section (décision du 11/12/2026)', () => {
   })
 })
 
+describe('Contrôle et « Tout régénérer » dans l’onglet (ticket 79eb7c44)', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('le contrôle porte sur les gabarits du type ; sans droit d’écriture, pas de « Tout régénérer »', async () => {
+    const calls: Call[] = []
+    serve({ gabarits: [{ nom: 'indexation' }] }, calls)
+    const first = tab()
+    const user = userEvent.setup()
+    await screen.findByRole('heading', { name: 'Fiches produites sur la branche publiée' })
+    expect(screen.getByRole('button', { name: 'Tout régénérer' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Contrôler les fiches' }))
+    await waitFor(() => expect(calls.some((c) => c.path.includes('/fiches/controle'))).toBe(true))
+    expect(calls.find((c) => c.path.includes('/fiches/controle'))!.path).toMatch(/\?type=application$/)
+    first.unmount()
+    tab(true)
+    await screen.findByRole('heading', { name: 'Fiches produites sur la branche publiée' })
+    expect(screen.queryByRole('button', { name: 'Tout régénérer' })).toBeNull()
+  })
+})
+
 describe('Règles de l’onglet', () => {
   it('nameRefusal suit les refus du serveur', () => {
     expect(nameRefusal('', [])?.code).toBe('carto_gabarit_name_empty')

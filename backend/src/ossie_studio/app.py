@@ -38,6 +38,7 @@ from ossie_studio.api.cartographie_decisions import router as api_cartographie_d
 from ossie_studio.api.cartographie_dmn_settings import (
     router as api_cartographie_dmn_settings_router,
 )
+from ossie_studio.api.cartographie_fiches import router as api_cartographie_fiches_router
 from ossie_studio.api.cartographie_gabarits import router as api_cartographie_gabarits_router
 from ossie_studio.api.cartographie_imports import router as api_cartographie_imports_router
 from ossie_studio.api.cartographie_liaisons import router as api_cartographie_liaisons_router
@@ -169,6 +170,7 @@ from ossie_studio.diagram_text import CLASS_EDITOR_PATH
 from ossie_studio.doc_index.passes import Validation
 from ossie_studio.doc_index.store import db_purge_unused_contents
 from ossie_studio.domains import rules as _domain_rules  # noqa: F401 — règle de publication des domaines
+from ossie_studio.drafts.publish_progress import PublishProgress
 from ossie_studio.editor_assets import NoCacheAssets
 from ossie_studio.errors import (
     ApiError,
@@ -397,6 +399,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         git_stall_seconds=settings.source_git_stall_seconds,
     )
     app.state.collect_jobs = CollectJobs()
+    # Avancement du calcul des fiches pendant une publication (epic bc81f597, cae6084d).
+    app.state.publish_progress = PublishProgress()
     # Commit que connaît Ossie-studio pour un flux surveillé (ticket ccb505f1).
     app.state.branch_known = KnownCommits(app.state.workdir_manager, app.state.source_downloader)
     # Surface MCP : un résolveur par sorte de jeton (clés d'API, puis OAuth) ;
@@ -477,6 +481,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_cartographie_sequences_router)
     app.include_router(api_cartographie_liaisons_router)
     app.include_router(api_cartographie_gabarits_router)
+    app.include_router(api_cartographie_fiches_router)
     app.include_router(api_contrats_router)
     app.include_router(api_contrats_files_router)
     app.include_router(api_contrats_migrate_router)

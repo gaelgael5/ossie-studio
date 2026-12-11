@@ -16,6 +16,7 @@ import { BusyButton } from '../components/BusyButton'
 import { RestoreLostDialog, restoreLostPaths } from '../components/RestoreLostDialog'
 import { CredentialBlock } from '../components/CredentialBlock'
 import { SpacePlugins } from './SpacePlugins'
+import { FichesCheck } from '../cartographie/FichesCheck'
 import { WatchPanel } from '../components/BranchWatch'
 import { useOptionalWorkspace } from '../workspace'
 
@@ -143,12 +144,29 @@ export function SpaceDetailPage() {
   // Onglet dans l'URL (?onglet=historique) : un lien ou un rechargement y ramène.
   const [params, setParams] = useSearchParams()
   // « plugins » : ticket a30b4bd8, plugins utilisés sur la branche regardée.
+  // « fiches » : ticket 79eb7c44, contrôle des fiches produites de tout l'espace et « Tout
+  // régénérer », pour qui peut lire la cartographie de l'espace.
+  const me = useQuery({ queryKey: ['space-me', spaceId], queryFn: () => api.mySpaceCapabilities(spaceId) })
+  const spaceCaps = me.data?.capabilities ?? []
+  const canReadCarto = spaceCaps.includes('cartographie:read')
   const onglet = params.get('onglet')
-  const tab: 'branches' | 'history' | 'plugins' =
-    onglet === 'historique' ? 'history' : onglet === 'plugins' ? 'plugins' : 'branches'
-  const setTab = (next: 'branches' | 'history' | 'plugins') =>
+  const tab: 'branches' | 'history' | 'plugins' | 'fiches' =
+    onglet === 'historique'
+      ? 'history'
+      : onglet === 'plugins'
+        ? 'plugins'
+        : onglet === 'fiches' && canReadCarto
+          ? 'fiches'
+          : 'branches'
+  const setTab = (next: 'branches' | 'history' | 'plugins' | 'fiches') =>
     setParams(
-      next === 'history' ? { onglet: 'historique' } : next === 'plugins' ? { onglet: 'plugins' } : {},
+      next === 'history'
+        ? { onglet: 'historique' }
+        : next === 'plugins'
+          ? { onglet: 'plugins' }
+          : next === 'fiches'
+            ? { onglet: 'fiches' }
+            : {},
       { replace: true },
     )
 
@@ -258,8 +276,27 @@ export function SpaceDetailPage() {
             >
               {t('tabPlugins')}
             </button>
+            {canReadCarto ? (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'fiches'}
+                className={`tab${tab === 'fiches' ? ' active' : ''}`}
+                onClick={() => setTab('fiches')}
+              >
+                {t('tabFiches')}
+              </button>
+            ) : null}
           </div>
-          {tab === 'plugins' ? (
+          {tab === 'fiches' ? (
+            <div className="page-body">
+              <FichesCheck
+                spaceId={spaceId}
+                branchId={viewedId ?? data.branches[0].id}
+                readOnly={!spaceCaps.includes('cartographie:write')}
+              />
+            </div>
+          ) : tab === 'plugins' ? (
             <SpacePlugins spaceId={spaceId} fallbackBranchId={viewedId ?? data.branches[0].id} />
           ) : tab === 'branches' ? (
           <>

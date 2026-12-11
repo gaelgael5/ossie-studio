@@ -7599,6 +7599,7 @@ body.split-dragging {
 .carto-gabarit-item { align-items: center; gap: 8px; flex-wrap: wrap; }
 .carto-gabarit-title { width: auto; flex: 1 1 200px; max-width: 420px; }
 .carto-gabarit-cap-input { width: 7em; }
+.carto-fiches-check .num { text-align: right; font-variant-numeric: tabular-nums; }
 .carto-gabarit-preview .select { width: auto; flex: 1 1 220px; max-width: 360px; }
 .carto-gabarit-fiche { white-space: pre-wrap; word-break: break-word; max-height: 70vh; overflow: auto; margin: 0; }
 

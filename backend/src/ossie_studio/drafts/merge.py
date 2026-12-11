@@ -22,6 +22,7 @@ from typing import Any, Literal
 
 import yaml
 
+from ossie_studio.cartographie.gabarits import fiche_of_path
 from ossie_studio.parsers.conventions import SCHEMA_SUFFIX, dump_schema, load_schema
 from ossie_studio.roundtrip import Identity, default_identity, equal_values, render
 from ossie_studio.sources.draft_changes import is_collected_raw
@@ -234,6 +235,11 @@ def merge_object(
     actuelle ; `mine` : version du brouillon. None = absent."""
     if theirs == mine:
         return ObjectMerge("auto", theirs)
+    if fiche_of_path(path) is not None:
+        # Une fiche produite (epic bc81f597, ticket cae6084d) : son conflit n'est jamais
+        # présenté. La version du brouillon reste, et la publication recalcule toute fiche
+        # du brouillon sur l'état fusionné (`cartographie/production.py`).
+        return ObjectMerge("auto", mine)
     if theirs is None and base is not None:
         # Supprimé côté publié, modifié dans le brouillon : garder ou supprimer.
         return _structured_or_text(path, base, theirs, mine, kind="deleted_upstream")
