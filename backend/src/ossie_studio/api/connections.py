@@ -10,7 +10,7 @@ import structlog
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict
 
-from ossie_studio.api.common import ConnectionsRead, ConnectionsWrite
+from ossie_studio.api.common import ConnectionsRead, ConnectionsReadForSources, ConnectionsWrite
 from ossie_studio.audit.service import (
     CREATED,
     DELETED,
@@ -139,7 +139,7 @@ async def _row(
 
 
 @router.get("")
-async def list_connections(conn: ConnDep, user: ConnectionsRead) -> dict[str, object]:
+async def list_connections(conn: ConnDep, user: ConnectionsReadForSources) -> dict[str, object]:
     who = await ownership.viewer(conn, user)
     connections = [
         c for c in await db_list_connections(conn) if ownership.can_see(c.owner_id, c.shared, who)
@@ -170,7 +170,7 @@ async def list_forges(_: ConnectionsRead) -> dict[str, object]:
 async def list_connection_repositories(
     conn: ConnDep,
     crypto: CryptoDep,
-    user: ConnectionsRead,
+    user: ConnectionsReadForSources,
     http_client_factory: HttpFactoryDep,
     connection_id: uuid.UUID,
 ) -> dict[str, object]:
@@ -203,7 +203,7 @@ async def list_connection_repositories(
 async def list_connection_branches(
     conn: ConnDep,
     crypto: CryptoDep,
-    user: ConnectionsRead,
+    user: ConnectionsReadForSources,
     http_client_factory: HttpFactoryDep,
     connection_id: uuid.UUID,
     repo: str = "",

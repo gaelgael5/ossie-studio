@@ -9,7 +9,7 @@ import structlog
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict
 
-from ossie_studio.api.common import ConnectionsRead, ConnectionsWrite
+from ossie_studio.api.common import ConnectionsRead, ConnectionsReadForSources, ConnectionsWrite
 from ossie_studio.audit.service import (
     CREATED,
     DELETED,
@@ -149,7 +149,7 @@ async def _row(
 
 
 @router.get("")
-async def list_db_connections(conn: ConnDep, user: ConnectionsRead) -> dict[str, object]:
+async def list_db_connections(conn: ConnDep, user: ConnectionsReadForSources) -> dict[str, object]:
     who = await ownership.viewer(conn, user)
     connections = [
         c
@@ -292,7 +292,7 @@ _SYSTEM_SCHEMAS = {"information_schema", "pg_catalog", "pg_toast", "sys", "guest
 async def list_db_schemas(
     conn: ConnDep,
     crypto: CryptoDep,
-    user: ConnectionsRead,
+    user: ConnectionsReadForSources,
     connection_id: uuid.UUID,
     database: str = "",
 ) -> dict[str, object]:

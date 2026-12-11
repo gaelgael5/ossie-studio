@@ -139,6 +139,8 @@ ERROR_CODES: tuple[str, ...] = (
     # Donner des droits depuis la page Utilisateurs (décision de Gael, ticket a3d3957d).
     "grant_needs_profiles_write",
     "grant_exceeds_own_rights",
+    # Ajouter à un profil une capacité qu'on n'a pas (décision de Gael, ticket 2ea36fe8).
+    "profile_exceeds_own_rights",
     # Profil Administrateur refusé à une équipe d'inscription (décision de Gael, ffdb14e7).
     "team_profile_admin_in_signup_config",
     "db_connection_duplicate",

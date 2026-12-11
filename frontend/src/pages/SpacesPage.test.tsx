@@ -11,7 +11,7 @@ import { SpacesPage } from './SpacesPage'
 
 const SPACE = {
   id: 's1', name: 'Ossie', slug: 'ossie', connection_id: 'c1', repo_url: 'https://forge.example/ossie.git',
-  last_probe_status: 'valid', last_probe_at: null,
+  last_probe_status: 'valid', last_probe_at: null, my_rights: ['spaces:admin'],
 }
 
 type Reply = { status: number; body: string }
@@ -76,6 +76,24 @@ describe('SpacesPage : « Éprouver »', () => {
     await screen.findByText(/Épreuve échouée/)
     await userEvent.click(screen.getByRole('button', { name: 'Éprouver' }))
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+  })
+})
+
+// Décision de Gael du 11/12/2026, ticket ff8b024b : la relance de la sonde écrit sur la
+// forge, « Éprouver » n'est montré qu'avec `spaces:admin` sur l'espace.
+describe('SpacesPage : « Éprouver » réservé à l’administrateur de l’espace', () => {
+  it('montre « Éprouver » sur l’espace administré, et seulement là', async () => {
+    await i18n.changeLanguage('fr')
+    setup([], [{ ...SPACE, my_rights: [] }, { ...SPACE, id: 's2', name: 'Mien', slug: 'mien' }])
+    await screen.findByText('Mien')
+    expect(screen.getAllByRole('button', { name: 'Éprouver' })).toHaveLength(1)
+  })
+
+  it('sans droits rendus par le serveur, aucun « Éprouver »', async () => {
+    await i18n.changeLanguage('fr')
+    setup([], [{ ...SPACE, my_rights: undefined }])
+    await screen.findByText('Ossie')
+    expect(screen.queryByRole('button', { name: 'Éprouver' })).toBeNull()
   })
 })
 

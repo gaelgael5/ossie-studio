@@ -393,7 +393,11 @@ _AZ = ("azure_devops", "https://dev.azure.com/org")
         (*_GH, "https://github.com/org/modele", "https://github.com/org/modele.git"),
         (*_GH, "https://GitHub.com/Org/Modele", "https://github.com/org/modele"),
         (*_GL, "https://gitlab.exemple.fr/g/s/p.git", "https://GITLAB.exemple.fr/G/S/P"),
-        (*_AZ, "https://dev.azure.com/org/depot/_git/depot", "https://dev.azure.com/org/_git/depot"),
+        (
+            *_AZ,
+            "https://dev.azure.com/org/depot/_git/depot",
+            "https://dev.azure.com/org/_git/depot",
+        ),
         (
             *_AZ,
             "https://dev.azure.com/org/Mon%20Projet/_git/d",
@@ -780,3 +784,54 @@ async def test_admin_global_supprime_un_espace_sans_createur_connu(
     spaces = (await admin_client.get("/api/spaces")).json()["spaces"]
     assert spaces[0]["my_rights"] == ["spaces:admin", "spaces:delete"]
     assert (await admin_client.delete(f"/api/spaces/{space_id}")).status_code == 204
+
+
+# --- Relancer la sonde (décision de Gael du 11/12/2026, ticket ff8b024b) ----------------
+# « spaces:read + spaces:admin sur l'espace » : la relance écrit une branche et un tag sur
+# la forge avec le jeton de l'espace, c'est un geste d'administration de cet espace.
+
+
+async def test_relance_de_la_sonde_avec_spaces_create_seul_refusee_403(
+    admin_client: AsyncClient, app: FastAPI
+) -> None:
+    connection_id = await _shared_connection(admin_client, app)
+    wire_git_probe(app, _ok_probe())
+    space_id = await _space_by(admin_client, connection_id, "modele")
+    called = _probe_spy(app)
+    await _person(app, "createur@example.org", ["spaces:read", "spaces:create"])
+    async with _as(app, "createur@example.org") as other:
+        response = await other.post(f"/api/spaces/{space_id}/probe")
+    assert response.status_code == 403
+    assert called == []
+
+
+async def test_relance_de_la_sonde_par_l_administrateur_de_cet_espace_seulement(
+    admin_client: AsyncClient, app: FastAPI
+) -> None:
+    # Le créateur administre l'espace qu'il crée (ticket 19a24032), pas les autres.
+    connection_id = await _shared_connection(admin_client, app)
+    wire_git_probe(app, _ok_probe())
+    theirs = await _space_by(admin_client, connection_id, "autre")
+    await _person(app, "createur@example.org", ["spaces:read", "spaces:create"])
+    async with _as(app, "createur@example.org") as creator:
+        mine = await _space_by(creator, connection_id, "mien")
+        called = _probe_spy(app)
+        allowed = await creator.post(f"/api/spaces/{mine}/probe")
+        refused = await creator.post(f"/api/spaces/{theirs}/probe")
+    assert allowed.status_code == 200, allowed.text
+    assert refused.status_code == 403
+    assert called == [f"{REPO}-mien"]
+
+
+async def test_relance_de_la_sonde_sans_lecture_refusee_meme_sur_son_espace(
+    admin_client: AsyncClient, app: FastAPI
+) -> None:
+    connection_id = await _shared_connection(admin_client, app)
+    wire_git_probe(app, _ok_probe())
+    await _person(app, "aveugle@example.org", ["spaces:create"])
+    async with _as(app, "aveugle@example.org") as creator:
+        mine = await _space_by(creator, connection_id, "mien")
+        called = _probe_spy(app)
+        response = await creator.post(f"/api/spaces/{mine}/probe")
+    assert response.status_code == 403
+    assert called == []

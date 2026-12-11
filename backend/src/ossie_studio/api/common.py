@@ -86,7 +86,8 @@ def require_capability_anywhere(*capabilities: str) -> Callable[..., Awaitable[U
 
     Réservée aux lectures globales qui ne révèlent rien d'un espace et dont un écran
     d'espace a besoin (ticket aa688624 : parseurs et profils de parsing du formulaire
-    d'une source). Ne pas en faire la règle de `require_any_capability` : une capacité
+    d'une source ; ticket 69d74222 : ses connexions, leurs dépôts et branches, filtrés par
+    personne). Ne pas en faire la règle de `require_any_capability` : une capacité
     d'espace ouvrirait alors des routes d'administration globales."""
 
     async def dependency(request: Request, conn: ConnDep) -> User:
@@ -130,6 +131,15 @@ AdminUser = Annotated[User, Depends(require_admin)]
 SecretsRead = Annotated[User, Depends(require_capability("secrets:read"))]
 SecretsWrite = Annotated[User, Depends(require_capability("secrets:write"))]
 ConnectionsRead = Annotated[User, Depends(require_capability("connections:read"))]
+# Lister ses connexions (et celles qu'on lui partage), leurs dépôts et leurs branches pour
+# déclarer une source Git, ou les schémas d'une base pour une source de base (décision de
+# Gael du 11/12/2026, ticket 69d74222 : « les sources sont individuelles ») : qui tient
+# `sources:declare`, même par une équipe rattachée à un seul espace, le peut sans
+# `connections:read` global. En lecture seule ; la visibilité par personne reste celle de
+# la route (jamais les connexions des autres).
+ConnectionsReadForSources = Annotated[
+    User, Depends(require_capability_anywhere("connections:read", "sources:declare"))
+]
 ConnectionsWrite = Annotated[User, Depends(require_capability("connections:write"))]
 OidcRead = Annotated[User, Depends(require_capability("oidc:read"))]
 OidcWrite = Annotated[User, Depends(require_capability("oidc:write"))]

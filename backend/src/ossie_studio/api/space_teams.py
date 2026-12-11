@@ -17,6 +17,8 @@ from ossie_studio.audit.service import CREATED, DELETED, UPDATED, AuditEntry, au
 from ossie_studio.credentials.service import ensure_credentials_for_space_team
 from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
+from ossie_studio.profiles.service import db_get_profile
+from ossie_studio.users.grants import resolve_team_profile_refusal
 
 log = structlog.get_logger(__name__)
 
@@ -81,9 +83,24 @@ async def attach_team(
         )
         if team is None:
             raise ApiError("team_not_found", status_code=404)
-        profile = await conn.fetchval("SELECT name FROM profiles WHERE id = $1", body.profile_id)
-        if profile is None:
+        granted = await db_get_profile(conn, body.profile_id)
+        if granted is None:
             raise ApiError("profile_not_found", status_code=404)
+        profile = granted.name
+        # Décision de Gael du 11/12/2026, ticket 2ea36fe8 : un non-administrateur ne donne,
+        # sur cet espace, que des capacités qu'il y a lui-même, et jamais le profil
+        # Administrateur. Rien n'est écrit : la ligne d'audit est abandonnée avec l'erreur.
+        refusal = await resolve_team_profile_refusal(conn, user, granted, space_id)
+        if refusal is not None:
+            log.warning(
+                "space_team_refused",
+                reason=refusal,
+                space_id=str(space_id),
+                team_id=str(team_id),
+                profile=str(body.profile_id),
+                author=user.email,
+            )
+            raise ApiError(refusal, status_code=403)
         # Le rattachement d'avant, verrouillé : « créé » ou « modifié », dit d'après lui.
         previous = await conn.fetchrow(
             "SELECT p.id, p.name FROM space_team_profiles stp "
