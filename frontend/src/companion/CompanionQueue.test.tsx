@@ -134,6 +134,8 @@ const finish = (stream: Stream | undefined, events: object[]) =>
     stream!.close()
   })
 const pause = () => act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+const choiceGets = () =>
+  vi.mocked(fetch).mock.calls.filter(([path]) => String(path) === '/api/me/companion-choice').length
 
 /** A en cours (un premier fragment reçu), puis B envoyé pendant la réponse et mis en file. */
 async function aThenQueuedB() {
@@ -223,33 +225,95 @@ describe('Volet du compagnon : un message envoyé pendant une réponse attend so
     expect(new Set(posts.map((p) => p.client_turn_id)).size).toBe(3)
   })
 
-  it.each([
-    [
-      'companion_queue_dropped',
-      'Message retiré de la file d’attente : la conversation a été remise à zéro avant son tour. Il n’a pas été envoyé.',
-    ],
-    ['companion_provider_unavailable', 'Le service du compagnon ne répond pas ; réessayez dans un moment.'],
-  ])(
-    'message en attente refusé avant son tour (%s) : son texte revient dans la saisie, le volet le dit, A continue',
-    async (code, text) => {
-      const { panel } = await aThenQueuedB()
-      finish(streams[1], [
-        { type: 'error', code, seq: 0 },
-        { type: 'done', seq: 1 },
-      ])
-      expect(await within(panel).findByText(text)).toBeInTheDocument()
-      await waitFor(() => expect(input(panel)).toHaveValue('question B'))
-      expect(within(panel).queryByText(QUEUED)).toBeNull()
-      // A n'est pas touché : sa réponse continue.
-      expect(within(panel).getByText('Je réponds à A')).toBeInTheDocument()
-      stored = [...stored, message(2, 'assistant', 'Réponse à A')]
-      finish(streams[0], [
-        { type: 'message', text: 'Réponse à A', seq: 1 },
-        { type: 'done', seq: 2 },
-      ])
-      expect(await within(panel).findByText('Réponse à A')).toBeInTheDocument()
-    },
-  )
+  // Gael, 11/12/2026 (question 3) : « je préfère qu'il apparaisse avec l'erreur ». Un
+  // message en attente qui ne part pas est écrit par le serveur dans la conversation avec
+  // son erreur, et se montre comme un message dont le tour a échoué : rien n'est rendu à la
+  // saisie, aucune alerte en plus.
+  it('message en attente dont le tour ne peut pas commencer : montré dans la conversation avec son erreur, comme un tour en échec', async () => {
+    const { panel } = await aThenQueuedB()
+    // Le tour de B ne se lance qu'une fois A rangé : A va d'abord au bout.
+    stored = [...stored, message(2, 'assistant', 'Réponse à A')]
+    finish(streams[0], [
+      { type: 'message', text: 'Réponse à A', seq: 1 },
+      { type: 'done', seq: 2 },
+    ])
+    expect(await within(panel).findByText('Réponse à A')).toBeInTheDocument()
+    stored = [
+      ...stored,
+      message(3, 'user', 'question B'),
+      message(4, 'assistant', '', 'companion_provider_unavailable'),
+    ]
+    finish(streams[1], [
+      { type: 'error', code: 'companion_provider_unavailable', seq: 0 },
+      { type: 'done', seq: 1 },
+    ])
+    await waitFor(() => expect(within(panel).getByText('Prêt')).toBeInTheDocument())
+    expect(within(panel).getByText('Le service du compagnon ne répond pas ; réessayez dans un moment.')).toBeInTheDocument()
+    expect(within(panel).getAllByText('question B')).toHaveLength(1)
+    expect(within(panel).queryByText(QUEUED)).toBeNull()
+    expect(input(panel)).toHaveValue('')
+    expect(within(panel).queryByRole('alert')).toBeNull()
+  })
+
+  it('« Nouvelle conversation » d’un autre onglet : le message retiré de la file reste visible, avec sa raison, dans le fil vidé', async () => {
+    const { panel } = await aThenQueuedB()
+    // Le serveur interrompt A et vide la conversation…
+    stored = []
+    finish(streams[0], [
+      { type: 'error', code: 'companion_turn_failed', seq: 1 },
+      { type: 'done', seq: 2 },
+    ])
+    // … puis y écrit le message retiré et sa raison, avant de finir son flux.
+    stored = [message(1, 'user', 'question B'), message(2, 'assistant', '', 'companion_queue_dropped')]
+    const choiceReads = choiceGets()
+    finish(streams[1], [
+      { type: 'error', code: 'companion_queue_dropped', seq: 0 },
+      { type: 'done', seq: 1 },
+    ])
+    await waitFor(() => expect(within(panel).getByText('Prêt')).toBeInTheDocument())
+    // La remise à zéro a pu venir d'un changement de moteur : le choix est relu, pour
+    // montrer la conversation du moteur choisi, où le message est écrit.
+    await waitFor(() => expect(choiceGets()).toBeGreaterThan(choiceReads))
+    expect(
+      within(panel).getByText(
+        'Message retiré de la file d’attente : la conversation a été remise à zéro avant son tour. Il n’a pas été envoyé.',
+      ),
+    ).toBeInTheDocument()
+    expect(within(panel).getAllByText('question B')).toHaveLength(1)
+    expect(within(panel).queryByText('question A')).toBeNull()
+    expect(within(panel).queryByText('Je réponds à A')).toBeNull()
+    expect(within(panel).queryByText(QUEUED)).toBeNull()
+    expect(input(panel)).toHaveValue('')
+    expect(within(panel).queryByRole('alert')).toBeNull()
+  })
+
+  // Gael, 11/12/2026 (question 4) : « Nouvelle conversation » reste désactivée dans
+  // l'onglet qui envoie, tant qu'un message est en route (tour en cours ou en attente).
+  it('« Nouvelle conversation » désactivée pendant le tour de A et l’attente de B, de nouveau possible ensuite', async () => {
+    const { panel } = await aThenQueuedB()
+    const resetButton = () => within(panel).getByRole('button', { name: 'Nouvelle conversation' })
+    expect(resetButton()).toBeDisabled()
+    stored = [...stored, message(2, 'assistant', 'Réponse à A')]
+    finish(streams[0], [
+      { type: 'message', text: 'Réponse à A', seq: 1 },
+      { type: 'done', seq: 2 },
+    ])
+    expect(await within(panel).findByText('Réponse à A')).toBeInTheDocument()
+    // A est fini mais B attend encore son tour : toujours désactivée.
+    expect(within(panel).getByText(QUEUED)).toBeInTheDocument()
+    expect(resetButton()).toBeDisabled()
+    stored = [...stored, message(3, 'user', 'question B')]
+    push(streams[1], [{ type: 'started' }, { type: 'delta', text: 'Je réponds à B', seq: 0 }])
+    expect(await within(panel).findByText('Je réponds à B')).toBeInTheDocument()
+    expect(resetButton()).toBeDisabled()
+    stored = [...stored, message(4, 'assistant', 'Réponse à B')]
+    finish(streams[1], [
+      { type: 'message', text: 'Réponse à B', seq: 1 },
+      { type: 'done', seq: 2 },
+    ])
+    expect(await within(panel).findByText('Réponse à B')).toBeInTheDocument()
+    await waitFor(() => expect(resetButton()).toBeEnabled())
+  })
 
   it('critère 5 : le tour de A échoue, son erreur reste sur A ; B part quand même et sa réponse arrive', async () => {
     const { panel } = await aThenQueuedB()

@@ -9,7 +9,7 @@ from fastapi import FastAPI
 from httpx import AsyncClient
 
 from ossie_studio.companions import errors
-from ossie_studio.companions.catalog import GITHUB_COPILOT
+from ossie_studio.companions.catalog import CLAUDE, GITHUB_COPILOT
 from tests.conftest import ADMIN_EMAIL, ADMIN_PASSWORD, bootstrap_admin, login
 from tests.test_companions import FakeRuntime, _browser, _events, _ready, _say
 
@@ -200,6 +200,117 @@ async def test_lecture_seule_voit_mais_ne_modifie_pas(app: FastAPI, client: Asyn
     assert (await ana.get(ADMIN)).status_code == 200
     response = await ana.put(f"{ADMIN}/{GITHUB_COPILOT}/acceptance", json={"accepted": True})
     assert response.status_code == 403
+
+
+# --- Réglages de conversation (ticket b44dd67c, retours de Gael du 11/12/2026) ----------
+#
+# « paramétrages dans le compagnon » : le délai sans activité d'un tour (défaut 10 minutes,
+# de 1 à 60) et le nombre de messages en attente (défaut 3, de 1 à 10), réglés au même
+# endroit et avec le même droit que le reste du compagnon.
+
+
+def _of(body: dict[str, object], companion_id: str) -> dict[str, object]:
+    companions = body["companions"]
+    assert isinstance(companions, list)
+    found: dict[str, object] = next(c for c in companions if c["id"] == companion_id)
+    return found
+
+
+async def test_reglages_de_conversation_par_defaut_sans_action_de_quiconque(
+    app: FastAPI, client: AsyncClient
+) -> None:
+    await _admin(client)
+    # Un compagnon déjà réglé avant ces réglages : sa ligne prend les valeurs par défaut.
+    async with app.state.pool.acquire() as conn:
+        await conn.execute(
+            "INSERT INTO companion_settings (companion_id, client_id) VALUES ($1, 'Iv1.abc')",
+            GITHUB_COPILOT,
+        )
+    body = (await client.get(ADMIN)).json()
+    for companion_id in (GITHUB_COPILOT, CLAUDE):  # réglé, et jamais réglé
+        companion = _of(body, companion_id)
+        assert (companion["turn_idle_minutes"], companion["queue_max"]) == (10, 3)
+    assert body["turn_bounds"] == {
+        "turn_idle_minutes": {"min": 1, "max": 60, "default": 10},
+        "queue_max": {"min": 1, "max": 10, "default": 3},
+    }
+
+
+async def test_reglages_de_conversation_modifies_et_relus(client: AsyncClient) -> None:
+    await _admin(client)
+    response = await client.put(
+        f"{ADMIN}/{CLAUDE}/settings", json={"turn_idle_minutes": 25, "queue_max": 5}
+    )
+    assert response.status_code == 200, response.text
+    claude = _of(response.json(), CLAUDE)
+    assert (claude["turn_idle_minutes"], claude["queue_max"]) == (25, 5)
+    # Un autre compagnon garde les siens.
+    copilot = _of(response.json(), GITHUB_COPILOT)
+    assert (copilot["turn_idle_minutes"], copilot["queue_max"]) == (10, 3)
+    # Un enregistrement qui ne les porte pas (appelant d'avant) ne les change pas.
+    response = await client.put(f"{ADMIN}/{CLAUDE}/settings", json={"client_id": ""})
+    claude = _of(response.json(), CLAUDE)
+    assert (claude["turn_idle_minutes"], claude["queue_max"]) == (25, 5)
+    # Les bornes elles-mêmes sont permises.
+    response = await client.put(
+        f"{ADMIN}/{CLAUDE}/settings", json={"turn_idle_minutes": 60, "queue_max": 1}
+    )
+    assert response.status_code == 200, response.text
+    response = await client.put(
+        f"{ADMIN}/{CLAUDE}/settings", json={"turn_idle_minutes": 1, "queue_max": 10}
+    )
+    claude = _of(response.json(), CLAUDE)
+    assert (claude["turn_idle_minutes"], claude["queue_max"]) == (1, 10)
+    # Chaque changement est une ligne du journal d'audit, avec les deux valeurs.
+    history = (await client.get("/api/audit")).text
+    assert '"turn_idle_minutes": 25' in history or '"turn_idle_minutes":25' in history
+
+
+@pytest.mark.parametrize(
+    ("body", "fields"),
+    [
+        ({"turn_idle_minutes": 0}, ["companion_turn_idle_minutes_invalid"]),
+        ({"turn_idle_minutes": 61}, ["companion_turn_idle_minutes_invalid"]),
+        ({"queue_max": 0}, ["companion_queue_max_invalid"]),
+        ({"queue_max": 11}, ["companion_queue_max_invalid"]),
+        (
+            {"turn_idle_minutes": -5, "queue_max": 50},
+            ["companion_turn_idle_minutes_invalid", "companion_queue_max_invalid"],
+        ),
+    ],
+)
+async def test_reglage_de_conversation_hors_bornes_refuse_clairement_sans_rien_enregistrer(
+    client: AsyncClient, body: dict[str, int], fields: list[str]
+) -> None:
+    await _admin(client)
+    response = await client.put(f"{ADMIN}/{CLAUDE}/settings", json=body)
+    assert response.status_code == 400
+    assert response.json() == {
+        "error": "invalid_request",
+        "error_args": {
+            "fields": fields,
+            "min_minutes": 1,
+            "max_minutes": 60,
+            "min_messages": 1,
+            "max_messages": 10,
+        },
+    }
+    claude = _of((await client.get(ADMIN)).json(), CLAUDE)
+    assert (claude["turn_idle_minutes"], claude["queue_max"]) == (10, 3)
+
+
+async def test_reglages_de_conversation_meme_droit_que_le_reste(
+    app: FastAPI, client: AsyncClient
+) -> None:
+    await _admin(client)
+    await _ready(app, "ana@example.org", ["companions:read"])
+    ana = await _browser(app, "ana@example.org")
+    claude = _of((await ana.get(ADMIN)).json(), CLAUDE)
+    assert claude["turn_idle_minutes"] == 10
+    response = await ana.put(f"{ADMIN}/{CLAUDE}/settings", json={"turn_idle_minutes": 30})
+    assert response.status_code == 403
+    claude = _of((await client.get(ADMIN)).json(), CLAUDE)
+    assert claude["turn_idle_minutes"] == 10
 
 
 # --- Retrait -----------------------------------------------------------------------------

@@ -5,6 +5,11 @@ l'accepter ou le refuser. Lecture : `companions:read` ; le reste : `companions:w
 Le secret de l'application OAuth se choisit parmi les secrets de sa catégorie (slug),
 comme sur la page du serveur de mail : sa valeur n'est jamais reçue ni rendue ici.
 Chaque changement est une ligne du journal d'audit, sans clé « secret… ».
+
+Deux réglages de conversation s'y ajoutent pour chaque compagnon (ticket b44dd67c, Gael le
+11/12/2026 : « paramétrages dans le compagnon ») : le délai sans activité d'un tour et le
+nombre de messages en attente. Même droit que le reste du réglage (`companions:write`) ;
+une valeur hors de ses bornes est refusée, nommée, sans rien enregistrer.
 """
 
 from __future__ import annotations
@@ -23,10 +28,13 @@ from ossie_studio.companions.service import db_accept, db_withdraw
 from ossie_studio.companions.sessions import CompanionSessions
 from ossie_studio.companions.settings import (
     GITHUB_OAUTH_CATEGORY,
+    QUEUE_MAX,
+    TURN_IDLE_MINUTES,
     CompanionSettings,
     db_get_settings,
     db_list_accepted,
     db_save_settings,
+    invalid_turn_fields,
     resolve_missing_fields,
 )
 from ossie_studio.deps import ConnDep
@@ -44,6 +52,10 @@ class SettingsBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     client_id: str = Field(default="", max_length=200)
     secret_slug: str | None = Field(default=None, max_length=200)
+    # Absents : la valeur enregistrée reste (appelants d'avant ces réglages). Bornes
+    # vérifiées dans la route, pour un refus nommé avec elles.
+    turn_idle_minutes: int | None = None
+    queue_max: int | None = None
 
 
 class AcceptanceBody(BaseModel):
@@ -76,6 +88,8 @@ async def _entry(
         "secret_slug": settings.secret_slug,
         "missing": await resolve_missing_fields(conn, companion, settings),
         "callback_url": callback_url(request, companion.id),
+        "turn_idle_minutes": settings.turn_idle_minutes,
+        "queue_max": settings.queue_max,
     }
 
 
@@ -90,6 +104,11 @@ async def _payload(conn: asyncpg.Connection, request: Request, user: User) -> di
             conn, user, GITHUB_OAUTH_CATEGORY, saved=[c["secret_slug"] for c in companions]
         ),
         "secret_category": GITHUB_OAUTH_CATEGORY,
+        # Bornes et défauts des réglages de conversation, pour l'écran.
+        "turn_bounds": {
+            "turn_idle_minutes": TURN_IDLE_MINUTES.payload(),
+            "queue_max": QUEUE_MAX.payload(),
+        },
     }
 
 
@@ -104,19 +123,37 @@ async def save_settings(
 ) -> dict[str, Any]:
     companion = _companion(companion_id)
     slug = (body.secret_slug or "").strip() or None
+    current = await db_get_settings(conn, companion.id)
+    idle = current.turn_idle_minutes if body.turn_idle_minutes is None else body.turn_idle_minutes
+    queue_max = current.queue_max if body.queue_max is None else body.queue_max
+    invalid = invalid_turn_fields(idle, queue_max)
+    if invalid:
+        raise ApiError(
+            "invalid_request",
+            status_code=400,
+            fields=invalid,
+            min_minutes=TURN_IDLE_MINUTES.low,
+            max_minutes=TURN_IDLE_MINUTES.high,
+            min_messages=QUEUE_MAX.low,
+            max_messages=QUEUE_MAX.high,
+        )
     # Le secret déjà enregistré reste accepté ; un autre doit pouvoir être choisi par
     # l'appelant (ticket 8b109524). Sinon il compte comme absent, comme un slug inconnu :
     # il n'est pas enregistré.
-    saved = (await db_get_settings(conn, companion.id)).secret_slug
+    saved = current.secret_slug
     if slug and await db_application_secret(conn, user, slug, saved=saved) is None:
         slug = None
-    settings = CompanionSettings(companion.id, body.client_id.strip(), slug)
+    settings = CompanionSettings(companion.id, body.client_id.strip(), slug, idle, queue_max)
     accepted = companion.id in await db_list_accepted(conn)
     # Un compagnon accepté le reste : son réglage ne peut pas redevenir incomplet.
     missing = await resolve_missing_fields(conn, companion, settings) if accepted else []
     if missing:
         raise ApiError("invalid_request", status_code=400, fields=missing)
-    detail = {"client_id": settings.client_id}
+    detail: dict[str, Any] = {
+        "client_id": settings.client_id,
+        "turn_idle_minutes": settings.turn_idle_minutes,
+        "queue_max": settings.queue_max,
+    }
     async with audited(conn, user, UPDATED, "companion", companion.id, companion.label, detail):
         await db_save_settings(conn, settings, user.id)
     return await _payload(conn, request, user)

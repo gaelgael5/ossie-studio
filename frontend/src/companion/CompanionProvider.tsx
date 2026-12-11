@@ -13,7 +13,7 @@ import type {
   CompanionMessage,
   CompanionTurnState,
 } from '../apiClient'
-import { ApiRequestError, isLostResponse } from '../errors'
+import { isLostResponse } from '../errors'
 import { useOptionalWorkspace } from '../workspace'
 
 // État du volet de conversation avec le compagnon (epic « Compagnons », ticket
@@ -101,9 +101,10 @@ type CompanionState = {
   /** Au moins un message en route (tour en cours ou en attente). */
   sending: boolean
   sendError: unknown
-  /** Rend `false` quand le message n'est sûrement pas arrivé au compagnon (refus avant le
-   * tour, envoi coupé sans tour retrouvé, message en attente retiré de la file ou dont le
-   * tour n'a pas pu commencer) : la saisie peut alors être rendue. */
+  /** Rend `false` quand le message n'est sûrement pas arrivé au serveur (refus avant le
+   * tour, envoi coupé sans tour retrouvé) : la saisie peut alors être rendue. Un message en
+   * attente retiré de la file, ou dont le tour n'a pas pu commencer, est arrivé : il est
+   * écrit dans la conversation avec son erreur, comme un tour en échec (Gael, 11/12/2026). */
   send: (text: string, attachments?: CompanionAttachment[]) => Promise<boolean>
   reset: () => Promise<void>
   resetting: boolean
@@ -289,8 +290,10 @@ export function CompanionProvider({ email, children }: { email: string; children
 
   /** Applique les fragments reçus à un message et retient le dernier numéro (reprise au
    * suivant). `queued` et `started` (ticket b44dd67c), sans numéro, disent si le message
-   * attend son tour. Une erreur avant `started` veut dire que le compagnon ne l'a jamais
-   * reçu (retiré de la file, ou tour qui n'a pas pu commencer) : `refusal`. */
+   * attend son tour. Une erreur avant `started` (retiré de la file, tour qui n'a pas pu
+   * commencer) se lit comme celle d'un tour en échec : le serveur a écrit le message et son
+   * erreur dans la conversation, relue à la fin (Gael, 11/12/2026 : « je préfère qu'il
+   * apparaisse avec l'erreur »). */
   const eventFollower = (key: string) => {
     const confirmed = new Set<string>()
     const follower = {
@@ -299,7 +302,6 @@ export function CompanionProvider({ email, children }: { email: string; children
       /** Passé par la file d'attente : son tour ne commence qu'à `started`. */
       queued: false,
       started: false,
-      refusal: null as string | null,
       onEvent: (event: CompanionEvent) => {
         if (event.type === 'queued' || event.type === 'started') {
           if (event.type === 'queued') follower.queued = true
@@ -314,7 +316,13 @@ export function CompanionProvider({ email, children }: { email: string; children
         }
         // Sans `queued` en tête du flux, le tour a commencé dès l'envoi (chemin immédiat).
         if (!follower.queued) follower.started = true
-        if (event.type === 'error' && !follower.started) follower.refusal = event.code ?? 'companion_turn_failed'
+        // Message en attente qui ne partira pas : retiré par une remise à zéro (peut-être un
+        // changement de moteur fait d'un autre onglet), ou refusé au début de son tour (choix
+        // devenu inutilisable…). Le choix est relu, comme après un refus avant le tour : le
+        // volet montre alors la conversation où le message est écrit, celle du moteur choisi.
+        if (event.type === 'error' && !follower.started) {
+          void queryClient.invalidateQueries({ queryKey: ['companion-choice'] })
+        }
         const live = follower.started
         setTurns((list) =>
           list.map((t) => (t.key === key ? { ...applyEvent(t, event), ...(live ? { phase: 'live' as const } : {}) } : t)),
@@ -425,13 +433,6 @@ export function CompanionProvider({ email, children }: { email: string; children
           throw resumeError
         }
       }
-      // Message en attente retiré de la file (« Nouvelle conversation », changement de
-      // moteur) ou dont le tour n'a pas pu commencer : jamais parti, ni écrit dans la
-      // conversation ; la saisie est rendue et le volet dit pourquoi (ticket b44dd67c).
-      if (follower.refusal) {
-        received = false
-        throw new ApiRequestError({ error: follower.refusal }, 409)
-      }
     } catch (error) {
       setSendError(error)
       // Réponse perdue (ticket 00e3c301 : page HTML 504 du proxy, coupure avant ou pendant
@@ -476,9 +477,6 @@ export function CompanionProvider({ email, children }: { email: string; children
     const follower = eventFollower(key)
     try {
       await resumeTurn(follower, target, null)
-      // Retiré de la file avant son tour : envoyé d'un autre onglet, son texte n'est pas
-      // dans cette saisie ; le volet dit au moins qu'il n'est pas parti.
-      if (follower.refusal) setSendError(new ApiRequestError({ error: follower.refusal }, 409))
     } catch {
       // Comme avant : la conversation relue ci-dessous dit où en est l'échange.
     } finally {

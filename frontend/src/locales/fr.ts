@@ -2520,6 +2520,8 @@ export const fr = {
       companion_attachment_unreadable: "Un fichier joint n’a pas pu être lu (présentation .pptx abîmée, protégée ou trop lourde).",
       companion_client_id_required: 'L’identifiant client est obligatoire.',
       companion_client_secret_required: 'Le secret client est obligatoire.',
+      companion_turn_idle_minutes_invalid: 'Le délai sans activité doit être un nombre entier de minutes, de {{min_minutes}} à {{max_minutes}}.',
+      companion_queue_max_invalid: 'Le nombre de messages en attente doit être un nombre entier, de {{min_messages}} à {{max_messages}}.',
       companion_skill_name_required: 'Le nom de la skill est obligatoire.',
       companion_skill_name_invalid: 'Le nom de la skill n’accepte que des minuscules sans accent, des chiffres et des tirets simples, sans tiret au début ni à la fin (par exemple « revue-de-contrat »).',
       companion_skill_name_too_long: 'Le nom de la skill dépasse la limite de 64 caractères.',
@@ -2880,6 +2882,12 @@ export const fr = {
     companionSecretEmpty: 'Aucun secret « Application OAuth GitHub » : créez-le avec « + ».',
     companionSecretNone: '— choisir un secret —',
     companionSecretHint: 'Choisi parmi les secrets « Application OAuth GitHub ».',
+    // Réglages de conversation du compagnon (ticket b44dd67c, retours du 11/12/2026).
+    companionConversationTitle: 'Conversation',
+    companionTurnIdleMinutes: 'Délai sans activité (minutes)',
+    companionTurnIdleHint: 'Une réponse qui ne donne plus aucun signe d’activité pendant ce délai est interrompue, et les messages en attente partent. Un long travail actif n’est jamais coupé. De {{min}} à {{max}} minutes ; {{default}} par défaut.',
+    companionQueueMax: 'Messages en attente au plus',
+    companionQueueMaxHint: 'Messages qu’un utilisateur peut envoyer pendant une réponse, en plus de celle-ci ; au-delà, l’envoi est refusé. De {{min}} à {{max}} ; {{default}} par défaut.',
     // Skills des compagnons (ticket e79a0079) : le catalogue du back-office et ses
     // propositions à valider, puis la section « Skills » de la page personnelle.
     companionSkillsTitle: 'Skills',
@@ -8109,6 +8117,8 @@ export const fr = {
       companion_queue_dropped:
         'Message retiré de la file d’attente : la conversation a été remise à zéro avant son tour. Il n’a pas été envoyé.',
       companion_turn_failed: 'Le compagnon n’a pas pu répondre ; réessayez.',
+      companion_turn_stalled:
+        'Le compagnon est resté sans activité trop longtemps : sa réponse a été interrompue. Renvoyez votre message pour réessayer.',
       companion_choice_required: 'Choisissez une connexion et un modèle parmi ceux qui vous sont proposés.',
       companion_key_refused: 'La connexion refuse la clé : un administrateur doit la vérifier. Votre conversation reste là ; réessayez une fois la clé corrigée.',
       companion_model_refused: 'La connexion refuse ce modèle avec cette clé : choisissez-en un autre, ou demandez à un administrateur de l’autoriser.',
