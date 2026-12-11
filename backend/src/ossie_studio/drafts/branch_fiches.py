@@ -143,7 +143,7 @@ async def merge_base(
     contents = await read_blobs(ws.path, env, list(blobs.values()))
     merged = [PublishObject(p, None, contents.get(blobs[p]) if p in blobs else None) for p in paths]
     production = await produce_fiches(ws, merged, link)
-    ws.write([PublishObject(w.path, None, w.content) for w in production.writes])
+    await ws.write([PublishObject(w.path, None, w.content) for w in production.writes])
     return BaseMerge(production, conflicts)
 
 

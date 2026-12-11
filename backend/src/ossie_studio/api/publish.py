@@ -518,11 +518,11 @@ async def _publish_locked(
             checked = [o for o in publish_objects if fiche_of_path(o.path) is None]
             if await ws.moved(checked):
                 raise WorkdirError("branch_changed_conflict")
-            ws.write(publish_objects)
+            await ws.write(publish_objects)
             # Les fiches partent dans le même commit que les changements, pour les trois
             # issues ; la publication attend la fin du calcul.
             fiches = await produce_fiches(ws, publish_objects, link, progress, progress_key)
-            ws.write([PublishObject(w.path, None, w.content) for w in fiches.writes])
+            await ws.write([PublishObject(w.path, None, w.content) for w in fiches.writes])
             sha = await ws.commit(message, user.display_name or user.email, user.email)
             if sha is None:
                 raise ApiError("publish_not_ready", status_code=409, reasons=["empty_draft"])

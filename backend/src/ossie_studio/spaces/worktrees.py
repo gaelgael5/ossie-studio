@@ -40,7 +40,7 @@ from typing import Protocol
 import asyncpg
 import structlog
 
-from ossie_studio.spaces.gitcli import classify, run_git, tree_blobs
+from ossie_studio.spaces.gitcli import classify, link_entries, run_git, tree_blobs
 from ossie_studio.spaces.workdir import (
     PublishObject,
     WorkdirError,
@@ -134,8 +134,14 @@ class TempWorkspace:
     env: dict[str, str] = field(repr=False)
     created: bool = False  # la branche n'existait pas sur la forge, ou a été recréée
 
-    def write(self, objects: list[PublishObject]) -> None:
-        write_objects(self.path, objects)
+    async def write(self, objects: list[PublishObject]) -> None:
+        """Écrit les objets dans l'espace ; refus `draft_path_invalid` pour un chemin qui
+        passe par un lien du dépôt. Depuis `core.symlinks=false` (ticket 15e80eea), git
+        extrait un lien poussé sur la forge en fichier texte, que `git add -A` garde comme
+        lien : écrire dedans changerait la cible du lien publié. Les liens sont donc lus
+        dans l'arbre de l'espace (`link_entries`), comme pour la publication par la vue."""
+        links = await link_entries(self.path, self.env, "HEAD", [o.path for o in objects])
+        write_objects(self.path, objects, links)
 
     async def moved(self, objects: list[PublishObject]) -> bool:
         """Un objet a-t-il changé dans l'espace (sa tête de départ) depuis la base que le
