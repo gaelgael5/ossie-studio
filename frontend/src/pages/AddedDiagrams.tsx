@@ -7,7 +7,7 @@ import { api } from '../apiClient'
 import type { AddedDiagram, AddedDiagramInput, AddedDiagramLink, AddedDiagramList, DiagramDatasetRef, DiagramPositions } from '../apiClient'
 import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
-import { DIAGRAM_CLASSES, UPDATE, diagramKind, useKindRights } from '../kindRights'
+import { DIAGRAM_CLASSES, DOMAIN, UPDATE, diagramKind, useKindRights } from '../kindRights'
 import { UnsavedProvider } from '../referentiels/unsaved'
 import { DatasetDiagramView, DomainDiagramView, ModelDiagramView } from './DomainDiagram'
 
@@ -340,6 +340,9 @@ export function DomainDiagrams({ spaceId, branchId, name }: { spaceId: string; b
   // Créer, modifier et supprimer un diagramme ajouté : « modifier » sur le type de
   // diagramme « classes » (ticket 6aee9bd6) ; sans lui, lecture seule.
   const canWrite = can(diagramKind(DIAGRAM_CLASSES), UPDATE)
+  // Tracer, modifier et retirer une relation depuis le diagramme du domaine écrit le domaine
+  // (ticket 9493835b) : le droit de modifier les domaines, comme l'onglet des datasets.
+  const canEditRelations = can(DOMAIN, UPDATE)
   const [search, setSearch] = useSearchParams()
   const dataset = search.get('dataset')
   const slug = search.get('diagramme')
@@ -383,7 +386,7 @@ export function DomainDiagrams({ spaceId, branchId, name }: { spaceId: string; b
           {!dataset && slug ? (
             <AddedDiagramEditor key={`added:${slug}`} spaceId={spaceId} branchId={branchId} name={name} slug={slug} canWrite={canWrite} onRenamed={(next) => go({ diagramme: next })} onDeleted={() => go({})} />
           ) : null}
-          {!dataset && !slug ? <DomainDiagramView key="whole" spaceId={spaceId} branchId={branchId} name={name} canWrite={canWrite} /> : null}
+          {!dataset && !slug ? <DomainDiagramView key="whole" spaceId={spaceId} branchId={branchId} name={name} canWrite={canWrite} canEditRelations={canEditRelations} /> : null}
         </div>
       </div>
     </UnsavedProvider>

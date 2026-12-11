@@ -27,6 +27,13 @@ import yaml
 from ossie_studio.cartographie import diagram as carto_diagram
 from ossie_studio.cartographie.decision import delete_decision, save_decision
 from ossie_studio.cartographie.errors import CartographieError
+from ossie_studio.cartographie.key_generation import active_rule
+from ossie_studio.cartographie.key_rule_setting import (
+    ACTIVE_KEY,
+    FORMULA_KEY,
+    KeyRule,
+    parse_key_rule,
+)
 from ossie_studio.cartographie.model import (
     REMOVED_OBJECT_TRIGRAM_KEY,
     CartoObject,
@@ -41,6 +48,7 @@ from ossie_studio.cartographie.process import (
     save_process,
 )
 from ossie_studio.cartographie.process_tools import is_linked
+from ossie_studio.cartographie.referentiel_links import read_extend_data
 from ossie_studio.cartographie.sequence import (
     annex_path,
     delete_sequence,
@@ -175,14 +183,70 @@ def _unsupported(label: str) -> DocumentError:
 # --- Cartographie -------------------------------------------------------------------------
 
 
+# L'identifiant généré du type (ticket 7734ac1c), rendu et accepté avec le schéma : il est
+# rangé dans le fichier d'extension (section `identifiant`), pas dans le fichier du schéma.
+KEY_RULE_FIELD = "x-identifiant"
+
+
+def _saved_key_rule(root: Path, slug: str) -> KeyRule | None:
+    """La règle enregistrée du type ; aucune (ou fichier d'extension illisible) : None."""
+    try:
+        rule = parse_key_rule(read_extend_data(root, slug))
+    except CartographieError:
+        return None
+    return None if rule == KeyRule() else rule
+
+
+def _key_rule_of(raw: Any) -> KeyRule:
+    """`x-identifiant` tel que l'agent l'envoie : `{actif, formule}`."""
+    if (
+        not isinstance(raw, Mapping)
+        or any(k not in (ACTIVE_KEY, FORMULA_KEY) for k in raw)
+        or not isinstance(raw.get(ACTIVE_KEY, False), bool)
+        or not isinstance(raw.get(FORMULA_KEY, ""), str)
+    ):
+        raise DocumentError(
+            "write_content_invalid",
+            f"$.{KEY_RULE_FIELD}",
+            f"{KEY_RULE_FIELD} est un objet {{{ACTIVE_KEY}: oui ou non, {FORMULA_KEY}: un "
+            f"texte}} ; reçu {json.dumps(raw, ensure_ascii=False, default=str)}.",
+            expected={
+                "type": "object",
+                "properties": {ACTIVE_KEY: {"type": "boolean"}, FORMULA_KEY: {"type": "string"}},
+            },
+            received=raw,
+        )
+    return KeyRule(active=bool(raw.get(ACTIVE_KEY, False)), formula=str(raw.get(FORMULA_KEY, "")))
+
+
 class CartoTypeStore:
+    """Le schéma du type, plus son identifiant généré (`x-identifiant`, ticket 7734ac1c)
+    quand il en a un. La version couvre alors les deux : une règle changée ailleurs rend la
+    version lue périmée."""
+
     def read(self, root: Path, location: Location) -> Document | None:
-        return _file_document(root, location.path, _yaml)
+        found = _file_document(root, location.path, _yaml)
+        if found is None or not isinstance(found.content, dict):
+            return found
+        rule = _saved_key_rule(root, location.identity["slug"])
+        if rule is None:
+            return found
+        payload = rule.payload()
+        stamp = json.dumps(payload, sort_keys=True, ensure_ascii=False)
+        return Document(
+            {**found.content, KEY_RULE_FIELD: payload},
+            git_blob_sha(f"{found.version}\n{stamp}".encode()),
+            found.path,
+        )
 
     def write(self, root: Path, location: Location, content: Any, *, create: bool) -> list[str]:
         slug = location.identity["slug"]
-        ctype = parse_type(slug, _dump(_mapping(content, "type de cartographie")))
-        save_type(root, ctype, create=create)
+        data = _mapping(content, "type de cartographie")
+        # Absent : la règle du fichier d'extension est gardée.
+        raw_rule = data.pop(KEY_RULE_FIELD, None)
+        key_rule = _key_rule_of(raw_rule) if raw_rule is not None else None
+        ctype = parse_type(slug, _dump(data))
+        save_type(root, ctype, create=create, key_rule=key_rule)
         return []
 
     def delete(self, root: Path, location: Location) -> None:
@@ -263,9 +327,21 @@ class CartoObjectStore:
 
     def _object(self, location: Location, content: Any) -> CartoObject:
         obj = carto_object(content)
-        _same("cle", obj.key or None, location.identity["key"], "objet de cartographie")
+        key = location.identity.get("key")
+        if key is None and obj.key:
+            # Sans clé dans l'identité, elle est calculée par la règle du type (ticket
+            # bf0709ed) : une clé dans le contenu ne dirait pas laquelle prendre.
+            raise DocumentError(
+                "write_identity_mismatch",
+                "$.cle",
+                f"Le contenu dit « cle: {obj.key} » mais l'identité ne donne pas de clé : sans "
+                "clé dans l'identité, elle est calculée par la règle du type (x-identifiant). "
+                "Donner la même clé dans l'identité, ou retirer cle du contenu.",
+                received=obj.key,
+            )
+        _same("cle", obj.key or None, key, "objet de cartographie")
         _same("type", obj.type or None, location.identity["type"], "objet de cartographie")
-        obj.key = obj.key or location.identity["key"]
+        obj.key = obj.key or key or ""
         obj.type = obj.type or location.identity["type"]
         return obj
 
@@ -286,10 +362,29 @@ class CartoObjectStore:
         return sorted(refused, key=lambda r: r[0])
 
     def write(self, root: Path, location: Location, content: Any, *, create: bool) -> list[str]:
+        if "key" not in location.identity:
+            return self._create_generated(root, location, content)
         refused = self.check(read_cartographie(root), [(location, content)])
         if refused:
             raise refused[0][1]
         save_object(root, self._object(location, content), create=create)
+        return []
+
+    def _create_generated(self, root: Path, location: Location, content: Any) -> list[str]:
+        """Une création sans clé (ticket bf0709ed) : la clé est calculée par la règle active du
+        type, par le même chemin d'écriture que l'écran (`save_object`, qui fait aussi tous
+        les contrôles de `check`), puis ajoutée à l'identité de l'emplacement : la réponse et
+        la suite du lot désignent l'objet écrit."""
+        obj = self._object(location, content)
+        if active_rule(read_cartographie(root), obj.type) is None:
+            raise DocumentError(
+                "write_identity_invalid",
+                "key",
+                f"Le champ « key » est obligatoire : le type « {obj.type} » n'a pas de règle "
+                "d'identifiant généré active (x-identifiant) qui calculerait la clé.",
+            )
+        saved = save_object(root, obj, create=True)
+        location.identity["key"] = saved.key
         return []
 
     def write_batch(self, root: Path, entries: Sequence[tuple[Location, Any, bool]]) -> None:

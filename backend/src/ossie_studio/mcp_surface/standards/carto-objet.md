@@ -8,6 +8,17 @@ and frozen; the type is frozen. An object is designated elsewhere as `type/KEY`
 (`application/APP-CAISSE`). The exact schema of `proprietes` for a type:
 `read_schema(document_type: carto_objet, type: ...)`.
 
+Generated key: when the type's generated key is active (`x-identifiant` of `carto-type`), a
+creation may omit `key` from the identity (and `cle` from the content). The type's formula
+computes it on the object as written, once; if the key already exists in the type, the formula
+is evaluated again (new numbers). The written key is returned in the `identity` of the
+answer. Refusals, nothing written, at `content.cle`: the formula does not evaluate
+(`carto_key_rule_failed`, with the reason), the key is not a valid key
+(`carto_key_rule_key_invalid`), the same key twice in a row (`carto_key_rule_key_taken`: the
+formula draws no number), no free key after the maximum of attempts
+(`carto_key_rule_attempts`). A key given for such a type is kept as given. Replacing or
+deleting an object always needs its key.
+
 Content — the object's file, keys in this order:
 
 - `cle`: the key (same as the identity).

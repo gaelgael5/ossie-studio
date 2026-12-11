@@ -12,7 +12,8 @@ que nous allons ajouter dans ossie », Gael, 10/12/2026), sans rien changer à u
   qu'il est dans la vue de la personne (publié et son brouillon). Avec un type : l'objet de
   ce type. Avec `null` : la clé est cherchée dans tous les types ; trouvée dans plusieurs,
   refus qui les nomme (une clé n'est unique que dans son type : on n'en choisit pas un en
-  silence) ;
+  silence). Une désignation `type/CLÉ` (l'extrémité d'une relation) vaut objet de ce type
+  (ticket bf0709ed) ;
 - `type()` : le type de l'objet en cours d'évaluation (`slug`, `title`, `archimate`,
   `trigram` : la valeur de `x-trigram`).
 
@@ -54,6 +55,7 @@ from ossie_studio.cartographie.model import (
     is_empty,
     is_valid_key,
     object_ref,
+    split_ref,
 )
 from ossie_studio.imports.jslt_engine import (
     EvaluationError,
@@ -107,6 +109,9 @@ EVALUATION = "key_rule_evaluation"
 UNAVAILABLE = "key_rule_unavailable"
 COUNTERS_UNAVAILABLE = "key_rule_counters_unavailable"
 TOO_MANY_CALLS = "key_rule_too_many_calls"
+# Aucune formule (règle active sans formule à l'enregistrement, aperçu sans formule ;
+# ticket 7734ac1c).
+FORMULA_REQUIRED = "key_rule_formula_required"
 
 # Le message de chaque refus, en français, pour l'agent et le journal (l'écran traduit le
 # code). `{detail}` : ce que le refus nomme.
@@ -134,6 +139,7 @@ MESSAGES = {
     TOO_MANY_CALLS: (
         "trop d'objets cherchés ou de numéros tirés par une seule évaluation (au plus {detail})"
     ),
+    FORMULA_REQUIRED: "aucune formule : une règle active en demande une",
 }
 
 
@@ -199,7 +205,14 @@ def find_object(
     `("error", code, détail)`. `visible` : la personne peut-elle consulter la fiche de cet
     objet (`CartoVisibility.ref`) ? Sinon ses propriétés ne sortent pas par une règle
     (ticket 11e4a372 : consulter la fiche est interdit, la voir dans une liste ne l'est
-    pas — la clé ambiguë peut donc nommer les types qui la portent)."""
+    pas — la clé ambiguë peut donc nommer les types qui la portent).
+
+    Sans type, une désignation `type/CLÉ` (l'extrémité d'une relation telle que l'écran
+    l'écrit, ticket bf0709ed) désigne l'objet de ce type : une clé ne contient jamais `/`."""
+    if type_slug is None:
+        designated_type, designated_key = split_ref(key)
+        if designated_type:
+            type_slug, key = designated_type, designated_key
     if type_slug is not None:
         if type_slug not in space.types:
             return ("error", TYPE_UNKNOWN, type_slug)
@@ -540,7 +553,9 @@ def preview_rule(
     runner: Runner = _sandbox,
 ) -> Preview:
     """La clé que donnerait la formule pour cet objet, sans tirer aucun numéro (bloquant :
-    à appeler depuis un fil)."""
+    à appeler depuis un fil). Sans formule : le refus `key_rule_formula_required`."""
+    if not source.strip():
+        return Preview(None, KeyRuleError(FORMULA_REQUIRED))
     try:
         key = run_rule(
             source,

@@ -219,6 +219,9 @@ ERROR_CODES: tuple[str, ...] = (
     "domain_name_taken",
     "domain_dataset_not_found",
     "domain_invalid",
+    # Document Ossie complet d'un domaine (ticket 02705240) : aucun dataset de la sorte
+    # demandée (la norme en demande au moins un).
+    "domain_ossie_empty",
     "dataset_name_taken",
     "relationship_cross_document",
     "relationship_columns_mismatch",
@@ -440,6 +443,12 @@ ERROR_CODES: tuple[str, ...] = (
     # par les tags ; fabriqué par préfixe dans `api_error`, absent d'ici il donnait un 500.
     "carto_object_unreadable",
     "carto_object_key_taken",
+    # Identifiants générés (ticket bf0709ed) : la clé d'une création calculée par la règle
+    # du type ne convient pas (`cartographie/key_generation.py`).
+    "carto_key_rule_failed",
+    "carto_key_rule_key_invalid",
+    "carto_key_rule_key_taken",
+    "carto_key_rule_attempts",
     "carto_object_type_frozen",
     "carto_object_invalid",
     "carto_object_in_use",

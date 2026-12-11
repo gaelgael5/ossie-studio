@@ -104,6 +104,14 @@ async function apiDownload(path: string, form: FormData): Promise<Blob> {
   return reached(() => response.blob())
 }
 
+/** Un fichier rendu par une lecture (GET) : la vue choisie pour la branche s'applique, comme
+ * pour `apiFetch` ; une erreur reste du JSON. */
+async function apiGetBlob(path: string): Promise<Blob> {
+  const response = await send(withDraftView(governancePath(path), 'GET'))
+  if (!response.ok) throw new ApiRequestError(apiErrorBody(await readJson(response), response.status), response.status)
+  return reached(() => response.blob())
+}
+
 export interface SessionUser {
   email: string
   role: string
@@ -1975,7 +1983,7 @@ export type AgentProfileBody = {
 
 export type FoundContract = {
   path: string
-  /** supported | unsupported (Swagger 2.0, WSDL 2.0) | invalid (mal formé) */
+  /** supported | unsupported (Swagger 2.0) | invalid (mal formé) */
   status: 'supported' | 'unsupported' | 'invalid'
   title: string
   version: string
@@ -2213,6 +2221,13 @@ export interface DomainDetail extends DomainSummary {
   /** Types de champ proposés (liste d'Ossie 0.3), servis par le serveur. */
   datatypes: string[]
 }
+/** Document Ossie complet d'un domaine (ticket 02705240) : ses datasets consultables, ou
+ * ses datasets virtuels. */
+export type DomainOssieKind = 'consultable' | 'virtual'
+/** Nom du fichier téléchargé, le même que celui que le serveur donne (validé par Gael). */
+export function ossieDocumentName(domain: string, kind: DomainOssieKind): string {
+  return kind === 'consultable' ? `${domain}.ossie.yaml` : `${domain}.virtuel.ossie.yaml`
+}
 export interface DomainLink {
   id: string
   kind: 'relationship' | 'reference'
@@ -2380,6 +2395,24 @@ export interface CartoTypeDetail {
   definition?: string
   /** Verrous du type (ticket 77515264). */
   verrous?: CartoTypeLocks
+  /** Identifiant généré (ticket 7734ac1c) : la règle, active ou non (une règle désactivée garde sa formule). */
+  identifiant?: CartoKeyRule
+  /** Ce qui ne va pas dans une formule écrite à la main (fichier d'extension). */
+  identifiant_problems?: { path: string; code: string; detail: string; field: string }[]
+}
+
+/** Identifiant généré d'un type (epic d7de066e, ticket 7734ac1c) : section `identifiant` du fichier d'extension. */
+export interface CartoKeyRule {
+  actif: boolean
+  formule: string
+}
+
+/** L'aperçu d'une règle d'identifiant (ticket 02199190) : la clé avec le numéro fictif, ou le refus. */
+export interface CartoKeyPreview {
+  key: string | null
+  key_valid: boolean
+  preview_number: string
+  error: { code: string; detail: string; message: string } | null
 }
 
 /** Verrous d'un type de la cartographie (ticket 77515264). */
@@ -5063,6 +5096,9 @@ export interface WsdlField {
   description: string
   restriction: WsdlRestriction | null
   fields: WsdlField[]
+  /** Un groupe cité mais absent du fichier (ticket dd80c797) : la ligne « champs du
+   * groupe », son nom (`name`, `type`) marqué « non décrit ». Absent sinon. */
+  group?: boolean
 }
 
 export type WsdlDerivation = 'extension' | 'restriction' | 'type' | ''
@@ -5091,7 +5127,14 @@ export interface WsdlMessage {
   /** Message cité mais absent du fichier. */
   undescribed: boolean
   parts: { name: string; type: ReadableTypeText; structure: WsdlStructure | null }[]
+  /** WSDL 2.0 (ticket 9ea15661) : contenu spécial (`#any`, `#none`, `#other`), sans parties. */
+  content?: WsdlContent
 }
+
+export type WsdlContent = 'any' | 'none' | 'other'
+
+/** Motifs d'échange WSDL 2.0 de la norme (`wsdlReadable.pattern.*`). */
+export const WSDL_PATTERNS = ['in-out', 'in-opt-out', 'in-only', 'robust-in-only', 'out-in', 'out-opt-in', 'out-only', 'robust-out-only'] as const
 
 export interface WsdlOperation {
   name: string
@@ -5103,6 +5146,10 @@ export interface WsdlOperation {
   input: WsdlMessage | null
   output: WsdlMessage | null
   faults: WsdlMessage[]
+  /** WSDL 2.0 : le motif d'échange (un de `WSDL_PATTERNS`, ou l'URI d'un autre motif). */
+  pattern?: string
+  /** WSDL 2.0 : opération reçue d'une interface étendue, qui la déclare. */
+  inherited?: string
 }
 
 export interface WsdlView {
@@ -5114,6 +5161,8 @@ export interface WsdlView {
   types: WsdlType[]
   /** Fichiers cités sans être lus. */
   imports: string[]
+  /** « 2.0 » pour un WSDL 2.0 (ticket 9ea15661) ; absent pour un WSDL 1.1. */
+  version?: string
 }
 
 // Lecture facile Avro (ticket c25b606e) : `backend/src/ossie_studio/contrats/pdf/avro.py`.
@@ -6974,6 +7023,8 @@ export const api = {
     hidden?: string[],
     // Ticket 2cdb871a : réglages par propriété (contrôle…) ; absents, ceux du fichier restent.
     proprietes?: Record<string, Record<string, unknown>>,
+    // Ticket 7734ac1c : l'identifiant généré ; absent, celui du fichier reste.
+    identifiant?: CartoKeyRule,
   ) =>
     apiFetch<CartoTypeDetail & { revision: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}`,
@@ -6990,8 +7041,21 @@ export const api = {
           ...(dropRemoved ? { drop_removed: true } : {}),
           ...(hidden ? { hidden } : {}),
           ...(proprietes ? { proprietes } : {}),
+          ...(identifiant ? { identifiant } : {}),
         }),
       },
+    ),
+  // Ticket 02199190 : la clé que donnerait une règle d'identifiant pour un objet du type
+  // (formule absente : celle enregistrée), sans tirer de numéro.
+  previewCartoKeyRule: (
+    spaceId: string,
+    branchId: string,
+    slug: string,
+    body: { formula?: string; key?: string; object?: { name?: string; documentation?: string; properties?: Record<string, unknown>; source?: string | null; target?: string | null } },
+  ) =>
+    apiFetch<CartoKeyPreview>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}/identifiant/apercu`,
+      { method: 'POST', body: JSON.stringify(body) },
     ),
   // Ticket f16cdab5 : les valeurs saisies d'une propriété dans les objets du type.
   getCartoPropertyValues: (spaceId: string, branchId: string, slug: string, property: string) =>
@@ -8209,6 +8273,11 @@ export const api = {
   getDomain: (spaceId: string, branchId: string, name: string) =>
     apiFetch<DomainDetail>(
       `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}`,
+    ),
+  // Document Ossie complet du domaine, assemblé à la demande et jamais écrit (ticket 02705240).
+  getDomainOssieDocument: (spaceId: string, branchId: string, name: string, kind: DomainOssieKind) =>
+    apiGetBlob(
+      `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}/ossie-document?kind=${kind}`,
     ),
   // `view` impose la vue lue (cliché d'un diagramme de datasets, ticket 91a40b5e) : la version
   // publiée pour le prendre, le brouillon pour le recalculer à la publication.

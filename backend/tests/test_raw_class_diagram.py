@@ -401,6 +401,106 @@ def test_schema_du_delegue_types_que_le_composant_lit() -> None:
     }
 
 
+# --- Mise en page rejouée sur le diagramme recalculé (ticket d3011223) ----------------------
+# Décision de Gael du 11 décembre 2026 (ticket 27b4eb50) : « les boîtes connues gardent leur
+# place, les nouvelles se placent seules, les disparues s'effacent ». Ici, le rejeu seul : le
+# rangement de la mise en page attend la réponse de Gael (question du ticket d3011223).
+
+
+def test_rejeu_des_positions_par_cle_d_objet() -> None:
+    """Critère 1 : une position rangée sous la clé d'un objet présent va dans l'annexe de sa
+    boîte ; une clé inconnue, une boîte sans position, une valeur qui n'est pas `{x, y}` :
+    rien ; sans positions, l'annexe d'avant."""
+    diagram = _commande()
+    assert [c.place for c in diagram.classes] == [
+        "app/commande.schema.yaml",
+        "app/client.schema.yaml",
+        "app/ligne.schema.yaml",
+    ]
+    positions = {
+        "app/client.schema.yaml": {"x": 10, "y": 20.5},
+        "app/disparu.schema.yaml": {"x": 1, "y": 1},  # objet disparu de raw
+        "app/ligne.schema.yaml": {"x": "a", "y": 2},  # pas une position
+    }
+    items = diagram.extend(positions)["items"]
+    assert items["Client"]["position"] == {"x": 10, "y": 20.5}
+    assert items["Client"]["reference"]["cle"] == "app/client.schema.yaml"
+    assert "position" not in items["Commande"]  # boîte nouvelle : placée par le composant
+    assert "position" not in items["LigneCommande"]
+    assert set(items) == {"Commande", "Client", "LigneCommande"}
+    # Sans positions : exactement l'annexe d'aujourd'hui.
+    assert diagram.extend({}) == diagram.extend(None) == diagram.extend()
+    assert "position" not in str(diagram.extend())
+    body = diagram.payload(positions)
+    assert body["extend"] == diagram.extend(positions)
+    assert [c["place"] for c in body["classes"]] == [c.place for c in diagram.classes]
+    assert diagram.payload()["extend"] == diagram.extend()
+
+
+def test_positions_relues_dans_l_annexe_du_composant() -> None:
+    """Critère 1 : les positions de l'annexe rendue par le composant se rangent sous la clé
+    de chaque boîte ; le reste de l'annexe est ignoré."""
+    diagram = _commande()
+    rendered = {
+        "version": 1,
+        "items": {
+            "Client": {"contenu": "reference", "position": {"x": 5, "y": 6}},
+            "Commande": {"contenu": "reference"},
+            "LigneCommande": {"position": {"x": None, "y": 3}},
+            "Inconnue": {"position": {"x": 1, "y": 1}},
+        },
+    }
+    assert diagram.positions(rendered) == {"app/client.schema.yaml": {"x": 5, "y": 6}}
+    for broken in (None, [], {"items": []}, {"items": {"Client": "x"}}):
+        assert diagram.positions(broken) == {}
+
+
+def test_titre_change_a_la_collecte_place_gardee() -> None:
+    """Critère 2 : le titre d'un objet change, son fichier non : le nom Mermaid de sa boîte
+    change, sa clé non, et il garde sa place ; un objet nouveau n'a pas de position."""
+    before = _commande()
+    kept = before.positions({"items": {"Client": {"position": {"x": 300, "y": 40}}}})
+    commande = _obj(
+        "commande.schema.yaml",
+        "Commande",
+        (
+            SchemaRef("client", "field", "client.schema.yaml", "1"),
+            SchemaRef("adresse", "field", "adresse.schema.yaml", "1"),
+        ),
+    )
+    after = _diagram(
+        [
+            _source(
+                "app",
+                [
+                    commande,
+                    _obj("client.schema.yaml", "Acheteur"),  # renommé à la collecte
+                    _obj("adresse.schema.yaml", "Adresse"),  # nouveau
+                ],
+            )
+        ],
+        ("app", "commande.schema.yaml"),
+    )
+    items = after.extend(kept)["items"]
+    assert items["Acheteur"]["position"] == {"x": 300, "y": 40}
+    assert "position" not in items["Adresse"]
+    assert "Client" not in items and "LigneCommande" not in items  # disparus : effacés
+
+
+def test_type_externe_garde_sa_place() -> None:
+    """Un type externe non collecté a une clé (celle de son nœud dans le graphe) : sa
+    position se rejoue, sans référence à un objet."""
+    diagram = _noms_et_types()
+    money = next(c for c in diagram.classes if c.title == "Money")
+    assert money.external and money.place.endswith("ext:Money")
+    rendered = {"items": {money.id: {"position": {"x": 7, "y": 8}}}}
+    kept = diagram.positions(rendered)
+    assert kept == {money.place: {"x": 7, "y": 8}}
+    assert diagram.extend(kept)["items"][money.id] == {"position": {"x": 7, "y": 8}}
+    # Sans position, un type externe reste hors de l'annexe, comme avant.
+    assert money.id not in diagram.extend()["items"]
+
+
 # --- API ------------------------------------------------------------------------------------
 
 

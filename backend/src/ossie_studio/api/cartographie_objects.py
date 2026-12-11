@@ -20,7 +20,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter
+import asyncpg
+from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from ossie_studio.api.branches import WorkdirDep, space_credentials
@@ -46,6 +47,8 @@ from ossie_studio.cartographie.import_target import IMPORTS_DIR
 from ossie_studio.cartographie.imported import imported_by_on_disk, resolve_imported_by
 from ossie_studio.cartographie.indexed import IndexedCartographie, IndexedObject, users_from_index
 from ossie_studio.cartographie.indexed import load as indexed_load
+from ossie_studio.cartographie.key_counters import loop_counters
+from ossie_studio.cartographie.key_generation import generation_scope
 from ossie_studio.cartographie.model import (
     CARTO_DIR,
     OBJECTS_DIR,
@@ -625,6 +628,7 @@ async def _write_and_read(
 
 @router.post("", status_code=201)
 async def create_object(
+    request: Request,
     conn: ConnDep,
     crypto: CryptoDep,
     user: CartographieAccess,
@@ -636,7 +640,10 @@ async def create_object(
 ) -> dict[str, object]:
     """Crée un objet dans le brouillon : clé unique dans son type et figée, type de
     l'espace figé, nom obligatoire, propriétés valides pour le schéma du type. Les
-    extrémités d'une relation : `type/CLÉ` (ou une clé seule non ambiguë)."""
+    extrémités d'une relation : `type/CLÉ` (ou une clé seule non ambiguë).
+
+    Sans clé, pour un type à règle active (ticket bf0709ed) : la clé est calculée par la
+    formule du type à l'enregistrement, libre dans le type ; la fiche rendue la porte."""
     obj = CartoObject(
         key=body.key.strip(),
         type=body.type.strip(),
@@ -650,18 +657,22 @@ async def create_object(
     # Droit « créer » sur le type de l'objet ou de la relation (ticket e33f145d).
     rights = await load_kind_rights(conn, user, space_id)
     await require_carto_action(target, rights, obj.type, CREATE)
-    intent = f"crée l'objet {obj.ref}"
-    return await _write_and_read(
-        conn,
-        crypto,
-        target,
-        manager,
-        space_id,
-        branch_id,
-        intent,
-        obj.ref,
-        lambda root: _created(root, obj),
-    )
+    intent = f"crée l'objet {obj.ref}" if obj.key else f"crée un objet du type {obj.type}"
+    # Les compteurs de `sequence` et ce que `object()` peut lire, pour l'écriture qui suit
+    # (dans un fil) : utilisés seulement par une création sans clé d'un type à règle active.
+    pool: asyncpg.Pool = request.app.state.pool
+    with generation_scope(loop_counters(pool, space_id), rights):
+        return await _write_and_read(
+            conn,
+            crypto,
+            target,
+            manager,
+            space_id,
+            branch_id,
+            intent,
+            obj.ref,
+            lambda root: _created(root, obj),
+        )
 
 
 def _created(root: Path, obj: CartoObject) -> CartoObject:
