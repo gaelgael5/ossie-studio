@@ -128,6 +128,29 @@ class FicheFailed(Exception):
         self.cause = cause
 
 
+def _failed(obj: CartoObject, item: Gabarit, exc: Exception) -> FicheFailed:
+    return FicheFailed(obj.ref, obj.name or obj.key, item.name, str(exc) or type(exc).__name__)
+
+
+def render_or_fail(
+    space: Cartographie,
+    obj: CartoObject,
+    item: Gabarit,
+    trees: dict[str, TypeTree],
+    link: Linker,
+    cat: Catalog,
+) -> bytes:
+    """Le texte de la fiche, l'arbre du type gardé dans `trees` ; toute erreur de calcul
+    devient `FicheFailed`, qui nomme l'objet et le gabarit (publication, contrôle et « Tout
+    régénérer »)."""
+    try:
+        if obj.type not in trees:
+            trees[obj.type] = type_tree(space, obj.type, cat)
+        return render_fiche(space, obj, item, trees[obj.type], link).encode("utf-8")
+    except Exception as exc:  # toute erreur de calcul est nommée
+        raise _failed(obj, item, exc) from exc
+
+
 def blob_sha(data: bytes) -> str:
     """L'empreinte Git d'un contenu (celle que rend `git ls-tree`)."""
     return hashlib.sha1(b"blob %d\0" % len(data) + data, usedforsecurity=False).hexdigest()
@@ -340,16 +363,8 @@ def produce(
     if progress is not None:
         progress(0, total)
     for done, fiche in enumerate(sorted(todo), start=1):
-        path, obj, item = todo[fiche]
-        try:
-            tree = trees.get(obj.type) or trees.setdefault(
-                obj.type, type_tree(space, obj.type, cat)
-            )
-            desired[fiche] = render_fiche(space, obj, item, tree, link).encode("utf-8")
-        except Exception as exc:  # toute erreur de calcul arrête la publication
-            raise FicheFailed(
-                obj.ref, obj.name or obj.key, item.name, str(exc) or type(exc).__name__
-            ) from exc
+        _path, obj, item = todo[fiche]
+        desired[fiche] = render_or_fail(space, obj, item, trees, link, cat)
         if progress is not None:
             progress(done, total)
 

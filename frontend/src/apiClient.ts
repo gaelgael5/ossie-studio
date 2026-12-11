@@ -402,6 +402,21 @@ export interface PublishResult {
   fiches?: { written: string[]; removed: string[]; computed: number }
 }
 
+/** Le contrôle des fiches d'un gabarit sur la branche publiée (ticket 79eb7c44). */
+export interface CartoFichesCount {
+  type: string
+  gabarit: string
+  a_jour: number
+  differentes: number
+  manquantes: number
+  en_trop: number
+}
+
+export interface CartoFichesCheck {
+  gabarits: CartoFichesCount[]
+  total: Omit<CartoFichesCount, 'type' | 'gabarit'>
+}
+
 /** L'avancement de la publication en cours (ticket cae6084d) : `step` null hors publication. */
 export interface PublishProgress {
   step: 'fiches' | null
@@ -6937,6 +6952,19 @@ export const api = {
     apiFetch<{ gabarits: CartoGabarit[]; arbre: CartoGabaritTree; revision: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}/gabarits`,
       { method: 'PUT', body: JSON.stringify({ gabarits }) },
+    ),
+  // Contrôle des fiches sur la branche publiée et « Tout régénérer » dans le brouillon
+  // (ticket 79eb7c44) : un type, ou tout l'espace (`typeSlug` absent).
+  checkCartoFiches: (spaceId: string, branchId: string, typeSlug?: string) =>
+    apiFetch<CartoFichesCheck>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/fiches/controle${
+        typeSlug ? `?type=${encodeURIComponent(typeSlug)}` : ''
+      }`,
+    ),
+  regenerateCartoFiches: (spaceId: string, branchId: string, typeSlug?: string) =>
+    apiFetch<{ ecrites: string[]; supprimees: string[]; revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/fiches/regeneration`,
+      { method: 'POST', body: JSON.stringify({ type: typeSlug ?? null }) },
     ),
   // L'aperçu de la fiche d'un objet : `reglage` absent, le gabarit enregistré `nom`.
   previewCartoFiche: (

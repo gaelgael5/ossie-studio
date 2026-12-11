@@ -330,3 +330,12 @@ def test_mesure_gabarit_modifie_sur_1000_objets(tmp_path: Path) -> None:
     print(f"\nmesure : {out.computed} fiches calculées en {elapsed:.2f} s")
     assert out.computed == 1004
     assert elapsed < 60
+
+
+def test_extension_restee_sans_son_schema_ne_produit_rien(tmp_path: Path) -> None:
+    """Un fichier d'extension resté sans son schéma (type supprimé à la main) ne produit
+    aucune fiche et n'arrête pas la publication, même si des objets portent ce type."""
+    files = dict(BASE)
+    files["cartographie/objets/fantome/x.yaml"] = _obj("X", "X", "fantome")
+    out = Branch(tmp_path, files).publish({"cartographie/types/fantome.extend.yaml": GABARIT})
+    assert (out.computed, out.writes) == (0, [])
