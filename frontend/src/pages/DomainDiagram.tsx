@@ -575,8 +575,24 @@ export function DomainDiagramView({
 
 /** Le diagramme consultable depuis un dataset : lui et ses voisins directs (ticket
  * 947f7416). Un dataset qui n'est plus dans le domaine (lien périmé) : le refus du serveur
- * est dit, l'écran n'est pas vide. */
-export function DatasetDiagramView({ spaceId, branchId, name, dataset, canWrite = false }: { spaceId: string; branchId: string; name: string; dataset: string; canWrite?: boolean }) {
+ * est dit, l'écran n'est pas vide. `canEditRelations` : ses relations se tracent, se
+ * modifient et se retirent depuis le dessin, comme sur le diagramme du domaine (92480ae3) ;
+ * un voisin dont le seul lien est retiré quitte le diagramme au redessin. */
+export function DatasetDiagramView({
+  spaceId,
+  branchId,
+  name,
+  dataset,
+  canWrite = false,
+  canEditRelations = false,
+}: {
+  spaceId: string
+  branchId: string
+  name: string
+  dataset: string
+  canWrite?: boolean
+  canEditRelations?: boolean
+}) {
   const { t } = useTranslation()
   return (
     <ModelDiagramView
@@ -589,6 +605,7 @@ export function DatasetDiagramView({ spaceId, branchId, name, dataset, canWrite 
       label={t('domainDatasetDiagramOf', { name: dataset })}
       empty={t('domainDiagramEmpty')}
       expose={{ target: { kind: 'dataset', domain: name, dataset }, name: t('domainDatasetDiagramOf', { name: dataset }) }}
+      editRelations={canEditRelations}
     />
   )
 }
