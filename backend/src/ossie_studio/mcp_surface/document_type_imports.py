@@ -13,7 +13,7 @@ ne change pas.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -54,11 +54,17 @@ def check_import(
     scope: Any,
     entries: Sequence[tuple[Mapping[str, Any], Any]],
     space: Cartographie | None = None,
+    check: Callable[[Any, Sequence[tuple[Location, Any]]], list[tuple[int, Exception]]]
+    | None = None,
 ) -> list[ImportRefusal]:
     """Les refus des lignes (identité, contenu) d'un import, par le validateur du
-    type de document ; vide : toutes valides. Rien n'est écrit."""
+    type de document ; vide : toutes valides. Rien n'est écrit. `check` : la méthode
+    `check` du validateur avec un réglage propre à l'import (ticket 91d9830f : la
+    cartographie y remplace une relation dont les bouts changent) ; par défaut, celle
+    de `write_documents`, telle quelle."""
     doc_type = get_document_type(type_name)
     store = checking_store(doc_type)
+    check = check or store.check
     refusals: list[tuple[int, Exception, Any]] = []
     located: list[tuple[Location, Any]] = []
     ranks: list[int] = []
@@ -68,7 +74,7 @@ def check_import(
             ranks.append(rank)
         except DocumentError as exc:
             refusals.append((rank, exc, content))
-    for index, failure in store.check(scope, located):
+    for index, failure in check(scope, located):
         refusals.append((ranks[index], failure, located[index][1]))
     out = []
     for rank, problem, content in refusals:

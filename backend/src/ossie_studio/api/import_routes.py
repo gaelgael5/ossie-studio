@@ -35,7 +35,7 @@ from typing import Annotated, Any, Literal, Protocol
 import structlog
 from fastapi import APIRouter, Depends, Form, Request, Response, UploadFile
 from graphql import GraphQLSchema
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 from urban_json import FunctionRegistry
 
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
@@ -67,6 +67,7 @@ from ossie_studio.imports.declaration import (
     GRAPHQL,
     REST,
     TABULAR,
+    DedupIdentifier,
     Import,
     ImportDeclaration,
     original_name,
@@ -204,6 +205,23 @@ class MappingBody(BaseModel):
 Deletion = Literal["keep", "created", "all"]
 
 
+class DedupIdentifierBody(BaseModel):
+    """Un identifiant de dédoublonnage tel que l'écran l'envoie (ticket 468a71e0)."""
+
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(default="", max_length=100)
+    fields: list[str] = Field(default_factory=list, max_length=50)
+
+
+class DedupBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    identifiers: list[DedupIdentifierBody] = Field(default_factory=list, max_length=50)
+
+
+# Les identifiants affichés envoyés dans un formulaire (import, compte rendu en CSV).
+_DEDUP_LIST = TypeAdapter(Annotated[list[DedupIdentifierBody], Field(max_length=50)])
+
+
 class TemplateBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     template: str = Field(default="", max_length=MAX_TEMPLATE_LENGTH)
@@ -220,6 +238,10 @@ class TrialBody(TemplateBody):
     # enregistrés) ; absents : ceux de la déclaration. L'essai refait l'appel, il ne lit
     # pas le fichier d'exemple.
     rest: RestBody | None = None
+    # Les identifiants de dédoublonnage affichés, non enregistrés (ticket 468a71e0) ;
+    # absents : ceux enregistrés. L'essai suit ce que la page montre, comme la stratégie
+    # de suppression (ticket c8cdafe4).
+    dedup: list[DedupIdentifierBody] | None = Field(default=None, max_length=50)
 
 
 class DeletionBody(BaseModel):
@@ -277,6 +299,41 @@ class ImportAdapter:
         Callable[[Request, Any, Any, uuid.UUID, str, bool], Awaitable[AbstractContextManager[None]]]
         | None
     ) = None
+    # Facultatif (ticket 468a71e0) : les champs qu'un identifiant de dédoublonnage peut
+    # retenir. Présent, la cible a `with_dedup` et les routes du réglage existent ;
+    # absent (référentiels, hors du ticket), rien ne change pour elle.
+    dedup_fields: Callable[[Path, str], list[str]] | None = None
+
+
+def checked_dedup(
+    fields: list[str], identifiers: list[DedupIdentifierBody]
+) -> tuple[DedupIdentifier, ...]:
+    """Les identifiants envoyés, contrôlés : un nom, unique (les erreurs de l'import le
+    citent), au moins un champ, et des champs que le type connaît. Un champ choisi deux
+    fois ne compte qu'une fois."""
+    out: list[DedupIdentifier] = []
+    seen: set[str] = set()
+    for body in identifiers:
+        name = body.name.strip()
+        if not name:
+            raise ApiError("import_dedup_name_required", status_code=422)
+        if name in seen:
+            raise ApiError("import_dedup_name_duplicate", status_code=422, identifier=name)
+        seen.add(name)
+        chosen = tuple(dict.fromkeys(body.fields))
+        if not chosen:
+            raise ApiError("import_dedup_fields_required", status_code=422, identifier=name)
+        unknown = [f for f in chosen if f not in fields]
+        if unknown:
+            raise ApiError(
+                "import_dedup_field_unknown", status_code=422, identifier=name, field=unknown[0]
+            )
+        out.append(DedupIdentifier(name, chosen))
+    return tuple(out)
+
+
+def _dedup_payload(identifiers: tuple[DedupIdentifier, ...]) -> list[dict[str, Any]]:
+    return [{"name": i.name, "fields": list(i.fields)} for i in identifiers]
 
 
 def _kept_payload(absent: Absent) -> dict[str, Any]:
@@ -653,6 +710,26 @@ def _shown_rest(text: str | None) -> RestBody | None:
         raise ApiError("validation_failed", status_code=422, field="rest") from None
 
 
+def _shown_dedup(text: str | None) -> list[DedupIdentifierBody] | None:
+    """Les identifiants de dédoublonnage affichés (ticket 468a71e0), envoyés en JSON dans
+    un formulaire (import, compte rendu des erreurs) ; None : ceux enregistrés."""
+    if text is None:
+        return None
+    try:
+        return _DEDUP_LIST.validate_json(text)
+    except ValidationError:
+        raise ApiError("validation_failed", status_code=422, field="dedup") from None
+
+
+def _dedup_shown_differs(decl: ImportDeclaration, shown: list[DedupIdentifierBody] | None) -> bool:
+    """Le journal signale un import fait avec des identifiants non enregistrés (déjà
+    contrôlés par `bound` : on compare leur forme rangée)."""
+    if shown is None:
+        return False
+    tidy = [DedupIdentifier(i.name.strip(), tuple(dict.fromkeys(i.fields))) for i in shown]
+    return tuple(tidy) != decl.dedup
+
+
 def _rest_shown_differs(decl: ImportDeclaration, shown: RestBody | None) -> bool:
     """Le journal signale un import fait avec une requête, un secret ou une pagination non
     enregistrés."""
@@ -768,6 +845,30 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         if adapter.functions is None:
             return nullcontext()
         return await adapter.functions(request, conn, user, space_id, template, trial)
+
+    def bound(
+        root: Path,
+        owner: str,
+        target: ImportTarget,
+        imp: Import,
+        shown: list[DedupIdentifierBody] | None = None,
+    ) -> ImportTarget:
+        """La cible avec les identifiants de dédoublonnage de l'import (ticket 468a71e0) :
+        ceux affichés (`shown`, contrôlés comme à l'enregistrement), sinon ceux
+        enregistrés. La cible se construit par propriétaire (`adapter.current`), alors
+        que les identifiants se règlent par import : on les pose ici, après lecture de
+        l'import. Sans identifiant, la cible est rendue telle quelle."""
+        if adapter.dedup_fields is None:
+            return target
+        identifiers = (
+            imp.declaration.dedup
+            if shown is None
+            else checked_dedup(adapter.dedup_fields(root, owner), shown)
+        )
+        if not identifiers:
+            return target
+        configured: ImportTarget = getattr(target, "with_dedup")(identifiers)  # noqa: B009
+        return configured
 
     @router.get("")
     async def list_imports(
@@ -1222,6 +1323,63 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
             "stratégie de suppression de l'import", change,
         )  # fmt: skip
 
+    if adapter.dedup_fields is not None:
+        dedup_fields = adapter.dedup_fields
+
+        @router.get("/{slug}/dedoublonnage")
+        async def get_dedup(
+            request: Request,
+            conn: ConnDep,
+            crypto: CryptoDep,
+            user: Reader,
+            workdir: DraftWorkdirDep,
+            space_id: uuid.UUID,
+            branch_id: uuid.UUID,
+            slug: str,
+        ) -> dict[str, object]:
+            """Les identifiants de dédoublonnage de l'import (ticket 468a71e0), et les
+            champs qu'un identifiant peut retenir."""
+            owner = owner_of(request)
+            handle = await adapter.open(conn, crypto, workdir, space_id, branch_id, user)
+
+            def read(root: Path) -> tuple[Import, list[str]]:
+                return read_one(owner, slug)(root), dedup_fields(root, owner)
+
+            imp, fields = await handle.read(read)
+            return {"identifiers": _dedup_payload(imp.declaration.dedup), "fields": fields}
+
+        @router.put("/{slug}/dedoublonnage")
+        async def set_dedup(
+            request: Request,
+            conn: ConnDep,
+            crypto: CryptoDep,
+            user: Writer,
+            workdir: DraftWorkdirDep,
+            space_id: uuid.UUID,
+            branch_id: uuid.UUID,
+            slug: str,
+            body: DedupBody,
+        ) -> dict[str, object]:
+            """Enregistre les identifiants de dédoublonnage dans la déclaration de
+            l'import (ticket 468a71e0, décision de Gael : réglés par import). Une
+            liste vide les retire tous."""
+            owner = owner_of(request)
+            handle = await adapter.open(conn, crypto, workdir, space_id, branch_id, user)
+
+            def write(root: Path) -> tuple[Import, list[str]]:
+                imp = read_one(owner, slug)(root)
+                fields = dedup_fields(root, owner)
+                decl = replace(imp.declaration, dedup=checked_dedup(fields, body.identifiers))
+                saved = files.write_import(
+                    root, folder(owner), decl, imp.template, imp.example, create=False
+                )
+                return saved, fields
+
+            (imp, fields), _rev = await handle.write(
+                f"dédoublonnage de l'import {slug} {adapter.of(owner)}", write
+            )
+            return {"identifiers": _dedup_payload(imp.declaration.dedup), "fields": fields}
+
     async def save_call(
         fmt: str,
         request: Request,
@@ -1472,7 +1630,7 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
             target, current = adapter.current(root, owner)
             created = read_created(root, folder(owner), slug)
             imp, settings = _api_read(read_one(owner, slug), body.rest)(root)
-            return target, current, imp, created, settings
+            return bound(root, owner, target, imp, body.dedup), current, imp, created, settings
 
         target, current, imp, created, settings = await handle.read(read)
         deletion = body.deletion or imp.declaration.deletion
@@ -1507,15 +1665,18 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         template: Annotated[str | None, Form()] = None,
         file: UploadFile | None = None,
         rest: Annotated[str | None, Form()] = None,
+        dedup: Annotated[str | None, Form()] = None,
     ) -> Response:
         """Le compte rendu des erreurs en CSV (ticket 941de5c4) : une ligne par
         erreur — numéro de la ligne source, message, puis la ligne source complète.
         Le template donné (essai) ou celui enregistré ; le fichier déposé (import
         refusé) ou le fichier d'exemple — pour les formats d'API, la réponse d'un
         nouvel appel (`rest` : la requête et le secret affichés). Toutes les erreurs ;
-        rien n'est écrit."""
+        rien n'est écrit. `dedup` : les identifiants de dédoublonnage affichés (JSON,
+        ticket 468a71e0)."""
         owner = owner_of(request)
         shown_rest = _shown_rest(rest)
+        shown_dedup = _shown_dedup(dedup)
         raw: bytes | None = None
         if file is not None:
             raw = await file.read(MAX_IMPORT_BYTES + 1)
@@ -1526,7 +1687,8 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         def read(root: Path) -> tuple[ImportTarget, Import, _RestCall | None]:
             target, _current = adapter.current(root, owner)
             api = _api_read(read_one(owner, slug), shown_rest, needed=raw is None)
-            return target, *api(root)
+            imp, settings = api(root)
+            return bound(root, owner, target, imp, shown_dedup), imp, settings
 
         target, imp, settings = await handle.read(read)
         if raw is None and shown_rest is not None:
@@ -1561,6 +1723,7 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         deletion: Annotated[Deletion | None, Form()] = None,
         reading: Annotated[str | None, Form()] = None,
         rest: Annotated[str | None, Form()] = None,
+        dedup: Annotated[str | None, Form()] = None,
     ) -> dict[str, object]:
         """Importer : applique l'import (template enregistré, réglages de lecture,
         stratégie de suppression) à un fichier déposé — ou, sans fichier, au fichier
@@ -1587,7 +1750,8 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         - **contenu affiché** (ticket c8cdafe4) : `template`, `deletion` et `reading`
           (JSON des réglages de lecture), en option, remplacent ceux enregistrés pour
           cet import seulement — l'écran importe ce qu'il montre sans enregistrer ;
-          rien de la déclaration n'est écrit. Le journal le signale (`unsaved`) ;
+          rien de la déclaration n'est écrit. Le journal le signale (`unsaved`). De même
+          `dedup` (JSON), les identifiants de dédoublonnage affichés (ticket 468a71e0) ;
         - **« API REST »** (ticket cca4fc61) : sans fichier, le serveur refait l'appel
           décrit (`rest` : la requête et le secret affichés, JSON ; sinon ceux
           enregistrés) et la réponse passe par le template comme un fichier. Appel en
@@ -1608,6 +1772,7 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
             except ValidationError:
                 raise ApiError("validation_failed", status_code=422, field="reading") from None
         shown_rest = _shown_rest(rest)
+        shown_dedup = _shown_dedup(dedup)
         raw: bytes | None = None
         file_name = ""
         if file is not None:
@@ -1620,7 +1785,8 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         def read(root: Path) -> tuple[ImportTarget, list[Any], Import, _RestCall | None]:
             target, current = adapter.current(root, owner)
             api = _api_read(read_one(owner, slug), shown_rest, needed=raw is None)
-            return target, current, *api(root)
+            imp, settings = api(root)
+            return bound(root, owner, target, imp, shown_dedup), current, imp, settings
 
         target, current, imp, settings = await handle.read(read)
         unsaved = (
@@ -1628,6 +1794,7 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
             or (deletion is not None and deletion != imp.declaration.deletion)
             or shown_reading is not None
             or _rest_shown_differs(imp.declaration, shown_rest)
+            or _dedup_shown_differs(imp.declaration, shown_dedup)
         )
         applied = template if template is not None else imp.template
         strategy: str = deletion or imp.declaration.deletion
@@ -1793,7 +1960,7 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
             "outcome": run.detail.get("outcome", ""),
             "counts": {
                 k: run.detail.get(k, 0)
-                for k in ("new", "modified", "deleted", "kept", "tagged", "refused")
+                for k in ("new", "modified", "replaced", "deleted", "kept", "tagged", "refused")
             },
             "kept_in_use": run.kept,
         }

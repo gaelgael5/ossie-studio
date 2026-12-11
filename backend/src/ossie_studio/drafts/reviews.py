@@ -499,7 +499,7 @@ async def _linker(state: Any, conn: asyncpg.Connection, space_id: uuid.UUID) -> 
     space = await db_get_space(conn, space_id)
     if space is None:
         raise ApiError("space_not_found", status_code=404)
-    return object_linker(state.settings, space.slug)
+    return object_linker()
 
 
 async def commit_corrections(

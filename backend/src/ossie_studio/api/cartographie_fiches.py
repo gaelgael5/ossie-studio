@@ -14,7 +14,7 @@ from __future__ import annotations
 import uuid
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from ossie_studio.api.cartographie import api_error, cartographie_target
@@ -26,14 +26,12 @@ from ossie_studio.cartographie.fiche_check import FicheCheck, check_fiches, rege
 from ossie_studio.cartographie.production import FicheFailed
 from ossie_studio.cartographie.service import CartographieTarget
 from ossie_studio.cartographie.space import read_cartographie
-from ossie_studio.config import Settings
-from ossie_studio.deps import ConnDep, get_settings
+from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
 from ossie_studio.spaces.workdir import WorkdirError
 
 router = APIRouter(prefix="/api/spaces/{space_id}/branches/{branch_id}/cartographie/fiches")
 
-SettingsDep = Annotated[Settings, Depends(get_settings)]
 
 _MAX_TEXT = 200
 
@@ -56,9 +54,9 @@ def _failed(exc: FicheFailed) -> ApiError:
     )
 
 
-async def _checked(target: CartographieTarget, settings: Settings, slug: str | None) -> FicheCheck:
+async def _checked(target: CartographieTarget, slug: str | None) -> FicheCheck:
     """Le contrôle sur la branche publiée ; un type inconnu est refusé (404)."""
-    link = object_linker(settings, target.space.slug)
+    link = object_linker()
     types = None if slug is None else {slug}
 
     def run(root: Any) -> FicheCheck:
@@ -74,7 +72,6 @@ async def _checked(target: CartographieTarget, settings: Settings, slug: str | N
 async def check_route(
     conn: ConnDep,
     crypto: CryptoDep,
-    settings: SettingsDep,
     user: CartographieRead,
     workdir: DraftWorkdirDep,
     space_id: uuid.UUID,
@@ -85,7 +82,7 @@ async def check_route(
     publiée. Rien n'est écrit."""
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
     try:
-        return (await _checked(target, settings, type_slug)).payload()
+        return (await _checked(target, type_slug)).payload()
     except FicheFailed as exc:
         raise _failed(exc) from None
     except CartographieError as exc:
@@ -98,7 +95,6 @@ async def check_route(
 async def regenerate_route(
     conn: ConnDep,
     crypto: CryptoDep,
-    settings: SettingsDep,
     user: CartographieWrite,
     workdir: DraftWorkdirDep,
     space_id: uuid.UUID,
@@ -111,7 +107,7 @@ async def regenerate_route(
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
     types = None if body.type is None else {body.type}
     try:
-        checked = await _checked(target, settings, body.type)
+        checked = await _checked(target, body.type)
         done, revision = await target.write(
             f"fiches des producteurs de contenu régénérées ({body.type or 'tous les types'})",
             lambda root: regenerate(root, checked.expected, types),

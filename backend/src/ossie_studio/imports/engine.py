@@ -688,6 +688,15 @@ def transform(target: ImportTarget, source: str, example: Example) -> Transforme
                 "value": _shown_at(item, p.field),
             }
         )
+        if p.objects:
+            # Ticket 468a71e0 : les éléments existants en cause, pour le bouton
+            # « Supprimer » du compte rendu. Clé ajoutée seulement s'il y en a : sans
+            # identifiant de dédoublonnage, l'erreur garde sa forme d'avant.
+            errors[-1]["objects"] = list(p.objects)
+            # Une ligne en erreur garde ce qu'elle visait (ticket e55c6b19) : l'objet
+            # qu'elle désigne par un identifiant aussi, sinon la stratégie « tous les
+            # absents » supprimerait, dans le même import, l'objet que l'erreur nomme.
+            error_keys.update(o["key"] for o in p.objects if o.get("key") is not None)
         invalid.add(index)
         try:
             key = target.key(item)
@@ -895,14 +904,25 @@ def _absent_payload(a: Absent) -> dict[str, Any]:
     return out
 
 
+def _line_kind(target: ImportTarget, before: Any, value: Any) -> str:
+    """Ce que devient l'élément actuel `before` (None : absent) avec la ligne `value` :
+    `new`, `unchanged`, `modified`, ou `replaced` quand la cible le dit (`replaces` :
+    une relation de la cartographie dont un bout change, ticket 91d9830f)."""
+    if before is None:
+        return "new"
+    if before == value:
+        return "unchanged"
+    replaces = getattr(target, "replaces", None)
+    return "replaced" if replaces is not None and replaces(before, value) else "modified"
+
+
 def _tagged_payload(
     target: ImportTarget, done: Transformed, by_key: dict[Any, Any], refused: frozenset[int]
 ) -> list[dict[str, Any]]:
     out = []
     for index, tags in list(done.tags.items())[:DIFF_MAX]:
         value = done.produced[index]
-        before = by_key.get(target.key(value))
-        kind = "new" if before is None else "unchanged" if before == value else "modified"
+        kind = _line_kind(target, by_key.get(target.key(value)), value)
         out.append(
             {
                 "where": done.origins[index],
@@ -923,8 +943,9 @@ def report(
     refused: frozenset[int] = frozenset(),
 ) -> dict[str, Any]:
     """Compte rendu par rapport aux valeurs actuelles (comparées par la clé) :
-    nouvelles, modifiées, inchangées, en erreur, et — selon le plan de suppression —
-    supprimées et absentes gardées (avec la raison) ; les lignes taguées et celles
+    nouvelles, modifiées, remplacées (ticket 91d9830f : comptées à part, « pour que la
+    personne les voie avant d'importer »), inchangées, en erreur, et — selon le plan de
+    suppression — supprimées et absentes gardées (avec la raison) ; les lignes taguées et celles
     que la personne a refusées (`refused`, des rangs : comptées à part, ni écrites
     ni absentes) ; et les différences."""
     notes = [n.payload() for n in done.reading_notes]
@@ -935,32 +956,33 @@ def report(
             "reading_notes": notes,
         }
     by_key = {target.key(v): v for v in current if target.key(v) is not None}
-    new = modified = unchanged = 0
+    counts = {"new": 0, "modified": 0, "replaced": 0, "unchanged": 0}
+    # Le compte « remplacées » n'est donné que par une cible qui sait remplacer (la
+    # cartographie, ticket 91d9830f) : le compte rendu d'un référentiel ne change pas.
+    replacing = getattr(target, "replaces", None) is not None
     differences: list[dict[str, Any]] = []
     for index, value in done.valid():
         if index in refused:
             continue
         label = target.label(value, index)
         before = by_key.get(target.key(value))
-        if before is None:
-            new += 1
-            if len(differences) < DIFF_MAX:
-                differences.append(
-                    {"key": label, "kind": "new", "where": done.origins[index], "value": value}
-                )
-        elif before == value:
-            unchanged += 1
-        else:
-            modified += 1
-            if len(differences) < DIFF_MAX:
-                differences.append(
-                    {
-                        "key": label,
-                        "kind": "modified",
-                        "where": done.origins[index],
-                        "changes": _changes(before, value),
-                    }
-                )
+        kind = _line_kind(target, before, value)
+        counts[kind] += 1
+        if kind == "unchanged" or len(differences) >= DIFF_MAX:
+            continue
+        if kind == "new":
+            differences.append(
+                {"key": label, "kind": "new", "where": done.origins[index], "value": value}
+            )
+        elif before is not None:
+            differences.append(
+                {
+                    "key": label,
+                    "kind": kind,
+                    "where": done.origins[index],
+                    "changes": _changes(before, value),
+                }
+            )
     plan = plan or DeletionPlan()
     groups = error_groups(done.errors)
     diagnoser = getattr(target, "diagnose", None)
@@ -976,9 +998,10 @@ def report(
         "partial": done.writable and not done.ok,
         "template_problems": [],
         "lines": done.lines,
-        "new": new,
-        "modified": modified,
-        "unchanged": unchanged,
+        "new": counts["new"],
+        "modified": counts["modified"],
+        **({"replaced": counts["replaced"]} if replacing else {}),
+        "unchanged": counts["unchanged"],
         "deleted": len(plan.deleted),
         "kept": len(plan.kept),
         "kept_in_use": len(plan.in_use),

@@ -151,22 +151,18 @@ def absolute(ctx: PrimitiveContext, path: str, space_slug: str | None) -> str | 
     return f"{base}{_with_space(path, space_slug)}" if base else None
 
 
-def page_url(public_base_url: str | None, path: str, space_slug: str | None) -> str:
-    """L'adresse d'une page à écrire dans un document produit (fiche d'un producteur de
-    contenu, epic bc81f597) : comme `absolute` ; sans adresse publique réglée, le chemin
-    et l'espace seuls."""
-    return f"{_base(public_base_url)}{_with_space(path, space_slug)}"
-
-
-def carto_object_url(
-    public_base_url: str | None, space_slug: str | None, type_slug: str, key: str
-) -> str:
-    """L'adresse de la page d'un objet de la cartographie, à écrire dans un document
-    produit (`page_url`)."""
+def carto_object_path(type_slug: str, key: str) -> str:
+    """Le lien vers la page d'un objet de la cartographie, à écrire dans un document
+    produit (fiche d'un producteur de contenu, epic bc81f597) : le **chemin seul**, sans
+    l'adresse du site ni l'espace. Gael (11/12/2026) : « il faut raccourcir l'url on enlève
+    le host et pas besoin de préciser que c'est la carto-pickup ». Une fiche vit dans le
+    dépôt de son espace : l'espace est implicite, et une fiche reste juste si l'adresse
+    publique change. Écarté : l'adresse complète (`absolute`), longue et répétée sur chaque
+    ligne de la fiche, donc autant de jetons pour l'indexation."""
     path = document_path("carto_objet", {"type": type_slug, "key": key})
     if path is None:  # pragma: no cover - la route est déclarée plus haut
         raise LookupError("carto_objet")
-    return page_url(public_base_url, path, space_slug)
+    return path
 
 
 def _base(public_base_url: str | None) -> str:

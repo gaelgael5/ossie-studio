@@ -319,6 +319,60 @@ async def test_supprimer_un_objet_utilise(app: FastAPI, space: ApiSpace) -> None
     assert await _read(app, space, OBJ) is None
 
 
+async def test_bouts_d_une_relation_figes_message_nomme_le_bout(
+    app: FastAPI, space: ApiSpace
+) -> None:
+    """Ticket 91d9830f, critère 5 : chez l'agent, les bouts d'une relation existante ne
+    changent toujours pas (seul l'import remplace) ; le message nomme le bout qui change,
+    avec l'ancienne et la nouvelle valeur. Avant, il montrait toujours la source reçue,
+    même quand c'était la cible qui changeait."""
+    forge_edit(
+        space,
+        {
+            "cartographie/objets/processus-de-vente/prc-autre.yaml": (
+                "cle: PRC-AUTRE\ntype: processus-de-vente\nnom: Autre\n"
+            )
+        },
+    )
+    version = (await _read(app, space, REL) or {})["version"]
+    before = await _draft(app, space, REL)
+    relation = {
+        "cle": "REL-PRISE-COMMANDE-ECRIT-COMMANDE",
+        "type": "acces",
+        "nom": "Écrit",
+        "source": "processus-de-vente/PRC-PRISE-COMMANDE",
+        "cible": "document-metier/OBJ-COMMANDE",
+    }
+    entry = {"document_type": "carto_objet", "identity": REL_ID, "version": version}
+    # Seule la cible change : le message parle de la cible, pas de la source reçue.
+    content = {**relation, "cible": "OBJ-FACTURE"}
+    error, body = await _write(app, space, [{**entry, "content": content}])
+    assert error
+    [problem] = body["errors"]
+    assert (problem["path"], problem["code"]) == (
+        "$.documents[0].content.cible",
+        "carto_object_invalid",
+    )
+    assert problem["message"] == (
+        "La cible d'une relation existante ne change pas : actuelle "
+        '"document-metier/OBJ-COMMANDE", reçue "OBJ-FACTURE". Créer la nouvelle relation '
+        "et supprimer l'ancienne."
+    )
+    # Seule la source change : le message nomme la source.
+    content = {**relation, "source": "processus-de-vente/PRC-AUTRE"}
+    error, body = await _write(app, space, [{**entry, "content": content}])
+    assert error
+    [problem] = body["errors"]
+    assert problem["path"] == "$.documents[0].content.source"
+    assert problem["message"] == (
+        "La source d'une relation existante ne change pas : actuelle "
+        '"processus-de-vente/PRC-PRISE-COMMANDE", reçue "processus-de-vente/PRC-AUTRE". '
+        "Créer la nouvelle relation et supprimer l'ancienne."
+    )
+    # Rien n'est écrit.
+    assert await _draft(app, space, REL) == before
+
+
 async def test_patch_jsonpath(app: FastAPI, space: ApiSpace) -> None:
     """Critère 6 : champ figé refusé, énumération expliquée ; modification valide."""
     version = (await _read(app, space, PRC) or {})["version"]

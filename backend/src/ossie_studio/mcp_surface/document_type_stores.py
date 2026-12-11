@@ -346,8 +346,14 @@ class CartoObjectStore:
         return obj
 
     def check(
-        self, scope: Cartographie, entries: Sequence[tuple[Location, Any]]
+        self,
+        scope: Cartographie,
+        entries: Sequence[tuple[Location, Any]],
+        *,
+        replace_ends: bool = False,
     ) -> list[tuple[int, Exception]]:
+        """`replace_ends` : l'import seulement (ticket 91d9830f), voir `space.check_batch` ;
+        l'agent garde la règle des bouts figés."""
         refused: list[tuple[int, Exception]] = []
         objects: list[CartoObject] = []
         ranks: list[int] = []
@@ -357,7 +363,8 @@ class CartoObjectStore:
                 ranks.append(rank)
             except DocumentError as exc:
                 refused.append((rank, exc))
-        for index, problems in _by_index(check_batch(scope, objects)).items():
+        found = check_batch(scope, objects, replace_ends=replace_ends)
+        for index, problems in _by_index(found).items():
             refused.append((ranks[index], CartographieError("object_invalid", problems=problems)))
         return sorted(refused, key=lambda r: r[0])
 
@@ -387,13 +394,22 @@ class CartoObjectStore:
         location.identity["key"] = saved.key
         return []
 
-    def write_batch(self, root: Path, entries: Sequence[tuple[Location, Any, bool]]) -> None:
+    def write_batch(
+        self,
+        root: Path,
+        entries: Sequence[tuple[Location, Any, bool]],
+        *,
+        replace_ends: bool = False,
+    ) -> None:
         """Le lot d'un import (ticket eed2dd0d) : mêmes règles que `write` appelé
         pour chaque entrée, mais la cartographie n'est lue qu'une fois
-        (`space.save_objects`). (emplacement, contenu, création ?) ; tout ou rien."""
+        (`space.save_objects`). (emplacement, contenu, création ?) ; tout ou rien.
+        `replace_ends` : celui de l'essai (ticket 91d9830f), sinon l'écriture refuserait
+        ce que l'essai a compté « remplacé »."""
         save_objects(
             root,
             [(self._object(location, content), create) for location, content, create in entries],
+            replace_ends=replace_ends,
         )
 
     def delete(self, root: Path, location: Location) -> None:

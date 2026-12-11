@@ -125,8 +125,16 @@ def test_l_arbre_propose_les_proprietes_et_deux_cases_par_relation(root: Path) -
         "sens": "sortantes",
         "titre_relation": "Flux",
         "titre_calcule": "Flux : transmet à",
+        # Ticket 6991e1d8 : les propriétés du type de relation (un flux a la propriété de
+        # base `contrats`, ticket 38b57b11).
+        "proprietes": [{"nom": "contrats", "libelle": "Contrats"}],
     }
-    assert tree.seen() == Seen(("criticite", "cout", "adresse"), tuple(c.case for c in tree.cases))
+    contracts = ("contrats",)
+    assert tree.seen() == Seen(
+        ("criticite", "cout", "adresse"),
+        tuple(c.case for c in tree.cases),
+        ((Case("flux", "sortantes"), contracts), (Case("flux", "entrantes"), contracts)),
+    )
 
 
 def test_une_case_n_est_proposee_que_si_la_relation_est_permise_dans_ce_sens(
@@ -502,7 +510,10 @@ async def test_apercu_et_arbre_par_l_api(
     )
     assert preview.status_code == 200, preview.text
     fiche = preview.json()["fiche"]
-    assert f"[Paiement]({BASE}/cartographie/objets/application/PAIEMENT?espace={slug})" in fiche
+    # Le chemin seul, même avec une adresse publique réglée (Gael, 11/12/2026 : « on enlève
+    # le host et pas besoin de préciser que c'est la carto-pickup »).
+    assert "[Paiement](/cartographie/objets/application/PAIEMENT)" in fiche
+    assert BASE not in fiche and "espace=" not in fiche and slug not in fiche
     assert preview.json()["tokens"] == estimate_tokens(fiche)
     # Un réglage en cours de saisie.
     draft = await api_space.client.post(
@@ -536,12 +547,9 @@ async def test_apercu_et_arbre_par_l_api(
         assert refused.json()["error"] == code, refused.text
     missing = await api_space.client.get(f"{api_space.base}/cartographie/types/inconnu/gabarits")
     assert (missing.status_code, missing.json()["error"]) == (404, "carto_type_not_found")
-    # Sans adresse publique réglée : le chemin seul, avec l'espace.
+    # Sans adresse publique réglée : le même chemin seul.
     monkeypatch.setattr(app.state.settings, "public_base_url", "")
     preview = await api_space.client.post(
         f"{base}/apercu", json={"objet": "PORTAIL-CLIENT", "nom": "indexation"}
     )
-    assert (
-        f"[Paiement](/cartographie/objets/application/PAIEMENT?espace={slug})"
-        in (preview.json()["fiche"])
-    )
+    assert "[Paiement](/cartographie/objets/application/PAIEMENT)" in preview.json()["fiche"]

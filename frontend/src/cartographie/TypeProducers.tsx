@@ -69,7 +69,30 @@ export function settingOf(gabarit: CartoGabarit): CartoGabarit {
   if (titres.length) out.titres = titres
   const cap = gabarit.plafond_par_section
   if (cap !== undefined && cap !== DEFAULT_CAP) out.plafond_par_section = cap
+  // Une case dont toutes les propriétés de relation ont été recochées ne part pas : le serveur
+  // n'enregistre que ce qui est décoché (ticket 6991e1d8).
+  const relationProperties = (gabarit.proprietes_relation_decochees ?? []).filter((r) => r.proprietes.length)
+  if (relationProperties.length) out.proprietes_relation_decochees = relationProperties
   return out
+}
+
+/** Les propriétés de relation décochées pour une case (ticket 6991e1d8). */
+function uncheckedOf(gabarit: CartoGabarit, c: CartoGabaritCase): string[] {
+  return gabarit.proprietes_relation_decochees?.find((r) => sameCase(r, c))?.proprietes ?? []
+}
+
+/** Le gabarit avec la propriété `name` de la relation de la case `c` cochée ou décochée ;
+ * l'entrée de la case garde sa place dans la liste. */
+export function toggleRelationProperty(gabarit: CartoGabarit, c: CartoGabaritCase, name: string, checked: boolean): CartoGabarit {
+  const list = gabarit.proprietes_relation_decochees ?? []
+  const before = uncheckedOf(gabarit, c)
+  const proprietes = checked ? before.filter((p) => p !== name) : [...before.filter((p) => p !== name), name]
+  const entry = { relation: c.relation, sens: c.sens, proprietes }
+  const exists = list.some((r) => sameCase(r, c))
+  return {
+    ...gabarit,
+    proprietes_relation_decochees: exists ? list.map((r) => (sameCase(r, c) ? entry : r)) : [...list, entry],
+  }
 }
 
 function useDebounced<T>(value: T, delay: number): T {
@@ -306,6 +329,11 @@ function GabaritEditor({
   const seen = gabarit.vus
   const isNewProperty = (name: string) => seen !== undefined && !seen.proprietes.includes(name)
   const isNewCase = (c: CartoGabaritCase) => seen !== undefined && !seen.relations.some((s) => sameCase(s, c))
+  // Ticket 6991e1d8 : une propriété de relation absente de `vus` pour sa case est nouvelle ;
+  // un `vus` sans la liste (réglé avant ce ticket) n'a jamais montré ces propriétés, elles le
+  // sont toutes (même règle que le serveur, `Seen.is_new_relation_property`).
+  const isNewRelationProperty = (c: CartoGabaritCase, name: string) =>
+    seen !== undefined && !(seen.proprietes_relation ?? []).find((s) => sameCase(s, c))?.proprietes.includes(name)
   const toggleProperty = (name: string, checked: boolean) =>
     onChange({ ...gabarit, proprietes_decochees: checked ? unchecked.filter((p) => p !== name) : [...unchecked, name] })
   const toggleCase = (c: CartoGabaritCase, checked: boolean) =>
@@ -418,32 +446,61 @@ function GabaritEditor({
               const custom = titles.find((x) => sameCase(x, c))?.titre
               const direction = t(`cartoGabaritDirection_${c.sens as Direction}`)
               const checkboxId = `carto-gabarit-${c.relation}-${c.sens}`
+              const caseChecked = !uncheckedCases.some((u) => sameCase(u, c))
+              const uncheckedRelation = uncheckedOf(gabarit, c)
               return (
-                <div key={c.sens} className="row carto-gabarit-item">
-                  <input
-                    id={checkboxId}
-                    type="checkbox"
-                    checked={!uncheckedCases.some((u) => sameCase(u, c))}
-                    disabled={readOnly}
-                    onChange={(e) => toggleCase(c, e.target.checked)}
-                  />
-                  <label htmlFor={checkboxId} className="small muted">
-                    {direction}
-                  </label>
-                  <input
-                    className="input carto-gabarit-title"
-                    aria-label={t('cartoGabaritTitleOf', { relation: group.title, direction })}
-                    maxLength={MAX_TITLE}
-                    value={custom ?? c.titre_calcule}
-                    disabled={readOnly}
-                    onChange={(e) => setTitle(c, c.titre_calcule, e.target.value)}
-                  />
-                  {custom !== undefined && !readOnly ? (
-                    <button type="button" className="btn btn-sm" onClick={() => resetTitle(c)}>
-                      {t('cartoGabaritTitleReset')}
-                    </button>
+                <div key={c.sens} className="stack carto-gabarit-case">
+                  <div className="row carto-gabarit-item">
+                    <input
+                      id={checkboxId}
+                      type="checkbox"
+                      checked={caseChecked}
+                      disabled={readOnly}
+                      onChange={(e) => toggleCase(c, e.target.checked)}
+                    />
+                    <label htmlFor={checkboxId} className="small muted">
+                      {direction}
+                    </label>
+                    <input
+                      className="input carto-gabarit-title"
+                      aria-label={t('cartoGabaritTitleOf', { relation: group.title, direction })}
+                      maxLength={MAX_TITLE}
+                      value={custom ?? c.titre_calcule}
+                      disabled={readOnly}
+                      onChange={(e) => setTitle(c, c.titre_calcule, e.target.value)}
+                    />
+                    {custom !== undefined && !readOnly ? (
+                      <button type="button" className="btn btn-sm" onClick={() => resetTitle(c)}>
+                        {t('cartoGabaritTitleReset')}
+                      </button>
+                    ) : null}
+                    {isNewCase(c) ? <span className="badge carto-badge-new">{t('cartoGabaritNew')}</span> : null}
+                  </div>
+                  {/* Ticket 6991e1d8 (Gael : « je veux choisir les propriétés du flux que je veux
+                      afficher dans la fiche. je veux les cocher ») : sous une case cochée, les
+                      propriétés de la relation, cochées d'office et réglées sens par sens. Une case
+                      décochée les cache sans oublier ce qui y est décoché. */}
+                  {caseChecked && c.proprietes.length > 0 ? (
+                    <div
+                      role="group"
+                      className="stack carto-gabarit-relation-properties"
+                      aria-label={t('cartoGabaritRelationProperties', { relation: group.title, direction })}
+                    >
+                      <span className="small muted">{t('cartoGabaritRelationPropertiesHint')}</span>
+                      {c.proprietes.map((p) => (
+                        <label key={p.nom} className="row carto-gabarit-item">
+                          <input
+                            type="checkbox"
+                            checked={!uncheckedRelation.includes(p.nom)}
+                            disabled={readOnly}
+                            onChange={(e) => onChange(toggleRelationProperty(gabarit, c, p.nom, e.target.checked))}
+                          />
+                          <span>{p.libelle}</span>
+                          {isNewRelationProperty(c, p.nom) ? <span className="badge carto-badge-new">{t('cartoGabaritNew')}</span> : null}
+                        </label>
+                      ))}
+                    </div>
                   ) : null}
-                  {isNewCase(c) ? <span className="badge carto-badge-new">{t('cartoGabaritNew')}</span> : null}
                 </div>
               )
             })}
