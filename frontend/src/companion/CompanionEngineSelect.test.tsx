@@ -209,8 +209,9 @@ describe('Sélecteur du moteur du compagnon', () => {
     }
     const { user, panel } = await openPanel()
     const input = await within(panel).findByRole('textbox', { name: 'Message au compagnon' })
-    // Le serveur a vu la connexion supprimée : il refuse l'envoi et ne propose plus le choix.
-    refuseSend = { error: 'companion_choice_required', error_args: {} }
+    // Le serveur a vu la connexion supprimée : il refuse l'envoi (écrit dans la
+    // conversation, second tour du ticket b44dd67c) et ne propose plus le choix.
+    refuseSend = { error: 'companion_choice_required', error_args: { stored: true } }
     engine = { choice: { companion_id: 'claude', connection_id: null, model: 'claude-autre' }, valid: false, options: [] }
     await user.type(input, 'bonjour{Enter}')
     expect(await within(panel).findByText(/Choisissez une connexion, puis un modèle/)).toBeInTheDocument()

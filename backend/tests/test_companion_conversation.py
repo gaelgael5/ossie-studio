@@ -12,6 +12,7 @@ from fastapi import FastAPI
 
 from ossie_studio.api.companions import MAX_PROMPT_CHARS
 from ossie_studio.app_settings.service import COMPANION_ATTACHMENT_MAX_BYTES, db_set
+from ossie_studio.companions import errors
 from ossie_studio.companions.catalog import GITHUB_COPILOT
 from ossie_studio.companions.conversation import REPLAY_MAX_CHARS, StoredMessage, replay_prefix
 from tests.test_companions import FakeRuntime, _accept, _events, _ready, _say
@@ -240,6 +241,25 @@ async def test_la_taille_maximale_se_regle_sur_la_page_parametres(
         "max_kb": 2,
         "max_files": 10,
     }
+
+
+def test_la_reprise_ne_rejoue_que_ce_que_le_moteur_a_recu() -> None:
+    """Second tour de revue de Gael (11/12/2026, point 2) : un message jamais envoyé au
+    moteur (refusé, retiré de la file, abandonné) et la réponse vide qui porte son erreur
+    ne sont pas rejoués ; un tour réellement envoyé, même en échec, l'est comme avant."""
+    now = datetime.now(UTC)
+    history = [
+        StoredMessage(1, "user", "envoyé", [], None, now),
+        StoredMessage(2, "assistant", "réponse partielle", [], errors.COMPANION_TURN_FAILED, now),
+        StoredMessage(3, "user", "jamais parti", [], None, now, unsent=True),
+        StoredMessage(4, "assistant", "", [], errors.COMPANION_QUEUE_FULL, now, unsent=True),
+    ]
+    prefix = replay_prefix(history)
+    assert "User: envoyé" in prefix and "You: réponse partielle" in prefix
+    assert "jamais parti" not in prefix
+    # Les messages écartés ne sont pas des échanges « omis » faute de place.
+    assert "(oldest ones omitted)" not in prefix
+    assert replay_prefix(history[2:]) == ""
 
 
 def test_la_reprise_cite_les_fichiers_joints_sans_leur_contenu() -> None:

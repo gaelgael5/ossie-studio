@@ -8084,7 +8084,7 @@ export const fr = {
       companion_provider_unavailable: 'Le service du compagnon ne répond pas ; réessayez dans un moment.',
       companion_busy: 'Le compagnon répond encore au message précédent.',
       companion_queue_full:
-        '{{max}} messages attendent déjà leur tour : attendez la réponse du compagnon avant d’en envoyer un autre.',
+        'La file d’attente du compagnon était pleine : ce message n’a pas été envoyé. Attendez sa réponse avant d’en envoyer un autre.',
       companion_queue_dropped:
         'Message retiré de la file d’attente : la conversation a été remise à zéro avant son tour. Il n’a pas été envoyé.',
       companion_turn_failed: 'Le compagnon n’a pas pu répondre ; réessayez.',

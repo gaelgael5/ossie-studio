@@ -3832,6 +3832,9 @@ export interface CompanionMessage {
   created_at: string
   /** Fichiers joints au message de la personne : nom et taille (le contenu n'est pas gardé). */
   attachments?: CompanionAttachmentInfo[]
+  /** Jamais envoyé au moteur (refusé, retiré de la file, abandonné : ticket b44dd67c) :
+   * montré avec son erreur, jamais rejoué au compagnon. */
+  unsent?: boolean
 }
 
 /** Un fichier joint, tel que la conversation le montre. */
