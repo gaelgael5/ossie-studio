@@ -27,7 +27,12 @@ import yaml
 from ossie_studio.cartographie import diagram as carto_diagram
 from ossie_studio.cartographie.decision import delete_decision, save_decision
 from ossie_studio.cartographie.errors import CartographieError
-from ossie_studio.cartographie.model import CartoObject, object_ref, parse_type
+from ossie_studio.cartographie.model import (
+    REMOVED_OBJECT_TRIGRAM_KEY,
+    CartoObject,
+    object_ref,
+    parse_type,
+)
 from ossie_studio.cartographie.process import (
     Process,
     delete_process,
@@ -76,8 +81,7 @@ from ossie_studio.sources.paths import source_rel_dir
 from ossie_studio.sources.tri import validate_tri_rules
 
 # Champs d'un objet de cartographie (format du fichier), dans l'ordre d'écriture.
-# `_key` : le trigramme (ticket 77a0c330), lu avec l'objet et écrit par les mêmes primitives.
-OBJECT_FIELDS = ("cle", "_key", "type", "source", "cible", "nom", "documentation", "proprietes")
+OBJECT_FIELDS = ("cle", "type", "source", "cible", "nom", "documentation", "proprietes")
 
 
 # --- Outils communs -----------------------------------------------------------------------
@@ -181,8 +185,19 @@ def carto_object(content: Any) -> CartoObject:
     """Le document envoyé, en objet du service : seule la forme est vérifiée (champs
     connus, textes) ; le fond est l'affaire du service."""
     data = _mapping(content, "objet de cartographie")
+    # Ticket cbd86bc0 (Gael 11/12/2026 : « Refuser ») : un ancien trigramme d'objet est refusé
+    # par un message qui dit où il est passé, pas jeté en silence ni noyé dans « champ
+    # inconnu ». Cette vérification sert aussi aux imports (`import_target`).
+    if REMOVED_OBJECT_TRIGRAM_KEY in data:
+        raise DocumentError(
+            "write_content_invalid",
+            f"$.{REMOVED_OBJECT_TRIGRAM_KEY}",
+            "Le trigramme ne se donne plus sur les objets (_key) : il porte sur leur type "
+            "(x-trigram, dans le schéma du type). Retirer _key de l'objet.",
+            received=data[REMOVED_OBJECT_TRIGRAM_KEY],
+        )
     _unknown(data, OBJECT_FIELDS, "objet de cartographie")
-    for name in ("cle", "_key", "type", "nom", "documentation", "source", "cible"):
+    for name in ("cle", "type", "nom", "documentation", "source", "cible"):
         value = data.get(name)
         if value is not None and not isinstance(value, str):
             raise DocumentError(
@@ -209,10 +224,6 @@ def carto_object(content: Any) -> CartoObject:
         properties=dict(properties or {}),
         source=data.get("source"),
         target=data.get("cible"),
-        # Absent ou null : l'écriture garde le trigramme de l'objet (`trigram.keep_trigram`),
-        # comme les tags ; un agent ou un import qui l'ignore ne l'efface pas. Le vider
-        # demande une valeur vide explicite (`_key: ""`), dit le standard `carto-objet.md`.
-        trigram=data.get("_key"),
     )
 
 

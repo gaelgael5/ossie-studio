@@ -4573,11 +4573,8 @@ export const fr = {
     cartoKeyRequired: 'Clé requise : le nom ne contient ni lettre ni chiffre, saisissez-la.',
     cartoKeyFormat: 'Majuscules, chiffres et tirets simples seulement (ex. APP-BOUTIQUE).',
     cartoKeyTaken: 'Cette clé est déjà prise dans ce type.',
-    // Trigramme `_key` (ticket 77a0c330) : facultatif dans ce lot.
+    // Trigramme des types (`x-trigram`, tickets 68e9dbd1 et 590b2342) ; les objets n'en ont plus (cbd86bc0).
     cartoTrigram: 'Trigramme',
-    cartoTrigramHint: 'Facultatif : trois lettres (ex. MDM), mises en majuscules ; unique dans toute la cartographie ; modifiable.',
-    cartoTrigramFormat: 'Exactement trois lettres A-Z (ex. MDM), sans chiffre ni accent.',
-    cartoTrigramTaken: 'Trigramme déjà porté par {{type}} {{key}} ({{name}}).',
     cartoTypeTrigramHint: 'Obligatoire : trois lettres (ex. APP), mises en majuscules ; unique parmi les types ; ne change plus une fois enregistré.',
     cartoTypeTrigramFormat: 'Exactement trois lettres A-Z (ex. APP), sans chiffre ni accent.',
     cartoTypeTrigramTaken: 'Trigramme déjà porté par le type {{type}} ({{slug}}).',
@@ -4585,9 +4582,6 @@ export const fr = {
     cartoTypeTrigramMissing: 'Ce type n’a pas encore de trigramme : à saisir.',
     cartoTypeTrigramFrozen: 'Le trigramme d’un type ne change plus une fois enregistré : il reste {{saved}}.',
     cartoTypeTrigramFixedHint: 'Le trigramme d’un type ne change plus une fois enregistré.',
-    cartoProblem_object_trigram_invalid: 'trigramme invalide : exactement trois lettres A-Z (ex. MDM)',
-    cartoProblem_object_trigram_taken: 'trigramme déjà porté par {{detail}}',
-    cartoProblem_object_trigram_duplicate: 'trigramme porté aussi par {{detail}} : un trigramme est unique dans toute la cartographie',
     cartoTypeHint: 'Figé à la création.',
     cartoChooseObjectType: 'Choisir un type…',
     cartoName: 'Nom',

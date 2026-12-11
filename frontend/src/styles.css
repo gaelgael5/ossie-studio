@@ -4300,10 +4300,6 @@ td.cell-error {
   letter-spacing: 0.08em;
   padding: 0.25rem 0;
 }
-.carto-trigram {
-  font-weight: 600;
-  letter-spacing: 0.08em;
-}
 .carto-excerpt {
   margin: 0;
   color: var(--muted);

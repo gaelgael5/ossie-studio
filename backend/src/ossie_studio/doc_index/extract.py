@@ -93,7 +93,9 @@ from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 # 27 : trigramme des objets de la cartographie (`_key`), montré et cherché par la liste des
 # objets (ticket 77a0c330). 28 : trigramme des types (`x-trigram`), donné par la liste des
 # types pour prévenir un doublon dans la fenêtre « Ajouter un type » (ticket 68e9dbd1).
-INDEXER_VERSION = 28
+# 29 : le trigramme des objets est retiré (ticket cbd86bc0) ; la nouvelle version fait
+# réindexer chaque vue, dont les objets perdent le champ.
+INDEXER_VERSION = 29
 
 ANY_TYPE = "*"
 
@@ -253,8 +255,6 @@ def _carto_objet(m: re.Match[str], data: bytes) -> IndexedFile:
             "properties": shown_properties(obj.properties),
             # Badges et filtre par tag de la liste (ticket 77a27410).
             "tags": list(obj.tags or ()),
-            # Vignette, colonne et recherche de la liste (ticket 77a0c330) ; "" : aucun.
-            "trigram": obj.trigram or "",
         }
     document = IndexedDocument(
         "carto_objet", {"type": type_slug, "key": key}, _text(doc.get("nom")) or key, fields

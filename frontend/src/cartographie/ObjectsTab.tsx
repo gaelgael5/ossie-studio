@@ -198,8 +198,7 @@ export function ObjectsTab({
   const imported = (o: CartoObjectSummary) => (o.imported_by ?? []).length > 0
   const searched = pool.filter(
     (o) =>
-      // Le trigramme se cherche comme le nom et la clé (ticket 77a0c330 : « MDM » trouve l'objet).
-      (!needle || asciiLower(`${o.name} ${o.key} ${o.trigram ?? ''}`).includes(needle)) &&
+      (!needle || asciiLower(`${o.name} ${o.key}`).includes(needle)) &&
       (origin === '' || (origin === 'importes' ? imported(o) : !imported(o))) &&
       (tagFilter === '' || (o.tags ?? []).includes(tagFilter)),
   )
@@ -468,7 +467,6 @@ function ObjectTable({
         <thead>
           <tr>
             <th>{t('cartoKey')}</th>
-            <th>{t('cartoTrigram')}</th>
             <th>{t('cartoName')}</th>
             <th>{t('cartoObjectType')}</th>
             <th>{t('cartoRelationsTitle')}</th>
@@ -495,7 +493,6 @@ function ObjectTable({
               }}
             >
               <td className="mono">{o.key}</td>
-              <td className="mono">{o.trigram || '—'}</td>
               <td>
                 <Link
                   to={cartoObjectPath(o.ref)}
@@ -577,12 +574,6 @@ export function ObjectCard({
       </div>
       <h2 className="carto-card-title">{object.name}</h2>
       <span className="pill carto-key">{object.key}</span>
-      {/* Le trigramme à côté de la clé (ticket 77a0c330, décision 7). */}
-      {object.trigram ? (
-        <span className="pill carto-key carto-trigram" title={t('cartoTrigram')}>
-          {object.trigram}
-        </span>
-      ) : null}
       {object.excerpt ? <p className="carto-excerpt">{object.excerpt}</p> : null}
       <ObjectTagBadges tags={object.tags} />
       {object.properties.length > 0 ? (

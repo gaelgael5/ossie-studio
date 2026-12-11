@@ -150,6 +150,7 @@ from ossie_studio.api_keys.service import db_purge_revoked_keys, resolve_api_key
 from ossie_studio.branch_watch.scheduler import BranchWatcher
 from ossie_studio.branch_watch.service import KnownCommits
 from ossie_studio.cartographie import format as _carto_format  # noqa: F401 — migration au brouillon
+from ossie_studio.cartographie import trigram_cleanup as _carto_trigram  # noqa: F401 — idem
 from ossie_studio.companions.catalog import CLAUDE, GITHUB_COPILOT, OPENAI
 from ossie_studio.companions.claude import ClaudeRuntime
 from ossie_studio.companions.copilot import CopilotRuntime

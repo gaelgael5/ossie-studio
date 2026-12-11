@@ -4563,11 +4563,8 @@ export const en = {
     cartoKeyRequired: 'Key required: the name has no letter or digit, type it in.',
     cartoKeyFormat: 'Uppercase, digits and single hyphens only (e.g. APP-SHOP).',
     cartoKeyTaken: 'This key is already used in this type.',
-    // Trigram `_key` (ticket 77a0c330): optional for now.
+    // Trigram of types (`x-trigram`, tickets 68e9dbd1 and 590b2342); objects no longer have one (cbd86bc0).
     cartoTrigram: 'Trigram',
-    cartoTrigramHint: 'Optional: three letters (e.g. MDM), stored in uppercase; unique across the whole map; editable.',
-    cartoTrigramFormat: 'Exactly three letters A-Z (e.g. MDM), no digits or accents.',
-    cartoTrigramTaken: 'Trigram already held by {{type}} {{key}} ({{name}}).',
     cartoTypeTrigramHint: 'Required: three letters (e.g. APP), put in uppercase; unique among the types; never changes once saved.',
     cartoTypeTrigramFormat: 'Exactly three letters A-Z (e.g. APP), no digit or accent.',
     cartoTypeTrigramTaken: 'Trigram already held by the type {{type}} ({{slug}}).',
@@ -4575,9 +4572,6 @@ export const en = {
     cartoTypeTrigramMissing: 'This type has no trigram yet: enter one.',
     cartoTypeTrigramFrozen: 'A type’s trigram never changes once saved: it stays {{saved}}.',
     cartoTypeTrigramFixedHint: 'A type’s trigram never changes once saved.',
-    cartoProblem_object_trigram_invalid: 'invalid trigram: exactly three letters A-Z (e.g. MDM)',
-    cartoProblem_object_trigram_taken: 'trigram already held by {{detail}}',
-    cartoProblem_object_trigram_duplicate: 'trigram also held by {{detail}}: a trigram is unique across the whole map',
     cartoTypeHint: 'Frozen at creation.',
     cartoChooseObjectType: 'Choose a type…',
     cartoName: 'Name',

@@ -2479,8 +2479,6 @@ export interface CartoObjectSummary {
   properties: { name: string; value: string }[]
   /** Tags gouvernés (ticket 77a27410) ; absent : serveur d'avant. */
   tags?: string[]
-  /** Trigramme (`_key`, ticket 77a0c330) ; '' : aucun ; absent : serveur d'avant. */
-  trigram?: string
   relations: number
   is_relation: boolean
   /** Relation : ses extrémités, `type/CLÉ`. */
@@ -2673,8 +2671,6 @@ export interface CartoObjectDetail {
   /** Standards de détail effectifs du type (`x-details`, tickets 2b16e67b, 53812186 et 2e089666) : plusieurs possibles, vide : aucun. */
   details?: CartoDetailStandard[]
   name: string
-  /** Trigramme (`_key`, ticket 77a0c330) ; '' : aucun ; absent : serveur d'avant. */
-  trigram?: string
   documentation: string
   properties: Record<string, unknown>
   source: CartoRef | null
@@ -3006,8 +3002,6 @@ export interface CartoObjectBody {
   name: string
   documentation: string
   properties: Record<string, unknown>
-  /** Trigramme (ticket 77a0c330) : absent, le serveur garde celui de l'objet ; '' le retire. */
-  trigram?: string
 }
 
 export interface CartoTypePreview {
