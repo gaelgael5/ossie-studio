@@ -12,6 +12,17 @@ publication). To change a sheet, change the object, its relationships or the tem
 publish. A sheet edited by hand in the repository is not protected: it is rewritten by the next
 production.
 
+When: sheets are computed by the publication only, never while a draft is edited. Each
+publication recomputes the sheets that what it publishes can change (the sheet of a changed
+object and those of its direct neighbours, every sheet of a type whose templates or schema
+changed), writes only those whose content differs, removes those of a deleted object, template
+or type, and joins them to the same commit as the published changes. A sheet that cannot be
+computed stops the publication. A sheet can still drift from the published state (a pull
+request merged after its target moved, a sheet edited by hand): the check of the screen (tab
+« Producteurs de contenu » of a type, tab « Fiches produites » of the space) recomputes the
+sheets on the published branch and counts those up to date, different, missing or extra, and
+« Tout régénérer » fixes them in the draft of the person, who publishes them.
+
 Identity: `type` (slug of the type of the object), `key` (functional key of the object) and
 `gabarit` (name of the template: a slug, no dot). Ossie computes where it is:
 `cartographie/generated/<type>/<object>.<gabarit>.gab.md`, where `<object>` is the name of the

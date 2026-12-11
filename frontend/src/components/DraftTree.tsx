@@ -182,8 +182,13 @@ function Summary({ files, conflicts }: { files: readonly DraftFile[]; conflicts:
 // Blocs de l'écran de publication (ticket 9774a263, Gael : « couper l'arbre en
 // blocs avec chacun son arbre ; quand tu ouvres la page chaque bloc est
 // collapsé »), d'après le premier répertoire du chemin.
-const BLOCKS: readonly { key: string; dir: string | null }[] = [
+// Un bloc peut vivre sous le répertoire d'un autre : le chemin va au bloc du répertoire le
+// plus long qui le contient. `hint` : une phrase en tête du bloc déplié.
+const BLOCKS: readonly { key: string; dir: string | null; hint?: string }[] = [
   { key: 'cartographie', dir: 'cartographie' },
+  // Fiches des producteurs de contenu (epic bc81f597, ticket cae6084d) : produites par la
+  // publication, regroupées à part des changements saisis.
+  { key: 'fiches', dir: 'cartographie/generated', hint: 'draftBlockHint_fiches' },
   { key: 'contrats', dir: 'contrats' },
   // Contrats d'import (ticket 7b164d3f) : `contrats-imports/<clé>/`, hors de l'espace Contrats.
   { key: 'contrats-imports', dir: 'contrats-imports' },
@@ -215,8 +220,12 @@ export function DraftBlocks({
   content?: Partial<Record<string, (tree: ReactNode) => ReactNode>>
 }) {
   // Un fichier à la racine du dépôt, ou sous un répertoire non listé : « Autres ».
-  const blockOf = (path: string) =>
-    BLOCKS.find((b) => b.dir !== null && path.startsWith(`${b.dir}/`))?.key ?? 'other'
+  const blockOf = (path: string) => {
+    let found: { key: string; dir: string | null } | undefined
+    for (const b of BLOCKS)
+      if (b.dir !== null && path.startsWith(`${b.dir}/`) && (!found?.dir || b.dir.length > found.dir.length)) found = b
+    return found?.key ?? 'other'
+  }
   return (
     <div className="stack stack-tight draft-blocks">
       {BLOCKS.map((b) => {
@@ -226,6 +235,7 @@ export function DraftBlocks({
             key={b.key}
             name={b.key}
             dir={b.dir ?? ''}
+            hint={b.hint}
             files={mine}
             conflicts={conflicts}
             onOpen={onOpen}
@@ -240,6 +250,7 @@ export function DraftBlocks({
 function Block({
   name,
   dir,
+  hint,
   files,
   conflicts,
   onOpen,
@@ -247,6 +258,7 @@ function Block({
 }: {
   name: string
   dir: string
+  hint?: string
   files: readonly DraftFile[]
   conflicts: ReadonlySet<string>
   onOpen: (path: string) => void
@@ -273,6 +285,7 @@ function Block({
       </button>
       <RevertButton selection={dir ? { prefixes: [`${dir}/`] } : { paths: files.map((f) => f.path) }} name={title} />
       </div>
+      {open && hint ? <p className="muted small">{t(hint)}</p> : null}
       {open
         ? (() => {
             const tree = <DraftTree files={files} conflicts={conflicts} onOpen={onOpen} base={dir} label={title} />

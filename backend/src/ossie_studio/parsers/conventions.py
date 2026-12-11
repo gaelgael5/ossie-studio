@@ -215,6 +215,10 @@ _SCHEMA_MAP = ("properties", "patternProperties", "$defs", "dependentSchemas")
 VISIBILITIES: frozenset[str] = frozenset({"public", "internal", "protected", "private"})
 CODE_LANGUAGE_KEY = "x-language"
 VISIBILITY_KEY = "x-visibility"
+# À côté d'un `x-unresolved-type` : le nombre d'arguments de type de la référence
+# (`Result<int>` → 1), pour les langages où `Result` et `Result<T>` sont deux types
+# (C#, ticket 6cca030b). Absent : 0 pour ces langages, inconnu pour les autres.
+TYPE_ARITY_KEY = "x-type-arity"
 
 
 class ConventionError(Exception):

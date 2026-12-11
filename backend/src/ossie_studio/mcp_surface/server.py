@@ -38,6 +38,8 @@ from starlette.applications import Starlette
 from ossie_studio import read_timing
 from ossie_studio.companions import journal
 from ossie_studio.contrats.raw import db_raw_scope
+from ossie_studio.db import PoolBusyError
+from ossie_studio.errors import DATABASE_BUSY, ApiError
 from ossie_studio.mcp_surface.authz import allowed_primitives, authorize, caller_user
 from ossie_studio.mcp_surface.branch import (
     BranchArgs,
@@ -150,7 +152,14 @@ def build_session_manager(app: Starlette) -> StreamableHTTPSessionManager:
         journal_result = ""
         try:
             with _turn_activity(caller):
-                result = await _run(caller, name, params.arguments or {})
+                try:
+                    result = await _run(caller, name, params.arguments or {})
+                except PoolBusyError:
+                    # Ticket bcdd77c6 : pool épuisé après la garde de `/mcp` (prise de la
+                    # connexion de l'outil, ou d'une seconde connexion pendant son
+                    # exécution). Le SDK MCP en faisait une erreur interne sans nom ;
+                    # l'agent reçoit le même refus nommé que la garde et l'API.
+                    result = _refusal(DATABASE_BUSY)
             journal_result = _result_text(result)
             structured = result.structured_content
             content = structured if isinstance(structured, dict) else {}
@@ -267,6 +276,15 @@ def build_session_manager(app: Starlette) -> StreamableHTTPSessionManager:
                     return _result(await implementation.run(ctx, args))
             except PrimitiveError as exc:
                 return _primitive_refusal(name, exc.code, exc.detail)
+            except ApiError as exc:
+                # Ticket 6eedfa6c : une migration de format du brouillon en échec
+                # (`DraftWorkdir.commit_to_branch`) est rendue par l'application HTTP via son
+                # gestionnaire global ; la surface MCP n'en a pas. L'agent reçoit le même
+                # refus nommé que l'écran, avec le fichier en cause. Les autres codes gardent
+                # leur forme (changer le contrat MCP pour eux est laissé à Gael).
+                if exc.code != "draft_migration_failed":
+                    raise
+                return _primitive_refusal(name, exc.code, dict(exc.args_dict))
 
     server: Server[Any] = Server(
         "ossie-studio",

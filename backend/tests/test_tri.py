@@ -140,3 +140,50 @@ def test_field_excluded() -> None:
 def test_rule_label() -> None:
     assert rule_label(TriRule("object-name", "*Dto", "glob", "DTO")) == "DTO"
     assert rule_label(TriRule("object-name", "*Dto", "glob")) == "object-name glob: *Dto"
+
+
+# --- Ticket 7d4d4efa : les motifs `regex` des règles de tri passent par RE2 (temps linéaire)
+
+
+@pytest.mark.parametrize("pattern", [r"(.|\w)+_dto", r"(a|aa)+b", r"(_|__)+x"])
+@pytest.mark.parametrize("target", ["object-name", "field-name"])
+def test_regle_regex_explosive_evaluee_en_temps_borne(pattern: str, target: str) -> None:
+    """Critère 1 : un motif à retour arrière explosif s'évalue vite (RE2) sur un texte de
+    512 caractères qui ne correspond pas ; avec `re`, il durait des minutes."""
+    import time
+
+    from ossie_studio.sources.tri import _matches
+
+    assert validate_tri_rules([{"target": target, "pattern": pattern, "kind": "regex"}]) == []
+    rule = TriRule(target, pattern, "regex")
+    text = "a" * 511 + "-"
+    started = time.perf_counter()
+    assert _matches(rule, text) is False
+    assert time.perf_counter() - started < 0.05
+
+
+@pytest.mark.parametrize("pattern", [r"(a)\1", r"foo(?=bar)", r"(?<!x)y", r"(?>a+)b"])
+def test_motif_hors_re2_refuse_et_ne_correspond_jamais(pattern: str) -> None:
+    """Critère 2 : ce que RE2 ne sait pas compiler (référence arrière, regard avant ou
+    arrière, groupe atomique) est refusé à la validation avec le code d'un motif invalide,
+    et une règle restée dans un manifeste ne correspond jamais."""
+    from ossie_studio.sources.tri import _matches
+
+    rule = {"target": "object-name", "pattern": pattern, "kind": "regex"}
+    assert validate_tri_rules([rule]) == ["triage[0]:pattern_invalid"]
+    assert _matches(TriRule("object-name", pattern, "regex"), "aa foobar xy ab") is False
+
+
+@pytest.mark.parametrize(
+    ("pattern", "kept", "excluded"),
+    [
+        ("^STAGING", "APP_STAGING", "STAGING_ORDERS"),
+        (".*Dto$", "DtoUser", "UserDto"),
+        ("ETL_.*_TS", "ETL_LOAD", "X_ETL_LOAD_TS_Y"),
+    ],
+)
+def test_motifs_legitimes_gardent_leur_sens(pattern: str, kept: str, excluded: str) -> None:
+    """Critère 4 : recherche n'importe où dans le nom (pas de correspondance complète)."""
+    rules = compile_rules([{"target": "object-name", "pattern": pattern, "kind": "regex"}])
+    assert object_excluded({"title": excluded}, rules) is not None
+    assert object_excluded({"title": kept}, rules) is None

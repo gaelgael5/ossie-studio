@@ -380,7 +380,9 @@ async def save_model(
         }
 
     try:
-        item, revision = await target.write(f"enregistre le modèle {slug}", write)
+        # Ticket ccbb8cdc : les objets modifiés depuis le diagramme passent par leurs
+        # champs calculés (processus isolé) ; l'attente se fait dans un fil.
+        item, revision = await target.write(f"enregistre le modèle {slug}", write, offload=True)
     except CartographieError as exc:
         raise api_error(exc) from None
     except WorkdirError as exc:

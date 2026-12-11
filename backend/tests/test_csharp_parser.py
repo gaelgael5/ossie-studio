@@ -186,7 +186,8 @@ def test_fichier_sans_type_ne_produit_rien() -> None:
 def test_version_inclut_la_grammaire() -> None:
     # 1.6 : la sortie a changé (ticket d7ae0640), les fichiers collectés sont relus.
     # 1.7 : clés des namespaces imbriqués et des génériques homonymes (décision de Gael).
-    assert CSharpParser().version.startswith("1.7-ts")
+    # 1.8 : arité des références non résolues (`x-type-arity`, ticket 6cca030b).
+    assert CSharpParser().version.startswith("1.8-ts")
 
 
 def test_namespace_d_origine() -> None:
@@ -525,7 +526,8 @@ def test_type_ecrit_avec_son_namespace_lu_comme_son_dernier_segment() -> None:
     }
     assert schema["required"] == ["Id"]
     # Même lecture pour un type de base et pour le résultat d'une méthode.
-    assert schema["allOf"] == [{"x-unresolved-type": "Base"}]
+    # Avec son arité (ticket 6cca030b) : le socle vise `Base<T>`, pas un `Base` homonyme.
+    assert schema["allOf"] == [{"x-unresolved-type": "Base", "x-type-arity": 1}]
     assert extend["methods"][0]["returns"] == {
         "type": "System.Threading.Tasks.Task<Foo>",
         "schema": {"x-unresolved-type": "Foo"},
@@ -602,38 +604,90 @@ def test_fichier_collecte_en_1_6_relu_ancienne_cle_retiree_nouvelle_ecrite() -> 
     code = b"namespace A { namespace B { public class C { public int X {get;set;} } } }"
     first, disk = _collect({"a.cs": code})
     entry = replace(first.manifest.entries["a.cs"], destinations=["b-c.schema.yaml"])
-    old = replace(
-        first.manifest, parsers={"csharp": "1.6-ts0"}, entries={"a.cs": entry}
-    )
+    old = replace(first.manifest, parsers={"csharp": "1.6-ts0"}, entries={"a.cs": entry})
     plan, disk = _collect({"a.cs": code}, old, {"b-c.schema.yaml": disk["a-b-c.schema.yaml"]})
     assert plan.deletes == ["b-c.schema.yaml"]
     assert set(disk) == {"a-b-c.schema.yaml"}
 
 
-def test_reference_entre_fichiers_a_un_homonyme_generique_jamais_liee_au_hasard() -> None:
-    """`Use` seul dans son fichier sort `x-unresolved-type: Result` (sans l'arité) ; le
-    socle voit deux objets `Result` dans `N` et ne devine pas : la référence reste non
-    résolue plutôt que de viser le mauvais objet. Limite connue (Réalisation du ticket)."""
+def test_reference_entre_fichiers_a_un_homonyme_generique_resolue_par_arite() -> None:
+    """Ticket 6cca030b : la référence d'un autre fichier porte son arité
+    (`x-type-arity`) ; le socle vise l'objet de cette arité. `Result<int>` vise
+    `n-result-1`, `Result` seul `n-result`, une base `Result<int>` aussi ; une arité
+    qu'aucun homonyme n'a (`Result<int, string>`) reste non résolue (jamais liée au
+    mauvais objet)."""
     from ossie_studio.parsers.base import OutputAction
     from ossie_studio.sources.schema_resolve import resolve_source_schemas
 
-    use = b"namespace N; public class Use { public Result<int> R {get;set;} }"
-    plan, _disk = _collect({"a.cs": _RESULT, "b.cs": _RESULT_T, "c.cs": use})
+    use = (
+        b"namespace N; public class Use { public Result<int> R {get;set;}"
+        b" public Result P {get;set;} public Result<int, string> E {get;set;} }"
+    )
+    derived = b"namespace N; public class Derived : Result<int> { }"
+    plan, _disk = _collect({"a.cs": _RESULT, "b.cs": _RESULT_T, "c.cs": use, "d.cs": derived})
     writes = [OutputAction(path=p, content=c) for p, c in plan.writes.items()]
     resolved, _count = resolve_source_schemas({}, writes, [])
     final = {a.path: load_schema(a.content) for a in resolved}
-    assert final["n-use.schema.yaml"]["properties"]["R"]["x-unresolved-type"] == "Result"
-    assert "$ref" not in final["n-use.schema.yaml"]["properties"]["R"]
+    props = final["n-use.schema.yaml"]["properties"]
+    target = {name: (p.get("$ref"), p.get("x-type-arity")) for name, p in props.items()}
+    assert target["R"] == ("n-result-1.schema.yaml", None)
+    assert target["P"] == ("n-result.schema.yaml", None)
+    assert target["E"] == (None, 2)
+    assert props["E"]["x-unresolved-type"] == "Result"
+    assert final["n-derived.schema.yaml"]["allOf"] == [{"$ref": "n-result-1.schema.yaml"}]
 
 
-def test_homonyme_non_generique_supprime_le_generique_garde_son_suffixe_jusqu_a_relecture() -> None:
-    """Limite connue : le fichier du générique, inchangé, n'est pas relu quand
-    l'homonyme disparaît ; il reprend la clé `n-result` à sa prochaine relecture."""
+def test_reference_d_un_autre_langage_sans_arite_inchangee() -> None:
+    """Une référence sans arité venue d'un schéma qui n'est pas du C# garde la règle
+    d'avant : deux `Result` dans le même namespace, on ne devine pas."""
+    from ossie_studio.sources.schema_resolve import SchemaIndex
+
+    schemas = {
+        "n-result.schema.yaml": "title: Result\nx-namespace: N\nx-language: csharp\n",
+        "n-result-1.schema.yaml": (
+            "title: Result\nx-namespace: N\nx-language: csharp\nx-generic-parameters: [T]\n"
+        ),
+    }
+    index = SchemaIndex(schemas)
+    assert index.resolve_in("Result", index.contexts["n-result.schema.yaml"]) is None
+    from ossie_studio.sources.schema_resolve import RefContext
+
+    assert index.resolve_in("Result", RefContext(namespace="N")) is None
+    assert index.resolve_in("Result", RefContext(namespace="N"), arity=1) == (
+        "n-result-1.schema.yaml"
+    )
+
+
+def test_homonyme_non_generique_supprime_le_generique_reprend_sa_cle_aussitot() -> None:
+    """Ticket 6cca030b : quand `Result` disparaît, le fichier de `Result<T>`, inchangé,
+    est relu à la même collecte ; il reprend la clé `n-result` sans attendre sa
+    prochaine modification, et `n-result-1` est supprimé."""
     first, disk = _collect({"a.cs": _RESULT, "b.cs": _RESULT_T})
     plan, disk = _collect({"b.cs": _RESULT_T}, first.manifest, disk)
-    assert plan.deletes == ["n-result.schema.yaml"]
-    assert _props(disk, "n-result-1.schema.yaml") == {"Value"}
-    changed = _RESULT_T + b"\n"
-    plan, disk = _collect({"b.cs": changed}, plan.manifest, disk)
+    assert plan.errors == []
+    assert plan.deletes == ["n-result-1.schema.yaml"]
     assert _props(disk, "n-result.schema.yaml") == {"Value"}
     assert "n-result-1.schema.yaml" not in disk
+    assert plan.manifest.entries["b.cs"].destinations == ["n-result.schema.yaml"]
+
+
+def test_homonyme_retire_de_son_fichier_le_generique_reprend_sa_cle_aussitot() -> None:
+    first, disk = _collect({"a.cs": _RESULT, "b.cs": _RESULT_T})
+    other = b"namespace N; public class Other { public bool Ok {get;set;} }"
+    plan, disk = _collect({"a.cs": other, "b.cs": _RESULT_T}, first.manifest, disk)
+    assert plan.errors == []
+    assert _props(disk, "n-result.schema.yaml") == {"Value"}
+    assert _props(disk, "n-other.schema.yaml") == {"Ok"}
+    assert "n-result-1.schema.yaml" not in disk
+
+
+def test_fichier_de_l_homonyme_modifie_les_deux_cles_restent() -> None:
+    """Le fichier de `Result` change sans le retirer : le générique, relu avec lui,
+    garde `n-result-1` ; aucun des deux objets n'écrase l'autre."""
+    first, disk = _collect({"a.cs": _RESULT, "b.cs": _RESULT_T})
+    changed = _RESULT.replace(b"Ok", b"Done")
+    plan, disk = _collect({"a.cs": changed, "b.cs": _RESULT_T}, first.manifest, disk)
+    assert plan.errors == []
+    assert _props(disk, "n-result.schema.yaml") == {"Done"}
+    assert _props(disk, "n-result-1.schema.yaml") == {"Value"}
+    assert plan.deletes == []

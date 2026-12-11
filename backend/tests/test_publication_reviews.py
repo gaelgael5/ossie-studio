@@ -782,3 +782,115 @@ async def test_accepter_apres_fermeture_de_la_pr_a_la_main_rend_une_erreur_nomme
     assert again.status_code == 409, again.text
     assert again.json()["error"] == "forge_merge_refused"
     assert pulls[0]["merged"] is False and len(pulls) == 1
+
+
+# --- Ticket 45250f63 : un brouillon de traitement recréé reste celui du traitement --------
+
+
+async def _refuse(sp: ApiSpace, client: AsyncClient) -> None:
+    refused = await client.post(
+        f"{sp.base}/draft/publications/review/refuse", json={"comment": "Pas maintenant"}
+    )
+    assert refused.status_code == 200, refused.text
+
+
+async def test_brouillon_de_traitement_recree_vide_a_la_fin(
+    app: FastAPI, sp: ApiSpace, client: AsyncClient, author: Person, forge: Any
+) -> None:
+    """Critère 1 : le brouillon chargé disparaît pendant le traitement (le relecteur ramène
+    le fichier au publié), puis une correction le recrée sous un autre identifiant ; à la
+    fin du traitement, il est vidé quand même."""
+    await _profile(app, AUTHOR, "spaces:pr_open")
+    await set_credential(app, sp)
+    await _start_review(app, sp, client, author)
+    admin = await _admin_id(app)
+    await _write(app, sp, admin, OBJ, None)  # retour au publié : le brouillon disparaît
+    assert await _draft(app, admin) == {}
+    await _write(app, sp, admin, OBJ, {"a": 2})  # recréé, autre identifiant
+    await _refuse(sp, client)
+    assert await _draft(app, admin) == {}
+    rows = await db_fetch(app, "SELECT count(*) AS n FROM drafts WHERE user_id = $1", admin)
+    assert rows[0]["n"] == 0
+
+
+async def test_brouillon_de_traitement_disparu_fin_sans_erreur(
+    app: FastAPI, sp: ApiSpace, client: AsyncClient, author: Person, forge: Any
+) -> None:
+    """Critère 3 : supprimé pendant le traitement et non recréé, la fin du traitement ne
+    crée ni ne vide rien, sans erreur."""
+    await _profile(app, AUTHOR, "spaces:pr_open")
+    await set_credential(app, sp)
+    await _start_review(app, sp, client, author)
+    admin = await _admin_id(app)
+    await _write(app, sp, admin, OBJ, None)
+    await _refuse(sp, client)
+    assert await _draft(app, admin) == {}
+
+
+async def test_brouillon_d_une_autre_personne_jamais_pris_pour_le_traitement(
+    app: FastAPI, sp: ApiSpace, client: AsyncClient, author: Person, forge: Any
+) -> None:
+    """Critère 4 (règle du ticket 64a91c1c) : un brouillon qui n'est pas celui du traitement
+    (ici celui de l'auteur, recréé pendant le traitement) n'est jamais vidé ni retenu comme
+    brouillon de traitement."""
+    await _profile(app, AUTHOR, "spaces:pr_open")
+    await set_credential(app, sp)
+    await _start_review(app, sp, client, author)
+    await _write(app, sp, author.user_id, OBJ, None)
+    await _write(app, sp, author.user_id, OTHER, {"b": 1})  # brouillon de l'auteur recréé
+    rows = await db_fetch(
+        app,
+        "SELECT r.draft_id = d.id AS taken FROM publication_reviews r, drafts d "
+        "WHERE d.user_id = $1",
+        author.user_id,
+    )
+    assert [r["taken"] for r in rows] == [False]
+    await _refuse(sp, client)
+    assert await _draft(app, author.user_id) == {OBJ: {"a": 1}, OTHER: {"b": 1}}
+
+
+# --- Ticket 74096333 : « Accepter et fusionner » ne pousse que ce qui a été vérifié --------
+
+
+async def test_accepter_arrete_si_le_brouillon_change_apres_la_verification(
+    app: FastAPI,
+    sp: ApiSpace,
+    client: AsyncClient,
+    author: Person,
+    forge: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Critère 1 : une écriture dans le brouillon de traitement juste après la vérification
+    de la règle d'or arrête « Accepter et fusionner » (refus nommé `publish_not_ready`,
+    raison `draft_changed`) ; rien n'est poussé ni fusionné sur la forge."""
+    from ossie_studio.drafts import reviews
+
+    await _profile(app, AUTHOR, "spaces:pr_open")
+    await set_credential(app, sp)
+    published = await _write_and_publish(app, sp, author)
+    await _reviewer_caps(app, "spaces:pr_merge")
+    pub_id = published["publication"]["id"]
+    assert (await client.post(f"{sp.base}/draft/publications/{pub_id}/review")).status_code == 200
+    admin = await _admin_id(app)
+    golden = reviews._golden
+
+    async def golden_then_write(*args: Any, **kwargs: Any) -> Any:
+        result = await golden(*args, **kwargs)
+        await _write(app, sp, admin, OBJ, {"a": 3})  # autre onglet, agent…
+        return result
+
+    monkeypatch.setattr(reviews, "_golden", golden_then_write)
+    accepted = await client.post(f"{sp.base}/draft/publications/review/accept")
+    assert accepted.status_code == 409, accepted.text
+    assert accepted.json()["error"] == "publish_not_ready"
+    assert accepted.json()["error_args"]["reasons"] == ["draft_changed"]
+    branch = published["branch"]
+    assert load_schema(forge_read(sp, OBJ, ref=branch) or "{}") == {"a": 1}
+    assert forge_read(sp, OBJ) is None
+    assert [p["state"] for pulls in forge.state.pulls.values() for p in pulls] == ["open"]
+    assert await _draft(app, admin) == {OBJ: {"a": 3}}
+
+
+async def _write_and_publish(app: FastAPI, sp: ApiSpace, author: Person) -> dict[str, Any]:
+    await _write(app, sp, author.user_id, OBJ, {"a": 1})
+    return await _publish(app, sp, author, "Une")

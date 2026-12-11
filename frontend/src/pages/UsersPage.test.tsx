@@ -137,3 +137,34 @@ describe('UsersPage : libellé des équipes (décision de Gael, ticket 9b3c392d)
     expect(teamOptions('Filtrer par équipe')).toContain('Données')
   })
 })
+
+describe('UsersPage : droits personnels sur un espace (ticket b698df8e)', () => {
+  it('montre l’administration et la suppression d’un espace tenues en personne, à part des droits d’équipe', async () => {
+    await i18n.changeLanguage('fr')
+    const member = {
+      ...USER,
+      space_rights: [{ space_id: 's1', space_name: 'Entrepôt', profile_name: 'Lecteur', team_name: 'Data' }],
+      space_personal_rights: [
+        { space_id: 's1', space_name: 'Entrepôt', right: 'spaces:admin' },
+        { space_id: 's1', space_name: 'Entrepôt', right: 'spaces:delete' },
+      ],
+    }
+    vi.stubGlobal('fetch', vi.fn((path: string) => {
+      let body: unknown = {}
+      if (path === '/api/teams') body = { teams: [] }
+      else if (path.startsWith('/api/users')) body = { users: [member], total: 1 }
+      else if (path === '/api/profiles') body = { profiles: [] }
+      return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
+    }))
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter>
+          <UsersPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByText('Entrepôt : Administrer l’espace (droit personnel)')).toBeInTheDocument()
+    expect(screen.getByText('Entrepôt : Supprimer l’espace (droit personnel)')).toBeInTheDocument()
+    expect(screen.getByText('Entrepôt : Lecteur (via Data)')).toBeInTheDocument()
+  })
+})

@@ -162,6 +162,9 @@ class _Decl:
     methods: list[_Func] = field(default_factory=list)
     alias_params: list[str] = field(default_factory=list)  # `T` de `type X<T> = …`
     scope: str = ""  # namespaces englobants (`Api`, `A.B`), "" au premier niveau
+    # `T` de `interface X<T>`, `type X<T> = { … }`, `class X<T>` : un type nommé ainsi
+    # dans la déclaration est son paramètre, pas un type à résoudre (ticket e200c3db).
+    generics: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -489,6 +492,16 @@ def _vis(exported: bool) -> str:
     return "public" if exported else "internal"
 
 
+def _type_params(src: bytes, node: Node) -> list[str]:
+    """Les noms des paramètres de type d'une déclaration (`<K, V extends X = Y>`)."""
+    params = node.child_by_field_name("type_parameters")
+    return [
+        _text(src, p.child_by_field_name("name"))
+        for p in (params.named_children if params is not None else [])
+        if p.type == "type_parameter"
+    ]
+
+
 def _build_interface(src: bytes, node: Node, *, prefix: str, exported: bool) -> _Decl:
     name = _text(src, node.child_by_field_name("name")) or "?"
     body = node.child_by_field_name("body")
@@ -502,6 +515,7 @@ def _build_interface(src: bytes, node: Node, *, prefix: str, exported: bool) -> 
         props=_object_props(src, body) if body is not None else [],
         bases=bases,
         decorators=[],
+        generics=_type_params(src, node),
     )
 
 
@@ -518,9 +532,9 @@ def _build_type_alias(src: bytes, node: Node, *, prefix: str, exported: bool) ->
             props=_object_props(src, value),
             bases=[],
             decorators=[],
+            generics=_type_params(src, node),
         )
     # Alias de type non objet : pas de schéma propre, mais résolvable (inline).
-    params = node.child_by_field_name("type_parameters")
     return _Decl(
         qualified=_qualify(prefix, name),
         name=name,
@@ -531,11 +545,7 @@ def _build_type_alias(src: bytes, node: Node, *, prefix: str, exported: bool) ->
         bases=[],
         decorators=[],
         alias_ref=_type_ref(src, value),
-        alias_params=[
-            _text(src, p.child_by_field_name("name"))
-            for p in (params.named_children if params is not None else [])
-            if p.type == "type_parameter"
-        ],
+        alias_params=_type_params(src, node),
     )
 
 
@@ -623,6 +633,7 @@ def _build_class(src: bytes, node: Node, *, prefix: str, exported: bool) -> _Dec
         props=props,
         bases=_heritage_bases(src, node),
         decorators=_decorators(src, node),
+        generics=_type_params(src, node),
     )
     if exported and body is not None:
         decl.methods = _methods(src, body, owner=_class_decorators(src, node))
@@ -1024,6 +1035,8 @@ class _Resolver:
     aliases: dict[str, _TypeRef]
     # Paramètres de type des alias génériques (`Nullable` → [`T`]).
     alias_params: dict[str, list[str]] = field(default_factory=dict)
+    # Paramètres de type de la déclaration en cours (`T` de `interface Box<T>`).
+    generics: frozenset[str] = frozenset()
 
 
 def _uses_param_as_text(ref: _TypeRef, params: set[str]) -> bool:
@@ -1112,6 +1125,10 @@ def _core_schema(ref: _TypeRef, res: _Resolver, *, depth: int) -> tuple[dict[str
         return {"x-unresolved-type": ref.expr}, False, False
     # named
     name = ref.name
+    # Un paramètre de la déclaration masque tout type du même nom, comme dans le
+    # code : `T` ne désigne pas une classe `T` d'un autre fichier (ticket e200c3db).
+    if not ref.args and name in res.generics:
+        return {"x-generic-type": name}, False, False
     if name in _NAMED_PRIMITIVES:
         return dict(_NAMED_PRIMITIVES[name]), False, False
     if name in res.aliases:
@@ -1192,6 +1209,8 @@ def _build_schema(decl: _Decl, res: _Resolver) -> dict[str, Any]:
         schema["x-namespace"] = decl.namespace
     if decl.doc:
         schema["description"] = decl.doc
+    if decl.generics:
+        schema["x-generic-parameters"] = list(decl.generics)
     if decl.decorators:
         schema["x-annotations"] = decl.decorators
     if decl.kind == "enum":
@@ -1252,7 +1271,9 @@ class TypeScriptParser:
     # 1.4 : unions (`undefined`, `null` où qu'il soit), classes abstraites, contenu
     # des namespaces, alias génériques, noms entre guillemets, interfaces
     # fusionnées, `readonly`, enums (ticket 5639625a), relus une fois.
-    version = f"1.4-ts{grammar_version('typescript')}"
+    # 1.5 : paramètres de type des interfaces, alias objet et classes génériques
+    # (`x-generic-type`, `x-generic-parameters`, ticket e200c3db), relus une fois.
+    version = f"1.5-ts{grammar_version('typescript')}"
 
     def globs(self) -> list[str]:
         return list(_GLOBS)
@@ -1332,12 +1353,14 @@ class TypeScriptParser:
         for decl in sorted(decls, key=lambda d: d.qualified):
             if decl.alias_ref is not None:
                 continue  # alias non objet : pas de schéma propre
-            methods = {"methods": [_function_entry(m, res) for m in decl.methods]}
+            # Les paramètres de type ne valent que dans leur déclaration.
+            scoped = replace(res, generics=frozenset(decl.generics))
+            methods = {"methods": [_function_entry(m, scoped) for m in decl.methods]}
             objects.append(
                 ParsedObject(
                     key=_slug(decl.qualified),
                     sources=sorted(sources[decl.qualified]),
-                    schema=dump_schema(_build_schema(decl, res)),
+                    schema=dump_schema(_build_schema(decl, scoped)),
                     extend=dump_functions(methods) if decl.methods else None,
                 )
             )

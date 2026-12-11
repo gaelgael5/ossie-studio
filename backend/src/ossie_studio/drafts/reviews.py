@@ -58,6 +58,7 @@ from ossie_studio.drafts.review_store import (
     db_get_review,
     db_review_of,
     db_reviews,
+    db_save_corrected,
     db_save_loaded,
     db_touch,
 )
@@ -75,6 +76,7 @@ from ossie_studio.drafts.settle import (
 )
 from ossie_studio.drafts.shelf import blob_of
 from ossie_studio.drafts.store import (
+    Draft,
     DraftObject,
     db_get_draft,
     db_get_draft_with_objects,
@@ -237,18 +239,46 @@ async def queue_payload(
     }
 
 
+# « Pas de brouillon relevé » : les corrections se lisent sans comparaison (« Enregistrer
+# les corrections »). Distinct de None, qui veut dire « relevé : aucun brouillon ».
+_UNCHECKED: Any = object()
+
+
 async def _corrections(
-    conn: asyncpg.Connection, review: Review, user: User, branch_id: uuid.UUID
+    conn: asyncpg.Connection,
+    review: Review,
+    user: User,
+    branch_id: uuid.UUID,
+    verified: Draft | None = _UNCHECKED,
 ) -> tuple[list[DraftObject], set[str]]:
-    """(objets du brouillon de traitement, chemins corrigés depuis le chargement)."""
-    draft = await db_get_draft(conn, user.id, branch_id)
-    objects = await db_list_objects(conn, draft.id) if draft is not None else []
+    """(objets du brouillon de traitement, chemins corrigés depuis le chargement).
+
+    Ticket 74096333 : `verified` est le brouillon de traitement relevé avant la
+    vérification de la règle d'or (« Accepter et fusionner ») ; s'il a changé depuis
+    (identifiant ou révision), une écriture non vérifiée partirait : arrêt nommé
+    `publish_not_ready` (raison `draft_changed`), comme « Publier » depuis db72c656."""
+    if verified is _UNCHECKED:
+        draft = await db_get_draft(conn, user.id, branch_id)
+        objects = await db_list_objects(conn, draft.id) if draft is not None else []
+    else:
+        # Révision et objets dans un même instantané (raison de `_objects_as_verified`).
+        async with conn.transaction(isolation="repeatable_read", readonly=True):
+            draft = await db_get_draft(conn, user.id, branch_id)
+            objects = await db_list_objects(conn, draft.id) if draft is not None else []
+        if _identity(draft) != _identity(verified):
+            raise ApiError("publish_not_ready", status_code=409, reasons=["draft_changed"])
     current = {o.path: blob_of(o.content) for o in objects}
     changed = {
         p for p, blob in current.items() if p not in review.loaded or review.loaded[p] != blob
     }
     changed |= {p for p in review.loaded if p not in current}
     return objects, changed
+
+
+def _identity(draft: Draft | None) -> tuple[uuid.UUID, int] | None:
+    # L'identifiant en plus de la révision : un brouillon vidé puis recréé repart à une
+    # révision déjà vue.
+    return None if draft is None else (draft.id, draft.revision)
 
 
 async def _golden(
@@ -460,13 +490,16 @@ async def commit_corrections(
     user: User,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
+    *,
+    verified: Draft | None = _UNCHECKED,
 ) -> int:
     """Les corrections du relecteur sont commitées sur la branche de la publication,
-    sous son identité et avec son jeton ; rend le nombre de fichiers corrigés."""
+    sous son identité et avec son jeton ; rend le nombre de fichiers corrigés.
+    `verified` : le brouillon relevé avant la vérification (voir `_corrections`)."""
     review, publication = await _mine(conn, user, branch_id)
     await _require_merge_right(conn, user, space_id)
     await db_touch(conn, review.publication_id, user.id)
-    objects, changed = await _corrections(conn, review, user, branch_id)
+    objects, changed = await _corrections(conn, review, user, branch_id, verified)
     if not changed:
         return 0
     access = await branch_access(conn, crypto, space_id, branch_id)
@@ -514,7 +547,7 @@ async def commit_corrections(
     except WorkdirError as exc:
         status = 403 if exc.code == "publish_credential_rejected" else 409
         raise ApiError(exc.code, status_code=status) from None
-    await db_save_loaded(conn, review.publication_id, review.draft_id, loaded, sha or review.head)
+    await db_save_corrected(conn, review.publication_id, loaded, sha or review.head)
     log.info("publication_review_corrected", publication=str(publication.id), files=len(changed))
     return len(changed)
 
@@ -532,13 +565,16 @@ async def accept(
     corrections commitées, PR ouverte au besoin (« prête »), fusion par la forge."""
     _review, publication = await _mine(conn, user, branch_id)
     await _require_merge_right(conn, user, space_id)
+    # Ticket 74096333 : le brouillon de traitement tel qu'il est AVANT la passe et la
+    # vérification, comparé à celui dont les corrections sont lues (`_corrections`).
+    verified = await db_get_draft(conn, user.id, branch_id)
     await ensure_validated(state.validation, ViewKey(space_id, branch_id, user.id), conn)
     reasons, _conflicts = await _golden(
         conn, crypto, workdir, user, space_id, branch_id, getattr(state, "snapshots", None)
     )
     if reasons:
         raise ApiError("review_not_ready", status_code=409, reasons=reasons)
-    await commit_corrections(state, conn, crypto, user, space_id, branch_id)
+    await commit_corrections(state, conn, crypto, user, space_id, branch_id, verified=verified)
     access = await branch_access(conn, crypto, space_id, branch_id)
     secret = await _secret(conn, crypto, user, access)
     strategy = get_strategy(access.forge)

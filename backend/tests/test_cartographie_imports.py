@@ -817,3 +817,32 @@ def test_contrainte_vers_un_domaine_compare_les_noms_de_datasets(tmp_path: Path)
     absent = absent_constraint_values({"ds": "factures", "p": 99.0}, constraints, index)
     assert absent == [(constraints[0], "factures")]
     assert absent_constraint_values({"ds": "clients", "p": 99}, constraints, index) == []
+
+
+async def test_import_avec_champ_calcule_ne_fige_pas_le_serveur(
+    space: ApiSpace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ticket ccbb8cdc, critère 1 : pendant l'application d'un import, l'attente du calcul
+    des champs calculés (processus isolé, simulé lent) se fait hors de la boucle ; une
+    tâche voisine (une autre requête) continue de tourner."""
+    from ossie_studio.cartographie import space as carto_space
+    from ossie_studio.cartographie.computed import apply_computed_many
+    from tests.test_contrats_api import _SLOW, _longest_pause, _slowed
+
+    forge_edit(
+        space,
+        {
+            "cartographie/types/application.extend.yaml": (
+                "calculs:\n  documentation:\n    template: '$.nom'\n"
+                "    mode: chaque_enregistrement\n"
+            )
+        },
+    )
+    await _declare(space, "application", APP_TEMPLATE)
+    monkeypatch.setattr(carto_space, "apply_computed_many", _slowed(apply_computed_many))
+    answer, pause = await _longest_pause(_import(space, "application", _apps(3)))
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["new"] == 3
+    assert pause < _SLOW / 2, f"boucle prise {pause:.2f} s pendant l'import"
+    found = await _object(space, "application/APP-01")
+    assert found is not None and found["documentation"] == "Application 1"

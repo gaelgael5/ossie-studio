@@ -29,6 +29,7 @@ valeur de référentiel).
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable, Mapping
 from functools import cache
 from pathlib import Path
@@ -791,9 +792,24 @@ def locate_relation(root: Path | None, identity: Mapping[str, Any]) -> Location:
     )
 
 
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+
+
 def locate_metric(root: Path | None, identity: Mapping[str, Any]) -> Location:
     domain = _domain_name("metrique_dataset", identity, "domain")
     name = _member_name("metrique_dataset", identity)
+    # Ticket b14a2694 : le service range le nom rogné (`domains.metrics._build`) ; un nom
+    # entouré d'espaces était accepté puis introuvable sous l'identité donnée. Refusé,
+    # comme une identité de classification non canonique (ticket 3378fc8e).
+    if name != name.strip() or _CONTROL.search(name):
+        raise DocumentError(
+            "write_identity_invalid",
+            "name",
+            "« name » d'une métrique de modèle : sans espace au début ni à la fin, sans "
+            "retour à la ligne ni caractère de contrôle (ex. « chiffre_affaires ») ; "
+            f"reçu {name!r}.",
+            received=name,
+        )
     return Location(
         "metrique_dataset", {"domain": domain, "name": name}, domain_path(domain), (name,)
     )

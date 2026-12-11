@@ -7,6 +7,7 @@ import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { errorMessages } from '../errors'
 import { useUnsaved } from '../referentiels/unsaved'
+import { FichesCheck } from './FichesCheck'
 
 // Onglet « Producteurs de contenu » de la page d'un type (epic bc81f597, ticket 28c8d16b).
 // Gael : « nouvel onglet (producteurs de contenu) dans lequel on peut ajouter un
@@ -197,6 +198,8 @@ export function TypeProducers({
           ) : null}
         </div>
       ) : null}
+      {/* Les fiches de ce type sur la branche publiée (ticket 79eb7c44). */}
+      {loaded.data ? <FichesCheck spaceId={spaceId} branchId={branchId} typeSlug={slug} readOnly={readOnly} /> : null}
     </section>
   )
 }

@@ -193,6 +193,8 @@ export interface UserItem {
   profile_pinned: boolean
   teams: UserTeam[]
   space_rights: SpaceRight[]
+  // Droits tenus en personne sur un espace, hors équipe (ticket b698df8e).
+  space_personal_rights?: SpacePersonalRight[]
 }
 
 export interface SpaceRight {
@@ -200,6 +202,12 @@ export interface SpaceRight {
   space_name: string
   profile_name: string
   team_name: string
+}
+
+export interface SpacePersonalRight {
+  space_id: string
+  space_name: string
+  right: string
 }
 
 export interface PersonalCredential {
@@ -397,6 +405,31 @@ export interface PublishResult {
   pull_request: { id: string; number: number; url: string; state: string } | null
   publication: PendingPublication
   merge_refused: string | null
+  /** Fiches des producteurs de contenu jointes au lot (epic bc81f597, ticket cae6084d) :
+   * écrites ou supprimées par rapport à la branche, et nombre de fiches calculées. */
+  fiches?: { written: string[]; removed: string[]; computed: number }
+}
+
+/** Le contrôle des fiches d'un gabarit sur la branche publiée (ticket 79eb7c44). */
+export interface CartoFichesCount {
+  type: string
+  gabarit: string
+  a_jour: number
+  differentes: number
+  manquantes: number
+  en_trop: number
+}
+
+export interface CartoFichesCheck {
+  gabarits: CartoFichesCount[]
+  total: Omit<CartoFichesCount, 'type' | 'gabarit'>
+}
+
+/** L'avancement de la publication en cours (ticket cae6084d) : `step` null hors publication. */
+export interface PublishProgress {
+  step: 'fiches' | null
+  done: number
+  total: number
 }
 
 export interface DraftSummary {
@@ -6931,6 +6964,19 @@ export const api = {
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}/gabarits`,
       { method: 'PUT', body: JSON.stringify({ gabarits }) },
     ),
+  // Contrôle des fiches sur la branche publiée et « Tout régénérer » dans le brouillon
+  // (ticket 79eb7c44) : un type, ou tout l'espace (`typeSlug` absent).
+  checkCartoFiches: (spaceId: string, branchId: string, typeSlug?: string) =>
+    apiFetch<CartoFichesCheck>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/fiches/controle${
+        typeSlug ? `?type=${encodeURIComponent(typeSlug)}` : ''
+      }`,
+    ),
+  regenerateCartoFiches: (spaceId: string, branchId: string, typeSlug?: string) =>
+    apiFetch<{ ecrites: string[]; supprimees: string[]; revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/fiches/regeneration`,
+      { method: 'POST', body: JSON.stringify({ type: typeSlug ?? null }) },
+    ),
   // L'aperçu de la fiche d'un objet : `reglage` absent, le gabarit enregistré `nom`.
   previewCartoFiche: (
     spaceId: string,
@@ -8378,6 +8424,8 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ comment }),
     }),
+  publishProgress: (spaceId: string, branchId: string) =>
+    apiFetch<PublishProgress>(`/api/spaces/${spaceId}/branches/${branchId}/draft/publish/progress`),
   shelveDraft: (spaceId: string, branchId: string) =>
     apiFetch<{ shelved: number; shelf: { count: number; updated_at: string } | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/draft/shelve`,

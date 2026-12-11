@@ -308,14 +308,69 @@ def update_yaml(
         return fresh(new)
     if data is None or not isinstance(data, (CommentedMap, CommentedSeq)):
         return fresh(new)
-    if _same(data, new):
+    seen = _read_by_application(old_text)
+    if _same(data, new) and (seen is _UNREADABLE or equal_values(seen, plain(normalize(new)))):
         return old_text
+    if seen is not _UNREADABLE:
+        data = _as_application_reads(yaml, data, seen)
     data = merge(data, _styled(yaml, new, fresh), identity, keep_order)
     sequence = indent or 2
     yaml.indent(mapping=_mapping_indent(old_text, sequence), sequence=sequence, offset=offset or 0)
     out = io.StringIO()
     yaml.dump(data, out)
     return _finish(out.getvalue(), old_text)
+
+
+_UNREADABLE: Any = object()
+# Scalaires sur lesquels YAML 1.1 et YAML 1.2 peuvent se contredire ; une date reste
+# comparée telle que ruamel la lit (les deux lectures s'accordent sur les dates).
+_SCALARS = (str, int, float, bool, type(None))
+
+
+def _read_by_application(text: str) -> Any:
+    """L'ancien texte tel que l'application le relit (`yaml.safe_load`, YAML 1.1), ou
+    `_UNREADABLE` si PyYAML ne le lit pas (balise propre à ruamel…)."""
+    try:
+        return yaml_lib.safe_load(text)
+    except yaml_lib.YAMLError:
+        return _UNREADABLE
+
+
+def _as_application_reads(yaml: YAML, node: Any, seen: Any) -> Any:
+    """`node`, lu par ruamel (YAML 1.2), où chaque scalaire que l'application lit
+    autrement (`08` : 8 pour ruamel, le texte « 08 » pour PyYAML ; `010` : 10 et 8 ;
+    `12:30` : un texte et 750) prend la valeur que lit l'application (ticket
+    89f17422). Sans cela, un nombre égal pour ruamel (8 qui remplace « 08 ») gardait
+    le nœud d'origine, que l'application relisait toujours comme un texte. Le
+    scalaire remplacé n'est gardé que si la nouvelle valeur est celle-là, écrit alors
+    sous une forme que les deux lectures lisent pareil (le contrat de e7237858).
+
+    Les deux lectures rangent les clés d'un dictionnaire dans l'ordre du texte : elles
+    se rapprochent par position, même lues autrement (`08:`), sauf avec une clé de
+    fusion `<<` (ruamel la range après les autres). Une structure rangée autrement
+    (nombre d'éléments différent, clé de fusion) est laissée telle quelle ; les clés
+    elles-mêmes ne sont pas touchées (voir `_restyled`)."""
+    if isinstance(node, CommentedMap):
+        if not isinstance(seen, dict) or len(seen) != len(node) or getattr(node, "merge", None):
+            return node
+        pairs = list(zip(list(node.items()), seen.items(), strict=True))
+        for (key, value), (_, seen_value) in pairs:
+            read = _as_application_reads(yaml, value, seen_value)
+            if read is not value:
+                node[key] = read
+        return node
+    if isinstance(node, CommentedSeq):
+        if not isinstance(seen, list) or len(seen) != len(node):
+            return node
+        for index, (value, seen_value) in enumerate(zip(list(node), seen, strict=True)):
+            read = _as_application_reads(yaml, value, seen_value)
+            if read is not value:
+                node[index] = read
+        return node
+    value = plain(node)
+    if not isinstance(value, _SCALARS) or not isinstance(seen, _SCALARS):
+        return node
+    return node if equal_values(value, seen) else _guarded(yaml, seen)
 
 
 def _styled(yaml: YAML, new: Any, fresh: Callable[[Any], str]) -> Any:

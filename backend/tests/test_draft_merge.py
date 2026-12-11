@@ -190,6 +190,36 @@ def test_fichier_inconnu_repli_texte() -> None:
     assert clash.kind == "text_conflict"
 
 
+FICHE = "cartographie/generated/application/paiement.indexation.gab.md"
+
+
+@pytest.mark.parametrize(
+    ("base", "theirs", "mine"),
+    [
+        (b"---\nancienne\n", b"---\npubliee\n", b"---\nbrouillon\n"),  # changée des deux côtés
+        (None, b"---\npubliee\n", b"---\nbrouillon\n"),  # créée des deux côtés
+        (b"---\nancienne\n", None, b"---\nbrouillon\n"),  # supprimée côté publié
+        (b"---\nancienne\n", b"---\npubliee\n", None),  # supprimée dans le brouillon
+    ],
+)
+def test_conflit_sur_une_fiche_jamais_presente(
+    base: bytes | None, theirs: bytes | None, mine: bytes | None
+) -> None:
+    """Epic bc81f597, ticket cae6084d : un conflit sur une fiche produite n'est jamais
+    présenté à la personne. La fusion garde la version du brouillon ; la publication
+    recalcule la fiche sur l'état fusionné (`cartographie/production.py`)."""
+    merged = merge_object(FICHE, base, theirs, mine)
+    assert merged.kind == "auto" and merged.result == mine
+    assert merged.conflicts == [] and merged.marked is None
+
+
+def test_un_markdown_ordinaire_garde_le_repli_texte() -> None:
+    """Seules les fiches produites échappent à la fusion : un autre Markdown se fusionne
+    comme du texte, conflit compris."""
+    clash = merge_object("documentation/page.md", b"a\n", b"b\n", b"c\n")
+    assert clash.kind == "text_conflict"
+
+
 def test_set_pointer() -> None:
     doc = {"properties": {"x": {"type": "number"}}}
     assert set_pointer(doc, "/properties/x/type", "integer") == {

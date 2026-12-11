@@ -18,7 +18,7 @@ Contrats (ticket e3ea0336).
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from pathlib import Path
 from typing import Any
 
@@ -54,6 +54,7 @@ from ossie_studio.parsers.registry import conflicting_glob, unknown_code_parseur
 from ossie_studio.secretstore.service import resolve_secret_value
 from ossie_studio.sources.collect import (
     RAW_REMOVED,
+    SOURCE_CHANGED,
     CollectionError,
     CollectReport,
     SourceCollector,
@@ -459,6 +460,10 @@ def collect_error(code: str) -> SourceError:
         # Décision de Gael (ticket 4e64ba7b) : raw retiré pendant la collecte, qui a
         # abandonné sans rien écrire. Refus nommé, et non `collect_failed` (502).
         return SourceError("collect_raw_removed", 409)
+    if code == SOURCE_CHANGED:
+        # Fichier du code descendu disparu pendant la lecture (ticket 96ac63ca) : la
+        # collecte s'arrête sans rien écrire plutôt que d'inscrire un raw tronqué.
+        return SourceError("collect_source_changed", 409)
     if code == "branch_behind":
         return SourceError("collect_branch_behind", 409)
     if code == "branch_not_found":
@@ -506,39 +511,84 @@ def start_collect(
     collecteur, tâches)."""
 
     async def run(progress: CollectProgress) -> dict[str, object]:
-        # Connexion propre à la tâche : celle de la requête se ferme avec elle.
-        async with state.pool.acquire() as job_conn:
-            workdir = DraftWorkdir(
+        def workdir(conn: asyncpg.Connection | None) -> DraftWorkdir:
+            return DraftWorkdir(
                 state.workdir_manager,
                 state.draft_views,
                 state.pool,
                 user.id,
                 branch_id,
-                conn=job_conn,
+                conn=conn,
             )
-            report = await collect(
-                job_conn,
-                crypto,
-                user,
-                workdir,
-                state.source_collector,
-                space_id,
-                branch_ref,
-                slug,
-                force,
-                progress,
-            )
-            # Fin d'une modification en masse : une passe de validation est demandée pour
-            # le brouillon de la personne (enabler 6b171b74).
-            await request_pass(job_conn, ViewKey(space_id, branch_id, user.id), COLLECT)
-            return report
+
+        report = await collect(
+            state.pool,
+            crypto,
+            user,
+            workdir,
+            state.source_collector,
+            space_id,
+            branch_ref,
+            slug,
+            force,
+            progress,
+        )
+        # Fin d'une modification en masse : une passe de validation est demandée pour
+        # le brouillon de la personne (enabler 6b171b74).
+        async with state.pool.acquire() as conn:
+            await request_pass(conn, ViewKey(space_id, branch_id, user.id), COLLECT)
+        return report
 
     jobs: CollectJobs = state.collect_jobs
     return jobs.start(job_key(space_id, branch_id, user, slug), run)
 
 
+# La collecte une fois préparée : lancée avec la vue de la personne, elle rend son compte
+# rendu (ou lève le refus traduit).
+_Launch = Callable[[DraftWorkdir], Awaitable[CollectReport]]
+
+
 async def collect(
+    pool: asyncpg.Pool,
+    crypto: CryptoService,
+    user: User,
+    workdir: Callable[[asyncpg.Connection | None], DraftWorkdir],
+    collector: SourceCollector,
+    space_id: uuid.UUID,
+    branch_slug: str,
+    slug: str,
+    force: bool,
+    progress: CollectProgress,
+) -> dict[str, object]:
+    """La collecte elle-même (tâche de fond). Aucune connexion du pool n'est tenue pendant
+    l'attente du verrou de la source, la descente du code, la lecture du catalogue ou le
+    travail des parseurs (ticket 098123c3) : une connexion pour préparer, puis le
+    collecteur et la vue en empruntent une brève à chaque lecture ou écriture en base.
+    Dix collectes qui attendent ne privent donc pas les écrans du pool. `workdir` : la vue
+    de la personne, sur une connexion donnée (ou sur le pool, `None`)."""
+    async with pool.acquire() as conn:
+        launch = await _prepare_collect(
+            conn,
+            pool,
+            crypto,
+            user,
+            workdir(conn),
+            collector,
+            space_id,
+            branch_slug,
+            slug,
+            force,
+            progress,
+        )
+    report = await launch(workdir(None))
+    # L'index de travail (fichiers vus, statut de traitement) est inscrit par la collecte
+    # avec le raw, dans la même transaction (tickets e59f8a26 et 3abe7ca7).
+    return report_payload(report)
+
+
+async def _prepare_collect(
     conn: asyncpg.Connection,
+    pool: asyncpg.Pool,
     crypto: CryptoService,
     user: User,
     workdir: DraftWorkdir,
@@ -548,8 +598,9 @@ async def collect(
     slug: str,
     force: bool,
     progress: CollectProgress,
-) -> dict[str, object]:
-    """La collecte elle-même (tâche de fond, connexion propre)."""
+) -> _Launch:
+    """Lit, sur `conn`, ce que la collecte demande (manifeste, droits, connexion, secrets)
+    et rend de quoi la lancer sans connexion tenue."""
     space, space_username, space_token = await space_credentials(conn, crypto, space_id)
     entries = await list_sources(workdir, space, branch_slug, space_username, space_token)
     entry = next((e for e in entries if e.slug == slug and e.manifest is not None), None)
@@ -563,6 +614,22 @@ async def collect(
         conn, user, workdir, space, branch_slug, space_username, space_token, manifest
     )
     plugin_params = await db_get_plugin_params(conn)
+    common: dict[str, Any] = {
+        "branch_slug": branch_slug,
+        "branch_label": branch_slug,
+        "space": space,
+        "space_username": space_username,
+        "space_token": space_token,
+        "source_slug": slug,
+        "author_email": user.email,
+        "force": force,
+        "progress": progress,
+        # Source supprimée pendant la collecte : rien écrit (ticket 8d1c07a3).
+        "require_manifest": True,
+        "source_meta": _source_meta(manifest),
+        # Le collecteur emprunte une connexion brève au pool à chaque étape en base.
+        "conn": None,
+    }
     if manifest.type == GIT_TYPE:
         connection = await db_get_connection_by_slug(conn, manifest.connection)
         if connection is None:
@@ -575,47 +642,42 @@ async def collect(
         except ProfileError as exc:
             raise SourceError(exc.code, 400, **exc.detail) from None
         source_token = (await resolve_connection_token(conn, crypto, connection)).reveal()
-        try:
-            report = await collector.collect(
-                workdir=workdir,
-                space=space,
-                branch_slug=branch_slug,
-                branch_label=branch_slug,
-                space_username=space_username,
-                space_token=space_token,
-                source_slug=slug,
-                source_clone_url=strategy.git_clone_url(
-                    connection.url, str(manifest.parameters.get("repository", ""))
-                ),
-                source_branch=str(manifest.parameters.get("branch", "")),
-                source_username=strategy.git_username(),
-                source_token=source_token,
-                author_email=user.email,
-                force=force,
-                progress=progress,
-                parsers=parsers,
-                directories=str_list(manifest.parameters.get("directories")),
-                exclusions=str_list(manifest.parameters.get("exclusions")),
-                plugin_params=plugin_params,
-                # Source supprimée pendant la collecte : rien écrit (ticket 8d1c07a3).
-                require_manifest=True,
-                source_meta=_source_meta(manifest),
-                conn=conn,
-            )
-        except CollectionError as exc:
-            raise collect_error(exc.code) from None
-        # Surveillance (ticket ccb505f1) : la copie collectée est à la tête de la branche,
-        # le signalement « À mettre à jour » tombe ; la cible suit le manifeste collecté.
-        await db_record_collect(
-            conn,
-            space_id=space_id,
-            source_slug=slug,
-            commit=report.source_commit,
-            connection_slug=manifest.connection,
-            repository=str(manifest.parameters.get("repository", "")),
-            branch=str(manifest.parameters.get("branch", "")),
-        )
-    elif manifest.type in DB_TYPES:
+
+        async def launch_git(view: DraftWorkdir) -> CollectReport:
+            try:
+                report = await collector.collect(
+                    workdir=view,
+                    source_clone_url=strategy.git_clone_url(
+                        connection.url, str(manifest.parameters.get("repository", ""))
+                    ),
+                    source_branch=str(manifest.parameters.get("branch", "")),
+                    source_username=strategy.git_username(),
+                    source_token=source_token,
+                    parsers=parsers,
+                    directories=str_list(manifest.parameters.get("directories")),
+                    exclusions=str_list(manifest.parameters.get("exclusions")),
+                    plugin_params=plugin_params,
+                    **common,
+                )
+            except CollectionError as exc:
+                raise collect_error(exc.code) from None
+            # Surveillance (ticket ccb505f1) : la copie collectée est à la tête de la
+            # branche, le signalement « À mettre à jour » tombe ; la cible suit le
+            # manifeste collecté.
+            async with pool.acquire() as done:
+                await db_record_collect(
+                    done,
+                    space_id=space_id,
+                    source_slug=slug,
+                    commit=report.source_commit,
+                    connection_slug=manifest.connection,
+                    repository=str(manifest.parameters.get("repository", "")),
+                    branch=str(manifest.parameters.get("branch", "")),
+                )
+            return report
+
+        return launch_git
+    if manifest.type in DB_TYPES:
         db = await db_get_db_connection_by_slug(conn, manifest.connection)
         if db is None or db.engine != manifest.type:
             raise SourceError("invalid_request", 400, fields=["connection_invalid"])
@@ -623,75 +685,68 @@ async def collect(
         db_params = {k: str(v) for k, v in db.params.items()}
         database = str(manifest.parameters.get("database", "") or db_params.get("database", ""))
         db_params["database"] = database
-        try:
-            report = await collector.collect_sql(
-                workdir=workdir,
-                space=space,
-                branch_slug=branch_slug,
-                branch_label=branch_slug,
-                space_username=space_username,
-                space_token=space_token,
-                source_slug=slug,
-                engine=get_engine(db.engine),
-                dialect=db.engine,
-                db_params=db_params,
-                secret_value=secret_value,
-                schemas=str_list(manifest.parameters.get("schemas")),
-                exclusions=str_list(manifest.parameters.get("exclusions")),
-                author_email=user.email,
-                force=force,
-                progress=progress,
-                # Source supprimée pendant la collecte : rien écrit (ticket 8d1c07a3).
-                require_manifest=True,
-                source_meta=_source_meta(manifest),
-                conn=conn,
-            )
-        except CollectionError as exc:
-            raise collect_error(exc.code) from None
-    elif manifest.type == SALESFORCE_TYPE:
-        db = await db_get_db_connection_by_slug(conn, manifest.connection)
-        if db is None or db.engine != SALESFORCE_TYPE:
+        engine = db.engine
+
+        async def launch_sql(view: DraftWorkdir) -> CollectReport:
+            try:
+                return await collector.collect_sql(
+                    workdir=view,
+                    engine=get_engine(engine),
+                    dialect=engine,
+                    db_params=db_params,
+                    secret_value=secret_value,
+                    schemas=str_list(manifest.parameters.get("schemas")),
+                    exclusions=str_list(manifest.parameters.get("exclusions")),
+                    **common,
+                )
+            except CollectionError as exc:
+                raise collect_error(exc.code) from None
+
+        return launch_sql
+    if manifest.type == SALESFORCE_TYPE:
+        sf = await db_get_db_connection_by_slug(conn, manifest.connection)
+        if sf is None or sf.engine != SALESFORCE_TYPE:
             raise SourceError("invalid_request", 400, fields=["connection_invalid"])
         try:
-            session = await open_session(conn, crypto, db)
-            reserve = manifest.parameters.get("quota_reserve_percent")
-            report = await collector.collect_salesforce(
-                workdir=workdir,
-                space=space,
-                branch_slug=branch_slug,
-                branch_label=branch_slug,
-                space_username=space_username,
-                space_token=space_token,
-                source_slug=slug,
-                session=session,
-                reserve_percent=DEFAULT_RESERVE_PERCENT if reserve is None else int(reserve),
-                record_type_values=manifest.parameters.get("record_type_values") is not False,
-                author_email=user.email,
-                force=force,
-                progress=progress,
-                # Source supprimée pendant la collecte : rien écrit (ticket 8d1c07a3).
-                require_manifest=True,
-                source_meta=_source_meta(manifest),
-                conn=conn,
-            )
-        except (CollectionError, DbEngineError) as exc:
-            if exc.code == TOKEN_REVOKED:
-                # La connexion le dit aussi, pour que « Forges et connexions » propose
-                # « Se reconnecter » : aucune collecte n'échoue en silence.
-                await db_update_db_connection_status(
-                    conn,
-                    db.id,
-                    status="error",
-                    identity=None,
-                    server_version=None,
-                    error_code=TOKEN_REVOKED,
-                )
+            # Un jeton remplacé pendant la lecture de l'org est rangé par le pool : la
+            # session survit à `conn`.
+            session = await open_session(conn, crypto, sf, store=pool)
+        except DbEngineError as exc:
+            await _salesforce_refused(conn, sf.id, exc.code)
             raise collect_error(exc.code) from None
-    else:
-        raise SourceError("invalid_request", 400, fields=["collect_unsupported"])
-    # L'index de travail (fichiers vus, statut de traitement) est inscrit par la collecte
-    # avec le raw, dans la même transaction (tickets e59f8a26 et 3abe7ca7).
-    return report_payload(report)
+        reserve = manifest.parameters.get("quota_reserve_percent")
+        sf_id = sf.id
+
+        async def launch_salesforce(view: DraftWorkdir) -> CollectReport:
+            try:
+                return await collector.collect_salesforce(
+                    workdir=view,
+                    session=session,
+                    reserve_percent=DEFAULT_RESERVE_PERCENT if reserve is None else int(reserve),
+                    record_type_values=manifest.parameters.get("record_type_values") is not False,
+                    **common,
+                )
+            except (CollectionError, DbEngineError) as exc:
+                async with pool.acquire() as refused:
+                    await _salesforce_refused(refused, sf_id, exc.code)
+                raise collect_error(exc.code) from None
+
+        return launch_salesforce
+    raise SourceError("invalid_request", 400, fields=["collect_unsupported"])
+
+
+async def _salesforce_refused(conn: asyncpg.Connection, db_id: uuid.UUID, code: str) -> None:
+    """Jeton révoqué : la connexion le dit aussi, pour que « Forges et connexions »
+    propose « Se reconnecter » ; aucune collecte n'échoue en silence."""
+    if code == TOKEN_REVOKED:
+        await db_update_db_connection_status(
+            conn,
+            db_id,
+            status="error",
+            identity=None,
+            server_version=None,
+            error_code=TOKEN_REVOKED,
+        )
 
 
 def _source_meta(manifest: SourceManifest) -> SourceMeta:

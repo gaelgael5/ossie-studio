@@ -30,7 +30,7 @@ from ossie_studio.spaces.railmap import (
     VersionAt,
     build_railmap,
 )
-from ossie_studio.tree_guard import crosses_link
+from ossie_studio.tree_guard import crosses_link, remove_tree
 
 log = structlog.get_logger(__name__)
 
@@ -500,6 +500,18 @@ class WorkdirManager:
 
     def copy_dir(self, space_id: uuid.UUID, slug: str) -> Path:
         return self._dir(space_id, slug)
+
+    async def remove_space(self, space_id: uuid.UUID) -> list[str]:
+        """Retire du volume les copies d'un espace supprimé (ticket d26bd25a) : ses clones
+        par branche et les vues de chaque personne, `<volume>/<espace>/`. Appelé après la
+        transaction de suppression ; rend ce qui n'a pas pu être retiré (`remove_tree`)."""
+        space_dir = self._root / str(space_id)
+        prefix = f"{space_dir}/"
+        self._aligned = {key for key in self._aligned if not key.startswith(prefix)}
+        self._head_cache = {
+            key: value for key, value in self._head_cache.items() if not key.startswith(prefix)
+        }
+        return await asyncio.to_thread(remove_tree, space_dir)
 
     def env_for(self, username: str, token: str | None) -> dict[str, str]:
         return self._env(username, token)

@@ -49,6 +49,13 @@ from ossie_studio.contrats.format import (
     files_content_file,
     save_contract,
 )
+from ossie_studio.governance import classification_rules, tag_rules
+from ossie_studio.governance.relation_profiles import (
+    RelationProfile,
+    delete_profile,
+    profile_path,
+    write_profile,
+)
 from ossie_studio.governance.repo import Tag, delete_tag, read_tags, write_tag
 from ossie_studio.imports.contracts import create_contract as create_import_contract
 from ossie_studio.imports.contracts import delete_contract as delete_import_contract
@@ -59,6 +66,7 @@ from ossie_studio.imports.provenance import write_created
 from ossie_studio.mcp_surface.contrat_documents import ContratStore, _file, locate_contrat
 from ossie_studio.mcp_surface.document_type_base import DocumentError
 from ossie_studio.repo_files import DiskFiles
+from ossie_studio.schema_extend import extend_path_of, read_extend, write_sections
 from ossie_studio.sources.module_views import module_view_path, store_module_link
 from ossie_studio.tree_guard import (
     LinkedPathError,
@@ -421,6 +429,85 @@ def test_suppression_ne_passe_pas_par_un_dossier_lie(
     )
     with pytest.raises(LinkedPathError):
         remove(tree.root)
+    assert tree.intact()
+
+
+# --- Suppressions directes de la gouvernance et des extensions (ticket 792a7773) ------------------
+
+
+@pytest.mark.parametrize(
+    ("rel", "remove"),
+    [
+        (
+            classification_rules.rule_path("r-x"),
+            lambda root: classification_rules.delete_classification_rule(root, "r-x"),
+        ),
+        (
+            classification_rules.BUILTIN_STATE_FILE,
+            lambda root: classification_rules.write_builtin_disabled(root, set()),
+        ),
+        (
+            classification_rules.CLASSIFICATION_REMOVALS_FILE,
+            lambda root: classification_rules.write_classification_removals(root, []),
+        ),
+        (tag_rules.rule_path("r-x"), lambda root: tag_rules.delete_tag_rule(root, "r-x")),
+        (tag_rules.BUILTIN_STATE_FILE, lambda root: tag_rules.write_builtin_disabled(root, set())),
+        (tag_rules.TAG_REMOVALS_FILE, lambda root: tag_rules.write_tag_removals(root, [])),
+        (profile_path("p-x"), lambda root: delete_profile(root, "p-x")),
+        (
+            extend_path_of("schemas/x.schema.yaml"),
+            lambda root: write_sections(root, "schemas/x.schema.yaml", {"a": None}),
+        ),
+    ],
+    ids=[
+        "regle_classification",
+        "classification_fournies_desactivees",
+        "classification_retraits",
+        "regle_tag",
+        "tags_fournis_desactives",
+        "tag_retraits",
+        "profil_relations",
+        "extension_schema",
+    ],
+)
+def test_suppression_directe_ne_passe_pas_par_un_dossier_lie(
+    tmp_path: Path, rel: str, remove: Callable[[Path], None]
+) -> None:
+    """Ticket 792a7773 : ces suppressions ne passaient par aucun contrôle ; un dossier
+    parent lié faisait supprimer le fichier de même nom hors de la vue. Refusé, rien
+    n'est supprimé dehors. (Le contenu dehors est un objet YAML : l'extension de schéma
+    le lisait, puis le supprimait une fois sa dernière section retirée.)"""
+    name = rel.rsplit("/", 1)[1]
+    tree = linked_tree(
+        tmp_path,
+        files={},
+        links={rel.rsplit("/", 1)[0]: "{outside}"},
+        outside_files={name: "a: 1\n"},
+    )
+    with pytest.raises(LinkedPathError):
+        remove(tree.root)
+    assert tree.intact()
+
+
+def test_profil_de_relations_ne_cree_rien_par_un_dossier_lie(tmp_path: Path) -> None:
+    """Ticket 792a7773 : `write_profile` créait le dossier des profils avant l'écriture
+    contrôlée, donc hors de la vue quand `governance` est un lien (et, hors brouillon,
+    y écrivait le profil). Refusé, rien n'est créé dehors."""
+    tree = linked_tree(tmp_path, files={}, links={"governance": "{outside}"})
+    with pytest.raises(LinkedPathError):
+        write_profile(tree.root, RelationProfile(id="p-x", name="P", rules=()))
+    assert not (tree.outside / "relation-profiles").exists()
+    assert tree.intact()
+
+
+def test_extension_de_schema_liee_n_est_pas_lue(tmp_path: Path) -> None:
+    """Ticket 792a7773, défaut voisin : le fichier d'extension était lu à travers un lien
+    (son contenu, pris dehors, s'affichait comme extension du schéma). Il n'existe pas."""
+    rel = extend_path_of("schemas/x.schema.yaml")
+    tree = linked_tree(tmp_path, files={}, links={rel: "{secret}"})
+    (tree.secret).write_text("a: secret\n", encoding="utf-8")
+    tree.outside_files["secret.env"] = "a: secret\n"
+    assert read_extend(tree.root, "schemas/x.schema.yaml") == {}
     assert tree.intact()
 
 

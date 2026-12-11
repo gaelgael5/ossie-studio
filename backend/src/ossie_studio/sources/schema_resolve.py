@@ -48,6 +48,7 @@ import yaml
 from ossie_studio.parsers.application import is_extend_name, key_of
 from ossie_studio.parsers.base import OutputAction
 from ossie_studio.parsers.conventions import (
+    TYPE_ARITY_KEY,
     SchemaReadError,
     dump_schema,
     is_schema_name,
@@ -59,6 +60,9 @@ UNRESOLVED_KEY = "x-unresolved-type"
 REF_KEY = "$ref"
 # Langages (`x-language`) dont les noms de types ne tiennent pas compte de la casse.
 CASE_INSENSITIVE_LANGUAGES = frozenset({"apex"})
+# Langages où un même nom désigne plusieurs types selon le nombre d'arguments de type
+# (`Result`, `Result<T>`) ; leurs références portent `x-type-arity` (ticket 6cca030b).
+ARITY_LANGUAGES = frozenset({"csharp"})
 
 
 def is_schema_path(path: str) -> bool:
@@ -201,6 +205,8 @@ class _Candidate:
     title: str
     namespace: str
     project: str | None
+    # Nombre de paramètres de type du schéma (`x-generic-parameters`), 0 sans.
+    arity: int = 0
 
 
 @dataclass(frozen=True)
@@ -212,6 +218,9 @@ class RefContext:
     project: str | None = None
     # L'objet vient d'un langage insensible à la casse : ses références aussi.
     ignore_case: bool = False
+    # L'objet vient d'un langage où l'arité départage les homonymes (C#) : une
+    # référence sans `x-type-arity` y vise un type sans paramètre de type.
+    arity_aware: bool = False
 
 
 class SchemaIndex:
@@ -250,10 +259,13 @@ class SchemaIndex:
                 tuple(str(u) for u in usings) if isinstance(usings, list) else (),
                 project,
                 data.get("x-language") in CASE_INSENSITIVE_LANGUAGES,
+                data.get("x-language") in ARITY_LANGUAGES,
             )
             title = data.get("title")
             if isinstance(title, str) and title:
-                candidate = _Candidate(path, title, namespace, project)
+                generics = data.get("x-generic-parameters")
+                arity = len(generics) if isinstance(generics, list) else 0
+                candidate = _Candidate(path, title, namespace, project, arity)
                 self._by_name.setdefault(title, set()).add(path)
                 self._candidates.setdefault(title, []).append(candidate)
                 self._folded.setdefault(title.casefold(), []).append(candidate)
@@ -271,9 +283,10 @@ class SchemaIndex:
             return next(iter(candidates))
         return None
 
-    def resolve_in(self, name: str, context: RefContext) -> str | None:
-        """Cible de `name` vue depuis `context` : unique, ou départagée par
-        projets atteignables puis namespaces ; None s'il reste un doute."""
+    def resolve_in(self, name: str, context: RefContext, arity: int | None = None) -> str | None:
+        """Cible de `name` vue depuis `context` : unique, ou départagée par arité
+        (`arity`, nombre d'arguments de type écrits ; None : inconnu), projets
+        atteignables puis namespaces ; None s'il reste un doute."""
         if "<" in name:
             return None
         short = name.rsplit(".", 1)[-1]
@@ -295,6 +308,13 @@ class SchemaIndex:
             candidates = self._candidates.get(short, [])
             if "." in name:  # nom qualifié : la fin du nom complet doit correspondre
                 candidates = [c for c in candidates if f"{c.namespace}.{c.title}".endswith(name)]
+        if arity is not None and len(candidates) > 1:
+            # Ticket 6cca030b : `Result<int>` vise `Result<T>`, `Result` vise `Result`.
+            # Aucun homonyme de cette arité : la règle d'avant (comme dans un fichier,
+            # `parsers/csharp._known_key`), qui ne lie que s'il reste un seul candidat.
+            exact = [c for c in candidates if c.arity == arity]
+            if exact:
+                candidates = exact
         if len(candidates) <= 1:
             return candidates[0].path if candidates else None
         if context.project is not None:
@@ -327,9 +347,15 @@ def _resolve_node(
         return node
     name = node.get(UNRESOLVED_KEY)
     if isinstance(name, str) and REF_KEY not in node:
-        target = index.resolve_in(name, ctx)
+        written = node.get(TYPE_ARITY_KEY)
+        if isinstance(written, int) and not isinstance(written, bool):
+            arity: int | None = written
+        else:
+            arity = 0 if ctx.arity_aware else None
+        target = index.resolve_in(name, ctx, arity)
         if target is not None:
-            resolved = {k: v for k, v in node.items() if k != UNRESOLVED_KEY}
+            # L'arité ne servait qu'à trouver la cible : elle part avec le marqueur.
+            resolved = {k: v for k, v in node.items() if k not in (UNRESOLVED_KEY, TYPE_ARITY_KEY)}
             resolved[REF_KEY] = target
             counter[0] += 1
             return {k: _resolve_node(v, index, counter, ctx) for k, v in resolved.items()}

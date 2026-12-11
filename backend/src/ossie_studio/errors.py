@@ -182,6 +182,8 @@ ERROR_CODES: tuple[str, ...] = (
     "collect_failed",
     # Raw retiré pendant la collecte, qui abandonne (décision de Gael, ticket 4e64ba7b).
     "collect_raw_removed",
+    # Fichier du code descendu disparu pendant la lecture : rien d'écrit (ticket 96ac63ca).
+    "collect_source_changed",
     # Arrêt demandé quand la collecte inscrit déjà son résultat (ticket 3abe7ca7).
     "collect_stop_too_late",
     # Même nom, autres réglages qu'une source collectée dans l'espace (ticket e59f8a26).
@@ -384,6 +386,7 @@ ERROR_CODES: tuple[str, ...] = (
     "carto_gabarit_direction_unknown",
     "carto_gabarit_title_too_long",
     "carto_gabarit_cap_invalid",
+    "carto_fiche_failed",
     "carto_gabarit_not_found",
     "carto_property_hidden_required",
     "property_gauge_type",
@@ -523,6 +526,7 @@ ERROR_CODES: tuple[str, ...] = (
     "carto_property_exists",
     "publish_in_progress",
     "publish_not_ready",
+    "publish_fiche_failed",
     "branch_changed_conflict",
     "publish_credential_rejected",
     "shelve_not_allowed",

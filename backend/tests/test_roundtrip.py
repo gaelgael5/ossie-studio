@@ -14,7 +14,7 @@ import yaml
 from ruamel.yaml import YAML
 
 from ossie_studio.drafts.merge import merge_object, serialize
-from ossie_studio.roundtrip import render, update_json, update_yaml, write_document
+from ossie_studio.roundtrip import dump_yaml, render, update_json, update_yaml, write_document
 from ossie_studio.tree_guard import LinkedPathError, writing_under
 from tests.link_repo import linked_tree
 
@@ -509,10 +509,13 @@ _TEXTS = [
     *_TRIGGERS, *_AMBIGUOUS, "FR", "CRM Ventes", "é", "a: b", "", "x\ny", "- x", "#x", "true",
     "null", "~", "y", "N", "42", "010", "0x1F", "1_000", "2026-12-08", "=", ".inf", "1.",
 ]  # fmt: skip
-# Aucun des nombres que ruamel lit dans un déclencheur (`08` -> 8, `1e3` -> 1000.0) :
-# quand un tel nombre remplace le texte, l'ancienne écriture est gardée (défaut voisin,
-# hors du ticket e7237858 : il tient à la lecture de l'ancien texte, pas à l'écriture).
-_NUMBERS = [0, 1, -7, 42, 10**20, 1.5, 40.0, 1e22, 1e-07, 1.5e300, float("inf")]
+# Avec les nombres que ruamel lit dans un déclencheur (`08` -> 8, `1e3` -> 1000.0,
+# `0o17` -> 15, `+.5` -> 0.5, `010` -> 10) : un tel nombre qui remplace le texte se
+# relit nombre (ticket 89f17422).
+_NUMBERS = [
+    0, 1, -7, 42, 10**20, 1.5, 40.0, 1e22, 1e-07, 1.5e300, float("inf"),
+    8, 9, 1000.0, 15, 0.5, 10, 100000.0, 1500.0, 0.001, 0.006,
+]  # fmt: skip
 _KEYS = ["nom", "pays", "code", "mode", "liste", "sous", "on", "no", "yes", "off", "08", "1e3"]
 
 
@@ -609,3 +612,42 @@ def test_indentation_devinee_inchangee_sans_valeur_vide() -> None:
     old = "valeurs:\n    -   a\n    -   b\nnom: x\n"
     out = update_yaml(old, {"valeurs": ["a", "b", "c"], "nom": "x"}, _fresh)
     assert out == "valeurs:\n    -   a\n    -   b\n    -   c\nnom: x\n"
+
+
+# --- Ancien texte que les deux lectures ne lisent pas pareil (ticket 89f17422) --------
+# ruamel (YAML 1.2) lit `08` comme 8, PyYAML (YAML 1.1, la lecture de l'application)
+# comme le texte « 08 ». Quand un nombre égal pour ruamel remplaçait un tel texte, le
+# nœud d'origine était gardé : l'application relisait toujours le texte.
+@pytest.mark.parametrize(
+    ("written", "number"),
+    [
+        ("08", 8), ("09", 9), ("1e3", 1000.0), ("0o17", 15), ("+.5", 0.5), ("010", 10),
+        ("1.5e3", 1500.0),
+    ],
+)  # fmt: skip
+def test_nombre_qui_remplace_un_texte_lu_autrement_se_relit_nombre(
+    tmp_path: Path, written: str, number: float
+) -> None:
+    target = tmp_path / "f.yaml"
+    target.write_text(f"a: {written}\nb: x\n", encoding="utf-8")
+    write_document(target, {"a": number, "b": "x"}, dump_yaml)
+    _assert_read_back(target.read_text(encoding="utf-8"), {"a": number, "b": "x"})
+    # Dans une liste et sous une clé imbriquée, à côté d'une valeur inchangée.
+    target.write_text(f"l:\n- {written}\n- y\nm:\n  n: {written}\n", encoding="utf-8")
+    write_document(target, {"l": [number, "y"], "m": {"n": number}}, dump_yaml)
+    _assert_read_back(target.read_text(encoding="utf-8"), {"l": [number, "y"], "m": {"n": number}})
+
+
+def test_texte_lu_nombre_par_l_application_remplace_par_le_meme_texte() -> None:
+    """`12:30` nu : un texte pour ruamel, 750 pour PyYAML. Le document qui y met le texte
+    « 12:30 » change pour l'application : il s'écrit, entre guillemets."""
+    out = update_yaml("a: 12:30\nb: x\n", {"a": "12:30", "b": "x"}, dump_yaml)
+    _assert_read_back(out, {"a": "12:30", "b": "x"})
+
+
+def test_document_inchange_pour_les_deux_lectures_rendu_a_l_octet() -> None:
+    old = "# tête\na: 8   # nombre\nb: '08'\nc: 1.0e+3\nd: [1, 2]\n"
+    assert update_yaml(old, {"a": 8, "b": "08", "c": 1000.0, "d": [1, 2]}, dump_yaml) == old
+    # Seule la valeur modifiée bouge ; un texte lu pareil par les deux garde son écriture.
+    out = update_yaml(old, {"a": 9, "b": "08", "c": 1000.0, "d": [1, 2]}, dump_yaml)
+    assert _changed(old, out) == ["-a: 8   # nombre", "+a: 9   # nombre"]
