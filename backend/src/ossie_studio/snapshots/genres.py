@@ -30,6 +30,14 @@ du fichier de règles, `$.nom` par défaut), et les étiquettes d'un type de rel
 pas le seul `nom`. Un processus et une décision montrent le `nom` de l'objet
 (`referenced_objects`).
 
+Tout ce qui change l'image redemande le recalcul (ticket 88dbc03a, principe posé par Gael
+le 10 décembre 2026 : « une image exposée ne doit jamais devenir fausse en silence ») :
+l'empreinte d'un modèle compte aussi le texte fixe d'une règle, tout ce que les étiquettes
+d'un type dessinent et les attributs ArchiMate que le composant dessine
+(`DRAWN_ATTRIBUTES`) ; celle d'une décision, le motif de trait réglé pour le type de chaque
+nœud montré. Ces réglages vivent hors du document (`settings`) : une publication qui ne
+touche qu'eux retrouve les documents exposés qui les lisent (`watches`).
+
 Un diagramme de datasets (ticket 91a40b5e) n'est pas un fichier : son empreinte porte sur
 le contenu généré (`content`, `snapshots/classes.py`), il dépend des domaines qu'il lit
 (`domains`) et suit son fichier de mise en page quand il est renommé (`relocate`). Ce
@@ -52,6 +60,7 @@ from typing import Any
 
 import yaml
 
+from ossie_studio.cartographie.catalog import catalog
 from ossie_studio.cartographie.decision import (
     DECISION_SUFFIX,
     DECISIONS_DIR,
@@ -66,11 +75,17 @@ from ossie_studio.cartographie.diagram import (
     Rules,
     diagram_path,
     graphic_path,
+    is_valid_rules_path,
     parse_diagram,
     parse_rules,
 )
+from ossie_studio.cartographie.dmn_settings import (
+    DMN_SETTINGS_PATH,
+    DmnSettings,
+    parse_dmn_settings,
+)
 from ossie_studio.cartographie.errors import CartographieError
-from ossie_studio.cartographie.labels import parse_labels
+from ossie_studio.cartographie.labels import COMPONENT_KEY, TypeLabel, parse_labels
 from ossie_studio.cartographie.model import (
     OBJECTS_DIR,
     TYPES_DIR,
@@ -116,12 +131,16 @@ class Shown:
     introuvable par son type, l'objet se cherche par sa clé seule, comme à l'ouverture d'un
     processus ou d'une décision (`resolve_reference`) ; un modèle cite le fichier même.
     `paths` : les valeurs de l'objet que l'image écrit (son nom, ou ce que désignent la
-    règle du modèle et les étiquettes de son type)."""
+    règle du modèle et les étiquettes de son type). `style` : ce que les réglages de
+    l'espace dessinent de lui sans le lire dans l'objet (texte fixe et attribut fixés par la
+    règle, étiquettes de son type, motif de trait DMN, ticket 88dbc03a), en JSON stable ;
+    vide quand ils n'en dessinent rien."""
 
     key: str
     type: str = ""
     by_key: bool = True
     paths: tuple[str, ...] = (NAME_PATH,)
+    style: str = ""
 
 
 @dataclass(frozen=True)
@@ -147,6 +166,14 @@ class Genre:
     # Les objets de la cartographie dont l'image montre le nom à jour (ticket 540dbded),
     # lus dans le document sous la racine ; None : l'image n'en montre aucun.
     shows: Callable[[Path, str], list[Shown]] | None = None
+    # Les fichiers de réglage de l'espace que l'image du document lit sous la racine, hors
+    # de ses fichiers et des objets (ticket 88dbc03a : règles d'un modèle, étiquettes d'un
+    # type, personnalisation DMN) ; None : aucun.
+    settings: Callable[[Path, str], frozenset[str]] | None = None
+    # Un fichier de réglage dont la publication seule peut changer l'image d'un document de
+    # ce genre : les documents exposés du genre sont alors relus (`settings` garde ceux qui
+    # le lisent).
+    watches: Callable[[str], bool] | None = None
     # Un document généré (ticket 91a40b5e) : ce que son image montre, lu sous la racine,
     # dont l'empreinte est tirée à la place de celle des fichiers ; None : absent.
     content: Callable[[Path, str], bytes | None] | None = None
@@ -209,47 +236,129 @@ def _beside(folder: str) -> Callable[[str], str]:
     return lambda key: f"{folder}/{key.lower()}{EXTEND_SUFFIX}"
 
 
-def _model_shows(root: Path, slug: str) -> list[Shown]:
-    """Les objets qu'une vue du modèle dessine (nœuds et connexions), par le fichier que le
-    modèle charge pour chacun (`documents`), avec les chemins que le composant y lit pour
-    écrire le nœud ou le trait (`_ModelLabels`). Un objet chargé qu'aucune vue ne place
-    n'est pas dessiné."""
+def _model_drawn(root: Path, slug: str) -> tuple[str, list[tuple[str, str, bool]]] | None:
+    """Le fichier de règles d'un modèle et les objets que ses vues dessinent (nœuds et
+    connexions), par le fichier que le modèle charge pour chacun (`documents`) : (type,
+    nom du fichier, relation). Un objet chargé qu'aucune vue ne place n'est pas dessiné.
+    None : modèle illisible."""
     files = DiskFiles(root)
     rel = diagram_path(slug)
     try:
         diagram = parse_diagram(files.read_text(rel), rel)
     except (OSError, UnicodeDecodeError, CartographieError):
-        return []
+        return None
     nodes: set[str] = set()
     lines: set[str] = set()
     for view in diagram.views:
         nodes.update(node.element.lower() for _where, node in view.walk() if node.element)
         lines.update(c.relationship.lower() for c in view.connections)
-    labels = _ModelLabels(files, diagram.rules)
-    shown: list[Shown] = []
+    drawn: list[tuple[str, str, bool]] = []
     for doc in dict.fromkeys(diagram.documents):
         place = object_location(doc)
         if place is None or object_path(*place) != doc:
             continue
         type_slug, stem = place
         if stem in nodes or stem in lines:
-            paths = labels.paths(type_slug, relation=stem not in nodes)
-            shown.append(Shown(stem.upper(), type_slug, by_key=False, paths=paths))
+            drawn.append((type_slug, stem, stem not in nodes))
+    return diagram.rules, drawn
+
+
+def _model_shows(root: Path, slug: str) -> list[Shown]:
+    """Les objets qu'une vue du modèle dessine, avec ce que le composant y lit pour écrire
+    le nœud ou le trait et ce que les réglages y dessinent (`_ModelLabels`)."""
+    found = _model_drawn(root, slug)
+    if found is None:
+        return []
+    rules, drawn = found
+    labels = _ModelLabels(DiskFiles(root), rules)
+    shown: list[Shown] = []
+    for type_slug, stem, relation in drawn:
+        paths, style = labels.drawn(type_slug, relation=relation)
+        shown.append(Shown(stem.upper(), type_slug, by_key=False, paths=paths, style=style))
     return shown
 
 
+def _model_settings(root: Path, slug: str) -> frozenset[str]:
+    """Les fichiers de réglage que l'image d'un modèle lit (ticket 88dbc03a) : son fichier
+    de règles, et le fichier d'extension de chaque type de relation qu'il dessine (ses
+    étiquettes s'écrivent sur le trait)."""
+    found = _model_drawn(root, slug)
+    if found is None:
+        return frozenset()
+    rules, drawn = found
+    read = {_type_extend(type_slug) for type_slug, _stem, relation in drawn if relation}
+    if is_valid_rules_path(rules):
+        read.add(rules)
+    return frozenset(read)
+
+
+def _type_extend(type_slug: str) -> str:
+    return f"{TYPES_DIR}/{type_slug}{EXTEND_SUFFIX}"
+
+
+def _model_watches(path: str) -> bool:
+    """Un fichier de réglage dont la publication seule peut changer l'image d'un modèle :
+    un fichier de règles (celui qu'un modèle peut citer), ou le fichier d'extension d'un
+    type (ses étiquettes)."""
+    if is_valid_rules_path(path):
+        return True
+    stem = path.removeprefix(f"{TYPES_DIR}/").removesuffix(EXTEND_SUFFIX)
+    return path == _type_extend(stem) and is_valid_slug(stem)
+
+
+# Les attributs ArchiMate que urban-archimate 0.9.0 dessine, par type ArchiMate (ticket
+# 88dbc03a), lus dans le code du composant : le sens d'un accès donne les flèches du trait
+# (`typeOption` d'un `Access`), une association dirigée porte une flèche (`isDirected`), une
+# jonction « ou » est un disque vide et « et » un disque plein (`junctionType`, sinon la
+# propriété `jonction` de l'objet, `archimateTypeOf`). La force d'une influence
+# (`modifier`) est transmise mais pas dessinée (« TODO » du composant) : elle n'y est pas.
+# Un composant qui en dessine un de plus se suit ici.
+DRAWN_ATTRIBUTES = {"Access": "accessType", "Association": "isDirected", "Junction": "junctionType"}
+# Où le composant lit le genre d'une jonction quand sa règle ne le dit pas.
+JUNCTION_PATH = "$.proprietes.jonction"
+
+
+class _Bases:
+    """Le type ArchiMate de chaque type de l'espace, lu une fois dans son schéma ("" :
+    inconnu ou illisible)."""
+
+    def __init__(self, files: DiskFiles) -> None:
+        self.files = files
+        self._found: dict[str, str] = {}
+
+    def __call__(self, type_slug: str) -> str:
+        if type_slug not in self._found:
+            try:
+                found = parse_type(type_slug, self.files.read_text(type_path(type_slug)))
+                self._found[type_slug] = found.archimate
+            except (OSError, UnicodeDecodeError, CartographieError):
+                self._found[type_slug] = ""
+        return self._found[type_slug]
+
+
 class _ModelLabels:
-    """Ce que le composant écrit sur un nœud ou un trait d'un modèle : le `name` de la
-    règle de l'objet (bloc de son type, sinon de son type ArchiMate, sinon `defaut`, comme
-    `diagram.rule_block` ; `$.nom` sans fichier de règles lisible ni bloc `defaut`), et
-    pour une relation les étiquettes de son type (`x-etiquettes`, ticket 159bdc09), écrites
-    sur le trait. Seuls les chemins (`$.…`) comptent : un texte fixe ne dépend pas de
-    l'objet. Le fichier de règles et ceux d'un type se lisent une fois par modèle."""
+    """Ce que le composant dessine d'un nœud ou d'un trait d'un modèle, objet par objet.
+
+    - Le `name` de la règle de l'objet (bloc de son type, sinon de son type ArchiMate,
+      sinon `defaut`, comme `diagram.rule_block` ; `$.nom` sans fichier de règles lisible
+      ni bloc `defaut`) : un chemin se lit dans l'objet, un texte fixe s'écrit tel quel.
+    - Pour une relation, les étiquettes de son type (`x-etiquettes`, ticket 159bdc09),
+      écrites sur le trait avec leur rang, leur couleur, leur fond, leurs marges et leur
+      largeur.
+    - L'attribut ArchiMate dessiné de son type (`DRAWN_ATTRIBUTES`, ticket 88dbc03a), pris
+      dans le bloc que retient le composant (le premier trouvé, sans repli sur le suivant ;
+      la règle par défaut d'Ossie le lit dans la propriété de même nom que le catalogue,
+      `diagram.default_rule`).
+
+    `drawn` rend les chemins lus dans l'objet et, à part, ce que les réglages fixent (texte
+    fixe, attribut fixé par la règle, étiquettes) : vide quand ils ne fixent rien, pour que
+    l'empreinte d'un document qui ne dessine rien de tout cela ne change pas. Le fichier de
+    règles et ceux d'un type se lisent une fois par modèle."""
 
     def __init__(self, files: DiskFiles, rules_rel: str) -> None:
         self.files = files
         self.rules = self._rules(rules_rel)
-        self._archimate: dict[str, str] = {}
+        self._archimate_of = _Bases(files)
 
     def _rules(self, rel: str) -> Rules:
         try:
@@ -257,18 +366,12 @@ class _ModelLabels:
         except (OSError, UnicodeDecodeError, CartographieError):
             return Rules()
 
-    def _archimate_of(self, type_slug: str) -> str:
-        if type_slug not in self._archimate:
-            try:
-                found = parse_type(type_slug, self.files.read_text(type_path(type_slug)))
-                self._archimate[type_slug] = found.archimate
-            except (OSError, UnicodeDecodeError, CartographieError):
-                self._archimate[type_slug] = ""
-        return self._archimate[type_slug]
+    def _section(self, relation: bool) -> dict[str, dict[str, Any]]:
+        section = self.rules.relationships if relation else self.rules.elements
+        return {str(b.get("type")): b for b in section if isinstance(b, dict)}
 
     def _name(self, type_slug: str, relation: bool) -> object:
-        section = self.rules.relationships if relation else self.rules.elements
-        by_type = {str(b.get("type")): b for b in section if isinstance(b, dict)}
+        by_type = self._section(relation)
         for candidate in (type_slug, self._archimate_of(type_slug)):
             block = by_type.get(candidate) if candidate else None
             if block is not None and "name" in block:
@@ -276,35 +379,109 @@ class _ModelLabels:
         default = self.rules.default
         return default.get("name") if isinstance(default, dict) else NAME_PATH
 
-    def _labels(self, type_slug: str) -> list[str]:
+    def _attribute(self, type_slug: str, relation: bool, attribute: str) -> object:
+        """La valeur (chemin ou texte fixe) d'où le composant tire l'attribut ; None :
+        aucune, rien n'est dessiné d'après l'objet."""
+        by_type = self._section(relation)
+        block: dict[str, Any] | None = None
+        for candidate in (type_slug, self._archimate_of(type_slug)):
+            if candidate and candidate in by_type:
+                block = by_type[candidate]
+                break
+        if block is None:
+            block = self.rules.default
+        if block is None:
+            block = {attribute: _default_attribute(attribute)}
+        if attribute == "junctionType":
+            return block.get(attribute, JUNCTION_PATH)
+        return block.get(attribute)
+
+    def _labels(self, type_slug: str) -> list[TypeLabel]:
         try:
-            data = yaml.safe_load(self.files.read_text(f"{TYPES_DIR}/{type_slug}{EXTEND_SUFFIX}"))
-            found = parse_labels(data) if isinstance(data, dict) else []
+            data = yaml.safe_load(self.files.read_text(_type_extend(type_slug)))
+            return parse_labels(data) if isinstance(data, dict) else []
         except (OSError, UnicodeDecodeError, yaml.YAMLError, CartographieError):
             return []
-        return [label.value for label in found]
 
-    def paths(self, type_slug: str, *, relation: bool) -> tuple[str, ...]:
-        values = [self._name(type_slug, relation)]
+    def drawn(self, type_slug: str, *, relation: bool) -> tuple[tuple[str, ...], str]:
+        values: list[object] = []
+        fixed: dict[str, Any] = {}
+        name = self._name(type_slug, relation)
+        values.append(name)
+        if name is not None and not _is_path(name):
+            fixed["name"] = name
+        attribute = DRAWN_ATTRIBUTES.get(self._archimate_of(type_slug))
+        if attribute is not None:
+            source = self._attribute(type_slug, relation, attribute)
+            values.append(source)
+            if source is not None and not _is_path(source):
+                fixed[attribute] = source
         if relation:
-            values += self._labels(type_slug)
-        return tuple(dict.fromkeys(v for v in values if isinstance(v, str) and VALUE_PATH.match(v)))
+            labels = self._labels(type_slug)
+            values += [label.value for label in labels]
+            if labels:
+                fixed[COMPONENT_KEY] = [label.payload() for label in labels]
+        paths = tuple(dict.fromkeys(v for v in values if isinstance(v, str) and _is_path(v)))
+        style = json.dumps(fixed, sort_keys=True, ensure_ascii=False, default=str) if fixed else ""
+        return paths, style
+
+
+def _is_path(value: object) -> bool:
+    return isinstance(value, str) and VALUE_PATH.match(value) is not None
+
+
+def _default_attribute(exchange: str) -> str | None:
+    """Où la règle par défaut d'Ossie lit un attribut ArchiMate : la propriété que le
+    catalogue lui associe (`diagram.default_rule`)."""
+    for archimate_type in catalog().types.values():
+        for attribute in archimate_type.attributes:
+            if attribute.exchange == exchange:
+                return f"$.proprietes.{attribute.name}"
+    return None
+
+
+class _DmnMotifs:
+    """Le motif de trait que l'éditeur DMN réapplique à un nœud selon le type de l'objet
+    rattaché (ticket 88dbc03a) : celui que règle `cartographie/personnalisation/dmn.yaml`
+    pour son type ArchiMate (`decision_tools.dmn_type_styles`). Sa couleur, elle, est écrite
+    dans le fichier de la décision à la pose : elle n'y est pas. Le réglage se lit une fois
+    par document."""
+
+    def __init__(self, files: DiskFiles) -> None:
+        self._archimate_of = _Bases(files)
+        try:
+            settings = parse_dmn_settings(yaml.safe_load(files.read_text(DMN_SETTINGS_PATH)))
+        except (OSError, UnicodeDecodeError, yaml.YAMLError):
+            settings = DmnSettings()
+        self.motifs = {name: s.motif for name, s in settings.styles.items() if s.motif}
+
+    def style(self, type_slug: str) -> str:
+        motif = self.motifs.get(self._archimate_of(type_slug)) if type_slug else None
+        return json.dumps({"motif": motif}) if motif else ""
 
 
 def _references(
-    parse: Callable[[str], Any], path: Callable[[str], str], undrawn: frozenset[str]
+    parse: Callable[[str], Any],
+    path: Callable[[str], str],
+    undrawn: frozenset[str],
+    *,
+    motifs: bool = False,
 ) -> Callable[[Path, str], list[Shown]]:
     """Les objets rattachés aux éléments d'un fichier BPMN ou DMN, dont le composant remet
     le nom à jour (`references`). Les rattachements `undrawn` portent sur un élément que le
     dessin ne trace pas (processus métier détaillé, collaboration, objet détaillé d'une
-    décision) : leur nom ne change pas l'image."""
+    décision) : leur nom ne change pas l'image. `motifs` : le motif de trait réglé pour le
+    type de chacun (`_DmnMotifs`)."""
 
     def shows(root: Path, key: str) -> list[Shown]:
+        files = DiskFiles(root)
         try:
-            found = parse(DiskFiles(root).read_text(path(key)))
+            found = parse(files.read_text(path(key)))
         except (OSError, UnicodeDecodeError, ValueError, CartographieError):
             return []
-        return [Shown(r.key, r.type) for r in found.references if r.kind not in undrawn]
+        refs = [r for r in found.references if r.kind not in undrawn]
+        styles = _DmnMotifs(files) if motifs and refs else None
+        return [Shown(r.key, r.type, style=styles.style(r.type) if styles else "") for r in refs]
 
     return shows
 
@@ -327,6 +504,8 @@ GENRES: dict[str, Genre] = {
             _key_in(MODELS_DIR, (MODEL_SUFFIX, GRAPHIC_SUFFIX), is_valid_slug),
             has_views=True,
             shows=_model_shows,
+            settings=_model_settings,
+            watches=_model_watches,
         ),
         # Ticket f67dbc4b : le Mermaid et son annexe ; les pointeurs vont dans l'annexe. Le
         # nom, le rattachement et l'origine sont des clés d'Ossie que le composant ne
@@ -362,7 +541,11 @@ GENRES: dict[str, Genre] = {
             _upper_key,
             _key_in(DECISIONS_DIR, (DECISION_SUFFIX,), is_valid_key, str.upper),
             canonical=str.upper,
-            shows=_references(parse_decision, decision_path, frozenset({"definitions"})),
+            shows=_references(
+                parse_decision, decision_path, frozenset({"definitions"}), motifs=True
+            ),
+            settings=lambda _root, _key: frozenset({DMN_SETTINGS_PATH}),
+            watches=lambda path: path == DMN_SETTINGS_PATH,
         ),
         # Ticket 91a40b5e : le diagramme d'un domaine, d'un dataset ou un diagramme ajouté.
         # Se lit avec les droits de ses écrans (`curation:read`) ; ses GUID vont dans sa
@@ -472,7 +655,9 @@ def fingerprint(root: Path, genre: Genre, key: str) -> str | None:
         digest.update(b"\0")
     if genre.shows is not None:
         # Ticket 540dbded : ce que l'image écrit de chaque objet montré (son nom, ou les
-        # valeurs que désignent la règle du modèle et les étiquettes), ou son absence.
+        # valeurs que désignent la règle du modèle et les étiquettes), ou son absence ; et
+        # ce que les réglages en dessinent (ticket 88dbc03a), seulement s'ils en dessinent
+        # quelque chose : l'empreinte des autres documents ne change pas.
         digest.update(b"\x02noms\0")
         for spot, place, values in shown_names(root, genre, key):
             digest.update(f"{spot.type}/{spot.key}\0{place or ''}\0".encode())
@@ -483,6 +668,8 @@ def fingerprint(root: Path, genre: Genre, key: str) -> str | None:
             else:
                 for shown_path, value in zip(spot.paths, values, strict=True):
                     digest.update(f"{shown_path}\0{value}\0".encode())
+            if spot.style:
+                digest.update(b"\x03" + spot.style.encode())
             digest.update(b"\0")
     return digest.hexdigest()
 
