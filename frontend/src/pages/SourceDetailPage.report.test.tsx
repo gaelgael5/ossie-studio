@@ -16,7 +16,7 @@ const REPORT: CollectReport = {
   read: 3,
   retained: 3,
   duration_ms: 12,
-  errors: [{ source: 'soap/v2.wsdl', cause: 'wsdl20_unsupported', detail: 'WSDL 2.0' }],
+  errors: [{ source: 'soap/casse.wsdl', cause: 'syntax', detail: 'ligne 3' }],
   notes: [
     { source: 'soap/commandes.wsdl', cause: 'external_import', detail: 'types/commun.xsd' },
     { source: 'api/schema.graphql', cause: 'unresolved_type', detail: 'Money' },
@@ -39,8 +39,8 @@ describe('ReportCard — avertissements', () => {
     expect(within(notes).getByText('types/commun.xsd')).toBeInTheDocument()
     expect(within(notes).getByText(/Import externe non suivi/)).toBeInTheDocument()
     expect(within(notes).getByText(/Type introuvable dans le contrat/)).toBeInTheDocument()
-    expect(within(notes).queryByText('soap/v2.wsdl')).not.toBeInTheDocument()
-    expect(screen.getByText(/WSDL 2.0 n’est pas pris en charge/)).toBeInTheDocument()
+    expect(within(notes).queryByText('soap/casse.wsdl')).not.toBeInTheDocument()
+    expect(screen.getByText(/Le parseur n’a pas pu lire ce fichier/)).toBeInTheDocument()
   })
 
   it('n’affiche rien sans avertissement (ancien compte rendu sans « notes »)', () => {

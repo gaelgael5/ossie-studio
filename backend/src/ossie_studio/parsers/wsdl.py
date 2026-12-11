@@ -1,10 +1,10 @@
-"""Parseur `wsdl` : les contrats WSDL 1.1 d'une source Git (ticket e98c93a1, epic
-« Contrats — espace Contrats et formats GraphQL / WSDL »). Aligné sur le parseur
-`openapi` (Gael : « on aligne ») :
+"""Parseur `wsdl` : les contrats WSDL 1.1 et 2.0 d'une source Git (ticket e98c93a1, epic
+« Contrats — espace Contrats et formats GraphQL / WSDL » ; WSDL 2.0 : ticket 9ea15661).
+Aligné sur le parseur `openapi` (Gael : « on aligne ») :
 
 - **reconnu par son contenu** : un XML dont la racine est `definitions` dans l'espace
-  de noms WSDL 1.1 ; un WSDL 2.0 (`description`) est trouvé mais non pris en charge ;
-  les autres XML sont ignorés en silence ;
+  de noms WSDL 1.1, ou `description` dans celui du WSDL 2.0 ; les autres XML sont
+  ignorés en silence ;
 - **un schéma raw par** type complexe ou élément XSD de premier niveau de la section
   `types`, converti en JSON Schema 2020-12 (types XSD de base vers leurs équivalents,
   `minOccurs="0"` → propriété facultative, `maxOccurs` > 1 → `array`) ;
@@ -12,12 +12,32 @@
   éléments et types de ses messages ;
 - **identité par le chemin** du fichier dans le dépôt, extension comprise ;
 - un `xsd:import` / `xsd:include` externe, ou un type introuvable, n'est pas suivi : le
-  schéma garde un `x-unresolved-type`, et la collecte le signale dans son compte rendu.
+  schéma garde un `x-unresolved-type`, et la collecte le signale dans son compte rendu ;
+- **les groupes réutilisables** (`xs:group`, `xs:attributeGroup`, ticket dd80c797) sont
+  dépliés à l'endroit où ils sont cités, avec les mêmes règles que des champs écrits là :
+  les `minOccurs` / `maxOccurs` de la référence valent pour tout le groupe, et un groupe
+  cité dans un `xs:choice` (ou qui en est un) rend ses champs « au choix ». Un groupe n'est
+  pas un type : il n'a pas de schéma à lui. Un groupe absent du fichier laisse un
+  `x-unresolved-type` dans l'`allOf` du type qui le cite (signalé comme un type
+  introuvable) ; un groupe qui se cite lui-même, directement ou non, est déplié une fois.
 
 Le modèle (`Wsdl`) porte aussi, pour la lecture facile d'un contrat WSDL (ticket docflow
 48c488ed), les services et leurs adresses, les liaisons (protocole, style, actions SOAP),
 le détail des opérations (documentation, messages d'entrée et de sortie, fautes) et les
 parties des messages. Ces champs s'ajoutent sans changer les autres.
+
+**WSDL 2.0** (ticket 9ea15661) : un lecteur à part (`_read_wsdl20`) remplit le même modèle,
+pour que la collecte, le dépôt d'une version, les opérations du contrat et la lecture facile
+le lisent sans le savoir. Les `types` XSD sont les mêmes qu'en 1.1. Une `interface` tient
+lieu de `portType` (les interfaces qu'elle étend sont notées, `extends`) ; il n'y a plus de
+`message` : l'entrée, la sortie et les fautes (déclarées sur l'interface, citées par
+`infault` / `outfault`) citent un élément XSD, rangé comme un message à une partie du nom de
+l'élément, ou un contenu spécial (`#any`, `#none`, `#other`). Une opération garde son motif
+d'échange (`pattern`, `in-out` quand il manque, comme le dit la norme). La liaison dit son
+protocole par son `type` (SOAP, avec `wsoap:version`, 1.2 par défaut ; HTTP) et ses actions
+SOAP (`wsoap:action`) ; un `endpoint` tient lieu de `port`. Les opérations notées en
+`x-used-by` sont celles que chaque interface déclare elle-même (`Interface.opération`) ; les
+imports WSDL 2.0 (`import`, `include`) ne sont pas suivis, comme en 1.1.
 
 Lecture XML sûre : `defusedxml` refuse les entités et les DTD, puis `lxml` (sans
 entités, sans réseau) lit les préfixes des noms qualifiés.
@@ -50,10 +70,18 @@ from ossie_studio.parsers.conventions import dump_schema, schema_file
 from ossie_studio.parsers.openapi import FoundContract, path_prefix
 
 WSDL_PARSER_ID = "wsdl"
-WSDL_PARSER_VERSION = "1.0"
+# 1.1 : groupes réutilisables dépliés (ticket dd80c797) : les WSDL déjà collectés sont relus
+# une fois.
+WSDL_PARSER_VERSION = "1.1"
 _REPO_GLOBS = ["**/*.wsdl", "**/*.xml"]
 WSDL11_NS = "http://schemas.xmlsoap.org/wsdl/"
 WSDL20_NS = "http://www.w3.org/ns/wsdl"
+WSDL20_SOAP_NS = "http://www.w3.org/ns/wsdl/soap"
+WSDL20_HTTP_NS = "http://www.w3.org/ns/wsdl/http"
+# Motif d'échange d'une opération WSDL 2.0 quand l'attribut `pattern` manque.
+WSDL20_DEFAULT_PATTERN = f"{WSDL20_NS}/in-out"
+# Contenus spéciaux d'une entrée, d'une sortie ou d'une faute WSDL 2.0 (`element="#any"`).
+WSDL20_CONTENTS = {"#any": "any", "#none": "none", "#other": "other"}
 XSD_NS = "http://www.w3.org/2001/XMLSchema"
 SOAP11_NS = "http://schemas.xmlsoap.org/wsdl/soap/"
 SOAP12_NS = "http://schemas.xmlsoap.org/wsdl/soap12/"
@@ -115,7 +143,7 @@ def _root_kind(text: str) -> str | None:
 
 
 def sniff_contract(path: str, raw: bytes) -> str | None:
-    """`wsdl` (pris en charge), `wsdl20` (trouvé, non pris en charge) ou None."""
+    """`wsdl` (WSDL 1.1), `wsdl20` (WSDL 2.0) ou None."""
     if not path.lower().endswith((".wsdl", ".xml")):
         return None
     try:
@@ -128,8 +156,8 @@ def sniff_contract(path: str, raw: bytes) -> str | None:
 
 
 def _load(raw: bytes) -> Any:
-    """La racine lxml d'un WSDL 1.1, après le contrôle de `defusedxml`. Lève
-    ParserError « syntax » (illisible, entités) ou « wsdl20_unsupported »."""
+    """La racine lxml d'un WSDL 1.1 ou 2.0, après le contrôle de `defusedxml`. Lève
+    ParserError « syntax » (illisible, entités, autre racine)."""
     try:
         text = raw.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
@@ -143,10 +171,10 @@ def _load(raw: bytes) -> Any:
     except etree.XMLSyntaxError as exc:
         raise ParserError("syntax", str(exc)) from None
     ns, name = local_name(root.tag)
-    if (ns, name) == (WSDL20_NS, "description"):
-        raise ParserError("wsdl20_unsupported", "WSDL 2.0")
-    if (ns, name) != (WSDL11_NS, "definitions"):
-        raise ParserError("syntax", "racine definitions WSDL 1.1 attendue")
+    if (ns, name) not in ((WSDL11_NS, "definitions"), (WSDL20_NS, "description")):
+        raise ParserError(
+            "syntax", "racine definitions (WSDL 1.1) ou description (WSDL 2.0) attendue"
+        )
     return root
 
 
@@ -168,7 +196,9 @@ class WsdlMessageRef:
     """L'entrée, la sortie ou une faute d'une opération : son nom et le message qu'elle porte."""
 
     name: str
-    message: str  # nom local du message
+    message: str  # nom local du message ; vide : faute WSDL 2.0 non déclarée
+    # WSDL 2.0 : contenu spécial (`any`, `none`, `other`, cf. `WSDL20_CONTENTS`), sans message.
+    content: str = ""
 
 
 @dataclass
@@ -178,13 +208,17 @@ class WsdlOperation:
     input: WsdlMessageRef | None = None
     output: WsdlMessageRef | None = None
     faults: list[WsdlMessageRef] = field(default_factory=list)
+    pattern: str = ""  # WSDL 2.0 : URI du motif d'échange
 
 
 @dataclass
 class WsdlPortType:
+    """Un `portType` WSDL 1.1, ou une `interface` WSDL 2.0."""
+
     name: str
     documentation: str
     operations: list[WsdlOperation] = field(default_factory=list)
+    extends: list[str] = field(default_factory=list)  # WSDL 2.0 : interfaces étendues
 
 
 @dataclass
@@ -213,9 +247,13 @@ class WsdlService:
 @dataclass
 class Wsdl:
     name: str
+    version: str = "1.1"  # « 1.1 » ou « 2.0 »
     complex_types: dict[str, Any] = field(default_factory=dict)  # nom -> nœud lxml
     simple_types: dict[str, Any] = field(default_factory=dict)
     elements: dict[str, Any] = field(default_factory=dict)
+    # Groupes réutilisables, nommés au niveau du schéma (ticket dd80c797).
+    groups: dict[str, Any] = field(default_factory=dict)  # `xs:group`
+    attribute_groups: dict[str, Any] = field(default_factory=dict)  # `xs:attributeGroup`
     imports: list[str] = field(default_factory=list)  # emplacements non suivis
     operations: list[tuple[str, set[str]]] = field(default_factory=list)
     # Pour la lecture facile (ticket 48c488ed).
@@ -231,6 +269,31 @@ def xsd_children(node: Any, name: str) -> list[Any]:
     return [c for c in node if local_name(c.tag) == (XSD_NS, name)]
 
 
+def occurs_optional(node: Any) -> bool:
+    """`minOccurs="0"`."""
+    return str(node.get("minOccurs") or "1") == "0"
+
+
+def occurs_many(node: Any) -> bool:
+    """`maxOccurs` au-delà de 1 (`unbounded` compris)."""
+    max_occurs = str(node.get("maxOccurs") or "1")
+    return max_occurs == "unbounded" or (max_occurs.isdigit() and int(max_occurs) > 1)
+
+
+GROUP = "group"
+ATTRIBUTE_GROUP = "attributeGroup"
+
+
+def cited_group(wsdl: Wsdl, node: Any) -> tuple[str, str, Any | None]:
+    """Le groupe cité par `<xs:group ref>` ou `<xs:attributeGroup ref>` : son nom tel
+    qu'écrit, son nom local et sa définition (None : absent du fichier). Un groupe et un
+    groupe d'attributs ont chacun leurs noms."""
+    ref = str(node.get("ref") or "")
+    local = qname_local(ref)
+    known = wsdl.groups if local_name(node.tag)[1] == GROUP else wsdl.attribute_groups
+    return ref, local, known.get(local)
+
+
 def _plain(nodes: Iterable[Any]) -> str:
     """Le texte de nœuds de documentation, balises ôtées, lignes et paragraphes gardés."""
     texts = []
@@ -242,9 +305,9 @@ def _plain(nodes: Iterable[Any]) -> str:
     return "\n\n".join(texts)
 
 
-def wsdl_documentation(node: Any) -> str:
+def wsdl_documentation(node: Any, ns: str = WSDL11_NS) -> str:
     """La documentation d'un nœud WSDL (`wsdl:documentation`), en texte."""
-    return _plain(c for c in node if local_name(c.tag) == (WSDL11_NS, "documentation"))
+    return _plain(c for c in node if local_name(c.tag) == (ns, "documentation"))
 
 
 def xsd_documentation(node: Any) -> str:
@@ -256,26 +319,41 @@ def xsd_documentation(node: Any) -> str:
     )
 
 
+def _schema(wsdl: Wsdl, schema: Any) -> None:
+    """Les types, éléments et groupes nommés d'un `xs:schema` de la section `types`, et
+    ses imports (non suivis)."""
+    wsdl.schema_namespaces.append(str(schema.get("targetNamespace") or ""))
+    for child in schema:
+        ns, kind = local_name(child.tag)
+        if ns != XSD_NS:
+            continue
+        name = str(child.get("name") or "")
+        if kind == "complexType" and name:
+            wsdl.complex_types[name] = child
+        elif kind == "simpleType" and name:
+            wsdl.simple_types[name] = child
+        elif kind == "element" and name:
+            wsdl.elements[name] = child
+        elif kind == GROUP and name:
+            wsdl.groups[name] = child
+        elif kind == ATTRIBUTE_GROUP and name:
+            wsdl.attribute_groups[name] = child
+        elif kind in ("import", "include", "redefine"):
+            wsdl.imports.append(_xsd_location(child, kind))
+
+
+def _xsd_location(node: Any, kind: str) -> str:
+    return str(node.get("schemaLocation") or node.get("namespace") or kind)
+
+
 def read_wsdl(raw: bytes) -> Wsdl:
     root = _load(raw)
+    if local_name(root.tag)[0] == WSDL20_NS:
+        return _read_wsdl20(root)
     wsdl = Wsdl(str(root.get("name") or ""), documentation=wsdl_documentation(root))
     for types in root.iter(f"{{{WSDL11_NS}}}types"):
         for schema in xsd_children(types, "schema"):
-            wsdl.schema_namespaces.append(str(schema.get("targetNamespace") or ""))
-            for child in schema:
-                ns, kind = local_name(child.tag)
-                if ns != XSD_NS:
-                    continue
-                name = str(child.get("name") or "")
-                if kind == "complexType" and name:
-                    wsdl.complex_types[name] = child
-                elif kind == "simpleType" and name:
-                    wsdl.simple_types[name] = child
-                elif kind == "element" and name:
-                    wsdl.elements[name] = child
-                elif kind in ("import", "include", "redefine"):
-                    location = child.get("schemaLocation") or child.get("namespace") or kind
-                    wsdl.imports.append(str(location))
+            _schema(wsdl, schema)
     for imported in root.iter(f"{{{WSDL11_NS}}}import"):
         wsdl.imports.append(str(imported.get("location") or imported.get("namespace") or "import"))
     # Messages : nom -> éléments et types de leurs parties.
@@ -370,6 +448,137 @@ def _binding(node: Any) -> WsdlBinding:
     return found
 
 
+# --- WSDL 2.0 (ticket 9ea15661) ----------------------------------------------------------
+
+
+def _wsdl20(node: Any, kind: str) -> list[Any]:
+    """Les enfants directs `kind` d'un nœud, dans l'espace de noms WSDL 2.0."""
+    return [c for c in node if local_name(c.tag) == (WSDL20_NS, kind)]
+
+
+def _read_wsdl20(root: Any) -> Wsdl:
+    """Un WSDL 2.0, dans le même modèle que le 1.1 : interfaces pour `port_types`,
+    éléments cités rangés comme des messages à une partie (du nom de l'élément),
+    `endpoint` pour `port`."""
+    services = _wsdl20(root, "service")
+    interfaces = _wsdl20(root, "interface")
+    named = [str(n.get("name") or "") for n in (root, *services, *interfaces)]
+    wsdl = Wsdl(
+        next((n for n in named if n), ""),
+        version="2.0",
+        documentation=wsdl_documentation(root, WSDL20_NS),
+    )
+    for types in _wsdl20(root, "types"):
+        for child in types:
+            ns, kind = local_name(child.tag)
+            if (ns, kind) == (XSD_NS, "schema"):
+                _schema(wsdl, child)
+            elif ns == XSD_NS and kind in ("import", "include"):
+                wsdl.imports.append(_xsd_location(child, kind))
+    for kind in ("import", "include"):
+        for imported in _wsdl20(root, kind):
+            wsdl.imports.append(str(imported.get("location") or imported.get("namespace") or kind))
+    for interface in interfaces:
+        name = str(interface.get("name") or "")
+        # Fautes déclarées sur l'interface : nom -> élément (ou contenu spécial ; sans
+        # `element`, la norme vaut `#other`).
+        faults = {
+            str(f.get("name") or ""): str(f.get("element") or "#other")
+            for f in _wsdl20(interface, "fault")
+        }
+        port_type = WsdlPortType(
+            name,
+            wsdl_documentation(interface, WSDL20_NS),
+            extends=[qname_local(e) for e in str(interface.get("extends") or "").split()],
+        )
+        wsdl.port_types.append(port_type)
+        for node in _wsdl20(interface, "operation"):
+            operation = _operation20(wsdl, node, faults)
+            port_type.operations.append(operation)
+            refs = [operation.input, operation.output, *operation.faults]
+            used = {ref.message for ref in refs if ref is not None and ref.message}
+            wsdl.operations.append((f"{name}.{operation.name}", used))
+    for binding in _wsdl20(root, "binding"):
+        found = _binding20(binding)
+        wsdl.bindings[found.name] = found
+    for service in services:
+        ports = [
+            WsdlPort(
+                name=str(endpoint.get("name") or ""),
+                binding=qname_local(str(endpoint.get("binding") or "")),
+                address=str(endpoint.get("address") or ""),
+            )
+            for endpoint in _wsdl20(service, "endpoint")
+        ]
+        wsdl.services.append(
+            WsdlService(
+                str(service.get("name") or ""), wsdl_documentation(service, WSDL20_NS), ports
+            )
+        )
+    return wsdl
+
+
+def _message20(wsdl: Wsdl, name: str, element: str) -> WsdlMessageRef:
+    """L'entrée, la sortie ou une faute qui cite `element` : un élément XSD, rangé comme
+    un message à une partie du nom de l'élément, ou un contenu spécial."""
+    if element in WSDL20_CONTENTS:
+        return WsdlMessageRef(name, "", content=WSDL20_CONTENTS[element])
+    local = qname_local(element)
+    wsdl.messages.setdefault(local, [WsdlPart("", "element", local, False)])
+    return WsdlMessageRef(name, local)
+
+
+def _operation20(wsdl: Wsdl, node: Any, faults: dict[str, str]) -> WsdlOperation:
+    found = WsdlOperation(
+        str(node.get("name") or ""),
+        wsdl_documentation(node, WSDL20_NS),
+        pattern=str(node.get("pattern") or WSDL20_DEFAULT_PATTERN),
+    )
+    for child in node:
+        ns, kind = local_name(child.tag)
+        if ns != WSDL20_NS:
+            continue
+        if kind in ("input", "output"):
+            # Sans `element`, la norme vaut `#other`.
+            ref = _message20(wsdl, "", str(child.get("element") or "#other"))
+            if kind == "input" and found.input is None:
+                found.input = ref
+            elif kind == "output" and found.output is None:
+                found.output = ref
+        elif kind in ("infault", "outfault"):
+            fault = qname_local(str(child.get("ref") or ""))
+            if not fault or any(f.name == fault for f in found.faults):
+                continue
+            element = faults.get(fault)
+            found.faults.append(
+                WsdlMessageRef(fault, "") if element is None else _message20(wsdl, fault, element)
+            )
+    return found
+
+
+def _binding20(node: Any) -> WsdlBinding:
+    """Une liaison WSDL 2.0 : protocole d'après son `type` (SOAP et sa version, HTTP) et
+    actions SOAP (`wsoap:action`) de ses opérations."""
+    kind = str(node.get("type") or "")
+    protocol = ""
+    if kind == WSDL20_SOAP_NS:
+        protocol = f"SOAP {node.get(f'{{{WSDL20_SOAP_NS}}}version') or '1.2'}"
+    elif kind == WSDL20_HTTP_NS:
+        protocol = "HTTP"
+    found = WsdlBinding(
+        name=str(node.get("name") or ""),
+        port_type=qname_local(str(node.get("interface") or "")),
+        protocol=protocol,
+        style="",
+    )
+    for operation in _wsdl20(node, "operation"):
+        action = operation.get(f"{{{WSDL20_SOAP_NS}}}action")
+        ref = qname_local(str(operation.get("ref") or ""))
+        if action and ref:
+            found.actions[ref] = str(action)
+    return found
+
+
 def qname_local(value: str) -> str:
     return value.rsplit(":", 1)[-1]
 
@@ -387,6 +596,17 @@ def _key(name: str) -> str:
     return "".join(c if c.isalnum() else "-" for c in name).strip("-").lower() or "type"
 
 
+@dataclass(frozen=True)
+class _Scope:
+    """Les règles qu'un groupe cité (`xs:group ref`) apporte à ses champs : facultatifs,
+    répétés, au choix. Elles valent pour tout ce que le groupe contient, et s'y combinent
+    avec celles des séquences et des choix imbriqués, comme dans la lecture facile."""
+
+    optional: bool = False
+    repeated: bool = False
+    choice: bool = False
+
+
 class _Converter:
     def __init__(self, wsdl: Wsdl, prefix: str) -> None:
         self.wsdl, self.prefix = wsdl, prefix
@@ -396,6 +616,10 @@ class _Converter:
             name: f"{_key(name)}-element" if name in wsdl.complex_types else _key(name)
             for name in wsdl.elements
         }
+        # Groupes en cours de dépliage (sorte, nom) : un groupe qui se cite n'est déplié
+        # qu'une fois. Groupes absents cités par le type en cours de conversion.
+        self.expanding: set[tuple[str, str]] = set()
+        self.missing: list[str] = []
 
     def type_dest(self, name: str) -> str:
         return schema_file(f"{self.prefix}-{_key(name)}")
@@ -451,64 +675,145 @@ class _Converter:
             return self.simple(simple_type)
         return {}
 
-    def particles(self, node: Any, properties: dict[str, Any], required: list[str]) -> None:
-        """Les éléments d'une séquence, d'un `all` ou d'un `choice` (imbriqués)."""
+    def particles(
+        self,
+        node: Any,
+        properties: dict[str, Any],
+        required: list[str],
+        scope: _Scope | None = None,
+    ) -> None:
+        """Les éléments d'une séquence, d'un `all` ou d'un `choice` (imbriqués), et ceux
+        des groupes cités. `scope` : les règles du groupe cité dans lequel on se trouve
+        (None hors de tout groupe : la lecture d'avant les groupes, inchangée)."""
         for child in node:
             ns, kind = local_name(child.tag)
             if ns != XSD_NS:
                 continue
             if kind in ("sequence", "all", "choice"):
-                self.particles(child, properties, required)
+                inner = (
+                    None
+                    if scope is None
+                    else _Scope(
+                        scope.optional or occurs_optional(child),
+                        scope.repeated or occurs_many(child),
+                        scope.choice or kind == "choice",
+                    )
+                )
+                self.particles(child, properties, required, inner)
+            elif kind == GROUP:
+                self.group(child, node, properties, required, scope or _Scope())
             elif kind == "element":
                 name = str(child.get("name") or qname_local(str(child.get("ref") or "")))
                 if not name:
                     continue
                 prop = self.element_schema(child)
-                max_occurs = str(child.get("maxOccurs") or "1")
-                if max_occurs == "unbounded" or (max_occurs.isdigit() and int(max_occurs) > 1):
+                if occurs_many(child) or (scope is not None and scope.repeated):
                     prop = {"type": "array", "items": prop}
                 properties[name] = prop
                 in_choice = local_name(node.tag)[1] == "choice"
-                if str(child.get("minOccurs") or "1") != "0" and not in_choice:
+                inherited = scope is not None and (scope.optional or scope.choice)
+                if not occurs_optional(child) and not in_choice and not inherited:
                     required.append(name)
 
+    def group(
+        self,
+        node: Any,
+        parent: Any,
+        properties: dict[str, Any],
+        required: list[str],
+        scope: _Scope,
+    ) -> None:
+        """Les champs d'un groupe cité (`<xs:group ref>`), dépliés à sa place."""
+        ref, local, target = cited_group(self.wsdl, node)
+        if not ref:
+            return
+        if target is None:
+            self.unresolved.add(ref)
+            self.missing.append(ref)
+            return
+        if (GROUP, local) in self.expanding:
+            return  # le groupe se cite : déjà déplié plus haut
+        inner = _Scope(
+            scope.optional or occurs_optional(node),
+            scope.repeated or occurs_many(node),
+            scope.choice or local_name(parent.tag)[1] == "choice",
+        )
+        self.expanding.add((GROUP, local))
+        try:
+            self.particles(target, properties, required, inner)
+        finally:
+            self.expanding.discard((GROUP, local))
+
     def attributes(self, node: Any, properties: dict[str, Any], required: list[str]) -> None:
-        for attribute in xsd_children(node, "attribute"):
-            name = str(attribute.get("name") or "")
+        """Les attributs, et ceux des groupes d'attributs cités, dans l'ordre du fichier."""
+        for child in node:
+            ns, kind = local_name(child.tag)
+            if ns != XSD_NS:
+                continue
+            if kind == ATTRIBUTE_GROUP:
+                self.attribute_group(child, properties, required)
+                continue
+            if kind != "attribute":
+                continue
+            name = str(child.get("name") or "")
             if not name:
                 continue
-            value = attribute.get("type")
-            prop = self.type_ref(attribute, str(value)) if value else {"type": "string"}
+            value = child.get("type")
+            prop = self.type_ref(child, str(value)) if value else {"type": "string"}
             properties[name] = {**prop, "x-xml-attribute": True}
-            if attribute.get("use") == "required":
+            if child.get("use") == "required":
                 required.append(name)
+
+    def attribute_group(self, node: Any, properties: dict[str, Any], required: list[str]) -> None:
+        ref, local, target = cited_group(self.wsdl, node)
+        if not ref:
+            return
+        if target is None:
+            self.unresolved.add(ref)
+            self.missing.append(ref)
+            return
+        if (ATTRIBUTE_GROUP, local) in self.expanding:
+            return
+        self.expanding.add((ATTRIBUTE_GROUP, local))
+        try:
+            self.attributes(target, properties, required)
+        finally:
+            self.expanding.discard((ATTRIBUTE_GROUP, local))
 
     def complex(self, node: Any) -> dict[str, Any]:
         properties: dict[str, Any] = {}
         required: list[str] = []
         base: dict[str, Any] | None = None
-        for content in (
-            *xsd_children(node, "complexContent"),
-            *xsd_children(node, "simpleContent"),
-        ):
-            for derived in (
-                *xsd_children(content, "extension"),
-                *xsd_children(content, "restriction"),
+        outer, self.missing = self.missing, []
+        try:
+            for content in (
+                *xsd_children(node, "complexContent"),
+                *xsd_children(node, "simpleContent"),
             ):
-                value = derived.get("base")
-                if value:
-                    if local_name(content.tag)[1] == "simpleContent":
-                        properties["value"] = self.type_ref(derived, str(value))
-                    else:
-                        base = self.type_ref(derived, str(value))
-                self.particles(derived, properties, required)
-                self.attributes(derived, properties, required)
-        self.particles(node, properties, required)
-        self.attributes(node, properties, required)
+                for derived in (
+                    *xsd_children(content, "extension"),
+                    *xsd_children(content, "restriction"),
+                ):
+                    value = derived.get("base")
+                    if value:
+                        if local_name(content.tag)[1] == "simpleContent":
+                            properties["value"] = self.type_ref(derived, str(value))
+                        else:
+                            base = self.type_ref(derived, str(value))
+                    self.particles(derived, properties, required)
+                    self.attributes(derived, properties, required)
+            self.particles(node, properties, required)
+            self.attributes(node, properties, required)
+            missing = list(dict.fromkeys(self.missing))
+        finally:
+            self.missing = outer
         out: dict[str, Any] = {"type": "object", "properties": properties}
         if required:
             out["required"] = required
-        return {"allOf": [base, out]} if base else out
+        # Un groupe absent du fichier : ses champs sont inconnus, le type le dit comme
+        # pour un type de base introuvable.
+        parts = ([base] if base else []) + [{"x-unresolved-type": m} for m in missing]
+        return {"allOf": [*parts, out]} if parts else out
 
     def documentation(self, node: Any) -> str:
         texts = [
@@ -524,8 +829,6 @@ def inspect_contract(path: str, raw: bytes) -> FoundContract | None:
     kind = sniff_contract(path, raw)
     if kind is None:
         return None
-    if kind == CONTRACT_WSDL20:
-        return FoundContract(path, "unsupported", error="wsdl20_unsupported", format="wsdl")
     try:
         wsdl = read_wsdl(raw)
     except ParserError as exc:
@@ -534,7 +837,7 @@ def inspect_contract(path: str, raw: bytes) -> FoundContract | None:
 
 
 def contract_schemas(path: str, raw: bytes) -> tuple[list[ParsedObject], list[ParseNote]]:
-    """Les schémas tirés d'un WSDL 1.1, et les notes du compte rendu (imports et types
+    """Les schémas tirés d'un WSDL 1.1 ou 2.0, et les notes du compte rendu (imports et types
     introuvables, non suivis)."""
     wsdl = read_wsdl(raw)
     prefix = path_prefix(path)
@@ -571,7 +874,7 @@ def contract_schemas(path: str, raw: bytes) -> tuple[list[ParsedObject], list[Pa
 
 
 class WsdlParser:
-    """Parseur `wsdl` d'une source Git : WSDL 1.1 reconnus par leur contenu,
+    """Parseur `wsdl` d'une source Git : WSDL 1.1 et 2.0 reconnus par leur contenu,
     identifiés par leur chemin, un schéma par type complexe ou élément."""
 
     id = WSDL_PARSER_ID
@@ -599,7 +902,7 @@ class WsdlParser:
             try:
                 found = read_wsdl(raw)
             except ParserError:
-                continue  # mal formé ou non pris en charge : signalé, pas copié
+                continue  # mal formé : signalé, pas copié
             contracts[path] = (
                 raw,
                 ContractFacts(title=found.name, operations=len(found.operations)),
@@ -615,7 +918,6 @@ class WsdlParser:
         return matches_globs(self.globs(), path.lower())
 
     def claims(self, path: str, content: bytes) -> bool:
-        # Un WSDL 2.0 est pris pour être signalé (« trouvé, non pris en charge »).
         return sniff_contract(path, content) is not None
 
     def parse(self, files: dict[str, bytes]) -> list[ParsedObject]:

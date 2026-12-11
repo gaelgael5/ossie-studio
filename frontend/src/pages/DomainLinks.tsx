@@ -15,30 +15,39 @@ import { refreshAfterDraftWrite } from '../draftRefresh'
 // qui porte la clé étrangère), un dataset `to` (côté un) et des paires de champs
 // déclarés (clé composée possible). Le serveur contrôle tout (même document,
 // mêmes longueurs, champs déclarés) ; l'écran ne fait que proposer les champs.
+// Le même formulaire s'ouvre depuis le diagramme du domaine (ticket 9493835b) : un lien
+// tracé d'une boîte à une autre le préremplit (`initial`).
 
 type Pair = { from: string; to: string }
 
-function blank(domain: DomainDetail): DomainRelationship {
+/** Les deux datasets d'une nouvelle relation : côté plusieurs (`from`), côté un (`to`). */
+export type RelationshipEnds = Pick<DomainRelationship, 'from_dataset' | 'to_dataset'>
+
+function blank(domain: DomainDetail, ends?: RelationshipEnds): DomainRelationship {
   const first = domain.datasets[0]?.name ?? ''
-  return { name: '', from_dataset: first, to_dataset: first, from_columns: [''], to_columns: [''] }
+  return { name: '', from_dataset: ends?.from_dataset ?? first, to_dataset: ends?.to_dataset ?? first, from_columns: [''], to_columns: [''] }
 }
 
-function RelationshipForm({
+/** Créer (`current` null, préremplie par `initial`) ou modifier une relation du domaine.
+ * `onDone(true)` une fois le domaine écrit ; `onDone(false)` à l'annulation. */
+export function RelationshipForm({
   spaceId,
   branchId,
   domain,
   current,
+  initial,
   onDone,
 }: {
   spaceId: string
   branchId: string
   domain: DomainDetail
   current: DomainRelationship | null
-  onDone: () => void
+  initial?: RelationshipEnds
+  onDone: (saved: boolean) => void
 }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const [draft, setDraft] = useState<DomainRelationship>(current ?? blank(domain))
+  const [draft, setDraft] = useState<DomainRelationship>(current ?? blank(domain, initial))
   const pairs: Pair[] = draft.from_columns.map((from, i) => ({ from, to: draft.to_columns[i] ?? '' }))
   const fieldsOf = (name: string) => domain.datasets.find((d) => d.name === name)?.fields.map((f) => f.name) ?? []
   const setPairs = (next: Pair[]) => setDraft({ ...draft, from_columns: next.map((p) => p.from), to_columns: next.map((p) => p.to) })
@@ -49,7 +58,7 @@ function RelationshipForm({
         : api.createDomainRelationship(spaceId, branchId, domain.name, draft),
     onSuccess: async () => {
       await refreshAfterDraftWrite(queryClient, ['domain']) // compteur du brouillon (ticket aa63e0f2)
-      onDone()
+      onDone(true)
     },
   })
   return (
@@ -130,7 +139,7 @@ function RelationshipForm({
       </div>
       <ErrorList messages={save.error ? errorMessages(t, save.error) : []} />
       <div className="row">
-        <button type="button" className="btn" onClick={onDone}>
+        <button type="button" className="btn" onClick={() => onDone(false)}>
           {t('cancelEdit')}
         </button>
         <BusyButton type="submit" className="btn btn-primary" busy={save.isPending} busyText={t('refSaveBusy')}>

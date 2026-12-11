@@ -20,6 +20,7 @@ import type {
   ClassErrorDetail,
   ClassExtend,
   ClassItem,
+  ClassRequestDetail,
   ClassSchemaResolver,
   ClassSelectDetail,
   UrbanClassElement,
@@ -47,6 +48,11 @@ import type {
 //   glisser, dans la même tâche que le changement : cette sélection-là est marquée
 //   (`afterMove`), pour qu'une page qui ouvre l'objet au clic ne le fasse pas après un
 //   glisser.
+// - Une page qui tient elle-même une partie de la structure (ticket 9493835b : les
+//   relations du domaine) reçoit chaque demande (`onRequest`) et dit si elle la prend ; elle
+//   l'exécute alors dans le domaine puis redessine, toujours sans `apply()`. Celles qu'elle
+//   ne prend pas sont refusées, avec son message (`refusedNote`). Le double-clic sur un
+//   élément du dessin lui est remis (`onOpen`) à la place du renommage du composant.
 // - Recherche d'une boîte ou d'une relation (Ctrl/Commande + F) et recadrage :
 //   `DiagramFrame`, commun à tous les diagrammes. L'élément trouvé est sélectionné comme
 //   par un clic (`urban-class-select`). La recherche est confiée à Ossie (délégué `search`,
@@ -74,6 +80,14 @@ interface Props {
   /** Quand l'utilisateur trace un lien (jamais en lecture seule) : le composant n'écrit
    *  rien, la page décide. */
   onConnect?: (detail: ClassConnectDetail) => void
+  /** Une demande de changer la structure (jamais en lecture seule) : `true` si la page la
+   *  prend (elle l'exécute elle-même), `false` pour la refuser. Absent : tout est refusé. */
+  onRequest?: (request: ClassRequestDetail) => boolean
+  /** Le message d'une demande refusée ; absent : « le diagramme est une vue ». */
+  refusedNote?: string
+  /** Double-clic sur un élément du dessin (boîte, relation…) : son identifiant. Présent,
+   *  le double-clic n'atteint plus le composant (pas de renommage sur place). */
+  onOpen?: (id: string) => void
   /** Une fois le diagramme ouvert : l'élément (export, positions). */
   onReady?: (element: UrbanClassElement) => void
 }
@@ -102,7 +116,15 @@ export function withCurrentPositions(element: UrbanClassElement, extend: ClassEx
   return { ...extend, items }
 }
 
-export function ClassDiagram({ mermaid, extend, version, label, readOnly = true, resolver, onSelect, onChange, onConnect, onReady }: Props) {
+/** L'identifiant de l'élément du dessin sous un événement venu de l'ombre du composant. */
+function itemUnder(event: Event): string | null {
+  for (const target of event.composedPath()) {
+    if (target instanceof Element && target.hasAttribute('data-item-id')) return target.getAttribute('data-item-id')
+  }
+  return null
+}
+
+export function ClassDiagram({ mermaid, extend, version, label, readOnly = true, resolver, onSelect, onChange, onConnect, onRequest, refusedNote, onOpen, onReady }: Props) {
   const { t } = useTranslation()
   const host = useRef<HTMLDivElement | null>(null)
   const element = useRef<UrbanClassElement | null>(null)
@@ -114,12 +136,13 @@ export function ClassDiagram({ mermaid, extend, version, label, readOnly = true,
   // Vrai le temps de la tâche qui suit un déplacement (voir `afterMove`).
   const moving = useRef(false)
   // Les rappels changent à chaque rendu : on garde les derniers sans recréer l'élément.
-  const latest = useRef({ resolver, onSelect, onChange, onConnect, onReady })
-  latest.current = { resolver, onSelect, onChange, onConnect, onReady }
+  const latest = useRef({ resolver, onSelect, onChange, onConnect, onRequest, onOpen, onReady })
+  latest.current = { resolver, onSelect, onChange, onConnect, onRequest, onOpen, onReady }
 
   useEffect(() => {
     let cancelled = false
     const container = host.current
+    const stop = new AbortController()
     setError(null)
     loadUrbanClass()
       .then(() => {
@@ -145,9 +168,12 @@ export function ClassDiagram({ mermaid, extend, version, label, readOnly = true,
           onSelect(detail?.items ?? [], { afterMove: moving.current })
         })
         created.addEventListener(CLASS_REQUEST_EVENT, (event) => {
-          // La structure appartient à l'hôte (2edcc93e) : refusée, jamais `apply()`.
+          // La structure appartient à l'hôte (2edcc93e) : jamais `apply()`. La page en prend
+          // une partie (9493835b) ; le reste est refusé.
           event.preventDefault()
-          setRefused(true)
+          const detail = (event as CustomEvent<ClassRequestDetail>).detail
+          const taken = detail ? (latest.current.onRequest?.(detail) ?? false) : false
+          setRefused(!taken)
         })
         created.addEventListener(CLASS_CHANGE_EVENT, () => {
           setRefused(false)
@@ -171,6 +197,20 @@ export function ClassDiagram({ mermaid, extend, version, label, readOnly = true,
         })
         container.replaceChildren(created)
         element.current = created
+        // Le double-clic est pris avant le composant (phase de capture, au-dessus de son
+        // ombre) quand la page l'ouvre elle-même : rien n'est renommé sur place.
+        container.addEventListener(
+          'dblclick',
+          (event) => {
+            const open = latest.current.onOpen
+            const id = open ? itemUnder(event) : null
+            if (!open || !id) return
+            event.stopPropagation()
+            event.preventDefault()
+            open(id)
+          },
+          { capture: true, signal: stop.signal },
+        )
         setOpened((n) => n + 1)
         setNavigator(classNavigator(created, linked))
       })
@@ -179,6 +219,7 @@ export function ClassDiagram({ mermaid, extend, version, label, readOnly = true,
       })
     return () => {
       cancelled = true
+      stop.abort()
       element.current = null
       setNavigator(null)
       container?.replaceChildren()
@@ -214,7 +255,7 @@ export function ClassDiagram({ mermaid, extend, version, label, readOnly = true,
       ) : null}
       {refused ? (
         <p className="muted small" role="status">
-          {t('classDiagramStructureRefused')}
+          {refusedNote ?? t('classDiagramStructureRefused')}
         </p>
       ) : null}
       <DiagramFrame className="class-diagram" label={label} hostRef={host} navigator={navigator} />

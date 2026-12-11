@@ -104,6 +104,14 @@ async function apiDownload(path: string, form: FormData): Promise<Blob> {
   return reached(() => response.blob())
 }
 
+/** Un fichier rendu par une lecture (GET) : la vue choisie pour la branche s'applique, comme
+ * pour `apiFetch` ; une erreur reste du JSON. */
+async function apiGetBlob(path: string): Promise<Blob> {
+  const response = await send(withDraftView(governancePath(path), 'GET'))
+  if (!response.ok) throw new ApiRequestError(apiErrorBody(await readJson(response), response.status), response.status)
+  return reached(() => response.blob())
+}
+
 export interface SessionUser {
   email: string
   role: string
@@ -1967,7 +1975,7 @@ export type AgentProfileBody = {
 
 export type FoundContract = {
   path: string
-  /** supported | unsupported (Swagger 2.0, WSDL 2.0) | invalid (mal formé) */
+  /** supported | unsupported (Swagger 2.0) | invalid (mal formé) */
   status: 'supported' | 'unsupported' | 'invalid'
   title: string
   version: string
@@ -2204,6 +2212,13 @@ export interface DomainDetail extends DomainSummary {
   metrics?: DomainMetric[]
   /** Types de champ proposés (liste d'Ossie 0.3), servis par le serveur. */
   datatypes: string[]
+}
+/** Document Ossie complet d'un domaine (ticket 02705240) : ses datasets consultables, ou
+ * ses datasets virtuels. */
+export type DomainOssieKind = 'consultable' | 'virtual'
+/** Nom du fichier téléchargé, le même que celui que le serveur donne (validé par Gael). */
+export function ossieDocumentName(domain: string, kind: DomainOssieKind): string {
+  return kind === 'consultable' ? `${domain}.ossie.yaml` : `${domain}.virtuel.ossie.yaml`
 }
 export interface DomainLink {
   id: string
@@ -5063,6 +5078,9 @@ export interface WsdlField {
   description: string
   restriction: WsdlRestriction | null
   fields: WsdlField[]
+  /** Un groupe cité mais absent du fichier (ticket dd80c797) : la ligne « champs du
+   * groupe », son nom (`name`, `type`) marqué « non décrit ». Absent sinon. */
+  group?: boolean
 }
 
 export type WsdlDerivation = 'extension' | 'restriction' | 'type' | ''
@@ -5091,7 +5109,14 @@ export interface WsdlMessage {
   /** Message cité mais absent du fichier. */
   undescribed: boolean
   parts: { name: string; type: ReadableTypeText; structure: WsdlStructure | null }[]
+  /** WSDL 2.0 (ticket 9ea15661) : contenu spécial (`#any`, `#none`, `#other`), sans parties. */
+  content?: WsdlContent
 }
+
+export type WsdlContent = 'any' | 'none' | 'other'
+
+/** Motifs d'échange WSDL 2.0 de la norme (`wsdlReadable.pattern.*`). */
+export const WSDL_PATTERNS = ['in-out', 'in-opt-out', 'in-only', 'robust-in-only', 'out-in', 'out-opt-in', 'out-only', 'robust-out-only'] as const
 
 export interface WsdlOperation {
   name: string
@@ -5103,6 +5128,10 @@ export interface WsdlOperation {
   input: WsdlMessage | null
   output: WsdlMessage | null
   faults: WsdlMessage[]
+  /** WSDL 2.0 : le motif d'échange (un de `WSDL_PATTERNS`, ou l'URI d'un autre motif). */
+  pattern?: string
+  /** WSDL 2.0 : opération reçue d'une interface étendue, qui la déclare. */
+  inherited?: string
 }
 
 export interface WsdlView {
@@ -5114,6 +5143,8 @@ export interface WsdlView {
   types: WsdlType[]
   /** Fichiers cités sans être lus. */
   imports: string[]
+  /** « 2.0 » pour un WSDL 2.0 (ticket 9ea15661) ; absent pour un WSDL 1.1. */
+  version?: string
 }
 
 // Lecture facile Avro (ticket c25b606e) : `backend/src/ossie_studio/contrats/pdf/avro.py`.
@@ -8224,6 +8255,11 @@ export const api = {
   getDomain: (spaceId: string, branchId: string, name: string) =>
     apiFetch<DomainDetail>(
       `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}`,
+    ),
+  // Document Ossie complet du domaine, assemblé à la demande et jamais écrit (ticket 02705240).
+  getDomainOssieDocument: (spaceId: string, branchId: string, name: string, kind: DomainOssieKind) =>
+    apiGetBlob(
+      `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}/ossie-document?kind=${kind}`,
     ),
   // `view` impose la vue lue (cliché d'un diagramme de datasets, ticket 91a40b5e) : la version
   // publiée pour le prendre, le brouillon pour le recalculer à la publication.

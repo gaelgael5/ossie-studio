@@ -1,0 +1,55 @@
+semantic_model:
+- datasets:
+  - fields:
+    - expression:
+        dialects:
+        - dialect: ANSI_SQL
+          expression: id
+      name: id
+    - expression:
+        dialects:
+        - dialect: ANSI_SQL
+          expression: produit_id
+      name: produit_id
+    - expression:
+        dialects:
+        - dialect: ANSI_SQL
+          expression: quantite
+      name: quantite
+    name: Lignes
+    primary_key:
+    - id
+    source: dbo.lignes
+  - description: Saisi à la main.
+    fields:
+    - expression:
+        dialects:
+        - dialect: ANSI_SQL
+          expression: id
+      name: id
+    - expression:
+        dialects:
+        - dialect: ANSI_SQL
+          expression: libelle
+      name: libelle
+    name: Produits
+    primary_key:
+    - id
+    source: dbo.produits
+  description: Des datasets consultables et virtuels.
+  metrics:
+  - expression:
+      dialects:
+      - dialect: ANSI_SQL
+        expression: SUM(Lignes.quantite)
+    name: quantite_totale
+  name: mixte
+  relationships:
+  - from: Lignes
+    from_columns:
+    - produit_id
+    name: lignes_produit
+    to: Produits
+    to_columns:
+    - id
+version: 0.1.1

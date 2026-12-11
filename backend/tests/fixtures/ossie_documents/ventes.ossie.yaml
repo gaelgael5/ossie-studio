@@ -1,0 +1,69 @@
+semantic_model:
+- datasets:
+  - description: Les commandes passées dans la boutique d'essai.
+    fields:
+    - description: Numéro de la commande
+      expression:
+        dialects:
+        - dialect: ANSI_SQL
+          expression: id
+      label: Identifiant
+      name: id
+    - expression:
+        dialects:
+        - dialect: ANSI_SQL
+          expression: client_id
+      name: client_id
+    - description: Montant toutes taxes comprises
+      expression:
+        dialects:
+        - dialect: ANSI_SQL
+          expression: montant
+      label: Montant
+      name: montant
+    - expression:
+        dialects:
+        - dialect: ANSI_SQL
+          expression: passee_le
+      name: passee_le
+    name: Commandes
+    primary_key:
+    - id
+    source: dbo.commandes
+    unique_keys:
+    - - id
+      - client_id
+  - fields:
+    - expression:
+        dialects:
+        - dialect: ANSI_SQL
+          expression: id
+      name: id
+    - expression:
+        dialects:
+        - dialect: ANSI_SQL
+          expression: nom
+      label: Nom
+      name: nom
+    name: Clients
+    primary_key:
+    - id
+    source: dbo.clients
+  description: Les ventes de la boutique d'essai.
+  metrics:
+  - description: Somme des montants des commandes.
+    expression:
+      dialects:
+      - dialect: ANSI_SQL
+        expression: SUM(Commandes.montant)
+    name: chiffre_affaires
+  name: ventes
+  relationships:
+  - from: Commandes
+    from_columns:
+    - client_id
+    name: commandes_client
+    to: Clients
+    to_columns:
+    - id
+version: 0.1.1

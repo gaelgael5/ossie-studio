@@ -219,6 +219,9 @@ ERROR_CODES: tuple[str, ...] = (
     "domain_name_taken",
     "domain_dataset_not_found",
     "domain_invalid",
+    # Document Ossie complet d'un domaine (ticket 02705240) : aucun dataset de la sorte
+    # demandée (la norme en demande au moins un).
+    "domain_ossie_empty",
     "dataset_name_taken",
     "relationship_cross_document",
     "relationship_columns_mismatch",

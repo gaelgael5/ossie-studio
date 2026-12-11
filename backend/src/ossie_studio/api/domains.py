@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import structlog
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from ossie_studio.api.branches import space_credentials
@@ -50,12 +50,14 @@ from ossie_studio.domains.documents import (
     Layout,
     Reference,
     Relationship,
+    assemble_ossie_document,
     delete_added_diagram,
     delete_domain,
     is_valid_domain_name,
     list_added_diagrams,
     list_domain_names,
     list_domains,
+    ossie_document_name,
     read_added_diagram,
     read_domain,
     read_layout,
@@ -420,6 +422,8 @@ def domain_api_error(exc: DomainError) -> ApiError:
         "class_diagram_object_invalid": 400,
         "class_diagram_name_invalid": 400,
         "class_diagram_name_taken": 409,
+        # Document Ossie complet (ticket 02705240) : aucun dataset de la nature demandée.
+        "domain_ossie_empty": 404,
     }
     code = exc.code if exc.code in known else "domain_invalid"
     return ApiError(code, status_code=known.get(exc.code, 400), detail=exc.detail)
@@ -691,6 +695,37 @@ async def get_branch_domain(
     except WorkdirError as exc:
         raise _workdir_error(exc) from None
     return _detail(domain, targets, states, explorer)
+
+
+@router.get("/{name}/ossie-document")
+async def get_domain_ossie_document(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    workdir: WorkdirDep,
+    _: CurationRead,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    name: str,
+    kind: Literal["consultable", "virtual"] = "consultable",
+) -> Response:
+    """Le document Ossie 0.1.1 complet du domaine (ticket docflow 02705240) : ses datasets
+    consultables (`kind=consultable`) ou virtuels (`kind=virtual`), leurs relations et leurs
+    métriques, assemblé à la demande depuis les fichiers du domaine dans le brouillon, et
+    jamais écrit. En pièce jointe, sous `<domaine>.ossie.yaml` ou
+    `<domaine>.virtuel.ossie.yaml`. Refus : `domain_not_found`, `domain_ossie_empty` (aucun
+    dataset de cette nature), ou la règle du domaine en cause (fichier écrit à la main)."""
+    consultable = kind == "consultable"
+
+    def read(root: Path, domain: Domain) -> str:
+        return assemble_ossie_document(domain, consultable)
+
+    text = await _diagram_read(conn, crypto, workdir, space_id, branch_id, name, read)
+    filename = ossie_document_name(name, consultable)
+    return Response(
+        content=text.encode("utf-8"),
+        media_type="application/yaml; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @router.get("/{name}/diagram")

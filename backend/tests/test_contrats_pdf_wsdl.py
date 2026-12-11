@@ -379,8 +379,9 @@ def test_documentation_sans_html_ni_image() -> None:
     ("text", "detail"),
     [
         ("<wsdl:definitions", "1.0 · "),
-        ('<description xmlns="http://www.w3.org/ns/wsdl"/>', "1.0 · WSDL 2.0"),
-        ("<autre/>", "1.0 · racine definitions WSDL 1.1 attendue"),
+        # Un WSDL 2.0 se lit (ticket 9ea15661) : seul un WSDL 2.0 mal formé est illisible.
+        ('<description xmlns="http://www.w3.org/ns/wsdl">', "1.0 · "),
+        ("<autre/>", "1.0 · racine definitions (WSDL 1.1) ou description (WSDL 2.0) attendue"),
     ],
 )
 def test_fichier_illisible(text: str, detail: str) -> None:
