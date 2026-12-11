@@ -409,9 +409,23 @@ def test_impacts_assets_contrats_et_domaines(tmp_path: Path) -> None:
         {"contract": "COMMANDES", "name": "API commandes", "kind": "version", "item": "v1"},
         {"contract": "COMMANDES", "name": "API commandes", "kind": "document", "item": "guide"},
     ]
+    # Chaque dataset dit son asset ; seul le dérivé qui le nomme est convertible en
+    # dataset manuel (ticket f131a8a5).
     assert impacts["datasets"] == [
-        {"domain": "ventes", "label": "Ventes", "dataset": "commandes"},
-        {"domain": "ventes", "label": "Ventes", "dataset": "brut"},
+        {
+            "domain": "ventes",
+            "label": "Ventes",
+            "dataset": "commandes",
+            "asset": "order.schema.yaml",
+            "convertible": True,
+        },
+        {
+            "domain": "ventes",
+            "label": "Ventes",
+            "dataset": "brut",
+            "asset": "order.schema.yaml",
+            "convertible": False,
+        },
     ]
     empty = source_impacts(tmp_path, "inconnue").payload()
     assert empty == {"assets": [], "contracts": [], "datasets": []}

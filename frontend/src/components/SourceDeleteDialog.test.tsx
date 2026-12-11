@@ -12,16 +12,18 @@ const FULL = {
     { path: 'order.schema.yaml', enriched: true },
   ],
   contracts: [{ contract: 'COMMANDES', name: 'API commandes', kind: 'version', item: 'v1' }],
-  datasets: [{ domain: 'ventes', label: 'Ventes', dataset: 'commandes' }],
+  datasets: [{ domain: 'ventes', label: 'Ventes', dataset: 'commandes', asset: 'order.schema.yaml', convertible: true }],
 }
 
 function setup(impacts: unknown, capabilities: string[] = []) {
   const calls: { method: string; path: string }[] = []
+  const bodies: Record<string, unknown> = {}
   vi.stubGlobal(
     'fetch',
     vi.fn((path: string, init?: RequestInit) => {
       const method = init?.method ?? 'GET'
       calls.push({ method, path })
+      if (init?.body) bodies[`${method} ${path}`] = JSON.parse(String(init.body))
       if (method === 'DELETE') return Promise.resolve({ ok: true, status: 204, text: () => Promise.resolve('') })
       const body =
         path === `${BASE}/impacts`
@@ -41,7 +43,7 @@ function setup(impacts: unknown, capabilities: string[] = []) {
       </MemoryRouter>
     </QueryClientProvider>,
   )
-  return { calls, onClose, onDeleted }
+  return { calls, bodies, onClose, onDeleted }
 }
 
 afterEach(() => vi.unstubAllGlobals())
@@ -56,7 +58,7 @@ describe('Supprimer une source : ce qui en dépend (ticket 298a55a5)', () => {
     )
     expect(screen.getByText('1 élément de contrat pointera vers une source absente')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'API commandes' })).toHaveAttribute('href', '/contrats/COMMANDES')
-    expect(screen.getByText('1 dataset de domaine sera signalé')).toBeInTheDocument()
+    expect(screen.getByText('1 dataset de domaine tiré de cette source')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Ventes' })).toHaveAttribute('href', '/domaines/ventes')
     expect(screen.getByText(/La suppression reste possible/)).toBeInTheDocument()
     await userEvent.setup().click(screen.getByRole('button', { name: 'Supprimer la source' }))
@@ -109,5 +111,56 @@ describe('Supprimer une source : migrer les contrats liés (ticket 8557af9d)', (
     await screen.findByText('1 élément de contrat pointera vers une source absente')
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
     expect(screen.getByText(/la publication sera refusée/)).toBeInTheDocument()
+  })
+})
+
+describe('Supprimer une source : transformer en datasets manuels (ticket f131a8a5)', () => {
+  const TWO = {
+    assets: [{ path: 'order.schema.yaml', enriched: false }],
+    contracts: [],
+    datasets: [
+      { domain: 'ventes', label: 'Ventes', dataset: 'Order', asset: 'order.schema.yaml', convertible: true },
+      { domain: 'logistique', label: 'Logistique', dataset: 'Order', asset: 'order.schema.yaml', convertible: true },
+      { domain: 'ventes', label: 'Ventes', dataset: 'brut', asset: 'client.schema.yaml', convertible: false },
+    ],
+  }
+  const BOX = /Transformer en dataset manuel les datasets tirés de order.schema.yaml/
+
+  it('une case par asset, cochée d’avance, pour ses datasets de tous les domaines', async () => {
+    const { bodies, onClose } = setup(TWO, ['curation:write'])
+    const box = await screen.findByRole('checkbox', { name: BOX })
+    expect(box).toBeChecked()
+    expect(screen.getAllByRole('checkbox')).toHaveLength(1)
+    expect(screen.getByRole('link', { name: 'Logistique' })).toHaveAttribute('href', '/domaines/logistique')
+    // Le dataset non transformable reste signalé.
+    expect(screen.getByText(/les datasets non transformés seront signalés/)).toBeInTheDocument()
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Supprimer la source' }))
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(bodies[`DELETE ${BASE}`]).toEqual({ convert_assets: ['order.schema.yaml'] })
+  })
+
+  it('case décochée : la suppression part sans conversion', async () => {
+    const { bodies, calls, onClose } = setup(TWO, ['curation:write'])
+    await userEvent.setup().click(await screen.findByRole('checkbox', { name: BOX }))
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Supprimer la source' }))
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(calls).toContainEqual({ method: 'DELETE', path: BASE })
+    expect(bodies[`DELETE ${BASE}`]).toBeUndefined()
+  })
+
+  it('tout transformé : aucun avertissement de domaine signalé', async () => {
+    setup({ ...TWO, datasets: TWO.datasets.slice(0, 2) }, ['curation:write'])
+    await screen.findByRole('checkbox', { name: BOX })
+    expect(screen.queryByText(/La suppression reste possible/)).not.toBeInTheDocument()
+  })
+
+  it('sans le droit de modifier les datasets : pas de case, les datasets seront signalés', async () => {
+    const { bodies, onClose } = setup(TWO)
+    await screen.findByText('3 datasets de domaine tirés de cette source')
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+    expect(screen.getByText(/La suppression reste possible/)).toBeInTheDocument()
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Supprimer la source' }))
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(bodies[`DELETE ${BASE}`]).toBeUndefined()
   })
 })
