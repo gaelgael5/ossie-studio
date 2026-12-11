@@ -38,6 +38,14 @@ d'un type dessinent et les attributs ArchiMate que le composant dessine
 nœud montré. Ces réglages vivent hors du document (`settings`) : une publication qui ne
 touche qu'eux retrouve les documents exposés qui les lisent (`watches`).
 
+L'empreinte est versionnée (décision de Gael du 11 décembre 2026 : pas de faux « à
+resynchroniser » sur un cliché pris avant 88dbc03a). La version 1 est le calcul d'avant ce
+ticket, la version courante (`FINGERPRINT_VERSION`) celui d'aujourd'hui ; chaque entrée
+d'index dit avec laquelle son empreinte a été faite. Un cliché est comparé avec le calcul
+de sa version, et prend la version courante au prochain enregistrement de son entrée
+(image recalculée promue à la fusion, recadrage). Un calcul qui change ce qu'il compte
+change de version, et garde l'ancien calcul pour les clichés faits avec lui.
+
 Un diagramme de datasets (ticket 91a40b5e) n'est pas un fichier : son empreinte porte sur
 le contenu généré (`content`, `snapshots/classes.py`), il dépend des domaines qu'il lit
 (`domains`) et suit son fichier de mise en page quand il est renommé (`relocate`). Ce
@@ -119,6 +127,11 @@ from ossie_studio.snapshots import classes
 from ossie_studio.snapshots.pointers import POINTERS_KEY, write_pointers
 from ossie_studio.tree_guard import is_plain_dir
 
+# La version courante du calcul de l'empreinte (`fingerprint`) : 1 avant le ticket 88dbc03a,
+# 2 depuis. Seule la version 1 a un calcul à part : toute autre se calcule comme la courante.
+FINGERPRINT_VERSION = 2
+LEGACY_VERSION = 1
+
 # Le chemin du nom d'un objet : ce que montrent un processus, une décision, et la règle par
 # défaut d'un modèle (`diagram.default_rule`).
 NAME_PATH = "$.nom"
@@ -134,13 +147,15 @@ class Shown:
     règle du modèle et les étiquettes de son type). `style` : ce que les réglages de
     l'espace dessinent de lui sans le lire dans l'objet (texte fixe et attribut fixés par la
     règle, étiquettes de son type, motif de trait DMN, ticket 88dbc03a), en JSON stable ;
-    vide quand ils n'en dessinent rien."""
+    vide quand ils n'en dessinent rien. `legacy` : les chemins que lisait le calcul d'avant
+    88dbc03a (version 1), tous dans `paths` ; None quand ce sont les mêmes."""
 
     key: str
     type: str = ""
     by_key: bool = True
     paths: tuple[str, ...] = (NAME_PATH,)
     style: str = ""
+    legacy: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -273,8 +288,17 @@ def _model_shows(root: Path, slug: str) -> list[Shown]:
     labels = _ModelLabels(DiskFiles(root), rules)
     shown: list[Shown] = []
     for type_slug, stem, relation in drawn:
-        paths, style = labels.drawn(type_slug, relation=relation)
-        shown.append(Shown(stem.upper(), type_slug, by_key=False, paths=paths, style=style))
+        paths, legacy, style = labels.drawn(type_slug, relation=relation)
+        shown.append(
+            Shown(
+                stem.upper(),
+                type_slug,
+                by_key=False,
+                paths=paths,
+                style=style,
+                legacy=legacy if legacy != paths else None,
+            )
+        )
     return shown
 
 
@@ -350,10 +374,12 @@ class _ModelLabels:
       la règle par défaut d'Ossie le lit dans la propriété de même nom que le catalogue,
       `diagram.default_rule`).
 
-    `drawn` rend les chemins lus dans l'objet et, à part, ce que les réglages fixent (texte
-    fixe, attribut fixé par la règle, étiquettes) : vide quand ils ne fixent rien, pour que
-    l'empreinte d'un document qui ne dessine rien de tout cela ne change pas. Le fichier de
-    règles et ceux d'un type se lisent une fois par modèle."""
+    `drawn` rend les chemins lus dans l'objet, ceux que lisait le calcul d'avant 88dbc03a
+    (le `name` et les étiquettes, sans l'attribut : version 1 de l'empreinte) et, à part,
+    ce que les réglages fixent (texte fixe, attribut fixé par la règle, étiquettes) : vide
+    quand ils ne fixent rien, pour que l'empreinte d'un document qui ne dessine rien de tout
+    cela ne change pas. Le fichier de règles et ceux d'un type se lisent une fois par
+    modèle."""
 
     def __init__(self, files: DiskFiles, rules_rel: str) -> None:
         self.files = files
@@ -403,11 +429,15 @@ class _ModelLabels:
         except (OSError, UnicodeDecodeError, yaml.YAMLError, CartographieError):
             return []
 
-    def drawn(self, type_slug: str, *, relation: bool) -> tuple[tuple[str, ...], str]:
+    def drawn(
+        self, type_slug: str, *, relation: bool
+    ) -> tuple[tuple[str, ...], tuple[str, ...], str]:
         values: list[object] = []
+        legacy: list[object] = []
         fixed: dict[str, Any] = {}
         name = self._name(type_slug, relation)
         values.append(name)
+        legacy.append(name)
         if name is not None and not _is_path(name):
             fixed["name"] = name
         attribute = DRAWN_ATTRIBUTES.get(self._archimate_of(type_slug))
@@ -419,11 +449,16 @@ class _ModelLabels:
         if relation:
             labels = self._labels(type_slug)
             values += [label.value for label in labels]
+            legacy += [label.value for label in labels]
             if labels:
                 fixed[COMPONENT_KEY] = [label.payload() for label in labels]
-        paths = tuple(dict.fromkeys(v for v in values if isinstance(v, str) and _is_path(v)))
         style = json.dumps(fixed, sort_keys=True, ensure_ascii=False, default=str) if fixed else ""
-        return paths, style
+        return _paths(values), _paths(legacy), style
+
+
+def _paths(values: list[object]) -> tuple[str, ...]:
+    """Les chemins parmi ces valeurs, chacun une fois, dans l'ordre."""
+    return tuple(dict.fromkeys(v for v in values if isinstance(v, str) and _is_path(v)))
 
 
 def _is_path(value: object) -> bool:
@@ -631,9 +666,15 @@ def _generated(
     return result
 
 
-def fingerprint(root: Path, genre: Genre, key: str) -> str | None:
+def fingerprint(
+    root: Path, genre: Genre, key: str, version: int = FINGERPRINT_VERSION
+) -> str | None:
     """L'empreinte du contenu du document sous `root` ; None s'il n'y est pas. Un lien
-    symbolique n'est jamais suivi (il pourrait viser un fichier du serveur)."""
+    symbolique n'est jamais suivi (il pourrait viser un fichier du serveur). `version` :
+    le calcul à faire, celui avec lequel l'empreinte comparée a été faite ; la version 1
+    est le calcul d'avant 88dbc03a, sans ce que les réglages dessinent ni l'attribut
+    ArchiMate (décision de Gael du 11 décembre 2026)."""
+    legacy = version == LEGACY_VERSION
     if genre.content is not None:
         return _generated(root, genre, key, genre.content)
     files = genre.files(key)
@@ -657,7 +698,8 @@ def fingerprint(root: Path, genre: Genre, key: str) -> str | None:
         # Ticket 540dbded : ce que l'image écrit de chaque objet montré (son nom, ou les
         # valeurs que désignent la règle du modèle et les étiquettes), ou son absence ; et
         # ce que les réglages en dessinent (ticket 88dbc03a), seulement s'ils en dessinent
-        # quelque chose : l'empreinte des autres documents ne change pas.
+        # quelque chose : l'empreinte des autres documents ne change pas. La version 1
+        # (`legacy`) n'y compte ni l'attribut ArchiMate ni ce que dessinent les réglages.
         digest.update(b"\x02noms\0")
         for spot, place, values in shown_names(root, genre, key):
             digest.update(f"{spot.type}/{spot.key}\0{place or ''}\0".encode())
@@ -666,9 +708,11 @@ def fingerprint(root: Path, genre: Genre, key: str) -> str | None:
             elif values is None:
                 digest.update(b"\x01illisible")
             else:
-                for shown_path, value in zip(spot.paths, values, strict=True):
-                    digest.update(f"{shown_path}\0{value}\0".encode())
-            if spot.style:
+                read = dict(zip(spot.paths, values, strict=True))
+                kept = spot.legacy if legacy and spot.legacy is not None else spot.paths
+                for shown_path in kept:
+                    digest.update(f"{shown_path}\0{read[shown_path]}\0".encode())
+            if spot.style and not legacy:
                 digest.update(b"\x03" + spot.style.encode())
             digest.update(b"\0")
     return digest.hexdigest()
