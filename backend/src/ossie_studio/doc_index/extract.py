@@ -93,9 +93,10 @@ from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 # 27 : trigramme des objets de la cartographie (`_key`), montré et cherché par la liste des
 # objets (ticket 77a0c330). 28 : trigramme des types (`x-trigram`), donné par la liste des
 # types pour prévenir un doublon dans la fenêtre « Ajouter un type » (ticket 68e9dbd1).
-# 29 : le trigramme des objets est retiré (ticket cbd86bc0) ; la nouvelle version fait
-# réindexer chaque vue, dont les objets perdent le champ.
-INDEXER_VERSION = 29
+# 29 : pris par les fiches des producteurs de contenu (`carto_fiche`, ticket 47a22a91, sur
+# leur branche). 30 : le trigramme des objets est retiré (ticket cbd86bc0) ; la nouvelle
+# version fait réindexer chaque vue, dont les objets perdent le champ.
+INDEXER_VERSION = 30
 
 ANY_TYPE = "*"
 

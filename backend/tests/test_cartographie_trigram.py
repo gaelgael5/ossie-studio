@@ -21,9 +21,10 @@ from ossie_studio.cartographie.model import (
     object_path,
 )
 from ossie_studio.cartographie.space import read_cartographie, save_object
-from ossie_studio.cartographie.trigram_cleanup import remove_object_trigrams
+from ossie_studio.cartographie.trigram_cleanup import remove_object_trigrams, without_object_trigram
 from ossie_studio.doc_index.extract import index_file
-from ossie_studio.drafts.migrations import BEFORE_WRITE
+from ossie_studio.drafts.migrations import AFTER_WRITE, BEFORE_WRITE
+from ossie_studio.drafts.store import git_blob_sha
 from ossie_studio.mcp_surface.document_type_base import DocumentError, Location
 from ossie_studio.mcp_surface.document_type_stores import CartoObjectStore
 
@@ -85,10 +86,11 @@ def root(tmp_path: Path) -> Path:
 # --- Lecture et écriture ------------------------------------------------------------------
 
 
-def test_read_cartographie_old_key_in_file_reports_no_trigram_problem(root: Path) -> None:
+def test_read_cartographie_old_key_in_file_reports_no_problem_on_it(root: Path) -> None:
     space = read_cartographie(root)
     assert "application/APP-MDM" in space.objects
-    assert not [p for p in space.problems if "trigram" in p.code], space.problems
+    mdm = object_path("application", "APP-MDM")
+    assert [p for p in space.problems if p.path == mdm] == []
 
 
 def test_save_object_on_file_with_old_key_drops_it(root: Path) -> None:
@@ -131,6 +133,14 @@ def test_mcp_write_with_old_key_refused_and_file_unchanged(root: Path, value: ob
     assert (exc.value.code, exc.value.field) == ("write_content_invalid", "$._key")
     assert "x-trigram" in exc.value.message and "Retirer _key" in exc.value.message
     assert _text(root, object_path("processus", "PRC-VENTE")) == VENTE_FILE
+
+
+def test_mcp_read_object_never_shows_old_key(root: Path) -> None:
+    found = CartoObjectStore().read(root, _location("application", "APP-MDM"))
+    assert found is not None
+    assert "_key" not in found.content and found.content["cle"] == "APP-MDM"
+    # La version reste l'empreinte du fichier, celle que l'écriture compare.
+    assert found.version == git_blob_sha(MDM_FILE.encode())
 
 
 def test_mcp_write_without_old_key_accepted(root: Path) -> None:
@@ -204,5 +214,48 @@ def test_remove_object_trigrams_without_objects_dir_does_nothing(tmp_path: Path)
     assert list(tmp_path.iterdir()) == []
 
 
-def test_remove_object_trigrams_registered_before_each_draft_write() -> None:
-    assert remove_object_trigrams in BEFORE_WRITE
+def test_remove_object_trigrams_registered_after_each_draft_write() -> None:
+    # Après, jamais avant : nettoyé avant, le fichier qu'un agent écrit aurait changé de
+    # version au moment de la comparer (refus « version périmée » sans fin).
+    assert remove_object_trigrams in AFTER_WRITE
+    assert remove_object_trigrams not in BEFORE_WRITE
+
+
+# Valeurs que deux lecteurs YAML ne lisent pas pareil : une relecture complète les réécrivait
+# (`yes` → `true`, `010` → `8`, `1:30` → `90`, `~` → vide, date entre guillemets).
+TRICKY = (
+    "cle: APP-PIEGE\n_key: PGE\ntype: application\nnom: Piège\nproprietes:\n"
+    "  a: yes\n  b: on\n  c: 010\n  d: 1:30\n  e: 1.10\n  f: ~\n  g: 2024-01-05\n"
+    "  h:\n  - un\n  - 'deux'\n  i: 1e3\n  j: 0x1F\n"
+)
+
+
+@pytest.mark.parametrize("eol", ["\n", "\r\n"])
+def test_remove_object_trigrams_keeps_every_other_byte(root: Path, eol: str) -> None:
+    rel = object_path("application", "APP-PIEGE")
+    (root / rel).write_bytes(TRICKY.replace("\n", eol).encode())
+    remove_object_trigrams(root)
+    expected = TRICKY.replace("_key: PGE\n", "").replace("\n", eol)
+    assert (root / rel).read_bytes() == expected.encode()
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("cle: A\n_key: 'AAA'  # note\nnom: A\n", "cle: A\nnom: A\n"),
+        ("cle: A\nnom: A\n_key: AAA", "cle: A\nnom: A\n"),
+        # Formes que le retrait de la ligne ne couvre pas : réécriture habituelle.
+        ("{cle: A, _key: AAA, nom: A}\n", "{cle: A, nom: A}\n"),
+        ("cle: A\n_key: |\n  AAA\nnom: A\n", "cle: A\nnom: A\n"),
+    ],
+)
+def test_without_object_trigram_unusual_forms(text: str, expected: str) -> None:
+    assert without_object_trigram("a.yaml", text) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["cle: A\nnom: A\n", "cle: A\ndocumentation: '_key: AAA'\n", "cle: [pas fermé\n_key: A\n"],
+)
+def test_without_object_trigram_nothing_to_remove(text: str) -> None:
+    assert without_object_trigram("a.yaml", text) is None

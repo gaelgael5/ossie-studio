@@ -227,6 +227,17 @@ def carto_object(content: Any) -> CartoObject:
     )
 
 
+def _carto_object_yaml(data: bytes) -> Any:
+    """Le fichier d'un objet tel que l'agent le lit : sans l'ancien trigramme `_key` (ticket
+    cbd86bc0), qu'un fichier pas encore nettoyé porte encore (`trigram_cleanup`). Sinon
+    l'agent qui relit puis réécrit l'objet renverrait `_key`, refusé par `carto_object`. La
+    version rendue reste l'empreinte du fichier : c'est elle que l'écriture compare."""
+    content = _yaml(data)
+    if isinstance(content, dict):
+        content.pop(REMOVED_OBJECT_TRIGRAM_KEY, None)
+    return content
+
+
 def _by_index(problems: list[Problem]) -> dict[int, list[Problem]]:
     grouped: dict[int, list[Problem]] = defaultdict(list)
     for problem in problems:
@@ -240,7 +251,7 @@ class CartoObjectStore:
     commune comme de l'import (ticket 1612cce4)."""
 
     def read(self, root: Path, location: Location) -> Document | None:
-        return _file_document(root, location.path, _yaml)
+        return _file_document(root, location.path, _carto_object_yaml)
 
     def _object(self, location: Location, content: Any) -> CartoObject:
         obj = carto_object(content)

@@ -895,3 +895,40 @@ async def test_taille_maximale_d_un_document(
         [{"op": "add", "path": "$.documentation", "value": "y" * 6000}],
     )
     assert error and body["errors"][0]["code"] == "write_document_too_large"
+
+
+async def test_agent_relit_puis_modifie_un_objet_qui_porte_encore_l_ancien_trigramme(
+    app: FastAPI, space: ApiSpace
+) -> None:
+    """Ticket cbd86bc0 : un fichier pas encore nettoyé porte `_key`. L'agent ne le voit pas à
+    la lecture, et sa modification passe avec la version lue (le nettoyage suit l'écriture :
+    fait avant, il changeait la version et l'écriture était refusée « périmée » sans fin).
+    Après l'écriture, plus aucun fichier d'objet ne porte `_key`."""
+    forge_edit(
+        space,
+        {
+            PRC: "cle: PRC-PRISE-COMMANDE\n_key: PRC\ntype: processus-de-vente\nnom: Prise\n",
+            OBJ: "cle: OBJ-COMMANDE\n_key: CMD\ntype: document-metier\nnom: Commande\n",
+        },
+    )
+    error, doc = await _call(
+        app, "read_document", space, document_type="carto_objet", identity=PRC_ID, view="draft"
+    )
+    assert not error, doc
+    assert "_key" not in doc["content"]
+    error, body = await _patch(
+        app,
+        space,
+        "carto_objet",
+        PRC_ID,
+        doc["version"],
+        [{"op": "set", "path": "$.nom", "value": "Prise de commande"}],
+    )
+    assert not error, body
+    assert await _draft(app, space, PRC) == (
+        b"cle: PRC-PRISE-COMMANDE\ntype: processus-de-vente\nnom: Prise de commande\n"
+    )
+    assert (
+        await _draft(app, space, OBJ)
+        == b"cle: OBJ-COMMANDE\ntype: document-metier\nnom: Commande\n"
+    )
