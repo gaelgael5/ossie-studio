@@ -5190,6 +5190,8 @@ export const en = {
     cartoGabaritDirection_sortantes: 'the object is the source',
     cartoGabaritDirection_entrantes: 'the object is the target',
     cartoGabaritTitleOf: 'Title of the section {{relation}}, {{direction}}',
+    cartoGabaritRelationProperties: 'Relationship properties written on the lines, {{relation}}, {{direction}}',
+    cartoGabaritRelationPropertiesHint: 'Relationship properties written on each line, when they have a value:',
     cartoGabaritTitleReset: 'Restore the computed title',
     cartoGabaritPreviewObject: 'Preview for the object',
     cartoGabaritPreviewNoObject: 'This type has no object to preview yet.',

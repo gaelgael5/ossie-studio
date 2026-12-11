@@ -22,10 +22,15 @@ cartographie doit rendre le même fichier, quel que soit l'écran d'où part la 
 titre (nom de l'objet et libellé de son type), la documentation, les propriétés cochées
 qui ont une valeur (« libellé : valeur »), la source et la cible d'une relation, puis une
 section par case cochée qui a au moins un objet relié, dans l'ordre de l'arbre. Une ligne
-cite l'objet à l'autre bout, par son nom, en lien vers sa page, sans propriété de la
-relation (Gael) ; un objet relié plusieurs fois par la même case n'apparaît qu'une fois ;
-une relation dont l'autre bout est introuvable est ignorée (signalée par la lecture de la
-cartographie) ; les lignes sont rangées par nom, puis par clé. **Plafond** (décision de Gael du
+cite l'objet à l'autre bout, par son nom, en lien vers sa page, puis les propriétés
+cochées et renseignées de la relation (ticket 6991e1d8, Gael le 11/12/2026 : « je veux
+choisir les propriétés du flux que je veux afficher dans la fiche ») :
+`- [CRM](…) — Protocole : REST ; Fréquence : quotidienne`. Sans propriété renseignée, la
+ligne est le lien seul, comme avant ce ticket. Un objet relié plusieurs fois par la même
+case n'apparaît qu'une fois tant que ses lignes sont identiques ; deux relations aux
+propriétés écrites différentes donnent deux lignes. Une relation dont l'autre bout est
+introuvable est ignorée (signalée par la lecture de la cartographie) ; les lignes sont
+rangées par nom, puis par clé. **Plafond** (décision de Gael du
 11/12/2026) : une section cite au plus le plafond du gabarit (200 lignes par défaut), les
 premières dans cet ordre, puis dit en clair combien de liens ne sont pas affichés. **Même
 entrée, même fichier à l'octet près** : les fiches sont committées, et on ne réécrit une
@@ -55,6 +60,7 @@ from ossie_studio.cartographie.gabarits import (
     producing,
 )
 from ossie_studio.cartographie.model import CartoObject, is_empty, object_ref
+from ossie_studio.cartographie.object_columns import linked_labels
 from ossie_studio.cartographie.space import Cartographie, save_gabarits
 
 # Le lien vers la page d'un objet dans l'application.
@@ -90,12 +96,17 @@ class TreeCase:
     case: Case
     relation_title: str
     computed_title: str
+    # Les propriétés du type de relation, dans l'ordre du schéma (ticket 6991e1d8). Dans
+    # le `payload`, que la publication compare pour savoir si l'arbre d'un type a bougé : une
+    # propriété ajoutée au flux, ou renommée, recalcule les fiches qui citent des flux.
+    properties: tuple[TreeProperty, ...] = ()
 
-    def payload(self) -> dict[str, str]:
+    def payload(self) -> dict[str, Any]:
         return {
             **self.case.payload(),
             "titre_relation": self.relation_title,
             "titre_calcule": self.computed_title,
+            "proprietes": [p.payload() for p in self.properties],
         }
 
 
@@ -115,7 +126,13 @@ class TypeTree:
 
     def seen(self) -> Seen:
         """L'arbre tel qu'il est, à enregistrer dans `vus` au réglage d'un gabarit."""
-        return Seen(tuple(p.name for p in self.properties), tuple(c.case for c in self.cases))
+        return Seen(
+            tuple(p.name for p in self.properties),
+            tuple(c.case for c in self.cases),
+            tuple(
+                (c.case, tuple(p.name for p in c.properties)) for c in self.cases if c.properties
+            ),
+        )
 
 
 def computed_title(relation_title: str, verbs: tuple[str, str], direction: str) -> str:
@@ -141,10 +158,7 @@ def type_tree(space: Cartographie, slug: str, cat: Catalog | None = None) -> Typ
     cat = cat or catalog()
     if slug not in space.types:
         raise CartographieError("type_not_found", status=404, slug=slug)
-    properties = tuple(
-        TreeProperty(name, _label(name, schema))
-        for name, schema in space.type_properties(slug, cat).items()
-    )
+    properties = _tree_properties(space, slug, cat)
     outgoing: set[str] = set()
     incoming: set[str] = set()
     for other in space.types:
@@ -156,11 +170,28 @@ def type_tree(space: Cartographie, slug: str, cat: Catalog | None = None) -> Typ
         base = cat.get(rtype.archimate)
         verbs = base.verbs if base is not None else ("", "")
         title = rtype.title or relation
+        relation_properties = _tree_properties(space, relation, cat)
         for direction, permitted in ((OUTGOING, outgoing), (INCOMING, incoming)):
             if relation in permitted:
                 case = Case(relation, direction)
-                cases.append(TreeCase(case, title, computed_title(title, verbs, direction)))
+                cases.append(
+                    TreeCase(
+                        case,
+                        title,
+                        computed_title(title, verbs, direction),
+                        relation_properties,
+                    )
+                )
     return TypeTree(slug, properties, tuple(cases))
+
+
+def _tree_properties(space: Cartographie, slug: str, cat: Catalog) -> tuple[TreeProperty, ...]:
+    """Les propriétés d'un type (attributs ArchiMate puis ajoutées, dans l'ordre du schéma),
+    avec leur libellé."""
+    return tuple(
+        TreeProperty(name, _label(name, schema))
+        for name, schema in space.type_properties(slug, cat).items()
+    )
 
 
 # --- Le corps de la fiche ----------------------------------------------------------------
@@ -214,21 +245,80 @@ def _line(obj: CartoObject, link: Linker) -> str:
     return f"- [{_link_text(_display(obj))}]({link(obj)})"
 
 
-def _neighbours(space: Cartographie, obj: CartoObject) -> dict[Case, dict[str, CartoObject]]:
-    """Les objets à l'autre bout des relations de l'objet, par case (dédoublonnés)."""
-    out: dict[Case, dict[str, CartoObject]] = {}
+def _neighbours(
+    space: Cartographie, obj: CartoObject
+) -> dict[Case, list[tuple[CartoObject, CartoObject]]]:
+    """Par case, les relations de l'objet et l'objet à leur autre bout : (autre bout,
+    relation). Les propriétés de la relation viennent de la cartographie déjà lue (une
+    relation est un objet de `space.objects`) : aucun fichier relu par fiche (condition
+    d'arrêt du ticket 6991e1d8)."""
+    out: dict[Case, list[tuple[CartoObject, CartoObject]]] = {}
     for ref in space.users(obj.ref):
         relation = space.objects[ref][1]
         source, target = space.ends(relation)
         for end, other, direction in ((source, target, OUTGOING), (target, source, INCOMING)):
             if end != obj.ref or other is None or other not in space.objects:
                 continue
-            out.setdefault(Case(relation.type, direction), {})[other] = space.objects[other][1]
+            out.setdefault(Case(relation.type, direction), []).append(
+                (space.objects[other][1], relation)
+            )
     return out
 
 
-def _sorted(objects: Mapping[str, CartoObject]) -> list[CartoObject]:
-    return sorted(objects.values(), key=lambda o: (_display(o).casefold(), o.key, o.type))
+def _relation_suffix(
+    space: Cartographie,
+    relation: CartoObject,
+    item: TreeCase,
+    gabarit: Gabarit,
+    schemas: Mapping[str, object],
+) -> str:
+    """Ce qui suit le lien sur une ligne de section (ticket 6991e1d8) : les propriétés
+    cochées et renseignées de la relation, dans l'ordre du schéma, « libellé : valeur »
+    séparées par « ; », après un tiret cadratin ; vide sans aucune, pour que la ligne reste
+    le lien seul, à l'octet près (le ticket interdit de changer le rendu des fiches sans
+    propriété de relation renseignée). La valeur est rendue comme celle d'une propriété de
+    l'objet (libellé d'une valeur énumérée, oui / non…) ; liée à un référentiel qui a un
+    label, c'est le label qui s'écrit (critère 7), lu dans les référentiels que la lecture de
+    la cartographie a déjà chargés."""
+    labels: dict[str, str] | None = None
+    parts: list[str] = []
+    for prop in item.properties:
+        if not gabarit.is_checked_relation_property(item.case, prop.name):
+            continue
+        value = relation.properties.get(prop.name)
+        if is_empty(value):
+            continue
+        if labels is None:
+            labels = linked_labels(space, relation)
+        label = labels.get(prop.name)
+        text = _one_line(label) if label else format_value(value, schemas.get(prop.name))
+        if text:
+            parts.append(f"{_one_line(prop.label)} : {text}")
+    return f" — {' ; '.join(parts)}" if parts else ""
+
+
+def _rows(
+    space: Cartographie,
+    pairs: list[tuple[CartoObject, CartoObject]],
+    item: TreeCase,
+    gabarit: Gabarit,
+    link: Linker,
+) -> list[str]:
+    """Les lignes d'une section, rangées par nom, clé et type de l'objet cité, puis par ce
+    qui suit le lien. Une ligne identique n'est écrite qu'une fois : un objet relié deux fois
+    sans propriété écrite reste cité une fois, comme avant le ticket 6991e1d8 ; deux flux
+    vers le même objet aux protocoles différents donnent deux lignes, pour ne perdre aucune
+    des deux valeurs (choix fait seul, à confirmer par Gael)."""
+    schemas = space.type_properties(item.case.relation)
+    found: dict[tuple[str, str], tuple[CartoObject, str]] = {}
+    for other, relation in pairs:
+        suffix = _relation_suffix(space, relation, item, gabarit, schemas)
+        found.setdefault((other.ref, suffix), (other, suffix))
+    ordered = sorted(
+        found.values(),
+        key=lambda found: (_display(found[0]).casefold(), found[0].key, found[0].type, found[1]),
+    )
+    return [_line(other, link) + suffix for other, suffix in ordered]
 
 
 def _hidden(count: int, cap: int) -> str:
@@ -277,10 +367,10 @@ def render_fiche(
         if not related or not gabarit.is_checked(item.case):
             continue
         title = gabarit.title_of(item.case) or item.computed_title
-        ordered = _sorted(related)
-        rows = "\n".join(_line(o, link) for o in ordered[: gabarit.cap])
-        if len(ordered) > gabarit.cap:
-            rows += "\n\n" + _hidden(len(ordered) - gabarit.cap, gabarit.cap)
+        lines = _rows(space, related, item, gabarit, link)
+        rows = "\n".join(lines[: gabarit.cap])
+        if len(lines) > gabarit.cap:
+            rows += "\n\n" + _hidden(len(lines) - gabarit.cap, gabarit.cap)
         blocks.append(f"## {title}\n\n{rows}")
     header = fiche_header(obj.type, obj.key, gabarit.name)
     return header + "\n\n".join(blocks) + "\n"

@@ -58,7 +58,13 @@ async def test_ajouter_un_gabarit_le_range_avec_l_arbre_vu(space: ApiSpace) -> N
     assert body["gabarits"] == [
         {
             "nom": "indexation",
-            "vus": {"proprietes": ["criticite"], "relations": FLUX_CASES},
+            "vus": {
+                "proprietes": ["criticite"],
+                "relations": FLUX_CASES,
+                # Ticket 6991e1d8 : les propriétés de la relation de chaque case (un flux a
+                # la propriété de base `contrats`).
+                "proprietes_relation": [{**c, "proprietes": ["contrats"]} for c in FLUX_CASES],
+            },
         }
     ]
     assert [(c["relation"], c["sens"]) for c in body["arbre"]["relations"]] == [

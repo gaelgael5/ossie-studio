@@ -125,8 +125,16 @@ def test_l_arbre_propose_les_proprietes_et_deux_cases_par_relation(root: Path) -
         "sens": "sortantes",
         "titre_relation": "Flux",
         "titre_calcule": "Flux : transmet à",
+        # Ticket 6991e1d8 : les propriétés du type de relation (un flux a la propriété de
+        # base `contrats`, ticket 38b57b11).
+        "proprietes": [{"nom": "contrats", "libelle": "Contrats"}],
     }
-    assert tree.seen() == Seen(("criticite", "cout", "adresse"), tuple(c.case for c in tree.cases))
+    contracts = ("contrats",)
+    assert tree.seen() == Seen(
+        ("criticite", "cout", "adresse"),
+        tuple(c.case for c in tree.cases),
+        ((Case("flux", "sortantes"), contracts), (Case("flux", "entrantes"), contracts)),
+    )
 
 
 def test_une_case_n_est_proposee_que_si_la_relation_est_permise_dans_ce_sens(

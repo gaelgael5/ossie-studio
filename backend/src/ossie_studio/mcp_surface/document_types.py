@@ -880,7 +880,8 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
             "The Markdown sheet produced for an object of the map and a template (gabarit) of "
             "its type, in the generated folder of the map (describe_standard): the name, "
             "documentation and properties of the object, then the objects related to it, each "
-            "cited by its name with a link. Content: the header of the sheet (type, cle, "
+            "cited by its name with a link and the filled properties of the relationship that "
+            "the template keeps. Content: the header of the sheet (type, cle, "
             "gabarit) and its body (markdown). Read-only: produced by the publication, from "
             "the templates of the type."
         ),

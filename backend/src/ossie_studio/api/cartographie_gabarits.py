@@ -58,6 +58,12 @@ class CaseBody(BaseModel):
     sens: str = Field(max_length=_MAX_TEXT)
 
 
+class RelationPropertiesBody(CaseBody):
+    """Les propriétés de la relation décochées pour une case (ticket 6991e1d8)."""
+
+    proprietes: list[str] = Field(default_factory=list, max_length=_MAX_ENTRIES)
+
+
 class TitleBody(CaseBody):
     # Le plafond métier (`MAX_TITLE`) est refusé avec un code nommé par `check`.
     titre: str = Field(max_length=MAX_TITLE * 10)
@@ -72,6 +78,9 @@ class SettingBody(BaseModel):
     relations_decochees: list[CaseBody] = Field(default_factory=list, max_length=_MAX_ENTRIES)
     titres: list[TitleBody] = Field(default_factory=list, max_length=_MAX_ENTRIES)
     plafond_par_section: int = Field(default=DEFAULT_CAP, le=_MAX_CAP)
+    proprietes_relation_decochees: list[RelationPropertiesBody] = Field(
+        default_factory=list, max_length=_MAX_ENTRIES
+    )
 
 
 class GabaritBody(SettingBody):
@@ -102,6 +111,10 @@ def gabarit_of(name: str, setting: SettingBody) -> Gabarit:
         tuple(Case(c.relation, c.sens) for c in setting.relations_decochees),
         tuple((Case(t.relation, t.sens), t.titre) for t in setting.titres),
         cap=setting.plafond_par_section,
+        unchecked_relation_properties=tuple(
+            (Case(r.relation, r.sens), tuple(r.proprietes))
+            for r in setting.proprietes_relation_decochees
+        ),
     )
 
 
