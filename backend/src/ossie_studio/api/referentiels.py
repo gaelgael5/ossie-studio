@@ -44,6 +44,7 @@ from ossie_studio.referentiels.constraints import (
     check_targets,
     choices,
     model_problems,
+    referentiels_targeting,
     refuse_new_absent,
     targets_of,
     validate_model_targets,
@@ -567,8 +568,9 @@ async def delete_referentiel_route(
 ) -> dict[str, object]:
     """Supprime le référentiel dans le brouillon (ticket e2518639). Refus
     « referentiel_in_use » tant qu'un type de la cartographie y lie une propriété :
-    le type deviendrait invalide. Les liens d'assets, eux, deviennent « cassés » et
-    sont signalés (ticket 8269c642) : ils ne bloquent pas."""
+    le type deviendrait invalide. Refus « referentiel_targeted » tant qu'un autre
+    référentiel le vise par une contrainte (ticket 6ee89aff). Les liens d'assets, eux,
+    deviennent « cassés » et sont signalés (ticket 8269c642) : ils ne bloquent pas."""
     target = await referentiel_target(conn, crypto, workdir, space_id, branch_id, user)
 
     def write(root: Path) -> None:
@@ -584,6 +586,14 @@ async def delete_referentiel_route(
         )
         if users:
             raise ReferentielError("referentiel_in_use", 409, name=name, types=", ".join(users))
+        # Décision 3 du ticket 6ee89aff (Gael : « oui sur tes choix ») : refusé tant que la
+        # contrainte existe, comme pour la cartographie ci-dessus ; le modèle qui le vise
+        # deviendrait invalide, et chacune de ses valeurs bloquerait la publication.
+        targeting = referentiels_targeting(root, name)
+        if targeting:
+            raise ReferentielError(
+                "referentiel_targeted", 409, name=name, referentiels=", ".join(targeting)
+            )
         delete_referentiel(root, name)
 
     _none: None

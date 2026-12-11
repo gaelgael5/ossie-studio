@@ -93,7 +93,7 @@ const PREVIEW = {
 
 function setup(
   url: string,
-  options: { readonly?: boolean; capabilities?: string[]; deleteRefused?: boolean; preview?: unknown; detail?: Record<string, unknown> } = {},
+  options: { readonly?: boolean; capabilities?: string[]; deleteRefused?: boolean; deleteTargeted?: boolean; preview?: unknown; detail?: Record<string, unknown> } = {},
 ) {
   const calls: { method: string; path: string; body?: string }[] = []
   const capabilities = options.capabilities ?? ['referentiels:read', 'referentiels:write']
@@ -126,6 +126,13 @@ function setup(
           ok: false,
           status: 409,
           text: () => Promise.resolve(JSON.stringify({ error: 'referentiel_in_use', error_args: { name: 'delais', types: 'Application' } })),
+        })
+      // Ticket 6ee89aff : refusée aussi si un autre référentiel le vise par une contrainte.
+      else if (path === `${BASE}/delais` && method === 'DELETE' && options.deleteTargeted)
+        return Promise.resolve({
+          ok: false,
+          status: 409,
+          text: () => Promise.resolve(JSON.stringify({ error: 'referentiel_targeted', error_args: { name: 'delais', referentiels: 'Clients, Tarifs' } })),
         })
       else if (path === `${BASE}/delais` && method === 'DELETE') body = { deleted: 'delais', revision: 'draft:9' }
       else if (path === `${BASE}/delais`) body = { ...DETAIL, readonly: options.readonly ?? false, ...options.detail }
@@ -448,6 +455,15 @@ describe('Référentiels — supprimer un référentiel (ticket e2518639)', () =
     await user.click(await screen.findByRole('button', { name: 'Supprimer le référentiel' }))
     await user.click(screen.getByRole('button', { name: 'Supprimer' }))
     expect(await screen.findByText(/Suppression refusée.*Application/)).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Délais' })).toBeInTheDocument()
+  })
+
+  it('visé par un autre référentiel : le refus nomme les référentiels qui le visent, rien ne change (ticket 6ee89aff)', async () => {
+    setup('/referentiels/delais/parametrage', { deleteTargeted: true })
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Supprimer le référentiel' }))
+    await user.click(screen.getByRole('button', { name: 'Supprimer' }))
+    expect(await screen.findByText(/Suppression refusée : d’autres référentiels le visent.*Clients, Tarifs/)).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Délais' })).toBeInTheDocument()
   })
 

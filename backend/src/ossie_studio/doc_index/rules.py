@@ -58,9 +58,15 @@ from ossie_studio.drafts.validation import (
 )
 from ossie_studio.imports.rules import ImportRule
 from ossie_studio.parsers.conventions import SchemaReadError, load_schema
+from ossie_studio.referentiels.constraints import (
+    TargetIndex,
+    model_publication_problems,
+    values_publication_problems,
+)
 from ossie_studio.referentiels.errors import ReferentielError
 from ossie_studio.referentiels.model import check_model
 from ossie_studio.referentiels.repo import (
+    Referentiel,
     list_referentiels,
     model_path,
     read_referentiel,
@@ -287,31 +293,62 @@ class CartoRule:
 
 
 class ReferentielRule:
-    """Le validateur des référentiels : le modèle, puis les valeurs contre lui."""
+    """Le validateur des référentiels : le modèle, puis les valeurs contre lui, puis la
+    cohérence des contraintes entre référentiels (ticket 6ee89aff) : les référentiels
+    visés par le modèle, et chaque valeur d'un champ contraint parmi les clés du
+    référentiel visé, **dans la même vue** (brouillon de la personne compris).
+
+    Chaque référentiel est lu une fois, avant toute vérification ; les contraintes se
+    vérifient contre ces lectures (`TargetIndex.of_read`), jamais en relisant le fichier
+    du référentiel visé. Condition d'arrêt du ticket : les clés du référentiel visé se
+    lisent sans relire les fichiers. Ainsi, supprimer « Swap » de Prestations fait tomber
+    le problème sur le fichier des valeurs de Clients, que le brouillon n'a pas touché
+    (décision 2 de Gael : la suppression passe, « par contre la publication ne passe pas
+    à cause des incohérences »)."""
 
     name = "referentiel"
 
     def check(self, view: Path) -> list[Finding]:
         out: list[Finding] = []
+        read: dict[str, Referentiel | None] = {}
         for name in list_referentiels(view):
-            model_rel, values_rel = model_path(name), values_path(name)
             try:
-                ref = read_referentiel(view, name)
+                read[name] = read_referentiel(view, name)
             except ReferentielError as exc:
+                read[name] = None
+                model_rel = model_path(name)
                 out.append(Finding(ERROR, model_rel, self.name, exc.code, {"referentiel": name},
                                    _digest(view / model_rel)))  # fmt: skip
-                continue
-            model_problems = check_model(ref.model)
-            for p in model_problems:
-                out.append(Finding(ERROR, model_rel, self.name, p.code,
-                                   {"where": p.path, "detail": p.detail},
-                                   _digest(view / model_rel)))  # fmt: skip
-            if model_problems:
-                continue
-            for p in check_values(ref.model, ref.values):
-                out.append(Finding(ERROR, values_rel, self.name, p.code,
-                                   {"where": p.path, "detail": p.detail},
-                                   _digest(view / values_rel)))  # fmt: skip
+        index = TargetIndex.of_read(read)
+        for ref in read.values():
+            if ref is not None:
+                out += self._check_one(view, ref, index)
+        return out
+
+    def _check_one(self, view: Path, ref: Referentiel, index: TargetIndex) -> list[Finding]:
+        model_rel, values_rel = model_path(ref.name), values_path(ref.name)
+        out: list[Finding] = []
+        model_problems = check_model(ref.model)
+        for p in model_problems:
+            out.append(Finding(ERROR, model_rel, self.name, p.code,
+                               {"where": p.path, "detail": p.detail},
+                               _digest(view / model_rel)))  # fmt: skip
+        if model_problems:
+            return out
+        # Critère 5 du ticket 6ee89aff : un modèle venu de Git qui vise un référentiel
+        # absent ou à clé composée, signalé à l'écran (ticket f3363062), bloque ici.
+        for code, args in model_publication_problems(ref.name, ref.model, index):
+            out.append(Finding(ERROR, model_rel, self.name, code, args,
+                               _digest(view / model_rel)))  # fmt: skip
+        for p in check_values(ref.model, ref.values):
+            out.append(Finding(ERROR, values_rel, self.name, p.code,
+                               {"where": p.path, "detail": p.detail},
+                               _digest(view / values_rel)))  # fmt: skip
+        # Décision 1 du ticket 6ee89aff (« Bloquer ») : une valeur absente du référentiel
+        # visé, qu'elle soit nouvelle ou déjà là.
+        for code, args in values_publication_problems(ref.name, ref.model, ref.values, index):
+            out.append(Finding(ERROR, values_rel, self.name, code, args,
+                               _digest(view / values_rel)))  # fmt: skip
         return out
 
 

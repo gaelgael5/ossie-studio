@@ -128,3 +128,28 @@ describe('problemMessage (règle themes, ticket 12843b76)', () => {
     }
   })
 })
+
+describe('problemMessage (règle referentiel, ticket 6ee89aff)', () => {
+  const ref = (message_code: string, args: Record<string, string>): PublicationProblem =>
+    ({ level: 'error', rule: 'referentiel', message_code, args }) as PublicationProblem
+
+  it('une valeur absente du référentiel visé nomme la valeur, le chemin et le référentiel visé', () => {
+    const absent = ref('value_referentiel_absent', { where: 'Clients › C01 › Contracts[1] › Type', value: 'Express', target: 'Prestations' })
+    expect(problemMessage(t, absent)).toBe(
+      'Clients › C01 › Contracts[1] › Type : la valeur « Express » est absente du référentiel Prestations ; choisissez une valeur de Prestations ou rajoutez-la à Prestations',
+    )
+  })
+
+  it('un modèle qui vise un référentiel absent nomme le référentiel, le champ et la cible', () => {
+    const unknown = ref('constraint_target_unknown', { referentiel: 'Clients', where: 'Contracts[] › Type', target: 'fantome' })
+    expect(problemMessage(t, unknown)).toBe(
+      'référentiel Clients, champ Contracts[] › Type : le référentiel visé « fantome » n’existe pas ou est illisible ; corrigez la contrainte du champ',
+    )
+  })
+
+  it('chaque problème de contrainte a son libellé', () => {
+    for (const code of ['constraint_target_composite', 'constraint_type_mismatch']) {
+      expect(problemMessage(t, ref(code, { referentiel: 'R', where: 'w', target: 't', kind: 'integer' })), code).not.toBe(code)
+    }
+  })
+})
