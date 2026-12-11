@@ -6670,6 +6670,16 @@ export const en = {
     domainDiagramLayoutSaving: 'Saving…',
     domainDiagramLayoutChanged: 'Layout changed',
     domainDiagramLayoutHint: 'Drag the boxes to arrange the diagram; only their position is saved.',
+    // Relationships from the domain diagram (ticket 9493835b).
+    domainDiagramRelEdit: 'Edit',
+    domainDiagramRelRemove: 'Remove',
+    domainDiagramRelRemoveNamed: 'Remove the relationship {{name}}',
+    domainDiagramRelRemoveConfirm: 'Remove the relationship “{{name}}” from the domain? The datasets are not touched.',
+    domainDiagramRelRemoveAction: 'Remove the relationship',
+    domainDiagramRelRemoving: 'Removing…',
+    domainDiagramRelOtherDomain: 'A relationship links two datasets of the domain {{domain}}: “{{name}}” is not one of them.',
+    domainDiagramStructureElsewhere:
+      'Datasets and their fields are edited in curation or on the dataset sheet; here you draw, edit and remove relationships.',
     domainDatasetDiagram: 'Diagram',
     domainDatasetDiagramOf: 'Diagram of {{name}}',
     addedDiagramsTitle: 'Diagrams',

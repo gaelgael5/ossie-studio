@@ -6682,6 +6682,16 @@ export const fr = {
     domainDiagramLayoutSaving: 'Enregistrement…',
     domainDiagramLayoutChanged: 'Mise en page modifiée',
     domainDiagramLayoutHint: 'Glissez les boîtes pour ranger le diagramme ; seule leur place s’enregistre.',
+    // Relations depuis le diagramme du domaine (ticket 9493835b).
+    domainDiagramRelEdit: 'Modifier',
+    domainDiagramRelRemove: 'Retirer',
+    domainDiagramRelRemoveNamed: 'Retirer la relation {{name}}',
+    domainDiagramRelRemoveConfirm: 'Retirer la relation « {{name}} » du domaine ? Les datasets ne sont pas touchés.',
+    domainDiagramRelRemoveAction: 'Retirer la relation',
+    domainDiagramRelRemoving: 'Retrait…',
+    domainDiagramRelOtherDomain: 'Une relation relie deux datasets du domaine {{domain}} : « {{name}} » n’en fait pas partie.',
+    domainDiagramStructureElsewhere:
+      'Les datasets et leurs champs se modifient dans la curation ou sur la fiche du dataset ; ici, on trace, modifie et retire les relations.',
     domainDatasetDiagram: 'Diagramme',
     domainDatasetDiagramOf: 'Diagramme de {{name}}',
     addedDiagramsTitle: 'Diagrammes',
