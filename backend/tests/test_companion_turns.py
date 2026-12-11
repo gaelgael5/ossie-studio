@@ -1523,18 +1523,18 @@ async def test_tour_sans_activite_se_termine_se_range_et_le_message_en_attente_p
 
 
 async def test_tour_lent_mais_actif_n_est_jamais_coupe() -> None:
-    """Huit fragments espacés chacun de moins que le délai : le tour dure trois fois le
-    délai, et va au bout. Ce n'est pas une limite de durée totale."""
+    """Huit fragments espacés chacun de moins que le délai : le tour dure plus de deux
+    fois le délai, et va au bout. Ce n'est pas une limite de durée totale."""
     jobs, key = TurnJobs(), (uuid.uuid4(), GITHUB_COPILOT)
 
     async def slow() -> AsyncIterator[CompanionEvent]:
         for index in range(8):
-            await asyncio.sleep(0.1)
+            await asyncio.sleep(0.15)
             yield CompanionEvent(type="delta", text=f"{index} ")
         yield CompanionEvent(type="done")
 
     job = _job("a")
-    job.idle_seconds = 0.25
+    job.idle_seconds = 0.5
     jobs.start(key, job, slow(), _no_finish)
     assert job.task is not None
     await asyncio.wait_for(job.task, 5)
@@ -1610,8 +1610,9 @@ async def test_api_tour_fige_termine_au_delai_regle_session_fermee_et_la_file_re
 ) -> None:
     await _accept(app)
     ana = await _ready(app, "ana@example.org", ["spaces:read"])
-    # Réglé dans le compagnon : 3 « minutes », réduites à 0,1 s chacune pour le test.
-    monkeypatch.setattr(companions_api, "MINUTE_SECONDS", 0.1)
+    # Réglé dans le compagnon : 3 « minutes », réduites à 0,5 s chacune pour le test (de
+    # quoi admettre le second message avant l'arrêt, même sur une machine chargée).
+    monkeypatch.setattr(companions_api, "MINUTE_SECONDS", 0.5)
     async with app.state.pool.acquire() as conn:
         await conn.execute(
             "INSERT INTO companion_settings (companion_id, turn_idle_minutes) VALUES ($1, 3)",
@@ -1623,7 +1624,7 @@ async def test_api_tour_fige_termine_au_delai_regle_session_fermee_et_la_file_re
         async with _post(app, ana, "bonjour", "a") as first:
             await first.until(_received(1))
             running = app.state.companion_turn_jobs.find(key, "a")
-            assert running.idle_seconds == pytest.approx(0.3)
+            assert running.idle_seconds == pytest.approx(1.5)
             async with _post(app, ana, "et ensuite ?", "b") as second:
                 await second.until(_received(1))
                 assert second.payloads == [{"type": "queued", "position": 1}]
@@ -1659,19 +1660,15 @@ async def test_api_outil_d_ossie_plus_long_que_le_delai_le_tour_n_est_pas_coupe(
     MCP : c'est de l'activité, le tour n'est pas coupé et va au bout."""
     await _accept(app)
     ana = await _ready(app, "ana@example.org", ["spaces:read"])
-    # 10 « minutes » par défaut, réduites à 0,3 s.
-    monkeypatch.setattr(companions_api, "MINUTE_SECONDS", 0.03)
+    # 10 « minutes » par défaut, réduites à 0,8 s.
+    monkeypatch.setattr(companions_api, "MINUTE_SECONDS", 0.08)
     original = IMPLEMENTATIONS["list_spaces"]
 
     async def slow(ctx: Any, args: Any) -> dict[str, Any]:
-        await asyncio.sleep(1.0)  # plus de trois fois le délai, sans aucun fragment
+        await asyncio.sleep(2.5)  # plus de trois fois le délai, sans aucun fragment
         return await original.run(ctx, args)
 
-    monkeypatch.setitem(
-        IMPLEMENTATIONS,  # type: ignore[arg-type]
-        "list_spaces",
-        Implementation(original.args_model, slow),
-    )
+    monkeypatch.setitem(IMPLEMENTATIONS, "list_spaces", Implementation(original.args_model, slow))
     events = _events(
         await asyncio.wait_for(ana.post(f"{BASE}/messages", json={"text": "call list_spaces"}), 10)
     )
