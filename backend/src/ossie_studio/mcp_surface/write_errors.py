@@ -369,6 +369,8 @@ def _carto(
 ) -> list[Refusal]:
     data = content if isinstance(content, dict) else {}
     code = f"carto_{exc.code}"
+    if exc.code.startswith("key_rule_"):
+        return [_generated_key(exc, code, content_path)]
     if exc.code == "object_invalid" and space is not None:
         return [_problem(p, content_path, data, space) for p in exc.problems]
     if exc.code.startswith("object_"):
@@ -474,6 +476,40 @@ def _key_rule(p: Problem, content_path: str, content: dict[str, Any], code: str)
         received=received,
         extra={"problem": p.code},
     )
+
+
+def _generated_key(exc: CartographieError, code: str, content_path: str) -> Refusal:
+    """La clé d'une création sans clé, que la règle du type n'a pas donnée (ticket
+    bf0709ed) : à `cle`, avec la raison ; rien n'est écrit."""
+    detail = exc.detail
+    type_slug, key = detail.get("type"), detail.get("key")
+    if exc.code == "key_rule_failed":
+        text = (
+            f"La clé n'a pas pu être calculée par la règle du type {type_slug} (x-identifiant) "
+            f": {detail.get('message')}."
+        )
+    elif exc.code == "key_rule_key_invalid":
+        text = (
+            f"La règle du type {type_slug} donne la clé {show(key)}, qui n'a pas la forme d'une "
+            "clé d'objet (majuscules, chiffres et tirets simples)."
+        )
+    elif exc.code == "key_rule_key_taken":
+        text = (
+            f"Identifiant déjà pris : la règle du type {type_slug} redonne la clé {key}, qui "
+            "existe déjà dans ce type ; la formule ne tire aucun numéro (sequence) qui "
+            "changerait à un nouvel essai."
+        )
+    else:
+        text = (
+            f"Aucune clé libre après {detail.get('attempts')} essais : les clés données par la "
+            f"règle du type {type_slug} existent déjà (dernière : {key})."
+        )
+    extra: dict[str, Any] = {"type": type_slug}
+    if exc.code == "key_rule_failed":
+        extra |= {"problem": detail.get("rule_code"), "detail": detail.get("detail")}
+    if "attempts" in detail:
+        extra["attempts"] = detail["attempts"]
+    return Refusal(jsonpath(content_path, "cle"), code, text, received=key, extra=extra)
 
 
 # --- Objets de cartographie (repris du ticket d4723be3) ----------------------------------
@@ -623,12 +659,23 @@ def _problem(p: Problem, prefix: str, content: dict[str, Any], space: Cartograph
         "object_not_relation": ("source", "Ce type n'est pas une relation : ni source ni cible"),
         "object_key_duplicate": ("cle", "Cette clé apparaît plusieurs fois dans la liste"),
         "object_type_frozen": ("type", "Le type d'un objet existant ne change pas"),
-        "relation_ends_frozen": (
-            "source",
-            "La source et la cible d'une relation existante ne changent pas : créer la "
-            "nouvelle relation et supprimer l'ancienne",
-        ),
     }
+    if p.code == "relation_ends_frozen":
+        # Le bout qui change, d'où à où (ticket 91d9830f) : avant, le message montrait
+        # toujours la source reçue, même quand c'était la cible qui changeait. Un
+        # problème par bout changé (`space.changed_ends`) : `field` le bout, `detail` sa
+        # valeur actuelle.
+        end = "cible" if p.field == "cible" else "source"
+        received = content.get(end)
+        word = "La cible" if end == "cible" else "La source"
+        return Refusal(
+            jsonpath(prefix, end),
+            code,
+            f"{word} d'une relation existante ne change pas : actuelle "
+            f"{show(p.detail) if p.detail else '(aucune)'}, reçue {show(received)}. "
+            "Créer la nouvelle relation et supprimer l'ancienne.",
+            received=received,
+        )
     if p.code in ("relation_endpoint_unknown", "relation_endpoint_ambiguous"):
         end = "source" if p.field == "source" else "cible"
         value = content.get(end)

@@ -458,12 +458,11 @@ def test_wsdl_types_elements_et_operations() -> None:
     ]
 
 
-def test_wsdl_20_non_pris_en_charge() -> None:
-    with pytest.raises(ParserError) as exc:
-        wsdl.contract_schemas("soap/v2.wsdl", _WSDL20.encode())
-    assert exc.value.code == "wsdl20_unsupported"
+def test_wsdl_20_pris_en_charge() -> None:
+    # Ticket 9ea15661 : un WSDL 2.0 se lit (`test_contracts_wsdl20.py`) ; celui-ci est vide.
+    assert wsdl.contract_schemas("soap/v2.wsdl", _WSDL20.encode()) == ([], [])
     found = wsdl.inspect_contract("soap/v2.wsdl", _WSDL20.encode())
-    assert found is not None and (found.status, found.format) == ("unsupported", "wsdl")
+    assert found is not None and (found.status, found.format) == ("supported", "wsdl")
 
 
 def test_wsdl_lecture_sure_refuse_les_entites() -> None:
@@ -517,8 +516,8 @@ async def test_collecte_les_trois_contrats_ignore_le_reste(
     statuts = {f.path: f.statut for f in report.files}
     for path in ("build/pom.xml", "front/package.json"):
         assert statuts[path] == "ignoré", path
-    # WSDL 2.0 : trouvé, signalé comme non pris en charge.
-    assert [(e.source, e.cause) for e in report.errors] == [("soap/v2.wsdl", "wsdl20_unsupported")]
+    # WSDL 2.0 : lu lui aussi (ticket 9ea15661) ; vide, il n'apporte aucun schéma.
+    assert report.errors == []
     assert {(n.source, n.cause, n.detail) for n in report.notes} == {
         ("api/schema.graphql", "unresolved_type", "Money"),
         ("soap/commandes.wsdl", "external_import", "types/commun.xsd"),
@@ -587,7 +586,7 @@ async def test_rechercher_les_contrats_graphql_et_wsdl(
         ("api/introspection.json", "graphql", "supported"),
         ("api/schema.graphql", "graphql", "supported"),
         ("soap/commandes.wsdl", "wsdl", "supported"),
-        ("soap/v2.wsdl", "wsdl", "unsupported"),
+        ("soap/v2.wsdl", "wsdl", "supported"),  # WSDL 2.0 (ticket 9ea15661)
     ]
     assert found[2].title == "Commandes"
     await _nothing_written(collector, tmp_path, space)
@@ -603,12 +602,16 @@ async def test_copies_integrales_vues_par_l_explorateur(
     url, _ = _make_bare_with(tmp_path, "src", _repo_files())
     await _collect(collector, space, url)
     raw = _raw(tmp_path, space)
-    assert (raw / "contracts/soap/contrat.full.wsdl").read_text("utf-8") == _WSDL11
+    # Le WSDL 2.0 voisin se lit aussi (ticket 9ea15661) : deux contrats WSDL dans `soap/`,
+    # chacun sa copie, préfixée de son radical.
+    assert (raw / "contracts/soap/commandes.contrat.full.wsdl").read_text("utf-8") == _WSDL11
+    assert (raw / "contracts/soap/v2.contrat.full.wsdl").read_text("utf-8") == _WSDL20
     entries = collect_source_entries(raw.parents[2], "api")
     assert sorted((c.path, c.format, c.source) for c in entries.contracts) == [
         ("api/introspection.contrat.full.graphql.json", "graphql", "api/introspection.json"),
         ("api/schema.contrat.full.graphql", "graphql", "api/schema.graphql"),
-        ("soap/contrat.full.wsdl", "wsdl", "soap/commandes.wsdl"),
+        ("soap/commandes.contrat.full.wsdl", "wsdl", "soap/commandes.wsdl"),
+        ("soap/v2.contrat.full.wsdl", "wsdl", "soap/v2.wsdl"),
     ]
 
 

@@ -10,6 +10,7 @@ import { ErrorList } from '../components/ErrorList'
 import type { FieldProblems } from '../referentiels/ValuePanel'
 import { asciiLower, slugify } from '../slug'
 import { ArchimateIcon } from './ArchimateIcon'
+import { GeneratedKeyField, useKeyRuleActive } from './GeneratedKey'
 import { FoldedProperties, missingRequired } from './FoldedProperties'
 import type { Props } from './FoldedProperties'
 import { NEW_OBJECT_PATH, cartoObjectPath } from './ObjectsTab'
@@ -188,8 +189,12 @@ export function RelateDialog({
     if (target && !choice && types.length === 1 && !latestGesture.current(types[0]).disabled) latestChoose.current(types[0])
   }, [allowed.data, target, choice])
 
+  // Identifiant généré (ticket bf0709ed) : un type de relation à règle active ne fait pas
+  // saisir la clé ; le champ montre l'aperçu de la formule et la création l'envoie vide.
+  const ruleActive = useKeyRuleActive(spaceId, branchId, choice?.slug)
+  const generated = ruleActive === true
   // La clé suit le nom tant qu'elle n'a pas été saisie (le nom proposé l'entraîne aussi).
-  const key = keyTouched ? typedKey : keyFromName(name, taken)
+  const key = generated ? '' : keyTouched ? typedKey : keyFromName(name, taken)
   const keyError = !key ? null : !KEY_FORMAT.test(key) ? t('cartoKeyFormat') : taken.has(key) ? t('cartoKeyTaken') : null
   const schema = choice?.object_schema ?? null
   const missing = missingRequired(schema, properties)
@@ -197,7 +202,8 @@ export function RelateDialog({
     target &&
       choice &&
       !gesture(choice).disabled &&
-      key &&
+      ruleActive !== undefined &&
+      (key || generated) &&
       !keyError &&
       name.trim() &&
       missing.length === 0,
@@ -399,19 +405,31 @@ export function RelateDialog({
             </div>
             <div className="field">
               <label className="field-label" htmlFor="carto-relate-key">
-                {t('cartoKey')} <span className="text-danger">*</span>
+                {t('cartoKey')} {generated ? '🔒' : <span className="text-danger">*</span>}
               </label>
-              <input
-                id="carto-relate-key"
-                className="input mono"
-                value={key}
-                onChange={(e) => {
-                  setKey(e.target.value.toUpperCase())
-                  setKeyTouched(true)
-                }}
-              />
-              {keyError ? <span className="field-error">{keyError}</span> : null}
-              <span className="field-hint">{t('cartoRelateKeyHint')}</span>
+              {generated && choice && target ? (
+                <GeneratedKeyField
+                  id="carto-relate-key"
+                  spaceId={spaceId}
+                  branchId={branchId}
+                  typeSlug={choice.slug}
+                  draft={{ name: name.trim(), properties, source: source.ref, target: target.ref }}
+                />
+              ) : (
+                <>
+                  <input
+                    id="carto-relate-key"
+                    className="input mono"
+                    value={key}
+                    onChange={(e) => {
+                      setKey(e.target.value.toUpperCase())
+                      setKeyTouched(true)
+                    }}
+                  />
+                  {keyError ? <span className="field-error">{keyError}</span> : null}
+                  <span className="field-hint">{t('cartoRelateKeyHint')}</span>
+                </>
+              )}
             </div>
             {schema ? (
               <FoldedProperties

@@ -222,12 +222,19 @@ class DocumentType:
         return (self.kind_actions or {}).get(action, action)
 
     def locate(
-        self, root: Path | None, identity: Mapping[str, Any], path: str | None = None
+        self,
+        root: Path | None,
+        identity: Mapping[str, Any],
+        path: str | None = None,
+        *,
+        creating: bool = False,
     ) -> Location:
         """L'emplacement d'un document de ce type de document, calculé depuis son identité ; un
         `path` fourni est soumis à la règle du type de document. `root` (l'espace) sert aux
-        contrôles qui le lisent : type de cartographie connu, clé d'un référentiel."""
-        self._check_fields(identity)
+        contrôles qui le lisent : type de cartographie connu, clé d'un référentiel.
+        `creating` (write_documents) : un champ `generated` peut manquer, l'emplacement est
+        alors sans chemin (le service le nomme en créant le document)."""
+        self._check_fields(identity, creating=creating)
         location = self.locator(root, identity)
         given = (path or "").strip()
         if not given:
@@ -242,11 +249,15 @@ class DocumentType:
             )
         return Location(self.name, location.identity, self._allowed(given), location.entry)
 
-    def _check_fields(self, identity: Mapping[str, Any]) -> None:
+    def missing_generated(self, identity: Mapping[str, Any]) -> list[str]:
+        """Les champs `generated` absents de l'identité (le service les calculera)."""
+        return [f.name for f in self.identity if f.generated and _blank(identity.get(f.name))]
+
+    def _check_fields(self, identity: Mapping[str, Any], *, creating: bool = False) -> None:
         names = [f.name for f in self.identity]
         for f in self.identity:
             value = identity.get(f.name)
-            if value is None or (isinstance(value, str) and not value.strip()):
+            if _blank(value) and not (creating and f.generated):
                 raise DocumentError(
                     "write_identity_invalid",
                     f.name,
@@ -296,6 +307,10 @@ def _slug(doc_type: str, field: str, identity: Mapping[str, Any]) -> str:
     if not isinstance(value, str) or not is_valid_slug(value):
         raise _bad(doc_type, field, value, "minuscules, chiffres et tirets (ex. « application »)")
     return value
+
+
+def _blank(value: Any) -> bool:
+    return value is None or (isinstance(value, str) and not value.strip())
 
 
 def _key(doc_type: str, field: str, identity: Mapping[str, Any]) -> str:
@@ -397,8 +412,11 @@ _AS_RULES = {CREATE: RULES, UPDATE: RULES, DELETE: RULES}
 
 
 def _carto_objet(root: Path | None, identity: Mapping[str, Any]) -> Location:
+    """Un objet par son type et sa clé. Sans clé (création, `locate(creating=True)`) : la clé
+    sera calculée par la règle du type (ticket bf0709ed), l'emplacement est sans chemin."""
     type_slug = _slug("carto_objet", "type", identity)
-    key = _key("carto_objet", "key", identity)
+    generated = _blank(identity.get("key"))
+    key = "" if generated else _key("carto_objet", "key", identity)
     if root is not None and type_slug not in read_cartographie(root).types:
         raise DocumentError(
             "write_identity_invalid",
@@ -408,6 +426,8 @@ def _carto_objet(root: Path | None, identity: Mapping[str, Any]) -> Location:
             "carto_type).",
             received=type_slug,
         )
+    if generated:
+        return Location("carto_objet", {"type": type_slug}, None)
     return Location("carto_objet", _ids(identity, "type", "key"), object_path(type_slug, key))
 
 
@@ -721,7 +741,14 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
         label="objet de cartographie",
         identity=(
             IdentityField("type", "Slug of an existing type of the map.", f"{_SLUG}"),
-            IdentityField("key", "Functional key of the object.", f"{_KEY}, e.g. 'APP-CAISSE'"),
+            IdentityField(
+                "key",
+                "Functional key of the object. Omit it to create an object of a type whose "
+                "generated key is active (x-identifiant of the type): the type's formula "
+                "computes it, and the written key is returned in the identity.",
+                f"{_KEY}, e.g. 'APP-CAISSE'",
+                generated=True,
+            ),
         ),
         standard="carto-objet",
         syntax="jsonpath",
@@ -880,7 +907,8 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
             "The Markdown sheet produced for an object of the map and a template (gabarit) of "
             "its type, in the generated folder of the map (describe_standard): the name, "
             "documentation and properties of the object, then the objects related to it, each "
-            "cited by its name with a link. Content: the header of the sheet (type, cle, "
+            "cited by its name with a link and the filled properties of the relationship that "
+            "the template keeps. Content: the header of the sheet (type, cle, "
             "gabarit) and its body (markdown). Read-only: produced by the publication, from "
             "the templates of the type."
         ),

@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import '../i18n'
 import type { CartoGabarit, CartoGabaritTree } from '../apiClient'
 import { UnsavedProvider } from '../referentiels/unsaved'
-import { TypeProducers, capRefusal, nameRefusal, settingOf } from './TypeProducers'
+import { TypeProducers, capRefusal, nameRefusal, settingOf, toggleRelationProperty } from './TypeProducers'
 
 // Epic bc81f597, ticket 28c8d16b : l'onglet « Producteurs de contenu » de la page d'un
 // type. Le serveur est simulé : l'arbre, l'enregistrement (qui range `vus`) et un aperçu
@@ -21,8 +21,8 @@ const TREE: CartoGabaritTree = {
     { nom: 'cout', libelle: 'Coût' },
   ],
   relations: [
-    { ...FLUX_OUT, titre_relation: 'Flux', titre_calcule: 'Flux : transmet à' },
-    { ...FLUX_IN, titre_relation: 'Flux', titre_calcule: 'Flux : reçoit de' },
+    { ...FLUX_OUT, titre_relation: 'Flux', titre_calcule: 'Flux : transmet à', proprietes: [] },
+    { ...FLUX_IN, titre_relation: 'Flux', titre_calcule: 'Flux : reçoit de', proprietes: [] },
   ],
 }
 
@@ -49,6 +49,10 @@ function serve(state: { gabarits: CartoGabarit[]; tree?: CartoGabaritTree }, cal
           if (reglage.relations_decochees?.some((u) => u.relation === c.relation && u.sens === c.sens)) continue
           const custom = reglage.titres?.find((x) => x.relation === c.relation && x.sens === c.sens)?.titre
           lines.push(`## ${custom ?? c.titre_calcule}`)
+          // Ticket 6991e1d8 : une ligne porte les propriétés cochées de la relation.
+          const unchecked = reglage.proprietes_relation_decochees?.find((r) => r.relation === c.relation && r.sens === c.sens)
+          const shown = c.proprietes.filter((p) => !unchecked?.proprietes.includes(p.nom)).map((p) => p.libelle)
+          if (c.proprietes.length) lines.push(`- [CRM] ${shown.join(' ; ')}`)
         }
         const fiche = `${lines.join('\n')}\n`
         answer = { fiche, tokens: 12, chemin: `cartographie/generated/application/portail.${body.nom}.gab.md` }
@@ -228,7 +232,7 @@ describe('Onglet « Producteurs de contenu » (ticket 28c8d16b)', () => {
   it('critère 7 : un type de relation créé après le réglage apparaît coché et signalé comme nouveau', async () => {
     const tree: CartoGabaritTree = {
       ...TREE,
-      relations: [...TREE.relations, { ...SERT_OUT, titre_relation: 'Sert', titre_calcule: 'Sert : sert' }],
+      relations: [...TREE.relations, { ...SERT_OUT, titre_relation: 'Sert', titre_calcule: 'Sert : sert', proprietes: [] }],
     }
     serve(
       {
@@ -308,6 +312,122 @@ describe('Plafond de lignes par section (décision du 11/12/2026)', () => {
     }
     expect(settingOf({ nom: 'g', plafond_par_section: 200 })).toEqual({ nom: 'g' })
     expect(settingOf({ nom: 'g', plafond_par_section: 12 })).toEqual({ nom: 'g', plafond_par_section: 12 })
+  })
+})
+
+describe('Propriétés d’une relation sur les lignes de la fiche (ticket 6991e1d8)', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  const FLUX_PROPERTIES = [
+    { nom: 'protocole', libelle: 'Protocole' },
+    { nom: 'frequence', libelle: 'Fréquence' },
+  ]
+  const FLUX_TREE: CartoGabaritTree = {
+    ...TREE,
+    relations: TREE.relations.map((c) => ({ ...c, proprietes: FLUX_PROPERTIES })),
+  }
+  const OUT_GROUP = 'Propriétés de la relation écrites sur les lignes, Flux, l’objet est la source'
+  const IN_GROUP = 'Propriétés de la relation écrites sur les lignes, Flux, l’objet est la cible'
+  const group = (name: string) => screen.getByRole('group', { name })
+  const inGroup = (name: string, property: string) => within(group(name)).getByRole('checkbox', { name: new RegExp(`^${property}`) })
+  /** Le corps d'une section de l'aperçu simulé. */
+  const section = (title: string) => (fiche().textContent ?? '').split(`## ${title}\n`)[1]?.split('\n')[0]
+
+  it('critère 1 : sous chaque case cochée, les propriétés de la relation, cochées d’office', async () => {
+    serve({ tree: FLUX_TREE, gabarits: [{ nom: 'application-llm' }] }, [])
+    tab()
+    await screen.findByRole('group', { name: OUT_GROUP })
+    for (const name of [OUT_GROUP, IN_GROUP]) {
+      expect(inGroup(name, 'Protocole')).toBeChecked()
+      expect(inGroup(name, 'Fréquence')).toBeChecked()
+    }
+  })
+
+  it('critères 2 et 3 : décocher « Protocole » côté source seulement ; l’aperçu suit, le fichier ne retient que la décochée', async () => {
+    const calls: Call[] = []
+    const state = { tree: FLUX_TREE, gabarits: [{ nom: 'application-llm' }] as CartoGabarit[] }
+    serve(state, calls)
+    const first = tab()
+    const user = userEvent.setup()
+    await waitFor(() => expect(section('Flux : transmet à')).toBe('- [CRM] Protocole ; Fréquence'))
+    await user.click(inGroup(OUT_GROUP, 'Protocole'))
+    await waitFor(() => expect(section('Flux : transmet à')).toBe('- [CRM] Fréquence'))
+    expect(section('Flux : reçoit de')).toBe('- [CRM] Protocole ; Fréquence')
+    const unchecked = [{ ...FLUX_OUT, proprietes: ['protocole'] }]
+    expect(calls.filter((c) => c.path.endsWith('/apercu')).at(-1)!.body).toEqual({
+      objet: 'PORTAIL',
+      nom: 'application-llm',
+      reglage: { proprietes_relation_decochees: unchecked },
+    })
+    await user.click(screen.getByRole('button', { name: 'Enregistrer les gabarits' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
+    expect(calls.find((c) => c.method === 'PUT')!.body).toEqual({
+      gabarits: [{ nom: 'application-llm', proprietes_relation_decochees: unchecked }],
+    })
+    first.unmount()
+    tab()
+    await waitFor(() => expect(inGroup(OUT_GROUP, 'Protocole')).not.toBeChecked())
+    expect(inGroup(IN_GROUP, 'Protocole')).toBeChecked()
+    expect(inGroup(OUT_GROUP, 'Fréquence')).toBeChecked()
+  })
+
+  it('une case décochée cache ses propriétés sans oublier ce qui y est décoché', async () => {
+    const calls: Call[] = []
+    serve({ tree: FLUX_TREE, gabarits: [{ nom: 'g', proprietes_relation_decochees: [{ ...FLUX_OUT, proprietes: ['frequence'] }] }] }, calls)
+    tab()
+    const user = userEvent.setup()
+    await screen.findByRole('group', { name: OUT_GROUP })
+    await user.click(checkbox('l’objet est la source'))
+    expect(screen.queryByRole('group', { name: OUT_GROUP })).not.toBeInTheDocument()
+    expect(group(IN_GROUP)).toBeInTheDocument()
+    await user.click(checkbox('l’objet est la source'))
+    expect(inGroup(OUT_GROUP, 'Fréquence')).not.toBeChecked()
+    // Recochée, la propriété ne part plus au serveur : la case n'a plus rien de décoché.
+    await user.click(inGroup(OUT_GROUP, 'Fréquence'))
+    await user.click(screen.getByRole('button', { name: 'Enregistrer les gabarits' }))
+    await waitFor(() => expect(calls.find((c) => c.method === 'PUT')?.body).toEqual({ gabarits: [{ nom: 'g' }] }))
+  })
+
+  it('critère 4 : une propriété ajoutée au flux depuis le réglage est cochée et signalée comme nouvelle', async () => {
+    const vus = {
+      proprietes: ['criticite', 'cout'],
+      relations: [FLUX_OUT, FLUX_IN],
+      proprietes_relation: [
+        { ...FLUX_OUT, proprietes: ['protocole'] },
+        { ...FLUX_IN, proprietes: ['protocole'] },
+      ],
+    }
+    serve({ tree: FLUX_TREE, gabarits: [{ nom: 'g', vus }] }, [])
+    tab()
+    await screen.findByRole('group', { name: OUT_GROUP })
+    for (const name of [OUT_GROUP, IN_GROUP]) {
+      const frequency = inGroup(name, 'Fréquence').closest('label')!
+      expect(inGroup(name, 'Fréquence')).toBeChecked()
+      expect(within(frequency).getByText('nouveau')).toBeInTheDocument()
+      expect(within(inGroup(name, 'Protocole').closest('label')!).queryByText('nouveau')).not.toBeInTheDocument()
+    }
+  })
+
+  it('un `vus` réglé avant le ticket (sans la liste) signale toutes les propriétés de relation', async () => {
+    serve({ tree: FLUX_TREE, gabarits: [{ nom: 'g', vus: { proprietes: ['criticite', 'cout'], relations: [FLUX_OUT, FLUX_IN] } }] }, [])
+    tab()
+    const out = await screen.findByRole('group', { name: OUT_GROUP })
+    expect(within(out).getAllByText('nouveau')).toHaveLength(2)
+  })
+
+  it('settingOf ne garde que les cases qui ont une propriété décochée ; toggleRelationProperty règle une case', () => {
+    expect(settingOf({ nom: 'g', proprietes_relation_decochees: [{ ...FLUX_IN, proprietes: [] }] })).toEqual({ nom: 'g' })
+    const once = toggleRelationProperty({ nom: 'g' }, FLUX_OUT, 'protocole', false)
+    expect(once.proprietes_relation_decochees).toEqual([{ ...FLUX_OUT, proprietes: ['protocole'] }])
+    const twice = toggleRelationProperty(once, FLUX_IN, 'protocole', false)
+    expect(twice.proprietes_relation_decochees).toEqual([
+      { ...FLUX_OUT, proprietes: ['protocole'] },
+      { ...FLUX_IN, proprietes: ['protocole'] },
+    ])
+    expect(toggleRelationProperty(twice, FLUX_OUT, 'protocole', true).proprietes_relation_decochees).toEqual([
+      { ...FLUX_OUT, proprietes: [] },
+      { ...FLUX_IN, proprietes: ['protocole'] },
+    ])
   })
 })
 

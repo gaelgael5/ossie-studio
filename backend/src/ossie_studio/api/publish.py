@@ -500,7 +500,7 @@ async def _publish_locked(
     worktrees: TempWorkspaces = request.app.state.worktrees
     progress: PublishProgress = request.app.state.publish_progress
     progress_key = (branch_id, user.id)
-    link = object_linker(request.app.state.settings, space.slug)
+    link = object_linker()
     try:
         # La branche personnelle repart toujours de la base du moment.
         async with worktrees.open(

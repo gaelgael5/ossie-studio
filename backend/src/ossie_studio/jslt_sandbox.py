@@ -50,7 +50,7 @@ import structlog
 log = structlog.get_logger(__name__)
 
 # Travaux admis : nom → fonction de `jslt_jobs`. Liste fermée.
-JOBS = ("condition", "conditions", "computed", "records", "key_rule")
+JOBS = ("condition", "conditions", "computed", "records", "key_rule", "key_records")
 # Deux processus : la machine a quatre cœurs pour tout le serveur. Un troisième appel
 # attend qu'un processus se libère (`WAIT_SECONDS`).
 POOL_SIZE = 2

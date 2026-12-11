@@ -46,6 +46,7 @@ export function ImportRunPanel({
   readOnly = false,
   toolbarHost = null,
   disabled = false,
+  onDeleteObject,
 }: {
   imports: ImportsApi
   detail: ReferentielImportDetail
@@ -61,6 +62,9 @@ export function ImportRunPanel({
   /** Rien ne peut partir en l'état (formats d'API : requête mal formée ou, GraphQL,
    * invalide par rapport au contrat). */
   disabled?: boolean
+  /** « Supprimer » un objet cité par une erreur de dédoublonnage (ticket 468a71e0), dans
+   * le compte rendu de l'import comme dans celui de l'essai. */
+  onDeleteObject?: (ref: string) => Promise<void>
 }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
@@ -297,9 +301,10 @@ export function ImportRunPanel({
             report={done}
             after
             itemPath={imports.itemPath}
+            onDeleteObject={onDeleteObject}
             download={
               done.errors
-                ? { fetch: () => imports.errorsCsv(detail.slug, { file, rest: shown?.rest }), name: `erreurs-${detail.slug}.csv` }
+                ? { fetch: () => imports.errorsCsv(detail.slug, { file, rest: shown?.rest, dedup: shown?.dedup }), name: `erreurs-${detail.slug}.csv` }
                 : undefined
             }
           />
@@ -310,8 +315,9 @@ export function ImportRunPanel({
           report={refused}
           source={detail.template}
           itemPath={imports.itemPath}
+          onDeleteObject={onDeleteObject}
           // Le fichier importé (ou l'exemple) avec le template enregistré (ticket 941de5c4).
-          download={{ fetch: () => imports.errorsCsv(detail.slug, { file, rest: shown?.rest }), name: `erreurs-${detail.slug}.csv` }}
+          download={{ fetch: () => imports.errorsCsv(detail.slug, { file, rest: shown?.rest, dedup: shown?.dedup }), name: `erreurs-${detail.slug}.csv` }}
         />
       ) : null}
     </section>

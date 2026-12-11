@@ -10,6 +10,7 @@ import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { Dialog } from './DialogParts'
 import { keyFromName } from './RelateDialog'
+import { GeneratedKeyField, useKeyRuleActive } from './GeneratedKey'
 import { CREATE, cartoKind, gestureState, useKindRights } from '../kindRights'
 
 // La fenêtre « Rattacher l'élément à un objet » des éditeurs BPMN et DMN (ticket
@@ -91,21 +92,25 @@ export function AttachDialog<T extends Choice>({
   const archimateLabel = (name: string) => admitted.archimate.find((a) => a.name === name)?.label ?? name
   // La clé est unique dans son type : celles déjà prises par les objets de ce type.
   const taken = new Set(choices.filter((c) => c.type === type).map((c) => c.cle))
-  const key = typedKey ?? keyFromName(name, taken)
+  // Identifiant généré (ticket bf0709ed) : un type à règle active ne fait pas saisir la clé ;
+  // le champ montre l'aperçu de la formule, la création l'envoie vide et retient celle écrite.
+  const ruleActive = useKeyRuleActive(spaceId, branchId, creating ? type : null)
+  const generated = ruleActive === true
+  const key = generated ? '' : typedKey ?? keyFromName(name, taken)
   const keyError = !key ? null : !KEY_FORMAT.test(key) ? t('cartoKeyFormat') : taken.has(key) ? t('cartoKeyTaken') : null
   const create = useMutation({
     mutationFn: async () => {
-      await api.createCartoObject(spaceId, branchId, { key, type, name: name.trim(), documentation: '', properties: {} })
-      return reload()
+      const saved = await api.createCartoObject(spaceId, branchId, { key, type, name: name.trim(), documentation: '', properties: {} })
+      return { fresh: await reload(), written: saved.key ?? key }
     },
-    onSuccess: async (fresh) => {
+    onSuccess: async ({ fresh, written }) => {
       // Les éditeurs ne sont pas relus (le dessin en cours serait perdu) : seulement les
       // listes d'objets et le brouillon.
       await Promise.all(
         ['carto-objects', 'carto-types', 'draft', 'draftChanges'].map((k) => queryClient.invalidateQueries({ queryKey: [k] })),
       )
       setChoices(fresh)
-      const made = fresh.find((c) => c.cle === key && c.type === type)
+      const made = fresh.find((c) => c.cle === written && c.type === type)
       if (made) onChoose(made)
     },
   })
@@ -193,15 +198,24 @@ export function AttachDialog<T extends Choice>({
               {t('cartoAttachNewName')}
               <input className="input" value={name} autoFocus onChange={(e) => setName(e.target.value)} />
             </label>
-            <label className="stack">
-              {t('cartoKey')}
-              <input
-                className="input mono"
-                value={key}
-                onChange={(e) => setTypedKey(e.target.value.toUpperCase())}
-                onBlur={() => typedKey === '' && setTypedKey(null)}
-              />
-            </label>
+            {generated ? (
+              <div className="field">
+                <label className="field-label" htmlFor="carto-attach-key">
+                  {t('cartoKey')} 🔒
+                </label>
+                <GeneratedKeyField id="carto-attach-key" spaceId={spaceId} branchId={branchId} typeSlug={type} draft={{ name: name.trim(), properties: {} }} />
+              </div>
+            ) : (
+              <label className="stack">
+                {t('cartoKey')}
+                <input
+                  className="input mono"
+                  value={key}
+                  onChange={(e) => setTypedKey(e.target.value.toUpperCase())}
+                  onBlur={() => typedKey === '' && setTypedKey(null)}
+                />
+              </label>
+            )}
             {keyError ? <p className="field-error">{keyError}</p> : null}
             <ErrorList messages={create.error ? errorMessages(t, create.error) : []} />
             <div className="row">
@@ -213,7 +227,7 @@ export function AttachDialog<T extends Choice>({
                 className="btn btn-primary"
                 busy={create.isPending}
                 busyText={t('cartoAttachNewBusy')}
-                disabled={!name.trim() || !key || Boolean(keyError) || !type || !creatable(type)}
+                disabled={!name.trim() || (!key && !generated) || ruleActive === undefined || Boolean(keyError) || !type || !creatable(type)}
                 onClick={() => create.mutate()}
               >
                 {t('cartoAttachNewConfirm')}

@@ -12,7 +12,8 @@ que nous allons ajouter dans ossie », Gael, 10/12/2026), sans rien changer à u
   qu'il est dans la vue de la personne (publié et son brouillon). Avec un type : l'objet de
   ce type. Avec `null` : la clé est cherchée dans tous les types ; trouvée dans plusieurs,
   refus qui les nomme (une clé n'est unique que dans son type : on n'en choisit pas un en
-  silence) ;
+  silence). Une désignation `type/CLÉ` (l'extrémité d'une relation) vaut objet de ce type
+  (ticket bf0709ed) ;
 - `type()` : le type de l'objet en cours d'évaluation (`slug`, `title`, `archimate`,
   `trigram` : la valeur de `x-trigram`).
 
@@ -30,6 +31,10 @@ Ce processus n'a ni la base ni la vue : quand la formule demande un objet ou un 
 n'a pas, il s'arrête et le dit (`("need", …)`) ; le serveur le cherche (vue, compteur) et
 relance l'évaluation avec ce qu'il a déjà trouvé (`run_rule`). Un numéro tiré pour un essai
 qui échoue ensuite n'est pas rendu (trou admis, décision de Gael).
+
+**Template d'un import** (ticket b2dbad17) : les trois fonctions servent aussi au template
+d'un import vers un type de la cartographie (`run_lines`, en fin de module) ; `type()` y rend
+le type visé par l'import, et un refus est l'erreur de la ligne dans la trace d'import.
 
 Limite de la grammaire d'urban-json 0.9.0, constatée le 11/12/2026 : la lecture d'une
 propriété sur le résultat d'une fonction (`type().trigram`, `object($.source, null).trigram`)
@@ -54,12 +59,14 @@ from ossie_studio.cartographie.model import (
     is_empty,
     is_valid_key,
     object_ref,
+    split_ref,
 )
 from ossie_studio.imports.jslt_engine import (
     EvaluationError,
     Template,
     TemplateSyntaxError,
     UnsupportedConstructError,
+    compile_template,
     evaluate,
     function_registry,
     parse_ast,
@@ -203,7 +210,14 @@ def find_object(
     `("error", code, détail)`. `visible` : la personne peut-elle consulter la fiche de cet
     objet (`CartoVisibility.ref`) ? Sinon ses propriétés ne sortent pas par une règle
     (ticket 11e4a372 : consulter la fiche est interdit, la voir dans une liste ne l'est
-    pas — la clé ambiguë peut donc nommer les types qui la portent)."""
+    pas — la clé ambiguë peut donc nommer les types qui la portent).
+
+    Sans type, une désignation `type/CLÉ` (l'extrémité d'une relation telle que l'écran
+    l'écrit, ticket bf0709ed) désigne l'objet de ce type : une clé ne contient jamais `/`."""
+    if type_slug is None:
+        designated_type, designated_key = split_ref(key)
+        if designated_type:
+            type_slug, key = designated_type, designated_key
     if type_slug is not None:
         if type_slug not in space.types:
             return ("error", TYPE_UNKNOWN, type_slug)
@@ -560,3 +574,110 @@ def preview_rule(
     except KeyRuleError as exc:
         return Preview(None, exc)
     return Preview(key, None)
+
+
+# --- Le template d'un import vers un type de la cartographie (ticket b2dbad17) -------------
+#
+# Gael (11/12/2026) : « dans les imports quand on calcule le template jslt pour gérer l'import,
+# on place la formule dans le template. le reste c est la procedure d'import qui gère. si la
+# formule plante ca remonte une erreur dans la trace d'import. » Les trois fonctions servent
+# donc aussi au template d'un import vers un type de la cartographie ; `type()` y rend le type
+# visé par l'import. Même évaluation par tours que la règle d'un type, par lot de lignes :
+# chaque tour envoie au processus d'évaluation les lignes qui attendent encore un objet ou
+# un numéro, et le serveur les cherche entre deux tours. Ni règle du type, ni contrôle
+# d'unicité, ni nouvel essai : la suite est celle de la procédure d'import, inchangée.
+
+# Une ligne d'un lot : son document et les numéros déjà tirés pour elle (par compteur).
+Line = tuple[Any, dict[str, list[int]]]
+LinesRunner = Callable[[tuple[Any, ...]], list[Outcome]]
+
+
+def uses_functions(source: str) -> bool:
+    """Le template appelle-t-il `sequence`, `object` ou `type` ? Sinon l'import l'évalue
+    exactement comme avant. Un template illisible : non (son refus vient de l'analyse)."""
+    try:
+        ast = parse_ast(source)
+    except (TemplateSyntaxError, UnsupportedConstructError):
+        return False
+    return any(
+        (v.detail or "").lower() in FUNCTIONS for v in unknown_functions(ast, function_registry())
+    )
+
+
+def evaluate_lines(
+    source: str,
+    lines: list[Line],
+    objects: Mapping[tuple[str, str | None], Found],
+    type_info: Mapping[str, Any],
+    budget: int,
+) -> list[Outcome]:
+    """Un tour sur un lot de lignes d'un import (DANS le processus d'évaluation :
+    `jslt_jobs.key_records`). Pour chaque ligne : `("ok", valeur)` ou
+    `("error", code, message, chemin, attendu)`, la forme de `jslt_jobs.records` (un refus
+    d'une des trois fonctions y porte le message du ticket 02199190), ou `("need", …)`
+    quand la formule demande un objet ou un numéro que le tour n'a pas. Le template a été
+    vérifié avant l'envoi (`check_template` avec `key_registry`)."""
+    template = compile_template(source, _REGISTRY)
+    out: list[Outcome] = []
+    for document, draws in lines:
+        state = _Round(type_info, objects, draws, preview=False)
+        token = _ROUND.set(state)
+        try:
+            out.append(("ok", evaluate(template, document, budget, registry=_REGISTRY)))
+        except _Need as need:
+            out.append(("need", *need.what))
+        except EvaluationError as exc:
+            out.append(("error", exc.code, exc.message, exc.path, exc.expected))
+        finally:
+            _ROUND.reset(token)
+    return out
+
+
+def _line_error(code: str, detail: str = "") -> Outcome:
+    return ("error", "evaluation", KeyRuleError(code, detail).message, None, None)
+
+
+def run_lines(
+    source: str,
+    documents: list[Any],
+    type_info: Mapping[str, Any],
+    *,
+    find: Finder,
+    counters: Counters | None,
+    budget: int,
+    runner: LinesRunner,
+) -> list[Outcome]:
+    """Le template d'un import appliqué à un lot de lignes, par tours : un résultat par
+    ligne, de la forme de `jslt_jobs.records`. Chaque appel de `sequence` tire un vrai
+    numéro de `counters` (l'essai d'un import passe des compteurs en mémoire, qui ne
+    tirent rien en base) ; None : la ligne est en erreur `key_rule_counters_unavailable`.
+    Les numéros sont tirés dans l'ordre des lignes. Bloquant : à appeler depuis un fil.
+    `jslt_sandbox.SandboxError` du `runner` remonte (le lot entier est en erreur)."""
+    objects: dict[tuple[str, str | None], Found] = {}
+    draws: list[dict[str, list[int]]] = [{} for _ in documents]
+    out: dict[int, Outcome] = {}
+    pending = list(range(len(documents)))
+    for _round in range(MAX_ROUNDS):
+        if not pending:
+            break
+        sent = [(documents[i], draws[i]) for i in pending]
+        outcomes = runner((source, sent, objects, dict(type_info), budget))
+        waiting: list[int] = []
+        for i, outcome in zip(pending, outcomes, strict=True):
+            if outcome[0] != "need":
+                out[i] = outcome
+            elif outcome[1] == OBJECT:
+                lookup = (outcome[2], outcome[3])
+                if lookup not in objects:
+                    objects[lookup] = find(*lookup)
+                waiting.append(i)
+            elif counters is None:
+                out[i] = _line_error(COUNTERS_UNAVAILABLE)
+            else:
+                name = outcome[2]
+                draws[i].setdefault(name, []).append(counters.draw(name))
+                waiting.append(i)
+        pending = waiting
+    for i in pending:
+        out[i] = _line_error(TOO_MANY_CALLS, str(MAX_ROUNDS))
+    return [out[i] for i in range(len(documents))]

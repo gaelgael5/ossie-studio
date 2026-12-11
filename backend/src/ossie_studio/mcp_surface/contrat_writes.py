@@ -56,7 +56,7 @@ class DepositContractArgs(ContractVersionArgs):
     content: str = Field(
         description=(
             "The contract file as text, in the contract's format: OpenAPI 3.x (YAML or JSON), "
-            "GraphQL (SDL, or JSON introspection), WSDL 1.1 (XML), or Avro (JSON: an .avsc "
+            "GraphQL (SDL, or JSON introspection), WSDL 1.1 or 2.0 (XML), or Avro (JSON: an .avsc "
             "schema or an .avpr protocol)."
         )
     )

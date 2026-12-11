@@ -44,6 +44,7 @@ from datetime import date, datetime, time
 from typing import Any
 
 import openpyxl
+from urban_json import FunctionRegistry
 
 from ossie_studio import jslt_sandbox
 from ossie_studio.imports.declaration import (
@@ -516,9 +517,11 @@ class TemplateProblem:
         }
 
 
-def check_template(source: str) -> list[TemplateProblem]:
+def check_template(source: str, registry: FunctionRegistry | None = None) -> list[TemplateProblem]:
+    """Les problèmes d'un template (analyse, fonctions inconnues). `registry` : le
+    catalogue de la cible s'il est plus large que celui des imports (ticket b2dbad17)."""
     try:
-        compile_template(source)
+        compile_template(source, registry)
     except TemplateSyntaxError as exc:
         return [TemplateProblem("template_syntax", exc.message, exc.line, exc.column)]
     except UnknownFunctionError as exc:
@@ -590,8 +593,16 @@ class Transformed:
         return frozenset(i for i in self.tags if self.origins[i] in refused)
 
 
-def _evaluated(source: str, records: list[Any]) -> list[tuple[Any, ...]]:
-    """Le template appliqué à chaque ligne (`jslt_jobs.records`), par lots.
+# Une évaluation propre à la cible (ticket b2dbad17) : un lot de lignes → un résultat par
+# ligne, de la forme de `jslt_jobs.records` ; `jslt_sandbox.SandboxError` si le lot échoue.
+LineEvaluator = Callable[[list[Any]], list[tuple[Any, ...]]]
+
+
+def _evaluated(
+    source: str, records: list[Any], lines: LineEvaluator | None = None
+) -> list[tuple[Any, ...]]:
+    """Le template appliqué à chaque ligne (`jslt_jobs.records`), par lots. `lines` :
+    l'évaluation propre à la cible, s'il y en a une (`ImportTarget.evaluator`).
 
     Règle de sécurité (décision de Gael, ticket f285aac7) : le template est écrit par une
     personne ; il s'évalue dans un processus séparé qu'on tue au-delà du délai, jamais
@@ -604,7 +615,12 @@ def _evaluated(source: str, records: list[Any]) -> list[tuple[Any, ...]]:
     for start in range(0, len(records), IMPORT_CHUNK):
         chunk = [record.data for record in records[start : start + IMPORT_CHUNK]]
         try:
-            out.extend(jslt_sandbox.run("records", (source, chunk, BUDGET), IMPORT_CHUNK_SECONDS))
+            if lines is None:
+                out.extend(
+                    jslt_sandbox.run("records", (source, chunk, BUDGET), IMPORT_CHUNK_SECONDS)
+                )
+            else:
+                out.extend(lines(chunk))
         except jslt_sandbox.SandboxError as exc:
             failed = ("error", "evaluation", exc.message, None, None)
             out.extend([failed] * (len(records) - start))
@@ -614,10 +630,13 @@ def _evaluated(source: str, records: list[Any]) -> list[tuple[Any, ...]]:
 
 def transform(target: ImportTarget, source: str, example: Example) -> Transformed:
     """Applique le template à chaque ligne du fichier et fait valider ce qu'il
-    rend par la cible (module commun, enabler 4f32c8c6)."""
-    problems = check_template(source)
+    rend par la cible (module commun, enabler 4f32c8c6). La cible peut élargir le
+    catalogue du template et l'évaluer à sa façon (`registry`, `evaluator`)."""
+    problems = check_template(source, getattr(target, "registry", None))
     if problems:
         return Transformed(problems, reading_notes=list(example.notes))
+    evaluator = getattr(target, "evaluator", None)
+    lines: LineEvaluator | None = evaluator(source) if evaluator is not None else None
     produced: list[Any] = []
     origins: list[str] = []
     errors: list[dict[str, Any]] = []
@@ -626,7 +645,7 @@ def transform(target: ImportTarget, source: str, example: Example) -> Transforme
     # écrit à ce qui existe sans voir de faux changements.
     normalize = getattr(target, "normalize", None)
     records = list(example.records)
-    for record, outcome in zip(records, _evaluated(source, records), strict=True):
+    for record, outcome in zip(records, _evaluated(source, records, lines), strict=True):
         try:
             if outcome[0] == "error":
                 _status, code, message, path, expected = outcome
@@ -669,6 +688,15 @@ def transform(target: ImportTarget, source: str, example: Example) -> Transforme
                 "value": _shown_at(item, p.field),
             }
         )
+        if p.objects:
+            # Ticket 468a71e0 : les éléments existants en cause, pour le bouton
+            # « Supprimer » du compte rendu. Clé ajoutée seulement s'il y en a : sans
+            # identifiant de dédoublonnage, l'erreur garde sa forme d'avant.
+            errors[-1]["objects"] = list(p.objects)
+            # Une ligne en erreur garde ce qu'elle visait (ticket e55c6b19) : l'objet
+            # qu'elle désigne par un identifiant aussi, sinon la stratégie « tous les
+            # absents » supprimerait, dans le même import, l'objet que l'erreur nomme.
+            error_keys.update(o["key"] for o in p.objects if o.get("key") is not None)
         invalid.add(index)
         try:
             key = target.key(item)
@@ -876,14 +904,25 @@ def _absent_payload(a: Absent) -> dict[str, Any]:
     return out
 
 
+def _line_kind(target: ImportTarget, before: Any, value: Any) -> str:
+    """Ce que devient l'élément actuel `before` (None : absent) avec la ligne `value` :
+    `new`, `unchanged`, `modified`, ou `replaced` quand la cible le dit (`replaces` :
+    une relation de la cartographie dont un bout change, ticket 91d9830f)."""
+    if before is None:
+        return "new"
+    if before == value:
+        return "unchanged"
+    replaces = getattr(target, "replaces", None)
+    return "replaced" if replaces is not None and replaces(before, value) else "modified"
+
+
 def _tagged_payload(
     target: ImportTarget, done: Transformed, by_key: dict[Any, Any], refused: frozenset[int]
 ) -> list[dict[str, Any]]:
     out = []
     for index, tags in list(done.tags.items())[:DIFF_MAX]:
         value = done.produced[index]
-        before = by_key.get(target.key(value))
-        kind = "new" if before is None else "unchanged" if before == value else "modified"
+        kind = _line_kind(target, by_key.get(target.key(value)), value)
         out.append(
             {
                 "where": done.origins[index],
@@ -904,8 +943,9 @@ def report(
     refused: frozenset[int] = frozenset(),
 ) -> dict[str, Any]:
     """Compte rendu par rapport aux valeurs actuelles (comparées par la clé) :
-    nouvelles, modifiées, inchangées, en erreur, et — selon le plan de suppression —
-    supprimées et absentes gardées (avec la raison) ; les lignes taguées et celles
+    nouvelles, modifiées, remplacées (ticket 91d9830f : comptées à part, « pour que la
+    personne les voie avant d'importer »), inchangées, en erreur, et — selon le plan de
+    suppression — supprimées et absentes gardées (avec la raison) ; les lignes taguées et celles
     que la personne a refusées (`refused`, des rangs : comptées à part, ni écrites
     ni absentes) ; et les différences."""
     notes = [n.payload() for n in done.reading_notes]
@@ -916,32 +956,33 @@ def report(
             "reading_notes": notes,
         }
     by_key = {target.key(v): v for v in current if target.key(v) is not None}
-    new = modified = unchanged = 0
+    counts = {"new": 0, "modified": 0, "replaced": 0, "unchanged": 0}
+    # Le compte « remplacées » n'est donné que par une cible qui sait remplacer (la
+    # cartographie, ticket 91d9830f) : le compte rendu d'un référentiel ne change pas.
+    replacing = getattr(target, "replaces", None) is not None
     differences: list[dict[str, Any]] = []
     for index, value in done.valid():
         if index in refused:
             continue
         label = target.label(value, index)
         before = by_key.get(target.key(value))
-        if before is None:
-            new += 1
-            if len(differences) < DIFF_MAX:
-                differences.append(
-                    {"key": label, "kind": "new", "where": done.origins[index], "value": value}
-                )
-        elif before == value:
-            unchanged += 1
-        else:
-            modified += 1
-            if len(differences) < DIFF_MAX:
-                differences.append(
-                    {
-                        "key": label,
-                        "kind": "modified",
-                        "where": done.origins[index],
-                        "changes": _changes(before, value),
-                    }
-                )
+        kind = _line_kind(target, before, value)
+        counts[kind] += 1
+        if kind == "unchanged" or len(differences) >= DIFF_MAX:
+            continue
+        if kind == "new":
+            differences.append(
+                {"key": label, "kind": "new", "where": done.origins[index], "value": value}
+            )
+        elif before is not None:
+            differences.append(
+                {
+                    "key": label,
+                    "kind": kind,
+                    "where": done.origins[index],
+                    "changes": _changes(before, value),
+                }
+            )
     plan = plan or DeletionPlan()
     groups = error_groups(done.errors)
     diagnoser = getattr(target, "diagnose", None)
@@ -957,9 +998,10 @@ def report(
         "partial": done.writable and not done.ok,
         "template_problems": [],
         "lines": done.lines,
-        "new": new,
-        "modified": modified,
-        "unchanged": unchanged,
+        "new": counts["new"],
+        "modified": counts["modified"],
+        **({"replaced": counts["replaced"]} if replacing else {}),
+        "unchanged": counts["unchanged"],
         "deleted": len(plan.deleted),
         "kept": len(plan.kept),
         "kept_in_use": len(plan.in_use),

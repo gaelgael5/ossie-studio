@@ -20,6 +20,11 @@ class ItemProblem:
     detail: str = ""
     field: str = ""
     key: str = ""
+    # Facultatif (ticket 468a71e0) : les éléments **existants** que la ligne désigne
+    # sans porter leur clé (identifiant de dédoublonnage de la cartographie). Chacun
+    # porte `key`, la clé au sens de `ImportTarget.key`, et ce que l'écran en montre
+    # (fiche, nom…). Vide pour les référentiels : leur compte rendu ne change pas.
+    objects: tuple[dict[str, Any], ...] = ()
 
 
 class ImportTarget(Protocol):
@@ -36,6 +41,11 @@ class ImportTarget(Protocol):
         """La clé lisible d'un élément, pour le compte rendu."""
         ...
 
+    # Facultatif (ticket b2dbad17) : `registry` (les fonctions que le template peut appeler
+    # en plus du catalogue des imports) et `evaluator(source)`, qui rend de quoi évaluer
+    # un lot de lignes à sa façon (`engine.LineEvaluator`), ou None pour l'évaluation
+    # commune. La cartographie s'en sert pour `sequence`, `object` et `type`.
+    #
     # Facultatif (ticket 43478978) : `tags(produced) -> {rang: [tag, …]}` tague des
     # éléments valides sans les refuser (une valeur absente du référentiel lié) ; la
     # personne peut refuser ces lignes avant d'importer. Un tag : `code`, et ce que

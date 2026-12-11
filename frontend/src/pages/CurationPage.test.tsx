@@ -466,6 +466,10 @@ describe('CurationPage', () => {
     const user = userEvent.setup()
     await user.selectOptions(screen.getByRole('combobox', { name: 'Filtrer par domaine' }), 'pudo-au-colis')
     expect(screen.getByText('Pudo au colis : 2 assets référencés absents de la Curation')).toBeInTheDocument()
+    // Vérification du 11/12/2026 : l'asset présent du domaine reste dans la liste filtrée,
+    // un asset hors du domaine n'y est plus.
+    expect(screen.getByText('Commande')).toBeInTheDocument()
+    expect(screen.queryByText('Client')).not.toBeInTheDocument()
   })
 
   it('asset orphelin (raw disparu) : marqué dans la liste, filtre « Orphelins » (ticket ce21a9e8)', async () => {

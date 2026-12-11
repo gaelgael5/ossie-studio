@@ -14,7 +14,7 @@ from __future__ import annotations
 from typing import Any
 
 from ossie_studio.cartographie.computed import evaluate_rules
-from ossie_studio.cartographie.key_rules import Found, evaluate_round
+from ossie_studio.cartographie.key_rules import Found, Line, evaluate_lines, evaluate_round
 from ossie_studio.imports.jslt_engine import EvaluationError, compile_template, evaluate
 from ossie_studio.property_conditions import (
     CONDITION_KEY,
@@ -82,3 +82,17 @@ def key_rule(
     """Un tour d'évaluation d'une règle de clé (epic d7de066e, ticket 02199190) : la clé,
     le refus, ou l'objet ou le numéro que la formule demande (`key_rules.evaluate_round`)."""
     return evaluate_round(source, record, type_info, objects, draws, preview)
+
+
+def key_records(
+    source: str,
+    lines: list[Line],
+    objects: dict[tuple[str, str | None], Found],
+    type_info: dict[str, Any],
+    budget: int,
+) -> list[Outcome]:
+    """Un tour du template d'un import vers un type de la cartographie qui appelle
+    `sequence`, `object` ou `type` (ticket b2dbad17) : pour chaque ligne, la valeur, l'erreur
+    (forme de `records`), ou l'objet ou le numéro qu'elle demande
+    (`key_rules.evaluate_lines`)."""
+    return evaluate_lines(source, lines, objects, type_info, budget)

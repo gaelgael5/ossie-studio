@@ -124,6 +124,7 @@ from ossie_studio.cartographie.gabarits import (
 from ossie_studio.cartographie.gabarits import check as check_gabarits
 from ossie_studio.cartographie.gabarits import cleaned as cleaned_gabarit
 from ossie_studio.cartographie.gabarits import problems as gabarit_problems
+from ossie_studio.cartographie.key_generation import generate_key, needs_key
 from ossie_studio.cartographie.key_rule_setting import (
     KEY_RULE_KEY,
     KeyRule,
@@ -1496,6 +1497,10 @@ def save_object(
         obj, computed_problems = apply_computed(
             space, obj, rules, create=create, path=object_path(obj.type, obj.key)
         )
+    # Identifiant généré (ticket bf0709ed) : la création sans clé d'un type à règle active
+    # reçoit la clé de la formule, libre dans le type ; calculée une fois, figée ensuite.
+    if needs_key(space, obj, create=create):
+        obj = replace(obj, key=generate_key(root, space, obj))
     path = object_path(obj.type, obj.key)
     existing = space.objects.get(obj.ref)
     if create and (existing is not None or (root / path).exists()):
@@ -1533,15 +1538,42 @@ def save_object(
     return obj
 
 
+def changed_ends(
+    before: Cartographie, existing: CartoObject, after: Cartographie, obj: CartoObject
+) -> list[tuple[str, str | None, str | None]]:
+    """Les bouts d'une relation existante que l'écriture `obj` change : (bout — `source`
+    ou `cible` —, valeur actuelle, valeur reçue). Comparés résolus (`type/CLÉ`), l'actuel
+    dans `before`, le reçu dans `after` (l'espace et le lot) : `SAGE` écrit en clé seule
+    vaut `application/SAGE`. Une valeur qui ne se résout pas est montrée telle qu'écrite.
+
+    Une seule définition (ticket 91d9830f) : le refus de l'agent (la fiche n'envoie pas les
+    bouts), le compte « remplacée(s) » de l'essai et le refus d'une relation encore
+    utilisée à l'import disent tous le même bout, d'où à où."""
+    found: list[tuple[str, str | None, str | None]] = []
+    for end, old, new in (
+        ("source", existing.source, obj.source),
+        ("cible", existing.target, obj.target),
+    ):
+        old_ref, new_ref = before.resolve(old), after.resolve(new)
+        if old_ref != new_ref:
+            found.append((end, old_ref or old, new_ref or new))
+    return found
+
+
 def save_objects(
-    root: Path, objects: list[tuple[CartoObject, bool]], cat: Catalog | None = None
+    root: Path,
+    objects: list[tuple[CartoObject, bool]],
+    cat: Catalog | None = None,
+    *,
+    replace_ends: bool = False,
 ) -> None:
     """Crée ou modifie un lot d'objets (un import, ticket eed2dd0d) par les règles
     de `save_object`, en lisant la cartographie **une seule fois** : `save_object`
     appelé par objet la relisait (et revalidait) à chaque fois, soit 44 s pour 204
     applications. `objects` : (objet, création ?). Tout ou rien : le premier refus
     remonte avant toute écriture. Les extrémités d'une relation peuvent être dans
-    le lot (validé comme un tout par `check_batch`), quel que soit l'ordre."""
+    le lot (validé comme un tout par `check_batch`), quel que soit l'ordre.
+    `replace_ends` : voir `check_batch`."""
     cat = cat or catalog()
     space = read_cartographie(root, cat)
     _refuse_duplicates(space)
@@ -1551,7 +1583,9 @@ def save_objects(
             raise CartographieError("object_key_taken", status=409, key=obj.key, type=obj.type)
         if not create and existing is None:
             raise CartographieError("object_not_found", status=404, key=obj.ref)
-    problems, written = _check_batch(space, [obj for obj, _create in objects], cat)
+    problems, written = _check_batch(
+        space, [obj for obj, _create in objects], cat, replace_ends=replace_ends
+    )
     # La clé de fichier inconnue, nouvelle sur une relation Flux (ticket 9d0054a7), comme
     # `save_object`. `written` suit l'ordre du lot, doublons écartés : on retrouve le rang
     # de chaque objet par sa désignation.
@@ -1573,25 +1607,42 @@ def save_objects(
         found = [replace(p, index=-1) for p in problems if p.index == first]
         raise CartographieError("object_invalid", problems=found)
     for obj in written:
+        # Une relation remplacée (`replace_ends`) est réécrite au même chemin, sa clé ne
+        # changeant pas : l'historique Git montre une modification du fichier, jamais une
+        # suppression suivie d'une création (condition d'arrêt du ticket 91d9830f). Ne pas
+        # passer par `delete_objects` pour remplacer : il oublierait aussi ses règles
+        # propres (`forget_object_rules`) et ses marques (`keep_marks` lit l'existant).
         target = root / object_path(obj.type, obj.key)
         target.parent.mkdir(parents=True, exist_ok=True)
         write_document(target, obj.document(), dump_model)
 
 
 def check_batch(
-    space: Cartographie, objects: list[CartoObject], cat: Catalog | None = None
+    space: Cartographie,
+    objects: list[CartoObject],
+    cat: Catalog | None = None,
+    *,
+    replace_ends: bool = False,
 ) -> list[Problem]:
     """Les problèmes d'un lot d'objets à créer ou modifier ensemble (un import,
     ticket 49952be0), par les règles de `save_object` : schéma du type, clé
     (forme, unicité dans son type au sein du lot), extrémités existantes (dans
     l'espace ou dans le lot, désignées par `type/CLÉ` ou par une clé seule non
     ambiguë) et figées, relation permise par la règle effective. Chaque problème
-    porte le rang de l'objet dans le lot (`index`). Rien n'est écrit."""
-    return _check_batch(space, objects, cat)[0]
+    porte le rang de l'objet dans le lot (`index`). Rien n'est écrit.
+
+    `replace_ends` (l'import seulement, ticket 91d9830f) : les bouts d'une relation
+    existante peuvent changer, la relation est remplacée sous la même clé. Ailleurs
+    (agent, écriture commune), ils restent figés."""
+    return _check_batch(space, objects, cat, replace_ends=replace_ends)[0]
 
 
 def _check_batch(
-    space: Cartographie, objects: list[CartoObject], cat: Catalog | None = None
+    space: Cartographie,
+    objects: list[CartoObject],
+    cat: Catalog | None = None,
+    *,
+    replace_ends: bool = False,
 ) -> tuple[list[Problem], list[CartoObject]]:
     """`check_batch`, et les objets tels qu'ils s'écrivent (extrémités en `type/CLÉ`)."""
     cat = cat or catalog()
@@ -1629,9 +1680,20 @@ def _check_batch(
         path = object_path(obj.type, obj.key)
         existing = space.objects.get(obj.ref)
         obj = keep_marks(obj, existing[1] if existing is not None else None)
-        if existing is not None and space.ends(existing[1]) != merged.ends(obj):
-            problems.append(Problem(path, "relation_ends_frozen", obj.key, index=index))
+        changes = changed_ends(space, existing[1], merged, obj) if existing is not None else []
+        if changes and not replace_ends:
+            # Un problème par bout changé, avec la valeur actuelle (`detail`) : le message
+            # nomme le bout et dit d'où à où (ticket 91d9830f ; avant, il montrait toujours
+            # la source reçue, même quand c'était la cible qui changeait).
+            problems.extend(
+                Problem(path, "relation_ends_frozen", old or "", index=index, field=end)
+                for end, old, _new in changes
+            )
             continue
+        # Bouts remplacés (import, Gael 11/12/2026 : « Remplacer le flux ») : la relation
+        # passe les mêmes vérifications qu'une création, nouveaux bouts compris
+        # (existants, relation permise par la règle) ; le `continue` ci-dessus les
+        # sauterait.
         found = check_object(obj, path, space.types.get(obj.type), cat)
         canonical, end_problems = _canonical_ends(merged, obj, path)
         found += end_problems
@@ -1795,7 +1857,9 @@ def save_gabarits(
     items = [normalized(item) for item in items]
     check_gabarits(items)
     properties = space.type_properties(slug, cat)
-    relations = space.relation_type_slugs(cat)
+    # Avec les propriétés de chaque type de relation : une propriété de relation décochée
+    # puis retirée de son type disparaît du gabarit à cette écriture (ticket 6991e1d8).
+    relations = {r: space.type_properties(r, cat) for r in space.relation_type_slugs(cat)}
     items = [cleaned_gabarit(item, properties, relations) for item in items]
     if seen_of is not None:
         saved = [

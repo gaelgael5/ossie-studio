@@ -104,6 +104,14 @@ async function apiDownload(path: string, form: FormData): Promise<Blob> {
   return reached(() => response.blob())
 }
 
+/** Un fichier rendu par une lecture (GET) : la vue choisie pour la branche s'applique, comme
+ * pour `apiFetch` ; une erreur reste du JSON. */
+async function apiGetBlob(path: string): Promise<Blob> {
+  const response = await send(withDraftView(governancePath(path), 'GET'))
+  if (!response.ok) throw new ApiRequestError(apiErrorBody(await readJson(response), response.status), response.status)
+  return reached(() => response.blob())
+}
+
 export interface SessionUser {
   email: string
   role: string
@@ -1970,7 +1978,7 @@ export type AgentProfileBody = {
 
 export type FoundContract = {
   path: string
-  /** supported | unsupported (Swagger 2.0, WSDL 2.0) | invalid (mal formé) */
+  /** supported | unsupported (Swagger 2.0) | invalid (mal formé) */
   status: 'supported' | 'unsupported' | 'invalid'
   title: string
   version: string
@@ -2207,6 +2215,13 @@ export interface DomainDetail extends DomainSummary {
   metrics?: DomainMetric[]
   /** Types de champ proposés (liste d'Ossie 0.3), servis par le serveur. */
   datatypes: string[]
+}
+/** Document Ossie complet d'un domaine (ticket 02705240) : ses datasets consultables, ou
+ * ses datasets virtuels. */
+export type DomainOssieKind = 'consultable' | 'virtual'
+/** Nom du fichier téléchargé, le même que celui que le serveur donne (validé par Gael). */
+export function ossieDocumentName(domain: string, kind: DomainOssieKind): string {
+  return kind === 'consultable' ? `${domain}.ossie.yaml` : `${domain}.virtuel.ossie.yaml`
 }
 export interface DomainLink {
   id: string
@@ -2927,13 +2942,23 @@ export interface CartoGabarit {
   titres?: (CartoGabaritCase & { titre: string })[]
   // Lignes au plus par section de relation ; absent : 200 (décision du 11/12/2026).
   plafond_par_section?: number
-  vus?: { proprietes: string[]; relations: CartoGabaritCase[] }
+  // Par case, les propriétés de la relation à ne pas écrire sur les lignes (ticket 6991e1d8).
+  proprietes_relation_decochees?: CartoGabaritRelationProperties[]
+  vus?: { proprietes: string[]; relations: CartoGabaritCase[]; proprietes_relation?: CartoGabaritRelationProperties[] }
 }
 
-/** L'arbre d'un type (ticket 5e7cb508) : ce qu'un gabarit peut contenir. */
+/** Des propriétés de la relation d'une case (ticket 6991e1d8). */
+export type CartoGabaritRelationProperties = CartoGabaritCase & { proprietes: string[] }
+
+/** L'arbre d'un type (ticket 5e7cb508) : ce qu'un gabarit peut contenir ; sous chaque case,
+ *  les propriétés de son type de relation (ticket 6991e1d8). */
 export interface CartoGabaritTree {
   proprietes: { nom: string; libelle: string }[]
-  relations: (CartoGabaritCase & { titre_relation: string; titre_calcule: string })[]
+  relations: (CartoGabaritCase & {
+    titre_relation: string
+    titre_calcule: string
+    proprietes: { nom: string; libelle: string }[]
+  })[]
 }
 
 /** La taille des blocs d'un treemap (ticket faf9d73f) : le nombre d'objets reliés par une
@@ -5066,6 +5091,9 @@ export interface WsdlField {
   description: string
   restriction: WsdlRestriction | null
   fields: WsdlField[]
+  /** Un groupe cité mais absent du fichier (ticket dd80c797) : la ligne « champs du
+   * groupe », son nom (`name`, `type`) marqué « non décrit ». Absent sinon. */
+  group?: boolean
 }
 
 export type WsdlDerivation = 'extension' | 'restriction' | 'type' | ''
@@ -5094,7 +5122,14 @@ export interface WsdlMessage {
   /** Message cité mais absent du fichier. */
   undescribed: boolean
   parts: { name: string; type: ReadableTypeText; structure: WsdlStructure | null }[]
+  /** WSDL 2.0 (ticket 9ea15661) : contenu spécial (`#any`, `#none`, `#other`), sans parties. */
+  content?: WsdlContent
 }
+
+export type WsdlContent = 'any' | 'none' | 'other'
+
+/** Motifs d'échange WSDL 2.0 de la norme (`wsdlReadable.pattern.*`). */
+export const WSDL_PATTERNS = ['in-out', 'in-opt-out', 'in-only', 'robust-in-only', 'out-in', 'out-opt-in', 'out-only', 'robust-out-only'] as const
 
 export interface WsdlOperation {
   name: string
@@ -5106,6 +5141,10 @@ export interface WsdlOperation {
   input: WsdlMessage | null
   output: WsdlMessage | null
   faults: WsdlMessage[]
+  /** WSDL 2.0 : le motif d'échange (un de `WSDL_PATTERNS`, ou l'URI d'un autre motif). */
+  pattern?: string
+  /** WSDL 2.0 : opération reçue d'une interface étendue, qui la déclare. */
+  inherited?: string
 }
 
 export interface WsdlView {
@@ -5117,6 +5156,8 @@ export interface WsdlView {
   types: WsdlType[]
   /** Fichiers cités sans être lus. */
   imports: string[]
+  /** « 2.0 » pour un WSDL 2.0 (ticket 9ea15661) ; absent pour un WSDL 1.1. */
+  version?: string
 }
 
 // Lecture facile Avro (ticket c25b606e) : `backend/src/ossie_studio/contrats/pdf/avro.py`.
@@ -5755,6 +5796,20 @@ export interface ImportTrialError {
   expected: string | null
   field: string
   key?: string
+  /** Les objets existants en cause d'une erreur de dédoublonnage (ticket 468a71e0). */
+  objects?: ImportErrorObject[]
+}
+
+/** Un objet existant qu'une ligne désigne (ticket 468a71e0) : sa fiche, et par quoi la
+ * ligne l'a retrouvé (sa clé, des identifiants de dédoublonnage). */
+export interface ImportErrorObject {
+  key: string
+  ref: string
+  type: string
+  type_title: string
+  name: string
+  by: string[]
+  by_key: boolean
 }
 
 /** Une utilisation qui retient un élément à supprimer (pour la cartographie : une
@@ -5774,7 +5829,9 @@ export type ImportKeptReason = 'strategy_keep' | 'not_created' | 'in_use' | 'lin
 
 export interface ImportTrialDifference {
   key: string
-  kind: 'new' | 'modified' | 'deleted' | 'kept'
+  /** `replaced` : une relation de la cartographie dont la source ou la cible change,
+   * remplacée sous la même clé (ticket 91d9830f). */
+  kind: 'new' | 'modified' | 'replaced' | 'deleted' | 'kept'
   where: string
   value?: Record<string, unknown>
   changes?: { property: string; before: unknown; after: unknown }[]
@@ -5792,6 +5849,9 @@ export interface ImportTrial {
   lines?: number
   new?: number
   modified?: number
+  /** Relations dont la source ou la cible change, remplacées (ticket 91d9830f) : comptées
+   * à part des modifiées pour que la personne les voie avant d'importer. */
+  replaced?: number
   unchanged?: number
   deleted?: number
   /** Absents du fichier gardés (toutes raisons), dont gardés car encore utilisés. */
@@ -5854,7 +5914,7 @@ export interface ImportTag {
 export interface ImportTaggedLine {
   where: string
   key: string
-  kind: 'new' | 'modified' | 'unchanged'
+  kind: 'new' | 'modified' | 'replaced' | 'unchanged'
   tags: ImportTag[]
   refused: boolean
 }
@@ -5886,6 +5946,21 @@ export interface ImportShown {
   example?: File
   /** « API REST » : la requête et le secret affichés (ticket cca4fc61). */
   rest?: ImportRest
+  /** Les identifiants de dédoublonnage affichés, non enregistrés (ticket 468a71e0). */
+  dedup?: ImportDedupIdentifier[]
+}
+
+/** Un identifiant de dédoublonnage d'un import (ticket 468a71e0) : un nom, et les champs
+ * dont les valeurs, toutes égales, désignent le même objet. */
+export interface ImportDedupIdentifier {
+  name: string
+  fields: string[]
+}
+
+/** Le réglage du dédoublonnage d'un import, et les champs qu'un identifiant peut retenir. */
+export interface ImportDedup {
+  identifiers: ImportDedupIdentifier[]
+  fields: string[]
 }
 
 export interface ImportReview {
@@ -5922,7 +5997,7 @@ export interface ImportRun {
   deletion: ImportDeletion
   deletion_label: string
   outcome: string
-  counts: { new: number; modified: number; deleted: number; kept: number; tagged?: number; refused?: number }
+  counts: { new: number; modified: number; replaced?: number; deleted: number; kept: number; tagged?: number; refused?: number }
   kept_in_use: { key: string; ref: string | null; usages: ImportUsage[] }[]
 }
 
@@ -8235,6 +8310,11 @@ export const api = {
     apiFetch<DomainDetail>(
       `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}`,
     ),
+  // Document Ossie complet du domaine, assemblé à la demande et jamais écrit (ticket 02705240).
+  getDomainOssieDocument: (spaceId: string, branchId: string, name: string, kind: DomainOssieKind) =>
+    apiGetBlob(
+      `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}/ossie-document?kind=${kind}`,
+    ),
   // `view` impose la vue lue (cliché d'un diagramme de datasets, ticket 91a40b5e) : la version
   // publiée pour le prendre, le brouillon pour le recalculer à la publication.
   getDomainDiagram: (spaceId: string, branchId: string, name: string, view?: SnapshotSource) =>
@@ -9020,6 +9100,9 @@ export interface ImportsApi {
   itemPath?: (ref: string) => string
   /** Clés de cache que rend périmées un import abouti (ce que la cible affiche). */
   invalidates: string[]
+  /** Le catalogue de fonctions de l'éditeur du template, s'il est plus large que celui des
+   * imports (cartographie : `sequence`, `object`, `type`, ticket b2dbad17). */
+  catalogUrl?: string
   list: () => Promise<{ imports: ReferentielImportSummary[] }>
   get: (slug: string) => Promise<ReferentielImportDetail>
   create: (body: { label: string; slug: string; format: ImportFormat }) => Promise<ReferentielImportDetail>
@@ -9049,6 +9132,8 @@ export interface ImportsApi {
     deletion?: ImportDeletion,
     pending?: { example: string; reading: ImportReading },
     rest?: ImportRest,
+    /** Les identifiants de dédoublonnage affichés (ticket 468a71e0) ; absents : les enregistrés. */
+    dedup?: ImportDedupIdentifier[],
   ) => Promise<ImportTrial>
   /** `review` : les lignes taguées ont été vues, celles de `refuse` ne sont pas écrites. */
   /** `shown` : le contenu affiché, non enregistré, à appliquer à cet import seulement
@@ -9059,7 +9144,10 @@ export interface ImportsApi {
   saveTemplate: (slug: string, template: string) => Promise<ReferentielImportDetail>
   /** Le compte rendu des erreurs en CSV (ticket 941de5c4) : le template donné (sinon
    * l'enregistré), le fichier donné (sinon l'exemple). */
-  errorsCsv: (slug: string, options?: { template?: string; file?: File; rest?: ImportRest }) => Promise<Blob>
+  errorsCsv: (
+    slug: string,
+    options?: { template?: string; file?: File; rest?: ImportRest; dedup?: ImportDedupIdentifier[] },
+  ) => Promise<Blob>
   /** « API REST » (ticket cca4fc61) : enregistre contrat, opération, requête et secret. */
   setRest: (slug: string, rest: ImportRest) => Promise<ReferentielImportDetail>
   /** « Tester » : l'appel part du serveur (ceux affichés, sinon ceux enregistrés). */
@@ -9070,16 +9158,26 @@ export interface ImportsApi {
   testGraphql: (slug: string, call?: ImportRest) => Promise<ImportRestTest>
   /** Vérifie la requête GraphQL affichée par rapport au contrat, sans appel. */
   checkGraphql: (slug: string, call: ImportRest) => Promise<ImportGraphqlCheck>
+  /** Identifiants de dédoublonnage (ticket 468a71e0) : la cartographie seulement ;
+   * absent, l'onglet « Dédoublonnage » n'apparaît pas. */
+  dedup?: {
+    get: (slug: string) => Promise<ImportDedup>
+    save: (slug: string, identifiers: ImportDedupIdentifier[]) => Promise<ImportDedup>
+  }
+  /** « Supprimer » un objet existant cité par une erreur (ticket 468a71e0) : la
+   * suppression à la main de la cible, mêmes droits et mêmes refus. */
+  deleteItem?: (ref: string) => Promise<unknown>
 }
 
 export function importsApi(
   base: string,
-  options: { invalidates?: string[]; screen?: string; itemPath?: (ref: string) => string } = {},
+  options: { invalidates?: string[]; screen?: string; itemPath?: (ref: string) => string; catalogUrl?: string } = {},
 ): ImportsApi {
   const one = (slug: string, rest = '') => `${base}/${encodeURIComponent(slug)}${rest}`
   return {
     base,
     itemPath: options.itemPath,
+    catalogUrl: options.catalogUrl,
     runPath: (slug, runId) => `${options.screen ?? ''}/imports/${encodeURIComponent(slug)}/executions/${runId}`,
     invalidates: options.invalidates ?? [],
     list: () => apiFetch(base),
@@ -9106,10 +9204,10 @@ export function importsApi(
       // Une lecture : pas de fusion du brouillon avant écriture (comme le CSV).
       return apiDownload(one(slug, '/exemple/detection'), form).then(async (blob) => JSON.parse(await blob.text()) as ImportReading)
     },
-    trial: (slug, template, deletion, pending, rest) =>
+    trial: (slug, template, deletion, pending, rest, dedup) =>
       apiFetch(one(slug, '/essai'), {
         method: 'POST',
-        body: JSON.stringify({ template, deletion, ...pending, ...(rest ? { rest } : {}) }),
+        body: JSON.stringify({ template, deletion, ...pending, ...(rest ? { rest } : {}), ...(dedup ? { dedup } : {}) }),
       }),
     /** Importer : le fichier donné, ou sans fichier le fichier d'exemple (ticket a909dc66). */
     errorsCsv: (slug, options = {}) => {
@@ -9117,6 +9215,7 @@ export function importsApi(
       if (options.template !== undefined) form.append('template', options.template)
       if (options.file) form.append('file', options.file)
       if (options.rest) form.append('rest', JSON.stringify(options.rest))
+      if (options.dedup) form.append('dedup', JSON.stringify(options.dedup))
       return apiDownload(one(slug, '/erreurs.csv'), form)
     },
     setRest: (slug, rest) => apiFetch(one(slug, '/rest'), { method: 'PUT', body: JSON.stringify(rest) }),
@@ -9138,6 +9237,7 @@ export function importsApi(
       if (shown?.deletion) form.append('deletion', shown.deletion)
       if (shown?.reading) form.append('reading', JSON.stringify(shown.reading))
       if (shown?.rest) form.append('rest', JSON.stringify(shown.rest))
+      if (shown?.dedup) form.append('dedup', JSON.stringify(shown.dedup))
       return apiUpload(one(slug, '/import'), form, 'POST')
     },
     setDeletion: (slug, deletion) =>
@@ -9165,11 +9265,26 @@ export function referentielImports(spaceId: string, branchId: string, name: stri
 
 /** Les imports d'un type de cartographie (ticket 49952be0). */
 export function cartoImports(spaceId: string, branchId: string, typeSlug: string): ImportsApi {
-  return importsApi(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(typeSlug)}/imports`, {
-    invalidates: ['carto-objects', 'carto-types', 'carto-type', 'carto-object'],
-    screen: `/cartographie/types/${encodeURIComponent(typeSlug)}`,
-    itemPath: (ref) => `/cartographie/objets/${cartoRefPath(ref)}`,
-  })
+  const base = `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(typeSlug)}/imports`
+  const one = (slug: string) => `${base}/${encodeURIComponent(slug)}/dedoublonnage`
+  return {
+    ...importsApi(base, {
+      invalidates: ['carto-objects', 'carto-types', 'carto-type', 'carto-object'],
+      screen: `/cartographie/types/${encodeURIComponent(typeSlug)}`,
+      itemPath: (ref) => `/cartographie/objets/${cartoRefPath(ref)}`,
+      // Le template d'un import de la cartographie peut calculer la clé (ticket b2dbad17) :
+      // l'éditeur propose `sequence`, `object` et `type`, comme pour la règle d'un type.
+      catalogUrl: '/api/jslt-functions/identifiants',
+    }),
+    // Ticket 468a71e0 : identifiants de dédoublonnage, et « Supprimer » dans l'erreur par
+    // la route de suppression de la fiche (mêmes droits, mêmes refus : modèle, relation,
+    // verrou), plutôt qu'une suppression propre à l'import.
+    dedup: {
+      get: (slug) => apiFetch(one(slug)),
+      save: (slug, identifiers) => apiFetch(one(slug), { method: 'PUT', body: JSON.stringify({ identifiers }) }),
+    },
+    deleteItem: (ref) => api.deleteCartoObject(spaceId, branchId, ref),
+  }
 }
 
 // --- Clés personnelles des connexions de modèles (ticket cbcd24b2) ---------------------

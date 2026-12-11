@@ -42,8 +42,19 @@ def follow_type_renames(root: Path, before: CartoType, after: CartoType) -> None
                 columns = []
             mapping = follow_renames(columns, old_props, new_props, decl.mapping, renames)
         template = rename_template_keys(imp.template, renames)
-        if mapping == decl.mapping and template == imp.template:
+        # Les identifiants de dédoublonnage suivent aussi (ticket 468a71e0) : un champ
+        # resté à l'ancien nom serait vide sur chaque ligne, et l'identifiant ne
+        # s'appliquerait plus, sans un mot.
+        dedup = tuple(
+            replace(i, fields=tuple(renames.get(f, f) for f in i.fields)) for i in decl.dedup
+        )
+        if mapping == decl.mapping and template == imp.template and dedup == decl.dedup:
             continue
         files.write_import(
-            root, folder, replace(decl, mapping=mapping), template, imp.example, create=False
+            root,
+            folder,
+            replace(decl, mapping=mapping, dedup=dedup),
+            template,
+            imp.example,
+            create=False,
         )

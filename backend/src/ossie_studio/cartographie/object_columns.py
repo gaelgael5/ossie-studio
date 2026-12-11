@@ -31,6 +31,7 @@ from typing import Any
 
 from ossie_studio.cartographie.catalog import catalog
 from ossie_studio.cartographie.errors import CartographieError
+from ossie_studio.cartographie.model import CartoObject
 from ossie_studio.cartographie.referentiel_links import linked_value, read_links
 from ossie_studio.cartographie.space import Cartographie
 from ossie_studio.property_display import DISPLAY_KEY
@@ -139,12 +140,23 @@ def object_labels(space: Cartographie) -> dict[str, dict[str, str]]:
     propriétés du lien (une colonne par propriété) ; choix fait seul, à confirmer."""
     out: dict[str, dict[str, str]] = {}
     for ref, (_path, obj) in space.objects.items():
-        for link in space.links.get(obj.type, []):
-            info = space.referentiels.get(link.referentiel)
-            if info is None or not info.labels:
-                continue
-            value = linked_value(obj.properties, link, info.key)
-            text = info.labels.get(value) if value is not None else None
-            if text is not None:
-                out.setdefault(ref, {}).update(dict.fromkeys(link.properties, text))
+        labels = linked_labels(space, obj)
+        if labels:
+            out[ref] = labels
+    return out
+
+
+def linked_labels(space: Cartographie, obj: CartoObject) -> dict[str, str]:
+    """Propriété liée → label de la valeur désignée, pour un objet (voir `object_labels`).
+    Sert aussi aux propriétés d'une relation écrites dans une fiche (ticket 6991e1d8), sans
+    relire de référentiel."""
+    out: dict[str, str] = {}
+    for link in space.links.get(obj.type, []):
+        info = space.referentiels.get(link.referentiel)
+        if info is None or not info.labels:
+            continue
+        value = linked_value(obj.properties, link, info.key)
+        text = info.labels.get(value) if value is not None else None
+        if text is not None:
+            out.update(dict.fromkeys(link.properties, text))
     return out
