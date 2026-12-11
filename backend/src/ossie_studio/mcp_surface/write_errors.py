@@ -22,6 +22,7 @@ from typing import Any
 
 from ossie_studio.cartographie.catalog import catalog
 from ossie_studio.cartographie.errors import CartographieError
+from ossie_studio.cartographie.key_rules import KeyRuleError
 from ossie_studio.cartographie.model import TYPE_TRIGRAM_KEY, properties_schema
 from ossie_studio.cartographie.space import Cartographie
 from ossie_studio.domains.documents import DomainError as SemanticModelError
@@ -390,6 +391,8 @@ def _carto(
         return [
             _type_trigram(p, content_path, data, code)
             if p.code.startswith("type_trigram_")
+            else _key_rule(p, content_path, data, code)
+            if p.code.startswith("key_rule_")
             else Refusal(
                 content_path,
                 code,
@@ -454,6 +457,20 @@ def _type_trigram(p: Problem, content_path: str, content: dict[str, Any], code: 
         jsonpath(content_path, TYPE_TRIGRAM_KEY),
         code,
         text,
+        received=received,
+        extra={"problem": p.code},
+    )
+
+
+def _key_rule(p: Problem, content_path: str, content: dict[str, Any], code: str) -> Refusal:
+    """La formule de l'identifiant généré refusée (ticket 7734ac1c) : `x-identifiant.formule`,
+    avec la raison (`key_rules.MESSAGES`)."""
+    rule = content.get("x-identifiant")
+    received = rule.get("formule") if isinstance(rule, dict) else None
+    return Refusal(
+        jsonpath(content_path, "x-identifiant", "formule"),
+        code,
+        f"Formule de l'identifiant généré refusée : {KeyRuleError(p.code, p.detail).message}.",
         received=received,
         extra={"problem": p.code},
     )

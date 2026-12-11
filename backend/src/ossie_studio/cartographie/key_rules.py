@@ -107,6 +107,9 @@ EVALUATION = "key_rule_evaluation"
 UNAVAILABLE = "key_rule_unavailable"
 COUNTERS_UNAVAILABLE = "key_rule_counters_unavailable"
 TOO_MANY_CALLS = "key_rule_too_many_calls"
+# Aucune formule (règle active sans formule à l'enregistrement, aperçu sans formule ;
+# ticket 7734ac1c).
+FORMULA_REQUIRED = "key_rule_formula_required"
 
 # Le message de chaque refus, en français, pour l'agent et le journal (l'écran traduit le
 # code). `{detail}` : ce que le refus nomme.
@@ -134,6 +137,7 @@ MESSAGES = {
     TOO_MANY_CALLS: (
         "trop d'objets cherchés ou de numéros tirés par une seule évaluation (au plus {detail})"
     ),
+    FORMULA_REQUIRED: "aucune formule : une règle active en demande une",
 }
 
 
@@ -540,7 +544,9 @@ def preview_rule(
     runner: Runner = _sandbox,
 ) -> Preview:
     """La clé que donnerait la formule pour cet objet, sans tirer aucun numéro (bloquant :
-    à appeler depuis un fil)."""
+    à appeler depuis un fil). Sans formule : le refus `key_rule_formula_required`."""
+    if not source.strip():
+        return Preview(None, KeyRuleError(FORMULA_REQUIRED))
     try:
         key = run_rule(
             source,

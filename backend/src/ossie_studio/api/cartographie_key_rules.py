@@ -20,6 +20,7 @@ from ossie_studio.api.cartographie import api_error, cartographie_target
 from ossie_studio.api.common import CartographieRead
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
 from ossie_studio.cartographie.errors import CartographieError
+from ossie_studio.cartographie.key_rule_setting import KeyRule
 from ossie_studio.cartographie.key_rules import MAX_RULE_LENGTH, preview_rule
 from ossie_studio.cartographie.model import CartoObject, object_ref
 from ossie_studio.cartographie.visibility import CartoVisibility, space_lookup
@@ -44,8 +45,9 @@ class DraftObject(BaseModel):
 
 class KeyPreviewBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    # La formule en cours de saisie ; absente : celle enregistrée sur le type.
-    formula: str | None = Field(default=None, max_length=MAX_RULE_LENGTH)
+    # La formule en cours de saisie ; absente : celle enregistrée sur le type. Trop longue :
+    # le refus nommé `key_rule_too_long` (la borne ici ne fait que limiter la requête).
+    formula: str | None = Field(default=None, max_length=5 * MAX_RULE_LENGTH)
     # Un objet existant du type (sa clé), ou l'objet en cours de saisie ; ni l'un ni
     # l'autre : un objet vide du type.
     key: str | None = Field(default=None, max_length=200)
@@ -77,9 +79,11 @@ async def preview_key_rule(
     ctype = space.types.get(slug)
     if ctype is None:
         raise ApiError("carto_type_not_found", status_code=404, slug=slug)
+    # Sans formule envoyée : celle enregistrée sur le type (ticket 7734ac1c), active ou non ;
+    # aucune : le refus `key_rule_formula_required` dans `error`.
     formula = body.formula
     if formula is None:
-        raise ApiError("invalid_request", status_code=422, fields=["formula"])
+        formula = space.key_rules.get(slug, KeyRule()).formula
     visibility = CartoVisibility(rights, space_lookup(space))
     if body.key is not None:
         ref = object_ref(slug, body.key.strip())
