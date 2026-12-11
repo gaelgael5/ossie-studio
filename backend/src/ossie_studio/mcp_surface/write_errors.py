@@ -272,6 +272,8 @@ def _referentiel(
         return [
             Refusal(base, exc.code, f"Refus du référentiel : {exc.code}.", extra=dict(exc.detail))
         ]
+    if exc.code == "model_invalid":
+        return [_model_refusal(p, content_path) for p in exc.problems]
     out = []
     for p in exc.problems:
         where = content_path
@@ -283,6 +285,26 @@ def _referentiel(
                 where += indexes
         out.append(Refusal(where, exc.code, _value_message(p), extra={"problem": p.code}))
     return out
+
+
+def _model_refusal(p: Problem, content_path: str) -> Refusal:
+    """Un problème du modèle d'un référentiel. Ticket 16802124 (critère 7 : « message
+    clair (écran et agent) ») : il passait par `_value_message` et se lisait « Valeur
+    x-label : la valeur : label_property_unknown. » ; le mot-clé fautif devient le
+    chemin, et le message dit quoi corriger."""
+    head, _, name = p.path.partition(SEPARATOR)
+    texts = {
+        "label_invalid": "x-label doit être le nom d'une propriété (texte non vide)",
+        "label_property_unknown": f"x-label désigne « {name} », absente des propriétés de "
+        "premier niveau du modèle",
+        "label_property_not_simple": f"x-label désigne « {name} », qui n'est pas simple : "
+        "le label est une propriété de premier niveau de type texte, nombre ou booléen",
+    }
+    where = jsonpath(content_path, head) if head.startswith("x-") else content_path
+    text = texts.get(p.code) or f"{p.path or 'modèle'} : {p.code}" + (
+        f" ({p.detail})" if p.detail else ""
+    )
+    return Refusal(where, "model_invalid", f"Modèle refusé : {text}.", extra={"problem": p.code})
 
 
 def _value_message(p: Problem) -> str:

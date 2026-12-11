@@ -169,6 +169,9 @@ export function ObjectsTab({
   const columns = extra.data ? prune(savedColumns, known) : []
   const filters = extra.data ? prune(savedFilters, known) : []
   const values = extra.data?.values ?? {}
+  // Ticket 16802124 : le label des valeurs liées à un référentiel qui a un `x-label`,
+  // affiché à la place de la valeur (vignettes, colonnes) ; filtre et tri gardent la clé.
+  const labels = extra.data?.labels ?? {}
   const allChoices = extra.data ? choices(t, extra.data.properties, types) : undefined
   const [columnSort, setColumnSort] = useState<{ prop: string; dir: 1 | -1 } | null>(null)
   const setSort = (next: Sort) => {
@@ -391,7 +394,13 @@ export function ObjectsTab({
             {display === 'cards' ? (
               <div className="carto-grid carto-object-grid">
                 {group.items.map((o) => (
-                  <ObjectCard key={o.ref} object={o} icon={icons.get(o.archimate)} onRelate={editable ? () => setRelating(o) : null} />
+                  <ObjectCard
+                    key={o.ref}
+                    object={o}
+                    icon={icons.get(o.archimate)}
+                    labels={labels[o.ref]}
+                    onRelate={editable ? () => setRelating(o) : null}
+                  />
                 ))}
                 {addCard}
               </div>
@@ -403,6 +412,7 @@ export function ObjectsTab({
                   label={group.type ? t('cartoGroupOf', { type: group.title }) : t('cartoObjectsTable')}
                   columns={columns.map((name) => extra.data?.properties.find((p) => p.name === name)).filter((p) => p !== undefined)}
                   values={values}
+                  labels={labels}
                   sort={columnSort}
                   onSort={(prop) => setColumnSort((cur) => (cur?.prop === prop ? { prop, dir: cur.dir === 1 ? -1 : 1 } : { prop, dir: 1 }))}
                 />
@@ -440,6 +450,7 @@ function ObjectTable({
   label,
   columns,
   values,
+  labels,
   sort,
   onSort,
 }: {
@@ -449,6 +460,7 @@ function ObjectTable({
   /** Colonnes ajoutées (ticket 7cbf87be), triables par leur en-tête. */
   columns: CartoObjectColumn[]
   values: Record<string, Record<string, unknown>>
+  labels: Record<string, Record<string, string>>
   sort: { prop: string; dir: 1 | -1 } | null
   onSort: (prop: string) => void
 }) {
@@ -518,7 +530,7 @@ function ObjectTable({
               <td className="mono muted small">{o.dates ? shortDate(o.dates.updated_at, i18n.resolvedLanguage) : '—'}</td>
               {columns.map((c) => (
                 <td key={c.name}>
-                  <ColumnCell column={c} value={values[o.ref]?.[c.name]} />
+                  <ColumnCell column={c} value={values[o.ref]?.[c.name]} label={labels[o.ref]?.[c.name]} />
                 </td>
               ))}
             </tr>
@@ -542,10 +554,13 @@ function Pill({ active, label, count, onClick }: { active: boolean; label: strin
 export function ObjectCard({
   object,
   icon,
+  labels,
   onRelate,
 }: {
   object: CartoObjectSummary
   icon: string | undefined
+  /** Propriété → label de sa valeur dans le référentiel lié (ticket 16802124). */
+  labels?: Record<string, string>
   onRelate: (() => void) | null
 }) {
   const { t, i18n } = useTranslation()
@@ -580,7 +595,7 @@ export function ObjectCard({
         <div className="carto-chips">
           {object.properties.map((p) => (
             <span key={p.name} className="carto-prop-chip">
-              <span className="muted">{p.name}</span> {p.value}
+              <span className="muted">{p.name}</span> {labels?.[p.name] ?? p.value}
             </span>
           ))}
         </div>

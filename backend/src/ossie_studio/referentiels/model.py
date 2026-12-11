@@ -9,6 +9,13 @@ ferait si l'objet avait un tableau d'objets ? ».
 La clé (`x-key`) est une liste ordonnée d'une ou plusieurs propriétés de premier
 niveau (clé composée possible), **simples** et **obligatoires**.
 
+Le **label** (`x-label`, ticket 16802124) : le nom d'**une** propriété de premier
+niveau, simple, qui donne le libellé d'une valeur. Gael : « à côté de l'information
+qui identifie la clef dans le referentiel il en faut une autre pour identifier le
+Label ». Facultatif ; il s'affiche à la place de la clé (cartographie), mais c'est
+toujours la clé qui est enregistrée. Il peut être facultatif dans les valeurs : une
+valeur sans label montre sa clé.
+
 Les **tags** (`x-tags`, ticket 43478978) : des étiquettes libres qui classent le
 référentiel (« entreprise », « contrainte »…). Gael : « on dit simplement que l'on
 peut taguer les référentiels et que tout se résout comme pour les référentiels ».
@@ -32,6 +39,7 @@ from ossie_studio.parsers.conventions import SchemaReadError, check_json_types, 
 from ossie_studio.referentiels.errors import Problem, ReferentielError
 
 KEY_KEYWORD = "x-key"
+LABEL_KEYWORD = "x-label"
 TAGS_KEYWORD = "x-tags"
 INTERNAL_KEYWORD = "x-interne"
 MAX_TAG_LENGTH = 40
@@ -151,6 +159,7 @@ def check_model(model: Any) -> list[Problem]:
     problems.extend(_check_tags(model.get(TAGS_KEYWORD)))
     if not isinstance(model.get(INTERNAL_KEYWORD, False), bool):
         problems.append(Problem(INTERNAL_KEYWORD, "internal_invalid"))
+    problems.extend(_check_label(model, properties))
     key = model.get(KEY_KEYWORD)
     if (
         not isinstance(key, list)
@@ -172,6 +181,24 @@ def check_model(model: Any) -> list[Problem]:
     return problems
 
 
+def _check_label(model: dict[str, Any], properties: dict[str, Any]) -> list[Problem]:
+    """Le label suit la règle de la clé (propriété de premier niveau, simple), sans
+    l'obligation : une valeur dont le label est vide montre sa clé (ticket 16802124).
+    Une propriété supprimée ou renommée sans que `x-label` suive est refusée ici, comme
+    pour la clé : l'écran fait suivre le renommage, l'agent réécrit `x-label`."""
+    if LABEL_KEYWORD not in model:
+        return []
+    label = model[LABEL_KEYWORD]
+    if not isinstance(label, str) or not label:
+        return [Problem(LABEL_KEYWORD, "label_invalid")]
+    where = _join(LABEL_KEYWORD, label)
+    if label not in properties:
+        return [Problem(where, "label_property_unknown")]
+    if not is_simple(properties[label]):
+        return [Problem(where, "label_property_not_simple")]
+    return []
+
+
 def validate_model(model: Any) -> dict[str, Any]:
     """Le modèle s'il est valide ; sinon ReferentielError « model_invalid »."""
     problems = check_model(model)
@@ -184,6 +211,13 @@ def validate_model(model: Any) -> dict[str, Any]:
 def model_key(model: dict[str, Any]) -> list[str]:
     key = model.get(KEY_KEYWORD)
     return [str(k) for k in key] if isinstance(key, list) else []
+
+
+def model_label(model: dict[str, Any]) -> str | None:
+    """La propriété qui sert de label (`x-label`) ; None sans label ou s'il est mal
+    formé (la clé s'affiche alors, ticket 16802124)."""
+    label = model.get(LABEL_KEYWORD)
+    return label if isinstance(label, str) and label else None
 
 
 def model_tags(model: dict[str, Any]) -> list[str]:

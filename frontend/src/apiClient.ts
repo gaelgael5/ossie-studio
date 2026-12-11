@@ -2511,6 +2511,9 @@ export interface CartoObjectColumns {
   /** Par objet (`type/CLÉ`), ses valeurs non vides de ces propriétés. */
   values: Record<string, Record<string, unknown>>
   icons: Record<string, { label: string; svg: string }>
+  /** Ticket 16802124 : par objet, le label des valeurs de ses propriétés liées à un
+   *  référentiel qui a un `x-label` ; absent : la valeur s'affiche. Absent : serveur d'avant. */
+  labels?: Record<string, Record<string, string>>
 }
 
 /** Les champs calculés d'une relation précise (ticket 12892431) : propriétés et règle
@@ -2993,6 +2996,9 @@ export interface CartoLinkChoices {
      * (`referentiel` porte alors la cible) ; absent : un référentiel. */
     kind?: 'type' | 'domaine'
     title?: string
+    /** Ticket 16802124 : le référentiel a un label (`x-label`) ; les choix portent alors le
+     *  label en `label` et la clé en `hint`. Absent : serveur d'avant, ou une contrainte. */
+    labelled?: boolean
     choices: CartoLinkChoice[]
     truncated: boolean
   }[]

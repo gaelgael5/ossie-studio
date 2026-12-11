@@ -25,7 +25,7 @@ from jsonschema import Draft202012Validator, FormatChecker
 from jsonschema.exceptions import ValidationError
 
 from ossie_studio.referentiels.errors import Problem, ReferentielError
-from ossie_studio.referentiels.model import SEPARATOR, model_key
+from ossie_studio.referentiels.model import SEPARATOR, model_key, model_label
 
 # Formats vérifiés sans dépendance de plus (celui de jsonschema ignore
 # `date-time` quand rfc3339-validator est absent).
@@ -84,6 +84,34 @@ def key_of(value: Any, key: list[str]) -> tuple[Any, ...] | None:
             return None
         parts.append(part)
     return tuple(parts)
+
+
+def label_of(value: Any, label: str | None) -> str | None:
+    """Le label d'une valeur (`x-label`, ticket 16802124) en texte ; None sans label,
+    ou quand il est vide ou n'est pas simple : on montre alors la clé (« Valeur dont le
+    label est vide : la clé s'affiche »), jamais une case vide."""
+    if label is None or not isinstance(value, dict):
+        return None
+    part = value.get(label)
+    if part is None or isinstance(part, dict | list) or str(part).strip() == "":
+        return None
+    return str(part)
+
+
+def value_labels(model: dict[str, Any], values: Iterable[Any]) -> dict[tuple[Any, ...], str]:
+    """Clé → label des valeurs qui ont un label non vide ; {} sans `x-label`. Les
+    valeurs sans label n'y sont pas : qui affiche retombe sur la clé."""
+    label = model_label(model)
+    if label is None:
+        return {}
+    key = model_key(model)
+    out: dict[tuple[Any, ...], str] = {}
+    for value in values:
+        parts = key_of(value, key)
+        text = label_of(value, label)
+        if parts is not None and text is not None:
+            out[parts] = text
+    return out
 
 
 def key_label(value: Any, key: list[str], index: int) -> str:

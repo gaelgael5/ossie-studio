@@ -473,3 +473,86 @@ describe('Référentiels — bouton Aide (ticket 2557e78c)', () => {
     expect(links[0]).toHaveAttribute('href', 'https://github.com/gaelgael5/ossie-studio/wiki/Fiche-r%C3%A9f%C3%A9rentiel')
   })
 })
+
+describe('Référentiels — label (`x-label`, ticket 16802124)', () => {
+  const sentModel = (calls: { method: string; path: string; body?: string }[]) =>
+    JSON.parse(calls.find((c) => c.method === 'PUT' && c.path === `${BASE}/delais/modele`)!.body!).model
+  const yamlText = () => (screen.getByLabelText('YAML') as HTMLTextAreaElement).value
+  const withoutLabel = (m: Record<string, unknown>) => Object.fromEntries(Object.entries(m).filter(([k]) => k !== 'x-label'))
+
+  it('choisir le label parmi les propriétés simples, puis enregistrer : le modèle porte x-label', async () => {
+    const calls = setup('/referentiels/delais/parametrage')
+    const bar = await screen.findByRole('region', { name: 'Label' })
+    const select = within(bar).getByRole('combobox', { name: 'Label' })
+    expect(select).toHaveDisplayValue('Aucun (la clé s’affiche)')
+    // Les propriétés simples seulement : pas la liste d'objets `paliers`.
+    expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual(['Aucun (la clé s’affiche)', 'pays', 'mode', 'libelle'])
+    const user = userEvent.setup()
+    await user.selectOptions(select, 'libelle')
+    expect(yamlText()).toMatch(/\nx-label: libelle\n/)
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.path === `${BASE}/delais/modele`)).toBe(true))
+    expect(sentModel(calls)['x-label']).toBe('libelle')
+    expect(sentModel(calls)['x-key']).toEqual(['pays', 'mode'])
+  })
+
+  it('« Aucun » retire x-label du modèle', async () => {
+    setup('/referentiels/delais/parametrage')
+    const select = within(await screen.findByRole('region', { name: 'Label' })).getByRole('combobox', { name: 'Label' })
+    const user = userEvent.setup()
+    await user.selectOptions(select, 'libelle')
+    await user.selectOptions(select, 'Aucun (la clé s’affiche)')
+    expect(yamlText()).not.toMatch(/x-label/)
+  })
+
+  it('une modification dans l’éditeur visuel garde le label ; un renommage le fait suivre', async () => {
+    setup('/referentiels/delais/parametrage')
+    const select = within(await screen.findByRole('region', { name: 'Label' })).getByRole('combobox', { name: 'Label' })
+    const user = userEvent.setup()
+    await user.selectOptions(select, 'libelle')
+    // L'éditeur visuel ignore les mots-clés x- : il renvoie le modèle sans x-label.
+    visualChange.current = (m) => ({ ...withoutLabel(m), title: 'Délais modifiés' })
+    await user.click(screen.getByRole('button', { name: 'visuel' }))
+    expect(yamlText()).toMatch(/\nx-label: libelle\n/)
+    visualChange.current = (m) => {
+      const entries = Object.entries(m.properties as Record<string, unknown>)
+      const properties = Object.fromEntries(entries.map(([k, v]) => [k === 'libelle' ? 'intitule' : k, v]))
+      return { ...withoutLabel(m), properties }
+    }
+    await user.click(screen.getByRole('button', { name: 'visuel' }))
+    expect(yamlText()).toMatch(/\nx-label: intitule\n/)
+    expect(select).toHaveDisplayValue('intitule')
+  })
+
+  it('la propriété du label ne se supprime pas depuis l’éditeur visuel (même règle que la clé)', async () => {
+    setup('/referentiels/delais/parametrage')
+    const select = within(await screen.findByRole('region', { name: 'Label' })).getByRole('combobox', { name: 'Label' })
+    const user = userEvent.setup()
+    await user.selectOptions(select, 'libelle')
+    visualChange.current = (m) => {
+      const properties = { ...(m.properties as Record<string, unknown>) }
+      delete properties.libelle
+      return { ...m, properties, required: ['pays', 'mode'] }
+    }
+    await user.click(screen.getByRole('button', { name: 'visuel' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('« libelle » est le label : choisissez un autre label (ou Aucun) avant de la supprimer.')
+    expect(yamlText()).toMatch(/\n {2}libelle:/)
+  })
+
+  it('label refusé par le serveur : le problème dit quoi corriger', async () => {
+    setup('/referentiels/delais/parametrage', {
+      preview: {
+        ...PREVIEW,
+        ok: false,
+        model_problems: [{ path: 'x-label › paliers', code: 'label_property_not_simple', detail: '' }],
+      },
+    })
+    await screen.findByText('referentiels/delais/modele.schema.yaml', { exact: false })
+    visualChange.current = (m) => ({ ...m, title: 'Délais modifiés' })
+    await userEvent.setup().click(screen.getByRole('button', { name: 'visuel' }))
+    expect(await screen.findByText('Modèle invalide : 1 problème(s).')).toBeInTheDocument()
+    expect(screen.getAllByRole('listitem').map((li) => li.textContent)).toContain(
+      'x-label › paliers : le label doit être une propriété simple (texte, nombre ou booléen)',
+    )
+  })
+})

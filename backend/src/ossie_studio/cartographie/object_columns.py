@@ -18,6 +18,10 @@ Pour que la valeur s'affiche comme dans les grilles de propriétés (badges, ic�
 culture), chaque propriété porte son schéma (celui du premier type qui la déclare) et
 l'affichage réglé (`affichage` du premier type qui en règle un) ; les icônes employées
 sont rendues à part.
+
+**Les labels** (ticket 16802124) : pour chaque objet, le label des valeurs qu'il donne
+aux propriétés liées à un référentiel qui a un `x-label`. L'écran l'affiche (colonnes,
+vignettes) à la place de la valeur, qui reste celle que l'on filtre et trie.
 """
 
 from __future__ import annotations
@@ -27,7 +31,7 @@ from typing import Any
 
 from ossie_studio.cartographie.catalog import catalog
 from ossie_studio.cartographie.errors import CartographieError
-from ossie_studio.cartographie.referentiel_links import read_links
+from ossie_studio.cartographie.referentiel_links import linked_value, read_links
 from ossie_studio.cartographie.space import Cartographie
 from ossie_studio.property_display import DISPLAY_KEY
 
@@ -114,4 +118,33 @@ def object_columns(root: Path, space: Cartographie) -> dict[str, Any]:
     )
     for p in properties:
         p["title"] = p["title"] or p["name"]
-    return {"properties": properties, "values": values, "icons": icons}
+    return {
+        "properties": properties,
+        "values": values,
+        "icons": icons,
+        "labels": object_labels(space),
+    }
+
+
+def object_labels(space: Cartographie) -> dict[str, dict[str, str]]:
+    """Par objet, propriété liée → label de la valeur désignée (ticket 16802124).
+    Absent : pas de label (référentiel sans `x-label`, label vide, valeur absente du
+    référentiel) ; l'écran montre alors la valeur, comme avant.
+
+    Les labels viennent de `space.referentiels`, que `read_cartographie` a déjà lus pour
+    vérifier les liens : aucune lecture de plus d'un référentiel à chaque affichage
+    (condition d'arrêt du ticket).
+
+    Clé composée : le label désigne la valeur entière, il est donné à chacune des
+    propriétés du lien (une colonne par propriété) ; choix fait seul, à confirmer."""
+    out: dict[str, dict[str, str]] = {}
+    for ref, (_path, obj) in space.objects.items():
+        for link in space.links.get(obj.type, []):
+            info = space.referentiels.get(link.referentiel)
+            if info is None or not info.labels:
+                continue
+            value = linked_value(obj.properties, link, info.key)
+            text = info.labels.get(value) if value is not None else None
+            if text is not None:
+                out.setdefault(ref, {}).update(dict.fromkeys(link.properties, text))
+    return out

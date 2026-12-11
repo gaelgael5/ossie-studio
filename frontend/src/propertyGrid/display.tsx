@@ -155,19 +155,25 @@ function OneValue({
   value,
   display,
   compact,
+  shownLabel,
 }: {
   schema: Schema | undefined
   value: unknown
   display: DisplaySettings
   compact?: boolean
+  shownLabel?: string
 }) {
   const { t } = useTranslation()
   const icons = useDisplayIcons()
   const text = valueText(value)
   const rule = display.valeurs?.[text]
   if (rule?.masquer) return null
-  // Un booléen sans libellé réglé : « Vrai » / « Faux » (ticket 586cb202).
-  const label = rule?.libelle ?? (typeof value === 'boolean' ? t(value ? 'pvTrue' : 'pvFalse') : enumLabel(schema, value))
+  // Un booléen sans libellé réglé : « Vrai » / « Faux » (ticket 586cb202). Le label du
+  // référentiel lié (ticket 16802124) remplace la valeur, mais un libellé réglé pour
+  // cette valeur sur cette propriété reste prioritaire : c'est le réglage le plus précis.
+  // La règle (icône, couleur, masquage) reste cherchée par la VALEUR, jamais par le label.
+  const label =
+    rule?.libelle ?? shownLabel ?? (typeof value === 'boolean' ? t(value ? 'pvTrue' : 'pvFalse') : enumLabel(schema, value))
   const icon = rule?.icone ? icons[rule.icone] : undefined
   const rendering = renderingOf(display)
   if (rendering === 'icone_texte') {
@@ -226,7 +232,20 @@ function CompactList({ values, schema, display }: { values: unknown[]; schema: S
 }
 
 /** La valeur (ou chaque valeur d'une liste) dans le rendu réglé. */
-export function DisplayValue({ schema, value, display, compact }: { schema: Schema | undefined; value: unknown; display: DisplaySettings; compact?: boolean }) {
+export function DisplayValue({
+  schema,
+  value,
+  display,
+  compact,
+  shownLabel,
+}: {
+  schema: Schema | undefined
+  value: unknown
+  display: DisplaySettings
+  compact?: boolean
+  /** Le label de la valeur dans son référentiel (ticket 16802124), une valeur simple. */
+  shownLabel?: string
+}) {
   if (isEmpty(value)) return null
   if (Array.isArray(value)) {
     const items = itemsOf(schema)
@@ -239,7 +258,7 @@ export function DisplayValue({ schema, value, display, compact }: { schema: Sche
       </span>
     )
   }
-  return <OneValue schema={schema} value={value} display={display} compact={compact} />
+  return <OneValue schema={schema} value={value} display={display} compact={compact} shownLabel={shownLabel} />
 }
 
 // --- Masque de bits (ticket 29918d9c) ---------------------------------------------------

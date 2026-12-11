@@ -15,6 +15,7 @@ import { asciiLower } from '../slug'
 import { UnsavedProvider, useDirty, useSaveDirty, useSaveShortcut, useSwitchGuard, useUnsaved } from '../referentiels/unsaved'
 import SchemaEditor from '../referentiels/SchemaEditor'
 import { ModelInspector } from '../referentiels/ModelInspector'
+import { LabelBar } from '../referentiels/LabelBar'
 import { DisplayIcons } from '../propertyGrid/display'
 import type { DisplaySource } from '../propertyGrid/DisplaySettingsDialog'
 import type { ConditionTargets } from '../propertyGrid/ConditionField'
@@ -25,8 +26,8 @@ import {
   type KeyViolation,
   type RefModel,
   fromVisual,
-  keyViolation,
   modelKey,
+  modelViolation,
   modelTags,
   modelText,
   parseModel,
@@ -34,6 +35,7 @@ import {
   tagProblem,
   withKey,
   withInternal,
+  withLabel,
   withTags,
   modelInternal,
 } from '../referentiels/modelRules'
@@ -663,6 +665,9 @@ const MODEL_PROBLEM_CODES = new Set([
   'key_property_unknown',
   'key_property_not_simple',
   'key_property_optional',
+  'label_invalid',
+  'label_property_unknown',
+  'label_property_not_simple',
 ])
 
 /** Le message d'un problème du modèle (codes de `referentiels/model.py`) ; un type
@@ -811,7 +816,8 @@ function ModelTab({
   }, [parsed, modelDirty, violation, spaceId, branchId, detail.name])
 
   const apply = (next: RefModel, key: string[]) => {
-    const found = keyViolation(next, key)
+    // La garde couvre la clé et le label (ticket 16802124) : même règle pour les deux.
+    const found = modelViolation(next, key)
     setViolation(found)
     if (!found) setText(modelText(next))
   }
@@ -826,7 +832,7 @@ function ModelTab({
     // signalé, et l'enregistrement attend.
     setText(next)
     const read = parseModel(next)
-    setViolation(read.ok ? keyViolation(read.model, modelKey(read.model)) : null)
+    setViolation(read.ok ? modelViolation(read.model, modelKey(read.model)) : null)
   }
   const save = useMutation({
     mutationFn: (model: RefModel) =>
@@ -853,6 +859,7 @@ function ModelTab({
   return (
     <div className="stack">
       <KeyBar model={model} readOnly={readOnly || !parsed.ok} onKey={(key) => apply(withKey(model, key), key)} />
+      <LabelBar model={model} readOnly={readOnly || !parsed.ok} onLabel={(label) => apply(withLabel(model, label), modelKey(model))} />
       <TagsBar model={model} readOnly={readOnly || !parsed.ok} onTags={(tags) => apply(withTags(model, tags), modelKey(model))} />
       <InternalBar
         model={model}

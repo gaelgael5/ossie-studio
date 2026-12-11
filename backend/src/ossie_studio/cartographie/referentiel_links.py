@@ -39,9 +39,15 @@ from ossie_studio.cartographie.errors import CartographieError, Problem
 from ossie_studio.cartographie.model import TYPES_DIR, CartoObject, is_empty
 from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 from ossie_studio.referentiels.errors import ReferentielError
-from ossie_studio.referentiels.model import dump_model, model_internal, model_key, model_tags
+from ossie_studio.referentiels.model import (
+    dump_model,
+    model_internal,
+    model_key,
+    model_label,
+    model_tags,
+)
 from ossie_studio.referentiels.repo import list_referentiels, read_referentiel
-from ossie_studio.referentiels.values import key_of
+from ossie_studio.referentiels.values import key_of, value_labels
 from ossie_studio.schema_extend import ExtendUnreadable, read_extend, schema_path, write_sections
 
 EXTEND_SUFFIX = ".extend.yaml"
@@ -188,6 +194,11 @@ class ReferentielInfo:
     # invalide).
     internal: bool = False
     required_others: list[str] = field(default_factory=list)
+    # Ticket 16802124 : clé → label des valeurs (`x-label`), tiré des valeurs que
+    # `read_info` lit DÉJÀ pour le modèle ; la liste des objets montre le label sans
+    # relire le référentiel (condition d'arrêt du ticket). Hors de `payload` : il
+    # peut être long, l'écran du type n'en a pas besoin.
+    labels: dict[tuple[Any, ...], str] = field(default_factory=dict)
 
     def payload(self) -> dict[str, Any]:
         return {
@@ -204,7 +215,7 @@ class ReferentielInfo:
         }
 
 
-def _info(name: str, model: dict[str, Any]) -> ReferentielInfo:
+def _info(name: str, model: dict[str, Any], values: list[Any] | None = None) -> ReferentielInfo:
     props = model.get("properties")
     props = props if isinstance(props, dict) else {}
     key = model_key(model)
@@ -217,6 +228,7 @@ def _info(name: str, model: dict[str, Any]) -> ReferentielInfo:
         titles={k: str(props[k].get("title") or k) for k in key if isinstance(props.get(k), dict)},
         internal=model_internal(model),
         required_others=_required_without_default(model, props, key),
+        labels=value_labels(model, values or []),
     )
 
 
@@ -236,7 +248,8 @@ def _required_without_default(
 
 def read_info(root: Path, name: str) -> ReferentielInfo:
     try:
-        return _info(name, read_referentiel(root, name).model)
+        ref = read_referentiel(root, name)
+        return _info(name, ref.model, ref.values)
     except ReferentielError as exc:
         return ReferentielInfo(name, error=exc.code)
 
@@ -309,6 +322,7 @@ class KeyIndex:
         self._keys: dict[str, set[tuple[Any, ...]] | None] = {}
         self._values: dict[str, list[dict[str, Any]]] = {}
         self._key: dict[str, list[str]] = {}
+        self._label: dict[str, str | None] = {}
 
     def _load(self, name: str) -> None:
         if name in self._keys:
@@ -321,6 +335,7 @@ class KeyIndex:
         key = model_key(ref.model)
         values = [v for v in ref.values if isinstance(v, dict)]
         self._key[name] = key
+        self._label[name] = model_label(ref.model)
         self._values[name] = values
         self._keys[name] = {k for v in values if (k := key_of(v, key)) is not None}
 
@@ -335,6 +350,11 @@ class KeyIndex:
     def key(self, name: str) -> list[str]:
         self._load(name)
         return self._key.get(name, [])
+
+    def label(self, name: str) -> str | None:
+        """La propriété qui sert de label (`x-label`, ticket 16802124) ; None sans."""
+        self._load(name)
+        return self._label.get(name)
 
 
 def _ordered(link: ReferentielLink, key: list[str]) -> list[str]:
