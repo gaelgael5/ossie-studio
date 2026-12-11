@@ -805,6 +805,8 @@ ERROR_CODES: tuple[str, ...] = (
     "companion_queue_full",
     "companion_queue_dropped",
     "companion_turn_failed",
+    # Tour terminé faute d'activité pendant le délai réglé (ticket b44dd67c, 11/12/2026).
+    "companion_turn_stalled",
     # Moteurs sur une connexion de modèles (ticket 9ab86ed6).
     "companion_choice_required",
     "companion_key_refused",

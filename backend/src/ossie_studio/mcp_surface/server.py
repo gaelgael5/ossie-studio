@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 import time
 import uuid
-from contextlib import AbstractAsyncContextManager, nullcontext
+from contextlib import AbstractAsyncContextManager, AbstractContextManager, nullcontext
 from importlib.metadata import version
 from typing import Any
 
@@ -149,7 +149,8 @@ def build_session_manager(app: Starlette) -> StreamableHTTPSessionManager:
         written: list[str] | None = None
         journal_result = ""
         try:
-            result = await _run(caller, name, params.arguments or {})
+            with _turn_activity(caller):
+                result = await _run(caller, name, params.arguments or {})
             journal_result = _result_text(result)
             structured = result.structured_content
             content = structured if isinstance(structured, dict) else {}
@@ -182,6 +183,20 @@ def build_session_manager(app: Starlette) -> StreamableHTTPSessionManager:
                 **extra,
                 **caller.log_fields(),
             )
+
+    def _turn_activity(caller: McpCaller) -> AbstractContextManager[None]:
+        """Un outil d'Ossie qui s'exécute pour le compagnon d'une personne est de l'activité
+        pour le tour en cours de cette personne avec lui (ticket b44dd67c, 11/12/2026) : un
+        tour n'est pas arrêté « sans activité » pendant qu'Ossie travaille pour lui."""
+        jobs = getattr(app.state, "companion_turn_jobs", None)
+        if jobs is None or caller.kind != "companion" or not caller.user_id:
+            return nullcontext()
+        if not caller.client_id:
+            return nullcontext()
+        activity: AbstractContextManager[None] = jobs.tool_running(
+            (caller.user_id, str(caller.client_id))
+        )
+        return activity
 
     async def _journal_tool(
         caller: McpCaller,

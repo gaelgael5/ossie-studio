@@ -315,11 +315,13 @@ class CompanionSessions:
         live = self._live.get((user_id, companion_id))
         return live is not None and live.confirmations.resolve(call_id, accepted)
 
-    async def reset(self, user_id: uuid.UUID, companion_id: str) -> None:
-        """Ferme la session de la personne (le prochain message en rouvre une)."""
+    async def reset(self, user_id: uuid.UUID, companion_id: str, reason: str = "reset") -> None:
+        """Ferme la session de la personne (le prochain message en rouvre une). Oubliée dès
+        l'appel, avant sa fermeture : même si celle-ci traîne, le tour suivant en ouvre une
+        neuve. `reason` : pour la trace (`stalled` après un tour sans activité)."""
         live = self._live.pop((user_id, companion_id), None)
         if live is not None:
-            await self._close(live, user_id, companion_id, reason="reset")
+            await self._close(live, user_id, companion_id, reason=reason)
 
     async def close_companion(self, companion_id: str) -> None:
         """Ferme toutes les sessions d'un compagnon retiré du back-office."""

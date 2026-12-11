@@ -3137,12 +3137,24 @@ export interface CompanionAdmin {
   /** Champs manquants pour accepter (clés `fields.*`) ; vide : réglage complet. */
   missing: string[]
   callback_url: string
+  /** Délai sans activité après lequel une réponse est interrompue (ticket b44dd67c). */
+  turn_idle_minutes: number
+  /** Messages qui peuvent attendre leur tour pendant une réponse (ticket b44dd67c). */
+  queue_max: number
+}
+
+/** Bornes d'un réglage numérique, données par le serveur qui les fait respecter. */
+export interface CompanionBounds {
+  min: number
+  max: number
+  default: number
 }
 
 export interface CompanionsAdmin {
   companions: CompanionAdmin[]
   secrets: { slug: string; label: string }[]
   secret_category: string
+  turn_bounds: { turn_idle_minutes: CompanionBounds; queue_max: CompanionBounds }
 }
 
 /** Un rôle d'agent du catalogue (ticket 35bdf5ea) : un libellé, une description courte
@@ -6055,7 +6067,10 @@ export const api = {
     apiFetch<{ ok: boolean }>('/api/mail/test', { method: 'POST', body: JSON.stringify({ to }) }),
   // Compagnons (epic « Compagnons ») : back-office (ticket b4ebfb45) et compagnons proposés.
   getCompanionsAdmin: () => apiFetch<CompanionsAdmin>('/api/admin/companions'),
-  saveCompanionSettings: (id: string, body: { client_id: string; secret_slug: string | null }) =>
+  saveCompanionSettings: (
+    id: string,
+    body: { client_id: string; secret_slug: string | null; turn_idle_minutes?: number; queue_max?: number },
+  ) =>
     apiFetch<CompanionsAdmin>(`/api/admin/companions/${encodeURIComponent(id)}/settings`, {
       method: 'PUT',
       body: JSON.stringify(body),

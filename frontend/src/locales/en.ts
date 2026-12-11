@@ -2516,6 +2516,8 @@ export const en = {
       companion_attachment_unreadable: "An attached file could not be read (damaged, protected or too large .pptx presentation).",
       companion_client_id_required: 'The client ID is required.',
       companion_client_secret_required: 'The client secret is required.',
+      companion_turn_idle_minutes_invalid: 'The inactivity delay must be a whole number of minutes, from {{min_minutes}} to {{max_minutes}}.',
+      companion_queue_max_invalid: 'The number of waiting messages must be a whole number, from {{min_messages}} to {{max_messages}}.',
       companion_skill_name_required: 'The skill name is required.',
       companion_skill_name_invalid: 'The skill name only accepts unaccented lowercase letters, digits and single hyphens, with no hyphen at the start or the end (for example “contract-review”).',
       companion_skill_name_too_long: 'The skill name exceeds the 64-character limit.',
@@ -2875,6 +2877,12 @@ export const en = {
     companionSecretEmpty: 'No “GitHub OAuth app” secret yet: create it with “+”.',
     companionSecretNone: '— choose a secret —',
     companionSecretHint: 'Chosen among the “GitHub OAuth app” secrets.',
+    // Companion conversation settings (ticket b44dd67c, feedback of 11/12/2026).
+    companionConversationTitle: 'Conversation',
+    companionTurnIdleMinutes: 'Inactivity delay (minutes)',
+    companionTurnIdleHint: 'An answer that shows no sign of activity for this long is stopped, and the waiting messages go out. Long active work is never cut. From {{min}} to {{max}} minutes; {{default}} by default.',
+    companionQueueMax: 'Waiting messages at most',
+    companionQueueMaxHint: 'Messages a user can send during an answer, on top of it; beyond that, sending is refused. From {{min}} to {{max}}; {{default}} by default.',
     // Companion skills (ticket e79a0079): the back-office catalogue and its proposals to
     // validate, then the “Skills” section of the personal page.
     companionSkillsTitle: 'Skills',
@@ -8059,6 +8067,8 @@ export const en = {
       companion_queue_dropped:
         'Message removed from the queue: the conversation was reset before its turn. It was not sent.',
       companion_turn_failed: 'The companion could not answer; try again.',
+      companion_turn_stalled:
+        'The companion showed no activity for too long: its answer was stopped. Send your message again to retry.',
       companion_choice_required: 'Choose a connection and a model among those offered to you.',
       companion_key_refused: 'The connection refuses the key: an administrator must check it. Your conversation stays; try again once the key is fixed.',
       companion_model_refused: 'The connection refuses this model with this key: choose another one, or ask an administrator to allow it.',

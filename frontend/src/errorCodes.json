@@ -741,6 +741,7 @@
   "companion_queue_full",
   "companion_queue_dropped",
   "companion_turn_failed",
+  "companion_turn_stalled",
   "companion_choice_required",
   "companion_key_refused",
   "companion_model_refused",

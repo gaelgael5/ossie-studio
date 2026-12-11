@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import { api, sessionCapabilities } from '../apiClient'
-import type { CompanionAdmin, CompanionsAdmin } from '../apiClient'
+import type { CompanionAdmin, CompanionBounds, CompanionsAdmin } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { CopyButton } from '../components/CopyButton'
@@ -24,13 +24,28 @@ import { CompanionMcpServers } from './CompanionMcpServers'
 // compagnon du catalogue demande (`app_requires`). Le secret de l'application OAuth se
 // CHOISIT parmi les secrets de sa catégorie, avec « + » pour le créer sur place, comme
 // sur la page du serveur de mail. Lecture : companions:read ; le reste : companions:write.
+// Chaque compagnon a aussi ses réglages de conversation (ticket b44dd67c, Gael le
+// 11/12/2026 : « paramétrages dans le compagnon ») : le délai sans activité qui
+// interrompt une réponse et le nombre de messages qui peuvent attendre leur tour.
 
 const QUERY_KEY = ['companions-admin']
 
-type Form = { client_id: string; secret_slug: string }
+// Les nombres restent du texte tant qu'on les saisit : un champ vidé n'est pas zéro.
+type Form = { client_id: string; secret_slug: string; turn_idle_minutes: string; queue_max: string }
 
 function formOf(c: CompanionAdmin): Form {
-  return { client_id: c.client_id, secret_slug: c.secret_slug ?? '' }
+  return {
+    client_id: c.client_id,
+    secret_slug: c.secret_slug ?? '',
+    turn_idle_minutes: String(c.turn_idle_minutes),
+    queue_max: String(c.queue_max),
+  }
+}
+
+/** Vrai si la saisie est un entier dans les bornes : le serveur refuse le reste. */
+function withinBounds(value: string, bounds: CompanionBounds): boolean {
+  const n = Number(value)
+  return value.trim() !== '' && Number.isInteger(n) && n >= bounds.min && n <= bounds.max
 }
 
 export function CompanionsPage() {
@@ -80,7 +95,12 @@ function CompanionPanel({ companion, admin }: { companion: CompanionAdmin; admin
   }
   const save = useMutation({
     mutationFn: () =>
-      api.saveCompanionSettings(companion.id, { client_id: form.client_id, secret_slug: form.secret_slug || null }),
+      api.saveCompanionSettings(companion.id, {
+        client_id: form.client_id,
+        secret_slug: form.secret_slug || null,
+        turn_idle_minutes: Number(form.turn_idle_minutes),
+        queue_max: Number(form.queue_max),
+      }),
     onSuccess: (next) => refresh(next, t('companionSaved')),
   })
   const accept = useMutation({
@@ -93,6 +113,9 @@ function CompanionPanel({ companion, admin }: { companion: CompanionAdmin; admin
   })
   const failure = [save, accept].find((m) => m.error)?.error
   const dirty = JSON.stringify(form) !== JSON.stringify(formOf(companion))
+  const bounds = admin.turn_bounds
+  const invalid =
+    !withinBounds(form.turn_idle_minutes, bounds.turn_idle_minutes) || !withinBounds(form.queue_max, bounds.queue_max)
   const needsOAuth = companion.app_requires.includes('github_oauth_app')
   return (
     <section className="panel stack" aria-label={companion.label}>
@@ -113,6 +136,13 @@ function CompanionPanel({ companion, admin }: { companion: CompanionAdmin; admin
           onChange={(patch) => setForm((f) => ({ ...f, ...patch }))}
         />
       ) : null}
+      <TurnFields
+        companionId={companion.id}
+        bounds={bounds}
+        form={form}
+        readOnly={readOnly}
+        onChange={(patch) => setForm((f) => ({ ...f, ...patch }))}
+      />
       {companion.missing.length > 0 ? (
         <div className="muted small">
           {t('companionMissing')}
@@ -130,7 +160,7 @@ function CompanionPanel({ companion, admin }: { companion: CompanionAdmin; admin
             className="btn"
             busy={save.isPending}
             busyText={t('mailSaveBusy')}
-            disabled={!dirty}
+            disabled={!dirty || invalid}
             onClick={() => {
               setNotice('')
               save.mutate()
@@ -180,6 +210,84 @@ function CompanionPanel({ companion, admin }: { companion: CompanionAdmin; admin
         </div>
       ) : null}
     </section>
+  )
+}
+
+// Réglages de conversation (ticket b44dd67c) : bornes données par le serveur, vérifiées
+// ici pour le dire tout de suite ; le serveur les fait respecter de son côté.
+function TurnFields({
+  companionId,
+  bounds,
+  form,
+  readOnly,
+  onChange,
+}: {
+  companionId: string
+  bounds: CompanionsAdmin['turn_bounds']
+  form: Form
+  readOnly: boolean
+  onChange: (patch: Partial<Form>) => void
+}) {
+  const { t } = useTranslation()
+  const prefix = `companion-${companionId}`
+  const idle = bounds.turn_idle_minutes
+  const queue = bounds.queue_max
+  return (
+    <fieldset className="fieldset">
+      <legend>{t('companionConversationTitle')}</legend>
+      <div className="form-grid">
+        <div className="field">
+          <label className="field-label" htmlFor={`${prefix}-idle`}>
+            {t('companionTurnIdleMinutes')}
+          </label>
+          <input
+            id={`${prefix}-idle`}
+            className="input"
+            type="number"
+            inputMode="numeric"
+            min={idle.min}
+            max={idle.max}
+            step={1}
+            value={form.turn_idle_minutes}
+            disabled={readOnly}
+            onChange={(e) => onChange({ turn_idle_minutes: e.target.value })}
+          />
+          <span className="field-hint">
+            {t('companionTurnIdleHint', { min: idle.min, max: idle.max, default: idle.default })}
+          </span>
+          {withinBounds(form.turn_idle_minutes, idle) ? null : (
+            <span className="field-error">
+              {t('fields.companion_turn_idle_minutes_invalid', { min_minutes: idle.min, max_minutes: idle.max })}
+            </span>
+          )}
+        </div>
+        <div className="field">
+          <label className="field-label" htmlFor={`${prefix}-queue`}>
+            {t('companionQueueMax')}
+          </label>
+          <input
+            id={`${prefix}-queue`}
+            className="input"
+            type="number"
+            inputMode="numeric"
+            min={queue.min}
+            max={queue.max}
+            step={1}
+            value={form.queue_max}
+            disabled={readOnly}
+            onChange={(e) => onChange({ queue_max: e.target.value })}
+          />
+          <span className="field-hint">
+            {t('companionQueueMaxHint', { min: queue.min, max: queue.max, default: queue.default })}
+          </span>
+          {withinBounds(form.queue_max, queue) ? null : (
+            <span className="field-error">
+              {t('fields.companion_queue_max_invalid', { min_messages: queue.min, max_messages: queue.max })}
+            </span>
+          )}
+        </div>
+      </div>
+    </fieldset>
   )
 }
 
