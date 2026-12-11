@@ -127,11 +127,41 @@ class ReadingNote:
         }
 
 
+# Note de lecture : des lignes ont des cellules au-delà des colonnes de l'en-tête (ticket
+# bc637374, décision de Gael du 11/12/2026). Elles ne sont pas lues : la note le dit.
+EXTRA_CELLS = "extra_cells"
+# Lignes citées par la note : les premières seulement, avec leur nombre total.
+_EXTRA_CELLS_SHOWN = 5
+
+
+@dataclass(frozen=True)
+class ExtraCellsNote:
+    """Des lignes du fichier ont des cellules non vides au-delà des `columns` colonnes de
+    l'en-tête : `lines`, les premières (numéro de ligne, comme `Record.where`), `count`,
+    leur nombre. Une cellule vide en fin de ligne n'est pas comptée : rien n'est perdu."""
+
+    lines: tuple[int, ...]
+    count: int
+    columns: int
+    code: str = EXTRA_CELLS
+
+    def payload(self) -> dict[str, Any]:
+        return {
+            "code": self.code,
+            "lines": list(self.lines),
+            "count": self.count,
+            "columns": self.columns,
+        }
+
+
+Note = ReadingNote | ExtraCellsNote
+
+
 @dataclass(frozen=True)
 class Example:
     records: list[Record]
     columns: list[str] = field(default_factory=list)
-    notes: list[ReadingNote] = field(default_factory=list)
+    notes: list[Note] = field(default_factory=list)
 
 
 def sheet_names(raw: bytes) -> list[str]:
@@ -193,12 +223,13 @@ def _rows_to_example(rows: list[list[Any]], header: bool) -> Example:
     """Lignes (cellules) → lignes nommées, communes au CSV et au xlsx."""
     if not rows:
         return Example([])
-    notes: list[ReadingNote] = []
+    notes: list[Note] = []
     if header:
         # Après `strip()` et le nom d'office des en-têtes vides : ` date ` et `date`, ou
         # `col2` écrit et la deuxième colonne sans en-tête, sont des doublons.
         named = [str(c).strip() or f"col{i + 1}" for i, c in enumerate(rows[0])]
-        columns, notes = _unique_headers(named)
+        columns, renamed = _unique_headers(named)
+        notes.extend(renamed)
         body, first_line = rows[1:], 2
     else:
         width = max(len(r) for r in rows)
@@ -212,6 +243,14 @@ def _rows_to_example(rows: list[list[Any]], header: bool) -> Example:
         for n, row in enumerate(body)
         if any(str(cell).strip() for cell in row)
     ]
+    # Sans en-tête, la largeur est celle de la plus longue ligne : rien ne dépasse.
+    longer = [
+        first_line + n
+        for n, row in enumerate(body)
+        if any(str(cell).strip() for cell in row[len(columns) :])
+    ]
+    if longer:
+        notes.append(ExtraCellsNote(tuple(longer[:_EXTRA_CELLS_SHOWN]), len(longer), len(columns)))
     return Example(records, columns, notes)
 
 
@@ -526,7 +565,7 @@ class Transformed:
     unkeyed: bool = False
     # Notes de la lecture du fichier (colonnes renommées, ticket a05d54fb), reprises
     # par le compte rendu de l'essai et de l'import.
-    reading_notes: list[ReadingNote] = field(default_factory=list)
+    reading_notes: list[Note] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:

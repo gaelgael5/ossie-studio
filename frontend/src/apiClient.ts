@@ -5791,12 +5791,23 @@ export interface ImportTrial {
 
 /** Un en-tête en double, la colonne lue sous un autre nom (ticket a05d54fb) ;
  * `position` : son rang dans le fichier, 1 = la première. */
-export interface ImportReadingNote {
+export interface ImportHeaderRenamedNote {
   code: 'header_renamed'
   column: string
   renamed: string
   position: number
 }
+
+/** Des lignes ont des cellules non vides au-delà des `columns` colonnes de l'en-tête, non
+ * lues (ticket bc637374) : `lines`, les premières (numéros de ligne), `count`, leur nombre. */
+export interface ImportExtraCellsNote {
+  code: 'extra_cells'
+  lines: number[]
+  count: number
+  columns: number
+}
+
+export type ImportReadingNote = ImportHeaderRenamedNote | ImportExtraCellsNote
 
 export interface ImportModelCiting {
   slug: string

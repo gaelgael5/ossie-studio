@@ -543,3 +543,62 @@ def test_note_de_lecture_dans_l_apercu_et_dans_le_compte_rendu() -> None:
     assert run_template(FakeTarget(), CURRENT, TEMPLATE, read_example(DECL, CSV))[
         "reading_notes"
     ] == []
+
+
+# Décision de Gael du 11/12/2026 (ticket bc637374) : une ligne plus longue que l'en-tête
+# est lue, et une note de lecture dit quelles lignes ont des cellules en trop (les cinq
+# premières, et leur nombre). Avant, ces cellules étaient écartées sans un mot.
+
+
+def test_ligne_plus_longue_que_l_en_tete_note_de_lecture() -> None:
+    from ossie_studio.imports.engine import preview
+
+    raw = b"code;libelle\nA;Client;note oubliee\nB;Fournisseur\nC;Autre;x;y\n"
+    example = read_example(DECL, raw)
+    assert example.columns == ["code", "libelle"]
+    assert [r.data for r in example.records] == [
+        {"code": "A", "libelle": "Client"},
+        {"code": "B", "libelle": "Fournisseur"},
+        {"code": "C", "libelle": "Autre"},
+    ]
+    expected = [{"code": "extra_cells", "lines": [2, 4], "count": 2, "columns": 2}]
+    assert preview(example)["notes"] == expected
+    assert run_template(FakeTarget(), CURRENT, TEMPLATE, example)["reading_notes"] == expected
+
+
+def test_cellules_en_trop_cinq_premieres_lignes_et_leur_nombre() -> None:
+    raw = b"a;b\n" + b"".join(b"%d;x;trop\n" % i for i in range(8))
+    (note,) = read_example(DECL, raw).notes
+    assert note.payload() == {
+        "code": "extra_cells",
+        "lines": [2, 3, 4, 5, 6],
+        "count": 8,
+        "columns": 2,
+    }
+
+
+def test_cellules_vides_en_fin_de_ligne_aucune_note() -> None:
+    """Un export qui laisse traîner des séparateurs vides en fin de ligne ne perd rien :
+    aucune note."""
+    example = read_example(DECL, b"a;b\n1;2;;\n3;4; \n")
+    assert example.notes == []
+    assert [r.data for r in example.records] == [{"a": "1", "b": "2"}, {"a": "3", "b": "4"}]
+
+
+def test_ligne_plus_courte_que_l_en_tete_inchangee() -> None:
+    example = read_example(DECL, b"a;b;c\n1\n")
+    assert example.records[0].data == {"a": "1", "b": "", "c": ""} and example.notes == []
+
+
+def test_xlsx_ligne_plus_longue_que_l_en_tete_rien_perdu() -> None:
+    """Une feuille a la même largeur à chaque ligne : la cellule au-delà de l'en-tête est
+    lue sous le nom donné d'office à une colonne sans en-tête (`col3`), rien ne se perd."""
+    raw = _xlsx({"Feuil1": [["code", "date"], ["A", "d1", "lue"], ["B", "d2"]]})
+    example = read_example(ImportDeclaration("x", "X", "xlsx"), raw)
+    assert example.records[0].data == {"code": "A", "date": "d1", "col3": "lue"}
+    assert example.notes == []
+
+
+def test_en_tete_en_double_et_cellules_en_trop_deux_notes() -> None:
+    example = read_example(DECL, b"a;a\n1;2;3\n")
+    assert [n.payload()["code"] for n in example.notes] == ["header_renamed", "extra_cells"]

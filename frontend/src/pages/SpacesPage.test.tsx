@@ -61,6 +61,21 @@ describe('SpacesPage : « Éprouver »', () => {
     expect(await screen.findByRole('alert')).toBeInTheDocument()
   })
 
+  it('dépôt hors de la forge de la connexion : le message le dit, avec l’adresse de la connexion (décision de Gael, ticket e096c6c5)', async () => {
+    await i18n.changeLanguage('fr')
+    setup([
+      json(
+        { error: 'invalid_request', error_args: { fields: ['repo_url_outside_connection'], connection_url: 'https://github.com' } },
+        400,
+      ),
+    ])
+    await userEvent.click(await screen.findByRole('button', { name: 'Éprouver' }))
+    expect(
+      await screen.findByText('Ce dépôt n’appartient pas à la forge de la connexion choisie (https://github.com).'),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/doit être une URL http\(s\)/)).toBeNull()
+  })
+
   it('épreuve qui répond ok: false : le droit en échec, sa cause et les restes à supprimer sont dits', async () => {
     await i18n.changeLanguage('fr')
     setup([FAILED])

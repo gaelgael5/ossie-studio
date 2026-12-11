@@ -131,10 +131,16 @@ async def _run_probe(
         raise ApiError("invalid_request", status_code=400, fields=["connection_required"])
     # Règle de sécurité (ticket d1a2c1c4) : contrôlé ici, avant de déchiffrer le jeton,
     # pour la création comme pour une nouvelle épreuve d'un espace déjà enregistré —
-    # la sonde remettrait le jeton à l'hôte de `repo_url`. Code de champ existant
-    # (`repo_url_invalid`) : un code dédié, visible à l'écran, reste à décider avec Gael.
+    # la sonde remettrait le jeton à l'hôte de `repo_url`. Champ dédié, avec l'adresse de
+    # la connexion pour le message (décision de Gael du 11/12/2026, ticket e096c6c5) :
+    # `repo_url_invalid` disait « doit être une URL http(s) » d'une adresse en https.
     if not is_repo_under_connection(repo_url, connection.url):
-        raise ApiError("invalid_request", status_code=400, fields=["repo_url_invalid"])
+        raise ApiError(
+            "invalid_request",
+            status_code=400,
+            fields=["repo_url_outside_connection"],
+            connection_url=connection.url,
+        )
     token = (await resolve_connection_token(conn, crypto, connection)).reveal()
     username = get_strategy(connection.forge).git_username()
     return await git_probe(repo_url, username=username, token=token)

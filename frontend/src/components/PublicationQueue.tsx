@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import type { TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import { api } from '../apiClient'
 import type { PublicationQueueState, QueueItem, ReviewFile, ReviewState } from '../apiClient'
-import { errorMessages } from '../errors'
+import { ApiRequestError, errorMessages } from '../errors'
 import { lineDiff } from '../lineDiff'
 import { ErrorList } from './ErrorList'
 import { documentPath } from './PublicationValidation'
@@ -16,6 +17,18 @@ import { documentPath } from './PublicationValidation'
 // validation de cette vue (affichée plus haut sur la page) ; « Éditer » ouvre l'éditeur
 // du type de document ; les corrections s'enregistrent sur la branche ; « Accepter et
 // fusionner » passe par la forge ; « Refuser » rend le contenu à l'auteur.
+
+/** Refus d'une action du traitement. « Accepter et fusionner » s'arrête quand le brouillon
+ * de traitement a changé entre la vérification de la règle d'or et la lecture des
+ * corrections (`publish_not_ready`, raison `draft_changed`, ticket 74096333) : l'écran le
+ * dit par un message dédié (décision de Gael du 11/12/2026), comme « Publier ». */
+function reviewErrorMessages(t: TFunction, err: unknown): string[] {
+  if (err instanceof ApiRequestError && err.body.error === 'publish_not_ready') {
+    const reasons = err.body.error_args?.reasons
+    if (Array.isArray(reasons) && reasons.includes('draft_changed')) return [t('reviewDraftChanged')]
+  }
+  return errorMessages(t, err)
+}
 
 // Le bail du traitement est renouvelé tant que la page est ouverte.
 const HEARTBEAT_MS = 60_000
@@ -182,7 +195,7 @@ function ReviewPanel({
       await queryClient.invalidateQueries()
     },
     onError: async (err) => {
-      setMessages(errorMessages(t, err))
+      setMessages(reviewErrorMessages(t, err))
       await queryClient.invalidateQueries({ queryKey: ['publication-queue', spaceId, branchId] })
     },
   })
