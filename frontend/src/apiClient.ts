@@ -2872,6 +2872,8 @@ export interface CartoGabarit {
   proprietes_decochees?: string[]
   relations_decochees?: CartoGabaritCase[]
   titres?: (CartoGabaritCase & { titre: string })[]
+  // Lignes au plus par section de relation ; absent : 200 (décision du 11/12/2026).
+  plafond_par_section?: number
   vus?: { proprietes: string[]; relations: CartoGabaritCase[] }
 }
 

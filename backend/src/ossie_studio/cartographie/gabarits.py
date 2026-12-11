@@ -16,6 +16,9 @@ ordonnée d'entrées, chacune avec :
 - `proprietes_decochees` : les propriétés de l'objet à ne pas écrire ;
 - `relations_decochees` : les cases de relation décochées, `{relation, sens}` ;
 - `titres` : les titres saisis à la place du titre calculé, `{relation, sens, titre}` ;
+- `plafond_par_section` : le nombre de lignes au plus d'une section de relation de la fiche
+  (200 par défaut, écrit seulement s'il diffère) ; au-delà, la fiche dit combien de liens ne
+  sont pas affichés (décision de Gael du 11/12/2026) ;
 - `vus` : `{proprietes, relations}`, l'arbre du type tel qu'il était au dernier réglage du
   gabarit ; un élément de l'arbre qui n'y figure pas est apparu depuis (l'écran le montre
   coché et signalé comme nouveau). Absente : rien n'est signalé.
@@ -32,13 +35,20 @@ prochaine écriture (`cleaned`).
 Lecture : une forme illisible (pas une liste, une entrée qui n'est pas un objet…) rend le
 fichier d'extension illisible, comme pour les autres sections. Un nom invalide ou en double,
 écrit à la main, est signalé sur le fichier (`problems`) sans bloquer le reste ; une case au
-sens inconnu ne désigne rien : elle est signalée et n'est pas lue. Écriture (`check`) : refus
+sens inconnu ne désigne rien : elle est signalée et n'est pas lue ; un plafond qui n'est pas
+un entier positif est signalé, et le plafond par défaut s'applique. Écriture (`check`) : refus
 nommés, rien n'est écrit.
 
 **La fiche** — `cartographie/generated/<type>/<objet>.<gabarit>.gab.md`, où `<objet>` est le
 nom du fichier de l'objet sans son extension (celui que la cartographie utilise pour ranger
 ses objets, `object_path`). Elle commence par un en-tête YAML (`type`, `cle`, `gabarit`)
 pour qu'une fiche lue seule reste identifiable ; son corps est calculé par `fiches.py`.
+
+**Droits** (décision de Gael du 11/12/2026) : une fiche est un fichier du dépôt Git de
+l'espace, et l'index du moteur de recherche documentaire a les droits de ce dépôt. Toute
+personne qui lit le dépôt lit les fiches, dans le dépôt comme dans l'index ; rien n'y est
+filtré par type. Seules les lectures d'Ossie (`fiche_documents.py`) suivent le droit de voir
+l'objet.
 """
 
 from __future__ import annotations
@@ -61,6 +71,11 @@ PROPERTIES_KEY = "proprietes_decochees"
 CASES_KEY = "relations_decochees"
 TITLES_KEY = "titres"
 SEEN_KEY = "vus"
+CAP_KEY = "plafond_par_section"
+# Le plafond de lignes d'une section de relation (Gael, 11/12/2026 : « 200 lignes par
+# section par défaut », réglable dans chaque gabarit).
+DEFAULT_CAP = 200
+MIN_CAP = 1
 OUTGOING = "sortantes"  # l'objet est la source
 INCOMING = "entrantes"  # l'objet est la cible
 DIRECTIONS = (OUTGOING, INCOMING)
@@ -98,13 +113,15 @@ class Seen:
 
 @dataclass(frozen=True)
 class Gabarit:
-    """Un gabarit : son nom et ce qui y est décoché, retitré, vu."""
+    """Un gabarit : son nom, ce qui y est décoché, retitré, vu, et son plafond de lignes par
+    section."""
 
     name: str
     unchecked_properties: tuple[str, ...] = ()
     unchecked_cases: tuple[Case, ...] = ()
     titles: tuple[tuple[Case, str], ...] = ()
     seen: Seen | None = None
+    cap: int = DEFAULT_CAP
     _titles: dict[Case, str] = field(default_factory=dict, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -121,7 +138,8 @@ class Gabarit:
         return self._titles.get(case)
 
     def payload(self) -> dict[str, Any]:
-        """L'entrée à écrire : le nom, puis les seules listes non vides, puis `vus`."""
+        """L'entrée à écrire : le nom, puis les seules listes non vides, le plafond s'il
+        diffère du défaut, puis `vus`."""
         out: dict[str, Any] = {NAME_KEY: self.name}
         if self.unchecked_properties:
             out[PROPERTIES_KEY] = list(self.unchecked_properties)
@@ -129,6 +147,8 @@ class Gabarit:
             out[CASES_KEY] = [c.payload() for c in self.unchecked_cases]
         if self.titles:
             out[TITLES_KEY] = [{**c.payload(), "titre": t} for c, t in self.titles]
+        if self.cap != DEFAULT_CAP:
+            out[CAP_KEY] = self.cap
         if self.seen is not None:
             out[SEEN_KEY] = self.seen.payload()
         return out
@@ -167,6 +187,21 @@ def _known(cases: Iterable[tuple[Case, str]]) -> list[tuple[Case, str]]:
     return [(c, t) for c, t in cases if c.direction in DIRECTIONS]
 
 
+def _valid_cap(raw: Any) -> bool:
+    return isinstance(raw, int) and not isinstance(raw, bool) and raw >= MIN_CAP
+
+
+def _cap(raw: Any) -> int:
+    """Le plafond lu : absent ou invalide, le plafond par défaut (`problems` signale
+    l'invalide)."""
+    return raw if _valid_cap(raw) else DEFAULT_CAP
+
+
+def _shown(raw: Any) -> str:
+    """Une valeur écrite à la main, telle qu'on la lit dans le fichier."""
+    return str(raw).lower() if isinstance(raw, bool) else str(raw)
+
+
 def parse_gabarits(data: Mapping[str, Any]) -> list[Gabarit]:
     """La section `gabarits` du fichier d'extension (déjà lu). Forme illisible :
     CartographieError « type_extend_unreadable ». Une case au sens inconnu n'est pas lue
@@ -202,6 +237,7 @@ def parse_gabarits(data: Mapping[str, Any]) -> list[Gabarit]:
                 tuple(c for c, _t in _known(_cases(entry.get(CASES_KEY), f"{where}.{CASES_KEY}"))),
                 tuple(_known(_cases(entry.get(TITLES_KEY), f"{where}.{TITLES_KEY}", True))),
                 seen,
+                _cap(entry.get(CAP_KEY)),
             )
         )
     return out
@@ -210,7 +246,8 @@ def parse_gabarits(data: Mapping[str, Any]) -> list[Gabarit]:
 def problems(path: str, data: Mapping[str, Any]) -> list[Problem]:
     """Ce qu'un fichier écrit à la main peut porter de faux, signalé sur le fichier sans
     bloquer le reste : un nom vide, avec un point, invalide ou déjà pris ; une case au sens
-    inconnu. La section doit être lisible (`parse_gabarits`)."""
+    inconnu ; un plafond qui n'est pas un entier positif. La section doit être lisible
+    (`parse_gabarits`)."""
     found: list[Problem] = []
     names: set[str] = set()
     for entry in data.get(GABARITS_KEY) or []:
@@ -221,6 +258,11 @@ def problems(path: str, data: Mapping[str, Any]) -> list[Problem]:
         if code is not None:
             found.append(Problem(path, code, name, field=GABARITS_KEY))
         names.add(name)
+        cap = entry.get(CAP_KEY)
+        if cap is not None and not _valid_cap(cap):
+            found.append(
+                Problem(path, "gabarit_cap_invalid", f"{name} : {_shown(cap)}", field=GABARITS_KEY)
+            )
         for key in (CASES_KEY, TITLES_KEY):
             for case in entry.get(key) or []:
                 if case["sens"] not in DIRECTIONS:
@@ -274,13 +316,15 @@ def normalized(item: Gabarit) -> Gabarit:
         tuple(dict.fromkeys(item.unchecked_cases)),
         tuple(titles.items()),
         seen,
+        item.cap,
     )
 
 
 def check(items: list[Gabarit]) -> None:
     """Refus nommés, sur la première entrée fautive (rang à partir de 1) : un nom vide,
     avec un point, qui n'est pas un slug ou déjà pris dans le type ; une case au sens
-    inconnu ; un titre de plus de `MAX_TITLE` caractères. Les gabarits sont normalisés."""
+    inconnu ; un titre de plus de `MAX_TITLE` caractères ; un plafond de lignes par section
+    sous `MIN_CAP`. Les gabarits sont normalisés."""
     names: set[str] = set()
     for rank, item in enumerate(items, start=1):
         code = _name_problem(item.name)
@@ -315,19 +359,27 @@ def check(items: list[Gabarit]) -> None:
                     direction=case.direction,
                     max=MAX_TITLE,
                 )
+        if not _valid_cap(item.cap):
+            raise CartographieError(
+                "gabarit_cap_invalid", status=400, rank=rank, name=item.name, min=MIN_CAP
+            )
 
 
-def _setting(item: Gabarit) -> tuple[frozenset[str], frozenset[Case], frozenset[tuple[Case, str]]]:
+def _setting(
+    item: Gabarit,
+) -> tuple[frozenset[str], frozenset[Case], frozenset[tuple[Case, str]], int]:
     return (
         frozenset(item.unchecked_properties),
         frozenset(item.unchecked_cases),
         frozenset(item.titles),
+        item.cap,
     )
 
 
 def with_seen(items: Iterable[Gabarit], saved: Iterable[Gabarit], seen: Seen) -> list[Gabarit]:
     """Les gabarits à écrire, avec leur `vus` : l'arbre `seen` pour un gabarit réglé (nom
-    nouveau, ou ce qui est décoché ou retitré change, l'ordre des listes n'y comptant pas),
+    nouveau, ou ce qui est décoché, retitré ou plafonné change, l'ordre des listes n'y
+    comptant pas),
     le `vus` enregistré pour un gabarit inchangé. Ce qui est apparu depuis le dernier
     réglage d'un gabarit reste ainsi signalé tant qu'on ne le règle pas, même quand on en
     règle un autre du même type."""
@@ -369,6 +421,7 @@ def cleaned(item: Gabarit, properties: Iterable[str], relations: Iterable[str]) 
         tuple(c for c in item.unchecked_cases if c.relation in rels),
         tuple((c, t) for c, t in item.titles if c.relation in rels),
         seen,
+        item.cap,
     )
 
 

@@ -162,6 +162,11 @@ async def test_supprimer_un_gabarit(space: ApiSpace) -> None:
             "carto_gabarit_title_too_long",
             {"rank": 1, "max": 80},
         ),
+        (
+            [{"nom": "g"}, {"nom": "h", "plafond_par_section": 0}],
+            "carto_gabarit_cap_invalid",
+            {"rank": 2, "name": "h", "min": 1},
+        ),
     ],
 )
 async def test_nom_refuse_rien_n_est_ecrit(
@@ -173,6 +178,50 @@ async def test_nom_refuse_rien_n_est_ecrit(
     assert refused.json()["error"] == code
     assert args.items() <= refused.json()["error_args"].items()
     assert (await space.client.get(_url(space))).json()["gabarits"] == []
+
+
+async def test_plafond_de_lignes_regle_dans_le_gabarit(space: ApiSpace) -> None:
+    """Décision de Gael du 11/12/2026 : le plafond se règle dans chaque gabarit (200 par
+    défaut, écrit seulement s'il diffère) ; l'aperçu le suit, enregistré ou en saisie."""
+    forge_edit(
+        space,
+        {
+            "cartographie/objets/application/annuaire.yaml": (
+                "cle: ANNUAIRE\ntype: application\nnom: Annuaire\n"
+            ),
+            "cartographie/objets/application/paie.yaml": (
+                "cle: PAIE\ntype: application\nnom: Paie\n"
+            ),
+            "cartographie/objets/flux/f1.yaml": (
+                "cle: F1\ntype: flux\nnom: F1\nsource: application/PORTAIL\n"
+                "cible: application/ANNUAIRE\n"
+            ),
+            "cartographie/objets/flux/f2.yaml": (
+                "cle: F2\ntype: flux\nnom: F2\nsource: application/PORTAIL\n"
+                "cible: application/PAIE\n"
+            ),
+        },
+    )
+    saved = await _save(space, [{"nom": "indexation", "plafond_par_section": 1}, {"nom": "resume"}])
+    assert saved.status_code == 200, saved.text
+    first, second = saved.json()["gabarits"]
+    assert first["plafond_par_section"] == 1
+    assert "plafond_par_section" not in second
+    preview = await space.client.post(
+        f"{_url(space)}/apercu", json={"objet": "PORTAIL", "nom": "indexation"}
+    )
+    assert preview.status_code == 200, preview.text
+    assert "… et 1 autre lien non affiché (au plus 1 par section)." in preview.json()["fiche"]
+    typed = await space.client.post(
+        f"{_url(space)}/apercu",
+        json={"objet": "PORTAIL", "nom": "indexation", "reglage": {"plafond_par_section": 2}},
+    )
+    assert "non affiché" not in typed.json()["fiche"]
+    refused = await space.client.post(
+        f"{_url(space)}/apercu",
+        json={"objet": "PORTAIL", "nom": "indexation", "reglage": {"plafond_par_section": 0}},
+    )
+    assert (refused.status_code, refused.json()["error"]) == (400, "carto_gabarit_cap_invalid")
 
 
 async def test_type_inconnu_et_champ_inconnu(space: ApiSpace) -> None:

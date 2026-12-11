@@ -321,6 +321,63 @@ def test_lignes_rangees_dedoublonnees_et_bout_introuvable_ignore(root: Path) -> 
     assert "DISPARU" not in text
 
 
+# --- Plafond de lignes par section (décision de Gael du 11/12/2026) -----------------------
+
+
+def _flows_to(root: Path, count: int) -> None:
+    """`count` applications de plus, chacune recevant un flux de « Portail client »."""
+    files: list[tuple[str, str]] = []
+    for index in range(count):
+        key = f"CIBLE-{index:03d}"
+        files.append(_obj("application", key, f"Cible {index:03d}"))
+        files.append(
+            _rel("flux", f"FX-{index:03d}", "application/PORTAIL-CLIENT", f"application/{key}")
+        )
+    _write(root, dict(files))
+
+
+def _section(text: str, title: str) -> str:
+    return text.split(f"## {title}\n\n")[1].split("\n\n## ")[0].rstrip("\n")
+
+
+def test_au_dela_de_200_lignes_la_fiche_le_dit(root: Path) -> None:
+    """Par défaut, une section cite au plus 200 objets, les premiers par nom ; au-delà, la
+    fiche dit en clair combien de liens ne sont pas affichés."""
+    _flows_to(root, 237)  # avec « Paiement », 238 objets reçoivent un flux du portail
+    text = _fiche(read_cartographie(root), "application/PORTAIL-CLIENT", Gabarit("indexation"))
+    section = _section(text, "Flux : transmet à")
+    rows = [line for line in section.splitlines() if line.startswith("- ")]
+    assert len(rows) == 200
+    assert rows[0].startswith("- [Cible 000](") and rows[-1].startswith("- [Cible 199](")
+    assert section.endswith("\n\n… et 38 autres liens non affichés (au plus 200 par section).")
+    # L'autre section n'est pas touchée.
+    assert _section(text, "Flux : reçoit de").startswith("- [Annuaire](")
+    assert "non affiché" not in _section(text, "Flux : reçoit de")
+
+
+def test_plafond_regle_dans_le_gabarit(root: Path) -> None:
+    """Le plafond du gabarit s'applique ; un seul lien de trop se dit au singulier ;
+    exactement au plafond, rien n'est ajouté."""
+    _flows_to(root, 2)  # « Cible 000 », « Cible 001 » et « Paiement »
+    space = read_cartographie(root)
+    over = _section(
+        _fiche(space, "application/PORTAIL-CLIENT", Gabarit("indexation", cap=2)),
+        "Flux : transmet à",
+    )
+    assert over == (
+        f"- [Cible 000]({BASE}/cartographie/objets/application/CIBLE-000?espace=essai)\n"
+        f"- [Cible 001]({BASE}/cartographie/objets/application/CIBLE-001?espace=essai)\n"
+        "\n"
+        "… et 1 autre lien non affiché (au plus 2 par section)."
+    )
+    exact = _section(
+        _fiche(space, "application/PORTAIL-CLIENT", Gabarit("indexation", cap=3)),
+        "Flux : transmet à",
+    )
+    assert len(exact.splitlines()) == 3
+    assert "non affiché" not in exact
+
+
 def test_valeurs_mises_en_forme(tmp_path: Path) -> None:
     """Une valeur s'écrit sur une ligne : booléen en oui/non, liste séparée par des
     virgules, valeur ArchiMate par son libellé, nombre entier sans décimale."""

@@ -31,6 +31,10 @@ const SLUG_MAX = 64
 const MAX_TITLE = 80
 // L'aperçu attend une courte pause dans la saisie d'un titre avant de partir.
 const PREVIEW_DELAY = 300
+// Le plafond de lignes d'une section de relation (Gael, 11/12/2026) : 200 par défaut,
+// réglable dans chaque gabarit ; au-delà, la fiche dit combien de liens ne sont pas affichés.
+const DEFAULT_CAP = 200
+const MIN_CAP = 1
 
 type Direction = 'sortantes' | 'entrantes'
 
@@ -46,14 +50,24 @@ export function nameRefusal(name: string, taken: string[]): { code: string; args
   return null
 }
 
+/** Le refus du plafond saisi pour le gabarit de rang `rank`, comme le serveur le rendrait ;
+ * absent, c'est le plafond par défaut. */
+export function capRefusal(gabarit: CartoGabarit, rank: number): { code: string; args: Record<string, unknown> } | null {
+  const cap = gabarit.plafond_par_section
+  if (cap === undefined || (Number.isInteger(cap) && cap >= MIN_CAP)) return null
+  return { code: 'carto_gabarit_cap_invalid', args: { rank, name: gabarit.nom, min: MIN_CAP } }
+}
+
 /** Le réglage d'un gabarit tel qu'il part au serveur : sans `vus` (rangé par le serveur),
- * sans liste vide, sans titre vide. */
+ * sans liste vide, sans titre vide, sans le plafond par défaut. */
 export function settingOf(gabarit: CartoGabarit): CartoGabarit {
   const out: CartoGabarit = { nom: gabarit.nom }
   if (gabarit.proprietes_decochees?.length) out.proprietes_decochees = gabarit.proprietes_decochees
   if (gabarit.relations_decochees?.length) out.relations_decochees = gabarit.relations_decochees
   const titres = (gabarit.titres ?? []).filter((t) => t.titre.trim())
   if (titres.length) out.titres = titres
+  const cap = gabarit.plafond_par_section
+  if (cap !== undefined && cap !== DEFAULT_CAP) out.plafond_par_section = cap
   return out
 }
 
@@ -96,6 +110,8 @@ export function TypeProducers({
   const [selected, setSelected] = useState<string | null>(null)
   const current = rows.find((g) => g.nom === selected) ?? rows[0] ?? null
   const dirty = JSON.stringify(rows.map(settingOf)) !== JSON.stringify(saved.map(settingOf))
+  // Un plafond refusé ne s'enregistre pas (le serveur le refuserait aussi).
+  const invalid = rows.some((g, index) => capRefusal(g, index + 1) !== null)
   const save = useMutation({
     mutationFn: () => api.saveCartoGabarits(spaceId, branchId, slug, rows.map(settingOf)),
     onSuccess: async (answer) => {
@@ -106,7 +122,7 @@ export function TypeProducers({
   const discard = () => setRows(saved)
   useUnsaved(
     GABARITS_EDITOR_ID,
-    { label: t('cartoGabaritsUnsavedLabel', { type: typeTitle }), dirty: !readOnly && dirty, saveable: true },
+    { label: t('cartoGabaritsUnsavedLabel', { type: typeTitle }), dirty: !readOnly && dirty, saveable: !invalid },
     () => save.mutateAsync(),
     discard,
   )
@@ -151,6 +167,7 @@ export function TypeProducers({
           branchId={branchId}
           slug={slug}
           gabarit={current}
+          rank={rows.indexOf(current) + 1}
           tree={tree}
           readOnly={readOnly}
           onChange={update}
@@ -168,7 +185,7 @@ export function TypeProducers({
             className="btn btn-primary btn-sm"
             busy={save.isPending}
             busyText={t('cartoLabelsSaveBusy')}
-            disabled={!dirty}
+            disabled={!dirty || invalid}
             onClick={() => save.mutate()}
           >
             {t('cartoGabaritsSave')}
@@ -262,6 +279,7 @@ function GabaritEditor({
   branchId,
   slug,
   gabarit,
+  rank,
   tree,
   readOnly,
   onChange,
@@ -271,6 +289,7 @@ function GabaritEditor({
   branchId: string
   slug: string
   gabarit: CartoGabarit
+  rank: number
   tree: CartoGabaritTree
   readOnly: boolean
   onChange: (next: CartoGabarit) => void
@@ -312,7 +331,16 @@ function GabaritEditor({
     if (last && last.relation === c.relation) last.cases.push(c)
     else groups.push({ relation: c.relation, title: c.titre_relation, cases: [c] })
   }
-  const setting = useDebounced(JSON.stringify(settingOf(gabarit)), PREVIEW_DELAY)
+  // Champ vide : le plafond par défaut. Un plafond refusé ne part pas à l'aperçu, qui garde
+  // le dernier calcul ; le refus s'affiche sous le champ.
+  const setCap = (value: string) => {
+    const next = { ...gabarit }
+    if (value === '') delete next.plafond_par_section
+    else next.plafond_par_section = Number(value)
+    onChange(next)
+  }
+  const capRefused = capRefusal(gabarit, rank)
+  const setting = useDebounced(capRefused ? null : JSON.stringify(settingOf(gabarit)), PREVIEW_DELAY)
   return (
     <div className="carto-gabarit-editor">
       <div className="stack carto-gabarit-tree" aria-label={t('cartoGabaritTreeLabel', { name: gabarit.nom })}>
@@ -335,6 +363,33 @@ function GabaritEditor({
               </button>
             )
           ) : null}
+        </div>
+        <div className="stack carto-gabarit-cap">
+          <div className="row">
+            <label htmlFor="carto-gabarit-cap">{t('cartoGabaritCap')}</label>
+            <input
+              id="carto-gabarit-cap"
+              className="input carto-gabarit-cap-input"
+              type="number"
+              min={MIN_CAP}
+              step={1}
+              placeholder={String(DEFAULT_CAP)}
+              value={gabarit.plafond_par_section ?? ''}
+              disabled={readOnly}
+              aria-invalid={capRefused !== null}
+              aria-describedby={capRefused ? 'carto-gabarit-cap-refusal' : 'carto-gabarit-cap-hint'}
+              onChange={(e) => setCap(e.target.value)}
+            />
+          </div>
+          {capRefused ? (
+            <p id="carto-gabarit-cap-refusal" className="small text-danger" role="alert">
+              {t(`errors.${capRefused.code}`, capRefused.args)}
+            </p>
+          ) : (
+            <p id="carto-gabarit-cap-hint" className="muted small">
+              {t('cartoGabaritCapHint')}
+            </p>
+          )}
         </div>
         <fieldset className="fieldset carto-gabarit-group">
           <legend>{t('cartoGabaritProperties')}</legend>
@@ -408,7 +463,7 @@ function FichePreview({
   branchId: string
   slug: string
   name: string
-  setting: string
+  setting: string | null
 }) {
   const { t } = useTranslation()
   // Même requête (et même cache) que la liste de la cartographie ; seuls les objets dont
@@ -429,11 +484,11 @@ function FichePreview({
   const preview = useQuery({
     queryKey: ['carto-fiche-preview', spaceId, branchId, slug, objet, name, setting],
     queryFn: () => {
-      const reglage: Partial<CartoGabarit> = JSON.parse(setting) as CartoGabarit
+      const reglage: Partial<CartoGabarit> = JSON.parse(setting ?? '{}') as CartoGabarit
       delete reglage.nom
       return api.previewCartoFiche(spaceId, branchId, slug, { objet: objet ?? '', nom: name, reglage })
     },
-    enabled: objet !== null,
+    enabled: objet !== null && setting !== null,
     placeholderData: (previous) => previous,
   })
   return (
