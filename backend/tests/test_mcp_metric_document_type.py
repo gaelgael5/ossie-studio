@@ -145,3 +145,33 @@ def test_index_range_la_metrique_et_la_relie_a_ses_datasets(tmp_path: Path) -> N
     write_domain(tmp_path, Domain(name="vide", datasets=VENTES.datasets[:1]))
     empty = _indexed(tmp_path, "domaines/vide.domain.yaml")
     assert not any(k.startswith("metrique_dataset") for k in empty.keys)
+
+
+async def test_nom_non_canonique_refuse_sans_rien_ecrire(app: FastAPI, space: ApiSpace) -> None:  # noqa: F811
+    """Ticket b14a2694 : le service range le nom rogné (` ca` devient `ca`) alors que la
+    primitive le localise tel quel ; l'écriture était acceptée et la métrique introuvable
+    sous l'identité donnée. Un nom entouré d'espaces ou porteur d'un caractère de contrôle
+    est refusé sur `name`, rien n'est écrit ; le nom canonique se relit et se rejoue."""
+    error, body = await _write(app, space, DOMAIN, CLIENT, COMMANDE)
+    assert not error, body
+    before = await _files(app, space)
+    for given in (" ca", "ca ", "a\nb", "\tca"):
+        error, body = await _write(app, space, _metric(given, "SUM(commande.id)", "commande"))
+        assert error, given
+        [refusal] = body["errors"]
+        assert refusal["code"] == "write_identity_invalid", (given, refusal)
+        assert refusal["path"].endswith("identity.name"), (given, refusal)
+    assert await _files(app, space) == before
+
+    error, body = await _write(app, space, CA)
+    assert not error, body
+    error, read = await _call(
+        app, space, "read_document", document_type="metrique_dataset",
+        identity=CA["identity"], view="draft",
+    )  # fmt: skip
+    assert not error and read["content"]["ossie"]["name"] == "ca"
+    written = await _files(app, space)
+    same = {"document_type": "metrique_dataset", "identity": CA["identity"]}
+    error, body = await _write(app, space, {**same, "content": read["content"]})
+    assert not error, body
+    assert await _files(app, space) == written

@@ -37,7 +37,12 @@ from ossie_studio.parsers.base import (
 from ossie_studio.parsers.diagrams import FoundDiagram
 from ossie_studio.parsers.graphql import inspect_contract as inspect_graphql
 from ossie_studio.parsers.openapi import FoundContract, inspect_contract
-from ossie_studio.parsers.registry import contract_plugins, diagram_plugins, select_code_plugins
+from ossie_studio.parsers.registry import (
+    code_plugins,
+    contract_plugins,
+    diagram_plugins,
+    select_code_plugins,
+)
 from ossie_studio.parsers.salesforce_format import object_to_source as object_to_sf_source
 from ossie_studio.parsers.wsdl import inspect_contract as inspect_wsdl
 from ossie_studio.sources.collect_core import (
@@ -460,6 +465,7 @@ class SourceCollector:
         conn: asyncpg.Connection | None = None,
         extra_files: list[FileStatus] | None = None,
         had_collection: bool = False,
+        retired: list[Plugin] | None = None,
     ) -> CollectReport:
         progress = progress or CollectProgress()
         progress.scanned = len(source_files)
@@ -537,6 +543,45 @@ class SourceCollector:
                 # scan_files n'a qu'une colonne de message : le code d'abord, la
                 # précision sur la ligne suivante (l'interface sépare les deux).
                 messages[err.source] = f"{err.cause}\n{err.detail}" if err.detail else err.cause
+
+        # 3 bis. Parseurs retirés du choix de la source (ticket 752b7d0e) : plus lancés,
+        # ce qu'ils avaient écrit (objets, index) restait dans le raw, l'état partant du
+        # précédent. Chacun est lancé sans aucun fichier, comme si tous les siens avaient
+        # quitté le dépôt : ses propres règles disent ce qu'il retire. Rien n'en est écrit
+        # (pas d'index vide pour un parseur jamais lancé) et ses index existants partent,
+        # pour qu'un parseur remis relise ses fichiers. Un chemin écrit par un parseur
+        # choisi n'est jamais retiré.
+        written = {action.path for action in agg.writes}
+        for plugin in retired or []:
+            stored = plugin_params.get(plugin.id, {})
+            context = PluginContext(
+                files=[],
+                contents={},
+                raw=raw,
+                params={p.slug: stored.get(p.slug, p.default) for p in plugin.parameters()},
+                force=force,
+                branch=branch_label,
+            )
+            try:
+                result = await asyncio.to_thread(
+                    _run_plugin, plugin, context, space_id=str(space.id), slug=source_slug
+                )
+            except Exception as exc:
+                # Ses sorties restent, comme pour un parseur choisi en échec ; le compte
+                # rendu le nomme.
+                log_crash(
+                    "collect_retired_plugin_crashed",
+                    exc,
+                    plugin=plugin.id,
+                    space_id=str(space.id),
+                    slug=source_slug,
+                )
+                agg.errors.append(PluginError(plugin.id, PLUGIN_CRASHED, crash_detail(exc)))
+                continue
+            left = dict.fromkeys([*result.deletes, *(w.path for w in result.writes)])
+            gone = [path for path in left if path in raw_files and path not in written]
+            agg.deletes += gone
+            agg.deleted += sum(1 for path in gone if is_schema_path(path))
 
         # 4. Service de recherche commun : le socle résout les références croisées
         # (x-unresolved-type → $ref) sur l'ensemble des schémas de la source.
@@ -817,6 +862,12 @@ class SourceCollector:
                 source_slug=source_slug,
                 source_files=source_files,
                 plugins=select_code_plugins(parsers),
+                # Ticket 752b7d0e : les parseurs de code hors du choix de la source.
+                retired=[
+                    p
+                    for p in code_plugins()
+                    if p.id not in {c.id for c in select_code_plugins(parsers)}
+                ],
                 author_email=author_email,
                 force=force,
                 source_commit=source_commit,
