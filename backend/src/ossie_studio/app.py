@@ -154,6 +154,7 @@ from ossie_studio.branch_watch.scheduler import BranchWatcher
 from ossie_studio.branch_watch.service import KnownCommits
 from ossie_studio.cartographie import format as _carto_format  # noqa: F401 — migration au brouillon
 from ossie_studio.cartographie import trigram_cleanup as _carto_trigram  # noqa: F401 — idem
+from ossie_studio.companions import journal as companion_journal
 from ossie_studio.companions.catalog import CLAUDE, GITHUB_COPILOT, OPENAI
 from ossie_studio.companions.claude import ClaudeRuntime
 from ossie_studio.companions.copilot import CopilotRuntime
@@ -260,11 +261,13 @@ async def _purge_once(app: FastAPI) -> None:
             log.info("account_tokens_purged", count=purged)
     except Exception:
         log.warning("account_tokens_purge_failed", exc_info=True)
-    # Compagnons : sessions inactives fermées (jeton MCP révoqué), jetons périmés supprimés.
+    # Compagnons : sessions inactives fermées (jeton MCP révoqué), jetons périmés supprimés,
+    # fins de tours gardées au journal faute de connexion rangées (ticket bcdd77c6).
     try:
         await app.state.companion_sessions.close_idle()
         async with app.state.pool.acquire() as conn:
             purged = await db_purge_companion_tokens(conn)
+            await companion_journal.catch_up(conn, app.state)
         if purged:
             log.info("companion_tokens_purged", count=purged)
     except Exception:
@@ -362,6 +365,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             sink.cancel()
         await app.state.companion_turn_jobs.close_all()
         await app.state.companion_sessions.close_all()
+        # Dernières fins de tours gardées au journal (ticket bcdd77c6), avant de fermer.
+        try:
+            async with pool.acquire() as conn:
+                await companion_journal.catch_up(conn, app.state)
+        except Exception:
+            log.warning("companion_journal_catch_up_failed", exc_info=True)
         purge.cancel()
         if worker is not None:
             worker.cancel()

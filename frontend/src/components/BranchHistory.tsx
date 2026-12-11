@@ -26,10 +26,14 @@ export function useFormatDate() {
 
 export function BranchHistory({
   spaceId,
+  branchId = null,
   selectedVersion = null,
   onSelectVersion,
 }: {
   spaceId: string
+  // La branche que montre la page, dont les commits non publiés sont dessinés (ticket
+  // 37b89b0f) ; sans elle, le serveur prend la branche regardée enregistrée.
+  branchId?: string | null
   selectedVersion?: number | null
   onSelectVersion?: (n: number) => void
 }) {
@@ -38,8 +42,8 @@ export function BranchHistory({
   const [limit, setLimit] = useState(PAGE)
   const [commit, setCommit] = useState<string | null>(null)
   const railmap = useQuery({
-    queryKey: ['railmap', spaceId, limit],
-    queryFn: () => api.getRailmap(spaceId, limit),
+    queryKey: ['railmap', spaceId, limit, branchId],
+    queryFn: () => api.getRailmap(spaceId, limit, branchId),
     retry: false,
   })
   if (railmap.isLoading) {
@@ -68,6 +72,7 @@ export function BranchHistory({
       {commit ? (
         <CommitPanel
           spaceId={spaceId}
+          branchId={branchId}
           sha={commit}
           lineOf={(sha) => railmap.data.nodes.find((n) => n.sha === sha)}
           onSelect={setCommit}
@@ -88,12 +93,14 @@ const STATUS_KEYS: Record<string, string> = {
 
 function CommitPanel({
   spaceId,
+  branchId,
   sha,
   lineOf,
   onSelect,
   onClose,
 }: {
   spaceId: string
+  branchId: string | null
   sha: string
   lineOf: (sha: string) => { kind: string; number: number | null; label: string | null } | undefined
   onSelect: (sha: string) => void
@@ -103,8 +110,8 @@ function CommitPanel({
   const formatDate = useFormatDate()
   const panel = useRef<HTMLElement>(null)
   const details = useQuery({
-    queryKey: ['commit', spaceId, sha],
-    queryFn: () => api.getCommit(spaceId, sha),
+    queryKey: ['commit', spaceId, sha, branchId],
+    queryFn: () => api.getCommit(spaceId, sha, branchId),
     retry: false,
     staleTime: Infinity,
   })

@@ -1,4 +1,5 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import i18n from '../i18n'
@@ -72,5 +73,38 @@ describe('BranchHistory : plafond de l’historique (ticket df547680)', () => {
     renderHistory()
     expect(await screen.findByText('Older commits are not shown (beyond 5,000).')).toBeInTheDocument()
     await i18n.changeLanguage('fr')
+  })
+})
+
+// Ticket 37b89b0f : la page passe la branche qu'elle montre ; le dessin et le détail d'un
+// commit portent sur elle (ses commits non publiés compris). Sans elle, rien de passé : le
+// serveur prend la branche regardée enregistrée, comme avant.
+function stubCalls(): string[] {
+  const calls: string[] = []
+  vi.stubGlobal('fetch', vi.fn((path: string) => {
+    calls.push(path)
+    const body = path.includes('/railmap')
+      ? { lines: [LINE], nodes: [NODE], edges: [], total: 1, offset: 0, limit: 200, has_more: false }
+      : { sha: NODE.sha, short: 'abcdef12', parents: [], author: 'a@b.fr', date: NODE.date, committer: 'a@b.fr', committed: NODE.date, subject: 'Premier', body: '', files: [], files_total: 0 }
+    return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
+  }))
+  return calls
+}
+
+describe('BranchHistory : la branche montrée par la page (ticket 37b89b0f)', () => {
+  it.each([
+    ['b1', '?limit=200&branch_id=b1', '?branch_id=b1'],
+    [undefined, '?limit=200', ''],
+  ])('branche %s : le dessin et le détail du commit la passent', async (branchId, railmapQuery, commitQuery) => {
+    await i18n.changeLanguage('fr')
+    const calls = stubCalls()
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <BranchHistory spaceId="s1" branchId={branchId} />
+      </QueryClientProvider>,
+    )
+    await userEvent.click(await screen.findByRole('button', { name: /Premier/ }))
+    await waitFor(() => expect(calls).toContain(`/api/spaces/s1/commits/${NODE.sha}${commitQuery}`))
+    expect(calls[0]).toBe(`/api/spaces/s1/railmap${railmapQuery}`)
   })
 })

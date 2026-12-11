@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { focusManager, notifyManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { Profiler } from 'react'
 import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import '../i18n'
@@ -48,6 +49,8 @@ let turnState: object = { state: 'idle' }
 let turnStream: ReturnType<typeof controlledStream> | null = null
 // « Nouvelle conversation » refusée par le serveur (ticket 81da3cb6).
 let resetFails = false
+// Relecture de la conversation en échec (fin de tour, ticket 54859478).
+let conversationFails = false
 const posts: { path: string; body: { text: string; context: unknown; attachments?: unknown } }[] = []
 
 function jsonResponse(status: number, body: unknown) {
@@ -65,6 +68,7 @@ beforeEach(() => {
   turnState = { state: 'idle' }
   turnStream = null
   resetFails = false
+  conversationFails = false
   posts.length = 0
   localStorage.clear()
   vi.stubGlobal(
@@ -72,7 +76,10 @@ beforeEach(() => {
     vi.fn((path: string, init?: RequestInit) => {
       const method = init?.method ?? 'GET'
       if (path === '/api/companions') return jsonResponse(200, companions)
-      if (path.endsWith('/conversation') && method === 'GET') return jsonResponse(200, { messages: stored })
+      if (path.endsWith('/conversation') && method === 'GET') {
+        if (conversationFails) return jsonResponse(500, { error: 'internal_error', error_args: {} })
+        return jsonResponse(200, { messages: stored })
+      }
       if (path.endsWith('/conversation') && method === 'DELETE') {
         if (resetFails) return jsonResponse(500, { error: 'internal_error', error_args: {} })
         stored = []
@@ -134,27 +141,29 @@ function ObjectScreen() {
   return <p>fiche CRM</p>
 }
 
-function setup(path = '/') {
+function setup(path = '/', onCommit?: () => void) {
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <MemoryRouter initialEntries={[path]}>
-        <CompanionProvider email="ana@example.org">
-          <CompanionToggle />
-          <CompanionDock>
-            <div className="page">
-              <nav>
-                <Link to="/a">écran A</Link> <Link to="/b">écran B</Link> <Link to="/c">écran C</Link>
-                <Link to="/objet">fiche</Link>
-              </nav>
-              <Routes>
-                <Route path="/objet" element={<ObjectScreen />} />
-                <Route path="*" element={<p>écran</p>} />
-              </Routes>
-            </div>
-          </CompanionDock>
-        </CompanionProvider>
-      </MemoryRouter>
-    </QueryClientProvider>,
+    <Profiler id="volet" onRender={() => onCommit?.()}>
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter initialEntries={[path]}>
+          <CompanionProvider email="ana@example.org">
+            <CompanionToggle />
+            <CompanionDock>
+              <div className="page">
+                <nav>
+                  <Link to="/a">écran A</Link> <Link to="/b">écran B</Link> <Link to="/c">écran C</Link>
+                  <Link to="/objet">fiche</Link>
+                </nav>
+                <Routes>
+                  <Route path="/objet" element={<ObjectScreen />} />
+                  <Route path="*" element={<p>écran</p>} />
+                </Routes>
+              </div>
+            </CompanionDock>
+          </CompanionProvider>
+        </MemoryRouter>
+      </QueryClientProvider>
+    </Profiler>,
   )
 }
 
@@ -609,6 +618,110 @@ function inOrder(panel: HTMLElement, texts: string[]): boolean {
   const nodes = texts.map((text) => within(panel).getByText(text))
   return nodes.every((node, i) => i === 0 || Boolean(nodes[i - 1]!.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING))
 }
+
+describe('Volet du compagnon : la fin d’un tour sans saut du fil (ticket 54859478)', () => {
+  // Chaque rendu validé est relevé : à aucun moment la question ou la réponse ne paraît
+  // deux fois, ni la réponse ne manque, pendant le passage de la réponse en cours à la
+  // conversation relue.
+  const seen: { question: number; answer: number }[] = []
+  const record = () => {
+    const panel = document.querySelector('[aria-label="GitHub Copilot"]')
+    if (!panel) return
+    const count = (text: string) =>
+      Array.from(panel.querySelectorAll('*')).filter(
+        (el) => el.children.length === 0 && el.textContent?.trim() === text,
+      ).length
+    seen.push({ question: count('ma question'), answer: count('Je réponds') })
+  }
+  const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+  const conversationReads = () =>
+    vi.mocked(fetch).mock.calls.filter(([path, init]) => String(path).endsWith('/conversation') && !init?.method).length
+
+  beforeEach(() => {
+    seen.length = 0
+    // TanStack prévient les écrans d'une conversation relue dans une tâche à part : on
+    // l'éloigne de la fin de l'attente, comme dans un navigateur chargé. Le fil doit rester
+    // stable quel que soit l'ordre des deux mises à jour.
+    notifyManager.setScheduler((callback) => setTimeout(callback, 10))
+  })
+  afterEach(() => notifyManager.setScheduler((callback) => setTimeout(callback, 0)))
+
+  it('tour envoyé depuis le volet : jamais deux bulles, jamais un rendu sans la réponse', async () => {
+    nextReply = controlledStream()
+    setup('/', record)
+    const { user, panel } = await openPanel()
+    await user.type(within(panel).getByLabelText('Message au compagnon'), 'ma question{Enter}')
+    act(() => nextReply!.push(sse([{ type: 'delta', text: 'Je réponds' }])))
+    await within(panel).findByText('Je réponds')
+    // Le serveur range la réponse à la fin du tour.
+    stored = [...stored, { id: stored.length + 1, role: 'assistant', content: 'Je réponds', tools: [], error: null }]
+    seen.length = 0
+    const before = conversationReads()
+    act(() => {
+      nextReply!.push(sse([{ type: 'message', text: 'Je réponds' }, { type: 'done' }]))
+      nextReply!.close()
+    })
+    await waitFor(() => expect(conversationReads()).toBeGreaterThan(before))
+    await settle()
+    expect(seen.length).toBeGreaterThan(0)
+    expect(seen.filter((s) => s.question !== 1 || s.answer !== 1)).toEqual([])
+    expect(within(panel).getAllByText('ma question')).toHaveLength(1)
+    expect(within(panel).getAllByText('Je réponds')).toHaveLength(1)
+  })
+
+  it('tour repris à l’ouverture de la page : même chose', async () => {
+    stored = [{ id: 1, role: 'user', content: 'ma question', tools: [], error: null }]
+    turnState = { state: 'running', turn_id: 't1', client_turn_id: 'c1', text: 'ma question', events: 1 }
+    turnStream = controlledStream()
+    setup('/', record)
+    const { panel } = await openPanel()
+    act(() => turnStream!.push(sse([{ type: 'delta', text: 'Je réponds', seq: 0 }])))
+    await within(panel).findByText('Je réponds')
+    stored = [...stored, { id: 2, role: 'assistant', content: 'Je réponds', tools: [], error: null }]
+    seen.length = 0
+    const before = conversationReads()
+    act(() => {
+      turnStream!.push(sse([{ type: 'done', seq: 1 }]))
+      turnStream!.close()
+    })
+    await waitFor(() => expect(conversationReads()).toBeGreaterThan(before))
+    await settle()
+    expect(seen.length).toBeGreaterThan(0)
+    expect(seen.filter((s) => s.question !== 1 || s.answer !== 1)).toEqual([])
+  })
+
+  it('relecture de la conversation en échec à la fin du tour : la réponse en cours reste affichée', async () => {
+    nextReply = controlledStream()
+    setup('/', record)
+    const { user, panel } = await openPanel()
+    await user.type(within(panel).getByLabelText('Message au compagnon'), 'ma question{Enter}')
+    act(() => nextReply!.push(sse([{ type: 'delta', text: 'Je réponds' }])))
+    await within(panel).findByText('Je réponds')
+    conversationFails = true
+    seen.length = 0
+    const before = conversationReads()
+    act(() => {
+      nextReply!.push(sse([{ type: 'message', text: 'Je réponds' }, { type: 'done' }]))
+      nextReply!.close()
+    })
+    await waitFor(() => expect(conversationReads()).toBeGreaterThan(before))
+    await settle()
+    expect(seen.filter((s) => s.answer !== 1)).toEqual([])
+    expect(within(panel).getByText('Je réponds')).toBeInTheDocument()
+    expect(within(panel).getAllByText('ma question')).toHaveLength(1)
+    // La relecture suivante qui réussit remplace la réponse en cours par la conversation.
+    conversationFails = false
+    stored = [...stored, { id: stored.length + 1, role: 'assistant', content: 'Je réponds', tools: [], error: null }]
+    act(() => {
+      focusManager.setFocused(false)
+      focusManager.setFocused(true)
+    })
+    await settle()
+    focusManager.setFocused(undefined)
+    expect(within(panel).getAllByText('Je réponds')).toHaveLength(1)
+    expect(within(panel).getAllByText('ma question')).toHaveLength(1)
+  })
+})
 
 describe('Volet du compagnon : le message du tour en cours affiché une seule fois (ticket 84a2fc7b)', () => {
   // Ce que fait TanStack au retour sur l'onglet : la conversation est relue.

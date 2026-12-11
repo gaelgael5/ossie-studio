@@ -5976,6 +5976,10 @@ interface SaveOptions {
 }
 const createFlag = (options?: SaveOptions) => (options?.create ? '?create=true' : '')
 
+// La branche que montre l'écran, en paramètre d'adresse (ticket 37b89b0f) ; rien sans elle.
+const branchParam = (sep: '?' | '&', branchId?: string | null) =>
+  branchId ? `${sep}branch_id=${encodeURIComponent(branchId)}` : ''
+
 /** Le chemin d'un contrat dans l'API de l'espace Contrats. */
 function contratPath(spaceId: string, branchId: string, key: string): string {
   return `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}`
@@ -8559,14 +8563,16 @@ export const api = {
       `/api/spaces/${spaceId}/branches/${branchId}/versions/${number}/restore`,
       { method: 'POST', body: JSON.stringify({ created_lost: createdLost }) },
     ),
-  getRailmap: (spaceId: string, limit: number) =>
-    apiFetch<RailMapData>(`/api/spaces/${spaceId}/railmap?limit=${limit}`),
+  /** `branchId` : la branche que montre l'écran, dont les commits non publiés sont
+   * dessinés (ticket 37b89b0f) ; sans elle, la branche regardée enregistrée. */
+  getRailmap: (spaceId: string, limit: number, branchId?: string | null) =>
+    apiFetch<RailMapData>(`/api/spaces/${spaceId}/railmap?limit=${limit}${branchParam('&', branchId)}`),
   getMermaidTheme: () => apiFetch<ExportTheme>('/api/settings/export-theme/mermaid'),
   setMermaidTheme: (colors: Record<string, string>) =>
     apiFetch<ExportTheme>('/api/settings/export-theme/mermaid', { method: 'PUT', body: JSON.stringify({ colors }) }),
   resetMermaidTheme: () => apiFetch<ExportTheme>('/api/settings/export-theme/mermaid', { method: 'DELETE' }),
-  getCommit: (spaceId: string, sha: string) =>
-    apiFetch<CommitDetails>(`/api/spaces/${spaceId}/commits/${encodeURIComponent(sha)}`),
+  getCommit: (spaceId: string, sha: string, branchId?: string | null) =>
+    apiFetch<CommitDetails>(`/api/spaces/${spaceId}/commits/${encodeURIComponent(sha)}${branchParam('?', branchId)}`),
   createSpace: (body: { name: string; slug: string; connection_id: string; repo_url: string }) =>
     apiFetch<GitSpace & { probe: unknown }>('/api/spaces', {
       method: 'POST',

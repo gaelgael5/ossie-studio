@@ -582,6 +582,53 @@ async def test_detail_d_un_commit_du_diagramme(
     assert (await client.get(f"/api/spaces/{space_id}/commits/HEAD")).status_code == 404
 
 
+async def test_historique_de_la_branche_montree_sans_branche_regardee_enregistree(
+    space: tuple[AsyncClient, str, str], app: FastAPI
+) -> None:
+    """Ticket 37b89b0f : rien d'enregistré, l'écran passe la branche qu'il montre ; ses
+    commits non publiés sont dessinés et leur détail se lit. Sans elle, comme avant."""
+    client, space_id, _ = space
+    base = await client.post(
+        f"/api/spaces/{space_id}/branches/base", json={"new_ref": "work/principale"}
+    )
+    base_id = base.json()["id"]
+    shown = {"branch_id": base_id}
+    assert (await client.get(f"/api/spaces/{space_id}/railmap", params=shown)).status_code == 200
+    # Un commit local, pas encore poussé, dans la copie de la branche.
+    copy = app.state.workdir_manager._dir(uuid.UUID(space_id), "work/principale")
+
+    def git(*args: str) -> str:
+        done = subprocess.run(
+            ["git", "-c", "user.email=a@a", "-c", "user.name=a", *args],
+            check=True,
+            capture_output=True,
+            text=True,
+            cwd=copy,
+        )
+        return done.stdout.strip()
+
+    git("checkout", "-q", "-B", "work/principale", "origin/work/principale")
+    (copy / "local.txt").write_text("local")
+    git("add", "-A")
+    git("commit", "-q", "-m", "non publié")
+    sha = git("rev-parse", "HEAD")
+
+    body = (await client.get(f"/api/spaces/{space_id}/railmap", params=shown)).json()
+    assert [n["sha"] for n in body["nodes"] if n["kind"] == "unpublished"] == [sha]
+    detail = await client.get(f"/api/spaces/{space_id}/commits/{sha}", params=shown)
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["subject"] == "non publié"
+    # Sans branche passée ni enregistrée : rien de non publié, comme avant.
+    plain = (await client.get(f"/api/spaces/{space_id}/railmap")).json()
+    assert not any(n["kind"] == "unpublished" for n in plain["nodes"])
+    assert (await client.get(f"/api/spaces/{space_id}/commits/{sha}")).status_code == 404
+    # Une branche qui n'est pas de l'espace est refusée.
+    for route in (f"/api/spaces/{space_id}/railmap", f"/api/spaces/{space_id}/commits/{sha}"):
+        refused = await client.get(route, params={"branch_id": str(uuid.uuid4())})
+        assert refused.status_code == 404, route
+        assert refused.json()["error"] == "branch_not_found"
+
+
 async def test_railmap_non_admin_refuse(space: tuple[AsyncClient, str, str], app: FastAPI) -> None:
     await create_plain_user(app, "simple2@example.org", "mot-de-passe-simple")
     _, space_id, _ = space

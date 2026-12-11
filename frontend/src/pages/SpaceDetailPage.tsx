@@ -479,7 +479,13 @@ export function SpaceDetailPage() {
                 <h2 className="section-title">{t('railmapTitle')}</h2>
               </div>
               <p className="muted">{t('railmapIntro')}</p>
-              <BranchHistory spaceId={spaceId} selectedVersion={selectedVersion} onSelectVersion={setSelectedVersion} />
+              {/* La branche montrée, enregistrée ou de repli (ticket 37b89b0f). */}
+              <BranchHistory
+                spaceId={spaceId}
+                branchId={viewedId}
+                selectedVersion={selectedVersion}
+                onSelectVersion={setSelectedVersion}
+              />
             </section>
           )}
         </>

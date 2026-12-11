@@ -17,6 +17,7 @@ from copilot.session_events import AssistantMessageDeltaData
 from fastapi import FastAPI
 from httpx import AsyncClient
 
+from ossie_studio import app as app_module
 from ossie_studio import errors as app_errors
 from ossie_studio.api import companions as companions_api
 from ossie_studio.companions import errors
@@ -29,6 +30,7 @@ from ossie_studio.companions.service import db_accept
 from ossie_studio.companions.sessions import CompanionSessions, _Live
 from ossie_studio.companions.turns import RECENT_TURNS, TurnJob, TurnJobs
 from ossie_studio.crypto import SecretValue
+from ossie_studio.db import PoolBusyError
 from ossie_studio.mcp_surface.core import Implementation
 from ossie_studio.mcp_surface.primitives import IMPLEMENTATIONS
 from tests.conftest import bootstrap_admin, db_fetch
@@ -2262,3 +2264,109 @@ async def test_changement_de_moteur_pendant_le_tour_ses_refus_montres_chez_le_no
         ("assistant", "", errors.COMPANION_QUEUE_DROPPED, True),
     ]
     assert gated.prompts == ["bonjour"]
+
+
+# --- Pool épuisé au rangement d'un tour (ticket bcdd77c6, cas 4) ----------------------
+#
+# Un tour refusé ou interrompu a toujours sa ligne « réponse » au journal : pool épuisé au
+# moment de l'écrire, elle est gardée et rangée au passage suivant (message suivant,
+# maintenance), au lieu de laisser au journal un tour sans réponse.
+
+
+async def _take_free(pool: Any) -> list[Any]:
+    """Prend toutes les connexions libres du pool, et règle une attente courte : la prise
+    suivante est refusée (`database_busy`) sans faire durer le test."""
+    pool.acquire_timeout = 0.2
+    held = []
+    with contextlib.suppress(PoolBusyError):
+        while True:
+            held.append(await pool.acquire(timeout=0.2))
+    return held
+
+
+@pytest.mark.parametrize(
+    ("text", "closed_with"),
+    [
+        # La session est refusée, et le refus ne peut s'écrire ni dans le fil ni au journal.
+        ("en panne", errors.COMPANION_PROVIDER_UNAVAILABLE),
+        # La session s'ouvre, et le message ne peut pas s'écrire dans le fil.
+        ("ouverte", app_errors.DATABASE_BUSY),
+    ],
+)
+async def test_pool_epuise_avant_le_tour_il_est_clos_au_journal_au_message_suivant(
+    app: FastAPI,
+    gated: GatedRuntime,
+    monkeypatch: pytest.MonkeyPatch,
+    text: str,
+    closed_with: str,
+) -> None:
+    await _accept(app)
+    ana = await _ready(app, "ana@example.org", ["spaces:read"])
+    pool = app.state.pool
+    real = CompanionSessions.stream
+    held: list[Any] = []
+
+    async def then_busy(
+        self: CompanionSessions,
+        user_id: uuid.UUID,
+        companion_id: str,
+        prompt: str,
+        mcp_url: str,
+        replay: str = "",
+    ) -> AsyncIterator[CompanionEvent]:
+        if prompt == "re":
+            return await real(self, user_id, companion_id, prompt, mcp_url, replay)
+        events = None
+        if prompt != "en panne":
+            events = await real(self, user_id, companion_id, prompt, mcp_url, replay)
+        # Toutes les connexions sont prises juste après l'ouverture de la session.
+        held.extend(await _take_free(pool))
+        if events is None:
+            raise errors.CompanionError(errors.COMPANION_PROVIDER_UNAVAILABLE)
+        return events
+
+    monkeypatch.setattr(CompanionSessions, "stream", then_busy)
+    gated.gate.set()
+    try:
+        refused = await asyncio.wait_for(ana.post(f"{BASE}/messages", json={"text": text}), 10)
+    finally:
+        for conn in held:
+            await pool.release(conn)
+    # Le refus dit la cause : rien n'est écrit dans le fil, la saisie rend le texte.
+    assert refused.status_code == 503
+    assert refused.json() == {"error": app_errors.DATABASE_BUSY, "error_args": {}}
+    assert await _conversation(ana) == []
+    # La ligne « réponse » attend de pouvoir s'écrire ; le message suivant la range d'abord.
+    again = _events(await asyncio.wait_for(ana.post(f"{BASE}/messages", json={"text": "re"}), 5))
+    assert again[-1]["type"] == "done" and not [e for e in again if e["type"] == "error"]
+    assert await _journal_turns(app) == [[("user", None), ("assistant", closed_with)], ANSWERED]
+
+
+async def test_pool_epuise_a_la_fin_du_tour_la_maintenance_range_sa_reponse_au_journal(
+    app: FastAPI, gated: GatedRuntime
+) -> None:
+    await _accept(app)
+    ana = await _ready(app, "ana@example.org", ["spaces:read"])
+    pool = app.state.pool
+    held: list[Any] = []
+    try:
+        async with OpenStream(app, ana, "POST", f"{BASE}/messages", {"text": "bonjour"}) as sent:
+            await sent.until(_received(1))
+            # Le tour finit alors que toutes les connexions sont prises : rien à ranger.
+            held = await _take_free(pool)
+            gated.gate.set()
+            await sent.until(_ended)
+    finally:
+        gated.gate.set()
+        for conn in held:
+            await pool.release(conn)
+    assert sent.payloads[-1]["type"] == "done"
+    assert await _journal_turns(app) == [[("user", None)]]
+    # Le passage suivant de la maintenance range la ligne « réponse » gardée, une fois.
+    await app_module._purge_once(app)
+    await app_module._purge_once(app)
+    rows = await db_fetch(app, "SELECT kind, content, error FROM companion_journal ORDER BY id")
+    assert [(r["kind"], r["content"], r["error"]) for r in rows] == [
+        ("user", "bonjour", None),
+        ("assistant", "je regarde… bonjour", None),
+    ]
