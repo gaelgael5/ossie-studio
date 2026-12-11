@@ -704,10 +704,13 @@ class DraftWorkdir:
                         await run_to_end(apply_write, ctx.path, write_fn)
                     else:
                         apply_write(ctx.path, write_fn)
-            except LinkedPathError:
+            except (LinkedPathError, NotADirectoryError, IsADirectoryError, FileExistsError):
                 # Un écrivain a refusé un lien symbolique du dépôt (tickets 280c9dc9,
                 # 15e80eea) : refus nommé, comme un chemin de brouillon invalide, plutôt
-                # qu'une OSError qui finirait en erreur 500.
+                # qu'une OSError qui finirait en erreur 500. De même quand un fichier
+                # occupe la place d'un dossier du chemin (ou l'inverse) : depuis
+                # `core.symlinks=false` (décision de Gael, ticket 15e80eea), un lien vers un
+                # dossier poussé sur la forge est extrait en fichier texte.
                 raise WorkdirError("draft_path_invalid") from None
             except DraftMigrationError as exc:
                 # Décision de Gael (ticket 29dcd999) : refus nommé qui désigne le fichier,

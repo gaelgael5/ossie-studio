@@ -375,12 +375,22 @@ def referenced_objects(process: Process, space: Cartographie) -> list[dict[str, 
     """Les objets que le processus référence, **noms à jour** : ce que reçoit le
     composant à l'ouverture (`references`) pour remettre les noms des éléments."""
     out: dict[str, dict[str, Any]] = {}
+    # Décision de Gael du 11/12/2026 (ticket 0527421d, voie a) : le composant apparie les
+    # noms sur `cle` seule. Une clé que le processus rattache à des objets de deux types
+    # (`acteur/1001` et `application/1001`) n'est pas envoyée : un nom non rafraîchi vaut
+    # mieux que le nom d'un autre objet, enregistré ensuite dans le fichier. À retirer
+    # quand le composant appariera sur `cle` et `type` (tickets 87f04f0e et 6d0963f2).
+    ambiguous: set[str] = set()
     for ref in process.references:
         found = space.find(resolve_reference(space, ref))
-        if found is None or ref.key in out:
+        if found is None:
             continue
-        out[ref.key] = {"cle": ref.key, "nom": found[1].name, "type": found[1].type}
-    return list(out.values())
+        known = out.setdefault(
+            ref.key, {"cle": ref.key, "nom": found[1].name, "type": found[1].type}
+        )
+        if known["type"] != found[1].type:
+            ambiguous.add(ref.key)
+    return [entry for key, entry in out.items() if key not in ambiguous]
 
 
 def processes_detailing(root: Path, ref: str) -> list[str]:

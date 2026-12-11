@@ -97,6 +97,7 @@ async def test_creer_app_boutique(space: ApiSpace) -> None:
 
 async def test_creer_sous_un_dossier_lie_du_depot_refuse_sans_ecrire_dehors(
     space: ApiSpace,
+    legacy_symlinks: None,
 ) -> None:
     """Tickets 280c9dc9 et 15e80eea : le dossier des objets d'un type est, sur la
     forge, un lien vers un dossier du serveur. Créer un objet de ce type est refusé par
@@ -107,7 +108,26 @@ async def test_creer_sous_un_dossier_lie_du_depot_refuse_sans_ecrire_dehors(
     answer = await _create(
         space, key="APP-X", type="application", name="X", properties={"criticite": "haute"}
     )
-    assert answer.status_code == 502, answer.text
+    # 409 et non plus 502 : un refus, pas une panne (décision de Gael, ticket 2850728e).
+    assert answer.status_code == 409, answer.text
+    assert answer.json()["error"] == "draft_path_invalid"
+    assert list(outside.iterdir()) == []
+
+
+async def test_creer_sous_un_lien_vers_un_dossier_extrait_en_fichier_refuse(
+    space: ApiSpace,
+) -> None:
+    """Décision de Gael du 11/12/2026 (ticket 15e80eea, option B) : le lien vers un
+    dossier est extrait en fichier texte, qui occupe la place du dossier des objets du
+    type. Créer un objet de ce type est refusé par un code nommé (pas une erreur 500), et
+    rien n'est écrit dans le dossier visé par le lien."""
+    outside = space.tmp / "dossier-du-serveur"
+    outside.mkdir()
+    forge_symlink(space, {"cartographie/objets/application": str(outside)})
+    answer = await _create(
+        space, key="APP-X", type="application", name="X", properties={"criticite": "haute"}
+    )
+    assert answer.status_code == 409, answer.text
     assert answer.json()["error"] == "draft_path_invalid"
     assert list(outside.iterdir()) == []
 

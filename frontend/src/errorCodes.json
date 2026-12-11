@@ -125,6 +125,7 @@
   "team_oidc_rename_refused",
   "grant_needs_profiles_write",
   "grant_exceeds_own_rights",
+  "profile_exceeds_own_rights",
   "team_profile_admin_in_signup_config",
   "db_connection_duplicate",
   "db_connection_slug_taken",

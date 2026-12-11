@@ -27,6 +27,7 @@ from ossie_studio.cartographie.decision import (
     parse_decision,
     preview,
     read_decision,
+    referenced_objects,
     save_decision,
     with_decision_name,
     with_definitions_id,
@@ -97,6 +98,24 @@ def _without_container(text: str) -> str:
     """Le texte sans le premier `extensionElements` vide (ouvert/fermé ou en une balise)."""
     pattern = r"<((?:dmn:)?extensionElements)\s*>\s*</\1>|<(?:dmn:)?extensionElements\s*/>"
     return re.sub(pattern, "", text, count=1)
+
+
+def test_cle_rattachee_a_deux_types_sans_nom_envoye(root: Path) -> None:
+    """Décision de Gael du 11/12/2026 (ticket 0527421d, voie a) : deux éléments rattachés
+    à `objet-metier/1001` et `application/1001`. Le composant apparie sur `cle` seule :
+    aucun nom n'est envoyé pour 1001 ; un rattachement ordinaire garde son nom à jour."""
+    for type_slug, name in (("objet-metier", "Client"), ("application", "ERP")):
+        target = root / f"cartographie/objets/{type_slug}/1001.yaml"
+        target.write_text(f"cle: '1001'\ntype: {type_slug}\nnom: {name}\n", encoding="utf-8")
+    text = _attach(DISH, "dayType_id", "1001", "objet-metier")
+    text = _attach(text, "temperature_id", "1001", "application")
+    text = _attach(text, "season", "CTR-SAISON", "contrainte")
+    decision = parse_decision(text)
+    assert {(r.key, r.type) for r in decision.references} >= {
+        ("1001", "objet-metier"), ("1001", "application"), ("CTR-SAISON", "contrainte")
+    }  # fmt: skip
+    names = referenced_objects(decision, read_cartographie(root))
+    assert names == [{"cle": "CTR-SAISON", "nom": "Saison", "type": "contrainte"}]
 
 
 @pytest.mark.parametrize(("text", "version"), [(DISH, "1.3"), (LOAN_12, "1.2"), (LOAN_15, "1.5")])

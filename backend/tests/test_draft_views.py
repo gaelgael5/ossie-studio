@@ -407,6 +407,7 @@ _SCRIPT = b"#!/bin/sh\necho PWNED >&2\n"
 
 async def test_brouillon_sur_un_lien_vers_askpass_laisse_le_script_de_git_intact(
     tmp_path: Path,
+    legacy_symlinks: None,
 ) -> None:
     """Le scénario du ticket : `governance/regles.yaml` est un lien qui remonte de la vue
     jusqu'au script que git exécute avec les jetons ; le brouillon y dépose un script."""
@@ -431,7 +432,9 @@ async def test_brouillon_sur_un_lien_vers_askpass_laisse_le_script_de_git_intact
     assert changed == ["governance/tags.yaml"]
 
 
-async def test_brouillon_sous_un_dossier_lie_n_ecrit_pas_dans_la_cible(tmp_path: Path) -> None:
+async def test_brouillon_sous_un_dossier_lie_n_ecrit_pas_dans_la_cible(
+    tmp_path: Path, legacy_symlinks: None
+) -> None:
     outside = tmp_path / "ailleurs"
     outside.mkdir()
     url = _seed_with_links(tmp_path, lambda seed: os.symlink(str(outside), seed / "lie"))
@@ -445,7 +448,7 @@ async def test_brouillon_sous_un_dossier_lie_n_ecrit_pas_dans_la_cible(tmp_path:
 
 @pytest.mark.parametrize("kind", ["absolu", "relatif_sortant", "casse"])
 async def test_brouillon_sur_un_lien_ne_cree_ni_ne_modifie_la_cible(
-    tmp_path: Path, kind: str
+    tmp_path: Path, kind: str, legacy_symlinks: None
 ) -> None:
     outside = tmp_path / "ailleurs"
     outside.mkdir()
@@ -471,6 +474,7 @@ async def test_brouillon_sur_un_lien_ne_cree_ni_ne_modifie_la_cible(
 
 async def test_suppression_du_brouillon_a_travers_un_lien_ne_supprime_rien_dehors(
     tmp_path: Path,
+    legacy_symlinks: None,
 ) -> None:
     outside = tmp_path / "ailleurs"
     outside.mkdir()
@@ -518,6 +522,7 @@ def test_apply_sur_une_vue_deja_extraite_avec_ses_liens(tmp_path: Path) -> None:
 
 async def test_capture_d_un_lien_deplace_dans_la_vue_refusee_sans_lire_la_cible(
     tmp_path: Path,
+    legacy_symlinks: None,
 ) -> None:
     """Une écriture qui déplace un lien du dépôt le ferait capter comme un fichier
     nouveau : son « contenu » serait celui de la cible, rangé dans le brouillon."""
@@ -547,3 +552,139 @@ async def test_capture_d_un_lien_deplace_dans_la_vue_refusee_sans_lire_la_cible(
             fn=fn,
         )
     assert exc.value.code == "draft_path_invalid"
+
+
+# --- Liens poussés sur la forge (décision de Gael du 11/12/2026, ticket 15e80eea) ------------
+
+
+async def test_lien_pousse_sur_la_forge_extrait_en_fichier_texte_hors_du_brouillon(
+    app: FastAPI, tmp_path: Path
+) -> None:
+    """Option B : git n'écrit plus de lien symbolique dans une vue. Le petit fichier texte qui
+    le remplace porte le chemin de la cible, jamais son contenu, et n'est pas une
+    modification du brouillon (écueil 2 du ticket)."""
+    workdir, space, url = await _setup(app, tmp_path)
+    secret = tmp_path / "secret.env"
+    secret.write_text("SECRET_DB_PASSWORD=hunter2\n")
+    clone = tmp_path / "pousseur"
+    _git(tmp_path, "clone", "-q", "-b", "work/principale", url.removeprefix("file://"), str(clone))
+    (clone / "documentation").mkdir()
+    (clone / "documentation" / "secret.md").symlink_to(secret)
+    (clone / "documentation" / "ailleurs").symlink_to(tmp_path)
+    _git(clone, "add", "-A")
+    _git(clone, "commit", "-q", "-m", "liens")
+    _git(clone, "push", "-q", "origin", "work/principale")
+
+    def look(root: Path) -> list[tuple[str, bool, str]]:
+        found = []
+        for name in ("secret.md", "ailleurs"):
+            path = root / "documentation" / name
+            text = "(dossier)" if path.is_dir() else path.read_text()
+            found.append((name, path.is_symlink(), text))
+        return found
+
+    seen = await workdir.read_branch(
+        space.id,
+        "work/principale",
+        space.repo_url,
+        "x",
+        None,
+        look,  # type: ignore[attr-defined]
+    )
+    assert seen == [("secret.md", False, str(secret)), ("ailleurs", False, str(tmp_path))]
+    # Une écriture voisine : le brouillon ne contient qu'elle, pas les fichiers des liens.
+    assert await _commit(workdir, space, _write("sources/a.yaml", "v1")) == "draft:1"
+    async with app.state.pool.acquire() as conn:
+        draft = await db_get_draft(conn, workdir.user_id, workdir.branch_id)
+        assert draft is not None
+        objects = await db_list_objects(conn, draft.id)
+    assert [o.path for o in objects] == ["sources/a.yaml"]
+
+
+async def test_brouillon_sous_un_lien_vers_un_dossier_extrait_en_fichier_ignore(
+    tmp_path: Path,
+) -> None:
+    """Option B du ticket 15e80eea : le lien `lie` vers un dossier est extrait en fichier
+    texte. Un objet du brouillon sous `lie/` est ignoré, comme sous un lien, sans empêcher
+    la reconstruction de la vue (une erreur la rendrait impossible, « Annuler » compris)."""
+    outside = tmp_path / "ailleurs"
+    outside.mkdir()
+    url = _seed_with_links(tmp_path, lambda seed: os.symlink(str(outside), seed / "lie"))
+    _work, view, changed = await _rebuild_view(
+        tmp_path,
+        url,
+        [
+            DraftObject("lie/sous/a.yaml", None, b"a: 1\n"),
+            DraftObject("lie/b.yaml", "0" * 40, None),
+            DraftObject("governance/tags.yaml", None, b"tags: [a]\n"),
+        ],
+    )
+    assert not (view / "lie").is_symlink()
+    assert (view / "lie").read_text() == str(outside)
+    assert list(outside.iterdir()) == []
+    assert changed == ["governance/tags.yaml"]
+
+
+async def test_brouillon_sur_le_fichier_texte_d_un_lien_ignore_sa_suppression_appliquee(
+    tmp_path: Path,
+) -> None:
+    """Option B du ticket 15e80eea : git garde le mode d'un lien extrait en fichier texte.
+    Un objet du brouillon écrit sur ce fichier changerait la cible du lien : il est ignoré
+    à la reconstruction de la vue, comme sous un vrai lien. Supprimer le lien reste
+    appliqué."""
+    secret = tmp_path / "secret.env"
+    secret.write_text("SECRET_DB_PASSWORD=hunter2\n")
+
+    def populate(seed: Path) -> None:
+        os.symlink(str(secret), seed / "governance" / "regles.yaml")
+        os.symlink(str(secret), seed / "governance" / "vieux.yaml")
+
+    url = _seed_with_links(tmp_path, populate)
+    _work, view, changed = await _rebuild_view(
+        tmp_path,
+        url,
+        [
+            DraftObject("governance/regles.yaml", "0" * 40, _SCRIPT),
+            DraftObject("governance/vieux.yaml", "0" * 40, None),
+            DraftObject("governance/tags.yaml", None, b"tags: [a]\n"),
+        ],
+    )
+    assert (view / "governance" / "regles.yaml").read_text() == str(secret)
+    assert not (view / "governance" / "vieux.yaml").exists()
+    assert secret.read_text() == "SECRET_DB_PASSWORD=hunter2\n"
+    assert changed == ["governance/tags.yaml", "governance/vieux.yaml"]
+
+
+async def test_ecrire_le_fichier_texte_d_un_lien_refuse_le_supprimer_permis(
+    app: FastAPI, tmp_path: Path
+) -> None:
+    """Option B du ticket 15e80eea : écrire dans le fichier texte d'un lien poussé sur la
+    forge est refusé (`draft_path_invalid`), comme une écriture à travers un lien ; rien
+    n'entre au brouillon. Supprimer le lien entre au brouillon comme une suppression."""
+    workdir, space, url = await _setup(app, tmp_path)
+    secret = tmp_path / "secret.env"
+    secret.write_text("SECRET_DB_PASSWORD=hunter2\n")
+    clone = tmp_path / "pousseur"
+    _git(tmp_path, "clone", "-q", "-b", "work/principale", url.removeprefix("file://"), str(clone))
+    (clone / "governance").mkdir()
+    (clone / "governance" / "regles.yaml").symlink_to(secret)
+    _git(clone, "add", "-A")
+    _git(clone, "commit", "-q", "-m", "lien")
+    _git(clone, "push", "-q", "origin", "work/principale")
+
+    with pytest.raises(WorkdirError) as exc:
+        await _commit(workdir, space, _write("governance/regles.yaml", "regles: []\n"))
+    assert exc.value.code == "draft_path_invalid"
+    assert secret.read_text() == "SECRET_DB_PASSWORD=hunter2\n"
+    async with app.state.pool.acquire() as conn:
+        assert await db_get_draft(conn, workdir.user_id, workdir.branch_id) is None
+
+    def remove(root: Path) -> None:
+        (root / "governance" / "regles.yaml").unlink()
+
+    assert await _commit(workdir, space, remove) == "draft:1"
+    async with app.state.pool.acquire() as conn:
+        draft = await db_get_draft(conn, workdir.user_id, workdir.branch_id)
+        assert draft is not None
+        objects = await db_list_objects(conn, draft.id)
+    assert [(o.path, o.content) for o in objects] == [("governance/regles.yaml", None)]

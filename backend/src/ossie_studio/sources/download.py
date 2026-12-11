@@ -137,6 +137,11 @@ class SourceDownloader:
                 # le nouveau. Et aucun `fetch` vers l'ancien hôte, qui recevrait le jeton
                 # de la nouvelle connexion (le script askpass le rend à toute demande).
                 log.info("source_repo_changed", slug=slug)
+                # Décision de Gael du 11/12/2026 (ticket 1cd69f74) : la collecte suivante
+                # repart de zéro (`repo_changed`). Marque posée avant de retirer la copie,
+                # hors d'elle : un clone du nouveau dépôt en échec, ou une recherche de
+                # contrats qui descend avant la collecte, ne la perdent pas.
+                self._reclone_mark(workdir).touch()
                 shutil.rmtree(workdir, ignore_errors=True)
             if (workdir / ".git").is_dir():
                 return await self._update(workdir, branch, env)
@@ -197,6 +202,22 @@ class SourceDownloader:
             raise SourceDownloadError("git_failed")
         return out.strip()
 
+    @staticmethod
+    def _reclone_mark(workdir: Path) -> Path:
+        # À côté de la copie : un nom de source n'a jamais de point, aucune source ne
+        # peut s'appeler ainsi.
+        return workdir.with_name(f"{workdir.name}.repo-changed")
+
+    def repo_changed(self, space_id: uuid.UUID, slug: str) -> bool:
+        """La copie a été reclonée depuis un autre dépôt (ou une connexion à une autre
+        adresse) et aucune collecte n'a encore été inscrite depuis (ticket 1cd69f74)."""
+        return self._reclone_mark(self._safe_dir(space_id, slug)).exists()
+
+    def acknowledge_repo_change(self, space_id: uuid.UUID, slug: str) -> None:
+        """Une collecte du nouveau dépôt est inscrite : les suivantes redeviennent
+        incrémentales."""
+        self._reclone_mark(self._safe_dir(space_id, slug)).unlink(missing_ok=True)
+
     def source_path(self, space_id: uuid.UUID, slug: str) -> Path:
         """Répertoire du code descendu d'une source sur le volume (chemin validé)."""
         return self._safe_dir(space_id, slug)
@@ -207,4 +228,5 @@ class SourceDownloader:
         workdir = self._safe_dir(space_id, slug)
         async with self._lock(str(workdir)):
             shutil.rmtree(workdir, ignore_errors=True)
+            self._reclone_mark(workdir).unlink(missing_ok=True)
             log.info("source_code_removed", space_id=str(space_id), slug=slug)

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import uuid
 
+import asyncpg
 import structlog
 from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict
@@ -21,7 +22,7 @@ from ossie_studio.authz.kind_rights import (
 from ossie_studio.cartographie.catalog import catalog
 from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
-from ossie_studio.models import Profile
+from ossie_studio.models import Profile, User
 from ossie_studio.oidc.mapping import db_count_mappings_for_profile
 from ossie_studio.profiles.kind_rights import db_known_carto_types, fixed_kind_rows
 from ossie_studio.profiles.service import (
@@ -39,6 +40,11 @@ from ossie_studio.profiles.service import (
 )
 from ossie_studio.signup.configs import db_count_configs_for_profile
 from ossie_studio.slugs import free_slug, is_valid_slug, slugify
+from ossie_studio.users.grants import (
+    PROFILE_EXCEEDS_OWN_RIGHTS,
+    missing_for_profile_edit,
+    resolve_profile_grant_refusal,
+)
 
 log = structlog.get_logger(__name__)
 
@@ -84,6 +90,28 @@ def _audit_detail(caps: list[str], kinds: dict[str, list[str]]) -> dict[str, obj
     if kinds:
         detail["kind_rights"] = audit_lines(kinds)
     return detail
+
+
+async def _refuse_if_exceeds(
+    conn: asyncpg.Connection,
+    author: User,
+    caps: list[str],
+    kinds: dict[str, list[str]],
+    before: Profile | None = None,
+) -> None:
+    """Décision de Gael du 11/12/2026, ticket 2ea36fe8 : un non-administrateur n'ajoute à
+    un profil aucune capacité qu'il n'a pas lui-même (403 nommé, rien n'est écrit). La
+    tentative est journalisée : rien d'autre n'en garde trace."""
+    missing = await missing_for_profile_edit(conn, author, caps, kinds, before)
+    if missing:
+        log.warning(
+            "profile_grant_refused",
+            reason=PROFILE_EXCEEDS_OWN_RIGHTS,
+            profile=str(before.id) if before else None,
+            missing=missing,
+            author=author.email,
+        )
+        raise ApiError(PROFILE_EXCEEDS_OWN_RIGHTS, status_code=403, capabilities=missing)
 
 
 def _payload(profile: Profile, user_count: int) -> dict[str, object]:
@@ -144,6 +172,7 @@ async def create_profile(
     slug = body.slug.strip()
     if slug and not is_valid_slug(slug):
         raise ApiError("invalid_request", status_code=400, fields=["profile_slug_invalid"])
+    await _refuse_if_exceeds(conn, user, caps, kinds)
     if not slug:
         slug = await free_slug(conn, "profiles", slugify(name, fallback="profil"))
     try:
@@ -174,6 +203,8 @@ async def duplicate_profile(
     if source is None:
         raise ApiError("profile_not_found", status_code=404)
     caps = sorted(ALL_CAPABILITIES) if source.is_admin else source.capabilities
+    # La copie de l'Administrateur porte toutes les capacités : elle aussi passe la règle.
+    await _refuse_if_exceeds(conn, user, caps, {} if source.is_admin else source.kind_rights)
     base = f"{source.name} (copie)"
     name, suffix = base, 2
     while True:
@@ -216,6 +247,7 @@ async def update_profile(
     caps = _clean_capabilities(body.capabilities)
     cleaned = _clean_kind_rights(body.kind_rights)
     kinds = source.kind_rights if cleaned is None else cleaned
+    await _refuse_if_exceeds(conn, user, caps, kinds, source)
     detail = _audit_detail(caps, kinds)
     try:
         async with audited(conn, user, UPDATED, "profile", profile_id, name, detail):
@@ -269,6 +301,14 @@ async def set_default(
         # L'Administrateur ne peut pas être le profil par défaut (il ouvrirait
         # tous les droits à quiconque se connecte).
         raise ApiError("profile_admin_default", status_code=409)
+    # Le profil par défaut est donné à chaque compte qui arrive : le marquer, c'est
+    # l'attribuer (ticket 2ea36fe8), avec la même règle qu'un profil personnel.
+    refusal = await resolve_profile_grant_refusal(conn, user, source)
+    if refusal is not None:
+        log.warning(
+            "profile_grant_refused", reason=refusal, profile=str(profile_id), author=user.email
+        )
+        raise ApiError(refusal, status_code=403)
     async with audited(
         conn, user, UPDATED, "profile", profile_id, source.name, {"change": "default"}
     ):

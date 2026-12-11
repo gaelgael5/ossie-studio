@@ -8,7 +8,13 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict
 
 from ossie_studio.api.branches import space_credentials
-from ossie_studio.api.common import CurrentUser, SpacesCreate, SpacesDelete, SpacesRead
+from ossie_studio.api.common import (
+    CurrentUser,
+    SpacesAdmin,
+    SpacesCreate,
+    SpacesDelete,
+    SpacesRead,
+)
 from ossie_studio.audit.service import CREATED, DELETED, audited
 from ossie_studio.authz.catalog import SPACE_PERSONAL_RIGHTS, SPACE_SCOPED
 from ossie_studio.branch_watch.service import KnownCommits, badge_payload
@@ -256,8 +262,11 @@ async def create_space(
 
 @router.post("/{space_id}/probe")
 async def reprobe_space(
-    conn: ConnDep, crypto: CryptoDep, _: SpacesCreate, git_probe: GitProbeDep, space_id: uuid.UUID
+    conn: ConnDep, crypto: CryptoDep, _: SpacesAdmin, git_probe: GitProbeDep, space_id: uuid.UUID
 ) -> dict[str, object]:
+    """La relance écrit une branche et un tag de vérification sur la forge avec le jeton de
+    l'espace : décision de Gael du 11/12/2026 (ticket ff8b024b), elle exige `spaces:read`
+    et `spaces:admin` sur cet espace, et non plus `spaces:create`."""
     space = await db_get_space(conn, space_id)
     if space is None:
         raise ApiError("space_not_found", status_code=404)

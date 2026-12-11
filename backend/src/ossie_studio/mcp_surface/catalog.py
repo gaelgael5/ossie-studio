@@ -673,7 +673,9 @@ CATALOG: tuple[Primitive, ...] = (
             "summary (ArchiMate type and nature of a map type or object, ends of a "
             "relationship, counts and views of a model, the value of a reference-list "
             "entry...). Read a whole document with read_document. Needs the screen's right "
-            "to read that document type." + _DRAFT_NOTE
+            "to read that document type. When the person's profile closes some map object "
+            "types, each carto_objet carries viewable (false: read_document refuses it) and a "
+            "relationship with no visible end is left out, as on the screen." + _DRAFT_NOTE
         ),
         idempotent=True,
     ),

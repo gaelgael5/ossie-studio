@@ -166,7 +166,9 @@ async def _record_branch(
     500. La violation est relue : la base de l'espace (une seule par espace) ou la même
     branche déjà enregistrée est rendue comme un rejeu ; un identifiant interne pris par
     une AUTRE branche (`feat/x` et `feat-x`) fait choisir le suivant. La branche est déjà
-    créée sur la forge à ce stade : elle n'est pas défaite."""
+    créée sur la forge à ce stade : elle n'est pas défaite. Ticket 90180136 : la même
+    branche enregistrée sous un AUTRE identifiant interne viole l'index unique
+    `(space_id, git_ref)` de la migration 0139, relu de la même façon (rejeu)."""
     for _ in range(_RECORD_ATTEMPTS):
         slug = await _free_branch_slug(conn, space_id, ref)
         try:

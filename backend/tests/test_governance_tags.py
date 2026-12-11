@@ -123,6 +123,7 @@ async def test_creer_et_lister_un_tag(admin: Rebased) -> None:
 
 async def test_tag_ecrit_sur_un_lien_du_depot_refuse_sans_toucher_la_cible(
     admin: Rebased,
+    legacy_symlinks: None,
 ) -> None:
     """Tickets 280c9dc9 et 15e80eea : le fichier du tag est, sur la forge, un lien
     symbolique vers un fichier du serveur. Le tag n'est pas lu (il n'existe pas), et
@@ -132,7 +133,8 @@ async def test_tag_ecrit_sur_un_lien_du_depot_refuse_sans_toucher_la_cible(
     forge_symlink(admin.space, {"governance/tags/gouvernance/pii.yaml": str(victim)})
     assert "gouvernance/pii" not in _stored((await admin.get("/api/governance/tags")).json())
     created = await admin.post("/api/governance/tags", json={"id": "gouvernance/pii"})
-    assert created.status_code == 502, created.text
+    # 409 et non plus 502 : un refus, pas une panne (décision de Gael, ticket 2850728e).
+    assert created.status_code == 409, created.text
     assert created.json()["error"] == "draft_path_invalid"
     assert victim.read_text() == "SECRET=hunter2\n"
     # Un tag ordinaire s'écrit toujours.

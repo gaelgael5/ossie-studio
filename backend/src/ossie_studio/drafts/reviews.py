@@ -555,9 +555,9 @@ async def commit_corrections(
                 else:
                     content = obj.content
                 writes.append(PublishObject(path, None, content))
-            ws.write(writes)
+            await ws.write(writes)
             fiches = await produce_fiches(ws, writes, link)
-            ws.write([PublishObject(w.path, None, w.content) for w in fiches.writes])
+            await ws.write([PublishObject(w.path, None, w.content) for w in fiches.writes])
             message = (
                 f"{_COMMIT_PREFIX}Corrections de relecture : {publication.comment.strip()}"
             ).strip()

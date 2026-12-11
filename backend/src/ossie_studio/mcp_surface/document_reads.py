@@ -430,6 +430,15 @@ async def list_documents(ctx: PrimitiveContext, args: ListDocumentsArgs) -> dict
     # Référentiels à usage interne : absents des listes pour un agent (ticket a1a25b99).
     # Lus dans l'index quand la liste en vient, dans les fichiers sinon.
     guard = internal.guarded(doc_type.name) and not internal.agents_may_see_internal(ctx.caller)
+    # Droit « voir » par type (décision de Gael du 11/12/2026, ticket 8200bc31) : la liste
+    # que l'écran montre à la personne, relue à chaque appel. Une clé d'API n'agit pour
+    # personne : sa liste est inchangée.
+    list_view = doc_type.list_view
+    rights = (
+        await load_kind_rights(ctx.conn, ctx.user, args.space_id)
+        if ctx.user is not None and list_view is not None
+        else None
+    )
 
     def page_of(items: list[Item], root: Path | None, hidden: set[str]) -> dict[str, Any]:
         matching = [
@@ -463,6 +472,8 @@ async def list_documents(ctx: PrimitiveContext, args: ListDocumentsArgs) -> dict
             items = index_lister(snap, query)
         except DOMAIN_ERRORS as exc:
             raise document_error(exc, doc_type.standard) from None
+        if list_view is not None and rights is not None:
+            items = list_view(snap, None, items, rights)
         hidden = internal.internal_names_indexed(snap.files) if guard else set()
         return {"view": bv.view, "document_type": doc_type.name, **page_of(items, None, hidden)}
 
@@ -476,6 +487,8 @@ async def list_documents(ctx: PrimitiveContext, args: ListDocumentsArgs) -> dict
             items = lister(root, query)
         except DOMAIN_ERRORS as exc:
             raise document_error(exc, doc_type.standard) from None
+        if list_view is not None and rights is not None:
+            items = list_view(None, root, items, rights)
         return page_of(items, root, internal.internal_names(root) if guard else set())
 
     found = await bv.read(read, offload=_heavy(doc_type))

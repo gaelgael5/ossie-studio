@@ -12,6 +12,9 @@ import pytest
 from ossie_studio.cartographie.errors import CartographieError
 from ossie_studio.cartographie.model import CartoObject, CartoType
 from ossie_studio.cartographie.process import (
+    BPMN_NS,
+    BPMNDI_NS,
+    DC_NS,
     URBAN_NS,
     check_bpmn_schema,
     delete_process,
@@ -130,6 +133,44 @@ def test_le_nom_a_jour_vient_de_l_objet(root: Path) -> None:
     assert set(names) == {
         "PRC-PRISE-COMMANDE", "COL-VENTE-EN-LIGNE", "ACT-CLIENT", "ROL-VENDEUR", "OBJ-COMMANDE"
     }  # fmt: skip
+
+
+def _ref(key: str, type_slug: str | None) -> str:
+    kind = f' type="{type_slug}"' if type_slug else ""
+    return (
+        f'<bpmn:extensionElements><urban:reference xmlns:urban="{URBAN_NS}" cle="{key}"{kind}/>'
+        "</bpmn:extensionElements>"
+    )
+
+
+def test_cle_rattachee_a_deux_types_sans_nom_envoye(root: Path) -> None:
+    """Décision de Gael du 11/12/2026 (ticket 0527421d, voie a) : `acteur/1001` et
+    `objet-metier/1001` rattachés dans le même processus. Le composant apparie sur `cle`
+    seule : aucun nom n'est envoyé pour 1001 (un nom faux serait enregistré au prochain
+    « Enregistrer »). Les autres rattachements gardent leur nom à jour, même sans type."""
+    save_object(root, CartoObject("1001", "acteur", "Client"), create=True)
+    save_object(root, CartoObject("1001", "objet-metier", "ERP"), create=True)
+    xml = (
+        f'<bpmn:definitions xmlns:bpmn="{BPMN_NS}" xmlns:bpmndi="{BPMNDI_NS}" '
+        f'xmlns:dc="{DC_NS}" id="PRC-X">'
+        '<bpmn:collaboration id="C"><bpmn:participant id="Part_1" name="Client" '
+        f'processRef="P">{_ref("1001", "acteur")}</bpmn:participant></bpmn:collaboration>'
+        '<bpmn:process id="P">'
+        f'<bpmn:dataStoreReference id="Store_1" name="ERP">{_ref("1001", "objet-metier")}'
+        "</bpmn:dataStoreReference>"
+        f'<bpmn:dataStoreReference id="Store_2" name="Vieux nom">{_ref("OBJ-COMMANDE", None)}'
+        "</bpmn:dataStoreReference>"
+        f'<bpmn:dataStoreReference id="Store_3" name="ERP">{_ref("1001", "objet-metier")}'
+        "</bpmn:dataStoreReference></bpmn:process>"
+        "</bpmn:definitions>"
+    )
+    process = parse_process(xml)
+    assert [(r.key, r.type) for r in process.references] == [
+        ("1001", "acteur"), ("1001", "objet-metier"), ("OBJ-COMMANDE", ""),
+        ("1001", "objet-metier"),
+    ]  # fmt: skip
+    names = referenced_objects(process, read_cartographie(root))
+    assert names == [{"cle": "OBJ-COMMANDE", "nom": "Commande", "type": "objet-metier"}]
 
 
 def test_reference_vers_une_cle_supprimee(root: Path) -> None:

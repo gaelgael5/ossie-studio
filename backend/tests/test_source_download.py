@@ -119,6 +119,31 @@ async def test_changement_de_depot_descend_le_nouveau_sans_appeler_l_ancien(
     assert _git(workdir, "config", "--get", "remote.origin.url") == url_b
 
 
+async def test_changement_de_depot_marque_jusqu_a_la_collecte_suivante(
+    downloader: SourceDownloader, tmp_path: Path
+) -> None:
+    """Ticket 1cd69f74 : un reclonage depuis un autre dépôt est marqué, jusqu'à ce qu'une
+    collecte en prenne acte. Ni un changement de branche seule, ni une adresse inchangée ne
+    le marquent ; la suppression de la source retire la marque."""
+    url_a, work_a = _make_repo(tmp_path / "a")
+    url_b, _ = _make_repo(tmp_path / "b")
+    _git(work_a, "checkout", "-q", "-b", "develop")
+    _git(work_a, "push", "-q", "origin", "develop")
+    space = uuid.uuid4()
+    await downloader.download(space, "erp", url_a, "main", "x", None)
+    await downloader.download(space, "erp", url_a, "develop", "x", None)
+    assert not downloader.repo_changed(space, "erp")
+    await downloader.download(space, "erp", url_b, "main", "x", None)
+    assert downloader.repo_changed(space, "erp")
+    await downloader.download(space, "erp", url_b, "main", "x", None)
+    assert downloader.repo_changed(space, "erp")  # gardée jusqu'à la collecte
+    downloader.acknowledge_repo_change(space, "erp")
+    assert not downloader.repo_changed(space, "erp")
+    await downloader.download(space, "erp", url_a, "main", "x", None)
+    await downloader.remove(space, "erp")
+    assert not downloader.repo_changed(space, "erp")
+
+
 async def test_adresse_inchangee_met_a_jour_sans_recloner(
     downloader: SourceDownloader, tmp_path: Path
 ) -> None:

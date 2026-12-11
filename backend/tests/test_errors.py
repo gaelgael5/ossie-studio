@@ -22,6 +22,15 @@ def test_api_error_refuse_un_code_inconnu() -> None:
         ApiError("pas_un_code")
 
 
+def test_draft_path_invalid_toujours_409_quel_que_soit_le_statut_demande() -> None:
+    """Décision de Gael du 11/12/2026 (ticket 2850728e) : un refus de chemin du brouillon
+    est un conflit avec le contenu de la branche, pas une panne de la forge, en un seul
+    point pour toutes les routes qui traduisent une `WorkdirError`."""
+    for asked in (400, 502):
+        assert ApiError("draft_path_invalid", status_code=asked).status_code == 409
+    assert ApiError("git_failed", status_code=502).status_code == 502
+
+
 def test_codes_backend_et_frontend_ne_divergent_pas() -> None:
     """La liste des codes est partagée : le JSON du front doit refléter le backend."""
     frontend_codes = load_schema(_FRONTEND_CODES.read_text(encoding="utf-8"))
