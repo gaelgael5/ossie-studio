@@ -44,6 +44,7 @@ from datetime import date, datetime, time
 from typing import Any
 
 import openpyxl
+from urban_json import FunctionRegistry
 
 from ossie_studio import jslt_sandbox
 from ossie_studio.imports.declaration import (
@@ -127,11 +128,41 @@ class ReadingNote:
         }
 
 
+# Note de lecture : des lignes ont des cellules au-delà des colonnes de l'en-tête (ticket
+# bc637374, décision de Gael du 11/12/2026). Elles ne sont pas lues : la note le dit.
+EXTRA_CELLS = "extra_cells"
+# Lignes citées par la note : les premières seulement, avec leur nombre total.
+_EXTRA_CELLS_SHOWN = 5
+
+
+@dataclass(frozen=True)
+class ExtraCellsNote:
+    """Des lignes du fichier ont des cellules non vides au-delà des `columns` colonnes de
+    l'en-tête : `lines`, les premières (numéro de ligne, comme `Record.where`), `count`,
+    leur nombre. Une cellule vide en fin de ligne n'est pas comptée : rien n'est perdu."""
+
+    lines: tuple[int, ...]
+    count: int
+    columns: int
+    code: str = EXTRA_CELLS
+
+    def payload(self) -> dict[str, Any]:
+        return {
+            "code": self.code,
+            "lines": list(self.lines),
+            "count": self.count,
+            "columns": self.columns,
+        }
+
+
+Note = ReadingNote | ExtraCellsNote
+
+
 @dataclass(frozen=True)
 class Example:
     records: list[Record]
     columns: list[str] = field(default_factory=list)
-    notes: list[ReadingNote] = field(default_factory=list)
+    notes: list[Note] = field(default_factory=list)
 
 
 def sheet_names(raw: bytes) -> list[str]:
@@ -193,12 +224,13 @@ def _rows_to_example(rows: list[list[Any]], header: bool) -> Example:
     """Lignes (cellules) → lignes nommées, communes au CSV et au xlsx."""
     if not rows:
         return Example([])
-    notes: list[ReadingNote] = []
+    notes: list[Note] = []
     if header:
         # Après `strip()` et le nom d'office des en-têtes vides : ` date ` et `date`, ou
         # `col2` écrit et la deuxième colonne sans en-tête, sont des doublons.
         named = [str(c).strip() or f"col{i + 1}" for i, c in enumerate(rows[0])]
-        columns, notes = _unique_headers(named)
+        columns, renamed = _unique_headers(named)
+        notes.extend(renamed)
         body, first_line = rows[1:], 2
     else:
         width = max(len(r) for r in rows)
@@ -212,6 +244,14 @@ def _rows_to_example(rows: list[list[Any]], header: bool) -> Example:
         for n, row in enumerate(body)
         if any(str(cell).strip() for cell in row)
     ]
+    # Sans en-tête, la largeur est celle de la plus longue ligne : rien ne dépasse.
+    longer = [
+        first_line + n
+        for n, row in enumerate(body)
+        if any(str(cell).strip() for cell in row[len(columns) :])
+    ]
+    if longer:
+        notes.append(ExtraCellsNote(tuple(longer[:_EXTRA_CELLS_SHOWN]), len(longer), len(columns)))
     return Example(records, columns, notes)
 
 
@@ -477,9 +517,11 @@ class TemplateProblem:
         }
 
 
-def check_template(source: str) -> list[TemplateProblem]:
+def check_template(source: str, registry: FunctionRegistry | None = None) -> list[TemplateProblem]:
+    """Les problèmes d'un template (analyse, fonctions inconnues). `registry` : le
+    catalogue de la cible s'il est plus large que celui des imports (ticket b2dbad17)."""
     try:
-        compile_template(source)
+        compile_template(source, registry)
     except TemplateSyntaxError as exc:
         return [TemplateProblem("template_syntax", exc.message, exc.line, exc.column)]
     except UnknownFunctionError as exc:
@@ -526,7 +568,7 @@ class Transformed:
     unkeyed: bool = False
     # Notes de la lecture du fichier (colonnes renommées, ticket a05d54fb), reprises
     # par le compte rendu de l'essai et de l'import.
-    reading_notes: list[ReadingNote] = field(default_factory=list)
+    reading_notes: list[Note] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
@@ -551,8 +593,16 @@ class Transformed:
         return frozenset(i for i in self.tags if self.origins[i] in refused)
 
 
-def _evaluated(source: str, records: list[Any]) -> list[tuple[Any, ...]]:
-    """Le template appliqué à chaque ligne (`jslt_jobs.records`), par lots.
+# Une évaluation propre à la cible (ticket b2dbad17) : un lot de lignes → un résultat par
+# ligne, de la forme de `jslt_jobs.records` ; `jslt_sandbox.SandboxError` si le lot échoue.
+LineEvaluator = Callable[[list[Any]], list[tuple[Any, ...]]]
+
+
+def _evaluated(
+    source: str, records: list[Any], lines: LineEvaluator | None = None
+) -> list[tuple[Any, ...]]:
+    """Le template appliqué à chaque ligne (`jslt_jobs.records`), par lots. `lines` :
+    l'évaluation propre à la cible, s'il y en a une (`ImportTarget.evaluator`).
 
     Règle de sécurité (décision de Gael, ticket f285aac7) : le template est écrit par une
     personne ; il s'évalue dans un processus séparé qu'on tue au-delà du délai, jamais
@@ -565,7 +615,12 @@ def _evaluated(source: str, records: list[Any]) -> list[tuple[Any, ...]]:
     for start in range(0, len(records), IMPORT_CHUNK):
         chunk = [record.data for record in records[start : start + IMPORT_CHUNK]]
         try:
-            out.extend(jslt_sandbox.run("records", (source, chunk, BUDGET), IMPORT_CHUNK_SECONDS))
+            if lines is None:
+                out.extend(
+                    jslt_sandbox.run("records", (source, chunk, BUDGET), IMPORT_CHUNK_SECONDS)
+                )
+            else:
+                out.extend(lines(chunk))
         except jslt_sandbox.SandboxError as exc:
             failed = ("error", "evaluation", exc.message, None, None)
             out.extend([failed] * (len(records) - start))
@@ -575,10 +630,13 @@ def _evaluated(source: str, records: list[Any]) -> list[tuple[Any, ...]]:
 
 def transform(target: ImportTarget, source: str, example: Example) -> Transformed:
     """Applique le template à chaque ligne du fichier et fait valider ce qu'il
-    rend par la cible (module commun, enabler 4f32c8c6)."""
-    problems = check_template(source)
+    rend par la cible (module commun, enabler 4f32c8c6). La cible peut élargir le
+    catalogue du template et l'évaluer à sa façon (`registry`, `evaluator`)."""
+    problems = check_template(source, getattr(target, "registry", None))
     if problems:
         return Transformed(problems, reading_notes=list(example.notes))
+    evaluator = getattr(target, "evaluator", None)
+    lines: LineEvaluator | None = evaluator(source) if evaluator is not None else None
     produced: list[Any] = []
     origins: list[str] = []
     errors: list[dict[str, Any]] = []
@@ -587,7 +645,7 @@ def transform(target: ImportTarget, source: str, example: Example) -> Transforme
     # écrit à ce qui existe sans voir de faux changements.
     normalize = getattr(target, "normalize", None)
     records = list(example.records)
-    for record, outcome in zip(records, _evaluated(source, records), strict=True):
+    for record, outcome in zip(records, _evaluated(source, records, lines), strict=True):
         try:
             if outcome[0] == "error":
                 _status, code, message, path, expected = outcome

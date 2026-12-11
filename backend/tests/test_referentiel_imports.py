@@ -555,3 +555,41 @@ async def test_choisir_la_propriete_d_une_colonne(space: ApiSpace) -> None:
     # Échanger deux propriétés en un seul envoi.
     swap = await space.client.put(url, json={"mapping": {"Transport": "delai", "Durée": "mode"}})
     assert swap.status_code == 200, swap.text
+
+
+async def test_propriete_renommee_au_modele_les_imports_declares_suivent(space: ApiSpace) -> None:
+    """Ticket fdc18553 (Gael, 11/12/2026, point 3) : comme ceux d'un type de la
+    cartographie, les imports du référentiel suivent un renommage du modèle : la colonne
+    choisie pour l'ancienne propriété va à la nouvelle, et la clé du template JSLT suit."""
+    base = f"{space.base}/referentiels/delais/imports"
+    body = {"label": "M", "slug": "mapping", "format": "csv"}
+    assert (await space.client.post(base, json=body)).status_code == 201
+    csv = "Pays;Transport;Temps\nFR;site;2\n"
+    await space.client.put(
+        f"{base}/mapping/exemple", files={"file": ("c.csv", csv.encode(), "text/csv")}
+    )
+    chosen = await space.client.put(
+        f"{base}/mapping/correspondances", json={"mapping": {"Transport": "mode", "Temps": "delai"}}
+    )
+    assert chosen.status_code == 200, chosen.text
+    template = '{"pays": $.Pays, "mode": $.Transport, "delai": $.Temps#integer}\n'
+    saved = await space.client.put(f"{base}/mapping/template", json={"template": template})
+    assert saved.status_code == 200, saved.text
+    properties = {**MODEL["properties"]}
+    properties["duree"] = properties.pop("delai")  # même position, même définition
+    renamed = await space.client.put(
+        f"{space.base}/referentiels/delais/modele",
+        json={"model": {**MODEL, "properties": properties}},
+    )
+    assert renamed.status_code == 200, renamed.text
+    preview = (await space.client.post(f"{base}/mapping/apercu")).json()
+    assert {r["column"]: r["property"] for r in preview["comparison"]} == {
+        "Pays": "pays",
+        "Transport": "mode",
+        "Temps": "duree",
+    }
+    detail = (await space.client.get(f"{base}/mapping")).json()
+    assert detail["template"] == '{"pays": $.Pays, "mode": $.Transport, "duree": $.Temps#integer}\n'
+    # Les valeurs, elles, suivaient déjà (ticket a5d937cd).
+    values = (await space.client.get(f"{space.base}/referentiels/delais/valeurs")).json()
+    assert sorted(v["duree"] for v in values["values"]) == [1, 3]

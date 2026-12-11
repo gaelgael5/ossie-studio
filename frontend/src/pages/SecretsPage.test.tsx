@@ -181,6 +181,43 @@ describe('SecretsPage — partage jamais réglé (décision de Gael, ticket 1491
   })
 })
 
+describe('SecretsPage — imports qui citent un secret au partage jamais réglé (ticket 666d7d9a)', () => {
+  it('nomme les imports publiés des espaces visibles et compte les autres', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => {
+        const list = {
+          ...LIST,
+          secrets: [
+            {
+              ...LIST.secrets[0],
+              slug: 'ancien',
+              category: 'api_token',
+              sharing_unsettled: true,
+              cited_by: [
+                { space: 'Données', branch: 'work/principale', target: 'referentiel', owner: 'pays', import: 'api', label: 'Depuis l’API' },
+                { space: 'Données', branch: 'work/principale', target: 'cartographie', owner: 'application', import: 'apps', label: 'Applications' },
+              ],
+              cited_elsewhere: 2,
+            },
+            { ...LIST.secrets[0], sharing_unsettled: false },
+          ],
+        }
+        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(list)) })
+      }),
+    )
+    renderPage()
+    const row = (await screen.findByText('Partage à régler')).closest('tr')!
+    expect(within(row).getByText('Imports publiés qui le citent :')).toBeInTheDocument()
+    expect(within(row).getByText('Données / work/principale — référentiel « pays », import « Depuis l’API »')).toBeInTheDocument()
+    expect(
+      within(row).getByText('Données / work/principale — type « application » de la cartographie, import « Applications »'),
+    ).toBeInTheDocument()
+    expect(within(row).getByText('2 imports dans des espaces que vous ne voyez pas')).toBeInTheDocument()
+    expect(screen.getAllByText('Imports publiés qui le citent :')).toHaveLength(1)
+  })
+})
+
 describe('MySecretsPage — « Mes secrets » (ticket 8b109524)', () => {
   const MINE = {
     secrets: [{ slug: 'jeton-ana', label: 'Mon jeton', category: 'api_token', updated_at: '', shared: false }],

@@ -107,8 +107,9 @@ def test_object_excluded_par_schema_sql_nom_avec_souligne_tiret_ou_point(sql_sch
 def test_object_excluded_par_schema_sql_n_ecarte_rien_sans_schema_connu(
     kind: str, pattern: str
 ) -> None:
-    """Un objet d'une source Git (ou d'un projet SQL Server) n'a pas de schéma SQL
-    connu : la règle ne s'y applique pas, même si son `$id` porte des points."""
+    """Un objet d'une source Git (ou d'un projet SQL Server collecté avant que le
+    parseur n'écrive `x-db-schema`) n'a pas de schéma SQL connu : la règle ne s'y
+    applique pas, même si son `$id` porte des points."""
     rules = compile_rules([{"target": "sql-schema", "pattern": pattern, "kind": kind}])
     assert object_excluded({"$id": "staging.orders.schema.yaml", "title": "orders"}, rules) is None
     assert object_excluded({"$id": "dbo-client.schema.yaml", "title": "Client"}, rules) is None
@@ -187,3 +188,15 @@ def test_motifs_legitimes_gardent_leur_sens(pattern: str, kept: str, excluded: s
     rules = compile_rules([{"target": "object-name", "pattern": pattern, "kind": "regex"}])
     assert object_excluded({"title": excluded}, rules) is not None
     assert object_excluded({"title": kept}, rules) is None
+
+
+@pytest.mark.parametrize("pattern", ["STAGING", "staging", "Stag*"])
+def test_object_excluded_par_schema_sql_ecrit_dans_le_schema_raw(pattern: str) -> None:
+    """Ticket 2d89ce07 (décision de Gael du 11/12/2026) : les tables d'un projet SQL
+    Server portent le nom exact de leur schéma dans le schéma raw (`x-db-schema`) ; la
+    règle « Schéma SQL » l'y lit, sans tenir compte de la casse."""
+    rules = compile_rules([{"target": "sql-schema", "pattern": pattern, "kind": "glob"}])
+    staging = {"$id": "db.staging.orders.schema.yaml", "title": "Orders", "x-db-schema": "STAGING"}
+    app = {"$id": "db.app.orders.schema.yaml", "title": "Orders", "x-db-schema": "app"}
+    assert object_excluded(staging, rules) is not None
+    assert object_excluded(app, rules) is None

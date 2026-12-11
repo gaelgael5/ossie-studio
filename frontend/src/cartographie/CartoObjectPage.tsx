@@ -29,6 +29,7 @@ import { useWorkspace } from '../workspace'
 import type { FieldProblems } from '../referentiels/ValuePanel'
 import { UnsavedProvider, useSaveShortcut, useUnsaved } from '../referentiels/unsaved'
 import { ArchimateIcon } from './ArchimateIcon'
+import { GeneratedKeyField } from './GeneratedKey'
 import { RelationRulePanel } from './RelationRulePanel'
 import { FoldedProperties, isEmpty, missingRequired, propertyNames } from './FoldedProperties'
 import type { Props } from './FoldedProperties'
@@ -358,7 +359,11 @@ function ObjectEditor({
   const locked = new Set(computedRules.filter((c) => isNew || c.mode === 'chaque_enregistrement').map((c) => c.property))
   // Clé saisie à la main ; null : elle suit le nom (création seulement, figée ensuite).
   const [manualKey, setManualKey] = useState<string | null>(null)
-  const key = detail?.key ?? (locked.has('cle') ? '' : manualKey ?? keyFromName(name, takenKeys))
+  // Identifiant généré (ticket bf0709ed) : un type à règle active ne fait pas saisir la clé,
+  // le champ montre l'aperçu de la formule et la création l'envoie vide (calculée par le
+  // serveur à l'enregistrement). Lu avec le type (`typeDetail`, plus bas).
+  const [generatedKey, setGeneratedKey] = useState(false)
+  const key = detail?.key ?? (locked.has('cle') || generatedKey ? '' : manualKey ?? keyFromName(name, takenKeys))
   const [documentation, setDocumentation] = useState(detail?.documentation ?? copyOf?.documentation ?? '')
   // Les relations ne se copient pas : chacune est un objet à part, reliant l'original.
   const [properties, setProperties] = useState<Props>(detail?.properties ?? copyOf?.properties ?? {})
@@ -378,6 +383,8 @@ function ObjectEditor({
   const [sheetErrors, setSheetErrors] = useState<Set<string>>(new Set())
   const fetchedComputed = typeDetail.data?.computed
   if (isNew && JSON.stringify(fetchedComputed ?? []) !== JSON.stringify(typeForComputed)) setTypeForComputed(fetchedComputed ?? [])
+  const ruleActive = isNew && type !== '' && Boolean(typeDetail.data?.identifiant?.actif)
+  if (ruleActive !== generatedKey) setGeneratedKey(ruleActive)
   const rawSchema = (isNew ? typeDetail.data?.object_schema : detail.schema) ?? null
   // Création bloquée par le type (ticket 77515264) : dit, et rien ne s'enregistre.
   const creationBlocked = isNew && Boolean(typeDetail.data?.verrous?.creation_bloquee)
@@ -387,7 +394,7 @@ function ObjectEditor({
   const info = catalog.types.find((ty) => ty.name === archimate)
   const typeTitle = isNew ? summary?.title ?? '' : detail.type_title
 
-  const keyError = isNew && !locked.has('cle')
+  const keyError = isNew && !locked.has('cle') && !generatedKey
     ? !key
       ? name.trim()
         ? t('cartoKeyRequired')
@@ -410,7 +417,7 @@ function ObjectEditor({
     (Boolean(name.trim()) || locked.has('nom')) &&
     missing.length === 0 &&
     sheetErrors.size === 0 &&
-    (!isNew || ((key !== '' || locked.has('cle')) && keyError === null && type !== '')) &&
+    (!isNew || ((key !== '' || locked.has('cle') || generatedKey) && keyError === null && type !== '')) &&
     !creationBlocked
 
   const invalidate = () =>
@@ -686,18 +693,30 @@ function ObjectEditor({
             <div className="form-grid">
               <div className="field">
                 <label className="field-label" htmlFor="carto-object-key">
-                  {t('cartoKey')} {!isNew ? '🔒' : null}
+                  {t('cartoKey')} {!isNew || generatedKey ? '🔒' : null}
                 </label>
-                <input
-                  id="carto-object-key"
-                  className="input mono"
-                  value={key}
-                  disabled={!isNew || readOnly || locked.has('cle')}
-                  placeholder={isNew ? (locked.has('cle') ? t('cartoComputedValue') : 'APP-BOUTIQUE') : undefined}
-                  onChange={(e) => setManualKey(e.target.value.toUpperCase())}
-                />
-                {keyError ? <span className="field-error">{keyError}</span> : null}
-                <span className="field-hint">{isNew ? t('cartoKeyHintNew') : t('cartoKeyHint')}</span>
+                {generatedKey ? (
+                  <GeneratedKeyField
+                    id="carto-object-key"
+                    spaceId={spaceId}
+                    branchId={branchId}
+                    typeSlug={type}
+                    draft={{ name: name.trim(), documentation, properties }}
+                  />
+                ) : (
+                  <>
+                    <input
+                      id="carto-object-key"
+                      className="input mono"
+                      value={key}
+                      disabled={!isNew || readOnly || locked.has('cle')}
+                      placeholder={isNew ? (locked.has('cle') ? t('cartoComputedValue') : 'APP-BOUTIQUE') : undefined}
+                      onChange={(e) => setManualKey(e.target.value.toUpperCase())}
+                    />
+                    {keyError ? <span className="field-error">{keyError}</span> : null}
+                    <span className="field-hint">{isNew ? t('cartoKeyHintNew') : t('cartoKeyHint')}</span>
+                  </>
+                )}
               </div>
             </div>
             <div className="form-grid">

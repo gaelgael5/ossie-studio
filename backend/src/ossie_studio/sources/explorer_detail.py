@@ -26,6 +26,7 @@ from ossie_studio.sources.explorer import (
     object_folder,
     visibility_of,
 )
+from ossie_studio.sources.sql_extract import table_keys
 
 # Natures de référence (clés stables, traduites côté interface).
 REF_FIELD = "field"  # champ en `$ref` direct
@@ -94,10 +95,22 @@ class SpaceObjects:
         la source `slug`. Jamais dans une autre source (ticket d12754d7) : une base
         ne vise pas les tables d'une autre base par ce biais, et la table homonyme
         d'une autre source donnerait une flèche fausse, pire qu'une flèche absente."""
+        # Le fichier d'un objet d'une base garde le point entre schéma et objet
+        # (`carrier.dim-account`, ticket 37a9e957) : la cible est cherchée sous chaque
+        # découpe possible du pointeur. Une seule trouvée : c'est elle ; plusieurs (le
+        # schéma `A` et la table `B.C` à côté du schéma `A.B` et de la table `C`) : le
+        # pointeur ne dit pas laquelle, pas de flèche fausse.
+        exact = {
+            found
+            for candidate in table_keys(table)
+            if (found := self._by_table.get(candidate, {}).get(slug)) is not None
+        }
+        if exact:
+            return exact.pop() if len(exact) == 1 else None
+        # Les autres sources (une classe, un objet Salesforce) et les objets d'une base
+        # collectés avant le ticket 37a9e957 (`carrier-dim-account`, tout ce qui n'est
+        # ni lettre ni chiffre devenu « - ») jusqu'à leur collecte suivante.
         key = table.casefold()
-        # Le fichier d'une table SQL est `_slug("SCHEMA.TABLE")` : tout ce qui
-        # n'est ni lettre ni chiffre devient « - » (carrier-dim-account). Sans
-        # cette normalisation, `CARRIER.DIM_ACCOUNT` ne se résolvait pas.
         for candidate in (
             key,
             key.replace("_", "-"),

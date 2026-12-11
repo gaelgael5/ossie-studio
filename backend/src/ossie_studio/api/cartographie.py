@@ -30,6 +30,7 @@ from ossie_studio.cartographie.errors import CartographieError, problem_payload
 from ossie_studio.cartographie.format import effective_details
 from ossie_studio.cartographie.indexed import IndexedCartographie
 from ossie_studio.cartographie.indexed import load as indexed_load
+from ossie_studio.cartographie.key_rule_setting import KeyRule
 from ossie_studio.cartographie.model import (
     ARCHIMATE_KEY,
     BASE_PROPERTIES,
@@ -145,6 +146,19 @@ class RelationComputedBody(ComputedBody):
     target: str = Field(min_length=1, max_length=200)
 
 
+class KeyRuleBody(BaseModel):
+    """L'identifiant généré du type (ticket 7734ac1c) : la règle est-elle active, et sa
+    formule (gardée quand la règle est désactivée). La longueur est vérifiée par le refus
+    nommé `key_rule_too_long` ; la borne ici ne fait que limiter la requête."""
+
+    model_config = ConfigDict(extra="forbid")
+    actif: bool = False
+    formule: str = Field(default="", max_length=20_000)
+
+    def value(self) -> KeyRule:
+        return KeyRule(active=self.actif, formula=self.formule)
+
+
 class SchemaBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     schema_: dict[str, Any] = Field(alias="schema")
@@ -166,6 +180,8 @@ class SchemaBody(BaseModel):
     # d'extension : contrôle…), qui remplacent ceux du fichier ; absents, ils sont gardés
     # (et suivent les renommages). La catégorie se règle par `categories`.
     proprietes: dict[str, dict[str, Any]] | None = Field(default=None, max_length=500)
+    # Ticket 7734ac1c : l'identifiant généré ; absent, celui du fichier est gardé.
+    identifiant: KeyRuleBody | None = None
 
 
 def api_error(exc: CartographieError) -> ApiError:
@@ -541,6 +557,14 @@ def _detail(
             for p in space.problems
             if p.path == extend and p.code.startswith("computed_")
         ],
+        # Identifiant généré (ticket 7734ac1c) : la règle, active ou non, et ce qui ne va
+        # pas dans une formule écrite à la main.
+        "identifiant": space.key_rules.get(slug, KeyRule()).payload(),
+        "identifiant_problems": [
+            problem_payload(p)
+            for p in space.problems
+            if p.path == extend and p.code.startswith("key_rule_")
+        ],
         "constraint_problems": [
             problem_payload(p)
             for p in space.problems
@@ -598,6 +622,7 @@ def _save_type_following(
     drop_removed: bool = False,
     hidden: list[str] | None = None,
     settings: dict[str, dict[str, Any]] | None = None,
+    key_rule: KeyRule | None = None,
 ) -> CartoType:
     """Enregistre le type ; une propriété renommée l'est aussi dans ses objets
     (save_type) et ses imports, dans le même commit du brouillon (ticket 859579bb)."""
@@ -616,6 +641,7 @@ def _save_type_following(
         drop_removed=drop_removed,
         hidden=hidden,
         settings=settings,
+        key_rule=key_rule,
     )
     if before is not None:
         follow_type_renames(root, before, saved)
@@ -670,6 +696,7 @@ async def save_type_route(
                 body.drop_removed,
                 body.hidden,
                 body.proprietes,
+                body.identifiant.value() if body.identifiant is not None else None,
             ),
         )
         space, documents = await target.read(lambda root: _read_type(root, slug))

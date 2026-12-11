@@ -61,8 +61,23 @@ export function translateError(t: TFunction, body: ApiErrorBody): string {
   if (fields.length > 0) return t('errors.invalid_request_fields', { fields: fields.join(', ') })
   return t(`errors.${body.error}`, {
     ...body.error_args,
+    ...ruleReason(t, body),
     defaultValue: t('errors.generic', { code: body.error }),
   })
+}
+
+/** La raison d'une clé que la règle du type n'a pas pu calculer (ticket bf0709ed) : le refus
+ * de la règle (`rule_code`, `detail`), traduit comme dans la fiche du type ; le message du
+ * serveur (en français) si le code n'a pas de traduction. */
+function ruleReason(t: TFunction, body: ApiErrorBody): { reason?: string } {
+  const args = body.error_args
+  if (body.error !== 'carto_key_rule_failed' || typeof args?.rule_code !== 'string') return {}
+  return {
+    reason: t(`cartoProblem_${args.rule_code}`, {
+      detail: typeof args.detail === 'string' ? args.detail : '',
+      defaultValue: typeof args.message === 'string' ? args.message : args.rule_code,
+    }),
+  }
 }
 
 /**

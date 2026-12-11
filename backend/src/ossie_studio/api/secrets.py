@@ -33,6 +33,7 @@ from ossie_studio.crypto import CryptoService, SecretValue
 from ossie_studio.deps import ConnDep, get_crypto
 from ossie_studio.errors import ApiError
 from ossie_studio.imports.rest import SECRET_AUTH
+from ossie_studio.imports.secret_citations import db_imports_citing
 from ossie_studio.models import Secret, User
 from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.secretstore.access import (
@@ -65,6 +66,7 @@ from ossie_studio.secretstore.usages import (
     db_list_secret_usages,
     db_reset_status_for_secret,
 )
+from ossie_studio.spaces.service import list_visible_spaces
 
 log = structlog.get_logger(__name__)
 
@@ -314,12 +316,34 @@ async def _delete(
 # --- L'administrateur : les secrets sans propriétaire ------------------------------------
 
 
+async def _with_citing_imports(
+    conn: asyncpg.Connection, user: User, rows: list[dict[str, object]]
+) -> None:
+    """Pour un secret au partage jamais réglé, les imports publiés qui le citent (ticket
+    666d7d9a, décision A de Gael du ticket 1491e6ba) : l'administrateur sait, avant tout
+    refus, quels imports attendent le réglage du partage. Lus dans l'index des documents
+    (`imports/secret_citations.py`). Seuls ceux des espaces qu'il voit sont nommés
+    (`cited_by` : espace, branche, cible, import) ; les autres sont seulement comptés
+    (`cited_elsewhere`)."""
+    unsettled = [str(row["slug"]) for row in rows if row["sharing_unsettled"]]
+    citing = await db_imports_citing(conn, unsettled)
+    if not citing:
+        return
+    visible = {space.id for space in await list_visible_spaces(conn, user)}
+    for row in rows:
+        found = citing.get(str(row["slug"]), [])
+        if found:
+            row["cited_by"] = [c.payload() for c in found if c.space_id in visible]
+            row["cited_elsewhere"] = sum(1 for c in found if c.space_id not in visible)
+
+
 @router.get("")
-async def list_secrets(conn: ConnDep, _: SecretsRead, category: str = "") -> dict[str, object]:
+async def list_secrets(conn: ConnDep, user: SecretsRead, category: str = "") -> dict[str, object]:
     # Filtre optionnel par catégorie ; catégorie inconnue → refus explicite.
     _require_known_category(category)
     secrets = await db_list_secrets(conn, None, category.strip())
     rows = [{**_payload(s), "used_by": await db_count_secret_usages(conn, s.slug)} for s in secrets]
+    await _with_citing_imports(conn, user, rows)
     return {
         "secrets": rows,
         "categories": SECRET_CATEGORIES,

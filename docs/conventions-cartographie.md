@@ -193,6 +193,47 @@ referentiels:
 - l'agent lit le lien dans `read_schema` (`x-referentiel` sur la propriété,
   `extras.referentiels`).
 
+### Identifiant généré (epic d7de066e, ticket 7734ac1c)
+
+La règle qui calcule la clé des objets créés d'un type, activable type par type, dans le
+même fichier d'extension (section `identifiant`) :
+
+```yaml
+identifiant:
+  actif: true
+  formule: upper(slugify(concat([get(type(), "trigram"), "-", padleft(sequence("flx"), 5, "0")])))
+```
+
+- `formule` : une expression JSLT (moteur urban-json) avec trois fonctions d'Ossie,
+  `sequence("<compteur>")`, `object(<clé>, <type ou null>)` et `type()`
+  (`cartographie/key_rules.py`) ; une règle désactivée garde sa formule ;
+- réglée dans le Résumé de la fiche du type (bloc « Identifiant généré » : case, formule,
+  « Tester » sur un objet du type, par l'aperçu qui ne tire aucun numéro), enregistrée
+  avec le type ; à la première activation, l'écran préremplit la formule ci-dessus avec
+  le trigramme du type ;
+- une formule qui ne s'analyse pas, ou une règle active sans formule, est refusée
+  (`type_invalid`, problème `key_rule_*` sur `formule`) ; un écrivain qui réécrit le type
+  sans la règle la garde ; l'agent la lit et l'écrit dans `carto_type` (`x-identifiant`) ;
+- changer ou désactiver la règle ne touche à aucune clé existante.
+
+À la création d'un objet d'un type à règle active (ticket bf0709ed,
+`cartographie/key_generation.py`) :
+
+- la clé ne se saisit pas : le champ, en lecture seule, montre l'aperçu de la formule (numéro
+  fictif `0`), relu quand la saisie s'arrête ; la création l'envoie vide ;
+- à l'enregistrement, la formule est évaluée une fois sur l'objet tel qu'il est rempli, puis
+  la clé obtenue est cherchée dans le type (vue de la personne, fichiers compris) ; prise,
+  la formule entière est réévaluée (nouveaux numéros). Deux essais de suite qui donnent la
+  même clé : refus « identifiant déjà pris » (`key_rule_key_taken`) ; au plus autant
+  d'essais que de clés du type, plus un (`key_rule_attempts`) ;
+- refus, rien d'écrit : la formule ne s'évalue pas (`key_rule_failed`, avec la raison du
+  refus de la règle), la clé n'a pas la forme d'une clé (`key_rule_key_invalid`) ;
+- même calcul pour l'écran (fiche de création, « Relier », « Rattacher »), l'API (création
+  sans clé) et les agents (`carto_objet` créé sans `key` dans l'identité) ; une clé envoyée
+  est gardée telle quelle ; les imports ne calculent rien (leur formule vit dans le template
+  de l'import, ticket b2dbad17 : voir `conventions-imports.md`) ;
+- dans une formule, `object()` accepte aussi `type/CLÉ` (l'extrémité d'une relation).
+
 ## Un objet, une relation
 
 Un fichier par objet : `cartographie/objets/<slug du type>/<clé en minuscules>.yaml`.

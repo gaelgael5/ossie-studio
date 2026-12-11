@@ -1,0 +1,56 @@
+semantic_model:
+- datasets:
+  - description: Un colis à expédier.
+    fields:
+    - description: Numéro du colis
+      expression:
+        dialects:
+        - dialect: ANSI_SQL
+          expression: Numero
+      name: Numero
+    - expression:
+        dialects:
+        - dialect: ANSI_SQL
+          expression: AdresseId
+      name: AdresseId
+    - expression:
+        dialects:
+        - dialect: ANSI_SQL
+          expression: Poids
+      label: Poids (kg)
+      name: Poids
+    name: Colis
+    primary_key:
+    - Numero
+    source: raw:depot-essai/colis.schema.yaml
+  - fields:
+    - expression:
+        dialects:
+        - dialect: ANSI_SQL
+          expression: Id
+      name: Id
+    - expression:
+        dialects:
+        - dialect: ANSI_SQL
+          expression: Ville
+      name: Ville
+    name: Adresse
+    primary_key:
+    - Id
+    source: raw:depot-essai/adresse.schema.yaml
+  metrics:
+  - expression:
+      dialects:
+      - dialect: ANSI_SQL
+        expression: SUM(Colis.Poids)
+    name: poids_total
+  name: expedition
+  relationships:
+  - from: Colis
+    from_columns:
+    - AdresseId
+    name: colis_adresse
+    to: Adresse
+    to_columns:
+    - Id
+version: 0.1.1

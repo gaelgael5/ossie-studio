@@ -5,6 +5,8 @@ import asyncio
 from typing import Any
 
 from ossie_studio.databases.base import (
+    CATALOG_QUERY_TIMEOUT_SECONDS,
+    CATALOG_TIMEOUT,
     CatalogColumn,
     CatalogObject,
     CatalogRead,
@@ -14,6 +16,7 @@ from ossie_studio.databases.base import (
     DbFormField,
     DbIdentity,
     DbTable,
+    timeout_seconds,
 )
 from ossie_studio.databases.catalog_build import fk_groups, grouped_keys
 
@@ -306,8 +309,17 @@ class SnowflakeEngine(DatabaseEngine):
     pouvoir éprouver une connexion sans clé privée). Lecture de métadonnées
     uniquement. Non éprouvable dans cet environnement (pilote absent)."""
 
-    def _connect(self, params: dict[str, str], secret_value: str) -> Any:  # pragma: no cover
+    def _connect(
+        self, params: dict[str, str], secret_value: str, *, query_timeout: float | None = None
+    ) -> Any:
+        """`query_timeout` : délai de chaque requête de la session (lecture du catalogue,
+        ticket 098123c3), appliqué par Snowflake, qui annule la requête."""
         connector = _driver()
+        session = (
+            {"STATEMENT_TIMEOUT_IN_SECONDS": timeout_seconds(query_timeout)}
+            if query_timeout is not None
+            else {}
+        )
         try:
             return connector.connect(
                 account=params.get("account", ""),
@@ -316,6 +328,7 @@ class SnowflakeEngine(DatabaseEngine):
                 warehouse=params.get("warehouse") or None,
                 database=params.get("database") or None,
                 login_timeout=10,
+                **({"session_parameters": session} if session else {}),
                 **auth_kwargs(secret_value),
             )
         except Exception as exc:
@@ -359,9 +372,10 @@ class SnowflakeEngine(DatabaseEngine):
         *,
         schemas: list[str] | None,
         exclusions: list[str] | None,
+        query_timeout: float = CATALOG_QUERY_TIMEOUT_SECONDS,
     ) -> CatalogRead:
-        def _work() -> CatalogRead:  # pragma: no cover - nécessite le pilote et une instance
-            cn = self._connect(params, secret_value)
+        def _work() -> CatalogRead:
+            cn = self._connect(params, secret_value, query_timeout=query_timeout)
             errors: list[tuple[str, str]] = []
             queries = 0
             try:
@@ -377,7 +391,10 @@ class SnowflakeEngine(DatabaseEngine):
                 def safe(sql: str, note: str) -> list[dict[str, Any]]:
                     try:
                         return q(sql)
-                    except Exception:
+                    except Exception as exc:
+                        if _statement_timed_out(exc):
+                            # Le délai n'est pas un refus de droits (ticket 098123c3).
+                            raise DbEngineError(CATALOG_TIMEOUT) from None
                         # Droits insuffisants (dépendances, clefs) : on signale, on continue.
                         errors.append((note, "insufficient_privilege"))
                         return []
@@ -514,11 +531,22 @@ class SnowflakeEngine(DatabaseEngine):
         )
 
 
+def _statement_timed_out(exc: Exception) -> bool:
+    """Requête annulée par le délai : 000630 (STATEMENT_TIMEOUT_IN_SECONDS de la session)
+    ou 000604 (requête annulée), état SQL 57014."""
+    if getattr(exc, "errno", None) in (604, 630) or getattr(exc, "sqlstate", None) == "57014":
+        return True
+    message = str(exc).lower()
+    return "timeout" in message and "canceled" in message
+
+
 def _query_error(exc: Exception) -> DbEngineError:
     """Échec d'une requête après une connexion réussie. Snowflake ouvre la
     session même si la base demandée n'existe pas ou n'est pas accessible : c'est
     la première requête qui échoue (090105 « no current database », 002003
     « does not exist or not authorized »)."""
+    if _statement_timed_out(exc):
+        return DbEngineError(CATALOG_TIMEOUT)
     message = str(exc).lower()
     if "current database" in message or "does not exist or not authorized" in message:
         return DbEngineError("db_not_found")

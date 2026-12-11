@@ -124,6 +124,15 @@ from ossie_studio.cartographie.gabarits import (
 from ossie_studio.cartographie.gabarits import check as check_gabarits
 from ossie_studio.cartographie.gabarits import cleaned as cleaned_gabarit
 from ossie_studio.cartographie.gabarits import problems as gabarit_problems
+from ossie_studio.cartographie.key_generation import generate_key, needs_key
+from ossie_studio.cartographie.key_rule_setting import (
+    KEY_RULE_KEY,
+    KeyRule,
+    parse_key_rule,
+    rule_problems,
+)
+from ossie_studio.cartographie.key_rule_setting import check as check_key_rule
+from ossie_studio.cartographie.key_rule_setting import normalized as normalized_key_rule
 from ossie_studio.cartographie.labels import (
     COMPONENT_KEY,
     LABELS_KEY,
@@ -259,6 +268,9 @@ class Cartographie:
     gabarits: dict[str, list[Gabarit]] = field(default_factory=dict)
     # Propriétés masquées dans les grilles des objets (ticket cfb749d4), par type.
     hidden: dict[str, list[str]] = field(default_factory=dict)
+    # Identifiant généré (epic d7de066e, ticket 7734ac1c), par type : la règle qui calcule
+    # la clé des objets créés, active ou non (une règle désactivée garde sa formule).
+    key_rules: dict[str, KeyRule] = field(default_factory=dict)
     # Réglages d'affichage par propriété (section `proprietes` du fichier d'extension,
     # toutes clés comprises : catégorie, contrôle…), par type (tickets 675c2a5a, 2cdb871a).
     settings: dict[str, dict[str, dict[str, Any]]] = field(default_factory=dict)
@@ -616,6 +628,7 @@ def read_cartographie(root: Path, cat: Catalog | None = None) -> Cartographie:
             presentations = parse_presentations(data)
             views = parse_views(data)
             gabarits = parse_gabarits(data)
+            key_rule = parse_key_rule(data)
             hidden = parse_hidden(data)
             settings = property_settings(data)
             definition = parse_definition(data)
@@ -637,6 +650,10 @@ def read_cartographie(root: Path, cat: Catalog | None = None) -> Cartographie:
         if gabarits:
             space.gabarits[slug] = gabarits
             space.problems.extend(gabarit_problems(rel, data))
+        if key_rule != KeyRule():
+            space.key_rules[slug] = key_rule
+            # Une formule écrite à la main qui ne s'analyse pas : signalée sur le fichier.
+            space.problems.extend(rule_problems(rel, key_rule))
         if hidden:
             space.hidden[slug] = hidden
         if settings:
@@ -919,6 +936,7 @@ def save_type(
     drop_removed: bool = False,
     hidden: list[str] | None = None,
     settings: Mapping[str, Mapping[str, Any]] | None = None,
+    key_rule: KeyRule | None = None,
 ) -> CartoType:
     """Crée ou modifie un type de l'espace. Le slug et `x-archimate` d'un type
     existant sont figés ; le libellé, les propriétés ajoutées et les standards de détail
@@ -938,7 +956,12 @@ def save_type(
     `settings` (ticket 2cdb871a) : les réglages par propriété envoyés par l'écran
     (section `proprietes` du fichier d'extension, hors catégorie), qui remplacent ceux
     du fichier ; None les garde. Ils suivent les renommages et retraits ; un contrôle
-    mal réglé est refusé avant toute écriture."""
+    mal réglé est refusé avant toute écriture.
+
+    `key_rule` (ticket 7734ac1c) : la règle de l'identifiant généré, qui remplace celle du
+    fichier ; None la garde (un agent ou un import qui réécrit le type sans elle). Une
+    formule qui ne s'analyse pas est refusée avant toute écriture. Aucune clé d'objet n'est
+    touchée."""
     cat = cat or catalog()
     space = read_cartographie(root, cat)
     current = space.types.get(ctype.slug)
@@ -1037,6 +1060,11 @@ def save_type(
         computed_problems = check_computed(extend_path(ctype.slug), computable, computed)
         if computed_problems:
             raise CartographieError("type_invalid", problems=computed_problems)
+    # Identifiant généré (ticket 7734ac1c) : refusé avant toute écriture s'il ne s'analyse pas.
+    before_key_rule = space.key_rules.get(ctype.slug, KeyRule())
+    after_key_rule = before_key_rule if key_rule is None else normalized_key_rule(key_rule)
+    if key_rule is not None:
+        check_key_rule(extend_path(ctype.slug), after_key_rule)
     # Règles par couple (ticket 692dcd89) : celles de la page Relations remplacent
     # celles du fichier ; sans elles, celles du fichier restent.
     before_relation_computed = space.relation_computed.get(ctype.slug, [])
@@ -1217,6 +1245,8 @@ def save_type(
             raise CartographieError("property_hidden_required", status=400, property=name)
     if after_hidden != before_hidden:
         write_extend_sections(root, ctype.slug, {HIDDEN_KEY: after_hidden or None})
+    if after_key_rule != before_key_rule:
+        write_extend_sections(root, ctype.slug, {KEY_RULE_KEY: after_key_rule.section()})
     # Étiquettes des liens (ticket 159bdc09) : suivent la propriété renommée,
     # disparaissent avec la propriété retirée.
     before_labels = space.labels.get(ctype.slug, [])
@@ -1467,6 +1497,10 @@ def save_object(
         obj, computed_problems = apply_computed(
             space, obj, rules, create=create, path=object_path(obj.type, obj.key)
         )
+    # Identifiant généré (ticket bf0709ed) : la création sans clé d'un type à règle active
+    # reçoit la clé de la formule, libre dans le type ; calculée une fois, figée ensuite.
+    if needs_key(space, obj, create=create):
+        obj = replace(obj, key=generate_key(root, space, obj))
     path = object_path(obj.type, obj.key)
     existing = space.objects.get(obj.ref)
     if create and (existing is not None or (root / path).exists()):

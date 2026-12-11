@@ -104,6 +104,14 @@ async function apiDownload(path: string, form: FormData): Promise<Blob> {
   return reached(() => response.blob())
 }
 
+/** Un fichier rendu par une lecture (GET) : la vue choisie pour la branche s'applique, comme
+ * pour `apiFetch` ; une erreur reste du JSON. */
+async function apiGetBlob(path: string): Promise<Blob> {
+  const response = await send(withDraftView(governancePath(path), 'GET'))
+  if (!response.ok) throw new ApiRequestError(apiErrorBody(await readJson(response), response.status), response.status)
+  return reached(() => response.blob())
+}
+
 export interface SessionUser {
   email: string
   role: string
@@ -1967,7 +1975,7 @@ export type AgentProfileBody = {
 
 export type FoundContract = {
   path: string
-  /** supported | unsupported (Swagger 2.0, WSDL 2.0) | invalid (mal formé) */
+  /** supported | unsupported (Swagger 2.0) | invalid (mal formé) */
   status: 'supported' | 'unsupported' | 'invalid'
   title: string
   version: string
@@ -2205,6 +2213,13 @@ export interface DomainDetail extends DomainSummary {
   /** Types de champ proposés (liste d'Ossie 0.3), servis par le serveur. */
   datatypes: string[]
 }
+/** Document Ossie complet d'un domaine (ticket 02705240) : ses datasets consultables, ou
+ * ses datasets virtuels. */
+export type DomainOssieKind = 'consultable' | 'virtual'
+/** Nom du fichier téléchargé, le même que celui que le serveur donne (validé par Gael). */
+export function ossieDocumentName(domain: string, kind: DomainOssieKind): string {
+  return kind === 'consultable' ? `${domain}.ossie.yaml` : `${domain}.virtuel.ossie.yaml`
+}
 export interface DomainLink {
   id: string
   kind: 'relationship' | 'reference'
@@ -2372,6 +2387,24 @@ export interface CartoTypeDetail {
   definition?: string
   /** Verrous du type (ticket 77515264). */
   verrous?: CartoTypeLocks
+  /** Identifiant généré (ticket 7734ac1c) : la règle, active ou non (une règle désactivée garde sa formule). */
+  identifiant?: CartoKeyRule
+  /** Ce qui ne va pas dans une formule écrite à la main (fichier d'extension). */
+  identifiant_problems?: { path: string; code: string; detail: string; field: string }[]
+}
+
+/** Identifiant généré d'un type (epic d7de066e, ticket 7734ac1c) : section `identifiant` du fichier d'extension. */
+export interface CartoKeyRule {
+  actif: boolean
+  formule: string
+}
+
+/** L'aperçu d'une règle d'identifiant (ticket 02199190) : la clé avec le numéro fictif, ou le refus. */
+export interface CartoKeyPreview {
+  key: string | null
+  key_valid: boolean
+  preview_number: string
+  error: { code: string; detail: string; message: string } | null
 }
 
 /** Verrous d'un type de la cartographie (ticket 77515264). */
@@ -5045,6 +5078,9 @@ export interface WsdlField {
   description: string
   restriction: WsdlRestriction | null
   fields: WsdlField[]
+  /** Un groupe cité mais absent du fichier (ticket dd80c797) : la ligne « champs du
+   * groupe », son nom (`name`, `type`) marqué « non décrit ». Absent sinon. */
+  group?: boolean
 }
 
 export type WsdlDerivation = 'extension' | 'restriction' | 'type' | ''
@@ -5073,7 +5109,14 @@ export interface WsdlMessage {
   /** Message cité mais absent du fichier. */
   undescribed: boolean
   parts: { name: string; type: ReadableTypeText; structure: WsdlStructure | null }[]
+  /** WSDL 2.0 (ticket 9ea15661) : contenu spécial (`#any`, `#none`, `#other`), sans parties. */
+  content?: WsdlContent
 }
+
+export type WsdlContent = 'any' | 'none' | 'other'
+
+/** Motifs d'échange WSDL 2.0 de la norme (`wsdlReadable.pattern.*`). */
+export const WSDL_PATTERNS = ['in-out', 'in-opt-out', 'in-only', 'robust-in-only', 'out-in', 'out-opt-in', 'out-only', 'robust-out-only'] as const
 
 export interface WsdlOperation {
   name: string
@@ -5085,6 +5128,10 @@ export interface WsdlOperation {
   input: WsdlMessage | null
   output: WsdlMessage | null
   faults: WsdlMessage[]
+  /** WSDL 2.0 : le motif d'échange (un de `WSDL_PATTERNS`, ou l'URI d'un autre motif). */
+  pattern?: string
+  /** WSDL 2.0 : opération reçue d'une interface étendue, qui la déclare. */
+  inherited?: string
 }
 
 export interface WsdlView {
@@ -5096,6 +5143,8 @@ export interface WsdlView {
   types: WsdlType[]
   /** Fichiers cités sans être lus. */
   imports: string[]
+  /** « 2.0 » pour un WSDL 2.0 (ticket 9ea15661) ; absent pour un WSDL 1.1. */
+  version?: string
 }
 
 // Lecture facile Avro (ticket c25b606e) : `backend/src/ossie_studio/contrats/pdf/avro.py`.
@@ -5542,6 +5591,10 @@ export interface ReferentielModelPreview {
   values: number
   valid: number
   removed: { property: string; values: number }[]
+  /** Ticket fdc18553 : les propriétés renommées, à toute profondeur (chemins
+   *  « parent › enfant », « [] » pour les éléments d'une liste) ; leurs valeurs
+   *  gardent leur donnée sous le nouveau nom. Absent d'un serveur plus ancien. */
+  renamed?: { from: string; to: string; values: number }[]
   problems: ReferentielProblem[]
   problem_count: number
   duplicates: string[]
@@ -5791,12 +5844,23 @@ export interface ImportTrial {
 
 /** Un en-tête en double, la colonne lue sous un autre nom (ticket a05d54fb) ;
  * `position` : son rang dans le fichier, 1 = la première. */
-export interface ImportReadingNote {
+export interface ImportHeaderRenamedNote {
   code: 'header_renamed'
   column: string
   renamed: string
   position: number
 }
+
+/** Des lignes ont des cellules non vides au-delà des `columns` colonnes de l'en-tête, non
+ * lues (ticket bc637374) : `lines`, les premières (numéros de ligne), `count`, leur nombre. */
+export interface ImportExtraCellsNote {
+  code: 'extra_cells'
+  lines: number[]
+  count: number
+  columns: number
+}
+
+export type ImportReadingNote = ImportHeaderRenamedNote | ImportExtraCellsNote
 
 export interface ImportModelCiting {
   slug: string
@@ -5931,6 +5995,21 @@ export type SecretRow = {
   /** Secret d'import dont le partage n'a jamais été réglé (décision de Gael, ticket
    * 1491e6ba) : la page Secrets le marque pour que l'administrateur le règle. */
   sharing_unsettled?: boolean
+  /** Pour un secret au partage jamais réglé (ticket 666d7d9a) : les imports publiés qui le
+   * citent, dans les espaces que la personne voit ; les autres sont seulement comptés. */
+  cited_by?: SecretCitingImport[]
+  cited_elsewhere?: number
+}
+
+/** Un import publié qui cite un secret : où, sa cible (référentiel ou type de la
+ * cartographie), ce qui le porte, son slug et son libellé (ticket 666d7d9a). */
+export type SecretCitingImport = {
+  space: string
+  branch: string
+  target: 'referentiel' | 'cartographie'
+  owner: string
+  import: string
+  label: string
 }
 
 type SecretCatalog = {
@@ -5964,6 +6043,10 @@ interface SaveOptions {
   create?: boolean
 }
 const createFlag = (options?: SaveOptions) => (options?.create ? '?create=true' : '')
+
+// La branche que montre l'écran, en paramètre d'adresse (ticket 37b89b0f) ; rien sans elle.
+const branchParam = (sep: '?' | '&', branchId?: string | null) =>
+  branchId ? `${sep}branch_id=${encodeURIComponent(branchId)}` : ''
 
 /** Le chemin d'un contrat dans l'API de l'espace Contrats. */
 function contratPath(spaceId: string, branchId: string, key: string): string {
@@ -6922,6 +7005,8 @@ export const api = {
     hidden?: string[],
     // Ticket 2cdb871a : réglages par propriété (contrôle…) ; absents, ceux du fichier restent.
     proprietes?: Record<string, Record<string, unknown>>,
+    // Ticket 7734ac1c : l'identifiant généré ; absent, celui du fichier reste.
+    identifiant?: CartoKeyRule,
   ) =>
     apiFetch<CartoTypeDetail & { revision: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}`,
@@ -6938,8 +7023,21 @@ export const api = {
           ...(dropRemoved ? { drop_removed: true } : {}),
           ...(hidden ? { hidden } : {}),
           ...(proprietes ? { proprietes } : {}),
+          ...(identifiant ? { identifiant } : {}),
         }),
       },
+    ),
+  // Ticket 02199190 : la clé que donnerait une règle d'identifiant pour un objet du type
+  // (formule absente : celle enregistrée), sans tirer de numéro.
+  previewCartoKeyRule: (
+    spaceId: string,
+    branchId: string,
+    slug: string,
+    body: { formula?: string; key?: string; object?: { name?: string; documentation?: string; properties?: Record<string, unknown>; source?: string | null; target?: string | null } },
+  ) =>
+    apiFetch<CartoKeyPreview>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}/identifiant/apercu`,
+      { method: 'POST', body: JSON.stringify(body) },
     ),
   // Ticket f16cdab5 : les valeurs saisies d'une propriété dans les objets du type.
   getCartoPropertyValues: (spaceId: string, branchId: string, slug: string, property: string) =>
@@ -8158,6 +8256,11 @@ export const api = {
     apiFetch<DomainDetail>(
       `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}`,
     ),
+  // Document Ossie complet du domaine, assemblé à la demande et jamais écrit (ticket 02705240).
+  getDomainOssieDocument: (spaceId: string, branchId: string, name: string, kind: DomainOssieKind) =>
+    apiGetBlob(
+      `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}/ossie-document?kind=${kind}`,
+    ),
   // `view` impose la vue lue (cliché d'un diagramme de datasets, ticket 91a40b5e) : la version
   // publiée pour le prendre, le brouillon pour le recalculer à la publication.
   getDomainDiagram: (spaceId: string, branchId: string, name: string, view?: SnapshotSource) =>
@@ -8382,6 +8485,11 @@ export const api = {
     apiFetch<{ title: string }>('/api/app-title', { method: 'PUT', body: JSON.stringify({ title }) }),
   savePublicUrl: (publicUrl: string) =>
     apiFetch<PublicUrlState>('/api/public-url', { method: 'PUT', body: JSON.stringify({ public_url: publicUrl }) }),
+  /** Adresses internes admises des imports par API (ticket 5172f09c) : noms d'hôte,
+   * adresses IP ou plages d'un réseau privé ; vide, adresses publiques seulement. */
+  getImportApiHosts: () => apiFetch<{ hosts: string[] }>('/api/import-api-hosts'),
+  saveImportApiHosts: (hosts: string[]) =>
+    apiFetch<{ hosts: string[] }>('/api/import-api-hosts', { method: 'PUT', body: JSON.stringify({ hosts }) }),
   setSetting: (key: string, value: number) =>
     apiFetch<AppSetting>(`/api/settings/${encodeURIComponent(key)}`, {
       method: 'PUT',
@@ -8543,14 +8651,16 @@ export const api = {
       `/api/spaces/${spaceId}/branches/${branchId}/versions/${number}/restore`,
       { method: 'POST', body: JSON.stringify({ created_lost: createdLost }) },
     ),
-  getRailmap: (spaceId: string, limit: number) =>
-    apiFetch<RailMapData>(`/api/spaces/${spaceId}/railmap?limit=${limit}`),
+  /** `branchId` : la branche que montre l'écran, dont les commits non publiés sont
+   * dessinés (ticket 37b89b0f) ; sans elle, la branche regardée enregistrée. */
+  getRailmap: (spaceId: string, limit: number, branchId?: string | null) =>
+    apiFetch<RailMapData>(`/api/spaces/${spaceId}/railmap?limit=${limit}${branchParam('&', branchId)}`),
   getMermaidTheme: () => apiFetch<ExportTheme>('/api/settings/export-theme/mermaid'),
   setMermaidTheme: (colors: Record<string, string>) =>
     apiFetch<ExportTheme>('/api/settings/export-theme/mermaid', { method: 'PUT', body: JSON.stringify({ colors }) }),
   resetMermaidTheme: () => apiFetch<ExportTheme>('/api/settings/export-theme/mermaid', { method: 'DELETE' }),
-  getCommit: (spaceId: string, sha: string) =>
-    apiFetch<CommitDetails>(`/api/spaces/${spaceId}/commits/${encodeURIComponent(sha)}`),
+  getCommit: (spaceId: string, sha: string, branchId?: string | null) =>
+    apiFetch<CommitDetails>(`/api/spaces/${spaceId}/commits/${encodeURIComponent(sha)}${branchParam('?', branchId)}`),
   createSpace: (body: { name: string; slug: string; connection_id: string; repo_url: string }) =>
     apiFetch<GitSpace & { probe: unknown }>('/api/spaces', {
       method: 'POST',
@@ -8936,6 +9046,9 @@ export interface ImportsApi {
   itemPath?: (ref: string) => string
   /** Clés de cache que rend périmées un import abouti (ce que la cible affiche). */
   invalidates: string[]
+  /** Le catalogue de fonctions de l'éditeur du template, s'il est plus large que celui des
+   * imports (cartographie : `sequence`, `object`, `type`, ticket b2dbad17). */
+  catalogUrl?: string
   list: () => Promise<{ imports: ReferentielImportSummary[] }>
   get: (slug: string) => Promise<ReferentielImportDetail>
   create: (body: { label: string; slug: string; format: ImportFormat }) => Promise<ReferentielImportDetail>
@@ -8990,12 +9103,13 @@ export interface ImportsApi {
 
 export function importsApi(
   base: string,
-  options: { invalidates?: string[]; screen?: string; itemPath?: (ref: string) => string } = {},
+  options: { invalidates?: string[]; screen?: string; itemPath?: (ref: string) => string; catalogUrl?: string } = {},
 ): ImportsApi {
   const one = (slug: string, rest = '') => `${base}/${encodeURIComponent(slug)}${rest}`
   return {
     base,
     itemPath: options.itemPath,
+    catalogUrl: options.catalogUrl,
     runPath: (slug, runId) => `${options.screen ?? ''}/imports/${encodeURIComponent(slug)}/executions/${runId}`,
     invalidates: options.invalidates ?? [],
     list: () => apiFetch(base),
@@ -9085,6 +9199,9 @@ export function cartoImports(spaceId: string, branchId: string, typeSlug: string
     invalidates: ['carto-objects', 'carto-types', 'carto-type', 'carto-object'],
     screen: `/cartographie/types/${encodeURIComponent(typeSlug)}`,
     itemPath: (ref) => `/cartographie/objets/${cartoRefPath(ref)}`,
+    // Le template d'un import de la cartographie peut calculer la clé (ticket b2dbad17) :
+    // l'éditeur propose `sequence`, `object` et `type`, comme pour la règle d'un type.
+    catalogUrl: '/api/jslt-functions/identifiants',
   })
 }
 

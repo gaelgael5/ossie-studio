@@ -645,7 +645,8 @@ def detect_format(filename: str, raw: bytes) -> str | None:
         return FORMAT_OPENAPI
     if graphql.sniff_contract(filename, raw) is not None:
         return FORMAT_GRAPHQL
-    if wsdl.sniff_contract(filename, raw) == wsdl.CONTRACT_WSDL:
+    # WSDL 1.1 ou 2.0 (ticket 9ea15661) : le même format, le même lecteur.
+    if wsdl.sniff_contract(filename, raw) in (wsdl.CONTRACT_WSDL, wsdl.CONTRACT_WSDL20):
         return FORMAT_WSDL
     if avro.sniff_contract(filename, raw) is not None:
         return FORMAT_AVRO

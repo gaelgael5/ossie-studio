@@ -56,6 +56,7 @@ from ossie_studio.referentiels.repo import (
     REFERENTIELS_DIR,
     Referentiel,
     delete_referentiel,
+    follow_import_renames,
     is_internal,
     model_path,
     model_settings_after,
@@ -452,6 +453,8 @@ async def save_model(
         values, _removed = adapt_values(body.model, current.values, current.model)
         saved = write_referentiel(root, name, body.model, values, create=False)
         write_model_settings(root, name, settings)
+        # Les imports déclarés suivent les renommages (Gael, 11/12/2026, ticket fdc18553).
+        follow_import_renames(root, name, current.model, body.model)
         return saved, _settings_and_icons(root, name)
 
     (ref, (settings, icons)), revision = await write_in(target, f"modèle de {name}", write)

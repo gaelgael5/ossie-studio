@@ -15,6 +15,7 @@ import { useWorkspace } from '../workspace'
 import { DomainDiagrams } from './AddedDiagrams'
 import { DomainLinks } from './DomainLinks'
 import { DomainMetrics } from './DomainMetrics'
+import { DomainOssieDownload } from './DomainOssieDocument'
 import { ManualDatasetDialog } from './ManualDatasetDialog'
 import { RenameDatasetDialog } from './RenameDatasetDialog'
 import { LinkReferentielDialog, ReferentielLinkCell } from '../curation/ReferentielLink'
@@ -783,6 +784,7 @@ function DomainScreen({ spaceId, branchId, name }: { spaceId: string; branchId: 
               {t('domainEdit')}
             </button>
           ) : null}
+          {domain ? <DomainOssieDownload spaceId={spaceId} branchId={branchId} domain={domain} onError={setMessages} /> : null}
           {canDeleteDomain ? (
             <button type="button" className="btn" onClick={() => setConfirmDelete(true)}>
               {t('domainDelete')}

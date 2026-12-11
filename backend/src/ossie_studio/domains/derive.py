@@ -37,6 +37,7 @@ from ossie_studio.domains.documents import (
 from ossie_studio.parsers.conventions import schema_key
 from ossie_studio.sources.explorer_graph import ReferenceGraph
 from ossie_studio.sources.referentiel_links import link_of
+from ossie_studio.sources.sql_extract import table_keys
 
 AssetKey = tuple[str, str]  # (source, fichier de l'asset)
 
@@ -198,8 +199,15 @@ def _fk_column(prop: dict[str, Any], target_key: AssetKey) -> str:
     entries = refs if isinstance(refs, list) else [refs] if isinstance(refs, dict) else []
     wanted = schema_key(target_key[1]).casefold()
     for entry in entries:
-        table = str(entry.get("table") or "").casefold()
-        if table in (wanted, wanted.replace("-", "_")) or table.replace("_", "-") == wanted:
+        given = str(entry.get("table") or "")
+        table = given.casefold()
+        # La clé d'un objet d'une base garde le point entre schéma et objet (ticket
+        # 37a9e957) : `RAW.SALES_ORDERS` vise `raw.sales-orders`, pas `raw-sales.orders`.
+        if (
+            wanted in table_keys(given)
+            or table in (wanted, wanted.replace("-", "_"))
+            or table.replace("_", "-") == wanted
+        ):
             return str(entry.get("column") or "")
     return str(entries[0].get("column") or "") if len(entries) == 1 else ""
 

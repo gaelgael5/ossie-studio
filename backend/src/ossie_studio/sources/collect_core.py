@@ -401,12 +401,15 @@ def run_collection(
                 plan.statuses[source] = STATUT_ERREUR
             _carry_failed_entries(plan.manifest, previous, group)
             continue
-        # Deux objets distincts pour une même clé (« URL » et « Url », `RAW.SALES_ORDERS`
-        # et `RAW_SALES.ORDERS`) : tous les fichiers du groupe sont en erreur et rien
-        # n'est écrit, comme pour un schéma non conforme (tickets 9b0ebec0, 37a9e957).
-        # Écrire le premier ou le dernier ferait disparaître l'autre sans rien dire ;
-        # les départager par un suffixe changerait la forme des clés, que citent les
-        # assets et les domaines : décision laissée à Gael.
+        # Deux objets distincts pour une même clé (« URL » et « Url », les tables `Order`
+        # et `order` d'un même schéma) : tous les fichiers du groupe sont en erreur et
+        # rien n'est écrit, comme pour un schéma non conforme (tickets 9b0ebec0,
+        # 37a9e957). Écrire le premier ou le dernier ferait disparaître l'autre sans rien
+        # dire ; un suffixe tiré de l'ordre de lecture changerait l'identité d'un objet
+        # d'une collecte à l'autre (interdit). Les objets d'une base gardent le point
+        # entre schéma et objet (`RAW.SALES_ORDERS` et `RAW_SALES.ORDERS` sont deux
+        # objets, décision de Gael du 11/12/2026) : seules la casse et la ponctuation à
+        # l'intérieur d'un même nom (`a-b` et `a_b`) les confondent encore.
         collision = _key_collision(objects)
         if collision:
             for source in sorted(group):

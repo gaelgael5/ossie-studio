@@ -34,7 +34,7 @@ from ossie_studio.connections.service import (
     resolve_connection_token,
 )
 from ossie_studio.crypto import CryptoService
-from ossie_studio.databases.base import DbEngineError
+from ossie_studio.databases.base import CATALOG_TIMEOUT, DbEngineError
 from ossie_studio.databases.registry import get_engine
 from ossie_studio.databases.salesforce import SESSION_REFUSED, TOKEN_REVOKED
 from ossie_studio.databases.salesforce_service import open_session
@@ -464,6 +464,10 @@ def collect_error(code: str) -> SourceError:
         # Fichier du code descendu disparu pendant la lecture (ticket 96ac63ca) : la
         # collecte s'arrête sans rien écrire plutôt que d'inscrire un raw tronqué.
         return SourceError("collect_source_changed", 409)
+    if code == CATALOG_TIMEOUT:
+        # Requête de catalogue d'une base sans réponse dans le délai (ticket 098123c3) :
+        # rien n'est écrit, le verrou de la source est rendu.
+        return SourceError(CATALOG_TIMEOUT, 504)
     if code == "branch_behind":
         return SourceError("collect_branch_behind", 409)
     if code == "branch_not_found":

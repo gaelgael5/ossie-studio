@@ -159,11 +159,13 @@ def parse_ast(source: str) -> JsltBase:
     return ast
 
 
-def compile_template(source: str) -> Template:
+def compile_template(source: str, registry: FunctionRegistry | None = None) -> Template:
     """Compile le template et refuse les fonctions absentes du catalogue ; tout le
-    reste du langage est admis (ticket 2d39db17, plus de profil restrictif)."""
+    reste du langage est admis (ticket 2d39db17, plus de profil restrictif).
+    `registry` : un catalogue plus large que celui des imports (les imports d'un type de
+    la cartographie admettent `sequence`, `object` et `type`, ticket b2dbad17)."""
     ast = parse_ast(source)
-    violations = unknown_functions(ast, function_registry())
+    violations = unknown_functions(ast, registry or function_registry())
     if violations:
         raise UnknownFunctionError(violations)
     return Template(source, ast)

@@ -111,6 +111,20 @@ describe('SpaceDetailPage : aucune branche regardée enregistrée', () => {
     await waitFor(() => expect(calls).toContain('PUT /api/spaces/s1/branches/viewed'))
   })
 
+  // Ticket 37b89b0f : l'onglet Historique porte sur la branche montrée, enregistrée ou non.
+  it.each([
+    ['rien d’enregistré', [MAIN], null, 'b1'],
+    ['branche enregistrée puis supprimée', [MAIN, WORK], 'disparue', 'b1'],
+    ['branche enregistrée et valide', [MAIN, WORK], 'b2', 'b2'],
+  ])('onglet Historique, %s : le dessin porte sur la branche montrée', async (_, branches, viewed, shown) => {
+    await i18n.changeLanguage('fr')
+    const calls = stub(branches, viewed)
+    renderPage()
+    expect(await shownBranch()).toBe(shown)
+    await userEvent.click(screen.getByRole('tab', { name: 'Historique' }))
+    await waitFor(() => expect(calls).toContain(`GET /api/spaces/s1/railmap?limit=200&branch_id=${shown}`))
+  })
+
   it('branche regardée enregistrée et valide : elle fait foi', async () => {
     await i18n.changeLanguage('fr')
     const calls = stub([MAIN, WORK], 'b2')

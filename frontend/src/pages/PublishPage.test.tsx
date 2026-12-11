@@ -118,6 +118,7 @@ function mockApi(
     restore?: unknown
     restoreError?: { status: number; body: unknown }
     publishError?: { status: number; body: unknown }
+    acceptError?: { status: number; body: unknown }
     /** La réponse de « Publier » attend cette promesse (calcul des fiches en cours). */
     publishGate?: Promise<void>
     progress?: unknown
@@ -132,6 +133,10 @@ function mockApi(
       let body: unknown = {}
       if (method === 'POST' && path.endsWith('/draft/archive') && options.restoreError) {
         const { status, body: error } = options.restoreError
+        return Promise.resolve({ ok: false, status, text: () => Promise.resolve(JSON.stringify(error)) })
+      }
+      if (method === 'POST' && path.endsWith('/review/accept') && options.acceptError) {
+        const { status, body: error } = options.acceptError
         return Promise.resolve({ ok: false, status, text: () => Promise.resolve(JSON.stringify(error)) })
       }
       if (method === 'POST' && path.endsWith('/draft/publish') && options.publishError) {
@@ -703,6 +708,36 @@ describe('PublishPage', () => {
     expect(await screen.findByText('Publication fusionnée sur work/principale.')).toBeInTheDocument()
     expect(calls.some((c) => c.method === 'POST' && c.path.endsWith('/review/accept'))).toBe(true)
   })
+
+  it.each([
+    [['draft_changed'], 'Le brouillon de traitement a changé pendant l’acceptation : vérifiez puis acceptez de nouveau.'],
+    [['validation_errors'], 'La publication n’est pas possible pour l’instant (voir ce qui bloque).'],
+  ])(
+    'traitement : « Accepter » refusé (%s), le message dit pourquoi (décision de Gael, ticket 74096333)',
+    async (reasons, message) => {
+      const first = { ...PUBLICATION, position: 1, author: 'a@x.org', files: 1, reviewer: 'moi', processable: false }
+      const review = {
+        publication: first,
+        started_at: '2026-11-29T12:00:00Z',
+        files: [],
+        corrections: 0,
+        golden: { ok: true, reasons: [], conflicts: [] },
+      }
+      mockApi(
+        { ok: false, reasons: ['publication_queue'], conflicts: [], queue: 1 },
+        {
+          queue: { base: 'work/principale', items: [first], review_blocked: [], review },
+          acceptError: { status: 409, body: { error: 'publish_not_ready', error_args: { reasons } } },
+        },
+      )
+      const user = userEvent.setup()
+      renderPage()
+      const panel = await screen.findByRole('region', { name: 'Traitement de la publication' })
+      await user.click(within(panel).getByRole('button', { name: 'Accepter et fusionner sur work/principale' }))
+      expect(await within(panel).findByText(message)).toBeInTheDocument()
+      expect(screen.queryByText('Publication fusionnée sur work/principale.')).toBeNull()
+    },
+  )
 
   it('bloc Sources : la vue par source, chargée à l’ouverture ; le titre ouvre la fusion, que le serveur dit en lecture seule ou non (tickets 173c6ed6, 1e5b3664)', async () => {
     const calls = mockApi({ ok: true, reasons: [], conflicts: [] })

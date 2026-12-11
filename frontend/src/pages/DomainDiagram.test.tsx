@@ -110,7 +110,7 @@ function Address() {
 /** Ouvre la page d'un domaine ; `served.diagram` est ce que le serveur rend au moment de
  * l'appel, les tests le changent pour simuler une modification faite ailleurs. */
 function setup(url: string, diagram: unknown = DIAGRAM, capabilities = ['curation:read', 'curation:write']) {
-  const served = { diagram, detail: DETAIL as unknown, refuse: false, snapshots: null as unknown }
+  const served = { diagram, detail: DETAIL as unknown, refuse: false, snapshots: null as unknown, failure: null as null | { status: number; body: unknown } }
   const calls: string[] = []
   const writes: { method: string; path: string; body: unknown }[] = []
   vi.stubGlobal(
@@ -124,6 +124,9 @@ function setup(url: string, diagram: unknown = DIAGRAM, capabilities = ['curatio
       if (method !== 'GET' && served.refuse) {
         status = 403
         body = { error: 'forbidden', error_args: {} }
+      } else if (method !== 'GET' && served.failure) {
+        status = served.failure.status
+        body = served.failure.body
       } else if (path === '/api/session') body = { authenticated: true, capabilities }
       else if (path === `${BASE}/expedition/diagram`) body = served.diagram
       else if (path === `${BASE}/expedition/datasets/Colis/diagram`) body = DATASET_DIAGRAM
@@ -393,7 +396,8 @@ describe('Diagramme d’un domaine', () => {
     const apply = vi.fn()
     expect(emit(element, 'urban-class-request', { action: 'remove', args: { id: 'Colis' }, apply }).defaultPrevented).toBe(true)
     expect(apply).not.toHaveBeenCalled()
-    expect(screen.getByText('Ce diagramme est une vue : seule la place des boîtes se modifie ici.')).toBeInTheDocument()
+    // Le message renvoie à la curation et à la fiche du dataset (ticket 9493835b).
+    expect(screen.getByText(STRUCTURE_ELSEWHERE)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Enregistrer la mise en page' })).toBeDisabled()
     expect(element.sources).toHaveLength(1)
     expect(writes).toEqual([])
@@ -438,11 +442,244 @@ describe('Diagramme d’un domaine', () => {
     expect(screen.getByRole('button', { name: 'Clichés exposés (0)' })).toBeInTheDocument()
   })
 
+  // Ticket d3278ec4 : exposer un diagramme de datasets demande de pouvoir modifier les
+  // domaines ; le serveur le dit (`can_expose`). Une lectrice des domaines voit la liste
+  // des clichés exposés, en lecture, sans « Exposer », « Recadrer » ni « Supprimer ».
+  const SNAPSHOT = {
+    id: '11111111-1111-4111-8111-111111111111',
+    state: 'ok',
+    path: '/public/cliches/11111111-1111-4111-8111-111111111111.png',
+    format: 'png',
+    view: null,
+    view_name: null,
+    frame: { cx: 0, cy: 0, width: 800, height: 600, zoom: 1 },
+    created_at: '2026-12-10T10:00:00+00:00',
+    computed_at: '2026-12-10T10:00:00+00:00',
+    last_loaded_at: null,
+    pointed: true,
+  }
+  it.each([
+    ['du domaine', '/domaines/expedition?vue=diagramme'],
+    ['d’un dataset et de ses voisins', '/domaines/expedition?vue=diagramme&dataset=Colis'],
+  ])('d3278ec4 : lectrice des domaines, diagramme %s : liste en lecture, ni Exposer, ni Recadrer, ni Supprimer', async (_label, url) => {
+    const { served } = setup(url, DIAGRAM, ['curation:read'])
+    served.snapshots = { items: [SNAPSHOT], can_expose: false, published: true, frame: {}, formats: ['png', 'svg'] }
+    await drawn()
+    await userEvent.click(await screen.findByRole('button', { name: 'Clichés exposés (1)' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByRole('button', { name: 'Copier le lien' })).toBeInTheDocument()
+    expect(within(dialog).queryByRole('button', { name: 'Recadrer' })).toBeNull()
+    expect(within(dialog).queryByRole('button', { name: 'Supprimer' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Exposer sur un site tiers' })).toBeNull()
+  })
+
+  it('d3278ec4 : qui peut modifier les domaines expose, recadre et supprime', async () => {
+    const { served } = setup('/domaines/expedition?vue=diagramme')
+    served.snapshots = { items: [SNAPSHOT], can_expose: true, published: true, frame: {}, formats: ['png', 'svg'] }
+    await drawn()
+    expect(await screen.findByRole('button', { name: 'Exposer sur un site tiers' })).toBeEnabled()
+    await userEvent.click(screen.getByRole('button', { name: 'Clichés exposés (1)' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByRole('button', { name: 'Recadrer' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Supprimer' })).toBeInTheDocument()
+  })
+
   it('91a40b5e : sans le droit d’exposer ni cliché, pas de bouton', async () => {
     const { served, calls } = setup('/domaines/expedition?vue=diagramme', DIAGRAM, ['curation:read'])
     served.snapshots = { items: [], can_expose: false, published: true }
     await drawn()
     await waitFor(() => expect(calls).toContain('/api/spaces/s1/branches/b1/cliches?genre=classes&cle=expedition'))
     expect(screen.queryByRole('button', { name: 'Exposer sur un site tiers' })).toBeNull()
+  })
+})
+
+// Ticket 9493835b : créer, modifier et retirer une relation entre datasets depuis le
+// diagramme du domaine, par le formulaire des relations du domaine.
+const STRUCTURE_ELSEWHERE =
+  'Les datasets et leurs champs se modifient dans la curation ou sur la fiche du dataset ; ici, on trace, modifie et retire les relations.'
+const WITH_NEW = {
+  ...DIAGRAM,
+  mermaid: `${DIAGRAM.mermaid}  %% @r-2\n  Colis }o--|| Commande : "colis_commande_bis"\n`,
+  relations: [...DIAGRAM.relations, { id: 'r-2', kind: 'relationship', name: 'colis_commande_bis', domain: 'expedition', from: 'expedition/Colis', to: 'expedition/Commande' }],
+  revision: 'bbbb',
+}
+const WITHOUT = { ...DIAGRAM, mermaid: 'erDiagram\n  Colis\n  Commande\n', relations: [], revision: 'cccc' }
+
+/** Double-clic sur un élément du dessin, comme le composant le reçoit : depuis un nœud de
+ * son ombre qui porte l'identifiant de l'élément. */
+function doubleClick(element: FakeClass, id: string) {
+  const shadow = element.shadowRoot ?? element.attachShadow({ mode: 'open' })
+  const node = document.createElement('div')
+  node.setAttribute('data-item-id', id)
+  shadow.replaceChildren(node)
+  act(() => {
+    node.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, composed: true }))
+  })
+}
+
+describe('9493835b : relations entre datasets depuis le diagramme du domaine', () => {
+  it('critère 1 : tracer de Colis vers Commande ouvre le formulaire prérempli ; enregistrer écrit le domaine et redessine en gardant les places', async () => {
+    const { served, writes } = setup('/domaines/expedition?vue=diagramme')
+    const element = await drawn()
+    const traced = emit(element, 'urban-class-connect', { from: 'Colis', to: 'Commande', genre: 'er' })
+    expect(traced.defaultPrevented).toBe(true)
+    const form = await screen.findByRole('form', { name: '+ Nouvelle relation' })
+    // Côté plusieurs : la boîte de départ.
+    expect(within(form).getByLabelText('Dataset côté plusieurs (porte la clé étrangère)')).toHaveValue('Colis')
+    expect(within(form).getByLabelText('Dataset côté un')).toHaveValue('Commande')
+    await userEvent.type(within(form).getByLabelText('Nom de la relation'), 'colis_commande_bis')
+    await userEvent.selectOptions(within(form).getByLabelText('Champ 1 côté plusieurs'), 'commande_id')
+    await userEvent.selectOptions(within(form).getByLabelText('Champ 1 côté un'), 'id')
+    element.places = { Colis: { x: 400, y: 40 }, Commande: { x: 10, y: 300 } }
+    served.diagram = WITH_NEW
+    await userEvent.click(within(form).getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(element.sources).toHaveLength(2))
+    expect(writes).toEqual([
+      {
+        method: 'POST',
+        path: `${BASE}/expedition/relationships`,
+        body: { name: 'colis_commande_bis', from_dataset: 'Colis', to_dataset: 'Commande', from_columns: ['commande_id'], to_columns: ['id'] },
+      },
+    ])
+    const last = element.sources[1]
+    expect(last.mermaid).toBe(WITH_NEW.mermaid)
+    expect(last.extend?.items.Colis.position).toEqual({ x: 400, y: 40 })
+    expect(last.extend?.items.Commande.position).toEqual({ x: 10, y: 300 })
+    expect(screen.queryByRole('form', { name: '+ Nouvelle relation' })).toBeNull()
+    // Pas de bandeau « le modèle a changé » : c'est la page qui l'a changé.
+    expect(screen.queryByText('Le modèle a changé depuis l’ouverture du diagramme.')).toBeNull()
+  })
+
+  it('critère 2 : annuler le formulaire n’écrit rien et ne dessine rien', async () => {
+    const { writes } = setup('/domaines/expedition?vue=diagramme')
+    const element = await drawn()
+    emit(element, 'urban-class-connect', { from: 'Colis', to: 'Commande', genre: 'er' })
+    const form = await screen.findByRole('form', { name: '+ Nouvelle relation' })
+    await userEvent.click(within(form).getByRole('button', { name: 'Annuler' }))
+    expect(screen.queryByRole('form', { name: '+ Nouvelle relation' })).toBeNull()
+    expect(writes).toEqual([])
+    expect(element.sources).toHaveLength(1)
+  })
+
+  it.each([
+    ['relationship_columns_mismatch', 'Relation invalide : colonnes en nombre différent (1 / 2).'],
+    ['relationship_column_unknown', 'La relation désigne un champ non déclaré : 1 / 2.'],
+    // Critère 4 : un dataset consultable relié à un virtuel, refusé comme par le formulaire.
+    ['relationship_cross_document', 'Une relation ne peut pas relier un dataset consultable et un dataset virtuel (1 / 2).'],
+  ])('critères 3 et 4 : le refus %s est dit dans le formulaire, rien n’est redessiné', async (code, message) => {
+    const { served } = setup('/domaines/expedition?vue=diagramme')
+    const element = await drawn()
+    emit(element, 'urban-class-connect', { from: 'Colis', to: 'Commande', genre: 'er' })
+    const form = await screen.findByRole('form', { name: '+ Nouvelle relation' })
+    await userEvent.type(within(form).getByLabelText('Nom de la relation'), 'lien')
+    served.failure = { status: 400, body: { error: code, error_args: { detail: '1 / 2' } } }
+    served.diagram = WITH_NEW
+    await userEvent.click(within(form).getByRole('button', { name: 'Enregistrer' }))
+    expect(await within(form).findByText(message)).toBeInTheDocument()
+    expect(screen.getByRole('form', { name: '+ Nouvelle relation' })).toBe(form)
+    expect(element.sources).toHaveLength(1)
+  })
+
+  it('double-clic sur une relation : le même formulaire, en modification', async () => {
+    const { served, writes } = setup('/domaines/expedition?vue=diagramme')
+    const element = await drawn()
+    doubleClick(element, 'r-1')
+    const form = await screen.findByRole('form', { name: 'Modifier la relation colis_commande' })
+    expect(within(form).getByLabelText('Nom de la relation')).toHaveValue('colis_commande')
+    expect(within(form).getByLabelText('Champ 1 côté plusieurs')).toHaveValue('commande_id')
+    await userEvent.clear(within(form).getByLabelText('Nom de la relation'))
+    await userEvent.type(within(form).getByLabelText('Nom de la relation'), 'colis_de_la_commande')
+    served.diagram = { ...DIAGRAM, revision: 'eeee' }
+    await userEvent.click(within(form).getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(element.sources).toHaveLength(2))
+    expect(writes).toEqual([
+      {
+        method: 'PUT',
+        path: `${BASE}/expedition/relationships/colis_commande`,
+        body: { name: 'colis_de_la_commande', from_dataset: 'Colis', to_dataset: 'Commande', from_columns: ['commande_id'], to_columns: ['id'] },
+      },
+    ])
+    // Double-clic sur une boîte : rien ne s'ouvre.
+    doubleClick(element, 'Colis')
+    expect(screen.queryByRole('form', { name: /relation/ })).toBeNull()
+  })
+
+  it('sélection d’une relation : « Modifier » dans les propriétés ouvre le formulaire', async () => {
+    setup('/domaines/expedition?vue=diagramme')
+    const element = await drawn()
+    emit(element, 'urban-class-select', { items: [{ id: 'r-1', kind: 'relation' }] })
+    const panel = screen.getByRole('complementary', { name: 'Propriétés' })
+    await userEvent.click(within(panel).getByRole('button', { name: 'Modifier la relation colis_commande' }))
+    expect(await screen.findByRole('form', { name: 'Modifier la relation colis_commande' })).toBeInTheDocument()
+  })
+
+  it('critère 5 : Suppr sur une relation demande confirmation ; annuler ne change rien, confirmer la retire du domaine', async () => {
+    const { served, writes } = setup('/domaines/expedition?vue=diagramme')
+    const element = await drawn()
+    const apply = vi.fn()
+    emit(element, 'urban-class-request', { action: 'remove', args: { ids: ['r-1'] }, apply })
+    let dialog = await screen.findByRole('alertdialog', { name: 'Retirer la relation colis_commande' })
+    expect(dialog).toHaveTextContent('Retirer la relation « colis_commande » du domaine ? Les datasets ne sont pas touchés.')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Annuler' }))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(writes).toEqual([])
+    expect(element.sources).toHaveLength(1)
+    expect(screen.queryByText(STRUCTURE_ELSEWHERE)).toBeNull()
+
+    emit(element, 'urban-class-request', { action: 'remove', args: { ids: ['r-1'] }, apply })
+    dialog = await screen.findByRole('alertdialog', { name: 'Retirer la relation colis_commande' })
+    served.diagram = WITHOUT
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Retirer la relation' }))
+    await waitFor(() => expect(element.sources).toHaveLength(2))
+    expect(writes).toEqual([{ method: 'DELETE', path: `${BASE}/expedition/relationships/colis_commande`, body: undefined }])
+    expect(element.sources[1].mermaid).toBe(WITHOUT.mermaid)
+    // Le composant n'a jamais rien fait lui-même.
+    expect(apply).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['retirer une boîte', { action: 'remove', args: { ids: ['Colis'] } }],
+    ['retirer une référence', { action: 'remove', args: { ids: ['r-9'] } }],
+    ['ajouter une entité', { action: 'insertBox', args: { label: 'Tarif' } }],
+    ['modifier un attribut', { action: 'update', args: { id: 'Colis#1', patch: { label: 'x' } } }],
+  ])('toute autre demande de structure (%s) est refusée et renvoie à la curation', async (_label, request) => {
+    const { writes } = setup('/domaines/expedition?vue=diagramme')
+    const element = await drawn()
+    const apply = vi.fn()
+    emit(element, 'urban-class-request', { ...request, apply })
+    expect(await screen.findByText(STRUCTURE_ELSEWHERE)).toBeInTheDocument()
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(apply).not.toHaveBeenCalled()
+    expect(writes).toEqual([])
+  })
+
+  it('un lien vers un dataset d’un autre domaine : pas de formulaire, la raison est dite', async () => {
+    const other = {
+      ...DIAGRAM,
+      entities: [...DIAGRAM.entities, { id: 'Client', domain: 'vente', dataset: 'Client', consultable: true, key: 'vente/Client', found: true, place: 'vente/Client' }],
+    }
+    const { writes } = setup('/domaines/expedition?vue=diagramme', other)
+    const element = await drawn()
+    emit(element, 'urban-class-connect', { from: 'Colis', to: 'Client', genre: 'er' })
+    expect(await screen.findByText('Une relation relie deux datasets du domaine expedition : « Client » n’en fait pas partie.')).toBeInTheDocument()
+    expect(screen.queryByRole('form', { name: /relation/ })).toBeNull()
+    expect(writes).toEqual([])
+  })
+
+  it('critère 6 : sans le droit de modifier les domaines, ni tracé, ni suppression, ni modification', async () => {
+    const { writes } = setup('/domaines/expedition?vue=diagramme', DIAGRAM, ['curation:read'])
+    const element = await drawn()
+    expect(element.readonly).toBe(true)
+    emit(element, 'urban-class-connect', { from: 'Colis', to: 'Commande', genre: 'er' })
+    emit(element, 'urban-class-request', { action: 'remove', args: { ids: ['r-1'] }, apply: vi.fn() })
+    doubleClick(element, 'r-1')
+    emit(element, 'urban-class-select', { items: [{ id: 'r-1', kind: 'relation' }] })
+    const panel = screen.getByRole('complementary', { name: 'Propriétés' })
+    expect(within(panel).getByRole('heading', { name: 'colis_commande' })).toBeInTheDocument()
+    expect(within(panel).queryByRole('button', { name: 'Modifier la relation colis_commande' })).toBeNull()
+    expect(within(panel).queryByRole('button', { name: 'Retirer la relation colis_commande' })).toBeNull()
+    expect(screen.queryByRole('form', { name: /relation/ })).toBeNull()
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(writes).toEqual([])
   })
 })

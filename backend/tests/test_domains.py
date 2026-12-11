@@ -396,6 +396,31 @@ def test_cle_etrangere_donne_une_relation_ossie() -> None:
             _valid_ossie(text)
 
 
+def test_cle_etrangere_vers_deux_tables_colonne_de_la_cible_sous_la_nouvelle_cle() -> None:
+    """Ticket 37a9e957 : la clé d'un objet d'une base garde le point entre schéma et objet
+    (`raw.orders-2024`). Une colonne qui vise deux tables prend la colonne de l'entrée
+    qui nomme la cible, quelle que soit la ponctuation du nom au catalogue."""
+    lines_key = ("db", "raw.lines.schema.yaml")
+    old_key, new_key = ("db", "raw.orders-2023.schema.yaml"), ("db", "raw.orders-2024.schema.yaml")
+    lines = _table("lines", ["id", "order_id"])
+    lines["properties"]["order_id"]["x-references"] = [
+        {"table": "RAW.ORDERS 2023", "column": "id"},
+        {"table": "RAW.ORDERS$2024", "column": "order_no"},
+    ]
+    assets = {
+        lines_key: lines,
+        old_key: _table("ORDERS 2023", ["id"]),
+        new_key: _table("ORDERS$2024", ["order_no"]),
+    }
+    graph = _Graph(
+        {lines_key: [SchemaRef("order_id", "foreign_key", "RAW.ORDERS$2024", "1")], new_key: []},
+        {"RAW.ORDERS$2024": new_key},
+    )
+    plan = plan_add(Domain(name="ventes"), [lines_key, new_key], assets, graph, False)  # type: ignore[arg-type]
+    [link] = plan.links
+    assert (link.kind, link.to_column) == ("relationship", "order_no")
+
+
 def test_lien_decoche_non_ecrit_et_asset_deja_present_non_duplique() -> None:
     a_key, b_key = ("s", "a.schema.yaml"), ("s", "b.schema.yaml")
     assets = {

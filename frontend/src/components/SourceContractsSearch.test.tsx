@@ -55,12 +55,13 @@ const FOUND = {
       format: 'graphql',
     },
     {
+      // Un WSDL 2.0 se lit comme un WSDL 1.1 (ticket 9ea15661).
       path: 'soap/v2.wsdl',
-      status: 'unsupported',
-      title: '',
+      status: 'supported',
+      title: 'ServiceElements',
       version: '',
       openapi: '',
-      error: 'wsdl20_unsupported',
+      error: '',
       format: 'wsdl',
     },
   ],
@@ -97,9 +98,9 @@ describe('SourceContractsSearch', () => {
     expect(screen.getByText('OpenAPI 3.0.3')).toBeInTheDocument()
     expect(screen.getByText('GraphQL')).toBeInTheDocument()
     expect(screen.getByText('WSDL')).toBeInTheDocument()
-    expect(screen.getAllByText('Pris en charge')).toHaveLength(2)
+    expect(screen.getAllByText('Pris en charge')).toHaveLength(3)
     expect(screen.getByText('Non pris en charge (Swagger 2.0)')).toBeInTheDocument()
-    expect(screen.getByText('Non pris en charge (WSDL 2.0)')).toBeInTheDocument()
+    expect(screen.queryByText(/WSDL 2.0/)).not.toBeInTheDocument()
     expect(screen.getByText('ref_missing')).toBeInTheDocument()
     expect(screen.queryByText(/non collecté/)).not.toBeInTheDocument()
   })

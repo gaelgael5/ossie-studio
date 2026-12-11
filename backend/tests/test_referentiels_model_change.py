@@ -174,18 +174,95 @@ def test_donnee_hors_modele_deja_sous_le_nouveau_nom_cede_a_la_propriete_renomme
     assert removed == {}
 
 
-def test_propriete_imbriquee_renommee_n_est_pas_suivie() -> None:
-    """La règle ne compare que le premier niveau (latitude du ticket a5d937cd : faire
-    suivre les propriétés imbriquées est une question pour Gael) : une propriété
-    renommée dans un objet imbriqué reste retirée, et annoncée comme telle."""
+def _with(name: str, nested: dict[str, Any]) -> dict[str, Any]:
+    return _model({"code": STRING, name: nested})
 
-    def nested(name: str) -> dict[str, Any]:
-        return _model({"code": STRING, "adresse": {"type": "object", "properties": {name: STRING}}})
 
+def _object(properties: dict[str, Any]) -> dict[str, Any]:
+    return {"type": "object", "properties": properties}
+
+
+def _objects(properties: dict[str, Any]) -> dict[str, Any]:
+    return {"type": "array", "items": _object(properties)}
+
+
+def test_propriete_imbriquee_renommee_garde_sa_valeur_et_l_apercu_l_annonce() -> None:
+    """Ticket fdc18553 (Gael, 11/12/2026, point 2) : une propriété renommée dans un objet
+    imbriqué suit, par la même règle qu'au premier niveau (même position, même
+    définition), au lieu d'être retirée des valeurs."""
+    before = _with("adresse", _object({"ville": STRING, "cp": STRING}))
+    after = _with("adresse", _object({"commune": STRING, "cp": STRING}))
+    given = [
+        {"code": "FR", "adresse": {"ville": "Paris", "cp": "75001"}},
+        {"code": "DE", "adresse": {"cp": "10115"}},
+    ]
+    values, removed = adapt_values(after, copy.deepcopy(given), before)
+    assert values == [
+        {"code": "FR", "adresse": {"commune": "Paris", "cp": "75001"}},
+        {"code": "DE", "adresse": {"cp": "10115"}},
+    ]
+    assert removed == {}
+    seen = preview(after, given, before)
+    assert seen.ok and seen.payload()["removed"] == []
+    assert seen.payload()["renamed"] == [
+        {"from": "adresse \u203a ville", "to": "adresse \u203a commune", "values": 1}
+    ]
+
+
+def test_propriete_renommee_dans_les_objets_d_un_tableau_suit_pour_chaque_element() -> None:
+    before = _with("contacts", _objects({"tel": STRING}))
+    after = _with("contacts", _objects({"telephone": STRING}))
+    given = [{"code": "FR", "contacts": [{"tel": "01"}, {"tel": "02"}]}, {"code": "DE"}]
+    values, removed = adapt_values(after, copy.deepcopy(given), before)
+    assert values == [
+        {"code": "FR", "contacts": [{"telephone": "01"}, {"telephone": "02"}]},
+        {"code": "DE"},
+    ]
+    assert removed == {}
+    renamed = preview(after, given, before).payload()["renamed"]
+    assert renamed == [
+        {"from": "contacts[] \u203a tel", "to": "contacts[] \u203a telephone", "values": 1}
+    ]
+
+
+def test_renommages_a_plusieurs_niveaux_dans_le_meme_enregistrement() -> None:
+    """Le parent renommé (sa définition est identique) et, sous un autre parent gardé, un
+    objet dans un objet : chaque niveau suit, les chemins de l'aperçu partent de la
+    racine, ancien chemin d'un côté, nouveau de l'autre."""
+    inner = _object({"rue": STRING})
+    before = _model(
+        {"code": STRING, "siege": _object({"lieu": inner}), "contact": _object({"mel": STRING})}
+    )
+    after = _model(
+        {
+            "code": STRING,
+            "siege": _object({"lieu": _object({"voie": STRING})}),
+            "joindre": _object({"mel": STRING}),
+        }
+    )
+    given = [{"code": "FR", "siege": {"lieu": {"rue": "Haute"}}, "contact": {"mel": "a@b"}}]
+    values, removed = adapt_values(after, copy.deepcopy(given), before)
+    assert values == [
+        {"code": "FR", "siege": {"lieu": {"voie": "Haute"}}, "joindre": {"mel": "a@b"}}
+    ]
+    assert removed == {}
+    renamed = preview(after, given, before).payload()["renamed"]
+    assert {(r["from"], r["to"], r["values"]) for r in renamed} == {
+        ("contact", "joindre", 1),
+        ("siege \u203a lieu \u203a rue", "siege \u203a lieu \u203a voie", 1),
+    }
+
+
+def test_propriete_imbriquee_qui_n_est_pas_un_renommage_reste_retiree() -> None:
+    """La règle est la même à chaque niveau : une définition changée (ou un nombre de
+    propriétés différent) n'est pas un renommage, la donnée est retirée et annoncée."""
+    before = _with("adresse", _object({"ville": STRING}))
+    after = _with("adresse", _object({"commune": {"type": "integer"}}))
     given = [{"code": "FR", "adresse": {"ville": "Paris"}}]
-    values, removed = adapt_values(nested("commune"), given, nested("ville"))
+    values, removed = adapt_values(after, given, before)
     assert values == [{"code": "FR", "adresse": {}}]
-    assert list(removed.values()) == [1] and "ville" in next(iter(removed))
+    assert removed == {"adresse \u203a ville": 1}
+    assert preview(after, given, before).payload()["renamed"] == []
 
 
 def test_modele_invalide_l_apercu_ne_dit_que_les_problemes_du_modele() -> None:

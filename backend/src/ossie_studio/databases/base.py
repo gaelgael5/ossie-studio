@@ -13,6 +13,7 @@ par un slug ; ils ne transitent dans aucun log ni aucune réponse d'API.
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass, field
 from typing import Protocol
@@ -24,6 +25,19 @@ ENGINES = ("postgres", "sqlserver", "snowflake", "salesforce")
 
 # Délai maximal d'une vérification : une base qui ne répond pas ne bloque pas.
 VERIFY_TIMEOUT_SECONDS = 10.0
+# Délai maximal d'une requête de lecture du catalogue, donné au pilote (ticket 098123c3,
+# décision de Gael du 11/12/2026 : 10 minutes, réglable). Par requête : une collecte
+# longue faite de requêtes courtes n'est pas interrompue. Réglage
+# COLLECT_CATALOG_TIMEOUT_SECONDS (`Settings.collect_catalog_timeout_seconds`).
+CATALOG_QUERY_TIMEOUT_SECONDS = 600.0
+# Code d'une lecture du catalogue arrêtée par ce délai.
+CATALOG_TIMEOUT = "collect_catalog_timeout"
+
+
+def timeout_seconds(value: float) -> int:
+    """Le délai en secondes entières, au moins 1, pour les pilotes qui n'en prennent pas
+    d'autres (0 y voudrait dire « sans délai »)."""
+    return max(1, math.ceil(value))
 
 
 class DbEngineError(Exception):
@@ -158,12 +172,16 @@ class DatabaseEngine(Protocol):
         *,
         schemas: list[str] | None,
         exclusions: list[str] | None,
+        query_timeout: float = CATALOG_QUERY_TIMEOUT_SECONDS,
     ) -> CatalogRead:
         """Lit le catalogue (structure seulement) des schémas retenus et rend des
         objets normalisés. Session en lecture seule ; aucune lecture de données.
         `schemas` : schémas inclus (vide/None = tous, hors schémas système) ;
         `exclusions` : schémas à écarter. Lève DbEngineError si la base est
-        injoignable ; un schéma inaccessible va dans `errors`, les autres continuent."""
+        injoignable ; un schéma inaccessible va dans `errors`, les autres continuent.
+        `query_timeout` : délai d'une requête, donné au pilote (une attente autour
+        d'`asyncio.to_thread` laisserait le fil et sa connexion) ; au-delà,
+        DbEngineError(`CATALOG_TIMEOUT`)."""
         ...
 
     def form_spec(self) -> DbEngineFormSpec:

@@ -43,6 +43,15 @@ dataset par modèle) : il a son propre schéma (`DOMAIN_SCHEMA`). Les relations 
 métriques y gardent les clés de la norme, pour que le document Ossie complet d'un
 domaine s'assemble sans transformation (`_ossie_document`, ticket 02705240).
 
+**Document Ossie complet, assemblé à la demande** (ticket 02705240, décisions de Gael du
+5 décembre 2026) : `assemble_ossie_document` rend, pour une nature de datasets, le modèle
+complet du domaine (ses datasets, leurs relations, leurs métriques) en un seul document
+Ossie 0.1.1 standard, validé contre le schéma officiel. Il est calculé depuis les fichiers
+du domaine à chaque demande et **jamais écrit** : les fichiers du domaine restent la seule
+source. Son nom de téléchargement : `<domaine>.ossie.yaml` (consultable),
+`<domaine>.virtuel.ossie.yaml` (virtuel) — ceux des fichiers d'avant le ticket 8962ed8d,
+dont il garde le contenu à l'octet près.
+
 Les fichiers d'avant le ticket 8962ed8d (`<nom>.ossie.yaml`, `<nom>.virtuel.ossie.yaml`,
 `<nom>.extend.yaml` au niveau du domaine) ne sont plus ni lus ni écrits.
 
@@ -767,6 +776,26 @@ def _ossie_document(domain: Domain, consultable: bool) -> dict[str, Any] | None:
     if metrics:
         model["metrics"] = [_ossie_metric(m) for m in metrics]
     return {"version": OSSIE_VERSION, "semantic_model": [model]}
+
+
+def ossie_document_name(domain: str, consultable: bool) -> str:
+    """Nom du document Ossie complet téléchargé (validé par Gael le 5 décembre 2026)."""
+    return f"{domain}.ossie.yaml" if consultable else f"{domain}.virtuel.ossie.yaml"
+
+
+def assemble_ossie_document(domain: Domain, consultable: bool) -> str:
+    """Le document Ossie complet du domaine pour une nature de datasets, en YAML
+    déterministe (`dump_schema` : mêmes octets à chaque demande). Le domaine est d'abord
+    vérifié comme avant une écriture, et le document contre le schéma officiel : rien de
+    partiel. Lève DomainError : une règle du domaine en cause, ou `domain_ossie_empty`
+    (aucun dataset de cette nature : la norme en exige au moins un)."""
+    check_domain(domain)
+    doc = _ossie_document(domain, consultable)
+    name = ossie_document_name(domain.name, consultable)
+    if doc is None:
+        raise DomainError("domain_ossie_empty", name)
+    _check(_ossie_validator(), doc, "ossie_invalid", name)
+    return dump_schema(doc)
 
 
 def _dataset_document(domain: Domain, ds: Dataset) -> dict[str, Any]:

@@ -10,12 +10,14 @@ from __future__ import annotations
 import shutil
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
 from ossie_studio.imports import files
+from ossie_studio.imports.columns import follow_renames, rename_template_keys
 from ossie_studio.imports.declaration import Import, ImportDeclaration
+from ossie_studio.imports.engine import ExampleError, read_example
 from ossie_studio.imports.errors import ImportsError
 from ossie_studio.property_conditions import check_conditions, with_renamed_conditions
 from ossie_studio.property_controls import (
@@ -252,6 +254,36 @@ def model_settings_after(
     if needs_icons(settings):
         check_display(new, settings, read_icons(root), (), renamed_props, before)
     return settings
+
+
+def follow_import_renames(
+    root: Path, name: str, before: Mapping[str, Any], after: Mapping[str, Any]
+) -> None:
+    """Une propriété renommée dans le modèle l'est aussi dans les imports déclarés du
+    référentiel (Gael, 11/12/2026, ticket fdc18553 : comme ceux d'un type de la
+    cartographie, `cartographie/renames.py`) : correspondances des colonnes et clés du
+    template JSLT. Premier niveau seulement : ce sont les seules propriétés qu'une colonne
+    vise (`api/referentiel_imports._properties`)."""
+    old, new = _properties(before), _properties(after)
+    renames = property_renames(old, new)
+    if not renames:
+        return
+    folder = imports_dir(name)
+    for imp in files.read_imports(root, folder):
+        decl = imp.declaration
+        mapping = decl.mapping
+        if decl.header:
+            try:
+                columns = read_example(decl, imp.example).columns
+            except ExampleError:
+                columns = []
+            mapping = follow_renames(columns, list(old), list(new), decl.mapping, renames)
+        template = rename_template_keys(imp.template, renames)
+        if mapping == decl.mapping and template == imp.template:
+            continue
+        files.write_import(
+            root, folder, replace(decl, mapping=mapping), template, imp.example, create=False
+        )
 
 
 def write_model_settings(root: Path, name: str, settings: Mapping[str, Mapping[str, Any]]) -> None:

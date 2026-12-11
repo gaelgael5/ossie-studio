@@ -7,6 +7,8 @@ from typing import Any
 import asyncpg
 
 from ossie_studio.databases.base import (
+    CATALOG_QUERY_TIMEOUT_SECONDS,
+    CATALOG_TIMEOUT,
     VERIFY_TIMEOUT_SECONDS,
     CatalogColumn,
     CatalogForeignKey,
@@ -129,7 +131,11 @@ class PostgresEngine(DatabaseEngine):
     """PostgreSQL via asyncpg. Session ouverte en lecture seule
     (`default_transaction_read_only`), aucune requête hors catalogue."""
 
-    async def _connect(self, params: dict[str, str], password: str) -> asyncpg.Connection:
+    async def _connect(
+        self, params: dict[str, str], password: str, *, command_timeout: float | None = None
+    ) -> asyncpg.Connection:
+        """`command_timeout` : délai de chaque requête (lecture du catalogue, ticket
+        098123c3) ; asyncpg annule la requête sur le serveur quand il est dépassé."""
         tls = params.get("tls") or "prefer"
         ssl: object = {"disable": False, "require": "require"}.get(tls, "prefer")
         # Hors du `try` : un port invalide est une erreur de saisie, pas un hôte injoignable.
@@ -143,6 +149,7 @@ class PostgresEngine(DatabaseEngine):
                 password=password,
                 ssl=ssl,
                 timeout=VERIFY_TIMEOUT_SECONDS,
+                command_timeout=command_timeout,
                 server_settings={"default_transaction_read_only": "on"},
             )
         except (asyncpg.InvalidPasswordError, asyncpg.InvalidAuthorizationSpecificationError) as e:
@@ -189,8 +196,9 @@ class PostgresEngine(DatabaseEngine):
         *,
         schemas: list[str] | None,
         exclusions: list[str] | None,
+        query_timeout: float = CATALOG_QUERY_TIMEOUT_SECONDS,
     ) -> CatalogRead:
-        conn = await self._connect(params, secret_value)
+        conn = await self._connect(params, secret_value, command_timeout=query_timeout)
         read = CatalogRead()
         try:
             targets = await self._target_schemas(conn, schemas, exclusions, read)
@@ -227,6 +235,10 @@ class PostgresEngine(DatabaseEngine):
                         depends_on=tuple(deps.get(oid, ())),
                     )
                 )
+        except TimeoutError:
+            # Requête de catalogue sans réponse dans le délai (ticket 098123c3) : asyncpg
+            # l'a annulée sur le serveur ; code stable, l'appelant rend le verrou.
+            raise DbEngineError(CATALOG_TIMEOUT) from None
         finally:
             await conn.close()
         return read

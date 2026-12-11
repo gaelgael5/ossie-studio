@@ -309,6 +309,10 @@ def test_depot_sous_la_connexion_accepte(connection: str, repo: str) -> None:
         ("https://dev.azure.com/org", "https://dev.azure.com/autre-org/P/_git/d"),
         ("https://dev.azure.com/org", "https://dev.azure.com/organisation/P/_git/d"),
         ("https://dev.azure.com/org", "https://dev.azure.com/org/../autre/P/_git/d"),
+        # Décision de Gael du 11/12/2026 (ticket e096c6c5) : ces formes restent refusées,
+        # le jeton ne part jamais vers un autre hôte que celui de la connexion.
+        ("https://github.com", "https://www.github.com/org/depot"),
+        ("https://dev.azure.com/org", "https://org.visualstudio.com/P/_git/d"),
     ],
 )
 def test_depot_hors_de_la_connexion_refuse(connection: str, repo: str) -> None:
@@ -335,16 +339,31 @@ async def test_creation_sur_un_hote_hors_de_la_connexion_refusee_sans_sonde(
 ) -> None:
     """Ticket d1a2c1c4 : une adresse de dépôt hors de l'adresse de la connexion est
     refusée (400) avant tout appel sortant — le jeton ne part pas — et rien n'est
-    enregistré."""
+    enregistré. Décision de Gael du 11/12/2026 (ticket e096c6c5) : le refus a son propre
+    champ, `repo_url_outside_connection`, avec l'adresse de la connexion pour le message ;
+    une adresse qui n'est pas en http(s) garde `repo_url_invalid`."""
     connection_id = await _make_connection(admin_client)
     called = _probe_spy(app)
-    for repo in ("https://hote-de-bob.example/x.git", "https://github.com.exemple.fr/a/b"):
+    for repo in (
+        "https://hote-de-bob.example/x.git",
+        "https://github.com.exemple.fr/a/b",
+        "https://www.github.com/org/depot",
+    ):
         response = await admin_client.post(
             "/api/spaces", json={"name": "x", "connection_id": connection_id, "repo_url": repo}
         )
         assert response.status_code == 400, response.text
         assert response.json()["error"] == "invalid_request"
-        assert response.json()["error_args"]["fields"] == ["repo_url_invalid"]
+        assert response.json()["error_args"] == {
+            "fields": ["repo_url_outside_connection"],
+            "connection_url": "https://github.com",
+        }
+    not_http = await admin_client.post(
+        "/api/spaces",
+        json={"name": "x", "connection_id": connection_id, "repo_url": "ftp://github.com/a/b"},
+    )
+    assert not_http.status_code == 400, not_http.text
+    assert not_http.json()["error_args"]["fields"] == ["repo_url_invalid"]
     assert called == []
     assert await db_fetchval(app, "SELECT count(*) FROM git_spaces") == 0
     # L'adresse de la forge de la connexion passe toujours.
@@ -375,7 +394,7 @@ async def test_reprouver_un_espace_hors_de_sa_connexion_refuse_sans_sonde(
     called.clear()
     response = await admin_client.post(f"/api/spaces/{space_id}/probe")
     assert response.status_code == 400, response.text
-    assert response.json()["error_args"]["fields"] == ["repo_url_invalid"]
+    assert response.json()["error_args"]["fields"] == ["repo_url_outside_connection"]
     assert called == []
 
 

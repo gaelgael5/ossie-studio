@@ -310,7 +310,7 @@ class _FakeEngine:
         self._objects = objects
         self._errors = errors or []
 
-    async def read_catalog(self, params, secret_value, *, schemas, exclusions):
+    async def read_catalog(self, params, secret_value, *, schemas, exclusions, query_timeout):
         from ossie_studio.databases.base import CatalogRead
 
         return CatalogRead(objects=list(self._objects), errors=list(self._errors), queries=1)
@@ -354,7 +354,7 @@ async def test_collect_sql_ecrit_les_schemas(
     assert report.added == 1
     raw = _raw(tmp_path, space, "db")
     assert (raw / "manifest-postgres.yaml").is_file()
-    schema = load_schema((raw / "app-client.schema.yaml").read_text(encoding="utf-8"))
+    schema = load_schema((raw / "app.client.schema.yaml").read_text(encoding="utf-8"))
     assert schema["x-kind"] == "table" and schema["x-primary-key"] == ["id"]
     # Même règle que la collecte Git (ticket 1e5b3664) : rien dans le brouillon.
     assert await _draft(collector) == (0, {})
@@ -372,6 +372,41 @@ async def test_collect_sql_signale_les_schemas_inaccessibles(
     engine = _FakeEngine([], errors=[("prive", "insufficient_privilege")])
     report = await _collect_sql(collector, space, engine)
     assert any(e.source == "prive" for e in report.errors)
+
+
+async def test_collect_sql_lecture_du_catalogue_trop_longue_code_stable_verrou_rendu(
+    setup: tuple[SourceCollector, GitSpace, Path, Path],
+) -> None:
+    """Ticket 098123c3 (décision de Gael du 11/12/2026) : le délai réglé est donné au
+    moteur ; une lecture qui le dépasse arrête la collecte avec `collect_catalog_timeout`,
+    rien n'est inscrit, et le verrou de la source est rendu."""
+    from ossie_studio.databases.base import DbEngineError
+
+    collector, space, _tmp, _ = setup
+    await _base_branch(collector, space)
+    assert collector.catalog_timeout == 600
+    collector.catalog_timeout = 7.0
+    seen: list[float] = []
+
+    class _Stuck:
+        async def read_catalog(self, params, secret_value, *, schemas, exclusions, query_timeout):
+            seen.append(query_timeout)
+            raise DbEngineError("collect_catalog_timeout")
+
+    with pytest.raises(CollectionError) as caught:
+        await _collect_sql(collector, space, _Stuck())
+    assert caught.value.code == "collect_catalog_timeout" and seen == [7.0]
+    async with collector._pool.acquire() as conn:
+        assert await db_load_raw_files(conn, space.id, "db") == {}
+    # Verrou rendu : la collecte suivante démarre et inscrit.
+    report = await _collect_sql(collector, space, _FakeEngine([]))
+    assert report.errors == []
+
+
+async def test_delai_de_lecture_du_catalogue_lu_dans_les_reglages(app: FastAPI) -> None:
+    """Le délai vient des réglages (COLLECT_CATALOG_TIMEOUT_SECONDS, 10 minutes)."""
+    assert app.state.settings.collect_catalog_timeout_seconds == 600
+    assert app.state.source_collector.catalog_timeout == 600
 
 
 async def test_exclusion_retire_tout_de_suite_coherente_avec_la_collecte(
@@ -644,20 +679,20 @@ async def test_source_base_table_ajoutee_puis_supprimee(
         )
 
     await _collect_sql(collector, space, _FakeEngine([table("client")]))
-    assert (await _states(collector, space, "db"))["app-client.schema.yaml"] == STATE_NEW
+    assert (await _states(collector, space, "db"))["app.client.schema.yaml"] == STATE_NEW
     async with collector._pool.acquire() as conn:
         collection = await db_get_raw_collection(conn, space.id, "db")
     assert collection is not None and collection.source_head == ""
 
     await _collect_sql(collector, space, _FakeEngine([table("client"), table("commande")]))
     states = await _states(collector, space, "db")
-    assert states["app-commande.schema.yaml"] == STATE_NEW
-    assert states["app-client.schema.yaml"] == STATE_UNCHANGED
+    assert states["app.commande.schema.yaml"] == STATE_NEW
+    assert states["app.client.schema.yaml"] == STATE_UNCHANGED
 
     await _collect_sql(collector, space, _FakeEngine([table("commande")]))
     states = await _states(collector, space, "db")
-    assert "app-client.schema.yaml" not in states
-    assert states["app-commande.schema.yaml"] == STATE_UNCHANGED
+    assert "app.client.schema.yaml" not in states
+    assert states["app.commande.schema.yaml"] == STATE_UNCHANGED
 
 
 async def test_deux_branches_le_raw_est_celui_de_la_derniere_collecte(

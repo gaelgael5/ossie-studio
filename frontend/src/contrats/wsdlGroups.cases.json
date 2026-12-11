@@ -1,0 +1,781 @@
+{
+  "groupes": {
+    "kind": "wsdl",
+    "name": "ServiceElements",
+    "description": "",
+    "services": [
+      {
+        "name": "ServiceElements",
+        "description": "",
+        "ports": [
+          {
+            "name": "ElementsPortSoap",
+            "address": "https://soap.exemple.test/elements",
+            "protocol": "",
+            "style": ""
+          }
+        ]
+      }
+    ],
+    "interfaces": [
+      {
+        "name": "ElementsPort",
+        "description": "",
+        "operations": [
+          {
+            "name": "LireElement",
+            "label": "LireElement",
+            "description": "",
+            "action": "",
+            "input": null,
+            "output": {
+              "name": "LireElementSortie",
+              "message": "LireElementSortie",
+              "undescribed": false,
+              "parts": [
+                {
+                  "name": "parameters",
+                  "type": {
+                    "before": "",
+                    "name": "LireElementReponse",
+                    "after": "",
+                    "anchor": "wsdl-element-LireElementReponse",
+                    "undescribed": false
+                  },
+                  "structure": {
+                    "base": null,
+                    "derivation": "",
+                    "content": null,
+                    "fields": [
+                      {
+                        "name": "identifiant",
+                        "type": {
+                          "before": "",
+                          "name": "string",
+                          "after": "",
+                          "anchor": "",
+                          "undescribed": false
+                        },
+                        "required": true,
+                        "repeated": false,
+                        "choice": false,
+                        "attribute": false,
+                        "description": "",
+                        "restriction": null,
+                        "fields": []
+                      },
+                      {
+                        "name": "libelle",
+                        "type": {
+                          "before": "",
+                          "name": "string",
+                          "after": "",
+                          "anchor": "",
+                          "undescribed": false
+                        },
+                        "required": false,
+                        "repeated": false,
+                        "choice": false,
+                        "attribute": false,
+                        "description": "",
+                        "restriction": null,
+                        "fields": []
+                      },
+                      {
+                        "name": "creePar",
+                        "type": {
+                          "before": "",
+                          "name": "string",
+                          "after": "",
+                          "anchor": "",
+                          "undescribed": false
+                        },
+                        "required": true,
+                        "repeated": false,
+                        "choice": false,
+                        "attribute": true,
+                        "description": "",
+                        "restriction": null,
+                        "fields": []
+                      },
+                      {
+                        "name": "version",
+                        "type": {
+                          "before": "",
+                          "name": "int",
+                          "after": "",
+                          "anchor": "",
+                          "undescribed": false
+                        },
+                        "required": false,
+                        "repeated": false,
+                        "choice": false,
+                        "attribute": true,
+                        "description": "",
+                        "restriction": null,
+                        "fields": []
+                      }
+                    ],
+                    "restriction": null
+                  }
+                }
+              ]
+            },
+            "faults": []
+          }
+        ]
+      }
+    ],
+    "types": [
+      {
+        "name": "Boucle",
+        "kind": "complex",
+        "anchor": "wsdl-type-Boucle",
+        "description": "",
+        "base": null,
+        "derivation": "",
+        "content": null,
+        "fields": [
+          {
+            "name": "a",
+            "type": {
+              "before": "",
+              "name": "string",
+              "after": "",
+              "anchor": "",
+              "undescribed": false
+            },
+            "required": true,
+            "repeated": false,
+            "choice": false,
+            "attribute": false,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          },
+          {
+            "name": "b",
+            "type": {
+              "before": "",
+              "name": "string",
+              "after": "",
+              "anchor": "",
+              "undescribed": false
+            },
+            "required": true,
+            "repeated": false,
+            "choice": false,
+            "attribute": false,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          },
+          {
+            "name": "x",
+            "type": {
+              "before": "",
+              "name": "string",
+              "after": "",
+              "anchor": "",
+              "undescribed": false
+            },
+            "required": false,
+            "repeated": false,
+            "choice": false,
+            "attribute": true,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          },
+          {
+            "name": "y",
+            "type": {
+              "before": "",
+              "name": "string",
+              "after": "",
+              "anchor": "",
+              "undescribed": false
+            },
+            "required": false,
+            "repeated": false,
+            "choice": false,
+            "attribute": true,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          }
+        ],
+        "restriction": null
+      },
+      {
+        "name": "Contact",
+        "kind": "complex",
+        "anchor": "wsdl-type-Contact",
+        "description": "",
+        "base": null,
+        "derivation": "",
+        "content": null,
+        "fields": [
+          {
+            "name": "nom",
+            "type": {
+              "before": "",
+              "name": "string",
+              "after": "",
+              "anchor": "",
+              "undescribed": false
+            },
+            "required": true,
+            "repeated": false,
+            "choice": false,
+            "attribute": false,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          },
+          {
+            "name": "courriel",
+            "type": {
+              "before": "",
+              "name": "string",
+              "after": "",
+              "anchor": "",
+              "undescribed": false
+            },
+            "required": false,
+            "repeated": false,
+            "choice": true,
+            "attribute": false,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          },
+          {
+            "name": "telephone",
+            "type": {
+              "before": "",
+              "name": "string",
+              "after": "",
+              "anchor": "",
+              "undescribed": false
+            },
+            "required": false,
+            "repeated": false,
+            "choice": true,
+            "attribute": false,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          },
+          {
+            "name": "creePar",
+            "type": {
+              "before": "",
+              "name": "string",
+              "after": "",
+              "anchor": "",
+              "undescribed": false
+            },
+            "required": true,
+            "repeated": false,
+            "choice": false,
+            "attribute": true,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          },
+          {
+            "name": "version",
+            "type": {
+              "before": "",
+              "name": "int",
+              "after": "",
+              "anchor": "",
+              "undescribed": false
+            },
+            "required": false,
+            "repeated": false,
+            "choice": false,
+            "attribute": true,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          },
+          {
+            "name": "horodatage",
+            "type": {
+              "before": "",
+              "name": "dateTime",
+              "after": "",
+              "anchor": "",
+              "undescribed": false
+            },
+            "required": true,
+            "repeated": false,
+            "choice": false,
+            "attribute": true,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          }
+        ],
+        "restriction": null
+      },
+      {
+        "name": "Element",
+        "kind": "complex",
+        "anchor": "wsdl-type-Element",
+        "description": "",
+        "base": null,
+        "derivation": "",
+        "content": null,
+        "fields": [
+          {
+            "name": "identifiant",
+            "type": {
+              "before": "",
+              "name": "string",
+              "after": "",
+              "anchor": "",
+              "undescribed": false
+            },
+            "required": true,
+            "repeated": false,
+            "choice": false,
+            "attribute": false,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          },
+          {
+            "name": "libelle",
+            "type": {
+              "before": "",
+              "name": "string",
+              "after": "",
+              "anchor": "",
+              "undescribed": false
+            },
+            "required": false,
+            "repeated": false,
+            "choice": false,
+            "attribute": false,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          },
+          {
+            "name": "statut",
+            "type": {
+              "before": "",
+              "name": "string",
+              "after": "",
+              "anchor": "",
+              "undescribed": false
+            },
+            "required": true,
+            "repeated": false,
+            "choice": false,
+            "attribute": false,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          },
+          {
+            "name": "creePar",
+            "type": {
+              "before": "",
+              "name": "string",
+              "after": "",
+              "anchor": "",
+              "undescribed": false
+            },
+            "required": true,
+            "repeated": false,
+            "choice": false,
+            "attribute": true,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          },
+          {
+            "name": "version",
+            "type": {
+              "before": "",
+              "name": "int",
+              "after": "",
+              "anchor": "",
+              "undescribed": false
+            },
+            "required": false,
+            "repeated": false,
+            "choice": false,
+            "attribute": true,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          }
+        ],
+        "restriction": null
+      },
+      {
+        "name": "ElementDate",
+        "kind": "complex",
+        "anchor": "wsdl-type-ElementDate",
+        "description": "",
+        "base": {
+          "before": "",
+          "name": "Element",
+          "after": "",
+          "anchor": "wsdl-type-Element",
+          "undescribed": false
+        },
+        "derivation": "extension",
+        "content": null,
+        "fields": [
+          {
+            "name": "courriel",
+            "type": {
+              "before": "",
+              "name": "string",
+              "after": "",
+              "anchor": "",
+              "undescribed": false
+            },
+            "required": false,
+            "repeated": false,
+            "choice": true,
+            "attribute": false,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          },
+          {
+            "name": "telephone",
+            "type": {
+              "before": "",
+              "name": "string",
+              "after": "",
+              "anchor": "",
+              "undescribed": false
+            },
+            "required": false,
+            "repeated": false,
+            "choice": true,
+            "attribute": false,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          },
+          {
+            "name": "creePar",
+            "type": {
+              "before": "",
+              "name": "string",
+              "after": "",
+              "anchor": "",
+              "undescribed": false
+            },
+            "required": true,
+            "repeated": false,
+            "choice": false,
+            "attribute": true,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          },
+          {
+            "name": "version",
+            "type": {
+              "before": "",
+              "name": "int",
+              "after": "",
+              "anchor": "",
+              "undescribed": false
+            },
+            "required": false,
+            "repeated": false,
+            "choice": false,
+            "attribute": true,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          },
+          {
+            "name": "horodatage",
+            "type": {
+              "before": "",
+              "name": "dateTime",
+              "after": "",
+              "anchor": "",
+              "undescribed": false
+            },
+            "required": true,
+            "repeated": false,
+            "choice": false,
+            "attribute": true,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          }
+        ],
+        "restriction": null
+      },
+      {
+        "name": "Lacune",
+        "kind": "complex",
+        "anchor": "wsdl-type-Lacune",
+        "description": "",
+        "base": null,
+        "derivation": "",
+        "content": null,
+        "fields": [
+          {
+            "name": "nom",
+            "type": {
+              "before": "",
+              "name": "string",
+              "after": "",
+              "anchor": "",
+              "undescribed": false
+            },
+            "required": true,
+            "repeated": false,
+            "choice": false,
+            "attribute": false,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          },
+          {
+            "name": "GroupeAbsent",
+            "type": {
+              "before": "",
+              "name": "GroupeAbsent",
+              "after": "",
+              "anchor": "",
+              "undescribed": true
+            },
+            "required": false,
+            "repeated": false,
+            "choice": false,
+            "attribute": false,
+            "description": "",
+            "restriction": null,
+            "fields": [],
+            "group": true
+          },
+          {
+            "name": "AttributsAbsents",
+            "type": {
+              "before": "",
+              "name": "AttributsAbsents",
+              "after": "",
+              "anchor": "",
+              "undescribed": true
+            },
+            "required": false,
+            "repeated": false,
+            "choice": false,
+            "attribute": true,
+            "description": "",
+            "restriction": null,
+            "fields": [],
+            "group": true
+          }
+        ],
+        "restriction": null
+      },
+      {
+        "name": "Liste",
+        "kind": "complex",
+        "anchor": "wsdl-type-Liste",
+        "description": "",
+        "base": null,
+        "derivation": "",
+        "content": null,
+        "fields": [
+          {
+            "name": "identifiant",
+            "type": {
+              "before": "",
+              "name": "string",
+              "after": "",
+              "anchor": "",
+              "undescribed": false
+            },
+            "required": false,
+            "repeated": true,
+            "choice": false,
+            "attribute": false,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          },
+          {
+            "name": "libelle",
+            "type": {
+              "before": "",
+              "name": "string",
+              "after": "",
+              "anchor": "",
+              "undescribed": false
+            },
+            "required": false,
+            "repeated": true,
+            "choice": false,
+            "attribute": false,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          }
+        ],
+        "restriction": null
+      },
+      {
+        "name": "Variante",
+        "kind": "complex",
+        "anchor": "wsdl-type-Variante",
+        "description": "",
+        "base": null,
+        "derivation": "",
+        "content": null,
+        "fields": [
+          {
+            "name": "identifiant",
+            "type": {
+              "before": "",
+              "name": "string",
+              "after": "",
+              "anchor": "",
+              "undescribed": false
+            },
+            "required": false,
+            "repeated": false,
+            "choice": true,
+            "attribute": false,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          },
+          {
+            "name": "libelle",
+            "type": {
+              "before": "",
+              "name": "string",
+              "after": "",
+              "anchor": "",
+              "undescribed": false
+            },
+            "required": false,
+            "repeated": false,
+            "choice": true,
+            "attribute": false,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          },
+          {
+            "name": "code",
+            "type": {
+              "before": "",
+              "name": "string",
+              "after": "",
+              "anchor": "",
+              "undescribed": false
+            },
+            "required": false,
+            "repeated": false,
+            "choice": true,
+            "attribute": false,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          }
+        ],
+        "restriction": null
+      },
+      {
+        "name": "LireElementReponse",
+        "kind": "element",
+        "anchor": "wsdl-element-LireElementReponse",
+        "description": "",
+        "base": null,
+        "derivation": "",
+        "content": null,
+        "fields": [
+          {
+            "name": "identifiant",
+            "type": {
+              "before": "",
+              "name": "string",
+              "after": "",
+              "anchor": "",
+              "undescribed": false
+            },
+            "required": true,
+            "repeated": false,
+            "choice": false,
+            "attribute": false,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          },
+          {
+            "name": "libelle",
+            "type": {
+              "before": "",
+              "name": "string",
+              "after": "",
+              "anchor": "",
+              "undescribed": false
+            },
+            "required": false,
+            "repeated": false,
+            "choice": false,
+            "attribute": false,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          },
+          {
+            "name": "creePar",
+            "type": {
+              "before": "",
+              "name": "string",
+              "after": "",
+              "anchor": "",
+              "undescribed": false
+            },
+            "required": true,
+            "repeated": false,
+            "choice": false,
+            "attribute": true,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          },
+          {
+            "name": "version",
+            "type": {
+              "before": "",
+              "name": "int",
+              "after": "",
+              "anchor": "",
+              "undescribed": false
+            },
+            "required": false,
+            "repeated": false,
+            "choice": false,
+            "attribute": true,
+            "description": "",
+            "restriction": null,
+            "fields": []
+          }
+        ],
+        "restriction": null
+      }
+    ],
+    "imports": []
+  }
+}

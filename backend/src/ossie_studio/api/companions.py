@@ -36,7 +36,7 @@ import contextlib
 import json
 import time
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
 from typing import Annotated, Any
 
 import structlog
@@ -80,8 +80,9 @@ from ossie_studio.companions.turns import (
     Unsent,
     Waiting,
 )
+from ossie_studio.db import PoolBusyError
 from ossie_studio.deps import ConnDep, get_settings
-from ossie_studio.errors import ApiError
+from ossie_studio.errors import DATABASE_BUSY, ApiError
 from ossie_studio.mcp_surface.guard import resource_url
 from ossie_studio.mcp_surface.page_links import db_set_page, page_document
 from ossie_studio.models import User
@@ -249,7 +250,18 @@ def _finisher(
         journal.unfollow_turn(request.app.state, user_id, companion_id, turn_id)
         if recorder.error == companion_errors.COMPANION_TURN_STALLED:
             await _close_stalled(request, user_id, companion_id)
-        async with request.app.state.pool.acquire() as conn:
+        end = journal.TurnEnd(
+            turn_id=turn_id,
+            user_id=user_id,
+            companion_id=companion_id,
+            content=recorder.content,
+            tools=list(recorder.tools),
+            error=recorder.error,
+            duration_ms=_elapsed(started),
+        )
+        # La ligne « réponse » au journal suit la conversation ; pool épuisé, elle est
+        # gardée pour le passage suivant (ticket bcdd77c6).
+        async with journal.closing(request.app.state.pool, request.app.state, end) as conn:
             if recorder.content or recorder.tools or recorder.error:
                 await db_add_message(
                     conn,
@@ -264,16 +276,6 @@ def _finisher(
                 )
             if recorder.undelivered:
                 await db_mark_unsent(conn, message_id)
-            await journal.end_turn(
-                conn,
-                turn_id=turn_id,
-                user_id=user_id,
-                companion_id=companion_id,
-                content=recorder.content,
-                tools=list(recorder.tools),
-                error=recorder.error,
-                duration_ms=_elapsed(started),
-            )
 
     return finish
 
@@ -292,28 +294,25 @@ async def _close_stalled(request: Request, user_id: uuid.UUID, companion_id: str
         log.warning("companion_stalled_session_not_closed", error=type(exc).__name__)
 
 
-Refuse = Callable[[str], Awaitable[None]]
+Refuse = Callable[[str], journal.TurnEnd]
 
 
-def _refuser(
-    request: Request, user_id: uuid.UUID, companion_id: str, turn_id: uuid.UUID, started: float
-) -> Refuse:
-    """Range au journal la fin d'un message dont le tour n'a pas commencé : refus d'avant
-    le flux, file pleine, lancement refusé ou message retiré de la file (ticket b44dd67c).
-    Le journal garde ainsi chaque message reçu, même jamais envoyé au compagnon."""
+def _refuser(user_id: uuid.UUID, companion_id: str, turn_id: uuid.UUID, started: float) -> Refuse:
+    """La fin au journal d'un message dont le tour n'a pas commencé : refus d'avant le flux,
+    file pleine, lancement refusé ou message retiré de la file (ticket b44dd67c), ou pool
+    épuisé avant son départ (ticket bcdd77c6). Le journal garde ainsi chaque message reçu,
+    même jamais envoyé au compagnon."""
 
-    async def refused(code: str) -> None:
-        async with request.app.state.pool.acquire() as conn:
-            await journal.end_turn(
-                conn,
-                turn_id=turn_id,
-                user_id=user_id,
-                companion_id=companion_id,
-                content="",
-                tools=[],
-                error=code,
-                duration_ms=_elapsed(started),
-            )
+    def refused(code: str) -> journal.TurnEnd:
+        return journal.TurnEnd(
+            turn_id=turn_id,
+            user_id=user_id,
+            companion_id=companion_id,
+            content="",
+            tools=[],
+            error=code,
+            duration_ms=_elapsed(started),
+        )
 
     return refused
 
@@ -329,18 +328,24 @@ def _unsender(request: Request, user_id: uuid.UUID, body: MessageIn, refuse: Ref
     raison. La page d'où il a été écrit n'est pas retenue : le compagnon ne l'a jamais vu."""
 
     async def unsent(code: str, shown_in: str) -> None:
-        await _store_unsent(request, user_id, shown_in, body, code)
-        await refuse(code)
+        await _store_unsent(request, user_id, shown_in, body, code, refuse(code))
 
     return unsent
 
 
 async def _store_unsent(
-    request: Request, user_id: uuid.UUID, companion_id: str, body: MessageIn, code: str
+    request: Request,
+    user_id: uuid.UUID,
+    companion_id: str,
+    body: MessageIn,
+    code: str,
+    end: journal.TurnEnd,
 ) -> None:
     """Le message jamais envoyé au moteur et la réponse vide qui porte son erreur, ensemble
-    ou pas du tout, marqués comme jamais envoyés : montrés, jamais rejoués au moteur."""
-    async with request.app.state.pool.acquire() as conn, conn.transaction():
+    ou pas du tout, marqués comme jamais envoyés : montrés, jamais rejoués au moteur. Puis
+    la fin du tour au journal (`end`), gardée pour plus tard si le pool est épuisé."""
+    state = request.app.state
+    async with journal.closing(state.pool, state, end) as conn, conn.transaction():
         message_id = await db_add_message(
             conn,
             user_id,
@@ -383,11 +388,14 @@ async def _refused_now(
     """Un refus avant tout tour, rendu en erreur ordinaire. S'il ne vient ni du message ni
     d'un droit, il est d'abord écrit dans la conversation, exactement comme un message en
     attente qui échoue (`_unsender`) ; `stored` le dit au volet, qui relit la conversation
-    au lieu de rendre le texte à la saisie. Puis le journal, comme avant."""
+    au lieu de rendre le texte à la saisie. Puis le journal, comme avant ; pool épuisé, sa
+    ligne « réponse » est gardée pour le passage suivant (ticket bcdd77c6)."""
+    state = request.app.state
     if _kept_in_conversation(code):
-        await _store_unsent(request, user_id, companion_id, body, code)
+        await _store_unsent(request, user_id, companion_id, body, code, refuse(code))
         args["stored"] = True
-    await refuse(code)
+    else:
+        await journal.close_turn(state.pool, state, refuse(code))
     return ApiError(code, status_code=_STATUS[code], **args)
 
 
@@ -608,6 +616,13 @@ async def _reset_one(
     return refused
 
 
+def _interrupted(request: Request, refuse: Refuse, exc: BaseException) -> None:
+    """Un tour accepté qui ne démarre pas faute de connexion (ticket bcdd77c6) : sa fin au
+    journal est gardée pour le passage suivant, sans nouvelle attente d'un pool épuisé."""
+    if isinstance(exc, PoolBusyError):
+        journal.defer(request.app.state, refuse(DATABASE_BUSY))
+
+
 @router.post("/{companion_id}/messages")
 async def send_message(
     companion_id: str, body: MessageIn, request: Request, user: UserOnly
@@ -646,7 +661,9 @@ async def send_message(
         # compagnon (ticket b44dd67c, 11/12/2026) ; leurs défauts sans réglage.
         settings = await db_get_settings(conn, companion_id)
         # Journal (08/12/2026) : le message y est rangé dès sa réception, avant l'appel au
-        # moteur — même s'il attend son tour ; un refus y est rangé aussi.
+        # moteur — même s'il attend son tour ; un refus y est rangé aussi. D'abord les fins
+        # de tours gardées faute de connexion (ticket bcdd77c6), pour qu'elles précèdent.
+        await journal.catch_up(conn, request.app.state)
         started = time.perf_counter()
         turn_id = await journal.start_turn(
             conn,
@@ -667,7 +684,7 @@ async def send_message(
         idle_seconds=settings.turn_idle_minutes * MINUTE_SECONDS,
     )
     mcp_url = resource_url(request)
-    refuse = _refuser(request, user.id, companion_id, turn_id, started)
+    refuse = _refuser(user.id, companion_id, turn_id, started)
     try:
         # Le tour est retenu avant l'ouverture de la session et avant toute écriture dans
         # la conversation (ticket 6c37b0a7). Si un tour tourne ou se prépare déjà — double
@@ -708,7 +725,8 @@ async def send_message(
         finally:
             turns.release(key)
         raise refusal from exc
-    except BaseException:
+    except BaseException as exc:
+        _interrupted(request, refuse, exc)
         turns.release(key)
         raise
     try:
@@ -721,10 +739,11 @@ async def send_message(
         # navigateur se coupe ; celui-ci lit les fragments et peut reprendre (`/turn/events`).
         finish = _finisher(request, user.id, companion_id, turn_id, started, message_id)
         turns.start(key, job, events, finish)
-    except BaseException:
+    except BaseException as exc:
         # Le tour accepté ne démarrera pas (base coupée, pool épuisé, requête annulée) : sa
         # réservation est rendue, sinon la personne resterait « occupée » pour toujours. Le
         # flux, jamais parcouru, n'a pas pris le verrou de la session.
+        _interrupted(request, refuse, exc)
         turns.release(key)
         raise
     # Pas de mise en tampon par un relais : chaque fragment part aussitôt.

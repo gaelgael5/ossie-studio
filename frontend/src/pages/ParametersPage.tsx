@@ -60,6 +60,17 @@ export function ParametersPage() {
                 setMessages(msgs)
               }}
             />
+            <ImportApiHostsRow
+              canWrite={canWrite}
+              onSaved={(msg) => {
+                setMessages([])
+                setNotice(msg)
+              }}
+              onError={(msgs) => {
+                setNotice('')
+                setMessages(msgs)
+              }}
+            />
             {(settings.data?.settings ?? []).map((setting) => (
               <SettingRow
                 key={setting.key}
@@ -282,6 +293,94 @@ function PublicUrlRow({
                 aria-label={t('parametersPublicUrlReset')}
                 disabled={save.isPending}
                 onClick={() => save.mutate('')}
+              >
+                {t('parametersResetButton')}
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+      </td>
+    </tr>
+  )
+}
+
+/** Une entrée par ligne, sans les lignes vides ni les blancs autour. */
+function hostLines(text: string): string[] {
+  return text
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line !== '')
+}
+
+/**
+ * Les adresses internes admises des imports par API (décision de Gael du 11/12/2026, ticket
+ * 5172f09c) : une entrée par ligne, nom d'hôte, adresse IP ou plage d'un réseau privé. Le
+ * serveur vérifie chaque entrée et rend la liste mise en forme. Vide : les imports par API
+ * n'appellent que des adresses publiques (comportement par défaut).
+ */
+function ImportApiHostsRow({
+  canWrite,
+  onSaved,
+  onError,
+}: {
+  canWrite: boolean
+  onSaved: (notice: string) => void
+  onError: (messages: string[]) => void
+}) {
+  const { t } = useTranslation()
+  const queryClient = useQueryClient()
+  const state = useQuery({ queryKey: ['import-api-hosts'], queryFn: api.getImportApiHosts })
+  const saved = (state.data?.hosts ?? []).join('\n')
+  const [value, setValue] = useState(saved)
+  useEffect(() => {
+    setValue(saved)
+  }, [saved])
+  const save = useMutation({
+    mutationFn: (next: string[]) => api.saveImportApiHosts(next),
+    onSuccess: (data) => {
+      queryClient.setQueryData(['import-api-hosts'], data)
+      onSaved(data.hosts.length ? t('parametersSaved') : t('parametersReset'))
+    },
+    onError: (err) => onError(errorMessages(t, err)),
+  })
+  const label = t('parametersImportApiHosts')
+  const entered = hostLines(value)
+  return (
+    <tr>
+      <td>
+        <strong>{label}</strong>
+        <div className="muted small">{t('parametersImportApiHostsHint')}</div>
+      </td>
+      <td>
+        <textarea
+          className="input mono"
+          aria-label={label}
+          rows={4}
+          placeholder={'api.interne.exemple\n10.20.0.0/16'}
+          value={value}
+          readOnly={!canWrite}
+          onChange={(e) => setValue(e.target.value)}
+        />
+      </td>
+      <td>
+        {canWrite ? (
+          <div className="row" style={{ gap: 6 }}>
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              aria-label={t('parametersImportApiHostsSave')}
+              disabled={save.isPending || !state.data || entered.join('\n') === saved}
+              onClick={() => save.mutate(entered)}
+            >
+              {t('saveValue')}
+            </button>
+            {saved ? (
+              <button
+                type="button"
+                className="btn btn-sm"
+                aria-label={t('parametersImportApiHostsReset')}
+                disabled={save.isPending}
+                onClick={() => save.mutate([])}
               >
                 {t('parametersResetButton')}
               </button>

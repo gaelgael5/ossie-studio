@@ -11,7 +11,15 @@ import { CompanionComposer, formatSize } from './CompanionComposer'
 import { CompanionEngineSelect } from './CompanionEngineSelect'
 import { CompanionEngineRuleNotes, CompanionRuleBlocked, ruleBlocked } from './CompanionEngineRuleNotes'
 import { RobotBubble } from './CompanionToggle'
-import { type LiveReply, type LiveTurn, replyText, sentMessages, useCompanion, waitingTurn } from './CompanionProvider'
+import {
+  type LiveReply,
+  type LiveTurn,
+  replyText,
+  runningTurns,
+  sentMessages,
+  useCompanion,
+  waitingTurn,
+} from './CompanionProvider'
 import { McpGlobalNotice } from './McpGlobalNotice'
 import { WriteConfirmation } from './WriteConfirmation'
 
@@ -170,8 +178,12 @@ function Conversation() {
   }, [follow, count])
   if (!companion?.companion) return null
   const messages = companion.messages
+  // Rang de chaque tour parmi ceux qui tournent : un tour resté affiché faute de relecture
+  // (ticket 54859478) ne fait pas attendre le suivant.
+  const running = runningTurns(turns)
+  const waiting = turns.map((turn) => waitingTurn(turn, running.indexOf(turn)))
   // Où est rangé le message de chaque tour en cours (-1 : pas encore, ou en attente).
-  const echoes = turns.map((turn, index) => (waitingTurn(turn, index) ? -1 : storedEcho(messages, turn)))
+  const echoes = turns.map((turn, index) => (waiting[index] ? -1 : storedEcho(messages, turn)))
   // Une réponse suit toujours sa question (troisième tour du ticket b44dd67c) : la réponse
   // en cours s'affiche juste après son message rangé ; ce qui a été rangé après lui (un
   // refus « file pleine » pendant le tour) vient ensuite, comme dans le fil enregistré.
@@ -189,7 +201,7 @@ function Conversation() {
         {/* Les messages en route, dans l'ordre d'envoi (ticket b44dd67c) : celui dont le
             tour tourne avec sa réponse, puis ceux qui attendent le leur. */}
         {turns.map((turn, index) =>
-          waitingTurn(turn, index) ? (
+          waiting[index] ? (
             <QueuedBubble key={turn.key} turn={turn} />
           ) : (
             <Fragment key={turn.key}>

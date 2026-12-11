@@ -109,6 +109,16 @@ export interface ClassConnectDetail {
   genre: ClassGenre
 }
 
+/** Une demande de changer la structure (`urban-class-request`, `structure="host"`) :
+ * l'action est le nom de la méthode d'édition (`remove`, `insertBox`, `update`…), `args` ses
+ * arguments (`{ ids }` pour `remove`). `apply()` la ferait exécuter par le composant : Ossie
+ * ne l'appelle jamais, la structure vient du domaine. */
+export interface ClassRequestDetail {
+  action: string
+  args: Record<string, unknown>
+  apply: () => unknown
+}
+
 export interface ClassResolvedDetail {
   /** Identifiants des boîtes dont la résolution a échoué. */
   failed: string[]

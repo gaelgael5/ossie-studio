@@ -14,19 +14,29 @@ hors tour (moteur qui rappelle après coup) reçoit son propre tour.
 
 Lu par les administrateurs seulement (décision de Gael) ; purgé au-delà de la durée
 réglée (`companion_journal_days`), à chaque nouveau tour.
+
+Un tour refusé ou interrompu a toujours sa ligne « réponse » (ticket bcdd77c6) : pool
+épuisé au moment de l'écrire, elle est gardée (`defer`) et rangée au passage suivant
+(`catch_up` : message suivant, maintenance, arrêt du serveur).
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
 import uuid
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
 import asyncpg
+import structlog
 
+from ossie_studio.db import PoolBusyError
 from ossie_studio.db.like import like_contains
+
+log = structlog.get_logger(__name__)
 
 # Un résultat d'outil peut être gros (un document entier) : gardé jusqu'à 50 000
 # caractères, la coupe est marquée — assez pour comprendre ce que l'agent a lu.
@@ -34,6 +44,8 @@ RESULT_MAX_CHARS = 50_000
 _CUT = "\n…[coupé : {total} caractères au total]"
 
 _TURNS_ATTR = "companion_journal_turns"
+# Lignes « réponse » qui n'ont pas pu s'écrire, pool épuisé (ticket bcdd77c6).
+_UNCLOSED_ATTR = "companion_journal_unclosed"
 
 
 def _turns(state: Any) -> dict[tuple[uuid.UUID, str], uuid.UUID]:
@@ -140,29 +152,91 @@ async def record_tool(
     )
 
 
-async def end_turn(
-    conn: asyncpg.Connection,
-    *,
-    turn_id: uuid.UUID,
-    user_id: uuid.UUID,
-    companion_id: str,
-    content: str,
-    tools: list[dict[str, object]],
-    error: str | None,
-    duration_ms: float,
-) -> None:
+@dataclass(frozen=True)
+class TurnEnd:
+    """La ligne « réponse » d'un tour : sa réponse, même vide, son erreur et sa durée."""
+
+    turn_id: uuid.UUID
+    user_id: uuid.UUID
+    companion_id: str
+    content: str
+    tools: list[dict[str, object]]
+    error: str | None
+    duration_ms: float
+
+
+async def end_turn(conn: asyncpg.Connection, end: TurnEnd) -> None:
     await conn.execute(
         "INSERT INTO companion_journal "
         "(turn_id, user_id, companion_id, kind, content, tools, error, duration_ms) "
         "VALUES ($1, $2, $3, 'assistant', $4, $5::jsonb, $6, $7)",
-        turn_id,
-        user_id,
-        companion_id,
-        content,
-        json.dumps(tools, ensure_ascii=False, default=str),
-        error,
-        duration_ms,
+        end.turn_id,
+        end.user_id,
+        end.companion_id,
+        end.content,
+        json.dumps(end.tools, ensure_ascii=False, default=str),
+        end.error,
+        end.duration_ms,
     )
+
+
+def _unclosed(state: Any) -> list[TurnEnd]:
+    unclosed = getattr(state, _UNCLOSED_ATTR, None)
+    if unclosed is None:
+        unclosed = []
+        setattr(state, _UNCLOSED_ATTR, unclosed)
+    return unclosed
+
+
+def defer(state: Any, end: TurnEnd) -> None:
+    """Garde la ligne « réponse » d'un tour qui n'a pas pu s'écrire, pool épuisé : elle
+    sera rangée au passage suivant (`catch_up`), au lieu de laisser le tour sans réponse
+    au journal (ticket bcdd77c6)."""
+    unclosed = _unclosed(state)
+    unclosed.append(end)
+    log.warning("companion_journal_end_deferred", turn_id=str(end.turn_id), pending=len(unclosed))
+
+
+@contextlib.asynccontextmanager
+async def closing(
+    pool: asyncpg.Pool, state: Any, end: TurnEnd
+) -> AsyncIterator[asyncpg.Connection]:
+    """Une connexion pour ranger la fin d'un tour (conversation…), puis sa ligne « réponse »
+    au journal sur la même connexion. Pool épuisé, avant ou pendant : la ligne est gardée
+    (`defer`) et l'erreur remonte."""
+    try:
+        async with pool.acquire() as conn:
+            yield conn
+            await end_turn(conn, end)
+    except PoolBusyError:
+        defer(state, end)
+        raise
+
+
+async def close_turn(pool: asyncpg.Pool, state: Any, end: TurnEnd) -> None:
+    """Range la ligne « réponse » d'un tour, ou la garde si le pool est épuisé : l'appelant
+    n'en reçoit jamais l'erreur `database_busy`."""
+    with contextlib.suppress(PoolBusyError):
+        async with closing(pool, state, end):
+            pass
+
+
+async def catch_up(conn: asyncpg.Connection, state: Any) -> None:
+    """Range les lignes « réponse » gardées (`defer`), dans leur ordre. Un échec en route
+    garde les suivantes pour le passage d'après."""
+    unclosed = _unclosed(state)
+    if not unclosed:
+        return
+    taken = list(unclosed)
+    del unclosed[:]
+    for index, end in enumerate(taken):
+        try:
+            await end_turn(conn, end)
+        except BaseException:
+            # Devant les lignes gardées entre-temps, pour garder l'ordre des tours.
+            unclosed[:0] = taken[index:]
+            raise
+    log.info("companion_journal_caught_up", count=len(taken))
 
 
 # --- Lecture (administrateurs) -------------------------------------------------------
