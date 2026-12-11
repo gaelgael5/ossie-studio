@@ -466,13 +466,18 @@ class SourceCollector:
         extra_files: list[FileStatus] | None = None,
         had_collection: bool = False,
         retired: list[Plugin] | None = None,
+        fresh: bool = False,
     ) -> CollectReport:
         progress = progress or CollectProgress()
         progress.scanned = len(source_files)
         # 1. État raw de la source en base (index et sorties des plugins) : celui de sa
         # dernière collecte dans l'espace, accès lecture seule pour les plugins.
+        # `fresh` (décision de Gael du 11/12/2026, ticket 1cd69f74) : le dépôt de la source
+        # a changé, l'état d'avant est celui d'un autre dépôt. La collecte part de rien,
+        # comme une première : tout est relu, le raw est remplacé d'un coup, et rien de
+        # l'ancien dépôt n'est compté « supprimé » par le nouveau.
         async with self._db(conn) as db:
-            raw_files = await db_load_raw_files(db, space.id, source_slug)
+            raw_files = {} if fresh else await db_load_raw_files(db, space.id, source_slug)
         raw = _RawSnapshot(raw_files)
 
         # 2. Inventaire des fichiers source (la table de travail), avec leur crc.
@@ -843,6 +848,11 @@ class SourceCollector:
                 )
             except SourceDownloadError as exc:
                 raise CollectionError(exc.code) from None
+            fresh = self._downloader.repo_changed(space.id, source_slug)
+            if fresh:
+                log.info(
+                    "collect_fresh_after_repo_change", space_id=str(space.id), slug=source_slug
+                )
             source_dir = self._downloader.source_path(space.id, source_slug)
             progress.enter("scan")
             source_files = await asyncio.to_thread(
@@ -852,7 +862,7 @@ class SourceCollector:
                 exclusions=exclusions,
                 progress=progress,
             )
-            return await self._run(
+            report = await self._run(
                 workdir=workdir,
                 space=space,
                 branch_slug=branch_slug,
@@ -878,7 +888,12 @@ class SourceCollector:
                 source_meta=source_meta,
                 conn=conn,
                 had_collection=had_collection,
+                fresh=fresh,
             )
+            # Inscrite : la marque ne vaut plus. Une collecte en échec la garde, la suivante
+            # repart encore de rien.
+            self._downloader.acknowledge_repo_change(space.id, source_slug)
+            return report
 
     async def _repo_files(
         self,

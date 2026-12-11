@@ -262,7 +262,67 @@ async def test_mcp_la_liste_montre_toujours_l_objet_sans_le_contenu_de_sa_fiche(
         "version",
         "archimate",
         "nature",
+        "viewable",
     }
+
+
+def _listed(body: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {f"{d['identity']['type']}/{d['identity']['key']}": d for d in body["documents"]}
+
+
+async def test_mcp_la_liste_est_celle_de_l_ecran_relation_sans_extremite_visible_retiree(
+    app: FastAPI, space: ApiSpace
+) -> None:
+    """Décision de Gael du 11/12/2026 (ticket 8200bc31) : `list_documents` rend à l'agent la
+    liste de l'écran. La relation entre deux Serveurs disparaît, chaque objet est marqué
+    `viewable` ; l'objet fermé reste listé (décision du 06/12/2026)."""
+    await _blind_to_servers(app, "eve@example.org")
+    await _agents(app, eve="eve@example.org")
+    for token in ("eve", "eve-compagnon"):
+        error, body = await _mcp(app, space, token, "list_documents", document_type="carto_objet")
+        assert not error, body
+        listed = _listed(body)
+        assert "flux/FLX-SS" not in listed
+        assert body["total"] == 4
+        assert {ref: d["viewable"] for ref, d in listed.items()} == {
+            "application/APP-A": True,
+            "flux/FLX-AS": True,
+            "serveur/SRV-1": False,
+            "serveur/SRV-2": False,
+        }
+    # Les extrémités se cherchent dans toute la cartographie : filtrée sur les relations,
+    # la liste garde celle que l'Application rend visible.
+    error, body = await _mcp(
+        app,
+        space,
+        "eve",
+        "list_documents",
+        document_type="carto_objet",
+        filters={"nature": "relation"},
+    )
+    assert not error, body
+    assert {ref: d["viewable"] for ref, d in _listed(body).items()} == {"flux/FLX-AS": True}
+
+
+async def test_mcp_liste_sans_reglage_par_type_ou_par_cle_d_api_inchangee(
+    app: FastAPI, space: ApiSpace
+) -> None:
+    """Critère 2 du ticket 8200bc31 : sans réglage par type d'objet, ou par une clé d'API
+    (qui n'agit pour personne), la liste est celle d'avant, sans `viewable`."""
+    await _team_member(app, "fay@example.org", await _profile(app, READ, {}))
+    await _agents(app, fay="fay@example.org")
+    for token in ("fay", API_KEY):
+        error, body = await _mcp(app, space, token, "list_documents", document_type="carto_objet")
+        assert not error, body
+        listed = _listed(body)
+        assert set(listed) == {
+            "application/APP-A",
+            "flux/FLX-AS",
+            "flux/FLX-SS",
+            "serveur/SRV-1",
+            "serveur/SRV-2",
+        }
+        assert not any("viewable" in d for d in listed.values())
 
 
 async def test_mcp_sans_reglage_par_type_et_par_cle_d_api_rien_ne_change(

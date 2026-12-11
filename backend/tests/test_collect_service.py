@@ -556,6 +556,50 @@ async def test_recollecte_sans_changement_ne_reevalue_rien(
     assert set((await _states(collector, space)).values()) == {STATE_UNCHANGED}
 
 
+async def test_depot_change_la_collecte_suivante_repart_de_rien(
+    setup: tuple[DraftCollector, GitSpace, Path, Path],
+) -> None:
+    """Décision de Gael du 11/12/2026 (ticket 1cd69f74) : après un changement de dépôt, la
+    collecte suivante est complète. Le raw ne garde rien de l'ancien dépôt, le compte rendu
+    ne compte pas ses objets « supprimés » ; la collecte d'après redevient incrémentale."""
+    collector, space, tmp_path, _ = setup
+    await _base_branch(collector, space)
+    commun = _schema("Commun")
+    src_a, _ = _make_bare_with(
+        tmp_path, "a", {"a.schema.json": _schema("A"), "commun.schema.json": commun}
+    )
+    src_b, _ = _make_bare_with(
+        tmp_path, "b", {"b.schema.json": _schema("B"), "commun.schema.json": commun}
+    )
+    await _collect(collector, space, src_a)
+    report = await _collect(collector, space, src_b)
+    assert (report.added, report.modified, report.deleted, report.unchanged) == (2, 0, 0, 0)
+    stored = await _stored(collector, space)
+    assert "a.schema.yaml" not in stored
+    assert {"b.schema.yaml", "commun.schema.yaml"} <= stored.keys()
+    assert set((await _states(collector, space)).values()) == {STATE_NEW}
+    again = await _collect(collector, space, src_b)
+    assert (again.added, again.modified, again.deleted, again.read) == (0, 0, 0, 0)
+
+
+async def test_depot_change_clone_en_echec_la_collecte_reussie_suivante_repart_de_rien(
+    setup: tuple[DraftCollector, GitSpace, Path, Path],
+) -> None:
+    """Ticket 1cd69f74 : le nouveau dépôt est d'abord injoignable (adresse fausse), puis
+    corrigé. La collecte qui réussit repart encore de rien : l'échec n'a pas perdu le
+    changement de dépôt."""
+    collector, space, tmp_path, _ = setup
+    await _base_branch(collector, space)
+    src_a, _ = _make_bare_with(tmp_path, "a", {"a.schema.json": _schema("A")})
+    src_b, _ = _make_bare_with(tmp_path, "b", {"b.schema.json": _schema("B")})
+    await _collect(collector, space, src_a)
+    with pytest.raises(CollectionError):
+        await _collect(collector, space, f"file://{tmp_path}/absent.git")
+    report = await _collect(collector, space, src_b)
+    assert (report.added, report.deleted) == (1, 0)
+    assert "a.schema.yaml" not in await _stored(collector, space)
+
+
 async def test_seul_l_objet_modifie_porte_modifie_et_garde_sa_version_precedente(
     setup: tuple[DraftCollector, GitSpace, Path, Path],
 ) -> None:
