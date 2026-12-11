@@ -658,9 +658,10 @@ async def test_api_index_reutilise_puis_reconstruit(
     builds: list[object] = []
     real_build = explorer_service._build
 
-    async def counting(conn: object, view: object, everything: bool) -> object:
+    async def counting(conn: object, view: object, everything: bool, *rest: str) -> object:
         builds.append(view)
-        return await real_build(conn, view, everything)  # type: ignore[arg-type]
+        # `rest` : les sources en attente de la vue (ticket 15183a72).
+        return await real_build(conn, view, everything, *rest)  # type: ignore[arg-type]
 
     monkeypatch.setattr(explorer_service, "_build", counting)
     assert (await sp.client.get(base)).status_code == 200
