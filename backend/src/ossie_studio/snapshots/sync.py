@@ -25,6 +25,12 @@ le concerne quand elle touche un fichier d'un domaine qu'il lit (`touched_domain
 (dataset ou diagramme ajouté), il garde son lien : son pointeur a suivi son fichier de mise
 en page, le cliché est comparé sous sa nouvelle clé (`relocations`) et l'index la prend à la
 fusion.
+
+Une publication qui ne touche qu'un fichier de réglage que l'image lit hors de son document
+(fichier de règles ou étiquettes d'un type pour un modèle, personnalisation DMN pour une
+décision, ticket 88dbc03a) concerne les documents exposés qui le lisent
+(`touched_settings`) : ils sont retrouvés par l'index des clichés de la branche, comme
+pour un objet renommé.
 """
 
 from __future__ import annotations
@@ -48,6 +54,7 @@ from ossie_studio.drafts.store import db_get_draft, db_list_object_states
 from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.snapshots.classes import touched_domains
 from ossie_studio.snapshots.genres import (
+    GENRES,
     Genre,
     document_of,
     fingerprint,
@@ -102,6 +109,36 @@ def touched_objects(paths: Iterable[str]) -> frozenset[str]:
     return frozenset(path for path in paths if object_location(path) is not None)
 
 
+def touched_settings(paths: Iterable[str]) -> frozenset[str]:
+    """Les fichiers de réglage touchés dont un genre suit la publication (ticket 88dbc03a) :
+    l'image d'un de ses documents peut changer sans que ses fichiers bougent."""
+    watches = [g.watches for g in GENRES.values() if g.watches is not None]
+    return frozenset(path for path in paths if any(watch(path) for watch in watches))
+
+
+def touched(
+    paths: Iterable[str],
+) -> tuple[set[Document], frozenset[str], frozenset[str], frozenset[str]]:
+    """Ce qu'une publication touche : documents, objets de la cartographie, domaines et
+    fichiers de réglage."""
+    paths = list(paths)
+    return (
+        touched_documents(paths),
+        touched_objects(paths),
+        touched_domains(paths),
+        touched_settings(paths),
+    )
+
+
+def _watches(slug: str, settings: frozenset[str]) -> bool:
+    genre = genre_of(slug)
+    return (
+        genre is not None
+        and genre.watches is not None
+        and any(genre.watches(path) for path in settings)
+    )
+
+
 def _shows_names(slug: str) -> bool:
     genre = genre_of(slug)
     return genre is not None and genre.shows is not None
@@ -119,12 +156,14 @@ def candidates(
     documents: set[Document],
     objects: frozenset[str] = frozenset(),
     domains: frozenset[str] = frozenset(),
+    settings: frozenset[str] = frozenset(),
 ) -> dict[Document, list[Snapshot]]:
     """Les clichés de ces documents sur la branche, en une lecture de l'index. Quand des
     objets sont touchés, aussi ceux des documents dont l'image montre des noms d'objets ;
-    quand des domaines le sont, ceux des diagrammes de datasets (ticket 91a40b5e) :
-    `concerned` garde ceux qui en montrent un de touché. Seuls les documents exposés de la
-    branche sont relus, jamais toute la cartographie ni tous les domaines."""
+    quand des domaines le sont, ceux des diagrammes de datasets (ticket 91a40b5e) ; quand
+    des fichiers de réglage le sont, ceux des genres qui les suivent (ticket 88dbc03a) :
+    `concerned` garde ceux qui en montrent ou en lisent un de touché. Seuls les documents
+    exposés de la branche sont relus, jamais toute la cartographie ni tous les domaines."""
     found: dict[Document, list[Snapshot]] = {}
     for snapshot in store.entries():
         document = (snapshot.genre, snapshot.key)
@@ -132,6 +171,7 @@ def candidates(
             document in documents
             or (bool(objects) and _shows_names(snapshot.genre))
             or (bool(domains) and _reads_domains(snapshot.genre))
+            or (bool(settings) and _watches(snapshot.genre, settings))
         ):
             found.setdefault(document, []).append(snapshot)
     for snapshots in found.values():
@@ -161,15 +201,25 @@ def reads_touched(root: Path, document: Document, domains: frozenset[str]) -> bo
     return bool(genre.domains(root, document[1]) & domains)
 
 
+def reads_settings(root: Path, document: Document, settings: frozenset[str]) -> bool:
+    """L'image du document lit-elle un de ces fichiers de réglage, sous `root` ?"""
+    genre = genre_of(document[0])
+    if genre is None or genre.settings is None or not settings:
+        return False
+    return bool(genre.settings(root, document[1]) & settings)
+
+
 def concerned(
     root: Path,
     found: dict[Document, list[Snapshot]],
     documents: set[Document],
     objects: frozenset[str],
     domains: frozenset[str] = frozenset(),
+    settings: frozenset[str] = frozenset(),
 ) -> dict[Document, list[Snapshot]]:
     """Parmi les clichés candidats, ceux que la publication concerne : document touché,
-    image qui montre le nom d'un objet touché, ou diagramme qui lit un domaine touché. Un
+    image qui montre le nom d'un objet touché, diagramme qui lit un domaine touché, ou image
+    qui lit un fichier de réglage touché (règles, étiquettes, personnalisation DMN). Un
     document exposé qui ne montre aucun objet touché n'est pas concerné, même si son contenu
     a changé hors d'Ossie (il garde son image jusqu'à une publication qui le touche,
     décision du 10 décembre)."""
@@ -179,6 +229,7 @@ def concerned(
         if document in documents
         or shows_touched(root, document, objects)
         or reads_touched(root, document, domains)
+        or reads_settings(root, document, settings)
     }
 
 
@@ -300,12 +351,11 @@ async def draft_sync(
     if draft is None or draft.space_id != space_id:
         return []
     paths = [path for path, _state in await db_list_object_states(conn, draft.id)]
-    documents, objects = touched_documents(paths), touched_objects(paths)
-    domains = touched_domains(paths)
-    if not documents and not objects and not domains:
+    documents, objects, domains, settings = touched(paths)
+    if not documents and not objects and not domains and not settings:
         return []
     found = await asyncio.to_thread(
-        candidates, store, str(space_id), str(branch_id), documents, objects, domains
+        candidates, store, str(space_id), str(branch_id), documents, objects, domains, settings
     )
     if not found:
         return []
@@ -317,7 +367,7 @@ async def draft_sync(
     # la vue publiée pour ses lectures.
     kept, prints, moves = await workdir.merged().read_branch(
         space.id, branch.git_ref, space.repo_url, username, token,
-        lambda root: _concerned_prints(root, found, documents, objects, domains),
+        lambda root: _concerned_prints(root, found, documents, objects, domains, settings),
     )  # fmt: skip
     return await asyncio.to_thread(classify, store, kept, prints, moves)
 
@@ -328,10 +378,11 @@ def _concerned_prints(
     documents: set[Document],
     objects: frozenset[str],
     domains: frozenset[str] = frozenset(),
+    settings: frozenset[str] = frozenset(),
 ) -> tuple[dict[Document, list[Snapshot]], dict[Document, str | None], Moves]:
     """Les clichés concernés sous `root`, l'empreinte de leurs documents et ceux qui ont
     suivi leur document renommé."""
-    kept = concerned(root, found, documents, objects, domains)
+    kept = concerned(root, found, documents, objects, domains, settings)
     prints = fingerprints(root, set(kept))
     return kept, prints, relocations(root, kept)
 
@@ -341,22 +392,20 @@ async def settle_merged_snapshots(state: Any, access: Any, paths: Iterable[str])
     clichés suivent ce qui est arrivé sur la base. La publication est faite : un échec est
     journalisé sans la faire échouer, et laisse l'image d'avant."""
     store: SnapshotStore | None = getattr(state, "snapshots", None)
-    paths = list(paths)
-    documents, objects = touched_documents(paths), touched_objects(paths)
-    domains = touched_domains(paths)
-    if store is None or (not documents and not objects and not domains):
+    documents, objects, domains, settings = touched(paths)
+    if store is None or (not documents and not objects and not domains and not settings):
         return
     try:
         found = await asyncio.to_thread(
             candidates, store, str(access.space_id), str(access.branch_id), documents, objects,
-            domains,
+            domains, settings,
         )  # fmt: skip
         if not found:
             return
         kept, prints, moves = await state.workdir_manager.read_branch(
             access.space_id, access.slug, access.repo_url, access.read_username,
             access.read_token,
-            lambda root: _concerned_prints(root, found, documents, objects, domains),
+            lambda root: _concerned_prints(root, found, documents, objects, domains, settings),
         )  # fmt: skip
         promoted, deleted = await asyncio.to_thread(apply_merged, store, kept, prints, moves)
     except Exception as exc:  # la publication est faite : ne pas la faire échouer
@@ -386,10 +435,12 @@ async def _in_progress_paths(conn: asyncpg.Connection, branch_id: uuid.UUID) -> 
     return paths
 
 
-# Ce qu'une publication touche : documents, objets de la cartographie, et domaines
-# (ticket 91a40b5e, facultatifs).
+# Ce qu'une publication touche : documents, objets de la cartographie, puis domaines
+# (ticket 91a40b5e) et fichiers de réglage (ticket 88dbc03a), facultatifs.
 Touched = (
-    tuple[set[Document], frozenset[str]] | tuple[set[Document], frozenset[str], frozenset[str]]
+    tuple[set[Document], frozenset[str]]
+    | tuple[set[Document], frozenset[str], frozenset[str]]
+    | tuple[set[Document], frozenset[str], frozenset[str], frozenset[str]]
 )
 
 
@@ -425,15 +476,13 @@ async def settle_returned_snapshots(
     place). Rejouable ; un échec (forge, disque) est journalisé sans faire échouer le
     retrait de la publication."""
     store: SnapshotStore | None = getattr(state, "snapshots", None)
-    paths = list(paths)
-    documents, objects = touched_documents(paths), touched_objects(paths)
-    domains = touched_domains(paths)
-    if store is None or (not documents and not objects and not domains):
+    documents, objects, domains, settings = touched(paths)
+    if store is None or (not documents and not objects and not domains and not settings):
         return
     try:
         found = await asyncio.to_thread(
             candidates, store, str(access.space_id), str(access.branch_id), documents, objects,
-            domains,
+            domains, settings,
         )  # fmt: skip
         found = {
             document: waiting
@@ -443,8 +492,8 @@ async def settle_returned_snapshots(
         if not found:
             return
         others = await _in_progress_paths(conn, access.branch_id)
-        mine = (documents, objects, domains)
-        theirs = (touched_documents(others), touched_objects(others), touched_domains(others))
+        mine = (documents, objects, domains, settings)
+        theirs = touched(others)
         dropped: list[Snapshot] = await state.workdir_manager.read_branch(
             access.space_id, access.slug, access.repo_url, access.read_username,
             access.read_token, lambda root: abandoned(root, found, mine, theirs),

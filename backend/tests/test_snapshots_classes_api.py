@@ -22,11 +22,18 @@ import yaml
 from fastapi import FastAPI
 from httpx import AsyncClient
 
+from ossie_studio.snapshots import classes as classes_module
+from ossie_studio.snapshots.genres import clear_fingerprint_memo
 from ossie_studio.sources.explorer import clear_caches
 from tests.space_fixture import ApiSpace, admin_workdir, make_api_space, set_credential
 from tests.test_contrats_api import _as
 from tests.test_domain_files_api import _dataset, _ventes
-from tests.test_snapshots_api import FRAME, _volume_read, anonymous  # noqa: F401 (fixture)
+from tests.test_snapshots_api import (  # noqa: F401 (fixture)
+    FRAME,
+    _volume_files,
+    _volume_read,
+    anonymous,
+)
 from tests.test_snapshots_sync_api import _publish, _reasons, _resync, _sync
 from tests.test_snapshots_units import png, svg
 
@@ -294,6 +301,157 @@ async def test_renommer_et_supprimer_des_diagrammes_exposes(
     done = await _publish(app, sp, sp.client, "Retire la vue")
     assert done.status_code == 200, done.text
     assert (await anonymous.get(f"/public/cliches/{vue_id}.png")).status_code == 404
+
+
+@pytest.fixture
+def drawings(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Les diagrammes générés pour une empreinte (le calcul coûteux, ticket 94ec5892)."""
+    clear_fingerprint_memo()
+    done: list[str] = []
+    real = classes_module._drawing
+
+    def counted(root: Path, target: classes_module.ClassTarget) -> object:
+        done.append(classes_module.key_of(target))
+        return real(root, target)
+
+    monkeypatch.setattr(classes_module, "_drawing", counted)
+    yield done
+    clear_fingerprint_memo()
+
+
+async def test_lectures_de_la_publication_sans_recalcul(
+    app: FastAPI, sp: ApiSpace, drawings: list[str]
+) -> None:
+    """Ticket 94ec5892. Critère 1 : deux lectures de l'état d'une même publication sans
+    changement, la seconde ne génère aucun diagramme. Critère 2 : une position déplacée ou
+    un schéma modifié, relus, sont recalculés et rendent le cliché « à resynchroniser ».
+    Critère 3 : un domaine cité par un diagramme ajouté qui change, le diagramme ajouté est
+    recalculé."""
+    await _published_domain(app, sp)
+    await _ventes(sp, "autre")
+    vue = (await sp.client.get(f"{sp.base}/domains/ventes/class-diagrams/vue-a")).json()
+    objects = [_ref(o["domain"], o["dataset"]) for o in vue["objects"]]
+    saved = await sp.client.put(
+        f"{sp.base}/domains/ventes/class-diagrams/vue-a",
+        json={"name": "Vue A", "objects": [*objects, _ref("autre", "Panier")], "links": []},
+    )
+    assert saved.status_code == 200, saved.text
+    published = await _publish(app, sp, sp.client, "Un domaine cité")
+    assert published.status_code == 200, published.text
+    taken = {key: await _take(sp, key) for key in KEYS}
+    published = await _publish(app, sp, sp.client, "Expose les diagrammes")
+    assert published.status_code == 200, published.text
+
+    # Une modification que l'image ne montre pas : la publication touche le domaine.
+    edited = await sp.client.patch(
+        f"{sp.base}/domains/ventes", json={"label": "Ventes", "description": "Autre texte."}
+    )
+    assert edited.status_code == 200, edited.text
+    drawings.clear()
+    assert (await _sync(sp.client, sp))["items"] == []
+    assert sorted(set(drawings)) == sorted(KEYS)
+    drawings.clear()
+    assert (await _sync(sp.client, sp))["items"] == []
+    assert drawings == []
+
+    # Critère 2 : une boîte déplacée dans le diagramme du domaine entier.
+    moved = await sp.client.put(
+        f"{sp.base}/domains/ventes/diagram/layout",
+        json={"positions": {"Client web": {"x": 40, "y": 60}}},
+    )
+    assert moved.status_code == 200, moved.text
+    drawings.clear()
+    sync = await _sync(sp.client, sp)
+    assert [(i["key"], i["state"]) for i in sync["items"]] == [("ventes", "stale")]
+    assert "ventes" in drawings
+    drawings.clear()
+    assert [i["key"] for i in (await _sync(sp.client, sp))["items"]] == ["ventes"]
+    assert drawings == []
+
+    # Critère 3 : un champ ajouté au dataset cité de l'autre domaine.
+    body = {**_dataset("Panier", "", "client", "total", consultable=False), "confirm": True}
+    changed = await sp.client.put(f"{sp.base}/domains/autre/datasets/Panier", json=body)
+    assert changed.status_code == 200, changed.text
+    drawings.clear()
+    sync = await _sync(sp.client, sp)
+    assert sorted((i["key"], i["state"]) for i in sync["items"]) == [
+        ("ventes", "stale"),
+        ("ventes:vue-a", "stale"),
+    ]
+    assert drawings.count("ventes:vue-a") >= 1
+    assert {i["id"] for i in sync["items"]} == {taken["ventes"]["id"], taken["ventes:vue-a"]["id"]}
+
+
+async def _try_take(client: AsyncClient, sp: ApiSpace, key: str, fingerprint: str) -> Any:
+    return await client.post(
+        _url(sp),
+        data={
+            "genre": GENRE,
+            "cle": key,
+            "format": "png",
+            "cadre": json.dumps(FRAME),
+            "empreinte": fingerprint,
+        },
+        files={"image": ("cliche.png", png(*IMAGE), "image/png")},
+    )
+
+
+async def test_exposer_demande_de_modifier_les_domaines(
+    app: FastAPI, sp: ApiSpace, anonymous: AsyncClient
+) -> None:
+    """Ticket d3278ec4 : prendre, recadrer ou supprimer un cliché d'un diagramme de
+    datasets demande `curation:write` (le pointeur va dans un fichier du domaine). Avec la
+    seule lecture des domaines : pas d'« Exposer » (`can_expose` faux), la liste reste
+    lisible, les trois actions sont refusées (403) sans rien écrire ; le lien public d'un
+    cliché existant s'ouvre toujours sans compte. Avec `curation:write` : comme avant."""
+    await _published_domain(app, sp)
+    taken = await _take(sp, "ventes")
+    published = await _publish(app, sp, sp.client, "Expose le diagramme")
+    assert published.status_code == 200, published.text
+    before = _volume_files(app)
+    reader = await _as(
+        app, "lectrice@example.org", ["spaces:read", "curation:read", "diagrammes:expose"]
+    )
+    writer = await _as(
+        app,
+        "curatrice@example.org",
+        ["spaces:read", "curation:read", "curation:write", "diagrammes:expose"],
+    )
+    try:
+        for key in KEYS:
+            listed = await reader.get(_url(sp), params={"genre": GENRE, "cle": key})
+            assert listed.status_code == 200, listed.text
+            assert listed.json()["can_expose"] is False
+        listed = (await reader.get(_url(sp), params={"genre": GENRE, "cle": "ventes"})).json()
+        assert [i["id"] for i in listed["items"]] == [taken["id"]]
+        # Critère 3 : les trois actions, refusées sans rien écrire.
+        refused = await _try_take(reader, sp, "ventes/Commande", listed["fingerprint"])
+        assert refused.status_code == 403, refused.text
+        reframed = await reader.put(
+            f"{_url(sp)}/{taken['id']}",
+            data={"cadre": json.dumps(FRAME), "empreinte": listed["fingerprint"]},
+            files={"image": ("cliche.png", png(*IMAGE, fill=3), "image/png")},
+        )
+        assert reframed.status_code == 403, reframed.text
+        deleted = await reader.delete(
+            f"{_url(sp)}/{taken['id']}", params={"genre": GENRE, "cle": "ventes"}
+        )
+        assert deleted.status_code == 403, deleted.text
+        assert _volume_files(app) == before
+        draft = await reader.get(f"{sp.base}/draft")
+        assert (draft.status_code, draft.json()["objects"]) == (200, []), draft.text
+        # Critère 4 : le lien public s'ouvre toujours sans compte.
+        assert (await anonymous.get(taken["path"])).status_code == 200
+
+        # Critère 1 : avec `curation:write`, l'exposition marche comme avant.
+        params = {"genre": GENRE, "cle": "ventes/Commande"}
+        mine = (await writer.get(_url(sp), params=params)).json()
+        assert mine["can_expose"] is True
+        created = await _try_take(writer, sp, "ventes/Commande", mine["fingerprint"])
+        assert created.status_code == 201, created.text
+    finally:
+        await reader.aclose()
+        await writer.aclose()
 
 
 async def test_lecture_des_domaines_requise(app: FastAPI, sp: ApiSpace) -> None:
