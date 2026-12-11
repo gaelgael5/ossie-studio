@@ -184,6 +184,7 @@
   "raw_explorer_object_not_found",
   "module_link_not_found",
   "view_unreadable",
+  "raw_class_layout_unreadable",
   "asset_not_retained",
   "classification_unknown_level",
   "classification_unknown_scheme",

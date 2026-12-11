@@ -340,8 +340,9 @@ export function DomainDiagrams({ spaceId, branchId, name }: { spaceId: string; b
   // Créer, modifier et supprimer un diagramme ajouté : « modifier » sur le type de
   // diagramme « classes » (ticket 6aee9bd6) ; sans lui, lecture seule.
   const canWrite = can(diagramKind(DIAGRAM_CLASSES), UPDATE)
-  // Tracer, modifier et retirer une relation depuis le diagramme du domaine écrit le domaine
-  // (ticket 9493835b) : le droit de modifier les domaines, comme l'onglet des datasets.
+  // Tracer, modifier et retirer une relation depuis le diagramme du domaine (ticket 9493835b)
+  // ou d'un dataset (92480ae3) écrit le domaine : le droit de modifier les domaines, comme
+  // l'onglet des datasets. Pas depuis un diagramme ajouté (il mêle plusieurs domaines).
   const canEditRelations = can(DOMAIN, UPDATE)
   const [search, setSearch] = useSearchParams()
   const dataset = search.get('dataset')
@@ -382,7 +383,7 @@ export function DomainDiagrams({ spaceId, branchId, name }: { spaceId: string; b
           {canWrite ? <NewDiagramForm spaceId={spaceId} branchId={branchId} name={name} onCreated={(created) => go({ diagramme: created })} /> : null}
         </nav>
         <div className="domain-diagrams-main">
-          {dataset ? <DatasetDiagramView key={`dataset:${dataset}`} spaceId={spaceId} branchId={branchId} name={name} dataset={dataset} canWrite={canWrite} /> : null}
+          {dataset ? <DatasetDiagramView key={`dataset:${dataset}`} spaceId={spaceId} branchId={branchId} name={name} dataset={dataset} canWrite={canWrite} canEditRelations={canEditRelations} /> : null}
           {!dataset && slug ? (
             <AddedDiagramEditor key={`added:${slug}`} spaceId={spaceId} branchId={branchId} name={name} slug={slug} canWrite={canWrite} onRenamed={(next) => go({ diagramme: next })} onDeleted={() => go({})} />
           ) : null}

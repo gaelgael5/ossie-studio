@@ -93,6 +93,13 @@ def _volume_read(app: FastAPI, rel: str) -> str:
     return (app.state.snapshots.root / rel).read_text()
 
 
+def _volume_state(app: FastAPI) -> dict[str, bytes]:
+    """Le contenu de chaque fichier du volume des clichés : une action refusée n'y change
+    rien."""
+    root: Path = app.state.snapshots.root
+    return {rel: (root / rel).read_bytes() for rel in _volume_files(app)}
+
+
 def _volume_remove(app: FastAPI, rel: str) -> None:
     (app.state.snapshots.root / rel).unlink()
 
@@ -323,14 +330,63 @@ async def test_anonyme_refuse(anonymous: AsyncClient, space: ApiSpace) -> None:
     assert listed.status_code == 401
 
 
-async def test_droit_d_exposer_avec_lecture_suffit(app: FastAPI, space: ApiSpace) -> None:
-    exposer = await _as(
-        app, "exposant@example.org", ["spaces:read", "cartographie:read", "diagrammes:expose"]
+async def test_exposer_demande_de_modifier_la_cartographie(
+    app: FastAPI, space: ApiSpace, anonymous: AsyncClient
+) -> None:
+    """Ticket 61baa446 : prendre, recadrer ou supprimer un cliché d'un modèle écrit son
+    pointeur dans un fichier de `cartographie/`, ce qui demande `cartographie:write` en plus
+    de « Diagrammes : exposer ». Lire la cartographie ne suffit plus : pas d'« Exposer »
+    (`can_expose` faux), la liste reste lisible, les trois actions sont refusées (403) sans
+    rien écrire ; le lien public d'un cliché existant s'ouvre toujours sans compte."""
+    taken = (await _take(space.client, space)).json()
+    before = _volume_state(app)
+    pointers = await _draft_pointers(app, space)
+    reader = await _as(
+        app, "lecteur@example.org", ["spaces:read", "cartographie:read", "diagrammes:expose"]
+    )
+    writer = await _as(
+        app,
+        "cartographe@example.org",
+        ["spaces:read", "cartographie:read", "cartographie:write", "diagrammes:expose"],
+    )
+    unexposing = await _as(
+        app, "redacteur@example.org", ["spaces:read", "cartographie:read", "cartographie:write"]
     )
     try:
-        assert (await _list(exposer, space))["can_expose"] is True
+        listed = await _list(reader, space)
+        assert listed["can_expose"] is False
+        assert [(i["id"], i["path"]) for i in listed["items"]] == [(taken["id"], taken["path"])]
+        refused = await _take(reader, space, fingerprint=listed["fingerprint"])
+        assert refused.status_code == 403, refused.text
+        assert refused.json()["error"] == "forbidden"
+        width, height = FRAME["width"] * 2, FRAME["height"] * 2
+        reframed = await reader.put(
+            f"{_url(space)}/{taken['id']}",
+            data={"cadre": json.dumps(FRAME), "empreinte": listed["fingerprint"]},
+            files={"image": ("cliche.png", png(width, height, fill=5), "image/png")},
+        )
+        assert reframed.status_code == 403, reframed.text
+        deleted = await reader.delete(
+            f"{_url(space)}/{taken['id']}", params={"genre": "modeles", "cle": SLUG}
+        )
+        assert deleted.status_code == 403, deleted.text
+        assert _volume_state(app) == before
+        assert await _draft_pointers(app, space) == pointers
+        assert (await anonymous.get(taken["path"])).status_code == 200
+
+        # Modifier la cartographie sans le droit d'exposer : toujours rien (critère 4).
+        assert (await _list(unexposing, space))["can_expose"] is False
+        assert (await _take(unexposing, space)).status_code == 403
+
+        # Avec `cartographie:write` : comme avant.
+        mine = await _list(writer, space)
+        assert mine["can_expose"] is True
+        created = await _take(writer, space, fingerprint=mine["fingerprint"])
+        assert created.status_code == 201, created.text
     finally:
-        await exposer.aclose()
+        await reader.aclose()
+        await writer.aclose()
+        await unexposing.aclose()
 
 
 # --- Refus de l'image et du document -----------------------------------------------------

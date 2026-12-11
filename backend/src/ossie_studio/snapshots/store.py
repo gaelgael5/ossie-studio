@@ -5,7 +5,8 @@ de travail) :
 
 - `<guid>.png` ou `<guid>.svg` : l'image servie par le lien ;
 - `index/<guid>.json` : l'entrée d'index — espace, branche, document, cadrage, format,
-  empreinte du contenu, dates de création et de calcul ;
+  empreinte du contenu et version du calcul qui l'a faite (absente : version 1, entrée
+  écrite avant le ticket 88dbc03a), dates de création et de calcul ;
 - `index/<guid>.loaded` : la date et l'heure du dernier chargement, à part pour qu'un
   chargement (écrit à chaque affichage, en même temps que d'autres) ne réécrive jamais
   l'entrée et ne perde pas un recadrage fait au même instant ;
@@ -36,6 +37,7 @@ from pathlib import Path
 from typing import Any
 
 from ossie_studio.snapshots.frame import Frame, FrameError
+from ossie_studio.snapshots.genres import FINGERPRINT_VERSION, LEGACY_VERSION
 from ossie_studio.snapshots.image import FORMATS
 from ossie_studio.snapshots.pointers import is_snapshot_id
 
@@ -85,6 +87,9 @@ class Snapshot:
     created_by: str
     computed_at: str
     extra: dict[str, Any] = field(default_factory=dict)
+    # La version du calcul qui a fait `fingerprint` (`genres.fingerprint`) : le cliché est
+    # comparé avec ce calcul (décision de Gael du 11 décembre 2026).
+    fingerprint_version: int = FINGERPRINT_VERSION
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -99,6 +104,7 @@ class Snapshot:
             "format": self.format,
             "frame": self.frame.as_dict(),
             "fingerprint": self.fingerprint,
+            "fingerprint_version": self.fingerprint_version,
             "created_at": self.created_at,
             "created_by": self.created_by,
             "computed_at": self.computed_at,
@@ -126,6 +132,7 @@ class Snapshot:
                 created_by=str(data.get("created_by") or ""),
                 computed_at=str(data.get("computed_at") or data["created_at"]),
                 extra=dict(data.get("extra") or {}),
+                fingerprint_version=_version(data.get("fingerprint_version", LEGACY_VERSION)),
             )
         except (KeyError, TypeError, ValueError, FrameError):
             return None
@@ -134,7 +141,22 @@ class Snapshot:
         return snapshot
 
     def recomputed(self, frame: Frame, fingerprint: str, view: str | None) -> Snapshot:
-        return replace(self, frame=frame, fingerprint=fingerprint, view=view, computed_at=now_iso())
+        """Recadré : l'image et l'empreinte sont refaites, avec le calcul courant."""
+        return replace(
+            self,
+            frame=frame,
+            fingerprint=fingerprint,
+            fingerprint_version=FINGERPRINT_VERSION,
+            view=view,
+            computed_at=now_iso(),
+        )
+
+
+def _version(value: object) -> int:
+    """La version du calcul d'une empreinte, lue dans une entrée ou une note."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < LEGACY_VERSION:
+        raise ValueError("fingerprint_version")
+    return value
 
 
 class SnapshotStore:
@@ -260,8 +282,14 @@ class SnapshotStore:
         return self.root / _PENDING / snapshot.id / f"{fp}.{suffix}"
 
     def save_pending(self, snapshot: Snapshot, fp: str, image: bytes) -> None:
-        """Range l'image recalculée sur le contenu `fp` ; l'image d'abord, la note ensuite."""
-        note = {"fingerprint": fp, "format": snapshot.format, "computed_at": now_iso()}
+        """Range l'image recalculée sur le contenu `fp`, empreinte du calcul courant ;
+        l'image d'abord, la note ensuite."""
+        note = {
+            "fingerprint": fp,
+            "fingerprint_version": FINGERPRINT_VERSION,
+            "format": snapshot.format,
+            "computed_at": now_iso(),
+        }
         self._write(self._pending(snapshot, fp, snapshot.format), image)
         self._write(self._pending(snapshot, fp, "json"), json.dumps(note).encode("utf-8"))
 
@@ -295,16 +323,24 @@ class SnapshotStore:
 
     def promote(self, snapshot: Snapshot, fp: str) -> Snapshot | None:
         """À la fusion : l'image en attente pour `fp` devient l'image servie, sous le même
-        GUID ; l'entrée prend la nouvelle empreinte et la date du recalcul. Les autres
-        images en attente du cliché partent (faites sur un contenu qui n'a pas été
-        fusionné). None s'il n'y a rien à promouvoir."""
+        GUID ; l'entrée prend la nouvelle empreinte, la version de son calcul (dite par la
+        note ; absente : image rangée avant le ticket 88dbc03a, version 1) et la date du
+        recalcul. Les autres images en attente du cliché partent (faites sur un contenu qui
+        n'a pas été fusionné). None s'il n'y a rien à promouvoir."""
         note = self._pending_note(snapshot, fp)
         image = self.read_pending(snapshot, fp)
         if note is None or image is None:
             return None
+        try:
+            version = _version(note.get("fingerprint_version", LEGACY_VERSION))
+        except ValueError:
+            return None
         self._write(self.image_path(snapshot), image)
         updated = replace(
-            snapshot, fingerprint=fp, computed_at=str(note.get("computed_at") or now_iso())
+            snapshot,
+            fingerprint=fp,
+            fingerprint_version=version,
+            computed_at=str(note.get("computed_at") or now_iso()),
         )
         self._write_index(updated)
         self.drop_pending(snapshot.id)

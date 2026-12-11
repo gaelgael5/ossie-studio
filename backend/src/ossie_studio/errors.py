@@ -208,6 +208,8 @@ ERROR_CODES: tuple[str, ...] = (
     # Ancres des liens de la vue « Application » (ticket a1fd0663).
     "module_link_not_found",
     "view_unreadable",
+    # Mise en page du diagramme de classes raw (ticket d3011223).
+    "raw_class_layout_unreadable",
     "asset_not_retained",
     # Classification d'un asset refusée (ticket 5e8680d7).
     "classification_unknown_level",

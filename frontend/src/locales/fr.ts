@@ -6882,7 +6882,12 @@ export const fr = {
     rawClassDiagramExportFailed: 'Export impossible : {{message}}',
     rawClassDiagramTruncated: 'Diagramme limité à {{count}} classes : réduisez la profondeur, ou filtrez les catégories de liens dans le graphe des références.',
     rawClassDiagramExternal: '{{title}} est un type externe non collecté : il n’y a pas d’objet à ouvrir.',
-    rawClassDiagramHint: 'Clic sur une classe : ouvrir l’objet. Les attributs viennent du schéma de chaque objet. Les boîtes se déplacent, leur place n’est pas enregistrée : rouvrir redonne la mise en page générée.',
+    rawClassDiagramHint: 'Clic sur une classe : ouvrir l’objet. Les attributs viennent du schéma de chaque objet. Les boîtes se déplacent.',
+    rawClassDiagramHintReadOnly:
+      'Clic sur une classe : ouvrir l’objet. Les attributs viennent du schéma de chaque objet. Les boîtes se déplacent pour mieux lire ; seule une personne qui peut collecter cette source enregistre leur place.',
+    rawClassDiagramLayoutHint:
+      'La mise en page s’enregistre dans le brouillon ; les autres la voient après publication. Elle est rejouée après chaque collecte.',
+    rawClassDiagramLayoutLabel: 'Mise en page du diagramme de classes de {{title}}',
     rawGraphRendering: 'Affichage du voisinage',
     rawViewReferenceGraph: 'Graphe des références',
     rawViewClassDiagram: 'Diagramme de classes',
@@ -8522,6 +8527,8 @@ export const fr = {
       raw_explorer_object_not_found: 'Cet élément n’existe plus dans la couche raw : {{file}}.',
       module_link_not_found: 'Ce lien n’existe plus entre ces modules : rechargez la vue.',
       view_unreadable: 'Le fichier de vue du module est illisible ({{file}}) : corrigez-le d’abord, il n’est jamais écrasé.',
+      raw_class_layout_unreadable:
+        'Le fichier de mise en page du diagramme de classes est illisible ({{file}}) : corrigez-le d’abord, il n’est jamais écrasé.',
       asset_not_retained: "Cet asset n'a pas été retenu.",
       review_branch_behind:
         'La forge a avancé et des commits locaux sont en attente : publiez ou réalignez avant de revoir.',
