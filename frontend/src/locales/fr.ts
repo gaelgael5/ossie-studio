@@ -6385,6 +6385,7 @@ export const fr = {
       carto_process: 'Processus BPMN',
       space: 'Espace',
       space_right: 'Droit sur un espace',
+      space_team: 'Équipe rattachée à un espace',
       contract_public_link: 'Lien public de contrat',
       diagram_snapshot: 'Cliché de diagramme',
     },
@@ -8673,7 +8674,7 @@ export const fr = {
       oidc_connector_slug_taken: 'Le slug « {{slug}} » désigne déjà un autre connecteur.',
       certification_slug_taken: 'Le slug « {{slug}} » désigne déjà une autre certification.',
       connection_not_found: 'Connexion introuvable.',
-      connection_in_use: 'Connexion utilisée par un ou plusieurs espaces : {{spaces}}.',
+      connection_in_use: 'Suppression refusée : {{count}} espace(s) Git utilisent cette connexion. {{spaces}}',
       connection_used_by_sources:
         'Suppression refusée : {{count}} source(s) publiée(s) citent cette connexion et ne se collecteraient plus. Changez d’abord leur connexion, ou supprimez-les. {{sources}}',
       connection_secret_invalid: 'Le secret choisi est introuvable ou n’est pas de la catégorie de la forge.',

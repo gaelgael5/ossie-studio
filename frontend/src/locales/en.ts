@@ -6373,6 +6373,7 @@ export const en = {
       carto_process: 'BPMN process',
       space: 'Space',
       space_right: 'Right on a space',
+      space_team: 'Team attached to a space',
       contract_public_link: 'Contract public link',
       diagram_snapshot: 'Diagram snapshot',
     },
@@ -8657,7 +8658,7 @@ export const en = {
       oidc_connector_slug_taken: 'The slug “{{slug}}” is already used by another connector.',
       certification_slug_taken: 'The slug “{{slug}}” is already used by another certification.',
       connection_not_found: 'Connection not found.',
-      connection_in_use: 'Connection used by one or more spaces: {{spaces}}.',
+      connection_in_use: 'Deletion refused: {{count}} Git space(s) use this connection. {{spaces}}',
       connection_used_by_sources:
         'Deletion refused: {{count}} published source(s) use this connection and could no longer be collected. Change their connection first, or delete them. {{sources}}',
       connection_secret_invalid: 'The chosen secret is missing or not of the forge’s category.',
