@@ -58,6 +58,8 @@ ROUTES: tuple[PageRoute, ...] = (
     PageRoute("processus", "/cartographie/processus/{key}"),
     PageRoute("decision", "/cartographie/decisions/{key}"),
     PageRoute("sequence", "/cartographie/sequences/{key}"),
+    # La fiche produite d'un objet (epic bc81f597) mène à la page de son objet.
+    PageRoute("carto_fiche", "/cartographie/objets/{type}/{key}"),
     PageRoute("referentiel_modele", "/referentiels/{referentiel}"),
     PageRoute("referentiel_valeur", "/referentiels/{referentiel}"),
     PageRoute("tag", "/governance/tags"),

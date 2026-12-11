@@ -1,0 +1,41 @@
+# Produced sheet of a map object (carto_fiche)
+
+A Markdown sheet written by Ossie for one object of the map and one template (`gabarit`) of its
+type: the name, documentation and properties of the object, then the objects related to it, each
+cited by its name with a link to its page. Sheets exist for the types where a template was added
+(tab « Producteurs de contenu » of the type page); they are made to be indexed by a document
+search engine, so that an agent reads one short sheet instead of opening the files one by one.
+
+**Read-only**: a sheet is produced by the `publication` of the space, from the templates of the
+type. `write_documents` and `patch_document` refuse it (`document_type_read_only`, naming the
+publication). To change a sheet, change the object, its relationships or the template, then
+publish. A sheet edited by hand in the repository is not protected: it is rewritten by the next
+production.
+
+Identity: `type` (slug of the type of the object), `key` (functional key of the object) and
+`gabarit` (name of the template: a slug, no dot). Ossie computes where it is:
+`cartographie/generated/<type>/<object>.<gabarit>.gab.md`, where `<object>` is the name of the
+object file without its extension (its key in lowercase). Example: the object
+`cartographie/objets/application/portail-client.yaml` and the template `indexation` give
+`cartographie/generated/application/portail-client.indexation.gab.md`.
+
+The file starts with a YAML header (`type`, `cle`, `gabarit`), so that a sheet read alone stays
+identifiable, then the Markdown body.
+
+Content returned by `read_document` — an object with:
+
+- `type`, `cle`, `gabarit`: the header of the sheet;
+- `markdown`: the body of the sheet.
+
+A file without a readable header (edited by hand) comes back as `markdown` alone, holding the
+whole text.
+
+Reading:
+
+- `list_documents(document_type: carto_fiche, identity: {type})`: the sheets of a type, by
+  object key then template; `identity: {gabarit}` gives the sheets of a template; without
+  identity, every sheet of the space;
+- `read_document(document_type: carto_fiche, identity: {type, key, gabarit})`: one sheet. A
+  partial identity (`{key}`, `{key, gabarit}`) is completed when a single sheet carries it.
+- Reading a sheet follows the right to see the object: a sheet is refused to whoever cannot
+  open the object page.

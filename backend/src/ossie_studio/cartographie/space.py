@@ -114,6 +114,16 @@ from ossie_studio.cartographie.expression_renames import (
     renamed_couple_rules,
 )
 from ossie_studio.cartographie.format import effective_details, is_migrated
+from ossie_studio.cartographie.gabarits import (
+    GABARITS_KEY,
+    Gabarit,
+    gabarits_section,
+    normalized,
+    parse_gabarits,
+)
+from ossie_studio.cartographie.gabarits import check as check_gabarits
+from ossie_studio.cartographie.gabarits import cleaned as cleaned_gabarit
+from ossie_studio.cartographie.gabarits import problems as gabarit_problems
 from ossie_studio.cartographie.labels import (
     COMPONENT_KEY,
     LABELS_KEY,
@@ -248,6 +258,9 @@ class Cartographie:
     # Vues des relations dans la fiche d'un objet (ticket 9dcdab3d), formats inconnus
     # compris (conservés à l'écriture).
     views: dict[str, list[View]] = field(default_factory=dict)
+    # Gabarits des producteurs de contenu (epic bc81f597, ticket 47a22a91), par type : ce
+    # qu'écrit la fiche Markdown de chaque objet du type.
+    gabarits: dict[str, list[Gabarit]] = field(default_factory=dict)
     # Propriétés masquées dans les grilles des objets (ticket cfb749d4), par type.
     hidden: dict[str, list[str]] = field(default_factory=dict)
     # Réglages d'affichage par propriété (section `proprietes` du fichier d'extension,
@@ -606,6 +619,7 @@ def read_cartographie(root: Path, cat: Catalog | None = None) -> Cartographie:
             labels = parse_labels(data)
             presentations = parse_presentations(data)
             views = parse_views(data)
+            gabarits = parse_gabarits(data)
             hidden = parse_hidden(data)
             settings = property_settings(data)
             definition = parse_definition(data)
@@ -624,6 +638,9 @@ def read_cartographie(root: Path, cat: Catalog | None = None) -> Cartographie:
             space.presentations[slug] = presentations
         if views:
             space.views[slug] = views
+        if gabarits:
+            space.gabarits[slug] = gabarits
+            space.problems.extend(gabarit_problems(rel, data))
         if hidden:
             space.hidden[slug] = hidden
         if settings:
@@ -1747,6 +1764,23 @@ def save_views(root: Path, slug: str, items: list[View], cat: Catalog | None = N
     )
     check_views(items, space.views.get(slug, []), context)
     write_extend_sections(root, slug, {VIEWS_KEY: views_section(items)})
+
+
+def save_gabarits(root: Path, slug: str, items: list[Gabarit], cat: Catalog | None = None) -> None:
+    """Remplace les gabarits des producteurs de contenu d'un type (epic bc81f597, ticket
+    47a22a91 ; liste vide : section retirée), sur un type d'objet comme sur un type de
+    relation. Refus nommés (`gabarits.check`) ; les entrées qui désignent une propriété ou
+    un type de relation qui n'existe plus sont retirées."""
+    cat = cat or catalog()
+    space = read_cartographie(root, cat)
+    if slug not in space.types:
+        raise CartographieError("type_not_found", status=404, slug=slug)
+    items = [normalized(item) for item in items]
+    check_gabarits(items)
+    properties = space.type_properties(slug, cat)
+    relations = space.relation_type_slugs(cat)
+    items = [cleaned_gabarit(item, properties, relations) for item in items]
+    write_extend_sections(root, slug, {GABARITS_KEY: gabarits_section(items)})
 
 
 # Section du fichier d'extension : les propriétés masquées dans les grilles des objets
