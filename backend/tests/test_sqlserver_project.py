@@ -342,8 +342,9 @@ def test_split_batches() -> None:
 
 
 def test_version_inclut_sqlglot() -> None:
-    # 1.4 : clés préfixées par le projet (ticket 1986dd5d) ; tout est relu une fois.
-    assert SqlServerProjectParser().version.startswith("1.4-sqlglot")
+    # 1.5 : inclusions à plusieurs éléments séparés par « ; » (ticket 28c3041c) ; les
+    # projets déjà collectés sont relus une fois.
+    assert SqlServerProjectParser().version.startswith("1.5-sqlglot")
 
 
 def test_index_ecrit_en_anglais_et_version_1_relue() -> None:
@@ -570,6 +571,36 @@ def test_sqlproj_inclusion_sans_tenir_compte_de_la_casse() -> None:
 
 def test_sqlproj_inclusion_introuvable_signalee() -> None:
     tables, result = _tables(_old_proj("dbo\\Tables\\Client.sql", "dbo\\Tables\\Absente.sql"))
+    assert tables == {"db-dbo-client.schema.yaml"}
+    assert [(e.source, e.cause, e.detail) for e in result.errors] == [
+        ("Db/Db.sqlproj", "sqlproj_include_missing", "Db/dbo/Tables/Absente.sql")
+    ]
+
+
+# Ticket 28c3041c : MSBuild permet plusieurs éléments séparés par « ; » dans un même
+# `Include` ou `Remove` ; la valeur entière était cherchée comme un seul fichier.
+def test_sqlproj_inclusion_a_plusieurs_elements_les_retient_tous() -> None:
+    tables, result = _tables(_old_proj("dbo\\Tables\\Client.sql;dbo\\Tables\\Commande.sql"))
+    assert tables == {"db-dbo-client.schema.yaml", "db-dbo-commande.schema.yaml"}
+    assert result.errors == []
+    # Une inclusion exacte et un motif, espaces autour du « ; » ignorés.
+    tables, result = _tables(_old_proj("dbo\\Procs\\P.sql ; dbo\\Tables\\*.sql"))
+    assert len(tables) == 3 and result.errors == []
+
+
+def test_sqlproj_retrait_a_plusieurs_elements_s_applique_a_chacun() -> None:
+    sdk = '<Project Sdk="Microsoft.Build.Sql/1.0.0"><ItemGroup>{}</ItemGroup></Project>'
+    build = '<Build Remove="dbo\\Procs\\P.sql;dbo\\Tables\\Commande.sql" />'
+    tables, result = _tables(sdk.format(build))
+    assert tables == {"db-dbo-client.schema.yaml"} and result.errors == []
+    none = '<None Include="dbo\\Procs\\P.sql; dbo\\Tables\\Client.sql" />'
+    tables, result = _tables(sdk.format(none))
+    assert tables == {"db-dbo-commande.schema.yaml"} and result.errors == []
+
+
+def test_sqlproj_element_introuvable_d_une_liste_signale_seul() -> None:
+    proj = _old_proj("dbo\\Tables\\Client.sql;dbo\\Tables\\Absente.sql;")
+    tables, result = _tables(proj)
     assert tables == {"db-dbo-client.schema.yaml"}
     assert [(e.source, e.cause, e.detail) for e in result.errors] == [
         ("Db/Db.sqlproj", "sqlproj_include_missing", "Db/dbo/Tables/Absente.sql")

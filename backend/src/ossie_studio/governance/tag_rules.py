@@ -52,6 +52,7 @@ from ossie_studio.governance.repo import GOVERNANCE_DIR, Tag, read_tags, write_t
 from ossie_studio.governance.tags import is_valid_tag_id, normalize_tag_id
 from ossie_studio.repo_files import DiskFiles, RepoFiles
 from ossie_studio.roundtrip import write_yaml
+from ossie_studio.tree_guard import plain_path
 
 TAG_RULES_DIR = f"{GOVERNANCE_DIR}/tag-rules"
 
@@ -281,7 +282,8 @@ def builtin_disabled_from(files: RepoFiles) -> set[str]:
 
 
 def write_builtin_disabled(root: Path, disabled: set[str]) -> None:
-    file = root / BUILTIN_STATE_FILE
+    # Un dossier lié ferait supprimer (ou créer) hors de la vue (ticket 792a7773).
+    file = plain_path(root, root / BUILTIN_STATE_FILE)
     if not disabled:
         if file.is_file():
             file.unlink()
@@ -338,7 +340,8 @@ def ensure_builtin_tags(root: Path) -> list[str]:
 
 
 def delete_tag_rule(root: Path, rule_id: str) -> bool:
-    target = root / rule_path(rule_id)
+    # Un dossier lié ferait supprimer (ou créer) hors de la vue (ticket 792a7773).
+    target = plain_path(root, root / rule_path(rule_id))
     if not target.is_file():
         return False
     target.unlink()
@@ -515,7 +518,8 @@ def removal_errors(root: Path) -> list[str]:
 
 
 def write_tag_removals(root: Path, removals: list[TagRemoval]) -> None:
-    target = root / TAG_REMOVALS_FILE
+    # Un dossier lié ferait supprimer (ou créer) hors de la vue (ticket 792a7773).
+    target = plain_path(root, root / TAG_REMOVALS_FILE)
     unique = {(r.object, r.tag): r for r in removals}
     if not unique:
         if target.is_file():

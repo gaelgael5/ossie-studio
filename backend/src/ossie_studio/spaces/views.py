@@ -18,6 +18,7 @@ import shutil
 import time
 import uuid
 from collections.abc import Awaitable, Callable
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TypeVar
@@ -27,7 +28,7 @@ import structlog
 from ossie_studio import read_timing
 from ossie_studio.drafts.store import DraftChange, DraftObject
 from ossie_studio.read_timing import DRAFT_LOAD, VIEW_LOCK_WAIT, WORKTREE, locked, step
-from ossie_studio.spaces.gitcli import run_git
+from ossie_studio.spaces.gitcli import LINK_MODE, crosses_link_entry, link_entries, run_git
 from ossie_studio.spaces.workdir import WorkdirError, WorkdirManager
 from ossie_studio.tree_guard import LinkedPathError, crosses_link, read_plain_bytes
 
@@ -118,7 +119,8 @@ class DraftViewManager:
                     )
                     if current != wanted:
                         await self._reset_to(view, head, env)
-                        _apply(view, state.objects)
+                        links = await link_entries(view, env, head, [o.path for o in state.objects])
+                        _apply(view, state.objects, links)
                         stamp.write_text(wanted, encoding="utf-8")
             try:
                 result, new_state = await fn(ViewContext(path=view, env=env, head=head))
@@ -207,7 +209,9 @@ def _prepare_view_dir(view: Path) -> bool:
     return True
 
 
-def _apply(view: Path, objects: list[DraftObject]) -> None:
+def _apply(view: Path, objects: list[DraftObject], links: AbstractSet[str] = frozenset()) -> None:
+    """Applique le brouillon à la vue. `links` : les entrées de la tête que git connaît
+    comme des liens (`link_entries`)."""
     for obj in objects:
         target = view / obj.path
         # Règle de sécurité (ticket 280c9dc9) : git recrée dans la vue les liens
@@ -217,14 +221,27 @@ def _apply(view: Path, objects: list[DraftObject]) -> None:
         # sur le brouillon reconstruit la vue, « Annuler » compris, et un refus ici
         # enfermerait la personne avec un objet qu'elle ne pourrait plus retirer. La
         # restauration d'une archive et la publication, elles, refusent.
-        if crosses_link(view, target):
+        # Depuis `core.symlinks=false` (décision de Gael, ticket 15e80eea), le lien est
+        # extrait en fichier texte : seul git le sait encore (`links`), et écrire dans ce
+        # fichier changerait la cible du lien. Supprimer le lien lui-même reste permis.
+        if crosses_link(view, target) or crosses_link_entry(
+            obj.path, links, itself=obj.content is not None
+        ):
             log.warning("draft_object_skipped_link", path=obj.path)
             continue
-        if obj.content is None:
-            target.unlink(missing_ok=True)
-            continue
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(obj.content)
+        try:
+            if obj.content is None:
+                target.unlink(missing_ok=True)
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(obj.content)
+        except (NotADirectoryError, IsADirectoryError, FileExistsError):
+            # Un fichier occupe la place d'un dossier du chemin, ou un dossier celle du
+            # fichier : un fichier poussé sur la forge, ou, depuis la décision du ticket
+            # 15e80eea (`core.symlinks=false`), le fichier texte qui remplace un lien vers
+            # un dossier. Ignoré pour la même raison qu'un lien, au lieu d'une erreur qui
+            # empêcherait toute reconstruction de la vue.
+            log.warning("draft_object_skipped_blocked", path=obj.path)
 
 
 async def capture_changes(ctx: ViewContext) -> list[DraftChange]:
@@ -243,14 +260,23 @@ async def capture_changes(ctx: ViewContext) -> list[DraftChange]:
         return []
     code, tree, _ = await run_git(["ls-tree", "-r", "-z", "HEAD"], ctx.path, ctx.env)
     blobs: dict[str, str] = {}
+    links: set[str] = set()
     for line in tree.split("\0"):
         if not line:
             continue
         meta, path = line.split("\t", 1)
-        blobs[path] = meta.split()[2]
+        mode, _kind, blobs[path] = meta.split()
+        if mode == LINK_MODE:
+            links.add(path)
     changes: list[DraftChange] = []
     for status, path in entries:
         content = None
+        if not status.startswith("D") and path in links:
+            # Le fichier texte qui remplace un lien depuis `core.symlinks=false` (ticket
+            # 15e80eea) : git garde son mode, l'écrire changerait la cible du lien que la
+            # publication pousserait. Refusé comme une écriture à travers un lien.
+            log.warning("draft_capture_refused_link", path=path)
+            raise WorkdirError("draft_path_invalid")
         if not status.startswith("D"):
             # Un lien n'entre jamais dans le brouillon (ticket 280c9dc9) : une écriture
             # qui déplace ou crée un lien le ferait capter comme un fichier, avec pour

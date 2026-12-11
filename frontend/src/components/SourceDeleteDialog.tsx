@@ -1,8 +1,10 @@
 import { useState } from 'react'
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import { api, sessionCapabilities } from '../apiClient'
+import type { SourceImpacts } from '../apiClient'
+import { DATASET, UPDATE, useKindRights } from '../kindRights'
 import { useSession } from '../hooks'
 import { ApiRequestError, errorMessages, isLostResponse } from '../errors'
 import { BusyButton } from './BusyButton'
@@ -11,8 +13,13 @@ import { IconButton } from './IconButton'
 
 // Supprimer une source : la fenêtre dit d'abord ce qui en dépend (ticket 298a55a5,
 // Gael : « à la suppression d'une source il faut faire le tour de l'application pour
-// lister les impacts »). Les assets partent avec la source (ticket 74367161) ; les
-// domaines qui s'y réfèrent seront signalés (avertissements). Un contrat marqué depuis
+// lister les impacts »). Les assets partent avec la source (ticket 74367161). Les
+// datasets de domaine tirés d'un asset peuvent devenir des datasets manuels (ticket
+// f131a8a5, Gael : « on demande si on veut transformer les asset en dataset ») : une case
+// par asset, cochée d'avance — sans elle, le travail du domaine pointerait vers un asset
+// absent, en lecture seule. Les cases demandent le droit de modifier les datasets (le
+// serveur le vérifie aussi) ; un dataset non transformé est signalé (avertissement). Un
+// contrat marqué depuis
 // cette source bloquerait la publication (ticket 8557af9d) : la case « Migrer les
 // contrats liés », cochée par défaut, les copie d'abord dans l'espace Contrats — choix :
 // cochée, car c'est le seul geste qui garde le contenu et laisse publier ; décochée, la
@@ -44,6 +51,10 @@ export function SourceDeleteDialog({
   const session = useSession()
   const canMigrate = sessionCapabilities(session.data).includes('contrats:write')
   const [migrateFirst, setMigrateFirst] = useState(true)
+  const canConvert = useKindRights(spaceId)(DATASET, UPDATE)
+  // Les assets décochés : tout est coché d'avance (choix de Gael, 10/12/2026).
+  const [kept, setKept] = useState<Set<string>>(() => new Set())
+  const queryClient = useQueryClient()
   const impacts = useQuery({
     queryKey: ['source-impacts', spaceId, branchId, slug],
     queryFn: () => api.sourceImpacts(spaceId, branchId, slug),
@@ -55,9 +66,12 @@ export function SourceDeleteDialog({
         if (c.kind === 'version') await api.migrateContratVersion(spaceId, branchId, c.contract, c.item)
         else await api.migrateContratDocument(spaceId, branchId, c.contract, c.item)
       }
-      await api.deleteSource(spaceId, branchId, slug)
+      await api.deleteSource(spaceId, branchId, slug, converted)
     },
     onSuccess: async () => {
+      // Des domaines ont pu changer : leurs datasets ne sont plus dérivés.
+      if (converted.length > 0)
+        await Promise.all(['domains', 'domain'].map((key) => queryClient.invalidateQueries({ queryKey: [key] })))
       await onDeleted()
       onClose()
     },
@@ -72,7 +86,17 @@ export function SourceDeleteDialog({
   })
   const data = impacts.data
   const enriched = data?.assets.filter((a) => a.enriched).length ?? 0
-  const blocking = (data?.datasets.length ?? 0) > 0
+  const groups = datasetGroups(data?.datasets ?? [], canConvert)
+  const converted = groups.filter((g) => g.convertible && !kept.has(g.asset)).map((g) => g.asset)
+  // Seuls les datasets qui restent tirés d'un asset absent seront signalés.
+  const blocking = groups.some((g) => !g.convertible || kept.has(g.asset))
+  const toggle = (asset: string, on: boolean) =>
+    setKept((prev) => {
+      const next = new Set(prev)
+      if (on) next.delete(asset)
+      else next.add(asset)
+      return next
+    })
   return (
     <div role="dialog" aria-label={t('sourceDeleteTitle', { name: label })} className="dialog-backdrop">
       <div className="panel dialog-panel stack">
@@ -126,10 +150,23 @@ export function SourceDeleteDialog({
             {data.datasets.length > 0 ? (
               <section className="stack stack-tight" aria-label={t('sourceDeleteDatasets', { count: data.datasets.length })}>
                 <h3 className="carto-detail-title">{t('sourceDeleteDatasets', { count: data.datasets.length })}</h3>
-                <ul className="list-plain small">
-                  {data.datasets.map((d) => (
-                    <li key={`${d.domain}-${d.dataset}`}>
-                      <Link to={`/domaines/${encodeURIComponent(d.domain)}`}>{d.label}</Link> — {d.dataset}
+                {groups.some((g) => g.convertible) ? <p className="small">{t('sourceDeleteConvertIntro')}</p> : null}
+                <ul className="list-plain small stack stack-tight">
+                  {groups.map((g) => (
+                    <li key={`${g.convertible}-${g.asset}`}>
+                      {g.convertible ? (
+                        <label className="row">
+                          <input type="checkbox" checked={!kept.has(g.asset)} onChange={(e) => toggle(g.asset, e.target.checked)} />
+                          {t('sourceDeleteConvert', { asset: g.asset })}
+                        </label>
+                      ) : null}
+                      <ul className="list-plain" style={g.convertible ? { paddingLeft: '1.6rem' } : undefined}>
+                        {g.datasets.map((d) => (
+                          <li key={`${d.domain}-${d.dataset}`}>
+                            <Link to={`/domaines/${encodeURIComponent(d.domain)}`}>{d.label}</Link> — {d.dataset}
+                          </li>
+                        ))}
+                      </ul>
                     </li>
                   ))}
                 </ul>
@@ -156,4 +193,33 @@ export function SourceDeleteDialog({
       </div>
     </div>
   )
+}
+
+type ImpactDataset = SourceImpacts['datasets'][number]
+
+interface DatasetGroup {
+  asset: string
+  /** Une case est proposée : datasets dérivés de cet asset, et droit de les modifier. */
+  convertible: boolean
+  datasets: ImpactDataset[]
+}
+
+/** Les datasets regroupés par asset (Gael : « asset par asset ») : un asset peut
+ *  alimenter plusieurs domaines, une seule case les transforme tous. Ceux qu'on ne peut
+ *  pas transformer forment un groupe sans case, à la fin. */
+function datasetGroups(datasets: ImpactDataset[], canConvert: boolean): DatasetGroup[] {
+  const groups = new Map<string, DatasetGroup>()
+  const rest: ImpactDataset[] = []
+  for (const d of datasets) {
+    if (!canConvert || !d.convertible) {
+      rest.push(d)
+      continue
+    }
+    const group = groups.get(d.asset) ?? { asset: d.asset, convertible: true, datasets: [] }
+    group.datasets.push(d)
+    groups.set(d.asset, group)
+  }
+  const out = [...groups.values()]
+  if (rest.length > 0) out.push({ asset: '', convertible: false, datasets: rest })
+  return out
 }

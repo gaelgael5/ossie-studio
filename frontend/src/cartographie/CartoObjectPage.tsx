@@ -69,8 +69,6 @@ import { ObjectDefinitionsSection } from '../definitions/DefinitionObjects'
 import { THEMES_QUERY, THEME_PARAM, themePath } from '../themes/paths'
 import { ImportedLine } from './ImportedBadge'
 import { ObjectTagsSection } from './ObjectTagsSection'
-import { TrigramField, trigramBlocks } from './TrigramField'
-import { normalizeTrigram } from './trigram'
 import { ObjectLockButton, lockHint } from './ObjectLock'
 
 // Fiche d'un objet de cartographie (ticket 6f71bcba), pour un objet existant
@@ -191,7 +189,7 @@ function ObjectScreen({ spaceId, branchId, objectRef }: { spaceId: string; branc
         <ObjectEditor
           key={
             detail.data
-              ? JSON.stringify([detail.data.name, detail.data.documentation, detail.data.properties, detail.data.trigram])
+              ? JSON.stringify([detail.data.name, detail.data.documentation, detail.data.properties])
               : 'new'
           }
           spaceId={spaceId}
@@ -362,10 +360,6 @@ function ObjectEditor({
   const [manualKey, setManualKey] = useState<string | null>(null)
   const key = detail?.key ?? (locked.has('cle') ? '' : manualKey ?? keyFromName(name, takenKeys))
   const [documentation, setDocumentation] = useState(detail?.documentation ?? copyOf?.documentation ?? '')
-  // Trigramme (ticket 77a0c330) : demandé à la création, modifiable ensuite comme le nom.
-  // Jamais copié d'un objet dupliqué : il est unique dans toute la cartographie.
-  const savedTrigram = detail?.trigram ?? ''
-  const [trigram, setTrigram] = useState(savedTrigram)
   // Les relations ne se copient pas : chacune est un objet à part, reliant l'original.
   const [properties, setProperties] = useState<Props>(detail?.properties ?? copyOf?.properties ?? {})
   const [opened, setOpened] = useState<string[]>([])
@@ -407,18 +401,15 @@ function ObjectEditor({
   const missing = missingRequired(schema, properties)
   const changed = isNew
     ? 0
-    : [name !== detail.name, documentation !== detail.documentation, normalizeTrigram(trigram) !== savedTrigram].filter(
-        Boolean,
-      ).length +
+    : [name !== detail.name, documentation !== detail.documentation].filter(Boolean).length +
       [...new Set([...Object.keys(properties), ...Object.keys(detail.properties)])].filter(
         (p) => !same(properties[p], detail.properties[p]),
       ).length
-  const dirty = isNew ? Boolean(key || name || documentation || trigram || Object.keys(properties).length) : changed > 0
+  const dirty = isNew ? Boolean(key || name || documentation || Object.keys(properties).length) : changed > 0
   const saveable =
     (Boolean(name.trim()) || locked.has('nom')) &&
     missing.length === 0 &&
     sheetErrors.size === 0 &&
-    !trigramBlocks(trigram, objects, detail?.ref ?? null, savedTrigram) &&
     (!isNew || ((key !== '' || locked.has('cle')) && keyError === null && type !== '')) &&
     !creationBlocked
 
@@ -428,10 +419,7 @@ function ObjectEditor({
         queryClient.invalidateQueries({ queryKey: [k] }),
       ),
     )
-  // Le trigramme (ticket 77a0c330) : toujours envoyé par la fiche d'un objet existant ('' le
-  // retire ; absent, le serveur le garderait) ; à la création, seulement s'il est saisi
-  // (absent = aucun). Le serveur le met en forme.
-  const body = () => ({ name: name.trim(), documentation, properties, ...(isNew && !trigram.trim() ? {} : { trigram }) })
+  const body = () => ({ name: name.trim(), documentation, properties })
   const save = useMutation({
     mutationFn: () =>
       isNew
@@ -563,11 +551,6 @@ function ObjectEditor({
               </h1>
               <div className="carto-type-head">
                 {key ? <span className="pill carto-key">{key}</span> : null}
-                {savedTrigram ? (
-                  <span className="pill carto-trigram" title={t('cartoTrigram')}>
-                    {savedTrigram}
-                  </span>
-                ) : null}
                 {typeTitle ? <span className="carto-layer-chip">{typeTitle}</span> : null}
                 {info ? <span className="muted">{t('cartoTypeBasedOn', { type: info.label })}</span> : null}
                 {detail?.state === 'created' ? <span className="badge carto-badge-new">{t('cartoNew')}</span> : null}
@@ -646,7 +629,6 @@ function ObjectEditor({
                       setName(detail.name)
                       setDocumentation(detail.documentation)
                       setProperties(detail.properties)
-                      setTrigram(savedTrigram)
                       setOpened([])
                       save.reset()
                       setEditing(false)
@@ -717,17 +699,6 @@ function ObjectEditor({
                 {keyError ? <span className="field-error">{keyError}</span> : null}
                 <span className="field-hint">{isNew ? t('cartoKeyHintNew') : t('cartoKeyHint')}</span>
               </div>
-              {/* Près de la clé (ticket 77a0c330, décision 5) ; modifiable, contrairement à elle. */}
-              <TrigramField
-                id="carto-object-trigram"
-                value={trigram}
-                onChange={setTrigram}
-                readOnly={viewOnly}
-                objects={objects}
-                ownRef={detail?.ref ?? null}
-                problems={serverProblems}
-                saved={savedTrigram}
-              />
             </div>
             <div className="form-grid">
               <div className="field">

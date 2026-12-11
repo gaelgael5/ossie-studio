@@ -40,6 +40,8 @@ def test_chaque_type_declare_ses_regles() -> None:
     assert declared["carto_objet"]["references"] == "error"
     assert all(declared[n] == {} for n in RAW_TYPES)
     assert declared["schema_asset"]["orphan_asset"] == "warning"
+    # Une fiche produite (epic bc81f597) n'est jamais bloquante : la publication la réécrit.
+    assert declared["carto_fiche"] == {"parseable": "warning"}
 
 
 def test_niveau_selon_le_type_de_document() -> None:

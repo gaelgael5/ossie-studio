@@ -18,9 +18,9 @@ type** et figée : l'identité d'un objet est `(type, clé)` (ticket 421832ee, G
 « On assure l'unicité uniquement dans un type »). Une relation désigne ses
 extrémités par `<slug du type>/<CLÉ>` (`source: application-agent/APP-01`) ; une
 clé seule (forme d'avant) se lit encore quand elle n'existe que dans un type, et
-devient `type/CLÉ` à la prochaine écriture de la relation. Un objet (relation comprise)
-peut porter un **trigramme**, `_key` (trois lettres A-Z, ticket 77a0c330) : facultatif,
-modifiable, unique dans toute la cartographie ; il ne remplace jamais la clé.
+devient `type/CLÉ` à la prochaine écriture de la relation. Un objet ne porte pas de
+trigramme : il porte sur les types (`x-trigram`) ; l'ancien `_key` des objets est retiré
+(ticket cbd86bc0, `trigram_cleanup.py`).
 
 Écriture : un fichier **neuf** suit l'ordre de `document()` (même contenu, mêmes
 octets) ; un fichier existant est réécrit en aller-retour (`roundtrip.py`) — seules les
@@ -61,9 +61,8 @@ ARCHIMATE_KEY = "x-archimate"
 # après la création ; retirer un standard qui a des documents rattachés est refusé.
 DETAILS_KEY = "x-details"
 # Le trigramme d'un type (ticket 68e9dbd1, epic 2908ef8e, Gael 10/12/2026) : trois lettres
-# A-Z, donné à la création du type et modifiable dans sa fiche, unique parmi les types de
-# la cartographie (`trigram.py`). Distinct du trigramme des objets (`_key`) : un type `APP`
-# n'empêche pas un objet `APP`.
+# A-Z, donné à la création du type, figé une fois enregistré (ticket 590b2342), unique parmi
+# les types de la cartographie (`trigram.py`). Seuls les types en portent un (ticket cbd86bc0).
 TYPE_TRIGRAM_KEY = "x-trigram"
 BPMN, DMN, SEQUENCE = "bpmn", "dmn", "sequence"
 DETAIL_STANDARDS = (BPMN, DMN, SEQUENCE)
@@ -123,10 +122,11 @@ REF_SEPARATOR = "/"
 _PROPERTY_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
 # Clé du verrou de fiche dans le fichier d'un objet (ticket fb3e6ee5).
 LOCKED_KEY = "locked"
-# Trigramme de l'objet (ticket 77a0c330, epic 2908ef8e) : le nom `_key` est celui de Gael,
-# gardé tel quel dans le fichier. Il est distinct de `cle` (l'identité, figée) : un code
-# court métier, modifiable, unique dans toute la cartographie (`cartographie/trigram.py`).
-TRIGRAM_KEY = "_key"
+# L'ancien trigramme des objets (ticket 77a0c330), retiré en phase 3 (ticket cbd86bc0, Gael
+# 10/12/2026 : « dans la phase 3 on supprimera le champs x-trigram dans les objets ») : le
+# trigramme porte sur les types. Gardé comme nom seulement, pour le refuser à l'écriture
+# (Gael 11/12/2026 : refus clair plutôt que perte silencieuse) et le retirer des fichiers.
+REMOVED_OBJECT_TRIGRAM_KEY = "_key"
 _TRIGRAM = re.compile(r"^[A-Z]{3}$")
 # La saisie avant mise en majuscules : la forme se vérifie AVANT `upper()`, sinon « mß »
 # deviendrait le trigramme valide « MSS » (« ß ».upper() == « SS »).
@@ -440,9 +440,6 @@ def object_document_schema(ctype: CartoType, base: ArchimateType | None) -> dict
     (clé unique, relation permise) restent dans le service."""
     properties: dict[str, Any] = {
         "cle": {"type": "string", "pattern": _KEY.pattern},
-        # Trigramme (ticket 77a0c330) : facultatif dans ce lot ; son unicité dans toute la
-        # cartographie est vérifiée par le service, comme celle de la clé.
-        TRIGRAM_KEY: {"type": "string", "pattern": _TRIGRAM.pattern},
         "type": {"const": ctype.slug},
     }
     required = ["cle", "type", "nom"]
@@ -489,12 +486,6 @@ class CartoObject:
     # absente, ou l'écriture ne le donne pas — gardé alors comme les tags (`space.keep_marks`) :
     # un import qui met à jour un objet verrouillé le laisse verrouillé (critère 6).
     locked: bool | None = None
-    # Trigramme (clé `_key` du fichier, ticket 77a0c330). Trois états, comme les tags :
-    # None, l'écriture ne le donne pas (inspecteur d'un modèle, panneau latéral, import ou
-    # agent sans `_key`) et les écritures gardent celui de l'objet (`trigram.keep_trigram`) ;
-    # "" : pas de trigramme (vidé exprès) ; sinon sa valeur. Sans ce « garder », toute
-    # écriture qui ignore le trigramme l'effacerait.
-    trigram: str | None = None
 
     @property
     def ref(self) -> str:
@@ -507,12 +498,6 @@ class CartoObject:
 
     def document(self) -> dict[str, Any]:
         doc: dict[str, Any] = {"cle": self.key}
-        # À côté de `cle`, hors de `proprietes` (ticket 77a0c330, décision 1) : c'est une
-        # propriété de base de tout type, comme le nom, pas une propriété du schéma du type ;
-        # dans `proprietes`, le schéma du type (`additionalProperties: false`) la refuserait.
-        # Vide = clé absente : un objet sans trigramme garde ses octets.
-        if self.trigram:
-            doc[TRIGRAM_KEY] = self.trigram
         doc["type"] = self.type
         if self.source is not None:
             doc["source"] = self.source
@@ -546,8 +531,8 @@ def _parse_tags(value: Any) -> tuple[str, ...] | None:
 def _parse_trigram(value: Any) -> str | None:
     # Écrit à la main, il est lu tel quel, pour être signalé s'il n'a pas la forme attendue
     # (jamais corrigé à la lecture : le fichier ne change pas tant qu'on ne modifie pas
-    # l'objet). Un booléen YAML 1.1 (`_key: YES` sans guillemets) se lit comme un texte
-    # invalide plutôt que de rendre l'objet illisible.
+    # le type). Un booléen YAML 1.1 (`x-trigram: YES` sans guillemets) se lit comme un texte
+    # invalide plutôt que de rendre le type illisible.
     if value is None:
         return None
     return value if isinstance(value, str) else str(value)
@@ -575,7 +560,6 @@ def parse_object(text: str) -> CartoObject:
         # Seul `true` verrouille : une valeur écrite à la main autrement (« oui », 1) se lit
         # comme absente plutôt que de rendre l'objet illisible.
         locked=True if data.get(LOCKED_KEY) is True else None,
-        trigram=_parse_trigram(data.get(TRIGRAM_KEY)),
     )
 
 
@@ -594,10 +578,6 @@ def check_object(
         problems.append(Problem(path, "object_key_invalid", obj.key))
     if not obj.name.strip():
         problems.append(Problem(path, "object_name_missing"))
-    # Facultatif dans ce lot (ticket 77a0c330, décision 4) : seul un trigramme donné est
-    # contrôlé. Le doublon dépend des autres objets : `trigram.py`.
-    if obj.trigram and not is_valid_trigram(obj.trigram):
-        problems.append(Problem(path, "object_trigram_invalid", obj.trigram, field=TRIGRAM_KEY))
     if ctype is None:
         problems.append(Problem(path, "object_type_unknown", obj.type))
         return problems

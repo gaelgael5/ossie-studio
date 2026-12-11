@@ -123,6 +123,7 @@ async def test_creer_et_lister_un_tag(admin: Rebased) -> None:
 
 async def test_tag_ecrit_sur_un_lien_du_depot_refuse_sans_toucher_la_cible(
     admin: Rebased,
+    legacy_symlinks: None,
 ) -> None:
     """Tickets 280c9dc9 et 15e80eea : le fichier du tag est, sur la forge, un lien
     symbolique vers un fichier du serveur. Le tag n'est pas lu (il n'existe pas), et
@@ -132,7 +133,8 @@ async def test_tag_ecrit_sur_un_lien_du_depot_refuse_sans_toucher_la_cible(
     forge_symlink(admin.space, {"governance/tags/gouvernance/pii.yaml": str(victim)})
     assert "gouvernance/pii" not in _stored((await admin.get("/api/governance/tags")).json())
     created = await admin.post("/api/governance/tags", json={"id": "gouvernance/pii"})
-    assert created.status_code == 502, created.text
+    # 409 et non plus 502 : un refus, pas une panne (décision de Gael, ticket 2850728e).
+    assert created.status_code == 409, created.text
     assert created.json()["error"] == "draft_path_invalid"
     assert victim.read_text() == "SECRET=hunter2\n"
     # Un tag ordinaire s'écrit toujours.
@@ -302,3 +304,44 @@ def test_fichier_d_un_tag_introuvable_aucun_chemin_invente(tmp_path: Path) -> No
 
     _put(tmp_path, "governance/tags/rgpd-sensible.yaml", b"id: rgpd-sensible\n")
     assert _tag_file_of(tmp_path, "rgpd") == "governance/tags"
+
+
+# --- Ticket 2850728e, constat 3 : les listes de la règle de gouvernance ne suivent aucun lien
+
+
+def test_fichier_declarant_ne_lit_pas_a_travers_un_lien(tmp_path: Path) -> None:
+    """Ticket 2850728e, constat 3 : le `rglob` de `_file_declaring` lisait un fichier lié
+    (rangé avant le vrai) et y posait le constat ; un lien désigne un fichier du serveur,
+    il n'est jamais lu (`tree_guard`)."""
+    from ossie_studio.governance.rules import GovernanceRule
+
+    view, outside = tmp_path / "vue", tmp_path / "dehors"
+    _put(outside, "faux.yaml", b'id: "A B"\n')
+    _put(view, "governance/tags/vrai.yaml", b'id: "A B"\n')
+    (view / "governance/tags/a-lien.yaml").symlink_to(outside / "faux.yaml")
+    findings = {(f.path, f.message_code) for f in GovernanceRule().check(view)}
+    assert findings == {("governance/tags/vrai.yaml", "governance_id_invalid")}
+
+
+@pytest.mark.parametrize("linked", ["dossier_source", "manifeste"])
+def test_profils_d_une_source_liee_jamais_lus(tmp_path: Path, linked: str) -> None:
+    """Ticket 2850728e, constat 3 : le `glob` des manifestes de `_rules_and_profiles`
+    traversait un dossier de source lié (ou un manifeste lié) et recopiait dans un
+    constat les profils lus hors de la vue."""
+    from ossie_studio.governance.rules import GovernanceRule
+    from tests.test_raw_explorer import _manifest
+
+    view, outside = tmp_path / "vue", tmp_path / "dehors"
+    text = _manifest(
+        "crm", "snowflake", database="DB", relation_profiles=["profil-secret"]
+    ).encode()
+    _put(outside, "crm/manifest.yaml", text)
+    (view / "sources").mkdir(parents=True)
+    if linked == "dossier_source":
+        (view / "sources/crm").symlink_to(outside / "crm")
+    else:
+        (view / "sources/crm").mkdir()
+        (view / "sources/crm/manifest.yaml").symlink_to(outside / "crm/manifest.yaml")
+    findings = GovernanceRule().check(view)
+    assert not any("profil-secret" in f.args.values() for f in findings)
+    assert not any(f.path.startswith("sources/crm") for f in findings)

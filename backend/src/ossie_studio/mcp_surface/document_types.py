@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 
@@ -54,13 +54,15 @@ from ossie_studio.cartographie.diagram import (
     graphic_path,
     rules_path,
 )
+from ossie_studio.cartographie.indexed import IndexedCartographie
 from ossie_studio.cartographie.model import is_valid_key, object_path, object_ref, type_path
 from ossie_studio.cartographie.process import PROCESSES_DIR, process_path
 from ossie_studio.cartographie.rights import is_relation_type
 from ossie_studio.cartographie.sequence import SEQUENCES_DIR, sequence_path
 from ossie_studio.cartographie.space import Cartographie, read_cartographie
-from ossie_studio.cartographie.visibility import CartoVisibility, space_lookup
+from ossie_studio.cartographie.visibility import CartoVisibility, space_lookup, visible_items
 from ossie_studio.contrats.format import CONTRATS_DIR
+from ossie_studio.doc_index.search import Snapshot
 from ossie_studio.documentation.format import DOCUMENTATION_DIR
 from ossie_studio.domains.documents import DOMAINS_DIR
 from ossie_studio.errors import ApiError
@@ -82,6 +84,7 @@ from ossie_studio.mcp_surface import (
     contrat_documents,
     contrat_schemas,
     documentation_documents,
+    fiche_documents,
     raw_documents,
     theme_documents,
 )
@@ -92,6 +95,7 @@ from ossie_studio.mcp_surface.document_type_base import (
     DocumentError,
     IdentityField,
     IndexLister,
+    Item,
     Lister,
     ListFilter,
     Location,
@@ -205,6 +209,14 @@ class DocumentType:
     # présence dans une liste (décision de Gael, 06/12/2026). None : aucun droit « voir »
     # ne se règle pour ce type de document.
     view_refusal: Callable[[Path, Location, KindRights], tuple[str, str] | None] | None = None
+    # Le pendant de `view_refusal` pour `list_documents` (décision de Gael du 11/12/2026,
+    # ticket 8200bc31) : la liste telle que l'écran la montre à la personne derrière une
+    # connexion, sur l'index (`Snapshot`) ou les fichiers (`Path`) de la vue listée. Un
+    # document fermé reste listé (décision du 06/12/2026) ; la règle de l'écran peut en
+    # marquer ou en retirer. None : la liste ne dépend d'aucun droit « voir ».
+    list_view: (
+        Callable[[Snapshot | None, Path | None, list[Item], KindRights], list[Item]] | None
+    ) = None
 
     def kind_action(self, action: str) -> str:
         return (self.kind_actions or {}).get(action, action)
@@ -338,6 +350,40 @@ def _carto_objet_view(root: Path, location: Location, rights: KindRights) -> tup
     except ApiError as exc:
         return str(exc.args_dict["kind"]), str(exc.args_dict["action"])
     return None
+
+
+def _carto_objets_listed(
+    snap: Snapshot | None, root: Path | None, items: list[Item], rights: KindRights
+) -> list[Item]:
+    """La liste des objets pour la personne (décision de Gael du 11/12/2026, ticket
+    8200bc31) : la règle de la liste de l'écran (`visible_items`), pas refaite ici. Chaque
+    objet reste, marqué `viewable` (faux : `read_document` le refusera) ; une relation dont
+    aucune extrémité n'est visible disparaît. Les extrémités se cherchent dans toute la
+    cartographie de la vue, pas dans la seule page ou les seuls documents filtrés. Sans
+    réglage par type d'objet : liste inchangée, sans `viewable`, cartographie non relue."""
+    read: list[IndexedCartographie | Cartographie] = []
+
+    def space() -> IndexedCartographie | Cartographie:
+        if not read:
+            if snap is not None:
+                read.append(IndexedCartographie(snap))
+            else:
+                assert root is not None
+                read.append(read_cartographie(root))
+        return read[0]
+
+    visibility = CartoVisibility(rights, lambda value: space_lookup(space())(value))
+    if not visibility.active:
+        return items
+    rows = []
+    for item in items:
+        ref = object_ref(str(item.identity["type"]), str(item.identity["key"]))
+        found = space().find(ref)
+        rows.append({"ref": ref, "is_relation": bool(found and found[1].is_relation), "item": item})
+    return [
+        replace(row["item"], summary={**row["item"].summary, "viewable": row["viewable"]})
+        for row in visible_items(rows, visibility)
+    ]
 
 
 def _fixed_kind(kind: str) -> Callable[[Path, Mapping[str, Any]], str]:
@@ -632,6 +678,10 @@ _REFERENCES = RuleDeclaration("references", "references")
 # règle. Reste la vue d'un module, au plus une information.
 _RAW_READABLE = RuleDeclaration("parseable", "document", "warning")
 _CARTO = RuleDeclaration("carto", "cross_file")
+# Les fiches des producteurs de contenu (epic bc81f597) : produites par la publication, jamais
+# écrites à la main. Ce qu'une règle y trouverait est au plus une information : un défaut
+# d'une fiche ne bloque pas la publication qui la réécrit.
+_PRODUCED_READABLE = RuleDeclaration("parseable", "document", "warning")
 _GOVERNANCE = RuleDeclaration("governance", "cross_file")
 _DOMAIN = RuleDeclaration("domain", "cross_file")
 _MANIFEST = RuleDeclaration("source_manifest", "cross_file")
@@ -689,6 +739,7 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
         schema_document_type="carto_type",
         kind_of=_carto_objet_kind,
         view_refusal=_carto_objet_view,
+        list_view=_carto_objets_listed,
     ),
     DocumentType(
         name="carto_modele",
@@ -819,6 +870,43 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
         index_types=("carto_type", "carto_objet"),
         index_facts=f"{SEQUENCES_DIR}/",
         list_filters=(lists.SEQUENCE_DETAIL_OF,),
+    ),
+    # Les fiches des producteurs de contenu (epic bc81f597, ticket 47a22a91) : produites à la
+    # publication d'après le gabarit du type, lues et listées par les primitives communes.
+    DocumentType(
+        name=fiche_documents.DOCUMENT_TYPE,
+        validation=(_PRODUCED_READABLE,),
+        description=(
+            "The Markdown sheet produced for an object of the map and a template (gabarit) of "
+            "its type, in the generated folder of the map (describe_standard): the name, "
+            "documentation and properties of the object, then the objects related to it, each "
+            "cited by its name with a link. Content: the header of the sheet (type, cle, "
+            "gabarit) and its body (markdown). Read-only: produced by the publication, from "
+            "the templates of the type."
+        ),
+        label=fiche_documents.LABEL,
+        identity=(
+            IdentityField("type", "Slug of the type of the object.", f"{_SLUG}"),
+            IdentityField("key", "Functional key of the object.", f"{_KEY}, e.g. 'APP-CAISSE'"),
+            IdentityField(
+                "gabarit",
+                "Name of the template of the type that produced the sheet.",
+                f"{_SLUG}, no dot, e.g. 'indexation'",
+            ),
+        ),
+        standard=fiche_documents.STANDARD,
+        syntax="jsonpath",
+        capability="cartographie:write",
+        read_capability="cartographie:read",
+        locator=fiche_documents.locate,
+        store=fiche_documents.FicheStore(),
+        index_lister=fiche_documents.fiches_indexed,
+        index_types=(fiche_documents.DOCUMENT_TYPE,),
+        writable=False,
+        produced_by=fiche_documents.PRODUCED_BY,
+        read_only_reason=fiche_documents.READ_ONLY_REASON,
+        # Lire la fiche d'un objet, c'est lire l'objet : même refus que sa fiche à l'écran.
+        view_refusal=_carto_objet_view,
     ),
     DocumentType(
         name="referentiel_modele",

@@ -4,6 +4,7 @@ import asyncio
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
@@ -169,7 +170,7 @@ async def test_supprimer_connexion_utilisee_refuse_avec_les_espaces(
     assert response.status_code == 409
     body = response.json()
     assert body["error"] == "connection_in_use"
-    assert body["error_args"]["spaces"] == ["modele"]
+    assert body["error_args"] == {"count": 1, "spaces": "modele"}
 
 
 async def test_champ_invalide_refuse(admin_client: AsyncClient) -> None:
@@ -392,7 +393,11 @@ _AZ = ("azure_devops", "https://dev.azure.com/org")
         (*_GH, "https://github.com/org/modele", "https://github.com/org/modele.git"),
         (*_GH, "https://GitHub.com/Org/Modele", "https://github.com/org/modele"),
         (*_GL, "https://gitlab.exemple.fr/g/s/p.git", "https://GITLAB.exemple.fr/G/S/P"),
-        (*_AZ, "https://dev.azure.com/org/depot/_git/depot", "https://dev.azure.com/org/_git/depot"),
+        (
+            *_AZ,
+            "https://dev.azure.com/org/depot/_git/depot",
+            "https://dev.azure.com/org/_git/depot",
+        ),
         (
             *_AZ,
             "https://dev.azure.com/org/Mon%20Projet/_git/d",
@@ -617,6 +622,78 @@ async def test_suppression_espace_inconnu_404_sans_audit(
     assert await _space_audit_count(app, "deleted") == 0
 
 
+def _plant_copies(app: FastAPI, space_id: str) -> tuple[Path, Path]:
+    """Les copies locales d'un espace : clone d'une branche, vue d'une personne, code
+    descendu d'une source. Rend les dossiers de l'espace sur les deux volumes."""
+    space = uuid.UUID(space_id)
+    copy = app.state.workdir_manager.copy_dir(space, "main")
+    view = copy.parent / "main.views" / str(uuid.uuid4())
+    source = app.state.source_downloader.source_path(space, "api")
+    for folder in (copy, view, source):
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "fichier.txt").write_text("x", encoding="utf-8")
+    return copy.parent, source.parent
+
+
+async def test_suppression_retire_les_copies_locales_sans_suivre_de_lien(
+    admin_client: AsyncClient, app: FastAPI, tmp_path: Path
+) -> None:
+    """Ticket d26bd25a : après la suppression validée, les copies de l'espace quittent les
+    volumes (clones, vues, code descendu) ; un lien qu'elles contiennent est retiré comme
+    lien, sa cible reste ; les copies d'un autre espace et une suppression refusée ne
+    retirent rien."""
+    connection_id = await _make_connection(admin_client)
+    wire_git_probe(app, _ok_probe())
+    space_id = await _space_by(admin_client, connection_id, "modele")
+    other_id = await _space_by(admin_client, connection_id, "autre")
+    work, sources = _plant_copies(app, space_id)
+    other_work, other_sources = _plant_copies(app, other_id)
+    outside = tmp_path / "hors-volume"
+    outside.mkdir()
+    (outside / "garde.txt").write_text("garde", encoding="utf-8")
+    (work / "main" / "lien").symlink_to(outside / "garde.txt")
+    (work / "dossier-lie").symlink_to(outside)
+
+    await _person(app, "createur@example.org", ["spaces:read", "spaces:create"])
+    async with _as(app, "createur@example.org") as other:
+        assert (await other.delete(f"/api/spaces/{space_id}")).status_code == 403
+    assert (await admin_client.delete(f"/api/spaces/{uuid.uuid4()}")).status_code == 404
+    assert work.is_dir() and sources.is_dir()
+
+    response = await admin_client.delete(f"/api/spaces/{space_id}")
+    assert response.status_code == 204
+    assert not work.exists() and not sources.exists()
+    assert (outside / "garde.txt").read_text(encoding="utf-8") == "garde"
+    assert other_work.is_dir() and other_sources.is_dir()
+
+
+async def test_suppression_reussie_meme_si_une_copie_ne_part_pas(
+    admin_client: AsyncClient, app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Critère 3 : un retrait du disque qui échoue (fichier verrouillé) est journalisé sans
+    faire échouer la suppression de l'espace."""
+    connection_id = await _make_connection(admin_client)
+    wire_git_probe(app, _ok_probe())
+    space_id = await _space_by(admin_client, connection_id, "modele")
+    work, _sources = _plant_copies(app, space_id)
+    locked = str(work / "main" / "fichier.txt")
+    monkeypatch.setattr("ossie_studio.spaces.workdir.remove_tree", lambda _path: [locked])
+    warnings: list[tuple[str, dict[str, object]]] = []
+
+    class _Spy:
+        def warning(self, event: str, **kw: object) -> None:
+            warnings.append((event, kw))
+
+    # Les journaux du module sont mis en cache à la première utilisation : espion direct.
+    monkeypatch.setattr("ossie_studio.api.spaces.log", _Spy())
+    response = await admin_client.delete(f"/api/spaces/{space_id}")
+    assert response.status_code == 204
+    assert await db_fetchval(app, "SELECT count(*) FROM git_spaces") == 0
+    assert [(event, kw["volume"], kw["paths"]) for event, kw in warnings] == [
+        ("space_copies_left", "work", [locked])
+    ]
+
+
 async def test_creation_ecrit_une_ligne_d_audit_et_fait_du_createur_l_administrateur(
     admin_client: AsyncClient, app: FastAPI
 ) -> None:
@@ -707,3 +784,54 @@ async def test_admin_global_supprime_un_espace_sans_createur_connu(
     spaces = (await admin_client.get("/api/spaces")).json()["spaces"]
     assert spaces[0]["my_rights"] == ["spaces:admin", "spaces:delete"]
     assert (await admin_client.delete(f"/api/spaces/{space_id}")).status_code == 204
+
+
+# --- Relancer la sonde (décision de Gael du 11/12/2026, ticket ff8b024b) ----------------
+# « spaces:read + spaces:admin sur l'espace » : la relance écrit une branche et un tag sur
+# la forge avec le jeton de l'espace, c'est un geste d'administration de cet espace.
+
+
+async def test_relance_de_la_sonde_avec_spaces_create_seul_refusee_403(
+    admin_client: AsyncClient, app: FastAPI
+) -> None:
+    connection_id = await _shared_connection(admin_client, app)
+    wire_git_probe(app, _ok_probe())
+    space_id = await _space_by(admin_client, connection_id, "modele")
+    called = _probe_spy(app)
+    await _person(app, "createur@example.org", ["spaces:read", "spaces:create"])
+    async with _as(app, "createur@example.org") as other:
+        response = await other.post(f"/api/spaces/{space_id}/probe")
+    assert response.status_code == 403
+    assert called == []
+
+
+async def test_relance_de_la_sonde_par_l_administrateur_de_cet_espace_seulement(
+    admin_client: AsyncClient, app: FastAPI
+) -> None:
+    # Le créateur administre l'espace qu'il crée (ticket 19a24032), pas les autres.
+    connection_id = await _shared_connection(admin_client, app)
+    wire_git_probe(app, _ok_probe())
+    theirs = await _space_by(admin_client, connection_id, "autre")
+    await _person(app, "createur@example.org", ["spaces:read", "spaces:create"])
+    async with _as(app, "createur@example.org") as creator:
+        mine = await _space_by(creator, connection_id, "mien")
+        called = _probe_spy(app)
+        allowed = await creator.post(f"/api/spaces/{mine}/probe")
+        refused = await creator.post(f"/api/spaces/{theirs}/probe")
+    assert allowed.status_code == 200, allowed.text
+    assert refused.status_code == 403
+    assert called == [f"{REPO}-mien"]
+
+
+async def test_relance_de_la_sonde_sans_lecture_refusee_meme_sur_son_espace(
+    admin_client: AsyncClient, app: FastAPI
+) -> None:
+    connection_id = await _shared_connection(admin_client, app)
+    wire_git_probe(app, _ok_probe())
+    await _person(app, "aveugle@example.org", ["spaces:create"])
+    async with _as(app, "aveugle@example.org") as creator:
+        mine = await _space_by(creator, connection_id, "mien")
+        called = _probe_spy(app)
+        response = await creator.post(f"/api/spaces/{mine}/probe")
+    assert response.status_code == 403
+    assert called == []

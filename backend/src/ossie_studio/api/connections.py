@@ -10,7 +10,7 @@ import structlog
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict
 
-from ossie_studio.api.common import ConnectionsRead, ConnectionsWrite
+from ossie_studio.api.common import ConnectionsRead, ConnectionsReadForSources, ConnectionsWrite
 from ossie_studio.audit.service import (
     CREATED,
     DELETED,
@@ -48,7 +48,7 @@ from ossie_studio.secretstore.access import (
 from ossie_studio.secretstore.service import db_get_secret, resolve_secret_value
 from ossie_studio.secretstore.usages import db_count_secret_usages
 from ossie_studio.slugs import is_valid_slug
-from ossie_studio.spaces.service import db_spaces_using_connection
+from ossie_studio.spaces.service import db_spaces_using_connection, visible_among
 
 log = structlog.get_logger(__name__)
 
@@ -139,7 +139,7 @@ async def _row(
 
 
 @router.get("")
-async def list_connections(conn: ConnDep, user: ConnectionsRead) -> dict[str, object]:
+async def list_connections(conn: ConnDep, user: ConnectionsReadForSources) -> dict[str, object]:
     who = await ownership.viewer(conn, user)
     connections = [
         c for c in await db_list_connections(conn) if ownership.can_see(c.owner_id, c.shared, who)
@@ -170,7 +170,7 @@ async def list_forges(_: ConnectionsRead) -> dict[str, object]:
 async def list_connection_repositories(
     conn: ConnDep,
     crypto: CryptoDep,
-    user: ConnectionsRead,
+    user: ConnectionsReadForSources,
     http_client_factory: HttpFactoryDep,
     connection_id: uuid.UUID,
 ) -> dict[str, object]:
@@ -203,7 +203,7 @@ async def list_connection_repositories(
 async def list_connection_branches(
     conn: ConnDep,
     crypto: CryptoDep,
-    user: ConnectionsRead,
+    user: ConnectionsReadForSources,
     http_client_factory: HttpFactoryDep,
     connection_id: uuid.UUID,
     repo: str = "",
@@ -387,11 +387,19 @@ async def delete_connection(
     conn: ConnDep, user: ConnectionsWrite, connection_id: uuid.UUID, delete_secret: bool = False
 ) -> None:
     found, _who = await _visible(conn, user, connection_id, manage=True)
-    # Une connexion utilisée par un ou plusieurs espaces Git ne se supprime pas :
-    # le refus nomme les espaces.
+    # Une connexion utilisée par un ou plusieurs espaces Git ne se supprime pas. Le
+    # refus les compte, et ne nomme que ceux que la personne voit (ticket c0e44166) : le
+    # propriétaire d'une connexion partagée n'a pas forcément accès aux espaces qui
+    # l'utilisent, comme pour `connection_used_by_sources` (ticket 7d7afcd3).
     spaces = await db_spaces_using_connection(conn, connection_id)
     if spaces:
-        raise ApiError("connection_in_use", status_code=409, spaces=spaces)
+        visible = await visible_among(conn, user, spaces)
+        raise ApiError(
+            "connection_in_use",
+            status_code=409,
+            count=len(spaces),
+            spaces=", ".join(space.name for space in visible),
+        )
     # Ni une connexion citée par des sources publiées (ticket 7d7afcd3).
     await refuse_if_cited(conn, user, FORGES, found.slug)
     current = await db_get_connection(conn, connection_id)

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 import pytest
 from fastapi import FastAPI
@@ -524,3 +525,107 @@ async def test_audit_creation_modification_suppression(admin_client: AsyncClient
     ]
     assert events[1]["object_label"] == "Renommée"
     assert GOOD_TOKEN not in (await admin_client.get("/api/audit")).text
+
+
+# --- Lire ses connexions pour déclarer une source (décision de Gael du 11/12/2026,
+# ticket 69d74222) : qui tient `sources:declare` par une équipe rattachée à un espace voit
+# SES connexions et celles qu'on lui partage, avec leurs dépôts et branches, sans
+# `connections:read` global ; jamais celles des autres, et rien en écriture.
+
+_ZOE_PASSWORD = "mot-de-passe-zoe"
+
+
+@asynccontextmanager
+async def _by_team(app: FastAPI, email: str, caps: list[str]) -> AsyncIterator[AsyncClient]:
+    """Une personne sans profil, dont une équipe rattachée à un espace donne `caps`."""
+    await create_plain_user(app, email, _ZOE_PASSWORD)
+    async with app.state.pool.acquire() as conn:
+        user_id = await conn.fetchval("SELECT id FROM users WHERE email = $1", email)
+        profile = await conn.fetchval(
+            "INSERT INTO profiles (name, capabilities) VALUES ($1, $2) RETURNING id", email, caps
+        )
+        team = await conn.fetchval(
+            "INSERT INTO teams (name, slug) VALUES ($1, $1) RETURNING id",
+            f"equipe-{uuid.uuid4().hex[:8]}",
+        )
+        await conn.execute(
+            "INSERT INTO user_teams (user_id, team_id, origin) VALUES ($1, $2, 'manual')",
+            user_id,
+            team,
+        )
+        space = await conn.fetchval(
+            "INSERT INTO git_spaces (name, connection_id, repo_url, last_probe_status) "
+            "SELECT $1, id, $2, 'valid' FROM connections LIMIT 1 RETURNING id",
+            f"finance-{uuid.uuid4().hex[:6]}",
+            f"{URL}/o/{uuid.uuid4().hex[:8]}",
+        )
+        await conn.execute(
+            "INSERT INTO space_team_profiles (space_id, team_id, profile_id) VALUES ($1, $2, $3)",
+            space,
+            team,
+            profile,
+        )
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http:
+        await login(http, email, _ZOE_PASSWORD)
+        yield http
+
+
+async def _two_connections(admin_client: AsyncClient, app: FastAPI) -> tuple[str, str]:
+    """Deux connexions de l'administrateur : la première partagée, l'autre non (posée en
+    base sur une autre forge : la même adresse serait un doublon)."""
+    await _create(admin_client, "Partagée")
+    shared = str(await db_fetchval(app, "SELECT id FROM connections WHERE label = 'Partagée'"))
+    private = str(
+        await db_fetchval(
+            app,
+            "INSERT INTO connections (label, slug, forge, url, secret_slug, identity, "
+            "last_status, owner_id, shared) SELECT 'Privée', 'gh-privee', 'github', "
+            "'https://forge.example', secret_slug, identity, 'valid', owner_id, false "
+            "FROM connections WHERE label = 'Partagée' RETURNING id",
+        )
+    )
+    response = await admin_client.put(f"/api/connections/{shared}/shared", json={"shared": True})
+    assert response.status_code == 200, response.text
+    return shared, private
+
+
+async def test_declarer_des_sources_par_une_equipe_ouvre_ses_connexions_en_lecture(
+    admin_client: AsyncClient, app: FastAPI
+) -> None:
+    shared, private = await _two_connections(admin_client, app)
+    async with _by_team(app, "zoe@example.org", ["sources:read", "sources:declare"]) as zoe:
+        listed = await zoe.get("/api/connections")
+        assert listed.status_code == 200, listed.text
+        assert [c["label"] for c in listed.json()["connections"]] == ["Partagée"]
+        repos = await zoe.get(f"/api/connections/{shared}/repositories")
+        assert repos.status_code == 200, repos.text
+        assert repos.json()["total"] == 101
+        branches = await zoe.get(f"/api/connections/{shared}/branches?repo={GITHUB_LOGIN}/r1")
+        assert branches.status_code == 200, branches.text
+        assert branches.json()["default"] == "main"
+        # Celle d'un autre, non partagée : introuvable, comme pour qui a `connections:read`.
+        hidden = await zoe.get(f"/api/connections/{private}/repositories")
+        assert hidden.status_code == 404, hidden.text
+        # Les connexions de bases suivent la même règle (le formulaire d'une source de base).
+        assert (await zoe.get("/api/db-connections")).status_code == 200
+        # Rien en écriture, ni la gestion des forges.
+        assert (await zoe.get("/api/connections/forges")).status_code == 403
+        created = await zoe.post(
+            "/api/connections",
+            json={"label": "X", "forge": "github", "url": URL, "secret_slug": "gh"},
+        )
+        assert created.status_code == 403
+
+
+async def test_sans_droit_de_declarer_ni_de_connexions_lecture_refusee(
+    admin_client: AsyncClient, app: FastAPI
+) -> None:
+    shared, _private = await _two_connections(admin_client, app)
+    async with _by_team(app, "lea@example.org", ["sources:read"]) as lea:
+        for route in (
+            "/api/connections",
+            f"/api/connections/{shared}/repositories",
+            f"/api/connections/{shared}/branches?repo={GITHUB_LOGIN}/r1",
+            "/api/db-connections",
+        ):
+            assert (await lea.get(route)).status_code == 403, route

@@ -76,6 +76,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ossie_studio.cartographie.errors import CartographieError
+from ossie_studio.cartographie.gabarits import fiche_of_path, split_fiche
 from ossie_studio.cartographie.model import parse_object, parse_type
 from ossie_studio.cartographie.summary import excerpt, shown_properties
 from ossie_studio.parsers.conventions import SchemaReadError, load_schema
@@ -93,7 +94,10 @@ from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 # 27 : trigramme des objets de la cartographie (`_key`), montré et cherché par la liste des
 # objets (ticket 77a0c330). 28 : trigramme des types (`x-trigram`), donné par la liste des
 # types pour prévenir un doublon dans la fenêtre « Ajouter un type » (ticket 68e9dbd1).
-INDEXER_VERSION = 28
+# 29 : pris par les fiches des producteurs de contenu (`carto_fiche`, ticket 47a22a91, sur
+# leur branche). 30 : le trigramme des objets est retiré (ticket cbd86bc0) ; la nouvelle
+# version fait réindexer chaque vue, dont les objets perdent le champ.
+INDEXER_VERSION = 30
 
 ANY_TYPE = "*"
 
@@ -217,6 +221,29 @@ def _carto_type_extend(m: re.Match[str], data: bytes) -> IndexedFile:
     return IndexedFile([], [], refs)
 
 
+def _carto_fiche(m: re.Match[str], data: bytes) -> IndexedFile:
+    """Une fiche des producteurs de contenu (epic bc81f597, ticket 47a22a91) : son identité
+    se lit dans le chemin (`gabarits.fiche_of_path`) et, pour la clé, dans son en-tête (à
+    défaut, le nom du fichier de l'objet en majuscules) ; son nom est son titre. Elle ne
+    cite rien : une fiche suit son objet, elle ne le fait pas exister."""
+    found = fiche_of_path(m.group(0))
+    if found is None:
+        return IndexedFile()
+    type_slug, stem, gabarit = found
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        text = ""
+    header, body = split_fiche(text)
+    key = _text((header or {}).get("cle")) or stem.upper()
+    title = next((line[2:].strip() for line in body.splitlines() if line.startswith("# ")), "")
+    identity = {"type": type_slug, "key": key, "gabarit": gabarit}
+    document = IndexedDocument(
+        "carto_fiche", identity, title or key, {"readable": header is not None}
+    )
+    return IndexedFile([document], [doc_key("carto_fiche", type_slug, key, gabarit)], [])
+
+
 def _referentiel_extend(m: re.Match[str], _data: bytes) -> IndexedFile:
     """Le fichier d'extension du modèle d'un référentiel (réglages d'affichage des
     propriétés, ticket 675c2a5a) : pas un document du registre ; il cite son
@@ -253,8 +280,6 @@ def _carto_objet(m: re.Match[str], data: bytes) -> IndexedFile:
             "properties": shown_properties(obj.properties),
             # Badges et filtre par tag de la liste (ticket 77a27410).
             "tags": list(obj.tags or ()),
-            # Vignette, colonne et recherche de la liste (ticket 77a0c330) ; "" : aucun.
-            "trigram": obj.trigram or "",
         }
     document = IndexedDocument(
         "carto_objet", {"type": type_slug, "key": key}, _text(doc.get("nom")) or key, fields
@@ -605,6 +630,8 @@ _RECOGNIZERS: list[tuple[re.Pattern[str], Extractor]] = [
     (re.compile(r"^cartographie/types/(?P<slug>[^/]+)\.extend\.yaml$"), _carto_type_extend),
     (re.compile(r"^cartographie/types/(?P<slug>[^/]+)\.schema\.yaml$"), _carto_type),
     (re.compile(r"^cartographie/objets/(?P<type>[^/]+)/(?P<stem>[^/]+)\.yaml$"), _carto_objet),
+    # Les fiches des producteurs de contenu (epic bc81f597) : `<objet>.<gabarit>.gab.md`.
+    (re.compile(r"^cartographie/generated/[^/]+/[^/]+\.gab\.md$"), _carto_fiche),
     (re.compile(rf"^cartographie/modeles/(?P<slug>{_SLUG})\.modele\.yaml$"), _carto_modele),
     (
         re.compile(rf"^cartographie/modeles/(?P<slug>{_SLUG})\.graphique\.yaml$"),

@@ -139,6 +139,8 @@ ERROR_CODES: tuple[str, ...] = (
     # Donner des droits depuis la page Utilisateurs (décision de Gael, ticket a3d3957d).
     "grant_needs_profiles_write",
     "grant_exceeds_own_rights",
+    # Ajouter à un profil une capacité qu'on n'a pas (décision de Gael, ticket 2ea36fe8).
+    "profile_exceeds_own_rights",
     # Profil Administrateur refusé à une équipe d'inscription (décision de Gael, ffdb14e7).
     "team_profile_admin_in_signup_config",
     "db_connection_duplicate",
@@ -182,6 +184,8 @@ ERROR_CODES: tuple[str, ...] = (
     "collect_failed",
     # Raw retiré pendant la collecte, qui abandonne (décision de Gael, ticket 4e64ba7b).
     "collect_raw_removed",
+    # Fichier du code descendu disparu pendant la lecture : rien d'écrit (ticket 96ac63ca).
+    "collect_source_changed",
     # Arrêt demandé quand la collecte inscrit déjà son résultat (ticket 3abe7ca7).
     "collect_stop_too_late",
     # Même nom, autres réglages qu'une source collectée dans l'espace (ticket e59f8a26).
@@ -302,6 +306,7 @@ ERROR_CODES: tuple[str, ...] = (
     "referentiel_value_not_found",
     "referentiel_name_taken",
     "referentiel_in_use",
+    "referentiel_targeted",
     "referentiel_name_invalid",
     "model_invalid",
     "values_invalid",
@@ -376,6 +381,16 @@ ERROR_CODES: tuple[str, ...] = (
     "carto_view_relations_invalid",
     "carto_view_propagation_relation",
     "carto_view_propagation_unknown",
+    # Gabarits des producteurs de contenu (epic bc81f597, ticket 47a22a91).
+    "carto_gabarit_name_empty",
+    "carto_gabarit_name_dot",
+    "carto_gabarit_name_invalid",
+    "carto_gabarit_name_taken",
+    "carto_gabarit_direction_unknown",
+    "carto_gabarit_title_too_long",
+    "carto_gabarit_cap_invalid",
+    "carto_fiche_failed",
+    "carto_gabarit_not_found",
     "carto_property_hidden_required",
     "property_gauge_type",
     "property_gauge_bounds",
@@ -514,6 +529,7 @@ ERROR_CODES: tuple[str, ...] = (
     "carto_property_exists",
     "publish_in_progress",
     "publish_not_ready",
+    "publish_fiche_failed",
     "branch_changed_conflict",
     "publish_credential_rejected",
     "shelve_not_allowed",
@@ -801,7 +817,12 @@ ERROR_CODES: tuple[str, ...] = (
     "companion_no_license",
     "companion_provider_unavailable",
     "companion_busy",
+    # File d'attente des messages du compagnon (ticket b44dd67c).
+    "companion_queue_full",
+    "companion_queue_dropped",
     "companion_turn_failed",
+    # Tour terminé faute d'activité pendant le délai réglé (ticket b44dd67c, 11/12/2026).
+    "companion_turn_stalled",
     # Moteurs sur une connexion de modèles (ticket 9ab86ed6).
     "companion_choice_required",
     "companion_key_refused",
@@ -907,6 +928,15 @@ ERROR_CODES: tuple[str, ...] = (
 DATABASE_BUSY = "database_busy"
 
 
+# Codes dont le statut HTTP ne dépend pas de la route qui les rend. Décision de Gael du
+# 11/12/2026 (ticket 2850728e) : `draft_path_invalid` (chemin qui traverse un lien
+# symbolique du dépôt, qui sort de la vue, ou qu'un fichier bloque) est un refus de la
+# demande, en conflit avec le contenu de la branche, et non une panne de la forge : 409,
+# en ce seul point, au lieu du 502 (ou 400) que chaque route donnait en traduisant sa
+# `WorkdirError`.
+_FIXED_STATUS: dict[str, int] = {"draft_path_invalid": 409}
+
+
 class ApiError(Exception):
     """Erreur applicative portée par un code stable et ses paramètres.
 
@@ -920,7 +950,7 @@ class ApiError(Exception):
             raise ValueError(msg)
         super().__init__(code)
         self.code = code
-        self.status_code = status_code
+        self.status_code = _FIXED_STATUS.get(code, status_code)
         self.args_dict = args
 
 

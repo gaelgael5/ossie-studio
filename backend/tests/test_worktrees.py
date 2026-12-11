@@ -72,7 +72,7 @@ async def test_nouvelle_branche_depuis_la_base_commit_et_poussee(tmp_path: Path)
     space_id = uuid.uuid4()
     async with service.open(space_id, BASE, url, "x", None, branch="ossie/alice") as ws:
         assert ws.created and ws.path.parent == service.root
-        ws.write([PublishObject("dossier/a.yaml", None, b"a: 1\n")])
+        await ws.write([PublishObject("dossier/a.yaml", None, b"a: 1\n")])
         sha = await ws.commit("publie a", "Alice", "alice@exemple.org")
         assert sha
         await ws.push(manager.env_for("alice", None))
@@ -93,14 +93,14 @@ async def test_branche_recreee_depuis_la_base_poussee_forcee(tmp_path: Path) -> 
     space_id = uuid.uuid4()
     env = manager.env_for("alice", None)
     async with service.open(space_id, BASE, url, "x", None, branch="ossie/alice") as ws:
-        ws.write([PublishObject("a.yaml", None, b"a\n")])
+        await ws.write([PublishObject("a.yaml", None, b"a\n")])
         await ws.commit("premiere", "Alice", "alice@exemple.org")
         await ws.push(env)
     async with service.open(
         space_id, BASE, url, "x", None, branch="ossie/alice", from_base=True
     ) as ws:
         assert ws.created and not (ws.path / "a.yaml").exists()
-        ws.write([PublishObject("b.yaml", None, b"b\n")])
+        await ws.write([PublishObject("b.yaml", None, b"b\n")])
         await ws.commit("seconde", "Alice", "alice@exemple.org")
         with pytest.raises(WorkdirError):
             await ws.push(env)
@@ -226,10 +226,17 @@ async def test_le_service_de_l_application_est_nettoye_au_demarrage(app: FastAPI
     assert service.root.is_dir() and service.open_paths() == []
 
 
-async def test_objet_publie_sur_un_lien_du_depot_refuse_hors_de_l_espace(tmp_path: Path) -> None:
+@pytest.mark.parametrize("legacy", [True, False], ids=["lien-extrait", "fichier-texte"])
+async def test_objet_publie_sur_un_lien_du_depot_refuse_hors_de_l_espace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, legacy: bool
+) -> None:
     """Ticket 280c9dc9 : un lien poussé sur la forge est recréé par git dans l'espace de
     travail temporaire ; un objet publié ne s'écrit jamais à travers lui (fichier lié,
-    dossier parent lié), rien n'est commité et l'espace est fermé."""
+    dossier parent lié), rien n'est commité et l'espace est fermé. Depuis
+    `core.symlinks=false` (ticket 15e80eea), le lien est extrait en fichier texte, que git
+    garde comme lien : y écrire changerait la cible du lien publié, refusé de même."""
+    if legacy:
+        monkeypatch.setattr("ossie_studio.spaces.gitcli.CHECKOUT_OPTIONS", ())
     outside = tmp_path / "serveur"
     outside.mkdir()
     (outside / "askpass.sh").write_text("intact\n")
@@ -243,8 +250,8 @@ async def test_objet_publie_sur_un_lien_du_depot_refuse_hors_de_l_espace(tmp_pat
     for path in ("governance/regles.yaml", "lie/a.yaml"):
         with pytest.raises(WorkdirError) as exc:
             async with service.open(uuid.uuid4(), BASE, url, "x", None, branch="ossie/bob") as ws:
-                assert (ws.path / "governance" / "regles.yaml").is_symlink()
-                ws.write([PublishObject(path, None, b"#!/bin/sh\necho PWNED\n")])
+                assert (ws.path / "governance" / "regles.yaml").is_symlink() is legacy
+                await ws.write([PublishObject(path, None, b"#!/bin/sh\necho PWNED\n")])
         assert exc.value.code == "draft_path_invalid"
     assert (outside / "askpass.sh").read_text() == "intact\n"
     assert sorted(p.name for p in outside.iterdir()) == ["askpass.sh"]
@@ -312,7 +319,7 @@ async def test_branche_absente_dont_le_nom_termine_une_autre_part_de_la_base(
     space_id = uuid.uuid4()
     env = manager.env_for("alice", None)
     async with service.open(space_id, BASE, url, "x", None, branch="work/ossie/alice") as ws:
-        ws.write([PublishObject("autre.yaml", None, b"autre\n")])
+        await ws.write([PublishObject("autre.yaml", None, b"autre\n")])
         await ws.commit("autre branche", "Alice", "alice@exemple.org")
         await ws.push(env)
     async with service.open(space_id, BASE, url, "x", None, branch="ossie/alice") as ws:

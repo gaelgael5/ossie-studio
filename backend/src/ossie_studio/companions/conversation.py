@@ -33,6 +33,10 @@ class StoredMessage:
     created_at: datetime
     # Fichiers joints au message de la personne : nom et taille, jamais le contenu.
     attachments: list[dict[str, object]] = field(default_factory=list)
+    # Jamais envoyé au moteur (retiré, refusé, abandonné) : montré, jamais rejoué.
+    unsent: bool = False
+    # Réponse du compagnon : le message de la personne auquel elle répond.
+    reply_to: int | None = None
 
     def payload(self) -> dict[str, object]:
         return {
@@ -43,6 +47,7 @@ class StoredMessage:
             "error": self.error,
             "created_at": self.created_at.isoformat(),
             "attachments": self.attachments,
+            "unsent": self.unsent,
         }
 
 
@@ -62,23 +67,89 @@ async def db_list_messages(
     conn: asyncpg.Connection, user_id: uuid.UUID, companion_id: str
 ) -> list[StoredMessage]:
     rows = await conn.fetch(
-        "SELECT id, role, content, tools, error, created_at, attachments FROM companion_messages "
-        "WHERE user_id = $1 AND companion_id = $2 ORDER BY id",
+        "SELECT id, role, content, tools, error, created_at, attachments, unsent, reply_to "
+        "FROM companion_messages WHERE user_id = $1 AND companion_id = $2 ORDER BY id",
         user_id,
         companion_id,
     )
-    return [
-        StoredMessage(
-            r["id"],
-            r["role"],
-            r["content"],
-            _json_list(r["tools"]),
-            r["error"],
-            r["created_at"],
-            _json_list(r["attachments"]),
+    return in_reply_order([_stored(r) for r in rows])
+
+
+def _stored(row: asyncpg.Record) -> StoredMessage:
+    return StoredMessage(
+        row["id"],
+        row["role"],
+        row["content"],
+        _json_list(row["tools"]),
+        row["error"],
+        row["created_at"],
+        _json_list(row["attachments"]),
+        row["unsent"],
+        row["reply_to"],
+    )
+
+
+async def db_unsent_since(
+    conn: asyncpg.Connection, user_id: uuid.UUID, companion_id: str, question_id: int
+) -> list[StoredMessage]:
+    """Les messages jamais envoyés rangés depuis la question d'un tour (`question_id`) : les
+    refus survenus pendant ce tour, chacun avec sa réponse vide. Ni la question ni sa
+    réponse, même marquées jamais envoyées (tour abandonné)."""
+    rows = await conn.fetch(
+        "SELECT id, role, content, tools, error, created_at, attachments, unsent, reply_to "
+        "FROM companion_messages WHERE user_id = $1 AND companion_id = $2 AND id > $3 "
+        "AND unsent AND reply_to IS DISTINCT FROM $3 ORDER BY id",
+        user_id,
+        companion_id,
+        question_id,
+    )
+    return in_reply_order([_stored(r) for r in rows])
+
+
+async def db_copy_messages(
+    conn: asyncpg.Connection,
+    user_id: uuid.UUID,
+    companion_id: str,
+    messages: Sequence[StoredMessage],
+) -> None:
+    """Récrit ces messages, dans cet ordre, à la fin de la conversation de `companion_id`,
+    chaque réponse liée à la copie de sa question."""
+    copies: dict[int, int] = {}
+    for message in messages:
+        question = message.reply_to
+        copies[message.id] = await db_add_message(
+            conn,
+            user_id,
+            companion_id,
+            message.role,
+            message.content,
+            message.tools,
+            message.error,
+            message.attachments,
+            unsent=message.unsent,
+            reply_to=copies.get(question) if question is not None else None,
         )
-        for r in rows
-    ]
+
+
+def in_reply_order(messages: Sequence[StoredMessage]) -> list[StoredMessage]:
+    """Les messages dans l'ordre d'écriture, chaque réponse juste après sa question
+    (troisième tour de revue de Gael, 11/12/2026 : « une réponse doit toujours suivre
+    directement la question à laquelle elle répond »). Un refus « file pleine » rangé
+    pendant un tour vient ainsi après la réponse de ce tour, écrite plus tard. Une réponse
+    dont la question n'est plus là (vidée entre-temps) garde sa place d'écriture."""
+    questions = {message.id for message in messages if message.reply_to is None}
+    answers: dict[int, list[StoredMessage]] = {}
+    others: list[StoredMessage] = []
+    for message in messages:
+        if message.reply_to is not None and message.reply_to in questions:
+            answers.setdefault(message.reply_to, []).append(message)
+        else:
+            others.append(message)
+    ordered: list[StoredMessage] = []
+    for message in others:
+        ordered.append(message)
+        ordered.extend(answers.get(message.id, ()))
+    return ordered
 
 
 async def db_add_message(
@@ -90,11 +161,16 @@ async def db_add_message(
     tools: Sequence[dict[str, object]] = (),
     error: str | None = None,
     attachments: Sequence[dict[str, object]] = (),
-) -> None:
-    await conn.execute(
+    *,
+    unsent: bool = False,
+    reply_to: int | None = None,
+) -> int:
+    """Ajoute un message à la conversation ; rend son identifiant. `reply_to` : pour une
+    réponse, le message de la personne auquel elle répond (`in_reply_order`)."""
+    message_id: int = await conn.fetchval(
         "INSERT INTO companion_messages "
-        "(user_id, companion_id, role, content, tools, error, attachments) "
-        "VALUES ($1, $2, $3, $4, $5, $6, $7)",
+        "(user_id, companion_id, role, content, tools, error, attachments, unsent, reply_to) "
+        "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id",
         user_id,
         companion_id,
         role,
@@ -102,7 +178,16 @@ async def db_add_message(
         json.dumps(list(tools)),
         error,
         json.dumps(list(attachments)),
+        unsent,
+        reply_to,
     )
+    return message_id
+
+
+async def db_mark_unsent(conn: asyncpg.Connection, message_id: int) -> None:
+    """Le message, écrit au début de son tour, n'a finalement jamais atteint le moteur
+    (session fermée entre-temps) : il n'est plus rejoué."""
+    await conn.execute("UPDATE companion_messages SET unsent = true WHERE id = $1", message_id)
 
 
 async def db_clear_messages(
@@ -128,8 +213,12 @@ class ReplyRecorder:
     tools: list[dict[str, object]] = field(default_factory=list)
     _names: dict[str, str] = field(default_factory=dict)
     error: str | None = None
+    # Le tour a fini sans que son message atteigne le moteur (`CompanionEvent.undelivered`).
+    undelivered: bool = False
 
     def add(self, event: CompanionEvent) -> None:
+        if event.undelivered:
+            self.undelivered = True
         if event.type == "delta" and event.text:
             self.pending += event.text
         elif event.type == "message" and event.text is not None:
@@ -149,7 +238,12 @@ class ReplyRecorder:
 
 
 def replay_prefix(history: Sequence[StoredMessage]) -> str:
-    """Les derniers échanges, à placer en tête du premier message d'une session neuve."""
+    """Les derniers échanges, à placer en tête du premier message d'une session neuve.
+
+    Seulement ce que le moteur a réellement reçu, même en échec : un message jamais envoyé
+    (retiré de la file, refusé, abandonné) et la réponse vide qui porte son erreur restent
+    dans la conversation de la personne, mais ne sont pas rejoués (Gael, 11/12/2026)."""
+    history = [message for message in history if not message.unsent]
     lines: list[str] = []
     size = 0
     for message in reversed(history):

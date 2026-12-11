@@ -62,6 +62,7 @@ from ossie_studio.cartographie.xml_text import (
     with_reference,
 )
 from ossie_studio.repo_files import DiskFiles, RepoFiles
+from ossie_studio.tree_guard import plain_path
 
 DECISIONS_DIR = f"{CARTO_DIR}/decisions"
 # Ce qu'écrit une décision neuve (DMN 1.5, comme l'éditeur d'Apache KIE).
@@ -419,12 +420,22 @@ def referenced_objects(decision: Decision, space: Cartographie) -> list[dict[str
     """Les objets que la décision référence, **noms à jour** : ce que reçoit le
     composant à l'ouverture (`references`) pour remettre les noms des éléments."""
     out: dict[str, dict[str, Any]] = {}
+    # Décision de Gael du 11/12/2026 (ticket 0527421d, voie a) : le composant apparie les
+    # noms sur `cle` seule. Une clé que la décision rattache à des objets de deux types
+    # (`acteur/1001` et `application/1001`) n'est pas envoyée : un nom non rafraîchi vaut
+    # mieux que le nom d'un autre objet, enregistré ensuite dans le fichier. À retirer
+    # quand le composant appariera sur `cle` et `type` (tickets 87f04f0e et 6d0963f2).
+    ambiguous: set[str] = set()
     for ref in decision.references:
         found = space.find(resolve_reference(space, ref))
-        if found is None or ref.key in out:
+        if found is None:
             continue
-        out[ref.key] = {"cle": ref.key, "nom": found[1].name, "type": found[1].type}
-    return list(out.values())
+        known = out.setdefault(
+            ref.key, {"cle": ref.key, "nom": found[1].name, "type": found[1].type}
+        )
+        if known["type"] != found[1].type:
+            ambiguous.add(ref.key)
+    return [entry for key, entry in out.items() if key not in ambiguous]
 
 
 def decisions_detailing(root: Path, ref: str) -> list[str]:
@@ -480,15 +491,21 @@ def save_decision(root: Path, key: str, text: str, *, create: bool) -> list[Prob
     blocking = [p for p in problems if p.code not in WARNING_CODES]
     if blocking:
         raise CartographieError("decision_invalid", problems=blocking, key=key)
-    (root / DECISIONS_DIR).mkdir(parents=True, exist_ok=True)
-    (root / path).write_text(text, encoding="utf-8")
+    # Règle de sécurité (ticket cfe61975) : jamais à travers un lien symbolique du dépôt —
+    # le fichier, ou un dossier parent lié, ferait écrire hors de la vue (`plain_path`).
+    target = plain_path(root, root / path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text, encoding="utf-8")
     return []
 
 
 def delete_decision(root: Path, key: str) -> None:
     """Supprime le fichier d'une décision ; jamais les objets rattachés."""
-    path = root / decision_path(key)
-    if not is_valid_key(key) or not path.is_file():
+    if not is_valid_key(key):
+        raise CartographieError("decision_not_found", status=404, key=key)
+    # Un dossier lié ferait supprimer le fichier de même nom hors de la vue (cfe61975).
+    path = plain_path(root, root / decision_path(key))
+    if not path.is_file():
         raise CartographieError("decision_not_found", status=404, key=key)
     path.unlink()
 

@@ -205,15 +205,21 @@ export function SpacesPage() {
                     <td>{formatDate(s.last_probe_at)}</td>
                     <td onClick={(e) => e.stopPropagation()}>
                       <div className="actions">
-                        <BusyButton
-                          type="button"
-                          className="btn btn-sm"
-                          busy={prove.isPending && prove.variables === s.id}
-                          busyText={t('probeRunningShort')}
-                          onClick={() => prove.mutate(s.id)}
-                        >
-                          {t('prove')}
-                        </BusyButton>
+                        {/* Décision de Gael du 11/12/2026, ticket ff8b024b : la relance écrit
+                            sur la forge, « Prouver » seulement avec `spaces:admin` sur cet
+                            espace (la liste ne montre que les espaces lus) ; le serveur
+                            refait le contrôle. */}
+                        {s.my_rights?.includes('spaces:admin') ? (
+                          <BusyButton
+                            type="button"
+                            className="btn btn-sm"
+                            busy={prove.isPending && prove.variables === s.id}
+                            busyText={t('probeRunningShort')}
+                            onClick={() => prove.mutate(s.id)}
+                          >
+                            {t('prove')}
+                          </BusyButton>
+                        ) : null}
                         {/* Décision de Gael, ticket 19a24032 : « Supprimer » seulement avec
                             `spaces:delete` sur cet espace ; le serveur refait le contrôle. */}
                         {s.my_rights?.includes('spaces:delete') ? (

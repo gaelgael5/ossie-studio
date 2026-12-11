@@ -15,11 +15,13 @@ MCP. Aucune validation n'est propre à l'import.
 from __future__ import annotations
 
 from collections.abc import Hashable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from ossie_studio.imports.target import ItemProblem
 from ossie_studio.mcp_surface.document_type_imports import check_import
+from ossie_studio.referentiels.constraints import TargetIndex, split_absent, targets_of
 from ossie_studio.referentiels.model import model_key
 from ossie_studio.referentiels.values import key_label, key_of
 
@@ -29,10 +31,50 @@ DOCUMENT_TYPE = "referentiel_valeur"
 
 @dataclass(frozen=True)
 class ReferentielImportTarget:
-    """Un référentiel vu par le module d'import : son nom et son modèle."""
+    """Un référentiel vu par le module d'import : son nom et son modèle. `index` : les
+    référentiels visés par ses champs contraints (ticket f3363062), lus tout de suite
+    dans la vue (`of`) ; `current` : ses valeurs actuelles."""
 
     name: str
     model: dict[str, Any]
+    index: TargetIndex | None = None
+    current: list[Any] = field(default_factory=list)
+
+    @classmethod
+    def of(
+        cls, root: Path, name: str, model: dict[str, Any], values: list[Any]
+    ) -> ReferentielImportTarget:
+        """La cible, avec les référentiels visés lus **tout de suite** : l'essai et
+        l'import tournent ensuite hors de la vue (même règle que `cartographie.target_of`)."""
+        targets = [t for t in targets_of(model) if t != name]
+        index = TargetIndex(root).preload(targets) if targets_of(model) else None
+        return cls(name, model, index, list(values))
+
+    def tags(self, produced: list[Any]) -> dict[int, list[dict[str, Any]]]:
+        """Les lignes dont un champ contraint donne une valeur absente du référentiel visé
+        (ticket f3363062, « taguée à l'import des valeurs ») : elles ne sont pas refusées,
+        la personne décide. Même forme d'étiquette que la cartographie (`property`,
+        `properties`, `referentiel`, `title`, `value`) : le compte rendu et « Ajouter au
+        référentiel » s'en servent tels quels. Toutes les valeurs absentes sont taguées,
+        même celles déjà dans le fichier : c'est la ligne importée que la personne juge."""
+        if self.index is None:
+            return {}
+        # Un référentiel qui se vise lui-même : les clés du fichier et des lignes comptent.
+        index = self.index.with_own((self.name, self.model, [*self.current, *produced]))
+        new, _kept = split_absent(self.model, produced, [], index)
+        found: dict[int, list[dict[str, Any]]] = {}
+        for o in new:
+            found.setdefault(o.index, []).append(
+                {
+                    "code": "property_referentiel_unknown",
+                    "property": o.field,
+                    "properties": [o.field],
+                    "referentiel": o.target,
+                    "title": index.get(o.target).title or o.target,
+                    "value": str(o.value),
+                }
+            )
+        return found
 
     def _identity(self, item: Any) -> dict[str, Any]:
         """L'identité d'une valeur produite, tirée de sa clé (`x-key`) ; clé absente :

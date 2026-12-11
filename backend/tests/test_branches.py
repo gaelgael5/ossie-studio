@@ -6,6 +6,7 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
+import asyncpg
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
@@ -672,9 +673,12 @@ async def test_base_branche_inconnue_ou_choix_ambigu(space: tuple[AsyncClient, s
 # --- Deux demandes qui se croisent (ticket 3923f0b7) ---------------------------------------
 
 
-def _rival_insert_first(monkeypatch: pytest.MonkeyPatch, kind: str, git_ref: str) -> None:
+def _rival_insert_first(
+    monkeypatch: pytest.MonkeyPatch, kind: str, git_ref: str, slug: str | None = None
+) -> None:
     """Une autre demande enregistre sa branche juste avant la nôtre (entre le choix de
-    l'identifiant interne et l'insertion) : la fenêtre de la course, rendue déterministe."""
+    l'identifiant interne et l'insertion) : la fenêtre de la course, rendue déterministe.
+    `slug` : l'identifiant interne de la rivale (par défaut, celui que tire son nom)."""
     real = branches_api.db_create_branch
     done: list[bool] = []
 
@@ -686,7 +690,7 @@ def _rival_insert_first(monkeypatch: pytest.MonkeyPatch, kind: str, git_ref: str
                 "VALUES ($1, $2, $3, $4, $2)",
                 space_id,
                 git_ref,
-                git_ref.replace("/", "-"),
+                slug or git_ref.replace("/", "-"),
                 kind,
             )
         return await real(conn, space_id, *args, **kwargs)
@@ -742,6 +746,28 @@ async def test_deux_filles_au_meme_identifiant_interne_existent_toutes_deux(
     ]
 
 
+async def test_meme_fille_croisee_sous_un_autre_identifiant_rend_le_rejeu(
+    space: tuple[AsyncClient, str, str], app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ticket 90180136 (décision de Gael du 11/12/2026, index unique de la migration 0139) :
+    l'autre demande a enregistré la même fille sous un autre identifiant interne (elle l'a
+    choisi après une première insertion) ; une seule ligne pour `feat/x`, la réponse est
+    le rejeu, jamais une seconde ligne."""
+    client, space_id, _ = space
+    await client.post(f"/api/spaces/{space_id}/branches/base", json={"git_ref": "main"})
+    _rival_insert_first(monkeypatch, "child", "feat/x", slug="feat-x-2")
+    response = await client.post(
+        f"/api/spaces/{space_id}/branches/child", json={"new_ref": "feat/x"}
+    )
+    assert response.status_code == 201, response.text
+    assert response.json()["already_exists"] is True
+    assert response.json()["slug"] == "feat-x-2"
+    assert await _branch_rows(app, space_id) == [
+        ("child", "feat-x-2", "feat/x"),
+        ("base", "main", "main"),
+    ]
+
+
 async def test_meme_fille_croisee_rend_le_rejeu(
     space: tuple[AsyncClient, str, str], app: FastAPI, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -759,3 +785,64 @@ async def test_meme_fille_croisee_rend_le_rejeu(
         ("child", "feat-x", "feat/x"),
         ("base", "main", "main"),
     ]
+
+
+# --- Une seule ligne par branche git (ticket 90180136, migration 0139) ----------------------
+
+MIGRATION_0139 = (
+    Path(__file__).parents[1]
+    / "src/ossie_studio/db/migrations/0139_space_branches_unique_git_ref.sql"
+).read_text(encoding="utf-8")
+
+
+async def test_migration_0139_fusionne_les_doublons_sur_la_ligne_la_plus_ancienne(
+    space: tuple[AsyncClient, str, str], app: FastAPI
+) -> None:
+    """Décision de Gael du 11/12/2026 : les doublons déjà en base sont fusionnés sur la
+    ligne la plus ancienne. Ce qui pointait vers le doublon (brouillon, branche regardée)
+    passe à la ligne gardée ; un brouillon en double emploi part avec le doublon. Une base
+    reste la ligne gardée, même plus récente. Puis l'index refuse un nouveau doublon."""
+    _client, space_id, _ = space
+    sid = uuid.UUID(space_id)
+    await create_plain_user(app, "ana@example.org", "motdepasse-solide-1")
+    await create_plain_user(app, "bob@example.org", "motdepasse-solide-2")
+    insert = (
+        "INSERT INTO space_branches (space_id, label, slug, kind, git_ref, created_at) "
+        "VALUES ($1, $2, $3, $4, $5, now() + make_interval(secs => $6)) RETURNING id"
+    )
+    draft = (
+        "INSERT INTO drafts (user_id, space_id, branch_id, base_commit) "
+        "VALUES ((SELECT id FROM users WHERE email = $1), $2, $3, $4) RETURNING id"
+    )
+    async with app.state.pool.acquire() as conn:
+        await conn.execute("DROP INDEX uq_branch_space_git_ref")
+        older_child_main = await conn.fetchval(insert, sid, "main", "main-1", "child", "main", 0)
+        base = await conn.fetchval(insert, sid, "main", "main", "base", "main", 1)
+        kept = await conn.fetchval(insert, sid, "feat/x", "feat-x", "child", "feat/x", 2)
+        dup = await conn.fetchval(insert, sid, "feat/x", "feat-x-2", "child", "feat/x", 3)
+        ana_draft = await conn.fetchval(draft, "ana@example.org", sid, dup, "a")
+        bob_kept = await conn.fetchval(draft, "bob@example.org", sid, kept, "b")
+        await conn.fetchval(draft, "bob@example.org", sid, dup, "c")
+        await conn.execute(
+            "INSERT INTO user_viewed_branch (user_id, space_id, branch_id) "
+            "VALUES ((SELECT id FROM users WHERE email = 'ana@example.org'), $1, $2)",
+            sid,
+            older_child_main,
+        )
+        await conn.execute(MIGRATION_0139)
+        branches = await conn.fetch(
+            "SELECT id, slug FROM space_branches WHERE space_id = $1 ORDER BY slug", sid
+        )
+        drafts = await conn.fetch(
+            "SELECT d.id, u.email, d.branch_id FROM drafts d JOIN users u ON u.id = d.user_id "
+            "ORDER BY u.email"
+        )
+        viewed = await conn.fetchval("SELECT branch_id FROM user_viewed_branch")
+        assert [(b["id"], b["slug"]) for b in branches] == [(kept, "feat-x"), (base, "main")]
+        assert [(d["id"], d["email"], d["branch_id"]) for d in drafts] == [
+            (ana_draft, "ana@example.org", kept),
+            (bob_kept, "bob@example.org", kept),
+        ]
+        assert viewed == base
+        with pytest.raises(asyncpg.UniqueViolationError):
+            await conn.execute(insert, sid, "feat/x", "feat-x-3", "child", "feat/x", 4)

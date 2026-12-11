@@ -94,6 +94,9 @@ async def _write(
             user.email,
             f"contrats : {intent}",
             lambda root: results.append(fn(root)),
+            # Ticket 04b5a07f : comme à l'écran (cec00d29), le calcul (conversion, contrôle
+            # du format, manifeste) tourne dans un fil, sous le verrou de la vue.
+            offload=True,
         )
     except ContractError as exc:
         raise _refusal(exc) from None

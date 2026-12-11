@@ -9,9 +9,7 @@ source ou la cible n'existe pas, ou désignée par une clé seule présente dans
 plusieurs types (`relation_endpoint_ambiguous`, sans bloquer le reste) ; une
 relation que les règles d'ArchiMate ne permettent pas entre les types de ses
 extrémités ; des propriétés hors du schéma du type, avec la propriété en cause ; un
-trigramme (`_key`) porté par deux objets, quel que soit leur type (`trigram.py`, ticket
-77a0c330), sans bloquer les écritures ; un trigramme de type (`x-trigram`) porté par deux
-types (ticket 68e9dbd1).
+trigramme de type (`x-trigram`) porté par deux types (ticket 68e9dbd1).
 
 **Identité** (ticket 421832ee) : un objet est désigné par `(type, clé)`, écrit
 `<type>/<CLÉ>` (`Cartographie.objects` est indexé ainsi). Deux types peuvent avoir
@@ -47,7 +45,7 @@ est taguée avant, et la personne décide).
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -114,6 +112,18 @@ from ossie_studio.cartographie.expression_renames import (
     renamed_couple_rules,
 )
 from ossie_studio.cartographie.format import effective_details, is_migrated
+from ossie_studio.cartographie.gabarits import (
+    GABARITS_KEY,
+    Gabarit,
+    Seen,
+    gabarits_section,
+    normalized,
+    parse_gabarits,
+    with_seen,
+)
+from ossie_studio.cartographie.gabarits import check as check_gabarits
+from ossie_studio.cartographie.gabarits import cleaned as cleaned_gabarit
+from ossie_studio.cartographie.gabarits import problems as gabarit_problems
 from ossie_studio.cartographie.labels import (
     COMPONENT_KEY,
     LABELS_KEY,
@@ -170,12 +180,8 @@ from ossie_studio.cartographie.referentiel_links import (
     write_links,
 )
 from ossie_studio.cartographie.rules import allowed_relations
-from ossie_studio.cartographie.trigram import duplicate_problems as duplicate_trigrams
 from ossie_studio.cartographie.trigram import (
-    keep_trigram,
     keep_type_trigram,
-    taken_problem,
-    trigram_index,
     type_duplicate_problems,
     type_trigram_problems,
 )
@@ -248,6 +254,9 @@ class Cartographie:
     # Vues des relations dans la fiche d'un objet (ticket 9dcdab3d), formats inconnus
     # compris (conservés à l'écriture).
     views: dict[str, list[View]] = field(default_factory=dict)
+    # Gabarits des producteurs de contenu (epic bc81f597, ticket 47a22a91), par type : ce
+    # qu'écrit la fiche Markdown de chaque objet du type.
+    gabarits: dict[str, list[Gabarit]] = field(default_factory=dict)
     # Propriétés masquées dans les grilles des objets (ticket cfb749d4), par type.
     hidden: dict[str, list[str]] = field(default_factory=dict)
     # Réglages d'affichage par propriété (section `proprietes` du fichier d'extension,
@@ -606,6 +615,7 @@ def read_cartographie(root: Path, cat: Catalog | None = None) -> Cartographie:
             labels = parse_labels(data)
             presentations = parse_presentations(data)
             views = parse_views(data)
+            gabarits = parse_gabarits(data)
             hidden = parse_hidden(data)
             settings = property_settings(data)
             definition = parse_definition(data)
@@ -624,6 +634,9 @@ def read_cartographie(root: Path, cat: Catalog | None = None) -> Cartographie:
             space.presentations[slug] = presentations
         if views:
             space.views[slug] = views
+        if gabarits:
+            space.gabarits[slug] = gabarits
+            space.problems.extend(gabarit_problems(rel, data))
         if hidden:
             space.hidden[slug] = hidden
         if settings:
@@ -709,8 +722,6 @@ def read_cartographie(root: Path, cat: Catalog | None = None) -> Cartographie:
         if len(paths) > 1:
             space.duplicates.add(ref)
             space.problems.extend(Problem(p, "object_key_duplicate", ref) for p in paths)
-    # Un trigramme, lui, est unique dans toute la cartographie (ticket 77a0c330).
-    space.problems.extend(duplicate_trigrams(space))
     for ref, (rel, obj) in space.objects.items():
         for end, value in (("source", obj.source), ("cible", obj.target)):
             if value and space.resolve(value) is None:
@@ -985,7 +996,12 @@ def save_type(
             },
         )
     changed = replace(space, types={**space.types, ctype.slug: ctype})
-    problems = trigram_problems + check_type(ctype, cat) + check_relations(changed, ctype, cat)
+    type_problems = check_type(ctype, cat)
+    if any(p.code == "type_trigram_frozen" for p in trigram_problems):
+        # Trigramme figé (ticket 590b2342) : la forme de la valeur reçue ne compte plus, le
+        # seul refus utile est « il ne change plus ».
+        type_problems = [p for p in type_problems if p.code != "type_trigram_invalid"]
+    problems = trigram_problems + type_problems + check_relations(changed, ctype, cat)
     if problems:
         raise CartographieError("type_invalid", problems=problems)
     after_links = renamed(links, renames)
@@ -1458,13 +1474,8 @@ def save_object(
     if not create and existing is None:
         raise CartographieError("object_not_found", status=404, key=obj.ref)
     before = existing[1] if existing is not None else None
-    obj = keep_trigram(keep_marks(obj, before), before)
+    obj = keep_marks(obj, before)
     problems = computed_problems + check_object(obj, path, space.types.get(obj.type), cat)
-    # Trigramme unique dans toute la cartographie (ticket 77a0c330), vu sur l'espace déjà lu.
-    index = trigram_index(o for _p, o in space.objects.values())
-    taken = taken_problem(space, index, obj, path, before)
-    if taken is not None:
-        problems.append(taken)
     obj, end_problems = _canonical_ends(space, obj, path)
     problems += end_problems
     refused = _relation_not_allowed(space, obj, path, cat)
@@ -1575,13 +1586,6 @@ def _check_batch(
             objects.append(obj)
             problems.extend(replace(p, index=index) for p in found)
     first: dict[str, int] = {}
-    # Le trigramme réglé (gardé ou mis en forme, ticket 77a0c330) AVANT d'entrer dans l'état
-    # final : l'unicité se juge sur ce qui sera écrit, lot compris (un échange de trigrammes
-    # entre deux objets du lot est permis).
-    objects = [
-        keep_trigram(obj, prior[1] if (prior := space.objects.get(obj.ref)) else None)
-        for obj in objects
-    ]
     for index, obj in enumerate(objects):
         if obj.ref in first:
             path = object_path(obj.type, obj.key)
@@ -1589,7 +1593,6 @@ def _check_batch(
             continue
         first[obj.ref] = index
         merged.put(object_path(obj.type, obj.key), obj)
-    trigrams = trigram_index(o for _p, o in merged.objects.values())
     written: list[CartoObject] = []
     for index, obj in enumerate(objects):
         if first.get(obj.ref) != index:
@@ -1601,9 +1604,6 @@ def _check_batch(
             problems.append(Problem(path, "relation_ends_frozen", obj.key, index=index))
             continue
         found = check_object(obj, path, space.types.get(obj.type), cat)
-        taken = taken_problem(space, trigrams, obj, path, existing[1] if existing else None)
-        if taken is not None:
-            found.append(taken)
         canonical, end_problems = _canonical_ends(merged, obj, path)
         found += end_problems
         refused = _relation_not_allowed(merged, canonical, path, cat)
@@ -1742,6 +1742,39 @@ def save_views(root: Path, slug: str, items: list[View], cat: Catalog | None = N
     )
     check_views(items, space.views.get(slug, []), context)
     write_extend_sections(root, slug, {VIEWS_KEY: views_section(items)})
+
+
+def save_gabarits(
+    root: Path,
+    slug: str,
+    items: list[Gabarit],
+    cat: Catalog | None = None,
+    seen_of: Callable[[Cartographie], Seen] | None = None,
+) -> None:
+    """Remplace les gabarits des producteurs de contenu d'un type (epic bc81f597, ticket
+    47a22a91 ; liste vide : section retirée), sur un type d'objet comme sur un type de
+    relation. Refus nommés (`gabarits.check`) ; les entrées qui désignent une propriété ou
+    un type de relation qui n'existe plus sont retirées.
+
+    `seen_of` (l'onglet du type, ticket 28c8d16b) : l'arbre du type tel qu'il est, rangé
+    dans `vus` de chaque gabarit réglé (créé, ou dont le réglage change) ; les autres
+    gardent le leur (`gabarits.with_seen`)."""
+    cat = cat or catalog()
+    space = read_cartographie(root, cat)
+    if slug not in space.types:
+        raise CartographieError("type_not_found", status=404, slug=slug)
+    items = [normalized(item) for item in items]
+    check_gabarits(items)
+    properties = space.type_properties(slug, cat)
+    relations = space.relation_type_slugs(cat)
+    items = [cleaned_gabarit(item, properties, relations) for item in items]
+    if seen_of is not None:
+        saved = [
+            cleaned_gabarit(normalized(item), properties, relations)
+            for item in space.gabarits.get(slug, [])
+        ]
+        items = with_seen(items, saved, seen_of(space))
+    write_extend_sections(root, slug, {GABARITS_KEY: gabarits_section(items)})
 
 
 # Section du fichier d'extension : les propriétés masquées dans les grilles des objets

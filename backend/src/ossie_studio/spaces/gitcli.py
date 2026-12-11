@@ -5,6 +5,7 @@ import contextlib
 import os
 import re
 import signal
+from collections.abc import Set as AbstractSet
 from pathlib import Path
 
 # Le jeton n'est remis à git que par l'environnement de son propre processus
@@ -39,6 +40,15 @@ def git_env(home: Path, askpass: Path | None, username: str, token: str | None) 
     return env
 
 
+# Décision de Gael du 11/12/2026 (ticket 15e80eea, option B) : git n'écrit jamais de lien
+# symbolique dans une vue ni dans le clone d'une source. À la place d'un lien poussé sur la
+# forge, il extrait un petit fichier texte qui contient le chemin de la cible, et continue
+# de le connaître comme un lien : `git add -A` ne le compte pas comme une modification du
+# brouillon. Les gardes de `tree_guard` restent : elles couvrent les vues extraites avant.
+# Variable de module : un test peut simuler une telle vue en la vidant.
+CHECKOUT_OPTIONS: tuple[str, ...] = ("-c", "core.symlinks=false")
+
+
 class GitTimeoutError(Exception):
     """git n'a pas rendu dans le délai donné à `run_git` ; son processus a été tué."""
 
@@ -63,6 +73,7 @@ async def run_git(
         "user.email=ossie@studio.local",
         "-c",
         "user.name=Ossie Studio",
+        *CHECKOUT_OPTIONS,
         *args,
         cwd=str(cwd),
         env=env,
@@ -150,7 +161,15 @@ async def tree_blobs(cwd: Path, env: dict[str, str], rev: str, paths: list[str])
     lecture des versions et Publier). Lots bornés en octets : un processus par lot, même
     sémantique de chemin qu'avant. Alternative écartée : lister tout l'arbre et filtrer
     en Python, qui changerait le sens d'un chemin de dossier."""
-    found: dict[str, str] = {}
+    return {name: sha for _mode, sha, name in await _ls_tree(cwd, env, rev, paths, ["-r"])}
+
+
+async def _ls_tree(
+    cwd: Path, env: dict[str, str], rev: str, paths: list[str], options: list[str]
+) -> list[tuple[str, str, str]]:
+    """(mode, empreinte, chemin) des entrées de `rev` qui répondent à `paths`, en lots
+    bornés en octets (ticket b74745bf). Aucun chemin : aucune entrée."""
+    found: list[tuple[str, str, str]] = []
     batch: list[str] = []
     size = 0
     for index, path in enumerate(paths):
@@ -158,13 +177,46 @@ async def tree_blobs(cwd: Path, env: dict[str, str], rev: str, paths: list[str])
         size += len(path.encode()) + 1
         if size < _LS_TREE_BUDGET and index < len(paths) - 1:
             continue
-        code, out, _ = await run_git(["ls-tree", "-r", "-z", rev, "--", *batch], cwd, env)
+        code, out, _ = await run_git(["ls-tree", *options, "-z", rev, "--", *batch], cwd, env)
         for line in out.split("\0") if code == 0 else []:
             if line:
                 meta, name = line.split("\t", 1)
-                found[name] = meta.split()[2]
+                mode, _kind, sha = meta.split()
+                found.append((mode, sha, name))
         batch, size = [], 0
     return found
+
+
+# Mode git d'un lien symbolique.
+LINK_MODE = "120000"
+
+
+def _with_parents(path: str) -> list[str]:
+    """`a/b/c` -> `a`, `a/b`, `a/b/c`."""
+    parts = path.split("/")
+    return ["/".join(parts[: i + 1]) for i in range(len(parts))]
+
+
+async def link_entries(cwd: Path, env: dict[str, str], rev: str, paths: list[str]) -> set[str]:
+    """Entrées de l'arbre `rev` que git enregistre comme liens symboliques, parmi `paths` et
+    leurs dossiers parents.
+
+    Depuis `core.symlinks=false` (décision de Gael, ticket 15e80eea), un lien poussé sur la
+    forge est extrait en petit fichier texte : seul git sait encore que c'en est un, et il
+    garde son mode à `git add`. Écrire dans ce fichier ne crée donc pas un fichier ordinaire
+    mais change la cible du lien, que la publication pousserait."""
+    asked = list(dict.fromkeys(p for path in paths for p in _with_parents(path)))
+    return {
+        name for mode, _sha, name in await _ls_tree(cwd, env, rev, asked, []) if mode == LINK_MODE
+    }
+
+
+def crosses_link_entry(path: str, links: AbstractSet[str], *, itself: bool = True) -> bool:
+    """`path`, ou l'un de ses dossiers parents, est-il un lien de `links` (rendu par
+    `link_entries`) ? `itself=False` : seuls les parents comptent ; supprimer le lien
+    lui-même ne passe par aucun lien."""
+    chain = _with_parents(path)
+    return any(p in links for p in (chain if itself else chain[:-1]))
 
 
 async def read_blobs(cwd: Path, env: dict[str, str], shas: list[str]) -> dict[str, bytes | None]:

@@ -15,10 +15,13 @@ Content — the type's schema file:
   A-Z (`x-trigram: APP`; lowercase letters are put in uppercase). It is unique among the
   types of the map, relationship types included: a trigram already held by another type is
   refused (`carto_type_invalid`, problem `type_trigram_taken`, with that type named). Creating
-  a type without it is refused (`type_trigram_required`). It can be changed later, but a type
-  that has one cannot lose it. Writing the type without the key keeps its current trigram.
-  It is distinct from the trigram of the map's objects (`_key`). Types created before this
-  rule may have none: they can still be written without one.
+  a type without it is refused (`type_trigram_required`). **Once saved, a type's trigram
+  never changes**: writing another value is refused (`type_trigram_frozen`, with the saved
+  trigram), and a type that has one cannot lose it. Writing the type without the key, or with
+  the same value, keeps its current trigram. Only types have a trigram, objects do not.
+  Types created before this rule may have none: they can still be written
+  without one, and receive one once. A saved trigram that is malformed or also held by
+  another type (hand-written files) can still be corrected.
 - `x-details` (optional): the standards of the documents that detail the type's objects —
   one value (`x-details: dmn`) or a list when the type accepts several
   (`x-details: [bpmn, dmn]`). Absent: the type has no detail document. Each value is allowed

@@ -262,7 +262,67 @@ async def test_mcp_la_liste_montre_toujours_l_objet_sans_le_contenu_de_sa_fiche(
         "version",
         "archimate",
         "nature",
+        "viewable",
     }
+
+
+def _listed(body: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {f"{d['identity']['type']}/{d['identity']['key']}": d for d in body["documents"]}
+
+
+async def test_mcp_la_liste_est_celle_de_l_ecran_relation_sans_extremite_visible_retiree(
+    app: FastAPI, space: ApiSpace
+) -> None:
+    """Décision de Gael du 11/12/2026 (ticket 8200bc31) : `list_documents` rend à l'agent la
+    liste de l'écran. La relation entre deux Serveurs disparaît, chaque objet est marqué
+    `viewable` ; l'objet fermé reste listé (décision du 06/12/2026)."""
+    await _blind_to_servers(app, "eve@example.org")
+    await _agents(app, eve="eve@example.org")
+    for token in ("eve", "eve-compagnon"):
+        error, body = await _mcp(app, space, token, "list_documents", document_type="carto_objet")
+        assert not error, body
+        listed = _listed(body)
+        assert "flux/FLX-SS" not in listed
+        assert body["total"] == 4
+        assert {ref: d["viewable"] for ref, d in listed.items()} == {
+            "application/APP-A": True,
+            "flux/FLX-AS": True,
+            "serveur/SRV-1": False,
+            "serveur/SRV-2": False,
+        }
+    # Les extrémités se cherchent dans toute la cartographie : filtrée sur les relations,
+    # la liste garde celle que l'Application rend visible.
+    error, body = await _mcp(
+        app,
+        space,
+        "eve",
+        "list_documents",
+        document_type="carto_objet",
+        filters={"nature": "relation"},
+    )
+    assert not error, body
+    assert {ref: d["viewable"] for ref, d in _listed(body).items()} == {"flux/FLX-AS": True}
+
+
+async def test_mcp_liste_sans_reglage_par_type_ou_par_cle_d_api_inchangee(
+    app: FastAPI, space: ApiSpace
+) -> None:
+    """Critère 2 du ticket 8200bc31 : sans réglage par type d'objet, ou par une clé d'API
+    (qui n'agit pour personne), la liste est celle d'avant, sans `viewable`."""
+    await _team_member(app, "fay@example.org", await _profile(app, READ, {}))
+    await _agents(app, fay="fay@example.org")
+    for token in ("fay", API_KEY):
+        error, body = await _mcp(app, space, token, "list_documents", document_type="carto_objet")
+        assert not error, body
+        listed = _listed(body)
+        assert set(listed) == {
+            "application/APP-A",
+            "flux/FLX-AS",
+            "flux/FLX-SS",
+            "serveur/SRV-1",
+            "serveur/SRV-2",
+        }
+        assert not any("viewable" in d for d in listed.values())
 
 
 async def test_mcp_sans_reglage_par_type_et_par_cle_d_api_rien_ne_change(
@@ -344,3 +404,65 @@ def test_visibility_sans_reglage_par_type_tout_est_visible() -> None:
     vis = _visibility({}, {"cartographie-relation:flux": ()})
     assert not vis.active
     assert vis.ref("serveur/INCONNU")
+
+
+async def test_mcp_fiche_produite_refusee_comme_la_fiche_de_son_objet(
+    app: FastAPI, space: ApiSpace
+) -> None:
+    """Epic bc81f597, ticket 47a22a91 : lire la fiche produite d'un objet (type de document
+    `carto_fiche`), c'est lire l'objet ; même refus que sa fiche à l'écran."""
+    forge_edit(
+        space,
+        {
+            "cartographie/generated/serveur/srv-1.indexation.gab.md": "# SRV-1\n",
+            "cartographie/generated/application/app-a.indexation.gab.md": "# APP-A\n",
+        },
+    )
+    await _blind_to_servers(app, "ana@example.org")
+    await _agents(app, ana="ana@example.org")
+
+    async def read(identity: dict[str, str], who: str = "ana") -> tuple[bool, dict[str, Any]]:
+        return await _mcp(
+            app, space, who, "read_document", document_type="carto_fiche", identity=identity
+        )
+
+    error, body = await read({"type": "serveur", "key": "SRV-1", "gabarit": "indexation"})
+    assert error and _refusal(body) == ("kind_forbidden", SRV, "view")
+    assert "content" not in body
+    error, body = await read({"key": "SRV-1"})
+    assert error and _refusal(body) == ("kind_forbidden", SRV, "view")
+    error, body = await read({"type": "application", "key": "APP-A", "gabarit": "indexation"})
+    assert not error and body["content"] == {"markdown": "# APP-A\n"}
+    # Une clé d'API n'agit pour personne : aucun droit par type ne s'applique à elle.
+    error, body = await read(
+        {"type": "serveur", "key": "SRV-1", "gabarit": "indexation"}, who=API_KEY
+    )
+    assert not error, body
+
+
+async def test_apercu_d_une_fiche_refuse_comme_la_fiche_de_son_objet(
+    app: FastAPI, space: ApiSpace
+) -> None:
+    """Epic bc81f597, ticket 5e7cb508 : l'aperçu rend le contenu de l'objet, il est refusé
+    comme sa fiche ; l'objet non visible reste cité (en lien) dans la fiche d'un objet
+    visible, comme dans les listes."""
+    await _blind_to_servers(app, "ana@example.org")
+    draft = {"nom": "indexation", "reglage": {}}
+    async with _as(app, "ana@example.org") as ana:
+        base = f"{space.base}/cartographie/types"
+        refused = await ana.post(
+            f"{base}/serveur/gabarits/apercu", json={"objet": "SRV-1", **draft}
+        )
+        assert refused.status_code == 403, refused.text
+        assert refused.json()["error"] == "kind_forbidden"
+        assert "fiche" not in refused.json()
+        allowed = await ana.post(
+            f"{base}/application/gabarits/apercu", json={"objet": "APP-A", **draft}
+        )
+        assert allowed.status_code == 200, allowed.text
+        assert "[SRV-1](" in allowed.json()["fiche"]
+        # Un objet inconnu garde son 404.
+        missing = await ana.post(
+            f"{base}/serveur/gabarits/apercu", json={"objet": "SRV-9", **draft}
+        )
+        assert (missing.status_code, missing.json()["error"]) == (404, "carto_object_not_found")

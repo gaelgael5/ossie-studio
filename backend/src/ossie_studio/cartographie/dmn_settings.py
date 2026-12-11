@@ -35,6 +35,7 @@ import yaml
 
 from ossie_studio.cartographie.errors import CartographieError, Problem
 from ossie_studio.cartographie.model import CARTO_DIR
+from ossie_studio.tree_guard import plain_path
 
 DMN_SETTINGS_PATH = f"{CARTO_DIR}/personnalisation/dmn.yaml"
 # Les éléments DMN réglables, dans l'ordre de l'écran (natures `decision.ATTACHABLE_KINDS`).
@@ -166,7 +167,9 @@ def write_dmn_settings(root: Path, data: dict[str, Any]) -> DmnSettings:
     settings = parse_dmn_settings(data, "")
     if settings.problems:
         raise CartographieError("dmn_settings_invalid", problems=settings.problems)
-    path = root / DMN_SETTINGS_PATH
+    # Jamais à travers un lien symbolique du dépôt (ticket cfe61975) : le fichier, ou un
+    # dossier parent lié, ferait écrire ou supprimer hors de la vue (`plain_path`).
+    path = plain_path(root, root / DMN_SETTINGS_PATH)
     content = {k: v for k, v in settings.payload().items() if v}
     if not content:
         path.unlink(missing_ok=True)

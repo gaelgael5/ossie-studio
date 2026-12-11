@@ -11,6 +11,7 @@ secrets et mes connexions, et moi je vois sa connexion Snowflake »).
 
 from __future__ import annotations
 
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -203,3 +204,75 @@ async def test_supprimer_aussi_le_secret_ne_touche_jamais_le_secret_d_un_autre(
     removed = await admin.delete(f"/api/db-connections/{connection_id}?delete_secret=true")
     assert removed.status_code == 204
     assert await db_fetchval(app, "SELECT count(*) FROM secrets WHERE slug = 'pg-ana'") == 1
+
+
+async def test_refus_de_supprimer_une_connexion_d_espaces_ne_nomme_que_les_espaces_visibles(
+    admin: AsyncClient,  # noqa: F811
+    app: FastAPI,
+    join: Join,  # noqa: F811
+) -> None:
+    """Ticket c0e44166 : la connexion d'Ana sert à deux espaces Git créés par un
+    administrateur. Le refus les compte ; il nomme l'espace qu'Ana voit (équipe rattachée
+    avec `spaces:read`), jamais celui où elle n'a aucun droit. L'administrateur, lui, les
+    voit tous ; la connexion reste."""
+    _recording_github(app)
+    ana = await join("ana@example.org", CAPS)
+    secret = await ana.post(
+        "/api/me/secrets",
+        json={"slug": "gh-ana", "label": "Jeton", "category": "github", "value": "jeton-ana"},
+    )
+    assert secret.status_code == 201, secret.text
+    created = await ana.post(
+        "/api/connections",
+        json={
+            "label": "GH",
+            "forge": "github",
+            "url": "https://github.com",
+            "secret_slug": "gh-ana",
+        },
+    )
+    assert created.status_code == 201, created.text
+    connection_id = created.json()["id"]
+    async with app.state.pool.acquire() as conn:
+        for name in ("Fusions", "Ventes"):
+            await conn.execute(
+                "INSERT INTO git_spaces (name, connection_id, repo_url, last_probe_status) "
+                "VALUES ($1, $2, $3, 'valid')",
+                name,
+                uuid.UUID(connection_id),
+                f"https://github.com/o/{name.lower()}",
+            )
+        team_id = await conn.fetchval(
+            "INSERT INTO teams (name, slug, origin) VALUES ('t', 't', 'manual') RETURNING id"
+        )
+        await conn.execute(
+            "INSERT INTO user_teams (user_id, team_id, origin) "
+            "SELECT id, $1, 'manual' FROM users WHERE email = 'ana@example.org'",
+            team_id,
+        )
+        reader = await conn.fetchval(
+            "INSERT INTO profiles (name, capabilities) VALUES ('lecteur', '{spaces:read}') "
+            "RETURNING id"
+        )
+        await conn.execute(
+            "INSERT INTO space_team_profiles (space_id, team_id, profile_id) "
+            "SELECT id, $1, $2 FROM git_spaces WHERE name = 'Ventes'",
+            team_id,
+            reader,
+        )
+
+    refused = await ana.delete(f"/api/connections/{connection_id}")
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["error"] == "connection_in_use"
+    assert refused.json()["error_args"] == {"count": 2, "spaces": "Ventes"}
+    assert "Fusions" not in refused.text
+
+    # Aucun espace visible : seulement le nombre.
+    async with app.state.pool.acquire() as conn:
+        await conn.execute("DELETE FROM space_team_profiles")
+    refused = await ana.delete(f"/api/connections/{connection_id}")
+    assert refused.status_code == 409
+    assert refused.json()["error_args"] == {"count": 2, "spaces": ""}
+
+    # Ni Ana ni personne ne la supprime tant qu'un espace l'utilise.
+    assert await db_fetchval(app, "SELECT count(*) FROM connections") == 1

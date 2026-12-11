@@ -256,6 +256,11 @@ async def _commit(
             ctx.user.email,
             f"{message} (via l'agent {agent_name(ctx)})",
             lambda root: results.append(fn(root)),
+            # Tickets 04b5a07f et ccbb8cdc : un lot de l'agent (contrat de quelques
+            # centaines de Ko, objets dont les champs calculés s'évaluent dans le processus
+            # isolé) s'écrit dans un fil, sous le verrou de la vue : la boucle du serveur
+            # continue de servir les autres requêtes.
+            offload=True,
         )
     except Refused as exc:
         raise PrimitiveError(

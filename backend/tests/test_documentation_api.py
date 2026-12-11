@@ -324,7 +324,9 @@ async def test_droits(app: FastAPI, space: ApiSpace) -> None:
         await outsider.aclose()
 
 
-async def test_document_lie_a_un_fichier_du_serveur_introuvable(space: ApiSpace) -> None:
+async def test_document_lie_a_un_fichier_du_serveur_introuvable(
+    space: ApiSpace, legacy_symlinks: None
+) -> None:
     """Ticket 15e80eea, critère 1 : `documentation/secret.md` est, sur la forge, un lien
     symbolique vers un fichier du serveur. Le document est introuvable, son contenu
     n'est jamais rendu, et l'arborescence ne le liste pas."""

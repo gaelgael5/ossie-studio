@@ -397,6 +397,7 @@ async def test_restaurer_sans_le_droit_du_domaine_refusee(
 
 async def test_restaurer_sur_un_lien_du_depot_refusee_sans_ecrire_hors_de_la_vue(
     sp: ApiSpace,
+    legacy_symlinks: None,
 ) -> None:
     """Ticket 280c9dc9 : le chemin de l'archive est, sur la branche, un lien symbolique
     poussé sur la forge vers un fichier du serveur. La restauration est refusée par un
@@ -409,13 +410,16 @@ async def test_restaurer_sur_un_lien_du_depot_refusee_sans_ecrire_hors_de_la_vue
     victim.write_text("intact\n")
     forge_symlink(sp, {MANIFEST: str(victim)})
     response = await _restore(sp, saved)
-    assert response.status_code == 400, response.text
+    # 409 partout pour ce code (décision de Gael, ticket 2850728e).
+    assert response.status_code == 409, response.text
     assert response.json()["error"] == "draft_path_invalid"
     assert (await _draft(sp))["count"] == 0  # rien n'a été restauré
     assert victim.read_text() == "intact\n"
 
 
-async def test_brouillon_rattrape_par_un_lien_du_depot_reste_utilisable(sp: ApiSpace) -> None:
+async def test_brouillon_rattrape_par_un_lien_du_depot_reste_utilisable(
+    sp: ApiSpace, legacy_symlinks: None
+) -> None:
     """Ticket 280c9dc9 : l'objet est déjà au brouillon quand quelqu'un pousse un lien à
     son chemin. La vue se reconstruit sans écrire à travers le lien, et la personne n'est
     pas enfermée : elle lit toujours, et peut annuler l'objet."""

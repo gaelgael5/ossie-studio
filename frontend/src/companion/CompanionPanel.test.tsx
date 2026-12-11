@@ -10,7 +10,14 @@ import { CompanionToggle } from './CompanionToggle'
 
 // Ticket 39c6c26c : le volet de conversation avec le compagnon, hors du routeur.
 
-type Stored = { id: number; role: 'user' | 'assistant'; content: string; tools: unknown[]; error: null }
+type Stored = {
+  id: number
+  role: 'user' | 'assistant'
+  content: string
+  tools: unknown[]
+  error: string | null
+  unsent?: boolean
+}
 
 function sse(events: object[]): string {
   return events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join('')
@@ -71,7 +78,14 @@ beforeEach(() => {
         stored = []
         return jsonResponse(204, null)
       }
-      if (path.endsWith('/turn')) return jsonResponse(200, turnState)
+      // Un tour demandé par son identifiant (ticket b44dd67c) : celui de `turnState` s'il
+      // porte cet identifiant, sinon inconnu du serveur.
+      const [route, query = ''] = path.split('?')
+      if (route!.endsWith('/turn')) {
+        const asked = new URLSearchParams(query).get('client_turn_id')
+        const known = asked === null || asked === (turnState as { client_turn_id?: string }).client_turn_id
+        return jsonResponse(200, known ? turnState : { state: 'unknown' })
+      }
       if (path.includes('/turn/events') && turnStream) {
         return Promise.resolve(new Response(turnStream.body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } }))
       }
@@ -84,7 +98,19 @@ beforeEach(() => {
         posts.push({ path, body })
         if (refuse) {
           const { status, body: refusal } = refuse
-          return (refuseGate ?? Promise.resolve()).then(() => jsonResponse(status, refusal))
+          return (refuseGate ?? Promise.resolve()).then(() => {
+            // Refus écrit dans la conversation (second tour du ticket b44dd67c) : le
+            // message, puis une réponse vide qui porte l'erreur, jamais envoyés au moteur.
+            const { error, error_args } = refusal as { error: string; error_args?: { stored?: boolean } }
+            if (error_args?.stored) {
+              stored = [
+                ...stored,
+                { id: stored.length + 1, role: 'user', content: body.text, tools: [], error: null, unsent: true },
+                { id: stored.length + 2, role: 'assistant', content: '', tools: [], error, unsent: true },
+              ]
+            }
+            return jsonResponse(status, refusal)
+          })
         }
         stored = [...stored, { id: stored.length + 1, role: 'user', content: body.text, tools: [], error: null }]
         const reply = nextReply ?? controlledStream()
@@ -223,11 +249,13 @@ describe('Volet du compagnon', () => {
   })
 
   it('refus du serveur : message d’erreur, saisie de nouveau possible', async () => {
-    refuse = { status: 502, body: { error: 'companion_provider_unavailable', error_args: {} } }
+    // Un refus qui ne s'écrit pas dans la conversation (droit manquant, second tour du
+    // ticket b44dd67c) : l'alerte, et le texte rendu à la saisie.
+    refuse = { status: 403, body: { error: 'companion_not_accepted', error_args: {} } }
     setup()
     const { user, panel } = await openPanel()
     await user.type(within(panel).getByLabelText('Message au compagnon'), 'bonjour{Enter}')
-    expect(await within(panel).findByText(/ne répond pas/)).toBeInTheDocument()
+    expect(await within(panel).findByText(/n’est pas accepté sur l’application/)).toBeInTheDocument()
     refuse = null
     // Le texte refusé revient dans la saisie (ticket 86fb1727) : on le remplace.
     await user.clear(within(panel).getByLabelText('Message au compagnon'))
@@ -394,11 +422,20 @@ describe('Volet du compagnon : actions d’un message (08/12/2026)', () => {
 describe('Volet du compagnon : envoi refusé, la saisie est rendue (ticket 86fb1727)', () => {
   const input = (panel: HTMLElement) => within(panel).getByLabelText('Message au compagnon')
 
+  // Les refus qui ne s'écrivent pas dans la conversation (limite confirmée par Gael au
+  // second tour du ticket b44dd67c) : ceux du message lui-même et ceux d'un droit (403).
+  const NOT_ACCEPTED = { error: 'companion_not_accepted', error_args: {} }
+  const NOT_ACCEPTED_TEXT = 'Ce compagnon n’est pas accepté sur l’application ; un administrateur peut l’accepter.'
+
   it.each([
-    [409, 'companion_busy', 'Le compagnon répond encore au message précédent.'],
-    [502, 'companion_provider_unavailable', /ne répond pas/],
-  ])('refus %i %s : le texte envoyé revient tel quel dans la saisie', async (status, error, message) => {
-    refuse = { status, body: { error, error_args: {} } }
+    [403, NOT_ACCEPTED, NOT_ACCEPTED_TEXT],
+    [
+      400,
+      { error: 'invalid_request', error_args: { fields: ['companion_message_too_long'] } },
+      'Le message dépasse la limite de 20 000 caractères.',
+    ],
+  ])('refus %i : le texte envoyé revient tel quel dans la saisie, avec l’alerte', async (status, body, message) => {
+    refuse = { status, body }
     setup()
     const { user, panel } = await openPanel()
     await user.type(input(panel), 'bonjour  !{Enter}')
@@ -434,14 +471,14 @@ describe('Volet du compagnon : envoi refusé, la saisie est rendue (ticket 86fb1
     refuseGate = new Promise((resolve) => {
       release = resolve
     })
-    refuse = { status: 409, body: { error: 'companion_busy', error_args: {} } }
+    refuse = { status: 403, body: NOT_ACCEPTED }
     setup()
     const { user, panel } = await openPanel()
     await user.type(input(panel), 'premier{Enter}')
     await waitFor(() => expect(posts).toHaveLength(1))
     await user.type(input(panel), 'second')
     await act(async () => release())
-    expect(await within(panel).findByText('Le compagnon répond encore au message précédent.')).toBeInTheDocument()
+    expect(await within(panel).findByText(NOT_ACCEPTED_TEXT)).toBeInTheDocument()
     await waitFor(() => expect(input(panel)).toHaveValue('premier\n\nsecond'))
   })
 
@@ -462,16 +499,116 @@ describe('Volet du compagnon : envoi refusé, la saisie est rendue (ticket 86fb1
 
   it('« Renvoyer » refusé : la saisie en cours n’est pas touchée', async () => {
     stored = [{ id: 1, role: 'user', content: 'ancien', tools: [], error: null }]
-    refuse = { status: 409, body: { error: 'companion_busy', error_args: {} } }
+    refuse = { status: 403, body: NOT_ACCEPTED }
     setup()
     const { user, panel } = await openPanel()
     await within(panel).findByText('ancien')
     await user.type(input(panel), 'brouillon')
     await user.click(within(panel).getByRole('button', { name: 'Renvoyer ce message' }))
-    expect(await within(panel).findByText('Le compagnon répond encore au message précédent.')).toBeInTheDocument()
+    expect(await within(panel).findByText(NOT_ACCEPTED_TEXT)).toBeInTheDocument()
     expect(input(panel)).toHaveValue('brouillon')
   })
 })
+
+describe('Volet du compagnon : refus écrit dans la conversation (ticket b44dd67c, second tour)', () => {
+  const input = (panel: HTMLElement) => within(panel).getByLabelText('Message au compagnon')
+  // Montré dans le fil, où l'erreur stockée n'a pas ses paramètres : le texte n'en a pas.
+  const QUEUE_FULL_TEXT =
+    'La file d’attente du compagnon était pleine : ce message n’a pas été envoyé. Attendez sa réponse avant d’en envoyer un autre.'
+
+  it.each([
+    [409, { error: 'companion_queue_full', error_args: { max: 3, stored: true } }, QUEUE_FULL_TEXT],
+    [
+      502,
+      { error: 'companion_provider_unavailable', error_args: { stored: true } },
+      'Le service du compagnon ne répond pas ; réessayez dans un moment.',
+    ],
+  ])('refus %i : le fil montre le message et son erreur, la saisie se vide, aucune alerte', async (status, body, message) => {
+    refuse = { status, body }
+    setup()
+    const { user, panel } = await openPanel()
+    await user.type(input(panel), 'bonjour{Enter}')
+    await waitFor(() => expect(posts).toHaveLength(1))
+    expect(await within(panel).findByText(message)).toBeInTheDocument()
+    await waitFor(() => expect(within(panel).getAllByText('bonjour')).toHaveLength(1))
+    expect(input(panel)).toHaveValue('')
+    expect(within(panel).queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('texte tapé pendant l’attente : il reste tel quel, le message refusé est dans le fil', async () => {
+    let release: () => void = () => {}
+    refuseGate = new Promise((resolve) => {
+      release = resolve
+    })
+    refuse = { status: 409, body: { error: 'companion_queue_full', error_args: { max: 3, stored: true } } }
+    setup()
+    const { user, panel } = await openPanel()
+    await user.type(input(panel), 'premier{Enter}')
+    await waitFor(() => expect(posts).toHaveLength(1))
+    await user.type(input(panel), 'second')
+    await act(async () => release())
+    expect(await within(panel).findByText(QUEUE_FULL_TEXT)).toBeInTheDocument()
+    expect(input(panel)).toHaveValue('second')
+  })
+
+  it('file pleine pendant un tour : le message du tour en cours reste affiché une seule fois', async () => {
+    nextReply = controlledStream()
+    setup()
+    const { user, panel } = await openPanel()
+    await user.type(input(panel), 'un{Enter}')
+    await waitFor(() => expect(posts).toHaveLength(1))
+    act(() => nextReply!.push(sse([{ type: 'delta', text: 'Je réponds' }])))
+    expect(await within(panel).findByText('Je réponds')).toBeInTheDocument()
+    // Le refus « file pleine » est rangé pendant le tour, après son message et avant sa
+    // réponse : la conversation relue ne doit pas faire réapparaître « un ».
+    refuse = { status: 409, body: { error: 'companion_queue_full', error_args: { max: 3, stored: true } } }
+    await user.type(input(panel), 'cinq{Enter}')
+    expect(await within(panel).findByText(QUEUE_FULL_TEXT)).toBeInTheDocument()
+    await waitFor(() => expect(within(panel).getAllByText('cinq')).toHaveLength(1))
+    expect(within(panel).getAllByText('un')).toHaveLength(1)
+    // Troisième tour (Gael, 11/12/2026) : une réponse suit toujours sa question. La réponse
+    // en cours s'affiche juste après « un », le refus après elle.
+    expect(inOrder(panel, ['un', 'Je réponds', 'cinq', QUEUE_FULL_TEXT])).toBe(true)
+    // Le tour finit. Le serveur range sa réponse juste après sa question.
+    refuse = null
+    const [question, ...refused] = stored
+    stored = [
+      question!,
+      { id: stored.length + 1, role: 'assistant', content: 'Je réponds, fini', tools: [], error: null },
+      ...refused,
+    ]
+    act(() => {
+      nextReply!.push(sse([{ type: 'message', text: 'Je réponds, fini' }, { type: 'done' }]))
+      nextReply!.close()
+    })
+    expect(await within(panel).findByText('Je réponds, fini')).toBeInTheDocument()
+    expect(within(panel).getAllByText('un')).toHaveLength(1)
+    expect(inOrder(panel, ['un', 'Je réponds, fini', 'cinq', QUEUE_FULL_TEXT])).toBe(true)
+    expect(within(panel).queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('page rouverte pendant un tour, refus déjà rangé : la réponse en cours suit sa question', async () => {
+    stored = [
+      { id: 1, role: 'user', content: 'question en cours', tools: [], error: null },
+      { id: 2, role: 'user', content: 'refusé', tools: [], error: null, unsent: true },
+      { id: 3, role: 'assistant', content: '', tools: [], error: 'companion_queue_full', unsent: true },
+    ]
+    turnState = { state: 'running', turn_id: 't1', client_turn_id: 'c1', text: 'question en cours', events: 1 }
+    turnStream = controlledStream()
+    setup()
+    const { panel } = await openPanel()
+    act(() => turnStream!.push(sse([{ type: 'delta', text: 'Je réponds', seq: 0 }])))
+    expect(await within(panel).findByText('Je réponds')).toBeInTheDocument()
+    expect(within(panel).getAllByText('question en cours')).toHaveLength(1)
+    expect(inOrder(panel, ['question en cours', 'Je réponds', 'refusé', QUEUE_FULL_TEXT])).toBe(true)
+  })
+})
+
+/** Les textes apparaissent-ils dans cet ordre dans le volet ? */
+function inOrder(panel: HTMLElement, texts: string[]): boolean {
+  const nodes = texts.map((text) => within(panel).getByText(text))
+  return nodes.every((node, i) => i === 0 || Boolean(nodes[i - 1]!.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING))
+}
 
 describe('Volet du compagnon : le message du tour en cours affiché une seule fois (ticket 84a2fc7b)', () => {
   // Ce que fait TanStack au retour sur l'onglet : la conversation est relue.

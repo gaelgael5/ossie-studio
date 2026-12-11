@@ -55,6 +55,7 @@ def test_le_registre_declare_les_genres_du_tableau() -> None:
         "processus",
         "decision",
         "sequence",
+        "carto_fiche",
         "referentiel_modele",
         "referentiel_valeur",
         "tag",

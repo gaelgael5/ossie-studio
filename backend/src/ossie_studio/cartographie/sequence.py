@@ -77,6 +77,7 @@ from ossie_studio.cartographie.space import Cartographie, read_cartographie
 from ossie_studio.repo_files import DiskFiles, RepoFiles
 from ossie_studio.roundtrip import dump_yaml, write_document
 from ossie_studio.snapshots.pointers import POINTERS_KEY
+from ossie_studio.tree_guard import plain_path
 
 SEQUENCES_DIR = f"{CARTO_DIR}/sequences"
 SEQUENCE_SUFFIX = ".mmd"
@@ -782,8 +783,13 @@ def save_sequence(
     ]
     if blocking:
         raise CartographieError("sequence_invalid", problems=blocking, key=key)
-    (root / SEQUENCES_DIR).mkdir(parents=True, exist_ok=True)
-    (root / path).write_text(mermaid, encoding="utf-8")
+    # Règle de sécurité (ticket cfe61975) : jamais à travers un lien symbolique du dépôt —
+    # le fichier, ou un dossier parent lié, ferait écrire le Mermaid ou l'annexe hors de
+    # la vue (`plain_path`). Contrôlés tous deux avant la première écriture.
+    target = plain_path(root, root / path)
+    plain_path(root, annex_file)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(mermaid, encoding="utf-8")
     if annex is not None:
         write_document(annex_file, _with_current_pointers(annex, annex_file), dump_yaml)
 
@@ -829,8 +835,12 @@ def read_annex(root: Path, key: str) -> dict[str, Any]:
 
 def delete_sequence(root: Path, key: str) -> None:
     """Supprime une séquence (le Mermaid et son annexe) ; jamais les objets cités."""
-    path = root / sequence_path(key)
-    if not is_valid_key(key) or not path.is_file():
+    if not is_valid_key(key):
+        raise CartographieError("sequence_not_found", status=404, key=key)
+    # Un dossier lié ferait supprimer les fichiers de même nom hors de la vue (cfe61975).
+    path = plain_path(root, root / sequence_path(key))
+    annex = plain_path(root, root / annex_path(key))
+    if not path.is_file():
         raise CartographieError("sequence_not_found", status=404, key=key)
     path.unlink()
-    (root / annex_path(key)).unlink(missing_ok=True)
+    annex.unlink(missing_ok=True)

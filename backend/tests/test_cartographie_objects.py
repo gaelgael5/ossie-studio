@@ -97,6 +97,7 @@ async def test_creer_app_boutique(space: ApiSpace) -> None:
 
 async def test_creer_sous_un_dossier_lie_du_depot_refuse_sans_ecrire_dehors(
     space: ApiSpace,
+    legacy_symlinks: None,
 ) -> None:
     """Tickets 280c9dc9 et 15e80eea : le dossier des objets d'un type est, sur la
     forge, un lien vers un dossier du serveur. Créer un objet de ce type est refusé par
@@ -107,7 +108,26 @@ async def test_creer_sous_un_dossier_lie_du_depot_refuse_sans_ecrire_dehors(
     answer = await _create(
         space, key="APP-X", type="application", name="X", properties={"criticite": "haute"}
     )
-    assert answer.status_code == 502, answer.text
+    # 409 et non plus 502 : un refus, pas une panne (décision de Gael, ticket 2850728e).
+    assert answer.status_code == 409, answer.text
+    assert answer.json()["error"] == "draft_path_invalid"
+    assert list(outside.iterdir()) == []
+
+
+async def test_creer_sous_un_lien_vers_un_dossier_extrait_en_fichier_refuse(
+    space: ApiSpace,
+) -> None:
+    """Décision de Gael du 11/12/2026 (ticket 15e80eea, option B) : le lien vers un
+    dossier est extrait en fichier texte, qui occupe la place du dossier des objets du
+    type. Créer un objet de ce type est refusé par un code nommé (pas une erreur 500), et
+    rien n'est écrit dans le dossier visé par le lien."""
+    outside = space.tmp / "dossier-du-serveur"
+    outside.mkdir()
+    forge_symlink(space, {"cartographie/objets/application": str(outside)})
+    answer = await _create(
+        space, key="APP-X", type="application", name="X", properties={"criticite": "haute"}
+    )
+    assert answer.status_code == 409, answer.text
     assert answer.json()["error"] == "draft_path_invalid"
     assert list(outside.iterdir()) == []
 
@@ -404,49 +424,41 @@ async def test_nombre_non_fini_venu_de_git_signale_sans_erreur_serveur(space: Ap
     assert "serveur/SRV-1" in {o["ref"] for o in await _objects(space)}
 
 
-# --- Trigramme `_key` (ticket 77a0c330) ------------------------------------------------------
+# --- Plus de trigramme sur les objets (ticket cbd86bc0, phase 3) ----------------------------
 
 
-async def test_trigramme_saisi_en_minuscules_ecrit_lu_et_liste(space: ApiSpace) -> None:
-    answer = await _create(
-        space, key="APP-MDM", type="application", name="Référentiel MDM",
-        properties={"criticite": "haute"}, trigram="mdm",
+async def test_trigramme_d_objet_envoye_a_l_api_refuse(space: ApiSpace) -> None:
+    """Gael (11/12/2026) : un écrivain qui donne encore un trigramme d'objet est refusé."""
+    created = await _create(
+        space, key="APP-MDM", type="application", name="MDM", properties={"criticite": "haute"},
+        trigram="MDM",
     )  # fmt: skip
-    assert answer.status_code == 201, answer.text
-    assert answer.json()["trigram"] == "MDM"
-    detail = (await space.client.get(_url(space, "/application/APP-MDM"))).json()
-    assert detail["trigram"] == "MDM" and "_key: MDM\n" in detail["yaml"]
-    listing = {o["key"]: o for o in await _objects(space)}
-    assert listing["APP-MDM"]["trigram"] == "MDM"
-    assert listing["OBJ-COMMANDE"]["trigram"] == ""
-
-
-async def test_trigramme_mal_forme_ou_pris_refuse_par_l_api(space: ApiSpace) -> None:
-    malformed = await _create(space, key="OBJ-X", type="document-metier", name="X", trigram="M1M")
-    assert malformed.status_code == 400 and malformed.json()["error"] == "carto_object_invalid"
-    [problem] = malformed.json()["error_args"]["problems"]
-    assert (problem["code"], problem["field"]) == ("object_trigram_invalid", "_key")
-    created = await _create(space, key="OBJ-Y", type="document-metier", name="Y", trigram="DOC")
-    assert created.status_code == 201, created.text
-    taken = await space.client.put(
-        _url(space, "/processus-de-vente/PRC-PRISE-COMMANDE"),
-        json={"name": "Prise de commande", "trigram": "doc"},
-    )
-    assert taken.status_code == 400, taken.text
-    [problem] = taken.json()["error_args"]["problems"]
-    assert (problem["code"], problem["detail"]) == (
-        "object_trigram_taken",
-        "Document métier OBJ-Y (Y)",
-    )
-
-
-async def test_trigramme_modifie_garde_sans_champ_et_retire_vide(space: ApiSpace) -> None:
+    assert created.status_code == 422, created.text
     url = _url(space, "/document-metier/OBJ-COMMANDE")
-    first = await space.client.put(url, json={"name": "Commande", "trigram": " cmd "})
-    assert first.status_code == 200 and first.json()["trigram"] == "CMD", first.text
-    # Le panneau latéral d'un modèle n'envoie pas le trigramme : il est gardé.
-    kept = await space.client.put(url, json={"name": "Commande client"})
-    assert kept.status_code == 200 and kept.json()["trigram"] == "CMD", kept.text
-    cleared = await space.client.put(url, json={"name": "Commande client", "trigram": ""})
-    assert cleared.status_code == 200 and cleared.json()["trigram"] == "", cleared.text
-    assert "_key" not in (await space.client.get(url)).json()["yaml"]
+    changed = await space.client.put(url, json={"name": "Commande", "trigram": "CMD"})
+    assert changed.status_code == 422, changed.text
+    assert (await space.client.get(_url(space, "/application/APP-MDM"))).status_code == 404
+    assert (await space.client.get(url)).json()["name"] == "Commande"
+
+
+async def test_fiche_et_liste_sans_trigramme(space: ApiSpace) -> None:
+    detail = (await space.client.get(_url(space, "/document-metier/OBJ-COMMANDE"))).json()
+    assert "trigram" not in detail
+    assert all("trigram" not in o for o in await _objects(space))
+
+
+async def test_premiere_ecriture_retire_le_trigramme_de_tous_les_objets(space: ApiSpace) -> None:
+    """Nettoyage en une passe (décision 1) : l'écriture d'un autre objet retire `_key` de
+    tous les fichiers du brouillon, sans rien changer d'autre."""
+    commande = "cartographie/objets/document-metier/obj-commande.yaml"
+    forge_edit(
+        space, {commande: "cle: OBJ-COMMANDE\n_key: CMD\ntype: document-metier\nnom: Commande\n"}
+    )
+    before = (await space.client.get(_url(space, "/document-metier/OBJ-COMMANDE"))).json()
+    assert "_key: CMD" in before["yaml"]
+    answer = await space.client.put(
+        _url(space, "/processus-de-vente/PRC-PRISE-COMMANDE"), json={"name": "Prise"}
+    )
+    assert answer.status_code == 200, answer.text
+    after = (await space.client.get(_url(space, "/document-metier/OBJ-COMMANDE"))).json()
+    assert after["yaml"] == "cle: OBJ-COMMANDE\ntype: document-metier\nnom: Commande\n"

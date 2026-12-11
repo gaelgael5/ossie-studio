@@ -30,12 +30,16 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict
 
 from ossie_studio.api.branches import space_credentials
+from ossie_studio.api.cartographie_gabarits import object_linker
 from ossie_studio.api.common import CurrentUser, SpacesRead
+from ossie_studio.cartographie.gabarits import fiche_of_path
+from ossie_studio.cartographie.production import FicheFailed
 from ossie_studio.connections.service import db_get_connection
 from ossie_studio.credentials.service import STATUS_VALID, resolve_personal_token
 from ossie_studio.crypto import CryptoService
 from ossie_studio.deps import ConnDep, get_crypto, get_draft_workdir
 from ossie_studio.doc_index.store import ViewKey
+from ossie_studio.drafts.branch_fiches import fiche_failed_error, produce_fiches
 from ossie_studio.drafts.preparation import (
     auto_merge,
     draft_impacts,
@@ -56,6 +60,7 @@ from ossie_studio.drafts.publications import (
     db_save_snapshot,
     personal_branch,
 )
+from ossie_studio.drafts.publish_progress import PublishProgress
 from ossie_studio.drafts.settle import (
     ShelfState,
     branch_access,
@@ -368,6 +373,17 @@ async def _open_or_adopt_pr(
         return ours[0]
 
 
+@router.get("/publish/progress")
+async def get_publish_progress(
+    request: Request, _: SpacesRead, user: CurrentUser, space_id: uuid.UUID, branch_id: uuid.UUID
+) -> dict[str, object]:
+    """L'avancement de la publication en cours de la personne sur la branche (ticket
+    cae6084d) : l'étape, ce qui en est fait et le total ; aucune étape hors publication.
+    Lu par la page pendant qu'elle attend la réponse de « Publier »."""
+    progress: PublishProgress = request.app.state.publish_progress
+    return progress.payload((branch_id, user.id))
+
+
 @router.post("/publish")
 async def publish_draft(
     request: Request,
@@ -482,6 +498,9 @@ async def _publish_locked(
     personal = personal_branch(user, branch.git_ref)
     publish_objects = [PublishObject(o.path, o.base_blob, o.content) for o in objects]
     worktrees: TempWorkspaces = request.app.state.worktrees
+    progress: PublishProgress = request.app.state.publish_progress
+    progress_key = (branch_id, user.id)
+    link = object_linker(request.app.state.settings, space.slug)
     try:
         # La branche personnelle repart toujours de la base du moment.
         async with worktrees.open(
@@ -494,15 +513,28 @@ async def _publish_locked(
             from_base=True,
             conn=conn,
         ) as ws:
-            if await ws.moved(publish_objects):
+            # Une fiche du brouillon n'écrase le travail de personne : elle est recalculée
+            # sur l'état publié (ticket cae6084d), quelle que soit sa version sur la base.
+            checked = [o for o in publish_objects if fiche_of_path(o.path) is None]
+            if await ws.moved(checked):
                 raise WorkdirError("branch_changed_conflict")
-            ws.write(publish_objects)
+            await ws.write(publish_objects)
+            # Les fiches partent dans le même commit que les changements, pour les trois
+            # issues ; la publication attend la fin du calcul.
+            fiches = await produce_fiches(ws, publish_objects, link, progress, progress_key)
+            await ws.write([PublishObject(w.path, None, w.content) for w in fiches.writes])
             sha = await ws.commit(message, user.display_name or user.email, user.email)
             if sha is None:
                 raise ApiError("publish_not_ready", status_code=409, reasons=["empty_draft"])
             await ws.push(workdir.manager.env_for(strategy.git_username(), secret), force=True)
     except WorkdirError as exc:
         raise _publish_error(exc) from None
+    except FicheFailed as exc:
+        # Comme la règle d'or : rien n'est poussé, rien n'est enregistré.
+        log.info("publication_fiche_failed", ref=exc.ref, gabarit=exc.gabarit)
+        raise fiche_failed_error(exc) from None
+    finally:
+        progress.clear(progress_key)
     capabilities = await load_capabilities(conn, user, space_id)
     repo = strategy.repo_name(connection.url, space.repo_url)
     target_ref, draft_id, commit_sha = branch.git_ref, draft.id, sha
@@ -602,4 +634,5 @@ async def _publish_locked(
         "pull_request": _pr_payload(pr),
         "publication": publication.payload(),
         "merge_refused": merge_refused or None,
+        "fiches": fiches.payload(),
     }

@@ -18,6 +18,7 @@ liens : elle joue au moment de lire ou d'écrire, pas à l'extraction.
 from __future__ import annotations
 
 import os
+import shutil
 import stat
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -116,3 +117,24 @@ def check_write_target(path: Path) -> Path:
     if path.is_symlink():
         raise LinkedPathError(path)
     return path
+
+
+def remove_tree(path: Path) -> list[str]:
+    """Retire le dossier `path` du disque sans suivre aucun lien (ticket d26bd25a) : un
+    lien à sa place est retiré comme lien, jamais sa cible ; dans le dossier, chaque lien
+    est retiré comme fichier (`shutil.rmtree` n'y descend pas). Rien ne lève : rend les
+    chemins qui n'ont pas pu être retirés (fichier verrouillé, droits), que l'appelant
+    journalise ; un nettoyage ultérieur les reprendra."""
+    failures: list[str] = []
+
+    def failed(_fn: object, where: str, _exc: BaseException) -> None:
+        failures.append(where)
+
+    try:
+        if path.is_symlink():
+            path.unlink()
+        elif path.is_dir():
+            shutil.rmtree(path, onexc=failed)
+    except OSError:
+        failures.append(str(path))
+    return failures

@@ -5,6 +5,7 @@ import re
 import time
 import uuid
 from collections.abc import AsyncIterator, Callable
+from collections.abc import Set as AbstractSet
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,8 +17,10 @@ from ossie_studio import read_timing
 from ossie_studio.read_timing import ALIGN, COPY_LOCK_WAIT, READ_FN, locked, measured_read, step
 from ossie_studio.spaces.gitcli import (
     classify,
+    crosses_link_entry,
     default_branch,
     git_env,
+    link_entries,
     run_git,
     show_revisions,
     tree_blobs,
@@ -30,7 +33,7 @@ from ossie_studio.spaces.railmap import (
     VersionAt,
     build_railmap,
 )
-from ossie_studio.tree_guard import crosses_link
+from ossie_studio.tree_guard import crosses_link, remove_tree
 
 log = structlog.get_logger(__name__)
 
@@ -186,17 +189,27 @@ class PublishObject:
     content: bytes | None
 
 
-def write_objects(root: Path, objects: list[PublishObject]) -> None:
+def write_objects(
+    root: Path, objects: list[PublishObject], links: AbstractSet[str] = frozenset()
+) -> None:
     """Écrit (ou supprime, contenu None) des objets dans un arbre de travail. Un objet
     dont le chemin passe par un lien symbolique fait refuser le tout
-    (`draft_path_invalid`), avant toute écriture."""
+    (`draft_path_invalid`), avant toute écriture. `links` : les entrées de l'arbre que git
+    connaît comme des liens (`link_entries`) ; depuis `core.symlinks=false` (ticket
+    15e80eea), ils sont extraits en fichiers texte, et écrire dans l'un changerait la cible
+    du lien. Supprimer le lien lui-même reste permis."""
     # Règle de sécurité (ticket 280c9dc9) : git recrée dans l'arbre les liens poussés
     # sur la forge ; écrire ou supprimer à travers l'un d'eux touche un fichier du
     # serveur. Contrôlé pour tous les objets avant d'écrire le premier : une
     # publication ne part jamais amputée d'un objet. Refusé ici, alors que la vue du
     # brouillon ignore l'objet (`views._apply`) : rien n'est encore publié, et le refus
     # nommé dit à la personne que son brouillon porte un chemin impubliable.
-    linked = [obj.path for obj in objects if crosses_link(root, root / obj.path)]
+    linked = [
+        obj.path
+        for obj in objects
+        if crosses_link(root, root / obj.path)
+        or crosses_link_entry(obj.path, links, itself=obj.content is not None)
+    ]
     if linked:
         log.warning("publish_refused_link", count=len(linked), path=linked[0])
         raise WorkdirError("draft_path_invalid")
@@ -501,6 +514,18 @@ class WorkdirManager:
     def copy_dir(self, space_id: uuid.UUID, slug: str) -> Path:
         return self._dir(space_id, slug)
 
+    async def remove_space(self, space_id: uuid.UUID) -> list[str]:
+        """Retire du volume les copies d'un espace supprimé (ticket d26bd25a) : ses clones
+        par branche et les vues de chaque personne, `<volume>/<espace>/`. Appelé après la
+        transaction de suppression ; rend ce qui n'a pas pu être retiré (`remove_tree`)."""
+        space_dir = self._root / str(space_id)
+        prefix = f"{space_dir}/"
+        self._aligned = {key for key in self._aligned if not key.startswith(prefix)}
+        self._head_cache = {
+            key: value for key, value in self._head_cache.items() if not key.startswith(prefix)
+        }
+        return await asyncio.to_thread(remove_tree, space_dir)
+
     def env_for(self, username: str, token: str | None) -> dict[str, str]:
         return self._env(username, token)
 
@@ -614,7 +639,9 @@ class WorkdirManager:
         if code != 0:
             raise WorkdirError("git_failed")
         try:
-            write_objects(tmp, objects)
+            write_objects(
+                tmp, objects, await link_entries(tmp, env, head, [o.path for o in objects])
+            )
             await run_git(["add", "-A"], tmp, env)
             code, _, err = await run_git(["commit", "-q", "-m", message], tmp, env)
             if code != 0:

@@ -329,7 +329,10 @@ async def test_add_team_porteuse_d_un_profil_avec_profiles_write_permis(
     team = await _team(app, await _db_profile(app, "Lecture seule", ["users:read"]))
     spaced = await _team(app)
     await _attach_team_to_space(app, spaced, await _db_profile(app, "Espace", ["curation:read"]))
-    me = await _manager(app, admin, ["users:read", "users:write", "profiles:write"])
+    # Il tient lui-même ce que les deux équipes donnent (règle d'inclusion, ticket 2ea36fe8).
+    me = await _manager(
+        app, admin, ["users:read", "users:write", "profiles:write", "curation:read"]
+    )
     for target in (team, spaced):
         response = await admin.post(f"/api/users/{me}/teams", json={"team_id": str(target)})
         assert response.status_code == 200, response.text

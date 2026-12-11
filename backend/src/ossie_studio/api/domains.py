@@ -333,7 +333,11 @@ class _Ctx:
         except WorkdirError as exc:
             raise _workdir_error(exc) from None
 
-    async def write(self, author: str, message: str, fn: Any) -> str | None:
+    async def write(
+        self, author: str, message: str, fn: Any, *, offload: bool = False
+    ) -> str | None:
+        """`offload` : `fn` tourne dans un fil, sous le verrou de la vue (tickets
+        cec00d29 et ccbb8cdc)."""
         try:
             return await self.workdir.commit_to_branch(
                 self.space.id,
@@ -345,6 +349,7 @@ class _Ctx:
                 author,
                 message,
                 fn,
+                offload=offload,
             )
         except WorkdirError as exc:
             raise _workdir_error(exc) from None
@@ -354,7 +359,9 @@ def _workdir_error(exc: WorkdirError) -> ApiError:
     return ApiError(exc.code, status_code=404 if exc.code == "branch_not_found" else 502)
 
 
-def _domain_error(exc: DomainError) -> ApiError:
+def domain_api_error(exc: DomainError) -> ApiError:
+    """La réponse d'un domaine refusé ; sert aussi la suppression d'une source qui
+    convertit des datasets (ticket f131a8a5)."""
     known = {
         "domain_name_invalid": 400,
         "dataset_name_taken": 409,
@@ -627,7 +634,7 @@ async def _domain_for_diagram(
     except _NotFound:
         raise ApiError("domain_not_found", status_code=404, name=name) from None
     except DomainError as exc:
-        raise _domain_error(exc) from None
+        raise domain_api_error(exc) from None
     return domain
 
 
@@ -648,7 +655,7 @@ async def _diagram_read[T](
     except _NotFound:
         raise ApiError("domain_not_found", status_code=404, name=name) from None
     except DomainError as exc:
-        raise _domain_error(exc) from None
+        raise domain_api_error(exc) from None
     return result
 
 
@@ -680,7 +687,7 @@ async def get_branch_domain(
     except _NotFound:
         raise ApiError("domain_not_found", status_code=404, name=name) from None
     except DomainError as exc:
-        raise _domain_error(exc) from None
+        raise domain_api_error(exc) from None
     except WorkdirError as exc:
         raise _workdir_error(exc) from None
     return _detail(domain, targets, states, explorer)
@@ -795,7 +802,7 @@ async def edit_branch_domain(
     except _NotFound:
         raise ApiError("domain_not_found", status_code=404, name=name) from None
     except DomainError as exc:
-        raise _domain_error(exc) from None
+        raise domain_api_error(exc) from None
     log.info("domain_edited", name=name, author=user.email)
     return _summary(edited[0])
 
@@ -851,7 +858,7 @@ async def remove_domain_dataset(
     except _NotFound:
         raise ApiError("domain_dataset_not_found", status_code=404, name=dataset) from None
     except DomainError as exc:
-        raise _domain_error(exc) from None
+        raise domain_api_error(exc) from None
 
 
 def _impacts(impacts: list[Impact]) -> list[dict[str, object]]:
@@ -912,7 +919,9 @@ async def _save_manual(
     if current is not None and not structure:
         intent = f"domaine {name} : renommer le dataset {current} en {body.name.strip()}"
     try:
-        await ctx.write(user_email, intent, write)
+        # Ticket ccbb8cdc : les objets de cartographie qui citent le dataset sont réécrits
+        # avec leurs champs calculés (processus isolé) ; l'attente se fait dans un fil.
+        await ctx.write(user_email, intent, write, offload=True)
     except _NotFound:
         raise ApiError("domain_not_found", status_code=404, name=name) from None
     except _NeedsConfirm as exc:
@@ -929,7 +938,7 @@ async def _save_manual(
         # Un objet cité refusé par les règles de la fiche objet : rien n'est écrit.
         raise carto_api_error(exc) from None
     except DomainError as exc:
-        raise _domain_error(exc) from None
+        raise domain_api_error(exc) from None
     log.info("domain_manual_dataset_saved", name=name, dataset=body.name, author=user_email)
     return result
 
@@ -1016,7 +1025,7 @@ async def add_derived_dataset_fields(
     except _NotRetained as exc:
         raise ApiError("asset_not_retained", status_code=404, path=exc.path) from None
     except DomainError as exc:
-        raise _domain_error(exc) from None
+        raise domain_api_error(exc) from None
     log.info("domain_fields_added", name=name, dataset=dataset, fields=added, author=user.email)
     return {"ok": True, "fields": added}
 
@@ -1062,7 +1071,7 @@ async def preview_domain_assets(
     except _NotRetained as exc:
         raise ApiError("asset_not_retained", status_code=404, path=exc.path) from None
     except DomainError as exc:
-        raise _domain_error(exc) from None
+        raise domain_api_error(exc) from None
     return _plan_payload(plan)
 
 
@@ -1104,7 +1113,7 @@ async def add_domain_assets(
     except _NotRetained as exc:
         raise ApiError("asset_not_retained", status_code=404, path=exc.path) from None
     except DomainError as exc:
-        raise _domain_error(exc) from None
+        raise domain_api_error(exc) from None
     log.info("domain_assets_added", name=name, author=user.email, commit=commit)
     return {"commit": commit, **result}
 
@@ -1126,7 +1135,7 @@ async def _change_links(
     except LinkRefusedError as exc:
         raise ApiError(exc.code, status_code=exc.status, **exc.detail) from None
     except DomainError as exc:
-        raise _domain_error(exc) from None
+        raise domain_api_error(exc) from None
     return touched
 
 
@@ -1218,7 +1227,7 @@ async def _change_domain(
     except _NotFound:
         raise ApiError("domain_not_found", status_code=404, name=name) from None
     except DomainError as exc:
-        raise _domain_error(exc) from None
+        raise domain_api_error(exc) from None
     log.info("domain_links_edited", name=name, intent=intent, author=user.email)
     return _detail(changed[0])
 
@@ -1455,7 +1464,7 @@ async def _layout_result[T](call: Awaitable[T], name: str) -> T:
     except _NotFound:
         raise ApiError("domain_not_found", status_code=404, name=name) from None
     except DomainError as exc:
-        raise _domain_error(exc) from None
+        raise domain_api_error(exc) from None
 
 
 def _sent_positions(body: LayoutBody, diagram: DomainDiagram) -> Mapping[str, Any]:
@@ -1661,7 +1670,7 @@ async def _added_result[T](call: Awaitable[T], name: str, slug: str = "") -> T:
     except _AddedNotFound:
         raise ApiError("class_diagram_not_found", status_code=404, detail=slug) from None
     except DomainError as exc:
-        raise _domain_error(exc) from None
+        raise domain_api_error(exc) from None
 
 
 class _AddedNotFound(Exception):

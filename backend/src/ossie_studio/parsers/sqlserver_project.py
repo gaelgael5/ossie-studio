@@ -548,6 +548,12 @@ def _match_include(pattern: str, all_sql: set[str]) -> set[str]:
     return {p for p in all_sql if compiled.fullmatch(p)}
 
 
+def _items(value: str | None) -> list[str]:
+    """Les éléments d'une valeur `Include` / `Remove` : MSBuild en permet plusieurs,
+    séparés par `;` (ticket 28c3041c) ; les espaces autour et les vides sont ignorés."""
+    return [part.strip() for part in (value or "").split(";") if part.strip()]
+
+
 def sqlproj_includes(
     xml_text: str, proj_dir: str, all_sql: set[str], missing: list[str] | None = None
 ) -> set[str]:
@@ -567,21 +573,24 @@ def sqlproj_includes(
     removed: set[str] = set()
     for item in root.iter():
         tag = _local_name(item.tag)
-        inc = item.get("Include")
-        rem = item.get("Remove")
+        inc = _items(item.get("Include"))
+        rem = _items(item.get("Remove"))
         if tag == "Build" and inc:
-            found = _match_include(rel(inc), all_sql)
-            build_include |= found
-            # Une inclusion qui ne trouve rien était abandonnée sans message : la
-            # personne doit distinguer « pas de table » de « tables non trouvées ».
-            # Un motif sans résultat n'est pas une faute (dossier vide).
-            if not found and missing is not None and not _GLOB_TOKEN.search(inc):
-                if inc.lower().endswith(".sql"):
-                    missing.append(rel(inc))
+            for one in inc:
+                found = _match_include(rel(one), all_sql)
+                build_include |= found
+                # Une inclusion qui ne trouve rien était abandonnée sans message : la
+                # personne doit distinguer « pas de table » de « tables non trouvées ».
+                # Un motif sans résultat n'est pas une faute (dossier vide).
+                if not found and missing is not None and not _GLOB_TOKEN.search(one):
+                    if one.lower().endswith(".sql"):
+                        missing.append(rel(one))
         elif tag == "Build" and rem:
-            removed |= _match_include(rel(rem), all_sql)
+            for one in rem:
+                removed |= _match_include(rel(one), all_sql)
         elif tag == "None" and inc:
-            removed |= _match_include(rel(inc), all_sql)
+            for one in inc:
+                removed |= _match_include(rel(one), all_sql)
     project_sql = {
         p for p in all_sql if not proj_dir or p == proj_dir or p.startswith(f"{proj_dir}/")
     }
@@ -744,7 +753,9 @@ class SqlServerProjectParser:
     # collectés sont relus pour retrouver ce qui manquait.
     # 1.4 : clés préfixées par le projet (ticket 1986dd5d, décision de Gael) : toutes
     # les tables et vues déjà collectées changent de clé, d'où la relecture.
-    version = f"1.4-sqlglot{_pkg_version('sqlglot')}"
+    # 1.5 : `Include` / `Remove` à plusieurs éléments séparés par `;` (ticket
+    # 28c3041c) ; les projets déjà collectés sont relus pour retrouver ces tables.
+    version = f"1.5-sqlglot{_pkg_version('sqlglot')}"
 
     def globs(self) -> list[str]:
         return list(_GLOBS)

@@ -31,6 +31,14 @@ describe('CollectErrorCause', () => {
     expect(screen.getByText(/Les autres parseurs de la source ont été collectés/)).toBeInTheDocument()
   })
 
+  // Ticket 80ff1256 : une étape qui suit les parseurs (modules, résolution, liens) arrêtée
+  // par une exception inattendue est dite comme un défaut, avec quoi faire.
+  it('dit l’arrêt d’une étape de la collecte', () => {
+    render(<CollectErrorCause cause="step_crashed" detail="RuntimeError: panne simulée" />)
+    expect(screen.getByText(/Une étape de la collecte .* s’est arrêtée sur une erreur inattendue/)).toBeInTheDocument()
+    expect(screen.getByText(/Les parseurs ont été collectés/)).toBeInTheDocument()
+  })
+
   it('cause inconnue : le code, jamais une clé i18n brute', () => {
     render(<CollectErrorCause cause="nouvelle_cause" />)
     expect(screen.getByText('Erreur « nouvelle_cause ».')).toBeInTheDocument()

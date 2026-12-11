@@ -8,7 +8,13 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict
 
 from ossie_studio.api.branches import space_credentials
-from ossie_studio.api.common import CurrentUser, SpacesCreate, SpacesDelete, SpacesRead
+from ossie_studio.api.common import (
+    CurrentUser,
+    SpacesAdmin,
+    SpacesCreate,
+    SpacesDelete,
+    SpacesRead,
+)
 from ossie_studio.audit.service import CREATED, DELETED, audited
 from ossie_studio.authz.catalog import SPACE_PERSONAL_RIGHTS, SPACE_SCOPED
 from ossie_studio.branch_watch.service import KnownCommits, badge_payload
@@ -34,6 +40,7 @@ from ossie_studio.forges.registry import get_strategy
 from ossie_studio.models import GitSpace
 from ossie_studio.profiles.service import is_admin, load_capabilities
 from ossie_studio.slugs import free_slug, is_valid_slug, slugify
+from ossie_studio.sources.download import SourceDownloader
 from ossie_studio.spaces.branch_service import db_get_viewed_branch, db_list_branches
 from ossie_studio.spaces.forms import (
     is_repo_under_connection,
@@ -255,8 +262,11 @@ async def create_space(
 
 @router.post("/{space_id}/probe")
 async def reprobe_space(
-    conn: ConnDep, crypto: CryptoDep, _: SpacesCreate, git_probe: GitProbeDep, space_id: uuid.UUID
+    conn: ConnDep, crypto: CryptoDep, _: SpacesAdmin, git_probe: GitProbeDep, space_id: uuid.UUID
 ) -> dict[str, object]:
+    """La relance écrit une branche et un tag de vérification sur la forge avec le jeton de
+    l'espace : décision de Gael du 11/12/2026 (ticket ff8b024b), elle exige `spaces:read`
+    et `spaces:admin` sur cet espace, et non plus `spaces:create`."""
     space = await db_get_space(conn, space_id)
     if space is None:
         raise ApiError("space_not_found", status_code=404)
@@ -271,7 +281,9 @@ async def reprobe_space(
 
 
 @router.delete("/{space_id}", status_code=204)
-async def delete_space(conn: ConnDep, user: SpacesDelete, space_id: uuid.UUID) -> None:
+async def delete_space(
+    request: Request, conn: ConnDep, user: SpacesDelete, space_id: uuid.UUID
+) -> None:
     """Supprimer un espace ne touche pas au dépôt, mais emporte les brouillons de tout le
     monde : la garde exige `spaces:read` ET `spaces:delete` sur cet espace, et non plus
     `spaces:create` (décision de Gael, ticket 19a24032), et la suppression est inscrite au
@@ -283,6 +295,17 @@ async def delete_space(conn: ConnDep, user: SpacesDelete, space_id: uuid.UUID) -
             raise ApiError("space_not_found", status_code=404)
         entry.target(space.id, space.name)
         entry.detail = _audit_detail(space)
+    # Une fois la suppression validée seulement (ticket d26bd25a) : ses copies locales
+    # quittent les volumes (clones et vues, code descendu des sources). Un retrait qui
+    # échoue est journalisé sans faire échouer la suppression ; aucun lien n'est suivi.
+    workdirs: WorkdirManager = request.app.state.workdir_manager
+    downloader: SourceDownloader = request.app.state.source_downloader
+    for volume, left in (
+        ("work", await workdirs.remove_space(space_id)),
+        ("sources", await downloader.remove_space(space_id)),
+    ):
+        if left:
+            log.warning("space_copies_left", space_id=str(space_id), volume=volume, paths=left[:10])
 
 
 def _railmap_payload(rm: RailMap) -> dict[str, object]:

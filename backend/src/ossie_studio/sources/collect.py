@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import time
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -36,7 +37,12 @@ from ossie_studio.parsers.base import (
 from ossie_studio.parsers.diagrams import FoundDiagram
 from ossie_studio.parsers.graphql import inspect_contract as inspect_graphql
 from ossie_studio.parsers.openapi import FoundContract, inspect_contract
-from ossie_studio.parsers.registry import contract_plugins, diagram_plugins, select_code_plugins
+from ossie_studio.parsers.registry import (
+    code_plugins,
+    contract_plugins,
+    diagram_plugins,
+    select_code_plugins,
+)
 from ossie_studio.parsers.salesforce_format import object_to_source as object_to_sf_source
 from ossie_studio.parsers.wsdl import inspect_contract as inspect_wsdl
 from ossie_studio.sources.collect_core import (
@@ -47,7 +53,7 @@ from ossie_studio.sources.collect_core import (
     schema_index_name,
 )
 from ossie_studio.sources.contract_links import sync_contract_links
-from ossie_studio.sources.csharp_modules import csharp_module_actions
+from ossie_studio.sources.csharp_modules import ModuleStep, csharp_module_actions
 from ossie_studio.sources.download import SourceDownloader, SourceDownloadError
 from ossie_studio.sources.jvm_modules import jvm_module_actions, read_jvm_projects
 from ossie_studio.sources.module_functions import sync_module_functions
@@ -84,8 +90,58 @@ log = structlog.get_logger(__name__)
 # (ticket d9de1dd8). Distincte de `PARSER_CRASHED` (un groupe de fichiers, les autres
 # fichiers du parseur sont lus) : ici aucun fichier du parseur n'a été lu cette fois.
 PLUGIN_CRASHED = "plugin_crashed"
+# Cause d'une étape qui suit les parseurs (modules, résolution, liens) arrêtée par une
+# exception inattendue (ticket 80ff1256) : la ligne du compte rendu nomme l'étape, ce
+# qu'elle aurait produit garde l'état de la collecte précédente.
+STEP_CRASHED = "step_crashed"
 # Le raw de la source a quitté la base pendant la collecte (décision de Gael, 4e64ba7b).
 RAW_REMOVED = "raw_removed"
+# Un fichier du code descendu, listé, a disparu avant sa lecture (ticket 96ac63ca) :
+# l'inventaire serait tronqué et ses objets retirés du raw comme s'il avait quitté le dépôt.
+SOURCE_CHANGED = "source_changed"
+
+
+async def _guarded_step[T](
+    agg: _Aggregate,
+    step: str,
+    fallback: T,
+    fn: Callable[..., T],
+    *args: object,
+    space_id: str,
+    slug: str,
+) -> T:
+    """Lance, hors de la boucle d'événements, une étape qui suit les parseurs (ticket
+    80ff1256). Une exception inattendue n'arrête pas la collecte : l'étape est nommée dans
+    le compte rendu, sa pile va au journal, et `fallback` (les actions reçues, sans ce que
+    l'étape y aurait ajouté) laisse ses sorties de la collecte précédente telles quelles.
+    Chaque étape repart de l'état complet de raw : la collecte suivante la rejoue.
+    `Exception` et non `BaseException` : une collecte annulée s'arrête."""
+    try:
+        return await asyncio.to_thread(fn, *args)
+    except Exception as exc:
+        log_crash("collect_step_crashed", exc, step=step, space_id=space_id, slug=slug)
+        agg.errors.append(PluginError(step, STEP_CRASHED, crash_detail(exc)))
+        return fallback
+
+
+def _passed(step: ModuleStep) -> ModuleStep:
+    """Les actions d'une étape de modules transmises telles quelles, sans compte rendu."""
+    return ModuleStep(list(step.writes), list(step.deletes))
+
+
+def _language_modules(
+    read: Callable[[Mapping[str, bytes]], Mapping[str, Any]],
+    actions: Callable[..., ModuleStep],
+    existing: Mapping[str, str],
+    previous: ModuleStep,
+    source_files: Mapping[str, bytes],
+    wanted: bool,
+) -> ModuleStep:
+    """Projets d'un langage (Gradle et Maven, npm, Python) puis leurs objets module, en une
+    étape : une lecture des projets qui échoue ne doit pas passer pour « aucun projet »,
+    qui retirerait les modules. Sans le parseur du langage, l'étape tourne sans projet."""
+    projects = read(source_files) if wanted else {}
+    return actions(existing, previous.writes, previous.deletes, projects)
 
 
 class CollectionError(Exception):
@@ -201,7 +257,11 @@ def _read_source_files(
     """Lit les fichiers du code descendu, chemin relatif POSIX → octets. Le
     processus maître applique les sous-répertoires du manifeste (si donnés) et les
     exclusions (`is_excluded`). Un fichier exclu n'est pas lu : à la collecte
-    suivante, les schémas qu'il avait produits sont retirés de raw/."""
+    suivante, les schémas qu'il avait produits sont retirés de raw/.
+
+    Un chemin listé puis disparu avant sa lecture (copie modifiée par une autre opération)
+    arrête la lecture en `SOURCE_CHANGED` (ticket 96ac63ca) : sauté, il passerait pour un
+    fichier retiré du dépôt et ses objets quitteraient le raw."""
     files: dict[str, bytes] = {}
     if not root.is_dir():
         return files
@@ -211,7 +271,7 @@ def _read_source_files(
         # tiers et git y recrée les liens symboliques ; en suivre un copierait dans le
         # raw un fichier du serveur. Tout chemin qui passe par un lien est ignoré, même
         # celui dont la cible reste dans le clone (`tree_guard`, même règle que la vue).
-        if crosses_link(root, path) or not path.is_file():
+        if crosses_link(root, path):
             continue
         rel = path.relative_to(root).as_posix()
         if is_excluded(rel, exclusions):
@@ -222,7 +282,16 @@ def _read_source_files(
         # lire tout le code pour n'en regarder que les YAML / JSON).
         if patterns is not None and not matches_globs(patterns, rel.lower()):
             continue
-        files[rel] = path.read_bytes()
+        if not path.is_file():
+            # Un dossier (ses fichiers sont listés à part) ou un fichier spécial reste
+            # ignoré ; un chemin qui n'existe plus a disparu depuis le parcours.
+            if not os.path.lexists(path):
+                raise CollectionError(SOURCE_CHANGED)
+            continue
+        try:
+            files[rel] = path.read_bytes()
+        except FileNotFoundError:
+            raise CollectionError(SOURCE_CHANGED) from None
         if progress is not None:
             progress.scanned = len(files)  # compteur affiché pendant le scan
     return files
@@ -396,13 +465,19 @@ class SourceCollector:
         conn: asyncpg.Connection | None = None,
         extra_files: list[FileStatus] | None = None,
         had_collection: bool = False,
+        retired: list[Plugin] | None = None,
+        fresh: bool = False,
     ) -> CollectReport:
         progress = progress or CollectProgress()
         progress.scanned = len(source_files)
         # 1. État raw de la source en base (index et sorties des plugins) : celui de sa
         # dernière collecte dans l'espace, accès lecture seule pour les plugins.
+        # `fresh` (décision de Gael du 11/12/2026, ticket 1cd69f74) : le dépôt de la source
+        # a changé, l'état d'avant est celui d'un autre dépôt. La collecte part de rien,
+        # comme une première : tout est relu, le raw est remplacé d'un coup, et rien de
+        # l'ancien dépôt n'est compté « supprimé » par le nouveau.
         async with self._db(conn) as db:
-            raw_files = await db_load_raw_files(db, space.id, source_slug)
+            raw_files = {} if fresh else await db_load_raw_files(db, space.id, source_slug)
         raw = _RawSnapshot(raw_files)
 
         # 2. Inventaire des fichiers source (la table de travail), avec leur crc.
@@ -474,69 +549,147 @@ class SourceCollector:
                 # précision sur la ligne suivante (l'interface sépare les deux).
                 messages[err.source] = f"{err.cause}\n{err.detail}" if err.detail else err.cause
 
+        # 3 bis. Parseurs retirés du choix de la source (ticket 752b7d0e) : plus lancés,
+        # ce qu'ils avaient écrit (objets, index) restait dans le raw, l'état partant du
+        # précédent. Chacun est lancé sans aucun fichier, comme si tous les siens avaient
+        # quitté le dépôt : ses propres règles disent ce qu'il retire. Rien n'en est écrit
+        # (pas d'index vide pour un parseur jamais lancé) et ses index existants partent,
+        # pour qu'un parseur remis relise ses fichiers. Un chemin écrit par un parseur
+        # choisi n'est jamais retiré.
+        written = {action.path for action in agg.writes}
+        for plugin in retired or []:
+            stored = plugin_params.get(plugin.id, {})
+            context = PluginContext(
+                files=[],
+                contents={},
+                raw=raw,
+                params={p.slug: stored.get(p.slug, p.default) for p in plugin.parameters()},
+                force=force,
+                branch=branch_label,
+            )
+            try:
+                result = await asyncio.to_thread(
+                    _run_plugin, plugin, context, space_id=str(space.id), slug=source_slug
+                )
+            except Exception as exc:
+                # Ses sorties restent, comme pour un parseur choisi en échec ; le compte
+                # rendu le nomme.
+                log_crash(
+                    "collect_retired_plugin_crashed",
+                    exc,
+                    plugin=plugin.id,
+                    space_id=str(space.id),
+                    slug=source_slug,
+                )
+                agg.errors.append(PluginError(plugin.id, PLUGIN_CRASHED, crash_detail(exc)))
+                continue
+            left = dict.fromkeys([*result.deletes, *(w.path for w in result.writes)])
+            gone = [path for path in left if path in raw_files and path not in written]
+            agg.deletes += gone
+            agg.deleted += sum(1 for path in gone if is_schema_path(path))
+
         # 4. Service de recherche commun : le socle résout les références croisées
         # (x-unresolved-type → $ref) sur l'ensemble des schémas de la source.
         progress.enter("resolve")
+        # Chaque étape est gardée (ticket 80ff1256) : voir `_guarded_step`.
+        where = {"space_id": str(space.id), "slug": source_slug}
         # Les fichiers du dépôt donnent la carte des projets (.csproj), lue une
         # seule fois : elle départage les homonymes entre projets d'une solution
         # et décrit chaque projet, qui devient un objet module (cartographie).
-        projects = await asyncio.to_thread(read_project_map, source_files)
+        # Illisible : ni les modules C# ni la résolution ne tournent sans elle (une carte
+        # vide retirerait les modules et changerait la résolution des homonymes).
+        projects: ProjectMap | None = await _guarded_step(
+            agg, "csharp-projects", None, read_project_map, source_files, **where
+        )
         # Un module de langage n'est produit que si le parseur de ce langage est
         # choisi pour la source ; retiré du choix, ses modules partent (l'étape
         # tourne sans projet).
         selected = {plugin.id for plugin in plugins}
-        modules = await asyncio.to_thread(
-            csharp_module_actions,
-            raw_files,
-            list(agg.writes),
-            list(agg.deletes),
-            projects if "csharp" in selected else ProjectMap(),
+        parsed = ModuleStep(list(agg.writes), list(agg.deletes))
+        modules = (
+            await _guarded_step(
+                agg,
+                "csharp-modules",
+                _passed(parsed),
+                csharp_module_actions,
+                raw_files,
+                parsed.writes,
+                parsed.deletes,
+                projects if "csharp" in selected else ProjectMap(),
+                **where,
+            )
+            if projects is not None
+            else _passed(parsed)
         )
-        # Projets Gradle et Maven : un objet module chacun (Kotlin / Java).
-        jvm_projects = (
-            await asyncio.to_thread(read_jvm_projects, source_files)
-            if "kotlin-java" in selected
-            else {}
-        )
-        jvm = await asyncio.to_thread(
-            jvm_module_actions, raw_files, modules.writes, modules.deletes, jvm_projects
-        )
-        # Paquets npm (`package.json`) : un objet module chacun (TypeScript / JavaScript).
-        npm_projects = (
-            await asyncio.to_thread(read_npm_projects, source_files)
-            if "typescript" in selected
-            else {}
-        )
-        npm = await asyncio.to_thread(
-            npm_module_actions, raw_files, jvm.writes, jvm.deletes, npm_projects
-        )
-        # Projets Python (`pyproject.toml`, `setup.cfg`, `setup.py`).
-        python_projects = (
-            await asyncio.to_thread(read_python_projects, source_files)
-            if "python" in selected
-            else {}
-        )
-        python = await asyncio.to_thread(
-            python_module_actions, raw_files, npm.writes, npm.deletes, python_projects
-        )
-        for step in (modules, jvm, npm, python):
-            statuts.update(step.statuses)
-            messages.update(step.errors)
-            agg.added += step.added
-            agg.modified += step.modified
-            agg.deleted += step.deleted
+        # Projets Gradle et Maven (Kotlin / Java), paquets npm (`package.json`,
+        # TypeScript / JavaScript), projets Python (`pyproject.toml`, `setup.cfg`,
+        # `setup.py`) : un objet module chacun.
+        previous = modules
+        steps = [modules]
+        for step, read, actions, parser in (
+            ("jvm-modules", read_jvm_projects, jvm_module_actions, "kotlin-java"),
+            ("npm-modules", read_npm_projects, npm_module_actions, "typescript"),
+            ("python-modules", read_python_projects, python_module_actions, "python"),
+        ):
+            previous = await _guarded_step(
+                agg,
+                step,
+                _passed(previous),
+                _language_modules,
+                read,
+                actions,
+                raw_files,
+                previous,
+                source_files,
+                parser in selected,
+                **where,
+            )
+            steps.append(previous)
+        for done in steps:
+            statuts.update(done.statuses)
+            messages.update(done.errors)
+            agg.added += done.added
+            agg.modified += done.modified
+            agg.deleted += done.deleted
         # Les fonctions libres (minimal API…) vont dans le `.extend.yaml` de leur module.
-        writes, deletes = await asyncio.to_thread(
-            sync_module_functions, raw_files, python.writes, python.deletes
+        writes, deletes = await _guarded_step(
+            agg,
+            "module-functions",
+            (list(previous.writes), list(previous.deletes)),
+            sync_module_functions,
+            raw_files,
+            previous.writes,
+            previous.deletes,
+            **where,
         )
-        writes, resolved = await asyncio.to_thread(
-            resolve_source_schemas, raw_files, writes, deletes, source_files, projects
-        )
+        resolved = 0
+        if projects is not None:
+            writes, resolved = await _guarded_step(
+                agg,
+                "schema-resolution",
+                (writes, 0),
+                resolve_source_schemas,
+                raw_files,
+                writes,
+                deletes,
+                source_files,
+                projects,
+                **where,
+            )
         # Points d'entrée HTTP ↔ opérations des contrats OpenAPI de la source :
         # l'état au contrat va dans les `.extend.yaml` (le contrat n'est pas touché).
         # Les liens des modules ne s'écrivent pas : ils se calculent à la lecture depuis
         # les modules, et leurs ancres choisies vivent hors de raw (`module_views`).
-        writes = await asyncio.to_thread(sync_contract_links, raw_files, writes, deletes)
+        writes = await _guarded_step(
+            agg,
+            "contract-links",
+            writes,
+            sync_contract_links,
+            raw_files,
+            writes,
+            deletes,
+            **where,
+        )
 
         # 5. Nouvel état raw, inscrit en base : le brouillon n'est pas touché (ticket
         # 1e5b3664). Un `.view.yaml` laissé en base par une collecte d'avant la bascule
@@ -695,6 +848,11 @@ class SourceCollector:
                 )
             except SourceDownloadError as exc:
                 raise CollectionError(exc.code) from None
+            fresh = self._downloader.repo_changed(space.id, source_slug)
+            if fresh:
+                log.info(
+                    "collect_fresh_after_repo_change", space_id=str(space.id), slug=source_slug
+                )
             source_dir = self._downloader.source_path(space.id, source_slug)
             progress.enter("scan")
             source_files = await asyncio.to_thread(
@@ -704,7 +862,7 @@ class SourceCollector:
                 exclusions=exclusions,
                 progress=progress,
             )
-            return await self._run(
+            report = await self._run(
                 workdir=workdir,
                 space=space,
                 branch_slug=branch_slug,
@@ -714,6 +872,12 @@ class SourceCollector:
                 source_slug=source_slug,
                 source_files=source_files,
                 plugins=select_code_plugins(parsers),
+                # Ticket 752b7d0e : les parseurs de code hors du choix de la source.
+                retired=[
+                    p
+                    for p in code_plugins()
+                    if p.id not in {c.id for c in select_code_plugins(parsers)}
+                ],
                 author_email=author_email,
                 force=force,
                 source_commit=source_commit,
@@ -724,7 +888,12 @@ class SourceCollector:
                 source_meta=source_meta,
                 conn=conn,
                 had_collection=had_collection,
+                fresh=fresh,
             )
+            # Inscrite : la marque ne vaut plus. Une collecte en échec la garde, la suivante
+            # repart encore de rien.
+            self._downloader.acknowledge_repo_change(space.id, source_slug)
+            return report
 
     async def _repo_files(
         self,

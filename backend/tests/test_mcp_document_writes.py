@@ -841,6 +841,29 @@ async def test_trigramme_d_un_type_par_un_agent(app: FastAPI, space: ApiSpace) -
     [problem] = refused["errors"]
     assert problem["path"] == "$.documents[0].content.x-trigram"
     assert "Applis (application)" in problem["message"]
+    # Phase 2 (ticket 590b2342, critère 5) : un autre trigramme est refusé sur la clé.
+    error, doc = await _call(
+        app,
+        "read_document",
+        space,
+        document_type="carto_type",
+        identity={"slug": "application"},
+        view="draft",
+    )
+    assert not error, doc
+    changed = {
+        **entry,
+        "content": {**doc["content"], "x-trigram": "APL"},
+        "version": doc["version"],
+    }
+    error, refused = await _write(app, space, [changed])
+    assert error
+    [problem] = refused["errors"]
+    assert (problem["path"], problem["code"]) == (
+        "$.documents[0].content.x-trigram",
+        "carto_type_invalid",
+    )
+    assert "ne change plus" in problem["message"] and '"APP"' in problem["message"]
 
 
 async def test_taille_maximale_d_un_document(
@@ -872,3 +895,88 @@ async def test_taille_maximale_d_un_document(
         [{"op": "add", "path": "$.documentation", "value": "y" * 6000}],
     )
     assert error and body["errors"][0]["code"] == "write_document_too_large"
+
+
+async def test_depot_avec_champ_calcule_ne_fige_pas_le_serveur(
+    app: FastAPI, space: ApiSpace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ticket ccbb8cdc, critère 2 : un dépôt de l'agent qui déclenche des champs calculés
+    attend le processus isolé (simulé lent) hors de la boucle du serveur."""
+    from ossie_studio.cartographie import space as carto_space
+    from ossie_studio.cartographie.computed import apply_computed, apply_computed_many
+    from tests.test_contrats_api import _SLOW, _longest_pause, _slowed
+
+    forge_edit(
+        space,
+        {
+            "cartographie/types/role.extend.yaml": (
+                "calculs:\n  documentation:\n    template: '$.nom'\n"
+                "    mode: chaque_enregistrement\n"
+            )
+        },
+    )
+    monkeypatch.setattr(carto_space, "apply_computed", _slowed(apply_computed))
+    monkeypatch.setattr(carto_space, "apply_computed_many", _slowed(apply_computed_many))
+    (error, body), pause = await _longest_pause(_write(app, space, [ROLE]))
+    assert not error, body
+    assert pause < _SLOW / 2, f"boucle prise {pause:.2f} s pendant le dépôt"
+
+
+async def test_migration_du_brouillon_en_echec_refus_nomme_pour_l_agent(
+    app: FastAPI, space: ApiSpace
+) -> None:
+    """Ticket 6eedfa6c : une migration de format du brouillon qui échoue (le repère
+    `cartographie/format.yaml` est un dossier dans Git) rend à l'agent le refus nommé de
+    l'écran, `draft_migration_failed`, avec le fichier en cause et sans chemin du serveur ;
+    rien n'est écrit. Avant : erreur générique de l'outil."""
+    from ossie_studio.cartographie.format import FORMAT_PATH
+
+    forge_edit(space, {f"{FORMAT_PATH}/note.txt": "un dossier à la place du repère\n"})
+    result = await call_tool(
+        app, AGENT, "write_documents", _ids(space, message="Atelier ventes", documents=[ROLE])
+    )
+    assert result.is_error
+    body = json.loads(result.content[0].text)
+    assert body["error"] == "draft_migration_failed"
+    assert body["path"] == FORMAT_PATH
+    assert body["detail"] and str(space.tmp) not in body["detail"]
+    async with app.state.pool.acquire() as conn:
+        drafts = await conn.fetchval("SELECT count(*) FROM drafts")
+    assert drafts == 0
+
+
+async def test_agent_relit_puis_modifie_un_objet_qui_porte_encore_l_ancien_trigramme(
+    app: FastAPI, space: ApiSpace
+) -> None:
+    """Ticket cbd86bc0 : un fichier pas encore nettoyé porte `_key`. L'agent ne le voit pas à
+    la lecture, et sa modification passe avec la version lue (le nettoyage suit l'écriture :
+    fait avant, il changeait la version et l'écriture était refusée « périmée » sans fin).
+    Après l'écriture, plus aucun fichier d'objet ne porte `_key`."""
+    forge_edit(
+        space,
+        {
+            PRC: "cle: PRC-PRISE-COMMANDE\n_key: PRC\ntype: processus-de-vente\nnom: Prise\n",
+            OBJ: "cle: OBJ-COMMANDE\n_key: CMD\ntype: document-metier\nnom: Commande\n",
+        },
+    )
+    error, doc = await _call(
+        app, "read_document", space, document_type="carto_objet", identity=PRC_ID, view="draft"
+    )
+    assert not error, doc
+    assert "_key" not in doc["content"]
+    error, body = await _patch(
+        app,
+        space,
+        "carto_objet",
+        PRC_ID,
+        doc["version"],
+        [{"op": "set", "path": "$.nom", "value": "Prise de commande"}],
+    )
+    assert not error, body
+    assert await _draft(app, space, PRC) == (
+        b"cle: PRC-PRISE-COMMANDE\ntype: processus-de-vente\nnom: Prise de commande\n"
+    )
+    assert (
+        await _draft(app, space, OBJ)
+        == b"cle: OBJ-COMMANDE\ntype: document-metier\nnom: Commande\n"
+    )

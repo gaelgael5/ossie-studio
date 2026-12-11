@@ -271,7 +271,7 @@ function AppNav({
 
   return (
     <nav className="topnav" aria-label={appTitle}>
-      <Brand />
+      <Brand home />
       <div className="topnav-menu">
         {MAIN_NAV.map((item) => {
           if (isGroup(item)) {
@@ -343,9 +343,6 @@ function AppNav({
                   <hr className="menu-sep" />
                 </>
               ) : null}
-              <Link to="/" role="menuitem">
-                {t('home')}
-              </Link>
               <Link to="/agent-connections" role="menuitem" onClick={() => setUserOpen(false)}>
                 {t('navAgentConnections')}
               </Link>

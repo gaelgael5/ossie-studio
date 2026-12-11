@@ -9,9 +9,10 @@ Les consignes de la personne (rôle choisi, consignes personnelles : ticket 89ec
 sont lues à l'ouverture et valent pour toute la session : les changer n'agit que
 sur la session suivante.
 
-Un seul tour à la fois par session : un second message pendant qu'une réponse
-s'écrit est refusé (`companion_busy`) plutôt que mis en file, pour que l'écran
-n'affiche jamais deux réponses entremêlées.
+Un seul tour à la fois par session, pour que l'écran n'affiche jamais deux réponses
+entremêlées. Un second message pendant qu'une réponse s'écrit attend son tour dans la
+file de `turns.py` (ticket b44dd67c) et n'arrive ici qu'une fois le tour précédent fini
+et rangé ; les refus `companion_busy` ci-dessous ne sont plus que des gardes.
 """
 
 from __future__ import annotations
@@ -52,6 +53,7 @@ from ossie_studio.companions.service import (
     resolve_companion_primitives,
 )
 from ossie_studio.crypto import CryptoService, SecretValue
+from ossie_studio.db import PoolBusyError
 
 log = structlog.get_logger(__name__)
 
@@ -98,6 +100,9 @@ class CompanionSessions:
         # simultanés n'ouvrent pas deux sessions, et l'ouverture lente de l'un
         # (appel au fournisseur) ne retient pas celle des autres.
         self._opening: dict[SessionKey, asyncio.Lock] = {}
+        # Jetons MCP de sessions fermées dont la révocation a trouvé le pool épuisé
+        # (ticket bcdd77c6) : retentée au prochain passage de la maintenance.
+        self._unrevoked: list[SecretValue] = []
 
     async def stream(
         self,
@@ -120,14 +125,15 @@ class CompanionSessions:
         # Verrou pris dans le générateur, non dans `stream` : un flux jamais
         # parcouru (navigateur parti avant la première ligne) ne le garde pas.
         if live.lock.locked():
-            yield CompanionEvent(type="error", code=errors.COMPANION_BUSY)
+            yield CompanionEvent(type="error", code=errors.COMPANION_BUSY, undelivered=True)
             yield CompanionEvent(type="done")
             return
         if live.closed:
             # Session fermée entre l'acceptation du tour et son premier pas (ticket
             # 1c640278) : le moteur déconnecté ne répondrait jamais. Le tour le dit et
-            # finit, au lieu d'attendre une réponse qui ne viendra pas.
-            yield CompanionEvent(type="error", code=errors.COMPANION_TURN_FAILED)
+            # finit, au lieu d'attendre une réponse qui ne viendra pas. Le message n'a pas
+            # atteint le moteur : il ne sera pas rejoué (ticket b44dd67c).
+            yield CompanionEvent(type="error", code=errors.COMPANION_TURN_FAILED, undelivered=True)
             yield CompanionEvent(type="done")
             return
         async with live.lock:
@@ -314,11 +320,13 @@ class CompanionSessions:
         live = self._live.get((user_id, companion_id))
         return live is not None and live.confirmations.resolve(call_id, accepted)
 
-    async def reset(self, user_id: uuid.UUID, companion_id: str) -> None:
-        """Ferme la session de la personne (le prochain message en rouvre une)."""
+    async def reset(self, user_id: uuid.UUID, companion_id: str, reason: str = "reset") -> None:
+        """Ferme la session de la personne (le prochain message en rouvre une). Oubliée dès
+        l'appel, avant sa fermeture : même si celle-ci traîne, le tour suivant en ouvre une
+        neuve. `reason` : pour la trace (`stalled` après un tour sans activité)."""
         live = self._live.pop((user_id, companion_id), None)
         if live is not None:
-            await self._close(live, user_id, companion_id, reason="reset")
+            await self._close(live, user_id, companion_id, reason=reason)
 
     async def close_companion(self, companion_id: str) -> None:
         """Ferme toutes les sessions d'un compagnon retiré du back-office."""
@@ -327,6 +335,7 @@ class CompanionSessions:
             await self._close(live, user_id, cid, reason="withdrawn")
 
     async def close_idle(self) -> None:
+        await self._retry_revocations()
         limit = time.monotonic() - IDLE_SECONDS
         idle = [k for k, v in self._live.items() if v.last_used < limit and not v.lock.locked()]
         for user_id, companion_id in idle:
@@ -337,6 +346,7 @@ class CompanionSessions:
         for (user_id, companion_id), live in list(self._live.items()):
             await self._close(live, user_id, companion_id, reason="shutdown")
         self._live.clear()
+        await self._retry_revocations()
         for runtime in self._runtimes.values():
             await runtime.stop()
 
@@ -370,8 +380,26 @@ class CompanionSessions:
         )
 
     async def _revoke(self, token: SecretValue) -> None:
-        async with self._pool.acquire() as conn:
-            await db_revoke_mcp_token(conn, token)
+        """Révoque le jeton MCP d'une session fermée ou jamais ouverte.
+
+        Pool épuisé (ticket bcdd77c6) : la session du moteur est déjà fermée, mais son jeton
+        restait valable jusqu'à son expiration (12 h) et l'appelant recevait un 503. Le
+        jeton est gardé pour être révoqué au prochain passage de la maintenance
+        (`close_idle`, toutes les 5 minutes) ; la fermeture, elle, se termine."""
+        try:
+            async with self._pool.acquire() as conn:
+                await db_revoke_mcp_token(conn, token)
+        except PoolBusyError:
+            self._unrevoked.append(token)
+            log.warning("companion_revoke_deferred", pending=len(self._unrevoked))
+
+    async def _retry_revocations(self) -> None:
+        pending, self._unrevoked = self._unrevoked, []
+        for token in pending:
+            # Un nouvel échec remet le jeton dans la liste, pour le passage suivant.
+            await self._revoke(token)
+        if pending and not self._unrevoked:
+            log.info("companion_revoke_caught_up", count=len(pending))
 
 
 def _outdated(live: _Live, binding: str) -> bool:

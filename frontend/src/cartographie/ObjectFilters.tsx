@@ -27,7 +27,7 @@ export function useObjectColumns(spaceId: string, branchId: string, enabled: boo
     queryKey: ['carto-object-columns', spaceId, branchId],
     queryFn: () => api.getCartoObjectColumns(spaceId, branchId),
     // Une réponse incomplète (ancien serveur) vaut « aucune propriété » plutôt qu'une erreur.
-    select: (d) => ({ properties: d.properties ?? [], values: d.values ?? {}, icons: d.icons ?? {} }),
+    select: (d) => ({ properties: d.properties ?? [], values: d.values ?? {}, icons: d.icons ?? {}, labels: d.labels ?? {} }),
     enabled,
   })
 }
@@ -238,9 +238,11 @@ export function FilterChips({ conditions, all, onRemove }: { conditions: Conditi
 }
 
 /** La cellule d'une colonne ajoutée : le rendu des grilles de propriétés. */
-export function ColumnCell({ column, value }: { column: CartoObjectColumn | undefined; value: unknown }) {
+export function ColumnCell({ column, value, label }: { column: CartoObjectColumn | undefined; value: unknown; label?: string }) {
   if (!column) return null
-  return <DisplayValue schema={column.schema as Schema} value={value} display={(column.display ?? {}) as DisplaySettings} compact />
+  // `label` : le label du référentiel lié (ticket 16802124), affiché à la place de la
+  // valeur ; filtre et tri gardent la valeur (la clé enregistrée).
+  return <DisplayValue schema={column.schema as Schema} value={value} display={(column.display ?? {}) as DisplaySettings} compact shownLabel={label} />
 }
 
 export { DisplayIcons }

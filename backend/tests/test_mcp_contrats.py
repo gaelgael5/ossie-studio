@@ -342,3 +342,48 @@ async def test_domaine_obligatoire_relu_et_change(app: FastAPI, space: ApiSpace)
     assert not error, body
     assert (await _draft(app, space, "contrats/logistique.ctr-a.contrat.yaml")) is not None
     assert (await _draft(app, space, "contrats/ventes.ctr-a.contrat.yaml")) is None
+
+
+async def test_contrat_par_l_agent_ne_fige_pas_le_serveur(
+    app: FastAPI, space: ApiSpace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ticket 04b5a07f : déposer une version, écrire le manifeste et relire une version par
+    l'agent se calculent dans un fil, comme à l'écran depuis cec00d29 ; une tâche voisine
+    (une autre requête) tourne pendant le calcul."""
+    from ossie_studio.contrats.format import deposit_version
+    from ossie_studio.mcp_surface import contrat_writes
+    from ossie_studio.mcp_surface.contrat_documents import ContratStore, ContratVersionStore
+    from tests.test_contrats_api import _SLOW, _longest_pause, _slowed
+
+    error, body = await _write(app, space, [_contrat("CTR-LENT")])
+    assert not error, body
+    monkeypatch.setattr(contrat_writes, "deposit_version", _slowed(deposit_version))
+    (error, deposited), pause = await _longest_pause(
+        _call(app, "deposit_contract", space, contrat="CTR-LENT", version="v1", content=_OPENAPI)
+    )
+    assert not error, deposited
+    assert pause < _SLOW / 2, f"boucle prise {pause:.2f} s pendant le dépôt"
+
+    monkeypatch.setattr(ContratVersionStore, "read", _slowed(ContratVersionStore.read))
+    identity = {"key": "CTR-LENT", "version": "v1"}
+    reading = _call(
+        app, "read_document", space, document_type="contrat_version", identity=identity,
+        view="draft",
+    )  # fmt: skip
+    (error, read), pause = await _longest_pause(reading)
+    assert not error and read["content"] == _OPENAPI
+    assert pause < _SLOW / 2, f"boucle prise {pause:.2f} s pendant la lecture"
+
+    monkeypatch.setattr(ContratStore, "write", _slowed(ContratStore.write))
+    error, current = await _call(
+        app, "read_document", space, document_type="contrat", identity={"key": "CTR-LENT"},
+        view="draft",
+    )  # fmt: skip
+    assert not error, current
+    renamed = _contrat("CTR-LENT", versions=[{"version": "v1", "fichier": "versions/v1.yaml"}])
+    renamed["content"]["nom"] = "API renommée"
+    (error, body), pause = await _longest_pause(
+        _write(app, space, [{**renamed, "version": current["version"]}])
+    )
+    assert not error, body
+    assert pause < _SLOW / 2, f"boucle prise {pause:.2f} s pendant l'écriture du manifeste"

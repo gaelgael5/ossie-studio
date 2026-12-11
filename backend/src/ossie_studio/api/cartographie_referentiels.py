@@ -69,7 +69,7 @@ from ossie_studio.cartographie.views import MAX_VIEWS, view_from_entry
 from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
 from ossie_studio.property_display import DISPLAY_KEY as SETTINGS_DISPLAY_KEY
-from ossie_studio.referentiels.values import key_of
+from ossie_studio.referentiels.values import key_of, label_of
 from ossie_studio.schema_extend import PROPERTIES_KEY, properties_section
 from ossie_studio.spaces.workdir import WorkdirError
 
@@ -213,6 +213,21 @@ def _hint(value: dict[str, Any], key: list[str]) -> str:
     return ""
 
 
+def _choice_text(
+    value: dict[str, Any], key: list[str], parts: tuple[Any, ...], label: str | None
+) -> dict[str, str]:
+    """Le libellé d'un choix et son indice. Avec un label (`x-label`, ticket 16802124) :
+    le label, et la clé en indice pour distinguer deux labels identiques ; un label vide
+    montre la clé. Sans label : la clé et la première propriété parlante, comme avant.
+    C'est toujours la clé (`value`) qui est enregistrée, jamais le label."""
+    if label is None:
+        return {"label": shown(parts), "hint": _hint(value, key)}
+    text = label_of(value, label)
+    if text is None:
+        return {"label": shown(parts), "hint": ""}
+    return {"label": text, "hint": shown(parts)}
+
+
 def _choices(root: Path, slug: str) -> list[dict[str, Any]]:
     space = read_cartographie(root)
     _type_or_404(space, slug)
@@ -220,6 +235,7 @@ def _choices(root: Path, slug: str) -> list[dict[str, Any]]:
     out = []
     for link in space.links.get(slug, []):
         key = index.key(link.referentiel)
+        label = index.label(link.referentiel)
         by_target = {target: prop for prop, target in link.properties.items()}
         values = index.values(link.referentiel)
         choices = []
@@ -230,8 +246,7 @@ def _choices(root: Path, slug: str) -> list[dict[str, Any]]:
             choices.append(
                 {
                     "value": {by_target[k]: part for k, part in zip(key, parts, strict=True)},
-                    "label": shown(parts),
-                    "hint": _hint(value, key),
+                    **_choice_text(value, key, parts, label),
                 }
             )
         out.append(
@@ -240,6 +255,10 @@ def _choices(root: Path, slug: str) -> list[dict[str, Any]]:
                 # Les propriétés du type, dans l'ordre de la clé du référentiel.
                 "properties": [by_target[k] for k in key if k in by_target],
                 "readable": index.keys(link.referentiel) is not None,
+                # Ticket 16802124 : la fiche en lecture montre le libellé du choix au lieu
+                # de la valeur brute seulement quand le référentiel a un label ; sans, elle
+                # s'affiche comme avant (critère 4).
+                "labelled": label is not None,
                 "choices": choices,
                 "truncated": len(values) > MAX_CHOICES,
             }

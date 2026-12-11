@@ -84,6 +84,11 @@ export function ReferentielFields({
         // Un rendu en badge réglé pour la propriété (clé simple) : il remplace l'icône.
         const affichage = link.properties.length === 1 ? displaySettingsOf(settings?.[link.properties[0]]) : null
         const rendered = affichage && affichage.rendu && affichage.rendu !== 'icone_texte' ? affichage : null
+        // Ticket 16802124 : en lecture, le label du référentiel (`x-label`) à la place de la
+        // clé ; seulement s'il a un label, sinon tout reste comme avant (critère 4). Pris
+        // dans les choix : au-delà de la limite des choix (tronqués), la clé s'affiche.
+        const picked = typeof choice === 'number' ? link.choices[choice] : undefined
+        const shownLabel = link.labelled && picked ? picked.label : undefined
         const id = `carto-ref-${link.referentiel}-${link.properties.join('-')}`
         return (
           <div key={id} className="field">
@@ -96,12 +101,12 @@ export function ReferentielFields({
             {readOnly && rendered && !blank(first) && choice !== 'absent' ? (
               // Ticket 6baab99c : le rendu réglé (badge, icône dans un badge).
               <span data-testid={`carto-value-display-${link.properties[0]}`}>
-                <DisplayValue schema={{ type: 'string' }} value={first} display={rendered} />
+                <DisplayValue schema={{ type: 'string' }} value={first} display={rendered} shownLabel={shownLabel} />
               </span>
             ) : shown && readOnly ? (
               <span className="carto-value-shown" data-testid={`carto-value-icon-${link.properties[0]}`}>
                 <ValueIcon svg={shown.svg} color={shown.color} label={shown.label} />
-                <span>{String(first)}</span>
+                <span>{shownLabel ?? String(first)}</span>
               </span>
             ) : (
               <div className="carto-value-select">
@@ -131,7 +136,9 @@ export function ReferentielFields({
                   <option value="absent">{t('cartoRefAbsentOption', { value: currentLabel(link, values) })}</option>
                 ) : null}
                 {link.choices.map((c, i) => (
-                  <option key={c.label} value={String(i)}>
+                  // Le rang dans la clé React : deux labels identiques sont permis (la clé en
+                  // indice les distingue, ticket 16802124).
+                  <option key={`${i}-${c.label}`} value={String(i)}>
                     {c.hint ? `${c.label} — ${c.hint}` : c.label}
                   </option>
                 ))}

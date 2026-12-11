@@ -18,7 +18,13 @@ son jeton ; accepter fusionne par la forge (ses protections s'appliquent) ; refu
 ferme la PR et rend le contenu au brouillon de l'auteur.
 
 Une seule personne traite à la fois : un bail renouvelé par la page, qui expire sans
-activité (`review_store.REVIEW_LEASE_SECONDS`)."""
+activité (`review_store.REVIEW_LEASE_SECONDS`).
+
+Les fiches des producteurs de contenu (epic bc81f597, décisions de Gael du 11 décembre
+2026) : les corrections commitées recalculent les fiches de la branche, et « Accepter et
+fusionner » fusionne d'abord la base dans la branche puis recalcule ses fiches, pour que
+deux publications en file qui touchent la même fiche ne se contredisent pas sur la
+forge (`branch_fiches`)."""
 
 from __future__ import annotations
 
@@ -30,10 +36,14 @@ from typing import Any
 import asyncpg
 import structlog
 
+from ossie_studio.api.cartographie_gabarits import object_linker
 from ossie_studio.api.publish import _open_or_adopt_pr
+from ossie_studio.cartographie.fiches import Linker
+from ossie_studio.cartographie.production import FicheFailed
 from ossie_studio.credentials.service import resolve_personal_token
 from ossie_studio.crypto import CryptoService
 from ossie_studio.doc_index.store import ViewKey
+from ossie_studio.drafts.branch_fiches import fiche_failed_error, merge_base, produce_fiches
 from ossie_studio.drafts.preparation import (
     draft_state,
     ensure_validated,
@@ -58,6 +68,7 @@ from ossie_studio.drafts.review_store import (
     db_get_review,
     db_review_of,
     db_reviews,
+    db_save_corrected,
     db_save_loaded,
     db_touch,
 )
@@ -75,6 +86,7 @@ from ossie_studio.drafts.settle import (
 )
 from ossie_studio.drafts.shelf import blob_of
 from ossie_studio.drafts.store import (
+    Draft,
     DraftObject,
     db_get_draft,
     db_get_draft_with_objects,
@@ -89,6 +101,7 @@ from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.snapshots.store import SnapshotStore
 from ossie_studio.snapshots.sync import STALE, draft_sync
 from ossie_studio.spaces.gitcli import run_git
+from ossie_studio.spaces.service import db_get_space
 from ossie_studio.spaces.views import DraftState, ViewContext
 from ossie_studio.spaces.workdir import _COMMIT_PREFIX, PublishObject, WorkdirError
 from ossie_studio.spaces.worktrees import TempWorkspace
@@ -237,18 +250,46 @@ async def queue_payload(
     }
 
 
+# « Pas de brouillon relevé » : les corrections se lisent sans comparaison (« Enregistrer
+# les corrections »). Distinct de None, qui veut dire « relevé : aucun brouillon ».
+_UNCHECKED: Any = object()
+
+
 async def _corrections(
-    conn: asyncpg.Connection, review: Review, user: User, branch_id: uuid.UUID
+    conn: asyncpg.Connection,
+    review: Review,
+    user: User,
+    branch_id: uuid.UUID,
+    verified: Draft | None = _UNCHECKED,
 ) -> tuple[list[DraftObject], set[str]]:
-    """(objets du brouillon de traitement, chemins corrigés depuis le chargement)."""
-    draft = await db_get_draft(conn, user.id, branch_id)
-    objects = await db_list_objects(conn, draft.id) if draft is not None else []
+    """(objets du brouillon de traitement, chemins corrigés depuis le chargement).
+
+    Ticket 74096333 : `verified` est le brouillon de traitement relevé avant la
+    vérification de la règle d'or (« Accepter et fusionner ») ; s'il a changé depuis
+    (identifiant ou révision), une écriture non vérifiée partirait : arrêt nommé
+    `publish_not_ready` (raison `draft_changed`), comme « Publier » depuis db72c656."""
+    if verified is _UNCHECKED:
+        draft = await db_get_draft(conn, user.id, branch_id)
+        objects = await db_list_objects(conn, draft.id) if draft is not None else []
+    else:
+        # Révision et objets dans un même instantané (raison de `_objects_as_verified`).
+        async with conn.transaction(isolation="repeatable_read", readonly=True):
+            draft = await db_get_draft(conn, user.id, branch_id)
+            objects = await db_list_objects(conn, draft.id) if draft is not None else []
+        if _identity(draft) != _identity(verified):
+            raise ApiError("publish_not_ready", status_code=409, reasons=["draft_changed"])
     current = {o.path: blob_of(o.content) for o in objects}
     changed = {
         p for p, blob in current.items() if p not in review.loaded or review.loaded[p] != blob
     }
     changed |= {p for p in review.loaded if p not in current}
     return objects, changed
+
+
+def _identity(draft: Draft | None) -> tuple[uuid.UUID, int] | None:
+    # L'identifiant en plus de la révision : un brouillon vidé puis recréé repart à une
+    # révision déjà vue.
+    return None if draft is None else (draft.id, draft.revision)
 
 
 async def _golden(
@@ -453,6 +494,14 @@ async def _secret(
     return token.reveal()
 
 
+async def _linker(state: Any, conn: asyncpg.Connection, space_id: uuid.UUID) -> Linker:
+    """Le lien vers la page d'un objet, que portent les fiches (comme « Publier »)."""
+    space = await db_get_space(conn, space_id)
+    if space is None:
+        raise ApiError("space_not_found", status_code=404)
+    return object_linker(state.settings, space.slug)
+
+
 async def commit_corrections(
     state: Any,
     conn: asyncpg.Connection,
@@ -460,18 +509,27 @@ async def commit_corrections(
     user: User,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
+    *,
+    verified: Draft | None = _UNCHECKED,
 ) -> int:
     """Les corrections du relecteur sont commitées sur la branche de la publication,
-    sous son identité et avec son jeton ; rend le nombre de fichiers corrigés."""
+    sous son identité et avec son jeton ; rend le nombre de fichiers corrigés.
+    `verified` : le brouillon relevé avant la vérification (voir `_corrections`).
+
+    Les fiches que les corrections touchent sont recalculées et jointes au même commit,
+    comme à la publication (décision de Gael du 11 décembre 2026) : seules celles qui
+    diffèrent de la branche sont écrites ; une fiche qui ne se calcule pas arrête tout
+    (`publish_fiche_failed`), rien n'est poussé et la correction reste à enregistrer."""
     review, publication = await _mine(conn, user, branch_id)
     await _require_merge_right(conn, user, space_id)
     await db_touch(conn, review.publication_id, user.id)
-    objects, changed = await _corrections(conn, review, user, branch_id)
+    objects, changed = await _corrections(conn, review, user, branch_id, verified)
     if not changed:
         return 0
     access = await branch_access(conn, crypto, space_id, branch_id)
     secret = await _secret(conn, crypto, user, access)
     strategy = get_strategy(access.forge)
+    link = await _linker(state, conn, space_id)
     by_path = {o.path: o for o in objects}
     worktrees = state.worktrees
     try:
@@ -497,7 +555,9 @@ async def commit_corrections(
                 else:
                     content = obj.content
                 writes.append(PublishObject(path, None, content))
-            ws.write(writes)
+            await ws.write(writes)
+            fiches = await produce_fiches(ws, writes, link)
+            await ws.write([PublishObject(w.path, None, w.content) for w in fiches.writes])
             message = (
                 f"{_COMMIT_PREFIX}Corrections de relecture : {publication.comment.strip()}"
             ).strip()
@@ -512,11 +572,71 @@ async def commit_corrections(
                 else:
                     loaded.pop(item.path, None)
     except WorkdirError as exc:
-        status = 403 if exc.code == "publish_credential_rejected" else 409
-        raise ApiError(exc.code, status_code=status) from None
-    await db_save_loaded(conn, review.publication_id, review.draft_id, loaded, sha or review.head)
+        raise _push_error(exc) from None
+    except FicheFailed as exc:
+        log.info("publication_review_fiche_failed", ref=exc.ref, gabarit=exc.gabarit)
+        raise fiche_failed_error(exc) from None
+    await db_save_corrected(conn, review.publication_id, loaded, sha or review.head)
     log.info("publication_review_corrected", publication=str(publication.id), files=len(changed))
     return len(changed)
+
+
+def _push_error(exc: WorkdirError) -> ApiError:
+    status = 403 if exc.code == "publish_credential_rejected" else 409
+    return ApiError(exc.code, status_code=status)
+
+
+async def _merge_base(
+    state: Any,
+    conn: asyncpg.Connection,
+    user: User,
+    access: BranchAccess,
+    secret: str,
+    publication: Publication,
+) -> None:
+    """La base fusionnée dans la branche de la publication et ses fiches recalculées,
+    avant que la forge ne fusionne (décision de Gael du 11 décembre 2026) : deux
+    publications en file qui touchent la même fiche ne font plus de conflit. Rien n'est
+    poussé quand la branche contient déjà la base, quand la fusion n'a rien à corriger
+    (la forge arrive au même résultat), ou quand un fichier qui n'est pas une fiche est
+    en conflit : la forge en décide alors comme avant."""
+    link = await _linker(state, conn, access.space_id)
+    author = user.display_name or user.email
+    try:
+        async with state.worktrees.open(
+            access.space_id,
+            access.slug,
+            access.repo_url,
+            access.read_username,
+            access.read_token,
+            branch=publication.personal_branch,
+            conn=conn,
+        ) as ws:
+            if ws.created:
+                raise ApiError("review_branch_missing", status_code=409)
+            merge = await merge_base(ws, link, author, user.email)
+            if merge is None or not merge.needed:
+                return
+            message = (
+                f"{_COMMIT_PREFIX}Fusion de {access.slug} et fiches recalculées : "
+                f"{publication.comment.strip()}"
+            ).strip()
+            sha = await ws.commit(message, author, user.email)
+            if sha is None:
+                return
+            strategy = get_strategy(access.forge)
+            await ws.push(state.workdir_manager.env_for(strategy.git_username(), secret))
+    except WorkdirError as exc:
+        raise _push_error(exc) from None
+    except FicheFailed as exc:
+        log.info("publication_review_fiche_failed", ref=exc.ref, gabarit=exc.gabarit)
+        raise fiche_failed_error(exc) from None
+    log.info(
+        "publication_review_base_merged",
+        publication=str(publication.id),
+        conflicts=len(merge.conflicts),
+        fiches=len(merge.production.writes),
+    )
 
 
 async def accept(
@@ -529,18 +649,23 @@ async def accept(
     branch_id: uuid.UUID,
 ) -> Publication:
     """« Accepter et fusionner » : règle d'or vérifiée sur la vue du relecteur,
-    corrections commitées, PR ouverte au besoin (« prête »), fusion par la forge."""
+    corrections commitées, base fusionnée dans la branche et fiches recalculées, PR
+    ouverte au besoin (« prête »), fusion par la forge."""
     _review, publication = await _mine(conn, user, branch_id)
     await _require_merge_right(conn, user, space_id)
+    # Ticket 74096333 : le brouillon de traitement tel qu'il est AVANT la passe et la
+    # vérification, comparé à celui dont les corrections sont lues (`_corrections`).
+    verified = await db_get_draft(conn, user.id, branch_id)
     await ensure_validated(state.validation, ViewKey(space_id, branch_id, user.id), conn)
     reasons, _conflicts = await _golden(
         conn, crypto, workdir, user, space_id, branch_id, getattr(state, "snapshots", None)
     )
     if reasons:
         raise ApiError("review_not_ready", status_code=409, reasons=reasons)
-    await commit_corrections(state, conn, crypto, user, space_id, branch_id)
+    await commit_corrections(state, conn, crypto, user, space_id, branch_id, verified=verified)
     access = await branch_access(conn, crypto, space_id, branch_id)
     secret = await _secret(conn, crypto, user, access)
+    await _merge_base(state, conn, user, access, secret, publication)
     strategy = get_strategy(access.forge)
     title = (publication.comment.strip().splitlines() or [""])[0][:120]
     try:

@@ -193,6 +193,8 @@ export interface UserItem {
   profile_pinned: boolean
   teams: UserTeam[]
   space_rights: SpaceRight[]
+  // Droits tenus en personne sur un espace, hors équipe (ticket b698df8e).
+  space_personal_rights?: SpacePersonalRight[]
 }
 
 export interface SpaceRight {
@@ -200,6 +202,12 @@ export interface SpaceRight {
   space_name: string
   profile_name: string
   team_name: string
+}
+
+export interface SpacePersonalRight {
+  space_id: string
+  space_name: string
+  right: string
 }
 
 export interface PersonalCredential {
@@ -397,6 +405,31 @@ export interface PublishResult {
   pull_request: { id: string; number: number; url: string; state: string } | null
   publication: PendingPublication
   merge_refused: string | null
+  /** Fiches des producteurs de contenu jointes au lot (epic bc81f597, ticket cae6084d) :
+   * écrites ou supprimées par rapport à la branche, et nombre de fiches calculées. */
+  fiches?: { written: string[]; removed: string[]; computed: number }
+}
+
+/** Le contrôle des fiches d'un gabarit sur la branche publiée (ticket 79eb7c44). */
+export interface CartoFichesCount {
+  type: string
+  gabarit: string
+  a_jour: number
+  differentes: number
+  manquantes: number
+  en_trop: number
+}
+
+export interface CartoFichesCheck {
+  gabarits: CartoFichesCount[]
+  total: Omit<CartoFichesCount, 'type' | 'gabarit'>
+}
+
+/** L'avancement de la publication en cours (ticket cae6084d) : `step` null hors publication. */
+export interface PublishProgress {
+  step: 'fiches' | null
+  done: number
+  total: number
 }
 
 export interface DraftSummary {
@@ -2479,8 +2512,6 @@ export interface CartoObjectSummary {
   properties: { name: string; value: string }[]
   /** Tags gouvernés (ticket 77a27410) ; absent : serveur d'avant. */
   tags?: string[]
-  /** Trigramme (`_key`, ticket 77a0c330) ; '' : aucun ; absent : serveur d'avant. */
-  trigram?: string
   relations: number
   is_relation: boolean
   /** Relation : ses extrémités, `type/CLÉ`. */
@@ -2513,6 +2544,9 @@ export interface CartoObjectColumns {
   /** Par objet (`type/CLÉ`), ses valeurs non vides de ces propriétés. */
   values: Record<string, Record<string, unknown>>
   icons: Record<string, { label: string; svg: string }>
+  /** Ticket 16802124 : par objet, le label des valeurs de ses propriétés liées à un
+   *  référentiel qui a un `x-label` ; absent : la valeur s'affiche. Absent : serveur d'avant. */
+  labels?: Record<string, Record<string, string>>
 }
 
 /** Les champs calculés d'une relation précise (ticket 12892431) : propriétés et règle
@@ -2673,8 +2707,6 @@ export interface CartoObjectDetail {
   /** Standards de détail effectifs du type (`x-details`, tickets 2b16e67b, 53812186 et 2e089666) : plusieurs possibles, vide : aucun. */
   details?: CartoDetailStandard[]
   name: string
-  /** Trigramme (`_key`, ticket 77a0c330) ; '' : aucun ; absent : serveur d'avant. */
-  trigram?: string
   documentation: string
   properties: Record<string, unknown>
   source: CartoRef | null
@@ -2857,6 +2889,32 @@ export interface CartoView {
   [key: string]: unknown
 }
 
+/** Une case de relation d'un gabarit (epic bc81f597) : un type de relation et le sens
+ *  (l'objet est la source : `sortantes` ; la cible : `entrantes`). */
+export interface CartoGabaritCase {
+  relation: string
+  sens: string
+}
+
+/** Un gabarit des producteurs de contenu d'un type (epic bc81f597, ticket 47a22a91) : ce
+ *  qui est décoché et retitré ; `vus`, rangé par le serveur, est l'arbre du type au
+ *  dernier réglage. */
+export interface CartoGabarit {
+  nom: string
+  proprietes_decochees?: string[]
+  relations_decochees?: CartoGabaritCase[]
+  titres?: (CartoGabaritCase & { titre: string })[]
+  // Lignes au plus par section de relation ; absent : 200 (décision du 11/12/2026).
+  plafond_par_section?: number
+  vus?: { proprietes: string[]; relations: CartoGabaritCase[] }
+}
+
+/** L'arbre d'un type (ticket 5e7cb508) : ce qu'un gabarit peut contenir. */
+export interface CartoGabaritTree {
+  proprietes: { nom: string; libelle: string }[]
+  relations: (CartoGabaritCase & { titre_relation: string; titre_calcule: string })[]
+}
+
 /** La taille des blocs d'un treemap (ticket faf9d73f) : le nombre d'objets reliés par une
  *  relation, ou la valeur d'une propriété numérique de l'objet. */
 export type CartoTreemapSize =
@@ -2997,6 +3055,9 @@ export interface CartoLinkChoices {
      * (`referentiel` porte alors la cible) ; absent : un référentiel. */
     kind?: 'type' | 'domaine'
     title?: string
+    /** Ticket 16802124 : le référentiel a un label (`x-label`) ; les choix portent alors le
+     *  label en `label` et la clé en `hint`. Absent : serveur d'avant, ou une contrainte. */
+    labelled?: boolean
     choices: CartoLinkChoice[]
     truncated: boolean
   }[]
@@ -3006,8 +3067,6 @@ export interface CartoObjectBody {
   name: string
   documentation: string
   properties: Record<string, unknown>
-  /** Trigramme (ticket 77a0c330) : absent, le serveur garde celui de l'objet ; '' le retire. */
-  trigram?: string
 }
 
 export interface CartoTypePreview {
@@ -3137,12 +3196,24 @@ export interface CompanionAdmin {
   /** Champs manquants pour accepter (clés `fields.*`) ; vide : réglage complet. */
   missing: string[]
   callback_url: string
+  /** Délai sans activité après lequel une réponse est interrompue (ticket b44dd67c). */
+  turn_idle_minutes: number
+  /** Messages qui peuvent attendre leur tour pendant une réponse (ticket b44dd67c). */
+  queue_max: number
+}
+
+/** Bornes d'un réglage numérique, données par le serveur qui les fait respecter. */
+export interface CompanionBounds {
+  min: number
+  max: number
+  default: number
 }
 
 export interface CompanionsAdmin {
   companions: CompanionAdmin[]
   secrets: { slug: string; label: string }[]
   secret_category: string
+  turn_bounds: { turn_idle_minutes: CompanionBounds; queue_max: CompanionBounds }
 }
 
 /** Un rôle d'agent du catalogue (ticket 35bdf5ea) : un libellé, une description courte
@@ -3820,6 +3891,9 @@ export interface CompanionMessage {
   created_at: string
   /** Fichiers joints au message de la personne : nom et taille (le contenu n'est pas gardé). */
   attachments?: CompanionAttachmentInfo[]
+  /** Jamais envoyé au moteur (refusé, retiré de la file, abandonné : ticket b44dd67c) :
+   * montré avec son erreur, jamais rejoué au compagnon. */
+  unsent?: boolean
 }
 
 /** Un fichier joint, tel que la conversation le montre. */
@@ -3836,9 +3910,21 @@ export interface CompanionAttachment {
   encoding?: 'text' | 'base64'
 }
 
-/** Un fragment de la réponse, reçu au fil de l'eau (SSE). */
+/** Un fragment de la réponse, reçu au fil de l'eau (SSE). Un message envoyé pendant
+ * que le compagnon répond (ticket b44dd67c) reçoit d'abord `queued` (son rang dans la
+ * file), puis `started` quand son tour commence : deux événements sans numéro. */
 export interface CompanionEvent {
-  type: 'delta' | 'message' | 'tool_start' | 'tool_end' | 'confirm' | 'confirmed' | 'error' | 'done'
+  type:
+    | 'delta'
+    | 'message'
+    | 'tool_start'
+    | 'tool_end'
+    | 'confirm'
+    | 'confirmed'
+    | 'error'
+    | 'done'
+    | 'queued'
+    | 'started'
   text?: string
   tool?: string
   tool_call_id?: string
@@ -3849,6 +3935,8 @@ export interface CompanionEvent {
   destructive?: boolean
   /** Numéro du fragment dans le tour : la reprise après coupure part du suivant. */
   seq?: number
+  /** `queued` : le rang du message dans la file, 1 pour le prochain à partir. */
+  position?: number
 }
 
 /** Ce que la personne regarde quand elle écrit : l'écran, et l'objet sélectionné s'il y en a un. */
@@ -3864,24 +3952,36 @@ export interface CompanionContext {
  * `apiFetch`. Hors TanStack Query par nature (flux) : appelé depuis une mutation.
  * Une réponse illisible (page HTML 504 du proxy) ou perdue (coupure réseau, avant ou
  * pendant le flux) lève les mêmes erreurs nommées qu'`apiFetch` (ticket 00e3c301) :
- * le tour a pu aller au bout côté serveur, qui le stocke même interrompu. */
+ * le tour a pu aller au bout côté serveur, qui le stocke même interrompu.
+ * `onArrived` : appelé dès la réponse du serveur, avant son flux. Le message est alors
+ * accepté (tour lancé ou mis en attente) ou refusé (ticket b44dd67c). */
 async function streamCompanionMessage(
   id: string,
-  body: { text: string; context?: CompanionContext; attachments?: CompanionAttachment[] },
+  body: { text: string; context?: CompanionContext; attachments?: CompanionAttachment[]; client_turn_id?: string },
   onEvent: (event: CompanionEvent) => void,
+  onArrived?: () => void,
 ): Promise<void> {
   const response = await send(`/api/companions/${encodeURIComponent(id)}/messages`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   })
+  onArrived?.()
   await readEvents(response, onEvent)
 }
 
 /** La suite du dernier tour à partir du fragment `after` (08/12/2026) : le navigateur
- * revenu après une coupure reçoit les fragments manqués, puis le direct. */
-async function streamCompanionTurn(id: string, after: number, onEvent: (event: CompanionEvent) => void): Promise<void> {
-  const response = await send(`/api/companions/${encodeURIComponent(id)}/turn/events?after=${after}`, {})
+ * revenu après une coupure reçoit les fragments manqués, puis le direct. Avec
+ * `clientTurnId` (ticket b44dd67c) : la suite du tour envoyé sous cet identifiant, même
+ * s'il attend encore son tour. */
+async function streamCompanionTurn(
+  id: string,
+  after: number,
+  onEvent: (event: CompanionEvent) => void,
+  clientTurnId?: string,
+): Promise<void> {
+  const target = clientTurnId ? `&client_turn_id=${encodeURIComponent(clientTurnId)}` : ''
+  const response = await send(`/api/companions/${encodeURIComponent(id)}/turn/events?after=${after}${target}`, {})
   await readEvents(response, onEvent)
 }
 
@@ -3904,15 +4004,23 @@ async function readEvents(response: Response, onEvent: (event: CompanionEvent) =
   }
 }
 
-/** Le dernier tour de la personne avec un compagnon (08/12/2026). */
+/** Le dernier tour de la personne avec un compagnon (08/12/2026). Demandé par son
+ * identifiant (ticket b44dd67c) : `queued` tant qu'il attend son tour, `unknown` si le
+ * serveur ne le connaît pas (jamais arrivé, ou trop ancien). */
 export interface CompanionTurnState {
-  state: 'idle' | 'running' | 'done'
+  state: 'idle' | 'running' | 'done' | 'queued' | 'unknown'
   turn_id?: string
   /** L'identifiant donné par le navigateur à l'envoi : il y reconnaît son tour. */
   client_turn_id?: string
   text?: string
   attachments?: { name: string; size: number }[]
   events?: number
+  /** Faux : son tour n'a pas (encore) commencé (en attente, retiré de la file ou refusé). */
+  started?: boolean
+  /** `queued` : son rang dans la file, 1 pour le prochain à partir. */
+  position?: number
+  /** Sans identifiant : les messages qui attendent leur tour, le prochain d'abord. */
+  queue?: CompanionTurnState[]
 }
 
 /** Le paramétrage des inscriptions (ticket 1061cd69). */
@@ -5397,12 +5505,26 @@ export interface ReferentielDetail {
   proprietes?: Record<string, Record<string, unknown>>
   /** Les icônes qu'emploient les affichages par valeur ({code: {label, svg}}, ticket 1341837e). */
   icones?: Record<string, { label: string; svg: string }>
+  /** Les champs contraints dont le référentiel visé est absent ou à clé composée (modèle
+   *  venu de Git, ticket f3363062) : signalés, pas refusés à la lecture. */
+  constraint_problems?: ReferentielProblem[]
+}
+
+/** Les valeurs d'un référentiel visé par un champ contraint (ticket f3363062) : la clé,
+ *  enregistrée, et son label (`x-label`, null sans label). */
+export interface ReferentielChoices {
+  title: string
+  labelled: boolean
+  error: string | null
+  items: { key: string | number | boolean; label: string | null }[]
 }
 
 export interface SourceImpacts {
   assets: { path: string; enriched: boolean }[]
   contracts: { contract: string; name: string; kind: 'version' | 'document'; item: string }[]
-  datasets: { domain: string; label: string; dataset: string }[]
+  /** `asset` : l'asset dont vient le dataset (relatif à `assets/`) ; `convertible` : dérivé,
+   *  il peut devenir un dataset manuel à la suppression (ticket f131a8a5). */
+  datasets: { domain: string; label: string; dataset: string; asset: string; convertible: boolean }[]
 }
 
 export interface ReferentielProblem {
@@ -6021,7 +6143,10 @@ export const api = {
     apiFetch<{ ok: boolean }>('/api/mail/test', { method: 'POST', body: JSON.stringify({ to }) }),
   // Compagnons (epic « Compagnons ») : back-office (ticket b4ebfb45) et compagnons proposés.
   getCompanionsAdmin: () => apiFetch<CompanionsAdmin>('/api/admin/companions'),
-  saveCompanionSettings: (id: string, body: { client_id: string; secret_slug: string | null }) =>
+  saveCompanionSettings: (
+    id: string,
+    body: { client_id: string; secret_slug: string | null; turn_idle_minutes?: number; queue_max?: number },
+  ) =>
     apiFetch<CompanionsAdmin>(`/api/admin/companions/${encodeURIComponent(id)}/settings`, {
       method: 'PUT',
       body: JSON.stringify(body),
@@ -6148,7 +6273,10 @@ export const api = {
     apiFetch<void>(`/api/companions/${encodeURIComponent(id)}/conversation`, { method: 'DELETE' }),
   streamCompanionMessage,
   streamCompanionTurn,
-  getCompanionTurn: (id: string) => apiFetch<CompanionTurnState>(`/api/companions/${encodeURIComponent(id)}/turn`),
+  getCompanionTurn: (id: string, clientTurnId?: string) =>
+    apiFetch<CompanionTurnState>(
+      `/api/companions/${encodeURIComponent(id)}/turn${clientTurnId ? `?client_turn_id=${encodeURIComponent(clientTurnId)}` : ''}`,
+    ),
   decideCompanionWrite: (id: string, callId: string, accepted: boolean) =>
     apiFetch<void>(`/api/companions/${encodeURIComponent(id)}/confirmations/${encodeURIComponent(callId)}`, {
       method: 'POST',
@@ -6420,9 +6548,12 @@ export const api = {
       `/api/spaces/${spaceId}/branches/${branchId}/draft/leftover-raw`,
       { method: 'DELETE' },
     ),
-  deleteSource: (spaceId: string, branchId: string, slug: string) =>
+  // `convertAssets` : assets dont les datasets de domaine deviennent manuels (ticket
+  // f131a8a5) ; vide, la requête est celle d'avant, sans corps.
+  deleteSource: (spaceId: string, branchId: string, slug: string, convertAssets: string[] = []) =>
     apiFetch(`/api/spaces/${spaceId}/branches/${branchId}/sources/${slug}`, {
       method: 'DELETE',
+      ...(convertAssets.length > 0 ? { body: JSON.stringify({ convert_assets: convertAssets }) } : {}),
     }),
   // Rapport si la collecte finit vite ; sinon l'état « running » (202) à suivre
   // par getCollectStatus — la collecte continue côté serveur.
@@ -6834,6 +6965,40 @@ export const api = {
     apiFetch<{ vues: CartoView[]; revision: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}/vues`,
       { method: 'PUT', body: JSON.stringify({ vues }) },
+    ),
+  // Les gabarits des producteurs de contenu d'un type et l'arbre du type (epic bc81f597).
+  getCartoGabarits: (spaceId: string, branchId: string, slug: string) =>
+    apiFetch<{ gabarits: CartoGabarit[]; arbre: CartoGabaritTree }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}/gabarits`,
+    ),
+  saveCartoGabarits: (spaceId: string, branchId: string, slug: string, gabarits: CartoGabarit[]) =>
+    apiFetch<{ gabarits: CartoGabarit[]; arbre: CartoGabaritTree; revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}/gabarits`,
+      { method: 'PUT', body: JSON.stringify({ gabarits }) },
+    ),
+  // Contrôle des fiches sur la branche publiée et « Tout régénérer » dans le brouillon
+  // (ticket 79eb7c44) : un type, ou tout l'espace (`typeSlug` absent).
+  checkCartoFiches: (spaceId: string, branchId: string, typeSlug?: string) =>
+    apiFetch<CartoFichesCheck>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/fiches/controle${
+        typeSlug ? `?type=${encodeURIComponent(typeSlug)}` : ''
+      }`,
+    ),
+  regenerateCartoFiches: (spaceId: string, branchId: string, typeSlug?: string) =>
+    apiFetch<{ ecrites: string[]; supprimees: string[]; revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/fiches/regeneration`,
+      { method: 'POST', body: JSON.stringify({ type: typeSlug ?? null }) },
+    ),
+  // L'aperçu de la fiche d'un objet : `reglage` absent, le gabarit enregistré `nom`.
+  previewCartoFiche: (
+    spaceId: string,
+    branchId: string,
+    slug: string,
+    body: { objet: string; nom: string; reglage?: Omit<CartoGabarit, 'nom' | 'vus'> },
+  ) =>
+    apiFetch<{ fiche: string; tokens: number; chemin: string }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}/gabarits/apercu`,
+      { method: 'POST', body: JSON.stringify(body) },
     ),
   saveCartoPresentations: (spaceId: string, branchId: string, slug: string, presentations: CartoPresentation[]) =>
     apiFetch<{ presentations: CartoPresentation[]; revision: string | null }>(
@@ -7961,11 +8126,19 @@ export const api = {
       body: JSON.stringify({ expression, objet }),
     }),
   getReferentielValues: (spaceId: string, branchId: string, name: string) =>
-    apiFetch<{ values: Record<string, unknown>[]; count: number; conditions?: ConditionState[] }>(
+    apiFetch<{
+      values: Record<string, unknown>[]
+      count: number
+      conditions?: ConditionState[]
+      /** Référentiel visé → ses valeurs, pour les champs contraints (ticket f3363062). */
+      choices?: Record<string, ReferentielChoices>
+    }>(
       `/api/spaces/${spaceId}/branches/${branchId}/referentiels/${encodeURIComponent(name)}/valeurs`,
     ),
+  // `warnings` : valeurs absentes de leur référentiel visé mais déjà là (ticket f3363062),
+  // signalées sans bloquer l'enregistrement.
   verifyReferentielValues: (spaceId: string, branchId: string, name: string, values: Record<string, unknown>[]) =>
-    apiFetch<{ ok: boolean; problems: ReferentielProblem[] }>(
+    apiFetch<{ ok: boolean; problems: ReferentielProblem[]; warnings?: ReferentielProblem[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/referentiels/${encodeURIComponent(name)}/valeurs/verification`,
       { method: 'POST', body: JSON.stringify({ values }) },
     ),
@@ -8271,6 +8444,8 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ comment }),
     }),
+  publishProgress: (spaceId: string, branchId: string) =>
+    apiFetch<PublishProgress>(`/api/spaces/${spaceId}/branches/${branchId}/draft/publish/progress`),
   shelveDraft: (spaceId: string, branchId: string) =>
     apiFetch<{ shelved: number; shelf: { count: number; updated_at: string } | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/draft/shelve`,

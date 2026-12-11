@@ -38,9 +38,20 @@ from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.property_conditions import conditions_of, conditions_payloads
 from ossie_studio.property_display import needs_icons, used_icons
 from ossie_studio.referentiels import published
+from ossie_studio.referentiels.constraint_publication import referentiels_targeting
+from ossie_studio.referentiels.constraints import (
+    TargetIndex,
+    absent_problems,
+    check_targets,
+    choices,
+    model_problems,
+    refuse_new_absent,
+    targets_of,
+    validate_model_targets,
+)
 from ossie_studio.referentiels.errors import ReferentielError
 from ossie_studio.referentiels.model import dump_model, model_internal
-from ossie_studio.referentiels.model_change import adapt_values, preview
+from ossie_studio.referentiels.model_change import ModelPreview, adapt_values, preview
 from ossie_studio.referentiels.repo import (
     REFERENTIELS_DIR,
     Referentiel,
@@ -225,6 +236,7 @@ def _detail(
     readonly: bool,
     settings: dict[str, dict[str, Any]] | None = None,
     icons: dict[str, Any] | None = None,
+    constraint_problems: list[Any] | None = None,
 ) -> dict[str, object]:
     return {
         "name": ref.name,
@@ -240,6 +252,9 @@ def _detail(
         "proprietes": settings or {},
         # Les icônes qu'emploient les affichages par valeur (ticket 1341837e).
         "icones": icons or {},
+        # Ticket f3363062, critère 8 : un modèle venu de Git qui vise un référentiel absent
+        # (ou à clé composée) est signalé à la lecture ; seul son enregistrement est refusé.
+        "constraint_problems": [p.payload() for p in constraint_problems or []],
     }
 
 
@@ -335,11 +350,15 @@ async def get_referentiel(
     name: str,
 ) -> dict[str, object]:
     target = await referentiel_target(conn, crypto, workdir, space_id, branch_id, user)
-    ref, (settings, icons) = await read_in(
-        target, lambda root: (read_referentiel(root, name), _settings_and_icons(root, name))
-    )
+
+    def read(root: Path) -> tuple[Referentiel, Any, list[Any]]:
+        ref = read_referentiel(root, name)
+        return ref, _settings_and_icons(root, name), check_targets(root, name, ref.model)
+
+    found: tuple[Referentiel, Any, list[Any]] = await read_in(target, read)
+    ref, (settings, icons), broken = found
     touched = await _unpublished(conn, workdir, branch_id)
-    return _detail(ref, name in touched, False, settings, icons)
+    return _detail(ref, name in touched, False, settings, icons, broken)
 
 
 def _icons_payload(root: Path, name: str) -> dict[str, object]:
@@ -379,7 +398,16 @@ async def preview_model(
 ) -> dict[str, object]:
     """Ce que deviendraient les valeurs existantes avec ce modèle (rien n'est écrit)."""
     target = await referentiel_target(conn, crypto, workdir, space_id, branch_id, user)
-    ref: Referentiel = await read_in(target, lambda root: read_referentiel(root, name))
+    ref: Referentiel
+    problems: list[Any]
+    ref, problems = await read_in(
+        target,
+        lambda root: (read_referentiel(root, name), model_problems(root, name, body.model)),
+    )
+    if problems:
+        # Ticket f3363062 : un référentiel visé absent ou à clé composée se dit avant
+        # d'enregistrer, comme un problème de forme.
+        return ModelPreview(problems, len(ref.values), 0, {}).payload()
     # Le modèle actuel : l'aperçu reconnaît une propriété renommée comme le fera
     # l'enregistrement, au lieu d'annoncer la perte de ses valeurs (ticket a5d937cd).
     return preview(body.model, ref.values, ref.model).payload()
@@ -413,6 +441,10 @@ async def save_model(
         # ceux du fichier, qui suivent les renommages et retraits de propriétés ; un
         # contrôle mal réglé (ticket 2cdb871a) est refusé avant toute écriture.
         settings = model_settings_after(root, name, current.model, body.model, body.proprietes)
+        # Ticket f3363062 : les référentiels visés existent et ont une clé simple. Les
+        # valeurs déjà là ne sont pas revérifiées contre eux (elles seront signalées) :
+        # poser une contrainte ne fait pas refuser l'enregistrement du modèle.
+        validate_model_targets(root, name, body.model)
         # Avec le modèle actuel (ticket a5d937cd) : une propriété renommée garde sa
         # donnée sous son nouveau nom, par la même règle que les réglages ci-dessus ;
         # sans lui elle était retirée des valeurs, ou l'enregistrement refusé si elle
@@ -442,11 +474,20 @@ async def get_values(
     target = await referentiel_target(conn, crypto, workdir, space_id, branch_id, user)
     ref: Referentiel
     settings: dict[str, Any]
-    ref, settings = await read_in(
-        target, lambda root: (read_referentiel(root, name), read_model_settings(root, name))
-    )
+
+    def read(root: Path) -> tuple[Referentiel, dict[str, Any], dict[str, Any] | None]:
+        ref = read_referentiel(root, name)
+        # La liste de choix d'un champ contraint (ticket f3363062) : les clés et labels de
+        # chaque référentiel visé, lus ici une fois, pas à chaque champ ouvert.
+        offered = choices(root, name, ref.model, ref.values) if targets_of(ref.model) else None
+        return ref, read_model_settings(root, name), offered
+
+    found: tuple[Referentiel, dict[str, Any], dict[str, Any] | None] = await read_in(target, read)
+    ref, settings, offered = found
     values = sorted_values(ref.model, ref.values)
     out: dict[str, object] = {"values": values, "count": len(ref.values)}
+    if offered is not None:
+        out["choices"] = offered
     if conditions_of(settings):
         # Toute la liste en un appel au processus d'évaluation, attendu dans un fil
         # (ticket f285aac7) : la boucle du serveur continue de servir les autres.
@@ -466,11 +507,26 @@ async def verify_values(
     body: ValuesBody,
 ) -> dict[str, object]:
     """Les problèmes d'une liste de valeurs pour le modèle actuel, sans rien
-    écrire : chacun désigne la valeur (`index`) et le champ (`field`)."""
+    écrire : chacun désigne la valeur (`index`) et le champ (`field`). `warnings`, pour un
+    modèle à champs contraints (ticket f3363062) : les valeurs absentes de leur référentiel
+    visé qui étaient déjà là ; signalées, elles ne bloquent pas l'enregistrement."""
     target = await referentiel_target(conn, crypto, workdir, space_id, branch_id, user)
-    ref: Referentiel = await read_in(target, lambda root: read_referentiel(root, name))
-    problems = check_values(ref.model, body.values)
-    return {"ok": not problems, "problems": [p.payload() for p in problems]}
+
+    def check(root: Path) -> tuple[list[Any], list[Any] | None]:
+        ref = read_referentiel(root, name)
+        problems = check_values(ref.model, body.values)
+        if not targets_of(ref.model):
+            return problems, None
+        index = TargetIndex(root, (name, ref.model, body.values))
+        absent, kept = absent_problems(ref.model, body.values, ref.values, index)
+        return sorted(problems + absent), kept
+
+    checked: tuple[list[Any], list[Any] | None] = await read_in(target, check)
+    problems, warnings = checked
+    out: dict[str, object] = {"ok": not problems, "problems": [p.payload() for p in problems]}
+    if warnings is not None:
+        out["warnings"] = [p.payload() for p in warnings]
+    return out
 
 
 @router.put("/{name}/valeurs")
@@ -490,6 +546,9 @@ async def save_values(
 
     def write(root: Path) -> Referentiel:
         current = read_referentiel(root, name)
+        # Ticket f3363062 : une valeur nouvelle absente de son référentiel visé est
+        # refusée ; celle qui était déjà là passe (elle est signalée).
+        refuse_new_absent(root, name, current.model, body.values, current.values)
         return write_referentiel(root, name, current.model, body.values, create=False)
 
     ref: Referentiel
@@ -509,8 +568,9 @@ async def delete_referentiel_route(
 ) -> dict[str, object]:
     """Supprime le référentiel dans le brouillon (ticket e2518639). Refus
     « referentiel_in_use » tant qu'un type de la cartographie y lie une propriété :
-    le type deviendrait invalide. Les liens d'assets, eux, deviennent « cassés » et
-    sont signalés (ticket 8269c642) : ils ne bloquent pas."""
+    le type deviendrait invalide. Refus « referentiel_targeted » tant qu'un autre
+    référentiel le vise par une contrainte (ticket 6ee89aff). Les liens d'assets, eux,
+    deviennent « cassés » et sont signalés (ticket 8269c642) : ils ne bloquent pas."""
     target = await referentiel_target(conn, crypto, workdir, space_id, branch_id, user)
 
     def write(root: Path) -> None:
@@ -526,6 +586,14 @@ async def delete_referentiel_route(
         )
         if users:
             raise ReferentielError("referentiel_in_use", 409, name=name, types=", ".join(users))
+        # Décision 3 du ticket 6ee89aff (Gael : « oui sur tes choix ») : refusé tant que la
+        # contrainte existe, comme pour la cartographie ci-dessus ; le modèle qui le vise
+        # deviendrait invalide, et chacune de ses valeurs bloquerait la publication.
+        targeting = referentiels_targeting(root, name)
+        if targeting:
+            raise ReferentielError(
+                "referentiel_targeted", 409, name=name, referentiels=", ".join(targeting)
+            )
         delete_referentiel(root, name)
 
     _none: None

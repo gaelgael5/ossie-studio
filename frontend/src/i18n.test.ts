@@ -25,3 +25,21 @@ test('chaque code d’erreur a une traduction FR et EN', () => {
     expect(enErrors[code], `EN manque pour ${code}`).toBeTruthy()
   }
 })
+
+test('le constat « identifiant inutilisable » décrit la règle réellement appliquée (ticket 01a26e81)', () => {
+  // Le serveur refuse aussi espaces et caractères de contrôle (classifications,
+  // certifications) et un identifiant de tag hors de sa forme (segments en minuscules) :
+  // le texte ne doit pas promettre une règle plus large que le refus.
+  const frText = fr.translation.validation_governance_id_invalid
+  const enText = en.translation.validation_governance_id_invalid
+  expect(frText).toContain('{{id}}')
+  expect(frText).toMatch(/espace/)
+  expect(frText).toMatch(/contrôle/)
+  expect(frText).toMatch(/tag/)
+  expect(frText).toMatch(/minuscules/)
+  expect(enText).toContain('{{id}}')
+  expect(enText).toMatch(/space/)
+  expect(enText).toMatch(/control/)
+  expect(enText).toMatch(/tag/)
+  expect(enText).toMatch(/lowercase/)
+})

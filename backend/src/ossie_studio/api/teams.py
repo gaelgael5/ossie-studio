@@ -23,6 +23,7 @@ from ossie_studio.teams.service import (
     db_set_team_profile,
     db_team_bound_to_claim,
 )
+from ossie_studio.users.grants import resolve_team_profile_refusal
 
 log = structlog.get_logger(__name__)
 
@@ -163,6 +164,18 @@ async def set_team_profile(
         profile = await db_get_profile(conn, profile_id)
         if profile is None:
             raise ApiError("profile_not_found", status_code=404)
+        # Décision de Gael du 11/12/2026, ticket 2ea36fe8 : « il ne distribue jamais plus que
+        # ce qu'il a ». Retirer le profil d'une équipe ne donne rien : pas de garde.
+        refusal = await resolve_team_profile_refusal(conn, user, profile)
+        if refusal is not None:
+            log.warning(
+                "team_profile_refused",
+                reason=refusal,
+                team_id=str(team_id),
+                profile=str(profile_id),
+                author=user.email,
+            )
+            raise ApiError(refusal, status_code=403)
         # Décision de Gael, ticket ffdb14e7 : une inscription ne fait jamais un
         # administrateur. Une équipe d'arrivée qui recevrait ce profil le donnerait à chaque
         # compte créé par sa configuration ; le refus est ici, au moment où l'équipe le

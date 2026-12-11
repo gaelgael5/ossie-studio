@@ -46,6 +46,7 @@ from ossie_studio.governance.repo import GOVERNANCE_DIR
 from ossie_studio.governance.tag_rules import BUILTIN_PREFIX, _compiled, is_valid_rule_id
 from ossie_studio.repo_files import DiskFiles, RepoFiles
 from ossie_studio.roundtrip import write_yaml
+from ossie_studio.tree_guard import plain_path, read_plain_text
 
 RELATION_PROFILES_DIR = f"{GOVERNANCE_DIR}/relation-profiles"
 # À incrémenter quand le profil fourni change : les index se reconstruisent.
@@ -236,13 +237,15 @@ def all_profiles_from(files: RepoFiles) -> dict[str, RelationProfile]:
 
 
 def write_profile(root: Path, profile: RelationProfile) -> None:
-    target = root / profile_path(profile.id)
+    # Un dossier lié ferait supprimer (ou créer) hors de la vue (ticket 792a7773).
+    target = plain_path(root, root / profile_path(profile.id))
     target.parent.mkdir(parents=True, exist_ok=True)
     write_yaml(target, profile_document(profile))
 
 
 def delete_profile(root: Path, profile_id: str) -> bool:
-    target = root / profile_path(profile_id)
+    # Un dossier lié ferait supprimer (ou créer) hors de la vue (ticket 792a7773).
+    target = plain_path(root, root / profile_path(profile_id))
     if not target.is_file():
         return False
     target.unlink()
@@ -255,13 +258,14 @@ def fill(template: str, groups: dict[str, str]) -> str:
 
 def source_relation_profiles(root: Path, slug: str) -> list[str]:
     """Profils choisis par une source (`parameters.relation_profiles` de son
-    manifeste) ; [] si le manifeste est absent ou illisible."""
+    manifeste) ; [] si le manifeste est absent ou illisible. Ticket 2850728e : un
+    manifeste atteint par un lien symbolique compte comme absent (`read_plain_text`)."""
     from ossie_studio.sources.manifest import ManifestError, parse_manifest
     from ossie_studio.sources.paths import MANIFEST_FILENAME, SOURCES_DIR
 
     try:
         manifest = parse_manifest(
-            (root / SOURCES_DIR / slug / MANIFEST_FILENAME).read_text("utf-8")
+            read_plain_text(root, root / SOURCES_DIR / slug / MANIFEST_FILENAME)
         )
     except (OSError, UnicodeDecodeError, ManifestError):
         return []

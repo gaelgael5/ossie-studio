@@ -37,7 +37,15 @@ from ossie_studio.parsers.base import (
     PluginResult,
     matches_globs,
 )
-from ossie_studio.parsers.conventions import SchemaReadError, dump_schema, load_schema, schema_file
+from ossie_studio.parsers.conventions import (
+    TYPE_ARITY_KEY,
+    SchemaReadError,
+    dump_schema,
+    is_schema_name,
+    load_schema,
+    schema_file,
+    schema_key,
+)
 from ossie_studio.parsers.csharp_entrypoints import (
     CONTROLLER_BASES,
     HTTP_ATTRIBUTES,
@@ -991,7 +999,17 @@ def _ref_schema(
     key = _known_key(known, name, ref.arity)
     if key is not None:
         return {"$ref": schema_file(key)}, ref.nullable, False
-    return {"x-unresolved-type": name}, ref.nullable, False
+    return _unresolved(name, ref.arity), ref.nullable, False
+
+
+def _unresolved(name: str, arity: int) -> dict[str, Any]:
+    """Référence à un type d'un autre fichier : le nom tel qu'écrit, et le nombre
+    d'arguments de type s'il y en a (ticket 6cca030b) — le socle vise l'objet de cette
+    arité (`Result<int>` → `n-result-1`, pas `n-result`). Sans arité, le socle
+    comprend 0 pour une référence écrite en C#."""
+    return (
+        {"x-unresolved-type": name, TYPE_ARITY_KEY: arity} if arity else {"x-unresolved-type": name}
+    )
 
 
 def _member_schema(
@@ -1068,7 +1086,9 @@ def _build_schema(info: _Type, known: _Known) -> dict[str, Any]:
     if info.bases:
         bases = [(b, _known_key(known, b, info.base_arity.get(b, 0))) for b in info.bases]
         schema["allOf"] = [
-            {"$ref": schema_file(key)} if key is not None else {"x-unresolved-type": b}
+            {"$ref": schema_file(key)}
+            if key is not None
+            else _unresolved(b, info.base_arity.get(b, 0))
             for b, key in bases
         ]
     return schema
@@ -1087,7 +1107,9 @@ class CSharpParser:
     # blocs `#if`, types écrits avec leur namespace, `required` (ticket d7ae0640).
     # 1.7 : clés des namespaces imbriqués (`a-b-c`) et des génériques homonymes
     # (`n-result-1`), décision de Gael (ticket d7ae0640) : ces objets changent de clé.
-    version = f"1.7-ts{grammar_version('csharp')}"
+    # 1.8 : arité des références vers un autre fichier (`x-type-arity`, ticket 6cca030b),
+    # que le socle lit pour départager `Result` et `Result<T>` ; aucune clé ne change.
+    version = f"1.8-ts{grammar_version('csharp')}"
 
     def globs(self) -> list[str]:
         return list(_GLOBS)
@@ -1110,6 +1132,17 @@ class CSharpParser:
 
     def handles(self, path: str) -> bool:
         return matches_globs(_GLOBS, path)
+
+    def linked_destinations(self, destination: str) -> set[str]:
+        """La clé d'un générique suffixé (`n-result-1`) dépend de son homonyme non
+        générique (`n-result`), peut-être écrit dans un autre fichier (ticket 6cca030b) :
+        quand celui-ci change ou disparaît, le moteur relit le fichier du générique avec
+        lui. Une clé ordinaire terminée par un nombre (`api-2`) ne coûte au pire qu'une
+        relecture de plus."""
+        if not is_schema_name(destination):
+            return set()
+        base, sep, digits = schema_key(destination).rpartition("-")
+        return {schema_file(base)} if sep and base and digits.isdigit() else set()
 
     def parse(self, files: dict[str, bytes]) -> list[ParsedObject]:
         # Par (nom qualifié, arité) : deux parts d'une classe partielle ont la même
