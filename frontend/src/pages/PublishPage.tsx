@@ -57,6 +57,9 @@ import {
 
 type Translate = (key: string, options?: Record<string, unknown>) => string
 
+// Relecture de l'avancement pendant que « Publier » attend sa réponse (ticket cae6084d).
+const PROGRESS_POLL_MS = 500
+
 function reasonText(t: Translate, reason: string, readiness: PublishReadiness | undefined): string {
   const v = readiness?.validation
   if (reason === 'validation_errors' && v)
@@ -81,12 +84,24 @@ function publishErrorMessages(t: TFunction, err: unknown): string[] {
   return errorMessages(t, err)
 }
 
+/** Les fiches jointes au lot (epic bc81f597, ticket cae6084d) : écrites et supprimées ; rien
+ * quand la publication n'en change aucune. */
+function fichesText(t: TFunction, fiches: PublishResult['fiches']): string | null {
+  const parts = [
+    fiches?.written.length ? t('publishFichesWritten', { count: fiches.written.length }) : null,
+    fiches?.removed.length ? t('publishFichesRemoved', { count: fiches.removed.length }) : null,
+  ].filter((part): part is string => part !== null)
+  return parts.length > 0 ? t('publishFiches', { parts: parts.join(', ') }) : null
+}
+
 /** Ce que la publication a donné : fusionnée, PR ouverte (avec son lien), prête pour la fusion. */
 function PublishOutcome({ result }: { result: PublishResult }) {
   const { t } = useTranslation()
+  const fiches = fichesText(t, result.fiches)
   return (
     <div className="banner stack stack-tight" role="status">
       <span>{t(`publishDone_${result.outcome}`, { count: result.published, branch: result.branch })}</span>
+      {fiches ? <span>{fiches}</span> : null}
       {result.merge_refused ? <span>{t('publishMergeRefused', { reason: result.merge_refused })}</span> : null}
       {result.pull_request ? (
         <a href={result.pull_request.url} target="_blank" rel="noreferrer" className="link-strong">
@@ -94,6 +109,27 @@ function PublishOutcome({ result }: { result: PublishResult }) {
         </a>
       ) : null}
     </div>
+  )
+}
+
+/** L'étape visible pendant que « Publier » attend (ticket cae6084d, Gael : « Il faut que le
+ * publish soit bloqué le temps que ça finisse ») : l'avancement du calcul des fiches, relu
+ * tant que la réponse n'est pas arrivée. */
+function PublishProgressNote({ spaceId, branchId }: { spaceId: string; branchId: string }) {
+  const { t } = useTranslation()
+  const progress = useQuery({
+    queryKey: ['publish-progress', spaceId, branchId],
+    queryFn: () => api.publishProgress(spaceId, branchId),
+    refetchInterval: PROGRESS_POLL_MS,
+    gcTime: 0,
+  })
+  const step = progress.data?.step
+  return (
+    <p className="muted" role="status">
+      {step === 'fiches'
+        ? t('publishProgress_fiches', { done: progress.data?.done ?? 0, total: progress.data?.total ?? 0 })
+        : t('publishProgressRunning')}
+    </p>
   )
 }
 
@@ -542,6 +578,7 @@ export function PublishPage() {
               {t('publishButton')}
             </button>
           </div>
+          {publish.isPending ? <PublishProgressNote spaceId={spaceId} branchId={branchId} /> : null}
         </form>
         <aside className="panel stack stack-tight publish-golden-rule">
           <h2 className="section-title">{t('publishGoldenRuleTitle')}</h2>

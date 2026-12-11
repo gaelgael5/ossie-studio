@@ -397,6 +397,16 @@ export interface PublishResult {
   pull_request: { id: string; number: number; url: string; state: string } | null
   publication: PendingPublication
   merge_refused: string | null
+  /** Fiches des producteurs de contenu jointes au lot (epic bc81f597, ticket cae6084d) :
+   * écrites ou supprimées par rapport à la branche, et nombre de fiches calculées. */
+  fiches?: { written: string[]; removed: string[]; computed: number }
+}
+
+/** L'avancement de la publication en cours (ticket cae6084d) : `step` null hors publication. */
+export interface PublishProgress {
+  step: 'fiches' | null
+  done: number
+  total: number
 }
 
 export interface DraftSummary {
@@ -8375,6 +8385,8 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ comment }),
     }),
+  publishProgress: (spaceId: string, branchId: string) =>
+    apiFetch<PublishProgress>(`/api/spaces/${spaceId}/branches/${branchId}/draft/publish/progress`),
   shelveDraft: (spaceId: string, branchId: string) =>
     apiFetch<{ shelved: number; shelf: { count: number; updated_at: string } | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/draft/shelve`,

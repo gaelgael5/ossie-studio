@@ -523,6 +523,7 @@ ERROR_CODES: tuple[str, ...] = (
     "carto_property_exists",
     "publish_in_progress",
     "publish_not_ready",
+    "publish_fiche_failed",
     "branch_changed_conflict",
     "publish_credential_rejected",
     "shelve_not_allowed",
