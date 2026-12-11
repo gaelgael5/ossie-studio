@@ -416,3 +416,40 @@ async def test_erreur_de_requete_traduite_et_connexion_fermee(
         await _call(operation)
     assert exc.value.code == "db_query_failed" and exc.value.__cause__ is None
     assert driver.connection is not None and driver.connection.closed
+
+
+# --- Ticket 098123c3 (décision de Gael du 11/12/2026) : lecture du catalogue bornée ------
+
+
+async def test_requete_de_catalogue_trop_longue_code_stable_et_connexion_fermee(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Le délai est donné au pilote (délai de requête de la connexion ODBC, `timeout`) ;
+    une requête qui le dépasse (SQLSTATE HYT00) donne `collect_catalog_timeout`."""
+    from ossie_studio.databases import sqlserver
+    from ossie_studio.databases.sqlserver import SqlServerEngine
+
+    driver = _FakeDriver(
+        query_failure="[HYT00] [Microsoft][ODBC Driver 18 for SQL Server]Query timeout "
+        "expired (0) (SQLExecDirectW)"
+    )
+    monkeypatch.setattr(sqlserver, "_driver", lambda: driver)
+    with pytest.raises(DbEngineError) as exc:
+        await SqlServerEngine().read_catalog(
+            _PARAMS, "secret", schemas=None, exclusions=None, query_timeout=42
+        )
+    assert exc.value.code == "collect_catalog_timeout" and exc.value.__cause__ is None
+    assert driver.connection is not None and driver.connection.closed
+    assert driver.connection.timeout == 42
+
+
+async def test_lecture_du_catalogue_delai_par_defaut_dix_minutes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ossie_studio.databases import sqlserver
+    from ossie_studio.databases.sqlserver import SqlServerEngine
+
+    driver = _FakeDriver()
+    monkeypatch.setattr(sqlserver, "_driver", lambda: driver)
+    await SqlServerEngine().read_catalog(_PARAMS, "secret", schemas=None, exclusions=None)
+    assert driver.connection is not None and driver.connection.timeout == 600

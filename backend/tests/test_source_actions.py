@@ -46,3 +46,12 @@ def test_raw_retire_pendant_la_collecte_refus_nomme_et_non_echec_generique() -> 
     error = collect_error(RAW_REMOVED)
     assert (error.code, error.status, error.args_dict) == ("collect_raw_removed", 409, {})
     assert collect_error("autre").code == "collect_failed"
+
+
+def test_lecture_du_catalogue_trop_longue_refus_nomme() -> None:
+    """Ticket 098123c3 (décision de Gael du 11/12/2026) : code stable, pas
+    `collect_failed`."""
+    from ossie_studio.sources.source_actions import collect_error
+
+    error = collect_error("collect_catalog_timeout")
+    assert (error.code, error.status, error.args_dict) == ("collect_catalog_timeout", 504, {})

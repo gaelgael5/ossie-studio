@@ -269,6 +269,40 @@ def test_regle_schema_sql_ecarte_les_objets_du_schema_dans_les_deux_lectures(
     assert hidden["app-orders.schema.yaml"] == (False, "")
 
 
+def test_regle_schema_sql_ecarte_les_tables_d_un_projet_sql_server(tmp_path: Path) -> None:
+    """Ticket 2d89ce07 (décision de Gael du 11/12/2026) : une table `STAGING.ORDERS`
+    d'un projet SQL Server (source Git) est écartée par une règle « Schéma SQL » de
+    motif `STAGING` ; `APP.ORDERS` ne l'est pas. Le parseur écrit le schéma dans le
+    schéma raw (`x-db-schema`) ; les deux lectures de l'Explorateur et la curation l'y
+    lisent."""
+    rule = {"target": "sql-schema", "kind": "glob", "pattern": "STAGING"}
+    raw = "sources/db/raw"
+    files = {
+        "sources/db/manifest.yaml": _manifest("db", triage=[rule]),
+        f"{raw}/db.staging.orders.schema.yaml": _schema(
+            "ORDERS", kind="table",
+            **{"$id": "db.staging.orders.schema.yaml", "x-db-schema": "STAGING"},
+        ),
+        f"{raw}/db.app.orders.schema.yaml": _schema(
+            "ORDERS", kind="table", **{"$id": "db.app.orders.schema.yaml", "x-db-schema": "app"}
+        ),
+    }  # fmt: skip
+    _write(tmp_path, files)
+    from_files = build_source_index(tmp_path, "db", "kind")
+    badges = {
+        o.file: (o.badges, o.excluded_by) for f in from_files.folders.values() for o in f.objects
+    }
+    assert badges == {
+        "db.staging.orders.schema.yaml": ((BADGE_EXCLUDED,), "sql-schema glob: STAGING"),
+        "db.app.orders.schema.yaml": ((), ""),
+    }
+    source = IndexedSources(_indexed(tmp_path)).source("db")
+    from_facts = {o.file: (o.badges, o.excluded_by) for o in source.entries().objects}
+    assert from_facts == badges
+    rules = source.tri_rules()
+    assert [o.path for o in source.curation(rules, False)] == ["db.app.orders.schema.yaml"]
+
+
 def test_badges_nouveau_et_modifie_par_rapport_a_la_tete_publiee(tmp_path: Path) -> None:
     """Un seul index (ticket ae14a99b) : l'écart se mesure entre la vue et la vue publiée
     de l'index des documents."""

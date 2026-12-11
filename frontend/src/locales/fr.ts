@@ -7606,6 +7606,9 @@ export const fr = {
     collectNoChange: 'Aucun changement',
     collectErrorsCount: '{{count}} en erreur',
     latestCollection: 'Dernière collecte',
+    collectPartial: 'Réussie avec erreurs',
+    collectPartialHint:
+      'Une partie de la collecte s’est arrêtée sur une erreur imprévue : le reste est inscrit. Voir les lignes en erreur.',
     stepBranchUpToDate: 'Branche de travail à jour',
     stepBranchUpToDateDetail: 'La branche regardée est alignée sur la forge.',
     stepSourceDescended: 'Source descendue',
@@ -8300,6 +8303,8 @@ export const fr = {
         'Collecte abandonnée : le raw de cette source a été retiré pendant qu’elle tournait (source supprimée dans un brouillon). Rien n’a été écrit.',
       collect_source_changed:
         'Collecte abandonnée : des fichiers du code descendu ont disparu pendant leur lecture (une autre opération modifiait la copie de la source). Rien n’a été écrit ; relancez la collecte.',
+      collect_catalog_timeout:
+        'Collecte arrêtée : une requête de lecture du catalogue de la base a dépassé le délai autorisé (réglage du serveur). Rien n’a été écrit ; réduisez les schémas collectés ou faites allonger le délai par l’administrateur.',
       collect_stop_too_late:
         'La collecte inscrit déjà son résultat : elle ne peut plus être arrêtée et se termine dans un instant.',
       source_collected_with_other_settings:

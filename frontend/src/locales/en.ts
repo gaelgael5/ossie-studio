@@ -7594,6 +7594,9 @@ export const en = {
     collectNoChange: 'No change',
     collectErrorsCount: '{{count}} in error',
     latestCollection: 'Latest collection',
+    collectPartial: 'Succeeded with errors',
+    collectPartialHint:
+      'Part of the collection stopped on an unexpected error: the rest is recorded. See the lines in error.',
     stepBranchUpToDate: 'Work branch up to date',
     stepBranchUpToDateDetail: 'The viewed branch is aligned with the forge.',
     stepSourceDescended: 'Source downloaded',
@@ -8284,6 +8287,8 @@ export const en = {
         'Collection abandoned: the raw of this source was removed while it was running (source deleted in a draft). Nothing was written.',
       collect_source_changed:
         'Collection abandoned: files of the downloaded code disappeared while they were being read (another operation was changing the source copy). Nothing was written; run the collection again.',
+      collect_catalog_timeout:
+        'Collection stopped: a query reading the database catalogue exceeded the allowed time (server setting). Nothing was written; collect fewer schemas or ask the administrator to extend the time limit.',
       collect_stop_too_late:
         'The collection is already recording its result: it can no longer be stopped and will finish shortly.',
       source_collected_with_other_settings:

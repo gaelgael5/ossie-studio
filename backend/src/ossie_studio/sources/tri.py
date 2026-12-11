@@ -30,9 +30,13 @@ _RULE_KEYS = {"target", "pattern", "kind", "label"}
 # ne peut pas servir (ticket ad8e0181) : il garde bien le point depuis le ticket 37a9e957
 # (`raw.sales-orders`), mais chaque nom y est passé par `_slug` (casse et ponctuation
 # perdues : `RAW_SALES` y devient `raw-sales`) et un nom peut lui-même contenir un
-# point. Le manifeste garde le nom exact du catalogue. L'écrire dans raw changerait le
-# format : décision laissée à Gael.
+# point. Le manifeste garde le nom exact du catalogue.
 SQL_SCHEMA_KEY = "x-sql-schema"
+# Un projet SQL Server (source Git) n'a pas de manifeste de base : son parseur écrit le
+# schéma SQL de chaque table et vue dans son schéma raw, tel que le projet l'écrit
+# (ticket 2d89ce07, décision de Gael du 11/12/2026). Pour une base, `SQL_SCHEMA_KEY`
+# reste la seule lue (le format raw des bases ne change pas).
+DB_SCHEMA_KEY = "x-db-schema"
 
 # Ticket 7d4d4efa, d'après la décision de Gael du 9 décembre 2026 pour les motifs de la
 # gouvernance (ticket a25d5ee4) : un motif `regex` passe par RE2, en temps linéaire. Avec
@@ -170,10 +174,11 @@ def with_sql_schema(schema: dict[str, Any], sql_schema: str) -> dict[str, Any]:
 
 
 def _sql_schema_of(schema: dict[str, Any]) -> str:
-    """Nom du schéma SQL d'un objet, tel que le catalogue le donne ; "" quand il n'est
-    pas connu (objet d'une source Git, asset dont le brut a disparu) : la règle ne s'y
-    applique alors pas, plutôt que de deviner un nom dans le `$id`."""
-    return str(schema.get(SQL_SCHEMA_KEY) or "")
+    """Nom du schéma SQL d'un objet, tel que le catalogue ou le projet SQL Server le
+    donne ; "" quand il n'est pas connu (autre objet d'une source Git, projet collecté
+    avant que son parseur n'écrive `x-db-schema`, asset dont le brut a disparu) : la
+    règle ne s'y applique alors pas, plutôt que de deviner un nom dans le `$id`."""
+    return str(schema.get(SQL_SCHEMA_KEY) or schema.get(DB_SCHEMA_KEY) or "")
 
 
 def _object_values(schema: dict[str, Any], target: str) -> list[str]:

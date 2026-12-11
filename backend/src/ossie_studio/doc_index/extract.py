@@ -96,8 +96,10 @@ from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 # types pour prévenir un doublon dans la fenêtre « Ajouter un type » (ticket 68e9dbd1).
 # 29 : pris par les fiches des producteurs de contenu (`carto_fiche`, ticket 47a22a91, sur
 # leur branche). 30 : le trigramme des objets est retiré (ticket cbd86bc0) ; la nouvelle
-# version fait réindexer chaque vue, dont les objets perdent le champ.
-INDEXER_VERSION = 30
+# version fait réindexer chaque vue, dont les objets perdent le champ. 31 : schéma SQL
+# d'une table d'un projet SQL Server (`x-db-schema`) gardé dans les faits d'un schéma
+# raw, pour la règle de tri « Schéma SQL » (ticket 2d89ce07).
+INDEXER_VERSION = 31
 
 ANY_TYPE = "*"
 

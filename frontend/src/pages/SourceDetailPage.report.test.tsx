@@ -112,3 +112,22 @@ describe('ReportCard — org Salesforce', () => {
     expect(screen.queryByText(/Org lue/)).not.toBeInTheDocument()
   })
 })
+
+// Décision de Gael du 11/12/2026 (ticket 80ff1256) : une collecte dont un parseur ou une
+// étape s'est arrêté sur une erreur imprévue est « réussie avec erreurs », badge sur la
+// dernière collecte ; le code de retour de l'API ne change pas.
+describe('ReportCard — réussie avec erreurs', () => {
+  it.each(['plugin_crashed', 'step_crashed'])('badge quand le compte rendu porte %s', (cause) => {
+    renderReport({ ...REPORT, errors: [...REPORT.errors, { source: 'csharp-modules', cause, detail: 'boum' }] })
+    const badge = screen.getByText('Réussie avec erreurs')
+    expect(badge).toHaveAttribute(
+      'title',
+      'Une partie de la collecte s’est arrêtée sur une erreur imprévue : le reste est inscrit. Voir les lignes en erreur.',
+    )
+  })
+
+  it('pas de badge pour des fichiers en erreur ordinaires, ni sans erreur', () => {
+    renderReport(REPORT)
+    expect(screen.queryByText('Réussie avec erreurs')).not.toBeInTheDocument()
+  })
+})

@@ -14,6 +14,12 @@ Content — the **whole list** of rules (an empty list: none). Each rule:
 - `kind`: `glob` or `regex` (a regex must compile);
 - `label` (optional): why the rule exists, shown on screen.
 
+`sql-schema` matches the SQL schema of an object, ignoring case (`staging` sets aside
+`STAGING`, `Staging`...). It applies to the tables and views of a database source and to
+those of a SQL Server project (`.sqlproj`, Git source), whose schema raw carries
+`x-db-schema`. It sets nothing aside elsewhere, nor in a SQL Server project collected
+before its parser wrote `x-db-schema` (the next collection rereads it).
+
 `write_documents` replaces the list (version required: the rules always exist, empty or not);
 `patch_document` changes one rule (`$[0].pattern`). The rules of a source are never deleted:
 write an empty list.

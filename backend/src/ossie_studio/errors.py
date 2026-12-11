@@ -186,6 +186,8 @@ ERROR_CODES: tuple[str, ...] = (
     "collect_raw_removed",
     # Fichier du code descendu disparu pendant la lecture : rien d'écrit (ticket 96ac63ca).
     "collect_source_changed",
+    # Requête de lecture du catalogue d'une base au-delà du délai (ticket 098123c3).
+    "collect_catalog_timeout",
     # Arrêt demandé quand la collecte inscrit déjà son résultat (ticket 3abe7ca7).
     "collect_stop_too_late",
     # Même nom, autres réglages qu'une source collectée dans l'espace (ticket e59f8a26).

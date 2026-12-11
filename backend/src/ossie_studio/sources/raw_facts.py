@@ -72,10 +72,11 @@ from ossie_studio.sources.tri import TriRule, compile_rules, with_sql_schema
 EXTEND_SUFFIX = ".extend.yaml"
 VIEW_SUFFIX = ".view.yaml"
 # Ce que lisent l'état de rétention (noms des propriétés) et les règles de tri
-# (`_object_values` : titre, `$id`, nature, fichiers d'origine) d'un schéma. Le schéma
-# SQL que lit aussi la règle « Schéma SQL » n'est pas une clé du schéma raw : il est
-# ajouté à la lecture (`IndexedSource.raw_docs`).
-_REDUCED_KEYS = ("title", "$id", "x-kind", "x-source")
+# (`_object_values` : titre, `$id`, nature, fichiers d'origine, schéma SQL d'une table
+# d'un projet SQL Server, `x-db-schema`, ticket 2d89ce07) d'un schéma. Le schéma SQL
+# d'un objet d'une base n'est pas une clé du schéma raw : il est ajouté à la lecture
+# (`IndexedSource.raw_docs`).
+_REDUCED_KEYS = ("title", "$id", "x-kind", "x-source", "x-db-schema")
 
 
 # --- Les faits d'un fichier --------------------------------------------------------------

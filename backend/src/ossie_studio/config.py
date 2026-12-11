@@ -71,6 +71,11 @@ class Settings(BaseSettings):
     # abandonne le transfert. Variables SOURCE_GIT_TIMEOUT_SECONDS, SOURCE_GIT_STALL_SECONDS.
     source_git_timeout_seconds: float = 3600.0
     source_git_stall_seconds: int = 120
+    # Lecture du catalogue d'une source base (ticket 098123c3, décision de Gael du
+    # 11/12/2026) : durée maximale d'une requête (secondes), donnée au pilote. Au-delà,
+    # la collecte échoue (`collect_catalog_timeout`). Variable
+    # COLLECT_CATALOG_TIMEOUT_SECONDS.
+    collect_catalog_timeout_seconds: float = 600.0
 
     # PDF de contrat déjà produits (ticket 8fd811ef) : taille maximale gardée en mémoire
     # (octets) ; au-delà, les moins récemment servis sont écartés. 0 : aucun PDF gardé.

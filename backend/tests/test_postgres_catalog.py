@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import os
 import uuid
 from collections.abc import AsyncIterator
@@ -278,3 +279,65 @@ async def test_list_structure_requete_refusee_code_nomme_connexion_fermee(
     assert conn.closed
     assert exc.value.__cause__ is None and exc.value.__suppress_context__
     assert "texte du serveur" not in str(exc.value)
+
+
+# --- Ticket 098123c3 (décision de Gael du 11/12/2026) : lecture du catalogue bornée ------
+
+
+async def test_requete_de_catalogue_trop_longue_code_stable_et_requete_annulee(
+    catalog_db: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Une requête de catalogue qui ne rend pas échoue au bout du délai, donné au pilote
+    (`command_timeout` d'asyncpg) : code `collect_catalog_timeout`, et la requête est
+    annulée sur le serveur (plus rien ne tourne pour la collecte)."""
+    import time
+
+    async def slow_targets(self, conn, schemas, exclusions, read):
+        await conn.fetch("SELECT pg_sleep(30) AS lente_098123c3")
+        return []
+
+    monkeypatch.setattr(PostgresEngine, "_target_schemas", slow_targets)
+    params, password = _params(ADMIN_DSN, catalog_db)
+    started = time.monotonic()
+    with pytest.raises(DbEngineError) as exc:
+        await PostgresEngine().read_catalog(
+            params, password, schemas=None, exclusions=None, query_timeout=0.5
+        )
+    assert exc.value.code == "collect_catalog_timeout" and exc.value.__cause__ is None
+    assert time.monotonic() - started < 10
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        for _ in range(50):
+            running = await admin.fetchval(
+                "SELECT count(*) FROM pg_stat_activity "
+                "WHERE query LIKE '%lente_098123c3%' AND pid <> pg_backend_pid()"
+            )
+            if running == 0:
+                break
+            await asyncio.sleep(0.1)
+    finally:
+        await admin.close()
+    assert running == 0
+
+
+async def test_lecture_du_catalogue_delai_par_defaut_dix_minutes(
+    catalog_db: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Sans délai donné, la lecture du catalogue est bornée à 10 minutes par requête ;
+    la vérification de la connexion garde son propre délai."""
+    from ossie_studio.databases import postgres
+    from ossie_studio.databases.base import CATALOG_QUERY_TIMEOUT_SECONDS
+
+    assert CATALOG_QUERY_TIMEOUT_SECONDS == 600
+    seen: list[object] = []
+    real_connect = postgres.asyncpg.connect
+
+    async def spy(*args: object, **kwargs: object) -> asyncpg.Connection:
+        seen.append(kwargs.get("command_timeout"))
+        return await real_connect(*args, **kwargs)
+
+    monkeypatch.setattr(postgres.asyncpg, "connect", spy)
+    await _read(catalog_db)
+    params, password = _params(ADMIN_DSN, catalog_db)
+    await PostgresEngine().verify(params, password)
+    assert seen == [600, None]

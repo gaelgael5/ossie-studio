@@ -762,7 +762,10 @@ class SqlServerProjectParser:
     # 28c3041c) ; les projets déjà collectés sont relus pour retrouver ces tables.
     # 1.6 : clés qui gardent les points entre projet, schéma et objet (ticket 37a9e957,
     # décision de Gael du 11/12/2026) : toutes les tables et vues changent de fichier.
-    version = f"1.6-sqlglot{_pkg_version('sqlglot')}"
+    # 1.7 : le schéma SQL de chaque table et vue est écrit dans son schéma raw
+    # (`x-db-schema`, ticket 2d89ce07, décision de Gael du 11/12/2026) : la règle de tri
+    # « Schéma SQL » s'applique aux projets déjà collectés une fois relus.
+    version = f"1.7-sqlglot{_pkg_version('sqlglot')}"
 
     def globs(self) -> list[str]:
         return list(_GLOBS)
@@ -1225,7 +1228,14 @@ def _normalized(obj: _Obj, json_cols: dict[str, str], project: str) -> dict[str,
         if marker not in seen:
             seen.add(marker)
             sources.append(s)
-    extra: dict[str, Any] = {"x-engine": "sqlserver", "x-source": sources}
+    # Le schéma SQL tel que le projet l'écrit (`[STAGING]`, `app`), sans le nom du
+    # projet : la règle de tri « Schéma SQL » le lit (ticket 2d89ce07). La clé de
+    # l'objet ne peut pas servir : chaque nom y est passé par `_slug`.
+    extra: dict[str, Any] = {
+        "x-engine": "sqlserver",
+        "x-db-schema": obj.schema,
+        "x-source": sources,
+    }
     # Une clé étrangère vise une table de **sa** base, donc de son projet (critère 3 du
     # ticket 1986dd5d) : `x-references.table` porte le nom du projet (`A.dbo.Client`).
     # L'explorateur et les domaines retrouvent la cible par `sql_extract.table_keys`

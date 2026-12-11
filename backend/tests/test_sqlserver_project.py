@@ -342,9 +342,10 @@ def test_split_batches() -> None:
 
 
 def test_version_inclut_sqlglot() -> None:
-    # 1.6 : clés qui gardent les points entre projet, schéma et objet (ticket 37a9e957) ;
-    # les projets déjà collectés sont relus une fois, chaque table change de fichier.
-    assert SqlServerProjectParser().version.startswith("1.6-sqlglot")
+    # 1.7 : schéma SQL écrit dans le schéma raw (`x-db-schema`, ticket 2d89ce07) ; les
+    # projets déjà collectés sont relus une fois pour que la règle « Schéma SQL » s'y
+    # applique.
+    assert SqlServerProjectParser().version.startswith("1.7-sqlglot")
 
 
 def test_index_ecrit_en_anglais_et_version_1_relue() -> None:
@@ -940,3 +941,22 @@ def test_deux_tables_d_un_projet_de_meme_cle_collision_signalee() -> None:
         ("db/A.sql", "key_collision"),
         ("db/B.sql", "key_collision"),
     ]
+
+
+def test_schema_sql_ecrit_dans_le_schema_raw_tel_que_le_projet_l_ecrit() -> None:
+    """Ticket 2d89ce07 (décision de Gael du 11/12/2026) : le nom exact du schéma SQL
+    d'une table ou d'une vue est écrit dans son schéma raw (`x-db-schema`), pour la
+    règle de tri « Schéma SQL »."""
+    files = {
+        "db/db.sqlproj": _PROJ,
+        "db/Commande.sql": "CREATE TABLE [STAGING].[Commande] ([Id] INT NOT NULL);",
+        "db/Client.sql": "CREATE TABLE app.Client ([Id] INT NOT NULL);",
+        "db/V.sql": "CREATE VIEW Ventes.Vue AS SELECT c.[Id] FROM app.Client c;",
+    }
+    result = _run(files)
+    assert result.errors == []
+    schemas = _schemas(result)
+    assert schemas["db.staging.commande.schema.yaml"]["x-db-schema"] == "STAGING"
+    assert schemas["db.app.client.schema.yaml"]["x-db-schema"] == "app"
+    assert schemas["db.ventes.vue.schema.yaml"]["x-db-schema"] == "Ventes"
+

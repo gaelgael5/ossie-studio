@@ -272,6 +272,9 @@ export function SourceDetailPage() {
   )
 }
 
+/** Causes d'un arrêt imprévu (parseur, étape après les parseurs), ticket d9de1dd8. */
+const CRASH_CAUSES = new Set(['plugin_crashed', 'step_crashed'])
+
 export function ReportCard({
   report,
   rawExplorerHref,
@@ -282,6 +285,10 @@ export function ReportCard({
   const { t } = useTranslation()
   const notes = report.notes ?? []
   const usage = report.api_usage ?? null
+  // Décision de Gael du 11/12/2026 (ticket 80ff1256) : un parseur ou une étape arrêté
+  // sur une erreur imprévue rend la collecte « réussie avec erreurs » (le reste est
+  // inscrit) ; les fichiers en erreur ordinaires ne comptent pas.
+  const crashed = report.errors.some((e) => CRASH_CAUSES.has(e.cause))
   const step = (label: string, detail: string) => (
     <div style={{ marginBottom: 8 }}>
       <strong>{'✓ '}{label}</strong>
@@ -297,7 +304,17 @@ export function ReportCard({
   )
   return (
     <div className="panel">
-      <p className="panel-label">{t('latestCollection')}</p>
+      <p className="panel-label">
+        {t('latestCollection')}
+        {crashed ? (
+          <>
+            {' '}
+            <span className="pill text-danger" title={t('collectPartialHint')}>
+              {t('collectPartial')}
+            </span>
+          </>
+        ) : null}
+      </p>
       {step(t('stepBranchUpToDate'), t('stepBranchUpToDateDetail'))}
       {/* Org Salesforce (ticket 8ee7db0e) : pas de commit, mais des appels d'API
           comptés sur le quota quotidien de l'org. */}
