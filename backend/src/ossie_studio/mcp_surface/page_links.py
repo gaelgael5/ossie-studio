@@ -58,6 +58,8 @@ ROUTES: tuple[PageRoute, ...] = (
     PageRoute("processus", "/cartographie/processus/{key}"),
     PageRoute("decision", "/cartographie/decisions/{key}"),
     PageRoute("sequence", "/cartographie/sequences/{key}"),
+    # La fiche produite d'un objet (epic bc81f597) mène à la page de son objet.
+    PageRoute("carto_fiche", "/cartographie/objets/{type}/{key}"),
     PageRoute("referentiel_modele", "/referentiels/{referentiel}"),
     PageRoute("referentiel_valeur", "/referentiels/{referentiel}"),
     PageRoute("tag", "/governance/tags"),
@@ -145,8 +147,30 @@ def page_document(path: str) -> dict[str, Any] | None:
 def absolute(ctx: PrimitiveContext, path: str, space_slug: str | None) -> str | None:
     """L'adresse à cliquer : l'adresse publique de l'application, le chemin et l'espace.
     Sans adresse publique réglée, None (le chemin seul est rendu)."""
-    base = (getattr(ctx.state.settings, "public_base_url", "") or "").strip().rstrip("/")
+    base = _base(getattr(ctx.state.settings, "public_base_url", ""))
     return f"{base}{_with_space(path, space_slug)}" if base else None
+
+
+def page_url(public_base_url: str | None, path: str, space_slug: str | None) -> str:
+    """L'adresse d'une page à écrire dans un document produit (fiche d'un producteur de
+    contenu, epic bc81f597) : comme `absolute` ; sans adresse publique réglée, le chemin
+    et l'espace seuls."""
+    return f"{_base(public_base_url)}{_with_space(path, space_slug)}"
+
+
+def carto_object_url(
+    public_base_url: str | None, space_slug: str | None, type_slug: str, key: str
+) -> str:
+    """L'adresse de la page d'un objet de la cartographie, à écrire dans un document
+    produit (`page_url`)."""
+    path = document_path("carto_objet", {"type": type_slug, "key": key})
+    if path is None:  # pragma: no cover - la route est déclarée plus haut
+        raise LookupError("carto_objet")
+    return page_url(public_base_url, path, space_slug)
+
+
+def _base(public_base_url: str | None) -> str:
+    return (public_base_url or "").strip().rstrip("/")
 
 
 def _with_space(path: str, space_slug: str | None) -> str:

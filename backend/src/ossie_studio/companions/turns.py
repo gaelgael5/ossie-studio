@@ -17,7 +17,14 @@ serveur (ticket b44dd67c, Gael le 10/12/2026 : « Faire attendre le second »), 
 tout seul, dans l'ordre d'arrivée, une fois le tour précédent fini et rangé — même si le
 navigateur s'est fermé entre-temps, comme un tour déjà lancé (citation ci-dessus). Son
 flux commence par `queued`, puis `started` quand son tour commence ; la file est bornée
-(`MAX_WAITING`).
+(réglage `queue_max` du compagnon, `MAX_WAITING` par défaut).
+
+Un tour qui ne reçoit plus aucune activité pendant le délai réglé dans le back-office du
+compagnon (`turn_idle_minutes`) se termine en erreur (`companion_turn_stalled`), se range
+comme tout tour, et la file repart (retours de Gael du 11/12/2026). L'activité, c'est
+chaque fragment du tour (texte, appel ou résultat d'outil, demande de confirmation…) et
+chaque outil d'Ossie qui s'exécute pour la personne avec ce compagnon (`tool_running`).
+Pas une durée totale : un long travail actif n'est jamais coupé.
 
 Le dernier tour lancé reste consultable jusqu'au suivant (le navigateur revenu après la
 fin voit qu'il est fini et relit la conversation), et quelques tours récents le restent
@@ -29,9 +36,10 @@ rien de plus.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import uuid
 from collections import OrderedDict, deque
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -41,6 +49,7 @@ from ossie_studio.companions import errors
 from ossie_studio.companions.conversation import ReplyRecorder
 from ossie_studio.companions.errors import CompanionError
 from ossie_studio.companions.runtime import CompanionEvent
+from ossie_studio.companions.settings import QUEUE_MAX, TURN_IDLE_MINUTES
 
 log = structlog.get_logger(__name__)
 
@@ -50,18 +59,21 @@ Finish = Callable[[ReplyRecorder], Awaitable[None]]
 # la session, écrire le message dans le fil… Rend la réponse à suivre et ce qui la range ;
 # lève si le tour ne peut pas commencer (session refusée, fournisseur indisponible).
 Launch = Callable[[], Awaitable[tuple[AsyncIterator[CompanionEvent], Finish]]]
-# Range au journal la fin d'un message dont le tour n'a jamais commencé, avec son code.
-Refused = Callable[[str], Awaitable[None]]
+# Range un message en attente dont le tour ne commencera pas, avec son code, comme un
+# message dont le tour échoue : dans la conversation du compagnon nommé (le sien, ou celle
+# que la personne a sous les yeux après une remise à zéro), et au journal.
+Unsent = Callable[[str, str], Awaitable[None]]
 
-# Messages en attente au plus par personne et compagnon, en plus du tour en cours (critère
-# 9 du ticket b44dd67c) : au-delà, l'envoi est refusé (`companion_queue_full`). Trois
-# suffisent à dire la suite d'une idée sans attendre ; une file plus longue ne serait plus
-# une conversation, et ferait partir des demandes que la personne a peut-être oubliées.
-MAX_WAITING = 3
+# Messages en attente au plus par personne et compagnon, en plus du tour en cours, sans
+# réglage du compagnon (critère 9 du ticket b44dd67c ; réglable depuis le 11/12/2026,
+# `settings.QUEUE_MAX`) : au-delà, l'envoi est refusé (`companion_queue_full`).
+MAX_WAITING = QUEUE_MAX.default
 # Tours récents retrouvés par l'identifiant du navigateur (`find`) : de quoi reconnaître
-# tous les messages d'une file pleine finis pendant une coupure, et rien de plus — chacun
-# garde ses fragments en mémoire.
-RECENT_TURNS = MAX_WAITING + 2
+# tous les messages de la plus longue file permise finis pendant une coupure, et rien de
+# plus — chacun garde ses fragments en mémoire.
+RECENT_TURNS = QUEUE_MAX.high + 2
+# Délai sans activité d'un tour sans réglage du compagnon, en secondes.
+IDLE_SECONDS = TURN_IDLE_MINUTES.default * 60.0
 
 
 @dataclass
@@ -82,6 +94,10 @@ class TurnJob:
     started: bool = True
     # Son rang dans la file, 1 pour le prochain à partir (tenu par `TurnJobs`).
     position: int = 0
+    # Au-delà de ce délai sans aucune activité, le tour est terminé (`companion_turn_stalled`).
+    idle_seconds: float = IDLE_SECONDS
+    # L'échéance de l'arrêt sans activité, tant que le tour relaie le moteur (`_relay`).
+    _watch: asyncio.Timeout | None = field(default=None, repr=False)
 
     def state(self) -> dict[str, Any]:
         state = "done" if self.done else "running" if self.started else "queued"
@@ -143,10 +159,13 @@ class TurnJob:
 
 
 @dataclass
-class _Waiting:
+class Waiting:
+    """Un message en attente de son tour : ce qui le lance, et ce qui le range s'il ne part
+    jamais."""
+
     job: TurnJob
     launch: Launch
-    refused: Refused
+    unsent: Unsent
 
 
 class TurnJobs:
@@ -161,7 +180,7 @@ class TurnJobs:
         # Tours acceptés dont la tâche n'est pas encore lancée (ticket 6c37b0a7).
         self._reserved: set[TurnKey] = set()
         # Messages en attente, dans l'ordre d'arrivée (ticket b44dd67c)…
-        self._waiting: dict[TurnKey, deque[_Waiting]] = {}
+        self._waiting: dict[TurnKey, deque[Waiting]] = {}
         # … celui dont le tour se lance (ouverture de la session, écriture du message)…
         self._launching: dict[TurnKey, TurnJob] = {}
         # … et la tâche qui les fait partir l'un après l'autre, tant qu'il en reste.
@@ -169,6 +188,8 @@ class TurnJobs:
         self._recent: dict[TurnKey, OrderedDict[str, TurnJob]] = {}
         # Réveille qui attend qu'un tour retenu ou en lancement parte, ou soit rendu.
         self._moves: dict[TurnKey, asyncio.Event] = {}
+        # Outils d'Ossie en cours d'exécution, par personne et compagnon (`tool_running`).
+        self._tools: dict[TurnKey, int] = {}
 
     def get(self, key: TurnKey) -> TurnJob | None:
         """Le dernier tour lancé : en cours, ou fini."""
@@ -203,11 +224,19 @@ class TurnJobs:
             or bool(self._waiting.get(key))
         )
 
-    def admit(self, key: TurnKey, job: TurnJob, launch: Launch, refused: Refused) -> bool:
+    def admit(
+        self,
+        key: TurnKey,
+        job: TurnJob,
+        launch: Launch,
+        unsent: Unsent,
+        max_waiting: int = MAX_WAITING,
+    ) -> bool:
         """Accepte le message de la personne pour ce compagnon. Vrai : rien ne tourne ni
         n'attend, le tour est retenu, à lancer par `start` ou à rendre par `release` — le
         chemin d'avant la file, inchangé. Faux : le message attend son tour et `launch` le
-        lancera ; au-delà de `MAX_WAITING`, lève `companion_queue_full`.
+        lancera ; au-delà de `max_waiting` messages en attente (réglage `queue_max` du
+        compagnon), lève `companion_queue_full`.
 
         Retenir dès l'acceptation, avant toute écriture (ticket 6c37b0a7) : le verrou de
         la session n'est pris qu'au premier pas du tour, après l'ouverture de la session
@@ -218,10 +247,12 @@ class TurnJobs:
             self._reserved.add(key)
             return True
         line = self._waiting.setdefault(key, deque())
-        if len(line) >= MAX_WAITING:
+        if len(line) >= max_waiting:
+            if not line:
+                del self._waiting[key]
             raise CompanionError(errors.COMPANION_QUEUE_FULL)
         job.queued, job.started = True, False
-        line.append(_Waiting(job, launch, refused))
+        line.append(Waiting(job, launch, unsent))
         self._renumber(key)
         if key not in self._drainers:
             self._drainers[key] = asyncio.create_task(self._drain(key))
@@ -256,15 +287,28 @@ class TurnJobs:
             await job._notify()
             recorder = ReplyRecorder()
             try:
-                async for event in events:
-                    recorder.add(event)
-                    await job._push(event.payload())
+                if not await self._relay(key, job, events, recorder):
+                    # Plus aucune activité pendant le délai réglé (retours de Gael du
+                    # 11/12/2026) : le tour se termine comme un tour en échec — erreur, fin,
+                    # réponse partielle rangée — et la file repart une fois rangé.
+                    log.warning(
+                        "companion_turn_stalled",
+                        turn_id=str(job.turn_id),
+                        idle_seconds=job.idle_seconds,
+                    )
+                    recorder.error = errors.COMPANION_TURN_STALLED
+                    await job._push({"type": "error", "code": errors.COMPANION_TURN_STALLED})
+                    await job._push({"type": "done"})
             except Exception as exc:
                 log.warning("companion_turn_failed", error=type(exc).__name__)
                 recorder.error = recorder.error or "companion_turn_failed"
                 await job._push({"type": "error", "code": "companion_turn_failed"})
                 await job._push({"type": "done"})
             finally:
+                # Lecture arrêtée en route (tour sans activité) : le moteur relâche ce qu'il
+                # tient (verrou de la session, demandes de confirmation) avant le rangement,
+                # donc avant que le tour suivant ne parte.
+                await _close(events)
                 try:
                     await finish(recorder)
                 except Exception as exc:
@@ -284,6 +328,76 @@ class TurnJobs:
         self._jobs[key] = job
         self._remember(key, job)
         self._wake(key)
+
+    async def _relay(
+        self,
+        key: TurnKey,
+        job: TurnJob,
+        events: AsyncIterator[CompanionEvent],
+        recorder: ReplyRecorder,
+    ) -> bool:
+        """Relaie les fragments du moteur jusqu'à la fin du tour. Faux : le tour est resté
+        sans aucune activité pendant `job.idle_seconds` — ni fragment, ni outil d'Ossie en
+        cours — et sa lecture a été arrêtée.
+
+        L'échéance est celle d'`asyncio.timeout`, repoussée à chaque activité (`_rearm`) :
+        à l'expiration, la lecture du moteur est annulée dans cette tâche même, là où elle
+        attend son prochain fragment ; le moteur se termine comme un tour abandonné."""
+        try:
+            async with asyncio.timeout(None) as watch:
+                job._watch = watch
+                try:
+                    self._rearm(key, job)
+                    async for event in events:
+                        recorder.add(event)
+                        await job._push(event.payload())
+                        self._rearm(key, job)
+                finally:
+                    job._watch = None
+        except TimeoutError:
+            # Un délai propre au moteur (lecture HTTP, appel d'outil) lève aussi
+            # TimeoutError : seule l'échéance d'ici veut dire « sans activité ».
+            if watch.expired():
+                return False
+            raise
+        return True
+
+    def _rearm(self, key: TurnKey, job: TurnJob) -> None:
+        """Repousse l'arrêt du tour sans activité : à `idle_seconds` d'ici, ou à plus tard
+        tant qu'un outil d'Ossie s'exécute pour cette personne et ce compagnon."""
+        watch = job._watch
+        if watch is None or watch.expired():
+            return
+        if self._tools.get(key):
+            watch.reschedule(None)
+        else:
+            watch.reschedule(asyncio.get_running_loop().time() + job.idle_seconds)
+
+    @contextlib.contextmanager
+    def tool_running(self, key: TurnKey) -> Iterator[None]:
+        """Un outil d'Ossie s'exécute pour cette personne et ce compagnon (surface MCP) :
+        c'est de l'activité. Le tour en cours n'est pas arrêté tant qu'il tourne, aussi long
+        soit-il, et son délai repart de la fin de l'outil.
+
+        Seuls les outils d'Ossie se voient ainsi : un outil d'un MCP supplémentaire, appelé
+        par le moteur sans passer par Ossie, ne compte que par les fragments du moteur
+        (`tool_start`, `tool_end`) et par ses propres délais."""
+        self._tools[key] = self._tools.get(key, 0) + 1
+        self._touch(key)
+        try:
+            yield
+        finally:
+            left = self._tools.get(key, 1) - 1
+            if left > 0:
+                self._tools[key] = left
+            else:
+                self._tools.pop(key, None)
+            self._touch(key)
+
+    def _touch(self, key: TurnKey) -> None:
+        job = self._jobs.get(key)
+        if job is not None and not job.done:
+            self._rearm(key, job)
 
     def _remember(self, key: TurnKey, job: TurnJob) -> None:
         if not job.client_turn_id:
@@ -353,11 +467,16 @@ class TurnJobs:
         finally:
             self._drainers.pop(key, None)
 
-    async def _refuse(self, key: TurnKey, item: _Waiting, code: str) -> None:
-        """Un message dont le tour ne commencera pas : rangé au journal, puis son flux dit
-        l'erreur et finit. Jamais écrit dans le fil, jamais envoyé au compagnon."""
+    async def _refuse(
+        self, key: TurnKey, item: Waiting, code: str, shown_in: str | None = None
+    ) -> None:
+        """Un message dont le tour ne commencera pas (lancement refusé, retiré de la file) :
+        rangé comme un message dont le tour échoue — dans la conversation, avec son erreur,
+        et au journal (Gael, 11/12/2026 : « je préfère qu'il apparaisse avec l'erreur ») —,
+        puis son flux dit l'erreur et finit. Jamais envoyé au compagnon. `shown_in` : le
+        compagnon dont la conversation l'affiche, le sien par défaut."""
         try:
-            await item.refused(code)
+            await item.unsent(code, shown_in or key[1])
         except Exception as exc:
             log.error(
                 "companion_queued_turn_not_stored",
@@ -369,19 +488,29 @@ class TurnJobs:
         await item.job._push(None)
         self._remember(key, item.job)
 
-    async def drop_waiting(self, key: TurnKey) -> int:
+    def drop_waiting(self, key: TurnKey) -> list[Waiting]:
         """Retire de la file les messages qui attendent encore (« Nouvelle conversation »,
         changement de moteur) : partis après le vidage, ils répondraient dans une
-        conversation qui ne les attend plus. Chacun le dit dans son flux
-        (`companion_queue_dropped`). Celui dont le tour se lance déjà n'est pas concerné :
-        voir `launched`."""
+        conversation qui ne les attend plus. Celui dont le tour se lance déjà n'est pas
+        concerné : voir `launched`.
+
+        Ils ne sont pas encore rangés : `refuse_dropped` le fait une fois la conversation
+        vidée, pour qu'ils restent visibles, avec leur raison, dans celle qui suit. En
+        attendant, leur flux dit toujours « en attente » et leur identifiant les retrouve
+        (`find`)."""
         line = self._waiting.pop(key, None)
         if not line:
-            return 0
+            return []
         self._renumber(key)
         for item in line:
-            await self._refuse(key, item, errors.COMPANION_QUEUE_DROPPED)
-        return len(line)
+            self._remember(key, item.job)
+        return list(line)
+
+    async def refuse_dropped(self, key: TurnKey, dropped: list[Waiting], shown_in: str) -> None:
+        """Range les messages retirés par `drop_waiting` dans la conversation `shown_in`,
+        chacun avec `companion_queue_dropped`, et le dit dans leur flux."""
+        for item in dropped:
+            await self._refuse(key, item, errors.COMPANION_QUEUE_DROPPED, shown_in)
 
     async def launched(self, key: TurnKey) -> None:
         """Rend la main quand plus aucun message n'est entre son acceptation et le début de
@@ -403,3 +532,16 @@ class TurnJobs:
         self._waiting.clear()
         self._launching.clear()
         self._recent.clear()
+        self._tools.clear()
+
+
+async def _close(events: AsyncIterator[CompanionEvent]) -> None:
+    """Ferme la réponse du moteur si sa lecture s'est arrêtée en route. Sans effet sur une
+    réponse lue jusqu'au bout, ou déjà close par l'erreur qui l'a interrompue."""
+    aclose = getattr(events, "aclose", None)
+    if aclose is None:
+        return
+    try:
+        await aclose()
+    except Exception as exc:
+        log.warning("companion_turn_not_closed", error=type(exc).__name__)

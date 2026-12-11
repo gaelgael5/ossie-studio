@@ -12,7 +12,8 @@ jeton, licence…) sont des réponses d'erreur ordinaires, avec leur code.
 Un message envoyé pendant que le compagnon répond attend son tour (ticket b44dd67c) : son
 flux, le même, commence par `{"type": "queued", "position": n}`, puis `{"type":
 "started"}` quand son tour commence, avant les fragments du tour. Un message dont le tour
-n'a pas pu commencer reçoit `error` puis `done`, sans `started`.
+n'a pas pu commencer reçoit `error` puis `done`, sans `started` ; il est écrit dans la
+conversation avec son erreur, comme un message dont le tour échoue (Gael, 11/12/2026).
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ import asyncio
 import json
 import time
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from typing import Annotated, Any
 
 import structlog
@@ -51,8 +52,16 @@ from ossie_studio.companions.errors import CompanionError
 from ossie_studio.companions.file_skills import db_file_type_skills, skills_block
 from ossie_studio.companions.runtime import CompanionEvent
 from ossie_studio.companions.sessions import CompanionSessions
-from ossie_studio.companions.settings import db_list_accepted
-from ossie_studio.companions.turns import MAX_WAITING, Finish, Launch, Refused, TurnJob, TurnJobs
+from ossie_studio.companions.settings import db_get_settings, db_list_accepted
+from ossie_studio.companions.turns import (
+    Finish,
+    Launch,
+    TurnJob,
+    TurnJobs,
+    TurnKey,
+    Unsent,
+    Waiting,
+)
 from ossie_studio.deps import ConnDep, get_settings
 from ossie_studio.errors import ApiError
 from ossie_studio.mcp_surface.guard import resource_url
@@ -96,6 +105,8 @@ _STATUS = {
     companion_errors.COMPANION_QUEUE_FULL: 409,
     companion_errors.COMPANION_PROVIDER_UNAVAILABLE: 502,
     companion_errors.COMPANION_TURN_FAILED: 502,
+    # N'arrive qu'en cours de tour (événement `error`) ; nommé pour ne jamais rendre un 500.
+    companion_errors.COMPANION_TURN_STALLED: 502,
     # Moteur sur connexion (ticket 9ab86ed6) : rien de choisi, ou un choix qui n'est plus
     # utilisable — le volet demande de choisir. Les trois suivants n'arrivent d'ordinaire
     # qu'en cours de tour (événement `error`) ; nommés ici pour ne jamais rendre un 500.
@@ -209,6 +220,8 @@ def _finisher(
         # Le flux est fini : plus aucun appel d'outil n'appartient à ce tour (ticket
         # 88e928a7). Retiré d'abord, même si l'écriture ci-dessous échoue.
         journal.unfollow_turn(request.app.state, user_id, companion_id, turn_id)
+        if recorder.error == companion_errors.COMPANION_TURN_STALLED:
+            await _close_stalled(request, user_id, companion_id)
         async with request.app.state.pool.acquire() as conn:
             if recorder.content or recorder.tools or recorder.error:
                 await db_add_message(
@@ -234,9 +247,26 @@ def _finisher(
     return finish
 
 
+async def _close_stalled(request: Request, user_id: uuid.UUID, companion_id: str) -> None:
+    """Ferme la session d'un tour resté sans activité (ticket b44dd67c, 11/12/2026), avant
+    que le tour suivant ne parte : le moteur figé, peut-être encore occupé par la demande
+    abandonnée, n'est pas réutilisé — sa réponse tardive se mêlerait au tour suivant (la
+    file d'événements de Copilot est celle de toute la session). Le tour suivant ouvre une
+    session neuve, qui reçoit le fil stocké. Bornée : une fermeture qui traîne ne retient
+    pas la file, la session étant déjà oubliée (`CompanionSessions.reset`)."""
+    try:
+        async with asyncio.timeout(STALLED_CLOSE_SECONDS):
+            await _sessions(request).reset(user_id, companion_id, reason="stalled")
+    except Exception as exc:
+        log.warning("companion_stalled_session_not_closed", error=type(exc).__name__)
+
+
+Refuse = Callable[[str], Awaitable[None]]
+
+
 def _refuser(
     request: Request, user_id: uuid.UUID, companion_id: str, turn_id: uuid.UUID, started: float
-) -> Refused:
+) -> Refuse:
     """Range au journal la fin d'un message dont le tour n'a pas commencé : refus d'avant
     le flux, file pleine, lancement refusé ou message retiré de la file (ticket b44dd67c).
     Le journal garde ainsi chaque message reçu, même jamais envoyé au compagnon."""
@@ -255,6 +285,32 @@ def _refuser(
             )
 
     return refused
+
+
+def _unsender(request: Request, user_id: uuid.UUID, body: MessageIn, refuse: Refuse) -> Unsent:
+    """Range un message en attente dont le tour ne commencera pas (lancement refusé, retiré
+    de la file) comme un message dont le tour échoue : dans la conversation, le message puis
+    une réponse vide qui porte l'erreur — les deux lignes qu'écrivent `_store_message` et
+    `_finisher` pour un tour en échec, rendues de même par le volet —, puis au journal.
+    Gael, 11/12/2026 : « je préfère qu'il apparaisse avec l'erreur » (ticket b44dd67c).
+
+    Les deux lignes ensemble ou aucune : la conversation ne montre jamais le message sans sa
+    raison. La page d'où il a été écrit n'est pas retenue : le compagnon ne l'a jamais vu."""
+
+    async def unsent(code: str, shown_in: str) -> None:
+        async with request.app.state.pool.acquire() as conn, conn.transaction():
+            await db_add_message(
+                conn,
+                user_id,
+                shown_in,
+                "user",
+                body.text,
+                attachments=attached.summary(body.attachments),
+            )
+            await db_add_message(conn, user_id, shown_in, "assistant", "", (), code)
+        await refuse(code)
+
+    return unsent
 
 
 async def _store_message(request: Request, user: User, companion_id: str, body: MessageIn) -> None:
@@ -322,6 +378,10 @@ TURN_SETTLE_SECONDS = 15.0
 # … et, avant cela, qu'un message accepté devienne le tour en cours (ticket b44dd67c) :
 # l'ouverture de sa session dure jusqu'à 15 s, plus deux écritures.
 TURN_LAUNCH_SECONDS = 20.0
+# Ce qu'attend, au plus, la fermeture de la session d'un tour resté sans activité.
+STALLED_CLOSE_SECONDS = 10.0
+# Une minute du réglage `turn_idle_minutes`, en secondes (réduite par les tests).
+MINUTE_SECONDS = 60.0
 
 
 def _elapsed(started: float) -> float:
@@ -383,18 +443,40 @@ async def clear_conversation(companion_id: str, request: Request, user: UserOnly
     """« Nouvelle conversation » : la session du moteur fermée pour que la suivante
     reparte sans les échanges précédents, et la conversation vidée en base."""
     _companion_or_404(companion_id)
-    await reset_conversation(request, user.id, companion_id)
+    await reset_conversations(request, user.id, [companion_id], shown_in=companion_id)
 
 
-async def reset_conversation(request: Request, user_id: uuid.UUID, companion_id: str) -> None:
-    """Le geste de « Nouvelle conversation », repris tel quel par le changement de moteur
-    ou de modèle (ticket 9ab86ed6, règle du ticket 6f84fe9f). Ne tient aucune connexion
-    pendant l'attente : la fin du tour en demande une au pool."""
+async def reset_conversations(
+    request: Request, user_id: uuid.UUID, companion_ids: Sequence[str], shown_in: str
+) -> None:
+    """Le geste de « Nouvelle conversation » pour ces compagnons : le sien pour le bouton,
+    chacun pour le changement de moteur ou de modèle (ticket 9ab86ed6, règle du ticket
+    6f84fe9f). Ne tient aucune connexion pendant l'attente : la fin du tour en demande une
+    au pool.
+
+    Les messages qui attendaient leur tour sont retirés de la file d'abord (ticket
+    b44dd67c) : sinon le suivant partirait dès la fin du tour interrompu, sur une session
+    neuve, et répondrait dans la conversation qu'on vide. Ils sont écrits, avec leur raison
+    (`companion_queue_dropped`), dans la conversation de `shown_in` une fois toutes vidées :
+    celle que la personne a sous les yeux après la remise à zéro (Gael, 11/12/2026 : « je
+    préfère qu'il apparaisse avec l'erreur »). Écrits avant, ils partiraient avec le vidage,
+    qui efface (aucune archive)."""
+    turns = _turns(request)
+    dropped: list[tuple[TurnKey, list[Waiting]]] = []
+    try:
+        for companion_id in companion_ids:
+            key = (user_id, companion_id)
+            dropped.append((key, turns.drop_waiting(key)))
+            await _reset_one(request, user_id, companion_id)
+    finally:
+        # Même si le vidage a échoué : chaque message retiré est rangé, et son flux finit
+        # au lieu de dire « en attente » pour toujours.
+        for key, items in dropped:
+            await turns.refuse_dropped(key, items, shown_in)
+
+
+async def _reset_one(request: Request, user_id: uuid.UUID, companion_id: str) -> None:
     turns, key = _turns(request), (user_id, companion_id)
-    # Les messages en attente sont retirés de la file d'abord (ticket b44dd67c) : sinon le
-    # suivant partirait dès la fin du tour interrompu ci-dessous, sur une session neuve,
-    # et répondrait dans la conversation qu'on vide. Chacun le dit dans son flux.
-    await turns.drop_waiting(key)
     try:
         # Un message entre son acceptation et le début de son tour (session qui s'ouvre)
         # écrirait son message et sa réponse après le vidage : on attend qu'il devienne le
@@ -456,6 +538,9 @@ async def send_message(
             conn, {attached.extension(a.name) for a in body.attachments}
         )
         prompt = _prompt(body, skills_block(file_skills))
+        # Délai sans activité et longueur de la file, réglés dans le back-office du
+        # compagnon (ticket b44dd67c, 11/12/2026) ; leurs défauts sans réglage.
+        settings = await db_get_settings(conn, companion_id)
         # Journal (08/12/2026) : le message y est rangé dès sa réception, avant l'appel au
         # moteur — même s'il attend son tour ; un refus y est rangé aussi.
         started = time.perf_counter()
@@ -475,6 +560,7 @@ async def send_message(
         text=body.text,
         attachments=attached.summary(body.attachments),
         client_turn_id=body.client_turn_id,
+        idle_seconds=settings.turn_idle_minutes * MINUTE_SECONDS,
     )
     mcp_url = resource_url(request)
     refuse = _refuser(request, user.id, companion_id, turn_id, started)
@@ -487,11 +573,12 @@ async def send_message(
             key,
             job,
             _launcher(request, user, companion_id, body, prompt, turn_id, mcp_url),
-            refuse,
+            _unsender(request, user.id, body, refuse),
+            max_waiting=settings.queue_max,
         )
     except CompanionError as exc:
         await refuse(exc.code)
-        raise ApiError(exc.code, status_code=_STATUS[exc.code], max=MAX_WAITING) from exc
+        raise ApiError(exc.code, status_code=_STATUS[exc.code], max=settings.queue_max) from exc
     if not immediate:
         # Son flux s'ouvre tout de suite : `queued`, puis son tour quand il vient. Le
         # navigateur parti, le message part quand même (Gael, 08/12/2026, voir `turns.py`).

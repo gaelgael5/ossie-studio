@@ -28,6 +28,11 @@ COMPANION_OAUTH_DENIED = "companion_oauth_denied"
 COMPANION_OAUTH_FAILED = "companion_oauth_failed"
 # Le moteur a échoué pendant un tour (modèle indisponible, quota…) : la session reste.
 COMPANION_TURN_FAILED = "companion_turn_failed"
+# Le tour n'a plus reçu aucune activité (fragment, appel ou résultat d'outil, outil d'Ossie
+# en cours) pendant le délai réglé dans le back-office du compagnon (ticket b44dd67c,
+# retours de Gael du 11/12/2026) : il est terminé, rangé, et la file d'attente repart. Sa
+# session, peut-être figée, est fermée ; la suivante reprend le fil stocké.
+COMPANION_TURN_STALLED = "companion_turn_stalled"
 # Moteurs sur une connexion de modèles (ticket 9ab86ed6). Le choix enregistré (connexion,
 # modèle) n'est plus utilisable — connexion supprimée, modèle retiré, clé disparue — ou
 # n'a jamais été fait : le volet demande de choisir, la session ne s'ouvre pas.
@@ -55,6 +60,7 @@ ERROR_CODES: tuple[str, ...] = (
     COMPANION_QUEUE_FULL,
     COMPANION_QUEUE_DROPPED,
     COMPANION_TURN_FAILED,
+    COMPANION_TURN_STALLED,
     COMPANION_CHOICE_REQUIRED,
     COMPANION_KEY_REFUSED,
     COMPANION_MODEL_REFUSED,
