@@ -2179,29 +2179,86 @@ async def test_refus_pendant_l_ouverture_du_tour_range_apres_sa_reponse(
     ]
 
 
-async def test_remise_a_zero_pendant_le_tour_efface_ses_refus_comme_le_tour(
+async def test_remise_a_zero_pendant_le_tour_ses_refus_reparaissent_apres_le_vidage(
     app: FastAPI, gated: GatedRuntime
 ) -> None:
-    """Même règle que les messages abandonnés : ce qui a été rangé pendant le tour
-    interrompu part avec le vidage. Seul le message retiré de la file reste, avec sa
-    raison, dans la conversation d'après (retours du 11/12/2026)."""
+    """Même règle que les messages retirés de la file (Gael, 11/12/2026, point 3) : les
+    refus rangés pendant le tour remis à zéro reparaissent après le vidage, avec leur
+    raison et dans leur ordre, puis les messages retirés. Ceux d'un tour d'avant partent
+    avec le vidage. Tous restent jamais envoyés."""
     await _accept(app)
     ana = await _ready(app, "ana@example.org", ["spaces:read"])
     await _companion_settings(app, queue_max=1)
+    async with contextlib.AsyncExitStack() as stack:
+        before = await stack.enter_async_context(_post(app, ana, "zéro", "zéro"))
+        await before.until(_received(1))
+        waiting = await stack.enter_async_context(_post(app, ana, "zéro bis", "zéro bis"))
+        await waiting.until(_received(1))
+        await _refused_stored(ana, "ancien refus")
+        gated.gate.set()
+        await before.until(_ended)
+        await waiting.until(_ended)
+    gated.gate.clear()
     async with contextlib.AsyncExitStack() as stack:
         first = await stack.enter_async_context(_post(app, ana, "un", "un"))
         await first.until(_received(1))
         second = await stack.enter_async_context(_post(app, ana, "deux", "deux"))
         await second.until(_received(1))
         await _refused_stored(ana, "trois")
+        await _refused_stored(ana, "quatre")
         cleared = await asyncio.wait_for(ana.delete(f"{BASE}/conversation"), 5)
         assert cleared.status_code == 204
         await first.until(_ended)
         await second.until(_ended)
     assert await _conversation(ana) == [
+        ("user", "trois", None),
+        ("assistant", "", QUEUE_FULL),
+        ("user", "quatre", None),
+        ("assistant", "", QUEUE_FULL),
         ("user", "deux", None),
         ("assistant", "", errors.COMPANION_QUEUE_DROPPED),
     ]
+    assert await _unsent(ana) == [True] * 6
     gated.gate.set()
     _events(await asyncio.wait_for(ana.post(f"{BASE}/messages", json={"text": "re"}), 5))
-    assert gated.prompts == ["un", "re"]
+    assert gated.prompts == ["zéro", "zéro bis", "un", "re"]
+
+
+async def test_changement_de_moteur_pendant_le_tour_ses_refus_montres_chez_le_nouveau(
+    app: FastAPI, gated: GatedRuntime
+) -> None:
+    """Changer de moteur pendant le tour : ses refus reparaissent, avec leur raison, dans
+    la conversation du moteur choisi, avant le message retiré de la file."""
+    admin = await choice_admin(app)
+    await _accept(app)
+    async with app.state.pool.acquire() as conn:
+        await db_accept(conn, CLAUDE, None)
+    connection_id = await choice_connection(admin)
+    ana = await _ready(app, "ana@example.org", ["spaces:read"])
+    await _companion_settings(app, queue_max=1)
+    async with contextlib.AsyncExitStack() as stack:
+        first = await stack.enter_async_context(_post(app, ana, "bonjour", "a"))
+        await first.until(_received(1))
+        second = await stack.enter_async_context(_post(app, ana, "en attente", "b"))
+        await second.until(_received(1))
+        await _refused_stored(ana, "refusé")
+        # L'autre onglet choisit Claude pendant le tour.
+        chosen = await asyncio.wait_for(
+            ana.put(
+                CHOICE,
+                json={"companion_id": CLAUDE, "connection_id": connection_id, "model": MODEL},
+            ),
+            10,
+        )
+        assert chosen.status_code == 200, chosen.text
+        await first.until(_ended)
+        await second.until(_ended)
+    assert await _conversation(ana) == []
+    shown = (await ana.get(f"/api/companions/{CLAUDE}/conversation")).json()["messages"]
+    assert [(m["role"], m["content"], m["error"], m["unsent"]) for m in shown] == [
+        ("user", "refusé", None, True),
+        ("assistant", "", QUEUE_FULL, True),
+        ("user", "en attente", None, True),
+        ("assistant", "", errors.COMPANION_QUEUE_DROPPED, True),
+    ]
+    assert gated.prompts == ["bonjour"]

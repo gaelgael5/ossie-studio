@@ -72,22 +72,63 @@ async def db_list_messages(
         user_id,
         companion_id,
     )
-    return in_reply_order(
-        [
-            StoredMessage(
-                r["id"],
-                r["role"],
-                r["content"],
-                _json_list(r["tools"]),
-                r["error"],
-                r["created_at"],
-                _json_list(r["attachments"]),
-                r["unsent"],
-                r["reply_to"],
-            )
-            for r in rows
-        ]
+    return in_reply_order([_stored(r) for r in rows])
+
+
+def _stored(row: asyncpg.Record) -> StoredMessage:
+    return StoredMessage(
+        row["id"],
+        row["role"],
+        row["content"],
+        _json_list(row["tools"]),
+        row["error"],
+        row["created_at"],
+        _json_list(row["attachments"]),
+        row["unsent"],
+        row["reply_to"],
     )
+
+
+async def db_unsent_since(
+    conn: asyncpg.Connection, user_id: uuid.UUID, companion_id: str, question_id: int
+) -> list[StoredMessage]:
+    """Les messages jamais envoyés rangés depuis la question d'un tour (`question_id`) : les
+    refus survenus pendant ce tour, chacun avec sa réponse vide. Ni la question ni sa
+    réponse, même marquées jamais envoyées (tour abandonné)."""
+    rows = await conn.fetch(
+        "SELECT id, role, content, tools, error, created_at, attachments, unsent, reply_to "
+        "FROM companion_messages WHERE user_id = $1 AND companion_id = $2 AND id > $3 "
+        "AND unsent AND reply_to IS DISTINCT FROM $3 ORDER BY id",
+        user_id,
+        companion_id,
+        question_id,
+    )
+    return in_reply_order([_stored(r) for r in rows])
+
+
+async def db_copy_messages(
+    conn: asyncpg.Connection,
+    user_id: uuid.UUID,
+    companion_id: str,
+    messages: Sequence[StoredMessage],
+) -> None:
+    """Récrit ces messages, dans cet ordre, à la fin de la conversation de `companion_id`,
+    chaque réponse liée à la copie de sa question."""
+    copies: dict[int, int] = {}
+    for message in messages:
+        question = message.reply_to
+        copies[message.id] = await db_add_message(
+            conn,
+            user_id,
+            companion_id,
+            message.role,
+            message.content,
+            message.tools,
+            message.error,
+            message.attachments,
+            unsent=message.unsent,
+            reply_to=copies.get(question) if question is not None else None,
+        )
 
 
 def in_reply_order(messages: Sequence[StoredMessage]) -> list[StoredMessage]:
