@@ -13,9 +13,14 @@ import type { DiagramSelection } from './ModelInspector'
 // de styles.css. En lecture seule, ni boîte à outils ni modification.
 // Ticket 5468fbed : le panneau de propriétés du composant est masqué (`no-properties`) ;
 // la sélection remonte à l'inspecteur d'Ossie.
-// Bug 6b5aa6d4 : un modèle rechargé (après « Enregistrer ») recrée l'élément ; l'ancien,
-// retiré du document, ne répond plus (« composant non attaché au document »). `onDetached`
-// le signale dès son retrait, sans attendre l'`onReady` du suivant.
+// Un modèle relu (après « Enregistrer », ou relecture du compagnon) est rechargé DANS le même
+// élément, sur la vue affichée (`loadModel(…, { vue })`, urban-archimate 0.10.0) : la vue, le
+// zoom et la position restent tels quels. Gael (12/12/2026) : « il faut vraiment que pendant
+// l'enregistrement rien ne bouge ». Écarté : recréer l'élément à chaque relecture (ce qui se
+// faisait) ; le nouveau s'ouvrait sur la première vue, revenait sur la bonne au bout de
+// quelques secondes, et le zoom et la position étaient perdus. L'élément n'est recréé que si
+// le mode lecture seule change, ou à l'arrivée sur la page. `onDetached` signale son retrait
+// (page quittée, bug 6b5aa6d4).
 // Recherche d'un objet (Ctrl/Commande + F) et recadrage : `DiagramFrame`, commun à tous les
 // diagrammes ; un objet posé dans une autre vue du modèle y est trouvé, sa vue s'ouvre. La
 // recherche est confiée à Ossie (délégué `search`, urban-archimate 0.6.0) : un objet est
@@ -61,6 +66,13 @@ export function ModelDiagram({
   // Les rappels changent à chaque rendu : on garde les derniers sans recréer l'élément.
   const latest = useRef({ delegates, onChanged, onReady, onDetached, onSelection, related })
   latest.current = { delegates, onChanged, onReady, onDetached, onSelection, related }
+  // Le modèle à montrer, l'élément en place et le modèle qu'il a chargé : un modèle relu se
+  // recharge dans cet élément (`sync`), sans le recréer.
+  const wanted = useRef(hydrated)
+  wanted.current = hydrated
+  const mounted = useRef<ArchimateElement | null>(null)
+  const loaded = useRef<Record<string, unknown> | null>(null)
+  const loading = useRef(false)
   // Décision de Gael, ticket 8ec42b4f : dessin inerte pendant l'enregistrement et la relecture
   // (la page dit quand, `frozen`). Un modèle relu qui ne s'ouvre pas montre son erreur au
   // lieu de laisser croire à un enregistrement sans fin.
@@ -105,21 +117,64 @@ export function ModelDiagram({
           latest.current.onSelection?.(((event as CustomEvent).detail ?? {}) as DiagramSelection),
         )
         container.replaceChildren(element)
-        await element.loadModel(hydrated)
+        const first = wanted.current
+        loading.current = true
+        await element.loadModel(first)
+        loading.current = false
         if (cancelled) return
+        mounted.current = element
+        loaded.current = first
         setNavigator(archimateNavigator(element, linked))
         latest.current.onReady?.(element)
+        // Un modèle relu pendant ce premier chargement : rechargé tout de suite.
+        await sync()
       })
       .catch((e: unknown) => {
+        loading.current = false
         if (!cancelled) setError(e instanceof Error ? e.message : String(e))
       })
     return () => {
       cancelled = true
+      mounted.current = null
+      loaded.current = null
       setNavigator(null)
       container?.replaceChildren()
       latest.current.onDetached?.()
     }
-  }, [hydrated, readOnly])
+    // `hydrated` n'en est volontairement pas : un modèle relu passe par `sync`, sans recréer.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [readOnly])
+
+  // Recharge le dernier modèle voulu dans l'élément en place, sur la vue qu'il affiche. Un
+  // seul chargement à la fois ; un modèle arrivé entre-temps est chargé à la suite.
+  const sync = async (): Promise<void> => {
+    const element = mounted.current
+    if (!element || loading.current) return
+    while (mounted.current === element && wanted.current !== loaded.current) {
+      const next = wanted.current
+      const vue = element.editor?.currentVue?.id
+      loading.current = true
+      try {
+        setError(null)
+        await element.loadModel(next, vue ? { vue } : undefined)
+        loaded.current = next
+      } catch (e: unknown) {
+        // Repli : le modèle relu ne s'ouvre pas ; l'erreur est montrée, l'ancien dessin reste.
+        loaded.current = next
+        setError(e instanceof Error ? e.message : String(e))
+        return
+      } finally {
+        loading.current = false
+      }
+      if (mounted.current !== element) return
+      latest.current.onReady?.(element)
+    }
+  }
+
+  useEffect(() => {
+    void sync()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hydrated])
 
   return (
     <>

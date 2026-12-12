@@ -8,6 +8,8 @@ import { CartoModelPage } from './CartoModelPage'
 // Modèle : ce qui est saisi dans l'inspecteur pendant l'aller-retour d'un enregistrement
 // (ticket 8ec42b4f, critère 3) ; et le dessin, rechargé après l'enregistrement, inerte
 // pendant l'enregistrement et la relecture (décision de Gael du 9 décembre 2026, critère 2).
+// Le modèle relu est rechargé dans le MÊME élément, sur la vue affichée (Gael, 12/12/2026 :
+// « il faut vraiment que pendant l'enregistrement rien ne bouge »).
 
 vi.mock('../workspace', () => ({ useWorkspace: () => ({ spaceId: 's1', branchId: 'b1' }) }))
 vi.mock('./urbanArchimate', async (importOriginal) => ({
@@ -15,29 +17,51 @@ vi.mock('./urbanArchimate', async (importOriginal) => ({
   loadUrbanArchimate: () => Promise.resolve(),
 }))
 
+const FIRST_VIEW = 'VUE-PRINCIPALE'
+type Load = { element: FakeDiagram; model: Record<string, unknown>; options?: { vue?: string } }
+
 class FakeDiagram extends HTMLElement {
   static instances: FakeDiagram[] = []
+  // Journaux communs à tous les éléments, et non par élément : si un second élément était
+  // créé (l'ancien comportement), les attentes aboutissent quand même et c'est l'affirmation
+  // « un seul élément » ou « { vue } » qui échoue, pas un délai dépassé.
+  /** Chaque `loadModel` demandé, avec ses options (la vue demandée). */
+  static loads: Load[] = []
+  /** Les chargements terminés (le dessin montre le modèle). */
+  static done = 0
+  /** Les vues montrées l'une après l'autre : un passage par la première s'y voit. */
+  static shownViews: string[] = []
+  /** Les appels à `setCurrentVue` faits par Ossie. */
+  static vueCalls: string[] = []
   delegates = {}
   readOnly = false
   noProperties = false
   toolboxAccordeon = false
   loaded: Record<string, unknown> | null = null
-  // `holdLoad` retient le chargement du prochain élément jusqu'à `releaseLoad()` (ou
-  // `failLoad()`) : la fenêtre entre sa création et son `onReady`.
+  // `holdLoad` retient le prochain chargement jusqu'à `releaseLoad()` (ou `failLoad()`) :
+  // la fenêtre entre l'appel de `loadModel` et l'`onReady` qui suit.
   static holdLoad = false
   static releaseLoad: () => void = () => undefined
   static failLoad: () => void = () => undefined
   connectedCallback() {
     FakeDiagram.instances.push(this)
   }
-  loadModel(model: Record<string, unknown>) {
-    if (!FakeDiagram.holdLoad) {
+  // Comme le vrai composant (0.10.0) : `{ vue }` ouvre cette vue, sans option la première.
+  loadModel(model: Record<string, unknown>, options?: { vue?: string }) {
+    FakeDiagram.loads.push({ element: this, model, options })
+    const finish = () => {
       this.loaded = model
+      this.show(options?.vue ?? FIRST_VIEW)
+      FakeDiagram.done += 1
+    }
+    if (!FakeDiagram.holdLoad) {
+      finish()
       return Promise.resolve({ warnings: [] })
     }
+    FakeDiagram.holdLoad = false
     return new Promise((resolve, reject) => {
       FakeDiagram.releaseLoad = () => {
-        this.loaded = model
+        finish()
         resolve({ warnings: [] })
       }
       FakeDiagram.failLoad = () => reject(new Error('modèle illisible'))
@@ -47,12 +71,17 @@ class FakeDiagram extends HTMLElement {
     return { modele: { id: 'MOD-BOUTIQUE' }, graphique: { vues: {} }, nouvellesRelations: [] }
   }
   // La vue affichée : la première à l'ouverture, comme le vrai composant.
-  shownView = 'VUE-PRINCIPALE'
+  shownView = FIRST_VIEW
+  private show(vueId: string) {
+    this.shownView = vueId
+    FakeDiagram.shownViews.push(vueId)
+  }
   get editor() {
     return { getDiagram: () => ({ get: () => undefined }), currentVue: { id: this.shownView } }
   }
   setCurrentVue(vueId: string) {
-    this.shownView = vueId
+    FakeDiagram.vueCalls.push(vueId)
+    this.show(vueId)
     return Promise.resolve()
   }
   select(detail: Record<string, unknown>) {
@@ -95,7 +124,7 @@ const sentObject = (source: typeof APP, criticite: number) => ({
 function setup() {
   // `hold` retient la réponse du `PUT` jusqu'à `release()` ; `refuse` la rend en erreur ;
   // `holdHydrate` retient la relecture du modèle hydraté jusqu'à `releaseHydrate()` ;
-  // `sameHydrate` la rend identique à celle de l'ouverture (élément non recréé).
+  // `sameHydrate` la rend identique à celle de l'ouverture (rien à recharger).
   const server = {
     puts: [] as { objets: unknown[] }[], hold: false, refuse: false, release: () => undefined as void,
     holdHydrate: false, releaseHydrate: () => undefined as void, sameHydrate: false,
@@ -104,6 +133,10 @@ function setup() {
     ok: status < 400, status, text: () => Promise.resolve(JSON.stringify(body)),
   })
   FakeDiagram.instances = []
+  FakeDiagram.loads = []
+  FakeDiagram.done = 0
+  FakeDiagram.shownViews = []
+  FakeDiagram.vueCalls = []
   FakeDiagram.holdLoad = false
   vi.stubGlobal(
     'fetch',
@@ -121,8 +154,8 @@ function setup() {
         })
       } else if (path === '/api/session') body = { authenticated: true, capabilities: ['cartographie:read', 'cartographie:write'] }
       else if (path === `${BASE}/modeles/boutique`) body = SUMMARY
-      // Comme le serveur après un enregistrement : le modèle relu n'est plus le même objet
-      // pour le composant, qui est recréé.
+      // Comme le serveur après un enregistrement : le modèle relu n'est plus le même objet,
+      // il est rechargé dans le composant.
       else if (path === `${BASE}/modeles/boutique/hydrate`) {
         const read = answer({ ...HYDRATED, revision: server.sameHydrate ? 0 : server.puts.length })
         if (!server.holdHydrate) return Promise.resolve(read)
@@ -166,10 +199,18 @@ async function setCriticity(user: ReturnType<typeof userEvent.setup>, cle: strin
   await user.click(within(inspector()).getByRole('radio', { name: value }))
 }
 
-/** Le modèle relu après l'enregistrement : le composant suivant est chargé. */
+// Décision de Gael (9 décembre 2026, ticket 8ec42b4f) : le dessin est inerte pendant
+// l'enregistrement et la relecture du modèle, et la lecture seule se voit. jsdom n'applique
+// pas `inert` aux événements : on lit l'attribut posé sur la zone de l'élément et l'avis.
+const host = () => document.querySelector('.diagram-frame-host')!
+const frozenNote = () => screen.queryByText(/lecture seule jusqu/)
+
+/** Le modèle relu après l'enregistrement : rechargé dans le même élément, le dessin de
+ *  nouveau utilisable. `count` : les chargements terminés depuis l'ouverture (elle comprise). */
 async function reloaded(count: number) {
-  await waitFor(() => expect(FakeDiagram.instances).toHaveLength(count))
-  await diagram()
+  await waitFor(() => expect(FakeDiagram.done).toBe(count))
+  expect(FakeDiagram.instances).toHaveLength(1)
+  await waitFor(() => expect(host()).not.toHaveAttribute('inert'))
   await screen.findByRole('button', { name: 'Enregistrer' })
 }
 
@@ -248,12 +289,6 @@ describe('modèle : Ctrl+S répété pendant un enregistrement (ticket 1d534d68)
   })
 })
 
-// Décision de Gael (9 décembre 2026, ticket 8ec42b4f) : le dessin est inerte pendant
-// l'enregistrement et la relecture du modèle, et la lecture seule se voit. jsdom n'applique
-// pas `inert` aux événements : on lit l'attribut posé sur la zone de l'élément et l'avis.
-const host = () => document.querySelector('.diagram-frame-host')!
-const frozenNote = () => screen.queryByText(/lecture seule jusqu/)
-
 async function changeDrawing() {
   const d = await diagram()
   act(() => void d.dispatchEvent(new CustomEvent('changed')))
@@ -276,17 +311,18 @@ describe('modèle : dessin inerte pendant l’enregistrement et la relecture (d�
     expect(host()).toHaveAttribute('inert')
     expect(host()).toHaveClass('diagram-frame-host-frozen')
     expect(frozenNote()).toBeInTheDocument()
-    // Le serveur a répondu, le modèle est en relecture : toujours inerte.
+    // Le serveur a répondu, le modèle est en relecture : toujours inerte, rien rechargé.
     FakeDiagram.holdLoad = true
     await act(async () => server.release())
     await act(async () => {
       await new Promise((r) => setTimeout(r, 20))
     })
-    expect(FakeDiagram.instances).toHaveLength(1)
+    expect(FakeDiagram.loads).toHaveLength(1)
     expect(host()).toHaveAttribute('inert')
-    // Le modèle relu est arrivé : l'élément suivant est créé, son chargement retenu.
+    // Le modèle relu est arrivé : rechargé dans le même élément, chargement retenu.
     await act(async () => server.releaseHydrate())
-    await waitFor(() => expect(FakeDiagram.instances).toHaveLength(2))
+    await waitFor(() => expect(FakeDiagram.loads).toHaveLength(2))
+    expect(FakeDiagram.instances).toHaveLength(1)
     expect(host()).toHaveAttribute('inert')
     expect(frozenNote()).toBeInTheDocument()
     // Chargé : le dessin redevient utilisable, l'avis disparaît.
@@ -309,46 +345,89 @@ describe('modèle : dessin inerte pendant l’enregistrement et la relecture (d�
     await waitFor(() => expect(host()).not.toHaveAttribute('inert'))
     expect(frozenNote()).toBeNull()
     expect(FakeDiagram.instances).toHaveLength(1)
+    expect(FakeDiagram.loads).toHaveLength(1)
     expect(screen.getByText('modifié, non enregistré')).toBeInTheDocument()
     expect(saveButton()).toBeEnabled()
   })
 
-  it('le modèle relu ne se charge pas : l’erreur est montrée, le dessin ne reste pas « en enregistrement »', async () => {
+  it('le modèle relu ne se charge pas : l’erreur est montrée, le dessin reste et ne reste pas « en enregistrement »', async () => {
     const server = setup()
     const user = userEvent.setup()
     await changeDrawing()
+    const drawing = await diagram()
+    const opened = drawing.loaded
     FakeDiagram.holdLoad = true
     await user.click(saveButton())
-    await waitFor(() => expect(FakeDiagram.instances).toHaveLength(2))
+    await waitFor(() => expect(FakeDiagram.loads).toHaveLength(2))
     expect(host()).toHaveAttribute('inert')
     await act(async () => FakeDiagram.failLoad())
     expect(await screen.findByText(/modèle illisible/)).toBeInTheDocument()
     expect(host()).not.toHaveAttribute('inert')
     expect(frozenNote()).toBeNull()
     expect(server.puts).toHaveLength(1)
-  })
-
-  it('après l’enregistrement, le dessin rouvert reste sur la vue en cours (Gael, 10/12/2026)', async () => {
-    setup()
-    const user = userEvent.setup()
-    await changeDrawing()
-    const first = await diagram()
-    await act(() => first.setCurrentVue('VUE-APPLICATIONS'))
-    await user.click(saveButton())
-    await reloaded(2)
-    await waitFor(() => expect(FakeDiagram.instances[1].shownView).toBe('VUE-APPLICATIONS'))
-  })
-
-  it('sans changement de vue, le dessin rouvert reste sur la première', async () => {
-    setup()
-    const user = userEvent.setup()
+    // Repli : l'ancien dessin reste en place, dans le même élément.
+    expect(FakeDiagram.instances).toEqual([drawing])
+    expect(drawing.isConnected).toBe(true)
+    expect(drawing.loaded).toBe(opened)
+    // L'échec ne bloque pas l'élément : l'enregistrement suivant recharge de nouveau, l'erreur
+    // disparaît et le dessin redevient utilisable.
     await changeDrawing()
     await user.click(saveButton())
     await reloaded(2)
-    expect(FakeDiagram.instances[1].shownView).toBe('VUE-PRINCIPALE')
+    expect(server.puts).toHaveLength(2)
+    expect(FakeDiagram.loads).toHaveLength(3)
+    expect(screen.queryByText(/modèle illisible/)).not.toBeInTheDocument()
   })
 
-  it('le modèle relu est identique : l’élément n’est pas recréé et le dessin redevient utilisable', async () => {
+  it('après l’enregistrement, le dessin reste sur la vue en cours (Gael, 10/12/2026)', async () => {
+    setup()
+    const user = userEvent.setup()
+    await changeDrawing()
+    const drawing = await diagram()
+    await act(() => drawing.setCurrentVue('VUE-APPLICATIONS'))
+    await user.click(saveButton())
+    await reloaded(2)
+    expect(drawing.shownView).toBe('VUE-APPLICATIONS')
+  })
+
+  it('après l’enregistrement, le même dessin est rechargé sur la vue en cours, sans passer par la première (Gael, 12/12/2026)', async () => {
+    setup()
+    const user = userEvent.setup()
+    await changeDrawing()
+    const drawing = await diagram()
+    const opened = drawing.loaded
+    await act(() => drawing.setCurrentVue('VUE-APPLICATIONS'))
+    // Seul compte ce qui suit « Enregistrer » : le changement de vue fait par la personne
+    // ci-dessus ne doit pas fausser les journaux.
+    FakeDiagram.shownViews = []
+    FakeDiagram.vueCalls = []
+    await user.click(saveButton())
+    await reloaded(2)
+    // Un seul élément, rechargé avec le modèle relu, sur la vue en cours.
+    expect(FakeDiagram.instances).toEqual([drawing])
+    const reload = FakeDiagram.loads[1]
+    expect(reload.element).toBe(drawing)
+    expect(reload.model).not.toBe(opened)
+    expect(reload.model).toMatchObject({ id: 'MOD-BOUTIQUE', revision: 1 })
+    expect(reload.options).toEqual({ vue: 'VUE-APPLICATIONS' })
+    // Rien ne bouge : la première vue n'est jamais montrée, Ossie n'a pas à y revenir.
+    expect(FakeDiagram.shownViews).toEqual(['VUE-APPLICATIONS'])
+    expect(FakeDiagram.vueCalls).toEqual([])
+    expect(drawing.shownView).toBe('VUE-APPLICATIONS')
+  })
+
+  it('sans changement de vue, le dessin rechargé reste sur la première', async () => {
+    setup()
+    const user = userEvent.setup()
+    await changeDrawing()
+    const drawing = await diagram()
+    await user.click(saveButton())
+    await reloaded(2)
+    expect(FakeDiagram.loads[1].options).toEqual({ vue: FIRST_VIEW })
+    expect(drawing.shownView).toBe(FIRST_VIEW)
+  })
+
+  it('le modèle relu est identique : rien n’est rechargé et le dessin redevient utilisable', async () => {
     const server = setup()
     const user = userEvent.setup()
     await changeDrawing()
@@ -360,10 +439,11 @@ describe('modèle : dessin inerte pendant l’enregistrement et la relecture (d�
     await waitFor(() => expect(host()).not.toHaveAttribute('inert'))
     expect(frozenNote()).toBeNull()
     expect(FakeDiagram.instances).toHaveLength(1)
+    expect(FakeDiagram.loads).toHaveLength(1)
     expect(saveButton()).toBeDisabled()
   })
 
-  it('élément recréé pendant l’envoi (relecture du compagnon) : le dessin reste inerte jusqu’à la fin de l’enregistrement', async () => {
+  it('modèle rechargé pendant l’envoi (relecture du compagnon) : le dessin reste inerte jusqu’à la fin de l’enregistrement', async () => {
     const server = setup()
     const user = userEvent.setup()
     await changeDrawing()
@@ -374,8 +454,12 @@ describe('modèle : dessin inerte pendant l’enregistrement et la relecture (d�
     await act(async () => {
       await server.client.invalidateQueries({ queryKey: ['carto-model-hydrated'] })
     })
-    await waitFor(() => expect(FakeDiagram.instances).toHaveLength(2))
-    await diagram()
+    await waitFor(() => expect(FakeDiagram.done).toBe(2))
+    expect(FakeDiagram.instances).toHaveLength(1)
+    // Son `onReady` est passé : seul l'envoi en cours garde le dessin inerte.
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20))
+    })
     expect(host()).toHaveAttribute('inert')
     expect(frozenNote()).toBeInTheDocument()
     await act(async () => server.release())
