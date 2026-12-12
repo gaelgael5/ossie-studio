@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
@@ -76,7 +76,9 @@ const SUMMARY = {
   preview: { boxes: [], links: [] }, dates: null, state: null, problems: [],
 }
 
-function setup(options: { capabilities?: string[]; refused?: boolean; saveRefused?: boolean; changesOnSave?: boolean } = {}) {
+function setup(
+  options: { capabilities?: string[]; refused?: boolean; saveRefused?: boolean; changesOnSave?: boolean; description?: string } = {},
+) {
   const calls: string[] = []
   const puts: string[] = []
   const capabilities = options.capabilities ?? ['cartographie:read', 'cartographie:write']
@@ -96,7 +98,7 @@ function setup(options: { capabilities?: string[]; refused?: boolean; saveRefuse
           }
         } else body = { ...SUMMARY, revision: 'draft:3', created_relations: ['REL-NOUVELLE'] }
       } else if (path === '/api/session') body = { authenticated: true, capabilities }
-      else if (path === `${BASE}/modeles/boutique`) body = SUMMARY
+      else if (path === `${BASE}/modeles/boutique`) body = { ...SUMMARY, description: options.description ?? '' }
       else if (path === `${BASE}/modeles/boutique/hydrate` && options.refused) {
         status = 409
         body = {
@@ -317,5 +319,85 @@ describe('Cartographie — ouvrir un modèle (ticket f5421cc7)', () => {
     setup({ capabilities: ['cartographie:read'] })
     await element()
     expect(screen.queryByRole('button', { name: 'Enregistrer' })).not.toBeInTheDocument()
+  })
+})
+
+describe('Cartographie — propriétés d’un modèle (Gael, 12/12/2026)', () => {
+  const DESCRIPTION = 'Vue de l’écosystème applicatif'
+
+  it('la description quitte l’en-tête ; les pastilles sont sur la ligne du titre', async () => {
+    setup({ description: DESCRIPTION })
+    const title = await screen.findByRole('heading', { name: 'Boutique' })
+    await element()
+    expect(screen.queryByText(DESCRIPTION)).not.toBeInTheDocument()
+    expect(title).toHaveAttribute('title', DESCRIPTION)
+    const head = title.parentElement as HTMLElement
+    expect(head).toHaveClass('carto-model-head')
+    expect(head).toHaveTextContent('MOD-BOUTIQUE')
+  })
+
+  it('« Propriétés » : nom et description changés partent avec « Enregistrer », dans le modèle', async () => {
+    const calls = setup({ description: DESCRIPTION })
+    await element()
+    const user = userEvent.setup()
+    expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Propriétés' }))
+    const dialog = screen.getByRole('dialog', { name: 'Propriétés du modèle' })
+    const name = within(dialog).getByLabelText('Libellé')
+    const description = within(dialog).getByLabelText('Description')
+    expect(name).toHaveValue('Boutique')
+    expect(description).toHaveValue(DESCRIPTION)
+    // Rien de changé : rien à appliquer.
+    expect(within(dialog).getByRole('button', { name: 'Appliquer' })).toBeDisabled()
+    await user.clear(name)
+    await user.type(name, 'Boutique en ligne')
+    await user.clear(description)
+    await user.type(description, 'Nouvelle description')
+    await user.click(within(dialog).getByRole('button', { name: 'Appliquer' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    // Appliqué à l'écran, pas encore écrit : l'en-tête suit, « Enregistrer » s'active.
+    expect(screen.getByRole('heading', { name: 'Boutique en ligne' })).toBeInTheDocument()
+    expect(calls.puts).toHaveLength(0)
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(calls.puts).toHaveLength(1))
+    expect(JSON.parse(calls.puts[0]).modele).toEqual({
+      ...SAVED.modele,
+      nom: 'Boutique en ligne',
+      description: 'Nouvelle description',
+    })
+  })
+
+  it('une description vidée est retirée du modèle envoyé', async () => {
+    const calls = setup({ description: DESCRIPTION })
+    const diagram = await element()
+    diagram.saved = { ...SAVED, modele: { ...SAVED.modele, nom: 'Boutique', description: DESCRIPTION } }
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Propriétés' }))
+    await user.clear(screen.getByLabelText('Description'))
+    await user.click(screen.getByRole('button', { name: 'Appliquer' }))
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(calls.puts).toHaveLength(1))
+    expect(JSON.parse(calls.puts[0]).modele).toEqual({ ...SAVED.modele, nom: 'Boutique' })
+  })
+
+  it('un libellé vide ne s’applique pas', async () => {
+    setup()
+    await element()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Propriétés' }))
+    await user.clear(screen.getByLabelText('Libellé'))
+    expect(screen.getByText('Le libellé est obligatoire.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Appliquer' })).toBeDisabled()
+  })
+
+  it('en lecture seule : les propriétés se lisent, ne s’appliquent pas', async () => {
+    setup({ capabilities: ['cartographie:read'], description: DESCRIPTION })
+    await element()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Propriétés' }))
+    expect(screen.getByLabelText('Description')).toHaveAttribute('readonly')
+    expect(screen.queryByRole('button', { name: 'Appliquer' })).not.toBeInTheDocument()
+    await user.click(within(screen.getByRole('dialog')).getAllByRole('button', { name: 'Fermer' }).at(-1)!)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 })
