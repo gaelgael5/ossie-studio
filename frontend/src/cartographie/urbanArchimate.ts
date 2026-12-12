@@ -83,7 +83,8 @@ export interface ArchimateElement extends HTMLElement, StandardExport {
   /** Boîte à outils en accordéon (0.2.2) : groupes repliés au chargement, un seul ouvert à
    *  la fois (ticket 8a216933). Lu à la création de l'éditeur. */
   toolboxAccordeon: boolean
-  loadModel: (model: Record<string, unknown>) => Promise<{ warnings: unknown[] }>
+  /** `options.vue` : la vue à ouvrir (urban-archimate 0.10.0 ; absente ou inconnue : la première). */
+  loadModel: (model: Record<string, unknown>, options?: { vue?: string }) => Promise<{ warnings: unknown[] }>
   save: () => ArchimateSaveResult
   /** Redemande la boîte à outils (0.2.0). */
   refreshToolbox?: () => Promise<void>

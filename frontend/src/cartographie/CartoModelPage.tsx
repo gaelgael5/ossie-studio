@@ -87,9 +87,12 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
   } | null>(null)
   // La vue courante, que donne le contexte de la boîte à outils.
   const currentView = useRef<string | undefined>(undefined)
-  // La vue affichée quand le dessin est recréé (modèle relu après un enregistrement, ou
-  // relecture du compagnon) : rouverte sur l'élément suivant, qui s'ouvre sinon sur la
-  // première vue (Gael, 10/12/2026 : « il faut que ça reste sur la vue en cours »).
+  // La vue affichée quand le dessin est vraiment recréé (passage en lecture seule) : rouverte
+  // sur l'élément suivant, qui s'ouvre sinon sur la première vue (Gael, 10/12/2026 : « il faut
+  // que ça reste sur la vue en cours »). Un modèle relu (après « Enregistrer », relecture du
+  // compagnon) est rechargé dans le même élément sur la vue affichée (`ModelDiagram`) : rien à
+  // retenir. La retenir aussi à l'enregistrement renvoyait le dessin sur une vue périmée
+  // quand un rechargement venait plus tard.
   const viewToRestore = useRef<string | undefined>(undefined)
   const displayedView = () => element.current?.editor?.currentVue?.id ?? currentView.current
   // Une relation posée (outil ou fenêtre « Relier ») ne change pas les éléments du modèle :
@@ -209,10 +212,8 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
       })
     },
     // Les saisies de l'inspecteur qui partent avec cet envoi (ticket 8ec42b4f), et le modèle
-    // hydraté d'avant l'envoi, pour savoir au retour si l'élément sera recréé.
+    // hydraté d'avant l'envoi, pour savoir au retour si le dessin sera rechargé.
     onMutate: () => {
-      // Lue avant l'envoi : l'élément est encore là et sait quelle vue il montre.
-      viewToRestore.current = displayedView()
       // Décision de Gael, ticket 8ec42b4f : dessin inerte de l'envoi jusqu'au chargement du
       // modèle relu. Posé ici, et non déduit de `save.isPending` dans un effet : l'envoi et la
       // relecture peuvent finir avant que React ait rendu l'état « en cours ».
@@ -235,7 +236,7 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
           (k) => queryClient.invalidateQueries({ queryKey: [k] }),
         ),
       )
-      // Modèle relu identique (ou relecture en échec) : l'élément n'est pas recréé, son
+      // Modèle relu identique (ou relecture en échec) : le dessin n'est pas rechargé, son
       // `onReady` ne viendra pas lever l'inertie.
       if (queryClient.getQueryData(hydratedKey) === before) setAwaitingReload(false)
     },
@@ -373,7 +374,7 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
               readOnly={!canWrite}
               related={related}
               // Décision de Gael, ticket 8ec42b4f : dessin inerte pendant l'enregistrement et
-              // la relecture du modèle. `save.isPending` aussi : un élément recréé pendant
+              // la relecture du modèle. `save.isPending` aussi : un dessin rechargé pendant
               // l'envoi (relecture du compagnon) lève `awaitingReload` à son `onReady`.
               frozen={save.isPending || awaitingReload}
               onChanged={() => {
@@ -397,12 +398,11 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
                 setSelection(null)
                 setCounts(null)
               }}
-              // Bug 6b5aa6d4 : l'ancien élément, retiré, n'est plus appelé pendant le
-              // chargement du suivant (boîte à outils, sélection) ; on retombe alors sur le
-              // modèle relu, celui que le nouvel élément est en train de charger.
+              // Bug 6b5aa6d4 : un élément retiré (page quittée, passage en lecture seule) n'est
+              // plus appelé ; on retombe sur le modèle relu.
               onDetached={() => {
-                // Recréé sans enregistrement d'ici (relecture du compagnon) : la vue retenue
-                // est celle du moment (l'élément retiré a pu perdre son éditeur : `currentView`).
+                // Élément recréé : la vue retenue est celle du moment (l'élément retiré a pu
+                // perdre son éditeur : `currentView`).
                 viewToRestore.current ??= displayedView()
                 element.current = null
               }}

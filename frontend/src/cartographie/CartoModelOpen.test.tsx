@@ -16,6 +16,8 @@ vi.mock('./urbanArchimate', async (importOriginal) => ({
 
 class FakeArchimate extends HTMLElement {
   static last: FakeArchimate | null = null
+  /** Les éléments ajoutés au document : un modèle relu ne doit pas en créer un autre. */
+  static created: FakeArchimate[] = []
   /** Les appels faits à un élément déjà retiré du document (bug 6b5aa6d4). */
   static detachedCalls: string[] = []
   /** Retient le chargement du modèle suivant tant qu'il n'est pas relâché. */
@@ -23,11 +25,15 @@ class FakeArchimate extends HTMLElement {
   delegates: ArchimateDelegates = {}
   readOnly = false
   loaded: Record<string, unknown> | null = null
+  /** Les modèles reçus par `loadModel`, dans l'ordre. */
+  loads: Record<string, unknown>[] = []
   saved = SAVED
   connectedCallback() {
     FakeArchimate.last = this
+    FakeArchimate.created.push(this)
   }
   async loadModel(model: Record<string, unknown>) {
+    this.loads.push(model)
     if (FakeArchimate.hold) await FakeArchimate.hold
     this.loaded = model
     return { warnings: [] }
@@ -93,7 +99,7 @@ function setup(options: { capabilities?: string[]; refused?: boolean; saveRefuse
         }
       } else if (path === `${BASE}/modeles/boutique/hydrate`) {
         // Le modèle relu après un enregistrement n'est plus le même (positions, relations
-        // devenues des objets) : le diagramme est recréé.
+        // devenues des objets) : il est rechargé dans le diagramme.
         body = options.changesOnSave && puts.length > 0 ? { ...HYDRATED, graphique: { chemin: 'g', data: { relu: puts.length } } } : HYDRATED
       }
       else if (path.startsWith(`${BASE}/modeles/boutique/outils`)) {
@@ -117,7 +123,7 @@ function setup(options: { capabilities?: string[]; refused?: boolean; saveRefuse
       return Promise.resolve({ ok: status < 400, status, text: () => Promise.resolve(JSON.stringify(body)) })
     }),
   )
-  render(
+  const { unmount } = render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <MemoryRouter initialEntries={['/cartographie/modeles/boutique']}>
         <Routes>
@@ -126,12 +132,13 @@ function setup(options: { capabilities?: string[]; refused?: boolean; saveRefuse
       </MemoryRouter>
     </QueryClientProvider>,
   )
-  return Object.assign(calls, { puts })
+  return Object.assign(calls, { puts, unmount })
 }
 
 afterEach(() => {
   vi.unstubAllGlobals()
   FakeArchimate.last = null
+  FakeArchimate.created = []
   FakeArchimate.detachedCalls = []
   FakeArchimate.hold = null
 })
@@ -222,39 +229,55 @@ describe('Cartographie — ouvrir un modèle (ticket f5421cc7)', () => {
     await waitFor(() => expect(screen.queryByText('modifié, non enregistré')).not.toBeInTheDocument())
   })
 
-  it('modèle rechargé après l’enregistrement : l’ancien composant, retiré, n’est plus appelé (bug 6b5aa6d4)', async () => {
+  it('modèle relu après l’enregistrement : rechargé dans le même composant, qui reste appelé (bug 6b5aa6d4)', async () => {
     const calls = setup({ changesOnSave: true })
     const first = await element()
     act(() => {
       first.dispatchEvent(new CustomEvent('changed', { detail: { scope: 'graphics' } }))
     })
-    // Le chargement du composant suivant est retenu : c'est dans cet intervalle qu'Ossie
-    // appelait encore l'ancien (« composant non attaché au document »).
+    // Le rechargement est retenu : c'est dans cet intervalle qu'Ossie appelait autrefois un
+    // composant retiré (« composant non attaché au document »).
     let release: () => void = () => undefined
     FakeArchimate.hold = new Promise<void>((resolve) => {
       release = resolve
     })
     await userEvent.setup().click(await screen.findByRole('button', { name: 'Enregistrer' }))
-    await waitFor(() => expect(FakeArchimate.last).not.toBe(first))
-    const next = FakeArchimate.last as FakeArchimate
-    expect(first.isConnected).toBe(false)
-    // Pendant son chargement, le nouveau composant demande sa boîte à outils et signale une
-    // sélection vide, comme le vrai.
-    await next.delegates.toolbox!({ pointDeVue: 'application-cooperation', vueId: 'VUE-1' })
+    await waitFor(() => expect(first.loads).toHaveLength(2))
+    // Aucun autre composant : le même, toujours dans le document, reçoit le modèle relu.
+    expect(FakeArchimate.created).toEqual([first])
+    expect(first.isConnected).toBe(true)
+    expect(first.loads[1]).toMatchObject({ graphique: { data: { relu: 1 } } })
+    // Pendant le rechargement, il demande sa boîte à outils et signale une sélection vide,
+    // comme le vrai : rien ne part vers un composant retiré.
+    await first.delegates.toolbox!({ pointDeVue: 'application-cooperation', vueId: 'VUE-1' })
     act(() => {
-      next.dispatchEvent(new CustomEvent('selection', { detail: {} }))
+      first.dispatchEvent(new CustomEvent('selection', { detail: {} }))
     })
     expect(FakeArchimate.detachedCalls).toEqual([])
-    // Une fois chargé, c'est lui qu'on enregistre.
-    next.saved = { ...SAVED, graphique: { vues: { 'VUE-1': { noeuds: { N1: { x: 1, y: 2 } } } } } }
+    // Une fois rechargé, c'est toujours lui qu'on enregistre.
+    first.saved = { ...SAVED, graphique: { vues: { 'VUE-1': { noeuds: { N1: { x: 1, y: 2 } } } } } }
     await act(async () => release())
-    await waitFor(() => expect(next.loaded).toBeTruthy())
+    await waitFor(() => expect(first.loaded).toBe(first.loads[1]))
     act(() => {
-      next.dispatchEvent(new CustomEvent('changed', { detail: { scope: 'graphics' } }))
+      first.dispatchEvent(new CustomEvent('changed', { detail: { scope: 'graphics' } }))
     })
     await userEvent.setup().click(await screen.findByRole('button', { name: 'Enregistrer' }))
     await waitFor(() => expect(calls.puts).toHaveLength(2))
-    expect(JSON.parse(calls.puts[1]).graphique).toEqual(next.saved.graphique)
+    expect(JSON.parse(calls.puts[1]).graphique).toEqual(first.saved.graphique)
+    expect(FakeArchimate.created).toEqual([first])
+    expect(FakeArchimate.detachedCalls).toEqual([])
+  })
+
+  it('page quittée : le composant est retiré et n’est plus appelé (`onDetached`, bug 6b5aa6d4)', async () => {
+    const calls = setup()
+    const diagram = await element()
+    calls.unmount()
+    expect(diagram.isConnected).toBe(false)
+    // Un événement tardif du composant retiré (sélection vidée) : sans `onDetached`, la page
+    // le croirait encore là et lui redemanderait son modèle pour les comptes.
+    act(() => {
+      diagram.dispatchEvent(new CustomEvent('selection', { detail: {} }))
+    })
     expect(FakeArchimate.detachedCalls).toEqual([])
   })
 
