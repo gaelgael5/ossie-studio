@@ -434,6 +434,28 @@ async def test_deplacer_un_noeud_et_enregistrer(space: ApiSpace) -> None:
     assert hydrated["graphique"]["data"]["vues"]["VUE-COOPERATION"]["noeuds"]["N1"]["x"] == 80
 
 
+async def test_bouts_de_fleche_changes_de_cote_enregistres_et_relus(space: ApiSpace) -> None:
+    """Ticket urban-archimate ea80c29c : ce que rend `save()` du composant 0.10.0 pour une
+    flèche dont les deux bouts ont changé de côté (ancres et places, `points` compris) est
+    écrit par l'enregistrement et rendu tel quel à la relecture : Ossie ne perd rien."""
+    modele, graphique = await _saved_form(space)
+    ends = {
+        "ancre_source": "droite",
+        "ancre_cible": "gauche",
+        "place_source": 0.25,
+        "place_cible": 0.76,
+        "points": [{"x": 300, "y": 100}],
+    }
+    graphique["vues"]["VUE-COOPERATION"].setdefault("connexions", {})["C1"] = ends
+    answer = await space.client.put(
+        _url(space, "/boutique-applicatif"),
+        json={"modele": modele, "graphique": graphique, "nouvellesRelations": []},
+    )
+    assert answer.status_code == 200, answer.text
+    hydrated = (await space.client.get(_url(space, "/boutique-applicatif/hydrate"))).json()
+    assert hydrated["graphique"]["data"]["vues"]["VUE-COOPERATION"]["connexions"]["C1"] == ends
+
+
 async def test_poser_un_objet_et_tracer_une_relation(space: ApiSpace) -> None:
     modele, graphique = await _saved_form(space)
     # Critère 2 : « Facture » posée ; critère 3 : un accès tracé vers elle, rempli.
