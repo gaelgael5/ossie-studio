@@ -103,7 +103,19 @@ CLEANED_ON_OPEN = frozenset({"model_document_unused"})
 # Ordre d'écriture des clés (celui du contrat).
 _NODE_GEOMETRY = ("x", "y", "relatif", "dx", "dy", "l", "h")
 _SIZES = frozenset({"l", "h"})
-_CONNECTION_GEOMETRY = ("ancre_source", "ancre_cible", "points", "libelle", "libelles")
+# `place_source` / `place_cible` (urban-archimate 0.10.0) : la place d'un bout de flèche
+# déplacé le long du côté d'un bloc, de 0 à 1 ; sans elles, le bout revenait vers le centre
+# du bloc après relecture.
+_CONNECTION_GEOMETRY = (
+    "ancre_source",
+    "ancre_cible",
+    "place_source",
+    "place_cible",
+    "points",
+    "libelle",
+    "libelles",
+)
+_PLACES = ("place_source", "place_cible")
 # `largeur` : une étiquette élargie à la souris (urban-archimate 0.2.4, ticket 4500481f).
 _LABEL = ("position", "dx", "dy", "largeur")
 _BLOCK = ("type", "name", "documentation", "properties")
@@ -436,6 +448,9 @@ class ViewGraphic:
 
 def _connection(geo: dict[str, Any]) -> dict[str, Any]:
     out = _ordered(geo, _CONNECTION_GEOMETRY)
+    for place in _PLACES:
+        if place in out:
+            out[place] = _number(out[place])
     if "points" in out:
         out["points"] = [_Flow({k: _number(p[k]) for k in ("x", "y")}) for p in out["points"]]
     if "libelle" in out:
