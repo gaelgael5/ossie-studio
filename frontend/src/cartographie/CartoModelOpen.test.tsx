@@ -28,6 +28,12 @@ class FakeArchimate extends HTMLElement {
   /** Les modèles reçus par `loadModel`, dans l'ordre. */
   loads: Record<string, unknown>[] = []
   saved = SAVED
+  /** Les recentrages demandés (`fit`, comme « Recentrer »). */
+  fits = 0
+  fit() {
+    this.fits += 1
+    return 1
+  }
   connectedCallback() {
     FakeArchimate.last = this
     FakeArchimate.created.push(this)
@@ -266,6 +272,21 @@ describe('Cartographie — ouvrir un modèle (ticket f5421cc7)', () => {
     expect(JSON.parse(calls.puts[1]).graphique).toEqual(first.saved.graphique)
     expect(FakeArchimate.created).toEqual([first])
     expect(FakeArchimate.detachedCalls).toEqual([])
+  })
+
+  it('à l’ouverture, le dessin est centré une fois ; pas après un enregistrement (Gael, 12/12/2026)', async () => {
+    setup({ changesOnSave: true })
+    const diagram = await element()
+    await waitFor(() => expect(diagram.loaded).not.toBeNull())
+    await waitFor(() => expect(diagram.fits).toBe(1))
+    act(() => {
+      diagram.dispatchEvent(new CustomEvent('changed', { detail: { scope: 'graphics' } }))
+    })
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(diagram.loads).toHaveLength(2))
+    await waitFor(() => expect(diagram.loaded).toBe(diagram.loads[1]))
+    // Rechargé sur place : le cadrage choisi par la personne n'est pas touché.
+    expect(diagram.fits).toBe(1)
   })
 
   it('page quittée : le composant est retiré et n’est plus appelé (`onDetached`, bug 6b5aa6d4)', async () => {
