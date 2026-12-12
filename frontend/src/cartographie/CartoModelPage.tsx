@@ -17,12 +17,13 @@ import { ModelInspector } from './ModelInspector'
 import type { DiagramSelection, ObjectEdit, ObjectRefusal } from './ModelInspector'
 import { SplitPane } from '../components/SplitPane'
 import { MODELS_TAB_PATH } from './ModelsTab'
-import type { ArchimateDelegates, ArchimateElement, ConnectResult } from './urbanArchimate'
+import type { ArchimateDelegates, ArchimateElement, ArchimateNewView, ConnectResult } from './urbanArchimate'
 import { ConnectDialog } from './ConnectDialog'
 import { WikiHelp } from '../components/WikiHelp'
 import { VanishedBanner, forEditor, vanishedOf, vanishedOfError } from './VanishedItems'
 import { DiagramExportDialog } from './DiagramExport'
 import { ModelPropertiesDialog } from './ModelPropertiesDialog'
+import { AddViewDialog } from './AddViewDialog'
 import type { ModelIdentity } from './ModelPropertiesDialog'
 import { ExposeButton } from '../snapshots/ExposeButton'
 import { cartoModelHydratedQuery } from './diagramQueries'
@@ -91,6 +92,14 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
     target: string
     resolve: (result: ConnectResult | null) => void
   } | null>(null)
+  // Le « + » des onglets en cours : la fenêtre « Nouvelle vue » rend sa réponse au composant.
+  const [addingView, setAddingView] = useState<{ resolve: (view: ArchimateNewView | null) => void } | null>(null)
+  // La liste des points de vue : celle de « Nouveau modèle » (même requête, même cache).
+  const catalog = useQuery({
+    queryKey: ['carto-catalog'],
+    queryFn: () => api.getCartoCatalog(spaceId, branchId),
+    staleTime: Infinity,
+  })
   // La vue courante, que donne le contexte de la boîte à outils.
   const currentView = useRef<string | undefined>(undefined)
   // La vue affichée quand le dessin est vraiment recréé (passage en lecture seule) : rouverte
@@ -200,6 +209,9 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
           setConnecting({ source: ref(source), target: ref(target), resolve }),
         )
       },
+      // Toujours fourni : les délégués sont lus à la création du dessin, avant que les droits
+      // soient connus ; en lecture seule, le composant ne l'appelle jamais.
+      addView: () => new Promise<ArchimateNewView | null>((resolve) => setAddingView({ resolve })),
     }),
     [spaceId, branchId, slug, t, placedIn],
   )
@@ -469,6 +481,15 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
           }
         />
       ) : null}
+      {addingView ? (
+        <AddViewDialog
+          viewpoints={catalog.data?.viewpoints ?? []}
+          onResolve={(view) => {
+            addingView.resolve(view)
+            setAddingView(null)
+          }}
+        />
+      ) : null}
       {connecting ? (
         <ConnectDialog
           spaceId={spaceId}
@@ -494,17 +515,17 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
   )
 }
 
-/** Les clés des relations nouvelles pas encore enregistrées (le composant les garde). */
 /** Le modèle rendu par le composant, avec le nom et la description changés dans « Propriétés »
  *  (le composant ne les édite pas : sans cela, il renverrait ceux d'avant). Description vide :
  *  retirée, le serveur n'écrit pas de description vide. */
 function withIdentity(modele: Record<string, unknown>, identity: ModelIdentity | null): Record<string, unknown> {
   if (!identity) return modele
-  const rest = { ...modele, nom: identity.name }
+  const rest: Record<string, unknown> = { ...modele, nom: identity.name }
   delete rest.description
   return identity.description ? { ...rest, description: identity.description } : rest
 }
 
+/** Les clés des relations nouvelles pas encore enregistrées (le composant les garde). */
 function pendingKeys(element: ArchimateElement | null): string[] {
   try {
     return (element?.save().nouvellesRelations ?? []).map((r) => String((r as { cle?: string }).cle ?? ''))

@@ -70,6 +70,16 @@ const HYDRATED = {
   graphique: { chemin: 'g', data: {} },
   documents: [{ chemin: 'c', data: { cle: 'PRC-PRISE-COMMANDE', type: 'processus-metier', nom: 'Prise de commande' } }],
 }
+const CATALOG = {
+  archimate: '3.2',
+  layers: [],
+  base: [],
+  types: [],
+  viewpoints: [
+    { id: 'layered', label: 'En couches', purpose: 'Vue en couches qui traverse toute l’architecture.' },
+    { id: 'application-cooperation', label: 'Coopération applicative', purpose: 'Montrer comment les applications collaborent.' },
+  ],
+}
 const SUMMARY = {
   slug: 'boutique', id: 'MOD-BOUTIQUE', name: 'Boutique', description: '', path: 'p', graphic: 'g', rules: 'r',
   rules_name: 'standard', views: [], elements: 0, relationships: 0, keys: [], refs: [], unused_documents: 0, errors: 0,
@@ -99,6 +109,7 @@ function setup(
         } else body = { ...SUMMARY, revision: 'draft:3', created_relations: ['REL-NOUVELLE'] }
       } else if (path === '/api/session') body = { authenticated: true, capabilities }
       else if (path === `${BASE}/modeles/boutique`) body = { ...SUMMARY, description: options.description ?? '' }
+      else if (path === `${BASE}/catalogue`) body = CATALOG
       else if (path === `${BASE}/modeles/boutique/hydrate` && options.refused) {
         status = 409
         body = {
@@ -370,7 +381,12 @@ describe('Cartographie — propriétés d’un modèle (Gael, 12/12/2026)', () =
   it('une description vidée est retirée du modèle envoyé', async () => {
     const calls = setup({ description: DESCRIPTION })
     const diagram = await element()
-    diagram.saved = { ...SAVED, modele: { ...SAVED.modele, nom: 'Boutique', description: DESCRIPTION } }
+    const withDescription: typeof SAVED.modele & { nom?: string; description?: string } = {
+      ...SAVED.modele,
+      nom: 'Boutique',
+      description: DESCRIPTION,
+    }
+    diagram.saved = { ...SAVED, modele: withDescription }
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'Propriétés' }))
     await user.clear(screen.getByLabelText('Description'))
@@ -398,6 +414,61 @@ describe('Cartographie — propriétés d’un modèle (Gael, 12/12/2026)', () =
     expect(screen.getByLabelText('Description')).toHaveAttribute('readonly')
     expect(screen.queryByRole('button', { name: 'Appliquer' })).not.toBeInTheDocument()
     await user.click(within(screen.getByRole('dialog')).getAllByRole('button', { name: 'Fermer' }).at(-1)!)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+})
+
+describe('Cartographie — « + » des onglets : la fenêtre « Nouvelle vue » d’Ossie (Gael, 12/12/2026)', () => {
+  it('le délégué ouvre la fenêtre ; le point de vue se choisit dans la liste de « Nouveau modèle »', async () => {
+    setup()
+    const diagram = await element()
+    const user = userEvent.setup()
+    let answer: Promise<unknown> = Promise.resolve()
+    act(() => {
+      answer = diagram.delegates.addView!({ vues: [] })
+    })
+    const dialog = await screen.findByRole('dialog', { name: 'Nouvelle vue' })
+    expect(within(dialog).getByRole('button', { name: 'Ajouter' })).toBeDisabled()
+    await user.type(within(dialog).getByLabelText('Nom de la vue'), '  Flux colis ')
+    // La liste est celle du catalogue, comme dans « Nouveau modèle », avec la raison au survol.
+    await user.click(within(dialog).getByRole('button', { name: 'Point de vue' }))
+    const option = await within(dialog).findByRole('option', { name: 'Coopération applicative' })
+    await user.hover(option)
+    expect(within(dialog).getByText('Montrer comment les applications collaborent.')).toBeInTheDocument()
+    await user.click(option)
+    await user.click(within(dialog).getByRole('button', { name: 'Ajouter' }))
+    await expect(answer).resolves.toEqual({ nom: 'Flux colis', pointDeVue: 'application-cooperation' })
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('sans point de vue : la vue part sans point de vue', async () => {
+    setup()
+    const diagram = await element()
+    const user = userEvent.setup()
+    let answer: Promise<unknown> = Promise.resolve()
+    act(() => {
+      answer = diagram.delegates.addView!({ vues: [] })
+    })
+    await user.type(await screen.findByLabelText('Nom de la vue'), 'Vue simple{Enter}')
+    await expect(answer).resolves.toEqual({ nom: 'Vue simple' })
+  })
+
+  it('Annuler ou Échap : le composant reçoit null, rien n’est ajouté', async () => {
+    setup()
+    const diagram = await element()
+    const user = userEvent.setup()
+    let answer: Promise<unknown> = Promise.resolve()
+    act(() => {
+      answer = diagram.delegates.addView!({ vues: [] })
+    })
+    await user.click(await screen.findByRole('button', { name: 'Annuler' }))
+    await expect(answer).resolves.toBeNull()
+    act(() => {
+      answer = diagram.delegates.addView!({ vues: [] })
+    })
+    await screen.findByRole('dialog', { name: 'Nouvelle vue' })
+    await user.keyboard('{Escape}')
+    await expect(answer).resolves.toBeNull()
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 })
