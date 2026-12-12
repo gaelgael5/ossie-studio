@@ -124,6 +124,11 @@ export function ModelDiagram({
         if (cancelled) return
         mounted.current = element
         loaded.current = first
+        // À l'ouverture seulement : le dessin est centré dans sa zone, à une taille lisible
+        // (`fit`, comme « Recentrer »). Gael (12/12/2026) : « quand j'ouvre un modèle archimate,
+        // le modèle devrait être au milieu de l'écran, encore plus s'il ne dépasse pas ».
+        // Jamais au rechargement d'un modèle relu (`sync`) : là, rien ne doit bouger.
+        element.fit?.()
         setNavigator(archimateNavigator(element, linked))
         latest.current.onReady?.(element)
         // Un modèle relu pendant ce premier chargement : rechargé tout de suite.

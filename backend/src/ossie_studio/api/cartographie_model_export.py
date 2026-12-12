@@ -93,10 +93,14 @@ def _export(
             version,
             titles=titles,
             theme=theme,
+            labels=space.labels,
         )
     else:
         build = FORMATS[fmt]["build"]
-        result = build(diagram, objects, archimate_of, catalog(), view or None, version)
+        # Les étiquettes des types de relation : la flèche porte ce que montre le dessin.
+        result = build(
+            diagram, objects, archimate_of, catalog(), view or None, version, labels=space.labels
+        )
     chosen = next(v for v in diagram.views if v.id == result.view)
     suffix = f"-{slugify(chosen.name or chosen.id)}" if len(diagram.views) > 1 else ""
     return {
