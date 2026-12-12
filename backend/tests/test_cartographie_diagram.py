@@ -560,3 +560,33 @@ async def test_composants_de_diagramme_au_standard_d_export(client: AsyncClient)
         assert capabilities["standard"] == "1", name
         assert capabilities["component"]["name"] == name
         assert {"svg", "png"} <= {f["id"] for f in capabilities["formats"]}, name
+
+
+def test_place_d_un_bout_de_fleche_gardee_dans_l_ordre_du_contrat(root: Path) -> None:
+    """urban-archimate 0.10.0 : la place d'un bout déplacé le long du côté d'un bloc
+    (`place_source` / `place_cible`, de 0 à 1) est enregistrée et relue telle quelle ; sans
+    elle, le bout revenait vers le centre du bloc après relecture. Rendu neuf : rangée après
+    les ancres, comme dans le contrat ; une place entière (1.0) s'écrit 1. Fichier existant :
+    aller-retour (ticket 19102d5c), les clés ajoutées vont à la fin, rien d'autre ne bouge."""
+    read = read_diagram(root, SLUG)
+    assert read.diagram is not None
+    moved = parse_graphic(dump_graphic(read.graphic))
+    connection = moved.views["VUE-COOPERATION"].connections["C1"]
+    connection["place_cible"] = 1.0
+    connection["place_source"] = 0.25
+    assert (
+        "        ancre_source: droite\n        ancre_cible: gauche\n"
+        "        place_source: 0.25\n        place_cible: 1\n        points:\n"
+    ) in dump_graphic(moved)
+    # Point de départ : le fichier sous la forme écrite par Ossie (un fichier écrit à la main
+    # prend cette forme à sa première modification, comme avant ce ticket).
+    (root / graphic_path(SLUG)).write_text(dump_graphic(read.graphic), encoding="utf-8")
+    before = (root / graphic_path(SLUG)).read_text(encoding="utf-8")
+    save_diagram(root, SLUG, read.diagram, moved, create=False)
+    written = (root / graphic_path(SLUG)).read_text(encoding="utf-8")
+    label = next(line for line in before.splitlines(keepends=True) if "libelle:" in line)
+    assert written == before.replace(
+        label, label + "        place_source: 0.25\n        place_cible: 1\n"
+    )
+    again = read_diagram(root, SLUG).graphic.views["VUE-COOPERATION"].connections["C1"]
+    assert (again["place_source"], again["place_cible"]) == (0.25, 1)
