@@ -13,8 +13,9 @@ pas reprises.
 - les couleurs du thème d'Ossie ou celles réglées (`export_theme.py`) : une directive
   `init` (police, fond, filets, étiquettes, cadres) et une classe par couche ArchiMate, le
   bloc bordé de la couleur de sa couche, comme dans l'écran ;
-- une flèche par connexion, nommée par le type Ossie de la relation (le type ArchiMate en
-  repli) ; pointillée pour les
+- une flèche par connexion, avec les étiquettes que le dessin montre sur son trait
+  (`labels.relation_label_texts` : celles du type de relation, sinon le nom de la
+  relation ; aucune : flèche sans libellé) ; pointillée pour les
   relations dépendantes « faibles » (accès, influence, association, réalisation,
   spécialisation), pleine sinon ;
 - un cadre → `subgraph` (ses enfants dedans) ; une note → non exportée, comptée ;
@@ -35,6 +36,7 @@ from dataclasses import dataclass, field
 from ossie_studio.cartographie.catalog import Catalog
 from ossie_studio.cartographie.diagram import Diagram, Node, View
 from ossie_studio.cartographie.export_theme import FONT, OSSIE_THEME
+from ossie_studio.cartographie.labels import TypeLabel, relation_label_texts
 from ossie_studio.cartographie.model import CartoObject
 
 MERMAID_VERSIONS: tuple[str, ...] = ("11", "10")
@@ -135,11 +137,12 @@ def model_to_mermaid(
     *,
     titles: dict[str, str] | None = None,
     theme: dict[str, str] | None = None,
+    labels: dict[str, list[TypeLabel]] | None = None,
 ) -> ExportResult:
     """Le texte Mermaid d'une vue du modèle. `objects` : clé → objet (éléments et
     relations retenus) ; `archimate_of` : slug d'un type de l'espace → type ArchiMate ;
     `titles` : slug → titre du type dans l'espace ; `theme` : couleurs (thème d'Ossie
-    par défaut)."""
+    par défaut) ; `labels` : slug d'un type de relation → ses étiquettes."""
     if version not in MERMAID_VERSIONS:
         raise ExportError("export_version_unknown", version)
     view = _view(diagram, view_id)
@@ -163,8 +166,12 @@ def model_to_mermaid(
         arrow = "-.->" if archimate in _DOTTED else "-->"
         source, target = out.node_id(connection.source), out.node_id(connection.target)
         assert relation is not None
-        name = out.titles.get(relation.type) or rtype.label
-        out.lines.append(f'  {source} {arrow}|"{label_text(name)}"| {target}')
+        texts = relation_label_texts(relation, (labels or {}).get(relation.type, []))
+        if texts:
+            text = "<br/>".join(label_text(t) for t in texts)
+            out.lines.append(f'  {source} {arrow}|"{text}"| {target}')
+        else:
+            out.lines.append(f"  {source} {arrow} {target}")
         result.connections += 1
     for layer in _ordered(layers, cat.layers):
         stroke = colors.get(f"layer_{layer}", colors["layer_other"])

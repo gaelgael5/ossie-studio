@@ -9,8 +9,10 @@ est exporté est ce que montre **une vue** (`export_mermaid._view`) :
 - un élément → la macro de son type (`Application_Component(id, "nom")`) ; le nom de la
   macro se déduit du type ArchiMate : couche + nom sans le préfixe de la couche
   (`TechnologyService` → `Technology_Service`, `Node` → `Technology_Node`) ;
-- une relation → `Rel_<Type>(source, cible, "nom")`, le nom de l'objet relation s'il en a
-  un (le trait dit déjà le type) ; un accès précise son sens (`Rel_Access_r`, `_w`, `_rw`) ;
+- une relation → `Rel_<Type>(source, cible, "libellé")` : les étiquettes que le dessin
+  montre sur son trait (`labels.relation_label_texts` : celles du type de relation, sinon
+  le nom de la relation), une par ligne (le trait dit déjà le type) ; un accès précise son
+  sens (`Rel_Access_r`, `_w`, `_rw`) ;
 - une jonction → `Junction_And` ou `Junction_Or`, libellé d'une espace (un cercle au
   libellé vide est refusé) ;
 - un cadre → `Grouping(id, "nom") { … }` ; une note → non exportée, comptée ;
@@ -24,6 +26,7 @@ import re
 from ossie_studio.cartographie.catalog import Catalog
 from ossie_studio.cartographie.diagram import Diagram, Node
 from ossie_studio.cartographie.export_mermaid import ExportError, ExportResult, _view
+from ossie_studio.cartographie.labels import TypeLabel, relation_label_texts
 from ossie_studio.cartographie.model import CartoObject
 
 # Version de la bibliothèque ArchiMate visée (stable depuis PlantUML 1.2020).
@@ -86,6 +89,8 @@ def model_to_plantuml(
     cat: Catalog,
     view_id: str | None = None,
     version: str = PLANTUML_VERSIONS[0],
+    *,
+    labels: dict[str, list[TypeLabel]] | None = None,
 ) -> ExportResult:
     """Le texte PlantUML d'une vue du modèle (mêmes entrées que `model_to_mermaid`)."""
     if version not in PLANTUML_VERSIONS:
@@ -113,7 +118,10 @@ def model_to_plantuml(
         if archimate == "Access":
             macro += _ACCESS_SUFFIX.get(str(relation.properties.get("acces", "")), "")
         source, target = ids.of(connection.source), ids.of(connection.target)
-        lines.append(f'{macro}({source}, {target}, "{label_text(relation.name)}")')
+        texts = relation_label_texts(relation, (labels or {}).get(relation.type, []))
+        # Une étiquette par ligne : `\n` dans une chaîne PlantUML est un retour à la ligne.
+        text = "\\n".join(label_text(t) for t in texts)
+        lines.append(f'{macro}({source}, {target}, "{text}")')
         result.connections += 1
     lines.append("@enduml")
     result.text = "\n".join(lines) + "\n"

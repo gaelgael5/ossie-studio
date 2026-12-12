@@ -31,11 +31,14 @@ pas les résoudre et l'étiquette resterait vide sans qu'on comprenne pourquoi.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ossie_studio.cartographie.errors import CartographieError
+
+if TYPE_CHECKING:
+    from ossie_studio.cartographie.model import CartoObject
 
 LABELS_KEY = "etiquettes"
 COMPONENT_KEY = "x-etiquettes"
@@ -113,6 +116,40 @@ def parse_labels(data: Mapping[str, Any]) -> list[TypeLabel]:
             )
         out.append(TypeLabel(value, color, background, top, bottom, width))
     return out
+
+
+def relation_label_texts(relation: CartoObject, labels: Sequence[TypeLabel]) -> list[str]:
+    """Le texte des étiquettes d'une relation, tel que le dessin l'écrit sur son trait : les
+    étiquettes du type de relation (`etiquettes`), dans l'ordre, sans celles qui se résolvent
+    à vide ; sans étiquette réglée, le nom de la relation. Gael (12/12/2026) : l'export d'un
+    modèle « ne reflète pas les labels qu'il y a dans le document » ; les exports Mermaid et
+    PlantUML passent par ici pour écrire ce que montre le dessin. Écarté : nommer la flèche
+    par le type de la relation (« Flux »), ce que faisait l'export Mermaid."""
+    if not labels:
+        return [relation.name] if relation.name.strip() else []
+    texts = (_label_value(relation, label.value) for label in labels)
+    return [text for text in texts if text.strip()]
+
+
+def _label_value(relation: CartoObject, value: str) -> str:
+    """Un chemin résolu dans la relation (`$.nom`, `$.cle`, `$.proprietes.<nom>`), ou le
+    texte fixe tel quel. Une liste se lit séparée par des virgules ; un booléen en `true` /
+    `false`, comme en JSON."""
+    if value == "$.nom":
+        return relation.name
+    if value == "$.cle":
+        return relation.key
+    prop = property_of(value)
+    if prop is None:
+        return value
+    found = relation.properties.get(prop)
+    if found is None:
+        return ""
+    if isinstance(found, bool):
+        return "true" if found else "false"
+    if isinstance(found, list):
+        return ", ".join(str(item) for item in found if item is not None and item != "")
+    return str(found)
 
 
 def labels_section(labels: Iterable[TypeLabel]) -> list[dict[str, str | int]] | None:

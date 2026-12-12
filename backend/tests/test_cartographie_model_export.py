@@ -13,8 +13,9 @@ from ossie_studio.cartographie.catalog import catalog
 from ossie_studio.cartographie.diagram import Connection, Diagram, Node, View
 from ossie_studio.cartographie.export_mermaid import ExportError, label_text, model_to_mermaid
 from ossie_studio.cartographie.export_plantuml import macro_of, model_to_plantuml
+from ossie_studio.cartographie.labels import TypeLabel
 from ossie_studio.cartographie.model import CartoObject
-from tests.space_fixture import ApiSpace
+from tests.space_fixture import ApiSpace, forge_edit
 from tests.test_cartographie_models import space  # noqa: F401 — même espace que les modèles
 
 ARCHIMATE = {
@@ -57,7 +58,8 @@ def test_flowchart_stylé_en_version_11() -> None:
         '<small>Composant applicatif</small>" }' in lines
     )
     assert '  n_N2@{ shape: rounded, label: "Vendre<br/><small>Processus métier</small>" }' in lines
-    assert '  n_N1 -->|"Sert"| n_N2' in lines
+    # Relation sans nom ni étiquette réglée : flèche sans libellé, comme sur le dessin.
+    assert "  n_N1 --> n_N2" in lines
     assert "  class n_N1 application" in lines and "  class n_N2 business" in lines
     assert (
         "  classDef application fill:#ffffff,stroke:#0072b2,stroke-width:2px,color:#0d1c26" in lines
@@ -124,8 +126,48 @@ def test_type_nomme_par_l_espace_et_couleurs_reglees() -> None:
     assert "<small>Application</small>" in text
     # Type sans titre : le type ArchiMate en repli.
     assert "<small>Processus métier</small>" in text
-    assert '  n_N1 -->|"Dessert"| n_N2' in text
+    # Le titre du type ne nomme plus la flèche : elle porte ce que montre le dessin.
+    assert "Dessert" not in text
     assert "classDef application fill:#fafafa,stroke:#123456" in text
+
+
+def test_fleche_avec_les_etiquettes_du_dessin() -> None:
+    """Gael (12/12/2026) : l'export « ne reflète pas les labels qu'il y a dans le document ».
+    Étiquettes réglées sur le type de relation : leurs valeurs, dans l'ordre, sans les vides ;
+    sans réglage, le nom de la relation."""
+    objects = {
+        **_objects(),
+        "REL-SERT": CartoObject(
+            "MPR-0001-1", "sert", "pousse les events colis",
+            properties={"canal": ["kafka", "rest"]}, source="APP-CRM", target="PRC-VENTE",
+        ),
+    }  # fmt: skip
+    diagram = _diagram(
+        [Node("N1", element="APP-CRM"), Node("N2", element="PRC-VENTE")],
+        [Connection("C1", "REL-SERT", "N1", "N2")],
+    )
+    labels = {
+        "sert": [
+            TypeLabel("$.cle"),
+            TypeLabel("$.nom"),
+            TypeLabel("$.proprietes.absente"),
+            TypeLabel("$.proprietes.canal"),
+            TypeLabel("via <bus>"),
+        ]
+    }
+    mermaid = model_to_mermaid(diagram, objects, ARCHIMATE, catalog(), labels=labels).text
+    assert (
+        '  n_N1 -->|"MPR-0001-1<br/>pousse les events colis<br/>kafka, rest<br/>via #lt;bus#gt;"|'
+        " n_N2" in mermaid.splitlines()
+    )
+    plantuml = model_to_plantuml(diagram, objects, ARCHIMATE, catalog(), labels=labels).text
+    assert (
+        'Rel_Serving(n_N1, n_N2, "MPR-0001-1\\npousse les events colis\\nkafka, rest'
+        '\\nvia <bus>")' in plantuml.splitlines()
+    )
+    # Sans étiquette réglée : le nom de la relation, comme sur le dessin.
+    plain = model_to_mermaid(diagram, objects, ARCHIMATE, catalog()).text
+    assert '  n_N1 -->|"pousse les events colis"| n_N2' in plain.splitlines()
 
 
 def test_identifiants_surs_et_uniques() -> None:
@@ -219,7 +261,9 @@ async def test_route_export_mermaid(space: ApiSpace) -> None:  # noqa: F811
         {"id": "VUE-2", "name": ""},
     ]
     assert (body["view"], body["nodes"], body["connections"]) == ("VUE-COOPERATION", 2, 1)
-    assert '|"Accès"|' in body["text"] and "Boutique en ligne" in body["text"]
+    # La flèche porte le nom de la relation, comme le dessin (plus le type « Accès »).
+    assert '|"Écrit la commande"|' in body["text"] and "Boutique en ligne" in body["text"]
+    assert '|"Accès"|' not in body["text"]
     # Le type de l'espace (« Application »), pas le type ArchiMate (Gael, 08/12/2026).
     assert "<small>Application</small>" in body["text"]
     assert "Application Component" not in body["text"]
@@ -314,6 +358,21 @@ async def test_route_export_plantuml(space: ApiSpace) -> None:  # noqa: F811
     assert body["filename"].endswith(".puml")
     assert 'Application_Component(n_N1, "Boutique en ligne")' in body["text"]
     assert 'Rel_Access_w(n_N1, n_N2, "Écrit la commande")' in body["text"]
+
+
+async def test_route_export_reprend_les_etiquettes_du_type(space: ApiSpace) -> None:  # noqa: F811
+    """Par la route : les étiquettes réglées sur le type de relation (fichier d'extension)
+    nomment la flèche en Mermaid comme en PlantUML."""
+    forge_edit(
+        space,
+        {"cartographie/types/acces.extend.yaml": "etiquettes:\n- valeur: $.cle\n- valeur: $.nom\n"},
+    )
+    url = _url(space, "/boutique-applicatif/export")
+    mermaid = (await space.client.get(url)).json()["text"]
+    # Un accès est une relation « faible » : trait pointillé.
+    assert '-.->|"REL-ECRIT-COMMANDE<br/>Écrit la commande"|' in mermaid
+    plantuml = (await space.client.get(url, params={"format": "plantuml"})).json()["text"]
+    assert '"REL-ECRIT-COMMANDE\\nÉcrit la commande")' in plantuml
 
 
 async def test_couleurs_reglees_puis_theme_d_ossie(space: ApiSpace) -> None:  # noqa: F811
