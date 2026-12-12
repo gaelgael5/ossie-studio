@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CartographiePage } from '../pages/CartographiePage'
+import { chooseDetail, openDetail } from './detailPickerTesting'
 import { CartoProcessPage } from './CartoProcessPage'
 
 vi.mock('../workspace', () => ({ useWorkspace: () => ({ spaceId: 's1', branchId: 'b1' }) }))
@@ -175,8 +176,10 @@ describe('Cartographie — écran Processus (ticket 7e061c3e)', () => {
     expect(within(dialog).getByText('Rangé dans cartographie/processus/prc-traitement-des-retours.bpmn')).toBeInTheDocument()
     expect(within(dialog).getByLabelText('Nom')).toHaveValue('Traitement des retours')
     // Les processus métier seulement, pas les rôles.
-    const detail = within(dialog).getByLabelText('Détail du processus métier')
+    const detail = await openDetail(user, dialog, 'Détail du processus métier')
+    expect(within(detail).getAllByRole('option').length).toBeGreaterThan(0)
     expect(within(detail).queryByRole('option', { name: /Vendeur/ })).not.toBeInTheDocument()
+    await user.keyboard('{Escape}')
     expect(dialog.querySelectorAll('.carto-bpmn-shape').length).toBeGreaterThan(0)
     await user.click(within(dialog).getByRole('button', { name: 'Importer et ouvrir' }))
     await screen.findByRole('heading', { name: 'Traitement des retours' })
@@ -211,7 +214,7 @@ describe('Cartographie — écran Processus (ticket 7e061c3e)', () => {
     expect(fields[0]).toBe(within(dialog).getByLabelText('Nom'))
     await user.type(within(dialog).getByLabelText('Nom'), 'Vente — détail')
     expect(within(dialog).getByLabelText('Clé')).toHaveValue('PRC-VENTE-DETAIL')
-    await user.selectOptions(within(dialog).getByLabelText('Détail du processus métier'), 'processus-metier/PRC-PRISE-COMMANDE')
+    await chooseDetail(user, dialog, 'Détail du processus métier', 'processus-metier/PRC-PRISE-COMMANDE')
     await user.click(within(dialog).getByRole('button', { name: 'Créer et ouvrir' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === `${BASE}/processus`)).toBe(true))
     const post = calls.find((c) => c.method === 'POST' && c.path === `${BASE}/processus`)
@@ -220,6 +223,37 @@ describe('Cartographie — écran Processus (ticket 7e061c3e)', () => {
       name: 'Vente — détail',
       detail_of: 'processus-metier/PRC-PRISE-COMMANDE',
     })
+  })
+
+  it('le processus métier se choisit dans une liste filtrable ; « Aucun rattachement » le retire (Gael, 12/12/2026)', async () => {
+    const calls = setup()
+    await screen.findByRole('link', { name: 'Prise de commande — détail' })
+    const user = userEvent.setup()
+    await user.click(screen.getAllByRole('button', { name: '+ Nouveau processus' })[0])
+    const dialog = screen.getByRole('dialog', { name: 'Nouveau processus' })
+    await user.type(within(dialog).getByLabelText('Nom'), 'Vente')
+    const field = within(dialog).getByLabelText('Détail du processus métier')
+    expect(field).toHaveTextContent('Choisir un processus métier…')
+    const list = await openDetail(user, dialog, 'Détail du processus métier')
+    const all = within(list).getAllByRole('option').map((o) => o.textContent)
+    expect(all.length).toBeGreaterThan(1)
+    // Le filtre porte sur le nom et la clé.
+    await user.type(within(dialog).getByRole('combobox'), 'retours')
+    expect(within(list).getAllByRole('option').map((o) => o.textContent)).toEqual([expect.stringContaining('(PRC-RETOURS-METIER)')])
+    await user.clear(within(dialog).getByRole('combobox'))
+    await user.type(within(dialog).getByRole('combobox'), 'zzz')
+    expect(within(dialog).getByText('Aucun objet ne correspond.')).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    await chooseDetail(user, dialog, 'Détail du processus métier', 'processus-metier/PRC-RETOURS-METIER')
+    expect(field).toHaveTextContent('(PRC-RETOURS-METIER)')
+    // Retirer le choix : « Aucun rattachement », proposé une fois un processus choisi.
+    await user.click(field)
+    await user.click(within(dialog).getByRole('option', { name: 'Aucun rattachement' }))
+    expect(field).toHaveTextContent('Choisir un processus métier…')
+    await user.click(within(dialog).getByRole('button', { name: 'Créer et ouvrir' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === `${BASE}/processus`)).toBe(true))
+    const post = calls.find((c) => c.method === 'POST' && c.path === `${BASE}/processus`)
+    expect(JSON.parse(String(post?.body)).detail_of).toBeNull()
   })
 
   it('une clé saisie à la main n’est plus réécrite par le nom (bug 49de2af3)', async () => {
@@ -241,7 +275,7 @@ describe('Cartographie — écran Processus (ticket 7e061c3e)', () => {
     const user = userEvent.setup()
     await user.click(within(card('Traitement des retours')).getByRole('button', { name: 'Rattacher…' }))
     const dialog = screen.getByRole('dialog', { name: 'Rattacher « Traitement des retours »' })
-    await user.selectOptions(within(dialog).getByLabelText('Détail du processus métier'), 'processus-metier/PRC-RETOURS-METIER')
+    await chooseDetail(user, dialog, 'Détail du processus métier', 'processus-metier/PRC-RETOURS-METIER')
     await user.click(within(dialog).getByRole('button', { name: 'Rattacher' }))
     await waitFor(() => expect(calls.some((c) => c.path === `${BASE}/processus/PRC-RETOURS/rattacher`)).toBe(true))
     const attach = calls.find((c) => c.path === `${BASE}/processus/PRC-RETOURS/rattacher`)

@@ -9,7 +9,8 @@ import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { slugify } from '../slug'
 import type { DetailedChoice } from './DecisionDialogs'
-import { Check, Dialog } from './DialogParts'
+import { Check, Dialog, DetailPicker } from './DialogParts'
+import type { DetailChoice } from './DialogParts'
 import { RawSequencePicker, rawDiagramLabel, rawDiagramPath } from './RawSequencePicker'
 import { SequenceAttachHelp } from './SequenceAttachHelp'
 import { SEQUENCE_INVALIDATED, cartoSequencePath } from './SequencesTab'
@@ -75,27 +76,21 @@ function DetailField({
 }: {
   value: string
   onChange: (v: string) => void
-  choices: DetailedChoice[]
+  choices: DetailChoice[]
   hint: string
 }) {
   const { t } = useTranslation()
   return (
-    <div className="field">
-      <label className="field-label" htmlFor="carto-sequence-detail">
-        {t('cartoDecisionDetailField')}
-      </label>
-      <select id="carto-sequence-detail" className="select" value={value} onChange={(e) => onChange(e.target.value)}>
-        {/* Aucun objet détaillable : le dire, pour qu'on comprenne qu'il faut d'abord un
-            tel objet (comme pour les décisions). */}
-        <option value="">{choices.length === 0 ? t('cartoSequenceNoDetail') : t('cartoDecisionChooseDetail')}</option>
-        {choices.map((c) => (
-          <option key={c.ref} value={c.ref}>
-            {`${c.name} (${c.key})`}
-          </option>
-        ))}
-      </select>
-      <span className="field-hint">{hint}</span>
-    </div>
+    <DetailPicker
+      id="carto-sequence-detail"
+      label={t('cartoDecisionDetailField')}
+      value={value}
+      onChange={onChange}
+      choices={choices}
+      chooseText={t('cartoDecisionChooseDetail')}
+      noChoiceText={t('cartoSequenceNoDetail')}
+      hint={hint}
+    />
   )
 }
 

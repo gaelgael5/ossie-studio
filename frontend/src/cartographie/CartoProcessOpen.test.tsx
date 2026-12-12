@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { CartoProcessPage } from './CartoProcessPage'
+import { chooseDetail, openDetail } from './detailPickerTesting'
 import type { BpmnDelegates } from './urbanBpmn'
 
 vi.mock('../workspace', () => ({ useWorkspace: () => ({ spaceId: 's1', branchId: 'b1' }) }))
@@ -275,9 +276,13 @@ describe('Cartographie — ouvrir et enregistrer un processus (ticket 48335b93)'
     const prompt = await screen.findByRole('region', { name: 'Rattacher ce processus à un processus métier' })
     expect(FakeBpmn.last).toBeNull()
     // Seuls les processus métier sont proposés.
-    const select = within(prompt).getByLabelText('Détail du processus métier')
-    expect(within(select).queryByRole('option', { name: /Client/ })).not.toBeInTheDocument()
-    await userEvent.setup().click(within(prompt).getByRole('button', { name: 'Continuer sans' }))
+    const user = userEvent.setup()
+    await waitFor(() => expect(within(prompt).getByLabelText('Détail du processus métier')).toBeEnabled())
+    const list = await openDetail(user, prompt, 'Détail du processus métier')
+    expect(within(list).getAllByRole('option').length).toBeGreaterThan(0)
+    expect(within(list).queryByRole('option', { name: /Client/ })).not.toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    await user.click(within(prompt).getByRole('button', { name: 'Continuer sans' }))
     await editor()
   })
 
@@ -285,8 +290,8 @@ describe('Cartographie — ouvrir et enregistrer un processus (ticket 48335b93)'
     const calls = setup({ detail: false })
     const prompt = await screen.findByRole('region', { name: 'Rattacher ce processus à un processus métier' })
     const user = userEvent.setup()
-    await waitFor(() => expect(within(prompt).getByRole('option', { name: /Prise de commande/ })).toBeInTheDocument())
-    await user.selectOptions(within(prompt).getByLabelText('Détail du processus métier'), 'processus-metier/PRC-PRISE-COMMANDE')
+    await waitFor(() => expect(within(prompt).getByLabelText('Détail du processus métier')).toBeEnabled())
+    await chooseDetail(user, prompt, 'Détail du processus métier', 'processus-metier/PRC-PRISE-COMMANDE')
     await user.click(within(prompt).getByRole('button', { name: 'Rattacher et ouvrir' }))
     await editor()
     const attach = calls.find((c) => c.path.endsWith('/rattacher'))
