@@ -4158,6 +4158,16 @@ td.cell-error {
   gap: 12px;
   flex-wrap: wrap;
 }
+/* Écran d'un modèle : les pastilles à droite du titre, à deux centimètres (Gael, 12/12/2026),
+   pour rendre au dessin la hauteur d'une ligne. Sous le titre quand la largeur manque. */
+.carto-model-head {
+  display: flex;
+  align-items: center;
+  column-gap: 2cm;
+  row-gap: 4px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
 /* La couche en étiquette sobre : jamais de couleur de couche ArchiMate. */
 .carto-layer-chip {
   background: var(--chip-bg);

@@ -50,9 +50,18 @@ export interface ArchimateDelegates {
   /** Fourni, le composant n'ouvre plus son panneau de nouvelle relation : Ossie ouvre sa
    * fenêtre « Relier » (ticket b7e31e48). `null` annule le geste. */
   connect?: (cleSource: string, cleCible: string) => Promise<ConnectResult | null>
+  /** Le « + » des onglets confié à Ossie (0.12.0) : sa fenêtre rend la vue à ajouter, ou
+   * `null`. Absent, le composant ouvre son petit formulaire (point de vue en texte libre). */
+  addView?: (context: { vues: { id: string; nom?: string; point_de_vue?: string }[] }) => Promise<ArchimateNewView | null>
   /** La recherche confiée à l'hôte (0.6.0) : reçoit TOUS les objets posés dans les vues,
    * rend les clés à garder, dans l'ordre. Absent, le composant cherche seul. */
   search?: (texte: string, candidats: ArchimateSearchCandidate[]) => string[] | Promise<string[]>
+}
+
+/** La vue que rend le délégué `addView` (`NewView` du composant). */
+export interface ArchimateNewView {
+  nom: string
+  pointDeVue?: string
 }
 
 /** Un objet proposé au délégué `search` (`SearchCandidate`) : sa clé, son libellé dessiné,

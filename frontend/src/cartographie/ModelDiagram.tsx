@@ -110,6 +110,11 @@ export function ModelDiagram({
           ...(latest.current.delegates.connect
             ? { connect: (source: string, target: string) => latest.current.delegates.connect!(source, target) }
             : {}),
+          // Le « + » des onglets confié à Ossie (urban-archimate 0.12.0) : sa fenêtre, sa liste
+          // de points de vue. Absent, le composant garde son formulaire.
+          ...(latest.current.delegates.addView
+            ? { addView: (context: Parameters<NonNullable<ArchimateDelegates['addView']>>[0]) => latest.current.delegates.addView!(context) }
+            : {}),
           search: linked.delegate,
         }
         element.addEventListener('changed', () => latest.current.onChanged?.())
