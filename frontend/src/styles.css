@@ -8438,6 +8438,38 @@ body.split-dragging {
   gap: 14px;
   background: var(--bg);
 }
+/* Le fil et sa pastille « aller en bas » posée dessus (Gael, 13/12/2026). */
+.companion-thread {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.companion-to-bottom {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: var(--primary);
+  color: var(--primary-fg);
+  box-shadow: var(--shadow);
+  cursor: pointer;
+}
+.companion-to-bottom:hover {
+  background: var(--primary-hover);
+}
+.companion-to-bottom:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
 .companion-empty {
   padding: 12px;
 }

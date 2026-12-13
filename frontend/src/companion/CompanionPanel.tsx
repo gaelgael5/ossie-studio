@@ -156,6 +156,15 @@ function Conversation() {
   const companion = useCompanion()
   const [draft, setDraft] = useState('')
   const end = useRef<HTMLDivElement>(null)
+  const thread = useRef<HTMLDivElement>(null)
+  // Pas en bas du fil : une pastille ramène en bas (Gael, 13/12/2026 : « quand on n'est pas en
+  // bas de la conversation, je voudrais qu'une pastille apparaisse dans le code couleur
+  // d'Ossie »). Marge de quelques pixels : un arrondi de défilement n'est pas « remonté ».
+  const [away, setAway] = useState(false)
+  const measure = () => {
+    const box = thread.current
+    if (box) setAway(box.scrollHeight - box.scrollTop - box.clientHeight > AWAY_MARGIN)
+  }
   const turns = companion?.turns ?? []
   const count = companion?.messages.length ?? 0
   // Ce qui doit faire descendre le fil : le message envoyé lui-même (Gael, 07/12/2026 : au
@@ -175,6 +184,7 @@ function Conversation() {
   // (« u is not a function »).
   useEffect(() => {
     end.current?.scrollIntoView?.({ block: 'end' })
+    measure()
   }, [follow, count])
   if (!companion?.companion) return null
   const messages = companion.messages
@@ -194,7 +204,8 @@ function Conversation() {
     list.map((m) => <StoredBubble key={m.id} message={m} onEdit={setDraft} />)
   return (
     <>
-      <div className="companion-messages" aria-live="polite">
+      <div className="companion-thread">
+      <div className="companion-messages" aria-live="polite" ref={thread} onScroll={measure}>
         {companion.loading ? <p className="muted small">{t('loading')}</p> : null}
         {!companion.loading && count === 0 && turns.length === 0 ? <Welcome onPick={setDraft} /> : null}
         {stored(before)}
@@ -212,6 +223,20 @@ function Conversation() {
         )}
         <div ref={end} />
       </div>
+      {away ? (
+        <button
+          type="button"
+          className="companion-to-bottom"
+          aria-label={t('companionToBottom')}
+          title={t('companionToBottom')}
+          onClick={() => end.current?.scrollIntoView?.({ block: 'end', behavior: 'smooth' })}
+        >
+          <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+            <path d="M10 4v12M4.5 10.5 10 16l5.5-5.5" />
+          </svg>
+        </button>
+      ) : null}
+      </div>
       <ErrorList messages={companion.sendError ? errorMessages(t, companion.sendError) : []} />
       <CompanionComposer draft={draft} setDraft={setDraft} />
     </>
@@ -220,6 +245,9 @@ function Conversation() {
 
 /** Conversation vide : un accueil et quelques questions pour démarrer, qui remplissent
  * la saisie sans l'envoyer (la personne peut la compléter). */
+/** Au-delà de cette distance au bas du fil (pixels), la pastille « aller en bas » paraît. */
+const AWAY_MARGIN = 24
+
 const SUGGESTIONS = ['companionSuggestScreen', 'companionSuggestDraft', 'companionSuggestFile'] as const
 
 function Welcome({ onPick }: { onPick: (text: string) => void }) {

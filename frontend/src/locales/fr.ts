@@ -3465,6 +3465,7 @@ export const fr = {
     companionCount: '{{count}} / {{max}} caractères',
     companionTooLong: 'Message trop long : {{max}} caractères au plus.',
     companionSend: 'Envoyer',
+    companionToBottom: 'Aller en bas de la conversation',
     companionThinking: 'Le compagnon réfléchit',
     companionQueued: 'En attente : il partira dès que le compagnon aura fini.',
     companionTool_running: 'en cours…',
