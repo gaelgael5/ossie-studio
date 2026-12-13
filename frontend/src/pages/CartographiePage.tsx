@@ -214,6 +214,10 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
   // (créer ET ranger, sinon rien) plutôt que de créer hors du domaine qu'on regarde.
   const createHere = (rights: { create: boolean; update: boolean }) =>
     rights.create && (!namedOpen || (createIn !== null && placer(rights) !== null))
+  // Chaque domaine ouvert repart de filtres vides, comme `ContratsPage` (`key={domain}`) : un
+  // texte tapé à la racine pour trouver un domaine par son libellé ne filtre pas ensuite ses
+  // éléments, qui ne portent pas ce mot.
+  const tabKey = openDomain ?? ''
   const relationArchimate = new Set((catalog.data?.types ?? []).filter((ty) => ty.kind === 'relation').map((ty) => ty.name))
   const canCreateObject =
     !(objects.data?.readonly ?? list.data?.readonly ?? false) &&
@@ -345,6 +349,7 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
       ) : null}
       {models.data && objects.data && tab === 'models' ? (
         <ModelsTab
+          key={tabKey}
           spaceId={spaceId}
           branchId={branchId}
           models={models.data.models}
@@ -359,6 +364,7 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
       ) : null}
       {processes.data && tab === 'processes' ? (
         <ProcessesTab
+          key={tabKey}
           spaceId={spaceId}
           branchId={branchId}
           processes={processes.data.processes}
@@ -375,6 +381,7 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
       ) : null}
       {decisions.data && tab === 'decisions' ? (
         <DecisionsTab
+          key={tabKey}
           spaceId={spaceId}
           branchId={branchId}
           decisions={decisions.data.decisions}
@@ -391,6 +398,7 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
       ) : null}
       {sequences.data && tab === 'sequences' ? (
         <SequencesTab
+          key={tabKey}
           spaceId={spaceId}
           branchId={branchId}
           sequences={sequences.data.sequences}

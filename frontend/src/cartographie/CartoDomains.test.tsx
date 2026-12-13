@@ -228,7 +228,22 @@ function setup(options: Options = {}) {
       if (path === `${BASE}/processus` && method === 'GET') {
         return json(200, { readonly: false, processes: processes.map(withDomain('processus', (p) => p.key)) })
       }
-      if (path === `${BASE}/processus` && method === 'POST') {
+      if (path === `${BASE}/processus/verifier`) {
+        return json(200, {
+          valid: true,
+          error: null,
+          has_diagram: true,
+          participants: 1,
+          lanes: 0,
+          elements: 1,
+          flows: 0,
+          attached: 0,
+          name: 'Tri express',
+          suggested_key: 'PRC-TRI-EXPRESS',
+          preview: { boxes: [], links: [] },
+        })
+      }
+      if ((path === `${BASE}/processus` || path === `${BASE}/processus/importer`) && method === 'POST') {
         const created = process(String(req.key), String(req.name), [])
         processes.push(created)
         return json(201, { ...created, revision: 'draft:4' })
@@ -369,6 +384,33 @@ describe('Onglets de la cartographie présentés par domaine (ticket c3980ec3)',
     // Rien ne correspond : la phrase de l'onglet.
     await user.type(screen.getByRole('searchbox', { name: 'Rechercher un modèle…' }), 'zzz')
     expect(screen.getByText('Aucun modèle ne correspond au filtre.')).toBeInTheDocument()
+  })
+
+  it('trouver un domaine par son libellé puis l’ouvrir : ses éléments, sans le filtre de la racine', async () => {
+    start({ at: '/cartographie/modeles' })
+    const user = userEvent.setup()
+    await screen.findByRole('link', { name: 'Parcel' })
+    await user.type(screen.getByRole('searchbox', { name: 'Rechercher un modèle…' }), 'parcel')
+    await user.click(within(screen.getByRole('region', { name: 'Parcel' })).getByRole('link', { name: 'Parcel' }))
+    await screen.findByRole('heading', { level: 2, name: 'Parcel' })
+    expect(screen.getByRole('searchbox', { name: 'Rechercher un modèle…' })).toHaveValue('')
+    expect(card('Écosystème AMS')).toBeInTheDocument()
+    expect(card('Suivi des colis')).toBeInTheDocument()
+  })
+
+  it('importer un processus depuis un domaine ouvert : il y est rangé', async () => {
+    const calls = start({ at: '/cartographie/processus?domaine=parcel' })
+    const user = userEvent.setup()
+    await screen.findByRole('link', { name: 'Tri des colis' })
+    await user.click(screen.getByRole('button', { name: '⇪ Importer un fichier BPMN' }))
+    const dialog = screen.getByRole('dialog', { name: 'Importer un fichier BPMN' })
+    expect(within(dialog).getByText('Il sera rangé dans le domaine « Parcel ».')).toBeInTheDocument()
+    const file = new File(['<bpmn:definitions/>'], 'tri-express.bpmn', { type: 'application/xml' })
+    await user.upload(within(dialog).getByLabelText('Choisir un fichier .bpmn'), file)
+    await within(dialog).findByText('XML BPMN 2.0 valide')
+    await user.click(within(dialog).getByRole('button', { name: 'Importer et ouvrir' }))
+    await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/cartographie/processus/PRC-TRI-EXPRESS'))
+    expect(placements(calls)).toEqual([{ type: 'processus', id: 'PRC-TRI-EXPRESS', domain: 'parcel' }])
   })
 
   it('le tri n’est pas un filtre : la racine reste en vignettes de domaines', async () => {

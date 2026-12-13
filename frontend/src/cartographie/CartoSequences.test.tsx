@@ -594,4 +594,10 @@ describe('Cartographie — page d’une séquence', () => {
       expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
     }
   })
+
+  it('écran de la séquence : la pastille du domaine près du titre (ticket 6de133fd)', async () => {
+    setup({ at: '/cartographie/sequences/SEQ-COMMANDE' })
+    const chip = await screen.findByRole('button', { name: 'Sans domaine' })
+    expect(chip.closest('.carto-type-head')).not.toBeNull()
+  })
 })
