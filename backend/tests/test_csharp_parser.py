@@ -187,7 +187,8 @@ def test_version_inclut_la_grammaire() -> None:
     # 1.6 : la sortie a changé (ticket d7ae0640), les fichiers collectés sont relus.
     # 1.7 : clés des namespaces imbriqués et des génériques homonymes (décision de Gael).
     # 1.8 : arité des références non résolues (`x-type-arity`, ticket 6cca030b).
-    assert CSharpParser().version.startswith("1.8-ts")
+    # 1.9 : contrat OpenAPI reconstruit (ticket a3be8bb0) — les points d'entrée changent.
+    assert CSharpParser().version.startswith("1.9-ts")
 
 
 def test_namespace_d_origine() -> None:
