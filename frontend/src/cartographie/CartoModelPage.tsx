@@ -17,11 +17,14 @@ import { ModelInspector } from './ModelInspector'
 import type { DiagramSelection, ObjectEdit, ObjectRefusal } from './ModelInspector'
 import { SplitPane } from '../components/SplitPane'
 import { MODELS_TAB_PATH } from './ModelsTab'
-import type { ArchimateDelegates, ArchimateElement, ConnectResult } from './urbanArchimate'
+import type { ArchimateDelegates, ArchimateElement, ArchimateNewView, ConnectResult } from './urbanArchimate'
 import { ConnectDialog } from './ConnectDialog'
 import { WikiHelp } from '../components/WikiHelp'
 import { VanishedBanner, forEditor, vanishedOf, vanishedOfError } from './VanishedItems'
 import { DiagramExportDialog } from './DiagramExport'
+import { ModelPropertiesDialog } from './ModelPropertiesDialog'
+import { AddViewDialog } from './AddViewDialog'
+import type { ModelIdentity } from './ModelPropertiesDialog'
 import { ExposeButton } from '../snapshots/ExposeButton'
 import { cartoModelHydratedQuery } from './diagramQueries'
 import { useRelatedNames } from './relatedNames'
@@ -72,6 +75,10 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
   const element = useRef<ArchimateElement | null>(null)
   const [dirty, setDirty] = useState(false)
   const [exporting, setExporting] = useState(false)
+  // Nom et description changés dans « Propriétés » (Gael, 12/12/2026), pas encore enregistrés :
+  // ils partent avec le dessin au prochain « Enregistrer » (null : rien en attente).
+  const [identity, setIdentity] = useState<ModelIdentity | null>(null)
+  const [editingProperties, setEditingProperties] = useState(false)
   const [selection, setSelection] = useState<DiagramSelection | null>(null)
   // Les objets modifiés dans l'inspecteur (par `type/CLÉ`) et ceux dont la saisie est
   // invalide : ils attendent « Enregistrer ».
@@ -85,6 +92,14 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
     target: string
     resolve: (result: ConnectResult | null) => void
   } | null>(null)
+  // Le « + » des onglets en cours : la fenêtre « Nouvelle vue » rend sa réponse au composant.
+  const [addingView, setAddingView] = useState<{ resolve: (view: ArchimateNewView | null) => void } | null>(null)
+  // La liste des points de vue : celle de « Nouveau modèle » (même requête, même cache).
+  const catalog = useQuery({
+    queryKey: ['carto-catalog'],
+    queryFn: () => api.getCartoCatalog(spaceId, branchId),
+    staleTime: Infinity,
+  })
   // La vue courante, que donne le contexte de la boîte à outils.
   const currentView = useRef<string | undefined>(undefined)
   // La vue affichée quand le dessin est vraiment recréé (passage en lecture seule) : rouverte
@@ -194,6 +209,9 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
           setConnecting({ source: ref(source), target: ref(target), resolve }),
         )
       },
+      // Toujours fourni : les délégués sont lus à la création du dessin, avant que les droits
+      // soient connus ; en lecture seule, le composant ne l'appelle jamais.
+      addView: () => new Promise<ArchimateNewView | null>((resolve) => setAddingView({ resolve })),
     }),
     [spaceId, branchId, slug, t, placedIn],
   )
@@ -201,7 +219,9 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
     // `retirer` : « Retirer les éléments disparus et enregistrer » (ticket c152f66b).
     mutationFn: (retirer: boolean = false) => {
       if (!element.current) throw new Error('diagramme absent')
-      const { modele, graphique, nouvellesRelations } = element.current.save()
+      const saved = element.current.save()
+      const { graphique, nouvellesRelations } = saved
+      const modele = withIdentity(saved.modele, identity)
       const objets = [...edits].map(([ref, edit]) => ({ ref, ...edit }))
       return api.saveCartoModel(spaceId, branchId, slug, {
         modele,
@@ -218,10 +238,10 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
       // modèle relu. Posé ici, et non déduit de `save.isPending` dans un effet : l'envoi et la
       // relecture peuvent finir avant que React ait rendu l'état « en cours ».
       setAwaitingReload(true)
-      return { sent: edits, before: queryClient.getQueryData(hydratedKey) }
+      return { sent: edits, sentIdentity: identity, before: queryClient.getQueryData(hydratedKey) }
     },
     onError: () => setAwaitingReload(false),
-    onSuccess: async (_saved, _retirer, { sent, before }) => {
+    onSuccess: async (_saved, _retirer, { sent, sentIdentity, before }) => {
       setDirty(false)
       // Seules les saisies parties, et inchangées depuis, sont effacées : l'inspecteur reste
       // utilisable pendant l'aller-retour, et tout vider perdait ce qu'on y avait saisi
@@ -236,18 +256,23 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
           (k) => queryClient.invalidateQueries({ queryKey: [k] }),
         ),
       )
+      // Nom et description partis : effacés une fois le modèle relu (plus tôt, l'en-tête
+      // repasserait un instant par l'ancien nom), sauf s'ils ont encore changé pendant l'envoi.
+      setIdentity((current) => (current === sentIdentity ? null : current))
       // Modèle relu identique (ou relecture en échec) : le dessin n'est pas rechargé, son
       // `onReady` ne viendra pas lever l'inertie.
       if (queryClient.getQueryData(hydratedKey) === before) setAwaitingReload(false)
     },
   })
-  const changed = dirty || edits.size > 0
+  const changed = dirty || edits.size > 0 || identity !== null
   const saveable = invalid.size === 0
   useUnsaved(EDITOR_ID, { label: model.data?.name ?? slug, dirty: canWrite && changed, saveable }, () =>
     save.mutateAsync(false),
   )
   useSaveShortcut(() => EDITOR_ID)
   const data = model.data
+  const shownName = identity?.name ?? data?.name ?? slug
+  const shownDescription = identity?.description ?? data?.description ?? ''
   // Un modèle incohérent ne s'ouvre pas : ses problèmes sont nommés.
   const refused = problemsOf(hydrated.error)
   // Les disparus nommés par le refus d'enregistrement (objet supprimé pendant que le modèle
@@ -274,8 +299,13 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
         {t('cartoTitle')} › <Link to={MODELS_TAB_PATH}>{t('cartoTabModels')}</Link> › {data?.name ?? slug}
       </div>
       <div className="page-head">
-        <div>
-          <h1 className="page-title">{data?.name ?? slug}</h1>
+        {/* Titre et pastilles sur une seule ligne, la description dans « Propriétés » (Gael,
+            12/12/2026 : « gagner de l'espace sur la vue de travail », « remonte tous les tags et
+            pose-les à droite en laissant deux centimètres entre les deux »). */}
+        <div className="carto-model-head">
+          <h1 className="page-title" title={shownDescription || undefined}>
+            {shownName}
+          </h1>
           <div className="carto-type-head">
             {data?.id ? <span className="pill carto-key">{data.id}</span> : null}
             {data?.rules_name ? (
@@ -285,11 +315,15 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
             {data?.state === 'modified' ? <span className="badge badge-warn">{t('cartoUnpublished')}</span> : null}
             {!canWrite ? <span className="badge badge-muted">{t('cartoReadOnly')}</span> : null}
           </div>
-          {data?.description ? <p className="page-sub">{data.description}</p> : null}
         </div>
         <div className="page-actions">
           {changed ? <span className="carto-changed">{t('cartoModelChanged')}</span> : null}
           <WikiHelp topic="archimate" />
+          {data ? (
+            <button type="button" className="btn" onClick={() => setEditingProperties(true)}>
+              {t('cartoModelProperties')}
+            </button>
+          ) : null}
           {/* Export (ticket db06b8e6) : ce qui est enregistré, pas les modifications en cours. */}
           <button
             type="button"
@@ -324,6 +358,19 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
           ) : null}
         </div>
       </div>
+      {editingProperties && data ? (
+        <ModelPropertiesDialog
+          initial={{ name: shownName, description: shownDescription }}
+          readOnly={!canWrite}
+          onApply={(next) => {
+            // Revenu aux valeurs enregistrées : plus rien en attente pour « Enregistrer ».
+            const same = next.name === data.name && next.description === (data.description ?? '').trim()
+            setIdentity(same ? null : next)
+            setEditingProperties(false)
+          }}
+          onClose={() => setEditingProperties(false)}
+        />
+      ) : null}
       {exporting ? (
         <DiagramExportDialog
           spaceId={spaceId}
@@ -434,6 +481,15 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
           }
         />
       ) : null}
+      {addingView ? (
+        <AddViewDialog
+          viewpoints={catalog.data?.viewpoints ?? []}
+          onResolve={(view) => {
+            addingView.resolve(view)
+            setAddingView(null)
+          }}
+        />
+      ) : null}
       {connecting ? (
         <ConnectDialog
           spaceId={spaceId}
@@ -457,6 +513,16 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
       ) : null}
     </main>
   )
+}
+
+/** Le modèle rendu par le composant, avec le nom et la description changés dans « Propriétés »
+ *  (le composant ne les édite pas : sans cela, il renverrait ceux d'avant). Description vide :
+ *  retirée, le serveur n'écrit pas de description vide. */
+function withIdentity(modele: Record<string, unknown>, identity: ModelIdentity | null): Record<string, unknown> {
+  if (!identity) return modele
+  const rest: Record<string, unknown> = { ...modele, nom: identity.name }
+  delete rest.description
+  return identity.description ? { ...rest, description: identity.description } : rest
 }
 
 /** Les clés des relations nouvelles pas encore enregistrées (le composant les garde). */

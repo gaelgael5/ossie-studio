@@ -924,7 +924,7 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
     const user = userEvent.setup()
     await user.click(within(section).getByRole('button', { name: '+ Nouveau' }))
     const dialog = screen.getByRole('dialog', { name: 'Nouvelle décision' })
-    expect(within(dialog).getByLabelText('Objet détaillé')).toHaveValue('processus-de-vente/DEC-REMISE')
+    expect(within(dialog).getByLabelText('Objet détaillé')).toHaveTextContent('(DEC-REMISE)')
     expect(within(dialog).getByLabelText('Clé')).toHaveValue('DMN-REMISE-CLIENT')
   })
 
@@ -940,7 +940,7 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
     const user = userEvent.setup()
     await user.click(within(section).getByRole('button', { name: '+ Nouveau' }))
     const dialog = screen.getByRole('dialog', { name: 'Nouvelle séquence' })
-    expect(within(dialog).getByLabelText('Objet détaillé')).toHaveValue('processus-de-vente/INT-COMMANDE')
+    expect(within(dialog).getByLabelText('Objet détaillé')).toHaveTextContent('(INT-COMMANDE)')
     expect(within(dialog).getByLabelText('Clé')).toHaveValue('SEQ-PASSAGE-DE-COMMANDE')
   })
 
@@ -1021,7 +1021,7 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
     const user = userEvent.setup()
     await user.click(within(screen.getByRole('region', { name: 'Détail BPMN' })).getByRole('button', { name: '+ Nouveau' }))
     const dialog = screen.getByRole('dialog', { name: 'Nouveau processus' })
-    expect(within(dialog).getByLabelText('Détail du processus métier')).toHaveValue('processus-de-vente/PRC-PAIEMENT')
+    expect(within(dialog).getByLabelText('Détail du processus métier')).toHaveTextContent('(PRC-PAIEMENT)')
   })
 
   it('en lecture : « Aucun détail BPMN. », pas de création', async () => {

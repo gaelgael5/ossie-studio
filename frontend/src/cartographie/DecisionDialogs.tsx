@@ -11,7 +11,8 @@ import { IconButton } from '../components/IconButton'
 import { slugify } from '../slug'
 import { DecisionPreview } from './DecisionPreview'
 import { cartoDecisionPath } from './DecisionsTab'
-import { Check, Dialog } from './DialogParts'
+import { Check, Dialog, DetailPicker } from './DialogParts'
+import type { DetailChoice } from './DialogParts'
 
 // Fenêtres de l'écran Décisions (ticket c5a78542), sur le modèle de celles des processus :
 // créer une décision, importer un fichier DMN produit par un autre outil (vérifications
@@ -73,27 +74,21 @@ function DetailField({
 }: {
   value: string
   onChange: (v: string) => void
-  choices: DetailedChoice[]
+  choices: DetailChoice[]
   hint: string
 }) {
   const { t } = useTranslation()
   return (
-    <div className="field">
-      <label className="field-label" htmlFor="carto-decision-detail">
-        {t('cartoDecisionDetailField')}
-      </label>
-      <select id="carto-decision-detail" className="select" value={value} onChange={(e) => onChange(e.target.value)}>
-        {/* Aucun objet détaillable : le dire plutôt que « aucun pour l'instant »
-            (Gael, 01/12), pour qu'on comprenne qu'il faut d'abord un tel objet. */}
-        <option value="">{choices.length === 0 ? t('cartoDecisionNoDetail') : t('cartoDecisionChooseDetail')}</option>
-        {choices.map((c) => (
-          <option key={c.ref} value={c.ref}>
-            {`${c.name} (${c.key})`}
-          </option>
-        ))}
-      </select>
-      <span className="field-hint">{hint}</span>
-    </div>
+    <DetailPicker
+      id="carto-decision-detail"
+      label={t('cartoDecisionDetailField')}
+      value={value}
+      onChange={onChange}
+      choices={choices}
+      chooseText={t('cartoDecisionChooseDetail')}
+      noChoiceText={t('cartoDecisionNoDetail')}
+      hint={hint}
+    />
   )
 }
 

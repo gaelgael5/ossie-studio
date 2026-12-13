@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { CartographiePage } from '../pages/CartographiePage'
 import { CartoSequencePage } from './CartoSequencePage'
+import { openDetail } from './detailPickerTesting'
 import { isPlantUml } from './SequenceDialogs'
 
 // Écran Séquences de la cartographie (epic « Cartographie — diagrammes de séquence »),
@@ -270,10 +271,9 @@ describe('Cartographie — écran Séquences', () => {
     await user.type(within(dialog).getByLabelText('Nom'), 'Retour produit')
     expect(within(dialog).getByLabelText('Clé')).toHaveValue('SEQ-RETOUR-PRODUIT')
     expect(within(dialog).getByText('Rangée dans cartographie/sequences/seq-retour-produit.mmd')).toBeInTheDocument()
-    const detail = within(dialog).getByLabelText('Objet détaillé')
+    const detail = await openDetail(user, dialog, 'Objet détaillé')
     expect(within(detail).queryByRole('option', { name: /Remise/ })).not.toBeInTheDocument()
-    expect(within(detail).getByRole('option', { name: 'Paiement carte (INT-PAIEMENT)' })).toBeInTheDocument()
-    await user.selectOptions(detail, 'interaction/INT-PAIEMENT')
+    await user.click(within(detail).getByRole('option', { name: 'Paiement carte (INT-PAIEMENT)' }))
     await user.click(within(dialog).getByRole('button', { name: 'Créer et ouvrir' }))
     await screen.findByRole('heading', { level: 1, name: 'Retour produit' })
     const post = calls.find((c) => c.method === 'POST' && c.path === `${BASE}/sequences`)
@@ -310,8 +310,9 @@ describe('Cartographie — écran Séquences', () => {
     expect(JSON.parse(String(checked?.body))).toEqual({ content, filename: 'retour.mmd' })
     expect(within(dialog).getByLabelText('Clé')).toHaveValue('SEQ-RETOUR')
     expect(within(dialog).getByLabelText('Nom')).toHaveValue('retour')
-    const detail = within(dialog).getByLabelText('Objet détaillé')
+    const detail = await openDetail(user, dialog, 'Objet détaillé')
     expect(within(detail).queryByRole('option', { name: /Remise/ })).not.toBeInTheDocument()
+    await user.keyboard('{Escape}')
     expect(fromPlantUml).not.toHaveBeenCalled()
     await user.click(within(dialog).getByRole('button', { name: 'Importer et ouvrir' }))
     await screen.findByRole('heading', { level: 1, name: 'retour' })
@@ -526,11 +527,11 @@ describe('Cartographie — page d’une séquence', () => {
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'Rattacher…' }))
     const dialog = screen.getByRole('dialog', { name: 'Rattacher « Paiement »' })
-    const detail = within(dialog).getByLabelText('Objet détaillé')
-    await waitFor(() => expect(within(detail).getByRole('option', { name: 'Paiement carte (INT-PAIEMENT)' })).toBeInTheDocument())
-    expect(within(detail).queryByRole('option', { name: /Remise/ })).not.toBeInTheDocument()
     expect(within(dialog).getByRole('button', { name: 'Rattacher' })).toBeDisabled()
-    await user.selectOptions(detail, 'interaction/INT-PAIEMENT')
+    await waitFor(() => expect(within(dialog).getByLabelText('Objet détaillé')).toBeEnabled())
+    const detail = await openDetail(user, dialog, 'Objet détaillé')
+    expect(within(detail).queryByRole('option', { name: /Remise/ })).not.toBeInTheDocument()
+    await user.click(within(detail).getByRole('option', { name: 'Paiement carte (INT-PAIEMENT)' }))
     await user.click(within(dialog).getByRole('button', { name: 'Rattacher' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     const attach = calls.find((c) => c.method === 'POST' && c.path === `${BASE}/sequences/SEQ-PAIEMENT/rattacher`)

@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { CartographiePage } from '../pages/CartographiePage'
+import { chooseDetail, openDetail } from './detailPickerTesting'
 import { CartoDecisionPage } from './CartoDecisionPage'
 
 vi.mock('../workspace', () => ({ useWorkspace: () => ({ spaceId: 's1', branchId: 'b1' }) }))
@@ -199,9 +200,10 @@ describe('Cartographie — écran Décisions (ticket c5a78542)', () => {
     expect(within(dialog).getByLabelText('Clé')).toHaveValue('DMN-DISH')
     expect(within(dialog).getByText('Rangée dans cartographie/decisions/dmn-dish.dmn')).toBeInTheDocument()
     // Seuls les objets dont le type se détaille en DMN sont proposés.
-    const detail = within(dialog).getByLabelText('Objet détaillé')
+    const detail = await openDetail(user, dialog, 'Objet détaillé')
     expect(within(detail).queryByRole('option', { name: /Vente/ })).not.toBeInTheDocument()
     expect(within(detail).getByRole('option', { name: /Remise/ })).toBeInTheDocument()
+    await user.keyboard('{Escape}')
     await user.click(within(dialog).getByRole('button', { name: 'Importer et ouvrir' }))
     await screen.findByRole('heading', { level: 1, name: 'Dish' })
     const imported = calls.find((c) => c.path === `${BASE}/decisions/importer`)
@@ -227,7 +229,7 @@ describe('Cartographie — écran Décisions (ticket c5a78542)', () => {
     const dialog = screen.getByRole('dialog', { name: 'Nouvelle décision' })
     await user.type(within(dialog).getByLabelText('Nom'), 'Éligibilité au crédit')
     expect(within(dialog).getByLabelText('Clé')).toHaveValue('DMN-ELIGIBILITE-AU-CREDIT')
-    await user.selectOptions(within(dialog).getByLabelText('Objet détaillé'), 'decision/DEC-REMISE')
+    await chooseDetail(user, dialog, 'Objet détaillé', 'decision/DEC-REMISE')
     await user.click(within(dialog).getByRole('button', { name: 'Créer et ouvrir' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === `${BASE}/decisions`)).toBe(true))
     const post = calls.find((c) => c.method === 'POST' && c.path === `${BASE}/decisions`)

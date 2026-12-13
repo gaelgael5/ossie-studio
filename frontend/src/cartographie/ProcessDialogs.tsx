@@ -8,7 +8,8 @@ import { errorMessages } from '../errors'
 import { slugify } from '../slug'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
-import { Check, Dialog } from './DialogParts'
+import { Check, Dialog, DetailPicker } from './DialogParts'
+import type { DetailChoice } from './DialogParts'
 import { ProcessPreview } from './ProcessPreview'
 import { cartoProcessPath } from './ProcessesTab'
 import { IconButton } from '../components/IconButton'
@@ -69,27 +70,21 @@ function DetailField({
 }: {
   value: string
   onChange: (v: string) => void
-  choices: BusinessProcessChoice[]
+  choices: DetailChoice[]
   hint: string
 }) {
   const { t } = useTranslation()
   return (
-    <div className="field">
-      <label className="field-label" htmlFor="carto-process-detail">
-        {t('cartoProcessDetailField')}
-      </label>
-      <select id="carto-process-detail" className="select" value={value} onChange={(e) => onChange(e.target.value)}>
-        {/* Aucun objet détaillable : le dire plutôt que « aucun pour l'instant »
-            (Gael, 01/12), pour qu'on comprenne qu'il faut d'abord un tel objet. */}
-        <option value="">{choices.length === 0 ? t('cartoProcessNoDetail') : t('cartoProcessChooseDetail')}</option>
-        {choices.map((c) => (
-          <option key={c.ref} value={c.ref}>
-            {`${c.name} (${c.key})`}
-          </option>
-        ))}
-      </select>
-      <span className="field-hint">{hint}</span>
-    </div>
+    <DetailPicker
+      id="carto-process-detail"
+      label={t('cartoProcessDetailField')}
+      value={value}
+      onChange={onChange}
+      choices={choices}
+      chooseText={t('cartoProcessChooseDetail')}
+      noChoiceText={t('cartoProcessNoDetail')}
+      hint={hint}
+    />
   )
 }
 
