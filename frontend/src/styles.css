@@ -4614,6 +4614,13 @@ td.cell-error {
   border-radius: var(--radius);
   padding: 10px 14px;
 }
+.carto-in-use summary {
+  cursor: pointer;
+}
+.carto-in-use p {
+  margin: 8px 0 0;
+  overflow-wrap: anywhere;
+}
 .carto-file-list {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);

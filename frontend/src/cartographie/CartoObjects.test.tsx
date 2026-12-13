@@ -826,7 +826,13 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
     setup('/cartographie/objets/processus-de-vente/PRC-PRISE-COMMANDE')
     await screen.findByRole('heading', { name: 'Prise de commande' })
     expect(screen.getByRole('button', { name: 'Supprimer' })).toBeDisabled()
-    expect(screen.getByRole('note')).toHaveTextContent('REL-ECRIT-COMMANDE')
+    // Dernier bloc de la colonne, replié : la phrase se lit, la liste se déplie (Gael, 13/12/2026).
+    const note = screen.getByRole('note')
+    expect(note.tagName).toBe('DETAILS')
+    expect(note).not.toHaveAttribute('open')
+    expect(note.querySelector('summary')).toHaveTextContent('Suppression impossible : l’objet est utilisé par 1 relation')
+    expect(note).toHaveTextContent('REL-ECRIT-COMMANDE')
+    expect(note.nextElementSibling).toBeNull()
   })
 
   it('retenu par un modèle : le modèle est nommé, la suppression est refusée (ticket 5a05c7bb, critère 4)', async () => {
