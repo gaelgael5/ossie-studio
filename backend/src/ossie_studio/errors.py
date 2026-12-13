@@ -775,6 +775,18 @@ ERROR_CODES: tuple[str, ...] = (
     "theme_file_unknown",
     "theme_directory_unsupported",
     "theme_document_name_invalid",
+    # Domaines de la cartographie (enabler c3d55735) : refus de `cartographie.domains`, puis
+    # problèmes vus à la lecture de `cartographie/domaines/`.
+    "carto_domain_not_found",
+    "carto_domain_unreadable",
+    "carto_domain_slug_invalid",
+    "carto_domain_slug_taken",
+    "carto_domain_label_missing",
+    "carto_domain_label_too_long",
+    "carto_domain_member_invalid",
+    "carto_domain_member_missing",
+    "carto_domain_members_invalid",
+    "carto_domain_member_twice",
     # Contrats d'import, page « Connecteurs Imports » du menu Réglages (ticket 7b164d3f).
     "import_contract_not_found",
     "import_contract_in_use",

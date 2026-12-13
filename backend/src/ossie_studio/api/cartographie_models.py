@@ -50,6 +50,7 @@ from ossie_studio.cartographie.diagram import (
     save_drawing,
     toolbox,
 )
+from ossie_studio.cartographie.domains import with_domains
 from ossie_studio.cartographie.errors import CartographieError, problem_payload
 from ossie_studio.cartographie.history import FileDates
 from ossie_studio.cartographie.model import CARTO_DIR, CartoObject
@@ -65,6 +66,7 @@ from ossie_studio.errors import ApiError
 from ossie_studio.profiles.kind_guard import require_kind
 from ossie_studio.slugs import slugify
 from ossie_studio.spaces.workdir import WorkdirError
+from ossie_studio.themes.format import CARTO_MODEL
 
 router = APIRouter(prefix="/api/spaces/{space_id}/branches/{branch_id}/cartographie/modeles")
 
@@ -219,7 +221,14 @@ async def list_models(
         key = (space_id, branch_id, workdir.user_id, workdir.published_only)
         found = _MODELS_INDEX.get(key, signature)
         if found is None:
-            found = await target.read(_read_models)
+            # Le domaine de chaque modèle (enabler c3d55735) : la signature couvre
+            # `cartographie/domaines/`, un rangement renouvelle donc la liste.
+            found = await target.read(
+                lambda root: {
+                    **(read := _read_models(root)),
+                    "models": with_domains(root, read["models"], CARTO_MODEL, "slug"),
+                }
+            )
             _MODELS_INDEX.put(key, signature, found)
     except WorkdirError as exc:
         raise ApiError(exc.code, status_code=502) from None

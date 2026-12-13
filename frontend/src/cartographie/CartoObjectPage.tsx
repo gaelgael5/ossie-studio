@@ -875,14 +875,6 @@ function ObjectEditor({
               ) : null
             })()
           ) : null}
-          {detail && used.length > 0 ? (
-            <p className="carto-in-use" role="note">
-              {t(isRelation ? 'cartoDeleteRefusedRelation' : 'cartoDeleteRefused', {
-                count: used.length,
-                relations: used.map((r) => r.key).join(', '),
-              })}
-            </p>
-          ) : null}
           {/* Les sections de détail suivent `x-details` du type, une par standard accepté (tickets 2b16e67b et 2e089666). */}
           {detail && acceptsDetail(detail, 'bpmn') ? (
             <BpmnDetailSection spaceId={spaceId} branchId={branchId} detail={detail} objects={objects} readOnly={readOnly} lockedHint={lockedHint} />
@@ -901,6 +893,15 @@ function ObjectEditor({
           {detail ? <ObjectDefinitionsSection spaceId={spaceId} branchId={branchId} objectRef={detail.ref} /> : null}
           {isRelation && detail ? <RuleSection catalog={catalog} detail={detail} /> : null}
           <FileSection detail={detail} typeSlug={type} keyValue={key} />
+          {/* Le dernier bloc, replié (Gael, 13/12/2026 : « le bloc de warning est beaucoup trop
+              gros, tu le descends en tout dernier bloc et tu fais un bloc collapsable ») : la
+              phrase dit pourquoi Supprimer est grisé, la liste des relations se déplie. */}
+          {detail && used.length > 0 ? (
+            <details className="carto-in-use" role="note">
+              <summary>{t(isRelation ? 'cartoInUseRelation' : 'cartoInUse', { count: used.length })}</summary>
+              <p className="mono small">{used.map((r) => r.key).join(', ')}</p>
+            </details>
+          ) : null}
           </>
         )
         // Présentations réglées dans le type (ticket 2db5c355) : un bandeau sous

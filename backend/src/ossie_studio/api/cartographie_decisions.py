@@ -50,6 +50,7 @@ from ossie_studio.cartographie.decision_tools import (
     decision_toolbox,
     dmn_type_styles,
 )
+from ossie_studio.cartographie.domains import with_domains
 from ossie_studio.cartographie.errors import CartographieError, problem_payload
 from ossie_studio.cartographie.model import CARTO_DIR, is_valid_key, split_ref
 from ossie_studio.cartographie.space import Cartographie, read_cartographie
@@ -60,6 +61,7 @@ from ossie_studio.models import User
 from ossie_studio.profiles.kind_guard import require_kind
 from ossie_studio.slugs import slugify
 from ossie_studio.spaces.workdir import WorkdirError
+from ossie_studio.themes.format import DECISION as DECISION_REF
 
 router = APIRouter(prefix="/api/spaces/{space_id}/branches/{branch_id}/cartographie/decisions")
 
@@ -173,7 +175,11 @@ async def list_decisions_route(
         key = (space_id, branch_id, workdir.user_id, workdir.published_only)
         items = _DECISIONS_INDEX.get(key, signature)
         if items is None:
-            items = await target.read(_read_all)
+            # Le domaine de chaque décision (enabler c3d55735) : la signature couvre
+            # `cartographie/domaines/`, un rangement renouvelle donc la liste.
+            items = await target.read(
+                lambda root: with_domains(root, _read_all(root), DECISION_REF, "key")
+            )
             _DECISIONS_INDEX.put(key, signature, items)
     except WorkdirError as exc:
         raise ApiError(exc.code, status_code=502) from None
