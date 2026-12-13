@@ -13,6 +13,7 @@ import { NoBranchNote } from '../components/NoBranchNote'
 import { WikiHelp } from '../components/WikiHelp'
 import { useSession } from '../hooks'
 import { DIAGRAM_SEQUENCE, UPDATE, diagramKind, useKindRights, useKindRightsReady } from '../kindRights'
+import { DomainChip, useCanPlace } from './PlaceInDomain'
 import { useWorkspace } from '../workspace'
 import { UnsavedProvider, useSaveShortcut, useUnsaved } from '../referentiels/unsaved'
 import { longDate } from './dates'
@@ -111,6 +112,8 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
   // « Modifier » sur Diagramme de séquence (ticket 6aee9bd6) ; sans réglage,
   // `cartographie:write`.
   const canWrite = useKindRights(spaceId)(diagramKind(DIAGRAM_SEQUENCE), UPDATE)
+  // Ranger dans un domaine (ticket 6de133fd) : en plus, `cartographie:write`, comme au serveur.
+  const canPlace = useCanPlace(spaceId, DIAGRAM_SEQUENCE)
   const rightsReady = useKindRightsReady(spaceId)
   const canReadRaw = sessionCapabilities(session.data).includes('sources:read')
   const queryClient = useQueryClient()
@@ -350,6 +353,8 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
             {data?.state === 'created' ? <span className="badge carto-badge-new">{t('cartoNew')}</span> : null}
             {data?.state === 'modified' ? <span className="badge badge-warn">{t('cartoUnpublished')}</span> : null}
             {!canWrite ? <span className="badge badge-muted">{t('cartoReadOnly')}</span> : null}
+            {/* Le domaine de la cartographie où elle est rangée (ticket 6de133fd). */}
+            <DomainChip spaceId={spaceId} branchId={branchId} member={{ type: 'sequence', id: sequenceKey }} title={name} canPlace={canPlace} />
             {data ? (
               detail ? (
                 <span className="carto-process-detail">

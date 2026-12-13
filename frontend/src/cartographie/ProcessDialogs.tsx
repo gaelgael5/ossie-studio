@@ -13,6 +13,8 @@ import type { DetailChoice } from './DialogParts'
 import { ProcessPreview } from './ProcessPreview'
 import { cartoProcessPath } from './ProcessesTab'
 import { IconButton } from '../components/IconButton'
+import { CreatedInDomainNote, usePlaceCreated } from './CartoDomains'
+import type { DomainTarget } from './CartoDomains'
 
 // Fenêtres de l'écran Processus (ticket 7e061c3e, maquette validée par Gael) : créer un
 // processus, importer un fichier BPMN produit par un autre outil (vérifications et
@@ -102,6 +104,7 @@ export function NewProcessDialog({
   initialDetail = '',
   onClose,
   onCreated,
+  domain = null,
 }: {
   spaceId: string
   branchId: string
@@ -112,10 +115,13 @@ export function NewProcessDialog({
   /** Donné : l'élément créé lui est remis et l'écran reste où il est (création depuis un
    *  thème, ticket 628de858). Absent : l'élément créé s'ouvre. */
   onCreated?: (created: { key: string }) => void
+  /** Ouverte depuis un domaine (ticket c3980ec3) : le processus créé y est rangé. */
+  domain?: DomainTarget | null
 }) {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const invalidate = useInvalidate()
+  const placeCreated = usePlaceCreated(spaceId, branchId)
   const initial = choices.find((c) => c.ref === initialDetail)
   const initialName = initial?.name
   const [key, setKey] = useState(initial ? `${initial.key}-DETAIL` : '')
@@ -127,7 +133,11 @@ export function NewProcessDialog({
   const [detail, setDetail] = useState(initialDetail)
   const ready = KEY_FORMAT.test(key) && !taken.has(key) && name.trim() !== ''
   const create = useMutation({
-    mutationFn: () => api.createCartoProcess(spaceId, branchId, { key, name: name.trim(), detail_of: detail || null }),
+    mutationFn: async () => {
+      const created = await api.createCartoProcess(spaceId, branchId, { key, name: name.trim(), detail_of: detail || null })
+      await placeCreated('processus', created.key, created.name, domain)
+      return created
+    },
     onSuccess: async (created) => {
       await invalidate()
       onClose()
@@ -161,6 +171,7 @@ export function NewProcessDialog({
         taken={taken}
       />
       <DetailField value={detail} onChange={setDetail} choices={choices} hint={t('cartoProcessDetailHintNew')} />
+      <CreatedInDomainNote domain={domain} />
       <div className="row modal-foot">
         <button type="button" className="btn" onClick={onClose}>
           {t('cancelEdit')}
@@ -186,16 +197,20 @@ export function ImportProcessDialog({
   choices,
   taken,
   onClose,
+  domain = null,
 }: {
   spaceId: string
   branchId: string
   choices: BusinessProcessChoice[]
   taken: Set<string>
   onClose: () => void
+  /** Ouverte depuis un domaine (ticket c3980ec3) : le processus importé y est rangé. */
+  domain?: DomainTarget | null
 }) {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const invalidate = useInvalidate()
+  const placeCreated = usePlaceCreated(spaceId, branchId)
   const [file, setFile] = useState<{ name: string; size: number; content: string } | null>(null)
   const [checked, setChecked] = useState<CartoProcessCheck | null>(null)
   const [key, setKey] = useState('')
@@ -211,13 +226,16 @@ export function ImportProcessDialog({
     },
   })
   const importing = useMutation({
-    mutationFn: () =>
-      api.importCartoProcess(spaceId, branchId, {
+    mutationFn: async () => {
+      const imported = await api.importCartoProcess(spaceId, branchId, {
         key,
         name: name.trim(),
         detail_of: detail || null,
         content: file?.content ?? '',
-      }),
+      })
+      await placeCreated('processus', imported.key, imported.name, domain)
+      return imported
+    },
     onSuccess: async (imported) => {
       await invalidate()
       onClose()
@@ -323,6 +341,7 @@ export function ImportProcessDialog({
             <p className="info-note">{t('cartoImportKeptAsIs')}</p>
           </div>
         </div>
+        <CreatedInDomainNote domain={domain} />
         <div className="row modal-foot">
           <button type="button" className="btn" onClick={onClose}>
             {t('cancelEdit')}

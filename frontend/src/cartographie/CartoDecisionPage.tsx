@@ -12,6 +12,7 @@ import { IconButton } from '../components/IconButton'
 import { NoBranchNote } from '../components/NoBranchNote'
 import { useSession } from '../hooks'
 import { DIAGRAM_DMN, UPDATE, diagramKind, useKindRights, useKindRightsReady } from '../kindRights'
+import { DomainChip, useCanPlace } from './PlaceInDomain'
 import { useWorkspace } from '../workspace'
 import { UnsavedProvider, useSaveShortcut, useUnsaved } from '../referentiels/unsaved'
 import { AttachDecisionDialog, AttachDecisionPrompt } from './DecisionDialogs'
@@ -90,6 +91,8 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
   const session = useSession()
   // « Modifier » sur Décision DMN (ticket 6aee9bd6) ; sans réglage, `cartographie:write`.
   const canWrite = useKindRights(spaceId)(diagramKind(DIAGRAM_DMN), UPDATE)
+  // Ranger dans un domaine (ticket 6de133fd) : en plus, `cartographie:write`, comme au serveur.
+  const canPlace = useCanPlace(spaceId, DIAGRAM_DMN)
   const rightsReady = useKindRightsReady(spaceId)
   const queryClient = useQueryClient()
   const element = useRef<DmnElement | null>(null)
@@ -248,6 +251,8 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
             {data?.state === 'created' ? <span className="badge carto-badge-new">{t('cartoNew')}</span> : null}
             {data?.state === 'modified' ? <span className="badge badge-warn">{t('cartoUnpublished')}</span> : null}
             {!canWrite ? <span className="badge badge-muted">{t('cartoReadOnly')}</span> : null}
+            {/* Le domaine de la cartographie où elle est rangée (ticket 6de133fd). */}
+            <DomainChip spaceId={spaceId} branchId={branchId} member={{ type: 'decision', id: decisionKey }} title={data?.name ?? decisionKey} canPlace={canPlace} />
             {data ? (
               detail ? (
                 <span className="carto-process-detail">

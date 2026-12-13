@@ -12,6 +12,8 @@ import { cartoModelPath } from './ModelsTab'
 import { IconButton } from '../components/IconButton'
 import { WikiHelp } from '../components/WikiHelp'
 import { ViewpointPicker } from './ViewpointPicker'
+import { CreatedInDomainNote, usePlaceCreated } from './CartoDomains'
+import type { DomainTarget } from './CartoDomains'
 
 // Fenêtre « Nouveau modèle » (ticket 5a05c7bb, maquette validée par Gael) : libellé et
 // slug (comme la création d'un référentiel), description, fichier de règles
@@ -35,9 +37,11 @@ interface Props {
   /** Donné : l'élément créé lui est remis et l'écran reste où il est (création depuis un
    *  thème, ticket 628de858). Absent : l'élément créé s'ouvre. */
   onCreated?: (created: { slug: string }) => void
+  /** Ouverte depuis un domaine (ticket c3980ec3) : le modèle créé y est rangé. */
+  domain?: DomainTarget | null
 }
 
-export function NewModelDialog({ spaceId, branchId, catalog, rules, taken, onClose, onCreated }: Props) {
+export function NewModelDialog({ spaceId, branchId, catalog, rules, taken, onClose, onCreated, domain = null }: Props) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const navigate = useNavigate()
@@ -58,9 +62,13 @@ export function NewModelDialog({ spaceId, branchId, catalog, rules, taken, onClo
         ...(rules.includes(rulesFile) ? [] : [`${RULES_DIR}/${rulesFile}.rules.yaml`]),
       ]
     : []
+  const placeCreated = usePlaceCreated(spaceId, branchId)
   const create = useMutation({
-    mutationFn: () =>
-      api.createCartoModel(spaceId, branchId, { label, slug, description, rules: rulesFile, view, viewpoint }),
+    mutationFn: async () => {
+      const created = await api.createCartoModel(spaceId, branchId, { label, slug, description, rules: rulesFile, view, viewpoint })
+      await placeCreated('carto_modele', created.slug, created.name, domain)
+      return created
+    },
     onSuccess: async (created) => {
       await Promise.all(
         ['carto-models', 'draft', 'draftChanges'].map((k) => queryClient.invalidateQueries({ queryKey: [k] })),
@@ -147,6 +155,7 @@ export function NewModelDialog({ spaceId, branchId, catalog, rules, taken, onClo
             ))}
           </div>
         ) : null}
+        <CreatedInDomainNote domain={domain} />
         <div className="row modal-foot">
           <button type="button" className="btn" onClick={onClose}>
             {t('cancelEdit')}

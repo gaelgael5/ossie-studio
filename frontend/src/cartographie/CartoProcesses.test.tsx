@@ -328,4 +328,12 @@ describe('Cartographie — écran Processus (ticket 7e061c3e)', () => {
       ).toBe(true),
     )
   })
+
+  it('écran du processus : la pastille du domaine près du titre ouvre le rangement (ticket 6de133fd)', async () => {
+    setup({ at: '/cartographie/processus/PRC-RETOURS' })
+    const chip = await screen.findByRole('button', { name: 'Sans domaine' })
+    expect(chip.closest('.carto-type-head')).not.toBeNull()
+    await userEvent.setup().click(chip)
+    expect(screen.getByRole('dialog', { name: 'Ranger « Traitement des retours » dans un domaine' })).toBeInTheDocument()
+  })
 })

@@ -13,6 +13,8 @@ import { DecisionPreview } from './DecisionPreview'
 import { cartoDecisionPath } from './DecisionsTab'
 import { Check, Dialog, DetailPicker } from './DialogParts'
 import type { DetailChoice } from './DialogParts'
+import { CreatedInDomainNote, usePlaceCreated } from './CartoDomains'
+import type { DomainTarget } from './CartoDomains'
 
 // Fenêtres de l'écran Décisions (ticket c5a78542), sur le modèle de celles des processus :
 // créer une décision, importer un fichier DMN produit par un autre outil (vérifications
@@ -100,6 +102,7 @@ export function NewDecisionDialog({
   initialDetail = '',
   onClose,
   onCreated,
+  domain = null,
 }: {
   spaceId: string
   branchId: string
@@ -110,10 +113,13 @@ export function NewDecisionDialog({
   /** Donné : l'élément créé lui est remis et l'écran reste où il est (création depuis un
    *  thème, ticket 628de858). Absent : l'élément créé s'ouvre. */
   onCreated?: (created: { key: string }) => void
+  /** Ouverte depuis un domaine (ticket c3980ec3) : la décision créée y est rangée. */
+  domain?: DomainTarget | null
 }) {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const invalidate = useInvalidate()
+  const placeCreated = usePlaceCreated(spaceId, branchId)
   const initial = choices.find((c) => c.ref === initialDetail)
   const [name, setName] = useState(initial?.name ?? '')
   const [key, setKey] = useState(initial ? suggestedKey(initial.name) : '')
@@ -122,7 +128,11 @@ export function NewDecisionDialog({
   const [detail, setDetail] = useState(initialDetail)
   const ready = KEY_FORMAT.test(key) && !taken.has(key) && name.trim() !== ''
   const create = useMutation({
-    mutationFn: () => api.createCartoDecision(spaceId, branchId, { key, name: name.trim(), detail_of: detail || null }),
+    mutationFn: async () => {
+      const created = await api.createCartoDecision(spaceId, branchId, { key, name: name.trim(), detail_of: detail || null })
+      await placeCreated('decision', created.key, created.name, domain)
+      return created
+    },
     onSuccess: async (created) => {
       await invalidate()
       onClose()
@@ -156,6 +166,7 @@ export function NewDecisionDialog({
         taken={taken}
       />
       <DetailField value={detail} onChange={setDetail} choices={choices} hint={t('cartoDecisionDetailHintNew')} />
+      <CreatedInDomainNote domain={domain} />
       <div className="row modal-foot">
         <button type="button" className="btn" onClick={onClose}>
           {t('cancelEdit')}
@@ -181,16 +192,20 @@ export function ImportDecisionDialog({
   choices,
   taken,
   onClose,
+  domain = null,
 }: {
   spaceId: string
   branchId: string
   choices: DetailedChoice[]
   taken: Set<string>
   onClose: () => void
+  /** Ouverte depuis un domaine (ticket c3980ec3) : la décision importée y est rangée. */
+  domain?: DomainTarget | null
 }) {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const invalidate = useInvalidate()
+  const placeCreated = usePlaceCreated(spaceId, branchId)
   const [file, setFile] = useState<{ name: string; size: number; content: string } | null>(null)
   const [checked, setChecked] = useState<CartoDecisionCheck | null>(null)
   const [key, setKey] = useState('')
@@ -206,8 +221,16 @@ export function ImportDecisionDialog({
     },
   })
   const importing = useMutation({
-    mutationFn: () =>
-      api.importCartoDecision(spaceId, branchId, { key, name: name.trim(), detail_of: detail || null, content: file?.content ?? '' }),
+    mutationFn: async () => {
+      const imported = await api.importCartoDecision(spaceId, branchId, {
+        key,
+        name: name.trim(),
+        detail_of: detail || null,
+        content: file?.content ?? '',
+      })
+      await placeCreated('decision', imported.key, imported.name, domain)
+      return imported
+    },
     onSuccess: async (imported) => {
       await invalidate()
       onClose()
@@ -308,6 +331,7 @@ export function ImportDecisionDialog({
             <p className="info-note">{t('cartoImportDmnKeptAsIs')}</p>
           </div>
         </div>
+        <CreatedInDomainNote domain={domain} />
         <div className="row modal-foot">
           <button type="button" className="btn" onClick={onClose}>
             {t('cancelEdit')}

@@ -302,4 +302,11 @@ describe('Cartographie — écran Décisions (ticket c5a78542)', () => {
     expect(screen.queryByRole('button', { name: 'Rattacher…' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Enregistrer' })).not.toBeInTheDocument()
   })
+
+  it('écran de la décision en lecture : la pastille du domaine se lit sans se changer (ticket 6de133fd)', async () => {
+    setup({ at: '/cartographie/decisions/DMN-PLAT', capabilities: ['cartographie:read'] })
+    const chip = await screen.findByText('Sans domaine')
+    expect(chip.closest('.carto-type-head')).not.toBeNull()
+    expect(screen.queryByRole('button', { name: 'Sans domaine' })).not.toBeInTheDocument()
+  })
 })
