@@ -210,6 +210,8 @@ CODE_BLOCKS: dict[str, tuple[str, ...]] = {
     _SRC + "schema_extend.py": ("domaines",),
     _SRC + "referentiels/": ("referentiels",),
     _SRC + "contrats/": ("contrats",),
+    # Schéma officiel d'OpenAPI 3.1, lu par le test du contrat reconstruit (a3be8bb0).
+    "backend/tests/fixtures/openapi/": ("contrats",),
     _SRC + "imports/": ("imports",),
     _SRC + "parsers/": ("collecte-parseurs",),
     _SRC + "sources/": ("collecte-parseurs",),
