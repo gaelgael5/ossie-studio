@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -47,14 +48,25 @@ from ossie_studio.parsers.conventions import (
     schema_key,
 )
 from ossie_studio.parsers.csharp_entrypoints import (
+    ALLOW_ANONYMOUS,
+    AREA,
+    AUTHORIZE,
+    BINDING_ATTRIBUTES,
     CONTROLLER_BASES,
     HTTP_ATTRIBUTES,
     MAP_METHODS,
     TASK_BASES,
+    UNKNOWN,
+    ConstantTable,
+    Parts,
+    authorization_item,
+    binding_of,
     controller_route,
     join_routes,
     literal,
-    template_of,
+    optional_route_parameters,
+    references,
+    status_code,
 )
 from ossie_studio.parsers.enum_members import ENUM_MEMBERS_KEY, enum_member, literal_value
 from ossie_studio.parsers.treesitter import grammar_version, node_text
@@ -66,7 +78,12 @@ _GLOBS = ["**/*.cs"]
 _SLUG = re.compile(r"[^a-zA-Z0-9]+")
 # Index des fonctions libres (minimal API), par fichier d'origine.
 FUNCTIONS_INDEX = "functions-csharp.yaml"
-_FUNCTIONS_VERSION = "1"
+_FUNCTIONS_VERSION = "2"
+# Constantes `const string` et références à des constantes, par fichier (ticket
+# a3be8bb0) : une route ou un rôle écrit `Roles.Admin` se lit dans un autre fichier ;
+# quand une constante change, les fichiers qui la nomment sont relus.
+CONSTANTS_INDEX = "constants-csharp.yaml"
+_CONSTANTS_VERSION = "1"
 # Types de retour qui enveloppent le vrai résultat d'une méthode.
 _WRAPPERS = frozenset({"Task", "ValueTask", "ActionResult", "IAsyncEnumerable"})
 _NO_RESULT = frozenset({"void", "Task", "ValueTask", "IActionResult", "IResult", "ActionResult"})
@@ -155,11 +172,43 @@ class _Member:
 
 
 @dataclass
+class _AttrArg:
+    """Un argument d'attribut lu sans nœud : `name` pour un argument nommé (`Roles =
+    …`), son texte, l'expression de chaîne qu'il porte (`parts`, None si ce n'en est
+    pas une) et le type d'un `typeof(T)`."""
+
+    name: str | None
+    text: str
+    parts: Parts | None = None
+    type_ref: _TypeRef | None = None
+    type_text: str = ""
+
+
+@dataclass
+class _Attr:
+    """Un attribut C# lu pour les points d'entrée (ticket a3be8bb0) : nom court (sans
+    `Attribute` ni arguments de type), argument de type d'un attribut générique
+    (`ProducesResponseType<Commande>`) et arguments."""
+
+    name: str
+    generic: _TypeRef | None
+    generic_text: str
+    args: list[_AttrArg]
+
+    def positional(self) -> list[_AttrArg]:
+        return [a for a in self.args if a.name is None]
+
+    def named(self, key: str) -> _AttrArg | None:
+        return next((a for a in self.args if a.name == key), None)
+
+
+@dataclass
 class _Param:
     name: str
     type_ref: _TypeRef
     type_text: str
     optional: bool
+    attrs: list[_Attr] = field(default_factory=list)
 
 
 @dataclass
@@ -177,7 +226,7 @@ class _Method:
     line: int
     generics: list[str]
     file: str = ""
-    entry: dict[str, Any] | None = None
+    attrs: list[_Attr] = field(default_factory=list)
 
     def signature(self) -> tuple[str, tuple[str, ...]]:
         return self.name, tuple(p.type_text for p in self.params)
@@ -199,8 +248,8 @@ class _Type:
     namespace: str = ""
     usings: list[str] = field(default_factory=list)
     methods: list[_Method] = field(default_factory=list)
-    # Point d'entrée porté par le type lui-même (service d'arrière-plan).
-    entry: dict[str, Any] | None = None
+    # Attributs lus pour les points d'entrée ([Route], [Authorize], [Area]…).
+    attrs: list[_Attr] = field(default_factory=list)
     # Arité de chaque type de base générique (`: Result<int>` → {"Result": 1}).
     base_arity: dict[str, int] = field(default_factory=dict)
     # Clé de l'objet raw, posée par `CSharpParser.parse` une fois tous les types lus :
@@ -216,12 +265,12 @@ class _Type:
         self.bases += [b for b in other.bases if b not in self.bases]
         self.base_arity.update(other.base_arity)
         self.attributes += other.attributes
+        self.attrs += other.attrs
         if not self.doc:
             self.doc = other.doc
         self.usings += [u for u in other.usings if u not in self.usings]
         signatures = {m.signature() for m in self.methods}
         self.methods += [m for m in other.methods if m.signature() not in signatures]
-        self.entry = self.entry or other.entry
 
 
 # --- Navigation de l'arbre (utilise `src`, les octets du fichier courant) -----
@@ -381,6 +430,191 @@ def _type_ref(src: bytes, node: Node | None) -> _TypeRef:
     return _TypeRef("named", name=_text(src, node))
 
 
+# --- Attributs et expressions de chaîne (ticket a3be8bb0) ------------------------------
+
+_DOTTED = re.compile(r"^(?:global::)?([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)$")
+_STRING_NODES = frozenset({"string_literal", "verbatim_string_literal"})
+
+
+def _string_parts(src: bytes, node: Node | None, depth: int = 0) -> Parts | None:
+    """Une expression de chaîne lue sans l'exécuter, en morceaux (texte ou référence à
+    une constante) : littéral, `nameof(X.Y)`, nom de constante (`Roles.Admin`),
+    concaténation `+`, chaîne interpolée dont chaque trou se lit. None pour tout le
+    reste (appel, chaîne brute, trou formaté…)."""
+    if node is None or depth > 32:
+        return None
+    kind = node.type
+    if kind in _STRING_NODES:
+        value = literal(_text(src, node))
+        return None if value is None else [{"lit": value}]
+    if kind == "parenthesized_expression":
+        inner = next((c for c in node.named_children if c.type != "comment"), None)
+        return _string_parts(src, inner, depth + 1)
+    if kind in ("identifier", "member_access_expression", "qualified_name"):
+        match = _DOTTED.match(_text(src, node))
+        return [{"ref": match.group(1)}] if match else None
+    if kind == "binary_expression":
+        operator = node.child_by_field_name("operator")
+        if operator is None or _text(src, operator) != "+":
+            return None
+        left = _string_parts(src, node.child_by_field_name("left"), depth + 1)
+        right = _string_parts(src, node.child_by_field_name("right"), depth + 1)
+        return None if left is None or right is None else left + right
+    if kind == "invocation_expression":
+        function = node.child_by_field_name("function")
+        args = _arguments(node)
+        if function is not None and _text(src, function) == "nameof" and len(args) == 1:
+            return [{"lit": _text(src, args[0]).rsplit(".", 1)[-1]}]
+        return None
+    if kind == "interpolated_string_expression":
+        start = _text(src, node.children[0]) if node.children else ""
+        verbatim = "@" in start
+        parts: Parts = []
+        for child in node.named_children:
+            if child.type == "interpolation_start":
+                continue
+            if child.type == "string_content":
+                text = _text(src, child).replace("{{", "{").replace("}}", "}")
+                if not verbatim:
+                    text = re.sub(r"\\(.)", r"\1", text)
+                parts.append({"lit": text})
+            elif child.type == "interpolation":
+                holes = [c for c in child.named_children if c.type != "interpolation_brace"]
+                if len(holes) != 1:
+                    return None  # alignement ou format : pas une constante
+                read = _string_parts(src, holes[0], depth + 1)
+                if read is None:
+                    return None
+                parts += read
+            else:
+                return None
+        return parts
+    return None
+
+
+def _structured_attributes(src: bytes, node: Node) -> list[_Attr]:
+    """Les attributs d'un nœud (type, méthode, paramètre, lambda), lus pour les points
+    d'entrée : nom court, argument de type, arguments nommés ou positionnels."""
+    found: list[_Attr] = []
+    for group in node.named_children:
+        if group.type != "attribute_list":
+            continue
+        for attr in group.named_children:
+            if attr.type != "attribute":
+                continue
+            name_node = _unqualified(attr.child_by_field_name("name"))
+            generic: _TypeRef | None = None
+            generic_text = ""
+            if name_node is not None and name_node.type == "generic_name":
+                ident = next((c for c in name_node.named_children if c.type == "identifier"), None)
+                arglist = next(
+                    (c for c in name_node.named_children if c.type == "type_argument_list"), None
+                )
+                type_args = [c for c in (arglist.named_children if arglist else []) if c.is_named]
+                if type_args:
+                    generic, generic_text = _type_ref(src, type_args[0]), _text(src, type_args[0])
+                short = _text(src, ident)
+            else:
+                short = _text(src, name_node)
+            args: list[_AttrArg] = []
+            for arglist in attr.named_children:
+                if arglist.type != "attribute_argument_list":
+                    continue
+                for arg in arglist.named_children:
+                    if arg.type != "attribute_argument":
+                        continue
+                    named = arg.child_by_field_name("name")
+                    exprs = [c for c in arg.named_children if c != named and c.type != "comment"]
+                    expr = exprs[-1] if exprs else None
+                    item = _AttrArg(
+                        name=_text(src, named) if named is not None else None,
+                        text=_text(src, expr),
+                        parts=_string_parts(src, expr),
+                    )
+                    if expr is not None and expr.type == "typeof_expression":
+                        type_node = expr.child_by_field_name("type")
+                        item.type_ref = _type_ref(src, type_node)
+                        item.type_text = _text(src, type_node)
+                    args.append(item)
+            found.append(_Attr(short.removesuffix("Attribute"), generic, generic_text, args))
+    return found
+
+
+def _constants(src: bytes, root: Node) -> dict[str, Parts]:
+    """Les constantes `const string` d'un fichier, par nom qualifié complet
+    (`Espace.Roles.Admin`) ; celles qu'on ne sait pas lire sont ignorées."""
+    out: dict[str, Parts] = {}
+
+    def walk(node: Node, prefix: str) -> None:
+        current = prefix
+        for child in _children(node):
+            if child.type == "file_scoped_namespace_declaration":
+                current = _text(src, child.child_by_field_name("name"))
+            elif child.type == "namespace_declaration":
+                name = _text(src, child.child_by_field_name("name"))
+                body = child.child_by_field_name("body")
+                walk(body or child, f"{current}.{name}" if current else name)
+            elif child.type in _KINDS:
+                name = _text(src, child.child_by_field_name("name"))
+                body = child.child_by_field_name("body")
+                if body is not None and name:
+                    walk(body, f"{current}.{name}" if current else name)
+            elif child.type == "declaration_list":
+                walk(child, current)
+            elif child.type == "field_declaration" and "const" in _modifiers(src, child):
+                var = next(
+                    (c for c in child.named_children if c.type == "variable_declaration"), None
+                )
+                if var is None or not current:
+                    continue
+                for declr in var.named_children:
+                    if declr.type != "variable_declarator":
+                        continue
+                    vname = declr.child_by_field_name("name") or (
+                        declr.named_children[0] if declr.named_children else None
+                    )
+                    values = [c for c in declr.named_children if c != vname and c.is_named]
+                    parts = _string_parts(src, values[-1]) if values else None
+                    if vname is not None and parts is not None:
+                        out[f"{current}.{_text(src, vname)}"] = parts
+
+    walk(root, "")
+    return out
+
+
+_ROUTING_CALLS = frozenset(
+    {*MAP_METHODS, "MapGroup", "RequireAuthorization", "WithTags", "Produces"}
+)
+
+
+def _uses(src: bytes, root: Node) -> set[str]:
+    """Les références à des constantes là où elles comptent pour les points d'entrée :
+    arguments d'attributs, des appels de minimal API (`MapGet`, `MapGroup`,
+    `RequireAuthorization`…) et de `new AuthorizeAttribute { … }`. Quand l'une de ces
+    constantes change, le fichier est relu."""
+    found: list[Parts | None] = []
+    stack = [root]
+    while stack:
+        current = stack.pop()
+        if current.type == "attribute_argument":
+            name = current.child_by_field_name("name")
+            found += [_string_parts(src, e) for e in current.named_children if e != name]
+        elif current.type == "invocation_expression":
+            call = _call_parts(src, current)
+            if call is not None and call[1] in _ROUTING_CALLS:
+                found += [_string_parts(src, a) for a in _arguments(current)]
+        elif current.type == "object_creation_expression":
+            type_name = _simple_base(src, current.child_by_field_name("type"))
+            if type_name.removesuffix("Attribute") == AUTHORIZE:
+                found += [_string_parts(src, a) for a in _arguments(current)]
+                init = current.child_by_field_name("initializer")
+                for assign in init.named_children if init is not None else []:
+                    if assign.type == "assignment_expression":
+                        found.append(_string_parts(src, assign.child_by_field_name("right")))
+        stack.extend(current.named_children)
+    return references(found)
+
+
 # --- Extraction des types ----------------------------------------------------
 
 
@@ -519,7 +753,7 @@ def _build_type(src: bytes, node: Node, *, namespace: str, origin: str, enclosin
     else:
         info.members = _members(src, node)
         info.methods = _methods(src, node, info)
-        _entry_points(info)
+    info.attrs = _structured_attributes(src, node)
     return info
 
 
@@ -667,7 +901,13 @@ def _methods(src: bytes, node: Node, info: _Type) -> list[_Method]:
                 c.start_byte > pname.end_byte for c in param.named_children
             )
             params.append(
-                _Param(_text(src, pname), _type_ref(src, ptype), _text(src, ptype), optional)
+                _Param(
+                    _text(src, pname),
+                    _type_ref(src, ptype),
+                    _text(src, ptype),
+                    optional,
+                    _structured_attributes(src, param),
+                )
             )
         returns = decl.child_by_field_name("returns")
         attributes, _, _ = _attributes(src, decl)
@@ -692,44 +932,278 @@ def _methods(src: bytes, node: Node, info: _Type) -> list[_Method]:
                 attributes=attributes,
                 line=(decl.child_by_field_name("name") or decl).start_point[0] + 1,
                 generics=generics,
+                attrs=_structured_attributes(src, decl),
             )
         )
     return methods
 
 
-def _short(name: str) -> str:
-    return name.rsplit(".", 1)[-1].removesuffix("Attribute")
+def _named(attrs: list[_Attr], name: str) -> list[_Attr]:
+    return [a for a in attrs if a.name == name]
 
 
-def _entry_points(info: _Type) -> None:
-    """Contrôleurs ASP.NET (actions `[HttpGet]`…, route = `[Route]` de la classe +
-    gabarit de la méthode) et services d'arrière-plan (point d'entrée « tâche »
-    porté par la classe)."""
-    attrs = {_short(a["nom"]): a["arguments"] for a in info.attributes}
-    if any(b in TASK_BASES for b in info.bases):
-        info.entry = {"kind": "task"}
-    is_controller = "ApiController" in attrs or any(b in CONTROLLER_BASES for b in info.bases)
-    if not is_controller:
-        return
-    class_template = template_of(attrs["Route"]) if "Route" in attrs else None
-    for method in info.methods:
-        if method.visibility != "public":
-            continue
-        own = {_short(a["nom"]): a["arguments"] for a in method.attributes}
-        verbs = [(HTTP_ATTRIBUTES[n], args) for n, args in own.items() if n in HTTP_ATTRIBUTES]
-        if not verbs:
-            continue
-        verb, args = verbs[0]
-        template = template_of(args)
-        if template is None and "Route" in own:
-            template = template_of(own["Route"])
-        method.entry = {
-            "kind": "http",
-            "verb": verb,
-            "route": controller_route(
-                class_template, template, controller=info.name, action=method.name
+def _value(arg: _AttrArg | None, table: ConstantTable, scope: str) -> tuple[str, str | None] | None:
+    """(texte écrit, valeur lue ou None) d'un argument d'attribut ; None s'il est absent."""
+    if arg is None:
+        return None
+    return arg.text, table.evaluate(arg.parts, scope)
+
+
+def _strings(attrs: list[_Attr], table: ConstantTable, scope: str) -> list[str]:
+    """Les textes lus des arguments positionnels d'attributs (`[Produces("a", "b")]`,
+    `[Tags("x")]`), doublons retirés ; un argument illisible est ignoré."""
+    out: list[str] = []
+    for attr in attrs:
+        for arg in attr.positional():
+            value = table.evaluate(arg.parts, scope)
+            if value and value not in out:
+                out.append(value)
+    return out
+
+
+def _template(attr: _Attr | None, table: ConstantTable, scope: str) -> str | None:
+    """Le gabarit de route d'un attribut (`[HttpGet("{id}")]`, `[Route("api")]`) : son
+    premier argument positionnel, une constante comprise. None sans gabarit ; UNKNOWN
+    s'il ne se lit pas."""
+    if attr is None:
+        return None
+    positional = attr.positional() or [a for a in attr.args if a.name == "Template"]
+    if not positional:
+        return None
+    value = table.evaluate(positional[0].parts, scope)
+    return UNKNOWN if value is None else value
+
+
+def _authorize(attrs: list[_Attr], table: ConstantTable, scope: str) -> list[dict[str, Any]]:
+    """Les exigences des `[Authorize]` : politique (argument positionnel ou `Policy`),
+    rôles (`Roles`, l'un d'eux suffit), schémas d'authentification."""
+    items: list[dict[str, Any]] = []
+    for attr in _named(attrs, AUTHORIZE):
+        positional = attr.positional()
+        item = authorization_item(
+            policy=_value(
+                attr.named("Policy") or (positional[0] if positional else None), table, scope
             ),
-        }
+            roles=_value(attr.named("Roles"), table, scope),
+            schemes=_value(attr.named("AuthenticationSchemes"), table, scope),
+        )
+        items.append(item)
+    return items
+
+
+def _authorization(items: list[dict[str, Any]], anonymous: bool) -> dict[str, Any] | None:
+    """L'autorisation du format commun : `[AllowAnonymous]` l'emporte sur tout
+    `[Authorize]` (règle d'ASP.NET Core) ; sans aucun des deux, inconnue (None) — jamais
+    anonyme par défaut, une règle globale peut s'appliquer."""
+    if anonymous:
+        return {"anonymous": True}
+    unique: list[dict[str, Any]] = []
+    for item in items:
+        if item not in unique:
+            unique.append(item)
+    return {"requires": unique} if unique else None
+
+
+@dataclass
+class _Controller:
+    """Ce qu'un contrôleur donne à toutes ses actions."""
+
+    template: str | None
+    area: str | None
+    tags: list[str]
+    authorize: list[dict[str, Any]]
+    anonymous: bool
+    responses: list[_Attr]
+    produces: list[str]
+    consumes: list[str]
+    deprecated: bool
+
+
+def _controller(info: _Type, table: ConstantTable) -> _Controller | None:
+    """Un contrôleur ASP.NET : classe dérivant de `ControllerBase` / `Controller` ou
+    portant `[ApiController]` ; None sinon."""
+    names = {a.name for a in info.attrs}
+    if "ApiController" not in names and not any(b in CONTROLLER_BASES for b in info.bases):
+        return None
+    scope = info.qualified
+    routes = _named(info.attrs, "Route")
+    areas = [a.positional()[0] for a in _named(info.attrs, AREA) if a.positional()]
+    area = table.evaluate(areas[0].parts, scope) if areas else None
+    name = info.name.removesuffix("Controller") or info.name
+    tags = _strings(_named(info.attrs, "Tags"), table, scope) or [
+        f"{area}/{name}" if area else name
+    ]
+    return _Controller(
+        template=_template(routes[-1] if routes else None, table, scope),
+        area=area,
+        tags=tags,
+        authorize=_authorize(info.attrs, table, scope),
+        anonymous=ALLOW_ANONYMOUS in names,
+        responses=_named(info.attrs, "ProducesResponseType"),
+        produces=_strings(_named(info.attrs, "Produces"), table, scope),
+        consumes=_strings(_named(info.attrs, "Consumes"), table, scope),
+        deprecated="Obsolete" in names,
+    )
+
+
+def _routes(method: _Method, table: ConstantTable, scope: str) -> list[tuple[str, str | None]]:
+    """(verbe, gabarit) de chaque verbe d'une action : un `[HttpGet]`, `[HttpHead]`…
+    chacun, et chaque verbe d'un `[AcceptVerbs]` ; une action sans gabarit propre prend
+    celui de son `[Route]`."""
+    own = _named(method.attrs, "Route")
+    fallback = _template(own[-1], table, scope) if own else None
+    out: list[tuple[str, str | None]] = []
+    for attr in method.attrs:
+        if attr.name in HTTP_ATTRIBUTES:
+            template = _template(attr, table, scope)
+            pair = (HTTP_ATTRIBUTES[attr.name], fallback if template is None else template)
+            if pair not in out:
+                out.append(pair)
+        elif attr.name == "AcceptVerbs":
+            route = attr.named("Route")
+            value = table.evaluate(route.parts, scope) if route is not None else None
+            template = None if route is None else (UNKNOWN if value is None else value)
+            for arg in attr.positional():
+                verb = (table.evaluate(arg.parts, scope) or "").upper()
+                pair = (verb, fallback if template is None else template)
+                if verb in HTTP_ATTRIBUTES.values() and pair not in out:
+                    out.append(pair)
+    return out
+
+
+def _responses(attrs: list[_Attr], generics: set[str], known: _Known) -> dict[int, dict[str, Any]]:
+    """Les réponses déclarées par `[ProducesResponseType]` (`typeof(T)` ou forme
+    générique, code en nombre ou en constante), par code ; un code illisible est ignoré."""
+    out: dict[int, dict[str, Any]] = {}
+    for attr in _named(attrs, "ProducesResponseType"):
+        type_ref, type_text = attr.generic, attr.generic_text
+        status: int | None = None
+        for arg in attr.args:
+            if arg.type_ref is not None and arg.name in (None, "Type"):
+                type_ref, type_text = arg.type_ref, arg.type_text
+            elif arg.name in (None, "StatusCode") and status is None:
+                status = status_code(arg.text)
+        if status is None:
+            continue
+        item: dict[str, Any] = {"status": status}
+        if type_ref is not None:
+            schema, _, _ = _ref_schema(type_ref, generics=generics, known=known)
+            item.update(type=type_text, schema=schema)
+        out[status] = item
+    return out
+
+
+def _bind(
+    params: list[_Param],
+    items: list[dict[str, Any]],
+    route: str | None,
+    table: ConstantTable,
+    scope: str,
+) -> list[dict[str, Any]]:
+    """Les paramètres d'un point d'entrée HTTP avec leur provenance (`in`), leur nom
+    côté HTTP s'il diffère, et `required` : paramètre de chemin, `[Required]`,
+    `[BindRequired]`, ou corps non nullable sans valeur par défaut."""
+    optional_segments = optional_route_parameters(route)
+    out: list[dict[str, Any]] = []
+    for param, item in zip(params, items, strict=True):
+        bound = dict(item)
+        explicit: str | None = None
+        http_name: str | None = None
+        required_attr = False
+        for attr in param.attrs:
+            if attr.name in BINDING_ATTRIBUTES:
+                explicit = BINDING_ATTRIBUTES[attr.name]
+                named = attr.named("Name")
+                http_name = table.evaluate(named.parts, scope) if named else None
+            elif attr.name in ("Required", "BindRequired"):
+                required_attr = True
+        ref = param.type_ref
+        inner = ref.inner.name if ref.kind == "array" and ref.inner is not None else ""
+        where = binding_of(
+            explicit=explicit,
+            name=param.name,
+            type_name=ref.name,
+            kind=ref.kind,
+            inner_name=inner,
+            route=route,
+        )
+        bound["in"] = where
+        if http_name and http_name != param.name:
+            bound["httpName"] = http_name
+        if where != "none":
+            if required_attr:
+                required = True
+            elif param.optional or ref.nullable:
+                required = False
+            elif where == "path":
+                required = (http_name or param.name) not in optional_segments
+            else:
+                required = where == "body"
+            if required:
+                bound["required"] = True
+        out.append(bound)
+    return out
+
+
+def _http_functions(
+    info: _Type,
+    method: _Method,
+    controller: _Controller,
+    base: dict[str, Any],
+    known: _Known,
+    table: ConstantTable,
+) -> list[dict[str, Any]]:
+    """Une fonction par verbe d'une action de contrôleur (même nom, point d'entrée et
+    provenance des paramètres propres) ; vide si la méthode n'est pas une action."""
+    if method.visibility != "public":
+        return []
+    scope = info.qualified
+    names = {a.name for a in method.attrs}
+    generics = set(info.generics) | set(method.generics)
+    authorization = _authorization(
+        controller.authorize + _authorize(method.attrs, table, scope),
+        controller.anonymous or ALLOW_ANONYMOUS in names,
+    )
+    responses = _responses(controller.responses, generics, known)
+    responses.update(_responses(method.attrs, generics, known))
+    # Règle d'ASP.NET Core : un `[ProducesResponseType(200)]` (ou 201) sans type
+    # prend le type de retour de l'action.
+    if method.result is not None:
+        for code in (200, 201):
+            if code in responses and "schema" not in responses[code]:
+                schema, _, _ = _ref_schema(method.result, generics=generics, known=known)
+                responses[code] = {**responses[code], "schema": schema}
+    produces = _strings(_named(method.attrs, "Produces"), table, scope) or controller.produces
+    consumes = _strings(_named(method.attrs, "Consumes"), table, scope) or controller.consumes
+    tags = _strings(_named(method.attrs, "Tags"), table, scope) or controller.tags
+    functions: list[dict[str, Any]] = []
+    for verb, template in _routes(method, table, scope):
+        route = controller_route(
+            controller.template,
+            template,
+            controller=info.name,
+            action=method.name,
+            area=controller.area,
+        )
+        entry: dict[str, Any] = {"kind": "http", "verb": verb, "route": route, "tags": tags}
+        if controller.area:
+            entry["area"] = controller.area
+        if authorization is not None:
+            entry["authorization"] = authorization
+        if responses:
+            entry["responses"] = [responses[code] for code in sorted(responses)]
+        if produces:
+            entry["produces"] = produces
+        if consumes:
+            entry["consumes"] = consumes
+        if controller.deprecated or "Obsolete" in names:
+            entry["deprecated"] = True
+        function = dict(base)
+        if method.params:
+            function["parameters"] = _bind(method.params, base["parameters"], route, table, scope)
+        function["entryPoint"] = entry
+        functions.append(function)
+    return functions
 
 
 def _result_ref(src: bytes, node: Node | None) -> _TypeRef | None:
@@ -783,21 +1257,31 @@ def _function_entry(method: _Method, info: _Type, known: _Known) -> dict[str, An
         entry["annotations"] = [a["nom"] for a in method.attributes]
     if method.file:
         entry["source"] = {"file": method.file, "line": method.line}
-    if method.entry:
-        entry["entryPoint"] = dict(method.entry)
     return entry
 
 
-def _functions_document(info: _Type, known: _Known) -> dict[str, Any] | None:
-    """Le `<clé>.extend.yaml` d'un type : ses méthodes et son point d'entrée ;
-    None s'il n'a ni l'un ni l'autre (pas de fichier)."""
-    if not info.methods and not info.entry:
+def _functions_document(
+    info: _Type, known: _Known, table: ConstantTable | None = None
+) -> dict[str, Any] | None:
+    """Le `<clé>.extend.yaml` d'un type : ses méthodes (une par verbe pour une action
+    de contrôleur) et son point d'entrée ; None s'il n'a ni l'un ni l'autre."""
+    table = table or ConstantTable({})
+    task = {"kind": "task"} if any(b in TASK_BASES for b in info.bases) else None
+    if not info.methods and not task:
         return None
+    controller = _controller(info, table)
+    methods: list[dict[str, Any]] = []
+    for method in info.methods:
+        base = _function_entry(method, info, known)
+        actions = (
+            _http_functions(info, method, controller, base, known, table) if controller else []
+        )
+        methods += actions or [base]
     doc: dict[str, Any] = {}
-    if info.methods:
-        doc["methods"] = [_function_entry(m, info, known) for m in info.methods]
-    if info.entry:
-        doc["entryPoint"] = dict(info.entry)
+    if methods:
+        doc["methods"] = methods
+    if task:
+        doc["entryPoint"] = task
     return doc
 
 
@@ -824,8 +1308,21 @@ def _arguments(node: Node) -> list[Node]:
     ]
 
 
-def _member_call(src: bytes, node: Node) -> tuple[Node, str] | None:
-    """(récepteur, nom) d'un appel `récepteur.Nom(...)`."""
+@dataclass
+class _Chain:
+    """Ce que les appels chaînés d'une minimal API posent sur ses points d'entrée :
+    préfixe des `MapGroup` (None s'il ne se lit pas), `RequireAuthorization`,
+    `AllowAnonymous`, `WithTags`, `Produces`."""
+
+    prefix: str | None = ""
+    authorize: list[dict[str, Any]] = field(default_factory=list)
+    anonymous: bool = False
+    tags: list[str] = field(default_factory=list)
+    responses: dict[int, dict[str, Any]] = field(default_factory=dict)
+
+
+def _call_parts(src: bytes, node: Node) -> tuple[Node, str, Node] | None:
+    """(récepteur, nom sans arguments de type, nœud du nom) d'un appel `r.Nom(...)`."""
     function = node.child_by_field_name("function")
     if function is None or function.type != "member_access_expression":
         return None
@@ -833,39 +1330,174 @@ def _member_call(src: bytes, node: Node) -> tuple[Node, str] | None:
     name = function.child_by_field_name("name")
     if receiver is None or name is None:
         return None
-    return receiver, _text(src, name).split("<", 1)[0]
+    return receiver, _text(src, name).split("<", 1)[0], name
 
 
-def _group_prefix(src: bytes, node: Node, variables: dict[str, Node], depth: int = 0) -> str | None:
-    """Le préfixe accumulé par les `MapGroup` d'un récepteur (directs ou par une
-    variable locale) ; None si un préfixe n'est pas un littéral."""
+def _require_item(src: bytes, arg: Node, table: ConstantTable, scope: str) -> dict[str, Any]:
+    """L'exigence d'un argument de `RequireAuthorization` : nom de politique, ou
+    `new AuthorizeAttribute { Roles = … }` ; tout autre argument (lambda de
+    politique, variable) garde son texte, non lu."""
+    parts = _string_parts(src, arg)
+    if parts is not None:
+        return authorization_item(policy=(_text(src, arg), table.evaluate(parts, scope)))
+    if arg.type == "object_creation_expression":
+        type_name = _simple_base(src, arg.child_by_field_name("type"))
+        if type_name.removesuffix("Attribute") == AUTHORIZE:
+            values: dict[str, tuple[str, str | None]] = {}
+            ctor = arg.child_by_field_name("arguments")
+            ctor_args = _arguments(arg) if ctor is not None else []
+            if ctor_args:
+                first = ctor_args[0]
+                values["Policy"] = (
+                    _text(src, first),
+                    table.evaluate(_string_parts(src, first), scope),
+                )
+            init = arg.child_by_field_name("initializer")
+            for assign in init.named_children if init is not None else []:
+                if assign.type != "assignment_expression":
+                    continue
+                right = assign.child_by_field_name("right")
+                key = _text(src, assign.child_by_field_name("left"))
+                values[key] = (_text(src, right), table.evaluate(_string_parts(src, right), scope))
+            return authorization_item(
+                policy=values.get("Policy"),
+                roles=values.get("Roles"),
+                schemes=values.get("AuthenticationSchemes"),
+            )
+    return {"unresolved": [_text(src, arg)]}
+
+
+def _apply_call(
+    src: bytes,
+    chain: _Chain,
+    name: str,
+    name_node: Node,
+    call: Node,
+    table: ConstantTable,
+    scope: str,
+) -> None:
+    args = _arguments(call)
+    if name == "RequireAuthorization":
+        chain.authorize += [_require_item(src, a, table, scope) for a in args] or [{}]
+    elif name == "AllowAnonymous":
+        chain.anonymous = True
+    elif name == "WithTags":
+        for arg in args:
+            value = table.evaluate(_string_parts(src, arg), scope)
+            if value and value not in chain.tags:
+                chain.tags.append(value)
+    elif name == "Produces":
+        status = status_code(_text(src, args[0])) if args else 200
+        if status is None:
+            return
+        item: dict[str, Any] = {"status": status}
+        if name_node.type == "generic_name":
+            arglist = next(
+                (c for c in name_node.named_children if c.type == "type_argument_list"), None
+            )
+            type_args = [c for c in (arglist.named_children if arglist else []) if c.is_named]
+            if type_args:
+                schema, _, _ = _ref_schema(_type_ref(src, type_args[0]), generics=set(), known={})
+                item.update(type=_text(src, type_args[0]), schema=schema)
+        chain.responses[status] = item
+
+
+def _receiver_chain(
+    src: bytes,
+    node: Node | None,
+    variables: dict[str, Node],
+    table: ConstantTable,
+    scope: str,
+    depth: int = 0,
+) -> _Chain:
+    """Ce qu'accumule le récepteur d'un `MapGet`… : `MapGroup` et appels chaînés,
+    directs ou par une variable locale."""
+    if node is None:
+        return _Chain()
     if depth > 20:
-        return None
+        return _Chain(prefix=None)
     if node.type == "identifier":
         bound = variables.get(_text(src, node))
-        return _group_prefix(src, bound, variables, depth + 1) if bound is not None else ""
+        if bound is None:
+            return _Chain()
+        return _receiver_chain(src, bound, variables, table, scope, depth + 1)
     if node.type == "invocation_expression":
-        call = _member_call(src, node)
-        if call is not None:
-            receiver, name = call
-            outer = _group_prefix(src, receiver, variables, depth + 1)
-            if name == "MapGroup":
-                args = _arguments(node)
-                own = literal(_text(src, args[0])) if args else None
-                return join_routes(outer, own) if own is not None else None
-            return outer
+        call = _call_parts(src, node)
+        if call is None:
+            return _Chain()
+        receiver, name, name_node = call
+        chain = _receiver_chain(src, receiver, variables, table, scope, depth + 1)
+        if name == "MapGroup":
+            args = _arguments(node)
+            own = table.evaluate(_string_parts(src, args[0]), scope) if args else None
+            chain.prefix = join_routes(chain.prefix, own) if own is not None else None
+        else:
+            _apply_call(src, chain, name, name_node, node, table, scope)
+        return chain
     if node.type == "member_access_expression":
         inner = node.child_by_field_name("expression")
-        return _group_prefix(src, inner, variables, depth + 1) if inner is not None else ""
-    return ""
+        return _receiver_chain(src, inner, variables, table, scope, depth + 1)
+    return _Chain()
 
 
-def minimal_api(path: str, raw: bytes) -> list[dict[str, Any]]:
+def _endpoint_chain(src: bytes, call_node: Node, table: ConstantTable, scope: str) -> _Chain:
+    """Les appels chaînés **après** un `MapGet(...)` : `.RequireAuthorization()`,
+    `.AllowAnonymous()`, `.WithTags(...)`, `.Produces<T>(...)`."""
+    chain = _Chain()
+    node = call_node
+    while True:
+        parent = node.parent
+        if parent is None or parent.type != "member_access_expression":
+            break
+        expression = parent.child_by_field_name("expression")
+        outer = parent.parent
+        if expression is None or expression.id != node.id or outer is None:
+            break
+        function = outer.child_by_field_name("function")
+        if outer.type != "invocation_expression" or function is None or function.id != parent.id:
+            break
+        name_node = parent.child_by_field_name("name")
+        if name_node is None:
+            break
+        _apply_call(
+            src, chain, _text(src, name_node).split("<", 1)[0], name_node, outer, table, scope
+        )
+        node = outer
+    return chain
+
+
+def _scope_of(src: bytes, node: Node) -> str:
+    """Le nom qualifié du type (ou de l'espace de noms) où un appel est écrit : c'est
+    là qu'un nom de constante seul se cherche."""
+    names: list[str] = []
+    current = node.parent
+    while current is not None:
+        if current.type in _KINDS or current.type == "namespace_declaration":
+            name = _text(src, current.child_by_field_name("name"))
+            if name:
+                names.insert(0, name)
+        current = current.parent
+    root = node
+    while root.parent is not None:
+        root = root.parent
+    file_scoped = next(
+        (c for c in root.named_children if c.type == "file_scoped_namespace_declaration"), None
+    )
+    if file_scoped is not None:
+        names.insert(0, _text(src, file_scoped.child_by_field_name("name")))
+    return ".".join(names)
+
+
+def minimal_api(path: str, raw: bytes, table: ConstantTable | None = None) -> list[dict[str, Any]]:
     """Les points d'entrée minimal API d'un fichier : `MapGet`, `MapPost`,
     `MapPut`, `MapPatch`, `MapDelete`, avec le préfixe des `MapGroup`. Le nom est
-    celui du gestionnaire (groupe de méthodes), sinon « VERBE route »."""
+    celui du gestionnaire (groupe de méthodes), sinon « VERBE route ». Les appels
+    chaînés sur le groupe ou sur le point d'entrée (`RequireAuthorization`,
+    `AllowAnonymous`, `WithTags`, `Produces`) et les attributs de la lambda
+    (`[Authorize]`, `[FromBody]`…) complètent le point d'entrée (ticket a3be8bb0)."""
     if b"Map" not in raw:
         return []
+    table = table or ConstantTable({})
     tree = ts_parse("csharp", raw)
     root = tree.root_node
     variables: dict[str, Node] = {}
@@ -882,15 +1514,17 @@ def minimal_api(path: str, raw: bytes) -> list[dict[str, Any]]:
         stack.extend(current.named_children)
     functions: list[dict[str, Any]] = []
     for call_node in _invocations(root):
-        call = _member_call(raw, call_node)
+        call = _call_parts(raw, call_node)
         if call is None or call[1] not in MAP_METHODS:
             continue
-        receiver, method = call
+        receiver, method, _name = call
         args = _arguments(call_node)
         if not args:
             continue
+        scope = _scope_of(raw, call_node)
         verb = MAP_METHODS[method]
-        route = join_routes(_group_prefix(raw, receiver, variables), literal(_text(raw, args[0])))
+        group = _receiver_chain(raw, receiver, variables, table, scope)
+        route = join_routes(group.prefix, table.evaluate(_string_parts(raw, args[0]), scope))
         handler = args[1] if len(args) > 1 else None
         if handler is not None and handler.type == "identifier":
             name = _text(raw, handler)
@@ -898,50 +1532,176 @@ def minimal_api(path: str, raw: bytes) -> list[dict[str, Any]]:
             name = _text(raw, handler.child_by_field_name("name"))
         else:
             name = f"{verb} {route or '?'}"
+        endpoint = _endpoint_chain(raw, call_node, table, scope)
+        lambda_attrs = (
+            _structured_attributes(raw, handler)
+            if handler is not None and handler.type == "lambda_expression"
+            else []
+        )
+        entry: dict[str, Any] = {"kind": "http", "verb": verb, "route": route}
+        tags = [*group.tags, *(t for t in endpoint.tags if t not in group.tags)]
+        tags += [t for t in _strings(_named(lambda_attrs, "Tags"), table, scope) if t not in tags]
+        if tags:
+            entry["tags"] = tags
+        authorization = _authorization(
+            group.authorize + endpoint.authorize + _authorize(lambda_attrs, table, scope),
+            group.anonymous
+            or endpoint.anonymous
+            or ALLOW_ANONYMOUS in {a.name for a in lambda_attrs},
+        )
+        if authorization is not None:
+            entry["authorization"] = authorization
+        responses = {**group.responses, **endpoint.responses}
+        if responses:
+            entry["responses"] = [responses[code] for code in sorted(responses)]
         function: dict[str, Any] = {
             "name": name,
             "visibility": "public",
-            "entryPoint": {"kind": "http", "verb": verb, "route": route},
+            "entryPoint": entry,
             "source": {"file": path, "line": call_node.start_point[0] + 1},
         }
         if handler is not None and handler.type == "lambda_expression":
             plist = handler.child_by_field_name("parameters")
-            params = []
+            params: list[dict[str, Any]] = []
+            typed: list[tuple[_Param, dict[str, Any]]] = []
             for param in plist.named_children if plist is not None else []:
                 if param.type != "parameter":
                     continue
                 ptype = param.child_by_field_name("type")
-                item: dict[str, Any] = {"name": _text(raw, param.child_by_field_name("name"))}
+                pname = param.child_by_field_name("name")
+                item: dict[str, Any] = {"name": _text(raw, pname)}
                 if ptype is not None:
-                    schema, _, _ = _ref_schema(_type_ref(raw, ptype), generics=set(), known={})
+                    ref = _type_ref(raw, ptype)
+                    schema, _, _ = _ref_schema(ref, generics=set(), known={})
                     item.update(type=_text(raw, ptype), schema=schema)
+                    optional = pname is not None and any(
+                        c.start_byte > pname.end_byte for c in param.named_children
+                    )
+                    typed.append(
+                        (
+                            _Param(
+                                item["name"],
+                                ref,
+                                item["type"],
+                                optional,
+                                _structured_attributes(raw, param),
+                            ),
+                            item,
+                        )
+                    )
                 params.append(item)
+            if typed:
+                bindings = _bind([p for p, _ in typed], [i for _, i in typed], route, table, scope)
+                for (_param, item), new in zip(typed, bindings, strict=True):
+                    item.clear()
+                    item.update(new)
             if params:
                 function["parameters"] = params
         functions.append(function)
     return functions
 
 
-def _functions_index(
+def _load_index(text: str | None, version: str) -> dict[str, Any]:
+    """Les entrées par fichier d'un index du plugin, vides s'il est absent, illisible
+    ou d'une autre version."""
+    if not text:
+        return {}
+    try:
+        data = load_schema(text)
+    except SchemaReadError:
+        return {}
+    if isinstance(data, dict) and data.get("version") == version:
+        files = data.get("files")
+        return files if isinstance(files, dict) else {}
+    return {}
+
+
+def _all_constants(entries: dict[str, Any]) -> dict[str, Parts]:
+    out: dict[str, Parts] = {}
+    for entry in entries.values():
+        if isinstance(entry, dict):
+            out.update(entry.get("constants") or {})
+    return out
+
+
+@dataclass
+class _ConstantsRun:
+    """L'index des constantes d'un passage : son texte, toutes les constantes, et
+    les fichiers inchangés à relire parce qu'une constante qu'ils nomment a changé."""
+
+    text: str
+    constants: dict[str, Parts]
+    stale: set[str]
+
+
+def _constants_index(
     previous_text: str | None, files: dict[str, bytes], crcs: dict[str, str], force: bool
-) -> str:
-    """L'index `functions-csharp.yaml` : par fichier d'origine, son empreinte et
-    ses fonctions libres. Un fichier inchangé reprend son entrée."""
-    previous: dict[str, Any] = {}
-    if previous_text:
-        try:
-            data = load_schema(previous_text)
-        except SchemaReadError:
-            data = None
-        if isinstance(data, dict) and data.get("version") == _FUNCTIONS_VERSION:
-            previous = data.get("files") or {}
+) -> _ConstantsRun:
+    """L'index `constants-csharp.yaml` : par fichier, son empreinte, ses constantes et
+    les constantes qu'il nomme. Un fichier inchangé reprend son entrée sans relecture.
+    Une constante change quand sa **valeur** change (elle peut dépendre d'une autre) ;
+    un fichier est à relire s'il nomme une constante de même nom final."""
+    previous = _load_index(previous_text, _CONSTANTS_VERSION)
     entries: dict[str, Any] = {}
     for path in sorted(files):
         old = previous.get(path)
         if not force and isinstance(old, dict) and old.get("checksum") == crcs.get(path):
             entries[path] = old
             continue
-        functions = minimal_api(path, files[path])
+        entry: dict[str, Any] = {"checksum": crcs.get(path, "")}
+        try:
+            root = ts_parse("csharp", files[path]).root_node
+        except Exception:  # pragma: no cover - tree-sitter ne lève pas
+            entries[path] = entry
+            continue
+        constants = _constants(files[path], root)
+        uses = sorted(_uses(files[path], root))
+        if constants:
+            entry["constants"] = constants
+        if uses:
+            entry["uses"] = uses
+        entries[path] = entry
+    before = ConstantTable(_all_constants(previous))
+    after = ConstantTable(_all_constants(entries))
+    changed = {
+        name.rsplit(".", 1)[-1]
+        for name in before.names() | after.names()
+        if before.value(name) != after.value(name)
+    }
+    stale = {
+        path
+        for path, entry in entries.items()
+        if any(use.rsplit(".", 1)[-1] in changed for use in entry.get("uses") or [])
+    }
+    text = dump_schema({"language": "csharp", "version": _CONSTANTS_VERSION, "files": entries})
+    return _ConstantsRun(text=text, constants=_all_constants(entries), stale=stale)
+
+
+def _functions_index(
+    previous_text: str | None,
+    files: dict[str, bytes],
+    crcs: dict[str, str],
+    force: bool,
+    *,
+    table: ConstantTable | None = None,
+    stale: AbstractSet[str] = frozenset(),
+) -> str:
+    """L'index `functions-csharp.yaml` : par fichier d'origine, son empreinte et
+    ses fonctions libres. Un fichier inchangé reprend son entrée, sauf s'il nomme une
+    constante qui a changé (`stale`)."""
+    previous = _load_index(previous_text, _FUNCTIONS_VERSION)
+    entries: dict[str, Any] = {}
+    for path in sorted(files):
+        old = previous.get(path)
+        if (
+            not force
+            and path not in stale
+            and isinstance(old, dict)
+            and old.get("checksum") == crcs.get(path)
+        ):
+            entries[path] = old
+            continue
+        functions = minimal_api(path, files[path], table)
         if functions:
             entries[path] = {"checksum": crcs.get(path, ""), "functions": functions}
     return dump_schema({"language": "csharp", "version": _FUNCTIONS_VERSION, "files": entries})
@@ -1109,7 +1869,14 @@ class CSharpParser:
     # (`n-result-1`), décision de Gael (ticket d7ae0640) : ces objets changent de clé.
     # 1.8 : arité des références vers un autre fichier (`x-type-arity`, ticket 6cca030b),
     # que le socle lit pour départager `Result` et `Result<T>` ; aucune clé ne change.
-    version = f"1.8-ts{grammar_version('csharp')}"
+    # 1.9 : contrat OpenAPI reconstruit (ticket a3be8bb0) — provenance des paramètres,
+    # réponses, autorisation, Areas, une fonction par verbe, constantes lues.
+    version = f"1.9-ts{grammar_version('csharp')}"
+
+    def __init__(self, constants: dict[str, Parts] | None = None) -> None:
+        # Les constantes de **tous** les fichiers du passage, lues par `run()` dans
+        # son index ; une instance par passage (celle du registre reste vide).
+        self._constants: dict[str, Parts] = dict(constants or {})
 
     def globs(self) -> list[str]:
         return list(_GLOBS)
@@ -1120,12 +1887,24 @@ class CSharpParser:
     def run(self, context: PluginContext) -> PluginResult:
         from ossie_studio.sources.collect_core import schema_plugin_run
 
-        result = schema_plugin_run(context, self)
+        crcs = {row.path: row.crc for row in context.files}
+        previous_constants = context.raw.read_index(CONSTANTS_INDEX)
+        constants = _constants_index(previous_constants, context.contents, crcs, context.force)
+        parser = CSharpParser(constants.constants)
+        result = schema_plugin_run(context, parser, stale=lambda _previous: constants.stale)
+        if constants.text != previous_constants:
+            result.writes.append(OutputAction(path=CONSTANTS_INDEX, content=constants.text))
         # Fonctions libres (minimal API) : l'index du plugin, par fichier ; le
         # socle les range dans le `.extend.yaml` de leur module.
         previous = context.raw.read_index(FUNCTIONS_INDEX)
-        crcs = {row.path: row.crc for row in context.files}
-        text = _functions_index(previous, context.contents, crcs, context.force)
+        text = _functions_index(
+            previous,
+            context.contents,
+            crcs,
+            context.force,
+            table=ConstantTable(constants.constants),
+            stale=constants.stale,
+        )
         if text != previous:
             result.writes.append(OutputAction(path=FUNCTIONS_INDEX, content=text))
         return result
@@ -1149,11 +1928,13 @@ class CSharpParser:
         # arité ; `Result` et `Result<T>` sont deux types (ticket d7ae0640).
         merged: dict[tuple[str, int], _Type] = {}
         sources: dict[tuple[str, int], set[str]] = {}
+        constants = dict(self._constants)
         for path, raw in sorted(files.items()):
             try:
                 tree = ts_parse("csharp", raw)
             except Exception as exc:  # pragma: no cover - tree-sitter ne lève pas
                 raise ParserError("syntax") from exc
+            constants.update(_constants(raw, tree.root_node))
             for info in _extract_file(raw, tree.root_node):
                 for method in info.methods:
                     method.file = path
@@ -1165,9 +1946,10 @@ class CSharpParser:
                 sources.setdefault(ident, set()).add(path)
         _object_keys(merged)
         known: _Known = {(info.name, arity): info.key for (_q, arity), info in merged.items()}
+        table = ConstantTable(constants)
         objects: list[ParsedObject] = []
         for ident, info in sorted(merged.items()):
-            functions = _functions_document(info, known)
+            functions = _functions_document(info, known, table)
             objects.append(
                 ParsedObject(
                     key=info.key,
