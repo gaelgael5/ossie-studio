@@ -22,6 +22,14 @@ vi.mock('../urbanClass', async (importOriginal) => ({
   convertPlantUml: vi.fn(),
 }))
 
+// La conversion PlantUML → Mermaid d'une séquence vient du composant urban-sequence (servi
+// par le serveur) : doublée ici, elle se vérifie dans un navigateur.
+const fromPlantUml = vi.fn()
+vi.mock('../cartographie/urbanSequence', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../cartographie/urbanSequence')>()),
+  loadUrbanSequence: () => Promise.resolve({ fromPlantUml: (text: string) => fromPlantUml(text) }),
+}))
+
 class FakeClass extends HTMLElement {
   readonly = false
   schemaResolver: unknown = null
@@ -133,6 +141,7 @@ function setup(payload: unknown) {
 beforeEach(() => {
   vi.mocked(renderMermaid).mockReset()
   vi.mocked(convertPlantUml).mockReset()
+  fromPlantUml.mockReset()
 })
 afterEach(() => vi.unstubAllGlobals())
 
@@ -324,5 +333,74 @@ describe('RawDiagramPage : diagrammes de classes PlantUML (ticket bdc64705)', ()
     expect(screen.getByText('line 1: @startuml without @enduml')).toBeInTheDocument()
     expect(convertPlantUml).not.toHaveBeenCalled()
     expect(document.querySelector('urban-class')).toBeNull()
+  })
+})
+
+describe('RawDiagramPage : séquences PlantUML (Gael, 13/12/2026)', () => {
+  const SEQUENCE_PUML = {
+    ...PLANTUML,
+    kind: 'sequence',
+    elements: [],
+    participants: ['ADMIN', 'Controller'],
+    text: '@startuml\nactor ADMIN\nentity Controller\n== Traitement ==\nADMIN -> Controller : Traitement\n@enduml\n',
+  }
+  const MERMAID = 'sequenceDiagram\n  actor ADMIN\n  participant Controller\n  ADMIN->>Controller: Traitement\n'
+
+  it('convertie en Mermaid puis dessinée ; ce qui n’est pas converti est dit au-dessus du dessin', async () => {
+    fromPlantUml.mockReturnValue({
+      mermaid: MERMAID,
+      warnings: [
+        { code: 'PLANTUML_UNSUPPORTED', message: 'ligne 3 non convertie (stéréotype « entity » sans équivalent → participant)', line: 3 },
+        { code: 'PLANTUML_UNSUPPORTED', message: 'ligne 4 non convertie (séparateur ==)', line: 4 },
+      ],
+    })
+    vi.mocked(renderMermaid).mockResolvedValue('<svg data-testid="rendu"></svg>')
+    const { calls } = setup(SEQUENCE_PUML)
+    expect(await screen.findByTestId('rendu')).toBeInTheDocument()
+    expect(fromPlantUml).toHaveBeenCalledWith(SEQUENCE_PUML.text)
+    expect(renderMermaid).toHaveBeenCalledWith(MERMAID, 'raw-mermaid')
+    expect(screen.queryByText(/Rendu à venir/)).not.toBeInTheDocument()
+    const status = screen.getByRole('status')
+    expect(status).toHaveTextContent('La conversion a laissé de côté 2 constructions, absentes du dessin :')
+    expect(within(status).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+      'ligne 3 : ligne 3 non convertie (stéréotype « entity » sans équivalent → participant)',
+      'ligne 4 : ligne 4 non convertie (séparateur ==)',
+    ])
+    // Jamais un serveur de rendu PlantUML.
+    expect(calls.every((url) => url.startsWith('/api/'))).toBe(true)
+    // Le texte source reste le PlantUML.
+    await userEvent.setup().click(screen.getByRole('tab', { name: 'Texte source' }))
+    expect(screen.getByText(/entity Controller/)).toBeInTheDocument()
+  })
+
+  it('une conversion impossible dit sa cause, sans dessin', async () => {
+    fromPlantUml.mockImplementation(() => {
+      throw Object.assign(new Error('ligne 2 : participant attendu'), { code: 'PLANTUML_PARSE_ERROR', line: 2 })
+    })
+    setup(SEQUENCE_PUML)
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('le composant n’a pas pu convertir ce PlantUML')
+    expect(alert).toHaveTextContent('ligne 2 : participant attendu')
+    expect(renderMermaid).not.toHaveBeenCalled()
+  })
+
+  it('une séquence dont le bloc ne se ferme pas garde le chemin d’avant', async () => {
+    setup({ ...SEQUENCE_PUML, error: 'diagram_unclosed' })
+    expect(await screen.findByRole('note')).toHaveTextContent(/Rendu à venir/)
+    expect(fromPlantUml).not.toHaveBeenCalled()
+  })
+})
+
+describe('RawDiagramPage : genres sans dessin (Gael, 13/12/2026)', () => {
+  it('ZenUML : dit qu’il n’est pas dessiné, montre le texte, sans tenter Mermaid', async () => {
+    setup({ ...PLANTUML, format: 'mermaid', kind: 'zenuml', text: 'zenuml\n  A.method()\n' })
+    expect(await screen.findByRole('note')).toHaveTextContent('ZenUML n’est pas dessiné')
+    expect(screen.getByText('ZenUML')).toBeInTheDocument()
+    expect(renderMermaid).not.toHaveBeenCalled()
+  })
+
+  it('un genre PlantUML récent a un libellé lisible, pas son code', async () => {
+    setup({ ...PLANTUML, kind: 'salt' })
+    expect(await screen.findByText('Maquette d’écran (Salt)')).toBeInTheDocument()
   })
 })

@@ -191,6 +191,24 @@ def test_plantuml_genres_et_titre_en_bloc() -> None:
     assert {"Front", "API"} <= set(component.elements)
 
 
+def test_plantuml_sequence_avec_blocs_n_est_pas_une_activite() -> None:
+    """Un `end` qui ferme un bloc `alt` / `loop` ne fait pas une activité (Gael, 13/12/2026)."""
+    cases = {
+        "acteurs et alt": "@startuml\nactor A\nactor B\nA -> B : x\nalt ok\nB -> A : y\n"
+        "else ko\nB -> A : z\nend\n@enduml\n",
+        "entité et loop": "@startuml\nentity A\ndatabase B\nloop 3\nA -> B : x\nend\n@enduml\n",
+        "section puis loop": "@startuml\nA -> B : x\n== Init ==\nloop 3\nA -> B : y\nend\n"
+        "@enduml\n",
+    }
+    for name, text in cases.items():
+        (diagram,) = read_plantuml("s.puml", text)
+        assert diagram.kind == "sequence", name
+    # Une vraie activité reste une activité, même terminée par `end`.
+    activity = "@startuml\nstart\n:étape;\nif (ok) then (oui)\n:suite;\nendif\nend\n@enduml\n"
+    assert read_plantuml("a.puml", activity)[0].kind == "activity"
+    assert read_plantuml("b.puml", "@startuml\n:étape;\nend\n@enduml\n")[0].kind == "activity"
+
+
 def test_plantuml_bloc_sans_fin() -> None:
     text = "@startuml\nA -> B\n@startuml\nclass X\n@enduml\n"
     first, second = read_plantuml("c.puml", text)

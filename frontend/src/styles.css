@@ -8992,7 +8992,8 @@ body.split-dragging {
   white-space: normal;
   overflow-wrap: anywhere;
 }
-/* Avertissements de la conversion PlantUML d'un diagramme de classes (ticket bdc64705). */
+/* Avertissements de la conversion PlantUML d'un diagramme de classes (ticket bdc64705) ou
+   d'une séquence (Gael, 13/12/2026). */
 .raw-diagram-warnings {
   margin: 4px 0 0;
   padding-left: 20px;

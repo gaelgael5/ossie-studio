@@ -6,6 +6,8 @@ import { describe, expect, it, vi } from 'vitest'
 const defineTheme = vi.fn()
 vi.mock('monaco-editor/esm/vs/editor/editor.api.js', () => ({ editor: { defineTheme } }))
 vi.mock('monaco-editor/esm/vs/basic-languages/yaml/yaml.contribution.js', () => ({}))
+vi.mock('monaco-editor/esm/vs/basic-languages/xml/xml.contribution.js', () => ({}))
+vi.mock('monaco-editor/esm/vs/basic-languages/graphql/graphql.contribution.js', () => ({}))
 vi.mock('@monaco-editor/react', () => ({ loader: { config: vi.fn() } }))
 
 const sources = import.meta.glob(['../**/*.tsx', '!../**/*.test.tsx'], {
