@@ -5211,6 +5211,8 @@ export const en = {
     cartoSelectAll: 'Select all',
     cartoSelectObject: 'Select {{key}}',
     cartoBulkDelete: 'Delete ({{count}})',
+    cartoBulkDeleteAll_one: 'Delete the object of the type',
+    cartoBulkDeleteAll_other: 'Delete the {{count}} objects of the type',
     cartoBulkConfirm_one: 'Delete {{count}} object?',
     cartoBulkConfirm_other: 'Delete {{count}} objects?',
     cartoBulkDeleted_one: '{{count}} object deleted, in your changes: they remain to be published.',

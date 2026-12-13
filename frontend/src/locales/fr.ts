@@ -5221,6 +5221,8 @@ export const fr = {
     cartoSelectAll: 'Tout sélectionner',
     cartoSelectObject: 'Sélectionner {{key}}',
     cartoBulkDelete: 'Supprimer ({{count}})',
+    cartoBulkDeleteAll_one: 'Supprimer l’objet du type',
+    cartoBulkDeleteAll_other: 'Supprimer les {{count}} objets du type',
     cartoBulkConfirm_one: 'Supprimer {{count}} objet ?',
     cartoBulkConfirm_other: 'Supprimer {{count}} objets ?',
     cartoBulkDeleted_one: '{{count}} objet supprimé, dans vos modifications : il reste à les publier.',

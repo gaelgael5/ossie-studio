@@ -190,6 +190,24 @@ export function TypeObjects({
                 {t('cartoBulkDelete', { count: checked.size })}
               </button>
             ) : null}
+            {/* Toutes les instances d'un coup (Gael, 13/12/2026 : « je voudrais supprimer la
+                relation mais elle a 227 objets, ajoute un bouton pour supprimer toutes les
+                instances du type ») : coche tout le type, filtre ou non, puis la même
+                confirmation et la même suppression en masse. Ce qui est retenu reste et
+                est listé, comme pour une sélection. */}
+            {writable && !bulkConfirm ? (
+              <button
+                type="button"
+                className="btn btn-danger btn-sm"
+                onClick={() => {
+                  bulk.reset()
+                  setChecked(new Set(mine.map((o) => o.ref)))
+                  setBulkConfirm(true)
+                }}
+              >
+                {t('cartoBulkDeleteAll', { count: mine.length })}
+              </button>
+            ) : null}
             {writable && bulkConfirm ? (
               <span className="row" role="group" aria-label={t('cartoBulkDelete', { count: checked.size })}>
                 <span>{t('cartoBulkConfirm', { count: checked.size })}</span>
