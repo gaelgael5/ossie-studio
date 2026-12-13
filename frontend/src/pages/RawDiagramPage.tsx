@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { api } from '../apiClient'
@@ -8,7 +8,8 @@ import { ClassDiagram } from '../components/ClassDiagram'
 import { ErrorList } from '../components/ErrorList'
 import { CodeViewer } from '../components/CodeViewer'
 import { PlantUmlClassDiagram } from '../components/PlantUmlClassDiagram'
-import { renderErrorMessage, renderMermaid } from '../components/mermaidRender'
+import { PlantUmlSequenceDiagram } from '../components/PlantUmlSequenceDiagram'
+import { MermaidDiagram } from '../components/MermaidDiagram'
 
 // Vue d'un diagramme collecté dans l'explorateur raw (ticket docflow ee2949c2) : le
 // rendu, et le texte source dans un onglet. Mermaid se rend dans le navigateur (la
@@ -21,9 +22,11 @@ import { renderErrorMessage, renderMermaid } from '../components/mermaidRender'
 // diagramme mal formé garde le chemin d'avant : sa cause en tête, et ce que Mermaid en dit.
 // Un diagramme de classes PlantUML (genre `class`, ticket docflow bdc64705) est converti
 // par le composant puis dessiné de même (`PlantUmlClassDiagram`). Seul le genre `class` :
-// le composant ne convertit ni les entités PlantUML (`entity … {`, `@startchen`, genre
-// `er`) ni les séquences, qui gardent « rendu à venir ». Un bloc signalé à la collecte
-// (`@startuml` sans `@enduml`) garde aussi le chemin d'avant.
+// le composant ne convertit pas les entités PlantUML (`entity … {`, `@startchen`, genre
+// `er`), qui gardent « rendu à venir ». Une séquence PlantUML (genre `sequence`, Gael
+// 13/12/2026) est convertie en Mermaid par urban-sequence puis dessinée par Mermaid
+// (`PlantUmlSequenceDiagram`). Un bloc signalé à la collecte (`@startuml` sans `@enduml`)
+// garde aussi le chemin d'avant.
 
 const STALE_MS = 30_000
 
@@ -58,43 +61,6 @@ export const DIAGRAM_GLYPHS: Record<RawDiagramItem['format'], string> = { plantu
 export function diagramName(d: Pick<RawDiagramItem, 'origin' | 'block'>): string {
   const name = d.origin.split('/').pop() ?? d.origin
   return d.block > 1 ? `${name} #${d.block}` : name
-}
-
-/** Rendu Mermaid d'un texte ; une erreur de syntaxe est montrée à la place du dessin. */
-export function MermaidDiagram({ source }: { source: string }) {
-  const { t } = useTranslation()
-  const [rendered, setRendered] = useState<{ source: string; svg?: string; error?: string } | null>(null)
-  useEffect(() => {
-    let alive = true
-    renderMermaid(source, 'raw-mermaid')
-      .then((svg) => {
-        if (alive) setRendered({ source, svg })
-      })
-      .catch((err: unknown) => {
-        if (alive) setRendered({ source, error: renderErrorMessage(err) })
-      })
-    return () => {
-      alive = false
-    }
-  }, [source])
-  const current = rendered?.source === source ? rendered : null
-  if (!current) {
-    return (
-      <p aria-busy="true">
-        <span className="spinner" aria-hidden="true" /> {t('rawDiagram.rendering')}
-      </p>
-    )
-  }
-  if (current.error !== undefined) {
-    return (
-      <div className="raw-diagram-render-error" role="alert">
-        <p className="text-danger">{t('rawDiagram.renderFailed')}</p>
-        <pre className="raw-json">{current.error}</pre>
-      </div>
-    )
-  }
-  // SVG produit par Mermaid en `securityLevel: 'strict'` (libellés échappés).
-  return <div className="raw-diagram-render" dangerouslySetInnerHTML={{ __html: current.svg ?? '' }} />
 }
 
 function DiagramFacts({ data }: { data: RawDiagramDetail }) {
@@ -226,7 +192,7 @@ export function RawDiagramPage({
             </button>
           </div>
           {tab === 'source' ? (
-            <CodeViewer value={data.text} label={data.title || path} maxHeight={760} />
+            <CodeViewer value={data.text} label={data.title || path} maxHeight={760} language="plaintext" />
           ) : data.format === 'mermaid' && CLASS_KINDS.has(data.kind) && !data.error ? (
             <ClassDiagram
               mermaid={withoutFrontMatter(data.text)}
@@ -234,6 +200,15 @@ export function RawDiagramPage({
               label={t('rawDiagram.classRender', { name: data.title || diagramName(data) })}
               readOnly
             />
+          ) : data.format === 'mermaid' && data.kind === 'zenuml' ? (
+            // ZenUML est une extension de Mermaid absente de la bibliothèque embarquée : le
+            // dessin échouerait toujours. Le dire, et montrer le texte (Gael, 13/12/2026).
+            <>
+              <p className="muted" role="note">
+                {t('rawDiagram.zenumlUnsupported')}
+              </p>
+              <CodeViewer value={data.text} label={data.title || path} maxHeight={760} language="plaintext" />
+            </>
           ) : data.format === 'mermaid' ? (
             <MermaidDiagram source={data.text} />
           ) : data.kind === 'class' && !data.error ? (
@@ -241,13 +216,15 @@ export function RawDiagramPage({
               text={data.text}
               label={t('rawDiagram.classRender', { name: data.title || diagramName(data) })}
             />
+          ) : data.kind === 'sequence' && !data.error ? (
+            <PlantUmlSequenceDiagram text={data.text} />
           ) : (
             // PlantUML d'un autre genre : pas de rendu tant que le lecteur interne n'est pas retenu.
             <>
               <p className="muted" role="note">
                 {t('rawDiagram.plantumlPending')}
               </p>
-              <pre className="raw-json">{data.text}</pre>
+              <CodeViewer value={data.text} label={data.title || path} maxHeight={760} language="plaintext" />
             </>
           )}
         </section>

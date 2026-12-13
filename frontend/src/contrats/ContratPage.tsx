@@ -6,7 +6,7 @@ import { api, sessionCapabilities } from '../apiClient'
 import type { ContratDetail, ContratDocumentItem, ContratProblem, ContratVersionAnalysis, ContratVersionItem } from '../apiClient'
 import { errorMessages, translateError } from '../errors'
 import { BusyButton } from '../components/BusyButton'
-import { CodeViewer } from '../components/CodeViewer'
+import { CodeViewer, codeLanguageOf } from '../components/CodeViewer'
 import { ErrorList } from '../components/ErrorList'
 import { IconButton } from '../components/IconButton'
 import { NoBranchNote } from '../components/NoBranchNote'
@@ -619,7 +619,7 @@ function VersionView({
             </div>
           ) : null}
           {showText ? (
-            <CodeViewer value={data.text} label={`${contractKey} ${name}`} maxHeight={760} />
+            <CodeViewer value={data.text} label={`${contractKey} ${name}`} maxHeight={760} language={codeLanguageOf(name)} />
           ) : showSwagger ? (
             <Suspense fallback={<p className="muted">{t('loading')}</p>}>
               <SwaggerView key={name} spec={data.text} />

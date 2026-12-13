@@ -11,7 +11,7 @@ import type {
 } from '../apiClient'
 import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
-import { CodeViewer } from '../components/CodeViewer'
+import { CodeViewer, codeLanguageOf } from '../components/CodeViewer'
 import { MarkdownView } from '../components/MarkdownView'
 import { baseName, downloadText } from '../components/downloadText'
 import { ExposurePanel } from '../contrats/Exposure'
@@ -149,7 +149,7 @@ export function RawContractPage({
           />
           {format !== 'openapi' ? (
             // GraphQL, WSDL et Avro : le texte brut (Gael : « ok »).
-            <CodeViewer value={data.yaml} label={data.title || path} maxHeight={760} />
+            <CodeViewer value={data.yaml} label={data.title || path} maxHeight={760} language={codeLanguageOf(path)} />
           ) : (
             <>
               <div className="tabs" role="tablist">

@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { describe, expect, it } from 'vitest'
@@ -32,15 +32,20 @@ const DETAIL = {
   },
 } as unknown as CartoObjectDetail
 
-function renderPanel() {
+function renderPanel(detail: CartoObjectDetail = DETAIL, onPick: (ref: string) => void = () => {}) {
   render(
     <MemoryRouter>
-      <RelationsSection catalog={{ types: [] } as unknown as CartoCatalog} detail={DETAIL} onRelate={null} picked={null} onPick={() => {}} />
+      <RelationsSection catalog={{ types: [] } as unknown as CartoCatalog} detail={detail} onRelate={null} picked={null} onPick={onPick} />
     </MemoryRouter>,
   )
 }
 
-const rows = () => screen.queryAllByRole('link').map((r) => r.getAttribute('aria-label'))
+// Une ligne par type de relation et objet lié (Gael, 13/12/2026) : « Flux vers Collecte : 1
+// relation » se lit ici « Flux Collecte ».
+const rows = () =>
+  [...document.querySelectorAll('.carto-relation-group')].map((r) =>
+    (r.getAttribute('aria-label') ?? '').replace(/^(.*) vers (.*) : \d+ relations?$/, '$1 $2'),
+  )
 
 describe('Panneau des relations : filtres', () => {
   it('le texte filtre sur la relation et l’objet lié, sans accents ; les sections comptent les lignes affichées', async () => {
@@ -68,5 +73,64 @@ describe('Panneau des relations : filtres', () => {
     expect(rows()).toHaveLength(4)
     await user.click(screen.getByRole('button', { name: 'Sert · 2' }))
     expect(rows()).toEqual(['Flux Collecte', 'Flux Conception'])
+  })
+})
+
+describe('Panneau des relations : regroupement et objets cochés (Gael, 13/12/2026)', () => {
+  // Deux flux vers Anomaly Manager, un vers Data platform : deux lignes.
+  const many = {
+    ...DETAIL,
+    relations: {
+      outgoing: [
+        { ...side('MPR-1', 'flux', 'Flux', 'Anomaly Manager'), name: 'pousse les anomalies', documentation: 'Envoi **quotidien**' },
+        side('MPR-2', 'flux', 'Flux', 'Anomaly Manager'),
+        side('MPR-3', 'flux', 'Flux', 'Data platform'),
+      ],
+      incoming: [],
+    },
+  } as unknown as CartoObjectDetail
+
+  it('une ligne par type et objet lié ; un clic la déplie ; un clic sur une relation montre sa description', async () => {
+    const picks: string[] = []
+    renderPanel(many, (ref) => picks.push(ref))
+    const user = userEvent.setup()
+    expect(rows()).toEqual(['Flux Anomaly Manager', 'Flux Data platform'])
+    const group = screen.getByRole('button', { name: 'Flux vers Anomaly Manager : 2 relations' })
+    expect(group).toHaveAttribute('aria-expanded', 'false')
+    await user.click(group)
+    expect(group).toHaveAttribute('aria-expanded', 'true')
+    const element = screen.getByRole('button', { name: 'Voir la description de la relation vers pousse les anomalies' })
+    expect(screen.getByRole('button', { name: 'Voir la description de la relation vers MPR-2' })).toBeInTheDocument()
+    expect(screen.queryByTestId('carto-rel-doc-flux/MPR-1')).toBeNull()
+    await user.click(element)
+    // La description de la relation (et non « Pas de description. ») ; la relation sans
+    // description le dit.
+    const doc = screen.getByTestId('carto-rel-doc-flux/MPR-1')
+    expect(within(doc).queryByText('Pas de description.')).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Voir la description de la relation vers MPR-2' }))
+    expect(within(screen.getByTestId('carto-rel-doc-flux/MPR-2')).getByText('Pas de description.')).toBeInTheDocument()
+    // Le nom de la relation ouvre la règle ; la flèche › est là pour ouvrir sa fiche.
+    await user.click(screen.getByRole('button', { name: 'Règle de la relation vers pousse les anomalies' }))
+    expect(picks).toEqual(['flux/MPR-1'])
+    expect(screen.getByRole('button', { name: 'Ouvrir la relation pousse les anomalies' })).toBeInTheDocument()
+    // Les lignes sont dans la zone limitée à huit lignes visibles.
+    expect(group.closest('.carto-relation-groups')).not.toBeNull()
+  })
+
+  it('les objets liés se cochent dans une liste filtrable ; « Tout décocher » remontre tout', async () => {
+    renderPanel(many)
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Objets liés : tous' }))
+    const menu = screen.getByRole('group', { name: 'Objets liés à afficher' })
+    expect(within(menu).getAllByRole('checkbox')).toHaveLength(2)
+    await user.type(within(menu).getByRole('searchbox', { name: 'Filtrer les objets…' }), 'data')
+    expect(within(menu).getAllByRole('checkbox')).toHaveLength(1)
+    await user.click(within(menu).getByRole('checkbox'))
+    expect(rows()).toEqual(['Flux Data platform'])
+    expect(screen.getByRole('button', { name: 'Objets liés : 1 coché' })).toBeInTheDocument()
+    await user.click(within(menu).getByRole('button', { name: 'Tout décocher (tout afficher)' }))
+    expect(rows()).toEqual(['Flux Anomaly Manager', 'Flux Data platform'])
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('group', { name: 'Objets liés à afficher' })).toBeNull()
   })
 })

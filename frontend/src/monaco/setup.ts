@@ -1,5 +1,9 @@
 import { loader } from '@monaco-editor/react'
 import 'monaco-editor/esm/vs/basic-languages/yaml/yaml.contribution.js'
+// XML (WSDL, XSD) et GraphQL : les contrats lus dans le raw et dans Contrats (Gael, 13/12/2026).
+// Coloration seule, sans travailleur.
+import 'monaco-editor/esm/vs/basic-languages/xml/xml.contribution.js'
+import 'monaco-editor/esm/vs/basic-languages/graphql/graphql.contribution.js'
 import * as monaco from 'monaco-editor/esm/vs/editor/editor.api.js'
 
 /**
@@ -10,7 +14,7 @@ import * as monaco from 'monaco-editor/esm/vs/editor/editor.api.js'
  *
  * Monaco embarqué dans le bundle, jamais tiré d'un CDN : l'instance doit marcher
  * sans Internet et ce qui est affiché ne sort pas vers un tiers. Seuls le cœur de
- * l'éditeur et la coloration YAML sont importés.
+ * l'éditeur et les colorations YAML, XML et GraphQL sont importés.
  *
  * Travailleurs construits ici, à l'appel : avec les classes `?worker` de Vite, l'ordre
  * d'évaluation des morceaux les laissait indéfinies quand Monaco les demandait (Miles,

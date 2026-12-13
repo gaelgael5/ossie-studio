@@ -91,7 +91,13 @@ _UML_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
     (_C4, "c4"),
     (re.compile(r"^(participant|boundary|control|collections|queue)\s", re.I), KIND_SEQUENCE),
     (re.compile(r"^(activate|deactivate|autonumber|ref\s+over)\b", re.I), KIND_SEQUENCE),
-    (re.compile(r"^(start|stop|end|detach|kill|endif|endwhile)\s*$", re.I), "activity"),
+    # Les blocs d'une séquence : ces mots ne commencent aucune ligne d'un diagramme d'activité.
+    (re.compile(r"^(alt|opt|loop|par|critical)\b", re.I), KIND_SEQUENCE),
+    # `end` seul n'est PAS une preuve d'activité : il ferme aussi les blocs `alt`, `loop`, `opt`…
+    # d'une séquence. Le compter classait en activité une séquence qui ouvre un bloc avant tout
+    # `activate` (Gael, 13/12/2026 : « un document PUML ne s'affiche pas correctement dans les
+    # RAW ») ; une activité a toujours une autre ligne décisive (`start`, `:action;`, `if`…).
+    (re.compile(r"^(start|stop|detach|kill|endif|endwhile)\s*$", re.I), "activity"),
     (re.compile(r"^:[^:].*(;|\||<|>|/|\]|})\s*$"), "activity"),
     (
         re.compile(r"^(if\s*\(.*\)\s*then|while\s*\(|repeat\s*$|fork\s*$|partition\s)", re.I),

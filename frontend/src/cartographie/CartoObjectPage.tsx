@@ -1276,9 +1276,13 @@ export function RelationsSection({
   // choisi : tous.
   const [filter, setFilter] = useState('')
   const [types, setTypes] = useState<Set<string>>(() => new Set())
+  // Les objets liés cochés (Gael, 13/12/2026 : « quand la liste des liaisons est énorme… une
+  // liste de sélection multiple, l'utilisateur coche ce qu'il veut afficher ») ; aucun : tous.
+  const [others, setOthers] = useState<Set<string>>(() => new Set())
   const needle = asciiLower(filter.trim())
   const keep = (r: CartoRelationSide) =>
     (types.size === 0 || types.has(r.type)) &&
+    (others.size === 0 || others.has(otherId(r))) &&
     (!needle ||
       asciiLower(`${r.name} ${r.key} ${r.type_title} ${r.other.name ?? ''} ${r.other.key ?? ''}`).includes(needle))
   const shownOut = outgoing.filter(keep)
@@ -1316,6 +1320,7 @@ export function RelationsSection({
               {t('cartoRelDiagramButton', { relation: rt.title, count: rt.outgoing.length + rt.incoming.length })}
             </button>
           ))}
+          <LinkedObjectsMenu relations={[...outgoing, ...incoming]} picked={others} onChange={setOthers} />
         </div>
       ) : null}
       {shownType ? (
@@ -1367,17 +1372,22 @@ export function RelationsSection({
             <div className="carto-detail-title">
               {t(`cartoRelations_${direction}`)} · {rows.length}
             </div>
-            {rows.map((r) => (
-              <RelationRow
-                key={r.ref}
-                relation={r}
-                direction={direction}
-                info={catalog.types.find((ty) => ty.name === r.archimate)}
-                from={{ ref: detail.ref, name: detail.name }}
-                picked={picked === r.ref}
-                onPick={() => onPick(r.ref)}
-              />
-            ))}
+            {/* Une ligne par type de relation et objet lié (Gael, 13/12/2026 : « regrouper
+                visuellement les objets par type de relation »), huit lignes visibles, le reste
+                par la barre de défilement. */}
+            <div className="stack carto-relation-groups">
+              {groupRelations(rows).map((group) => (
+                <RelationGroup
+                  key={group.id}
+                  relations={group.relations}
+                  direction={direction}
+                  info={catalog.types.find((ty) => ty.name === group.relations[0]!.archimate)}
+                  from={{ ref: detail.ref, name: detail.name }}
+                  picked={picked}
+                  onPick={onPick}
+                />
+              ))}
+            </div>
           </div>
         )
       })}
@@ -1385,17 +1395,182 @@ export function RelationsSection({
   )
 }
 
-function RelationRow({
-  relation,
+/** L'objet lié d'une relation, tel qu'on le coche et qu'on le regroupe. */
+function otherId(r: CartoRelationSide): string {
+  return r.other.ref ?? r.other.key ?? ''
+}
+
+/** Les relations par type et objet lié, dans l'ordre de leur première apparition. */
+export function groupRelations(rows: CartoRelationSide[]): { id: string; relations: CartoRelationSide[] }[] {
+  const groups = new Map<string, CartoRelationSide[]>()
+  for (const r of rows) {
+    const id = `${r.type}|${otherId(r)}`
+    const list = groups.get(id)
+    if (list) list.push(r)
+    else groups.set(id, [r])
+  }
+  return [...groups].map(([id, relations]) => ({ id, relations }))
+}
+
+/** Le choix des objets liés à afficher : une liste à cocher, filtrable (une fiche peut en
+ *  avoir des dizaines). Rien de coché : toutes les relations. */
+function LinkedObjectsMenu({
+  relations,
+  picked,
+  onChange,
+}: {
+  relations: CartoRelationSide[]
+  picked: Set<string>
+  onChange: (picked: Set<string>) => void
+}) {
+  const { t } = useTranslation()
+  const [open, setOpen] = useState(false)
+  const [filter, setFilter] = useState('')
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const close = (e: MouseEvent) => {
+      if (box.current && !box.current.contains(e.target as Node)) setOpen(false)
+    }
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false)
+    }
+    document.addEventListener('mousedown', close)
+    document.addEventListener('keydown', escape)
+    return () => {
+      document.removeEventListener('mousedown', close)
+      document.removeEventListener('keydown', escape)
+    }
+  }, [open])
+  const objects = new Map<string, { name: string; key: string; count: number }>()
+  for (const r of relations) {
+    const id = otherId(r)
+    const known = objects.get(id)
+    if (known) known.count += 1
+    else objects.set(id, { name: r.other.name ?? r.other.key ?? id, key: r.other.key ?? '', count: 1 })
+  }
+  const needle = asciiLower(filter.trim())
+  const listed = [...objects]
+    .filter(([, o]) => !needle || asciiLower(`${o.name} ${o.key}`).includes(needle))
+    .sort(([, a], [, b]) => a.name.localeCompare(b.name))
+  const toggle = (id: string, on: boolean) => {
+    const next = new Set(picked)
+    if (on) next.add(id)
+    else next.delete(id)
+    onChange(next)
+  }
+  return (
+    <div className="menu-anchor" ref={box}>
+      <button type="button" className="btn btn-sm" aria-expanded={open} aria-haspopup="true" onClick={() => setOpen((v) => !v)}>
+        {picked.size > 0 ? t('cartoRelObjectsPicked', { count: picked.size }) : t('cartoRelObjectsAll')}
+      </button>
+      {open ? (
+        <div className="menu-popover menu-popover-left stack stack-tight carto-rel-objects" role="group" aria-label={t('cartoRelObjects')}>
+          <input
+            type="search"
+            className="input"
+            autoFocus
+            aria-label={t('cartoRelObjectsFilter')}
+            placeholder={t('cartoRelObjectsFilter')}
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          />
+          {picked.size > 0 ? (
+            <button type="button" className="link-button small" onClick={() => onChange(new Set())}>
+              {t('cartoRelObjectsClear')}
+            </button>
+          ) : null}
+          <div className="carto-rel-objects-list">
+            {listed.map(([id, o]) => (
+              <label key={id} className="row small">
+                <input type="checkbox" checked={picked.has(id)} onChange={(e) => toggle(id, e.target.checked)} />
+                <span>{o.name}</span>
+                <span className="mono muted">{o.key}</span>
+                <span className="muted">· {o.count}</span>
+              </label>
+            ))}
+            {listed.length === 0 ? <p className="muted small">{t('cartoRelObjectsNone')}</p> : null}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+/** Les relations d'un même type vers un même objet : une ligne ; un clic la déplie et
+ *  montre chaque relation (Gael, 13/12/2026). */
+function RelationGroup({
+  relations,
   direction,
   info,
   from,
   picked,
   onPick,
 }: {
-  relation: CartoRelationSide
+  relations: CartoRelationSide[]
   direction: 'out' | 'in'
   info: ArchimateTypeInfo | undefined
+  from: { ref: string; name: string }
+  picked: string | null
+  onPick: (ref: string) => void
+}) {
+  const { t } = useTranslation()
+  const [open, setOpen] = useState(false)
+  const first = relations[0]!
+  const otherName = first.other.name ?? first.other.key ?? ''
+  const toggle = () => setOpen((v) => !v)
+  return (
+    <div className="carto-relation-item">
+      <div
+        className={`carto-relation-row carto-relation-group${open ? ' open' : ''}`}
+        role="button"
+        tabIndex={0}
+        aria-expanded={open}
+        aria-label={t('cartoRelGroup', { type: first.type_title, name: otherName, count: relations.length })}
+        onClick={toggle}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault()
+            toggle()
+          }
+        }}
+      >
+        <div>
+          <strong>{first.type_title}</strong>
+          <div className="muted small">{relationLabel(first, info, direction)}</div>
+        </div>
+        <div>
+          <strong className={first.other.exists ? '' : 'muted'}>{first.other.exists ? first.other.name : first.other.key}</strong>
+          <div className="mono muted small">{first.other.key}</div>
+        </div>
+        <span className="badge badge-muted" aria-hidden="true">
+          {relations.length}
+        </span>
+        <span className="carto-relation-caret" aria-hidden="true">
+          {open ? '▾' : '▸'}
+        </span>
+      </div>
+      {open ? (
+        <div className="stack carto-relation-elements">
+          {relations.map((r) => (
+            <RelationElement key={r.ref} relation={r} from={from} picked={picked === r.ref} onPick={() => onPick(r.ref)} />
+          ))}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+/** Une relation d'un groupe déplié : un clic montre sa description (ticket 710c0d8c : celle
+ *  de la relation, pas de l'objet lié) ; son nom ouvre à droite la règle de la relation
+ *  (ticket 12892431) ; la flèche › ouvre sa fiche (Gael, 13/12/2026). */
+function RelationElement({
+  relation,
+  from,
+  picked,
+  onPick,
+}: {
+  relation: CartoRelationSide
   from: { ref: string; name: string }
   picked: boolean
   onPick: () => void
@@ -1403,70 +1578,61 @@ function RelationRow({
   const navigate = useNavigate()
   const origin = useOrigin()
   const { t } = useTranslation()
-  // Ticket 710c0d8c : l'œil déplie sous la ligne la description de la relation (et non de
-  // l'objet lié : correction de Gael du 30/11).
   const [shown, setShown] = useState(false)
-  const otherName = relation.other.name ?? relation.other.key ?? ''
+  const label = relation.name && relation.name !== relation.key ? relation.name : relation.key
   const documentation = relation.documentation?.trim() ?? ''
   // La fiche de la relation garde d'où l'on vient : son retour y ramène.
   const open = () => navigate(withOrigin(cartoObjectPath(relation.ref), origin?.to), { state: { from } })
+  const toggle = () => setShown((v) => !v)
   return (
-    <div className="carto-relation-item">
+    <div className="carto-relation-element-item">
       <div
-        className={`carto-relation-row${picked ? ' selected' : ''}`}
-        role="link"
+        className={`carto-relation-element${picked ? ' selected' : ''}${shown ? ' open' : ''}`}
+        role="button"
         tabIndex={0}
-        aria-label={`${relation.type_title} ${relation.other.name ?? relation.other.key ?? ''}`}
-        onClick={open}
+        aria-expanded={shown}
+        aria-label={t(shown ? 'cartoRelDocHide' : 'cartoRelDocShow', { name: label })}
+        onClick={toggle}
         onKeyDown={(e) => {
-          if (e.key === 'Enter') open()
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault()
+            toggle()
+          }
         }}
       >
         <div>
-          <strong>{relation.type_title}</strong>
-          <div className="muted small">{relationLabel(relation, info, direction)}</div>
-        </div>
-        <div>
-          {/* Ticket 12892431 : l'objet cible ouvre à droite le panneau de règle de cette
-              relation (les liens vers l'objet et la relation y sont repris). */}
           <button
             type="button"
             className="link-button link-strong carto-rel-pick"
-            aria-label={t('cartoRelRuleOpen', { name: relation.other.name ?? relation.other.key ?? '' })}
+            aria-label={t('cartoRelRuleOpen', { name: label })}
             onClick={(e) => {
               e.stopPropagation()
               onPick()
             }}
             onKeyDown={(e) => e.stopPropagation()}
           >
-            {relation.other.exists ? relation.other.name : <span className="muted">{relation.other.key}</span>}
+            {label}
           </button>
-          <div className="mono muted small">{relation.other.key}</div>
+          <div className="mono muted small">{relation.key}</div>
         </div>
         <button
           type="button"
-          className={`btn btn-sm btn-icon carto-rel-eye${shown ? ' active' : ''}`}
-          aria-expanded={shown}
-          aria-label={t(shown ? 'cartoRelDocHide' : 'cartoRelDocShow', { name: otherName })}
-          title={t(shown ? 'cartoRelDocHide' : 'cartoRelDocShow', { name: otherName })}
+          className="btn btn-sm btn-icon"
+          aria-label={t('cartoRelOpen', { name: label })}
+          title={t('cartoRelOpen', { name: label })}
           onClick={(e) => {
             e.stopPropagation()
-            setShown((v) => !v)
+            open()
           }}
           onKeyDown={(e) => e.stopPropagation()}
         >
-          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z" />
-            <circle cx="12" cy="12" r="3" />
-            {shown ? <line x1="3" y1="3" x2="21" y2="21" /> : null}
-          </svg>
+          ›
         </button>
-        <span aria-hidden="true">›</span>
       </div>
       {shown ? (
         <div className="carto-rel-doc" data-testid={`carto-rel-doc-${relation.ref}`}>
           {documentation ? (
-            <MarkdownView markdown={documentation} label={t('cartoRelDocLabel', { name: relation.name || relation.key })} />
+            <MarkdownView markdown={documentation} label={t('cartoRelDocLabel', { name: label })} />
           ) : (
             <p className="muted small">{t('cartoRelDocNone')}</p>
           )}
