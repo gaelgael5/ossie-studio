@@ -103,7 +103,15 @@ async def test_relation_vers_un_objet_verrouille(space: ApiSpace) -> None:  # no
     refs = {"refs": ["acces/REL-ACCES"]}
     bulk = await space.client.post(_objets(space, "/suppression"), json=refs)
     assert bulk.json()["deleted"] == []
-    assert bulk.json()["kept"][0]["reason"] == "locked"
+    # Une relation gardée parce qu'une extrémité est verrouillée : l'extrémité est nommée.
+    assert bulk.json()["kept"][0] == {
+        "ref": "acces/REL-ACCES",
+        "reason": "locked_end",
+        "by": ["document/DOC-Y"],
+    }
+    # L'objet verrouillé sur sa fiche : la raison le dit.
+    own = await space.client.post(_objets(space, "/suppression"), json={"refs": ["document/DOC-Y"]})
+    assert [k["reason"] for k in own.json()["kept"]] == ["locked_object"]
     await _lock(space, "document/DOC-Y", False)
     gone = await space.client.delete(_objets(space, "/acces/REL-ACCES"))
     assert gone.status_code == 200, gone.text

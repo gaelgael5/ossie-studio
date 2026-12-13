@@ -43,3 +43,15 @@ test('le constat « identifiant inutilisable » décrit la règle réellement ap
   expect(enText).toMatch(/tag/)
   expect(enText).toMatch(/lowercase/)
 })
+
+test('chaque raison d’un objet gardé par la suppression en masse a sa traduction', () => {
+  // Gael (13/12/2026) : « 60 objets gardés … cartoBulkKept_locked » — une raison sans
+  // traduction s'affichait en code brut. Liste tenue avec `BulkDeleteResult.kept.reason`.
+  const reasons = ['not_found', 'in_model', 'in_use', 'forbidden', 'locked', 'locked_type', 'locked_object', 'locked_end']
+  const frTexts = fr.translation as Record<string, unknown>
+  const enTexts = en.translation as Record<string, unknown>
+  for (const reason of reasons) {
+    expect(frTexts[`cartoBulkKept_${reason}`], `FR manque pour ${reason}`).toBeTruthy()
+    expect(enTexts[`cartoBulkKept_${reason}`], `EN manque pour ${reason}`).toBeTruthy()
+  }
+})

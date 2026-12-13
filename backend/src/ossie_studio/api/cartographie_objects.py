@@ -83,6 +83,9 @@ from ossie_studio.cartographie.space import (
     save_object_rules,
 )
 from ossie_studio.cartographie.type_lock_rules import (
+    BY_END,
+    BY_OBJECT,
+    BY_TYPE,
     locked_ends,
     object_lock,
     refuse_creation,
@@ -981,12 +984,22 @@ def _rules_saved(
     return save_object_rules(root, ref, rules)
 
 
+# Ce qui verrouille un objet gardé : « locked » seul ne disait pas quoi lever (Gael,
+# 13/12/2026 : « tu peux me dire pourquoi les 60 objets sont gardés »). Le verrou du type
+# d'abord, que la fiche ne lève pas ; puis celui de la fiche ; puis, pour une relation, ses
+# extrémités verrouillées, nommées dans `by`.
+_LOCK_REASONS = {BY_TYPE: f"{LOCKED}_type", BY_OBJECT: f"{LOCKED}_object", BY_END: f"{LOCKED}_end"}
+
+
 def _bulk_delete(root: Path, refs: list[str]) -> BulkResult:
-    # Les objets verrouillés (ticket 77515264) restent, avec la raison « locked ».
+    # Les objets verrouillés (ticket 77515264) restent, avec ce qui les verrouille.
     free, locked = split_locked(root, refs)
     result = delete_where_possible(root, free)
     for ref in locked:
-        result.kept[ref] = (LOCKED, [])
+        type_slug, _, key = ref.partition("/")
+        lock = object_lock(root, type_slug, key)
+        reason = _LOCK_REASONS.get(lock.by or BY_OBJECT, LOCKED)
+        result.kept[ref] = (reason, list(lock.ends) if lock.by == BY_END else [])
     return result
 
 
