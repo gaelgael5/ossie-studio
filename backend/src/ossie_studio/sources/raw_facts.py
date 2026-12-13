@@ -432,9 +432,10 @@ class IndexedSource:
             found = facts(f"{stem(name)}{EXTEND_SUFFIX}", "raw_extend")
             return FunctionCounts.from_json(found["counts"]) if found else FunctionCounts()
 
+        origins = tech_origins(self._tech_manifests())
         return RawLayer(
             schemas=schemas,
-            origins=tech_origins(self._tech_manifests()),
+            origins=origins,
             retained=set(self._top(ASSETS_DIR)),
             full_schema=lambda name: docs.get(name, {}),
             anchors=anchors,
@@ -458,8 +459,9 @@ class IndexedSource:
                         for c in facts(kind.index, "contracts") or []
                     ),
                     # Contrats reconstruits depuis le code (ticket 4896fcb6) : par leur
-                    # nom, sans fait propre (voir `code_contracts`).
-                    *code_contracts(raw, schemas),
+                    # nom, sans fait propre (voir `code_contracts`) ; le fichier d'origine
+                    # de la classe (ticket 15b74980) vient du manifeste technique.
+                    *code_contracts(raw, schemas, origins),
                 ],
                 key=lambda c: c.path,
             ),

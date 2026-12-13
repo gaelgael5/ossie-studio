@@ -1,8 +1,9 @@
 """Contrat OpenAPI reconstruit depuis le code (epic « Contrat OpenAPI reconstruit
 depuis le code », ticket a3be8bb0) : le parseur C# lit la provenance des paramètres,
 les réponses, l'autorisation et les Areas ; le socle écrit un document OpenAPI 3.1
-par module ayant des points d'entrée HTTP. Les numéros renvoient aux critères
-d'acceptation du ticket."""
+par contrôleur ayant des points d'entrée HTTP (par module avant le ticket 15b74980,
+voir `test_contract_par_controleur.py`). Les numéros renvoient aux critères
+d'acceptation du ticket a3be8bb0."""
 
 from __future__ import annotations
 
@@ -426,12 +427,14 @@ def test_non_places_collisions_et_operation_id() -> None:
 def test_ecrit_seulement_ce_qui_change_et_retire_le_perime() -> None:
     extend = {"methods": [_point("Ping", {"verb": "GET", "route": "/ping"})]}
     existing = {"app-ping.extend.yaml": dump_functions(extend)}
+    # Un contrat par classe (ticket 15b74980), même hors de tout module.
+    contract = "app-ping.code.openapi.yaml"
     writes, deletes = sync_code_contracts(existing, [], [])
-    assert [w.path for w in writes] == [SOURCE_CONTRACT] and deletes == []
-    existing[SOURCE_CONTRACT] = writes[0].content
+    assert [w.path for w in writes] == [contract] and deletes == []
+    existing[contract] = writes[0].content
     assert sync_code_contracts(existing, [], []) == ([], [])  # 15
     gone = ["app-ping.extend.yaml"]
-    assert sync_code_contracts(existing, [], gone) == ([], [*gone, SOURCE_CONTRACT])
+    assert sync_code_contracts(existing, [], gone) == ([], [*gone, contract])
 
 
 # --- Conventions : les exemples de la documentation -------------------------------------------
@@ -459,8 +462,9 @@ def test_exemples_des_conventions() -> None:
     contract = build_contract(
         list(_http_points(extend["methods"])),
         {"boutique-api-commande.schema.yaml": dump_schema(commande)},
-        title="Boutique.Api",
+        title="CommandesController",
         module="module-src-boutique-api-boutique-api",
+        class_key="boutique-api-areas-back-commandescontroller",
     )
     assert contract == _doc_example("Contrat OpenAPI reconstruit depuis le code")
     assert _oas_errors(contract) == []
@@ -470,7 +474,13 @@ def test_exemples_des_conventions() -> None:
 
 API = "src/Boutique.Api/Boutique.Api.csproj"
 OUTILS = "src/Outils/Outils.csproj"
-CONTRACT = f"{module_key(API)}.code.openapi.yaml"
+# Un contrat par contrôleur, et par fichier de fonctions libres (ticket 15b74980).
+CONTRACT = "boutique-api-controllers-commandescontroller.code.openapi.yaml"
+INTERNE_CONTRACT = "boutique-api-controllers-internecontroller.code.openapi.yaml"
+LIBRE_CONTRACT = "boutique-api-controllers-librecontroller.code.openapi.yaml"
+STOCKS_CONTRACT = "boutique-api-areas-back-stockscontroller.code.openapi.yaml"
+PING_CONTRACT = "boutique-api-controllers-pingcontroller.code.openapi.yaml"
+PROGRAM_CONTRACT = "file~src~Boutique.Api~Program.cs.code.openapi.yaml"
 ENTITES = """namespace Boutique.Api;
 public class Commande { public Guid Id { get; set; } public Ligne Ligne { get; set; } }
 public class Ligne { public int Quantite { get; set; } }
@@ -532,7 +542,7 @@ def _contract(raw: Path, name: str = CONTRACT) -> dict[str, Any]:
     return document
 
 
-async def test_collecte_ecrit_le_contrat_du_module(
+async def test_collecte_ecrit_un_contrat_par_controleur(
     setup: tuple[SourceCollector, GitSpace, Path, Path],
 ) -> None:
     collector, space, tmp_path, _ = setup
@@ -541,8 +551,22 @@ async def test_collecte_ecrit_le_contrat_du_module(
     report = await _collect(collector, space, url)
     assert report.errors == []
     raw = _raw(tmp_path, space)
+    # Ticket 15b74980 : un contrat par contrôleur, un pour le fichier de minimal API ;
+    # aucun contrat par module.
+    written = {p.name for p in raw.iterdir() if p.name.endswith(".code.openapi.yaml")}
+    assert written == {
+        CONTRACT,
+        INTERNE_CONTRACT,
+        LIBRE_CONTRACT,
+        STOCKS_CONTRACT,
+        PING_CONTRACT,
+        PROGRAM_CONTRACT,
+    }
     doc = _contract(raw)
-    assert doc["info"]["x-ossie-origin"] == "code"
+    info = doc["info"]
+    assert (info["x-ossie-origin"], info["title"]) == ("code", "CommandesController")
+    assert info["x-ossie-module"] == f"{module_key(API)}.schema.yaml"
+    assert info["x-ossie-class"] == "boutique-api-controllers-commandescontroller.schema.yaml"
     paths = doc["paths"]
     schemas = doc["components"]["schemas"]
 
@@ -606,32 +630,49 @@ async def test_collecte_ecrit_le_contrat_du_module(
     # 11. Route inconnue : listée.
     assert {u["name"] for u in doc["x-ossie-unplaced"]} == {"Perdue"}
     # 5. Rôle et politique ; 7. constante résolue, puis introuvable.
-    purger = paths["/api/interne/purge"]["post"]
+    interne = _contract(raw, INTERNE_CONTRACT)["paths"]
+    purger = interne["/api/interne/purge"]["post"]
     assert (purger["security"], purger["x-ossie-policies"]) == (
         [{"default": ["admin"]}],
         ["Interne"],
     )
-    archiver = paths["/api/interne/archive"]["post"]
+    archiver = interne["/api/interne/archive"]["post"]
     assert archiver["x-ossie-authorization-unresolved"] == ["Absente.Role"]
     # 6. Sans attribut : aucune `security`, et surtout pas `security: []`.
-    assert "security" not in paths["/api/libre"]["get"]
+    libre = _contract(raw, LIBRE_CONTRACT)["paths"]
+    assert "security" not in libre["/api/libre"]["get"]
     # 8. Area dans la route, sur l'opération et dans son tag.
-    stocks = paths["/back/stocks"]["get"]
+    stocks = _contract(raw, STOCKS_CONTRACT)["paths"]["/back/stocks"]["get"]
     assert (stocks["x-ossie-area"], stocks["tags"]) == ("Back", ["Back/Stocks"])
     # 9. Deux verbes, deux opérations.
-    assert set(paths["/api/libre/etat"]) == {"get", "head"}
-    # 10. Minimal API, rangée avec son module.
-    supprimer = paths["/paniers/{id}"]["delete"]
+    assert set(libre["/api/libre/etat"]) == {"get", "head"}
+    # 10. Minimal API : le contrat de son fichier, rattaché à son module.
+    program = _contract(raw, PROGRAM_CONTRACT)
+    assert program["info"]["x-ossie-file"] == "src/Boutique.Api/Program.cs"
+    assert program["info"]["x-ossie-module"] == f"{module_key(API)}.schema.yaml"
+    supprimer = program["paths"]["/paniers/{id}"]["delete"]
     assert supprimer["x-ossie-policies"] == ["Clients"]
     assert supprimer["security"] == [{"default": []}]
-    assert paths["/sante"]["get"]["security"] == []
-    # Un tag par contrôleur.
-    assert {t["name"] for t in doc["tags"]} >= {"Commandes", "Interne", "Libre", "Back/Stocks"}
+    assert program["paths"]["/sante"]["get"]["security"] == []
+    # Chaque contrat ne porte que le tag de son contrôleur.
+    tags = {
+        name: {t["name"] for t in _contract(raw, name).get("tags", [])}
+        for name in (CONTRACT, INTERNE_CONTRACT, LIBRE_CONTRACT, STOCKS_CONTRACT)
+    }
+    assert tags == {
+        CONTRACT: {"Commandes"},
+        INTERNE_CONTRACT: {"Interne"},
+        LIBRE_CONTRACT: {"Libre"},
+        STOCKS_CONTRACT: {"Back/Stocks"},
+    }
 
-    # 14. Module sans point d'entrée HTTP : pas de contrat ; fichier hors module : le
-    # contrat de la source.
+    # 14. Module sans point d'entrée HTTP : pas de contrat ; contrôleur hors module : son
+    # contrat, sans module.
     assert not (raw / f"{module_key(OUTILS)}.code.openapi.yaml").exists()
-    assert set(_contract(raw, SOURCE_CONTRACT)["paths"]) == {"/outil", "/outil/etat", "/outil/{id}"}
+    assert not (raw / SOURCE_CONTRACT).exists()
+    ping = _contract(raw, PING_CONTRACT)
+    assert set(ping["paths"]) == {"/outil", "/outil/etat", "/outil/{id}"}
+    assert "x-ossie-module" not in ping["info"]
     # 16. Le contrat déposé : rapproché comme avant ; le contrat reconstruit n'est ni
     # listé ni rapproché.
     index = parse_contracts_index((raw / CONTRACTS_INDEX).read_text("utf-8"))
@@ -658,10 +699,11 @@ async def test_collecte_ecrit_le_contrat_du_module(
     roles.write_text(ROLES.replace('"admin"', '"administrateur"'), encoding="utf-8")
     _push(work)
     await _collect(collector, space, url)
-    purger = _contract(raw)["paths"]["/api/interne/purge"]["post"]
+    purger = _contract(raw, INTERNE_CONTRACT)["paths"]["/api/interne/purge"]["post"]
     assert purger["security"] == [{"default": ["administrateur"]}]
 
-    # 14. Plus aucun point d'entrée HTTP dans le module : son contrat est retiré.
+    # 14. Plus aucun point d'entrée HTTP dans le module : les contrats de ses contrôleurs
+    # et de son fichier de minimal API sont retirés.
     for rel in (
         "src/Boutique.Api/Controllers",
         "src/Boutique.Api/Areas",
@@ -674,5 +716,5 @@ async def test_collecte_ecrit_le_contrat_du_module(
             target.unlink()
     _push(work)
     await _collect(collector, space, url)
-    assert not (raw / CONTRACT).exists()
-    assert (raw / SOURCE_CONTRACT).exists()
+    left = {p.name for p in raw.iterdir() if p.name.endswith(".code.openapi.yaml")}
+    assert left == {PING_CONTRACT}

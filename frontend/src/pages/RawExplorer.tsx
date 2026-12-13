@@ -147,6 +147,14 @@ function lastSegment(path: string): string {
   return path.includes('/') ? path.slice(path.lastIndexOf('/') + 1) : path
 }
 
+/** Contrat reconstruit d'un contrôleur ou d'un fichier de fonctions libres (ticket
+ * 15b74980) : titré de sa classe (ou de son fichier), sous-titré de son module. Gael
+ * (13/12/2026) : « que les contrats soient coupés par controller. Plus facile de trouver
+ * les deltas. » Un contrat d'avant (par module) garde son nom de fichier. */
+function perController(c: RawContractItem): boolean {
+  return c.origin === 'code' && (c.scope === 'class' || c.scope === 'file')
+}
+
 function parentOf(path: string): string {
   return path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : ''
 }
@@ -1676,28 +1684,37 @@ function Tiles({
                 onClick={() => onOpenItem?.(c.path, c.in_source)}
               >
                 <span className={`raw-glyph raw-glyph-oas raw-glyph-${format}`}>{CONTRACT_GLYPHS[format]}</span>
-                {/* Le nom en dur est le repère (Gael : « pour comprendre que c'est
-                    un répertoire qui expose un contrat OAS ») : toujours en entier ;
-                    le radical, quand le dossier a plusieurs contrats, en dessous. */}
-                <span className="raw-tile-name mono">{fullName}</span>
-                {/* Recherche : les contrats viennent de dossiers différents, le dossier
-                    (nom du contrat d'origine) les distingue. */}
-                {c.in_source && lastSegment(c.path) === fullName && c.path.includes('/') ? (
-                  <span className="raw-tile-sub mono">{c.path.slice(0, -fullName.length - 1)}</span>
-                ) : null}
-                {lastSegment(c.path) !== fullName ? (
-                  <span className="raw-tile-sub mono">
-                    {lastSegment(c.path).slice(0, -fullName.length - 1)}
-                  </span>
-                ) : null}
+                {perController(c) ? (
+                  <>
+                    <span className="raw-tile-name">{c.title || lastSegment(c.path)}</span>
+                    <span className="raw-tile-sub">{c.module_title || t('rawCodeContractNoModule')}</span>
+                  </>
+                ) : (
+                  <>
+                    {/* Le nom en dur est le repère (Gael : « pour comprendre que c'est
+                        un répertoire qui expose un contrat OAS ») : toujours en entier ;
+                        le radical, quand le dossier a plusieurs contrats, en dessous. */}
+                    <span className="raw-tile-name mono">{fullName}</span>
+                    {/* Recherche : les contrats viennent de dossiers différents, le dossier
+                        (nom du contrat d'origine) les distingue. */}
+                    {c.in_source && lastSegment(c.path) === fullName && c.path.includes('/') ? (
+                      <span className="raw-tile-sub mono">{c.path.slice(0, -fullName.length - 1)}</span>
+                    ) : null}
+                    {lastSegment(c.path) !== fullName ? (
+                      <span className="raw-tile-sub mono">
+                        {lastSegment(c.path).slice(0, -fullName.length - 1)}
+                      </span>
+                    ) : null}
+                    <span className="raw-tile-sub">
+                      {c.origin === 'code' && !c.module
+                        ? t('rawCodeContractNoModule')
+                        : [c.title, c.version].filter(Boolean).join(' · ')}
+                    </span>
+                  </>
+                )}
                 <span className="raw-tile-sub">
-                  {c.origin === 'code' && !c.module
-                    ? t('rawCodeContractNoModule')
-                    : [c.title, c.version].filter(Boolean).join(' · ')}
-                </span>
-                <span className="raw-tile-sub">
-                  {/* Reconstruit depuis le code (ticket 4896fcb6) : nommé par son module, le
-                      nombre d'opérations ne se compte qu'à l'ouverture. */}
+                  {/* Reconstruit depuis le code (ticket 4896fcb6) : le nombre d'opérations
+                      ne se compte qu'à l'ouverture. */}
                   {c.operations === null
                     ? t('rawCodeContractTileSub')
                     : t('rawContractTileSub', { count: c.operations })}
@@ -1951,7 +1968,14 @@ function ListView({
                 <span className={`raw-glyph-sm raw-glyph-oas raw-glyph-${c.format ?? 'openapi'}`}>
                   {CONTRACT_GLYPHS[c.format ?? 'openapi']}
                 </span>{' '}
-                <span className="mono">{lastSegment(c.path)}</span>{' '}
+                {perController(c) ? (
+                  <>
+                    {c.title || lastSegment(c.path)}
+                    <span className="raw-tile-source"> · {c.module_title || t('rawCodeContractNoModule')}</span>
+                  </>
+                ) : (
+                  <span className="mono">{lastSegment(c.path)}</span>
+                )}{' '}
                 <ExposedBadges exposures={exposedBy?.(c.source)?.filter((e) => e.kind === 'version')} />
               </td>
               <td className="muted">{t('rawKindContract')}</td>

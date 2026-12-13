@@ -885,9 +885,11 @@ export interface RawAppModule {
   counts: { classes: number; entry_points: number; http: number; methods: number; functions: number; linked?: number }
   /** Ancres choisies des liens partant du module (fichier `.view`), par module d'arrivée. */
   anchors?: Record<string, RawLinkAnchors>
-  /** Son contrat OpenAPI reconstruit depuis le code, à la racine de raw (ticket 4896fcb6) ;
-   * null ou absent : aucun (pas de route HTTP, ou source collectée avant a3be8bb0). */
-  code_contract?: string | null
+  /** Ses contrats OpenAPI reconstruits depuis le code, à la racine de raw (ticket 4896fcb6) :
+   * un par contrôleur depuis le ticket 15b74980, titré de la classe (l'ancien contrat du
+   * module, titré du module, pour une source collectée avant). Vide ou absent : aucun (pas
+   * de route HTTP, ou source collectée avant a3be8bb0). */
+  code_contracts?: { path: string; title: string }[]
 }
 
 export interface RawApplication {
@@ -967,11 +969,16 @@ export interface RawContractItem {
   format: ContratFormat
   /** Recherche seulement : la source qui le porte (`source` est le contrat d'origine). */
   in_source?: string
-  /** « code » : contrat OpenAPI reconstruit depuis le code (ticket 4896fcb6) ; `source` est
-   * alors le fichier de projet de son module, `module` le fichier schéma du module
-   * (vide hors module). */
+  /** « code » : contrat OpenAPI reconstruit depuis le code (ticket 4896fcb6) ; `module` est
+   * alors le fichier schéma de son module (vide hors module), `module_title` son titre.
+   * Un contrat par contrôleur depuis le ticket 15b74980 : `scope` dit de quoi il est
+   * reconstruit, `title` nomme la classe (ou le fichier des fonctions libres) et `source`
+   * est son fichier d'origine ; « module » : contrat d'une collecte d'avant, `source` est
+   * le fichier de projet du module. */
   origin?: string
   module?: string
+  module_title?: string
+  scope?: 'class' | 'file' | 'module' | ''
 }
 
 /** Ce que transporte un schéma, mis en mots par l'écran. */

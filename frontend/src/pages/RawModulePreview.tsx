@@ -32,7 +32,7 @@ export function RawModulePreview({
   slug: string
   file: string
   onCollapse: () => void
-  /** Ouvre le contrat OpenAPI reconstruit du module (ticket 4896fcb6). */
+  /** Ouvre un contrat OpenAPI reconstruit du module (tickets 4896fcb6, 15b74980). */
   onOpenContract?: (path: string) => void
 }) {
   const { t } = useTranslation()
@@ -46,6 +46,7 @@ export function RawModulePreview({
   // Routes comparées au contrat de la source (ticket 90ed0967) : « n au contrat ».
   const compared = (m?.entry_points ?? []).filter((p) => p.kind === 'http' && p.contract)
   const linked = compared.filter((p) => p.contract?.status === 'linked').length
+  const codeContracts = m?.code_contracts ?? []
   return (
     <aside className="panel raw-preview" aria-label={t('rawPreviewLabel')}>
       <div className="raw-preview-head">
@@ -65,14 +66,24 @@ export function RawModulePreview({
             {compared.length ? (
               <p className="muted small">{t('rawModLinked', { linked, count: compared.length })}</p>
             ) : null}
-            {/* Gael (13/12/2026, ticket 4896fcb6) : « Si je clique sur le lien avec les
-                classes je ne vois pas le contrat. » */}
-            {m.code_contract && onOpenContract ? (
-              <button type="button" className="btn-link" onClick={() => onOpenContract(m.code_contract!)}>
-                {t('rawModCodeContract')}
-              </button>
-            ) : null}
           </div>
+          {/* Gael (13/12/2026, ticket 4896fcb6) : « Si je clique sur le lien avec les
+              classes je ne vois pas le contrat. » Un contrat par contrôleur depuis le
+              ticket 15b74980 (« Plus facile de trouver les deltas ») : la liste. */}
+          {codeContracts.length && onOpenContract ? (
+            <section aria-label={t('rawModCodeContracts', { count: codeContracts.length })}>
+              <h4 className="panel-label">{t('rawModCodeContracts', { count: codeContracts.length })}</h4>
+              <ul className="plain-list">
+                {codeContracts.map((c) => (
+                  <li key={c.path}>
+                    <button type="button" className="btn-link" onClick={() => onOpenContract(c.path)}>
+                      {c.title || c.path}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
           <dl className="raw-module-facts">
             <dt>{t('rawModFile')}</dt>
             <dd className="mono small">{m.project}</dd>

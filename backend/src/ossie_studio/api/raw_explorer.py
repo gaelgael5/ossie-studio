@@ -178,6 +178,10 @@ def _contract_payload(contract: ExplorerContract) -> dict[str, object]:
         # son module ("" hors module) : l'écran le nomme (ticket 4896fcb6).
         "origin": contract.origin,
         "module": contract.module,
+        # Un contrat par contrôleur (ticket 15b74980) : la tuile est titrée de la classe
+        # et sous-titrée du module, l'en-tête dit « depuis le contrôleur X du module Y ».
+        "module_title": contract.module_title,
+        "scope": contract.scope,
     }
 
 
@@ -1100,7 +1104,8 @@ async def get_explorer_contract(
     if entries is None or contract is None:
         raise ApiError("raw_explorer_object_not_found", status_code=404, file=path)
     # Un contrat reconstruit depuis le code (ticket 4896fcb6) est à la racine de raw, à
-    # côté des fichiers de son module, pas sous `contracts/` (décision de a3be8bb0).
+    # côté des fichiers de sa classe (ticket 15b74980), pas sous `contracts/` (décision
+    # de a3be8bb0).
     code = contract.origin == CODE_ORIGIN
     text = await raw_text(conn, space_id, slug, path if code else f"{CONTRACTS_DIR}/{path}")
     if text is None:

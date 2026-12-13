@@ -1623,9 +1623,13 @@ describe('RawExplorer — objets module et vue « Application » (ticket 0fa620b
   })
 })
 
-describe('RawExplorer — contrats OpenAPI auto-buildés et module choisi (ticket 4896fcb6)', () => {
+describe('RawExplorer — contrats OpenAPI auto-buildés et module choisi (tickets 4896fcb6, 15b74980)', () => {
   const API_FILE = 'module-src-boutique-api-boutique-api-csproj.schema.yaml'
-  const CODE = 'module-src-boutique-api-boutique-api-csproj.code.openapi.yaml'
+  // Un contrat par contrôleur (ticket 15b74980) ; l'ancien contrat par module d'une source
+  // collectée avant reste lisible.
+  const CODE = 'boutique-api-controllers-commandescontroller.code.openapi.yaml'
+  const STOCKS = 'boutique-api-controllers-stockscontroller.code.openapi.yaml'
+  const OLD = 'module-src-boutique-api-boutique-api-csproj.code.openapi.yaml'
   const DEPOSITED = 'src/Boutique.Api/contrat.full.openapi.yaml'
   const module = (title: string, nature: string, deps: string[], dependents: string[], http: number) => ({
     id: `module-${title}.schema.yaml`,
@@ -1639,7 +1643,15 @@ describe('RawExplorer — contrats OpenAPI auto-buildés et module choisi (ticke
     dependencies: deps.map((d) => ({ id: `module-${d}.schema.yaml`, project: `src/${d}/${d}.csproj` })),
     dependents: dependents.map((d) => `module-${d}.schema.yaml`),
     counts: { classes: 2, entry_points: http, http, methods: 3, functions: 0 },
-    code_contract: http ? (title === 'Boutique.Api' ? CODE : `module-${title}.code.openapi.yaml`) : null,
+    code_contracts:
+      title === 'Boutique.Api'
+        ? [
+            { path: CODE, title: 'CommandesController' },
+            { path: STOCKS, title: 'StocksController' },
+          ]
+        : http
+          ? [{ path: `module-${title}.code.openapi.yaml`, title }]
+          : [],
   })
   // Api et Admin dépendent de Domain ; Worker n'est relié à rien.
   const APPLICATION = {
@@ -1654,13 +1666,22 @@ describe('RawExplorer — contrats OpenAPI auto-buildés et module choisi (ticke
   const TREE_MODULES = APPLICATION.modules.map((m) => ({ file: m.file, title: m.title, folder: m.folder }))
   const CODE_TILE = {
     path: CODE,
-    source: 'src/Boutique.Api/Boutique.Api.csproj',
-    title: 'Boutique.Api',
+    source: 'src/Boutique.Api/Controllers/CommandesController.cs',
+    title: 'CommandesController',
     version: '',
     operations: null,
     format: 'openapi',
     origin: 'code',
     module: API_FILE,
+    module_title: 'Boutique.Api',
+    scope: 'class',
+  }
+  const OLD_TILE = {
+    ...CODE_TILE,
+    path: OLD,
+    source: 'src/Boutique.Api/Boutique.Api.csproj',
+    title: 'Boutique.Api',
+    scope: 'module',
   }
   const DEPOSITED_TILE = {
     path: DEPOSITED,
@@ -1676,7 +1697,13 @@ describe('RawExplorer — contrats OpenAPI auto-buildés et module choisi (ticke
     ...CONTRACT,
     ...CODE_TILE,
     operations: 2,
-    yaml: 'openapi: 3.1.0\ninfo:\n  title: Boutique.Api\n  x-ossie-origin: code\n',
+    yaml: 'openapi: 3.1.0\ninfo:\n  title: CommandesController\n  x-ossie-origin: code\n',
+    readable: { ...CONTRACT.readable, title: 'CommandesController', description: '' },
+  }
+  const OLD_DETAIL = {
+    ...CODE_DETAIL,
+    ...OLD_TILE,
+    operations: 2,
     readable: { ...CONTRACT.readable, title: 'Boutique.Api', description: '' },
   }
 
@@ -1696,7 +1723,13 @@ describe('RawExplorer — contrats OpenAPI auto-buildés et module choisi (ticke
           return reply({ ...m, dependents: [], entry_points: [], classes: [] })
         }
         if (u.pathname.endsWith('/contract'))
-          return reply(u.searchParams.get('path') === CODE ? CODE_DETAIL : { ...CONTRACT, ...DEPOSITED_TILE })
+          return reply(
+            u.searchParams.get('path') === CODE
+              ? CODE_DETAIL
+              : u.searchParams.get('path') === OLD
+                ? OLD_DETAIL
+                : { ...CONTRACT, ...DEPOSITED_TILE },
+          )
         if (u.pathname.endsWith('/folder') && u.searchParams.get('path') === 'src/Boutique.Api') {
           // Dossier de l'arborescence d'origine : inconnu des modes « nature » et « parseur ».
           if (u.searchParams.get('mode') !== 'origin')
@@ -1705,7 +1738,13 @@ describe('RawExplorer — contrats OpenAPI auto-buildés et module choisi (ticke
               status: 404,
               text: () => Promise.resolve(JSON.stringify({ error: 'raw_explorer_folder_not_found' })),
             })
-          return reply({ path: 'src/Boutique.Api', folders: [], objects: [], documents: [], contracts: [CODE_TILE, DEPOSITED_TILE] })
+          return reply({
+            path: 'src/Boutique.Api',
+            folders: [],
+            objects: [],
+            documents: [],
+            contracts: [CODE_TILE, OLD_TILE, DEPOSITED_TILE],
+          })
         }
         if (u.pathname.endsWith('/tree')) {
           const body = JSON.parse(await (await base(url, init)).text())
@@ -1720,7 +1759,9 @@ describe('RawExplorer — contrats OpenAPI auto-buildés et module choisi (ticke
     )
     return calls
   }
-  const codeTile = () => screen.queryByRole('button', { name: /^OAS\s*module-src-boutique-api.*\.code\.openapi\.yaml/ })
+  // Ticket 15b74980 : la tuile d'un contrôleur est titrée de sa classe, sous-titrée de son module.
+  const codeTile = () => screen.queryByRole('button', { name: /^OAS\s*CommandesController\s*Boutique\.Api/ })
+  const oldTile = () => screen.queryByRole('button', { name: /^OAS\s*module-src-boutique-api.*\.code\.openapi\.yaml/ })
   const depositedTile = () => screen.queryByRole('button', { name: /^OAS\s*contrat\.full\.openapi\.yaml/ })
   const blocks = () =>
     screen
@@ -1732,27 +1773,31 @@ describe('RawExplorer — contrats OpenAPI auto-buildés et module choisi (ticke
     withCodeContracts()
     const user = userEvent.setup()
     renderExplorer('/sources?tab=raw&source=app&path=src%2FBoutique.Api')
-    expect(await screen.findByText('Reconstruit depuis le code')).toBeInTheDocument()
+    expect(await screen.findAllByText('Reconstruit depuis le code')).toHaveLength(2)
     expect(codeTile()).toBeInTheDocument()
     expect(depositedTile()).toBeInTheDocument()
     const select = screen.getByRole('combobox', { name: 'Type' })
     await user.selectOptions(select, within(select).getByRole('option', { name: 'Contrats OpenAPI auto-buildés' }))
     expect(screen.getByTestId('loc').textContent).toContain('ffamily=openapi-code')
     expect(codeTile()).toBeInTheDocument()
+    expect(oldTile()).toBeInTheDocument()
     expect(depositedTile()).not.toBeInTheDocument()
     await user.selectOptions(select, 'openapi')
     expect(depositedTile()).toBeInTheDocument()
     expect(codeTile()).not.toBeInTheDocument()
+    expect(oldTile()).not.toBeInTheDocument()
   })
 
-  it('un contrat reconstruit s’ouvre comme un contrat OpenAPI, son module nommé, sans « Exposer »', async () => {
+  it('un contrat reconstruit s’ouvre comme un contrat OpenAPI, son contrôleur et son module nommés, sans « Exposer »', async () => {
     withCodeContracts()
     SESSION_CAPS.value = ['contrats:read', 'contrats:write']
     const user = userEvent.setup()
     renderExplorer('/sources?tab=raw&source=app&path=src%2FBoutique.Api')
-    await user.click(await screen.findByRole('button', { name: /^OAS\s*module-src-boutique-api.*\.code\.openapi\.yaml/ }))
+    await user.click((await screen.findAllByRole('button', { name: /^OAS\s*CommandesController/ }))[0])
     expect(screen.getByTestId('loc').textContent).toContain(`open=${CODE}`)
-    expect(await screen.findByText(/reconstruit depuis le code du module Boutique\.Api/)).toBeInTheDocument()
+    expect(
+      await screen.findByText(/reconstruit depuis le contrôleur CommandesController du module Boutique\.Api/),
+    ).toBeInTheDocument()
     expect(screen.getByText('Cette API sait faire 2 choses.')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Exposer/ })).not.toBeInTheDocument()
     await user.click(screen.getByRole('tab', { name: 'Swagger' }))
@@ -1761,7 +1806,16 @@ describe('RawExplorer — contrats OpenAPI auto-buildés et module choisi (ticke
     expect(screen.getByText(/x-ossie-origin: code/)).toBeInTheDocument()
   })
 
-  it('clic sur un bloc de module : choisi, aperçu ouvert même replié, lien vers son contrat reconstruit', async () => {
+  it('un contrat par module d’une source collectée avant s’ouvre, nommé par son module', async () => {
+    withCodeContracts()
+    const user = userEvent.setup()
+    renderExplorer('/sources?tab=raw&source=app&path=src%2FBoutique.Api')
+    await user.click((await screen.findAllByRole('button', { name: /^OAS\s*module-src-boutique-api/ }))[0])
+    expect(screen.getByTestId('loc').textContent).toContain(`open=${OLD}`)
+    expect(await screen.findByText(/reconstruit depuis le code du module Boutique\.Api/)).toBeInTheDocument()
+  })
+
+  it('clic sur un bloc de module : choisi, aperçu ouvert même replié, liste de ses contrats reconstruits', async () => {
     withCodeContracts()
     localStorage.setItem('ossie.rawExplorer.preview', 'closed')
     const user = userEvent.setup()
@@ -1770,9 +1824,16 @@ describe('RawExplorer — contrats OpenAPI auto-buildés et module choisi (ticke
     const loc = screen.getByTestId('loc').textContent
     expect(loc).toContain(`module=${API_FILE}`)
     expect(loc).toContain('path=src%2FBoutique.Api')
-    await user.click(await screen.findByRole('button', { name: 'Voir le contrat reconstruit' }))
+    const list = await screen.findByRole('region', { name: 'Contrats reconstruits · 2' })
+    expect(within(list).getAllByRole('button').map((b) => b.textContent)).toEqual([
+      'CommandesController',
+      'StocksController',
+    ])
+    await user.click(within(list).getByRole('button', { name: 'CommandesController' }))
     expect(screen.getByTestId('loc').textContent).toContain(`open=${CODE}`)
-    expect(await screen.findByText(/reconstruit depuis le code du module Boutique\.Api/)).toBeInTheDocument()
+    expect(
+      await screen.findByText(/reconstruit depuis le contrôleur CommandesController du module Boutique\.Api/),
+    ).toBeInTheDocument()
   })
 
   it('mode « nature » : le clic sur un bloc choisit le module sans quitter la vue Application', async () => {

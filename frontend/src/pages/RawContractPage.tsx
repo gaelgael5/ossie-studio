@@ -1,10 +1,12 @@
 import { type ReactNode, Suspense, createContext, useContext, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
+import type { TFunction } from 'i18next'
 import { api } from '../apiClient'
 import type {
   ContratFormat,
   RawContractDetail,
+  RawContractItem,
   RawContractObject,
   RawContractOperation,
   RawContractSchema,
@@ -46,9 +48,26 @@ export function fullContractName(path: string): string | null {
   return FULL_CONTRACT_NAMES.find((n) => path.endsWith(n.name))?.name ?? null
 }
 
-/** Suffixe du contrat OpenAPI reconstruit depuis le code (ticket a3be8bb0) :
- * `<clé du module>.code.openapi.yaml`, à la racine de raw. */
+/** Suffixe du contrat OpenAPI reconstruit depuis le code (ticket a3be8bb0), à la racine de
+ * raw : `<clé de la classe>.code.openapi.yaml` depuis le ticket 15b74980 (un par
+ * contrôleur), `<clé du module>…` pour une source collectée avant. */
 export const CODE_CONTRACT_SUFFIX = '.code.openapi.yaml'
+
+/** D'où vient un contrat reconstruit, pour son en-tête. Ticket 15b74980 : « Reconstruit
+ * depuis le contrôleur X du module Y » ; un contrat d'avant (par module) garde son texte. */
+function codeContractOrigin(
+  t: TFunction,
+  c: Pick<RawContractItem, 'scope' | 'title' | 'module' | 'module_title'>,
+): string {
+  const module = c.module_title || c.module
+  if (c.scope === 'class' || c.scope === 'file') {
+    const key = c.scope === 'class' ? 'fromClass' : 'fromFile'
+    return module
+      ? t(`rawContract.${key}`, { name: c.title, module })
+      : t(`rawContract.${key}NoModule`, { name: c.title })
+  }
+  return c.module ? t('rawContract.fromModule', { module: c.title || c.module }) : t('rawContract.fromNoModule')
+}
 
 /** Un contrat reconstruit depuis le code (ticket 4896fcb6) : un nom de fichier sans dossier. */
 export function isCodeContract(path: string): boolean {
@@ -128,8 +147,9 @@ export function RawContractPage({
   })
   const data = contract.data
   const format: ContratFormat = data?.format ?? 'openapi'
-  // Reconstruit depuis le code (ticket 4896fcb6) : nommé par son module ; ni dépôt
-  // d'origine à télécharger sous son nom, ni exposition (ce n'est pas un contrat publié).
+  // Reconstruit depuis le code (ticket 4896fcb6) : nommé par son contrôleur et son module
+  // (ticket 15b74980) ; ni dépôt d'origine à télécharger sous son nom, ni exposition (ce
+  // n'est pas un contrat publié).
   const fromCode = data?.origin === 'code'
   // La vue Swagger s'ouvre même quand la lecture facile n'y arrive pas : Swagger UI dit
   // lui-même ce qui ne va pas dans le fichier.
@@ -154,11 +174,7 @@ export function RawContractPage({
               <h2>{data.readable?.title || data.title || t('rawContract.untitled')}</h2>
               <div className="mono small muted">
                 {path.split('/').pop()} ·{' '}
-                {fromCode
-                  ? data.module
-                    ? t('rawContract.fromModule', { module: data.title || data.module })
-                    : t('rawContract.fromNoModule')
-                  : t('rawContract.from', { source: data.source })}
+                {fromCode ? codeContractOrigin(t, data) : t('rawContract.from', { source: data.source })}
               </div>
             </div>
             {/* Télécharger le contrat tel que la collecte l'a copié, sous son nom dans le dépôt. */}

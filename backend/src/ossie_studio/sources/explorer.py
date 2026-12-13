@@ -29,7 +29,7 @@ from typing import Any
 
 import yaml
 
-from ossie_studio.parsers.application import custom_links
+from ossie_studio.parsers.application import custom_links, module_of
 from ossie_studio.parsers.contract_copies import COPY_KINDS, parse_contracts_index
 from ossie_studio.parsers.conventions import (
     CODE_LANGUAGE_KEY,
@@ -46,6 +46,7 @@ from ossie_studio.parsers.markdown import DOCS_INDEX, parse_docs_index
 from ossie_studio.sources.code_contracts import (
     CODE_CONTRACT_SUFFIX,
     SOURCE_CONTRACT,
+    contract_origin_file,
     is_code_contract,
 )
 from ossie_studio.sources.code_contracts import ORIGIN as CODE_ORIGIN
@@ -316,12 +317,25 @@ class ExplorerContract:
     operations: int
     format: str = "openapi"
     # Contrat reconstruit depuis le code (ticket 4896fcb6) : `origin` vaut « code »,
-    # `path` est le nom du fichier à la racine de raw (`<clé du module>.code.openapi.yaml`,
-    # jamais sous `contracts/` ni dans `contracts-index.yaml`, décision de a3be8bb0),
-    # `module` le fichier schéma de son module ("" hors module) et `source` le fichier de
-    # projet du module. Il reste au format « openapi » : il s'ouvre comme un contrat déposé.
+    # `path` est le nom du fichier à la racine de raw (jamais sous `contracts/` ni dans
+    # `contracts-index.yaml`, décision de a3be8bb0), `module` le fichier schéma de son
+    # module ("" hors module), `module_title` le titre de ce module. Il reste au format
+    # « openapi » : il s'ouvre comme un contrat déposé. Depuis le ticket 15b74980, un
+    # contrat par contrôleur : `scope` dit de quoi il est reconstruit (`CODE_SCOPE_…`) et
+    # `source` le fichier d'origine (celui de la classe, ou des fonctions libres), où
+    # se range sa tuile ; pour un ancien contrat par module, le fichier de projet.
     origin: str = ""
     module: str = ""
+    module_title: str = ""
+    scope: str = ""
+
+
+# De quoi un contrat reconstruit est fait (ticket 15b74980) : une classe (un contrôleur),
+# les fonctions libres d'un fichier, ou un module entier (découpage d'avant ce ticket,
+# jusqu'à la collecte suivante). L'écran en tire l'en-tête du contrat.
+CODE_SCOPE_CLASS = "class"
+CODE_SCOPE_FILE = "file"
+CODE_SCOPE_MODULE = "module"
 
 
 # Un diagramme PlantUML ou Mermaid collecté (ticket ee2949c2) : les faits de sa copie
@@ -830,44 +844,75 @@ def contracts_of(text: str, fmt: str = "openapi") -> list[ExplorerContract]:
 
 
 def code_contracts(
-    names: Iterable[str], schemas: Iterable[tuple[str, SchemaSummary]]
+    names: Iterable[str],
+    schemas: Iterable[tuple[str, SchemaSummary]],
+    origins: Mapping[str, tuple[str, ...]] | None = None,
 ) -> list[ExplorerContract]:
     """Les contrats reconstruits depuis le code (ticket a3be8bb0), d'après les seuls noms
-    des fichiers de raw : `<clé du module>.code.openapi.yaml` et, hors module,
-    `source.code.openapi.yaml`. Leur module donne titre et fichier de projet.
+    des fichiers de raw.
 
     Ticket 4896fcb6 (Gael, 13/12/2026) : « que les contrats construits à partir des
     classes soient identifiables en sélectionnant un type ». Lus par le nom et non par
     un fait de l'index : ces fichiers n'en ont aucun (`raw_facts.file_facts`), et en
     ajouter un demandait de recalculer les faits de tout raw (nouvelle version
     d'extraction), réindexation que Gael se réserve. Sans le contenu, le nombre
-    d'opérations est inconnu (`operations` à 0, montré seulement à l'ouverture)."""
-    modules = {
-        name[: -len(SCHEMA_SUFFIX)]: (name, summary)
-        for name, summary in schemas
+    d'opérations est inconnu (`operations` à 0, montré seulement à l'ouverture).
+
+    Ticket 15b74980 (Gael, 13/12/2026 : « que les contrats soient coupés par
+    controller ») : `<clé de la classe>.code.openapi.yaml` se lit par le schéma de la
+    classe (titre, fichier d'origine, module de ce fichier), `file~….code.openapi.yaml`
+    par le chemin que porte son nom. Les contrats par module d'avant ce ticket
+    (`<clé du module>…`, `source.code.openapi.yaml`) restent lisibles jusqu'à la
+    collecte suivante, qui les retire. Le fichier d'origine d'une classe et son module
+    suivent les règles des objets de l'explorateur (`origins` : `tech_origins`, le
+    manifeste technique d'abord, `x-source` à défaut ; le projet le plus proche, comme
+    `members_by_module`), pour que la liste des contrats d'un module dans la vue
+    Application corresponde à ses classes."""
+    summaries = dict(schemas)
+    projects = {
+        name: summary.module.project
+        for name, summary in summaries.items()
         if summary.module is not None
     }
+
+    def contract(name: str, scope: str, title: str, origin: str, module: str) -> ExplorerContract:
+        found = summaries.get(module)
+        return ExplorerContract(
+            path=name,
+            source=origin,
+            title=title,
+            version="",
+            operations=0,
+            origin=CODE_ORIGIN,
+            module=module,
+            module_title=found.title if found else "",
+            scope=scope,
+        )
+
     out: list[ExplorerContract] = []
     for name in names:
         if not is_code_contract(name):
             continue
         key = name[: -len(CODE_CONTRACT_SUFFIX)]
-        found = modules.get(key)
-        if found is None and name != SOURCE_CONTRACT:
-            # Module disparu de raw : le contrat sera retiré à la collecte suivante.
-            continue
-        file, summary = found if found is not None else ("", None)
-        out.append(
-            ExplorerContract(
-                path=name,
-                source=summary.module.project if summary and summary.module else "",
-                title=summary.title if summary else "",
-                version="",
-                operations=0,
-                origin=CODE_ORIGIN,
-                module=file,
+        summary = summaries.get(f"{key}{SCHEMA_SUFFIX}")
+        file = contract_origin_file(key)
+        if file is not None:
+            module = module_of(file, projects) or ""
+            out.append(contract(name, CODE_SCOPE_FILE, file.rsplit("/", 1)[-1], file, module))
+        elif summary is not None and summary.module is not None:
+            # Ancien contrat par module : rangé dans le dossier de son projet.
+            module = f"{key}{SCHEMA_SUFFIX}"
+            out.append(
+                contract(name, CODE_SCOPE_MODULE, summary.title, summary.module.project, module)
             )
-        )
+        elif summary is not None:
+            origin = (origins or {}).get(f"{key}{SCHEMA_SUFFIX}", ("",))[0]
+            origin = origin or (summary.origins[0] if summary.origins else "")
+            module = (module_of(origin, projects) or "") if origin else ""
+            out.append(contract(name, CODE_SCOPE_CLASS, summary.title, origin, module))
+        elif name == SOURCE_CONTRACT:
+            out.append(contract(name, CODE_SCOPE_MODULE, "", "", ""))
+        # Sinon : classe disparue de raw, son contrat sera retiré à la collecte suivante.
     return out
 
 
@@ -909,10 +954,11 @@ def _contract_folder(mode: str, contract: ExplorerContract) -> str:
     (son chemin sous `contracts/` le porte déjà) ; dans les autres modes, le
     dossier du parseur du contrat (`openapi`, `graphql`, `wsdl`, `avro`).
 
-    Un contrat reconstruit (ticket 4896fcb6) va dans le dossier du fichier de projet
-    de son module, là où mène « n classes » de la vue Application (Gael : « Si je
-    clique sur le lien avec les classes je ne vois pas le contrat ») ; hors module, à
-    la racine ; dans les autres modes, dans le dossier de sa famille."""
+    Un contrat reconstruit (ticket 4896fcb6) va dans le dossier de son fichier
+    d'origine (`source`) : depuis le découpage par contrôleur (ticket 15b74980), celui
+    de la classe ou des fonctions libres, « pour se trouver à côté du contrôleur » ;
+    l'ancien contrat par module, dans le dossier de son fichier de projet ; dans les
+    autres modes, dans le dossier de sa famille."""
     if contract.origin == CODE_ORIGIN:
         if mode in ("kind", "parser"):
             return FAMILY_OPENAPI_CODE
@@ -1032,9 +1078,10 @@ def collect_source_entries(workdir: Path, slug: str) -> SourceEntries:
     # Le schéma SQL de chaque objet d'une base, pour la règle de tri « Schéma SQL » :
     # il n'est pas dans le schéma raw, le manifeste technique le garde (ticket ad8e0181).
     sql = sql_schema_names(manifests, {name: summary.title for name, summary in schemas})
+    origins = tech_origins(manifests)
     layer = RawLayer(
         schemas=schemas,
-        origins=tech_origins(manifests),
+        origins=origins,
         retained=(
             {p.name for p in assets_dir.iterdir() if is_plain_file(workdir, p)}
             if assets_dir is not None and assets_dir.is_dir()
@@ -1047,7 +1094,9 @@ def collect_source_entries(workdir: Path, slug: str) -> SourceEntries:
         contracts=sorted(
             [
                 *_read_contracts(raw_dir),
-                *code_contracts((p.name for p in raw_dir.iterdir() if p.is_file()), schemas),
+                *code_contracts(
+                    (p.name for p in raw_dir.iterdir() if p.is_file()), schemas, origins
+                ),
             ],
             key=lambda c: c.path,
         ),
@@ -1404,7 +1453,15 @@ def contract_matches(contract: ExplorerContract, criteria: SearchCriteria) -> bo
         return False
     if criteria.family and contract_family(contract) != criteria.family:
         return False
-    fields = (contract.source, contract.title, contract.version, contract.path)
+    # Le titre du module : depuis le découpage par contrôleur (ticket 15b74980), chercher
+    # un module trouve encore ses contrats reconstruits, titrés de leur classe.
+    fields = (
+        contract.source,
+        contract.title,
+        contract.version,
+        contract.path,
+        contract.module_title,
+    )
     return text_matches(words, fields)
 
 
