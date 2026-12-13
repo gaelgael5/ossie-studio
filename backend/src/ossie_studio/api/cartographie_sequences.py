@@ -34,6 +34,7 @@ from ossie_studio.api.list_index import ListIndex
 from ossie_studio.authz.diagram_types import SEQUENCE
 from ossie_studio.authz.kind_rights import CREATE, DELETE, UPDATE, diagram_kind
 from ossie_studio.cartographie.catalog import catalog
+from ossie_studio.cartographie.domains import with_domains
 from ossie_studio.cartographie.errors import CartographieError, problem_payload
 from ossie_studio.cartographie.model import CARTO_DIR, is_valid_key
 from ossie_studio.cartographie.sequence import (
@@ -70,6 +71,7 @@ from ossie_studio.profiles.kind_guard import require_kind
 from ossie_studio.slugs import slugify
 from ossie_studio.sources.diagrams import diagram_file
 from ossie_studio.spaces.workdir import WorkdirError
+from ossie_studio.themes.format import SEQUENCE as SEQUENCE_REF
 
 router = APIRouter(prefix="/api/spaces/{space_id}/branches/{branch_id}/cartographie/sequences")
 
@@ -218,7 +220,11 @@ async def list_sequences_route(
         key = (space_id, branch_id, workdir.user_id, workdir.published_only)
         items = _SEQUENCES_INDEX.get(key, signature)
         if items is None:
-            items = await target.read(_read_all)
+            # Le domaine de chaque séquence (enabler c3d55735) : la signature couvre
+            # `cartographie/domaines/`, un rangement renouvelle donc la liste.
+            items = await target.read(
+                lambda root: with_domains(root, _read_all(root), SEQUENCE_REF, "key")
+            )
             _SEQUENCES_INDEX.put(key, signature, items)
     except WorkdirError as exc:
         raise ApiError(exc.code, status_code=502) from None
