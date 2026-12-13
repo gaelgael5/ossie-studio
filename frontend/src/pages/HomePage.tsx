@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Link, useNavigate } from 'react-router-dom'
+import { useNavigate } from 'react-router-dom'
 import { api, type SessionUser } from '../apiClient'
 import { useAppTitle } from '../components/Brand'
 import { PageHeader } from '../components/PageHeader'
@@ -18,7 +18,6 @@ export function HomePage({
   const appTitle = useAppTitle()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
-  const can = (capability: string) => capabilities.includes(capability)
 
   const logout = useMutation({
     mutationFn: () => api.logout(),
@@ -27,19 +26,6 @@ export function HomePage({
       navigate('/login')
     },
   })
-
-  const links: [string, string, string][] = [
-    ['secrets:read', '/secrets', 'manageSecrets'],
-    ['oidc:read', '/oidc/connectors', 'manageConnectors'],
-    ['connections:read', '/forges', 'manageForges'],
-    ['spaces:read', '/spaces', 'manageSpaces'],
-    ['governance:read', '/governance/tags', 'manageGovernanceTags'],
-    ['governance:read', '/governance/certifications', 'manageCertifications'],
-    ['governance:read', '/governance/classifications', 'manageClassifications'],
-    ['profiles:read', '/profiles', 'manageProfiles'],
-    ['users:read', '/users', 'manageUsers'],
-  ]
-  const visible = links.filter(([capability]) => can(capability))
 
   return (
     <main>
@@ -53,17 +39,10 @@ export function HomePage({
         }
       />
       <div className="page-body">
-        {visible.length > 0 ? (
-          <nav className="row">
-            {visible.map(([, to, key]) => (
-              <Link key={to} to={to} className="btn">
-                {t(key)}
-              </Link>
-            ))}
-          </nav>
-        ) : (
-          <div className="empty-note">{t('noAccessYet')}</div>
-        )}
+        {/* Plus de boutons vers les réglages (Gael, 13/12/2026 : « retire les boutons sur la page
+            d'accueil ») : ils sont dans le menu de l'utilisateur, la gouvernance dans le sien.
+            Le message ne vise plus que le compte qui n'a encore aucun droit. */}
+        {capabilities.length === 0 ? <div className="empty-note">{t('noAccessYet')}</div> : null}
         <p className="muted">{t('semanticSoon')}</p>
         {/* Bugs et évolutions se suivent dans les issues GitHub du projet (ticket
             6fcefecf) ; l'adresse est affichée en clair pour pouvoir la recopier. */}

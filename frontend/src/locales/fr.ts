@@ -366,8 +366,6 @@ export const fr = {
     welcomeSpaceLine: '{{space}} — {{profile}}',
     welcomeNoSpace: 'Vous n’avez encore accès à aucun espace : demandez l’accès à un administrateur.',
     welcomeContinue: 'Continuer',
-    manageSecrets: 'Gérer les secrets',
-    manageConnectors: 'Connecteurs OIDC',
     homeFeedbackTitle: 'Bugs et demandes d’évolution',
     homeFeedbackText:
       'Un bug, une demande d’évolution ? Signalez-les dans les issues GitHub du projet, en décrivant l’écran concerné et ce que vous attendiez :',
@@ -537,7 +535,6 @@ export const fr = {
       'Supprimer ce connecteur ? Les comptes rattachés ne sont pas supprimés, mais ne pourront plus se connecter par ce fournisseur.',
     home: 'Accueil',
 
-    manageForges: 'Forges et connexions',
     forgesTitle: 'Forges et connexions',
     forgesIntro:
       "Connectez l'application aux forges Git par un jeton d'accès. Le jeton est stocké chiffré dans les secrets ; la connexion ne garde que sa référence.",
@@ -2205,7 +2202,6 @@ export const fr = {
     publishHideHistory: 'Masquer l’historique',
     kindRoot: 'racine',
 
-    manageGovernanceTags: 'Gouvernance : tags',
     governanceTagsTitle: 'Gouvernance › Tags',
     governanceTagsIntro:
       'Un vocabulaire de tags gouvernés, hiérarchique par « / ». L’équipe propriétaire est informative. La pose des tags sur les assets arrivera avec la curation.',
@@ -2227,7 +2223,6 @@ export const fr = {
     tagsImported: '{{count}} tag(s) importé(s).',
     colOwner: 'Équipe',
 
-    manageCertifications: 'Gouvernance : certifications',
     certificationsTitle: 'Gouvernance › Certifications',
     certificationsIntro:
       'Des niveaux de qualité (Or, Argent, Bronze…), chacun adossé à un tag. L’assignation d’un niveau à un asset arrivera avec la curation.',
@@ -2248,7 +2243,6 @@ export const fr = {
     colCertTag: 'Tag',
     restrictedBadge: '🔒 restreint',
 
-    manageClassifications: 'Gouvernance : classifications',
     classificationsTitle: 'Gouvernance › Classifications',
     classificationsIntro:
       'Des schémas de niveaux de sensibilité, posés plus tard sur les assets. La pose sur les assets (et la dérivation) arrivera avec la curation.',
@@ -2313,7 +2307,6 @@ export const fr = {
     teamsFromConnector: 'Équipes venues de ce connecteur :',
     teamsFromConnectorNone: 'aucune pour l’instant',
 
-    manageUsers: 'Utilisateurs',
     usersTitle: 'Utilisateurs',
     usersIntro:
       'Les comptes connus de l’application (ceux qui se sont déjà connectés). On cherche par nom ou email et on assigne un profil. Un changement vaut dès la requête suivante de la personne.',
@@ -2402,7 +2395,6 @@ export const fr = {
     noUsers: 'Aucun utilisateur.',
     viewUsers: 'Voir les utilisateurs',
 
-    manageProfiles: 'Profils',
     profilesTitle: 'Profils',
     profilesIntro:
       'Un profil donne accès à des fonctions de l’application (cases indépendantes, jamais une échelle). Chaque utilisateur a un seul profil ; le profil Administrateur a toutes les capacités.',

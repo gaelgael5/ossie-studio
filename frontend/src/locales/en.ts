@@ -366,8 +366,6 @@ export const en = {
     welcomeSpaceLine: '{{space}} — {{profile}}',
     welcomeNoSpace: 'You do not have access to any space yet: ask an administrator for access.',
     welcomeContinue: 'Continue',
-    manageSecrets: 'Manage secrets',
-    manageConnectors: 'OIDC connectors',
     homeFeedbackTitle: 'Bugs and feature requests',
     homeFeedbackText:
       'Found a bug or want a new feature? Report it in the project’s GitHub issues, describing the screen involved and what you expected:',
@@ -535,7 +533,6 @@ export const en = {
       'Delete this connector? Linked accounts are not deleted, but will no longer be able to sign in through this provider.',
     home: 'Home',
 
-    manageForges: 'Forges and connections',
     forgesTitle: 'Forges and connections',
     forgesIntro:
       'Connect the application to Git forges with an access token. The token is stored encrypted in secrets; the connection only keeps its reference.',
@@ -2201,7 +2198,6 @@ export const en = {
     publishHideHistory: 'Hide history',
     kindRoot: 'root',
 
-    manageGovernanceTags: 'Governance: tags',
     governanceTagsTitle: 'Governance › Tags',
     governanceTagsIntro:
       'A governed vocabulary of tags, hierarchical by “/”. The owning team is informative. Applying tags to assets will come with curation.',
@@ -2223,7 +2219,6 @@ export const en = {
     tagsImported: '{{count}} tag(s) imported.',
     colOwner: 'Team',
 
-    manageCertifications: 'Governance: certifications',
     certificationsTitle: 'Governance › Certifications',
     certificationsIntro:
       'Quality levels (Gold, Silver, Bronze…), each backed by a tag. Assigning a level to an asset will come with curation.',
@@ -2244,7 +2239,6 @@ export const en = {
     colCertTag: 'Tag',
     restrictedBadge: '🔒 restricted',
 
-    manageClassifications: 'Governance: classifications',
     classificationsTitle: 'Governance › Classifications',
     classificationsIntro:
       'Schemes of sensitivity levels, applied to assets later. Applying them to assets (and derivation) will come with curation.',
@@ -2309,7 +2303,6 @@ export const en = {
     teamsFromConnector: 'Teams from this connector:',
     teamsFromConnectorNone: 'none yet',
 
-    manageUsers: 'Users',
     usersTitle: 'Users',
     usersIntro:
       'The accounts known to the application (those who have signed in). Search by name or email and assign a profile. A change takes effect on the person’s next request.',
@@ -2398,7 +2391,6 @@ export const en = {
     noUsers: 'No user.',
     viewUsers: 'View users',
 
-    manageProfiles: 'Profiles',
     profilesTitle: 'Profiles',
     profilesIntro:
       'A profile grants access to functions of the application (independent checkboxes, never a scale). Each user has a single profile; the Administrator profile has all capabilities.',
