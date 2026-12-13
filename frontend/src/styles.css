@@ -10799,3 +10799,51 @@ a.theme-row-label:hover {
   margin: 0;
   white-space: pre-wrap;
 }
+
+/* L'aperçu d'un type au survol de sa vignette (Gael, 13/12/2026) : description, sources et
+   destinations possibles. Posé sous la vignette, au-dessus des voisines ; caché sinon. */
+.carto-card-link {
+  position: relative;
+}
+.carto-type-hover {
+  display: none;
+  position: absolute;
+  left: 0;
+  top: calc(100% + 6px);
+  z-index: 20;
+  width: max(100%, 320px);
+  box-sizing: border-box;
+  background: var(--panel);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 10px 12px;
+  font-size: 0.85rem;
+  line-height: 1.4;
+  white-space: normal;
+}
+.carto-card-link:hover .carto-type-hover,
+.carto-card-link:focus-visible .carto-type-hover {
+  display: block;
+}
+.carto-type-hover-flip .carto-type-hover {
+  left: auto;
+  right: 0;
+}
+.carto-type-hover p {
+  margin: 0 0 8px;
+}
+.carto-type-hover-description {
+  white-space: pre-wrap;
+}
+.carto-type-hover dl {
+  margin: 0;
+  display: grid;
+  gap: 6px;
+}
+.carto-type-hover dt {
+  font-weight: 600;
+}
+.carto-type-hover dd {
+  margin: 0;
+}

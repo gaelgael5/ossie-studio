@@ -5235,6 +5235,11 @@ export const en = {
     cartoTypeDescription: 'Description',
     cartoTypeDescriptionNone: 'No description.',
     cartoTypeDescriptionPlaceholder: 'What this type is for, what its objects represent…',
+    cartoTypeHoverSources: 'Possible sources',
+    cartoTypeHoverDestinations: 'Possible destinations',
+    cartoTypeHoverNone: 'none',
+    cartoTypeHoverMore_one: '… and {{count}} more',
+    cartoTypeHoverMore_other: '… and {{count}} more',
     cartoTypeChangedElsewhere:
       'This type was changed elsewhere (companion, another tab) while you were editing it. Your changes are kept; “Reload” discards them and shows the saved version.',
     cartoTypeReload: 'Reload',

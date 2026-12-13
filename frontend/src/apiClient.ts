@@ -2342,6 +2342,18 @@ export interface CartoTypeSummary {
   state: 'created' | 'modified' | null
 }
 
+/** L'aperçu d'un type au survol de sa vignette (Gael, 13/12/2026) : sa description, et ses
+ * sources et destinations possibles selon la règle effective. Relation : des slugs de types
+ * d'objet ; objet : le type relié et les types de relation qui le permettent. */
+export type CartoTypeOverview =
+  | { description: string; relation: true; sources: string[]; destinations: string[] }
+  | {
+      description: string
+      relation: false
+      sources: { type: string; relations: string[] }[]
+      destinations: { type: string; relations: string[] }[]
+    }
+
 export interface CartoTypeDetail {
   slug: string
   title: string
@@ -7068,6 +7080,11 @@ export const api = {
   listCartoTypes: (spaceId: string, branchId: string) =>
     apiFetch<{ readonly: boolean; types: CartoTypeSummary[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types`,
+    ),
+  // Aperçu des vignettes de types au survol (Gael, 13/12/2026).
+  getCartoTypesOverview: (spaceId: string, branchId: string) =>
+    apiFetch<{ types: Record<string, CartoTypeOverview> }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/-/survol`,
     ),
   // Page « Liaisons » (ticket 12fd37ad) : relations permises et existantes entre les types.
   getCartoLiaisons: (spaceId: string, branchId: string) =>

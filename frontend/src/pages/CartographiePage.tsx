@@ -1,16 +1,9 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, useId } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useLocation } from 'react-router-dom'
 import { api, sessionCapabilities } from '../apiClient'
-import type {
-  ArchimateTypeInfo,
-  CartoCatalog,
-  CartoDecisionSummary,
-  CartoProcessSummary,
-  CartoSequenceSummary,
-  CartoTypeSummary,
-} from '../apiClient'
+import type { ArchimateTypeInfo, CartoCatalog, CartoDecisionSummary, CartoProcessSummary, CartoSequenceSummary, CartoTypeSummary, CartoTypeOverview } from '../apiClient'
 import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { NoBranchNote } from '../components/NoBranchNote'
@@ -146,6 +139,13 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
     queryKey: ['carto-types', spaceId, branchId],
     queryFn: () => api.listCartoTypes(spaceId, branchId),
     enabled: tab === 'types' || objectsTab,
+  })
+  // L'aperçu au survol des vignettes de types (Gael, 13/12/2026) : chargé avec l'onglet,
+  // sous la clé « carto-types » pour être relu quand un type change.
+  const typesOverview = useQuery({
+    queryKey: ['carto-types', 'survol', spaceId, branchId],
+    queryFn: () => api.getCartoTypesOverview(spaceId, branchId),
+    enabled: tab === 'types',
   })
   const objects = useQuery({
     queryKey: ['carto-objects', spaceId, branchId],
@@ -335,7 +335,13 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
         <p className="muted">{t('loading')}</p>
       ) : null}
       {catalog.data && list.data && tab === 'types' ? (
-        <TypesTab catalog={catalog.data} types={types} editable={editable} onAdd={() => setAdding(true)} />
+        <TypesTab
+          catalog={catalog.data}
+          types={types}
+          overview={typesOverview.data?.types ?? null}
+          editable={editable}
+          onAdd={() => setAdding(true)}
+        />
       ) : null}
       {catalog.data && list.data && objects.data && objectsTab ? (
         <ObjectsTab
@@ -530,11 +536,14 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
 function TypesTab({
   catalog,
   types,
+  overview,
   editable,
   onAdd,
 }: {
   catalog: CartoCatalog
   types: CartoTypeSummary[]
+  /** L'aperçu au survol, par slug ; null tant qu'il n'est pas chargé. */
+  overview: Record<string, CartoTypeOverview> | null
   editable: boolean
   onAdd: () => void
 }) {
@@ -543,6 +552,7 @@ function TypesTab({
   const [layers, setLayers] = useState<string[]>([])
   const [archimate, setArchimate] = useState('')
   const byName = useMemo(() => new Map(catalog.types.map((ty) => [ty.name, ty])), [catalog])
+  const titles = useMemo(() => new Map(types.map((ty) => [ty.slug, ty.title])), [types])
   const layerChoices = [...catalog.layers, { key: RELATION_LAYER, label: t('cartoLayerRelations') }]
   // Le filtre « type ArchiMate » ne propose que les types sur lesquels l'espace repose.
   const used = catalog.types.filter((ty) => types.some((s) => s.archimate === ty.name))
@@ -639,7 +649,7 @@ function TypesTab({
               </h2>
               <div className="carto-grid">
                 {group.types.map((s) => (
-                  <TypeCard key={s.slug} summary={s} info={group.info} />
+                  <TypeCard key={s.slug} summary={s} info={group.info} overview={overview?.[s.slug] ?? null} titles={titles} />
                 ))}
               </div>
             </section>
@@ -649,7 +659,7 @@ function TypesTab({
       ) : (
         <div className="carto-grid">
           {shown.map((s) => (
-            <TypeCard key={s.slug} summary={s} info={byName.get(s.archimate)} />
+            <TypeCard key={s.slug} summary={s} info={byName.get(s.archimate)} overview={overview?.[s.slug] ?? null} titles={titles} />
           ))}
           {addCard}
         </div>
@@ -691,13 +701,32 @@ function groupByArchimate(
     .sort((a, b) => rank(a.info) - rank(b.info) || a.label.localeCompare(b.label, 'fr'))
 }
 
-function TypeCard({ summary, info }: { summary: CartoTypeSummary; info: ArchimateTypeInfo | undefined }) {
+function TypeCard({
+  summary,
+  info,
+  overview = null,
+  titles = new Map(),
+}: {
+  summary: CartoTypeSummary
+  info: ArchimateTypeInfo | undefined
+  overview?: CartoTypeOverview | null
+  titles?: Map<string, string>
+}) {
   const { t } = useTranslation()
+  const hoverId = useId()
+  // Une vignette de la moitié droite de l'écran ouvre sa bulle vers la gauche : calée à
+  // gauche, elle dépasserait de l'écran sur la dernière colonne.
+  const [flip, setFlip] = useState(false)
+  const place = (e: { currentTarget: HTMLElement }) =>
+    setFlip(e.currentTarget.getBoundingClientRect().left > window.innerWidth / 2)
   return (
     <Link
       to={cartoTypePath(summary.slug)}
-      className={`carto-card carto-card-link${summary.state === 'created' ? ' carto-card-new' : ''}`}
+      className={`carto-card carto-card-link${summary.state === 'created' ? ' carto-card-new' : ''}${flip ? ' carto-type-hover-flip' : ''}`}
       aria-label={summary.title}
+      aria-describedby={overview ? hoverId : undefined}
+      onMouseEnter={place}
+      onFocus={place}
     >
       <div className="carto-card-head">
         <h2 className="carto-card-title">{summary.title}</h2>
@@ -712,6 +741,49 @@ function TypeCard({ summary, info }: { summary: CartoTypeSummary; info: Archimat
         <span>{t('cartoPropertiesCount', { count: summary.properties })}</span>
         <span>{t('cartoObjectsCount', { count: summary.objects })}</span>
       </div>
+      {overview ? <TypeHover id={hoverId} overview={overview} titles={titles} /> : null}
     </Link>
+  )
+}
+
+/** Au-delà, la liste se coupe : une vignette se survole, elle ne se lit pas comme une fiche. */
+const HOVER_MAX = 8
+
+/**
+ * Ce que montre la vignette d'un type au survol ou au focus clavier (Gael, 13/12/2026 :
+ * « au survol de la souris, affiche la description, les sources possibles et les
+ * destinations possibles ») : la règle effective, celle de « + Relier… ».
+ */
+function TypeHover({ id, overview, titles }: { id: string; overview: CartoTypeOverview; titles: Map<string, string> }) {
+  const { t } = useTranslation()
+  const title = (slug: string) => titles.get(slug) ?? slug
+  const ends = (list: CartoTypeOverview['sources']): string[] =>
+    overview.relation
+      ? (list as string[]).map(title)
+      : (list as { type: string; relations: string[] }[]).map(
+          (end) => `${title(end.type)} (${end.relations.map(title).join(', ')})`,
+        )
+  const line = (label: string, items: string[]) => (
+    <div>
+      <dt>{label}</dt>
+      <dd>
+        {items.length === 0
+          ? t('cartoTypeHoverNone')
+          : items.length > HOVER_MAX
+            ? `${items.slice(0, HOVER_MAX).join(', ')} ${t('cartoTypeHoverMore', { count: items.length - HOVER_MAX })}`
+            : items.join(', ')}
+      </dd>
+    </div>
+  )
+  return (
+    <div id={id} className="carto-type-hover" role="tooltip">
+      <p className={overview.description ? 'carto-type-hover-description' : 'muted'}>
+        {overview.description || t('cartoTypeDescriptionNone')}
+      </p>
+      <dl>
+        {line(t('cartoTypeHoverSources'), ends(overview.sources))}
+        {line(t('cartoTypeHoverDestinations'), ends(overview.destinations))}
+      </dl>
+    </div>
   )
 }
