@@ -885,6 +885,9 @@ export interface RawAppModule {
   counts: { classes: number; entry_points: number; http: number; methods: number; functions: number; linked?: number }
   /** Ancres choisies des liens partant du module (fichier `.view`), par module d'arrivée. */
   anchors?: Record<string, RawLinkAnchors>
+  /** Son contrat OpenAPI reconstruit depuis le code, à la racine de raw (ticket 4896fcb6) ;
+   * null ou absent : aucun (pas de route HTTP, ou source collectée avant a3be8bb0). */
+  code_contract?: string | null
 }
 
 export interface RawApplication {
@@ -958,11 +961,17 @@ export interface RawContractItem {
   source: string
   title: string
   version: string
-  operations: number
+  /** null : contrat reconstruit depuis le code, compté seulement à son ouverture (ticket 4896fcb6). */
+  operations: number | null
   /** openapi | graphql | wsdl | avro : le format de la copie (tickets 072448de, a4aa2865). */
   format: ContratFormat
   /** Recherche seulement : la source qui le porte (`source` est le contrat d'origine). */
   in_source?: string
+  /** « code » : contrat OpenAPI reconstruit depuis le code (ticket 4896fcb6) ; `source` est
+   * alors le fichier de projet de son module, `module` le fichier schéma du module
+   * (vide hors module). */
+  origin?: string
+  module?: string
 }
 
 /** Ce que transporte un schéma, mis en mots par l'écran. */

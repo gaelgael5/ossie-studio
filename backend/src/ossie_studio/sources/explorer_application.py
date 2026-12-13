@@ -17,6 +17,7 @@ from typing import Any
 
 from ossie_studio.parsers.application import extend_file, key_of, module_of
 from ossie_studio.parsers.conventions import SchemaReadError, load_schema
+from ossie_studio.sources.code_contracts import ORIGIN as CODE_ORIGIN
 from ossie_studio.sources.explorer import ExplorerObject, SourceEntries, anchor_value
 
 SQL_NATURE = "sql"
@@ -76,6 +77,10 @@ def application_view(entries: SourceEntries) -> dict[str, Any]:
         for _project, target in mod.module.dependencies if mod.module else ():
             if target in dependents and key not in dependents[target]:
                 dependents[target].append(key)
+    # Le contrat reconstruit de chaque module (ticket 4896fcb6) : l'aperçu du module
+    # mène à lui (« Voir le contrat reconstruit »). Il n'est pas un bloc de la vue : les
+    # blocs « contrat » sont les contrats déposés, reliés aux modules qui ont des routes.
+    rebuilt = {c.module: c.path for c in entries.contracts if c.origin == CODE_ORIGIN}
     payload = []
     for key, mod in sorted(modules.items(), key=lambda kv: kv[1].title.casefold()):
         facts = mod.module
@@ -97,6 +102,7 @@ def application_view(entries: SourceEntries) -> dict[str, Any]:
                 ],
                 "dependents": sorted(dependents[key]),
                 "counts": _counts(mod, members[key]),
+                "code_contract": rebuilt.get(mod.file),
                 # Ancres choisies des liens partant du module (`.view`, a1fd0663).
                 "anchors": {
                     target: {"from": anchor_value(start), "to": anchor_value(end)}
@@ -116,6 +122,7 @@ def application_view(entries: SourceEntries) -> dict[str, Any]:
                 "linked": len(linked.get(c.path, ())),
             }
             for c in entries.contracts
+            if c.origin != CODE_ORIGIN
         ],
     }
 

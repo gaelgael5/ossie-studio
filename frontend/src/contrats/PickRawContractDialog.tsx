@@ -61,7 +61,10 @@ export function PickRawContractDialog({
     enabled: query.length >= MIN_CHARS,
     placeholderData: (previous) => previous,
   })
-  const found = query.length >= MIN_CHARS ? (results.data?.contracts ?? []) : []
+  // Un contrat reconstruit depuis le code (ticket 4896fcb6) n'est pas un contrat déposé :
+  // il décrit ce que le code déclare, il ne s'expose pas comme une version.
+  const found =
+    query.length >= MIN_CHARS ? (results.data?.contracts ?? []).filter((c) => c.origin !== 'code') : []
   const proposed = useQuery({
     queryKey: ['contrat-exposed-name', spaceId, branchId, contract.key, picked?.in_source, picked?.source],
     queryFn: () =>
@@ -139,7 +142,7 @@ export function PickRawContractDialog({
                     <strong>{[c.title, c.version].filter(Boolean).join(' · ') || c.source}</strong>
                     <span className="mono small">{c.source}</span>
                     <span className="muted small">
-                      {t('contratPickRawFrom', { source: c.in_source, count: c.operations })}
+                      {t('contratPickRawFrom', { source: c.in_source, count: c.operations ?? 0 })}
                     </span>
                   </button>
                 </li>

@@ -1622,3 +1622,194 @@ describe('RawExplorer — objets module et vue « Application » (ticket 0fa620b
     expect(screen.getByTestId('loc').textContent).toContain('path=src%2FDomain')
   })
 })
+
+describe('RawExplorer — contrats OpenAPI auto-buildés et module choisi (ticket 4896fcb6)', () => {
+  const API_FILE = 'module-src-boutique-api-boutique-api-csproj.schema.yaml'
+  const CODE = 'module-src-boutique-api-boutique-api-csproj.code.openapi.yaml'
+  const DEPOSITED = 'src/Boutique.Api/contrat.full.openapi.yaml'
+  const module = (title: string, nature: string, deps: string[], dependents: string[], http: number) => ({
+    id: `module-${title}.schema.yaml`,
+    file: title === 'Boutique.Api' ? API_FILE : `module-${title}.schema.yaml`,
+    title,
+    language: 'csharp',
+    nature,
+    targets: ['net8.0'],
+    project: `src/${title}/${title}.csproj`,
+    folder: `src/${title}`,
+    dependencies: deps.map((d) => ({ id: `module-${d}.schema.yaml`, project: `src/${d}/${d}.csproj` })),
+    dependents: dependents.map((d) => `module-${d}.schema.yaml`),
+    counts: { classes: 2, entry_points: http, http, methods: 3, functions: 0 },
+    code_contract: http ? (title === 'Boutique.Api' ? CODE : `module-${title}.code.openapi.yaml`) : null,
+  })
+  // Api et Admin dépendent de Domain ; Worker n'est relié à rien.
+  const APPLICATION = {
+    modules: [
+      module('Boutique.Api', 'web', ['Boutique.Domain'], [], 2),
+      module('Boutique.Admin', 'web', ['Boutique.Domain'], [], 1),
+      module('Boutique.Domain', 'library', [], ['Boutique.Api', 'Boutique.Admin'], 0),
+      module('Boutique.Worker', 'worker', [], [], 0),
+    ],
+    contracts: [{ path: DEPOSITED, title: 'API déposée', operations: 2, linked: 1 }],
+  }
+  const TREE_MODULES = APPLICATION.modules.map((m) => ({ file: m.file, title: m.title, folder: m.folder }))
+  const CODE_TILE = {
+    path: CODE,
+    source: 'src/Boutique.Api/Boutique.Api.csproj',
+    title: 'Boutique.Api',
+    version: '',
+    operations: null,
+    format: 'openapi',
+    origin: 'code',
+    module: API_FILE,
+  }
+  const DEPOSITED_TILE = {
+    path: DEPOSITED,
+    source: 'api/boutique.yaml',
+    title: 'API déposée',
+    version: '1',
+    operations: 2,
+    format: 'openapi',
+    origin: '',
+    module: '',
+  }
+  const CODE_DETAIL = {
+    ...CONTRACT,
+    ...CODE_TILE,
+    operations: 2,
+    yaml: 'openapi: 3.1.0\ninfo:\n  title: Boutique.Api\n  x-ossie-origin: code\n',
+    readable: { ...CONTRACT.readable, title: 'Boutique.Api', description: '' },
+  }
+
+  function withCodeContracts() {
+    const calls = mockApi()
+    const base = globalThis.fetch as unknown as (url: string, init?: RequestInit) => Promise<{ text: () => Promise<string> }>
+    const reply = (body: unknown) =>
+      Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const u = new URL(url, 'http://test')
+        calls.push(url)
+        if (u.pathname.endsWith('/application')) return reply(APPLICATION)
+        if (u.pathname.endsWith('/module')) {
+          const m = APPLICATION.modules.find((x) => x.file === u.searchParams.get('file'))!
+          return reply({ ...m, dependents: [], entry_points: [], classes: [] })
+        }
+        if (u.pathname.endsWith('/contract'))
+          return reply(u.searchParams.get('path') === CODE ? CODE_DETAIL : { ...CONTRACT, ...DEPOSITED_TILE })
+        if (u.pathname.endsWith('/folder') && u.searchParams.get('path') === 'src/Boutique.Api') {
+          // Dossier de l'arborescence d'origine : inconnu des modes « nature » et « parseur ».
+          if (u.searchParams.get('mode') !== 'origin')
+            return Promise.resolve({
+              ok: false,
+              status: 404,
+              text: () => Promise.resolve(JSON.stringify({ error: 'raw_explorer_folder_not_found' })),
+            })
+          return reply({ path: 'src/Boutique.Api', folders: [], objects: [], documents: [], contracts: [CODE_TILE, DEPOSITED_TILE] })
+        }
+        if (u.pathname.endsWith('/tree')) {
+          const body = JSON.parse(await (await base(url, init)).text())
+          return reply({
+            ...body,
+            folders: [...body.folders, { path: 'src/Boutique.Api', items: 2, files: 2 }],
+            modules: TREE_MODULES,
+          })
+        }
+        return base(url, init)
+      }),
+    )
+    return calls
+  }
+  const codeTile = () => screen.queryByRole('button', { name: /^OAS\s*module-src-boutique-api.*\.code\.openapi\.yaml/ })
+  const depositedTile = () => screen.queryByRole('button', { name: /^OAS\s*contrat\.full\.openapi\.yaml/ })
+  const blocks = () =>
+    screen
+      .queryAllByRole('button', { name: /^Module / })
+      .map((b) => b.getAttribute('aria-label'))
+      .sort()
+
+  it('le type « Contrats OpenAPI auto-buildés » ne montre que les contrats reconstruits', async () => {
+    withCodeContracts()
+    const user = userEvent.setup()
+    renderExplorer('/sources?tab=raw&source=app&path=src%2FBoutique.Api')
+    expect(await screen.findByText('Reconstruit depuis le code')).toBeInTheDocument()
+    expect(codeTile()).toBeInTheDocument()
+    expect(depositedTile()).toBeInTheDocument()
+    const select = screen.getByRole('combobox', { name: 'Type' })
+    await user.selectOptions(select, within(select).getByRole('option', { name: 'Contrats OpenAPI auto-buildés' }))
+    expect(screen.getByTestId('loc').textContent).toContain('ffamily=openapi-code')
+    expect(codeTile()).toBeInTheDocument()
+    expect(depositedTile()).not.toBeInTheDocument()
+    await user.selectOptions(select, 'openapi')
+    expect(depositedTile()).toBeInTheDocument()
+    expect(codeTile()).not.toBeInTheDocument()
+  })
+
+  it('un contrat reconstruit s’ouvre comme un contrat OpenAPI, son module nommé, sans « Exposer »', async () => {
+    withCodeContracts()
+    SESSION_CAPS.value = ['contrats:read', 'contrats:write']
+    const user = userEvent.setup()
+    renderExplorer('/sources?tab=raw&source=app&path=src%2FBoutique.Api')
+    await user.click(await screen.findByRole('button', { name: /^OAS\s*module-src-boutique-api.*\.code\.openapi\.yaml/ }))
+    expect(screen.getByTestId('loc').textContent).toContain(`open=${CODE}`)
+    expect(await screen.findByText(/reconstruit depuis le code du module Boutique\.Api/)).toBeInTheDocument()
+    expect(screen.getByText('Cette API sait faire 2 choses.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Exposer/ })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('tab', { name: 'Swagger' }))
+    expect((await screen.findByLabelText('Vue Swagger')).textContent).toMatch(/x-ossie-origin: code/)
+    await user.click(screen.getByRole('tab', { name: 'Texte complet (YAML)' }))
+    expect(screen.getByText(/x-ossie-origin: code/)).toBeInTheDocument()
+  })
+
+  it('clic sur un bloc de module : choisi, aperçu ouvert même replié, lien vers son contrat reconstruit', async () => {
+    withCodeContracts()
+    localStorage.setItem('ossie.rawExplorer.preview', 'closed')
+    const user = userEvent.setup()
+    renderExplorer('/sources?tab=raw&source=app&view=application')
+    await user.click(await screen.findByRole('button', { name: 'Module Boutique.Api' }))
+    const loc = screen.getByTestId('loc').textContent
+    expect(loc).toContain(`module=${API_FILE}`)
+    expect(loc).toContain('path=src%2FBoutique.Api')
+    await user.click(await screen.findByRole('button', { name: 'Voir le contrat reconstruit' }))
+    expect(screen.getByTestId('loc').textContent).toContain(`open=${CODE}`)
+    expect(await screen.findByText(/reconstruit depuis le code du module Boutique\.Api/)).toBeInTheDocument()
+  })
+
+  it('mode « nature » : le clic sur un bloc choisit le module sans quitter la vue Application', async () => {
+    withCodeContracts()
+    const user = userEvent.setup()
+    renderExplorer('/sources?tab=raw&source=app&mode=kind&view=application')
+    await user.click(await screen.findByRole('button', { name: 'Module Boutique.Api' }))
+    expect(await screen.findByText('Module Boutique.Api et ses voisins directs')).toBeInTheDocument()
+    // Le dossier du module n'existe qu'en arborescence d'origine : il n'est pas ouvert.
+    await act(() => new Promise((r) => setTimeout(r, 50)))
+    const loc = screen.getByTestId('loc').textContent
+    expect(loc).toContain('view=application')
+    expect(loc).toContain(`module=${API_FILE}`)
+    expect(loc).not.toContain('path=')
+  })
+
+  it('module choisi dans l’arbre : lui et ses voisins directs seulement ; « Vue d’ensemble » remontre tout', async () => {
+    withCodeContracts()
+    const user = userEvent.setup()
+    renderExplorer('/sources?tab=raw&source=app&path=src%2FBoutique.Api')
+    await user.click(await screen.findByRole('button', { name: /^MOD\s*Boutique\.Api/ }))
+    expect(await screen.findByText('Module Boutique.Api et ses voisins directs')).toBeInTheDocument()
+    // Api dépend de Domain ; Admin (qui dépend aussi de Domain) et Worker ne sont pas ses voisins.
+    expect(blocks()).toEqual(['Module Boutique.Api', 'Module Boutique.Domain'])
+    expect(screen.getByRole('button', { name: 'Lien Boutique.Api → Boutique.Domain' })).toBeInTheDocument()
+    // Le contrat déposé, relié au module qui a des routes, reste.
+    expect(screen.getByText('1 / 2 opérations reliées au code')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Vue d’ensemble' }))
+    expect(screen.getByTestId('loc').textContent).not.toContain('module=')
+    await waitFor(() =>
+      expect(blocks()).toEqual([
+        'Module Boutique.Admin',
+        'Module Boutique.Api',
+        'Module Boutique.Domain',
+        'Module Boutique.Worker',
+      ]),
+    )
+    expect(screen.queryByText(/^Module .* et ses voisins directs$/)).not.toBeInTheDocument()
+  })
+})
