@@ -133,20 +133,6 @@ def refuse_locked_ends(root: Path, ref: str, source: str | None, target: str | N
     _refuse(ObjectLock(ends=locked_ends(root, (source, target))), ref)
 
 
-def refuse_locked_detail(root: Path, before: str | None, after: str | None) -> None:
-    """Refuse de rattacher un document de détail (BPMN, DMN, séquence) à un objet
-    verrouillé, ou de l'en détacher : la section « Détail » de la fiche changerait.
-    `before`, `after` : l'objet détaillé avant et après, `type/CLÉ` (None : aucun).
-    Inchangé : rien à refuser. Éditer le contenu du document n'est pas concerné (hors
-    périmètre du ticket : on ne fige que la fiche et ses relations)."""
-    if before == after:
-        return
-    for ref in (before, after):
-        found = split_ref(ref) if ref else None
-        if found is not None and found[0] is not None:
-            refuse_locked(root, found[0], found[1])
-
-
 def refuse_creation(root: Path, type_slug: str) -> None:
     if read_locks(root, type_slug).creation:
         raise CartographieError("type_creation_blocked", status=403, slug=type_slug)

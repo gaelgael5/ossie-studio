@@ -60,6 +60,7 @@ from ossie_studio.cartographie.space import (
     save_type,
 )
 from ossie_studio.cartographie.type_locks import TypeLocks
+from ossie_studio.cartographie.type_overview import type_overview
 from ossie_studio.contrats.raw import db_raw_contracts
 from ossie_studio.definitions.properties import check_property_definitions
 from ossie_studio.deps import ConnDep
@@ -97,6 +98,8 @@ class TypeBody(BaseModel):
     # Trigramme du type (`x-trigram`, ticket 68e9dbd1) : obligatoire à l'ajout (refus
     # « carto_type_invalid », problème « type_trigram_required ») ; mis en majuscules.
     trigram: str = ""
+    # Sa description (Gael, 13/12/2026), facultative.
+    description: str = Field(default="", max_length=10_000)
 
 
 class CategoryBody(BaseModel):
@@ -355,6 +358,7 @@ def _candidate(body: TypeBody) -> CartoType:
         archimate=archimate,
         details=ordered_details(body.details) or None,
         trigram=normalized_trigram(body.trigram),
+        description=body.description.strip(),
     )
 
 
@@ -419,6 +423,8 @@ async def create_type(
 _TYPE_KEYS = {
     "$schema",
     "title",
+    # La description du type (Gael, 13/12/2026).
+    "description",
     ARCHIMATE_KEY,
     DETAILS_KEY,
     TYPE_TRIGRAM_KEY,
@@ -462,6 +468,7 @@ def _from_schema(slug: str, schema: dict[str, Any]) -> CartoType:
         # (ticket 2e089666).
         details=None if declared in (None, "") else ordered_details(declared),
         trigram=None if TYPE_TRIGRAM_KEY not in schema else str(trigram or ""),
+        description=str(schema.get("description") or "").strip(),
     )
 
 
@@ -506,6 +513,7 @@ def _detail(
     return {
         "slug": slug,
         "title": ctype.title,
+        "description": ctype.description,
         "archimate": ctype.archimate,
         # Trigramme du type (ticket 68e9dbd1) ; "" : aucun (type d'avant le ticket).
         "trigram": ctype.trigram or "",
@@ -594,6 +602,28 @@ def _detail(
             for t in sorted(space.types.values(), key=lambda t: (t.title.casefold(), t.slug))
         ],
     }
+
+
+# Le segment `-` n'est jamais le slug d'un type : `/types/-/survol` ne se confond pas avec
+# `/types/{slug}`.
+@router.get("/types/-/survol")
+async def types_overview(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: CartographieRead,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+) -> dict[str, object]:
+    """Ce que montre la vignette d'un type au survol (Gael, 13/12/2026) : par slug, sa
+    description, ses sources et ses destinations possibles selon la règle effective
+    (`cartographie.type_overview`). Ne lit que les fichiers de types."""
+    target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
+    try:
+        overview = await target.read(type_overview)
+    except WorkdirError as exc:
+        raise ApiError(exc.code, status_code=502) from None
+    return {"types": overview}
 
 
 @router.get("/types/{slug}")

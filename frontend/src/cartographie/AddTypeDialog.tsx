@@ -44,6 +44,8 @@ export function AddTypeDialog({ spaceId, branchId, catalog, types, onClose }: Pr
   const [typed, setTyped] = useState(false)
   const [detailChoice, setDetailChoice] = useState<CartoDetails>('')
   const [trigram, setTrigram] = useState('')
+  // La description du type (Gael, 13/12/2026), facultative, modifiable ensuite dans son Résumé.
+  const [description, setDescription] = useState('')
   // Ce que la personne saisit dans le libellé « l'emporte » sur le nom par défaut.
   const fields: LabelSlug = {
     ...pair,
@@ -67,7 +69,14 @@ export function AddTypeDialog({ spaceId, branchId, catalog, types, onClose }: Pr
   const ready = Boolean(info && label && slug && !slugTaken && !typeTrigramBlocks(trigram, types, null))
   const create = useMutation({
     mutationFn: () =>
-      api.createCartoType(spaceId, branchId, { label, slug, archimate: selected ?? '', trigram, ...(details ? { details } : {}) }),
+      api.createCartoType(spaceId, branchId, {
+        label,
+        slug,
+        archimate: selected ?? '',
+        trigram,
+        ...(details ? { details } : {}),
+        ...(description.trim() ? { description: description.trim() } : {}),
+      }),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ['carto-types'] })
       await queryClient.invalidateQueries({ queryKey: ['draft'] })
@@ -110,6 +119,19 @@ export function AddTypeDialog({ spaceId, branchId, catalog, types, onClose }: Pr
               <LabelSlugFields idPrefix="carto-add" state={fields} labelText={t('fieldLabel')} slugText={t('fieldSlug')} />
             </div>
             <TypeTrigramField id="carto-add-trigram" value={trigram} onChange={setTrigram} types={types} ownSlug={null} problems={problems} />
+            <div className="field">
+              <label className="field-label" htmlFor="carto-add-description">
+                {t('cartoTypeDescription')}
+              </label>
+              <textarea
+                id="carto-add-description"
+                className="input"
+                rows={2}
+                value={description}
+                placeholder={t('cartoTypeDescriptionPlaceholder')}
+                onChange={(e) => setDescription(e.target.value)}
+              />
+            </div>
             {detailChoices.length ? (
               <div className="field">
                 <label className="field-label" htmlFor="carto-add-details">

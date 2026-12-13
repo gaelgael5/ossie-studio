@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { render, screen, waitFor, within, fireEvent } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
@@ -66,6 +66,19 @@ const TYPES = [
   { slug: 'service-interne', title: 'Service interne', archimate: 'BusinessActor', path: 'p', properties: 1, objects: 6, state: 'created' },
 ]
 
+// L'aperçu au survol (Gael, 13/12/2026) : un type d'objet décrit, et un autre relié par
+// une relation « sert » vers dix types (au-delà de huit, la liste se coupe).
+const OVERVIEW = {
+  application: {
+    locks: { imported: true, creation: false },
+    description: 'Les applications du SI.',
+    relation: false,
+    sources: [{ type: 'client', relations: ['sert'] }],
+    destinations: Array.from({ length: 10 }, (_, i) => ({ type: `cible-${i}`, relations: ['sert'] })),
+  },
+  client: { locks: { imported: false, creation: false }, description: '', relation: false, sources: [], destinations: [] },
+}
+
 function setup(options: { capabilities?: string[]; types?: unknown[] } = {}) {
   const calls: { method: string; path: string; body?: string }[] = []
   const capabilities = options.capabilities ?? ['cartographie:read', 'cartographie:write']
@@ -78,6 +91,7 @@ function setup(options: { capabilities?: string[]; types?: unknown[] } = {}) {
       if (path === '/api/session') body = { authenticated: true, capabilities }
       else if (path === `${BASE}/catalogue`) body = CATALOG
       else if (path === `${BASE}/types` && method === 'GET') body = { readonly: false, types: options.types ?? TYPES }
+      else if (path === `${BASE}/types/-/survol`) body = { types: OVERVIEW }
       else if (path === `${BASE}/objets`) body = { readonly: false, objects: [] }
       else if (path === `${BASE}/modeles`) body = { readonly: false, models: [], rules: [] }
       else if (path === `${BASE}/processus`) body = { readonly: false, processes: [] }
@@ -109,6 +123,43 @@ afterEach(() => {
 })
 
 describe('Cartographie — types en vignettes (ticket e7521e80)', () => {
+  it('au survol : description, sources et destinations possibles, avec les relations qui les permettent (Gael, 13/12/2026)', async () => {
+    setup()
+    const application = await screen.findByRole('link', { name: 'Application' })
+    const hover = await within(application).findByRole('tooltip', { hidden: true })
+    expect(application).toHaveAttribute('aria-describedby', hover.id)
+    expect(hover).toHaveTextContent('Les applications du SI.')
+    expect(hover).toHaveTextContent('Sources possibles')
+    expect(hover).toHaveTextContent('Client (sert)')
+    // Au-delà de huit, la liste se coupe.
+    expect(hover).toHaveTextContent('cible-7 (sert) … et 2 autres')
+    expect(hover).not.toHaveTextContent('cible-8')
+    // Sans description ni lien possible : il le dit.
+    const client = within(screen.getByRole('link', { name: 'Client' })).getByRole('tooltip', { hidden: true })
+    expect(client).toHaveTextContent('Pas de description.')
+    expect(client).toHaveTextContent('Destinations possiblesaucune')
+  })
+
+  it('un cadenas sur la vignette d’un type qui verrouille ses objets importés (Gael, 13/12/2026)', async () => {
+    setup()
+    const application = await screen.findByRole('link', { name: 'Application' })
+    const lock = within(application).getByRole('img', { name: 'Objets importés verrouillés : seul leur import les modifie' })
+    expect(lock).toHaveTextContent('🔒')
+    expect(within(screen.getByRole('link', { name: 'Client' })).queryByRole('img', { name: /verrouillés|bloquée/ })).toBeNull()
+  })
+
+  it('une vignette de la moitié droite de l’écran ouvre sa bulle vers la gauche', async () => {
+    setup()
+    const application = await screen.findByRole('link', { name: 'Application' })
+    const rect = vi.spyOn(application, 'getBoundingClientRect').mockReturnValue({ left: 1500 } as DOMRect)
+    vi.stubGlobal('innerWidth', 2000)
+    fireEvent.mouseEnter(application)
+    expect(application).toHaveClass('carto-type-hover-flip')
+    rect.mockReturnValue({ left: 100 } as DOMRect)
+    fireEvent.mouseEnter(application)
+    expect(application).not.toHaveClass('carto-type-hover-flip')
+  })
+
   it('une vignette par type, avec son type ArchiMate et ses nombres (critère 5)', async () => {
     setup()
     const client = await screen.findByRole('link', { name: 'Client' })

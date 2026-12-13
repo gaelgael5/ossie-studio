@@ -390,6 +390,35 @@ describe('Cartographie — personnaliser un type (ticket 5c39d4df)', () => {
     expect(calls.find((c) => c.method === 'PUT')!.path).toBe(`${BASE}/types/processus-de-vente`)
   })
 
+  it('description du type dans le Résumé : saisie, enregistrée dans le schéma, retirée vide (Gael, 13/12/2026)', async () => {
+    const detail = detailOf()
+    const described = { ...detail, document: { ...detail.document, description: 'Les ventes.' }, description: 'Les ventes.' }
+    const calls = setup({ detail: { ...described, yaml: stringify(described.document) } })
+    await screen.findByRole('heading', { name: 'Processus de vente' })
+    const user = userEvent.setup()
+    const field = () => within(screen.getByRole('region', { name: 'Description' })).getByRole('textbox')
+    expect(field()).toHaveValue('Les ventes.')
+    await user.clear(field())
+    await user.type(field(), 'Les processus de vente.')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(lastPut(calls)).not.toBeNull())
+    expect(lastPut(calls)).toEqual({ ...detail.document, description: 'Les processus de vente.' })
+    // Vidée : la clé est retirée du schéma.
+    await user.clear(field())
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(lastPut(calls)).toEqual(detail.document))
+  })
+
+  it('description du type en lecture seule : le texte, sans champ', async () => {
+    const detail = detailOf()
+    const described = { ...detail, document: { ...detail.document, description: 'Les ventes.' }, description: 'Les ventes.' }
+    setup({ capabilities: ['cartographie:read'], detail: { ...described, yaml: stringify(described.document) } })
+    await screen.findByRole('heading', { name: 'Processus de vente' })
+    const section = screen.getByRole('region', { name: 'Description' })
+    expect(within(section).getByText('Les ventes.')).toBeInTheDocument()
+    expect(within(section).queryByRole('textbox')).not.toBeInTheDocument()
+  })
+
   it('libellé : la perte du focus valide, Échap annule, un libellé vide est refusé (ticket 1ad51345)', async () => {
     setup()
     await screen.findByRole('heading', { name: 'Processus de vente' })

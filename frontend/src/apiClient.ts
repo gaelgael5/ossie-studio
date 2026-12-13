@@ -2342,9 +2342,27 @@ export interface CartoTypeSummary {
   state: 'created' | 'modified' | null
 }
 
+/** L'aperçu d'un type au survol de sa vignette (Gael, 13/12/2026) : sa description, et ses
+ * sources et destinations possibles selon la règle effective. Relation : des slugs de types
+ * d'objet ; objet : le type relié et les types de relation qui le permettent. */
+export type CartoTypeOverview = {
+  /** Les verrous du type : le cadenas de sa vignette (Gael, 13/12/2026). */
+  locks: { imported: boolean; creation: boolean }
+} & (
+  | { description: string; relation: true; sources: string[]; destinations: string[] }
+  | {
+      description: string
+      relation: false
+      sources: { type: string; relations: string[] }[]
+      destinations: { type: string; relations: string[] }[]
+    }
+)
+
 export interface CartoTypeDetail {
   slug: string
   title: string
+  /** Sa description (mot-clé `description` du schéma, Gael 13/12/2026) ; '' : aucune. */
+  description?: string
   archimate: string
   /** Trigramme du type (`x-trigram`, ticket 68e9dbd1) ; '' : aucun, à saisir dans la fiche. */
   trigram?: string
@@ -7067,6 +7085,11 @@ export const api = {
     apiFetch<{ readonly: boolean; types: CartoTypeSummary[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types`,
     ),
+  // Aperçu des vignettes de types au survol (Gael, 13/12/2026).
+  getCartoTypesOverview: (spaceId: string, branchId: string) =>
+    apiFetch<{ types: Record<string, CartoTypeOverview> }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/-/survol`,
+    ),
   // Page « Liaisons » (ticket 12fd37ad) : relations permises et existantes entre les types.
   getCartoLiaisons: (spaceId: string, branchId: string) =>
     apiFetch<CartoLiaisons>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/liaisons`),
@@ -8296,7 +8319,11 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ content }),
     }),
-  createCartoType: (spaceId: string, branchId: string, body: { label: string; slug: string; archimate: string; details?: CartoDetails; trigram?: string }) =>
+  createCartoType: (
+    spaceId: string,
+    branchId: string,
+    body: { label: string; slug: string; archimate: string; details?: CartoDetails; trigram?: string; description?: string },
+  ) =>
     apiFetch<{ type: CartoTypeSummary; revision: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types`,
       { method: 'POST', body: JSON.stringify(body) },

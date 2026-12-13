@@ -139,91 +139,46 @@ async def test_import_garde_le_verrou_et_le_type_reste_maitre(space: ApiSpace) -
     _refused(await space.client.put(_objets(space, "/application/APP-01"), json=change), "type")
 
 
-async def test_rattacher_un_processus_a_un_objet_verrouille(space: ApiSpace) -> None:  # noqa: F811
-    """Attacher ou détacher un document de détail touche la fiche : refusé si verrouillée."""
+async def test_un_objet_verrouille_se_detaille_quand_meme(space: ApiSpace) -> None:  # noqa: F811
+    """Gael (13/12/2026) : « le verrouillage de l'objet ne sert qu'à empêcher de modifier
+    l'objet, pas à empêcher de le référencer ». Créer, importer, rattacher, détacher,
+    enregistrer et supprimer un processus qui détaille un objet verrouillé : tout passe, et
+    la fiche de l'objet reste ce qu'elle était (la règle du 06/12, tickets fb3e6ee5 et
+    8e3d90ce, qui le refusait est levée)."""
     url = f"{space.base}/cartographie/processus"
     await _lock(space, "processus/PRC-X", True)
-    refused = await space.client.post(
-        url, json={"key": "BPMN-A", "name": "A", "detail_of": "processus/PRC-X"}
-    )
-    _refused(refused, "object")
-    free = await space.client.post(url, json={"key": "BPMN-A", "name": "A"})
-    assert free.status_code == 201, free.text
-    _refused(
-        await space.client.post(f"{url}/BPMN-A/rattacher", json={"detail_of": "processus/PRC-X"}),
-        "object",
-    )
-    await _lock(space, "processus/PRC-X", False)
-    attached = await space.client.post(
-        f"{url}/BPMN-A/rattacher", json={"detail_of": "processus/PRC-X"}
-    )
-    assert attached.status_code == 200, attached.text
-    await _lock(space, "processus/PRC-X", True)
-    _refused(await space.client.post(f"{url}/BPMN-A/rattacher", json={"detail_of": ""}), "object")
-
-
-async def test_importer_un_processus_vers_un_objet_verrouille(space: ApiSpace) -> None:  # noqa: F811
-    """Bug 8e3d90ce (critère 4) : importer en choisissant un objet détaillé le rattache,
-    comme « Créer » ; verrouillé, c'est refusé et rien n'est écrit. Le fichier peut aussi
-    porter lui-même le rattachement."""
-    url = f"{space.base}/cartographie/processus"
-    plain = new_process_xml("AUTRE", "Importé")
-    await _lock(space, "processus/PRC-X", True)
-    chosen = {"key": "BPMN-I", "name": "I", "content": plain, "detail_of": "processus/PRC-X"}
-    _refused(await space.client.post(f"{url}/importer", json=chosen), "object")
-    carried = new_process_xml("AUTRE", "Importé", "PRC-X", "processus")
-    in_file = {"key": "BPMN-I", "name": "I", "content": carried}
-    _refused(await space.client.post(f"{url}/importer", json=in_file), "object")
-    assert (await space.client.get(f"{url}/BPMN-I")).status_code == 404
-    # Sans objet détaillé, l'import passe comme avant, verrou ou non.
-    free = await space.client.post(
-        f"{url}/importer", json={"key": "BPMN-I", "name": "I", "content": plain}
-    )
-    assert free.status_code == 201, free.text
-    assert free.json()["detail_of"] is None
-    # Verrou levé : le même import rattaché passe.
-    await _lock(space, "processus/PRC-X", False)
-    attached = await space.client.post(f"{url}/importer", json={**chosen, "key": "BPMN-J"})
-    assert attached.status_code == 201, attached.text
-    assert attached.json()["detail_of"]["key"] == "PRC-X"
-
-
-async def test_enregistrer_ou_supprimer_un_processus_d_un_objet_verrouille(
-    space: ApiSpace,  # noqa: F811
-) -> None:
-    """Décision de Gael (ticket 8e3d90ce) : l'enregistrement de l'éditeur qui détache ou
-    rattache vers un objet verrouillé est refusé, éditer le contenu reste libre ; la
-    suppression d'un processus rattaché à un objet verrouillé est refusée."""
-    url = f"{space.base}/cartographie/processus"
+    before = await _object(space, "processus/PRC-X")
     created = await space.client.post(
         url, json={"key": "BPMN-A", "name": "A", "detail_of": "processus/PRC-X"}
     )
     assert created.status_code == 201, created.text
+    assert created.json()["detail_of"]["key"] == "PRC-X"
+    plain = new_process_xml("AUTRE", "Importé")
+    imported = await space.client.post(
+        f"{url}/importer",
+        json={"key": "BPMN-I", "name": "I", "content": plain, "detail_of": "processus/PRC-X"},
+    )
+    assert imported.status_code == 201, imported.text
     assert (await space.client.post(url, json={"key": "BPMN-B", "name": "B"})).status_code == 201
-    await _lock(space, "processus/PRC-X", True)
-    # Contenu édité, rattachement inchangé : libre.
-    kept = new_process_xml("BPMN-A", "A modifié", "PRC-X", "processus")
-    edited = await space.client.put(f"{url}/BPMN-A", json={"content": kept})
-    assert edited.status_code == 200, edited.text
-    # Détacher par le contenu, ou rattacher un autre processus : refusé, rien n'est écrit.
-    detached = new_process_xml("BPMN-A", "A")
-    _refused(await space.client.put(f"{url}/BPMN-A", json={"content": detached}), "object")
-    assert (await space.client.get(f"{url}/BPMN-A")).json()["detail_of"]["key"] == "PRC-X"
-    carried = new_process_xml("BPMN-B", "B", "PRC-X", "processus")
-    _refused(await space.client.put(f"{url}/BPMN-B", json={"content": carried}), "object")
-    assert (await space.client.get(f"{url}/BPMN-B")).json()["detail_of"] is None
-    free = new_process_xml("BPMN-B", "B modifié")
-    assert (await space.client.put(f"{url}/BPMN-B", json={"content": free})).status_code == 200
-    # Supprimer : le rattaché est refusé et reste, le libre part.
-    _refused(await space.client.delete(f"{url}/BPMN-A"), "object")
-    assert (await space.client.get(f"{url}/BPMN-A")).status_code == 200
-    assert (await space.client.delete(f"{url}/BPMN-B")).status_code == 200
-    # Absent : toujours 404, avant tout contrôle de verrou.
-    assert (await space.client.delete(f"{url}/BPMN-Z")).status_code == 404
-    # Verrou levé : le détachement et la suppression passent.
-    await _lock(space, "processus/PRC-X", False)
-    assert (await space.client.put(f"{url}/BPMN-A", json={"content": detached})).status_code == 200
-    assert (await space.client.delete(f"{url}/BPMN-A")).status_code == 200
+    attached = await space.client.post(
+        f"{url}/BPMN-B/rattacher", json={"detail_of": "processus/PRC-X"}
+    )
+    assert attached.status_code == 200, attached.text
+    detached = await space.client.post(f"{url}/BPMN-B/rattacher", json={"detail_of": ""})
+    assert detached.status_code == 200, detached.text
+    # Détacher par le contenu enregistré par l'éditeur.
+    saved = await space.client.put(
+        f"{url}/BPMN-A", json={"content": new_process_xml("BPMN-A", "A")}
+    )
+    assert saved.status_code == 200, saved.text
+    assert (await space.client.delete(f"{url}/BPMN-I")).status_code == 200
+    # Le verrou tient toujours, et l'objet n'a pas bougé.
+    after = await _object(space, "processus/PRC-X") or {}
+    assert after["locked"] is True
+    assert {k: v for k, v in after.items() if k not in ("processes",)} == {
+        k: v for k, v in (before or {}).items() if k not in ("processes",)
+    }
+    _refused(await space.client.put(_objets(space, "/processus/PRC-X"), json=CHANGE), "object")
 
 
 async def test_lecteur_ne_pose_pas_le_verrou(app: FastAPI, space: ApiSpace) -> None:  # noqa: F811

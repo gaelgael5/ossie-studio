@@ -877,13 +877,13 @@ function ObjectEditor({
           ) : null}
           {/* Les sections de détail suivent `x-details` du type, une par standard accepté (tickets 2b16e67b et 2e089666). */}
           {detail && acceptsDetail(detail, 'bpmn') ? (
-            <BpmnDetailSection spaceId={spaceId} branchId={branchId} detail={detail} objects={objects} readOnly={readOnly} lockedHint={lockedHint} />
+            <BpmnDetailSection spaceId={spaceId} branchId={branchId} detail={detail} objects={objects} readOnly={readOnly} />
           ) : null}
           {detail && acceptsDetail(detail, 'dmn') ? (
-            <DmnDetailSection spaceId={spaceId} branchId={branchId} detail={detail} objects={objects} readOnly={readOnly} lockedHint={lockedHint} />
+            <DmnDetailSection spaceId={spaceId} branchId={branchId} detail={detail} objects={objects} readOnly={readOnly} />
           ) : null}
           {detail && acceptsDetail(detail, 'sequence') ? (
-            <SequenceDetailSection spaceId={spaceId} branchId={branchId} detail={detail} objects={objects} readOnly={readOnly} lockedHint={lockedHint} />
+            <SequenceDetailSection spaceId={spaceId} branchId={branchId} detail={detail} objects={objects} readOnly={readOnly} />
           ) : null}
           {detail && (detail.sequences_citing?.length ?? 0) > 0 ? (
             <SequencesCitingSection sequences={detail.sequences_citing ?? []} />
@@ -1688,12 +1688,11 @@ type DetailSectionProps = {
   detail: CartoObjectDetail
   objects: CartoObjectSummary[]
   readOnly: boolean
-  lockedHint: string | null
 }
 
 /** « Détail séquence » d'un objet `x-details: sequence` (ticket 53812186) : ses séquences,
  *  autant qu'il en faut (Gael, 02/12/2026), créer ou rattacher. */
-function SequenceDetailSection({ spaceId, branchId, detail, objects, readOnly, lockedHint }: DetailSectionProps) {
+function SequenceDetailSection({ spaceId, branchId, detail, objects, readOnly }: DetailSectionProps) {
   const { t } = useTranslation()
   const kind: DetailKind = {
     title: t('cartoSequenceDetail'),
@@ -1708,11 +1707,11 @@ function SequenceDetailSection({ spaceId, branchId, detail, objects, readOnly, l
       <NewSequenceDialog spaceId={spaceId} branchId={branchId} choices={detailChoices(objects, 'sequence')} taken={taken} initialDetail={detail.ref} onClose={onClose} />
     ),
   }
-  return <DetailDocumentsSection kind={kind} objectRef={detail.ref} attached={detail.sequences ?? []} readOnly={readOnly} lockedHint={lockedHint} />
+  return <DetailDocumentsSection kind={kind} objectRef={detail.ref} attached={detail.sequences ?? []} readOnly={readOnly} />
 }
 
 /** « Détail DMN » d'un objet `x-details: dmn` (tickets 2b16e67b et c5a78542). */
-function DmnDetailSection({ spaceId, branchId, detail, objects, readOnly, lockedHint }: DetailSectionProps) {
+function DmnDetailSection({ spaceId, branchId, detail, objects, readOnly }: DetailSectionProps) {
   const { t } = useTranslation()
   const kind: DetailKind = {
     title: t('cartoDmnDetail'),
@@ -1727,12 +1726,12 @@ function DmnDetailSection({ spaceId, branchId, detail, objects, readOnly, locked
       <NewDecisionDialog spaceId={spaceId} branchId={branchId} choices={detailChoices(objects, 'dmn')} taken={taken} initialDetail={detail.ref} onClose={onClose} />
     ),
   }
-  return <DetailDocumentsSection kind={kind} objectRef={detail.ref} attached={detail.decisions ?? []} readOnly={readOnly} lockedHint={lockedHint} />
+  return <DetailDocumentsSection kind={kind} objectRef={detail.ref} attached={detail.decisions ?? []} readOnly={readOnly} />
 }
 
 /** « Détail BPMN » d'un processus métier (ticket 7e061c3e) : ses processus BPMN, autant
  *  qu'il en faut (Gael, 02/12/2026), créer ou rattacher. */
-function BpmnDetailSection({ spaceId, branchId, detail, objects, readOnly, lockedHint }: DetailSectionProps) {
+function BpmnDetailSection({ spaceId, branchId, detail, objects, readOnly }: DetailSectionProps) {
   const { t } = useTranslation()
   const kind: DetailKind = {
     title: t('cartoBpmnDetail'),
@@ -1747,7 +1746,7 @@ function BpmnDetailSection({ spaceId, branchId, detail, objects, readOnly, locke
       <NewProcessDialog spaceId={spaceId} branchId={branchId} choices={detailChoices(objects, 'bpmn')} taken={taken} initialDetail={detail.ref} onClose={onClose} />
     ),
   }
-  return <DetailDocumentsSection kind={kind} objectRef={detail.ref} attached={detail.processes ?? []} readOnly={readOnly} lockedHint={lockedHint} />
+  return <DetailDocumentsSection kind={kind} objectRef={detail.ref} attached={detail.processes ?? []} readOnly={readOnly} />
 }
 
 /** Les documents qui citent l'objet, chacun avec un lien qui l'ouvre : les modèles qui le
