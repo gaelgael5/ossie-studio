@@ -5971,7 +5971,11 @@ export interface CartoRelatedObject {
 /** Réponse de la suppression en masse d'objets (ticket b37d0fbe). */
 export interface CartoBulkDelete {
   deleted: string[]
-  kept: { ref: string; reason: 'not_found' | 'in_model' | 'in_use'; by: string[] }[]
+  kept: {
+    ref: string
+    reason: 'not_found' | 'in_model' | 'in_use' | 'forbidden' | 'locked' | 'locked_type' | 'locked_object' | 'locked_end'
+    by: string[]
+  }[]
   revision: string | null
 }
 

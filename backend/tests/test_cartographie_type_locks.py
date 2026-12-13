@@ -48,7 +48,8 @@ async def test_objets_importes_verrouilles(space: ApiSpace) -> None:  # noqa: F8
         _objets(space, "/suppression"), json={"refs": ["application/APP-01", "application/APP-02"]}
     )
     assert bulk.json()["deleted"] == []
-    assert {k["reason"] for k in bulk.json()["kept"]} == {"locked"}
+    # Ce qui verrouille est dit (Gael, 13/12/2026) : ici le type, qui verrouille ses importés.
+    assert {k["reason"] for k in bulk.json()["kept"]} == {"locked_type"}
     # L'import, lui, met toujours à jour un objet verrouillé.
     renamed = await _import(space, "application", _apps(2, rename={1: "Par l'import"}))
     assert renamed.json()["modified"] == 1
