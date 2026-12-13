@@ -1287,13 +1287,15 @@ export function RelationsSection({
       asciiLower(`${r.name} ${r.key} ${r.type_title} ${r.other.name ?? ''} ${r.other.key ?? ''}`).includes(needle))
   const shownOut = outgoing.filter(keep)
   const shownIn = incoming.filter(keep)
-  const toggleType = (type: string) =>
-    setTypes((current) => {
-      const next = new Set(current)
-      if (next.has(type)) next.delete(type)
-      else next.add(type)
-      return next
-    })
+  // Sortantes et entrantes dans deux onglets (Gael, 13/12/2026 : « ça permet de regrouper et
+  // de remonter les blocs ») ; sans relation sortante, l'onglet des entrantes d'abord.
+  const [tab, setTab] = useState<'out' | 'in'>(outgoing.length === 0 && incoming.length > 0 ? 'in' : 'out')
+  const tabRows = tab === 'out' ? shownOut : shownIn
+  const objectItems = checkItemsOf([...outgoing, ...incoming], otherId, (r) => ({
+    name: r.other.name ?? r.other.key ?? otherId(r),
+    key: r.other.key ?? '',
+  }))
+  const typeItems = checkItemsOf([...outgoing, ...incoming], (r) => r.type, (r) => ({ name: r.type_title, key: '' }))
   return (
     <section className="panel carto-section" aria-label={title}>
       <div className="row carto-section-head">
@@ -1320,7 +1322,10 @@ export function RelationsSection({
               {t('cartoRelDiagramButton', { relation: rt.title, count: rt.outgoing.length + rt.incoming.length })}
             </button>
           ))}
-          <LinkedObjectsMenu relations={[...outgoing, ...incoming]} picked={others} onChange={setOthers} />
+          {/* Deux filtres à cocher (Gael, 13/12/2026) : les objets liés, les types de relation.
+              Les types remplacent les pastilles, qui n'apparaissaient qu'à partir de deux types. */}
+          <CheckMenu items={objectItems} picked={others} onChange={setOthers} texts={OBJECT_MENU} />
+          <CheckMenu items={typeItems} picked={types} onChange={setTypes} texts={TYPE_MENU} />
         </div>
       ) : null}
       {shownType ? (
@@ -1344,53 +1349,49 @@ export function RelationsSection({
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
           />
-          {relationTypes.length > 1 ? (
-            <div className="row carto-filter-group" role="group" aria-label={t('cartoRelationsFilterTypes')}>
-              {relationTypes.map((rt) => (
-                <button
-                  key={rt.type}
-                  type="button"
-                  className={`curation-chip${types.has(rt.type) ? ' active' : ''}`}
-                  aria-pressed={types.has(rt.type)}
-                  onClick={() => toggleType(rt.type)}
-                >
-                  {rt.title} · {rt.outgoing.length + rt.incoming.length}
-                </button>
-              ))}
-            </div>
-          ) : null}
         </div>
       ) : null}
       {outgoing.length + incoming.length > 0 && shownOut.length + shownIn.length === 0 ? (
         <p className="muted">{t('cartoRelationsFilterNone')}</p>
       ) : null}
-      {(['out', 'in'] as const).map((direction) => {
-        const rows = direction === 'out' ? shownOut : shownIn
-        if (rows.length === 0) return null
-        return (
-          <div key={direction} className="stack carto-relations">
-            <div className="carto-detail-title">
-              {t(`cartoRelations_${direction}`)} · {rows.length}
-            </div>
-            {/* Une ligne par type de relation et objet lié (Gael, 13/12/2026 : « regrouper
-                visuellement les objets par type de relation »), huit lignes visibles, le reste
-                par la barre de défilement. */}
-            <div className="stack carto-relation-groups">
-              {groupRelations(rows).map((group) => (
-                <RelationGroup
-                  key={group.id}
-                  relations={group.relations}
-                  direction={direction}
-                  info={catalog.types.find((ty) => ty.name === group.relations[0]!.archimate)}
-                  from={{ ref: detail.ref, name: detail.name }}
-                  picked={picked}
-                  onPick={onPick}
-                />
-              ))}
-            </div>
+      {outgoing.length + incoming.length > 0 ? (
+        <div className="tabs" role="tablist" aria-label={t('cartoRelationsDirection')}>
+          {(['out', 'in'] as const).map((direction) => (
+            <button
+              key={direction}
+              type="button"
+              role="tab"
+              aria-selected={tab === direction}
+              className={`tab${tab === direction ? ' active' : ''}`}
+              onClick={() => setTab(direction)}
+            >
+              {t(`cartoRelations_${direction}`)} · {(direction === 'out' ? shownOut : shownIn).length}
+            </button>
+          ))}
+        </div>
+      ) : null}
+      {tabRows.length > 0 ? (
+        <div key={tab} className="stack carto-relations" role="tabpanel">
+          {/* Une ligne par type de relation et objet lié (Gael, 13/12/2026 : « regrouper
+              visuellement les objets par type de relation »), huit lignes visibles, le reste
+              par la barre de défilement. */}
+          <div className="stack carto-relation-groups">
+            {groupRelations(tabRows).map((group) => (
+              <RelationGroup
+                key={group.id}
+                relations={group.relations}
+                direction={tab}
+                info={catalog.types.find((ty) => ty.name === group.relations[0]!.archimate)}
+                from={{ ref: detail.ref, name: detail.name }}
+                picked={picked}
+                onPick={onPick}
+              />
+            ))}
           </div>
-        )
-      })}
+        </div>
+      ) : shownOut.length + shownIn.length > 0 ? (
+        <p className="muted">{t(`cartoRelationsNoneSide_${tab}`)}</p>
+      ) : null}
     </section>
   )
 }
@@ -1412,16 +1413,63 @@ export function groupRelations(rows: CartoRelationSide[]): { id: string; relatio
   return [...groups].map(([id, relations]) => ({ id, relations }))
 }
 
-/** Le choix des objets liés à afficher : une liste à cocher, filtrable (une fiche peut en
- *  avoir des dizaines). Rien de coché : toutes les relations. */
-function LinkedObjectsMenu({
-  relations,
+/** Une entrée d'un menu à cocher : ce qu'on coche, son nom, sa clé, son nombre de relations. */
+interface CheckItem {
+  id: string
+  name: string
+  key: string
+  count: number
+}
+
+/** Les entrées d'un menu à cocher tirées des relations, comptées, triées par nom. */
+function checkItemsOf(
+  relations: CartoRelationSide[],
+  idOf: (r: CartoRelationSide) => string,
+  describe: (r: CartoRelationSide) => { name: string; key: string },
+): CheckItem[] {
+  const items = new Map<string, CheckItem>()
+  for (const r of relations) {
+    const id = idOf(r)
+    const known = items.get(id)
+    if (known) known.count += 1
+    else items.set(id, { id, ...describe(r), count: 1 })
+  }
+  return [...items.values()].sort((a, b) => a.name.localeCompare(b.name))
+}
+
+/** Les textes d'un menu à cocher (clés de traduction). */
+interface CheckMenuTexts {
+  title: string
+  all: string
+  picked: string
+  filter: string
+}
+
+const OBJECT_MENU: CheckMenuTexts = {
+  title: 'cartoRelObjects',
+  all: 'cartoRelObjectsAll',
+  picked: 'cartoRelObjectsPicked',
+  filter: 'cartoRelObjectsFilter',
+}
+const TYPE_MENU: CheckMenuTexts = {
+  title: 'cartoRelTypes',
+  all: 'cartoRelTypesAll',
+  picked: 'cartoRelTypesPicked',
+  filter: 'cartoRelTypesFilter',
+}
+
+/** Un filtre à cocher du panneau des relations (objets liés, types de relation) : une liste
+ *  filtrable, une fiche pouvant en avoir des dizaines. Rien de coché : toutes les relations. */
+function CheckMenu({
+  items,
   picked,
   onChange,
+  texts,
 }: {
-  relations: CartoRelationSide[]
+  items: CheckItem[]
   picked: Set<string>
   onChange: (picked: Set<string>) => void
+  texts: CheckMenuTexts
 }) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
@@ -1442,17 +1490,8 @@ function LinkedObjectsMenu({
       document.removeEventListener('keydown', escape)
     }
   }, [open])
-  const objects = new Map<string, { name: string; key: string; count: number }>()
-  for (const r of relations) {
-    const id = otherId(r)
-    const known = objects.get(id)
-    if (known) known.count += 1
-    else objects.set(id, { name: r.other.name ?? r.other.key ?? id, key: r.other.key ?? '', count: 1 })
-  }
   const needle = asciiLower(filter.trim())
-  const listed = [...objects]
-    .filter(([, o]) => !needle || asciiLower(`${o.name} ${o.key}`).includes(needle))
-    .sort(([, a], [, b]) => a.name.localeCompare(b.name))
+  const listed = items.filter((o) => !needle || asciiLower(`${o.name} ${o.key}`).includes(needle))
   const toggle = (id: string, on: boolean) => {
     const next = new Set(picked)
     if (on) next.add(id)
@@ -1462,16 +1501,16 @@ function LinkedObjectsMenu({
   return (
     <div className="menu-anchor" ref={box}>
       <button type="button" className="btn btn-sm" aria-expanded={open} aria-haspopup="true" onClick={() => setOpen((v) => !v)}>
-        {picked.size > 0 ? t('cartoRelObjectsPicked', { count: picked.size }) : t('cartoRelObjectsAll')}
+        {picked.size > 0 ? t(texts.picked, { count: picked.size }) : t(texts.all)}
       </button>
       {open ? (
-        <div className="menu-popover menu-popover-left stack stack-tight carto-rel-objects" role="group" aria-label={t('cartoRelObjects')}>
+        <div className="menu-popover menu-popover-left stack stack-tight carto-rel-objects" role="group" aria-label={t(texts.title)}>
           <input
             type="search"
             className="input"
             autoFocus
-            aria-label={t('cartoRelObjectsFilter')}
-            placeholder={t('cartoRelObjectsFilter')}
+            aria-label={t(texts.filter)}
+            placeholder={t(texts.filter)}
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
           />
@@ -1481,11 +1520,11 @@ function LinkedObjectsMenu({
             </button>
           ) : null}
           <div className="carto-rel-objects-list">
-            {listed.map(([id, o]) => (
-              <label key={id} className="row small">
-                <input type="checkbox" checked={picked.has(id)} onChange={(e) => toggle(id, e.target.checked)} />
+            {listed.map((o) => (
+              <label key={o.id} className="row small">
+                <input type="checkbox" checked={picked.has(o.id)} onChange={(e) => toggle(o.id, e.target.checked)} />
                 <span>{o.name}</span>
-                <span className="mono muted">{o.key}</span>
+                {o.key ? <span className="mono muted">{o.key}</span> : null}
                 <span className="muted">· {o.count}</span>
               </label>
             ))}
