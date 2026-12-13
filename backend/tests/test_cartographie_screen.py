@@ -301,11 +301,13 @@ async def test_renommer_garde_le_fichier_et_le_type_archimate(space: ApiSpace) -
     )
     assert frozen.status_code == 409
     assert frozen.json()["error"] == "carto_type_archimate_frozen"
+    # `description` est admise depuis le 13/12/2026 (champ description des types) : une
+    # clé qu'aucun écran n'écrit reste refusée.
     unknown_key = await _save(
-        space, "processus-de-vente", {**detail["document"], "description": "x"}
+        space, "processus-de-vente", {**detail["document"], "examples": ["x"]}
     )
     assert unknown_key.status_code == 400
-    assert unknown_key.json()["error_args"]["keys"] == ["description"]
+    assert unknown_key.json()["error_args"]["keys"] == ["examples"]
 
 
 async def test_retirer_une_propriete_utilisee_refuse(space: ApiSpace) -> None:
