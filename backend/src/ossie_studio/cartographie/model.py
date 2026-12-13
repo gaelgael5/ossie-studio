@@ -225,9 +225,16 @@ class CartoType:
     # garde celui du type, `trigram.keep_type_trigram`) ; "" : pas de trigramme ; sinon sa
     # valeur, telle qu'écrite (une forme invalide écrite à la main est signalée).
     trigram: str | None = None
+    # La description du type (Gael, 13/12/2026 : « j'ai besoin d'un champ description sur
+    # les types »), en mot-clé standard de JSON Schema plutôt qu'en extension `x-` : tout
+    # lecteur de schéma la comprend. Vide : clé absente, un type existant garde ses octets.
+    description: str = ""
 
     def document(self) -> dict[str, Any]:
-        doc: dict[str, Any] = {"title": self.title, ARCHIMATE_KEY: self.archimate}
+        doc: dict[str, Any] = {"title": self.title}
+        if self.description.strip():
+            doc["description"] = self.description.strip()
+        doc[ARCHIMATE_KEY] = self.archimate
         if self.trigram:
             doc[TYPE_TRIGRAM_KEY] = self.trigram
         if self.details:
@@ -318,7 +325,14 @@ def parse_type(slug: str, text: str) -> CartoType:
         added=added,
         details=details_value(data.get(DETAILS_KEY)),
         trigram=_parse_trigram(data.get(TYPE_TRIGRAM_KEY)),
+        description=_description(data.get("description")),
     )
+
+
+def _description(value: Any) -> str:
+    """La description d'un type : un texte, sans espaces au bord ; autre chose (écrit à la
+    main) n'en est pas une."""
+    return value.strip() if isinstance(value, str) else ""
 
 
 def dump_type(ctype: CartoType) -> str:

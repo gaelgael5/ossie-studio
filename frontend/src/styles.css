@@ -10792,3 +10792,10 @@ a.theme-row-label:hover {
 .wsdl-faults {
   margin-top: 8px;
 }
+
+/* La description d'un type, dans son Résumé (Gael, 13/12/2026) : les retours à la ligne
+   saisis sont gardés. */
+.carto-type-description-text {
+  margin: 0;
+  white-space: pre-wrap;
+}

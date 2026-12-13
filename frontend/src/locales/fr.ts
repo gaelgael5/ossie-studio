@@ -5242,6 +5242,9 @@ export const fr = {
     cartoTypeTab_properties: 'Propriétés',
     cartoTypeLabel: 'Libellé',
     cartoTypeLabelEdit: 'Modifier le libellé',
+    cartoTypeDescription: 'Description',
+    cartoTypeDescriptionNone: 'Pas de description.',
+    cartoTypeDescriptionPlaceholder: 'À quoi sert ce type, ce que ses objets représentent…',
     cartoTypeChangedElsewhere:
       'Ce type a été modifié ailleurs (compagnon, autre onglet) pendant que vous le modifiiez. Vos modifications sont gardées ; « Recharger » les abandonne et affiche la version enregistrée.',
     cartoTypeReload: 'Recharger',

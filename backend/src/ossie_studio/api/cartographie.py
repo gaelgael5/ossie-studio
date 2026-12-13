@@ -97,6 +97,8 @@ class TypeBody(BaseModel):
     # Trigramme du type (`x-trigram`, ticket 68e9dbd1) : obligatoire à l'ajout (refus
     # « carto_type_invalid », problème « type_trigram_required ») ; mis en majuscules.
     trigram: str = ""
+    # Sa description (Gael, 13/12/2026), facultative.
+    description: str = Field(default="", max_length=10_000)
 
 
 class CategoryBody(BaseModel):
@@ -355,6 +357,7 @@ def _candidate(body: TypeBody) -> CartoType:
         archimate=archimate,
         details=ordered_details(body.details) or None,
         trigram=normalized_trigram(body.trigram),
+        description=body.description.strip(),
     )
 
 
@@ -419,6 +422,8 @@ async def create_type(
 _TYPE_KEYS = {
     "$schema",
     "title",
+    # La description du type (Gael, 13/12/2026).
+    "description",
     ARCHIMATE_KEY,
     DETAILS_KEY,
     TYPE_TRIGRAM_KEY,
@@ -462,6 +467,7 @@ def _from_schema(slug: str, schema: dict[str, Any]) -> CartoType:
         # (ticket 2e089666).
         details=None if declared in (None, "") else ordered_details(declared),
         trigram=None if TYPE_TRIGRAM_KEY not in schema else str(trigram or ""),
+        description=str(schema.get("description") or "").strip(),
     )
 
 
@@ -506,6 +512,7 @@ def _detail(
     return {
         "slug": slug,
         "title": ctype.title,
+        "description": ctype.description,
         "archimate": ctype.archimate,
         # Trigramme du type (ticket 68e9dbd1) ; "" : aucun (type d'avant le ticket).
         "trigram": ctype.trigram or "",

@@ -2345,6 +2345,8 @@ export interface CartoTypeSummary {
 export interface CartoTypeDetail {
   slug: string
   title: string
+  /** Sa description (mot-clé `description` du schéma, Gael 13/12/2026) ; '' : aucune. */
+  description?: string
   archimate: string
   /** Trigramme du type (`x-trigram`, ticket 68e9dbd1) ; '' : aucun, à saisir dans la fiche. */
   trigram?: string
@@ -8296,7 +8298,11 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ content }),
     }),
-  createCartoType: (spaceId: string, branchId: string, body: { label: string; slug: string; archimate: string; details?: CartoDetails; trigram?: string }) =>
+  createCartoType: (
+    spaceId: string,
+    branchId: string,
+    body: { label: string; slug: string; archimate: string; details?: CartoDetails; trigram?: string; description?: string },
+  ) =>
     apiFetch<{ type: CartoTypeSummary; revision: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types`,
       { method: 'POST', body: JSON.stringify(body) },

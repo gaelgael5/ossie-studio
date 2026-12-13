@@ -74,6 +74,19 @@ describe('Ajouter un type — trigramme obligatoire (ticket 68e9dbd1)', () => {
     await waitFor(() => expect(onClose).toHaveBeenCalled())
     const created = calls.find((c) => c.method === 'POST' && c.path === `${BASE}/types`)
     expect(created?.body).toMatchObject({ archimate: 'ApplicationComponent', trigram: 'cmp' })
+    expect(created?.body).not.toHaveProperty('description')
+  })
+
+  it('la description part avec l’ajout ; vide, elle n’est pas envoyée (Gael, 13/12/2026)', async () => {
+    const { calls, onClose } = setup()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: /Composant applicatif/ }))
+    await user.type(screen.getByRole('textbox', { name: 'Trigramme' }), 'cmp')
+    await user.type(screen.getByRole('textbox', { name: 'Description' }), '  Les composants du SI.  ')
+    await user.click(screen.getByRole('button', { name: 'Ajouter' }))
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    const created = calls.find((c) => c.method === 'POST' && c.path === `${BASE}/types`)
+    expect(created?.body).toMatchObject({ trigram: 'cmp', description: 'Les composants du SI.' })
   })
 
   it('un refus du serveur sur le trigramme est montré sous le champ', async () => {

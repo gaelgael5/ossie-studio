@@ -59,7 +59,7 @@ const ARCHIMATE = 'x-archimate'
 // enregistrer depuis son écran (bug 62320c92). Il s'édite dans le bloc « Diagrammes
 // associables » du Résumé (ticket 2e089666).
 // `x-trigram` : le trigramme du type (ticket 68e9dbd1), saisi dans le Résumé.
-const TYPE_KEYS = new Set(['$schema', 'title', ARCHIMATE, 'type', 'properties', 'required', RELATIONS, 'x-details', TYPE_TRIGRAM_KEY])
+const TYPE_KEYS = new Set(['$schema', 'title', 'description', ARCHIMATE, 'type', 'properties', 'required', RELATIONS, 'x-details', TYPE_TRIGRAM_KEY])
 type Tab = 'summary' | 'properties' | 'relations' | 'imports' | 'producers'
 
 // La page d'aide du wiki de chaque onglet (ticket ba275df4).
@@ -585,6 +585,22 @@ function TypeEditor({
   const setLabel = (value: string) => {
     if (parsed.ok) setText(modelText({ ...parsed.model, title: value }))
   }
+  // La description du type (Gael, 13/12/2026 : « j'ai besoin d'un champ description sur les
+  // types ») : mot-clé `description` du schéma, enregistrée avec le reste ; vide, la clé est
+  // retirée (le serveur ne l'écrit pas, et un type sans description garde ses octets).
+  // Le schéma en cours fait foi : sans la clé, pas de description (reprendre celle du serveur
+  // ferait revenir le texte qu'on vient d'effacer).
+  const description = parsed.ok
+    ? typeof parsed.model.description === 'string'
+      ? parsed.model.description
+      : ''
+    : (detail.description ?? '')
+  const setDescription = (value: string) => {
+    if (!parsed.ok) return
+    const { description: _previous, ...rest } = parsed.model
+    void _previous
+    setText(modelText(value ? { ...rest, description: value } : rest))
+  }
   const [labelDraft, setLabelDraft] = useState<string | null>(null)
   // Échap referme le champ : le blur que le navigateur peut émettre au retrait du
   // champ ne doit pas valider la saisie abandonnée.
@@ -794,6 +810,27 @@ function TypeEditor({
       {tab === 'summary' ? (
         <>
           <ArchimateBand info={info} archimate={detail.archimate} title={title} />
+          <section className="panel stack carto-type-description" aria-label={t('cartoTypeDescription')}>
+            <label className="field-label" htmlFor="carto-type-description">
+              {t('cartoTypeDescription')}
+            </label>
+            {readOnly || !parsed.ok ? (
+              description.trim() ? (
+                <p className="carto-type-description-text">{description}</p>
+              ) : (
+                <p className="muted small">{t('cartoTypeDescriptionNone')}</p>
+              )
+            ) : (
+              <textarea
+                id="carto-type-description"
+                className="input"
+                rows={3}
+                value={description}
+                placeholder={t('cartoTypeDescriptionPlaceholder')}
+                onChange={(e) => setDescription(e.target.value)}
+              />
+            )}
+          </section>
           <section className="panel carto-type-trigram" aria-label={t('cartoTrigram')}>
             <TypeTrigramField
               id="carto-type-trigram"
