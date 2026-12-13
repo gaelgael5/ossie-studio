@@ -664,13 +664,14 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
     expect(JSON.parse(calls.find((c) => c.method === 'PUT')!.body!).documentation).toBe(markdown)
   })
 
-  it('relations en lecture seule : la ligne ouvre la relation, le nom ouvre le panneau de règle (critère 8 ; ticket 12892431)', async () => {
+  it('relations en lecture seule : la ligne déplie, le nom ouvre le panneau de règle, › ouvre la relation (critère 8 ; ticket 12892431 ; Gael 13/12/2026)', async () => {
     const calls = setup('/cartographie/objets/processus-de-vente/PRC-PRISE-COMMANDE')
-    const row = await screen.findByRole('link', { name: 'Accès Commande' })
+    const row = await screen.findByRole('button', { name: 'Accès vers Commande : 1 relation' })
     expect(within(row).getByText('écriture')).toBeInTheDocument()
     expect(within(row).queryByRole('textbox')).not.toBeInTheDocument()
     const pickUser = userEvent.setup()
-    await pickUser.click(within(row).getByRole('button', { name: 'Règle de la relation vers Commande' }))
+    await pickUser.click(row)
+    await pickUser.click(screen.getByRole('button', { name: 'Règle de la relation vers Écrit la commande' }))
     const panel = await screen.findByRole('complementary', { name: 'Règle : Accès → Commande' })
     // Les liens vers l'objet cible et la relation sont repris dans le panneau.
     expect(within(panel).getByRole('link', { name: 'Ouvrir Commande' })).toHaveAttribute('href', '/cartographie/objets/document-metier/OBJ-COMMANDE')
@@ -684,21 +685,21 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
     expect(put.computed).toEqual([{ property: 'acces', template: '"Read"', mode: 'chaque_enregistrement' }])
     await pickUser.click(within(panel).getByRole('button', { name: 'Fermer' }))
     const user = userEvent.setup()
-    await user.click(row)
+    await user.click(screen.getByRole('button', { name: 'Ouvrir la relation Écrit la commande' }))
     expect(await screen.findByRole('heading', { name: 'Fiche REL-ECRIT-COMMANDE' })).toBeInTheDocument()
   })
 
-  it('l’œil d’une relation déplie la description de la relation, sans ouvrir la relation (ticket 710c0d8c)', async () => {
+  it('un clic sur une relation dépliée montre sa description, sans ouvrir la relation (ticket 710c0d8c ; Gael 13/12/2026)', async () => {
     setup('/cartographie/objets/processus-de-vente/PRC-PRISE-COMMANDE')
-    const row = await screen.findByRole('link', { name: 'Accès Commande' })
     const user = userEvent.setup()
-    const eye = within(row).getByRole('button', { name: 'Voir la description de la relation vers Commande' })
+    await user.click(await screen.findByRole('button', { name: 'Accès vers Commande : 1 relation' }))
+    const eye = screen.getByRole('button', { name: 'Voir la description de la relation vers Écrit la commande' })
     expect(eye).toHaveAttribute('aria-expanded', 'false')
     await user.click(eye)
     // La description de la relation, pas celle de l'objet lié (correction de Gael du 30/11).
     expect(await screen.findByRole('textbox', { name: 'éditeur Description de Écrit la commande' })).toHaveValue('Flux **d’écriture**')
     expect(screen.queryByRole('heading', { name: 'Fiche REL-ECRIT-COMMANDE' })).not.toBeInTheDocument()
-    await user.click(within(row).getByRole('button', { name: 'Cacher la description de la relation vers Commande' }))
+    await user.click(screen.getByRole('button', { name: 'Cacher la description de la relation vers Écrit la commande' }))
     expect(screen.queryByRole('textbox', { name: 'éditeur Description de Écrit la commande' })).not.toBeInTheDocument()
   })
 

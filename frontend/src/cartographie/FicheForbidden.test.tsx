@@ -102,7 +102,9 @@ describe('Fiche refusée sans droit de voir son type (ticket 11e4a372)', () => {
   it('fiche d’une Application : la relation vers le Serveur apparaît, ouvrir le Serveur montre le toast', async () => {
     const user = userEvent.setup()
     const calls = setup(['/cartographie/objets/application/APP-A'])
-    await user.click(await screen.findByRole('button', { name: 'Règle de la relation vers Serveur caché' }))
+    // Les relations sont regroupées par objet lié : la ligne se déplie (Gael, 13/12/2026).
+    await user.click(await screen.findByRole('button', { name: 'Flux vers Serveur caché : 1 relation' }))
+    await user.click(screen.getByRole('button', { name: 'Règle de la relation vers Flux' }))
     const panel = await screen.findByRole('complementary')
     await user.click(within(panel).getByRole('link', { name: 'Ouvrir Serveur caché' }))
     expect(await screen.findByText("Vous n'avez pas les droits")).toBeInTheDocument()

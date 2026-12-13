@@ -225,7 +225,9 @@ describe('Cartographie — relations (ticket b58a0a13)', () => {
   it('fiche de la relation : passer à « lecture », le retour ramène à l’objet (critère 4)', async () => {
     const calls = setup('/cartographie/objets/processus/PRC-PRISE-COMMANDE')
     const user = userEvent.setup()
-    await user.click(await screen.findByRole('link', { name: 'Accès Commande' }))
+    // Regroupées par objet lié (Gael, 13/12/2026) : la ligne se déplie, › ouvre la relation.
+    await user.click(await screen.findByRole('button', { name: 'Accès vers Commande : 1 relation' }))
+    await user.click(screen.getByRole('button', { name: 'Ouvrir la relation Écrit la commande' }))
     expect(await screen.findByRole('heading', { name: 'Écrit la commande' })).toBeInTheDocument()
     await startEditing()
     const band = screen.getByRole('region', { name: 'Source et cible' })
@@ -239,7 +241,7 @@ describe('Cartographie — relations (ticket b58a0a13)', () => {
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
     expect(JSON.parse(calls.find((c) => c.method === 'PUT')!.body!).properties).toEqual({ acces: 'Read' })
     await user.click(await screen.findByRole('link', { name: '← Prise de commande' }))
-    const row = await screen.findByRole('link', { name: 'Accès Commande' })
+    const row = await screen.findByRole('button', { name: 'Accès vers Commande : 1 relation' })
     expect(within(row).getByText('lecture')).toBeInTheDocument()
   })
 

@@ -4443,6 +4443,61 @@ td.cell-error {
 .carto-relations {
   gap: 8px;
 }
+/* Huit lignes visibles, le reste par la barre de défilement (Gael, 13/12/2026). Une ligne a
+   une hauteur fixe (58px : deux lignes de texte, marges, bordure ; 57px mesurés dans
+   Chromium), séparée de 6px : la zone tient exactement huit lignes repliées. */
+.carto-relation-groups {
+  gap: 6px;
+  max-height: calc(8 * 58px + 7 * 6px);
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.carto-relation-group {
+  min-height: 58px;
+  box-sizing: border-box;
+}
+.carto-relation-group.open {
+  border-color: var(--primary);
+}
+.carto-relation-caret {
+  color: var(--muted);
+  width: 1em;
+  text-align: center;
+}
+.carto-relation-elements {
+  gap: 4px;
+  margin: 4px 0 4px 18px;
+}
+.carto-relation-element {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+  padding: 4px 8px;
+  cursor: pointer;
+}
+.carto-relation-element:hover,
+.carto-relation-element:focus-visible,
+.carto-relation-element.open {
+  border-style: solid;
+  border-color: var(--primary);
+}
+.carto-relation-element.selected {
+  background: var(--chip-bg);
+}
+.menu-popover.menu-popover-left {
+  left: 0;
+  right: auto;
+}
+.carto-rel-objects-list {
+  max-height: 320px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
 .carto-relation-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) auto auto;
