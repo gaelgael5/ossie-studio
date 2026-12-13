@@ -13,6 +13,7 @@ import {
   contractId,
   linkAnchors,
   linkPath,
+  neighbourhood,
 } from './RawApplication'
 import { RawModulePreview } from './RawModulePreview'
 
@@ -100,18 +101,21 @@ function wrap(node: React.ReactNode) {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('Vue « Application » — interactions', () => {
+  // Vue d'ensemble (aucun module choisi) : depuis le ticket 4896fcb6, un module choisi
+  // réduit la vue à ses voisins directs (voir plus bas).
   it('clic sur un bloc : aperçu ; clic sur « n classes » : menu de gauche', async () => {
     vi.stubGlobal('fetch', vi.fn(() => ok(APP)))
     const onSelect = vi.fn()
     const onOpenClasses = vi.fn()
     wrap(
-      <RawApplication spaceId="s1" branchId="b1" slug="app" selected={APP.modules[0].file} onSelect={onSelect}
-        onOpenClasses={onOpenClasses} />,
+      <RawApplication spaceId="s1" branchId="b1" slug="app" selected="" onSelect={onSelect}
+        onOpenClasses={onOpenClasses} onOverview={() => {}} />,
     )
     const user = userEvent.setup()
     const api = await screen.findByRole('button', { name: 'Module Api' })
-    expect(api).toHaveAttribute('aria-pressed', 'true')
+    expect(api).toHaveAttribute('aria-pressed', 'false')
     expect(screen.getByText(/Couche raw/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Vue d’ensemble' })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Module Domain' }))
     expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ title: 'Domain' }))
     await user.click(screen.getByRole('link', { name: /9 classe\(s\) de Infra/ }))
@@ -121,6 +125,84 @@ describe('Vue « Application » — interactions', () => {
     expect(screen.getByRole('link', { name: /9 objet\(s\) de Database/ })).toBeInTheDocument()
     // Bloc du contrat : opérations reliées au code (ticket 90ed0967).
     expect(screen.getByText('3 / 14 opérations reliées au code')).toBeInTheDocument()
+  })
+})
+
+/** Les modules de APP avec leurs dépendants, comme le serveur les donne. */
+function withDependents(app: RawApplicationData): RawApplicationData {
+  return {
+    ...app,
+    modules: app.modules.map((m) => ({
+      ...m,
+      dependents: app.modules.filter((o) => o.dependencies.some((d) => d.id === m.id)).map((o) => o.id),
+    })),
+  }
+}
+
+describe('Module choisi : lui et ses voisins directs (ticket 4896fcb6)', () => {
+  const FULL = withDependents(APP)
+  const titles = (app: RawApplicationData) => app.modules.map((m) => m.title).sort()
+
+  it('un saut dans les deux sens, rien d’autre ; des voisins, seul le lien avec lui', () => {
+    const view = neighbourhood(FULL, 'module-application.schema.yaml')
+    // Application dépend de Domain et Infra ; Api dépend de lui. Worker, Database et Tests
+    // (qui dépend d'Api et de Domain, pas de lui) ne sont pas ses voisins.
+    expect(titles(view)).toEqual(['Api', 'Application', 'Domain', 'Infra'])
+    const deps = Object.fromEntries(view.modules.map((m) => [m.title, m.dependencies.map((d) => d.id)]))
+    expect(deps.Api).toEqual(['module-application.schema.yaml'])
+    expect(deps.Infra).toEqual([])
+    expect(deps.Application).toEqual(['module-domain.schema.yaml', 'module-infra.schema.yaml'])
+    // Sans route HTTP, aucun contrat ne lui est relié.
+    expect(view.contracts).toEqual([])
+    expect(neighbourhood(FULL, 'module-api.schema.yaml').contracts).toEqual(APP.contracts)
+    // Module inconnu (lien ancien) : la vue d'ensemble.
+    expect(neighbourhood(FULL, 'module-absent.schema.yaml')).toBe(FULL)
+  })
+
+  it('dessin réduit, module marqué, contrat relié à lui seul ; « Vue d’ensemble »', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => ok(FULL)))
+    const onOverview = vi.fn()
+    wrap(
+      <RawApplication spaceId="s1" branchId="b1" slug="app" selected="module-api.schema.yaml" onSelect={() => {}}
+        onOpenClasses={() => {}} onOverview={onOverview} />,
+    )
+    const user = userEvent.setup()
+    expect(await screen.findByRole('button', { name: 'Module Api' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByText('Module Api et ses voisins directs')).toBeInTheDocument()
+    const shown = screen.getAllByRole('button', { name: /^Module / }).map((b) => b.getAttribute('aria-label')).sort()
+    expect(shown).toEqual(['Module Api', 'Module Application', 'Module Domain', 'Module Tests'])
+    // Liens : ceux qui touchent Api, pas Application → Domain.
+    const links = screen.getAllByRole('button', { name: /^Lien / }).map((b) => b.getAttribute('aria-label')).sort()
+    expect(links).toEqual(['Lien Api → Application', 'Lien Api → Domain', 'Lien Tests → Api'])
+    expect(document.querySelectorAll('.raw-app-edge.contract')).toHaveLength(1)
+    await user.click(screen.getByRole('button', { name: 'Vue d’ensemble' }))
+    expect(onOverview).toHaveBeenCalledTimes(1)
+  })
+
+  it('aperçu : « Voir le contrat reconstruit » ouvre le contrat du module', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() =>
+        ok({ ...mod('Api', 'web'), code_contract: 'module-api.code.openapi.yaml', dependents: [], entry_points: [], classes: [] }),
+      ),
+    )
+    const onOpenContract = vi.fn()
+    wrap(
+      <RawModulePreview spaceId="s1" branchId="b1" slug="app" file="module-api.schema.yaml" onCollapse={() => {}}
+        onOpenContract={onOpenContract} />,
+    )
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Voir le contrat reconstruit' }))
+    expect(onOpenContract).toHaveBeenCalledWith('module-api.code.openapi.yaml')
+  })
+
+  it('aperçu d’un module sans contrat reconstruit : pas de lien', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => ok({ ...mod('Domain', 'library'), dependents: [], entry_points: [], classes: [] })))
+    wrap(
+      <RawModulePreview spaceId="s1" branchId="b1" slug="app" file="module-domain.schema.yaml" onCollapse={() => {}}
+        onOpenContract={() => {}} />,
+    )
+    expect(await screen.findByText('src/Domain/Domain.csproj')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Voir le contrat reconstruit' })).not.toBeInTheDocument()
   })
 })
 
@@ -235,7 +317,7 @@ describe('Ancres des liens (ticket a1fd0663)', () => {
       ),
     }
     vi.stubGlobal('fetch', routes(withAnchor, []))
-    wrap(<RawApplication spaceId="s1" branchId="b1" slug="app" selected="" onSelect={() => {}} onOpenClasses={() => {}} />)
+    wrap(<RawApplication spaceId="s1" branchId="b1" slug="app" selected="" onSelect={() => {}} onOpenClasses={() => {}} onOverview={() => {}} />)
     await screen.findByRole('button', { name: 'Lien Api → Domain' })
     const top = anchorPoint(domain, { side: 'top', at: 0.5 })
     expect(end(edgePath())).toEqual([top.x, top.y])
@@ -246,7 +328,7 @@ describe('Ancres des liens (ticket a1fd0663)', () => {
     vi.stubGlobal('fetch', fetch)
     // Ticket aa63e0f2 : l'écriture relit aussi le compteur du brouillon de l'en-tête.
     const invalidated = vi.spyOn(QueryClient.prototype, 'invalidateQueries')
-    wrap(<RawApplication spaceId="s1" branchId="b1" slug="app" selected="" onSelect={() => {}} onOpenClasses={() => {}} />)
+    wrap(<RawApplication spaceId="s1" branchId="b1" slug="app" selected="" onSelect={() => {}} onOpenClasses={() => {}} onOverview={() => {}} />)
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: 'Lien Api → Domain' }))
     expect(screen.getByRole('button', { name: 'Lien Api → Domain' })).toHaveAttribute('aria-pressed', 'true')
@@ -279,7 +361,7 @@ describe('Ancres des liens (ticket a1fd0663)', () => {
     }
     const fetch = routes(withAnchor, ['sources:collect'])
     vi.stubGlobal('fetch', fetch)
-    wrap(<RawApplication spaceId="s1" branchId="b1" slug="app" selected="" onSelect={() => {}} onOpenClasses={() => {}} />)
+    wrap(<RawApplication spaceId="s1" branchId="b1" slug="app" selected="" onSelect={() => {}} onOpenClasses={() => {}} onOverview={() => {}} />)
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: 'Lien Api → Domain' }))
     await user.click(screen.getByRole('button', { name: 'Ancre calculée' }))
@@ -291,7 +373,7 @@ describe('Ancres des liens (ticket a1fd0663)', () => {
 
   it('sans le droit de collecter : le lien se sélectionne, sans poignée ni ancre', async () => {
     vi.stubGlobal('fetch', routes(APP, ['sources:read']))
-    wrap(<RawApplication spaceId="s1" branchId="b1" slug="app" selected="" onSelect={() => {}} onOpenClasses={() => {}} />)
+    wrap(<RawApplication spaceId="s1" branchId="b1" slug="app" selected="" onSelect={() => {}} onOpenClasses={() => {}} onOverview={() => {}} />)
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: 'Lien Api → Domain' }))
     expect(screen.getByRole('group', { name: 'Lien Api → Domain' })).toBeInTheDocument()
@@ -331,7 +413,7 @@ describe('Glisser une poignée (ticket a1fd0663)', () => {
   it('lâchée sur une ancre du même bloc, la poignée s’y accroche ; ailleurs, retour', async () => {
     const fetch = routes(['sources:collect'])
     vi.stubGlobal('fetch', fetch)
-    wrap(<RawApplication spaceId="s1" branchId="b1" slug="app" selected="" onSelect={() => {}} onOpenClasses={() => {}} />)
+    wrap(<RawApplication spaceId="s1" branchId="b1" slug="app" selected="" onSelect={() => {}} onOpenClasses={() => {}} onOverview={() => {}} />)
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: 'Lien Api → Domain' }))
     const layout = applicationLayout(APP)

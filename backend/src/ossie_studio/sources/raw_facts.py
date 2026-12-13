@@ -48,6 +48,7 @@ from ossie_studio.sources.explorer import (
     _summarize,
     anchors_of,
     build_source_entries,
+    code_contracts,
     contracts_of,
     docs_of,
     function_counts,
@@ -443,13 +444,23 @@ class IndexedSource:
                 for d in facts(DOCS_INDEX, "docs") or []
             ],
             contracts=sorted(
-                (
-                    ExplorerContract(
-                        c[0], c[1], c[2], c[3], int(c[4]), str(c[5]) if len(c) > 5 else kind.format
-                    )
-                    for kind in COPY_KINDS.values()
-                    for c in facts(kind.index, "contracts") or []
-                ),
+                [
+                    *(
+                        ExplorerContract(
+                            c[0],
+                            c[1],
+                            c[2],
+                            c[3],
+                            int(c[4]),
+                            str(c[5]) if len(c) > 5 else kind.format,
+                        )
+                        for kind in COPY_KINDS.values()
+                        for c in facts(kind.index, "contracts") or []
+                    ),
+                    # Contrats reconstruits depuis le code (ticket 4896fcb6) : par leur
+                    # nom, sans fait propre (voir `code_contracts`).
+                    *code_contracts(raw, schemas),
+                ],
                 key=lambda c: c.path,
             ),
             diagrams=self.diagrams(),

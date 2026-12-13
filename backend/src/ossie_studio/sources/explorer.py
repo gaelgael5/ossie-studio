@@ -43,6 +43,12 @@ from ossie_studio.parsers.conventions import (
 )
 from ossie_studio.parsers.diagrams import DIAGRAMS_DIR, DiagramFacts, analyze_copy
 from ossie_studio.parsers.markdown import DOCS_INDEX, parse_docs_index
+from ossie_studio.sources.code_contracts import (
+    CODE_CONTRACT_SUFFIX,
+    SOURCE_CONTRACT,
+    is_code_contract,
+)
+from ossie_studio.sources.code_contracts import ORIGIN as CODE_ORIGIN
 from ossie_studio.sources.collect_core import (
     RAW_DIR,
     TECH_MANIFEST_NAME,
@@ -309,6 +315,13 @@ class ExplorerContract:
     version: str
     operations: int
     format: str = "openapi"
+    # Contrat reconstruit depuis le code (ticket 4896fcb6) : `origin` vaut « code »,
+    # `path` est le nom du fichier à la racine de raw (`<clé du module>.code.openapi.yaml`,
+    # jamais sous `contracts/` ni dans `contracts-index.yaml`, décision de a3be8bb0),
+    # `module` le fichier schéma de son module ("" hors module) et `source` le fichier de
+    # projet du module. Il reste au format « openapi » : il s'ouvre comme un contrat déposé.
+    origin: str = ""
+    module: str = ""
 
 
 # Un diagramme PlantUML ou Mermaid collecté (ticket ee2949c2) : les faits de sa copie
@@ -816,6 +829,48 @@ def contracts_of(text: str, fmt: str = "openapi") -> list[ExplorerContract]:
     ]
 
 
+def code_contracts(
+    names: Iterable[str], schemas: Iterable[tuple[str, SchemaSummary]]
+) -> list[ExplorerContract]:
+    """Les contrats reconstruits depuis le code (ticket a3be8bb0), d'après les seuls noms
+    des fichiers de raw : `<clé du module>.code.openapi.yaml` et, hors module,
+    `source.code.openapi.yaml`. Leur module donne titre et fichier de projet.
+
+    Ticket 4896fcb6 (Gael, 13/12/2026) : « que les contrats construits à partir des
+    classes soient identifiables en sélectionnant un type ». Lus par le nom et non par
+    un fait de l'index : ces fichiers n'en ont aucun (`raw_facts.file_facts`), et en
+    ajouter un demandait de recalculer les faits de tout raw (nouvelle version
+    d'extraction), réindexation que Gael se réserve. Sans le contenu, le nombre
+    d'opérations est inconnu (`operations` à 0, montré seulement à l'ouverture)."""
+    modules = {
+        name[: -len(SCHEMA_SUFFIX)]: (name, summary)
+        for name, summary in schemas
+        if summary.module is not None
+    }
+    out: list[ExplorerContract] = []
+    for name in names:
+        if not is_code_contract(name):
+            continue
+        key = name[: -len(CODE_CONTRACT_SUFFIX)]
+        found = modules.get(key)
+        if found is None and name != SOURCE_CONTRACT:
+            # Module disparu de raw : le contrat sera retiré à la collecte suivante.
+            continue
+        file, summary = found if found is not None else ("", None)
+        out.append(
+            ExplorerContract(
+                path=name,
+                source=summary.module.project if summary and summary.module else "",
+                title=summary.title if summary else "",
+                version="",
+                operations=0,
+                origin=CODE_ORIGIN,
+                module=file,
+            )
+        )
+    return out
+
+
 def _read_diagrams(raw_dir: Path) -> list[ExplorerDiagram]:
     """Les diagrammes de `raw/diagrams/`, relus dans leurs copies."""
     base = raw_dir / DIAGRAMS_DIR
@@ -852,7 +907,16 @@ def _diagram_folder(mode: str, diagram: ExplorerDiagram) -> str:
 def _contract_folder(mode: str, contract: ExplorerContract) -> str:
     """Le dossier de la copie est celui de ses schémas en arborescence d'origine
     (son chemin sous `contracts/` le porte déjà) ; dans les autres modes, le
-    dossier du parseur du contrat (`openapi`, `graphql`, `wsdl`, `avro`)."""
+    dossier du parseur du contrat (`openapi`, `graphql`, `wsdl`, `avro`).
+
+    Un contrat reconstruit (ticket 4896fcb6) va dans le dossier du fichier de projet
+    de son module, là où mène « n classes » de la vue Application (Gael : « Si je
+    clique sur le lien avec les classes je ne vois pas le contrat ») ; hors module, à
+    la racine ; dans les autres modes, dans le dossier de sa famille."""
+    if contract.origin == CODE_ORIGIN:
+        if mode in ("kind", "parser"):
+            return FAMILY_OPENAPI_CODE
+        return _dirname(contract.source)
     if mode in ("kind", "parser"):
         return contract.format or CONTRACTS_FOLDER
     return _dirname(contract.path)
@@ -980,7 +1044,13 @@ def collect_source_entries(workdir: Path, slug: str) -> SourceEntries:
         anchors=lambda name: view_anchors(source_dir / VIEWS_DIR / _view_name(name)),
         functions=lambda name: extend_counts(raw_dir / _extend_name(name)),
         documents=_read_docs(raw_dir),
-        contracts=_read_contracts(raw_dir),
+        contracts=sorted(
+            [
+                *_read_contracts(raw_dir),
+                *code_contracts((p.name for p in raw_dir.iterdir() if p.is_file()), schemas),
+            ],
+            key=lambda c: c.path,
+        ),
         diagrams=_read_diagrams(raw_dir),
     )
     return build_source_entries(slug, meta, layer)
@@ -1155,7 +1225,7 @@ def subtree_file_counts(index: SourceIndex, family: str = "") -> dict[str, int]:
         else:
             own = sum(1 for o in folder.objects if object_family(o) == family)
             # Le contrat complet est de la famille de son format.
-            own += sum(1 for c in folder.contracts if c.format == family)
+            own += sum(1 for c in folder.contracts if contract_family(c) == family)
         if not own:
             continue
         current: str | None = path
@@ -1206,6 +1276,9 @@ FAMILY_OPENAPI = "openapi"
 FAMILY_GRAPHQL = "graphql"
 FAMILY_WSDL = "wsdl"
 FAMILY_AVRO = "avro"  # ticket a4aa2865
+# Contrats reconstruits depuis le code (ticket 4896fcb6) : famille à part de
+# « openapi », réservée aux contrats déposés ; aucun objet n'en est.
+FAMILY_OPENAPI_CODE = "openapi-code"
 FAMILY_MARKDOWN = "markdown"  # les documents : aucun objet n'en est
 # Les diagrammes (ticket ee2949c2) : aucun objet n'en est non plus.
 FAMILY_PLANTUML = "plantuml"
@@ -1214,12 +1287,21 @@ DIAGRAM_FAMILIES = (FAMILY_PLANTUML, FAMILY_MERMAID)
 FAMILIES = (
     FAMILY_SCHEMA,
     FAMILY_OPENAPI,
+    FAMILY_OPENAPI_CODE,
     FAMILY_GRAPHQL,
     FAMILY_WSDL,
     FAMILY_AVRO,
     FAMILY_MARKDOWN,
     *DIAGRAM_FAMILIES,
 )
+
+
+def contract_family(contract: ExplorerContract) -> str:
+    """La famille d'un contrat : son format, sauf un contrat reconstruit depuis le code
+    (ticket 4896fcb6), de sa propre famille. Gael (13/12/2026) : « que les contrats
+    construits à partir des classes soient identifiables en sélectionnant un type :
+    "Contrat OpenAPI auto-buildé" »."""
+    return FAMILY_OPENAPI_CODE if contract.origin == CODE_ORIGIN else contract.format
 
 
 def object_family(obj: ExplorerObject) -> str:
@@ -1320,7 +1402,7 @@ def contract_matches(contract: ExplorerContract, criteria: SearchCriteria) -> bo
         or criteria.hide_excluded
     ):
         return False
-    if criteria.family and contract.format != criteria.family:
+    if criteria.family and contract_family(contract) != criteria.family:
         return False
     fields = (contract.source, contract.title, contract.version, contract.path)
     return text_matches(words, fields)

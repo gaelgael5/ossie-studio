@@ -71,6 +71,7 @@ from ossie_studio.sources.class_layouts import (
     read_class_layout,
     store_class_layout,
 )
+from ossie_studio.sources.code_contracts import ORIGIN as CODE_ORIGIN
 from ossie_studio.sources.curation import is_schema_file
 from ossie_studio.sources.diagrams import diagram_raw_path, search_diagrams
 from ossie_studio.sources.draft_changes import asset_names, group_changes
@@ -163,13 +164,20 @@ def _document_payload(doc: ExplorerDocument) -> dict[str, object]:
 
 
 def _contract_payload(contract: ExplorerContract) -> dict[str, object]:
+    code = contract.origin == CODE_ORIGIN
     return {
         "path": contract.path,
         "source": contract.source,
         "title": contract.title,
         "version": contract.version,
-        "operations": contract.operations,
+        # Contrat reconstruit (ticket 4896fcb6) : nombre inconnu sans relire le fichier
+        # (voir `explorer.code_contracts`) ; None plutôt qu'un zéro qui mentirait.
+        "operations": None if code else contract.operations,
         "format": contract.format,
+        # « code » pour un contrat reconstruit depuis le code, et le fichier schéma de
+        # son module ("" hors module) : l'écran le nomme (ticket 4896fcb6).
+        "origin": contract.origin,
+        "module": contract.module,
     }
 
 
@@ -1091,7 +1099,10 @@ async def get_explorer_contract(
     contract = next((c for c in entries.contracts if c.path == path), None) if entries else None
     if entries is None or contract is None:
         raise ApiError("raw_explorer_object_not_found", status_code=404, file=path)
-    text = await raw_text(conn, space_id, slug, f"{CONTRACTS_DIR}/{path}")
+    # Un contrat reconstruit depuis le code (ticket 4896fcb6) est à la racine de raw, à
+    # côté des fichiers de son module, pas sous `contracts/` (décision de a3be8bb0).
+    code = contract.origin == CODE_ORIGIN
+    text = await raw_text(conn, space_id, slug, path if code else f"{CONTRACTS_DIR}/{path}")
     if text is None:
         raise ApiError("raw_explorer_object_not_found", status_code=404, file=path)
     if contract.format != "openapi":
@@ -1103,13 +1114,15 @@ async def get_explorer_contract(
     readable = None
     if doc is not None:
         present = {o.file for o in entries.objects}
-        files = {
-            name: file
-            for name, file in schema_files_of(contract.source, doc).items()
-            if file in present
-        }
+        # Les objets d'un contrat reconstruit sont des copies des schémas raw, sous un
+        # nom de composant : aucun découpage à retrouver, pas de lien vers un fichier.
+        found = {} if code else schema_files_of(contract.source, doc)
+        files = {name: file for name, file in found.items() if file in present}
         readable = readable_contract(doc, files)
-    return {**_contract_payload(contract), "yaml": text, "readable": readable}
+    payload = _contract_payload(contract)
+    if code and readable is not None:
+        payload["operations"] = len(readable["operations"])
+    return {**payload, "yaml": text, "readable": readable}
 
 
 @router.get("/{slug}/diagram")

@@ -41,7 +41,13 @@ import { RawClassDiagram } from './RawClassDiagram'
 import { RawGraph } from './RawGraph'
 import { RawDocumentPage, RawExclusive } from './RawExclusive'
 import { RawReadOnlyContext } from './rawReadOnly'
-import { CONTRACT_GLYPHS, RawContractPage, fullContractName, isContractSelection } from './RawContractPage'
+import {
+  CONTRACT_GLYPHS,
+  RawContractPage,
+  contractFamily,
+  fullContractName,
+  isContractSelection,
+} from './RawContractPage'
 import { DIAGRAM_GLYPHS, RawDiagramPage, diagramName, isDiagramSelection } from './RawDiagramPage'
 import { ExposedBadges, useContratExposures } from '../contrats/Exposure'
 import {
@@ -629,7 +635,7 @@ export function RawExplorer({
   // les noms des contrats d'origine) ; le serveur applique déjà la famille.
   const shownContracts = searching
     ? (results.data?.contracts ?? [])
-    : (folder.data?.contracts ?? []).filter((c) => !familyFilter || (c.format ?? 'openapi') === familyFilter)
+    : (folder.data?.contracts ?? []).filter((c) => !familyFilter || contractFamily(c) === familyFilter)
   // Diagrammes (ticket ee2949c2) : de la famille de leur format.
   const shownDiagrams: DiagramEntry[] = searching
     ? diagramSearch
@@ -1001,6 +1007,8 @@ export function RawExplorer({
                   <option value="schema">{t('rawFamily.schema')}</option>
                   <option value="markdown">{t('rawFamily.markdown')}</option>
                   <option value="openapi">{t('rawFamily.openapi')}</option>
+                  {/* Ticket 4896fcb6 : les contrats reconstruits depuis le code, à part. */}
+                  <option value="openapi-code">{t('rawFamily.openapi-code')}</option>
                   <option value="graphql">{t('rawFamily.graphql')}</option>
                   <option value="wsdl">{t('rawFamily.wsdl')}</option>
                   <option value="avro">{t('rawFamily.avro')}</option>
@@ -1178,8 +1186,17 @@ export function RawExplorer({
                 branchId={branchId}
                 slug={sourceSlug}
                 selected={moduleParam}
-                onSelect={(m) => go({ module: m.file }, true)}
+                // Comme le module choisi dans l'arbre de gauche, et l'aperçu s'ouvre même
+                // replié : replié, le clic ne montrait rien (Gael, 13/12/2026, ticket
+                // 4896fcb6 : « Les modules ne sont pas cliquables »).
+                // Le dossier du module n'existe qu'en arborescence d'origine : ailleurs, son
+                // absence ferait revenir à la racine et quitter la vue.
+                onSelect={(m) => {
+                  togglePreview(true)
+                  go({ module: m.file, ...(mode === 'origin' ? { path: m.folder || null } : {}), sel: null })
+                }}
                 onOpenClasses={(m) => go({ view: null, module: null, path: m.folder || null, sel: null })}
+                onOverview={() => go({ module: null })}
               />
             ) : (
               <div className="empty-note">{t('rawAppNone')}</div>
@@ -1343,6 +1360,7 @@ export function RawExplorer({
             slug={sourceSlug}
             file={moduleParam}
             onCollapse={() => togglePreview(false)}
+            onOpenContract={(contract) => go({ open: contract, sel: null })}
           />
         ) : previewOpen && current?.collected ? (
           <RawPreview
@@ -1673,10 +1691,16 @@ function Tiles({
                   </span>
                 ) : null}
                 <span className="raw-tile-sub">
-                  {[c.title, c.version].filter(Boolean).join(' · ')}
+                  {c.origin === 'code' && !c.module
+                    ? t('rawCodeContractNoModule')
+                    : [c.title, c.version].filter(Boolean).join(' · ')}
                 </span>
                 <span className="raw-tile-sub">
-                  {t('rawContractTileSub', { count: c.operations })}
+                  {/* Reconstruit depuis le code (ticket 4896fcb6) : nommé par son module, le
+                      nombre d'opérations ne se compte qu'à l'ouverture. */}
+                  {c.operations === null
+                    ? t('rawCodeContractTileSub')
+                    : t('rawContractTileSub', { count: c.operations })}
                 </span>
                 {exposedBy?.(c.source)?.length ? (
                   <span className="raw-badges">
@@ -1931,7 +1955,11 @@ function ListView({
                 <ExposedBadges exposures={exposedBy?.(c.source)?.filter((e) => e.kind === 'version')} />
               </td>
               <td className="muted">{t('rawKindContract')}</td>
-              <td className="muted">{t('rawContractTileSub', { count: c.operations })}</td>
+              <td className="muted">
+                {c.operations === null
+                  ? t('rawCodeContractTileSub')
+                  : t('rawContractTileSub', { count: c.operations })}
+              </td>
               <td className="mono">{c.source}</td>
               <td />
               <td />

@@ -46,8 +46,27 @@ export function fullContractName(path: string): string | null {
   return FULL_CONTRACT_NAMES.find((n) => path.endsWith(n.name))?.name ?? null
 }
 
+/** Suffixe du contrat OpenAPI reconstruit depuis le code (ticket a3be8bb0) :
+ * `<clé du module>.code.openapi.yaml`, à la racine de raw. */
+export const CODE_CONTRACT_SUFFIX = '.code.openapi.yaml'
+
+/** Un contrat reconstruit depuis le code (ticket 4896fcb6) : un nom de fichier sans dossier. */
+export function isCodeContract(path: string): boolean {
+  return path.endsWith(CODE_CONTRACT_SUFFIX) && !path.includes('/')
+}
+
+// Ticket 4896fcb6 : sans lui, le contrat reconstruit s'ouvrait comme un document markdown.
 export function isContractSelection(sel: string): boolean {
-  return fullContractName(sel) !== null
+  return fullContractName(sel) !== null || isCodeContract(sel)
+}
+
+/** Famille d'un contrat pour le filtre « Type » : son format, sauf un contrat reconstruit
+ * depuis le code, de sa propre famille (comme `contract_family` côté serveur). Gael
+ * (13/12/2026, ticket 4896fcb6) : « que les contrats construits à partir des classes
+ * soient identifiables en sélectionnant un type : "Contrat OpenAPI auto-buildé" ». */
+export const CODE_CONTRACT_FAMILY = 'openapi-code'
+export function contractFamily(c: { format?: ContratFormat; origin?: string }): string {
+  return c.origin === 'code' ? CODE_CONTRACT_FAMILY : (c.format ?? 'openapi')
 }
 
 /** Le pictogramme d'un format de contrat. */
@@ -109,6 +128,9 @@ export function RawContractPage({
   })
   const data = contract.data
   const format: ContratFormat = data?.format ?? 'openapi'
+  // Reconstruit depuis le code (ticket 4896fcb6) : nommé par son module ; ni dépôt
+  // d'origine à télécharger sous son nom, ni exposition (ce n'est pas un contrat publié).
+  const fromCode = data?.origin === 'code'
   // La vue Swagger s'ouvre même quand la lecture facile n'y arrive pas : Swagger UI dit
   // lui-même ce qui ne va pas dans le fichier.
   const showSwagger = tab === 'swagger'
@@ -131,22 +153,33 @@ export function RawContractPage({
             <div>
               <h2>{data.readable?.title || data.title || t('rawContract.untitled')}</h2>
               <div className="mono small muted">
-                {path.split('/').pop()} · {t('rawContract.from', { source: data.source })}
+                {path.split('/').pop()} ·{' '}
+                {fromCode
+                  ? data.module
+                    ? t('rawContract.fromModule', { module: data.title || data.module })
+                    : t('rawContract.fromNoModule')
+                  : t('rawContract.from', { source: data.source })}
               </div>
             </div>
             {/* Télécharger le contrat tel que la collecte l'a copié, sous son nom dans le dépôt. */}
-            <button type="button" className="btn btn-sm" onClick={() => downloadText(baseName(data.source), data.yaml)}>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => downloadText(fromCode ? path : baseName(data.source), data.yaml)}
+            >
               {t('contratDownload')}
             </button>
           </header>
           {/* « Exposer… » et badges « Exposé · <clé> » (ticket 072448de). */}
-          <ExposurePanel
-            spaceId={spaceId}
-            branchId={branchId}
-            source={slug}
-            path={data.source}
-            target={{ kind: 'version', format, title: data.readable?.title || data.title }}
-          />
+          {fromCode ? null : (
+            <ExposurePanel
+              spaceId={spaceId}
+              branchId={branchId}
+              source={slug}
+              path={data.source}
+              target={{ kind: 'version', format, title: data.readable?.title || data.title }}
+            />
+          )}
           {format !== 'openapi' ? (
             // GraphQL, WSDL et Avro : le texte brut (Gael : « ok »).
             <CodeViewer value={data.yaml} label={data.title || path} maxHeight={760} language={codeLanguageOf(path)} />

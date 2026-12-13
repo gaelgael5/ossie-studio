@@ -3870,6 +3870,8 @@ td.cell-error {
   cursor: grab;
   touch-action: none;
 }
+/* Module choisi et ses voisins directs, retour à la vue d'ensemble (ticket 4896fcb6). */
+.raw-app-focus,
 .raw-app-link-tools {
   display: flex;
   flex-wrap: wrap;

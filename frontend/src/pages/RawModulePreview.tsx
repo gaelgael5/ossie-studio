@@ -25,12 +25,15 @@ export function RawModulePreview({
   slug,
   file,
   onCollapse,
+  onOpenContract,
 }: {
   spaceId: string
   branchId: string
   slug: string
   file: string
   onCollapse: () => void
+  /** Ouvre le contrat OpenAPI reconstruit du module (ticket 4896fcb6). */
+  onOpenContract?: (path: string) => void
 }) {
   const { t } = useTranslation()
   const query = useQuery({
@@ -61,6 +64,13 @@ export function RawModulePreview({
             </h2>
             {compared.length ? (
               <p className="muted small">{t('rawModLinked', { linked, count: compared.length })}</p>
+            ) : null}
+            {/* Gael (13/12/2026, ticket 4896fcb6) : « Si je clique sur le lien avec les
+                classes je ne vois pas le contrat. » */}
+            {m.code_contract && onOpenContract ? (
+              <button type="button" className="btn-link" onClick={() => onOpenContract(m.code_contract!)}>
+                {t('rawModCodeContract')}
+              </button>
             ) : null}
           </div>
           <dl className="raw-module-facts">

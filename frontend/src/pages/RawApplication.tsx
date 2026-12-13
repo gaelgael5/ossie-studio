@@ -108,6 +108,32 @@ export function applicationLayout(app: RawApplicationData): ApplicationLayout {
   return { blocks, width: PAD * 2 + cols * (BLOCK_W + COL_GAP) - COL_GAP, height }
 }
 
+/**
+ * La vue réduite à un module (ticket 4896fcb6) : lui, les modules dont il dépend et ceux
+ * qui dépendent de lui (un saut, dans les deux sens), et les contrats qui lui sont reliés
+ * — ceux que la vue d'ensemble relie à lui, c.-à-d. tous les contrats déposés quand il a
+ * des routes HTTP. Des voisins, seul le lien avec le module choisi reste. Gael
+ * (13/12/2026) : « la vue globale est beaucoup trop remplie pour que ça serve à quelque
+ * chose. Il faut que quand on clique sur un module sur le menu de gauche on ait uniquement
+ * le module avec les connexions directes, pas plus. » Module inconnu (lien ancien) : la
+ * vue d'ensemble.
+ */
+export function neighbourhood(app: RawApplicationData, file: string): RawApplicationData {
+  const chosen = app.modules.find((m) => m.file === file)
+  if (!chosen) return app
+  const near = new Set([
+    chosen.id,
+    ...chosen.dependents,
+    ...chosen.dependencies.map((d) => d.id).filter((id): id is string => !!id),
+  ])
+  return {
+    modules: app.modules
+      .filter((m) => near.has(m.id))
+      .map((m) => (m.id === chosen.id ? m : { ...m, dependencies: m.dependencies.filter((d) => d.id === chosen.id) })),
+    contracts: chosen.counts.http > 0 ? app.contracts : [],
+  }
+}
+
 export type Side = 'top' | 'right' | 'bottom' | 'left'
 export interface FixedAnchor {
   side: Side
@@ -190,15 +216,19 @@ export function RawApplication({
   selected,
   onSelect,
   onOpenClasses,
+  onOverview,
 }: {
   spaceId: string
   branchId: string
   slug: string
-  /** Fichier du module sélectionné (aperçu de droite). */
+  /** Fichier du module sélectionné (aperçu de droite) : la vue se réduit à lui et à ses
+   * voisins directs (ticket 4896fcb6). */
   selected: string
   onSelect: (module: RawAppModule) => void
   /** « n classes » : sélectionner le module dans le menu de gauche. */
   onOpenClasses: (module: RawAppModule) => void
+  /** « Vue d'ensemble » : plus de module choisi, tous les modules. */
+  onOverview: () => void
 }) {
   const { t } = useTranslation()
   const [zoom, setZoom] = useState(3)
@@ -207,7 +237,10 @@ export function RawApplication({
     queryFn: () => api.getRawApplication(spaceId, branchId, slug),
   })
   const data = query.data
-  const layout = useMemo(() => (data ? applicationLayout(data) : null), [data])
+  // Ce qui est dessiné : la vue d'ensemble, ou le module choisi et ses voisins directs.
+  const focus = data?.modules.find((m) => m.file === selected)
+  const shown = useMemo(() => (data && selected ? neighbourhood(data, selected) : data), [data, selected])
+  const layout = useMemo(() => (shown ? applicationLayout(shown) : null), [shown])
   const canvas = useRef<HTMLDivElement>(null)
   // Ouverte depuis le menu de gauche, la vue montre le module choisi.
   useEffect(() => {
@@ -240,7 +273,7 @@ export function RawApplication({
     onError: () => setPending({ links: {} }),
   })
   if (query.error) return <ErrorList messages={errorMessages(t, query.error)} />
-  if (!data || !layout) return <p className="muted">{t('loading')}</p>
+  if (!data || !shown || !layout) return <p className="muted">{t('loading')}</p>
   const byId = new Map(data.modules.map((m) => [m.id, m]))
   const pendingLinks = pending.base === data ? pending.links : {}
   const stored = (from: RawAppModule, to: string): RawLinkAnchors | undefined =>
@@ -316,6 +349,14 @@ export function RawApplication({
   return (
     <div className="raw-app">
       <p className="raw-graph-banner">{t('rawAppBanner')}</p>
+      {focus ? (
+        <div className="raw-app-focus" role="status">
+          <strong>{t('rawAppNeighbourhood', { name: focus.title })}</strong>{' '}
+          <button type="button" className="btn btn-sm" onClick={onOverview}>
+            {t('rawAppOverview')}
+          </button>
+        </div>
+      ) : null}
       <div className="raw-graph-controls">
         <span className="muted">{t('rawAppFiltersNote')}</span>
         <span className="raw-app-zoom" role="group" aria-label={t('rawAppZoom')}>
@@ -369,7 +410,7 @@ export function RawApplication({
               <path d="M0,0 L10,5 L0,10 z" className="raw-graph-arrow" />
             </marker>
           </defs>
-          {data.modules.flatMap((m) =>
+          {shown.modules.flatMap((m) =>
             m.dependencies
               .filter((d) => d.id && layout.blocks.has(d.id) && d.id !== m.id)
               .map((d) => {
@@ -399,16 +440,17 @@ export function RawApplication({
                 )
               }),
           )}
-          {data.contracts.flatMap((c) =>
-            data.modules
-              .filter((m) => m.counts.http > 0)
+          {shown.contracts.flatMap((c) =>
+            shown.modules
+              // Module choisi : le contrat n'est relié qu'à lui (ticket 4896fcb6).
+              .filter((m) => m.counts.http > 0 && (!focus || m.id === focus.id))
               .map((m) => (
                 <g key={`${c.path}->${m.id}`} className="raw-graph-edge raw-app-edge contract">
                   <path d={edgePath(layout.blocks.get(contractId(c.path))!, layout.blocks.get(m.id)!)} />
                 </g>
               )),
           )}
-          {data.contracts.map((c) => {
+          {shown.contracts.map((c) => {
             const b = layout.blocks.get(contractId(c.path))!
             return (
               <g key={c.path} className="raw-app-block contract" transform={`translate(${b.x},${b.y})`}>
@@ -426,7 +468,7 @@ export function RawApplication({
               </g>
             )
           })}
-          {data.modules.map((m) => {
+          {shown.modules.map((m) => {
             const b = layout.blocks.get(m.id)!
             const isSelected = m.file === selected
             const sql = m.nature === 'sql'
