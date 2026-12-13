@@ -48,15 +48,12 @@ export function DetailDocumentsSection({
   objectRef,
   attached,
   readOnly,
-  lockedHint = null,
 }: {
   kind: DetailKind
   objectRef: string
   /** Les clés des documents qui détaillent l'objet (fiche de l'objet). */
   attached: string[]
   readOnly: boolean
-  /** Objet verrouillé (ticket fb3e6ee5) : boutons visibles, désactivés, raison au survol. */
-  lockedHint?: string | null
 }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
@@ -80,6 +77,9 @@ export function DetailDocumentsSection({
       setPicked('')
     },
   })
+  // Un objet verrouillé se détaille comme un autre : Gael (13/12/2026) : « le verrouillage
+  // de l'objet ne sert qu'à empêcher de modifier l'objet, pas à empêcher de le
+  // référencer » (la règle du 06/12, ticket fb3e6ee5, qui grisait ces boutons est levée).
   return (
     <section className="panel carto-section" aria-label={kind.title}>
       <h2 className="carto-detail-title">
@@ -104,8 +104,6 @@ export function DetailDocumentsSection({
           <button
             type="button"
             className="btn btn-sm btn-primary"
-            disabled={lockedHint !== null}
-            title={lockedHint ?? undefined}
             onClick={() => setMode('new')}
           >
             {t('cartoDetailNew')}
@@ -113,8 +111,6 @@ export function DetailDocumentsSection({
           <button
             type="button"
             className="btn btn-sm"
-            disabled={lockedHint !== null}
-            title={lockedHint ?? undefined}
             onClick={() => setMode('attach')}
           >
             {t('cartoDetailAttachExisting')}

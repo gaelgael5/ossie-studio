@@ -149,62 +149,31 @@ async def test_creer_rattacher_detacher(space: ApiSpace) -> None:
     assert (exists.status_code, exists.json()["error"]) == (409, "carto_sequence_exists")
 
 
-async def test_importer_une_sequence_vers_un_objet_verrouille(space: ApiSpace) -> None:
-    """Bug 8e3d90ce (critère 4) : l'import rattache comme « Créer » ; vers un objet
-    verrouillé, refusé, rien n'est écrit."""
+async def test_une_sequence_detaille_un_objet_verrouille(space: ApiSpace) -> None:
+    """Gael (13/12/2026) : « un diagramme de séquence peut très bien être rattaché à un objet
+    qui est verrouillé ; le verrouillage de l'objet ne sert qu'à empêcher de modifier l'objet,
+    pas à empêcher de le référencer ». Importer, rattacher, détacher par l'éditeur et
+    supprimer passent ; la règle du 06/12 (tickets fb3e6ee5 et 8e3d90ce) est levée."""
     lock = f"{space.base}/cartographie/objets/interaction/INT-COMMANDE/verrou"
     assert (await space.client.put(lock, json={"locked": True})).status_code == 200
-    before = await _draft_paths(space)
     chosen = {"key": "SEQ-I", "name": "I", "content": MERMAID, "detail_of": "INT-COMMANDE"}
-    refused = await space.client.post(_url(space, "/importer"), json=chosen)
-    assert (refused.status_code, refused.json()["error"]) == (403, "carto_object_locked")
-    assert refused.json()["error_args"]["key"] == "interaction/INT-COMMANDE"
-    assert await _draft_paths(space) == before
-    # Sans objet détaillé, l'import passe comme avant ; verrou levé, le rattaché aussi.
-    free = await space.client.post(
-        _url(space, "/importer"), json={"key": "SEQ-I", "name": "I", "content": MERMAID}
+    imported = await space.client.post(_url(space, "/importer"), json=chosen)
+    assert imported.status_code == 201, imported.text
+    assert imported.json()["detail_of"]["ref"] == "interaction/INT-COMMANDE"
+    plain = {"key": "SEQ-B", "name": "B", "content": MERMAID}
+    assert (await space.client.post(_url(space, "/importer"), json=plain)).status_code == 201
+    attached = await space.client.post(
+        _url(space, "/SEQ-B/rattacher"), json={"detail_of": "interaction/INT-COMMANDE"}
     )
-    assert free.status_code == 201, free.text
-    assert (await space.client.put(lock, json={"locked": False})).status_code == 200
-    attached = await space.client.post(_url(space, "/importer"), json={**chosen, "key": "SEQ-J"})
-    assert attached.status_code == 201, attached.text
-    assert attached.json()["detail_of"]["ref"] == "interaction/INT-COMMANDE"
-
-
-async def test_enregistrer_ou_supprimer_une_sequence_d_un_objet_verrouille(
-    space: ApiSpace,
-) -> None:
-    """Décision de Gael (ticket 8e3d90ce) : l'enregistrement de l'éditeur qui change le
-    rattachement (clé `detaille` de l'annexe, que l'écran n'envoie pas) vers ou depuis un
-    objet verrouillé est refusé ; éditer le Mermaid et l'annexe reste libre, rattachement
-    repris ; la suppression d'une séquence rattachée à un objet verrouillé est refusée."""
-    lock = f"{space.base}/cartographie/objets/interaction/INT-COMMANDE/verrou"
-    for key, detail in (("SEQ-A", "INT-COMMANDE"), ("SEQ-B", None)):
-        body = {"key": key, "name": key, "content": MERMAID, "detail_of": detail}
-        assert (await space.client.post(_url(space, "/importer"), json=body)).status_code == 201
-    assert (await space.client.put(lock, json={"locked": True})).status_code == 200
-
-    def refused(answer: Any) -> None:
-        assert (answer.status_code, answer.json()["error"]) == (403, "carto_object_locked")
-        assert answer.json()["error_args"]["key"] == "interaction/INT-COMMANDE"
-
+    assert attached.status_code == 200, attached.text
     edited = MERMAID + "  A-->>C: 201 Created\n"
-    kept = await space.client.put(
-        _url(space, "/SEQ-A"), json={"mermaid": edited, "extend": {"version": 1, "nom": "A2"}}
-    )
-    assert kept.status_code == 200, kept.text
     detached = {"mermaid": edited, "extend": {"version": 1, "detaille": None}}
-    refused(await space.client.put(_url(space, "/SEQ-A"), json=detached))
-    carried = {"mermaid": edited, "extend": {"version": 1, "detaille": "interaction/INT-COMMANDE"}}
-    refused(await space.client.put(_url(space, "/SEQ-B"), json=carried))
-    assert (await space.client.get(_url(space, "/SEQ-B"))).json()["detail_of"] is None
-    free = await space.client.put(_url(space, "/SEQ-B"), json={"mermaid": edited})
-    assert free.status_code == 200, free.text
-    refused(await space.client.delete(_url(space, "/SEQ-A")))
-    assert (await space.client.get(_url(space, "/SEQ-A"))).status_code == 200
+    saved = await space.client.put(_url(space, "/SEQ-I"), json=detached)
+    assert saved.status_code == 200, saved.text
+    assert (await space.client.get(_url(space, "/SEQ-I"))).json()["detail_of"] is None
     assert (await space.client.delete(_url(space, "/SEQ-B"))).status_code == 200
-    assert (await space.client.put(lock, json={"locked": False})).status_code == 200
-    assert (await space.client.delete(_url(space, "/SEQ-A"))).status_code == 200
+    obj = await space.client.get(f"{space.base}/cartographie/objets/interaction/INT-COMMANDE")
+    assert obj.json()["locked"] is True
 
 
 async def test_contenu_pour_l_editeur_puis_enregistrer(space: ApiSpace) -> None:

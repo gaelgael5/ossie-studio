@@ -227,7 +227,7 @@ function setup(
       // Un type qui accepte BPMN et DMN (ticket 2e089666).
       else if (path === `${BASE}/objets/processus-de-vente/PRC-DOUBLE`) body = { ...PRISE, key: 'PRC-DOUBLE', ref: 'processus-de-vente/PRC-DOUBLE', name: 'Vente détaillée', details: ['bpmn', 'dmn'], relations: { outgoing: [], incoming: [] }, processes: ['BPMN-VENTE'], decisions: ['DMN-VENTE'] }
       else if (path === `${BASE}/objets/processus-de-vente/PRC-PAIEMENT` && method === 'DELETE') body = { deleted: 'PRC-PAIEMENT' }
-      else if (path === `${BASE}/objets/processus-de-vente/PRC-PAIEMENT`) body = { ...PRISE, key: 'PRC-PAIEMENT', ref: 'processus-de-vente/PRC-PAIEMENT', name: 'Paiement en ligne', relations: { outgoing: [], incoming: [] }, processes: [] }
+      else if (path === `${BASE}/objets/processus-de-vente/PRC-PAIEMENT`) body = { ...PRISE, key: 'PRC-PAIEMENT', ref: 'processus-de-vente/PRC-PAIEMENT', name: 'Paiement en ligne', relations: { outgoing: [], incoming: [] }, processes: [], locked: options.locked ?? false, lock: options.lock }
       else if (path === `${BASE}/objets/processus-de-vente/OBJ-RETENU`) body = { ...PRISE, key: 'OBJ-RETENU', ref: 'processus-de-vente/OBJ-RETENU', name: 'Objet retenu', relations: { outgoing: [], incoming: [] }, models: [{ slug: 'boutique', name: 'Boutique — vue applicative' }] }
       else if (path.endsWith('/calculs') && method === 'GET')
         // Ticket 12892431 : la règle d'une relation précise et ce qui s'applique déjà.
@@ -324,6 +324,20 @@ describe('Cartographie — verrous du type (ticket 77515264) et de la fiche (tic
     const sent = calls.find((c) => c.method === 'PUT' && c.path.endsWith('/verrou'))
     expect(JSON.parse(sent?.body ?? '{}')).toEqual({ locked: false })
     expect(screen.getByRole('button', { name: /Relier/ })).not.toHaveAttribute('title')
+  })
+
+  it('un objet verrouillé se détaille quand même : « + Nouveau » et « Rattacher » actifs (Gael, 13/12/2026)', async () => {
+    // « Le verrouillage de l'objet ne sert qu'à empêcher de modifier l'objet, pas à
+    // empêcher de le référencer. »
+    setup('/cartographie/objets/processus-de-vente/PRC-PAIEMENT', {
+      locked: true,
+      lock: { object: true, type: false, ends: [], by: 'object' },
+    })
+    await screen.findByRole('heading', { name: 'Paiement en ligne' })
+    expect(screen.getByRole('button', { name: 'Modifier l’objet' })).toBeDisabled()
+    const section = screen.getByRole('region', { name: 'Détail BPMN' })
+    expect(within(section).getByRole('button', { name: '+ Nouveau' })).toBeEnabled()
+    expect(within(section).getByRole('button', { name: /Rattacher/ })).toBeEnabled()
   })
 
   it('poser le verrou depuis une fiche libre', async () => {

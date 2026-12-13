@@ -28,7 +28,7 @@ from ossie_studio.authz.diagram_types import BPMN
 from ossie_studio.authz.kind_rights import CREATE, DELETE, UPDATE, diagram_kind
 from ossie_studio.cartographie.domains import with_domains
 from ossie_studio.cartographie.errors import CartographieError, problem_payload
-from ossie_studio.cartographie.model import CARTO_DIR, is_valid_key, split_ref
+from ossie_studio.cartographie.model import CARTO_DIR, split_ref
 from ossie_studio.cartographie.process import (
     PROCESSES_DIR,
     Process,
@@ -55,7 +55,6 @@ from ossie_studio.cartographie.process_tools import (
     process_toolbox,
 )
 from ossie_studio.cartographie.space import Cartographie, read_cartographie
-from ossie_studio.cartographie.type_lock_rules import refuse_locked_detail
 from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
 from ossie_studio.models import User
@@ -300,25 +299,10 @@ def _detail(root: Path, designation: str | None) -> tuple[str | None, str]:
     return key, type_slug or ""
 
 
-def _guard_detail(root: Path, current: str | None, detail: str | None) -> None:
-    """Rattacher un document à un objet verrouillé, ou l'en détacher, est refusé (ticket
-    fb3e6ee5) : la section « Détail » de la fiche verrouillée changerait. `current` : l'objet
-    détaillé aujourd'hui (`type/CLÉ`, None : aucun) ; `detail` : celui demandé."""
-    refuse_locked_detail(root, current, read_cartographie(root).resolve(detail))
-
-
-def _stored_detail(root: Path, key: str) -> str | None:
-    """L'objet détaillé du processus rangé (`type/CLÉ`) ; None : absent, sans
-    rattachement, ou fichier illisible. Repli volontaire pour l'illisible : la section
-    « Détail » de la fiche lit le même fichier par le même lecteur, elle ne le montre donc
-    pas, et refuser bloquerait la suppression d'un fichier abîmé."""
-    file = root / process_path(key)
-    if not is_valid_key(key) or not file.is_file():
-        return None
-    try:
-        return parse_process(file.read_text(encoding="utf-8")).detail_in(read_cartographie(root))
-    except CartographieError:
-        return None
+# Gael (13/12/2026) : « le verrouillage de l'objet ne sert qu'à empêcher de modifier
+# l'objet, pas à empêcher de le référencer » : rattacher un document de détail à un objet
+# verrouillé, ou l'en détacher, est permis (la règle du 06/12, tickets fb3e6ee5 et
+# 8e3d90ce, qui le refusait est levée). Le verrou protège le fichier de l'objet.
 
 
 @router.post("", status_code=201)
@@ -341,7 +325,6 @@ async def create_process(
     detail = (body.detail_of or "").strip() or None
 
     def write(root: Path) -> None:
-        _guard_detail(root, None, detail)
         save_process(root, key, new_process_xml(key, name, *_detail(root, detail)), create=True)
 
     return await _write(
@@ -376,10 +359,6 @@ async def import_process(
             text = with_process_name(text, name)
         if detail:
             text = with_detail(text, *_detail(root, detail))
-        # Bug 8e3d90ce : importer rattache, comme « Créer » : même refus vers un objet
-        # verrouillé. La garde lit le fichier tel qu'il sera rangé, pas `detail_of` : un
-        # fichier peut porter lui-même le rattachement (export d'un espace qui a l'objet).
-        refuse_locked_detail(root, None, parse_process(text).detail_in(read_cartographie(root)))
         save_process(root, key, text, create=True)
 
     return await _write(
@@ -570,13 +549,6 @@ async def save_process_route(
 
     def write(root: Path) -> None:
         content = _checked(body.content)
-        # Décision de Gael (ticket 8e3d90ce) : un contenu qui change l'objet détaillé vers
-        # ou depuis un objet verrouillé est refusé (la section « Détail » de la fiche
-        # changerait) ; éditer le contenu sans toucher au rattachement reste libre.
-        # Processus absent : `save_process` répond 404, avant tout contrôle de verrou.
-        if is_valid_key(key) and (root / process_path(key)).is_file():
-            after = parse_process(content).detail_in(read_cartographie(root))
-            refuse_locked_detail(root, _stored_detail(root, key), after)
         save_process(root, key, content, create=False)
 
     return await _write(
@@ -605,7 +577,6 @@ async def attach_process(
     def write(root: Path) -> None:
         read_process(root, key)  # le processus doit exister
         text = (root / process_path(key)).read_text(encoding="utf-8")
-        _guard_detail(root, parse_process(text).detail_in(read_cartographie(root)), detail)
         text = with_detail(text, *_detail(root, detail))
         save_process(root, key, text, create=False)
 
@@ -630,10 +601,6 @@ async def delete_process_route(
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
 
     def remove(root: Path) -> None:
-        # Décision de Gael (ticket 8e3d90ce) : supprimer un processus rattaché à un objet
-        # verrouillé le détache, la fiche verrouillée changerait : refusé comme
-        # « Rattacher » vers rien. Ici, dans la route : l'agent (surface MCP) passe outre.
-        refuse_locked_detail(root, _stored_detail(root, key), None)
         delete_process(root, key)
 
     try:

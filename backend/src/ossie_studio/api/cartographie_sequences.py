@@ -36,14 +36,13 @@ from ossie_studio.authz.kind_rights import CREATE, DELETE, UPDATE, diagram_kind
 from ossie_studio.cartographie.catalog import catalog
 from ossie_studio.cartographie.domains import with_domains
 from ossie_studio.cartographie.errors import CartographieError, problem_payload
-from ossie_studio.cartographie.model import CARTO_DIR, is_valid_key
+from ossie_studio.cartographie.model import CARTO_DIR
 from ossie_studio.cartographie.sequence import (
     DETAIL_KEY,
     FLOW,
     NAME_KEY,
     ORIGIN_KEY,
     SEQUENCES_DIR,
-    Sequence,
     SequenceRead,
     annex_path,
     delete_sequence,
@@ -63,7 +62,6 @@ from ossie_studio.cartographie.sequence import (
     with_references,
 )
 from ossie_studio.cartographie.space import Cartographie, read_cartographie
-from ossie_studio.cartographie.type_lock_rules import refuse_locked_detail
 from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
 from ossie_studio.models import User
@@ -302,24 +300,10 @@ def _designation(root: Path, given: str | None) -> str | None:
     return read_cartographie(root).resolve(given) or given
 
 
-def _guard_detail(root: Path, current: str | None, detail: str | None) -> None:
-    """Rattacher un document à un objet verrouillé, ou l'en détacher, est refusé (ticket
-    fb3e6ee5) : la section « Détail » de la fiche verrouillée changerait. `current` : l'objet
-    détaillé aujourd'hui (`type/CLÉ`, None : aucun) ; `detail` : celui demandé."""
-    refuse_locked_detail(root, current, read_cartographie(root).resolve(detail))
-
-
-def _stored_detail(root: Path, key: str) -> str | None:
-    """L'objet détaillé de la séquence rangée (`type/CLÉ`) ; None : absente, sans
-    rattachement, ou annexe illisible. Repli volontaire pour l'illisible : la section
-    « Détail » de la fiche lit la même annexe par le même lecteur, elle ne la montre donc
-    pas, et refuser bloquerait la suppression d'une séquence abîmée."""
-    if not is_valid_key(key) or not (root / sequence_path(key)).is_file():
-        return None
-    try:
-        return Sequence("", read_annex(root, key)).detail_in(read_cartographie(root))
-    except CartographieError:
-        return None
+# Gael (13/12/2026) : « le verrouillage de l'objet ne sert qu'à empêcher de modifier
+# l'objet, pas à empêcher de le référencer » : rattacher un document de détail à un objet
+# verrouillé, ou l'en détacher, est permis (la règle du 06/12, tickets fb3e6ee5 et
+# 8e3d90ce, qui le refusait est levée). Le verrou protège le fichier de l'objet.
 
 
 @router.post("", status_code=201)
@@ -342,7 +326,6 @@ async def create_sequence(
     detail = (body.detail_of or "").strip() or None
 
     def write(root: Path) -> None:
-        _guard_detail(root, None, detail)
         annex = new_annex(name, _designation(root, detail))
         save_sequence(root, key, new_sequence_mermaid(), annex, create=True)
 
@@ -388,9 +371,6 @@ async def import_sequence(
     origin = _origin(body.origin)
 
     def write(root: Path) -> None:
-        # Bug 8e3d90ce : importer rattache, comme « Créer » : même refus vers un objet
-        # verrouillé. L'annexe est neuve : le seul rattachement possible est `detail_of`.
-        _guard_detail(root, None, detail)
         annex = new_annex(name, _designation(root, detail), origin)
         save_sequence(root, key, _checked(body.content), annex, create=True)
 
@@ -598,13 +578,6 @@ async def save_sequence_route(
             for kept in (NAME_KEY, DETAIL_KEY, ORIGIN_KEY):
                 if kept not in extend and kept in current:
                     extend = {**extend, kept: current[kept]}
-            # Décision de Gael (ticket 8e3d90ce) : une annexe qui change le rattachement
-            # (clé `detaille`, que l'écran n'envoie pas mais qu'un appel direct peut
-            # porter) vers ou depuis un objet verrouillé est refusée ; éditer le Mermaid
-            # et le reste de l'annexe reste libre. Séquence absente : 404 plus bas.
-            if is_valid_key(key) and (root / sequence_path(key)).is_file():
-                after = Sequence("", extend).detail_in(read_cartographie(root))
-                refuse_locked_detail(root, _stored_detail(root, key), after)
         save_sequence(root, key, _checked(body.mermaid), extend, create=False)
 
     return await _write(
@@ -634,8 +607,6 @@ async def attach_sequence(
         read_sequence(root, key)  # la séquence doit exister
         mermaid = (root / sequence_path(key)).read_text(encoding="utf-8")
         current = read_annex(root, key)
-        before = Sequence("", current).detail_in(read_cartographie(root))
-        _guard_detail(root, before, detail)
         annex = with_detail(current, _designation(root, detail))
         save_sequence(root, key, mermaid, annex, create=False)
 
@@ -661,10 +632,6 @@ async def delete_sequence_route(
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
 
     def remove(root: Path) -> None:
-        # Décision de Gael (ticket 8e3d90ce) : supprimer une séquence rattachée à un objet
-        # verrouillé la détache, la fiche verrouillée changerait : refusé comme
-        # « Rattacher » vers rien. Ici, dans la route : l'agent (surface MCP) passe outre.
-        refuse_locked_detail(root, _stored_detail(root, key), None)
         delete_sequence(root, key)
 
     try:
