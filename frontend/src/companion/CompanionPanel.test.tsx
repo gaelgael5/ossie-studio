@@ -931,3 +931,34 @@ describe('Volet du compagnon : « Nouvelle conversation » pendant un tour, et s
     expect(within(screen.getByRole('alertdialog')).queryByRole('alert')).not.toBeInTheDocument()
   })
 })
+
+describe('Volet du compagnon : pastille « aller en bas » (Gael, 13/12/2026)', () => {
+  /** Donne au fil une géométrie (jsdom n'en calcule pas) puis le fait défiler. */
+  function scrollThread(thread: HTMLElement, scrollTop: number) {
+    Object.defineProperty(thread, 'scrollHeight', { configurable: true, value: 1000 })
+    Object.defineProperty(thread, 'clientHeight', { configurable: true, value: 300 })
+    thread.scrollTop = scrollTop
+    fireEvent.scroll(thread)
+  }
+
+  it('remonté dans le fil : la pastille paraît ; en bas : elle disparaît ; un clic ramène en bas', async () => {
+    const scroll = vi.fn()
+    Element.prototype.scrollIntoView = scroll
+    stored = [{ id: 1, role: 'user', content: 'bonjour', tools: [], error: null } as Stored]
+    setup()
+    const { user, panel } = await openPanel()
+    await within(panel).findByText('bonjour')
+    const thread = panel.querySelector('.companion-messages') as HTMLElement
+    const button = () => within(panel).queryByRole('button', { name: 'Aller en bas de la conversation' })
+    expect(button()).toBeNull()
+    // Remonté de 400 pixels : la pastille.
+    scrollThread(thread, 300)
+    expect(button()).toBeInTheDocument()
+    scroll.mockClear()
+    await user.click(button()!)
+    expect(scroll).toHaveBeenCalledWith({ block: 'end', behavior: 'smooth' })
+    // Revenu en bas (à quelques pixels près) : plus de pastille.
+    scrollThread(thread, 690)
+    expect(button()).toBeNull()
+  })
+})

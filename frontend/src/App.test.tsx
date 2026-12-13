@@ -63,7 +63,7 @@ test('base vide : la racine mène à l’écran de création d’administrateur'
   )
 })
 
-test('admin connecté : la racine affiche l’accueil avec le lien secrets', async () => {
+test('admin connecté : l’accueil sans boutons de réglage (Gael, 13/12/2026)', async () => {
   await i18n.changeLanguage('fr')
   mockFetch({
     '/api/session': {
@@ -76,7 +76,31 @@ test('admin connecté : la racine affiche l’accueil avec le lien secrets', asy
     },
   })
   renderAt('/')
-  await waitFor(() => expect(screen.getByText('Gérer les secrets')).toBeInTheDocument())
+  await screen.findByText('Connecté en tant que gael@example.org (admin).')
+  // Les réglages sont dans le menu de l'utilisateur : plus de boutons sur l'accueil.
+  const main = screen.getByRole('main')
+  expect(within(main).queryByRole('link', { name: 'Utilisateurs' })).not.toBeInTheDocument()
+  expect(within(main).queryByRole('link', { name: 'Espaces Git' })).not.toBeInTheDocument()
+  expect(within(main).getAllByRole('link').map((a) => a.getAttribute('href'))).toEqual([
+    'https://github.com/gaelgael5/ossie-studio/issues',
+  ])
+  expect(screen.queryByText(/aucune fonction/)).not.toBeInTheDocument()
+})
+
+test('accueil : un compte sans aucun droit est invité à demander un profil', async () => {
+  await i18n.changeLanguage('fr')
+  mockFetch({
+    '/api/session': {
+      body: {
+        bootstrap_required: false,
+        authenticated: true,
+        user: { email: 'nouveau@example.org', role: 'user' },
+        capabilities: [],
+      },
+    },
+  })
+  renderAt('/')
+  expect(await screen.findByText(/Vous n’avez accès à aucune fonction/)).toBeInTheDocument()
 })
 
 test('accueil : où signaler bugs et demandes d’évolution, même sans droit (ticket 6fcefecf)', async () => {
