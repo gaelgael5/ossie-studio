@@ -10847,3 +10847,9 @@ a.theme-row-label:hover {
 .carto-type-hover dd {
   margin: 0;
 }
+
+/* Le cadenas d'un type qui verrouille ses objets (Gael, 13/12/2026), près du titre. */
+.carto-type-lock {
+  font-size: 0.9rem;
+  line-height: 1;
+}

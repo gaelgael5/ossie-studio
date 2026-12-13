@@ -70,12 +70,13 @@ const TYPES = [
 // une relation « sert » vers dix types (au-delà de huit, la liste se coupe).
 const OVERVIEW = {
   application: {
+    locks: { imported: true, creation: false },
     description: 'Les applications du SI.',
     relation: false,
     sources: [{ type: 'client', relations: ['sert'] }],
     destinations: Array.from({ length: 10 }, (_, i) => ({ type: `cible-${i}`, relations: ['sert'] })),
   },
-  client: { description: '', relation: false, sources: [], destinations: [] },
+  client: { locks: { imported: false, creation: false }, description: '', relation: false, sources: [], destinations: [] },
 }
 
 function setup(options: { capabilities?: string[]; types?: unknown[] } = {}) {
@@ -137,6 +138,14 @@ describe('Cartographie — types en vignettes (ticket e7521e80)', () => {
     const client = within(screen.getByRole('link', { name: 'Client' })).getByRole('tooltip', { hidden: true })
     expect(client).toHaveTextContent('Pas de description.')
     expect(client).toHaveTextContent('Destinations possiblesaucune')
+  })
+
+  it('un cadenas sur la vignette d’un type qui verrouille ses objets importés (Gael, 13/12/2026)', async () => {
+    setup()
+    const application = await screen.findByRole('link', { name: 'Application' })
+    const lock = within(application).getByRole('img', { name: 'Objets importés verrouillés : seul leur import les modifie' })
+    expect(lock).toHaveTextContent('🔒')
+    expect(within(screen.getByRole('link', { name: 'Client' })).queryByRole('img', { name: /verrouillés|bloquée/ })).toBeNull()
   })
 
   it('une vignette de la moitié droite de l’écran ouvre sa bulle vers la gauche', async () => {

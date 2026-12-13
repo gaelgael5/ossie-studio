@@ -5248,6 +5248,8 @@ export const fr = {
     cartoTypeHoverSources: 'Sources possibles',
     cartoTypeHoverDestinations: 'Destinations possibles',
     cartoTypeHoverNone: 'aucune',
+    cartoTypeLockImported: 'Objets importés verrouillés : seul leur import les modifie',
+    cartoTypeLockCreation: 'Création d’objets bloquée',
     cartoTypeHoverMore_one: '… et {{count}} autre',
     cartoTypeHoverMore_other: '… et {{count}} autres',
     cartoTypeChangedElsewhere:

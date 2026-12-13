@@ -64,6 +64,23 @@ def test_un_couple_desactive_disparait(tmp_path: Path) -> None:
     assert not any(s["type"] == "application" for s in overview["processus"]["sources"])
 
 
+def test_verrous_du_type_pour_le_cadenas(tmp_path: Path) -> None:
+    """Gael (13/12/2026) : « un petit cadenas pour identifier les objets lockés »."""
+    _write(
+        tmp_path,
+        {
+            **TYPES,
+            "cartographie/types/application.extend.yaml": "verrous:\n  objets_importes: true\n",
+            "cartographie/types/processus.extend.yaml": "verrous: [casse\n",
+        },
+    )
+    overview = type_overview(tmp_path)
+    assert overview["application"]["locks"] == {"imported": True, "creation": False}
+    assert overview["sert"]["locks"] == {"imported": False, "creation": False}
+    # Une extension illisible ne fait pas tomber l'aperçu.
+    assert overview["processus"]["locks"] == {"imported": False, "creation": False}
+
+
 def test_type_illisible_et_espace_vide(tmp_path: Path) -> None:
     assert type_overview(tmp_path) == {}
     _write(tmp_path, {**TYPES, "cartographie/types/casse.schema.yaml": "title: [non ferme\n"})

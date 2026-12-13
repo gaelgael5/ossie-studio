@@ -730,6 +730,18 @@ function TypeCard({
     >
       <div className="carto-card-head">
         <h2 className="carto-card-title">{summary.title}</h2>
+        {/* Un cadenas quand le type verrouille ses objets importés (Gael, 13/12/2026 : « un
+            petit cadenas pour identifier les objets lockés ») ; le survol dit lequel. */}
+        {overview?.locks.imported || overview?.locks.creation ? (
+          <span
+            className="carto-type-lock"
+            role="img"
+            aria-label={lockText(t, overview.locks)}
+            title={lockText(t, overview.locks)}
+          >
+            🔒
+          </span>
+        ) : null}
         {summary.state === 'created' ? <span className="badge carto-badge-new">{t('cartoNew')}</span> : null}
         {summary.state === 'modified' ? <span className="badge badge-warn">{t('cartoUnpublished')}</span> : null}
       </div>
@@ -744,6 +756,13 @@ function TypeCard({
       {overview ? <TypeHover id={hoverId} overview={overview} titles={titles} /> : null}
     </Link>
   )
+}
+
+/** Ce que verrouille un type, en une phrase : objets importés, création, ou les deux. */
+function lockText(t: (key: string) => string, locks: { imported: boolean; creation: boolean }): string {
+  return [locks.imported ? t('cartoTypeLockImported') : null, locks.creation ? t('cartoTypeLockCreation') : null]
+    .filter(Boolean)
+    .join(' · ')
 }
 
 /** Au-delà, la liste se coupe : une vignette se survole, elle ne se lit pas comme une fiche. */

@@ -29,6 +29,7 @@ from ossie_studio.cartographie.catalog import Catalog, catalog
 from ossie_studio.cartographie.errors import CartographieError
 from ossie_studio.cartographie.model import TYPE_SUFFIX, TYPES_DIR, parse_type
 from ossie_studio.cartographie.space import Cartographie
+from ossie_studio.cartographie.type_lock_rules import read_locks
 
 
 def _types_only(root: Path) -> Cartographie:
@@ -61,17 +62,18 @@ def type_overview(root: Path, cat: Catalog | None = None) -> dict[str, dict[str,
     out: dict[str, dict[str, Any]] = {}
     for ctype in by_title:
         slug = ctype.slug
+        out[slug] = {"locks": _locks(root, slug)}
         if slug in relation_slugs:
             sources = [s for s in elements if any(slug in rule[(s, d)] for d in elements)]
             destinations = [d for d in elements if any(slug in rule[(s, d)] for s in elements)]
-            out[slug] = {
+            out[slug] |= {
                 "description": ctype.description,
                 "relation": True,
                 "sources": sources,
                 "destinations": destinations,
             }
         else:
-            out[slug] = {
+            out[slug] |= {
                 "description": ctype.description,
                 "relation": False,
                 "sources": [
@@ -82,3 +84,14 @@ def type_overview(root: Path, cat: Catalog | None = None) -> dict[str, dict[str,
                 ],
             }
     return out
+
+
+def _locks(root: Path, slug: str) -> dict[str, bool]:
+    """Les verrous du type (fichier d'extension) : le cadenas de sa vignette (Gael, 13/12/2026 :
+    « un petit cadenas pour identifier les objets lockés »). Une extension illisible ne
+    verrouille rien ici : la fiche du type signale déjà ce fichier."""
+    try:
+        locks = read_locks(root, slug)
+    except CartographieError:
+        return {"imported": False, "creation": False}
+    return {"imported": locks.imported, "creation": locks.creation}

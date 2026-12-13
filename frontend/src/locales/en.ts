@@ -5238,6 +5238,8 @@ export const en = {
     cartoTypeHoverSources: 'Possible sources',
     cartoTypeHoverDestinations: 'Possible destinations',
     cartoTypeHoverNone: 'none',
+    cartoTypeLockImported: 'Imported objects locked: only their import changes them',
+    cartoTypeLockCreation: 'Object creation blocked',
     cartoTypeHoverMore_one: '… and {{count}} more',
     cartoTypeHoverMore_other: '… and {{count}} more',
     cartoTypeChangedElsewhere:

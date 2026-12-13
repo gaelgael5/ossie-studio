@@ -2345,7 +2345,10 @@ export interface CartoTypeSummary {
 /** L'aperçu d'un type au survol de sa vignette (Gael, 13/12/2026) : sa description, et ses
  * sources et destinations possibles selon la règle effective. Relation : des slugs de types
  * d'objet ; objet : le type relié et les types de relation qui le permettent. */
-export type CartoTypeOverview =
+export type CartoTypeOverview = {
+  /** Les verrous du type : le cadenas de sa vignette (Gael, 13/12/2026). */
+  locks: { imported: boolean; creation: boolean }
+} & (
   | { description: string; relation: true; sources: string[]; destinations: string[] }
   | {
       description: string
@@ -2353,6 +2356,7 @@ export type CartoTypeOverview =
       sources: { type: string; relations: string[] }[]
       destinations: { type: string; relations: string[] }[]
     }
+)
 
 export interface CartoTypeDetail {
   slug: string
