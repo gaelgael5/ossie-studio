@@ -51,7 +51,13 @@ _BaseDumper = getattr(yaml, "CSafeDumper", yaml.SafeDumper)
 
 class _SchemaDumper(_BaseDumper):  # type: ignore[misc,valid-type]
     """Écriture des schémas : un texte sur plusieurs lignes (description
-    Markdown, diagramme Mermaid) en bloc littéral `|`, lisible dans un diff."""
+    Markdown, diagramme Mermaid) en bloc littéral `|`, lisible dans un diff. Jamais
+    d'ancre ni d'alias (`&id001`, `*id001`) : un objet partagé en mémoire (les
+    autorisations d'un contrôleur, reprises par chaque action) est écrit en entier à
+    chaque endroit, comme le lirait un outil qui ignore les alias YAML."""
+
+    def ignore_aliases(self, data: Any) -> bool:
+        return True
 
 
 def _str_representer(dumper: yaml.SafeDumper, value: str) -> yaml.ScalarNode:

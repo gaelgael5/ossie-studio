@@ -64,9 +64,21 @@ def test_action_de_controleur() -> None:
         "boutique-api-controllers-commandescontroller"
     ]
     lire = _methods(doc)["Lire"]
-    assert lire["entryPoint"] == {"kind": "http", "verb": "GET", "route": "/api/commandes/{id}"}
+    # Tag du contrôleur et provenance des paramètres : ticket a3be8bb0.
+    assert lire["entryPoint"] == {
+        "kind": "http",
+        "verb": "GET",
+        "route": "/api/commandes/{id}",
+        "tags": ["Commandes"],
+    }
     assert lire["parameters"] == [
-        {"name": "id", "type": "Guid", "schema": {"type": "string", "format": "uuid"}}
+        {
+            "name": "id",
+            "type": "Guid",
+            "schema": {"type": "string", "format": "uuid"},
+            "in": "path",
+            "required": True,
+        }
     ]
     assert (lire["async"], lire["description"]) == (True, "Lit une commande.")
     # Task<ActionResult<Commande>> : le vrai résultat est Commande.

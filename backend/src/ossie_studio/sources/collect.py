@@ -49,6 +49,7 @@ from ossie_studio.parsers.registry import (
 )
 from ossie_studio.parsers.salesforce_format import object_to_source as object_to_sf_source
 from ossie_studio.parsers.wsdl import inspect_contract as inspect_wsdl
+from ossie_studio.sources.code_contracts import sync_code_contracts
 from ossie_studio.sources.collect_core import (
     checksum,
     crash_detail,
@@ -698,6 +699,19 @@ class SourceCollector:
             "contract-links",
             writes,
             sync_contract_links,
+            raw_files,
+            writes,
+            deletes,
+            **where,
+        )
+        # Contrat OpenAPI reconstruit depuis le code, un par module ayant des points
+        # d'entrée HTTP (ticket a3be8bb0) ; jamais listé dans `contracts-index.yaml`,
+        # donc ignoré du rapprochement ci-dessus.
+        writes, deletes = await _guarded_step(
+            agg,
+            "code-contracts",
+            (writes, deletes),
+            sync_code_contracts,
             raw_files,
             writes,
             deletes,

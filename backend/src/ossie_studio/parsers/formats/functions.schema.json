@@ -38,7 +38,13 @@
         "name": {"type": "string", "minLength": 1},
         "type": {"type": "string"},
         "schema": {"type": "object"},
-        "optional": {"type": "boolean"}
+        "optional": {"type": "boolean"},
+        "in": {
+          "description": "Point d'entrée HTTP seulement : d'où vient la valeur. `none` = pas un paramètre HTTP (service injecté, jeton d'annulation, contexte).",
+          "enum": ["path", "query", "header", "cookie", "body", "form", "none"]
+        },
+        "httpName": {"type": "string", "minLength": 1, "description": "Nom côté HTTP quand il diffère du nom dans le code ([FromHeader(Name = \"X-Trace\")])."},
+        "required": {"type": "boolean", "description": "Point d'entrée HTTP seulement : la valeur est exigée par l'appelant."}
       }
     },
     "typeRef": {
@@ -59,7 +65,7 @@
       }
     },
     "entryPoint": {
-      "description": "Point d'entrée exposé. `route: null` = route impossible à calculer (gabarit dynamique). `contract` : rempli par le rapprochement avec les contrats OpenAPI de la source ; absent tant qu'il n'y a rien à comparer.",
+      "description": "Point d'entrée exposé. `route: null` = route impossible à calculer (gabarit dynamique). `contract` : rempli par le rapprochement avec les contrats OpenAPI de la source ; absent tant qu'il n'y a rien à comparer. `tags`, `area`, `authorization`, `responses`, `produces`, `consumes`, `deprecated` : ce que le code déclare (ticket a3be8bb0), de quoi reconstruire un contrat OpenAPI.",
       "type": "object",
       "additionalProperties": false,
       "required": ["kind"],
@@ -68,11 +74,50 @@
         "verb": {"enum": ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]},
         "route": {"type": ["string", "null"]},
         "topic": {"type": "string"},
+        "tags": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "area": {"type": "string", "minLength": 1},
+        "deprecated": {"type": "boolean"},
+        "authorization": {"$ref": "#/$defs/authorization"},
+        "responses": {"type": "array", "items": {"$ref": "#/$defs/response"}},
+        "produces": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "consumes": {"type": "array", "items": {"type": "string", "minLength": 1}},
         "contract": {"$ref": "#/$defs/contract"}
       },
       "allOf": [
         {"if": {"properties": {"kind": {"const": "http"}}}, "then": {"required": ["verb", "route"]}}
       ]
+    },
+    "authorization": {
+      "description": "Absente : inconnue (une règle globale peut s'appliquer, jamais « anonyme » par défaut). `anonymous` : accès sans authentification. `requires` : toutes les exigences s'appliquent (ET) ; dans une exigence, un seul des rôles suffit (OU), de même pour les schémas d'authentification. `unresolved` : textes écrits qu'on n'a pas su lire (constante d'un autre dépôt, expression).",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "anonymous": {"const": true},
+        "requires": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "roles": {"type": "array", "items": {"type": "string", "minLength": 1}},
+              "policy": {"type": "string", "minLength": 1},
+              "schemes": {"type": "array", "items": {"type": "string", "minLength": 1}},
+              "unresolved": {"type": "array", "items": {"type": "string", "minLength": 1}}
+            }
+          }
+        }
+      },
+      "oneOf": [{"required": ["anonymous"]}, {"required": ["requires"]}]
+    },
+    "response": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status"],
+      "properties": {
+        "status": {"type": "integer", "minimum": 100, "maximum": 599},
+        "type": {"type": "string"},
+        "schema": {"type": "object"}
+      }
     },
     "contract": {
       "type": "object",

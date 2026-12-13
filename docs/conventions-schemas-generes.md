@@ -262,7 +262,8 @@ methods:
   elle-même pour un service d'arrière-plan) : `kind` (`http`, `task`, `message`),
   `verb` et `route` pour HTTP (`route: null` = route impossible à calculer),
   `contract` une fois rapproché des contrats OpenAPI de la source (`status` :
-  `linked` avec les `operations`, ou `absent`) ;
+  `linked` avec les `operations`, ou `absent`) ; provenance des paramètres, réponses
+  et autorisation : voir « Point d'entrée HTTP » plus bas ;
 - ordre déterministe (nom, types des paramètres, ligne) : deux collectes
   identiques donnent les mêmes octets.
 - **fonctions libres** : un parseur ne connaît pas les modules ; il les note par
@@ -313,6 +314,326 @@ methods:
   d'entrée non HTTP, source sans contrat — un état d'une collecte précédente est
   alors retiré ;
 - le `.extend.yaml` n'est réécrit que si l'état au contrat change.
+
+### Point d'entrée HTTP : provenance, réponses, autorisation
+
+Écrit par le **parseur** (ticket a3be8bb0, C# d'abord ; Python et Java écriront les
+mêmes champs) : de quoi reconstruire un contrat OpenAPI. Aucun champ n'est propre à
+un langage, sauf `area`, facultatif.
+
+```yaml
+methods:
+- entryPoint:
+    area: Back
+    authorization:
+      requires:
+      - roles:
+        - Admin
+        - Manager
+      - policy: Interne
+    kind: http
+    route: /back/commandes
+    tags:
+    - Back/Commandes
+    verb: GET
+  name: Chercher
+  parameters:
+  - in: query
+    name: statut
+    schema:
+      type: string
+    type: string
+  - in: query
+    name: page
+    optional: true
+    schema:
+      format: int32
+      type: integer
+    type: int
+  - httpName: X-Trace
+    in: header
+    name: trace
+    schema:
+      type: string
+    type: string
+  returns:
+    schema:
+      items:
+        $ref: boutique-api-commande.schema.yaml
+      type: array
+    type: List<Commande>
+  source:
+    file: src/Boutique.Api/Areas/Back/CommandesController.cs
+    line: 13
+  visibility: public
+- entryPoint:
+    area: Back
+    authorization:
+      anonymous: true
+    consumes:
+    - application/json
+    kind: http
+    responses:
+    - schema:
+        $ref: boutique-api-commande.schema.yaml
+      status: 201
+      type: Commande
+    - status: 404
+    route: /back/commandes
+    tags:
+    - Back/Commandes
+    verb: POST
+  name: Creer
+  parameters:
+  - in: body
+    name: commande
+    required: true
+    schema:
+      x-unresolved-type: NouvelleCommande
+    type: NouvelleCommande
+  - in: none
+    name: ct
+    schema:
+      x-unresolved-type: CancellationToken
+    type: CancellationToken
+  returns:
+    type: IActionResult
+  source:
+    file: src/Boutique.Api/Areas/Back/CommandesController.cs
+    line: 20
+  visibility: public
+- entryPoint:
+    area: Back
+    authorization:
+      requires:
+      - roles:
+        - Admin
+        - Manager
+    kind: http
+    route: /back/commandes/{id:guid}
+    tags:
+    - Back/Commandes
+    verb: GET
+  name: Lire
+  parameters:
+  - in: path
+    name: id
+    required: true
+    schema:
+      format: uuid
+      type: string
+    type: Guid
+  returns:
+    schema:
+      $ref: boutique-api-commande.schema.yaml
+    type: ActionResult<Commande>
+  source:
+    file: src/Boutique.Api/Areas/Back/CommandesController.cs
+    line: 9
+  visibility: public
+```
+
+- **paramètre** : `in` dit d'où vient la valeur (`path`, `query`, `header`,
+  `cookie`, `body`, `form`) ou `none` quand ce n'est pas un paramètre HTTP
+  (service injecté, `CancellationToken`, `HttpContext`) ; `httpName` quand le nom
+  côté HTTP diffère du nom dans le code ; `required` quand l'appelant doit le fournir
+  (paramètre de chemin, `[Required]`, `[BindRequired]`, corps non nullable sans valeur
+  par défaut). Une valeur par défaut ou un type nullable le rend facultatif. Sans
+  attribut, C# suit l'inférence d'ASP.NET Core : nom présent dans la route → chemin,
+  `IFormFile` → formulaire, interface → service injecté, type complexe → corps, type
+  simple → requête ;
+- **`responses`** : code HTTP, et type et `schema` quand une réponse a un contenu
+  (`[ProducesResponseType]`, `StatusCodes.*` et `HttpStatusCode.*` traduits en
+  nombres ; un 200 ou 201 déclaré sans type prend le type de retour). Absent : rien de
+  déclaré, le contrat prendra 200 et le type de retour ;
+- **`produces`**, **`consumes`** : types de contenu déclarés ;
+- **`tags`** : un par contrôleur, `Area/Nom` quand il a une Area (`[Tags]` et
+  `.WithTags()` l'emportent) ; **`area`** ; **`deprecated`** (`[Obsolete]`) ;
+- **`authorization`** : `{anonymous: true}` (`[AllowAnonymous]`, `.AllowAnonymous()`,
+  qui l'emporte sur tout `[Authorize]`), ou `requires` : la liste des exigences, toutes
+  à la fois (`[Authorize]` de la classe et de la méthode, `RequireAuthorization` du
+  groupe et du point d'entrée) ; dans une exigence, **un seul** des `roles` suffit
+  (`Roles = "Admin,Manager"`), de même pour les `schemes` ; `policy` : la politique
+  nommée ; `unresolved` : le texte écrit qu'on n'a pas su lire. **Absente** :
+  autorisation inconnue (une règle globale peut s'appliquer) — jamais « anonyme » par
+  défaut ;
+- **constantes** : `Roles = Roles.Admin`, `[Route(Routes.Base + "/x")]` se lisent
+  quand la constante `const string` est déclarée dans la même source (index
+  `constants-csharp.yaml`) ; un fichier qui nomme une constante modifiée est relu.
+  Introuvable : texte gardé dans `unresolved` (autorisation) ou `route: null` ;
+- **un point d'entrée par verbe** : `[HttpGet][HttpHead]`, `[AcceptVerbs("PUT",
+  "PATCH")]` donnent chacun leur méthode (même nom) ;
+- la **route** garde ses contraintes (`{id:guid}`, `{id?}`) : le rapprochement avec
+  les contrats déposés et le contrat reconstruit les retirent.
+
+### Contrat OpenAPI reconstruit depuis le code
+
+Écrit par le **socle** à la collecte (ticket a3be8bb0), après le rapprochement avec
+les contrats déposés : un document OpenAPI 3.1 par module qui a au moins un point
+d'entrée HTTP, `<clé du module>.code.openapi.yaml` à côté des fichiers du module
+(`source.code.openapi.yaml` pour les fichiers hors de tout module). Il n'est **pas**
+listé dans `contracts-index.yaml` : le rapprochement ne le voit jamais. Réécrit
+seulement quand son contenu change ; retiré quand le module n'a plus de point
+d'entrée HTTP. Celui de l'exemple précédent, avec l'objet raw `Commande` :
+
+```yaml
+components:
+  schemas:
+    Commande:
+      properties:
+        id:
+          format: uuid
+          type: string
+        total:
+          format: double
+          type: number
+      required:
+      - id
+      - total
+      title: Commande
+      type: object
+  securitySchemes:
+    default:
+      description: 'Schéma d''authentification par défaut de l''application : le code n''en nomme aucun, son type est supposé.'
+      scheme: bearer
+      type: http
+      x-ossie-inferred: true
+info:
+  description: 'Contrat reconstruit depuis le code par la collecte : il décrit ce que le code déclare, pas un contrat publié.'
+  title: Boutique.Api
+  version: 0.0.0
+  x-ossie-module: module-src-boutique-api-boutique-api.schema.yaml
+  x-ossie-origin: code
+openapi: 3.1.0
+paths:
+  /back/commandes:
+    get:
+      operationId: Back_Commandes_Chercher
+      parameters:
+      - in: query
+        name: statut
+        schema:
+          type: string
+      - in: query
+        name: page
+        schema:
+          format: int32
+          type: integer
+      - in: header
+        name: X-Trace
+        schema:
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/Commande'
+                type: array
+          description: OK
+      security:
+      - default:
+        - Admin
+      - default:
+        - Manager
+      tags:
+      - Back/Commandes
+      x-ossie-area: Back
+      x-ossie-function: Chercher
+      x-ossie-policies:
+      - Interne
+      x-ossie-source:
+        file: src/Boutique.Api/Areas/Back/CommandesController.cs
+        line: 13
+    post:
+      operationId: Back_Commandes_Creer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              x-unresolved-type: NouvelleCommande
+        required: true
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Commande'
+          description: Created
+        '404':
+          description: Not Found
+      security: []
+      tags:
+      - Back/Commandes
+      x-ossie-area: Back
+      x-ossie-function: Creer
+      x-ossie-source:
+        file: src/Boutique.Api/Areas/Back/CommandesController.cs
+        line: 20
+  /back/commandes/{id}:
+    get:
+      operationId: Back_Commandes_Lire
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          format: uuid
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Commande'
+          description: OK
+      security:
+      - default:
+        - Admin
+      - default:
+        - Manager
+      tags:
+      - Back/Commandes
+      x-ossie-area: Back
+      x-ossie-function: Lire
+      x-ossie-source:
+        file: src/Boutique.Api/Areas/Back/CommandesController.cs
+        line: 9
+tags:
+- name: Back/Commandes
+```
+
+- **`paths`** : une opération par point d'entrée dont la route est connue ; chemin
+  sans contraintes (`{id:guid}`, `{id?}`, `{*reste}`, `{id=1}` → `{id}`) ; un
+  paramètre de route qu'aucun paramètre ne décrit est ajouté, typé par sa contrainte
+  (`int`, `guid`…), chaîne sinon ; un segment facultatif reste obligatoire pour
+  OpenAPI et porte `x-ossie-optional-segment: true` ;
+- **`operationId`** : `<tag>_<nom>` réduit aux lettres et chiffres, unique dans le
+  document (le verbe, puis un numéro, départagent) et stable d'une collecte à l'autre ;
+- **corps** : `body` → `requestBody` (`application/json` ou les `consumes`) ;
+  `form` → `multipart/form-data` ; `none` n'apparaît pas ; un paramètre sans
+  provenance hors de la route va dans `x-ossie-unplaced-parameters` ;
+- **réponses** : celles déclarées ; à défaut, 200 avec le type de retour (ou sans
+  contenu) ;
+- **`components/schemas`** : les objets raw référencés, recopiés avec ceux qu'ils
+  référencent (nommés par leur titre, la clé départage) ; aucun `$ref` vers un fichier
+  raw ; les extensions propres à raw sont retirées, sauf `x-unresolved-type`,
+  `x-type-arity`, `x-generic-type`, `x-nullability`, `x-enum-members` ;
+- **sécurité** : anonyme → `security: []` ; inconnue → pas de `security` ; exigée →
+  une exigence OpenAPI par combinaison d'un rôle de chaque exigence (« ou » = plusieurs
+  exigences, « et » = rôles réunis dans une même exigence), pour chaque schéma
+  d'authentification nommé, `default` sinon. Les schémas de `securitySchemes` sont
+  **déduits** du nom (`x-ossie-inferred`) : le code ne dit pas comment il
+  s'authentifie. Les politiques vont dans `x-ossie-policies`, les textes non lus dans
+  `x-ossie-authorization-unresolved` ;
+- **rien n'est perdu en silence** : route inconnue → `x-ossie-unplaced` (nom, verbe,
+  fichier, ligne) ; deux points d'entrée pour un même verbe et un même chemin (casse et
+  noms de paramètres ignorés) → le premier par fichier, ligne et nom est gardé, les
+  autres vont dans `x-ossie-collisions` ; un objet raw introuvable →
+  `x-ossie-missing-schemas` ;
+- **origine** : `info.x-ossie-origin: code`, `info.x-ossie-module` ; chaque opération
+  porte `x-ossie-source` (fichier, ligne), `x-ossie-function` et `x-ossie-area`.
 
 ### Quels modules pour une source
 
