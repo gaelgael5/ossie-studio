@@ -1,0 +1,733 @@
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { CartographiePage } from '../pages/CartographiePage'
+import { Toaster } from '../components/Toast'
+import { DomainChip, useCanPlace } from './PlaceInDomain'
+import { useSession } from '../hooks'
+import { useKindRightsReady } from '../kindRights'
+
+// Domaines de la cartographie (epic f2143af8) : présentation par domaine des onglets Modèles,
+// Séquences, Processus et Décisions (ticket c3980ec3), et rangement d'un élément depuis sa
+// vignette et depuis la pastille de son écran (ticket 6de133fd). Un faux serveur garde les
+// domaines et les rangements : un rangement se voit dans les listes relues.
+
+vi.mock('../workspace', () => ({ useWorkspace: () => ({ spaceId: 's1', branchId: 'b1' }) }))
+
+const BASE = '/api/spaces/s1/branches/b1/cartographie'
+const DATES = { created_at: '2026-12-01T10:00:00+00:00', created_by: 'camille.d', updated_at: '2026-12-02T10:00:00+00:00', updated_by: 'camille.d' }
+const ATTACHED = { key: 'OBJ-X', ref: 't/OBJ-X', name: 'Objet X', exists: true }
+
+function model(slug: string, name: string) {
+  return {
+    slug,
+    id: `MOD-${slug.toUpperCase()}`,
+    name,
+    description: '',
+    path: `cartographie/modeles/${slug}.modele.yaml`,
+    graphic: `cartographie/modeles/${slug}.graphique.yaml`,
+    rules: 'cartographie/regles/standard.rules.yaml',
+    rules_name: 'standard',
+    views: [{ id: 'VUE-1', name: 'Vue', viewpoint: '' }],
+    elements: 0,
+    relationships: 0,
+    keys: [],
+    refs: [],
+    unused_documents: 0,
+    errors: 0,
+    preview: { boxes: [], links: [] },
+    dates: DATES,
+    state: null,
+  }
+}
+
+function sequence(key: string, name: string, attached: boolean) {
+  return {
+    key,
+    name,
+    path: `cartographie/sequences/${key.toLowerCase()}.mmd`,
+    annex_path: `cartographie/sequences/${key.toLowerCase()}.extend.yaml`,
+    errors: 0,
+    readable: true,
+    detail_of: attached ? ATTACHED : null,
+    participants_linked: 0,
+    messages_linked: 0,
+    participants_count: 0,
+    messages_count: 0,
+    preview: null,
+    dates: DATES,
+    state: null,
+  }
+}
+
+function process(key: string, name: string, pools: string[]) {
+  return {
+    key,
+    name,
+    path: `cartographie/processus/${key.toLowerCase()}.bpmn`,
+    errors: 0,
+    readable: true,
+    detail_of: null,
+    participants: 1,
+    lanes: 0,
+    attached: 0,
+    pools,
+    preview: { boxes: [], links: [] },
+    dates: DATES,
+    state: null,
+  }
+}
+
+function decision(key: string, name: string, attached: boolean) {
+  return {
+    key,
+    name,
+    path: `cartographie/decisions/${key.toLowerCase()}.dmn`,
+    errors: 0,
+    readable: true,
+    version: '1.3',
+    detail_of: attached ? ATTACHED : null,
+    decisions: 1,
+    inputs: 0,
+    sources: 0,
+    knowledge_models: 0,
+    tables: 1,
+    unattached_inputs: 0,
+    preview: { boxes: [], links: [] },
+    dates: DATES,
+    state: null,
+  }
+}
+
+type Kind = 'carto_modele' | 'sequence' | 'processus' | 'decision'
+interface Call {
+  method: string
+  path: string
+  body?: string
+}
+
+interface Options {
+  at?: string
+  capabilities?: string[]
+  kindRights?: unknown
+  /** Aucun domaine dans l'espace. */
+  noDomain?: boolean
+  /** Le rangement est refusé (403). */
+  refusePlace?: boolean
+}
+
+/** Le faux serveur : « Parcel » (2 modèles, 1 séquence, 1 processus, 1 décision), « Avisage »
+ * (1 modèle, 1 processus), et des éléments sans domaine. */
+function setup(options: Options = {}) {
+  const calls: Call[] = []
+  const capabilities = options.capabilities ?? ['cartographie:read', 'cartographie:write']
+  const domains = options.noDomain
+    ? []
+    : [
+        { slug: 'parcel', label: 'Parcel', description: 'Les flux du cycle de vie colis.' },
+        { slug: 'avisage', label: 'Avisage', description: '' },
+      ]
+  const members = new Map<string, string>(
+    options.noDomain
+      ? []
+      : [
+          ['carto_modele:ecosysteme-ams', 'parcel'],
+          ['carto_modele:suivi-colis', 'parcel'],
+          ['carto_modele:avis-client', 'avisage'],
+          ['sequence:SEQ-DEPOT', 'parcel'],
+          ['processus:PRC-TRI', 'parcel'],
+          ['processus:PRC-RELANCE', 'avisage'],
+          ['decision:DMN-TARIF', 'parcel'],
+        ],
+  )
+  const models = [
+    model('ecosysteme-ams', 'Écosystème AMS'),
+    model('suivi-colis', 'Suivi des colis'),
+    model('avis-client', 'Avis client'),
+    model('facturation', 'Facturation'),
+  ]
+  const sequences = [sequence('SEQ-DEPOT', 'Dépôt de colis', true), sequence('SEQ-AVIS', 'Avis de passage', false)]
+  const processes = [
+    process('PRC-TRI', 'Tri des colis', ['Centre de tri']),
+    process('PRC-RELANCE', 'Relance client', ['Service client']),
+    process('PRC-LIBRE', 'Processus libre', ['Centre de tri']),
+  ]
+  const decisions = [decision('DMN-TARIF', 'Tarif', true), decision('DMN-REMISE', 'Remise', false)]
+  const withDomain = <T,>(type: Kind, id: (x: T) => string) => (x: T) => ({ ...x, domain: members.get(`${type}:${id(x)}`) ?? null })
+  const domainList = () => ({
+    domains: [...domains]
+      .sort((a, b) => a.label.localeCompare(b.label))
+      .map((d) => {
+        const counts = { carto_modele: 0, sequence: 0, processus: 0, decision: 0 }
+        for (const [k, slug] of members) if (slug === d.slug) counts[k.split(':')[0] as Kind] += 1
+        return { ...d, path: `cartographie/domaines/${d.slug}.yaml`, counts }
+      }),
+    problems: [],
+  })
+  const json = (status: number, body: unknown) =>
+    Promise.resolve({ ok: status < 400, status, text: () => Promise.resolve(body === undefined ? '' : JSON.stringify(body)) })
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((path: string, init?: RequestInit) => {
+      const method = init?.method ?? 'GET'
+      const body = init?.body as string | undefined
+      calls.push({ method, path, body })
+      const req = body ? (JSON.parse(body) as Record<string, string | null>) : {}
+      if (path === '/api/session') return json(200, { authenticated: true, capabilities })
+      if (path === '/api/spaces/s1/kind-rights') return json(200, options.kindRights ?? {})
+      if (path === `${BASE}/catalogue`) return json(200, { archimate: '3.2', layers: [], base: [], types: [], viewpoints: [] })
+      if (path === `${BASE}/types`) return json(200, { readonly: false, types: [] })
+      if (path === `${BASE}/objets`) return json(200, { readonly: false, objects: [] })
+      if (path === `${BASE}/domaines` && method === 'GET') return json(200, domainList())
+      if (path === `${BASE}/domaines` && method === 'POST') {
+        if (domains.some((d) => d.slug === req.slug)) {
+          return json(409, { error: 'carto_domain_slug_taken', error_args: { slug: req.slug } })
+        }
+        const created = { slug: String(req.slug), label: String(req.label), description: String(req.description ?? '') }
+        domains.push(created)
+        return json(201, { ...created, path: `cartographie/domaines/${created.slug}.yaml`, counts: {}, revision: 'draft:1' })
+      }
+      if (path === `${BASE}/domaines/-/rattachement` && method === 'PUT') {
+        if (options.refusePlace) return json(403, { error: 'forbidden' })
+        const k = `${req.type}:${req.id}`
+        if (req.domain) members.set(k, req.domain)
+        else members.delete(k)
+        return json(200, { ...domainList(), revision: 'draft:2' })
+      }
+      if (path.startsWith(`${BASE}/domaines/`) && method === 'PUT') {
+        const slug = decodeURIComponent(path.slice(`${BASE}/domaines/`.length))
+        const d = domains.find((x) => x.slug === slug)!
+        Object.assign(d, req)
+        return json(200, { ...d, revision: 'draft:3' })
+      }
+      if (path.startsWith(`${BASE}/domaines/`) && method === 'DELETE') {
+        const slug = decodeURIComponent(path.slice(`${BASE}/domaines/`.length))
+        domains.splice(
+          domains.findIndex((x) => x.slug === slug),
+          1,
+        )
+        for (const [k, v] of [...members]) if (v === slug) members.delete(k)
+        return Promise.resolve({ ok: true, status: 204, text: () => Promise.resolve('') })
+      }
+      if (path === `${BASE}/modeles` && method === 'GET') {
+        return json(200, { readonly: false, models: models.map(withDomain('carto_modele', (m) => m.slug)), rules: ['standard'] })
+      }
+      if (path === `${BASE}/modeles` && method === 'POST') {
+        const created = model(String(req.slug), String(req.label))
+        models.push(created)
+        return json(201, { ...created, revision: 'draft:4' })
+      }
+      if (path === `${BASE}/sequences` && method === 'GET') return json(200, { sequences: sequences.map(withDomain('sequence', (s) => s.key)) })
+      if (path === `${BASE}/sequences` && method === 'POST') {
+        const created = sequence(String(req.key), String(req.name), false)
+        sequences.push(created)
+        return json(201, { ...created, revision: 'draft:4' })
+      }
+      if (path === `${BASE}/processus` && method === 'GET') {
+        return json(200, { readonly: false, processes: processes.map(withDomain('processus', (p) => p.key)) })
+      }
+      if (path === `${BASE}/processus` && method === 'POST') {
+        const created = process(String(req.key), String(req.name), [])
+        processes.push(created)
+        return json(201, { ...created, revision: 'draft:4' })
+      }
+      if (path === `${BASE}/decisions` && method === 'GET') return json(200, { decisions: decisions.map(withDomain('decision', (d) => d.key)) })
+      if (path === `${BASE}/decisions` && method === 'POST') {
+        const created = decision(String(req.key), String(req.name), false)
+        decisions.push(created)
+        return json(201, { ...created, revision: 'draft:4' })
+      }
+      return json(200, {})
+    }),
+  )
+  return calls
+}
+
+function Where() {
+  const location = useLocation()
+  return <output data-testid="where">{`${location.pathname}${location.search}`}</output>
+}
+
+function renderPage(at: string) {
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={[at]}>
+        <Routes>
+          {['modeles', 'sequences', 'processus', 'decisions'].map((tab) => (
+            <Route key={tab} path={`/cartographie/${tab}`} element={<CartographiePage />} />
+          ))}
+          {['modeles', 'sequences', 'processus', 'decisions'].map((tab) => (
+            <Route key={`${tab}-item`} path={`/cartographie/${tab}/:id`} element={<p>{`écran ${tab}`}</p>} />
+          ))}
+        </Routes>
+        <Where />
+        <Toaster />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+}
+
+function start(options: Options & { at: string }) {
+  const calls = setup(options)
+  renderPage(options.at)
+  return calls
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
+/** La vignette d'un domaine ou d'un élément : l'article de son lien de couverture. */
+function card(name: string): HTMLElement {
+  const links = screen.getAllByRole('link', { name }).filter((l) => l.classList.contains('carto-card-cover'))
+  expect(links).toHaveLength(1)
+  return links[0].closest('article') as HTMLElement
+}
+
+function queryCard(name: string): HTMLElement | null {
+  const links = screen.queryAllByRole('link', { name }).filter((l) => l.classList.contains('carto-card-cover'))
+  return links.length > 0 ? (links[0].closest('article') as HTMLElement) : null
+}
+
+function placements(calls: Call[]) {
+  return calls.filter((c) => c.method === 'PUT' && c.path === `${BASE}/domaines/-/rattachement`).map((c) => JSON.parse(c.body!))
+}
+
+describe('Onglets de la cartographie présentés par domaine (ticket c3980ec3)', () => {
+  it('racine : une vignette par domaine avec son nombre de modèles, « Sans domaine » et « + Nouveau domaine » (critère 1)', async () => {
+    start({ at: '/cartographie/modeles' })
+    await screen.findByRole('link', { name: 'Parcel' })
+    expect(within(card('Parcel')).getByText('2 modèles')).toBeInTheDocument()
+    expect(within(card('Avisage')).getByText('1 modèle')).toBeInTheDocument()
+    expect(within(card('Sans domaine')).getByText('1 modèle')).toBeInTheDocument()
+    expect(within(card('Parcel')).getByText('Les flux du cycle de vie colis.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '+ Nouveau domaine' })).toBeInTheDocument()
+    // Les modèles eux-mêmes attendent qu'on ouvre leur domaine.
+    expect(queryCard('Écosystème AMS')).toBeNull()
+    expect(queryCard('Facturation')).toBeNull()
+  })
+
+  it('ouvrir « Parcel » : ses 2 modèles ; « + Nouveau modèle » crée un modèle rangé dans « Parcel » (critère 2)', async () => {
+    const calls = start({ at: '/cartographie/modeles' })
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('link', { name: 'Parcel' }))
+    expect(screen.getByTestId('where')).toHaveTextContent('/cartographie/modeles?domaine=parcel')
+    await screen.findByRole('link', { name: 'Écosystème AMS' })
+    expect(card('Suivi des colis')).toBeInTheDocument()
+    expect(queryCard('Avis client')).toBeNull()
+    expect(queryCard('Facturation')).toBeNull()
+    expect(screen.getByRole('heading', { level: 2, name: 'Parcel' })).toBeInTheDocument()
+    // Le fil d'Ariane ramène à la racine des domaines.
+    expect(screen.getByRole('link', { name: 'Modèles' })).toHaveAttribute('href', '/cartographie/modeles')
+
+    await user.click(screen.getByRole('button', { name: /^\+ Nouveau modèle Un nom/ }))
+    const dialog = screen.getByRole('dialog', { name: 'Nouveau modèle' })
+    expect(within(dialog).getByText('Il sera rangé dans le domaine « Parcel ».')).toBeInTheDocument()
+    await user.type(within(dialog).getByLabelText('Libellé'), 'Tournées')
+    await user.click(within(dialog).getByRole('button', { name: 'Créer et ouvrir' }))
+    await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/cartographie/modeles/tournees'))
+    const created = calls.findIndex((c) => c.method === 'POST' && c.path === `${BASE}/modeles`)
+    const placed = calls.findIndex((c) => c.method === 'PUT' && c.path === `${BASE}/domaines/-/rattachement`)
+    expect(created).toBeGreaterThanOrEqual(0)
+    expect(placed).toBeGreaterThan(created)
+    expect(placements(calls)).toEqual([{ type: 'carto_modele', id: 'tournees', domain: 'parcel' }])
+  })
+
+  it('le bouton du haut, dans un domaine ouvert, crée aussi dans ce domaine', async () => {
+    const calls = start({ at: '/cartographie/modeles?domaine=avisage' })
+    const user = userEvent.setup()
+    await screen.findByRole('link', { name: 'Avis client' })
+    await user.click(screen.getByRole('button', { name: '+ Nouveau modèle' }))
+    const dialog = screen.getByRole('dialog', { name: 'Nouveau modèle' })
+    await user.type(within(dialog).getByLabelText('Libellé'), 'Relances')
+    await user.click(within(dialog).getByRole('button', { name: 'Créer et ouvrir' }))
+    await waitFor(() => expect(placements(calls)).toEqual([{ type: 'carto_modele', id: 'relances', domain: 'avisage' }]))
+  })
+
+  it('filtre à la racine : l’arbre domaine › modèles, seuls les domaines concernés (critère 3)', async () => {
+    start({ at: '/cartographie/modeles' })
+    const user = userEvent.setup()
+    await screen.findByRole('link', { name: 'Parcel' })
+    await user.type(screen.getByRole('searchbox', { name: 'Rechercher un modèle…' }), 'suivi')
+    const parcel = screen.getByRole('region', { name: 'Parcel' })
+    expect(within(parcel).getByRole('link', { name: 'Suivi des colis' })).toBeInTheDocument()
+    expect(within(parcel).queryByRole('link', { name: 'Écosystème AMS' })).not.toBeInTheDocument()
+    expect(within(parcel).getByRole('link', { name: 'Parcel' })).toHaveAttribute('href', '/cartographie/modeles?domaine=parcel')
+    expect(screen.queryByRole('region', { name: 'Avisage' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Sans domaine' })).not.toBeInTheDocument()
+    // Un domaine dont le libellé correspond paraît, avec ses modèles.
+    await user.clear(screen.getByRole('searchbox', { name: 'Rechercher un modèle…' }))
+    await user.type(screen.getByRole('searchbox', { name: 'Rechercher un modèle…' }), 'avisage')
+    expect(within(screen.getByRole('region', { name: 'Avisage' })).getByRole('link', { name: 'Avis client' })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Parcel' })).not.toBeInTheDocument()
+    // Les éléments sans domaine ont leur branche.
+    await user.clear(screen.getByRole('searchbox', { name: 'Rechercher un modèle…' }))
+    await user.type(screen.getByRole('searchbox', { name: 'Rechercher un modèle…' }), 'factur')
+    expect(within(screen.getByRole('region', { name: 'Sans domaine' })).getByRole('link', { name: 'Facturation' })).toBeInTheDocument()
+    // Rien ne correspond : la phrase de l'onglet.
+    await user.type(screen.getByRole('searchbox', { name: 'Rechercher un modèle…' }), 'zzz')
+    expect(screen.getByText('Aucun modèle ne correspond au filtre.')).toBeInTheDocument()
+  })
+
+  it('le tri n’est pas un filtre : la racine reste en vignettes de domaines', async () => {
+    start({ at: '/cartographie/modeles' })
+    const user = userEvent.setup()
+    await screen.findByRole('link', { name: 'Parcel' })
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Trier' }), 'name')
+    expect(card('Parcel')).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Parcel' })).not.toBeInTheDocument()
+  })
+
+  it('« Sans domaine » ouvert : les éléments non rangés ; un filtre resserre les vignettes du domaine ouvert', async () => {
+    start({ at: '/cartographie/processus' })
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('link', { name: 'Sans domaine' }))
+    await screen.findByRole('link', { name: 'Processus libre' })
+    expect(queryCard('Tri des colis')).toBeNull()
+    await user.click(screen.getByRole('link', { name: 'Processus' }))
+    await user.click(await screen.findByRole('link', { name: 'Parcel' }))
+    await screen.findByRole('link', { name: 'Tri des colis' })
+    await user.type(screen.getByRole('searchbox', { name: 'Rechercher un processus…' }), 'zzz')
+    expect(queryCard('Tri des colis')).toBeNull()
+    expect(screen.getByText('Aucun processus ne correspond au filtre.')).toBeInTheDocument()
+  })
+
+  it('Séquences : vignettes de domaines, arbre avec le filtre de rattachement, création dans le domaine (critère 4)', async () => {
+    const calls = start({ at: '/cartographie/sequences' })
+    const user = userEvent.setup()
+    await screen.findByRole('link', { name: 'Parcel' })
+    expect(within(card('Parcel')).getByText('1 séquence')).toBeInTheDocument()
+    expect(within(card('Avisage')).getByText('0 séquence')).toBeInTheDocument()
+    expect(within(card('Sans domaine')).getByText('1 séquence')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Non rattachées' }))
+    expect(within(screen.getByRole('region', { name: 'Sans domaine' })).getByRole('link', { name: 'Avis de passage' })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Parcel' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Toutes' }))
+    await user.click(screen.getByRole('link', { name: 'Parcel' }))
+    await screen.findByRole('link', { name: 'Dépôt de colis' })
+    const add = screen.getByRole('link', { name: 'Dépôt de colis' }).closest('.carto-grid') as HTMLElement
+    await user.click(within(add).getByRole('button', { name: '+ Nouvelle séquence' }))
+    const dialog = screen.getByRole('dialog', { name: 'Nouvelle séquence' })
+    await user.type(within(dialog).getByLabelText('Nom'), 'Livraison')
+    await user.click(within(dialog).getByRole('button', { name: 'Créer et ouvrir' }))
+    await waitFor(() => expect(placements(calls)).toEqual([{ type: 'sequence', id: 'SEQ-LIVRAISON', domain: 'parcel' }]))
+  })
+
+  it('Processus : vignettes de domaines, arbre avec le filtre de participant, création dans le domaine (critère 4)', async () => {
+    const calls = start({ at: '/cartographie/processus' })
+    const user = userEvent.setup()
+    await screen.findByRole('link', { name: 'Parcel' })
+    expect(within(card('Parcel')).getByText('1 processus')).toBeInTheDocument()
+    expect(within(card('Avisage')).getByText('1 processus')).toBeInTheDocument()
+    expect(within(card('Sans domaine')).getByText('1 processus')).toBeInTheDocument()
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Participant' }), 'Service client')
+    expect(within(screen.getByRole('region', { name: 'Avisage' })).getByRole('link', { name: 'Relance client' })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Parcel' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Sans domaine' })).not.toBeInTheDocument()
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Participant' }), '')
+    await user.click(screen.getByRole('link', { name: 'Avisage' }))
+    await screen.findByRole('link', { name: 'Relance client' })
+    const grid = screen.getByRole('link', { name: 'Relance client' }).closest('.carto-grid') as HTMLElement
+    await user.click(within(grid).getByRole('button', { name: '+ Nouveau processus' }))
+    const dialog = screen.getByRole('dialog', { name: 'Nouveau processus' })
+    await user.type(within(dialog).getByLabelText('Nom'), 'Rappel')
+    await user.click(within(dialog).getByRole('button', { name: 'Créer et ouvrir' }))
+    await waitFor(() => expect(placements(calls)).toEqual([{ type: 'processus', id: 'PRC-RAPPEL', domain: 'avisage' }]))
+  })
+
+  it('Décisions : vignettes de domaines, arbre avec le filtre de rattachement, création dans le domaine (critère 4)', async () => {
+    const calls = start({ at: '/cartographie/decisions' })
+    const user = userEvent.setup()
+    await screen.findByRole('link', { name: 'Parcel' })
+    expect(within(card('Parcel')).getByText('1 décision')).toBeInTheDocument()
+    expect(within(card('Sans domaine')).getByText('1 décision')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Rattachées' }))
+    expect(within(screen.getByRole('region', { name: 'Parcel' })).getByRole('link', { name: 'Tarif' })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Sans domaine' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Toutes' }))
+    await user.click(screen.getByRole('link', { name: 'Parcel' }))
+    await screen.findByRole('link', { name: 'Tarif' })
+    const grid = screen.getByRole('link', { name: 'Tarif' }).closest('.carto-grid') as HTMLElement
+    await user.click(within(grid).getByRole('button', { name: '+ Nouvelle décision' }))
+    const dialog = screen.getByRole('dialog', { name: 'Nouvelle décision' })
+    await user.type(within(dialog).getByLabelText('Nom'), 'Franchise')
+    await user.click(within(dialog).getByRole('button', { name: 'Créer et ouvrir' }))
+    await waitFor(() => expect(placements(calls)).toEqual([{ type: 'decision', id: 'DMN-FRANCHISE', domain: 'parcel' }]))
+  })
+
+  it('aucun domaine : les modèles directement, comme avant, plus « + Nouveau domaine » (critère 5)', async () => {
+    start({ at: '/cartographie/modeles', noDomain: true })
+    await screen.findByRole('link', { name: 'Écosystème AMS' })
+    expect(card('Facturation')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^\+ Nouveau modèle Un nom/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '+ Nouveau domaine' })).toBeInTheDocument()
+    expect(queryCard('Sans domaine')).toBeNull()
+  })
+
+  it('« + Nouveau domaine » : libellé, slug proposé, description ; on entre dans le domaine créé ; refus si le slug est pris', async () => {
+    const calls = start({ at: '/cartographie/modeles' })
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: '+ Nouveau domaine' }))
+    let dialog = screen.getByRole('dialog', { name: 'Nouveau domaine' })
+    await user.type(within(dialog).getByLabelText('Libellé'), 'Gestion des retours')
+    expect(within(dialog).getByLabelText('Identifiant')).toHaveValue('gestion-des-retours')
+    await user.type(within(dialog).getByLabelText('Description'), 'Retours clients.')
+    await user.click(within(dialog).getByRole('button', { name: 'Créer le domaine' }))
+    await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/cartographie/modeles?domaine=gestion-des-retours'))
+    const post = calls.find((c) => c.method === 'POST' && c.path === `${BASE}/domaines`)!
+    expect(JSON.parse(post.body!)).toEqual({ slug: 'gestion-des-retours', label: 'Gestion des retours', description: 'Retours clients.' })
+    expect(await screen.findByRole('heading', { level: 2, name: 'Gestion des retours' })).toBeInTheDocument()
+
+    await user.click(screen.getByRole('link', { name: 'Modèles' }))
+    await user.click(await screen.findByRole('button', { name: '+ Nouveau domaine' }))
+    dialog = screen.getByRole('dialog', { name: 'Nouveau domaine' })
+    await user.type(within(dialog).getByLabelText('Libellé'), 'Parcel')
+    await user.click(within(dialog).getByRole('button', { name: 'Créer le domaine' }))
+    expect(await within(dialog).findByText('Un domaine porte déjà le nom « parcel ». Choisissez-en un autre.')).toBeInTheDocument()
+  })
+
+  it('renommer et supprimer depuis le domaine ouvert ; la suppression dit combien d’éléments, tous genres, redeviennent sans domaine', async () => {
+    const calls = start({ at: '/cartographie/modeles?domaine=parcel' })
+    const user = userEvent.setup()
+    await screen.findByRole('link', { name: 'Écosystème AMS' })
+    await user.click(screen.getByRole('button', { name: 'Renommer' }))
+    const edit = screen.getByRole('dialog', { name: 'Renommer le domaine « Parcel »' })
+    await user.clear(within(edit).getByLabelText('Libellé'))
+    await user.type(within(edit).getByLabelText('Libellé'), 'Colis')
+    await user.click(within(edit).getByRole('button', { name: 'Enregistrer' }))
+    expect(await screen.findByRole('heading', { level: 2, name: 'Colis' })).toBeInTheDocument()
+    expect(JSON.parse(calls.find((c) => c.method === 'PUT' && c.path === `${BASE}/domaines/parcel`)!.body!)).toEqual({
+      label: 'Colis',
+      description: 'Les flux du cycle de vie colis.',
+    })
+
+    await user.click(screen.getByRole('button', { name: 'Supprimer le domaine' }))
+    const confirm = screen.getByRole('dialog', { name: 'Supprimer le domaine « Colis »' })
+    // 2 modèles, 1 séquence, 1 processus, 1 décision : supprimer depuis les Modèles les libère tous.
+    expect(
+      within(confirm).getByText('5 éléments (modèles, séquences, processus et décisions) redeviennent « sans domaine ». Aucun élément n’est supprimé.'),
+    ).toBeInTheDocument()
+    await user.click(within(confirm).getByRole('button', { name: 'Supprimer le domaine' }))
+    await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent(/^\/cartographie\/modeles$/))
+    expect(calls.some((c) => c.method === 'DELETE' && c.path === `${BASE}/domaines/parcel`)).toBe(true)
+    // Les modèles de « Parcel » sont désormais sans domaine.
+    await waitFor(() => expect(within(card('Sans domaine')).getByText('3 modèles')).toBeInTheDocument())
+    expect(queryCard('Colis')).toBeNull()
+  })
+
+  it('lecture seule : ni « + Nouveau domaine », ni renommer, ni supprimer, ni « + Nouveau » (critère 6)', async () => {
+    start({ at: '/cartographie/modeles', capabilities: ['cartographie:read'] })
+    const user = userEvent.setup()
+    await screen.findByRole('link', { name: 'Parcel' })
+    expect(screen.queryByRole('button', { name: '+ Nouveau domaine' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('link', { name: 'Parcel' }))
+    await screen.findByRole('link', { name: 'Écosystème AMS' })
+    expect(screen.queryByRole('button', { name: 'Renommer' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Supprimer le domaine' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Nouveau modèle/ })).not.toBeInTheDocument()
+  })
+
+  it('le droit de créer sans celui de ranger : pas de « + Nouveau » dans un domaine, mais dans « Sans domaine »', async () => {
+    const kindRights = { defaults: { diagramme: ['view', 'create'] }, kinds: {} }
+    start({ at: '/cartographie/modeles?domaine=parcel', kindRights })
+    const user = userEvent.setup()
+    await screen.findByRole('link', { name: 'Écosystème AMS' })
+    expect(screen.queryByRole('button', { name: /Nouveau modèle/ })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('link', { name: 'Modèles' }))
+    await user.click(await screen.findByRole('link', { name: 'Sans domaine' }))
+    await screen.findByRole('link', { name: 'Facturation' })
+    expect(screen.getByRole('button', { name: /^\+ Nouveau modèle Un nom/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '+ Nouveau modèle' })).toBeInTheDocument()
+  })
+
+  it('rangement refusé après la création : le modèle s’ouvre quand même, un message dit pourquoi', async () => {
+    start({ at: '/cartographie/modeles?domaine=parcel', refusePlace: true })
+    const user = userEvent.setup()
+    await screen.findByRole('link', { name: 'Écosystème AMS' })
+    await user.click(screen.getByRole('button', { name: /^\+ Nouveau modèle Un nom/ }))
+    const dialog = screen.getByRole('dialog', { name: 'Nouveau modèle' })
+    await user.type(within(dialog).getByLabelText('Libellé'), 'Tournées')
+    await user.click(within(dialog).getByRole('button', { name: 'Créer et ouvrir' }))
+    await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/cartographie/modeles/tournees'))
+    expect(await screen.findByText(/« Tournées » est créé, mais n’a pas pu être rangé dans « Parcel »/)).toBeInTheDocument()
+  })
+})
+
+/** Ouvre « Ranger dans un domaine… » depuis le menu « … » d'une vignette. */
+async function openPlace(user: ReturnType<typeof userEvent.setup>, name: string, menu: string) {
+  await user.click(within(card(name)).getByRole('button', { name: menu }))
+  await user.click(within(card(name)).getByRole('menuitem', { name: 'Ranger dans un domaine…' }))
+  return screen.getByRole('dialog', { name: `Ranger « ${name} » dans un domaine` })
+}
+
+describe('Ranger un élément dans un domaine (ticket 6de133fd)', () => {
+  it('carte « Facturation » → « Ranger dans un domaine… » → « Parcel » : la carte passe dans « Parcel » (critère 1)', async () => {
+    const calls = start({ at: '/cartographie/modeles?domaine=-' })
+    const user = userEvent.setup()
+    await screen.findByRole('link', { name: 'Facturation' })
+    const dialog = await openPlace(user, 'Facturation', 'Actions du modèle')
+    expect(within(dialog).getByRole('radio', { name: 'Aucun domaine' })).toBeChecked()
+    expect(within(dialog).getByRole('button', { name: 'Ranger' })).toBeDisabled()
+    await user.click(within(dialog).getByRole('radio', { name: /Parcel/ }))
+    await user.click(within(dialog).getByRole('button', { name: 'Ranger' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(placements(calls)).toEqual([{ type: 'carto_modele', id: 'facturation', domain: 'parcel' }])
+    // La liste relue : la carte a quitté « Sans domaine », sans recharger la page.
+    await waitFor(() => expect(queryCard('Facturation')).toBeNull())
+    await user.click(screen.getByRole('link', { name: 'Modèles' }))
+    expect(within(await screen.findByRole('link', { name: 'Parcel' }).then((l) => l.closest('article') as HTMLElement)).getByText('3 modèles')).toBeInTheDocument()
+  })
+
+  it('rangé ensuite dans « Avisage » : il quitte « Parcel » (critère 2)', async () => {
+    const calls = start({ at: '/cartographie/modeles?domaine=parcel' })
+    const user = userEvent.setup()
+    await screen.findByRole('link', { name: 'Écosystème AMS' })
+    const dialog = await openPlace(user, 'Écosystème AMS', 'Actions du modèle')
+    const current = within(dialog).getByRole('radio', { name: /Parcel/ })
+    expect(current).toBeChecked()
+    expect(within(current.closest('label') as HTMLElement).getByText('actuel')).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('radio', { name: /Avisage/ }))
+    await user.click(within(dialog).getByRole('button', { name: 'Ranger' }))
+    await waitFor(() => expect(queryCard('Écosystème AMS')).toBeNull())
+    expect(placements(calls)).toEqual([{ type: 'carto_modele', id: 'ecosysteme-ams', domain: 'avisage' }])
+  })
+
+  it('« Aucun domaine » : la carte passe dans « Sans domaine » (critère 3)', async () => {
+    const calls = start({ at: '/cartographie/modeles?domaine=parcel' })
+    const user = userEvent.setup()
+    await screen.findByRole('link', { name: 'Suivi des colis' })
+    const dialog = await openPlace(user, 'Suivi des colis', 'Actions du modèle')
+    await user.click(within(dialog).getByRole('radio', { name: 'Aucun domaine' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Ranger' }))
+    await waitFor(() => expect(queryCard('Suivi des colis')).toBeNull())
+    expect(placements(calls)).toEqual([{ type: 'carto_modele', id: 'suivi-colis', domain: null }])
+    await user.click(screen.getByRole('link', { name: 'Modèles' }))
+    await waitFor(() => expect(within(card('Sans domaine')).getByText('2 modèles')).toBeInTheDocument())
+  })
+
+  it('« + Nouveau domaine » dans la fenêtre : le domaine est créé et l’élément y est rangé (critère 4)', async () => {
+    const calls = start({ at: '/cartographie/modeles?domaine=-' })
+    const user = userEvent.setup()
+    await screen.findByRole('link', { name: 'Facturation' })
+    const dialog = await openPlace(user, 'Facturation', 'Actions du modèle')
+    await user.click(within(dialog).getByRole('button', { name: '+ Nouveau domaine' }))
+    await user.type(within(dialog).getByLabelText('Libellé'), 'Finance')
+    await user.click(within(dialog).getByRole('button', { name: 'Créer et ranger' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    const post = calls.findIndex((c) => c.method === 'POST' && c.path === `${BASE}/domaines`)
+    const put = calls.findIndex((c) => c.method === 'PUT' && c.path === `${BASE}/domaines/-/rattachement`)
+    expect(post).toBeGreaterThanOrEqual(0)
+    expect(put).toBeGreaterThan(post)
+    expect(placements(calls)).toEqual([{ type: 'carto_modele', id: 'facturation', domain: 'finance' }])
+    await waitFor(() => expect(queryCard('Facturation')).toBeNull())
+  })
+
+  it.each([
+    ['/cartographie/sequences?domaine=-', 'Avis de passage', 'Actions de la séquence', { type: 'sequence', id: 'SEQ-AVIS' }],
+    ['/cartographie/processus?domaine=-', 'Processus libre', 'Actions du processus', { type: 'processus', id: 'PRC-LIBRE' }],
+    ['/cartographie/decisions?domaine=-', 'Remise', 'Actions de la décision', { type: 'decision', id: 'DMN-REMISE' }],
+  ])('même chose depuis %s (critère 5)', async (at, name, menu, member) => {
+    const calls = start({ at })
+    const user = userEvent.setup()
+    await screen.findByRole('link', { name })
+    const dialog = await openPlace(user, name, menu)
+    await user.click(within(dialog).getByRole('radio', { name: /Avisage/ }))
+    await user.click(within(dialog).getByRole('button', { name: 'Ranger' }))
+    await waitFor(() => expect(queryCard(name)).toBeNull())
+    expect(placements(calls)).toEqual([{ ...member, domain: 'avisage' }])
+  })
+
+  it('sans le droit de modifier le genre : pas d’entrée « Ranger dans un domaine… » (critère 6)', async () => {
+    start({ at: '/cartographie/modeles?domaine=parcel', capabilities: ['cartographie:read'] })
+    const user = userEvent.setup()
+    await screen.findByRole('link', { name: 'Écosystème AMS' })
+    await user.click(within(card('Écosystème AMS')).getByRole('button', { name: 'Actions du modèle' }))
+    expect(within(card('Écosystème AMS')).getByRole('menuitem', { name: 'Exporter…' })).toBeInTheDocument()
+    expect(within(card('Écosystème AMS')).queryByRole('menuitem', { name: 'Ranger dans un domaine…' })).not.toBeInTheDocument()
+  })
+
+  it('le droit de modifier le genre sans « cartographie:write » ne suffit pas pour ranger (règle du serveur)', async () => {
+    const kindRights = { defaults: { diagramme: ['view', 'create', 'update', 'delete'] }, kinds: {} }
+    start({ at: '/cartographie/modeles?domaine=parcel', capabilities: ['cartographie:read'], kindRights })
+    const user = userEvent.setup()
+    await screen.findByRole('link', { name: 'Écosystème AMS' })
+    await user.click(within(card('Écosystème AMS')).getByRole('button', { name: 'Actions du modèle' }))
+    expect(within(card('Écosystème AMS')).queryByRole('menuitem', { name: 'Ranger dans un domaine…' })).not.toBeInTheDocument()
+  })
+})
+
+function renderChip(member: { type: Kind; id: string }, title: string, canPlace: boolean) {
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <DomainChip spaceId="s1" branchId="b1" member={member} title={title} canPlace={canPlace} />
+    </QueryClientProvider>,
+  )
+}
+
+describe('La pastille du domaine sur l’écran d’un élément (ticket 6de133fd)', () => {
+  it('dit le domaine ; on le change depuis la pastille, qui suit le rangement (critères 1 et 2)', async () => {
+    const calls = setup({})
+    renderChip({ type: 'carto_modele', id: 'ecosysteme-ams' }, 'Écosystème AMS', true)
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Domaine : Parcel' }))
+    const dialog = screen.getByRole('dialog', { name: 'Ranger « Écosystème AMS » dans un domaine' })
+    await user.click(within(dialog).getByRole('radio', { name: /Avisage/ }))
+    await user.click(within(dialog).getByRole('button', { name: 'Ranger' }))
+    expect(await screen.findByRole('button', { name: 'Domaine : Avisage' })).toBeInTheDocument()
+    expect(placements(calls)).toEqual([{ type: 'carto_modele', id: 'ecosysteme-ams', domain: 'avisage' }])
+  })
+
+  it.each([
+    [{ type: 'sequence' as Kind, id: 'SEQ-AVIS' }, 'Sans domaine'],
+    [{ type: 'processus' as Kind, id: 'PRC-RELANCE' }, 'Domaine : Avisage'],
+    [{ type: 'decision' as Kind, id: 'DMN-TARIF' }, 'Domaine : Parcel'],
+  ])('lit le domaine de %o dans la liste de son genre', async (member, text) => {
+    setup({})
+    renderChip(member, 'X', true)
+    expect(await screen.findByRole('button', { name: text })).toBeInTheDocument()
+  })
+
+  it('sans le droit de ranger, la pastille se lit sans se changer (critère 6)', async () => {
+    setup({ capabilities: ['cartographie:read'] })
+    renderChip({ type: 'carto_modele', id: 'suivi-colis' }, 'Suivi des colis', false)
+    expect(await screen.findByText('Domaine : Parcel')).toBeInTheDocument()
+    expect(screen.queryByRole('button')).not.toBeInTheDocument()
+  })
+
+  // Le droit qu'un écran d'élément donne à sa pastille : celui du serveur (enabler c3d55735).
+  function CanPlace() {
+    // Lu seulement quand la session et les droits par genre sont là : avant, le repli
+    // répond autre chose que la règle.
+    const rightsRead = useKindRightsReady('s1')
+    const session = useSession()
+    const can = useCanPlace('s1', 'archimate')
+    const ready = rightsRead && session.isSuccess
+    return <output data-testid="can-place">{ready ? String(can) : 'pending'}</output>
+  }
+  function renderCanPlace() {
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <CanPlace />
+      </QueryClientProvider>,
+    )
+  }
+
+  it('ranger demande « cartographie:write » ET le droit de modifier le genre (règle du serveur)', async () => {
+    const updating = { defaults: { diagramme: ['view', 'create', 'update', 'delete'] }, kinds: {} }
+    setup({ capabilities: ['cartographie:read'], kindRights: updating })
+    renderCanPlace()
+    await waitFor(() => expect(screen.getByTestId('can-place')).toHaveTextContent('false'))
+    vi.unstubAllGlobals()
+    cleanup()
+    setup({ capabilities: ['cartographie:read', 'cartographie:write'], kindRights: { defaults: { diagramme: ['view'] }, kinds: {} } })
+    renderCanPlace()
+    await waitFor(() => expect(screen.getByTestId('can-place')).toHaveTextContent('false'))
+    vi.unstubAllGlobals()
+    cleanup()
+    setup({ capabilities: ['cartographie:read', 'cartographie:write'], kindRights: updating })
+    renderCanPlace()
+    await waitFor(() => expect(screen.getByTestId('can-place')).toHaveTextContent('true'))
+  })
+})

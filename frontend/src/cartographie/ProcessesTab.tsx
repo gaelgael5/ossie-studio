@@ -13,12 +13,15 @@ import { cartoObjectPath } from './ObjectsTab'
 import { ProcessPreview } from './ProcessPreview'
 import { DiagramExportDialog } from './DiagramExport'
 import { AttachableTypes, useTypesAccepting } from './detailStandards'
+import { DomainGroups } from './CartoDomains'
+import type { DomainMember } from './PlaceInDomain'
 
 // Écran Processus de la Cartographie, ouvert par le menu « Cartographie ▾ » (epic
 // « Cartographie — processus BPMN », ticket 7e061c3e, maquette validée par Gael) : les processus BPMN en vignettes,
 // avec l'aperçu de leur dessin, une barre de filtre (recherche, Tous / Rattachés / Non
 // rattachés, participant), « + Nouveau processus » et « Importer un fichier BPMN ». Un
-// processus non rattaché à un processus métier est signalé, avec « Rattacher… ».
+// processus non rattaché à un processus métier est signalé, avec « Rattacher… ». Rangés par
+// domaine (ticket c3980ec3) ; « … » range aussi dans un domaine (ticket 6de133fd).
 
 export const PROCESSES_TAB_PATH = '/cartographie/processus'
 
@@ -36,6 +39,8 @@ export function ProcessesTab({
   canUpdate = editable,
   canDelete = editable,
   onTheme = null,
+  onPlace = null,
+  canManageDomains = false,
   onNew,
   onImport,
   onAttach,
@@ -50,6 +55,10 @@ export function ProcessesTab({
   canDelete?: boolean
   /** « Ajouter dans un thème » (ticket c3b4d25d) ; null sans le droit d'écrire les thèmes. */
   onTheme?: ((reference: ThemeReference, title: string) => void) | null
+  /** « Ranger dans un domaine… » (ticket 6de133fd) ; null sans le droit de ranger ce genre. */
+  onPlace?: ((member: DomainMember, title: string, current: string | null) => void) | null
+  /** Créer, renommer, supprimer un domaine (`cartographie:write`). */
+  canManageDomains?: boolean
   onNew: () => void
   onImport: () => void
   onAttach: (process: CartoProcessSummary) => void
@@ -74,14 +83,7 @@ export function ProcessesTab({
   // Les types auxquels un processus se rattache (ticket 2e089666) : en tête et sur chaque vignette.
   const accepting = useTypesAccepting(spaceId, branchId, 'bpmn')
   const needle = asciiLower(search.trim())
-  const shown = processes
-    .filter((p) => !needle || asciiLower(`${p.name} ${p.key} ${p.detail_of?.name ?? ''}`).includes(needle))
-    .filter((p) => attachment === 'all' || (attachment === 'attached') === (p.detail_of !== null))
-    .filter((p) => !pool || p.pools.includes(pool))
-    .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.key.localeCompare(b.key))
-  return (
-    <>
-      <AttachableTypes standard="bpmn" types={accepting} />
+  const filters = (
       <div className="panel carto-filters carto-object-filters">
         <div className="carto-filter-row">
           <input
@@ -119,6 +121,10 @@ export function ProcessesTab({
           <span className="carto-object-count">{t('cartoProcessesCount', { count: processes.length })}</span>
         </div>
       </div>
+  )
+  return (
+    <>
+      <AttachableTypes standard="bpmn" types={accepting} />
       <ErrorList messages={remove.error ? errorMessages(t, remove.error) : []} />
       {exporting ? (
         <DiagramExportDialog
@@ -130,32 +136,53 @@ export function ProcessesTab({
           onClose={() => setExporting(null)}
         />
       ) : null}
-      {processes.length > 0 && shown.length === 0 ? <p className="empty-note">{t('cartoProcessesNone')}</p> : null}
-      {processes.length === 0 && !editable ? <p className="empty-note">{t('cartoProcessesEmpty')}</p> : null}
-      <div className="carto-grid carto-model-grid">
-        {shown.map((p) => (
+      <DomainGroups
+        spaceId={spaceId}
+        branchId={branchId}
+        tabPath={PROCESSES_TAB_PATH}
+        tabLabel={t('cartoTabProcesses')}
+        items={processes}
+        keyOf={(p) => p.key}
+        domainOf={(p) => p.domain}
+        needle={needle}
+        matchText={(p) => !needle || asciiLower(`${p.name} ${p.key} ${p.detail_of?.name ?? ''}`).includes(needle)}
+        othersFiltering={attachment !== 'all' || pool !== ''}
+        matchOthers={(p) =>
+          (attachment === 'all' || (attachment === 'attached') === (p.detail_of !== null)) && (!pool || p.pools.includes(pool))
+        }
+        compare={(a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.key.localeCompare(b.key)}
+        renderCard={(p) => (
           <ProcessCard
-            key={p.key}
             process={p}
             accepting={accepting}
             deleting={remove.isPending && remove.variables === p.key}
             onDelete={canDelete ? () => remove.mutate(p.key) : null}
             onTheme={onTheme ? () => onTheme({ type: 'processus', id: p.key }, p.name) : null}
+            onPlace={onPlace ? () => onPlace({ type: 'processus', id: p.key }, p.name, p.domain ?? null) : null}
             onAttach={canUpdate ? () => onAttach(p) : null}
             onExport={() => setExporting(p)}
           />
-        ))}
-        {editable ? (
-          <div className="carto-card carto-card-add carto-model-add">
-            <button type="button" className="carto-add-link" onClick={onNew}>
-              {t('cartoNewProcess')}
-            </button>
-            <button type="button" className="carto-add-sub" onClick={onImport}>
-              {t('cartoNewProcessOrImport')}
-            </button>
-          </div>
-        ) : null}
-      </div>
+        )}
+        addCard={
+          editable ? (
+            <div className="carto-card carto-card-add carto-model-add">
+              <button type="button" className="carto-add-link" onClick={onNew}>
+                {t('cartoNewProcess')}
+              </button>
+              <button type="button" className="carto-add-sub" onClick={onImport}>
+                {t('cartoNewProcessOrImport')}
+              </button>
+            </div>
+          ) : null
+        }
+        canPlace={onPlace !== null}
+        canManage={canManageDomains}
+        countText={(count) => t('cartoProcessesCount', { count })}
+        noneText={t('cartoProcessesNone')}
+        emptyText={t('cartoProcessesEmpty')}
+        gridClassName="carto-grid carto-model-grid"
+        filters={filters}
+      />
     </>
   )
 }
@@ -166,6 +193,7 @@ function ProcessCard({
   deleting,
   onDelete,
   onTheme,
+  onPlace,
   onAttach,
   onExport,
 }: {
@@ -174,6 +202,8 @@ function ProcessCard({
   deleting: boolean
   onDelete: (() => void) | null
   onTheme: (() => void) | null
+  /** « Ranger dans un domaine… » (ticket 6de133fd) ; absent sans le droit. */
+  onPlace: (() => void) | null
   onAttach: (() => void) | null
   /** « Exporter… » (ticket 9a7e6794) : toujours au menu, l'export n'écrit rien. */
   onExport: () => void
@@ -267,6 +297,19 @@ function ProcessCard({
                     }}
                   >
                     {t('themeAddToThemes')}
+                  </button>
+                ) : null}
+                {onPlace ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="btn btn-sm"
+                    onClick={() => {
+                      setMenu('closed')
+                      onPlace()
+                    }}
+                  >
+                    {t('cartoDomainPlace')}
                   </button>
                 ) : null}
                 {onDelete ? (

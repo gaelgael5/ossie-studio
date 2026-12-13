@@ -11,12 +11,15 @@ import { asciiLower } from '../slug'
 import { shortDate } from './dates'
 import { ModelPreview } from './ModelPreview'
 import { DiagramExportDialog } from './DiagramExport'
+import { DomainGroups } from './CartoDomains'
+import type { DomainMember } from './PlaceInDomain'
 
 // Onglet Modèles de la Cartographie (ticket 5a05c7bb, maquette validée par Gael le
 // 26 novembre) : les modèles en vignettes, avec l'aperçu de leur première vue, une
 // barre de filtre (recherche, « contient l'objet », tri) et « + Nouveau modèle ».
 // Une vignette ouvre le modèle ; « … » permet de le ranger dans un thème (ticket c3b4d25d)
-// et de le supprimer (jamais ses objets).
+// et de le supprimer (jamais ses objets). Rangés par domaine (ticket c3980ec3) ; « … » range
+// aussi dans un domaine (ticket 6de133fd).
 
 export const MODELS_TAB_PATH = '/cartographie/modeles'
 
@@ -38,6 +41,8 @@ export function ModelsTab({
   editable,
   canDelete = editable,
   onTheme = null,
+  onPlace = null,
+  canManageDomains = false,
   onNew,
 }: {
   spaceId: string
@@ -50,6 +55,10 @@ export function ModelsTab({
   canDelete?: boolean
   /** « Ajouter dans un thème » (ticket c3b4d25d) ; null sans le droit d'écrire les thèmes. */
   onTheme?: ((reference: ThemeReference, title: string) => void) | null
+  /** « Ranger dans un domaine… » (ticket 6de133fd) ; null sans le droit de ranger ce genre. */
+  onPlace?: ((member: DomainMember, title: string, current: string | null) => void) | null
+  /** Créer, renommer, supprimer un domaine (`cartographie:write`). */
+  canManageDomains?: boolean
   onNew: () => void
 }) {
   const { t } = useTranslation()
@@ -75,16 +84,12 @@ export function ModelsTab({
   const retained = new Set(models.flatMap((m) => m.refs))
   const choices = objects.filter((o) => retained.has(o.ref))
   const needle = asciiLower(search.trim())
-  const shown = models
-    .filter((m) => !needle || asciiLower(`${m.name} ${m.id} ${m.slug} ${m.description}`).includes(needle))
-    .filter((m) => !contains || m.refs.includes(contains))
-    .sort((a, b) => {
-      if (sort === 'updated') return updatedOf(b).localeCompare(updatedOf(a)) || a.name.localeCompare(b.name)
-      const order = a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.slug.localeCompare(b.slug)
-      return sort === 'name_desc' ? -order : order
-    })
-  return (
-    <>
+  const compare = (a: CartoModelSummary, b: CartoModelSummary) => {
+    if (sort === 'updated') return updatedOf(b).localeCompare(updatedOf(a)) || a.name.localeCompare(b.name)
+    const order = a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.slug.localeCompare(b.slug)
+    return sort === 'name_desc' ? -order : order
+  }
+  const filters = (
       <div className="panel carto-filters carto-object-filters">
         <div className="carto-filter-row">
           <input
@@ -117,6 +122,9 @@ export function ModelsTab({
           <span className="carto-object-count">{t('cartoModelsCount', { count: models.length })}</span>
         </div>
       </div>
+  )
+  return (
+    <>
       <ErrorList messages={remove.error ? errorMessages(t, remove.error) : []} />
       {exporting ? (
         <DiagramExportDialog
@@ -128,26 +136,46 @@ export function ModelsTab({
           onClose={() => setExporting(null)}
         />
       ) : null}
-      {models.length > 0 && shown.length === 0 ? <p className="empty-note">{t('cartoModelsNone')}</p> : null}
-      {models.length === 0 && !editable ? <p className="empty-note">{t('cartoModelsEmpty')}</p> : null}
-      <div className="carto-grid carto-model-grid">
-        {shown.map((m) => (
+      <DomainGroups
+        spaceId={spaceId}
+        branchId={branchId}
+        tabPath={MODELS_TAB_PATH}
+        tabLabel={t('cartoTabModels')}
+        items={models}
+        keyOf={(m) => m.slug}
+        domainOf={(m) => m.domain}
+        needle={needle}
+        matchText={(m) => !needle || asciiLower(`${m.name} ${m.id} ${m.slug} ${m.description}`).includes(needle)}
+        // Le tri n'est pas un filtre : il ne fait pas passer la racine en arbre.
+        othersFiltering={contains !== ''}
+        matchOthers={(m) => !contains || m.refs.includes(contains)}
+        compare={compare}
+        renderCard={(m) => (
           <ModelCard
-            key={m.slug}
             model={m}
             deleting={remove.isPending && remove.variables === m.slug}
             onDelete={canDelete ? () => remove.mutate(m.slug) : null}
             onTheme={onTheme ? () => onTheme({ type: 'carto_modele', id: m.slug }, m.name) : null}
+            onPlace={onPlace ? () => onPlace({ type: 'carto_modele', id: m.slug }, m.name, m.domain ?? null) : null}
             onExport={() => setExporting(m)}
           />
-        ))}
-        {editable ? (
-          <button type="button" className="carto-card carto-card-add carto-model-add" onClick={onNew}>
-            <span>{t('cartoNewModel')}</span>
-            <span className="muted small">{t('cartoNewModelHint')}</span>
-          </button>
-        ) : null}
-      </div>
+        )}
+        addCard={
+          editable ? (
+            <button type="button" className="carto-card carto-card-add carto-model-add" onClick={onNew}>
+              <span>{t('cartoNewModel')}</span>
+              <span className="muted small">{t('cartoNewModelHint')}</span>
+            </button>
+          ) : null
+        }
+        canPlace={onPlace !== null}
+        canManage={canManageDomains}
+        countText={(count) => t('cartoModelsCount', { count })}
+        noneText={t('cartoModelsNone')}
+        emptyText={t('cartoModelsEmpty')}
+        gridClassName="carto-grid carto-model-grid"
+        filters={filters}
+      />
     </>
   )
 }
@@ -157,12 +185,16 @@ function ModelCard({
   deleting,
   onDelete,
   onTheme,
+  onPlace,
   onExport,
 }: {
   model: CartoModelSummary
   deleting: boolean
   onDelete: (() => void) | null
   onTheme: (() => void) | null
+  /** « Ranger dans un domaine… » (ticket 6de133fd) : absent sans le droit, comme les autres
+   *  entrées (décision de Gael : un bouton sans droit reste masqué). */
+  onPlace: (() => void) | null
   /** « Exporter… » (ticket db06b8e6) : ouvert à qui lit la cartographie. */
   onExport: () => void
 }) {
@@ -247,6 +279,19 @@ function ModelCard({
                     }}
                   >
                     {t('themeAddToThemes')}
+                  </button>
+                ) : null}
+                {onPlace ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="btn btn-sm"
+                    onClick={() => {
+                      setMenu('closed')
+                      onPlace()
+                    }}
+                  >
+                    {t('cartoDomainPlace')}
                   </button>
                 ) : null}
                 {onDelete ? (

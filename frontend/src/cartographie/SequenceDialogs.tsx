@@ -16,6 +16,8 @@ import { SequenceAttachHelp } from './SequenceAttachHelp'
 import { SEQUENCE_INVALIDATED, cartoSequencePath } from './SequencesTab'
 import { loadUrbanSequence, sequenceErrorOf } from './urbanSequence'
 import type { PlantUmlWarning } from './urbanSequence'
+import { CreatedInDomainNote, usePlaceCreated } from './CartoDomains'
+import type { DomainTarget } from './CartoDomains'
 
 // Fenêtres de l'écran Séquences (epic « Cartographie — diagrammes de séquence »), reprises
 // de celles des décisions : créer une séquence, importer un fichier Mermaid produit par un
@@ -102,6 +104,7 @@ export function NewSequenceDialog({
   initialDetail = '',
   onClose,
   onCreated,
+  domain = null,
 }: {
   spaceId: string
   branchId: string
@@ -112,10 +115,13 @@ export function NewSequenceDialog({
   /** Donné : l'élément créé lui est remis et l'écran reste où il est (création depuis un
    *  thème, ticket 628de858). Absent : l'élément créé s'ouvre. */
   onCreated?: (created: { key: string }) => void
+  /** Ouverte depuis un domaine (ticket c3980ec3) : la séquence créée y est rangée. */
+  domain?: DomainTarget | null
 }) {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const invalidate = useInvalidate()
+  const placeCreated = usePlaceCreated(spaceId, branchId)
   const initial = choices.find((c) => c.ref === initialDetail)
   const [name, setName] = useState(initial?.name ?? '')
   const [key, setKey] = useState(initial ? suggestedKey(initial.name) : '')
@@ -124,7 +130,11 @@ export function NewSequenceDialog({
   const [detail, setDetail] = useState(initialDetail)
   const ready = KEY_FORMAT.test(key) && !taken.has(key) && name.trim() !== ''
   const create = useMutation({
-    mutationFn: () => api.createCartoSequence(spaceId, branchId, { key, name: name.trim(), detail_of: detail || null }),
+    mutationFn: async () => {
+      const created = await api.createCartoSequence(spaceId, branchId, { key, name: name.trim(), detail_of: detail || null })
+      await placeCreated('sequence', created.key, created.name, domain)
+      return created
+    },
     onSuccess: async (created) => {
       await invalidate()
       onClose()
@@ -158,6 +168,7 @@ export function NewSequenceDialog({
         taken={taken}
       />
       <DetailField value={detail} onChange={setDetail} choices={choices} hint={t('cartoSequenceDetailHintNew')} />
+      <CreatedInDomainNote domain={domain} />
       <div className="row modal-foot">
         <button type="button" className="btn" onClick={onClose}>
           {t('cancelEdit')}
@@ -226,6 +237,7 @@ export function ImportSequenceDialog({
   taken,
   fromRaw = false,
   onClose,
+  domain = null,
 }: {
   spaceId: string
   branchId: string
@@ -234,10 +246,13 @@ export function ImportSequenceDialog({
   /** Le choix « depuis raw » est offert (lire raw : `sources:read`). */
   fromRaw?: boolean
   onClose: () => void
+  /** Ouverte depuis un domaine (ticket c3980ec3) : la séquence importée y est rangée. */
+  domain?: DomainTarget | null
 }) {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const invalidate = useInvalidate()
+  const placeCreated = usePlaceCreated(spaceId, branchId)
   const [mode, setMode] = useState<ImportMode>('file')
   // La fenêtre de sélection d'un diagramme de raw est ouverte (à la place de celle-ci).
   const [picking, setPicking] = useState(false)
@@ -261,14 +276,17 @@ export function ImportSequenceDialog({
     },
   })
   const importing = useMutation({
-    mutationFn: () =>
-      api.importCartoSequence(spaceId, branchId, {
+    mutationFn: async () => {
+      const imported = await api.importCartoSequence(spaceId, branchId, {
         key,
         name: name.trim(),
         detail_of: detail || null,
         content: file?.content ?? '',
         ...(file?.origin ? { origin: file.origin } : {}),
-      }),
+      })
+      await placeCreated('sequence', imported.key, imported.name, domain)
+      return imported
+    },
     onSuccess: async (imported) => {
       await invalidate()
       onClose()
@@ -463,6 +481,7 @@ export function ImportSequenceDialog({
       ) : null}
       {raw ? <p className="info-note">{t('cartoImportRawCopy')}</p> : null}
       <p className="info-note">{t(file?.plantuml ? 'cartoImportPlantUmlKept' : 'cartoImportMermaidKeptAsIs')}</p>
+      <CreatedInDomainNote domain={domain} />
       <div className="row modal-foot">
         <button type="button" className="btn" onClick={onClose}>
           {t('cancelEdit')}

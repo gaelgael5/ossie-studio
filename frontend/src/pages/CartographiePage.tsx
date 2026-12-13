@@ -30,6 +30,9 @@ import { SequencesTab, SEQUENCES_TAB_PATH } from '../cartographie/SequencesTab'
 import { AttachSequenceDialog, ImportSequenceDialog, NewSequenceDialog } from '../cartographie/SequenceDialogs'
 import { detailChoices } from '../cartographie/detailStandards'
 import { useAddToThemes } from '../themes/AddToThemesDialog'
+import { NO_DOMAIN, useCartoDomains, useOpenDomain } from '../cartographie/CartoDomains'
+import type { DomainTarget } from '../cartographie/CartoDomains'
+import { usePlaceInDomain } from '../cartographie/PlaceInDomain'
 import { WikiHelp } from '../components/WikiHelp'
 import { DMN_SETTINGS_PATH } from '../cartographie/DmnSettingsPage'
 import type { WikiTopic } from '../components/WikiHelp'
@@ -193,6 +196,24 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
   const processRights = diagram(DIAGRAM_BPMN)
   const decisionRights = diagram(DIAGRAM_DMN)
   const sequenceRights = diagram(DIAGRAM_SEQUENCE)
+  // Domaines (epic f2143af8) : ranger un élément demande, comme au serveur (enabler
+  // c3d55735), `cartographie:write` ET le droit de modifier son genre de diagramme ; gérer
+  // les domaines, `cartographie:write` sur une branche modifiable. Sans droit, les entrées
+  // sont absentes (décision de Gael : un bouton sans droit reste masqué).
+  const places = usePlaceInDomain(spaceId, branchId)
+  const placer = (rights: { update: boolean }) => (canWrite && rights.update ? places.open : null)
+  const diagramTab = tab === 'models' || tab === 'sequences' || tab === 'processes' || tab === 'decisions'
+  const domainList = useCartoDomains(spaceId, branchId, diagramTab)
+  const openDomain = useOpenDomain()
+  // Le domaine ouvert, où « + Nouveau … » crée (ticket c3980ec3) ; null à la racine et dans
+  // « Sans domaine ». Un domaine ouvert mais introuvable (supprimé) ne reçoit rien.
+  const namedOpen = diagramTab && openDomain !== null && openDomain !== NO_DOMAIN
+  const found = namedOpen ? (domainList.data?.domains ?? []).find((d) => d.slug === openDomain) : undefined
+  const createIn: DomainTarget | null = found ? { slug: found.slug, label: found.label } : null
+  // Dans un domaine, créer range aussi : le bouton du haut suit la vignette « + Nouveau »
+  // (créer ET ranger, sinon rien) plutôt que de créer hors du domaine qu'on regarde.
+  const createHere = (rights: { create: boolean; update: boolean }) =>
+    rights.create && (!namedOpen || (createIn !== null && placer(rights) !== null))
   const relationArchimate = new Set((catalog.data?.types ?? []).filter((ty) => ty.kind === 'relation').map((ty) => ty.name))
   const canCreateObject =
     !(objects.data?.readonly ?? list.data?.readonly ?? false) &&
@@ -247,7 +268,7 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
             {t('cartoNewObject')}
           </Link>
         ) : null}
-        {processRights.create && tab === 'processes' ? (
+        {createHere(processRights) && tab === 'processes' ? (
           <div className="page-actions">
             <button type="button" className="btn" onClick={() => setProcessDialog('import')}>
               {t('cartoImportProcess')}
@@ -257,7 +278,7 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
             </button>
           </div>
         ) : null}
-        {decisionRights.create && tab === 'decisions' ? (
+        {createHere(decisionRights) && tab === 'decisions' ? (
           <div className="page-actions">
             <button type="button" className="btn" onClick={() => setDecisionDialog('import')}>
               {t('cartoImportDecision')}
@@ -267,7 +288,7 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
             </button>
           </div>
         ) : null}
-        {sequenceRights.create && tab === 'sequences' ? (
+        {createHere(sequenceRights) && tab === 'sequences' ? (
           <div className="page-actions">
             {/* Import d'un fichier Mermaid ou PlantUML, ou d'un diagramme collecté dans raw. */}
             <button type="button" className="btn" onClick={() => setSequenceDialog('import')}>
@@ -278,7 +299,7 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
             </button>
           </div>
         ) : null}
-        {modelRights.create && tab === 'models' ? (
+        {createHere(modelRights) && tab === 'models' ? (
           <button type="button" className="btn btn-primary" onClick={() => setNewModel(true)}>
             {t('cartoNewModel')}
           </button>
@@ -331,6 +352,8 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
           editable={modelRights.create}
           canDelete={modelRights.delete}
           onTheme={themes.open}
+          onPlace={placer(modelRights)}
+          canManageDomains={editable}
           onNew={() => setNewModel(true)}
         />
       ) : null}
@@ -343,6 +366,8 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
           canUpdate={processRights.update}
           canDelete={processRights.delete}
           onTheme={themes.open}
+          onPlace={placer(processRights)}
+          canManageDomains={editable}
           onNew={() => setProcessDialog('new')}
           onImport={() => setProcessDialog('import')}
           onAttach={setAttaching}
@@ -357,6 +382,8 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
           canUpdate={decisionRights.update}
           canDelete={decisionRights.delete}
           onTheme={themes.open}
+          onPlace={placer(decisionRights)}
+          canManageDomains={editable}
           onNew={() => setDecisionDialog('new')}
           onImport={() => setDecisionDialog('import')}
           onAttach={setAttachingDecision}
@@ -371,18 +398,22 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
           canUpdate={sequenceRights.update}
           canDelete={sequenceRights.delete}
           onTheme={themes.open}
+          onPlace={placer(sequenceRights)}
+          canManageDomains={editable}
           onNew={() => setSequenceDialog('new')}
           onImport={() => setSequenceDialog('import')}
           onAttach={setAttachingSequence}
         />
       ) : null}
       {themes.dialog}
+      {places.dialog}
       {sequenceDialog === 'new' ? (
         <NewSequenceDialog
           spaceId={spaceId}
           branchId={branchId}
           choices={detailedBySequence}
           taken={sequenceKeys}
+          domain={createIn}
           onClose={() => setSequenceDialog(null)}
         />
       ) : null}
@@ -393,6 +424,7 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
           choices={detailedBySequence}
           taken={sequenceKeys}
           fromRaw={canReadRaw}
+          domain={createIn}
           onClose={() => setSequenceDialog(null)}
         />
       ) : null}
@@ -411,6 +443,7 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
           branchId={branchId}
           choices={detailedByDmn}
           taken={decisionKeys}
+          domain={createIn}
           onClose={() => setDecisionDialog(null)}
         />
       ) : null}
@@ -420,6 +453,7 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
           branchId={branchId}
           choices={detailedByDmn}
           taken={decisionKeys}
+          domain={createIn}
           onClose={() => setDecisionDialog(null)}
         />
       ) : null}
@@ -438,6 +472,7 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
           branchId={branchId}
           choices={businessProcesses}
           taken={processKeys}
+          domain={createIn}
           onClose={() => setProcessDialog(null)}
         />
       ) : null}
@@ -447,6 +482,7 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
           branchId={branchId}
           choices={businessProcesses}
           taken={processKeys}
+          domain={createIn}
           onClose={() => setProcessDialog(null)}
         />
       ) : null}
@@ -466,6 +502,7 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
           catalog={catalog.data}
           rules={models.data.rules}
           taken={new Set(models.data.models.map((m) => m.slug))}
+          domain={createIn}
           onClose={() => setNewModel(false)}
         />
       ) : null}

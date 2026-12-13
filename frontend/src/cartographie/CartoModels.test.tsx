@@ -93,7 +93,7 @@ const OBJECTS = [
 ]
 
 function setup(
-  options: { capabilities?: string[]; at?: string; models?: unknown[]; objects?: unknown[] } = {},
+  options: { capabilities?: string[]; at?: string; models?: unknown[]; objects?: unknown[]; domains?: unknown } = {},
 ) {
   const models = options.models ?? MODELS
   const objects = options.objects ?? OBJECTS
@@ -111,6 +111,7 @@ function setup(
       else if (path === `${BASE}/objets`) body = { readonly: false, objects }
       else if (path === `${BASE}/modeles` && method === 'GET') body = { readonly: false, models, rules: ['metier', 'standard'] }
       else if (path === `${BASE}/processus`) body = { readonly: false, processes: [] }
+      else if (path === `${BASE}/domaines`) body = options.domains ?? { domains: [], problems: [] }
       else if (path === `${BASE}/modeles` && method === 'POST') {
         const req = JSON.parse(String(init?.body)) as { slug: string; label: string }
         body = { ...model(req.slug, req.label), state: 'created', dates: null, revision: 'draft:1' }
@@ -344,13 +345,19 @@ describe('Cartographie — onglet Modèles (ticket 5a05c7bb)', () => {
     expect(within(boutique).queryByRole('menu')).not.toBeInTheDocument()
   })
 
-  it('critère 4 (ticket c3b4d25d) : sans droit d’écriture sur les thèmes, « … » ne propose que « Supprimer »', async () => {
+  // « Ranger dans un domaine… » (ticket 6de133fd) suit « Ajouter dans un thème » quand on a le
+  // droit d'écrire la cartographie ; il ne dépend pas du droit sur les thèmes.
+  it('critère 4 (ticket c3b4d25d) : sans droit d’écriture sur les thèmes, « … » ne propose pas « Ajouter dans un thème »', async () => {
     setup({ capabilities: ['cartographie:read', 'cartographie:write', 'themes:read'] })
     await screen.findByRole('link', { name: 'Boutique — vue applicative' })
     const user = userEvent.setup()
     const boutique = card('Boutique — vue applicative')
     await user.click(within(boutique).getByRole('button', { name: 'Actions du modèle' }))
-    expect(within(boutique).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Exporter…', 'Supprimer le modèle'])
+    expect(within(boutique).getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
+      'Exporter…',
+      'Ranger dans un domaine…',
+      'Supprimer le modèle',
+    ])
   })
 
   it('avec les deux droits, « … » propose de ranger le modèle dans un thème et de le supprimer (ticket c3b4d25d)', async () => {
@@ -362,6 +369,7 @@ describe('Cartographie — onglet Modèles (ticket 5a05c7bb)', () => {
     expect(within(boutique).getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
       'Exporter…',
       'Ajouter dans un thème',
+      'Ranger dans un domaine…',
       'Supprimer le modèle',
     ])
   })
@@ -395,5 +403,29 @@ describe('Cartographie — onglet Modèles (ticket 5a05c7bb)', () => {
     })
     await user.click(within(dialog).getAllByRole('button', { name: 'Fermer' })[0])
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('écran du modèle : la pastille dit son domaine, près du titre (ticket 6de133fd)', async () => {
+    setup({
+      at: '/cartographie/modeles/boutique-applicatif',
+      models: [{ ...MODELS[0], domain: 'parcel' }, MODELS[1]],
+      domains: { domains: [{ slug: 'parcel', label: 'Parcel', description: '', path: '', counts: {} }], problems: [] },
+    })
+    const chip = await screen.findByRole('button', { name: 'Domaine : Parcel' })
+    expect(chip.closest('.carto-type-head')).not.toBeNull()
+    const user = userEvent.setup()
+    await user.click(chip)
+    expect(screen.getByRole('dialog', { name: 'Ranger « Boutique — vue applicative » dans un domaine' })).toBeInTheDocument()
+  })
+
+  it('écran du modèle en lecture seule : la pastille se lit sans se changer (ticket 6de133fd, critère 6)', async () => {
+    setup({
+      at: '/cartographie/modeles/boutique-applicatif',
+      capabilities: ['cartographie:read'],
+      models: [{ ...MODELS[0], domain: 'parcel' }, MODELS[1]],
+      domains: { domains: [{ slug: 'parcel', label: 'Parcel', description: '', path: '', counts: {} }], problems: [] },
+    })
+    expect(await screen.findByText('Domaine : Parcel')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Domaine : Parcel' })).not.toBeInTheDocument()
   })
 })

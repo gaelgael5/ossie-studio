@@ -9874,6 +9874,32 @@ a.theme-row-label:hover {
   }
 }
 
+/* Domaines de la cartographie (tickets c3980ec3 et 6de133fd) : l'en-tête d'un domaine ouvert
+   (fil d'Ariane, libellé, Renommer / Supprimer à droite) ; la pastille du domaine d'un
+   élément, cliquable avec le droit de ranger. Les vignettes et l'arbre reprennent ceux des
+   contrats. */
+.carto-domain-head {
+  margin-bottom: 12px;
+}
+.carto-domain-title {
+  align-items: center;
+  gap: 12px;
+}
+.carto-domain-title > h2 {
+  margin: 0;
+}
+.carto-domain-actions {
+  margin-left: auto;
+  gap: 8px;
+}
+.carto-domain-description {
+  margin: 0;
+}
+.carto-domain-chip-button {
+  cursor: pointer;
+  font: inherit;
+}
+
 /* Arborescence des contrats filtrés (Gael, 07/12/2026) : le domaine en en-tête, ses contrats dessous. */
 .contrats-tree {
   margin-top: 16px;

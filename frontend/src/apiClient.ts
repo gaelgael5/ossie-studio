@@ -3168,6 +3168,8 @@ export interface CartoModelSummary {
   preview: CartoModelPreview
   dates: CartoDates | null
   state: 'created' | 'modified' | null
+  /** Le domaine de la cartographie où il est rangé (slug ; null : sans domaine), enabler c3d55735. */
+  domain?: string | null
 }
 
 /** Un outil de la boîte à outils du diagramme (contrat d'urban-archimate). */
@@ -4238,6 +4240,8 @@ export interface CartoProcessSummary {
   preview: CartoProcessPreview
   dates: CartoDates | null
   state: 'created' | 'modified' | null
+  /** Le domaine de la cartographie où il est rangé (slug ; null : sans domaine), enabler c3d55735. */
+  domain?: string | null
 }
 
 export interface CartoProcessCheck {
@@ -4568,6 +4572,26 @@ export interface ThemeProblem {
   path: string
   code: string
   args: Record<string, unknown>
+}
+
+// Domaines de la cartographie (epic f2143af8, enabler c3d55735) : une liste propre à la
+// cartographie qui range modèles, séquences, processus BPMN et décisions DMN, un seul
+// domaine par élément (Gael, 13/12/2026).
+/** Ce qui se range dans un domaine : les types des références de thème, mêmes identités. */
+export type CartoDomainMemberType = 'carto_modele' | 'sequence' | 'processus' | 'decision'
+
+export interface CartoDomain {
+  slug: string
+  label: string
+  description: string
+  path: string
+  /** Éléments rangés par genre, tels que le fichier du domaine les cite. */
+  counts: Record<CartoDomainMemberType, number>
+}
+
+export interface CartoDomainList {
+  domains: CartoDomain[]
+  problems: ThemeProblem[]
 }
 
 export interface ThemeSummary {
@@ -5315,6 +5339,8 @@ export interface CartoDecisionSummary {
   preview: CartoDecisionPreview
   dates: CartoDates | null
   state: 'created' | 'modified' | null
+  /** Le domaine de la cartographie où il est rangé (slug ; null : sans domaine), enabler c3d55735. */
+  domain?: string | null
 }
 
 export interface CartoDecisionCheck {
@@ -5368,6 +5394,8 @@ export interface CartoSequenceSummary {
   preview: CartoSequencePreview | null
   dates: CartoDates | null
   state: 'created' | 'modified' | null
+  /** Le domaine de la cartographie où il est rangé (slug ; null : sans domaine), enabler c3d55735. */
+  domain?: string | null
 }
 
 /** Un diagramme de séquence collecté dans raw : sa source et le chemin de sa copie. */
@@ -7549,6 +7577,29 @@ export const api = {
     apiFetch<CartoDecisionSummary & { revision: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/decisions/${encodeURIComponent(key)}`,
       { method: 'PUT', body: JSON.stringify({ content }) },
+    ),
+  // --- Domaines de la cartographie (enabler c3d55735) ---
+  listCartoDomains: (spaceId: string, branchId: string) =>
+    apiFetch<CartoDomainList>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/domaines`),
+  createCartoDomain: (spaceId: string, branchId: string, body: { slug: string; label: string; description: string }) =>
+    apiFetch<CartoDomain & { revision: string | null }>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/domaines`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  updateCartoDomain: (spaceId: string, branchId: string, slug: string, body: { label?: string; description?: string }) =>
+    apiFetch<CartoDomain & { revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/domaines/${encodeURIComponent(slug)}`,
+      { method: 'PUT', body: JSON.stringify(body) },
+    ),
+  deleteCartoDomain: (spaceId: string, branchId: string, slug: string) =>
+    apiFetch<void>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/domaines/${encodeURIComponent(slug)}`, {
+      method: 'DELETE',
+    }),
+  /** Range l'élément dans `domain` et le retire des autres domaines ; null le sort de tout domaine. */
+  placeInCartoDomain: (spaceId: string, branchId: string, type: CartoDomainMemberType, id: string, domain: string | null) =>
+    apiFetch<CartoDomainList & { revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/domaines/-/rattachement`,
+      { method: 'PUT', body: JSON.stringify({ type, id, domain }) },
     ),
   // --- Séquences de la cartographie (epic « Cartographie — diagrammes de séquence ») ---
   listCartoSequences: (spaceId: string, branchId: string) =>

@@ -13,13 +13,16 @@ import { cartoObjectPath } from './ObjectsTab'
 import { SequencePreview } from './SequencePreview'
 import { DiagramExportDialog } from './DiagramExport'
 import { AttachableTypes, useTypesAccepting } from './detailStandards'
+import { DomainGroups } from './CartoDomains'
+import type { DomainMember } from './PlaceInDomain'
 
 // Écran Séquences de la Cartographie (epic « Cartographie — diagrammes de séquence »),
 // repris de l'écran Décisions : les diagrammes de séquence en vignettes, avec l'aperçu de
 // leur dessin (participants et messages, lus par le serveur avec le parseur du paquet
 // urban-sequence), une barre de filtre (recherche, Toutes / Rattachées / Non rattachées),
 // « + Nouvelle séquence » et « Importer un fichier Mermaid ou PlantUML ». Une séquence non
-// rattachée est signalée, avec « Rattacher… ».
+// rattachée est signalée, avec « Rattacher… ». Rangées par domaine (ticket c3980ec3) ; « … »
+// range aussi dans un domaine (ticket 6de133fd).
 
 export const SEQUENCES_TAB_PATH = '/cartographie/sequences'
 
@@ -40,6 +43,8 @@ export function SequencesTab({
   canUpdate = editable,
   canDelete = editable,
   onTheme = null,
+  onPlace = null,
+  canManageDomains = false,
   onNew,
   onImport,
   onAttach,
@@ -54,6 +59,10 @@ export function SequencesTab({
   canDelete?: boolean
   /** « Ajouter dans un thème » (ticket c3b4d25d) ; null sans le droit d'écrire les thèmes. */
   onTheme?: ((reference: ThemeReference, title: string) => void) | null
+  /** « Ranger dans un domaine… » (ticket 6de133fd) ; null sans le droit de ranger ce genre. */
+  onPlace?: ((member: DomainMember, title: string, current: string | null) => void) | null
+  /** Créer, renommer, supprimer un domaine (`cartographie:write`). */
+  canManageDomains?: boolean
   onNew: () => void
   onImport: () => void
   onAttach: (sequence: CartoSequenceSummary) => void
@@ -76,13 +85,7 @@ export function SequencesTab({
   // Les types auxquels une séquence se rattache (ticket 2e089666) : en tête et sur chaque vignette.
   const accepting = useTypesAccepting(spaceId, branchId, 'sequence')
   const needle = asciiLower(search.trim())
-  const shown = sequences
-    .filter((s) => !needle || asciiLower(`${s.name} ${s.key} ${s.detail_of?.name ?? ''}`).includes(needle))
-    .filter((s) => attachment === 'all' || (attachment === 'attached') === (s.detail_of !== null))
-    .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.key.localeCompare(b.key))
-  return (
-    <>
-      <AttachableTypes standard="sequence" types={accepting} />
+  const filters = (
       <div className="panel carto-filters carto-object-filters">
         <div className="carto-filter-row">
           <input
@@ -109,6 +112,10 @@ export function SequencesTab({
           <span className="carto-object-count">{t('cartoSequencesCount', { count: sequences.length })}</span>
         </div>
       </div>
+  )
+  return (
+    <>
+      <AttachableTypes standard="sequence" types={accepting} />
       <ErrorList messages={remove.error ? errorMessages(t, remove.error) : []} />
       {exporting ? (
         <DiagramExportDialog
@@ -120,32 +127,51 @@ export function SequencesTab({
           onClose={() => setExporting(null)}
         />
       ) : null}
-      {sequences.length > 0 && shown.length === 0 ? <p className="empty-note">{t('cartoSequencesNone')}</p> : null}
-      {sequences.length === 0 && !editable ? <p className="empty-note">{t('cartoSequencesEmpty')}</p> : null}
-      <div className="carto-grid carto-model-grid">
-        {shown.map((s) => (
+      <DomainGroups
+        spaceId={spaceId}
+        branchId={branchId}
+        tabPath={SEQUENCES_TAB_PATH}
+        tabLabel={t('cartoTabSequences')}
+        items={sequences}
+        keyOf={(s) => s.key}
+        domainOf={(s) => s.domain}
+        needle={needle}
+        matchText={(s) => !needle || asciiLower(`${s.name} ${s.key} ${s.detail_of?.name ?? ''}`).includes(needle)}
+        othersFiltering={attachment !== 'all'}
+        matchOthers={(s) => attachment === 'all' || (attachment === 'attached') === (s.detail_of !== null)}
+        compare={(a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.key.localeCompare(b.key)}
+        renderCard={(s) => (
           <SequenceCard
-            key={s.key}
             sequence={s}
             accepting={accepting}
             deleting={remove.isPending && remove.variables === s.key}
             onDelete={canDelete ? () => remove.mutate(s.key) : null}
             onTheme={onTheme ? () => onTheme({ type: 'sequence', id: s.key }, s.name) : null}
+            onPlace={onPlace ? () => onPlace({ type: 'sequence', id: s.key }, s.name, s.domain ?? null) : null}
             onAttach={canUpdate ? () => onAttach(s) : null}
             onExport={() => setExporting(s)}
           />
-        ))}
-        {editable ? (
-          <div className="carto-card carto-card-add carto-model-add">
-            <button type="button" className="carto-add-link" onClick={onNew}>
-              {t('cartoNewSequence')}
-            </button>
-            <button type="button" className="carto-add-sub" onClick={onImport}>
-              {t('cartoNewSequenceOrImport')}
-            </button>
-          </div>
-        ) : null}
-      </div>
+        )}
+        addCard={
+          editable ? (
+            <div className="carto-card carto-card-add carto-model-add">
+              <button type="button" className="carto-add-link" onClick={onNew}>
+                {t('cartoNewSequence')}
+              </button>
+              <button type="button" className="carto-add-sub" onClick={onImport}>
+                {t('cartoNewSequenceOrImport')}
+              </button>
+            </div>
+          ) : null
+        }
+        canPlace={onPlace !== null}
+        canManage={canManageDomains}
+        countText={(count) => t('cartoSequencesCount', { count })}
+        noneText={t('cartoSequencesNone')}
+        emptyText={t('cartoSequencesEmpty')}
+        gridClassName="carto-grid carto-model-grid"
+        filters={filters}
+      />
     </>
   )
 }
@@ -156,6 +182,7 @@ function SequenceCard({
   deleting,
   onDelete,
   onTheme,
+  onPlace,
   onAttach,
   onExport,
 }: {
@@ -164,6 +191,8 @@ function SequenceCard({
   deleting: boolean
   onDelete: (() => void) | null
   onTheme: (() => void) | null
+  /** « Ranger dans un domaine… » (ticket 6de133fd) ; absent sans le droit. */
+  onPlace: (() => void) | null
   onAttach: (() => void) | null
   /** « Exporter… » (ticket d4cf683f) : toujours au menu, l'export n'écrit rien. */
   onExport: () => void
@@ -260,6 +289,19 @@ function SequenceCard({
                     }}
                   >
                     {t('themeAddToThemes')}
+                  </button>
+                ) : null}
+                {onPlace ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="btn btn-sm"
+                    onClick={() => {
+                      setMenu('closed')
+                      onPlace()
+                    }}
+                  >
+                    {t('cartoDomainPlace')}
                   </button>
                 ) : null}
                 {onDelete ? (

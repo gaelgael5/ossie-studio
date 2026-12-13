@@ -13,12 +13,15 @@ import { DecisionPreview } from './DecisionPreview'
 import { DiagramExportDialog } from './DiagramExport'
 import { cartoObjectPath } from './ObjectsTab'
 import { AttachableTypes, useTypesAccepting } from './detailStandards'
+import { DomainGroups } from './CartoDomains'
+import type { DomainMember } from './PlaceInDomain'
 
 // Écran Décisions de la Cartographie (epic « Cartographie — décisions DMN », ticket
 // c5a78542), sur le modèle de l'écran Processus (Gael, 30/11 : « ok ») : les décisions DMN
 // en vignettes, avec l'aperçu de leur dessin, une barre de filtre (recherche, Toutes /
 // Rattachées / Non rattachées), « + Nouvelle décision » et « Importer un fichier DMN ».
-// Une décision non rattachée est signalée, avec « Rattacher… ».
+// Une décision non rattachée est signalée, avec « Rattacher… ». Rangées par domaine (ticket
+// c3980ec3) ; « … » range aussi dans un domaine (ticket 6de133fd).
 
 export const DECISIONS_TAB_PATH = '/cartographie/decisions'
 
@@ -36,6 +39,8 @@ export function DecisionsTab({
   canUpdate = editable,
   canDelete = editable,
   onTheme = null,
+  onPlace = null,
+  canManageDomains = false,
   onNew,
   onImport,
   onAttach,
@@ -50,6 +55,10 @@ export function DecisionsTab({
   canDelete?: boolean
   /** « Ajouter dans un thème » (ticket c3b4d25d) ; null sans le droit d'écrire les thèmes. */
   onTheme?: ((reference: ThemeReference, title: string) => void) | null
+  /** « Ranger dans un domaine… » (ticket 6de133fd) ; null sans le droit de ranger ce genre. */
+  onPlace?: ((member: DomainMember, title: string, current: string | null) => void) | null
+  /** Créer, renommer, supprimer un domaine (`cartographie:write`). */
+  canManageDomains?: boolean
   onNew: () => void
   onImport: () => void
   onAttach: (decision: CartoDecisionSummary) => void
@@ -72,13 +81,7 @@ export function DecisionsTab({
   // Les types auxquels une décision se rattache (ticket 2e089666) : en tête et sur chaque vignette.
   const accepting = useTypesAccepting(spaceId, branchId, 'dmn')
   const needle = asciiLower(search.trim())
-  const shown = decisions
-    .filter((d) => !needle || asciiLower(`${d.name} ${d.key} ${d.detail_of?.name ?? ''}`).includes(needle))
-    .filter((d) => attachment === 'all' || (attachment === 'attached') === (d.detail_of !== null))
-    .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.key.localeCompare(b.key))
-  return (
-    <>
-      <AttachableTypes standard="dmn" types={accepting} />
+  const filters = (
       <div className="panel carto-filters carto-object-filters">
         <div className="carto-filter-row">
           <input
@@ -105,6 +108,10 @@ export function DecisionsTab({
           <span className="carto-object-count">{t('cartoDecisionsCount', { count: decisions.length })}</span>
         </div>
       </div>
+  )
+  return (
+    <>
+      <AttachableTypes standard="dmn" types={accepting} />
       <ErrorList messages={remove.error ? errorMessages(t, remove.error) : []} />
       {exporting ? (
         <DiagramExportDialog
@@ -116,32 +123,51 @@ export function DecisionsTab({
           onClose={() => setExporting(null)}
         />
       ) : null}
-      {decisions.length > 0 && shown.length === 0 ? <p className="empty-note">{t('cartoDecisionsNone')}</p> : null}
-      {decisions.length === 0 && !editable ? <p className="empty-note">{t('cartoDecisionsEmpty')}</p> : null}
-      <div className="carto-grid carto-model-grid">
-        {shown.map((d) => (
+      <DomainGroups
+        spaceId={spaceId}
+        branchId={branchId}
+        tabPath={DECISIONS_TAB_PATH}
+        tabLabel={t('cartoTabDecisions')}
+        items={decisions}
+        keyOf={(d) => d.key}
+        domainOf={(d) => d.domain}
+        needle={needle}
+        matchText={(d) => !needle || asciiLower(`${d.name} ${d.key} ${d.detail_of?.name ?? ''}`).includes(needle)}
+        othersFiltering={attachment !== 'all'}
+        matchOthers={(d) => attachment === 'all' || (attachment === 'attached') === (d.detail_of !== null)}
+        compare={(a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.key.localeCompare(b.key)}
+        renderCard={(d) => (
           <DecisionCard
-            key={d.key}
             decision={d}
             accepting={accepting}
             deleting={remove.isPending && remove.variables === d.key}
             onDelete={canDelete ? () => remove.mutate(d.key) : null}
             onTheme={onTheme ? () => onTheme({ type: 'decision', id: d.key }, d.name) : null}
+            onPlace={onPlace ? () => onPlace({ type: 'decision', id: d.key }, d.name, d.domain ?? null) : null}
             onAttach={canUpdate ? () => onAttach(d) : null}
             onExport={() => setExporting(d)}
           />
-        ))}
-        {editable ? (
-          <div className="carto-card carto-card-add carto-model-add">
-            <button type="button" className="carto-add-link" onClick={onNew}>
-              {t('cartoNewDecision')}
-            </button>
-            <button type="button" className="carto-add-sub" onClick={onImport}>
-              {t('cartoNewDecisionOrImport')}
-            </button>
-          </div>
-        ) : null}
-      </div>
+        )}
+        addCard={
+          editable ? (
+            <div className="carto-card carto-card-add carto-model-add">
+              <button type="button" className="carto-add-link" onClick={onNew}>
+                {t('cartoNewDecision')}
+              </button>
+              <button type="button" className="carto-add-sub" onClick={onImport}>
+                {t('cartoNewDecisionOrImport')}
+              </button>
+            </div>
+          ) : null
+        }
+        canPlace={onPlace !== null}
+        canManage={canManageDomains}
+        countText={(count) => t('cartoDecisionsCount', { count })}
+        noneText={t('cartoDecisionsNone')}
+        emptyText={t('cartoDecisionsEmpty')}
+        gridClassName="carto-grid carto-model-grid"
+        filters={filters}
+      />
     </>
   )
 }
@@ -152,6 +178,7 @@ function DecisionCard({
   deleting,
   onDelete,
   onTheme,
+  onPlace,
   onAttach,
   onExport,
 }: {
@@ -160,6 +187,8 @@ function DecisionCard({
   deleting: boolean
   onDelete: (() => void) | null
   onTheme: (() => void) | null
+  /** « Ranger dans un domaine… » (ticket 6de133fd) ; absent sans le droit. */
+  onPlace: (() => void) | null
   onAttach: (() => void) | null
   /** « Exporter… » (ticket 13c856d1 ; Gael, 05/12/2026) : toujours au menu, comme pour les
    * modèles, les séquences et les processus — l'export n'écrit rien. */
@@ -259,6 +288,19 @@ function DecisionCard({
                     }}
                   >
                     {t('themeAddToThemes')}
+                  </button>
+                ) : null}
+                {onPlace ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="btn btn-sm"
+                    onClick={() => {
+                      setMenu('closed')
+                      onPlace()
+                    }}
+                  >
+                    {t('cartoDomainPlace')}
                   </button>
                 ) : null}
                 {onDelete ? (

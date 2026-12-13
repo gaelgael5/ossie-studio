@@ -11,6 +11,7 @@ import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { NoBranchNote } from '../components/NoBranchNote'
 import { DIAGRAM_BPMN, UPDATE, diagramKind, useKindRights } from '../kindRights'
+import { DomainChip, useCanPlace } from './PlaceInDomain'
 import { useWorkspace } from '../workspace'
 import { UnsavedProvider, useSaveShortcut, useUnsaved } from '../referentiels/unsaved'
 import { cartoObjectPath } from './ObjectsTab'
@@ -82,6 +83,8 @@ function ProcessScreen({ spaceId, branchId, processKey }: { spaceId: string; bra
   const related = useRelatedNames(spaceId, branchId)
   // « Modifier » sur Processus BPMN (ticket 6aee9bd6) ; sans réglage, `cartographie:write`.
   const canWrite = useKindRights(spaceId)(diagramKind(DIAGRAM_BPMN), UPDATE)
+  // Ranger dans un domaine (ticket 6de133fd) : en plus, `cartographie:write`, comme au serveur.
+  const canPlace = useCanPlace(spaceId, DIAGRAM_BPMN)
   const queryClient = useQueryClient()
   const element = useRef<BpmnElement | null>(null)
   // La collaboration que le dessin désigne, si une a été posée depuis l'ouverture.
@@ -202,6 +205,8 @@ function ProcessScreen({ spaceId, branchId, processKey }: { spaceId: string; bra
             {data?.state === 'created' ? <span className="badge carto-badge-new">{t('cartoNew')}</span> : null}
             {data?.state === 'modified' ? <span className="badge badge-warn">{t('cartoUnpublished')}</span> : null}
             {!canWrite ? <span className="badge badge-muted">{t('cartoReadOnly')}</span> : null}
+            {/* Le domaine de la cartographie où il est rangé (ticket 6de133fd). */}
+            <DomainChip spaceId={spaceId} branchId={branchId} member={{ type: 'processus', id: processKey }} title={data?.name ?? processKey} canPlace={canPlace} />
             {data ? (
               detail ? (
                 <span className="carto-process-detail">
