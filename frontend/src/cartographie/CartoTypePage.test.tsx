@@ -763,6 +763,22 @@ describe('Cartographie — imports d’un type (ticket 49952be0)', () => {
     expect(screen.getByText(/utilisé par une relation : flux\/F-1/)).toBeInTheDocument()
   })
 
+  it('« Supprimer les n objets du type » : tout le type, même filtré, avec la même confirmation (Gael, 13/12/2026)', async () => {
+    const calls = setup()
+    const user = userEvent.setup()
+    await screen.findByRole('table', { name: 'Objets de ce type' })
+    // Un filtre actif ne réduit pas « toutes les instances ».
+    await user.type(screen.getByRole('searchbox', { name: 'Rechercher par nom ou par clé…' }), 'prc-a')
+    await user.click(screen.getByRole('button', { name: 'Supprimer les 2 objets du type' }))
+    const confirm = screen.getByRole('group', { name: 'Supprimer (2)' })
+    expect(confirm).toHaveTextContent('Supprimer 2 objets ?')
+    expect(calls.some((c) => c.path === `${BASE}/objets/suppression`)).toBe(false)
+    await user.click(within(confirm).getByRole('button', { name: 'Confirmer la suppression' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === `${BASE}/objets/suppression`)).toBe(true))
+    const sent = JSON.parse(String(calls.find((c) => c.path === `${BASE}/objets/suppression`)!.body))
+    expect(sent.refs.sort()).toEqual(['processus-de-vente/PRC-A', 'processus-de-vente/PRC-B'])
+  })
+
   it('en lecture seule : le crayon, pas de corbeille (ticket 61a24b85)', async () => {
     setup({ capabilities: ['cartographie:read'] })
     await screen.findByRole('table', { name: 'Objets de ce type' })
@@ -771,6 +787,7 @@ describe('Cartographie — imports d’un type (ticket 49952be0)', () => {
     // Ticket b37d0fbe : ni cases ni suppression en masse.
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^Supprimer \(/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /objets du type/ })).not.toBeInTheDocument()
   })
 
 })
