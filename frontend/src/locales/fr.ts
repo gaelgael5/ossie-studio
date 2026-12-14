@@ -7406,12 +7406,39 @@ export const fr = {
     // Diagrammes PlantUML et Mermaid collectés (ticket ee2949c2).
     rawSectionDiagrams: 'Diagrammes',
     rawCriteriaDiagrams: '{{count}} diagramme(s) trouvé(s)',
+    // Lecteur PlantUML dans le navigateur (ticket 035c5fe0).
+    plantumlRender: {
+      warnings_one: '{{count}} avertissement de lecture :',
+      warnings_other: '{{count}} avertissements de lecture :',
+      atLine: 'ligne {{line}} : {{message}}',
+      notDrawn: 'Diagramme non dessiné : {{reason}}. Voici son texte source.',
+      warning: {
+        url_include_replaced:
+          'include d’une adresse web remplacé par la bibliothèque embarquée {{include}} ({{library}}) : le dessin peut différer si le dépôt visait une autre version',
+        url_include_dropped: 'include d’une adresse web non suivi (aucun appel vers l’extérieur) : {{url}}',
+        remote_theme_dropped: 'thème distant non chargé (aucun appel vers l’extérieur) : thème par défaut',
+        include_missing: 'fichier inclus absent de la collecte : {{path}}',
+        sdl_shapes_simplified:
+          '{{count}} forme(s) SDL (:texte|, :texte<, :texte>) dessinée(s) comme des actions simples : le moteur les refuse dans un if ou une boucle',
+        remote_content_removed: '{{count}} référence(s) à une ressource extérieure retirée(s) du dessin (image, style)',
+        emoji_not_embedded: 'émojis non dessinés : leur jeu d’images n’est pas embarqué (licence non vérifiée)',
+      },
+      error: {
+        unsupported_kind: 'genre non pris en charge par le moteur PlantUML embarqué',
+        kind_not_recognized: 'genre non reconnu par cette version du moteur ({{directive}})',
+        syntax: 'PlantUML refuse ce texte : {{detail}}',
+        include_failed: 'fichier inclus introuvable : {{target}}',
+        library_not_embedded:
+          'bibliothèque non embarquée « {{library}} » : licence des icônes non libre ou non vérifiée',
+        theme_missing: 'thème introuvable',
+        engine_failed: 'le moteur PlantUML a échoué ({{detail}})',
+        timeout: 'le moteur PlantUML n’a pas répondu à temps',
+      },
+    },
     rawDiagram: {
       rendering: 'Rendu du diagramme…',
       renderFailed: 'Le diagramme ne se dessine pas : Mermaid signale une erreur. Le texte reste lisible dans l’onglet « Texte source ».',
       zenumlUnsupported: 'ZenUML n’est pas dessiné : cette extension de Mermaid n’est pas incluse dans Ossie. Voici son texte source.',
-      plantumlPending:
-        'Rendu à venir : les diagrammes PlantUML seront dessinés par un lecteur interne, encore à l’étude. Voici leur texte source.',
       tabRender: 'Rendu',
       classRender: 'Diagramme « {{name}} »',
       plantumlConvertFailed:
@@ -8096,6 +8123,8 @@ export const fr = {
       unresolved_type: 'Type introuvable dans le contrat : le champ qui le cite est marqué non résolu (x-unresolved-type).',
       external_import: 'Import externe non suivi : ce qu’il apporte (types d’un contrat, fichier inclus par un diagramme) manque.',
       diagram_unclosed: 'Bloc PlantUML sans fin : il manque la ligne @end… qui ferme le @start….',
+      include_missing: 'Fichier inclus par le diagramme (!include) absent de la source : le diagramme est gardé, son dessin peut échouer.',
+      include_outside_source: 'Fichier inclus (!include) hors de la source : il n’est pas lu.',
       declaration_unread: 'Déclaration que l’analyseur n’a pas su lire : son objet manque dans raw.',
       sf_describe_refused: 'L’utilisateur de la connexion ne peut pas décrire cet objet.',
       sf_quota_reserved: 'Non lu cette fois : la collecte s’est arrêtée pour ménager le quota d’API de l’org.',
@@ -8158,8 +8187,10 @@ export const fr = {
       insufficient_privilege: 'Accordez au compte de la connexion le droit de lecture du catalogue sur ce schéma.',
       schema_not_found: 'Vérifiez le nom du schéma dans la liste des schémas de la source (la casse compte), puis recollectez.',
       unresolved_type: 'Le type indiqué n’est ni défini dans le fichier ni un type standard. Ajoutez-le au contrat si besoin.',
-      external_import: 'Le fichier indiqué n’est pas lu : déclarez ses types dans le contrat, ou ajoutez le fichier à la source s’il est un WSDL. Un !include PlantUML n’est jamais suivi : le diagramme est gardé sans ce qu’il inclut.',
+      external_import: 'Le fichier indiqué n’est pas lu : déclarez ses types dans le contrat, ou ajoutez le fichier à la source s’il est un WSDL. Un !include PlantUML d’une adresse web ou d’une bibliothèque standard n’est jamais suivi : le diagramme est gardé sans ce qu’il inclut.',
       diagram_unclosed: 'Ajoutez la ligne de fin (@enduml, @endmindmap…) du bloc indiqué. Le texte est gardé tel quel et reste lisible dans l’explorateur raw.',
+      include_missing: 'Le chemin attendu est indiqué ci-dessus, relatif à la racine de la source. Ajoutez le fichier à la source, ou corrigez le !include. Seuls les fichiers que lit le parseur PlantUML (.puml, .plantuml, .pu, .iuml, .txt) peuvent être inclus.',
+      include_outside_source: 'Un !include qui remonte au-dessus de la source (../..) ou donne un chemin absolu n’est jamais lu. Placez le fichier dans la source et citez-le par un chemin relatif.',
       declaration_unread: 'La classe, l’interface ou l’objet annoté qui commence à la ligne indiquée n’a pas été reconnu ; le reste du fichier est lu. Le passage contient souvent un corps écrit sur une seule ligne, ou le fichier ne finit pas par un saut de ligne : l’écrire sur plusieurs lignes, ou ajouter le saut de ligne final, permet en général de le lire.',
       sf_describe_refused: 'Le code rendu par Salesforce est indiqué ci-dessus. Les autres objets sont collectés ; celui-ci garde son dernier schéma s’il en avait un. Pour le collecter, donnez à l’utilisateur de la connexion le droit de le lire.',
       sf_quota_reserved: 'L’objet garde son dernier schéma. Relancez la collecte quand le quota de l’org est revenu (il se compte sur 24 heures), ou baissez la réserve dans les réglages de la source.',

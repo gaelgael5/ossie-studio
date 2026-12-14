@@ -1,0 +1,30 @@
+[
+  {
+    "name": "Graphviz",
+    "version": "14.1.1",
+    "license": "EPL-1.0",
+    "url": "https://graphviz.org",
+    "text": "Moteur de placement des diagrammes PlantUML, compilé en WebAssembly par Viz.js : livré dans le fichier viz-global.js du paquet @plantuml/core (ticket 035c5fe0)."
+  },
+  {
+    "name": "Viz.js",
+    "version": "3.24.0",
+    "license": "MIT",
+    "url": "https://github.com/mdaines/viz-js",
+    "text": "Copyright (c) Michael Daines. Livré dans le fichier viz-global.js du paquet @plantuml/core, avec Graphviz (EPL-1.0) et Expat (MIT) compilés (ticket 035c5fe0)."
+  },
+  {
+    "name": "C4-PlantUML",
+    "version": "2.13.0",
+    "license": "MIT",
+    "url": "https://github.com/plantuml-stdlib/C4-PlantUML",
+    "textFile": "src/plantuml/stdlib/LICENCES.txt"
+  },
+  {
+    "name": "Archimate-PlantUML",
+    "version": "3.2.2",
+    "license": "MIT",
+    "url": "https://github.com/plantuml-stdlib/Archimate-PlantUML",
+    "textFile": "src/plantuml/stdlib/LICENCES.txt"
+  }
+]

@@ -11,6 +11,8 @@ les tickets suivants réutilisent sans relire `raw/`.
 - **Chercher** (`search_diagrams`) : dans les diagrammes de l'Explorateur, sur le titre,
   les éléments nommés et le texte (sans casse ni accents) — une recherche sur un nom de
   participant ou de composant trouve les diagrammes qui le citent.
+- **Fichiers inclus** d'un diagramme PlantUML (`diagram_includes`, ticket eb301079) : ce
+  que le moteur du navigateur demande pour un `!include` local.
 
 L'import d'une séquence collectée dans la cartographie (ticket 4ddec033) s'appuie sur
 ces trois fonctions (genre `sequence`) ; il n'est pas fait ici.
@@ -27,6 +29,7 @@ from typing import Any
 import asyncpg
 
 from ossie_studio.parsers.diagrams import DIAGRAMS_DIR, DiagramFacts, is_copy_path
+from ossie_studio.parsers.plantuml import INCLUDES_DIR, IncludeClosure, walk_includes
 from ossie_studio.sources.collect_core import RAW_DIR
 from ossie_studio.sources.explorer import SourceEntries
 from ossie_studio.sources.explorer_service import raw_texts
@@ -48,6 +51,26 @@ def diagram_file(slug: str, path: str) -> str:
     `raw/diagrams/`) de la source `slug`. Lève ValueError pour un slug invalide ou un
     chemin qui n'est pas celui d'une copie (`..`, chemin absolu…)."""
     return f"{source_rel_dir(slug)}/{RAW_DIR}/{diagram_raw_path(path)}"
+
+
+async def diagram_includes(
+    conn: asyncpg.Connection, space_id: uuid.UUID, slug: str, origin: str, text: str
+) -> IncludeClosure:
+    """Les fichiers qu'inclut un diagramme PlantUML collecté (ticket docflow eb301079),
+    lus dans raw (`raw/plantuml-includes/`), de proche en proche et par lots : ceux que
+    le lecteur du navigateur fournit au moteur, et ceux qui manquent. Même parcours que
+    la collecte (`walk_includes`) : la lecture rend exactement ce qu'elle a copié."""
+    walk = walk_includes(origin, text)
+    try:
+        wanted = next(walk)
+        while True:
+            found = await raw_texts(conn, space_id, slug, [f"{INCLUDES_DIR}/{p}" for p in wanted])
+            wanted = walk.send(
+                {p: found[f"{INCLUDES_DIR}/{p}"] for p in wanted if f"{INCLUDES_DIR}/{p}" in found}
+            )
+    except StopIteration as done:
+        closure: IncludeClosure = done.value
+        return closure
 
 
 def fold(text: str) -> str:

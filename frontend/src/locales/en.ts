@@ -7393,12 +7393,38 @@ export const en = {
     // Collected PlantUML and Mermaid diagrams (ticket ee2949c2).
     rawSectionDiagrams: 'Diagrams',
     rawCriteriaDiagrams: '{{count}} diagram(s) found',
+    // PlantUML reader in the browser (ticket 035c5fe0).
+    plantumlRender: {
+      warnings_one: '{{count}} reading warning:',
+      warnings_other: '{{count}} reading warnings:',
+      atLine: 'line {{line}}: {{message}}',
+      notDrawn: 'Diagram not drawn: {{reason}}. Here is its source text.',
+      warning: {
+        url_include_replaced:
+          'include of a web address replaced by the embedded library {{include}} ({{library}}): the drawing may differ if the repository targeted another version',
+        url_include_dropped: 'include of a web address not followed (no outside call): {{url}}',
+        remote_theme_dropped: 'remote theme not loaded (no outside call): default theme',
+        include_missing: 'included file missing from the collection: {{path}}',
+        sdl_shapes_simplified:
+          '{{count}} SDL shape(s) (:text|, :text<, :text>) drawn as simple actions: the engine refuses them inside an if or a loop',
+        remote_content_removed: '{{count}} reference(s) to an outside resource removed from the drawing (image, style)',
+        emoji_not_embedded: 'emojis not drawn: their image set is not embedded (licence not verified)',
+      },
+      error: {
+        unsupported_kind: 'kind not supported by the embedded PlantUML engine',
+        kind_not_recognized: 'kind not recognised by this version of the engine ({{directive}})',
+        syntax: 'PlantUML refuses this text: {{detail}}',
+        include_failed: 'included file not found: {{target}}',
+        library_not_embedded: 'library not embedded “{{library}}”: icon licence not free or not verified',
+        theme_missing: 'theme not found',
+        engine_failed: 'the PlantUML engine failed ({{detail}})',
+        timeout: 'the PlantUML engine did not answer in time',
+      },
+    },
     rawDiagram: {
       rendering: 'Rendering the diagram…',
       renderFailed: 'The diagram cannot be drawn: Mermaid reports an error. The text stays readable in the “Source text” tab.',
       zenumlUnsupported: 'ZenUML is not drawn: this Mermaid extension is not included in Ossie. Here is its source text.',
-      plantumlPending:
-        'Rendering to come: PlantUML diagrams will be drawn by an internal reader, still under study. Here is their source text.',
       tabRender: 'Rendering',
       classRender: 'Diagram “{{name}}”',
       plantumlConvertFailed:
@@ -8082,6 +8108,8 @@ export const en = {
       unresolved_type: 'Type not found in the contract: the field that cites it is marked unresolved (x-unresolved-type).',
       external_import: 'External import not followed: what it brings (contract types, file included by a diagram) is missing.',
       diagram_unclosed: 'PlantUML block without an end: the @end… line closing the @start… is missing.',
+      include_missing: 'File included by the diagram (!include) missing from the source: the diagram is kept, drawing it may fail.',
+      include_outside_source: 'Included file (!include) outside the source: it is not read.',
       declaration_unread: 'Declaration the parser could not read: its object is missing from raw.',
       sf_describe_refused: 'The connection’s user cannot describe this object.',
       sf_quota_reserved: 'Not read this time: the collection stopped to spare the org’s API quota.',
@@ -8144,8 +8172,10 @@ export const en = {
       insufficient_privilege: 'Grant the connection account catalog read access on this schema.',
       schema_not_found: 'Check the schema name in the source’s schema list (case matters), then collect again.',
       unresolved_type: 'The type shown is neither defined in the file nor a standard type. Add it to the contract if needed.',
-      external_import: 'The file shown is not read: declare its types in the contract, or add the file to the source if it is a WSDL. A PlantUML !include is never followed: the diagram is kept without what it includes.',
+      external_import: 'The file shown is not read: declare its types in the contract, or add the file to the source if it is a WSDL. A PlantUML !include of a web address or a standard library is never followed: the diagram is kept without what it includes.',
       diagram_unclosed: 'Add the end line (@enduml, @endmindmap…) of the block shown. The text is kept as is and stays readable in the raw explorer.',
+      include_missing: 'The expected path is shown above, relative to the root of the source. Add the file to the source, or fix the !include. Only files read by the PlantUML parser (.puml, .plantuml, .pu, .iuml, .txt) can be included.',
+      include_outside_source: 'An !include that climbs above the source (../..) or gives an absolute path is never read. Put the file in the source and cite it with a relative path.',
       declaration_unread: 'The annotated class, interface or object starting at the line shown was not recognised; the rest of the file is read. The passage often contains a body written on a single line, or the file does not end with a line break: writing it on several lines, or adding the final line break, usually lets it be read.',
       sf_describe_refused: 'The code returned by Salesforce is shown above. Other objects are collected; this one keeps its last schema if it had one. To collect it, give the connection’s user the right to read it.',
       sf_quota_reserved: 'The object keeps its last schema. Run the collection again once the org’s quota is back (it is counted over 24 hours), or lower the reserve in the source settings.',
