@@ -42,21 +42,66 @@ function mermaidPreview(block: { content?: unknown }): { dom: HTMLElement } {
   return { dom }
 }
 
+// Langages proposés pour un bloc de code. BlockNote lève « Language x is not supported »
+// au rendu d'un bloc dont le langage n'est pas dans cette table, et toute la page tombe
+// (Gael, 14/12/2026 : un SKILL.md de l'explorateur raw avec un bloc ```markdown). Les
+// langues courantes des fichiers collectés y sont donc, et `knownLanguage` ramène tout
+// autre langage à `text` avant le rendu (voir `safeCodeLanguages`).
+const CODE_LANGUAGES: Record<
+  string,
+  { name: string; aliases?: string[]; createPreview?: typeof mermaidPreview }
+> = {
+  text: { name: 'Texte', aliases: ['txt', 'plain', 'plaintext'] },
+  mermaid: { name: 'Mermaid', createPreview: mermaidPreview },
+  markdown: { name: 'Markdown', aliases: ['md'] },
+  json: { name: 'JSON', aliases: ['jsonc', 'json5'] },
+  yaml: { name: 'YAML', aliases: ['yml'] },
+  xml: { name: 'XML', aliases: ['xsd', 'wsdl'] },
+  html: { name: 'HTML', aliases: ['htm'] },
+  css: { name: 'CSS' },
+  sql: { name: 'SQL', aliases: ['tsql', 'plsql', 'psql'] },
+  bash: { name: 'Shell', aliases: ['sh', 'shell', 'zsh', 'console', 'powershell', 'ps1'] },
+  csharp: { name: 'C#', aliases: ['cs', 'c#'] },
+  java: { name: 'Java' },
+  kotlin: { name: 'Kotlin', aliases: ['kt'] },
+  javascript: { name: 'JavaScript', aliases: ['js', 'jsx', 'mjs'] },
+  typescript: { name: 'TypeScript', aliases: ['ts', 'tsx'] },
+  python: { name: 'Python', aliases: ['py'] },
+  plantuml: { name: 'PlantUML', aliases: ['puml'] },
+  graphql: { name: 'GraphQL', aliases: ['gql'] },
+}
+
+/** Le langage d'un bloc de code tel que la table le connaît : son nom, celui dont il est
+ * un alias, ou `text`. Repli volontaire : un langage inconnu s'affiche en texte simple
+ * plutôt que de faire tomber la page ; à l'enregistrement, sa clôture devient ```text. */
+export function knownLanguage(language: unknown): string {
+  const wanted = typeof language === 'string' ? language.trim().toLowerCase() : ''
+  if (!wanted) return 'text'
+  for (const [key, spec] of Object.entries(CODE_LANGUAGES)) {
+    if (key === wanted || (spec.aliases ?? []).includes(wanted)) return key
+  }
+  return 'text'
+}
+
+type AnyBlock = { type: string; props?: Record<string, unknown>; children?: AnyBlock[] }
+
+/** Les blocs lus d'un Markdown, chaque bloc de code ramené à un langage connu, enfants
+ * compris (un bloc de code dans une liste). */
+export function safeCodeLanguages<B extends AnyBlock>(blocks: B[]): B[] {
+  return blocks.map((block) => {
+    const children = block.children ? safeCodeLanguages(block.children) : block.children
+    if (block.type !== 'codeBlock') return { ...block, children }
+    const language = knownLanguage(block.props?.language)
+    return { ...block, children, props: { ...block.props, language } }
+  })
+}
+
 export const editorSchema = BlockNoteSchema.create({
   blockSpecs: {
     ...defaultBlockSpecs,
     codeBlock: createCodeBlockSpec({
       defaultLanguage: 'text',
-      supportedLanguages: {
-        text: { name: 'Texte' },
-        mermaid: { name: 'Mermaid', createPreview: mermaidPreview },
-        json: { name: 'JSON' },
-        sql: { name: 'SQL' },
-        yaml: { name: 'YAML', aliases: ['yml'] },
-        csharp: { name: 'C#', aliases: ['cs', 'c#'] },
-        typescript: { name: 'TypeScript', aliases: ['ts'] },
-        python: { name: 'Python', aliases: ['py'] },
-      },
+      supportedLanguages: CODE_LANGUAGES,
     }),
   },
 })
@@ -108,7 +153,7 @@ export default function MarkdownEditor({
 
   useEffect(() => {
     loaded.current = false
-    const blocks = editor.tryParseMarkdownToBlocks(initial)
+    const blocks = safeCodeLanguages(editor.tryParseMarkdownToBlocks(initial))
     if (blocks.length > 0) editor.replaceBlocks(editor.document, blocks)
     known.current = markdown()
     loaded.current = true
