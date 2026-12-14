@@ -24,7 +24,7 @@ class FakeArchimate extends HTMLElement {
     return Promise.resolve({ warnings: [] })
   }
   save() {
-    return { modele: { id: 'MOD-ORD', elements: ['APP-ORD'] }, graphique: {}, nouvellesRelations: [] }
+    return { modele: { id: 'MOD-VENTE', elements: ['APP-VENTE'] }, graphique: {}, nouvellesRelations: [] }
   }
 }
 
@@ -34,12 +34,12 @@ beforeAll(() => {
 
 const BASE = '/api/spaces/s1/branches/b1/cartographie/modeles/commandes'
 const GONE = [
-  { cle: 'ORD-0001', type: 'communique', relation: true, cause: 'absent', dessine: true },
+  { cle: 'VNT-0007', type: 'communique', relation: true, cause: 'absent', dessine: true },
   { cle: 'REL-ORPHELINE', type: 'flux', relation: true, cause: 'absent', dessine: false },
 ]
-const HEALTHY_DOCS = [{ chemin: 'a', data: { cle: 'APP-ORD', type: 'application', nom: 'Order record' } }]
+const HEALTHY_DOCS = [{ chemin: 'a', data: { cle: 'APP-VENTE', type: 'application', nom: 'Registre des ventes' } }]
 const SUMMARY = {
-  slug: 'commandes', id: 'MOD-ORD', name: 'commandes', description: '', path: 'p', graphic: 'g', rules: 'r',
+  slug: 'commandes', id: 'MOD-VENTE', name: 'commandes', description: '', path: 'p', graphic: 'g', rules: 'r',
   rules_name: 'standard', views: [], elements: 0, relationships: 0, keys: [], refs: [], unused_documents: 0, errors: 0,
   preview: { boxes: [], links: [] }, dates: null, state: null, problems: [],
 }
@@ -69,11 +69,11 @@ function setup(options: { vanished?: boolean; refuseFirstSave?: boolean } = {}) 
       } else if (path === BASE) body = SUMMARY
       else if (path === `${BASE}/hydrate`) {
         body = {
-          id: 'MOD-ORD',
+          id: 'MOD-VENTE',
           regles: { chemin: 'r', data: {} },
           graphique: { chemin: 'g', data: {} },
           documents: options.vanished
-            ? [...HEALTHY_DOCS, { chemin: 'm', data: { cle: 'ORD-0001', type: 'communique', nom: 'ORD-0001' } }]
+            ? [...HEALTHY_DOCS, { chemin: 'm', data: { cle: 'VNT-0007', type: 'communique', nom: 'VNT-0007' } }]
             : HEALTHY_DOCS,
           ...(options.vanished ? { disparus: GONE } : {}),
         }
@@ -109,11 +109,11 @@ describe('Éléments disparus de la cartographie (ticket c152f66b)', () => {
     const model = await loaded()
     const banner = await screen.findByRole('alert', { name: 'Éléments disparus de la cartographie' })
     expect(banner).toHaveTextContent('2 éléments de ce modèle n’existent plus dans la cartographie')
-    expect(banner).toHaveTextContent('communique/ORD-0001')
+    expect(banner).toHaveTextContent('communique/VNT-0007')
     expect(banner).toHaveTextContent('dessinée dans aucune vue')
     expect(model).not.toHaveProperty('disparus')
     const names = (model.documents as { data: { cle: string; nom: string } }[]).map((d) => d.data.nom)
-    expect(names).toEqual(['Order record', '⚠ Disparu : ORD-0001'])
+    expect(names).toEqual(['Registre des ventes', '⚠ Disparu : VNT-0007'])
   })
 
   it('« Retirer les éléments disparus et enregistrer » envoie le modèle avec le retrait demandé', async () => {

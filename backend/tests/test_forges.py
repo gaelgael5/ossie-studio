@@ -262,11 +262,11 @@ async def test_github_branche_par_defaut_lue_ou_none() -> None:
 @pytest.mark.parametrize(
     ("base", "url", "expected"),
     [
-        # L'adresse exacte de l'espace qui renvoyait 404 à la publication.
+        # La forme d'adresse qui renvoyait 404 à la publication.
         (
             "https://dev.azure.com/acmecorp",
-            "https://dev.azure.com/acmecorp/Acme/_git/Architecture-Documentation",
-            "Acme/Architecture-Documentation",
+            "https://dev.azure.com/acmecorp/Acme/_git/Catalogue-Produits",
+            "Acme/Catalogue-Produits",
         ),
         ("https://dev.azure.com/org/", "https://dev.azure.com/org/P/_git/R.git", "P/R"),
         ("https://dev.azure.com/org", "https://dev.azure.com/org/P/_git/R/", "P/R"),
